@@ -1,6 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 # REQUIRES: x86 && (linux || win32)
 
+# RUN: %expect_exit --empty-stderr 0 %cloth --print-target --target-bits 32 > "%t.triples"
+# RUN: %expect_exit --empty-stderr 0 %cloth --target-bits 64 --print-target >> "%t.triples"
+# RUN: %filecheck "%s" --check-prefix=TRIPLES --match-full-lines --implicit-check-not={{.+}} --input-file "%t.triples"
+# TRIPLES: {{i[3-6]86|x86}}-[[SUFFIX:[a-zA-Z0-9_.-]+]]
+# TRIPLES-NEXT: {{x86_64|amd64}}-[[SUFFIX]]
+
 # RUN: echo "pub fn<int> main () { int answer = 42; answer = 7; return answer; }" > "%t.co"
 # RUN: %cloth --kind executable --src "%t.co" --target-bits 32 --emit-object "%t.32.o"
 # RUN: %llvm_readobj --file-headers --symbols "%t.32.o" | %filecheck "%/s" --check-prefixes=OBJ32,OBJ32-%host_os

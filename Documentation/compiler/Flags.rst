@@ -76,6 +76,13 @@ Target width
 <../language/types/Arrays.rst#rank-and-extents>`_. The default is the
 native pointer width.
 
+``--print-target`` writes the target triple to standard output and exits
+with status 0. Use ``--target-bits`` to query a supported width. If the
+command also selects a source (``--src``), output (``--emit``, ``-o``,
+``--output``, or ``--emit-object``), or a lexer mode (``-l`` or ``-L``),
+the driver names the conflicting option in a ``C0017`` diagnostic on
+standard error and exits with status 1.
+
 .. _object-emission:
 
 Native output
@@ -85,11 +92,10 @@ Native output
 writes assembly for the selected target. Both require ``--src PATH`` and
 either ``--kind executable`` or a library ``--module-name NAME``.
 Lexer modes stop before code generation. Use ``--extern NAME=SOURCE`` to
-bind a separately built library and ``--print-target`` to print the target
-triple. With ``--record-extern-interfaces``, the compiler checks every
-``--extern`` source and records its native interface in the output. Shuttle
-uses this option when linking a prebuilt library. See
-`Native libraries <driver/Objects.rst#native-libraries>`_.
+bind a separately built library. With ``--record-extern-interfaces``, the
+compiler checks every ``--extern`` source and records its native interface
+in the output. Shuttle uses this option when linking a prebuilt library.
+See `Native libraries <driver/Objects.rst#native-libraries>`_.
 
 By default, Cloth replaces the source file's extension with ``.o`` or
 ``.s`` in the same directory. For ``src/main.co``, assembly goes to

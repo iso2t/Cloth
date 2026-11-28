@@ -9,7 +9,6 @@
 #include <format>
 #include <functional>
 #include <ostream>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -92,8 +91,18 @@ CompilerOptions::CompilerOptions (const int argc, const char *const argv[]) : ar
 		}
 	}
 	if (action == DriverAction::Help || action == DriverAction::Version) return;
-	if (action == DriverAction::PrintTarget && (p_sourcePath || !s_emitFlag.empty() || i_lexer))
-		throw std::invalid_argument("--print-target takes no source or output");
+	if (action == DriverAction::PrintTarget) {
+		std::string_view s_conflictingFlag;
+		if (p_sourcePath)
+			s_conflictingFlag = "--src";
+		else if (!s_emitFlag.empty())
+			s_conflictingFlag = s_emitFlag;
+		else if (i_lexer != 0)
+			s_conflictingFlag = i_lexer == 1 ? "-l" : "-L";
+		if (!s_conflictingFlag.empty())
+			throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidCompilationRequest,
+			                           std::format("--print-target is incompatible with {}", s_conflictingFlag));
+	}
 	if (modules.recordExternInterfaces && (!p_sourcePath || i_lexer))
 		throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidCompilationRequest, "--record-extern-interfaces requires a checked --src PATH");
 	if (!modules.name.empty()) {
