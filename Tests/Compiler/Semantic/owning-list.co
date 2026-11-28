@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using cloth.collections.OwningList: OwningList;
-using cloth.collections.Snapshot: Snapshot, emptySnapshot;
+using Collections: OwningList, Snapshot, emptySnapshot;
 
 typedef<class> Item(def<int> value) {
     pub Item() : (1) {}

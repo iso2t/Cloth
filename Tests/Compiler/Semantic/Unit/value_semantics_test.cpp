@@ -762,8 +762,11 @@ TEST (SemanticValues, IterationRetainsTheLibrarySnapshotAndSlotDeclarations) {
 	const std::filesystem::path p_root = std::filesystem::path(__FILE__).parent_path().parent_path() / "Inputs/collection";
 	Lexer                       l_lexer{ SourceFile(p_root / "main.co") };
 	const CheckedProgram        cp_program(SymbolTable(Parser(l_lexer).parse()), {}, p_root / "standard");
-	ASSERT_EQ(cp_program.iterations.size(), 1u);
-	const Iteration &it_plan = cp_program.iterations.begin()->second;
+	const Symbol            &run    = cp_program.units.front()->getGlobals().at("run").front();
+	const CallableSignature &cs_run = *std::get<const CallableSignature *>(run.declaration);
+	const BlockBody         &body   = std::get<BlockBody>(cs_run.executableBody()->value);
+	const auto              &loop   = dynamic_cast<const ForStatement &>(*body.statements.at(0));
+	const Iteration         &it_plan = cp_program.iterations.at(&loop);
 	EXPECT_EQ(it_plan.kind, IterationKind::Snapshot);
 	EXPECT_EQ(it_plan.element, ResolvedType(KInteger));
 	ASSERT_TRUE(it_plan.snapshot);

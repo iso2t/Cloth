@@ -1,1 +1,1 @@
-module "StandardLibrary" api="src/cloth/Library.co"
+module "StandardLibrary" api="src/Library.co"

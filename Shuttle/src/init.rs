@@ -11,7 +11,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 const MAIN: &str =
-    "using cloth.Console : println;\n\npub fn main() {\n    println(\"Hello, world!\");\n}\n";
+    "using Console : println;\n\npub fn main() {\n    println(\"Hello, world!\");\n}\n";
 const API: &str = "pub fn<int> answer() = 42;\n";
 const PENDING_INCLUDE: &str = ".shuttle-pending-include.k";
 

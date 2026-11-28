@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+typedef<struct> DequeSlot<T> { pub T value; }
+typedef<struct> DequeSide<T> { pub DequeSlot<T>[] items; }
+
+pub typedef<class> Deque<T>(def<DequeSide<T>[2]> sides) {
+    // The front side is reversed. Both ends grow and shrink at an array tail.
+    pub Deque() : ([{ [] }, { [] }]) {}
+
+    pub mt pushFront(T value) { sides[0].items.append({ value }); }
+
+    pub mt pushBack(T value) { sides[1].items.append({ value }); }
+
+    pub mt<T> popFront() = popSide(0);
+
+    pub mt<T> popBack() = popSide(1);
+
+    pub mt<T> peekFront() = peekSide(0);
+
+    pub mt<T> peekBack() = peekSide(1);
+
+    pub mt<usize> size() = sides[0].items::size + sides[1].items::size;
+
+    pub mt<bool> isEmpty() = size() == 0;
+
+    pub mt clear() {
+        sides[0].items.clear();
+        sides[1].items.clear();
+    }
+
+    pub mt reserve(usize minimum) {
+        // A caller can fill the deque from either end.
+        sides[0].items.reserve(minimum);
+        sides[1].items.reserve(minimum);
+    }
+
+    pub mt<Snapshot<T>> snapshot() {
+        def result = emptySnapshot<T>();
+        usize front = sides[0].items::size;
+        while (front != 0) {
+            front -= 1;
+            result.append(sides[0].items[front].value);
+        }
+        for (def index <- 0..sides[1].items::size) {
+            result.append(sides[1].items[index].value);
+        }
+        return result;
+    }
+
+    pub operator foreach() -> Snapshot<T> = snapshot();
+
+    mt<T> peekSide(usize end) {
+        usize count = sides[end].items::size;
+        if (count != 0) {
+            usize index = count - 1;
+            return sides[end].items[index].value;
+        }
+        usize opposite = 1 - end;
+        return sides[opposite].items[0].value;
+    }
+
+    mt<T> popSide(usize end) {
+        if (sides[end].items::size == 0) refill(end);
+        usize count = sides[end].items::size;
+        // Index zero of an empty side follows the ordinary bounds error path.
+        usize index = 0;
+        if (count != 0) index = count - 1;
+        DequeSlot<T> removed = sides[end].items.removeAt(index);
+        return removed.value;
+    }
+
+    mt refill(usize end) {
+        usize opposite = 1 - end;
+        usize count = sides[opposite].items::size;
+        if (count == 0) return;
+
+        // Save the outer half, reverse the inner half onto the empty side,
+        // then restore the saved half. Only tail operations touch either side.
+        DequeSlot<T>[] saved = [];
+        usize keep = count / 2;
+        saved.reserve(keep);
+        while (saved::size < keep) {
+            saved.append(sides[opposite].items.removeAt(sides[opposite].items::size - 1));
+        }
+        while (sides[opposite].items::size != 0) {
+            sides[end].items.append(sides[opposite].items.removeAt(sides[opposite].items::size - 1));
+        }
+        while (saved::size != 0) {
+            sides[opposite].items.append(saved.removeAt(saved::size - 1));
+        }
+    }
+}
+
+// Each slot owns an independent value, including its array shape witnesses.
+typedef<struct> ListSlot<T> { pub T value; }
+
+pub typedef<class> List<T>(def<ListSlot<T>[]> items) {
+    pub List() : ([]) {}
+
+    pub mt append(T value) { items.append({ value }); }
+
+    pub mt<T> get(usize index) = items[index].value;
+
+    pub operator [](usize index) -> T = get(index);
+
+    pub mt set(usize index, T value) { items[index] = { value }; }
+
+    pub operator []=(usize index, T value) { set(index, value); }
+
+    operator []?(usize index) -> bool = index < items::size;
+
+    pub mt insert(usize index, T value) { items.insert(index, { value }); }
+
+    pub mt<T> removeAt(usize index) {
+        ListSlot<T> removed = items.removeAt(index);
+        return removed.value;
+    }
+
+    pub mt<usize> size() = items::size;
+
+    pub mt clear() { items.clear(); }
+
+    pub mt reserve(usize minimum) { items.reserve(minimum); }
+
+    pub operator foreach() -> Snapshot<T> {
+        def snapshot = emptySnapshot<T>();
+        for (ListSlot<T> item <- items) snapshot.append(item.value);
+        return snapshot;
+    }
+
+    // Ordinary array reception checks rectangular shape when T is an array.
+    pub mt<T[]> toArray() {
+        T[] result = [];
+        result.reserve(items::size);
+        for (ListSlot<T> item <- items) result.append(item.value);
+        return result;
+    }
+
+    // Copy complete slots so absent nullable fields retain their witnesses.
+    pub mt<List<T>> copy() {
+        def result = List<T>::new;
+        result.items = items;
+        return result;
+    }
+}
+
+pub final typedef<class> OwningList<T: Object>(def<T[]> items) {
+    pub OwningList() : ([]) {}
+
+    mt acquire(Object item) = intrinsic "collections.ownership.acquire";
+    mt release(Object item) = intrinsic "collections.ownership.release";
+    mt deleteChild(Object item) = intrinsic "collections.ownership.delete";
+    mt checkMutation() = intrinsic "collections.ownership.check_mutation";
+    mt setCleanup(bool active) = intrinsic "collections.ownership.set_cleanup";
+
+    pub mt append(T value) {
+        acquire(value);
+        items.append(value);
+    }
+
+    pub mt<T> get(usize index) = items[index];
+
+    pub operator [](usize index) -> T = get(index);
+
+    operator []?(usize index) -> bool = index < items::size;
+
+    pub mt<T> removeAt(usize index) {
+        checkMutation();
+        def item = items.removeAt(index);
+        release(item);
+        return item;
+    }
+
+    pub mt<usize> size() = items::size;
+
+    pub operator foreach() -> Snapshot<T> {
+        def snapshot = emptySnapshot<T>();
+        for (def item <- items) snapshot.append(item);
+        return snapshot;
+    }
+
+    pub mt clear() {
+        checkMutation();
+        setCleanup(true);
+        // Detach the entries before running user destructors. The list still owns them.
+        def detached = items;
+        items = [];
+        for (def index <- 0..detached::size) deleteChild(detached[index]);
+        setCleanup(false);
+    }
+
+    pub ~OwningList { clear(); }
+}
+
+pub typedef<class> Queue<T>(def<Deque<T>> items) {
+    pub Queue() : (Deque<T>::new) {}
+
+    pub mt enqueue(T value) = items.pushBack(value);
+
+    pub mt<T> dequeue() = items.popFront();
+
+    pub mt<T> peek() = items.peekFront();
+
+    pub mt<usize> size() = items.size();
+
+    pub mt<bool> isEmpty() = items.isEmpty();
+
+    pub mt clear() = items.clear();
+
+    pub mt reserve(usize minimum) = items.reserve(minimum);
+
+    pub operator foreach() -> Snapshot<T> = items.snapshot();
+
+    pub ~Queue { items::delete; }
+}
+
+// A slot preserves the complete value, including an array's independent shape.
+typedef<struct> SnapshotSlot<T> { pub T value; }
+
+pub typedef<struct> Snapshot<T> {
+    // Keep aggregate construction inside Snapshot, which owns the private slots field.
+    pub typedef<struct> Factory {
+        pub mt<Snapshot<E>> empty<E>() = { [] };
+    }
+    SnapshotSlot<T>[] slots;
+
+    pub mt append(T value) { slots.append({ value }); }
+}
+
+pub fn<Snapshot<T>> emptySnapshot<T>() {
+    Snapshot.Factory factory = {};
+    return factory.empty<T>();
+}
+
+typedef<struct> StackSlot<T> { pub T value; }
+
+pub typedef<class> Stack<T>(def<StackSlot<T>[]> items) {
+    pub Stack() : ([]) {}
+
+    pub mt push(T value) = items.append({ value });
+
+    pub mt<T> pop() {
+        StackSlot<T> removed = items.removeAt(topIndex());
+        return removed.value;
+    }
+
+    pub mt<T> peek() {
+        usize index = topIndex();
+        return items[index].value;
+    }
+
+    pub mt<usize> size() = items::size;
+
+    pub mt<bool> isEmpty() = items::size == 0;
+
+    pub mt clear() = items.clear();
+
+    pub mt reserve(usize minimum) = items.reserve(minimum);
+
+    pub operator foreach() -> Snapshot<T> {
+        def snapshot = emptySnapshot<T>();
+        usize index = items::size;
+        while (index != 0) {
+            index -= 1;
+            snapshot.append(items[index].value);
+        }
+        return snapshot;
+    }
+
+    mt<usize> topIndex() {
+        // On empty, let the ordinary checked access report the bounds error.
+        if (items::size == 0) return 0;
+        return items::size - 1;
+    }
+}

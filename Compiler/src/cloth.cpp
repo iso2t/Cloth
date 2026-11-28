@@ -2,7 +2,6 @@
 
 #include <backend/backend.hpp>
 
-#include <cstdio>
 #include <exception>
 #include <iostream>
 #include <string>
@@ -40,9 +39,6 @@ int wmain (const int argc, wchar_t *wideArgv[]) try {
 int main (const int argc, char *argv[]) try {
 #endif
 	const cloth::sys::CompilerOptions co_options{ argc, argv };
-	if (co_options.isEmpty()) {
-		std::fprintf(stderr, "incorrect usage: cloth <args>");
-	}
 
 	switch (co_options.action) {
 	case cloth::sys::DriverAction::Help:
@@ -57,7 +53,6 @@ int main (const int argc, char *argv[]) try {
 	case cloth::sys::DriverAction::Compile:
 		break;
 	}
-	if (!co_options.p_sourcePath) return FAILED;
 
 	auto l_lexer = cloth::Lexer{ cloth::SourceFile{ *co_options.p_sourcePath } };
 	if (co_options.getLexerFlag() == 1) {

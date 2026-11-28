@@ -51,7 +51,7 @@ cloth::CheckedProgram checkProgram (std::string source, cloth::TargetLayout layo
 
 cloth::CheckedProgram checkConsoleProgram (const std::string &source, cloth::TargetLayout layout = {}) {
 	const auto library = std::filesystem::path(__FILE__).parent_path() / "../../../Stdlib/StandardLibrary/src";
-	return checkProgram("using cloth.Console : print, println;\n" + source, layout, cloth::ProgramKind::Executable, library);
+	return checkProgram("using Console : print, println;\n" + source, layout, cloth::ProgramKind::Executable, library);
 }
 
 void expectReturn (const cloth::CheckedProgram &program, unsigned expected) {

@@ -64,13 +64,13 @@ colon, or use ``*`` to bring in all the file's public declarations.
 
 .. code-block:: text
 
-   using cloth.io.path.Path: Path, pathOf;
-   using cloth.math.Math: *;
+   using Paths: Path, pathOf;
+   using Math: *;
 
    fn<Path> manifest() = pathOf("module.k");
    fn<float<64>> circleConstant() = TAU();
 
-The module ``cloth.io.path.Path`` maps to ``cloth/io/path/Path.co`` under
+The module ``Paths`` maps to ``Paths.co`` under
 the standard library root. If both ``.co`` and ``.clib`` match the same
 module in the selected directory, the import is ambiguous. Listing a name
 twice in one import reports ``C2010``. An importing file's own imports do
@@ -88,7 +88,7 @@ ordinary ``using`` imports.
 
 The shipped prelude selects ``Number``, so a bound such as ``T: Number``
 works throughout the program. To use console I/O, import the functions in
-each file that calls them, for example ``using cloth.Console : println;``.
+each file that calls them, for example ``using Console : println;``.
 See the `prelude declaration <../../../Stdlib/StandardLibrary/src/cloth/lang/Prelude.co>`_.
 
 Member visibility

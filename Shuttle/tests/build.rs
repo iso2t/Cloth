@@ -443,8 +443,8 @@ fn run_builds_the_whole_project_and_forwards_arguments_and_exit_status() {
         &root,
         "src/main.co",
         r#"using Arithmetic : answer;
-using cloth.Console : println;
-using cloth.io.fs.File : File;
+using Console : println;
+using Files : File;
 pub fn<int> main(string[] args) {
     def file = File::new("asset.txt");
     if (file.open() != null) return 5;
@@ -586,7 +586,7 @@ fn run_selects_only_executables_and_inherits_standard_input() {
     write(
         &app,
         "src/echo.co",
-        "using cloth.Console : input, println;\npub fn<int> main() {\n    println(input());\n    return 19;\n}\n",
+        "using Console : input, println;\npub fn<int> main() {\n    println(input());\n    return 19;\n}\n",
     );
     write(&app, "src/other.co", "pub fn<int> main() = 23;\n");
     write(
@@ -743,7 +743,7 @@ fn prebuilt_library_must_match_the_named_argument_interface() {
     write(
         &app,
         "src/main.co",
-        "using Arithmetic : diff;\nusing cloth.Console : println;\n\
+        "using Arithmetic : diff;\nusing Console : println;\n\
          pub fn<void> main() { println(diff(left=43, right=1)); }\n",
     );
     let library = artifact(&mut build(&api));

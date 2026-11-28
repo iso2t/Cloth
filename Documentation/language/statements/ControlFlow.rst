@@ -225,7 +225,7 @@ loop leaves its snapshot intact.
 
 .. code-block:: text
 
-   using cloth.collections.List : List;
+   using Collections : List;
 
    fn<int> sumPresent(List<int?> values) {
        int total = 0;
@@ -244,9 +244,9 @@ references, the copies refer to the same objects.
 
 To allow iteration outside the declaring type, give the collection a
 ``pub operator foreach() -> Snapshot<T>``. The operator takes no
-parameters. Import ``Snapshot`` from ``cloth.collections.Snapshot`` in
+parameters. Import ``Snapshot`` from ``Collections`` in
 the configured standard library. To build a snapshot in traversal order,
-see the `custom collection example <../../../Stdlib/StandardLibrary/src/cloth/collections/README.md#snapshot>`_.
+see the `custom collection example <../../../Tests/Compiler/Driver/Inputs/stdlib-collections.co>`_.
 
 For the loop sources accepted by ``--emit-object``, see the `object-file
 guide <../../compiler/driver/Objects.rst#loop-sources>`_.

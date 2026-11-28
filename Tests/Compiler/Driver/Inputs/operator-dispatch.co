@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using cloth.Console : println;
+using Console : println;
 
 typedef<class> Cell<T>(pub def<T> value, pub def<bool> valid) {
     pub Cell(T seed) : (seed, true) {}

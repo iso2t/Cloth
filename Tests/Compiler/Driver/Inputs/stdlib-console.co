@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using cloth.Console : print, println, input;
+using Console : print, println, input;
 
 typedef<struct> Prompt {
     pub int id;

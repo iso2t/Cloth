@@ -5,7 +5,9 @@ Compiler flags
 
 Use ``cloth --src PATH`` to check a source file. A successful source
 check is silent and returns 0. A compilation error is reported on
-standard error and returns 1.
+standard error and returns 1. If a compile or lexer-only request omits
+``--src``, Cloth reports ``C0017`` and leaves standard output empty.
+A trailing ``--src`` without a path produces ``C0002``.
 
 ``cloth --help`` lists the supported options and their arguments.
 ``cloth --version`` prints ``cloth`` followed by the compiler version.
@@ -29,9 +31,9 @@ for statement boundaries and `Names and visibility
 
 Imports search the entry directory first, then the standard library.
 By default, Cloth finds the library in ``lib/cloth/stdlib`` relative to
-the compiler executable. Use ``--stdlib PATH`` to select a different
-directory containing ``cloth/``, such as ``Stdlib/StandardLibrary/src``
-when developing the library. The selected library also supplies the
+the compiler executable. Use ``--stdlib PATH`` to select the directory
+containing ``Console.co`` and ``Collections.co``, such as
+``Stdlib/StandardLibrary/src`` in the checkout. The selected library also supplies the
 declaration for `collection iteration
 <../language/statements/ControlFlow.rst#collection-iteration>`_.
 

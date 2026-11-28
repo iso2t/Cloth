@@ -8,7 +8,7 @@ This program prints ``1`` and exits with status 7.
 
 .. code-block:: text
 
-   using cloth.Console : println;
+   using Console : println;
 
    pub fn<int> main() {
        println(1);
@@ -28,7 +28,7 @@ Text input and output
 ---------------------
 
 Import the console functions each module uses. For example,
-``using cloth.Console : print, input;`` brings those two functions into
+``using Console : print, input;`` brings those two functions into
 scope. The console functions take positional arguments.
 
 ``print(value)`` writes the value's text. ``println(value)`` also writes a
@@ -171,3 +171,15 @@ For a call on a nullable receiver, see `Member access
 the source signatures. For the forms that generate native code, see
 `Source checks and native code
 <../../compiler/driver/Objects.rst#source-checks-and-native-code>`_.
+
+Encoding and decoding UTF-8
+---------------------------
+
+Use ``using Strings : encodeUtf8, decodeUtf8;`` to import the two functions.
+``encodeUtf8(text)`` returns an ``unsigned int<8>[]`` containing exactly the
+UTF-8 bytes of the string.
+An empty string produces an empty array. An embedded ``\0`` contributes
+one zero byte, so ``encodeUtf8("A\0é")`` returns ``[0x41, 0x00, 0xC3, 0xA9]``.
+``decodeUtf8(bytes)`` returns a ``string?`` and yields ``null`` for malformed
+UTF-8. See the `native round-trip example
+<../../../Tests/Compiler/Driver/utf8-encoding.co>`_.

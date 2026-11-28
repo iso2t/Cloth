@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if x86 && (linux || win32) %{ %cloth --stdlib %stdlib --kind executable --src "%s" --target-bits 32 --emit-object "%t.32.o" %}
+// RUN: %if x86 && (linux || win32) %{ %cloth --stdlib %stdlib --kind executable --src "%s" --target-bits 64 --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+using Strings : encodeUtf8, decodeUtf8;
+
+fn<bool> matches(string text, unsigned int<8>[] expected) {
+    unsigned int<8>[] bytes := encodeUtf8(text);
+    return bytes == expected && decodeUtf8(bytes) == text;
+}
+
+pub fn<int> main() {
+    if (!matches("", [])) return 1;
+    if (!matches("Aé€😀", [0x41, 0xC3, 0xA9, 0xE2, 0x82, 0xAC, 0xF0, 0x9F, 0x98, 0x80])) return 2;
+    if (!matches("x\0é\0A\0y".substring(1, 6), [0, 0xC3, 0xA9, 0, 0x41, 0])) return 3;
+
+    // The adjacent scalars at each width change, followed by U+10FFFF.
+    unsigned int<8>[] boundaries := [
+        0x7F, 0xC2, 0x80,
+        0xDF, 0xBF, 0xE0, 0xA0, 0x80,
+        0xEF, 0xBF, 0xBF, 0xF0, 0x90, 0x80, 0x80,
+        0xF4, 0x8F, 0xBF, 0xBF
+    ];
+    string? text := decodeUtf8(boundaries);
+    if (text == null || !matches(text, boundaries)) return 4;
+    return 42;
+}

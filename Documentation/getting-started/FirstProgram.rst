@@ -29,15 +29,15 @@ Open ``hello/src/main.co`` to see the program Shuttle created.
 
 .. code-block:: text
 
-   using cloth.Console : println;
+   using Console : println;
 
    pub fn main() {
        println("Hello, world!");
    }
 
-``using cloth.Console : println;``
+``using Console : println;``
    ``using`` imports names into this file. Write the module path
-   (``cloth.Console``) before ``:`` and the public names you need
+   (``Console``) before ``:`` and the public names you need
    (``println``) after it. Put imports before declarations and end each
    one with a semicolon.
 
@@ -69,7 +69,7 @@ Read a name and use it in the greeting
 Make three edits in ``hello/src/main.co``. Keep the original ``main``
 declaration for this first run.
 
-``using cloth.Console : println, input;``
+``using Console : println, input;``
    Add ``input`` after ``println``. A comma separates names imported from
    the same module. Both functions are now available inside ``main``.
 
@@ -132,7 +132,7 @@ Compare your edits with the finished file.
 
 .. code-block:: text
 
-   using cloth.Console : println, input;
+   using Console : println, input;
 
    pub fn<isize> main() {
        string name = input("What is your name? ") ?: "";

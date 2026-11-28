@@ -68,7 +68,7 @@ std::string moduleName (std::string_view name, std::string_view option) {
 }
 }
 
-CompilerOptions::CompilerOptions (const int argc, const char *const argv[]) : args(argc) {
+CompilerOptions::CompilerOptions (const int argc, const char *const argv[]) {
 	buildDefaults();
 
 	for (int index = 1; index < argc; ++index) {
@@ -119,10 +119,11 @@ CompilerOptions::CompilerOptions (const int argc, const char *const argv[]) : ar
 		if (i_lexer != 0)
 			throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidCompilationRequest,
 			                           std::format("{} is incompatible with lexer-only mode (-l or -L)", s_emitFlag));
-		if (!p_sourcePath)
-			throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidCompilationRequest, std::format("{} requires --src PATH", s_emitFlag));
-		if (!p_outputPath) p_outputPath.emplace(*p_sourcePath).replace_extension(emitKind == backend::EmitKind::Assembly ? ".s" : ".o");
 	}
+	if (action == DriverAction::Compile && !p_sourcePath)
+		throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidCompilationRequest,
+		                           std::format("{} requires --src PATH", s_emitFlag.empty() ? "compilation" : s_emitFlag));
+	if (!s_emitFlag.empty() && !p_outputPath) p_outputPath.emplace(*p_sourcePath).replace_extension(emitKind == backend::EmitKind::Assembly ? ".s" : ".o");
 	if (p_sourcePath && !i_lexer && standardLibraryRoot.empty()) standardLibraryRoot = compilerExecutable().parent_path() / "lib/cloth/stdlib";
 }
 
@@ -224,10 +225,6 @@ void CompilerOptions::buildDefaults () {
 			                                          if (s_emitFlag.empty()) s_emitFlag = flag;
 		                                          } } });
 	}
-}
-
-bool CompilerOptions::isEmpty () const {
-	return args < 2;
 }
 
 }

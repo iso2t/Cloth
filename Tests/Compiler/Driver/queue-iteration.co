@@ -4,7 +4,7 @@
 // RUN: %cc "%t.o" %runtime -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
-using cloth.collections.Queue : Queue;
+using Collections : Queue;
 
 fn<int> digits(Queue<int> queue) {
     int result = 0;

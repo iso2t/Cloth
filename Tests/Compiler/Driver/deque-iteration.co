@@ -4,7 +4,7 @@
 // RUN: %cc "%t.o" %runtime -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
-using cloth.collections.Deque : Deque;
+using Collections : Deque;
 
 pub fn<int> main() {
     def deque = Deque<int>::new;

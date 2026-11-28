@@ -95,8 +95,8 @@ supplies that member. See the
 `numeric declarations <../../../Stdlib/StandardLibrary/src/cloth/lang/num/Number.co>`_
 and `text and boolean declarations <../../../Stdlib/StandardLibrary/src/cloth/lang/Primitive.co>`_.
 
-Importing names from ``cloth.Console`` loads
-`cloth/Console.co <../../../Stdlib/StandardLibrary/src/cloth/Console.co>`_.
+Importing names from ``Console`` loads
+`Console.co <../../../Stdlib/StandardLibrary/src/Console.co>`_.
 Calls to the imported functions use ordinary lexical lookup. The checker diagnoses an
 unprintable argument at the call site and specializes the generic body
 with the inferred payload type. The console module binds its two I/O

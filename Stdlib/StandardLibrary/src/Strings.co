@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Builtins.rst
+
+pub fn<string?> decodeUtf8(unsigned int<8>[] bytes) = intrinsic "text.utf8.decode";
+
+fn<unsigned int<8>> continuationByte(unsigned int value) = (0x80 + value % 0x40) -> unsigned int<8>;
+
+pub fn<unsigned int<8>[]> encodeUtf8(string text) {
+    unsigned int<8>[] bytes = [];
+    usize count := text::size;
+    bytes.reserve(count);
+    for (def i <- 0..count) {
+        unsigned int scalar := text.charAt(i).toInt() -> unsigned int;
+        if (scalar < 0x80) {
+            bytes.append(scalar -> unsigned int<8>);
+        } else if (scalar < 0x800) {
+            bytes.append((0xC0 + scalar / 0x40) -> unsigned int<8>);
+            bytes.append(continuationByte(scalar));
+        } else if (scalar < 0x10000) {
+            bytes.append((0xE0 + scalar / 0x1000) -> unsigned int<8>);
+            bytes.append(continuationByte(scalar / 0x40));
+            bytes.append(continuationByte(scalar));
+        } else {
+            bytes.append((0xF0 + scalar / 0x40000) -> unsigned int<8>);
+            bytes.append(continuationByte(scalar / 0x1000));
+            bytes.append(continuationByte(scalar / 0x40));
+            bytes.append(continuationByte(scalar));
+        }
+    }
+    return bytes;
+}

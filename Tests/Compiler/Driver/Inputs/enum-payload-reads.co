@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using cloth.Console : println;
+using Console : println;
 
 typedef<struct> Status { pub int<12> code, pub bool ready; }
 typedef<enum> Mode(pub def<int> code = 7, pub def<Status> status = {-3, 0}, pub def<char> label = 'A' -> char) {

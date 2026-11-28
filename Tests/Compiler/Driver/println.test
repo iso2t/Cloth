@@ -7,7 +7,7 @@
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --stdout-line "Hello, world!" --empty-stderr 0 "%t.exe"
 
-# RUN: echo "using cloth.Console : println; pub fn<int> main() { println(-2147483648); println(value()); return 42; }" > "%t.co"
+# RUN: echo "using Console : println; pub fn<int> main() { println(-2147483648); println(value()); return 42; }" > "%t.co"
 # RUN: echo "fn<int> value() { println(0); return 2147483647; }" >> "%t.co"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"

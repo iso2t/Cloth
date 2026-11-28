@@ -31,7 +31,7 @@
 # RUN: %cc "%t.o" -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
-# RUN: echo "using cloth.Console : println; pub fn<int> main () { def unused := identity(42); return 7; }" > "%t.co"
+# RUN: echo "using Console : println; pub fn<int> main () { def unused := identity(42); return 7; }" > "%t.co"
 # RUN: echo "fn<int> identity(int value) {" >> "%t.co"
 # RUN: echo "    println(value);" >> "%t.co"
 # RUN: echo "    return value;" >> "%t.co"

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using cloth.Console : println;
+using Console : println;
 using cloth.lang.num.NumberUtilities : magic;
-using cloth.math.Math : PI, E, TAU;
+using Math : PI, E, TAU;
 
 typedef<struct> Label {
     pub int count;

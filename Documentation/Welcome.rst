@@ -26,7 +26,7 @@ Manuals
 * `Cloth language reference <language/index.rst>`_
 * `Create projects, add modules, and link libraries with Shuttle <../Shuttle/README.rst>`_
 * `Cloth compiler manual <compiler/index.rst>`_
-* `Standard library modules <../Stdlib/README.md>`_
+* `Standard library modules <../Stdlib/README.rst>`_
 
 Contributing
 ------------

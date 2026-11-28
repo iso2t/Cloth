@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using cloth.text.Utf8: decode;
-using cloth.io.fs.File: File, FileError;
-using cloth.collections.OwningList: OwningList;
+using Strings: decode;
+using Files: File, FileError;
+using Collections: OwningList;
 typedef<class> Item;
 fn<string?> decoded(unsigned int<8>[] data) = decode(data);
 fn<string> echo(string text) = decode(text);

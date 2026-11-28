@@ -15,7 +15,7 @@ Getting started
 * `Create, build, and run a project with Shuttle <Shuttle/README.rst>`_
 * `Use the compiler <Documentation/compiler/index.rst>`_
 * `Read the language reference <Documentation/language/index.rst>`_
-* `Browse the standard library <Stdlib/README.md>`_
+* `Browse the standard library <Stdlib/README.rst>`_
 
 Contributing
 ------------

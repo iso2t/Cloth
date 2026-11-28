@@ -7,9 +7,9 @@ import sys
 
 def main():
     compiler, stdlib, consumers = map(Path, sys.argv[1:])
-    entry = stdlib / "cloth" / "Library.co"
+    entry = stdlib / "Library.co"
     sources = [entry] + sorted(
-        path for path in entry.parent.rglob("*")
+        path for path in stdlib.rglob("*")
         if path != entry and path.suffix.lower() in {".co", ".clib"} and path.is_file()
     )
     consumers.mkdir(parents=True, exist_ok=True)

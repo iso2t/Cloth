@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using cloth.Console : println;
+using Console : println;
 
 pub fn<int> main() {
     if (!signedSteps(-2) || !wideSteps(4294967297, 4294967297)) return 1;

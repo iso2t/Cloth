@@ -9,7 +9,7 @@
 
 # A different library method body must reach all four text paths, including plain int println.
 # RUN: mkdir -p "%t.lib/cloth/lang/num"
-# RUN: cat "%S/../../../Stdlib/StandardLibrary/src/cloth/Console.co" > "%t.lib/cloth/Console.co"
+# RUN: cat "%S/../../../Stdlib/StandardLibrary/src/Console.co" > "%t.lib/Console.co"
 # RUN: cat "%S/../../../Stdlib/StandardLibrary/src/cloth/lang/Primitive.co" > "%t.lib/cloth/lang/Primitive.co"
 # RUN: echo 'pub typedef<interface> Number {}' > "%t.lib/cloth/lang/num/Number.co"
 # RUN: echo 'pub typedef<intrinsic "primitive.integer"> Integer : Number {' >> "%t.lib/cloth/lang/num/Number.co"
@@ -18,7 +18,7 @@
 # RUN: echo '    mt<string> toStringRadix(int radix) = intrinsic "integer.to_string_radix";' >> "%t.lib/cloth/lang/num/Number.co"
 # RUN: echo '    pub operator ::str() -> string = #"x{self.toStringRadix(16)}";' >> "%t.lib/cloth/lang/num/Number.co"
 # RUN: echo '}' >> "%t.lib/cloth/lang/num/Number.co"
-# RUN: echo 'using cloth.Console : print, println; pub fn<int> main() { unsigned int<65> n = 18446744073709551615; print(n.next()); println(42); println(#"{n::str} {n}"); println([n]); return 0; }' > "%t.co"
+# RUN: echo 'using Console : print, println; pub fn<int> main() { unsigned int<65> n = 18446744073709551615; print(n.next()); println(42); println(#"{n::str} {n}"); println([n]); return 0; }' > "%t.co"
 # RUN: %cloth --kind executable --stdlib "%t.lib" --src "%t.co" --emit-object "%t.custom.o"
 # RUN: %cc "%t.custom.o" %runtime -o "%t.custom.exe"
 # RUN: %expect_exit --stdout-line "x10000000000000000x2a" --stdout-line "xffffffffffffffff xffffffffffffffff" --stdout-line "[xffffffffffffffff]" --empty-stderr 0 "%t.custom.exe"

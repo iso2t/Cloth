@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using cloth.collections.List : List;
+using Collections : List;
 
 typedef<struct> Row { pub int[2] pair, pub int[]? cells; }
 typedef<struct> Batch { pub Row?[2] fixed, pub Row[] others; }

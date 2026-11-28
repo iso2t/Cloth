@@ -16,7 +16,7 @@
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
-# RUN: echo "using cloth.Console : println; fn<int> put(final int<1> i) { int[2] a = [7, 9]; a[i] = rhs(); return 42; }" > "%t.co"
+# RUN: echo "using Console : println; fn<int> put(final int<1> i) { int[2] a = [7, 9]; a[i] = rhs(); return 42; }" > "%t.co"
 # RUN: echo "fn<int> rhs() { println(99); return 42; }" >> "%t.co"
 # RUN: echo "pub fn<int> main() = put(-1);" >> "%t.co"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit-object "%t.o"

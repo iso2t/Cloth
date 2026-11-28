@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using cloth.io.path.Path : Path, pathOf;
-using cloth.io.fs.File : File, FileError;
-using cloth.text.Utf8 : decodeUtf8;
+using Paths : Path, pathOf;
+using Files : File, FileError;
+using Strings : decodeUtf8;
 
 pub fn<int> main(string[] args) {
     def file = File::new(pathOf(args[0]));

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using cloth.Console : checkLive;
+using Console : checkLive;
 
 // The test writer checks the number of live array allocations at each checkpoint.
 fn<int> scopes(final int mode) {

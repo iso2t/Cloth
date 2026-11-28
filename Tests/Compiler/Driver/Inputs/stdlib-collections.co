@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using cloth.Console : println;
+using Console : println;
 
-using cloth.Library : *;
-using cloth.collections.List : List;
-using cloth.collections.OwningList : OwningList;
-using cloth.collections.Snapshot : Snapshot, emptySnapshot;
-using cloth.collections.Stack : Stack;
-using cloth.collections.Deque : Deque;
-using cloth.collections.Queue : Queue;
+using Library : *;
+using Collections : List, OwningList, Snapshot, emptySnapshot, Stack, Deque, Queue;
 
 typedef<struct> Frozen {
     pub Snapshot<int> entries;

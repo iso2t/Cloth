@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using cloth.collections.List: List;
-using cloth.collections.Deque: Deque;
-using cloth.collections.Queue: Queue;
-using cloth.collections.Stack: Stack;
-using cloth.io.path.Path: Path, pathOf;
-using cloth.io.fs.File: File, FileError;
+using Collections: List, Deque, Queue, Stack;
+using Paths: Path, pathOf;
+using Files: File, FileError;
 
 fn<int> throughCollections() {
     def list = List<int>::new;

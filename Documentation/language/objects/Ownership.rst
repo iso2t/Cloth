@@ -47,7 +47,7 @@ instance stale. See the `linked lifetime examples
 Owning lists
 ------------
 
-Import ``OwningList`` with ``using cloth.collections.OwningList: OwningList;``.
+Import ``OwningList`` with ``using Collections: OwningList;``.
 ``OwningList<Item>::new`` creates an empty list. Appending an object gives
 the list responsibility for deleting it. ``list.get(i)`` and ``list[i]``
 return aliases. A write such as ``list[i].value = 10`` changes the object's
@@ -76,6 +76,6 @@ valid. Deleting ``list`` destroys the remaining entry. See the
    list::delete;
 
 Use ``list.clear()`` to delete the entries in list order and keep the
-empty list available for reuse. See the `OwningList API
-<../../../Stdlib/StandardLibrary/src/cloth/collections/README.md#owninglist>`_ for its element
+empty list available for reuse. See the `OwningList declaration
+<../../../Stdlib/StandardLibrary/src/Collections.co>`_ for its element
 types and operations.

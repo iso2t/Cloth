@@ -371,7 +371,7 @@ when a native caller cannot use it.
 The native collection example updates ``list[0]``,
 visits its snapshot while clearing the list, and exits with status 42.
 See the `collection consumer <../../../Tests/Compiler/Driver/Inputs/stdlib-collections.co>`_
-and the `standard library guide <../../../Stdlib/README.md>`_.
+and the `standard library guide <../../../Stdlib/README.rst>`_.
 
 The frontend also accepts growable arrays with nullable rows.
 A reachable use of this array type can produce an object emission diagnostic.

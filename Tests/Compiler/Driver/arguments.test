@@ -61,6 +61,12 @@
 # RUN: %expect_exit --empty-stdout 1 %cloth -x 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=SHORT --input-file "%t.err"
 # SHORT: [C0001] Error: Unknown option '-x'
+
+# RUN: %expect_exit --empty-stdout --stderr-line "[C0017] Error: compilation requires --src PATH" 1 %cloth
+# RUN: %expect_exit --empty-stdout --stderr-line "[C0017] Error: compilation requires --src PATH" 1 %cloth --kind executable
+# RUN: %expect_exit --empty-stdout --stderr-line "[C0017] Error: compilation requires --src PATH" 1 %cloth --target-bits 32
+# RUN: %expect_exit --empty-stdout --stderr-line "[C0017] Error: compilation requires --src PATH" 1 %cloth -l
+# RUN: %expect_exit --empty-stdout --stderr-line "[C0017] Error: compilation requires --src PATH" 1 %cloth -L
 # RUN: %expect_exit --empty-stdout --stderr-line "[C0002] Error: --src requires a file path" 1 %cloth --src
 
 # RUN: %expect_exit --empty-stdout --stderr-line "[C0002] Error: --module-name requires a library name" 1 %cloth --module-name

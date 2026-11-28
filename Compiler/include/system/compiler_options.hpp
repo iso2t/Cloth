@@ -59,13 +59,10 @@ class CompilerOptions {
 		return i_lexer;
 	}
 
-	[[nodiscard]] bool isEmpty () const;
-
     private:
 	std::vector<CompilerFlag> v_compilerFlags;
 	std::string_view          s_emitFlag;
 	int                       i_lexer = 0;
-	int                       args{};
 };
 
 }

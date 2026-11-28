@@ -11,7 +11,7 @@
 
 # A library can supply the bodies of existing numeric methods and the float formatter.
 # RUN: mkdir -p "%t.lib/cloth/lang/num"
-# RUN: cat "%S/../../../Stdlib/StandardLibrary/src/cloth/Console.co" > "%t.lib/cloth/Console.co"
+# RUN: cat "%S/../../../Stdlib/StandardLibrary/src/Console.co" > "%t.lib/Console.co"
 # RUN: cat "%S/../../../Stdlib/StandardLibrary/src/cloth/lang/Primitive.co" > "%t.lib/cloth/lang/Primitive.co"
 # RUN: echo 'pub typedef<interface> Number {}' > "%t.lib/cloth/lang/num/Number.co"
 # RUN: echo 'pub typedef<intrinsic "primitive.integer"> Integer : Number {' >> "%t.lib/cloth/lang/num/Number.co"
@@ -20,7 +20,7 @@
 # RUN: echo '    pub mt<string> toStringRadix(string text) = text;' >> "%t.lib/cloth/lang/num/Number.co"
 # RUN: echo '}' >> "%t.lib/cloth/lang/num/Number.co"
 # RUN: echo 'pub typedef<intrinsic "primitive.float"> Float : Number { pub mt<Self> abs() = self * 2.0; pub operator ::str() -> string = "float"; }' >> "%t.lib/cloth/lang/num/Number.co"
-# RUN: echo 'using cloth.Console : println; pub fn<int> main() { int<12> i = 3; float<16> h = 3.0; if (i.abs() != 4 || h.abs() != 6.0 || i.toStringRadix("ok") != "ok") return 1; println(h); println(#"{h::str} {h}"); println([h]); return 0; }' > "%t.co"
+# RUN: echo 'using Console : println; pub fn<int> main() { int<12> i = 3; float<16> h = 3.0; if (i.abs() != 4 || h.abs() != 6.0 || i.toStringRadix("ok") != "ok") return 1; println(h); println(#"{h::str} {h}"); println([h]); return 0; }' > "%t.co"
 # RUN: %cloth --kind executable --stdlib "%t.lib" --src "%t.co" --emit-object "%t.custom.o"
 # RUN: %cc "%t.custom.o" %runtime -o "%t.custom.exe"
 # RUN: %expect_exit --stdout-line "float" --stdout-line "float float" --stdout-line "[float]" --empty-stderr 0 "%t.custom.exe"

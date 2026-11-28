@@ -23,7 +23,7 @@ using Code = cde::DiagnosticCode;
 const std::filesystem::path P_SEMANTIC = std::filesystem::path(__FILE__).parent_path().parent_path();
 const std::filesystem::path P_STDLIB   = (P_SEMANTIC / "../../../Stdlib/StandardLibrary/src").lexically_normal();
 
-const std::string S_DECLARATIONS = R"(using cloth.collections.OwningList: OwningList;
+const std::string S_DECLARATIONS = R"(using Collections: OwningList;
 fn opaque(OwningList<Object> list) { list.removeAt(0); }
 fn<int> releaseOne(OwningList<Object> list) { list.removeAt(0); return 0; }
 typedef<class> ReleasingConstructor(int tag) {

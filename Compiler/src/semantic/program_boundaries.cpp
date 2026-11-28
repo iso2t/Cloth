@@ -34,10 +34,10 @@ struct IntrinsicSite {
 	std::optional<PrimitiveFamily> family    = {};
 };
 
-constexpr IntrinsicSite UTF8{ .path = "cloth/text/Utf8.co", .owner = {} };
+constexpr IntrinsicSite UTF8{ .path = "Strings.co", .owner = {} };
 constexpr IntrinsicSite CONSOLE{ .path = CONSOLE_MODULE, .owner = {} };
-constexpr IntrinsicSite FILE_IO{ .path = "cloth/io/fs/File.co", .owner = "File" };
-constexpr IntrinsicSite OWNERSHIP{ .path = "cloth/collections/OwningList.co", .owner = "OwningList", .ownership = true };
+constexpr IntrinsicSite FILE_IO{ .path = "Files.co", .owner = "File" };
+constexpr IntrinsicSite OWNERSHIP{ .path = COLLECTIONS_MODULE, .owner = "OwningList", .ownership = true };
 constexpr IntrinsicSite INTEGER{ .path = NUMERIC_MODULE, .owner = "Integer", .family = PrimitiveFamily::Integer };
 constexpr IntrinsicSite FLOAT{ .path = NUMERIC_MODULE, .owner = "Float", .family = PrimitiveFamily::Float };
 constexpr IntrinsicSite NUMERIC{ .path = NUMERIC_MODULE, .owner = {} };

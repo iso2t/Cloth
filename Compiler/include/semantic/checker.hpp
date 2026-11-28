@@ -25,10 +25,11 @@
 
 namespace cloth::semantic {
 
-inline constexpr std::string_view NUMERIC_MODULE = "cloth/lang/num/Number.co";
-inline constexpr std::string_view PRIMITIVE_MODULE = "cloth/lang/Primitive.co";
-inline constexpr std::string_view PRELUDE_MODULE   = "cloth/lang/Prelude.co";
-inline constexpr std::string_view CONSOLE_MODULE   = "cloth/Console.co";
+inline constexpr std::string_view NUMERIC_MODULE     = "cloth/lang/num/Number.co";
+inline constexpr std::string_view PRIMITIVE_MODULE   = "cloth/lang/Primitive.co";
+inline constexpr std::string_view PRELUDE_MODULE     = "cloth/lang/Prelude.co";
+inline constexpr std::string_view CONSOLE_MODULE     = "Console.co";
+inline constexpr std::string_view COLLECTIONS_MODULE = "Collections.co";
 
 // Built-in providers are selected by identifier after the provider-access operator.
 namespace provider {

@@ -41,7 +41,7 @@ void expectPrimitiveError (const std::string &source, Code code, const std::file
 }
 
 CheckedProgram checkConsoleSource (const std::string &source) {
-	return checkPrimitiveSource("using cloth.Console : print, println, input;\n" + source);
+	return checkPrimitiveSource("using Console : print, println, input;\n" + source);
 }
 
 void expectConsoleError (const std::string &source, Code code, std::string_view message = {}, std::string_view operand = {}) {
@@ -109,7 +109,7 @@ fn<string> format(char c) = c::str;
 
 TEST (BuiltinCalls, ConsoleCallsBindLibraryOverloadsAndLocalFunctionsStillTakePrecedence) {
 	const CheckedProgram program = checkPrimitiveSource(R"(
-using cloth.Console : println, input;
+using Console : println, input;
 fn<int> print(int n) = n;
 fn<int> local() = print(n = 3);
 fn show(char? value) = println(value);
@@ -150,7 +150,7 @@ TEST (BuiltinCalls, ConsoleNamesRequireAnImportInTheCallingModule) {
 		unknown("fn f() { println(); }", library, "println");
 		unknown("fn f() { input(); }", library, "input");
 	}
-	unknown("using cloth.Console : print; fn f() { println(); }", STANDARD_LIBRARY, "println");
+	unknown("using Console : print; fn f() { println(); }", STANDARD_LIBRARY, "println");
 }
 
 TEST (BuiltinCalls, PrimitiveMethodsRequireTheirLibraryDeclarations) {
