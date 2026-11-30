@@ -21,12 +21,35 @@ pub fn<int> main(string[] args) {
     if (error != null || data == null || decodeUtf8(data) != null) return 7;
     data, error = file.read(1);
     if (error != null || data == null || data::size != 0 || decodeUtf8(data) != "") return 8;
+    def alias = file;
+    if (file.seek(1) != null) return 9;
+    data, error = alias.read(1);
+    if (error != null || data == null || data::size != 1 || data[0] != 0xa9) return 10;
+    if (file.seek(-1) != FileError.SeekFailed) return 11;
+    if (file.seek(0x100000000) != null) return 12;
+    data, error = file.read(1);
+    if (error != null || data == null || data::size != 0) return 13;
+    if (file.close() != null) return 14;
+    if (alias.close() != FileError.NotOpen) return 15;
+    if (file.seek(0) != FileError.NotOpen) return 16;
+    data, error = file.read(1);
+    if (data != null || error != FileError.NotOpen) return 17;
+    if (file.open() != null) return 18;
+    data, error = alias.read(1);
+    if (error != null || data == null || data::size != 1 || data[0] != 0xc3) return 19;
+    if (file.close() != null) return 20;
     file::delete;
     def absent = File::new(args[1]);
-    if (absent.open() != FileError.NotFound) return 9;
+    if (absent.open() != FileError.NotFound) return 21;
     absent::delete;
     def invalid = File::new("a\0b");
-    if (invalid.open() != FileError.InvalidPath) return 10;
+    if (invalid.open() != FileError.InvalidPath) return 22;
     invalid::delete;
+    if (args::size == 3) {
+        def pipe = File::new(args[2]);
+        if (pipe.open() != null) return 23;
+        if (pipe.seek(1) != FileError.SeekFailed) return 24;
+        pipe::delete;
+    }
     return 42;
 }

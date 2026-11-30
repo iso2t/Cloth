@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Strings : parse;
+
+fn<int?> decimal(string text) = parse(text);
+fn<bool> isAnswer(int? value) = value == 42;
+fn<int> orZero(string text) = parse(text) ?: 0;
+
+pub fn<int> main() {
+    int? answer = parse("+0042");
+    if (answer != 42 || !isAnswer(parse("42")) || orZero("42") != 42 || orZero("bad") != 0) return 1;
+    if (decimal("-0") != 0 || parse<int>("0") != 0) return 2;
+    if (decimal("2147483647") != int::max || decimal("-2147483648") != int::min) return 3;
+    if (decimal("2147483648") != null || decimal("-2147483649") != null) return 4;
+    string[] malformed = ["", "+", "-", " 42", "42 ", "4x", "4\0", "٤٢", "1_0", "0x10"];
+    for (def text <- malformed) {
+        if (decimal(text) != null) return 5;
+    }
+    int<8>? small = parse("-128");
+    if (small != int<8>::min || parse<int<8>>("127") != int<8>::max) return 6;
+    if (parse<int<8>>("-129") != null || parse<int<8>>("128") != null) return 7;
+    if (parse<int<1>>("-1") != int<1>::min || parse<int<1>>("+1") != null || parse<int<1>>("2") != null) return 8;
+    int<129>? wide = parse("-340282366920938463463374607431768211456");
+    if (wide != int<129>::min || parse<int<129>>("340282366920938463463374607431768211455") != int<129>::max) return 9;
+    if (parse<int<129>>("340282366920938463463374607431768211456") != null) return 10;
+    isize? native = parse("2147483648");
+    if (isize::type::width == 32 && native != null) return 11;
+    if (isize::type::width == 64 && (native == null || (native -> int<64>) != 2147483648)) return 12;
+    return 0;
+}

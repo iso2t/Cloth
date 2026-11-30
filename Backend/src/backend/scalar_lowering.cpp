@@ -497,6 +497,8 @@ LLVMValueRef ScalarLowering::binary (cloth::Operator op, LLVMValueRef left, LLVM
 	}
 	const bool b_unsigned = operandType.unsignedInteger();
 	switch (op) {
+	case cloth::OAmpersand:
+		return LLVMBuildAnd(ir_builder, left, right, "");
 	case cloth::OPlus:
 		return LLVMBuildAdd(ir_builder, left, right, "");
 	case cloth::OMinus:

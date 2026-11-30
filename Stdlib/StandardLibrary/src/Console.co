@@ -1,20 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+pub typedef<enum> ConsoleStream { pub Stdout, pub Stderr; }
+
 fn writeText(string text) = intrinsic "console.write";
+fn writeErrorText(string text) = intrinsic "console.write_error";
 fn<string?> readLine(string prompt) = intrinsic "console.read_line";
+
+fn writeTo(string text, ConsoleStream stream) {
+    if (stream == ConsoleStream.Stderr) writeErrorText(text);
+    else writeText(text);
+}
 
 // Interpolation can use a type's private ::str provider across module boundaries.
 fn<string> textOf<T>(T? value) = if (value == null) "" else #"{value}";
 
 pub {
-    fn print<T = string>(T? value) = writeText(textOf<T>(value));
+    fn print<T = string>(T? value) = print<T>(value, ConsoleStream.Stdout);
+    fn print<T = string>(T? value, ConsoleStream stream) = writeTo(textOf<T>(value), stream);
 
-    fn println() = writeText("\n");
+    fn println() = println(ConsoleStream.Stdout);
+    fn println(ConsoleStream stream) = writeTo("\n", stream);
+    fn println<T = string>(T? value) = println<T>(value, ConsoleStream.Stdout);
+    fn println<T = string>(T? value, ConsoleStream stream) = writeTo(if (value == null) "\n" else #"{value}\n", stream);
 
-    fn println<T = string>(T? value) {
-        if (value == null) println();
-        else writeText(#"{value}\n");
-    }
+    fn eprint<T = string>(T? value) = print<T>(value, ConsoleStream.Stderr);
+    fn eprintln() = println(ConsoleStream.Stderr);
+    fn eprintln<T = string>(T? value) = println<T>(value, ConsoleStream.Stderr);
 
     fn<string?> input<T = string>(T? prompt) = readLine(textOf<T>(prompt));
     fn<string?> input() = readLine("");

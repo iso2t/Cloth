@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Paths: Path, pathOf;
+using Files: File, FileMode, FileError;
+
+pub fn<int> main(string[] args) {
+    Path base = pathOf("assets");
+    Path image = base.join("logo.png");
+    if (image.spelling != "assets/logo.png" || base.spelling != "assets") return 1;
+    if (pathOf("assets/").join("logo.png").spelling != image.spelling) return 2;
+    if (pathOf("").join("logo.png").spelling != "logo.png") return 3;
+    if (base.join("").spelling != "assets" || pathOf("").join("").spelling != "") return 4;
+    if (pathOf("/").join("icons").join("logo.png").spelling != "/icons/logo.png") return 5;
+    if (base.join("/icons/logo.png").spelling != "/icons/logo.png") return 6;
+    if (base.join("../icons/./logo.png").spelling != "assets/../icons/./logo.png") return 7;
+
+    def file = File::new(pathOf(args[0]).join("café.bin"));
+    unsigned int<8>[] bytes = [0x41, 0x00, 0xff];
+    if (file.open(FileMode.Write) != null || file.write(bytes) != null) return 8;
+    if (file.close() != null || file.open() != null) return 9;
+    unsigned int<8>[]? data, FileError? error = file.read(4);
+    if (error != null || data == null || data != bytes) return 10;
+    if (file.close() != null) return 11;
+    file::delete;
+    return 42;
+}

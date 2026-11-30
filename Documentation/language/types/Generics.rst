@@ -35,8 +35,15 @@ A call can infer type arguments from its supplied values, including the
 element type of an array or the arguments of an implemented interface.
 Typed arguments establish a type before an untyped numeric literal is
 checked against it. A lone ``null`` or empty array supplies too little
-information to infer its payload or element type. A destination type
-alone cannot infer a class argument for a parameterless constructor.
+information to infer its payload or element type.
+
+For a function or method call, a typed binding, assignment, return, or
+function argument can fill in a type parameter that the call's inputs
+leave open. For example, the standard library's ``parse`` returns ``T?``.
+In ``int<8>? count = parse(text);``, the destination supplies ``T = int<8>``.
+When the call has no expected result type, write ``parse<int<8>>(text)``.
+A destination type alone cannot infer a class argument for a parameterless
+constructor.
 
 Write ``twice<int<8>>(1)`` to choose a type explicitly. Keep the opening
 angle bracket next to the name and the closing one next to the call's
@@ -71,10 +78,29 @@ When a generic body calls a constructor through its bound, argument names
 and omitted defaults come from the bound. The selected concrete constructor
 receives those values even if its own parameters have different names or defaults.
 
+Write ``T: operator ==`` when the body compares two values of type ``T``.
+For example, ``same(7, 7)`` and ``same("a", "b")`` use integer and string
+equality, respectively.
+
+.. code-block:: text
+
+   fn<bool> same<T: operator ==>(T a, T b) = a == b;
+
+A struct satisfies the bound with an unambiguous public ``==`` that accepts
+another value of its type. Nullable and array arguments use the equality
+of their payloads and elements. A generic caller can forward its own
+equality-bound parameter. An argument that cannot supply equality gets
+``C3135`` at the use of the generic. The standard library uses this bound
+for `Set membership and Map key lookup <../../../Stdlib/README.rst>`_.
+
 The standard library's ``Number`` admits signed and unsigned integers,
 ``isize``, ``usize``, and floating-point types. A class can explicitly implement
 it and supply operators. ``twice<bool>(true)`` fails the bound with ``C3135``.
 A separate interface also named ``Number`` has ordinary interface rules.
+
+Use ``T: int<_>`` for arithmetic that requires a signed integer. It accepts
+``int``, ``int<N>`` at any supported width, and the target-sized ``isize``.
+Within the function, ``T::min`` and ``T::max`` describe the chosen type.
 
 Nullable and array bounds describe the whole type argument. With
 ``T: Number?``, ``int?`` qualifies and ``int`` does not. Inside the body,

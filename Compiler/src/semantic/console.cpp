@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 #include <format>
+#include <span>
 
 #include <ast/decl/declarations.hpp>
 #include <ast/expr/expressions.hpp>
@@ -9,8 +10,10 @@
 
 namespace cloth::semantic {
 bool Analyzer::consoleOverload (const Symbol &symbol) const {
-	const auto &name = symbol.name.getNameKey();
-	if (symbol.kind != SymbolKind::Function || symbol.visibility != Visibility::Public || (name != "print" && name != "println" && name != "input"))
+	const auto &name       = symbol.name.getNameKey();
+	const bool  printValue = name == "print" || name == "eprint";
+	if (symbol.kind != SymbolKind::Function || symbol.visibility != Visibility::Public ||
+	    (!printValue && name != "println" && name != "eprintln" && name != "input"))
 		return false;
 	const auto &decl  = declarations.at(&symbol);
 	const auto  paths = m_libraryPaths.find(decl.file);
@@ -19,10 +22,17 @@ bool Analyzer::consoleOverload (const Symbol &symbol) const {
 		if (decl.returns.size() != 1 || !decl.returns.front().nullable() || decl.returns.front().element() != ResolvedType(KString)) return false;
 	} else if (!decl.returns.empty())
 		return false;
+	std::span<const ResolvedType> values = decl.parameters;
+	if ((name == "print" || name == "println") && !values.empty()) {
+		const auto &stream = values.back();
+		if (stream.name == "ConsoleStream" && stream.enumeration() && declarations.at(stream.declaration).file == decl.file &&
+		    !callable(symbol)->parameters.back().isOptional())
+			values = values.first(values.size() - 1);
+	}
 	const auto *typeParams = typeParameters(symbol);
-	if (decl.parameters.empty()) return !typeParams && name != "print";
-	if (!typeParams || typeParams->parameters.size() != 1 || decl.parameters.size() != 1) return false;
-	const auto &parameter = decl.parameters.front();
+	if (values.empty()) return !typeParams && !printValue;
+	if (!typeParams || typeParams->parameters.size() != 1 || values.size() != 1) return false;
+	const auto &parameter = values.front();
 	return parameter.nullable() && parameter.suffixes.size() == 1 && parameter.parameter == &typeParams->parameters.front() &&
 	       !callable(symbol)->parameters.front().isOptional();
 }

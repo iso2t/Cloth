@@ -44,6 +44,7 @@ struct ModuleFunctions {
 	const cloth::Symbol          *field (const cloth::Token *declaration) const;
 	LLVMTypeRef  resultType (ResultView results);
 	LLVMTypeRef                   functionType (const cloth::Symbol &symbol, const cloth::GenericInstance *instance, std::optional<std::size_t> index = {});
+	LLVMTypeRef functionType (ResultView parameters, ResultView results, const cloth::TokenSpan &use, std::optional<LLVMTypeRef> receiver = {});
 	const cloth::ResultTypes     &arguments (const cloth::GenericInstance *instance) const;
 	LLVMValueRef                  declareMember (const cloth::MethodRef &body, const cloth::ResultTypes &arguments = {});
 	const cloth::DeclarationInfo &signature (const cloth::Symbol &symbol, const cloth::GenericInstance *instance) const;

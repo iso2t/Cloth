@@ -78,6 +78,17 @@
 # SITE: [C3136] Error: Invalid compiler binding 'text.utf8.decode': requires the registered declaration in Strings.co
 # SITE: Other.co:3:
 
+# RUN: echo "using Math: sin;" > "%t/user.co"
+# RUN: echo 'pub fn<float<64>> sin(float<32> x) = intrinsic "math.sin";' > "%t/library/Math.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=MATH-WIDTH --input-file "%t.err"
+# MATH-WIDTH: [C3136] Error: Invalid compiler binding 'math.sin': expected parameters (float<64>) and results (float<64>)
+# RUN: echo "using Math: atan2;" > "%t/user.co"
+# RUN: echo 'pub fn<float<64>> atan2(float<64> y) = intrinsic "math.atan2";' > "%t/library/Math.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=MATH-ARITY --input-file "%t.err"
+# MATH-ARITY: [C3136] Error: Invalid compiler binding 'math.atan2': expected parameters (float<64>, float<64>) and results (float<64>)
+
 # RUN: echo "using Strings: decode;" > "%t/user.co"
 # RUN: echo 'pub fn decode() = intrinsic "unknown.operation";' > "%t/library/Strings.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
@@ -139,6 +150,17 @@
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CONCRETE --input-file "%t.err"
 
+# RUN: echo 'pub fn<bool?> directory(string spelling) = intrinsic "io.path.directory_status";' > "%t/library/Paths.co"
+# RUN: echo "using Paths: directory;" > "%t/user.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PATH-STATUS --input-file "%t.err"
+# PATH-STATUS: [C3136] Error: Invalid compiler binding 'io.path.directory_status': expected parameters (string) and results (int)
+
+# RUN: echo 'pub fn<string[]> directory(string spelling) = intrinsic "io.path.read_directory";' > "%t/library/Paths.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PATH-ENTRIES --input-file "%t.err"
+# PATH-ENTRIES: [C3136] Error: Invalid compiler binding 'io.path.read_directory': expected parameters (string) and results (string[]?)
+
 # RUN: echo "using Files: File;" > "%t/user.co"
 # RUN: echo 'pub typedef<enum> FileError { NotFound; }' > "%t/library/Files.co"
 # RUN: echo 'pub final typedef<class> File { mt<FileError?> open(string path) = intrinsic "io.file.open"; }' >> "%t/library/Files.co"
@@ -158,6 +180,32 @@
 # RUN: %filecheck "%s" --check-prefix=READ --input-file "%t.err"
 # READ: [C3136] Error:
 # READ-SAME: expected parameters (usize) and results (unsigned int<8>[]?, FileError?)
+
+# RUN: cat "%t/library/Errors.co" > "%t/library/Files.co"
+# RUN: echo 'pub final typedef<class> File { mt<FileError?> close(usize limit) = intrinsic "io.file.close"; }' >> "%t/library/Files.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CLOSE --input-file "%t.err"
+# CLOSE: [C3136] Error: Invalid compiler binding 'io.file.close': expected parameters () and results (FileError?)
+
+# RUN: cat "%t/library/Errors.co" > "%t/library/Files.co"
+# RUN: echo 'pub final typedef<class> File { mt<FileError?> seek(int<64> offset) = intrinsic "io.file.seek"; }' >> "%t/library/Files.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CASES --input-file "%t.err"
+# RUN: echo 'pub typedef<enum> FileError { InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed, SeekFailed; }' > "%t/library/Files.co"
+# RUN: echo 'pub final typedef<class> File { mt<FileError?> seek(usize offset) = intrinsic "io.file.seek"; }' >> "%t/library/Files.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=SEEK --input-file "%t.err"
+# SEEK: [C3136] Error: Invalid compiler binding 'io.file.seek': expected parameters (int<64>) and results (FileError?)
+
+# RUN: echo 'pub typedef<enum> FileError { InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed, SeekFailed; }' > "%t/library/Files.co"
+# RUN: echo 'pub final typedef<class> File { mt<FileError?> write(unsigned int<8>[] bytes) = intrinsic "io.file.write"; }' >> "%t/library/Files.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CASES --input-file "%t.err"
+# RUN: echo 'pub typedef<enum> FileError { InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed, SeekFailed, WriteFailed; }' > "%t/library/Files.co"
+# RUN: echo 'pub final typedef<class> File { mt<FileError?> write(int[] bytes) = intrinsic "io.file.write"; }' >> "%t/library/Files.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=FILE-WRITE --input-file "%t.err"
+# FILE-WRITE: [C3136] Error: Invalid compiler binding 'io.file.write': expected parameters (unsigned int<8>[]) and results (FileError?)
 
 # RUN: echo "using Files: Container;" > "%t/user.co"
 # RUN: echo 'pub typedef<class> Container { final typedef<class> File { mt<FileError?> open(string path) = intrinsic "io.file.open"; } }' > "%t/library/Files.co"
@@ -182,3 +230,7 @@
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.console" --src "%t.console/client.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=WRITE-TEXT --input-file "%t.err"
 # WRITE-TEXT: [C3136] Error: Invalid compiler binding 'console.write': expected parameters (string) and results ()
+# RUN: echo 'fn write(string? text) = intrinsic "console.write_error";' > "%t.console/Console.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.console" --src "%t.console/client.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=WRITE-ERROR --input-file "%t.err"
+# WRITE-ERROR: [C3136] Error: Invalid compiler binding 'console.write_error': expected parameters (string) and results ()

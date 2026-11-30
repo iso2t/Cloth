@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: x86 && (linux || win32)
+// RUN: %cloth --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o"
+// RUN: %cloth --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o"
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+fn<int> masked(int a, int b) { a & b; return a&b; }
+fn<int> afterCast(int<8> n, int mask) = n -> int & mask;
+fn<T> signedMask<T: int<_>>(T bits, T mask) = bits & mask;
+fn<unsigned int<8>> unsignedMask(unsigned int<8> bits) = bits & 170;
+
+typedef<struct> Flags {
+    pub int bits;
+    pub operator<int> &() = bits;
+}
+
+typedef<class> Trace(pub def<int> order) {
+    pub Trace() : (0) {}
+    pub mt<int> mark(int digit, int value) {
+        order = order * 10 + digit;
+        return value;
+    }
+}
+
+pub fn<int> main() {
+    if (masked(46, 43) != 42 || afterCast(-1, 256) != 256) return 1;
+    if (signedMask<int<8>>(-2, -7) != -8 || unsignedMask(255) != 170) return 2;
+    unsigned int<97> high = 79228162514264337593543950336;
+    if (((high + 46) & (high + 43)) != high + 42) return 3;
+    if ((usize::max & 42) != 42 || signedMask<isize>(isize::min, -1) != isize::min) return 4;
+    Flags flags = {46};
+    if ((flags & 43) != 42 || (43 & flags) != 42) return 5;
+    def trace = Trace::new;
+    trace.mark(1, 0) & trace.mark(2, 42);
+    int order = trace.order;
+    trace::delete;
+    if (order != 12) return 6;
+    return 46 & 43;
+}

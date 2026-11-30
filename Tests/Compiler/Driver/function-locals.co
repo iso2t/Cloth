@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: x86 && (linux || win32)
+// RUN: %cloth --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o"
+// RUN: %cloth --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o"
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+fn<int> addOne(int n) = n + 1;
+fn<int> twice(int amount) = amount * 2;
+fn<int, int> neighbors(int n) = n - 1, n + 1;
+fn visit() {}
+fn<int> answer() = 42;
+fn<T> identity<T>(T value) = value;
+fn<int?> maybe(int? value) = value;
+fn<int<8>> narrow(int<8> n, opt<int<8>> step ?: 1) = n + step;
+fn<int[]> changed(int[] row) {
+    row[0] = 42;
+    return row;
+}
+
+fn<bool> choose(bool first) {
+    def callback = if (first) addOne else twice;
+    def saved := callback;
+    callback = twice;
+    return saved(5) == (if (first) 6 else 10) && callback(5) == 10;
+}
+
+pub fn<int> main() {
+    if (!choose(true) || !choose(false)) return 1;
+    def target = addOne;
+    int first = target(if (true) { target = twice; 41; } else 0);
+    if (first != 42 || target(21) != 42) return 2;
+
+    def pair = neighbors;
+    int low, int high = pair(41);
+    if (low != 40 || high != 42) return 3;
+    def action = visit;
+    action();
+    def zeroArgs = answer;
+    def small = narrow;
+    if (zeroArgs() != 42 || small(41, 1) != 42) return 4;
+    def passed = identity(addOne);
+    def optional = maybe;
+    if (passed(41) != 42 || optional(null) != null || optional(42) != 42) return 5;
+
+    int[] source = [7];
+    def edit = changed;
+    int[] copy = edit(source);
+    if (source[0] != 7 || copy[0] != 42) return 6;
+
+    def callback = addOne;
+    return callback(41);
+}

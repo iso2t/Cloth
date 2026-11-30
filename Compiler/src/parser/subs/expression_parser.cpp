@@ -87,6 +87,7 @@ const std::unordered_map<Operator, ExpressionParser::OperatorPrecedence> Express
 	{ OElvis, { .precedence = 0, .associativity = RIGHT } },
 	{ OOr, { .precedence = 1 } },
 	{ OAnd, { .precedence = 2 } },
+	{ OAmpersand, { .precedence = 4 } },
 	{ OEqual, { .precedence = 5 } },
 	{ ONotEqual, { .precedence = 5 } },
 	{ OIdentity, { .precedence = 5 } },

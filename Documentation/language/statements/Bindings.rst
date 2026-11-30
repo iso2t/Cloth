@@ -5,7 +5,9 @@ Local bindings and assignment
 
 Write a type before a local name, or use ``def`` to infer it from the
 initializer. Use ``=`` for a mutable binding and ``:=`` for an immutable
-one. The following program returns 42 because ``saved`` keeps the value
+one. A function name also works as an initializer. See
+`Storing a named function <../expressions/Calls.rst#storing-a-named-function>`_.
+The following program returns 42 because ``saved`` keeps the value
 it had when it was bound. See the `local assignment examples
 <../../../Tests/Compiler/Driver/mutable-locals.test>`_.
 

@@ -94,6 +94,13 @@ std::vector<TypeParameterBound> TypeParser::parseBounds () {
 			std::vector<ParameterDeclaration> v_parameters = p_parser.p_functionParser.parseParameters();
 			const TokenSpan                   ts_span      = TokenSpan::spanThrough(t_keyword.getSpan(), p_parser.previous().getSpan());
 			v_bounds.push_back({ ConstructorBound{ ConstructorGuaranteeDeclaration(t_keyword, std::move(v_parameters), ts_span) } });
+		} else if (p_parser.atKeyword(KOperator)) {
+			const Token keyword = p_parser.advance();
+			v_bounds.push_back({ EqualityBound{ .keyword = keyword, .operation = p_parser.expect(OEqual) } });
+		} else if (p_parser.atKeyword(KInteger) && at(OLess, 1) && at(OUnderscore, 2)) {
+			const Token name = p_parser.advance();
+			p_parser.p_delimitedParser.angles([this] { return p_parser.expect(OUnderscore); });
+			v_bounds.push_back({ SignedIntegerBound{ TokenSpan::spanThrough(name.getSpan(), p_parser.previous().getSpan()) } });
 		} else {
 			v_bounds.push_back({ parse(/*inCast=*/false, /*allowArrays=*/true) });
 		}

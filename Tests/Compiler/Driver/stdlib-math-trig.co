@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: x86 && (linux || win32)
+// RUN: %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o"
+// RUN: %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o"
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+
+using Math : PI, sin, cos, tan, asin, acos, atan, atan2;
+
+fn<bool> near(float<64> actual, float<64> expected) = (actual - expected).abs() <= 0.000000000000001;
+fn<bool> isNaN(float<64> value) = value != value;
+fn<bool> sameZero(float<64> actual, float<64> expected) = actual == 0.0 && 1.0 / actual == 1.0 / expected;
+
+pub fn<int> main() {
+    float<64> halfPi := PI() / 2.0;
+    float<64> quarterPi := PI() / 4.0;
+    if (!near(sin(PI() / 6.0), 0.5) || !near(cos(PI() / 3.0), 0.5) || !near(tan(-quarterPi), -1.0)) return 1;
+    float<64> large := 100000000000000000000.0;
+    if (!near(sin(large), -0.6452512852657808) || !near(cos(large), 0.7639704044417283)
+        || !near(tan(large), -0.8446024630198843)) return 2;
+
+    if (!near(asin(0.5), PI() / 6.0) || !near(acos(0.5), PI() / 3.0) || !near(atan(-1.0), -quarterPi)) return 3;
+    if (asin(-1.0) != -halfPi || asin(1.0) != halfPi || acos(-1.0) != PI() || !sameZero(acos(1.0), 0.0)) return 4;
+    if (!near(acos(0.9999999925494194), 0.00012207031257579123)
+        || !near(asin(-0.9999999999999999), -1.5707963118937354)) return 5;
+    float<64> outside := 1.0000000000000002;
+    if (!isNaN(asin(outside)) || !isNaN(asin(-outside)) || !isNaN(acos(outside)) || !isNaN(acos(-outside))) return 6;
+
+    if (!near(atan2(3.0, 4.0), 0.6435011087932844) || !near(atan2(1.0, -1.0), 3.0 * quarterPi)) return 7;
+    if (!near(atan2(-1.0, -1.0), -3.0 * quarterPi) || !near(atan2(-1.0, 1.0), -quarterPi)) return 8;
+    float<64> zero := 0.0;
+    if (!sameZero(sin(-zero), -zero) || !sameZero(tan(-zero), -zero)
+        || !sameZero(asin(-zero), -zero) || !sameZero(atan(-zero), -zero)) return 9;
+    if (!sameZero(sin(zero), zero) || !sameZero(tan(zero), zero)
+        || !sameZero(asin(zero), zero) || !sameZero(atan(zero), zero)) return 10;
+    if (cos(-zero) != 1.0 || acos(-zero) != halfPi) return 11;
+    if (atan2(zero, -1.0) != PI() || atan2(-zero, -1.0) != -PI()) return 12;
+    if (!sameZero(atan2(zero, 1.0), zero) || !sameZero(atan2(-zero, 1.0), -zero)) return 13;
+    if (atan2(zero, -zero) != PI() || atan2(-zero, -zero) != -PI() || !sameZero(atan2(-zero, zero), -zero)) return 14;
+    if (atan2(1.0, zero) != halfPi || atan2(-1.0, zero) != -halfPi) return 15;
+
+    float<64> infinity := 1.0 / zero;
+    if (!isNaN(sin(infinity)) || !isNaN(cos(infinity)) || !isNaN(tan(infinity))) return 16;
+    if (!isNaN(sin(-infinity)) || !isNaN(cos(-infinity)) || !isNaN(tan(-infinity))) return 17;
+    if (!isNaN(asin(infinity)) || !isNaN(acos(-infinity)) || atan(infinity) != halfPi || atan(-infinity) != -halfPi) return 18;
+    if (!near(atan2(infinity, infinity), quarterPi) || !near(atan2(-infinity, -infinity), -3.0 * quarterPi)) return 19;
+    if (!sameZero(atan2(-1.0, infinity), -zero) || atan2(1.0, -infinity) != PI()) return 20;
+    float<64> nan := zero / zero;
+    if (!isNaN(sin(nan)) || !isNaN(cos(nan)) || !isNaN(tan(nan))) return 21;
+    if (!isNaN(asin(nan)) || !isNaN(acos(nan)) || !isNaN(atan(nan))
+        || !isNaN(atan2(nan, 1.0)) || !isNaN(atan2(1.0, nan))) return 22;
+    return 0;
+}

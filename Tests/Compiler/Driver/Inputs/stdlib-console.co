@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Console : print, println, input;
+using Console : ConsoleStream, print, println, eprint, eprintln, input;
 
 typedef<struct> Prompt {
     pub int id;
@@ -13,7 +13,29 @@ typedef<struct> Prompt {
 fn<string?> ask<T>(T prompt) = input(prompt);
 fn<string> format<T>(T? value) = if (value == null) "" else value::str;
 
-pub fn<int> main() {
+fn report(string text, ConsoleStream stream) {
+    print(text, stream);
+    println("!", stream);
+    println(stream);
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size == 1 && args[0] == "warning") {
+        eprint("warn");
+        eprintln("ing");
+        return 0;
+    }
+    if (args::size == 1 && args[0] == "streams") {
+        print("default");
+        println("-out");
+        report("selected-err", ConsoleStream.Stderr);
+        report("selected-out", ConsoleStream.Stdout);
+        eprint("short");
+        eprintln("-err");
+        eprintln();
+        println("default-again");
+        return 0;
+    }
     string? absent = null;
     print(null);
     println(absent);

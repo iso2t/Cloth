@@ -29,6 +29,33 @@ Write ``final int value`` to prevent reassignment of that parameter.
 For a type parameter or an explicit type argument, see `Generic types
 and functions <../types/Generics.rst>`_.
 
+Storing a named function
+------------------------
+
+A bare function name gives you the function itself. An inferred local
+gets its parameter and result types from the declaration. This program
+returns 42.
+
+.. code-block:: text
+
+   fn<int> addOne(int n) = n + 1;
+
+   pub fn<int> main() {
+       def callback = addOne;
+       return callback(41);
+   }
+
+The name must identify one non-generic free function in the current
+module or an imported module. A mutable local can take another function
+with the same parameter and result types. Copying the local saves its
+current target. Calling it selects that target before evaluating the
+arguments.
+
+Calls through a function value take all arguments positionally, including
+parameters that have defaults on the original declaration. Zero, one, and
+multiple results work just as they do for a direct call. See the
+`native function-local example <../../../Tests/Compiler/Driver/function-locals.co>`_.
+
 Binding arguments
 -----------------
 

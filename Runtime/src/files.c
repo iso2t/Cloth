@@ -2,101 +2,252 @@
 
 // See Documentation/compiler/internals/Backend.rst
 
+#ifndef _WIN32
+#define _FILE_OFFSET_BITS 64
+#define _POSIX_C_SOURCE   200809L
+#endif
+
 #include <cloth/array.h>
 #include <cloth/object.h>
 #include <cloth/text.h>
 #include <errno.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
+#include <io.h>
 #include <limits.h>
 #include <wchar.h>
 #include <windows.h> // IWYU pragma: keep
 // These API declarations use the Win32 types above.
+#include <fileapi.h>
 #include <stringapiset.h>
+#include <winbase.h>
 #include <winnls.h>
+typedef wchar_t NativePathChar;
+#else
+#include <dirent.h>
+#include <sys/stat.h>
+typedef char NativePathChar;
 #endif
 
 // The emitter maps these results to the checked FileError case tags.
-enum FileResult { Ok, InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed };
+enum FileResult { Ok, InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed, SeekFailed, WriteFailed };
 
-struct Request {
-	const ClothText *path;
-	ClothArray      *bytes;
-	size_t           limit;
-	enum FileResult  result;
+struct FileStream {
+	FILE *stream;
+	bool  writable;
 };
 
-static void closeFile (void *file) {
-	fclose(file);
+struct Request {
+	const ClothText  *path;
+	ClothArray       *output;
+	const ClothArray *input;
+	size_t            limit;
+	int64_t           offset;
+	bool              writable;
+	enum FileResult   result;
+};
+
+static enum FileResult closeStream (struct FileStream *file) {
+	const int             status = fclose(file->stream);
+	const enum FileResult result = file->writable && status != 0 ? WriteFailed : Ok;
+	free(file);
+	return result;
 }
 
-static void openFile (void **file, void *argument) {
-	struct Request *request = argument;
-	const ClothText path    = *request->path;
-	if (*file) {
-		request->result = AlreadyOpen;
-		return;
-	}
-	if (!path.length || memchr(path.data, 0, path.length)) {
-		request->result = InvalidPath;
-		return;
-	}
+static void disposeFile (void *resource) {
+	(void)closeStream(resource);
+}
+
+static enum FileResult copyNativePath (const ClothText path, NativePathChar **out) {
+	if (!path.length || path.length == SIZE_MAX || memchr(path.data, 0, path.length)) return InvalidPath;
 #ifdef _WIN32
-	if (path.length > INT_MAX) {
-		request->result = InvalidPath;
-		return;
-	}
+	if (path.length > INT_MAX) return InvalidPath;
 	const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path.data, (int)path.length, NULL, 0);
-	if (!length || (size_t)length >= SIZE_MAX / sizeof(wchar_t)) {
-		request->result = InvalidPath;
-		return;
-	}
+	if (!length || (size_t)length >= SIZE_MAX / sizeof(wchar_t)) return InvalidPath;
 	wchar_t *name = calloc((size_t)length + 1, sizeof(*name));
-	if (!name) {
-		request->result = OpenFailed;
-		return;
+	if (!name) return OpenFailed;
+	if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path.data, (int)path.length, name, length)) {
+		free(name);
+		return InvalidPath;
 	}
-	MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path.data, (int)path.length, name, length);
-	*file = _wfopen(name, L"rb");
 #else
 	char *name = malloc(path.length + 1);
-	if (!name) {
-		request->result = OpenFailed;
-		return;
-	}
+	if (!name) return OpenFailed;
 	memcpy(name, path.data, path.length);
 	name[path.length] = 0;
-	*file             = fopen(name, "rb");
+#endif
+	*out = name;
+	return Ok;
+}
+
+static enum FileResult openStream (struct FileStream *file, const ClothText path) {
+	NativePathChar       *name;
+	const enum FileResult result = copyNativePath(path, &name);
+	if (result != Ok) return result;
+#ifdef _WIN32
+	file->stream = _wfopen(name, file->writable ? L"wb" : L"rb");
+#else
+	file->stream = fopen(name, file->writable ? "wb" : "rb");
 #endif
 	const int error = errno;
 	free(name);
+	if (file->stream) return Ok;
 	// POSIX supplies these constants in <errno.h>. glibc defines them in a private kernel header.
 	// NOLINTNEXTLINE(misc-include-cleaner)
-	if (!*file) request->result = error == ENOENT || error == ENOTDIR ? NotFound : error == EACCES || error == EPERM ? PermissionDenied : OpenFailed;
+	return error == ENOENT || error == ENOTDIR ? NotFound : error == EACCES || error == EPERM ? PermissionDenied : OpenFailed;
 }
 
-static void readFile (void **file, void *argument) {
+#ifdef _WIN32
+static HANDLE openPathHandle (const NativePathChar *name, DWORD access) {
+	return CreateFileW(name, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+}
+#endif
+
+static int32_t directoryStatus (const NativePathChar *name) {
+#ifdef _WIN32
+	const HANDLE handle = openPathHandle(name, FILE_READ_ATTRIBUTES);
+	if (handle == INVALID_HANDLE_VALUE) {
+		const DWORD error = GetLastError();
+		return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND || error == ERROR_DIRECTORY ? 0 : -1;
+	}
+	BY_HANDLE_FILE_INFORMATION info;
+	const BOOL                 found = GetFileInformationByHandle(handle, &info);
+	CloseHandle(handle);
+	if (!found) return -1;
+	return (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
+	struct stat info;
+	if (stat(name, &info) == 0) return S_ISDIR(info.st_mode) != 0;
+	return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+#endif
+}
+
+int32_t clothRtPathDirectoryStatus (const ClothText *path) {
+	NativePathChar *name;
+	if (copyNativePath(*path, &name) != Ok) return -1;
+	const int32_t result = directoryStatus(name);
+	free(name);
+	return result;
+}
+
+static bool appendDirectoryName (ClothArray *entries, unsigned char *data, size_t length) {
+	const ClothArray bytes = { .data = data, .length = length };
+	ClothText        name;
+	if (!clothRtDecodeUtf8(&name, &bytes)) return false;
+	clothRtArrayAppend(entries, &name, sizeof(name), _Alignof(ClothText));
+	return true;
+}
+
+#ifdef _WIN32
+static bool appendDirectoryBatch (ClothArray *entries, const FILE_ID_BOTH_DIR_INFO *entry, ClothArray *utf8) {
+	for (;;) {
+		const int units = (int)(entry->FileNameLength / sizeof(WCHAR));
+		// Each UTF-16 code unit needs at most three UTF-8 bytes.
+		const int capacity = 3 * units;
+		clothRtArrayReserve(utf8, (size_t)capacity, 1, 1);
+		const int length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, entry->FileName, units, (char *)utf8->data, capacity, NULL, NULL);
+		if (!length || !appendDirectoryName(entries, utf8->data, (size_t)length)) return false;
+		if (!entry->NextEntryOffset) return true;
+		entry = (const FILE_ID_BOTH_DIR_INFO *)((const unsigned char *)entry + entry->NextEntryOffset);
+	}
+}
+
+static bool readDirectory (const NativePathChar *name, ClothArray *entries) {
+	const HANDLE directory = openPathHandle(name, FILE_LIST_DIRECTORY);
+	if (directory == INVALID_HANDLE_VALUE) return false;
+	_Alignas(8) unsigned char batch[16 * 1024];
+	ClothArray utf8 = { 0 };
+	bool       success;
+	for (;;) {
+		if (!GetFileInformationByHandleEx(directory, FileIdBothDirectoryInfo, batch, sizeof(batch))) {
+			const DWORD error = GetLastError();
+			// An opened directory with no records can report FILE_NOT_FOUND on the first query.
+			success = error == ERROR_NO_MORE_FILES || (!entries->length && error == ERROR_FILE_NOT_FOUND);
+			break;
+		}
+		if (!appendDirectoryBatch(entries, (const FILE_ID_BOTH_DIR_INFO *)batch, &utf8)) {
+			success = false;
+			break;
+		}
+	}
+	clothRtArrayRelease(&utf8);
+	return CloseHandle(directory) && success;
+}
+#else
+static bool readDirectory (const NativePathChar *name, ClothArray *entries) {
+	DIR *directory = opendir(name);
+	if (!directory) return false;
+	bool success;
+	for (;;) {
+		errno = 0;
+		struct dirent *entry = readdir(directory);
+		if (!entry) {
+			success = errno == 0;
+			break;
+		}
+		if (!appendDirectoryName(entries, (unsigned char *)entry->d_name, strlen(entry->d_name))) {
+			success = false;
+			break;
+		}
+	}
+	return closedir(directory) == 0 && success;
+}
+#endif
+
+uint8_t clothRtPathReadDirectory (ClothArray *out, const ClothText *path) {
+	NativePathChar *name;
+	if (copyNativePath(*path, &name) != Ok) return 0;
+	const bool success = readDirectory(name, out);
+	free(name);
+	if (!success) clothRtArrayRelease(out);
+	return success;
+}
+
+static void openFile (void **resource, void *argument) {
 	struct Request *request = argument;
-	if (!*file) {
+	if (*resource) {
+		request->result = AlreadyOpen;
+		return;
+	}
+	struct FileStream *file = malloc(sizeof(*file));
+	if (!file) {
+		request->result = OpenFailed;
+		return;
+	}
+	file->writable  = request->writable;
+	request->result = openStream(file, *request->path);
+	if (request->result == Ok) *resource = file;
+	else free(file);
+}
+
+static void readFile (void **resource, void *argument) {
+	struct Request          *request = argument;
+	const struct FileStream *file    = *resource;
+	if (!file) {
 		request->result = NotOpen;
 		return;
 	}
+	if (file->writable) {
+		request->result = ReadFailed;
+		return;
+	}
 	unsigned char buffer[8192];
-	ClothArray   *bytes = request->bytes;
+	ClothArray   *bytes = request->output;
 	while (bytes->length < request->limit) {
 		const size_t left   = request->limit - bytes->length;
 		const size_t wanted = left < sizeof(buffer) ? left : sizeof(buffer);
-		const size_t size   = fread(buffer, 1, wanted, *file);
+		const size_t size   = fread(buffer, 1, wanted, file->stream);
 		if (size) {
 			clothRtArrayReserve(bytes, bytes->length + size, 1, 1);
 			memcpy(bytes->data + bytes->length, buffer, size);
 			bytes->length += size;
 		}
 		if (size < wanted) {
-			if (ferror(*file)) {
+			if (ferror(file->stream)) {
 				clothRtArrayRelease(bytes);
 				request->result = ReadFailed;
 			}
@@ -105,14 +256,93 @@ static void readFile (void **file, void *argument) {
 	}
 }
 
+static void writeFile (void **resource, void *argument) {
+	struct Request          *request = argument;
+	const struct FileStream *file    = *resource;
+	if (!file) {
+		request->result = NotOpen;
+		return;
+	}
+	if (!file->writable) {
+		request->result = WriteFailed;
+		return;
+	}
+	const ClothArray *bytes = request->input;
+	if (!bytes->length) return;
+	clearerr(file->stream);
+	if (fwrite(bytes->data, 1, bytes->length, file->stream) != bytes->length || ferror(file->stream))
+		request->result = WriteFailed;
+}
+
+static void seekFile (void **resource, void *argument) {
+	struct Request          *request = argument;
+	const struct FileStream *file    = *resource;
+	if (!file) {
+		request->result = NotOpen;
+		return;
+	}
+	if (request->offset < 0) {
+		request->result = SeekFailed;
+		return;
+	}
+#ifdef _WIN32
+	// The Windows CRT can report a successful seek on a pipe.
+	const HANDLE handle = (HANDLE)_get_osfhandle(_fileno(file->stream));
+	const int    failed = GetFileType(handle) != FILE_TYPE_DISK || _fseeki64(file->stream, request->offset, SEEK_SET) != 0;
+#else
+	const int failed = fseeko(file->stream, request->offset, SEEK_SET) != 0;
+#endif
+	if (failed) request->result = SeekFailed;
+}
+
+static void closeFile (void **file, void *argument) {
+	enum FileResult *result = argument;
+	if (!*file) {
+		*result = NotOpen;
+		return;
+	}
+	*result = closeStream(*file);
+	*file   = NULL;
+}
+
 int32_t clothRtFileOpen (const uint64_t handle, const ClothText *path) {
 	struct Request request = { .path = path };
-	clothRtObjectResource(handle, openFile, &request, closeFile);
+	clothRtObjectResource(handle, openFile, &request, disposeFile);
+	return request.result;
+}
+
+int32_t clothRtFileOpenWrite (const uint64_t handle, const ClothText *path) {
+	struct Request request = { .path = path, .writable = true };
+	clothRtObjectResource(handle, openFile, &request, disposeFile);
 	return request.result;
 }
 
 int32_t clothRtFileRead (const uint64_t handle, const size_t limit, ClothArray *bytes) {
-	struct Request request = { .bytes = bytes, .limit = limit };
-	clothRtObjectResource(handle, readFile, &request, closeFile);
+	struct Request request = { .output = bytes, .limit = limit };
+	clothRtObjectResource(handle, readFile, &request, disposeFile);
 	return request.result;
+}
+
+int32_t clothRtFileWrite (const uint64_t handle, const ClothArray *bytes) {
+	struct Request request = { .input = bytes };
+	clothRtObjectResource(handle, writeFile, &request, disposeFile);
+	return request.result;
+}
+
+int32_t clothRtFileSeek (const uint64_t handle, const int64_t byteOffset) {
+	struct Request request = { .offset = byteOffset };
+	clothRtObjectResource(handle, seekFile, &request, disposeFile);
+	return request.result;
+}
+
+int32_t clothRtFileCloseChecked (const uint64_t handle) {
+	enum FileResult result = Ok;
+	clothRtObjectResource(handle, closeFile, &result, disposeFile);
+	return result;
+}
+
+int32_t clothRtFileClose (const uint64_t handle) {
+	// The original read-only close ABI can only return Ok or NotOpen.
+	const int32_t result = clothRtFileCloseChecked(handle);
+	return result == WriteFailed ? Ok : result;
 }

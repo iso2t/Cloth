@@ -7,15 +7,23 @@
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %python -c "from pathlib import Path; Path(r'%t.in').write_bytes(b'yes\n\n')"
 # RUN: %expect_exit --stdout-line "" --stdout-line 42 --stdout-line "" --stdout-line "[1, null, 3]" --stdout-line "[7]true" --empty-stderr 42 "%t.exe" < "%t.in"
+# RUN: %expect_exit --empty-stdout --stderr-line warning 0 "%t.exe" warning
+# RUN: %expect_exit --stdout-line default-out --stdout-line selected-out! --stdout-line "" --stdout-line default-again --stderr-line selected-err! --stderr-line "" --stderr-line short-err --stderr-line "" 0 "%t.exe" streams
 
 # Each value uses the selected String formatter once. The newline is literal output.
 # RUN: mkdir -p "%t.lib/cloth/lang"
 # RUN: cat "%S/../../../Stdlib/StandardLibrary/src/Console.co" > "%t.lib/Console.co"
-# RUN: echo 'pub typedef<intrinsic "primitive.string"> String { pub operator ::str() -> string = "formatted"; }' > "%t.lib/cloth/lang/Primitive.co"
-# RUN: echo 'using Console : print, println, input; pub fn<int> main() { print("a"); println("b"); if (input("c") != "yes") return 1; println(); return 42; }' > "%t.co"
+# RUN: echo 'pub typedef<intrinsic "primitive.string"> String {' > "%t.lib/cloth/lang/Primitive.co"
+# RUN: echo '    pub operator ::str() -> string = if (self == "formatted") "twice" else "formatted"; }' >> "%t.lib/cloth/lang/Primitive.co"
+# RUN: echo 'using Console : ConsoleStream, print, println, eprint, eprintln, input;' > "%t.co"
+# RUN: echo 'pub fn<int> main() {' >> "%t.co"
+# RUN: echo '    print("a"); println("b"); if (input("c") != "yes") return 1; println();' >> "%t.co"
+# RUN: echo '    eprint("a"); eprintln("b"); eprint(null); eprintln(null); eprintln();' >> "%t.co"
+# RUN: echo '    print("a", ConsoleStream.Stderr); println("b", ConsoleStream.Stderr); println(ConsoleStream.Stderr);' >> "%t.co"
+# RUN: echo '    return 42; }' >> "%t.co"
 # RUN: %cloth --kind executable --stdlib "%t.lib" --src "%t.co" --emit-object "%t.custom.o"
 # RUN: %cc "%t.custom.o" %runtime -o "%t.custom.exe"
-# RUN: %expect_exit --stdout-line formattedformatted --stdout-line formatted --empty-stderr 42 "%t.custom.exe" < "%t.in"
+# RUN: %expect_exit --stdout-line formattedformatted --stdout-line formatted --stderr-line formattedformatted --stderr-line "" --stderr-line "" --stderr-line formattedformatted --stderr-line "" 42 "%t.custom.exe" < "%t.in"
 
 # An explicit import resolves the selected library implementation.
 # RUN: echo 'pub fn<string?> input() = "library";' > "%t.lib/Console.co"

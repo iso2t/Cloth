@@ -36,11 +36,13 @@ struct IntrinsicSite {
 
 constexpr IntrinsicSite UTF8{ .path = "Strings.co", .owner = {} };
 constexpr IntrinsicSite CONSOLE{ .path = CONSOLE_MODULE, .owner = {} };
+constexpr IntrinsicSite PATH_IO{ .path = "Paths.co", .owner = {} };
 constexpr IntrinsicSite FILE_IO{ .path = "Files.co", .owner = "File" };
 constexpr IntrinsicSite OWNERSHIP{ .path = COLLECTIONS_MODULE, .owner = "OwningList", .ownership = true };
 constexpr IntrinsicSite INTEGER{ .path = NUMERIC_MODULE, .owner = "Integer", .family = PrimitiveFamily::Integer };
 constexpr IntrinsicSite FLOAT{ .path = NUMERIC_MODULE, .owner = "Float", .family = PrimitiveFamily::Float };
 constexpr IntrinsicSite NUMERIC{ .path = NUMERIC_MODULE, .owner = {} };
+constexpr IntrinsicSite MATH{ .path = "Math.co", .owner = {} };
 constexpr IntrinsicSite CHARACTER{ .path = PRIMITIVE_MODULE, .owner = "Char", .family = PrimitiveFamily::Char };
 constexpr IntrinsicSite STRING{ .path = PRIMITIVE_MODULE, .owner = "String", .family = PrimitiveFamily::String };
 constexpr IntrinsicSite TEXT{ .path = PRIMITIVE_MODULE, .owner = {} };
@@ -53,6 +55,7 @@ struct IntrinsicSpec {
 
 constexpr IntrinsicSpec INTRINSICS[] = {
 	{ .id = "console.write", .operation = LibraryIntrinsic::ConsoleWrite, .site = CONSOLE },
+	{ .id = "console.write_error", .operation = LibraryIntrinsic::ConsoleWriteError, .site = CONSOLE },
 	{ .id = "console.read_line", .operation = LibraryIntrinsic::ConsoleReadLine, .site = CONSOLE },
 	{ .id = "char.code_point", .operation = LibraryIntrinsic::CharCodePoint, .site = CHARACTER },
 	{ .id = "char.format", .operation = LibraryIntrinsic::CharFormat, .site = CHARACTER },
@@ -75,10 +78,21 @@ constexpr IntrinsicSpec INTRINSICS[] = {
 	{ .id = "integer.to_string_radix", .operation = LibraryIntrinsic::IntegerToStringRadix, .site = INTEGER },
 	{ .id = "float.abs", .operation = LibraryIntrinsic::FloatAbs, .site = FLOAT },
 	{ .id = "float.format", .operation = LibraryIntrinsic::FloatFormat, .site = FLOAT },
+	{ .id = "math.sin", .operation = LibraryIntrinsic::MathSin, .site = MATH },
+	{ .id = "math.cos", .operation = LibraryIntrinsic::MathCos, .site = MATH },
+	{ .id = "math.tan", .operation = LibraryIntrinsic::MathTan, .site = MATH },
+	{ .id = "math.atan2", .operation = LibraryIntrinsic::MathAtan2, .site = MATH },
 	{ .id = "numeric.error", .operation = LibraryIntrinsic::NumericError, .site = NUMERIC },
 	{ .id = "text.utf8.decode", .operation = LibraryIntrinsic::DecodeUtf8, .site = UTF8 },
+	{ .id = "io.path.directory_status", .operation = LibraryIntrinsic::PathDirectoryStatus, .site = PATH_IO },
+	{ .id = "io.path.read_directory", .operation = LibraryIntrinsic::PathReadDirectory, .site = PATH_IO },
 	{ .id = "io.file.open", .operation = LibraryIntrinsic::FileOpen, .site = FILE_IO },
+	{ .id = "io.file.open_write", .operation = LibraryIntrinsic::FileOpenWrite, .site = FILE_IO },
 	{ .id = "io.file.read", .operation = LibraryIntrinsic::FileRead, .site = FILE_IO },
+	{ .id = "io.file.write", .operation = LibraryIntrinsic::FileWrite, .site = FILE_IO },
+	{ .id = "io.file.close", .operation = LibraryIntrinsic::FileClose, .site = FILE_IO },
+	{ .id = "io.file.close_checked", .operation = LibraryIntrinsic::FileCloseChecked, .site = FILE_IO },
+	{ .id = "io.file.seek", .operation = LibraryIntrinsic::FileSeek, .site = FILE_IO },
 	{ .id = "collections.ownership.acquire", .operation = LibraryIntrinsic::OwnershipAcquire, .site = OWNERSHIP },
 	{ .id = "collections.ownership.release", .operation = LibraryIntrinsic::OwnershipRelease, .site = OWNERSHIP },
 	{ .id = "collections.ownership.delete", .operation = LibraryIntrinsic::OwnershipDelete, .site = OWNERSHIP },
@@ -91,14 +105,14 @@ constexpr IntrinsicSpec INTRINSICS[] = {
 	                           { { .span = body.operation.getSpan(), .text = "binding declared here" } });
 }
 
-const Symbol &fileError (const SymbolTable &unit, const IntrinsicBody &body) {
+const Symbol &fileError (const SymbolTable &unit, LibraryIntrinsic operation, const IntrinsicBody &body) {
 	const SymbolScope         &ss_globals = unit.getGlobals();
 	const auto                 it_enum    = ss_globals.find("FileError");
 	if (it_enum != ss_globals.end()) {
 		for (const Symbol &sym : it_enum->second) {
 			const TypeDeclaration *const *td_type   = std::get_if<const TypeDeclaration *>(&sym.declaration);
 			const EnumDeclaration        *ed_errors = td_type ? dynamic_cast<const EnumDeclaration *>(*td_type) : nullptr;
-			if (ed_errors && std::ranges::all_of(FILE_ERROR_CASES, [&] (std::string_view name) {
+			if (ed_errors && std::ranges::all_of(fileErrorCases(operation), [&] (std::string_view name) {
 				    return std::ranges::any_of(ed_errors->cases,
 				                               [&] (const EnumCaseDeclaration &entry) { return entry.name.getNameKey() == name; });
 			    }))
@@ -290,7 +304,18 @@ void Analyzer::checkIntrinsicSignature (const Symbol &symbol, LibraryIntrinsic o
 	case LibraryIntrinsic::FloatAbs:
 		v_results = { ownerType(*di_signature.owner) };
 		break;
+	case LibraryIntrinsic::MathSin:
+	case LibraryIntrinsic::MathCos:
+	case LibraryIntrinsic::MathTan:
+	case LibraryIntrinsic::MathAtan2: {
+		ResolvedType f64(KFloat);
+		f64.width = 64;
+		v_parameters.assign(operation == LibraryIntrinsic::MathAtan2 ? 2 : 1, f64);
+		v_results = { f64 };
+		break;
+	}
 	case LibraryIntrinsic::ConsoleWrite:
+	case LibraryIntrinsic::ConsoleWriteError:
 	case LibraryIntrinsic::NumericError:
 		v_parameters = { ResolvedType(KString) };
 		break;
@@ -302,18 +327,34 @@ void Analyzer::checkIntrinsicSignature (const Symbol &symbol, LibraryIntrinsic o
 		v_parameters = { bytes() };
 		v_results    = { nullable(ResolvedType(KString)) };
 		break;
-	case LibraryIntrinsic::FileOpen:
-	case LibraryIntrinsic::FileRead: {
-		ResolvedType rt_error = nullable(ownerType(fileError(*program.units[di_signature.file], ib_body)));
-		if (operation == LibraryIntrinsic::FileOpen) {
-			v_parameters = { ResolvedType(KString) };
-			v_results    = { std::move(rt_error) };
-		} else {
-			v_parameters = { ResolvedType(KUsize) };
-			v_results    = { nullable(bytes()), std::move(rt_error) };
-		}
+	case LibraryIntrinsic::PathDirectoryStatus:
+		v_parameters = { ResolvedType(KString) };
+		v_results    = { ResolvedType(KInteger) };
 		break;
-	}
+	case LibraryIntrinsic::PathReadDirectory:
+		v_parameters = { ResolvedType(KString) };
+		v_results    = { nullable(arrayOf(KString)) };
+		break;
+	case LibraryIntrinsic::FileOpen:
+	case LibraryIntrinsic::FileOpenWrite:
+	case LibraryIntrinsic::FileRead:
+	case LibraryIntrinsic::FileWrite:
+	case LibraryIntrinsic::FileClose:
+	case LibraryIntrinsic::FileCloseChecked:
+	case LibraryIntrinsic::FileSeek:
+		if (operation == LibraryIntrinsic::FileOpen || operation == LibraryIntrinsic::FileOpenWrite) {
+			v_parameters = { ResolvedType(KString) };
+		} else if (operation == LibraryIntrinsic::FileRead) {
+			v_parameters = { ResolvedType(KUsize) };
+			v_results    = { nullable(bytes()) };
+		} else if (operation == LibraryIntrinsic::FileSeek) {
+			v_parameters.emplace_back(KInteger);
+			v_parameters.back().width = 64;
+		} else if (operation == LibraryIntrinsic::FileWrite) {
+			v_parameters = { bytes() };
+		}
+		v_results.push_back(nullable(ownerType(fileError(*program.units[di_signature.file], operation, ib_body))));
+		break;
 	case LibraryIntrinsic::OwnershipAcquire:
 	case LibraryIntrinsic::OwnershipRelease:
 	case LibraryIntrinsic::OwnershipDelete:

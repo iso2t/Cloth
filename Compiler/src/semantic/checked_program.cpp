@@ -14,6 +14,7 @@
 #include <optional>
 #include <ranges>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -63,8 +64,8 @@ ResolvedType::ResolvedType (std::string name) : name(std::move(name)) {
 std::strong_ordering ResolvedType::operator<=>(const ResolvedType &other) const {
 	if (const std::strong_ordering so_decl = std::compare_three_way{}(declaration, other.declaration); so_decl != 0) return so_decl;
 	if (const std::strong_ordering so_param = std::compare_three_way{}(parameter, other.parameter); so_param != 0) return so_param;
-	if (const std::strong_ordering so_head =
-	            std::tie(name, width, suffixes, projectedSuffixes) <=> std::tie(other.name, other.width, other.suffixes, other.projectedSuffixes);
+	if (const std::strong_ordering so_head = std::tie(name, width, suffixes, projectedSuffixes, functionArity) <=>
+	                                         std::tie(other.name, other.width, other.suffixes, other.projectedSuffixes, other.functionArity);
 	    so_head != 0)
 		return so_head;
 	return application == other.application ? std::strong_ordering::equal : arguments() <=> other.arguments();
@@ -112,7 +113,7 @@ std::optional<std::uint64_t> ResolvedType::arrayExtent () const {
 
 std::optional<PrimitiveFamily> ResolvedType::primitiveFamily () const {
 	if (!suffixes.empty()) return {};
-	if (parameter) return parameter->primitiveSelf;
+	if (parameter) return inheritedSignedInteger || parameter->hasSignedIntegerBound() ? PrimitiveFamily::Integer : parameter->primitiveSelf;
 	if (declaration) return {};
 	if (name == toString(KString)) return PrimitiveFamily::String;
 	if (name == toString(KCharacter)) return PrimitiveFamily::Char;
@@ -188,18 +189,23 @@ std::string ResolvedType::spelling () const {
 		else
 			append(type.name);
 		if (type.width && type.width != 32) append(std::format("{}{}{}", toString(OLess), type.width, toString(OGreater)));
-		if (!type.arguments().empty()) {
-			append(toString(OLess));
-			for (const ResolvedType &rt_argument : type.arguments()) {
+		const auto writeList = [&] (std::span<const ResolvedType> types, Operator open, Operator close) {
+			append(toString(open));
+			for (const ResolvedType &rt_argument : types) {
 				if (b_truncated) return;
-				if (&rt_argument != &type.arguments().front()) {
+				if (&rt_argument != &types.front()) {
 					append(toString(OComma));
 					append(" ");
 				}
 				write(rt_argument);
 			}
-			append(toString(OGreater));
-		}
+			append(toString(close));
+		};
+		if (type.functionArity) {
+			if (!type.functionResults().empty()) writeList(type.functionResults(), OLess, OGreater);
+			writeList(type.functionParameters(), OParenOpen, OParenClose);
+		} else if (!type.arguments().empty())
+			writeList(type.arguments(), OLess, OGreater);
 		auto extent = type.suffixes.rbegin();
 		for (const std::string &suffix : type.suffixes) {
 			if (suffix == toString(OQuestion)) {
@@ -702,6 +708,7 @@ bool Analyzer::accessible (const Symbol &symbol, const Symbol &context) const {
 }
 
 bool Analyzer::accessible (const Candidate &candidate, const Symbol &context) const {
+	if (candidate.viaEqualityBound) return candidate.symbol->visibility == Visibility::Public;
 	if (!candidate.dispatch || candidate.dispatch->kind != DispatchKind::State) return accessible(*candidate.symbol, context);
 	const Symbol &sym_host = *candidate.dispatch->contract.owner.declaration;
 	if (!accessible(sym_host, context)) return false;

@@ -1,4 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 // Library entry checked by the native frontend smoke test.
-using Collections : List, OwningList, Deque, Queue, Stack;
+using Collections : List, Map, MapEntry, OwningList, Deque, Queue, Set, Stack;

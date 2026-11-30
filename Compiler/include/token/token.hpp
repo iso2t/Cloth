@@ -191,6 +191,7 @@ std::string_view        operatorName (Operator op);
 std::optional<Operator> fromCharacter (std::string_view spelling);
 bool                    isTokenized (Operator op);
 bool                    isNumericPrefix (Operator op);
+bool                    isNumericBinary (Operator op);
 bool                    isUpdate (Operator op);
 bool                    isEquality (Operator op);
 bool                    isComparison (Operator op);

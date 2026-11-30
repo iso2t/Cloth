@@ -23,8 +23,25 @@ struct ConstructorBound {
 	}
 };
 
+struct SignedIntegerBound {
+	TokenSpan span;
+
+	[[nodiscard]] TokenSpan getSpan () const {
+		return span;
+	}
+};
+
+struct EqualityBound {
+	Token keyword;
+	Token operation;
+
+	[[nodiscard]] TokenSpan getSpan () const {
+		return TokenSpan::spanThrough(keyword.getSpan(), operation.getSpan());
+	}
+};
+
 struct TypeParameterBound {
-	std::variant<ConstructorBound, TypeReference> value;
+	std::variant<ConstructorBound, TypeReference, SignedIntegerBound, EqualityBound> value;
 
 	[[nodiscard]] TokenSpan getSpan () const {
 		return std::visit([]<typename Bound>(const Bound &bound) -> TokenSpan { return bound.getSpan(); }, value);
@@ -67,6 +84,12 @@ struct TypeParameterDeclaration {
 	std::vector<TypeParameterBound> bounds      = {};
 	std::optional<TypeReference>    defaultType = std::nullopt;
 	std::optional<PrimitiveFamily>  primitiveSelf = {};
+
+	[[nodiscard]] bool hasSignedIntegerBound () const {
+		for (const TypeParameterBound &bound : bounds)
+			if (std::holds_alternative<SignedIntegerBound>(bound.value)) return true;
+		return false;
+	}
 
 	[[nodiscard]] TokenSpan getSpan () const {
 		TokenSpan ts_name = name.getSpan();

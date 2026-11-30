@@ -329,7 +329,7 @@ void checkNumeric (const Expression &node, ExpressionInfo &result, const Express
 		}
 	} else if (const auto *be_binary = dynamic_cast<const BinaryExpression *>(&node)) {
 		const Operator op = be_binary->op.getOperator();
-		if (op != OPlus && op != OMinus && op != OMul && op != ODiv && op != OMod) return;
+		if (op != OPlus && op != OMinus && op != OMul && op != ODiv && op != OMod && op != OAmpersand) return;
 		const NumericConstant &left = facts.at(be_binary->left.get()).numericConstant, &right = facts.at(be_binary->right.get()).numericConstant;
 		const IntegerConstant *a = std::get_if<IntegerConstant>(&left), *b = std::get_if<IntegerConstant>(&right);
 		if (type.integer() && b && (op == ODiv || op == OMod)) {
@@ -355,7 +355,15 @@ void checkNumeric (const Expression &node, ExpressionInfo &result, const Express
 				ic_computed = plus(*a, { .magnitude = b->magnitude, .negative = b->negative != (op == OMinus) });
 			else if (op == OMul)
 				ic_computed = { .magnitude = multiply(a->magnitude, b->magnitude), .negative = a->negative != b->negative };
-			else
+			else if (op == OAmpersand) {
+				// Mask the width-limited bit patterns, then restore signedness with the common wrap below.
+				ic_computed        = wrap(*a, width, true);
+				const Words v_mask = wrap(*b, width, true).magnitude;
+				Words      &v_bits = ic_computed.magnitude;
+				v_bits.resize(std::min(v_bits.size(), v_mask.size()));
+				for (std::size_t i = 0; i < v_bits.size(); ++i) v_bits[i] &= v_mask[i];
+				trim(v_bits);
+			} else
 				ic_computed = { .magnitude = divide(a->magnitude, b->magnitude, op == OMod),
 					        .negative  = op == OMod ? a->negative : a->negative != b->negative };
 			result.numericConstant = wrap(std::move(ic_computed), width, b_unsigned);

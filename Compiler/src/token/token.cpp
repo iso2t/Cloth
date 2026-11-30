@@ -355,6 +355,10 @@ bool isNumericPrefix (Operator op) {
 	return op == OPlus || op == OMinus || op == OTilde;
 }
 
+bool isNumericBinary (Operator op) {
+	return op == OPlus || op == OMinus || op == OMul || op == ODiv || op == OMod || op == OMulMul || op == OAmpersand;
+}
+
 bool isUpdate (Operator op) {
 	return op == OPlusPlus || op == OMinusMinus ||
 	       std::ranges::any_of(COMPOUND_ASSIGNMENTS, [op] (const std::pair<Operator, Operator> &assignment) { return assignment.first == op; });

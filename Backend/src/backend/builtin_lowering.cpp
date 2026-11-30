@@ -54,13 +54,6 @@ LLVMValueRef BuiltinLowering::output (const char *name, LLVMTypeRef result, std:
 	return LLVMBuildLoad2(ir_builder, result, slot, "");
 }
 
-LLVMValueRef BuiltinLowering::optionalText (const char *name, LLVMValueRef argument) {
-	const LLVMTypeRef  type    = string_value::type(mod_module);
-	const LLVMValueRef slot    = address(LLVMConstNull(type));
-	const LLVMValueRef present = call(name, LLVMInt8TypeInContext(LLVMGetModuleContext(mod_module)), { slot, argument });
-	return nullable::pack(ir_builder, LLVMBuildLoad2(ir_builder, type, slot, ""), present);
-}
-
 void BuiltinLowering::guard (LLVMValueRef failure, const char *message) {
 	const LLVMContextRef    context  = LLVMGetModuleContext(mod_module);
 	const LLVMValueRef      function = LLVMGetBasicBlockParent(LLVMGetInsertBlock(ir_builder));
@@ -78,6 +71,16 @@ LLVMValueRef BuiltinLowering::floatAbs (LLVMValueRef value) {
 	LLVMTypeRef        overload = LLVMTypeOf(value);
 	const LLVMValueRef fn       = LLVMGetIntrinsicDeclaration(mod_module, id, &overload, 1);
 	return LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(fn), fn, &value, 1, "");
+}
+
+LLVMValueRef BuiltinLowering::callMath (const char *name, std::initializer_list<LLVMValueRef> arguments) {
+	const LLVMTypeRef  f64    = LLVMDoubleTypeInContext(LLVMGetModuleContext(mod_module));
+	const LLVMValueRef result = call(name, f64, arguments);
+	if (LLVMPointerSize(LLVMGetModuleDataLayout(mod_module)) != 4) return result;
+	// The 32-bit x86 C ABI can return excess precision in ST(0). Materialize the declared binary64 result.
+	const LLVMValueRef rounded = LLVMBuildLoad2(ir_builder, f64, address(result), "");
+	LLVMSetVolatile(rounded, true);
+	return rounded;
 }
 
 LLVMValueRef BuiltinLowering::integerZeros (LLVMValueRef value, bool leading) {

@@ -119,9 +119,10 @@ TEST (SemanticProgram, IntrinsicsFollowSelectedOverloadsAndSpecializedMethods) {
 			EXPECT_TRUE(s_bound.insert(*entry.second.intrinsic).second) << entry.first->name.getLexeme();
 		}
 	}
-	EXPECT_EQ(s_bound, (std::set{ LibraryIntrinsic::DecodeUtf8, LibraryIntrinsic::FileOpen, LibraryIntrinsic::FileRead, LibraryIntrinsic::OwnershipAcquire,
-	                              LibraryIntrinsic::OwnershipRelease, LibraryIntrinsic::OwnershipDelete, LibraryIntrinsic::OwnershipCheckMutation,
-	                              LibraryIntrinsic::OwnershipSetCleanup }));
+	EXPECT_EQ(s_bound, (std::set{ LibraryIntrinsic::DecodeUtf8, LibraryIntrinsic::FileOpen, LibraryIntrinsic::FileRead, LibraryIntrinsic::FileClose,
+	                              LibraryIntrinsic::FileSeek, LibraryIntrinsic::FileOpenWrite, LibraryIntrinsic::FileWrite, LibraryIntrinsic::FileCloseChecked,
+	                              LibraryIntrinsic::OwnershipAcquire, LibraryIntrinsic::OwnershipRelease, LibraryIntrinsic::OwnershipDelete,
+	                              LibraryIntrinsic::OwnershipCheckMutation, LibraryIntrinsic::OwnershipSetCleanup }));
 	EXPECT_EQ(cp_program.declarations.at(bodyCall(cp_program, "decoded").symbol).intrinsic, LibraryIntrinsic::DecodeUtf8);
 	EXPECT_FALSE(cp_program.declarations.at(bodyCall(cp_program, "echo").symbol).intrinsic);
 	EXPECT_FALSE(cp_program.declarations.at(bodyCall(cp_program, "ordinary").symbol).intrinsic);
@@ -131,6 +132,15 @@ TEST (SemanticProgram, IntrinsicsFollowSelectedOverloadsAndSpecializedMethods) {
 	EXPECT_EQ(cp_program.declarations.at(ei_read.symbol).intrinsic, LibraryIntrinsic::FileRead);
 	ASSERT_EQ(ei_read.types.size(), 2u);
 	EXPECT_EQ(ei_read.types[1].declaration, di_open.returns.front().declaration);
+	const std::pair<const char *, LibraryIntrinsic> fileMethods[] = {
+		{ "openWrite", LibraryIntrinsic::FileOpenWrite }, { "write", LibraryIntrinsic::FileWrite }, { "seek", LibraryIntrinsic::FileSeek },
+		{ "close", LibraryIntrinsic::FileClose }, { "closeChecked", LibraryIntrinsic::FileCloseChecked }
+	};
+	for (const auto &[name, operation] : fileMethods) {
+		const auto &method = cp_program.declarations.at(bodyCall(cp_program, name).symbol);
+		EXPECT_EQ(method.intrinsic, operation) << name;
+		EXPECT_EQ(method.returns, di_open.returns) << name;
+	}
 	const ExpressionInfo &ei_claim = bodyCall(cp_program, "claim");
 	ASSERT_NE(ei_claim.instance, nullptr);
 	const ExpressionInfo &ei_acquire = ei_claim.instance->body.expressions.at(&bodyExpression(*ei_claim.symbol));

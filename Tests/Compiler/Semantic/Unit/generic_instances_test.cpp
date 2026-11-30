@@ -181,6 +181,71 @@ fn<bool> method(Methods methods) = methods.test(1);
 	expectError("fn pick<T>(T a, int b) {}\nfn pick<T,U>(T a, U b) {}\nfn use() { pick(true,1); }", Code::AmbiguousCall);
 }
 
+TEST (SemanticGenerics, InfersUnresolvedTypeParametersFromExpectedResults) {
+	using Code                   = cde::DiagnosticCode;
+	const CheckedProgram program = checkSource(R"(
+typedef<struct> Slot<T> { pub T value; }
+typedef<struct> Pair<A,B> { pub A left, pub B right; }
+fn<T?> empty<T>() = null;
+fn<Slot<T>?> slot<T>() = null;
+fn<Pair<T,T>?> repeated<T>() = null;
+fn<T?, U?> pair<T, U>() = null, null;
+fn<T> keep<T>(T value) = value;
+fn<T?> signedValue<T: int<_>>() = null;
+fn<T?> read<T>(string text) = null;
+fn<T?> read<T>(int value) = null;
+fn<T?> defaulted<T = int>() = null;
+typedef<class> Reader { pub mt<T?> read<T>() = null; }
+fn<int?> inferred() = empty();
+fn<int?> written() = empty<int>();
+fn<int?> placeholder() = empty<_>();
+fn<Slot<int>?> nested() = slot();
+fn<int?, string?> both() = pair();
+fn assignBoth() { int? number = null; string? text = null; number, text = pair(); }
+fn<int?> method(Reader reader) = reader.read();
+fn<int?> local() { int? value = empty(); value = read("text"); return value; }
+fn sink(int? value) {} fn sink(bool? value) {}
+fn consume() { sink(signedValue()); }
+fn onlyInt(int? value) {} fn overloaded() { onlyInt(read("text")); }
+fn onlyText(string? value) {} fn nestedDefault() { onlyText(defaulted()); }
+fn accept(Pair<int,bool>? value) {} fn accept(Pair<int,int>? value) {} fn consistent() { accept(repeated()); }
+fn<string?> directDefault() = defaulted();
+fn<bool> fromArgument() = keep(1);
+fn<U?> forward<U: int<_>>() = signedValue();
+)");
+	EXPECT_EQ(callIn(program, "inferred").instance, callIn(program, "written").instance);
+	EXPECT_EQ(callIn(program, "inferred").instance, callIn(program, "placeholder").instance);
+	EXPECT_EQ(callIn(program, "fromArgument").types.front(), ResolvedType(KInteger));
+	EXPECT_EQ(callIn(program, "method").types.front().spelling(), "int?");
+	EXPECT_EQ(callIn(program, "nested").types.front().spelling(), "Slot<int>?");
+	ASSERT_EQ(callIn(program, "both").types.size(), 2u);
+	EXPECT_EQ(callIn(program, "both").types.back().spelling(), "string?");
+	EXPECT_EQ(callIn(program, "directDefault").types.front().spelling(), "string?");
+	expectError("fn<T?> read<T>() = null; fn use() { read(); }", Code::GenericInferenceFailed);
+	expectError("fn<T> keep<T>(T value) = value; fn<string> use(int n) = keep(n);", Code::ReturnType);
+	expectError("fn<T?> read<T>() = null; fn<string?> use() = read<int>();", Code::ReturnType);
+	expectError("fn<T?> read<T>() = null; fn take(int? n) {} fn take(bool? b) {} fn use() { take(read()); }", Code::AmbiguousCall);
+}
+
+TEST (SemanticGenerics, ChecksSignedIntegerWidthBounds) {
+	using Code                   = cde::DiagnosticCode;
+	const std::string definition = "fn<T> twice<T: int<_>>(T n) = n + n;\n";
+	for (const char *type : { "int", "int<1>", "int<129>", "isize" }) {
+		SCOPED_TRACE(type);
+		EXPECT_NO_THROW(checkSource(definition + "fn<" + type + "> f(" + type + " n) = twice(n);"));
+	}
+	for (const char *type : { "bool", "float<64>", "unsigned int", "usize", "int?", "int[]" }) {
+		SCOPED_TRACE(type);
+		expectError(definition + "fn f(" + type + " n) { twice(n); }", Code::UnsatisfiedGenericBound);
+	}
+	expectError("fn f<T: int<_> & new()>() {}", Code::InvalidGenericBound);
+	EXPECT_NO_THROW(checkSource(R"(
+typedef<class> Base(int seed) { pub Base() : (0) {} pub virtual mt<T> twice<T: int<_>>(T n) = n + n; }
+typedef<class> Child : Base { pub override mt<U> twice<U>(U n) = n + n; }
+fn<int> use(Child child) = child.twice(21);
+)"));
+}
+
 TEST (SemanticGenerics, ReportsConflictingEvidenceAtBothArgumentsAndTheDeclaration) {
 	using Code = cde::DiagnosticCode;
 	try {
@@ -243,6 +308,32 @@ TEST (SemanticGenerics, ChecksDeclaredAndSubstitutedBoundsBeforeUse) {
 	EXPECT_NO_THROW(checkSource(s_source + "fn use(P item) { f<int,int,_>(item); }"));
 	expectError(s_source + "fn use(P item) { f<int,bool,_>(item); }", Code::ConflictingInterfaceApplication);
 	expectError("typedef<interface> I {}\nfn f<T:I>(T a) {}\nfn f<U:I>(U a,opt<int> b ?: 0) {}\nfn use() { f(1); }", Code::UnsatisfiedGenericBound);
+}
+
+TEST (SemanticGenerics, EqualityBoundChecksTypeArgumentsAndForwardsTheRequirement) {
+	using Code              = cde::DiagnosticCode;
+	const std::string equal = "fn<bool> same<T: operator ==>(T a,T b) = a == b;\n";
+	const std::string plain = "typedef<struct> Plain { pub int value; }\n";
+	EXPECT_NO_THROW(checkSource(equal + "fn<bool> f<U: operator ==>(U?[] a) = same(a,a);"));
+	EXPECT_NO_THROW(checkSource(equal + "typedef<interface> I {}\nfn<bool> f<T: operator == & I>(T a) = a === a && same(a,a);"));
+	EXPECT_NO_THROW(checkSource(equal + "fn<bool> f<T: operator == & int<_>>(T a) = same(a+a,a);\nfn<bool> use() = f(2);"));
+	expectError(equal + "fn<bool> f<U>(U a) = same(a,a);", Code::UnsatisfiedGenericBound);
+	expectError(equal + plain + "fn<bool> f(Plain?[] values) = same(values,values);", Code::UnsatisfiedGenericBound);
+	expectError(plain + "fn unused<T: operator == = Plain>() {}", Code::UnsatisfiedGenericBound);
+	expectError("fn f<T: operator == & operator ==>() {}", Code::InvalidGenericBound);
+	expectError(equal + "typedef<struct> Key { operator ==(Key other) = true; }\nfn<bool> f(Key a) = same(a,a);", Code::UnsatisfiedGenericBound);
+	expectError(equal + "typedef<struct> Key { pub operator !=(Key other) = false; }\nfn<bool> f(Key a) = same(a,a);", Code::UnsatisfiedGenericBound);
+	expectError(equal + "typedef<struct> Key { pub operator ==(Key x) = true; pub operator ==(Key x, self) = true; }\n"
+	                    "fn<bool> f(Key a) = same(a,a);",
+	            Code::UnsatisfiedGenericBound);
+	expectError("typedef<class> Box { pub def<string?> name = \"ok\"; }\n"
+	            "fn<usize> f<T: operator ==>(T a,T b,Box box) { if (box.name == null) return 0; bool result = a == b; return box.name::size; }",
+	            Code::NullablePayloadAccess);
+	EXPECT_NO_THROW(checkSource(R"(
+typedef<class> Base(int seed) { pub Base() : (0) {} pub virtual mt<bool> eq<T: operator ==>(T a, T b) = a == b; }
+typedef<class> Child : Base { pub override mt<bool> eq<U>(U a, U b) = a == b; }
+fn<bool> use(Child child) = child.eq("cloth", "cloth");
+)"));
 }
 
 TEST (SemanticGenerics, OnlyTheStandardLibraryNumberGrantsPrimitiveConformance) {

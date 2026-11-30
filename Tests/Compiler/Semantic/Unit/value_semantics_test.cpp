@@ -182,6 +182,30 @@ fn<int> computedDivisor() = 1 / ~-1;
 	expectError("typedef<class> C { operator ~(int x) = x; }", Code::InvalidOperatorDeclaration);
 }
 
+TEST (SemanticValues, BitwiseAndUsesMatchingIntegerTypesAndFoldsAtTheirWidth) {
+	for (const unsigned bits : { 32u, 64u }) {
+		const CheckedProgram program = checkSource(R"(fn<int> value() = 46 & 43;
+fn<int<8>> negative() = -2 & -7;
+fn<unsigned int<8>> narrow() = 255 & 170;
+fn<int<65>> wide() = int<65>::min & -1;
+fn<unsigned int<97>> zero() = 4294967296 & 8589934592;
+fn<usize> sized() = usize::max & ~0;
+)",
+		                                           { .sizeBits = bits });
+		EXPECT_EQ(returned(program).numericConstant, NumericConstant(IntegerConstant{ { 42 } }));
+		EXPECT_EQ(returned(program, "negative").numericConstant, NumericConstant(IntegerConstant{ { 8 }, true }));
+		EXPECT_EQ(returned(program, "narrow").numericConstant, NumericConstant(IntegerConstant{ { 170 } }));
+		EXPECT_EQ(returned(program, "wide").numericConstant, NumericConstant(IntegerConstant{ { 0, 0, 1 }, true }));
+		EXPECT_EQ(returned(program, "zero").numericConstant, NumericConstant(IntegerConstant{ { 0 } }));
+		EXPECT_EQ(returned(program, "sized").numericConstant, NumericConstant(IntegerConstant{ IntegerValue(bits / 32, UINT32_MAX) }));
+	}
+	expectError("fn<float> f(float x) = x & 1;", Code::BinaryOperands);
+	expectError("fn<bool> f(bool x) = true & x;", Code::BinaryOperands);
+	expectError("fn<int> f(int<8> x, unsigned int<8> y) = x & y;", Code::MixedIntegers);
+	expectError("fn<int> f(int<8> x, int<16> y) = x & y;", Code::MixedIntegers);
+	expectError("fn<int> f(int? x) = x & 1;", Code::NullablePayloadAccess);
+}
+
 TEST (SemanticValues, NumericConstantsPreserveWidthRoundingAndInvalidCasts) {
 	const CheckedProgram program = checkSource(R"(fn<int<16>> value() = -1 -> unsigned int<8> -> int<16>;
 fn<unsigned int<65>> wide() = -1 -> unsigned int<64> -> float<64> -> unsigned int<65>;

@@ -242,6 +242,7 @@ class FunctionLowering {
 	LLVMValueRef lowerContextOperand (const cloth::Expression &source, const std::optional<cloth::OperatorSelection> &context, LLVMValueRef evaluated,
 	                                  bool check);
 	LLVMValueRef lowerCall (const cloth::CallExpression &call);
+	LLVMValueRef         lowerArgument (const cloth::Expression &argument, const cloth::ResolvedType &type);
 	std::vector<LLVMValueRef> lowerArguments (const std::vector<cloth::CallArgument> &supplied, const cloth::ExpressionInfo &info,
 	                                          LLVMValueRef self = nullptr);
 	LLVMValueRef              lowerObjectCall (const cloth::CallSite &call, const cloth::ExpressionInfo &info, const cloth::Expression *receiver);
@@ -490,6 +491,7 @@ LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &express
 		if (const auto it_deferred = bf_body.deferredBindings.find(ei_value.binding); it_deferred != bf_body.deferredBindings.end())
 			return lowerDeferred(it_deferred->second, *rt_result);
 		if (const LoweredValue *lv_local = namedLocal(expression)) return readValue(*lv_local, *rt_result);
+		if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Function) return mf_functions.declareFunction(*ei_value.symbol);
 		if (ir_self && bf_body.isDirectReceiver(expression)) return ir_self;
 		if (ir_self && ei_value.symbol && std::holds_alternative<const cloth::EnumFieldDeclaration *>(ei_value.symbol->declaration))
 			return mf_functions.enumPayloads.read(ir_builder, *ei_value.symbol, ir_self, expression.getSpan());
@@ -1711,9 +1713,7 @@ LLVMValueRef FunctionLowering::lowerSelectedBinary (const cloth::BinaryExpressio
 	}
 	if (info.types.empty()) throw unsupported();
 	const cloth::ResolvedType &type = info.comparisonType ? *info.comparisonType : info.types.front();
-	if (!sl_scalars.type(type) || (!cloth::isComparison(op) && op != cloth::OPlus && op != cloth::OMinus && op != cloth::OMul && op != cloth::ODiv &&
-	                               op != cloth::OMod && op != cloth::OMulMul))
-		throw unsupported();
+	if (!sl_scalars.type(type) || (!cloth::isComparison(op) && !cloth::isNumericBinary(op))) throw unsupported();
 	const LLVMValueRef a = convertValue(lhs.value, lhs.type, type, *binary.left), b = convertValue(rhs.value, rhs.type, type, *binary.right);
 	return sl_scalars.binary(op, a, b, type);
 }
@@ -1981,6 +1981,23 @@ LLVMValueRef FunctionLowering::callMember (const cloth::Symbol &symbol, const cl
 LLVMValueRef FunctionLowering::lowerCall (const cloth::CallExpression &call) {
 	const cloth::ExpressionInfo &ei_call = bf_body.expressions.at(&call);
 	if (ei_call.builtin && ei_call.builtin->operation == cloth::BuiltinOperation::Exit) return lowerExit(call, *ei_call.builtin);
+	if (ei_call.callsLocal) {
+		const LoweredValue &local      = m_locals.at(bf_body.references.at(&call.name));
+		const auto          type       = local.type.nullable() ? local.type.element() : local.type;
+		const auto          parameters = type.functionParameters(), results = type.functionResults();
+		// Capture the current target before an argument can reassign this local.
+		const LLVMValueRef        target = readValue(local, type);
+		std::vector<LLVMValueRef> arguments;
+		arguments.reserve(parameters.size());
+		for (std::size_t i = 0; i < parameters.size(); ++i) {
+			const LLVMValueRef arg = lowerArgument(*call.suppliedArguments[i].expression, parameters[i]);
+			if (!arg) return nullptr;
+			arguments.push_back(arg);
+		}
+		const LLVMTypeRef  signature = mf_functions.functionType(parameters, results, call.name.getSpan());
+		const LLVMValueRef result    = LLVMBuildCall2(ir_builder, signature, target, arguments.data(), static_cast<unsigned>(arguments.size()), "");
+		return adoptResults(result, results);
+	}
 	const cloth::Symbol *sym_callee = ei_call.symbol;
 	if (sym_callee && sym_callee->kind == cloth::SymbolKind::Method) return lowerObjectCall(call, ei_call, nullptr);
 	if (!sym_callee || sym_callee->kind != cloth::SymbolKind::Function || ei_call.dispatch) {
@@ -2016,6 +2033,14 @@ LLVMValueRef FunctionLowering::afterTerminatingDefault (const cloth::ExpressionI
 	return LLVMGetUndef(ty_result);
 }
 
+LLVMValueRef FunctionLowering::lowerArgument (const cloth::Expression &argument, const cloth::ResolvedType &type) {
+	if (bf_body.expressions.at(&argument).fallsThrough && !mf_functions.valueTypes.localType(type))
+		throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM lowering requires a supported argument type",
+		                           { { .span = argument.getSpan(), .text = "unsupported argument type" } });
+	const LLVMValueRef value = lowerAs(argument, type);
+	return value ? snapshot(type, value) : nullptr;
+}
+
 std::vector<LLVMValueRef> FunctionLowering::lowerArguments (const std::vector<cloth::CallArgument> &supplied, const cloth::ExpressionInfo &info,
                                                             LLVMValueRef self) {
 	const cloth::Symbol          &contract  = *(info.argumentContract ? info.argumentContract : info.symbol);
@@ -2026,12 +2051,9 @@ std::vector<LLVMValueRef> FunctionLowering::lowerArguments (const std::vector<cl
 		const std::size_t          st_parameter = info.parameterForArgument.at(st_index);
 		const cloth::ResolvedType &type         = signature.parameters.at(st_parameter);
 		const cloth::Expression   &argument     = *supplied[st_index].expression;
-		if (bf_body.expressions.at(&argument).fallsThrough && !mf_functions.valueTypes.localType(type))
-			throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM lowering requires a supported argument type",
-			                           { { .span = argument.getSpan(), .text = "unsupported argument type" } });
-		const LLVMValueRef ir_argument = lowerAs(argument, type);
+		const LLVMValueRef         ir_argument  = lowerArgument(argument, type);
 		if (!ir_argument) return v_arguments;
-		v_arguments.at(st_parameter) = snapshot(type, ir_argument);
+		v_arguments.at(st_parameter) = ir_argument;
 	}
 	const auto &cs_contract = *std::get<const cloth::CallableSignature *>(contract.declaration);
 	for (const std::size_t st_index : info.omittedParameters) {
@@ -3137,30 +3159,31 @@ void FunctionLowering::lowerLibraryIntrinsic (cloth::LibraryIntrinsic intrinsic,
 		LLVMBuildRet(ir_builder, result);
 		return;
 	}
-	if (intrinsic == Intrinsic::DecodeUtf8 || intrinsic == Intrinsic::ConsoleReadLine) {
-		const char        *runtime = intrinsic == Intrinsic::DecodeUtf8 ? "cloth_rt_decode_utf8" : "cloth_rt_text_input";
-		const LLVMValueRef result  = bl_builtins.optionalText(runtime, storeInEntrySlot(LLVMGetParam(function, 0)));
-		al_arrays.releaseSince({});
-		LLVMBuildRet(ir_builder, result);
-		return;
-	}
-	if (intrinsic == Intrinsic::FileOpen || intrinsic == Intrinsic::FileRead) {
-		const bool         reading   = intrinsic == Intrinsic::FileRead;
-		const LLVMValueRef parameter = LLVMGetParam(function, 1);
-		LLVMValueRef       bytes = nullptr, status = nullptr;
-		LLVMTypeRef        descriptor = nullptr;
+	if (const auto errorCases = cloth::fileErrorCases(intrinsic); !errorCases.empty()) {
+		const bool        reading    = intrinsic == Intrinsic::FileRead;
+		const LLVMTypeRef statusType = LLVMInt32TypeInContext(context);
+		LLVMValueRef      bytes = nullptr, status = nullptr;
+		LLVMTypeRef       descriptor = nullptr;
 		if (reading) {
 			descriptor = mf_functions.valueTypes.localType(di_function.returns.front().element());
 			bytes      = storeInEntrySlot(LLVMConstNull(descriptor));
-			status     = bl_builtins.call("cloth_rt_file_read", LLVMInt32TypeInContext(context), { ir_self, parameter, bytes });
+			status     = bl_builtins.call("cloth_rt_file_read", statusType, { ir_self, operands[1], bytes });
+		} else if (intrinsic == Intrinsic::FileOpen || intrinsic == Intrinsic::FileOpenWrite) {
+			const char *runtime = intrinsic == Intrinsic::FileOpen ? "cloth_rt_file_open" : "cloth_rt_file_open_write";
+			status = bl_builtins.call(runtime, statusType, { ir_self, storeInEntrySlot(operands[1]) });
+		} else if (intrinsic == Intrinsic::FileWrite) {
+			status = bl_builtins.call("cloth_rt_file_write", statusType, { ir_self, storeInEntrySlot(operands[1]) });
+		} else if (intrinsic == Intrinsic::FileSeek) {
+			status = bl_builtins.call("cloth_rt_file_seek", statusType, { ir_self, operands[1] });
 		} else {
-			status = bl_builtins.call("cloth_rt_file_open", LLVMInt32TypeInContext(context), { ir_self, storeInEntrySlot(parameter) });
+			const char *runtime = intrinsic == Intrinsic::FileClose ? "cloth_rt_file_close" : "cloth_rt_file_close_checked";
+			status = bl_builtins.call(runtime, statusType, { ir_self });
 		}
 		const auto                errorType = di_function.returns.back().element();
 		const auto               &cases     = cloth::semantic::enumeration(errorType)->cases;
 		const LLVMTypeRef         tag       = sl_scalars.type(errorType);
 		std::vector<LLVMValueRef> tags{ LLVMConstNull(tag) };
-		for (const auto name : cloth::FILE_ERROR_CASES) {
+		for (const auto name : errorCases) {
 			const auto entry = std::ranges::find_if(cases, [&] (const auto &error) { return error.name.getNameKey() == name; });
 			tags.push_back(LLVMConstInt(tag, static_cast<unsigned>(entry - cases.begin()), false));
 		}
@@ -3178,9 +3201,30 @@ void FunctionLowering::lowerLibraryIntrinsic (cloth::LibraryIntrinsic intrinsic,
 		LLVMBuildRet(ir_builder, detail::packResults(ir_builder, results));
 		return;
 	}
+	const auto returnOptional = [&] (const char *runtime) {
+		const LLVMTypeRef  payload = mf_functions.valueTypes.localType(di_function.returns.front().element());
+		const LLVMValueRef slot    = storeInEntrySlot(LLVMConstNull(payload));
+		const LLVMValueRef present = bl_builtins.call(runtime, LLVMInt8TypeInContext(context), { slot, storeInEntrySlot(operands.front()) });
+		const LLVMValueRef result  = detail::nullable::pack(ir_builder, LLVMBuildLoad2(ir_builder, payload, slot, ""), present);
+		al_arrays.releaseSince({});
+		LLVMBuildRet(ir_builder, result);
+	};
 	switch (intrinsic) {
+	case Intrinsic::DecodeUtf8:
+		return returnOptional("cloth_rt_decode_utf8");
+	case Intrinsic::ConsoleReadLine:
+		return returnOptional("cloth_rt_text_input");
+	case Intrinsic::PathReadDirectory:
+		return returnOptional("cloth_rt_path_read_directory");
+	case Intrinsic::PathDirectoryStatus:
+		LLVMBuildRet(ir_builder, bl_builtins.call("cloth_rt_path_directory_status", LLVMInt32TypeInContext(context),
+		                                          { storeInEntrySlot(operands.front()) }));
+		return;
 	case Intrinsic::ConsoleWrite:
 		bl_builtins.call("cloth_rt_text_write", LLVMVoidTypeInContext(context), { storeInEntrySlot(operands.front()), bl_builtins.number(8, 0) });
+		break;
+	case Intrinsic::ConsoleWriteError:
+		bl_builtins.call("cloth_rt_text_write_error", LLVMVoidTypeInContext(context), { storeInEntrySlot(operands.front()) });
 		break;
 	case Intrinsic::IntegerLeadingZeros:
 	case Intrinsic::IntegerTrailingZeros:
@@ -3194,6 +3238,18 @@ void FunctionLowering::lowerLibraryIntrinsic (cloth::LibraryIntrinsic intrinsic,
 		return;
 	case Intrinsic::FloatFormat:
 		LLVMBuildRet(ir_builder, bl_builtins.floatText(rt_self, ir_self));
+		return;
+	case Intrinsic::MathSin:
+		LLVMBuildRet(ir_builder, bl_builtins.callMath("sin", { operands[0] }));
+		return;
+	case Intrinsic::MathCos:
+		LLVMBuildRet(ir_builder, bl_builtins.callMath("cos", { operands[0] }));
+		return;
+	case Intrinsic::MathTan:
+		LLVMBuildRet(ir_builder, bl_builtins.callMath("tan", { operands[0] }));
+		return;
+	case Intrinsic::MathAtan2:
+		LLVMBuildRet(ir_builder, bl_builtins.callMath("atan2", { operands[0], operands[1] }));
 		return;
 	case Intrinsic::NumericError: {
 		const auto message = detail::string_value::bytes(ir_builder, LLVMGetParam(function, 0));

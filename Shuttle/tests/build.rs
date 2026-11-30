@@ -1022,6 +1022,18 @@ fn collections_project_links_the_packaged_runtime() {
 }
 
 #[test]
+fn trigonometry_runs_on_the_selected_target() {
+    let work = Directory::new("trigonometry");
+    success(init(&work.0, &[]));
+    write(
+        &work.0,
+        "src/main.co",
+        include_str!("../../Tests/Compiler/Driver/stdlib-math-trig.co"),
+    );
+    run(&artifact(&mut build(&work.0)), 0, "");
+}
+
+#[test]
 fn rejects_a_cyclic_project_before_creating_output() {
     let work = Directory::new("cycle");
     for (root, name, other, path) in [

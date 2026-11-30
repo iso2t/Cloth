@@ -223,6 +223,15 @@ over a ``Stack<T>`` visits entries from top to bottom, in ``pop()`` order.
 Both loops leave the entries in place. Pushing or popping during either
 loop leaves its snapshot intact.
 
+A loop over a ``Set<T>`` visits the captured entries in insertion order.
+Adding or removing values during the loop affects the next traversal.
+
+A loop over a ``Map<K, V>`` captures key-value pairs in insertion order.
+Use ``for (def entry <- map)`` and read ``entry.key`` and ``entry.value``.
+Updating a value keeps its position. Removing a key and inserting it
+again places it last. Changes made during the loop appear in the next
+snapshot. See the `Map iteration example <../../../Tests/Compiler/Driver/stdlib-map.co>`_.
+
 .. code-block:: text
 
    using Collections : List;

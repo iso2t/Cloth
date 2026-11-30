@@ -362,6 +362,22 @@ fn<int> run(int n) {
 	expectError("fn<Missing> run() = 1;", Code::UnsupportedType);
 }
 
+TEST (SemanticChecking, ChecksInferredFunctionLocalSignatures) {
+	using Code               = cde::DiagnosticCode;
+	const std::string source = "fn<int> addOne(int n) = n + 1;\n";
+	expectError(source + "fn use() { def f = addOne; f(); }", Code::CallArity);
+	expectError(source + "fn use() { def f = addOne; f(\"wrong\"); }", Code::TypeMismatch);
+	expectError(source + "fn use() { def f = addOne; f(n = 41); }", Code::InvalidArgumentBinding);
+	expectError(source + "fn use() { def f = addOne; f<int>(41); }", Code::GenericArity);
+	expectError(source + "fn use() { def f := addOne; f = addOne; }", Code::ImmutableBinding);
+	expectError(source + "fn other(int first, int second) {} fn use() { def f = addOne; f = other; }", Code::TypeMismatch);
+	expectError(source + "fn<string> other(int n) = \"text\"; fn use() { def f = addOne; f = other; }", Code::TypeMismatch);
+	expectError(source + "fn<bool> use() { def f = addOne; return f == addOne; }", Code::IncomparableTypes);
+	expectError(source + "fn<int> addOne(bool flag) = 1; fn use() { def f = addOne; }", Code::FunctionValue);
+	expectError("fn<T> identity<T>(T x) = x; fn use() { def f = identity; }", Code::FunctionValue);
+	expectError(source + "fn use() { int addOne = 0; addOne(41); }", Code::NotCallable);
+}
+
 TEST (SemanticChecking, ChecksDeferredReturnsAndProducesNoValueForVoidReads) {
 	const CheckedProgram       cp_program = checkSource(R"(fn cleanup() {}
 fn use(bool early) {

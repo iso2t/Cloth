@@ -139,7 +139,7 @@ bool textMethodNamed (std::string_view name, const ResolvedType &receiver) {
 	return method && acceptsReceiver(method->family, receiver);
 }
 
-std::optional<ExpressionInfo> BodyChecker::textMethodCall (const MemberCallExpression &call, const ExpressionInfo &receiver) {
+std::optional<ExpressionInfo> BodyChecker::textMethodCall (const MemberCallExpression &call, const ExpressionInfo &receiver, const ResultTypes *expected) {
 	const auto *contract = definition(call.name.getNameKey());
 	if (!contract) return {};
 	ResolvedType self = receiver.fallsThrough ? receiver.types.front() : representative(contract->family);
@@ -155,13 +155,14 @@ std::optional<ExpressionInfo> BodyChecker::textMethodCall (const MemberCallExpre
 	const auto                 canonical     = [&] (const Candidate &candidate) { return matchesContract(analyzer, candidate, *contract, self, arity); };
 	std::optional<BodyChecker> unreachable;
 	if (!std::ranges::all_of(methods, canonical)) {
-		auto result = onPath(receiver.fallsThrough, unreachable).invoke(call.name, call.getSpan(), call.suppliedArguments, methods, typeArguments);
+		auto result = onPath(receiver.fallsThrough, unreachable)
+		                      .invoke(call.name, call.getSpan(), call.suppliedArguments, methods, typeArguments, nullptr, nullptr, expected);
 		result.fallsThrough &= receiver.fallsThrough;
 		const auto selected = std::ranges::find(methods, result.symbol, &Candidate::symbol);
-		if (selected != methods.end() && canonical(*selected)) checkBuiltinArguments(call, typeArguments, arity, arity);
+		if (selected != methods.end() && canonical(*selected)) checkPositionalArguments(call, typeArguments, arity, arity);
 		return result;
 	}
-	checkBuiltinArguments(call, typeArguments, arity, arity);
+	checkPositionalArguments(call, typeArguments, arity, arity);
 	ResultTypes parameters;
 	bool        continues = receiver.fallsThrough;
 	for (std::size_t i = 0; i < arity; ++i) {

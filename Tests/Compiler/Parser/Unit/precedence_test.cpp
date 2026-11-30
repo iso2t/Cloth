@@ -62,6 +62,29 @@ TEST (ParserPrecedence, PreservesComparisonsThatResembleTypedBindings) {
 	EXPECT_EQ(be_comparison.op.getOperator(), OGreater);
 }
 
+TEST (ParserPrecedence, ParsesBitwiseAndAtStatementStartAndAfterACast) {
+	Lexer            l_lexer("fn probe() { a & b; n -> int & mask; }");
+	Parser           p_parser(l_lexer);
+	const SourceUnit su_unit     = p_parser.parse();
+	const auto      &fd_function = dynamic_cast<const FunctionDeclaration &>(*su_unit.declarations.front());
+	const auto      &bb_body     = std::get<BlockBody>(fd_function.body.value);
+	ASSERT_EQ(bb_body.statements.size(), 2u);
+
+	const auto &es_plain = dynamic_cast<const ExpressionStatement &>(*bb_body.statements[0]);
+	const auto &be_plain = dynamic_cast<const BinaryExpression &>(*es_plain.expression);
+	EXPECT_EQ(be_plain.op.getOperator(), OAmpersand);
+	EXPECT_EQ(dynamic_cast<const NameExpression &>(*be_plain.left).name.getLexeme(), "a");
+	EXPECT_EQ(dynamic_cast<const NameExpression &>(*be_plain.right).name.getLexeme(), "b");
+
+	const auto &es_mask = dynamic_cast<const ExpressionStatement &>(*bb_body.statements[1]);
+	const auto &be_mask = dynamic_cast<const BinaryExpression &>(*es_mask.expression);
+	EXPECT_EQ(be_mask.op.getOperator(), OAmpersand);
+	const auto &ce_cast = dynamic_cast<const CastExpression &>(*be_mask.left);
+	EXPECT_EQ(ce_cast.target.getName().getLexeme(), "int");
+	EXPECT_EQ(dynamic_cast<const NameExpression &>(*ce_cast.operand).name.getLexeme(), "n");
+	EXPECT_EQ(dynamic_cast<const NameExpression &>(*be_mask.right).name.getLexeme(), "mask");
+}
+
 TEST (ParserDeclarations, RejectsBracketedLocalTypesAndMisplacedOverrideModifiers) {
 	for (const char *s_source : { "fn f() { def<int> x = 1; }", "fn f() { for (def<int> i <- 0..2) {} }", "typedef<class> C { override: pub mt f() {} }",
 	                              "typedef<class> C { override pub mt f() {} }", "typedef<class> C { pub override: mt f() {} }" }) {

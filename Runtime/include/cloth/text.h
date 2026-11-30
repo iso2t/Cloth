@@ -34,6 +34,7 @@ typedef enum CLOTH_C_NAME(text_end) { ClothStart = 1, ClothEnd = 2, ClothBoth = 
 CLOTH_RT_API(uint8_t, clothRtDecodeUtf8, decode_utf8, ClothText *result, const ClothArray *bytes);
 CLOTH_RT_API(void, clothRtTextJoin, text_join, ClothText *result, const ClothText *parts, size_t count);
 CLOTH_RT_API(void, clothRtTextWrite, text_write, const ClothText *value, uint8_t newline);
+CLOTH_RT_API(void, clothRtTextWriteError, text_write_error, const ClothText *value);
 CLOTH_RT_API(uint8_t, clothRtTextInput, text_input, ClothText *result, const ClothText *prompt);
 CLOTH_RT_API(void, clothRtTextInteger, text_integer, ClothText *out, const unsigned char *bits, uint32_t width, uint8_t isSigned, int32_t radix);
 CLOTH_RT_API(void, clothRtTextFloat, text_float, ClothText *out, double value, int32_t width);
@@ -56,8 +57,17 @@ CLOTH_RT_API(void, clothRtTextSplit, text_split, ClothArray *out, const ClothTex
 CLOTH_RT_API(void, clothRtTextReplace, text_replace, ClothText *out, const ClothText *value, const ClothText *search, const ClothText *replacement,
              uint8_t first);
 
+// Returns 1 for a directory, 0 for a missing or non-directory path, and -1 on other errors.
+CLOTH_RT_API(int32_t, clothRtPathDirectoryStatus, path_directory_status, const ClothText *path);
+// Fills an initially empty array with native entry names. On failure it is empty and the result is 0.
+CLOTH_RT_API(uint8_t, clothRtPathReadDirectory, path_read_directory, ClothArray *out, const ClothText *path);
 CLOTH_RT_API(int32_t, clothRtFileOpen, file_open, uint64_t handle, const ClothText *path);
+CLOTH_RT_API(int32_t, clothRtFileOpenWrite, file_open_write, uint64_t handle, const ClothText *path);
 CLOTH_RT_API(int32_t, clothRtFileRead, file_read, uint64_t handle, size_t limit, ClothArray *bytes);
+CLOTH_RT_API(int32_t, clothRtFileWrite, file_write, uint64_t handle, const ClothArray *bytes);
+CLOTH_RT_API(int32_t, clothRtFileSeek, file_seek, uint64_t handle, int64_t byteOffset);
+CLOTH_RT_API(int32_t, clothRtFileClose, file_close, uint64_t handle);
+CLOTH_RT_API(int32_t, clothRtFileCloseChecked, file_close_checked, uint64_t handle);
 
 #ifdef __cplusplus
 }

@@ -4,5 +4,24 @@ pub fn<float<64>> E() = 2.718281828459045;
 pub fn<float<64>> PI() = 3.141592653589793;
 pub fn<float<64>> TAU() = 2.0f * PI();
 
-fn<float<64>> DEGREES_TO_RADIANS() = 0.017453292519943295;
-fn<float<64>> RADIANS_TO_DEGREES() = 57.29577951308232;
+pub fn<float<64>> toRadians(float<64> degrees) = degrees * (PI() / 180.0);
+pub fn<float<64>> toDegrees(float<64> radians) = radians * (180.0 / PI());
+
+pub fn<float<64>> sqrt(float<64> value) {
+    if (value > 0.0) return value ** 0.5;
+    if (value < 0.0) return 0.0 / 0.0;
+    // Both signed zeros and NaN keep their original value.
+    return value;
+}
+
+pub fn<float<64>> sin(float<64> radians) = intrinsic "math.sin";
+pub fn<float<64>> cos(float<64> radians) = intrinsic "math.cos";
+pub fn<float<64>> tan(float<64> radians) = intrinsic "math.tan";
+pub fn<float<64>> atan2(float<64> y, float<64> x) = intrinsic "math.atan2";
+
+// Factoring 1 - x*x retains precision near either end of the unit interval.
+fn<float<64>> unitCircleHeight(float<64> x) = sqrt((1.0 - x) * (1.0 + x));
+
+pub fn<float<64>> asin(float<64> x) = atan2(x, unitCircleHeight(x));
+pub fn<float<64>> acos(float<64> x) = atan2(unitCircleHeight(x), x);
+pub fn<float<64>> atan(float<64> x) = atan2(x, 1.0);

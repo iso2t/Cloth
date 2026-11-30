@@ -38,12 +38,13 @@ struct OperatorMatches {
 	const Symbol              *inaccessible = nullptr;
 };
 
-std::optional<Candidate> bestOperator (const Analyzer &analyzer, const Symbol &context, const Token &op, const TokenSpan &span, const OperatorMatches &ordinary,
+std::optional<Candidate> bestOperator (const Analyzer &analyzer, const Token &op, const TokenSpan &span, const OperatorMatches &ordinary,
                                        const OperatorMatches &booleanConversions) {
 	const OperatorMatches            &group   = ordinary.candidates.empty() && !ordinary.inaccessible ? booleanConversions : ordinary;
 	const std::vector<OperatorMatch> &matches = group.candidates;
 	if (matches.empty()) {
-		if (group.inaccessible) analyzer.requireAccess(*group.inaccessible, context, span);
+		if (group.inaccessible)
+			fail(Code::PrivateClassMember, span, "'" + group.inaccessible->name.getLexeme() + "' is private", &group.inaccessible->name);
 		return {};
 	}
 	const unsigned      u_best       = std::ranges::min_element(matches, {}, &OperatorMatch::rank)->rank;
@@ -195,12 +196,15 @@ void Analyzer::resolveOperator (const Symbol &operation, const MethodDeclaration
 	}
 }
 
-std::optional<Candidate> BodyChecker::selectOperator (const Token &op, const TokenSpan &span, const ResolvedType &left, const ResolvedType &right,
-                                                      bool &rightReceiver, const BinaryExpression *operands, const Symbol **unmatched) const {
+namespace {
+std::optional<Candidate> selectBinaryOperator (const Analyzer &analyzer, const Symbol &context, const Token &op, const TokenSpan &span,
+                                               const ResolvedType &left, const ResolvedType &right, bool viaEqualityBound,
+                                               const std::function<bool(bool, const ResolvedType &)> &contextualMatch = {},
+                                               const Symbol                                         **unmatched       = nullptr) {
 	OperatorMatches om_ordinary, om_booleanConversions;
 	for (bool const b_right : { false, true }) {
 		const ResolvedType &rt_receiver = b_right ? right : left, &rt_peer = b_right ? left : right;
-		for (const Candidate &c_candidate : analyzer.members(rt_receiver, op.getNameKey(), SymbolKind::Operator)) {
+		for (Candidate &c_candidate : analyzer.members(rt_receiver, op.getNameKey(), SymbolKind::Operator)) {
 			const OperatorMember  &om_form      = form(c_candidate);
 			const DeclarationInfo &di_signature = analyzer.declarations.at(c_candidate.symbol);
 			if (om_form.provider || om_form.selector || om_form.rightReceiver != b_right || di_signature.parameters.size() != 1) continue;
@@ -209,25 +213,11 @@ std::optional<Candidate> BodyChecker::selectOperator (const Token &op, const Tok
 			const ResolvedType rt_owner     = analyzer.substitute(analyzer.ownerType(*di_signature.owner), c_candidate.arguments);
 			unsigned           u_rank       = rt_owner == rt_receiver && rt_peer == rt_parameter ? 0 : 1;
 			if (!analyzer.accepts(rt_parameter, rt_peer)) {
-				if (!operands) continue;
-				ExpressionFacts ef_trial;
-				BodyChecker     bc_trial   = *this;
-				bc_trial.record            = false;
-				bc_trial.we_capture        = nullptr;
-				bc_trial.ef_probeConstants = &ef_trial;
-				try {
-					const std::optional<ResolvedType> opt_peer =
-					        bc_trial.scalar(b_right ? *operands->left : *operands->right, &rt_parameter);
-					if (opt_peer && !analyzer.accepts(rt_parameter, *opt_peer)) continue;
-				} catch (const cde::ClothDiagnostic &error) {
-					if (contextualFailure(error) ||
-					    (error.getCode() == Code::NullablePayloadAccess && !dynamic_cast<const IntrinsicDiagnostic *>(&error)))
-						continue;
-					throw;
-				}
+				if (!contextualMatch || !contextualMatch(b_right, rt_parameter)) continue;
 				u_rank = 2;
 			}
-			OperatorMatches &om_group = usesBooleanArgumentConversion(rt_parameter, rt_peer) ? om_booleanConversions : om_ordinary;
+			OperatorMatches &om_group    = usesBooleanArgumentConversion(rt_parameter, rt_peer) ? om_booleanConversions : om_ordinary;
+			c_candidate.viaEqualityBound = viaEqualityBound;
 			if (!analyzer.accessible(c_candidate, context)) {
 				om_group.inaccessible = c_candidate.symbol;
 				continue;
@@ -237,7 +227,47 @@ std::optional<Candidate> BodyChecker::selectOperator (const Token &op, const Tok
 			                                .rank      = u_rank });
 		}
 	}
-	std::optional<Candidate> opt_match = bestOperator(analyzer, context, op, span, om_ordinary, om_booleanConversions);
+	return bestOperator(analyzer, op, span, om_ordinary, om_booleanConversions);
+}
+}
+
+bool Analyzer::satisfiesEqualityBound (ResolvedType type, const Token &operation, const Symbol &context) const {
+	// Nullable and array equality both require equality on the underlying element.
+	type.suffixes.clear();
+	try {
+		if (selectBinaryOperator(*this, context, operation, operation.getSpan(), type, type, true)) return true;
+	} catch (const cde::ClothDiagnostic &error) {
+		if (error.getCode() == Code::PrivateClassMember || error.getCode() == Code::OperatorMatch) return false;
+		throw;
+	}
+	return !asStruct(type.declaration) && supportsEquality(type);
+}
+
+std::optional<Candidate> BodyChecker::selectOperator (const BinaryExpression &node, const Token &op, const ResolvedType &left, const ResolvedType &right,
+                                                      bool &rightReceiver, bool contextual, const Symbol **unmatched) const {
+	const auto contextualMatch = [&] (bool rightSide, const ResolvedType &parameter) {
+		if (!contextual) return false;
+		ExpressionFacts facts;
+		BodyChecker     trial   = *this;
+		trial.record            = false;
+		trial.we_capture        = nullptr;
+		trial.ef_probeConstants = &facts;
+		try {
+			const auto peer = trial.scalar(rightSide ? *node.left : *node.right, &parameter);
+			return !peer || analyzer.accepts(parameter, *peer);
+		} catch (const cde::ClothDiagnostic &error) {
+			if (contextualFailure(error) || (error.getCode() == Code::NullablePayloadAccess && !dynamic_cast<const IntrinsicDiagnostic *>(&error)))
+				return false;
+			throw;
+		}
+	};
+	bool viaBound = false;
+	if ((op.getOperator() == OEqual || op.getOperator() == ONotEqual) && !m_arguments.empty()) {
+		const auto &facts      = openFacts().expressions;
+		const auto  comparison = facts.find(&node);
+		viaBound               = comparison != facts.end() && comparison->second.boundEquality;
+	}
+	auto opt_match = selectBinaryOperator(analyzer, context, op, node.op.getSpan(), left, right, viaBound, contextualMatch, unmatched);
 	if (opt_match) rightReceiver = form(*opt_match).rightReceiver;
 	return opt_match;
 }
@@ -263,7 +293,7 @@ std::optional<Candidate> BodyChecker::selectContext (const Token &op, const Reso
 		          .operands  = { analyzer.substitute(analyzer.ownerType(*di_signature.owner), c_context.arguments), std::move(rt_selector) },
 		          .rank      = u_rank });
 	}
-	std::optional<Candidate> opt_selected = bestOperator(analyzer, context, op, op.getSpan(), om_ordinary, om_booleanConversions);
+	std::optional<Candidate> opt_selected = bestOperator(analyzer, op, op.getSpan(), om_ordinary, om_booleanConversions);
 	if (opt_selected && widthSelector(*opt_selected->symbol)) opt_selected->operatorWidth = peer.width;
 	return opt_selected;
 }
@@ -354,15 +384,15 @@ std::optional<ExpressionInfo> BodyChecker::applyBinaryOperator (const BinaryExpr
 	const Token              t_equal(std::string(toString(OEqual)), OEqual, node.op.getSpan());
 	bool                     b_right = false, b_negate = false, b_lifted = false;
 	const Symbol            *sym_unmatched = nullptr;
-	std::optional<Candidate> opt_full      = selectOperator(node.op, node.op.getSpan(), rtLeft, rtRight, b_right, &node, &sym_unmatched);
+	std::optional<Candidate> opt_full      = selectOperator(node, node.op, rtLeft, rtRight, b_right, true, &sym_unmatched);
 	if (!opt_full && b_lift && (rtLeft.nullable() || rtRight.nullable())) {
-		opt_full = selectOperator(node.op, node.op.getSpan(), rt_a, rt_b, b_right);
+		opt_full = selectOperator(node, node.op, rt_a, rt_b, b_right);
 		b_lifted = opt_full.has_value();
 	}
 	if (!opt_full && b_inequality) {
-		opt_full = selectOperator(t_equal, node.op.getSpan(), rtLeft, rtRight, b_right, &node, &sym_unmatched);
+		opt_full = selectOperator(node, t_equal, rtLeft, rtRight, b_right, true, &sym_unmatched);
 		if (!opt_full && b_lift && (rtLeft.nullable() || rtRight.nullable())) {
-			opt_full = selectOperator(t_equal, node.op.getSpan(), rt_a, rt_b, b_right);
+			opt_full = selectOperator(node, t_equal, rt_a, rt_b, b_right);
 			b_lifted = opt_full.has_value();
 		}
 		b_negate = opt_full.has_value();
@@ -378,9 +408,11 @@ std::optional<ExpressionInfo> BodyChecker::applyBinaryOperator (const BinaryExpr
 		const ResolvedType &rt_receiver = b_right ? *opt_right : *opt_left;
 		ExpressionInfo ei_call = callOperator(*opt_full, b_right ? *node.right : *node.left, b_lifted ? payload(rt_receiver) : rt_receiver, node.op,
 		                                      node.getSpan(), b_right ? node.left : node.right, &rt_argument);
-		ei_call.negateEquality = b_negate;
-		ei_call.liftedEquality = b_lifted;
-		ei_call.rightReceiver           = b_right;
+		ei_call.negateEquality          = b_negate;
+		ei_call.liftedEquality          = b_lifted;
+		ei_call.boundEquality           = (node.op.getOperator() == OEqual || b_inequality) && rt_a.parameter == rt_b.parameter &&
+		                        analyzer.hasEqualityBound(rt_a);
+		ei_call.rightReceiver = b_right;
 		return ei_call;
 	}
 	if (sym_unmatched)
@@ -483,6 +515,13 @@ ExpressionInfo BodyChecker::equality (const BinaryExpression &node, const Resolv
 		}
 		return ei_result;
 	}
+	ei_result.boundEquality = rt_left.parameter == rt_right.parameter && analyzer.hasEqualityBound(rt_left);
+	if (ei_result.boundEquality) {
+		// Either operand can be the receiver when this comparison is specialized.
+		if (readOnlyDefaultRoot(*node.left) || readOnlyDefaultRoot(*node.right))
+			fail(Code::InvalidParameterDefault, node.op.getSpan(), "A default cannot invoke equality on a read-only operand", &pd_default->name);
+		invalidateShared();
+	}
 	if ((rt_left == ResolvedType(KBoolean) && rt_left == rt_right) || rt_left.convertsIntegerToBool(rt_right) || rt_right.convertsIntegerToBool(rt_left)) {
 		ei_result.booleanEquality = true;
 		if (left.nullable() || right.nullable()) {
@@ -497,7 +536,7 @@ ExpressionInfo BodyChecker::equality (const BinaryExpression &node, const Resolv
 		rt_leaf.suffixes.clear();
 		const Token                    t_equal(std::string(toString(OEqual)), OEqual, node.op.getSpan());
 		bool                           b_right   = false;
-		const std::optional<Candidate> opt_equal = selectOperator(t_equal, node.op.getSpan(), rt_leaf, rt_leaf, b_right);
+		const std::optional<Candidate> opt_equal = selectOperator(node, t_equal, rt_leaf, rt_leaf, b_right);
 		if (!opt_equal && (asStruct(rt_leaf.declaration) || !analyzer.supportsEquality(rt_leaf))) incomparable();
 		if (opt_equal) {
 			const GenericInstance *gi_instance = record ? analyzer.useCallable(*opt_equal->symbol, opt_equal->arguments, context, node.getSpan()) :

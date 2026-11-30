@@ -190,6 +190,12 @@ void BodyChecker::resolveNames (const Statement &node) {
 
 void BodyChecker::resolveCallName (const CallExpression &call) {
 	validateArgumentLabels(call.suppliedArguments);
+	// Local types are inferred during body checking, after this lexical pass.
+	if (const Binding *binding = local(call.name.getNameKey()); binding && !binding->deferred) {
+		checkDefaultName(call.name);
+		if (call.typeArguments) checkTypeArguments(*call.typeArguments);
+		return;
+	}
 	const std::vector<Candidate> v_candidates = callCandidates(call);
 	if (v_candidates.empty() && isBuiltinExitName(call.name.getNameKey())) {
 		if (call.typeArguments) checkBuiltinTypeArguments(call, *call.typeArguments);

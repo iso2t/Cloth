@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: x86 && (linux || win32)
+// RUN: %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o"
+// RUN: %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o"
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+// RUN: echo 'using Collections : Set; typedef<struct> Plain { pub int value; } fn unused(Set<Plain> values) {}' > "%t.bad.co"
+// RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --target-bits 32 --src "%t.bad.co" 2> "%t.32.err"
+// RUN: %filecheck "%s" --check-prefix=BOUND --input-file "%t.32.err"
+// RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --target-bits 64 --src "%t.bad.co" 2> "%t.64.err"
+// RUN: %filecheck "%s" --check-prefix=BOUND --input-file "%t.64.err"
+// BOUND: [C3135] Error: Plain does not satisfy the bounds of 'T'
+// BOUND: requires built-in equality or an unambiguous public ==
+
+using Collections : Set;
+
+fn<bool> same<T: operator ==>(T left, T right) = left == right;
+fn<bool> forwarded<U: operator ==>(U a, U b) = same(a, b);
+
+typedef<struct> Key {
+    pub int id, pub int tag;
+    pub operator ==(Key peer) -> bool = id == peer.id;
+}
+
+pub fn<int> main() {
+    if (!forwarded(7, 7) || forwarded("abc", "abd")) return 1;
+    def numbers = Set<int>::new;
+    if (!numbers.isEmpty() || numbers.contains(7) || numbers.remove(7)) return 2;
+    if (!numbers.add(1) || !numbers.add(2) || !numbers.add(3) || numbers.add(2)) return 3;
+    if (numbers.size() != 3 || !numbers.contains(2) || !numbers.remove(2) || numbers.remove(2)) return 4;
+    if (!numbers.add(2)) return 5;
+    int sequence = 0;
+    for (int n <- numbers) {
+        sequence = 10 * sequence + n;
+        numbers.clear();
+        numbers.add(9);
+    }
+    if (sequence != 132 || numbers.size() != 1 || !numbers.contains(9)) return 6;
+    numbers::delete;
+
+    def words = Set<string>::new;
+    if (!words.add("a\0b") || words.add("a\0b") || !words.add("a") || !words.remove("a\0b")) return 7;
+    if (!words.contains("a") || words.contains("a\0b")) return 8;
+    words::delete;
+
+    def maybe = Set<int?>::new;
+    if (!maybe.add(null) || maybe.add(null) || !maybe.add(0) || !maybe.remove(null) || !maybe.contains(0)) return 9;
+    maybe::delete;
+
+    def keys = Set<Key>::new;
+    Key first = {7, 1};
+    Key other = {7, 2};
+    if (!keys.add(first) || keys.add(other) || !keys.contains(other) || !keys.remove(other) || !keys.isEmpty()) return 10;
+    keys::delete;
+    def groups = Set<Key[]>::new;
+    if (!groups.add([first]) || groups.add([other]) || !groups.contains([other])) return 13;
+    groups::delete;
+
+    def rows = Set<int[]>::new;
+    int[] row = [4, 2];
+    if (!rows.add(row) || rows.add([4, 2]) || !rows.add([])) return 11;
+    row[0] = 9;
+    if (rows.contains(row) || !rows.contains([4, 2]) || !rows.remove([]) || rows.size() != 1) return 12;
+    rows::delete;
+    return 0;
+}

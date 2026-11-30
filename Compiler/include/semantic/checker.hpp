@@ -106,6 +106,14 @@ struct IntrinsicDiagnostic : cde::ClothDiagnostic {
 	}
 };
 
+// A different expected result from an enclosing overload can change this diagnostic.
+struct ResultInferenceDiagnostic : cde::ClothDiagnostic {
+	using ClothDiagnostic::ClothDiagnostic;
+
+	explicit ResultInferenceDiagnostic (const ClothDiagnostic &error) : ClothDiagnostic(error) {
+	}
+};
+
 bool contextualFailure (const cde::ClothDiagnostic &error);
 bool validateArgumentLabels (const std::vector<CallArgument> &arguments);
 
@@ -134,6 +142,8 @@ struct Candidate {
 	Substitutions               overridingArguments = {};
 	std::optional<CallDispatch> dispatch            = std::nullopt;
 	unsigned                    operatorWidth       = 0;
+	// A structural equality bound grants access to the public operator on the supplied type.
+	bool viaEqualityBound = false;
 };
 
 enum class MemberLookup { Declaration, CallContract };
@@ -182,7 +192,9 @@ class Analyzer {
 	[[nodiscard]] ResolvedType boundShape (const ResolvedType &type) const;
 	[[nodiscard]] ResultTypes  typeBounds (const ResolvedType &parameter) const;
 	[[nodiscard]] ResultTypes  applicationsOf (const ResolvedType &actual, const Symbol &definition) const;
-	[[nodiscard]] bool         supportsEquality (const ResolvedType &type) const;
+	[[nodiscard]] bool                           supportsEquality (const ResolvedType &type) const;
+	[[nodiscard]] bool                           hasEqualityBound (const ResolvedType &type) const;
+	[[nodiscard]] bool                           satisfiesEqualityBound (ResolvedType type, const Token &operation, const Symbol &context) const;
 	[[nodiscard]] bool         classEqualityMayCall (const ResolvedType &type, Operator operation = OEqual) const;
 	[[nodiscard]] std::vector<ReferenceEquality> referenceEquality (const ResolvedType &type, Operator operation) const;
 	[[nodiscard]] bool                           moreSpecificOperator (const ResolvedType &left, const ResolvedType &right, const ResolvedType &otherLeft,
@@ -445,15 +457,15 @@ class BodyChecker {
 	ExpressionInfo                mutateArray (const MemberCallExpression &call, const ExpressionInfo &receiver, ArrayMutation operation);
 	ExpressionInfo                exitCall (const CallSite &call, const TypeArgumentList *typeArguments);
 	void                          checkConsoleText (const Token &name, const Expression &argument, const ResolvedType &type);
-	std::optional<ExpressionInfo> textMethodCall (const MemberCallExpression &call, const ExpressionInfo &receiver);
-	std::optional<ExpressionInfo> numericMethodCall (const MemberCallExpression &call, const ExpressionInfo &receiver);
-	void              checkBuiltinArguments (const CallSite &call, const TypeArgumentList *typeArguments, std::size_t minimum, std::size_t maximum) const;
+	std::optional<ExpressionInfo> textMethodCall (const MemberCallExpression &call, const ExpressionInfo &receiver, const ResultTypes *expected);
+	std::optional<ExpressionInfo> numericMethodCall (const MemberCallExpression &call, const ExpressionInfo &receiver, const ResultTypes *expected);
+	void checkPositionalArguments (const CallSite &call, const TypeArgumentList *typeArguments, std::size_t minimum, std::size_t maximum) const;
 	void              checkArgumentNames (const CallSite &call, std::size_t start) const;
 	[[noreturn]] void checkBuiltinTypeArguments (const CallSite &call, const TypeArgumentList &arguments) const;
 	void              checkTypeArguments (const TypeArgumentList &arguments) const;
 	ResolvedType      nonReturningNumericReceiver (const CallSite &call) const;
 	[[noreturn]] void unknownMember (const MemberCallExpression &call, std::string_view receiver) const;
-	ExpressionInfo    memberCall (const MemberCallExpression &call);
+	ExpressionInfo                memberCall (const MemberCallExpression &call, const ResultTypes *expected);
 	void              rowShape (const Expression &target, const Expression &value, const ResolvedType &incoming);
 	void              checkValidatorReceiver (const Expression *receiver, const TokenSpan &use) const;
 	void              enumValue (const EnumFieldDeclaration &field, const Expression &value, const Token *caseName);
@@ -608,7 +620,8 @@ class BodyChecker {
 	void                         checkFieldRead (const Symbol &field, const Token &use) const;
 	void                         checkFieldWrite (const ExpressionInfo &target, const TokenSpan &span) const;
 	ResolvedType                 recordSelf (const Expression &node) const;
-	ExpressionInfo               call (const CallExpression &node);
+	ExpressionInfo               call (const CallExpression &node, const ResultTypes *expected);
+	ExpressionInfo               callLocal (const CallExpression &node, const Binding &binding);
 	std::vector<Candidate>       callCandidates (const CallExpression &node) const;
 	static bool                  isSelfReference (const Expression &node);
 	ExpressionInfo               create (const ClassCreationExpression &node);
@@ -617,6 +630,7 @@ class BodyChecker {
 	ExpressionInfo expression (const Expression &node, const ResultTypes *expected = nullptr, bool discard = false, std::optional<FloatContext> floats = {},
 	                           const ResolvedType *broadcast = nullptr);
 	BodyChecker   &onPath (bool reachable, std::optional<BodyChecker> &unreachable);
+	bool                         checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual);
 	bool           checkArguments (const std::vector<CallArgument> &arguments, const ResultTypes &parameters, const std::vector<ArgumentProbe> &probes,
 	                               bool contextual);
 	ExpressionInfo infer (const Expression &node, const ResultTypes *expected, bool discard, FloatContext floats);
@@ -655,17 +669,17 @@ class BodyChecker {
 	std::optional<ExpressionInfo> applyBinaryOperator (const BinaryExpression &node, const ResolvedType &rtLeft, const ResolvedType &rtRight,
 	                                                   const ResolvedType *expected, bool allowContexts, const FloatContext &floats);
 	ExpressionInfo                equality (const BinaryExpression &node, const ResolvedType &left, const ResolvedType &right);
-	std::optional<Candidate>      selectOperator (const Token &op, const TokenSpan &span, const ResolvedType &left, const ResolvedType &right,
-	                                              bool &rightReceiver, const BinaryExpression *operands = nullptr, const Symbol **unmatched = nullptr) const;
+	std::optional<Candidate>      selectOperator (const BinaryExpression &node, const Token &op, const ResolvedType &left, const ResolvedType &right,
+	                                              bool &rightReceiver, bool contextual = false, const Symbol **unmatched = nullptr) const;
 	std::optional<Candidate>      selectContext (const Token &op, const ResolvedType &receiver, const ResolvedType &peer, bool typeTarget = false) const;
 	ExpressionInfo callOperator (const Candidate &candidate, const Expression &receiver, const ResolvedType &type, const Token &op, const TokenSpan &span,
 	                             const ExpressionPtr &peer = {}, const ResolvedType *peerType = nullptr);
 	ExpressionInfo bindCall (const Token &name, const TokenSpan &span, const std::vector<CallArgument> &arguments, const std::vector<Candidate> &group,
 	                         const TypeArgumentList *typeArguments = nullptr, const ResultTypes *knownArguments = nullptr,
-	                         const ReceiverProofs &proofs = {});
+	                         const ReceiverProofs &proofs = {}, const ResultTypes *expected = nullptr);
 	ExpressionInfo invoke (const Token &name, const TokenSpan &span, const std::vector<CallArgument> &arguments, const std::vector<Candidate> &group,
 	                       const TypeArgumentList *typeArguments = nullptr, const ResultTypes *knownArguments = nullptr,
-	                       const Expression *storedReceiver = nullptr);
+	                       const Expression *storedReceiver = nullptr, const ResultTypes *expected = nullptr);
 	[[nodiscard]] std::vector<Candidate> methodCandidates (const MemberCallExpression &site, const ResolvedType &receiver) const;
 	ExpressionInfo condition (const IfExpression &node, const ResultTypes *expected, bool discard, FloatContext floats, const ResolvedType *broadcast);
 	ExpressionInfo block (const std::vector<StatementPtr> &statements, const ResultTypes *expected = nullptr, bool value = false,

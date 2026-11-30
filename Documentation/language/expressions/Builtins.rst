@@ -3,7 +3,7 @@
 Console functions, exit, and primitive methods
 ==============================================
 
-``println`` writes a line to standard output. ``exit`` ends the process.
+``println`` writes a line to standard output by default. ``exit`` ends the process.
 This program prints ``1`` and exits with status 7.
 
 .. code-block:: text
@@ -18,8 +18,8 @@ This program prints ``1`` and exits with status 7.
 Printing a line
 ---------------
 
-``println()`` writes a newline. With one positional argument it writes the
-value's text followed by a newline. For example, ``println(true)`` writes
+``println()`` writes a newline. Passing a printable value writes its text
+followed by a newline. For example, ``println(true)`` writes
 ``true``, and ``println([40, 2])`` writes ``[40, 2]``. To link and run
 a program using ``println``, see `Run your first Cloth program
 <../../getting-started/FirstProgram.rst>`_.
@@ -37,6 +37,44 @@ For a null argument, ``print`` writes an empty string and ``println`` writes
 just the newline. Struct arguments follow Cloth's usual value semantics.
 A formatter that updates a struct field changes the copy passed to the
 console function.
+
+``print(value, stream)`` and ``println(value, stream)`` take a
+``ConsoleStream`` as their second argument. Omit it to use
+``ConsoleStream.Stdout``. Pass ``ConsoleStream.Stderr`` to write to standard
+error for that call. To write just a newline to either stream, use
+``println(stream)``.
+
+.. code-block:: text
+
+   using Console : ConsoleStream, println;
+
+   fn report(string message, ConsoleStream stream) {
+       println(message, stream);
+   }
+
+   pub fn<int> main() {
+       report("warning", ConsoleStream.Stderr);
+       println("ready");
+       return 0;
+   }
+
+``eprint(value)`` and ``eprintln(value)`` call ``print`` and ``println`` with
+``ConsoleStream.Stderr``. Likewise, ``eprintln()`` calls
+``println(ConsoleStream.Stderr)``. This program writes one ``warning`` line
+to standard error and exits with status 0.
+
+.. code-block:: text
+
+   using Console : eprint, eprintln;
+
+   pub fn<int> main() {
+       eprint("warn");
+       eprintln("ing");
+       return 0;
+   }
+
+The `console driver test <../../../Tests/Compiler/Driver/stdlib-console.test>`_
+checks the two output streams independently.
 
 ``input(prompt)`` accepts any printable value, formats it once, and flushes
 the prompt before reading a line. For example, ``input(42)`` displays ``42``.

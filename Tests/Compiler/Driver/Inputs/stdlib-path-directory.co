@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Paths: Path, pathOf;
+
+pub fn<int> main(string[] args) {
+    Path directory = pathOf(args[0]);
+    Path file = directory.join("café.bin");
+    if (directory.isDirectory() != true) return 1;
+    if (file.isDirectory() != false) return 2;
+    if (directory.join("missing").isDirectory() != false) return 3;
+    if (file.join("child").isDirectory() != false) return 4;
+    if (pathOf(#"{directory.spelling}/").isDirectory() != true) return 5;
+    if (pathOf("").isDirectory() != null) return 6;
+    if (pathOf(#"{directory.spelling}\0ignored").isDirectory() != null) return 7;
+
+    // Exceed the native pathname limit on both Windows and POSIX.
+    string name = "x";
+    while (name::size < 65536) name = #"{name}{name}";
+    if (directory.join(name).isDirectory() != null) return 8;
+    return 42;
+}

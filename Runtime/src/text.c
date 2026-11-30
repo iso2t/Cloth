@@ -118,10 +118,18 @@ void clothRtTextJoin (ClothText *result, const ClothText *parts, const size_t co
 	*result = finish(&bytes);
 }
 
+static void writeText (FILE *stream, const ClothText *value, const uint8_t newline) {
+	if ((value->length && fwrite(value->data, 1, value->length, stream) != value->length) || (newline && fputc('\n', stream) == EOF) ||
+	    fflush(stream) == EOF)
+		clothRtError(stream == stderr ? "standard error write failed" : "standard output write failed");
+}
+
 void clothRtTextWrite (const ClothText *value, const uint8_t newline) {
-	if ((value->length && fwrite(value->data, 1, value->length, stdout) != value->length) || (newline && fputc('\n', stdout) == EOF) ||
-	    fflush(stdout) == EOF)
-		clothRtError("standard output write failed");
+	writeText(stdout, value, newline);
+}
+
+void clothRtTextWriteError (const ClothText *value) {
+	writeText(stderr, value, 0);
 }
 
 static uint8_t readLine (ClothText *result) {

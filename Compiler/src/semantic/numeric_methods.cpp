@@ -117,7 +117,7 @@ ResolvedType BodyChecker::nonReturningNumericReceiver (const CallSite &call) con
 	return ResolvedType(KInteger);
 }
 
-std::optional<ExpressionInfo> BodyChecker::numericMethodCall (const MemberCallExpression &call, const ExpressionInfo &receiver) {
+std::optional<ExpressionInfo> BodyChecker::numericMethodCall (const MemberCallExpression &call, const ExpressionInfo &receiver, const ResultTypes *expected) {
 	const auto *contract = numericContract(call.name.getNameKey());
 	if (!contract) return {};
 	const auto  *typeArguments = call.typeArguments ? &*call.typeArguments : nullptr;
@@ -145,11 +145,12 @@ std::optional<ExpressionInfo> BodyChecker::numericMethodCall (const MemberCallEx
 	std::optional<BodyChecker> unreachable;
 	if (methods.size() > 1 || !matchesContract(analyzer, methods.front(), signature)) {
 		// Apply the diagnostic contract only if normal overload resolution selected it.
-		auto result = onPath(receiver.fallsThrough, unreachable).invoke(call.name, call.getSpan(), call.suppliedArguments, methods, typeArguments);
+		auto result = onPath(receiver.fallsThrough, unreachable)
+		                      .invoke(call.name, call.getSpan(), call.suppliedArguments, methods, typeArguments, nullptr, nullptr, expected);
 		result.fallsThrough &= receiver.fallsThrough;
 		const auto selected = std::ranges::find(methods, result.symbol, &Candidate::symbol);
 		if (selected == methods.end() || !matchesContract(analyzer, *selected, signature)) return result;
-		checkBuiltinArguments(call, typeArguments, signature.parameters.size(), signature.parameters.size());
+		checkPositionalArguments(call, typeArguments, signature.parameters.size(), signature.parameters.size());
 		if (const ExpressionFacts *facts = record ? &bf_facts.expressions : ef_probeConstants; receiver.fallsThrough && facts) {
 			std::array<NumericConstant, 2> constants;
 			for (std::size_t i = 0; i < call.suppliedArguments.size(); ++i) {
@@ -161,7 +162,7 @@ std::optional<ExpressionInfo> BodyChecker::numericMethodCall (const MemberCallEx
 		return result;
 	}
 
-	checkBuiltinArguments(call, typeArguments, signature.parameters.size(), signature.parameters.size());
+	checkPositionalArguments(call, typeArguments, signature.parameters.size(), signature.parameters.size());
 	bool                           continues = receiver.fallsThrough;
 	std::array<NumericConstant, 2> constants;
 	for (std::size_t i = 0; i < signature.parameters.size(); ++i) {

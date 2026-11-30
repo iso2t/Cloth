@@ -28,6 +28,7 @@
 
 namespace cloth::semantic {
 bool contextualFailure (const cde::ClothDiagnostic &error) {
+	if (dynamic_cast<const ResultInferenceDiagnostic *>(&error)) return true;
 	if (dynamic_cast<const IntrinsicDiagnostic *>(&error)) return false;
 	switch (error.getCode()) {
 	case Code::TypeMismatch:
@@ -155,11 +156,14 @@ struct Inference {
 	bool            report;
 
 	bool collect (const ResolvedType &pattern, ResolvedType actual, const InferenceSlots &slots, const TokenSpan &use,
-	              std::set<std::pair<ResolvedType, ResolvedType>> &seen) {
+	              std::set<std::pair<ResolvedType, ResolvedType>> &seen, bool fromResult = false) {
 		if (!pattern.dependent() || actual.name == toString(KNull) || !seen.emplace(pattern, actual).second) return true;
+		if (fromResult && actual.nullable() && !pattern.nullable() && (!pattern.parameter || pattern.array())) actual = actual.element();
 		for (const std::string &s_suffix : std::views::reverse(pattern.suffixes)) {
 			if (s_suffix == toString(OQuestion)) {
 				if (actual.nullable()) actual = actual.element();
+				else if (fromResult)
+					return true;
 			} else {
 				if (!actual.array()) return true;
 				actual = actual.element();
@@ -172,19 +176,28 @@ struct Inference {
 			if (snd || fst->second == actual) return true;
 			if (report) {
 				const Token &t_parameter = pattern.parameter->name;
-				throw cde::ClothDiagnostic(Code::GenericInferenceFailed, "Conflicting types for '" + t_parameter.getLexeme() + "'",
-				                           { { .span = spans.at(pattern.parameter), .text = "infers " + fst->second.spelling() },
-				                             { .span = use, .text = "infers " + actual.spelling() },
-				                             { .span = t_parameter.getSpan(), .text = "type parameter declared here" } });
+				const cde::ClothDiagnostic error(Code::GenericInferenceFailed, "Conflicting types for '" + t_parameter.getLexeme() + "'",
+				                                 { { .span = spans.at(pattern.parameter), .text = "infers " + fst->second.spelling() },
+				                                   { .span = use, .text = "infers " + actual.spelling() },
+				                                   { .span = t_parameter.getSpan(), .text = "type parameter declared here" } });
+				if (fromResult) throw ResultInferenceDiagnostic(error);
+				throw error;
 			}
 			return false;
 		}
 		if (pattern.arguments().empty() || !actual.suffixes.empty()) return true;
+		if (fromResult && pattern.declaration && actual.declaration && pattern.declaration != actual.declaration) {
+			ResolvedType source = pattern;
+			source.suffixes.clear();
+			for (const auto &view : analyzer.applicationsOf(source, *actual.declaration))
+				if (!collect(view, actual, slots, use, seen, true)) return false;
+			return true;
+		}
 		const auto match = [&] (const ResolvedType &view) {
 			const auto &patternArguments = pattern.arguments();
 			const auto &viewArguments    = view.arguments();
 			for (std::size_t slot = 0; slot < patternArguments.size(); ++slot) {
-				if (!collect(patternArguments[slot], viewArguments[slot], slots, use, seen)) return false;
+				if (!collect(patternArguments[slot], viewArguments[slot], slots, use, seen, fromResult)) return false;
 			}
 			return true;
 		};
@@ -206,6 +219,11 @@ struct ArgumentEvidence {
 	std::optional<ResolvedType> type;
 	InferenceTier               tier = InferenceTier::Typed;
 };
+
+bool mentionsParameter (const ResolvedType &type, const TypeParameterDeclaration &parameter) {
+	return type.parameter == &parameter ||
+	       std::ranges::any_of(type.arguments(), [&] (const ResolvedType &argument) { return mentionsParameter(argument, parameter); });
+}
 
 std::vector<PlacedCandidate> bindCandidates (const Token &name, const TokenSpan &span, const std::vector<CallArgument> &arguments,
                                              const std::vector<Candidate> &group, const bool named, const TypeArgumentList *written) {
@@ -234,13 +252,19 @@ std::vector<PlacedCandidate> bindCandidates (const Token &name, const TokenSpan 
 }
 
 bool inferCall (const Analyzer &analyzer, const PlacedCandidate &placed, const Symbol &context, const TokenSpan &span, const TypeArgumentList *written,
-                const std::vector<std::optional<ResolvedType>> &explicitTypes, const std::vector<ArgumentEvidence> &evidence, const bool report,
-                Substitutions &arguments, std::optional<cde::ClothDiagnostic> &firstBoundFailure) {
+                const std::vector<std::optional<ResolvedType>> &explicitTypes, const std::vector<ArgumentEvidence> &evidence, const ResultTypes *expected,
+                const bool report, Substitutions &arguments, bool &resultUsesDefault, std::optional<cde::ClothDiagnostic> &firstBoundFailure,
+                std::optional<ResultInferenceDiagnostic> &firstResultFailure) {
 	const std::vector<TypeParameterDeclaration> &v_parameters    = placed.parameters->parameters;
 	const Symbol                                &sym_declaration = *placed.candidate->symbol;
 	const ResultTypes                           &v_patterns      = analyzer.declarations.at(&sym_declaration).parameters;
 	Inference                                    in_match{ .analyzer = analyzer, .arguments = arguments, .spans = {}, .report = report };
 	InferenceSlots                               s_slots;
+	const auto                                   rejectResult = [&] (ResultInferenceDiagnostic error) {
+		if (report) throw error;
+		if (!firstResultFailure) firstResultFailure = std::move(error);
+		return false;
+	};
 	for (std::size_t st_slot = 0; st_slot < v_parameters.size(); ++st_slot) {
 		const TypeParameterDeclaration *tp_parameter = &v_parameters[st_slot];
 		if (st_slot < explicitTypes.size() && explicitTypes[st_slot]) {
@@ -262,26 +286,42 @@ bool inferCall (const Analyzer &analyzer, const PlacedCandidate &placed, const S
 		}
 		std::erase_if(s_slots, [&] (const TypeParameterDeclaration *parameter) { return arguments.contains(parameter); });
 	}
+	const ResultTypes &returns = analyzer.declarations.at(&sym_declaration).returns;
+	if (!s_slots.empty() && expected && (expected->size() == returns.size() || returns.size() == 1)) {
+		std::set<std::pair<ResolvedType, ResolvedType>> seen;
+		for (std::size_t i = 0; i < expected->size(); ++i)
+			if (!(*expected)[i].name.empty() && !in_match.collect(returns[returns.size() == 1 ? 0 : i], (*expected)[i], s_slots, span, seen, true))
+				return false;
+	}
 	for (const TypeParameterDeclaration &tp_parameter : v_parameters) {
 		if (arguments.contains(&tp_parameter)) continue;
+		const bool inResult = s_slots.contains(&tp_parameter) &&
+		                      std::ranges::any_of(returns, [&] (const ResolvedType &type) { return mentionsParameter(type, tp_parameter); });
 		if (tp_parameter.defaultType) {
+			resultUsesDefault |= inResult;
 			arguments.emplace(&tp_parameter, analyzer.substitute(analyzer.type(*tp_parameter.defaultType, sym_declaration), arguments));
 			continue;
 		}
-		if (report)
-			fail(Code::GenericInferenceFailed, written ? written->getSpan() : span,
-			     "Cannot infer type argument '" + tp_parameter.name.getLexeme() + "'", &tp_parameter.name);
+		const auto        use     = written ? written->getSpan() : span;
+		const std::string message = "Cannot infer type argument '" + tp_parameter.name.getLexeme() + "'";
+		if (inResult)
+			return rejectResult(ResultInferenceDiagnostic(Code::GenericInferenceFailed, message,
+			                                              { { .span = use, .text = message },
+			                                                { .span = tp_parameter.name.getSpan(), .text = "declared here" } }));
+		if (report) fail(Code::GenericInferenceFailed, use, message, &tp_parameter.name);
 		return false;
 	}
-	try {
-		for (const TypeParameterDeclaration &tp_parameter : v_parameters) {
-			const auto it_span = in_match.spans.find(&tp_parameter);
+	for (const TypeParameterDeclaration &tp_parameter : v_parameters) {
+		const auto it_span = in_match.spans.find(&tp_parameter);
+		try {
 			analyzer.checkBounds(tp_parameter, arguments, context, it_span == in_match.spans.end() ? span : it_span->second);
+		} catch (const cde::ClothDiagnostic &error) {
+			if (error.getCode() != Code::UnsatisfiedGenericBound && error.getCode() != Code::ConflictingInterfaceApplication) throw;
+			if (s_slots.contains(&tp_parameter) && it_span != in_match.spans.end()) return rejectResult(ResultInferenceDiagnostic(error));
+			if (report) throw;
+			if (!firstBoundFailure) firstBoundFailure = error;
+			return false;
 		}
-	} catch (const cde::ClothDiagnostic &error) {
-		if (report || (error.getCode() != Code::UnsatisfiedGenericBound && error.getCode() != Code::ConflictingInterfaceApplication)) throw;
-		if (!firstBoundFailure) firstBoundFailure = error;
-		return false;
 	}
 	return true;
 }
@@ -299,6 +339,7 @@ struct Match {
 	unsigned                    operatorWidth;
 	MatchRank                   rank;
 	bool                        convertsIntegerToBool = false;
+	bool                        resultUsesDefault     = false;
 
 	[[nodiscard]] std::size_t omittedCount () const {
 		return placement.omitted.size();
@@ -315,6 +356,15 @@ bool usesBooleanArgumentConversion (const ResolvedType &parameter, const Resolve
 	return rt_leaf.integer();
 }
 
+bool BodyChecker::checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual) {
+	const auto actual = scalar(argument, contextual ? &parameter : nullptr, FloatContext{ .contextual = contextual });
+	if (!actual) return false;
+	const TokenSpan span = argument.getSpan();
+	require({ *actual }, { parameter }, span);
+	if (record && hasArrayShape(parameter)) refineShape(parameter, shapeOf(argument, *actual), &span);
+	return true;
+}
+
 bool BodyChecker::checkArguments (const std::vector<CallArgument> &arguments, const ResultTypes &parameters, const std::vector<ArgumentProbe> &probes,
                                   const bool contextual) {
 	bool                       b_continues = true;
@@ -326,26 +376,18 @@ bool BodyChecker::checkArguments (const std::vector<CallArgument> &arguments, co
 		const auto &[result, before, after] = probes[st_source];
 		const bool b_sameInput              = result && before == bc_operand.fs_flow;
 		const bool b_fits                   = b_sameInput && (!result->fallsThrough || analyzer.accepts(rt_parameter, result->types.front()));
-		// A nested call's written arguments determine its return contract.
-		if (b_sameInput && !b_fits && dynamic_cast<const CallSite *>(&e_argument)) {
+		const bool refineDefault            = result && result->resultUsesTypeDefault && result->fallsThrough && result->types.front() != rt_parameter;
+		// Written arguments determine a nested call's result unless inference fell back to a type default.
+		if (b_sameInput && !b_fits && !refineDefault && dynamic_cast<const CallSite *>(&e_argument)) {
 			require(result->types, { rt_parameter }, e_argument.getSpan());
 		}
-		if (b_fits && !record && !we_capture && (!contextual || dynamic_cast<const CallSite *>(&e_argument))) {
+		if (b_fits && !refineDefault && !record && !we_capture && (!contextual || dynamic_cast<const CallSite *>(&e_argument))) {
 			// Reuse an already typed operand only with the same incoming facts, then carry its effects to the next written argument.
 			bc_operand.fs_flow = after;
 			b_continues &= result->fallsThrough;
 			continue;
 		}
-		const std::optional<ResolvedType> opt_actual =
-		        bc_operand.scalar(e_argument, contextual ? &rt_parameter : nullptr, FloatContext{ .contextual = contextual });
-		if (opt_actual) {
-			require({ *opt_actual }, { rt_parameter }, e_argument.getSpan());
-			if (record && hasArrayShape(rt_parameter)) {
-				const TokenSpan span = e_argument.getSpan();
-				refineShape(rt_parameter, bc_operand.shapeOf(e_argument, *opt_actual), &span);
-			}
-		}
-		b_continues &= opt_actual.has_value();
+		b_continues &= bc_operand.checkArgument(e_argument, rt_parameter, contextual);
 	}
 	return b_continues;
 }
@@ -367,9 +409,10 @@ std::vector<Candidate> BodyChecker::methodCandidates (const MemberCallExpression
 }
 
 ExpressionInfo BodyChecker::invoke (const Token &name, const TokenSpan &span, const std::vector<CallArgument> &arguments, const std::vector<Candidate> &group,
-                                    const TypeArgumentList *typeArguments, const ResultTypes *knownArguments, const Expression *storedReceiver) {
+                                    const TypeArgumentList *typeArguments, const ResultTypes *knownArguments, const Expression *storedReceiver,
+                                    const ResultTypes *expected) {
 	const ReceiverProofs v_proofs = receiverProofs(arguments.empty() ? nullptr : storedReceiver);
-	ExpressionInfo       ei_call  = bindCall(name, span, arguments, group, typeArguments, knownArguments, v_proofs);
+	ExpressionInfo       ei_call  = bindCall(name, span, arguments, group, typeArguments, knownArguments, v_proofs, expected);
 	if (ei_call.fallsThrough) invalidateShared();
 	return ei_call;
 }
@@ -390,7 +433,8 @@ bool validateArgumentLabels (const std::vector<CallArgument> &arguments) {
 }
 
 ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, const std::vector<CallArgument> &arguments, const std::vector<Candidate> &group,
-                                      const TypeArgumentList *typeArguments, const ResultTypes *knownArguments, const ReceiverProofs &proofs) {
+                                      const TypeArgumentList *typeArguments, const ResultTypes *knownArguments, const ReceiverProofs &proofs,
+                                      const ResultTypes *expected) {
 	const std::string &spelling = name.getLexeme();
 	if (group.empty()) unknownName(name);
 	std::vector<PlacedCandidate> v_placed = bindCandidates(name, span, arguments, group, validateArgumentLabels(arguments), typeArguments);
@@ -422,9 +466,10 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 		if (knownArguments) {
 			ap_probe.result = ExpressionInfo{ .types = { knownArguments->at(v_probes.size()) } };
 		} else {
-			BodyChecker bc_operand = bc_input;
+			BodyChecker bc_operand   = bc_input;
+			const bool  consoleValue = consoleOnly && v_probes.empty();
 			try {
-				ap_probe.result              = consoleOnly ? bc_operand.scalarInfo(*arg.expression) : bc_operand.expression(*arg.expression);
+				ap_probe.result              = consoleValue ? bc_operand.scalarInfo(*arg.expression) : bc_operand.expression(*arg.expression);
 				const ResultKind rk_argument = ap_probe.result->resultKind();
 				if (rk_argument == ResultKind::Empty)
 					fail(Code::NoMatchingCall, span, "No overload of '" + spelling + "' accepts an argument that produces no value",
@@ -435,7 +480,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 				b_naturalContinues &= ap_probe.result->fallsThrough;
 			} catch (const cde::ClothDiagnostic &error) {
 				// An inferred console argument has no destination to supply a width or an array element type.
-				if (consoleOnly && (!typeArguments || error.getCode() == Code::VoidValue)) throw;
+				if (consoleValue && (!typeArguments || error.getCode() == Code::VoidValue)) throw;
 				if (!contextualFailure(error)) throw;
 				if (it_firstGeneric != v_placed.end()) {
 					BodyChecker bc_default = bc_input;
@@ -475,6 +520,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 			(match.convertsIntegerToBool ? v_booleanConversions : matches).push_back(std::move(match));
 	};
 	std::optional<cde::ClothDiagnostic>           opt_boundFailure;
+	std::optional<ResultInferenceDiagnostic>      resultFailure;
 	bool                                          b_inferred = false;
 	std::vector<std::pair<Match, const Symbol *>> v_contextual;
 	const std::function                           tryContextual = [&] {
@@ -513,9 +559,10 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 		const Symbol          &symbol        = *candidate.symbol;
 		const DeclarationInfo &info          = analyzer.declarations.at(&symbol);
 		Substitutions          substitutions = candidate.arguments;
+		bool                   resultUsesDefault = false;
 		if (pc_placed.parameters) {
-			if (!inferCall(analyzer, pc_placed, context, span, typeArguments, explicitTypes, v_evidence, b_singleTemplate, substitutions,
-			               opt_boundFailure))
+			if (!inferCall(analyzer, pc_placed, context, span, typeArguments, explicitTypes, v_evidence, expected, b_singleTemplate, substitutions,
+			               resultUsesDefault, opt_boundFailure, resultFailure))
 				continue;
 			b_inferred = true;
 		}
@@ -527,7 +574,8 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 			     .overridingArguments = &candidate.overridingArguments,
 			     .dispatch            = candidate.dispatch,
 			     .operatorWidth       = candidate.operatorWidth,
-			     .rank                = MatchRank::Exact };
+			     .rank                = MatchRank::Exact,
+			     .resultUsesDefault   = resultUsesDefault };
 		for (std::size_t i = 0; i < arguments.size(); ++i) {
 			const ResolvedType parameter = analyzer.substitute(info.parameters[match.placement.destinations[i]], substitutions);
 			match.parameters.push_back(parameter);
@@ -535,6 +583,10 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 			if (opt_result && opt_result->fallsThrough) {
 				const ResolvedType &rt_actual = opt_result->types.front();
 				if (rt_actual == parameter) continue;
+				if (opt_result->resultUsesTypeDefault) {
+					match.rank = MatchRank::Contextual;
+					continue;
+				}
 				match.convertsIntegerToBool |= usesBooleanArgumentConversion(parameter, rt_actual);
 			}
 			if (opt_result && (!opt_result->fallsThrough || analyzer.accepts(parameter, opt_result->types.front()))) {
@@ -564,6 +616,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 	if (matches.empty()) {
 		if (sym_privateConversion) analyzer.requireAccess(*sym_privateConversion, context, span);
 		if (!b_inferred && opt_boundFailure) throw *opt_boundFailure;
+		if (resultFailure && (!b_inferred || !expected)) throw *resultFailure;
 		fail(Code::NoMatchingCall, span, "No overload of '" + spelling + "' accepts these arguments", &group.front().symbol->name);
 	}
 	const MatchRank mr_best = std::ranges::min_element(matches, {}, &Match::rank)->rank;
@@ -591,7 +644,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 		}
 	}
 	if (b_continues) requireReceiverProofs(proofs);
-	if (b_continues && !arguments.empty() && analyzer.consoleOverload(*best.symbol)) {
+	if (b_continues && !arguments.empty() && analyzer.consoleOverload(*best.symbol) && typeParameters(*best.symbol)) {
 		const auto &actual = v_probes.front().result;
 		checkConsoleText(name, *arguments.front().expression, actual ? actual->types.front() : best.parameters.front());
 	}
@@ -614,16 +667,17 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 			gi_target = analyzer.useCallable(*best.symbol, m_target, context, span);
 		}
 	}
-	return { .types                = std::move(results),
-		 .symbol               = best.symbol,
-		 .binding              = nullptr,
-		 .argumentContract     = best.contract,
-		 .parameterForArgument = std::move(best.placement.destinations),
-		 .omittedParameters    = std::move(best.placement.omitted),
-		 .fallsThrough         = b_continues,
-		 .typeArguments        = std::move(best.substitutions),
-		 .instance             = gi_target,
-		 .contractInstance     = gi_contract,
-		 .dispatch             = best.dispatch };
+	return { .types                 = std::move(results),
+		 .symbol                = best.symbol,
+		 .binding               = nullptr,
+		 .argumentContract      = best.contract,
+		 .resultUsesTypeDefault = best.resultUsesDefault,
+		 .parameterForArgument  = std::move(best.placement.destinations),
+		 .omittedParameters     = std::move(best.placement.omitted),
+		 .fallsThrough          = b_continues,
+		 .typeArguments         = std::move(best.substitutions),
+		 .instance              = gi_target,
+		 .contractInstance      = gi_contract,
+		 .dispatch              = best.dispatch };
 }
 }

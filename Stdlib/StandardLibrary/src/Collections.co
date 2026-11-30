@@ -192,6 +192,53 @@ pub final typedef<class> OwningList<T: Object>(def<T[]> items) {
     pub ~OwningList { clear(); }
 }
 
+pub typedef<struct> MapEntry<K, V> { pub K key, pub V value; }
+
+pub typedef<class> Map<K: operator ==, V>(def<MapEntry<K, V>[]> entries) {
+    pub Map() : ([]) {}
+
+    mt<usize?> indexOf(K key) {
+        for (def index <- 0..entries::size) {
+            if (entries[index].key == key) return index;
+        }
+        return null;
+    }
+
+    pub mt<bool> containsKey(K key) = indexOf(key) != null;
+
+    pub mt<V?> get(K key) {
+        usize? index = indexOf(key);
+        if (index == null) return null;
+        return entries[index].value;
+    }
+
+    pub mt set(K key, V value) {
+        usize? index = indexOf(key);
+        if (index == null) {
+            entries.append({ key, value });
+            return;
+        }
+        entries[index].value = value;
+    }
+
+    pub mt<bool> remove(K key) {
+        usize? index = indexOf(key);
+        if (index == null) return false;
+        entries.removeAt(index);
+        return true;
+    }
+
+    pub mt<usize> size() = entries::size;
+    pub mt<bool> isEmpty() = size() == 0;
+    pub mt clear() { entries.clear(); }
+
+    pub operator foreach() -> Snapshot<MapEntry<K, V>> {
+        def snapshot = emptySnapshot<MapEntry<K, V>>();
+        for (MapEntry<K, V> entry <- entries) snapshot.append(entry);
+        return snapshot;
+    }
+}
+
 pub typedef<class> Queue<T>(def<Deque<T>> items) {
     pub Queue() : (Deque<T>::new) {}
 
@@ -212,6 +259,42 @@ pub typedef<class> Queue<T>(def<Deque<T>> items) {
     pub operator foreach() -> Snapshot<T> = items.snapshot();
 
     pub ~Queue { items::delete; }
+}
+
+pub typedef<class> Set<T: operator ==>(def<ListSlot<T>[]> items) {
+    pub Set() : ([]) {}
+
+    mt<usize?> indexOf(T value) {
+        for (def index <- 0..items::size) {
+            if (items[index].value == value) return index;
+        }
+        return null;
+    }
+
+    pub mt<bool> contains(T value) = indexOf(value) != null;
+
+    pub mt<bool> add(T value) {
+        if (contains(value)) return false;
+        items.append({ value });
+        return true;
+    }
+
+    pub mt<bool> remove(T value) {
+        usize? index = indexOf(value);
+        if (index == null) return false;
+        items.removeAt(index);
+        return true;
+    }
+
+    pub mt<usize> size() = items::size;
+    pub mt<bool> isEmpty() = size() == 0;
+    pub mt clear() { items.clear(); }
+
+    pub operator foreach() -> Snapshot<T> {
+        def snapshot = emptySnapshot<T>();
+        for (ListSlot<T> item <- items) snapshot.append(item.value);
+        return snapshot;
+    }
 }
 
 // A slot preserves the complete value, including an array's independent shape.

@@ -7,6 +7,11 @@
 # RUN: %cc "%t.dir/app.o" "%t.dir/lib.o" -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
+# RUN: echo "using Arithmetic : seed; pub fn<int> main() { def callback = seed; return callback(42); }" > "%t.dir/callback.co"
+# RUN: %cloth --kind executable --extern "Arithmetic=%S/Inputs/native-library/api.co" --src "%t.dir/callback.co" --emit-object "%t.dir/callback.o"
+# RUN: %cc "%t.dir/callback.o" "%t.dir/lib.o" -o "%t.dir/callback.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.dir/callback.exe"
+
 # RUN: %llvm_readobj --symbols "%t.dir/lib.o" > "%t.lib.txt"
 # RUN: %filecheck "%s" --check-prefixes=HELPER,HELPER-%host_os --input-file "%t.lib.txt"
 # RUN: %filecheck "%s" --check-prefixes=EXPORT,EXPORT-%host_os --input-file "%t.lib.txt"

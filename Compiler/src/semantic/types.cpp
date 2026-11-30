@@ -625,7 +625,7 @@ ResultTypes Analyzer::typeBounds (const ResolvedType &parameter) const {
 			if (parameter.projectedSuffixes > rt_required.suffixes.size()) continue;
 			rt_required.suffixes.resize(rt_required.suffixes.size() - parameter.projectedSuffixes);
 			v_bounds.push_back(std::move(rt_required));
-		} else
+		} else if (std::holds_alternative<ConstructorBound>(tp_bound.value))
 			b_constructor = true;
 	}
 	// A constructor guarantee supplies the class root when the parameter has no named bound.
@@ -638,6 +638,7 @@ ResolvedType Analyzer::boundShape (const ResolvedType &value) const {
 	std::set<const TypeParameterDeclaration *> s_active;
 	while (rt_result.parameter && !rt_result.projectedSuffixes) {
 		const ParameterContract pc_contract = parameterContract(*rt_result.parameter);
+		if (pc_contract.parameter != rt_result.parameter && pc_contract.parameter->hasSignedIntegerBound()) rt_result.inheritedSignedInteger = true;
 		const TypeReference    *tr_shape    = nullptr;
 		for (const TypeParameterBound &tp_bound : pc_contract.parameter->bounds) {
 			const TypeReference *tr_bound = std::get_if<TypeReference>(&tp_bound.value);
@@ -692,7 +693,8 @@ bool Analyzer::referenceType (const ResolvedType &type) const {
 	const ParameterContract pc_contract = parameterContract(*type.parameter);
 	for (const TypeParameterBound &tp_bound : pc_contract.parameter->bounds) {
 		const TypeReference *tr_bound = std::get_if<TypeReference>(&tp_bound.value);
-		if (!tr_bound) return true;
+		if (std::holds_alternative<ConstructorBound>(tp_bound.value)) return true;
+		if (!tr_bound) continue;
 		const ResolvedType rt_bound   = substitute(this->type(*tr_bound, *m_genericOwners.at(pc_contract.parameter)), pc_contract.arguments);
 		const ResolvedType rt_payload = rt_bound.nullable() ? rt_bound.element() : rt_bound;
 		if (!program.isNumber(rt_payload) && rt_payload.suffixes.empty() && (asClass(rt_payload.declaration) || asInterface(rt_payload.declaration)))
@@ -702,8 +704,10 @@ bool Analyzer::referenceType (const ResolvedType &type) const {
 }
 
 bool Analyzer::mayBeAbsent (const ResolvedType &type) const {
-	return type.nullable() || (type.suffixes.empty() && (type.name == toString(KNull) ||
-	                                                     (type.parameter && !type.width && parameterContract(*type.parameter).parameter->bounds.empty())));
+	if (type.nullable() || type.name == toString(KNull)) return true;
+	if (!type.suffixes.empty() || !type.parameter || type.width) return false;
+	return std::ranges::all_of(parameterContract(*type.parameter).parameter->bounds,
+	                           [] (const TypeParameterBound &bound) { return std::holds_alternative<EqualityBound>(bound.value); });
 }
 
 bool Analyzer::hasMultipleTypeBounds (const ResolvedType &type) const {
@@ -714,10 +718,15 @@ bool Analyzer::hasMultipleTypeBounds (const ResolvedType &type) const {
 }
 
 bool Analyzer::supportsEquality (const ResolvedType &type) const {
-	if (!type.parameter) return true;
+	if (!type.parameter) return !type.functionArity.has_value();
 	ResolvedType rt_element = type;
 	rt_element.suffixes.clear();
-	return referenceType(rt_element) || numeric(rt_element);
+	return referenceType(rt_element) || numeric(rt_element) || rt_element.primitiveFamily().has_value() || hasEqualityBound(rt_element);
+}
+
+bool Analyzer::hasEqualityBound (const ResolvedType &type) const {
+	return type.parameter && std::ranges::any_of(parameterContract(*type.parameter).parameter->bounds,
+	                                             [] (const TypeParameterBound &bound) { return std::holds_alternative<EqualityBound>(bound.value); });
 }
 
 std::vector<ReferenceEquality> Analyzer::referenceEquality (const ResolvedType &owner, Operator operation) const {
@@ -924,15 +933,21 @@ void Analyzer::checkBounds (const TypeParameterDeclaration &parameter, const Sub
 	for (const TypeParameterBound &tp_bound : pc_contract.parameter->bounds) {
 		if (const TypeReference *tr_bound = std::get_if<TypeReference>(&tp_bound.value)) {
 			if (acceptsBound(boundShape(resolve(*tr_bound)), rt_actual)) continue;
-		} else {
+		} else if (const auto *constructor = std::get_if<ConstructorBound>(&tp_bound.value)) {
 			ResultTypes v_required;
-			for (const ParameterDeclaration &pd_param : std::get<ConstructorBound>(tp_bound.value).declaration.parameters)
-				v_required.push_back(resolve(pd_param.type));
+			for (const ParameterDeclaration &pd_param : constructor->declaration.parameters) v_required.push_back(resolve(pd_param.type));
 			if (constructorFor(rt_actual, v_required, rt_actual.parameter ? nullptr : &use) || hasConstructorProof(rt_actual, v_required)) continue;
+		} else if (const auto *equality = std::get_if<EqualityBound>(&tp_bound.value)) {
+			if (satisfiesEqualityBound(rt_actual, equality->operation, sym_origin)) continue;
+		} else if (rt_actual.integer() &&
+		           (rt_actual.parameter ? parameterContract(*rt_actual.parameter).parameter->hasSignedIntegerBound() : !rt_actual.unsignedInteger())) {
+			continue;
 		}
+		const char *requirement = std::holds_alternative<EqualityBound>(tp_bound.value) ? "requires built-in equality or an unambiguous public ==" :
+		                                                                                  "unsatisfied bound";
 		throw cde::ClothDiagnostic(Code::UnsatisfiedGenericBound,
 		                           rt_actual.spelling() + " does not satisfy the bounds of '" + parameter.name.getLexeme() + "'",
-		                           { { .span = where, .text = "type argument here" }, { .span = tp_bound.getSpan(), .text = "unsatisfied bound" } });
+		                           { { .span = where, .text = "type argument here" }, { .span = tp_bound.getSpan(), .text = requirement } });
 	}
 }
 
@@ -1021,9 +1036,8 @@ void Analyzer::checkPublicSurface (const Symbol &symbol, const Symbol *exporting
 			for (const TypeParameterBound &tp_bound : tp_param.bounds) {
 				if (const TypeReference *tr_bound = std::get_if<TypeReference>(&tp_bound.value))
 					written(*tr_bound);
-				else
-					for (const ParameterDeclaration &pd_param : std::get<ConstructorBound>(tp_bound.value).declaration.parameters)
-						written(pd_param.type);
+				else if (const auto *constructor = std::get_if<ConstructorBound>(&tp_bound.value))
+					for (const ParameterDeclaration &pd_param : constructor->declaration.parameters) written(pd_param.type);
 			}
 		}
 	}
@@ -1053,9 +1067,16 @@ void Analyzer::checkDeclaredBounds (const TypeParameterDeclaration &parameter, c
 	using ConstructorBounds = std::map<ResultTypes, const Token *>;
 	NominalBounds     m_nominal;
 	ConstructorBounds m_constructors;
-	const Token      *t_classBound = nullptr, *t_nullable = nullptr, *t_present = nullptr;
+	const Token      *t_classBound = nullptr, *t_nullable = nullptr, *t_present = nullptr, *t_equality = nullptr;
+	const auto        typeBoundCount =
+	        std::ranges::count_if(parameter.bounds, [] (const TypeParameterBound &bound) { return !std::holds_alternative<EqualityBound>(bound.value); });
 	for (const TypeParameterBound &tp_bound : parameter.bounds) {
-		if (const ConstructorBound *cb_bound = std::get_if<ConstructorBound>(&tp_bound.value)) {
+		if (const auto *equality = std::get_if<EqualityBound>(&tp_bound.value)) {
+			if (t_equality) fail(Code::InvalidGenericBound, tp_bound.getSpan(), "Duplicate equality bound", t_equality);
+			t_equality = &equality->operation;
+		} else if (std::holds_alternative<SignedIntegerBound>(tp_bound.value)) {
+			if (typeBoundCount != 1) fail(Code::InvalidGenericBound, tp_bound.getSpan(), "int<_> must be the only type bound", &parameter.name);
+		} else if (const ConstructorBound *cb_bound = std::get_if<ConstructorBound>(&tp_bound.value)) {
 			ResultTypes v_signature;
 			for (const ParameterDeclaration &pd_argument : cb_bound->declaration.parameters) v_signature.push_back(type(pd_argument.type, symbol));
 			const Token                                       &t_keyword   = cb_bound->declaration.keyword;
@@ -1067,8 +1088,8 @@ void Analyzer::checkDeclaredBounds (const TypeParameterDeclaration &parameter, c
 			const ResolvedType rt_required = type(tr_bound, symbol);
 			const ResolvedType rt_payload  = rt_required.nullable() ? rt_required.element() : rt_required;
 			if (rt_payload.array() || program.isNumber(rt_payload)) {
-				if (parameter.bounds.size() > 1)
-					fail(Code::InvalidGenericBound, tr_bound.getSpan(), rt_required.spelling() + " must be the only bound",
+				if (typeBoundCount > 1)
+					fail(Code::InvalidGenericBound, tr_bound.getSpan(), rt_required.spelling() + " must be the only type bound",
 					     &parameter.name);
 				if (rt_payload.array()) checkArrayBound(parameter, rt_required, tr_bound.getSpan());
 			} else if (!asClass(rt_payload.declaration) && !asInterface(rt_payload.declaration)) {

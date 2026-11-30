@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -44,17 +45,35 @@ struct ResolvedType {
 	const Symbol                        *declaration = nullptr;
 	const TypeParameterDeclaration      *parameter   = nullptr;
 	std::shared_ptr<const TypeArguments> application;
+	// For an inferred function type, arguments() holds parameter types followed by result types.
+	std::optional<std::size_t> functionArity;
 	// Suffixes are ordered from the element outward, so int?[] differs from int[]?.
 	std::vector<std::string> suffixes;
 	unsigned                 width = 0;
 	// A symbolic leaf of a nullable or array bound selects its payload from the eventual argument.
 	std::size_t projectedSuffixes = 0;
+	// An override can inherit this bound while retaining its own parameter identity.
+	bool inheritedSignedInteger = false;
 
 	explicit ResolvedType (std::string name = {});
 	explicit ResolvedType (Keyword keyword);
 	bool                                           operator==(const ResolvedType &other) const;
 	std::strong_ordering                           operator<=>(const ResolvedType &other) const;
 	[[nodiscard]] const std::vector<ResolvedType> &arguments () const;
+
+	[[nodiscard]] bool function () const {
+		return functionArity.has_value() && suffixes.empty();
+	}
+
+	[[nodiscard]] std::span<const ResolvedType> functionParameters () const {
+		if (!functionArity) return {};
+		return std::span{ arguments() }.first(*functionArity);
+	}
+
+	[[nodiscard]] std::span<const ResolvedType> functionResults () const {
+		if (!functionArity) return {};
+		return std::span{ arguments() }.subspan(*functionArity);
+	}
 	[[nodiscard]] bool                             dependent () const;
 	[[nodiscard]] unsigned                         argumentDepth () const;
 	void                                           visitApplications (const std::function<void(const ResolvedType &)> &visit) const;
@@ -92,10 +111,9 @@ bool hasArrayShape (const ResolvedType &type);
 const ResolvedType *rangeEndpoint (const ResolvedType &type);
 }
 
-inline constexpr std::string_view FILE_ERROR_CASES[] = { "InvalidPath", "NotFound", "PermissionDenied", "OpenFailed", "AlreadyOpen", "NotOpen", "ReadFailed" };
-
 enum class LibraryIntrinsic {
 	ConsoleWrite,
+	ConsoleWriteError,
 	ConsoleReadLine,
 	CharCodePoint,
 	CharFormat,
@@ -118,16 +136,48 @@ enum class LibraryIntrinsic {
 	IntegerToStringRadix,
 	FloatAbs,
 	FloatFormat,
+	MathSin,
+	MathCos,
+	MathTan,
+	MathAtan2,
 	NumericError,
 	DecodeUtf8,
 	FileOpen,
 	FileRead,
+	FileClose,
+	FileSeek,
+	FileOpenWrite,
+	FileWrite,
+	FileCloseChecked,
+	PathDirectoryStatus,
+	PathReadDirectory,
 	OwnershipAcquire,
 	OwnershipRelease,
 	OwnershipDelete,
 	OwnershipCheckMutation,
 	OwnershipSetCleanup
 };
+
+inline std::span<const std::string_view> fileErrorCases (LibraryIntrinsic operation) {
+	static constexpr std::string_view cases[] = {
+		"InvalidPath", "NotFound", "PermissionDenied", "OpenFailed", "AlreadyOpen", "NotOpen", "ReadFailed", "SeekFailed", "WriteFailed"
+	};
+	switch (operation) {
+	case LibraryIntrinsic::FileOpen:
+	case LibraryIntrinsic::FileOpenWrite:
+	case LibraryIntrinsic::FileRead:
+	case LibraryIntrinsic::FileClose:
+		// These runtime operations only use the original seven FileError cases.
+		return std::span{ cases }.first<7>();
+	case LibraryIntrinsic::FileSeek:
+		return std::span{ cases }.first<8>();
+	case LibraryIntrinsic::FileWrite:
+	case LibraryIntrinsic::FileCloseChecked:
+		return cases;
+	default:
+		return {};
+	}
+}
 
 struct DeclarationInfo {
 	std::size_t                     file;
@@ -280,6 +330,10 @@ struct ExpressionInfo {
 	const Token  *binding = nullptr;
 	// Owns the labels, default expressions and generic parameters used to bind this call.
 	const Symbol *argumentContract = nullptr;
+	// A typed argument position can refine a generic result that fell back to a type default.
+	bool resultUsesTypeDefault = false;
+	// The call's name references the local holding the function to invoke.
+	bool callsLocal = false;
 	// Supplied expressions stay in source order. Omitted parameters follow in declaration order.
 	std::vector<std::size_t>    parameterForArgument = {};
 	std::vector<std::size_t>    omittedParameters    = {};
@@ -298,6 +352,8 @@ struct ExpressionInfo {
 	ReceiverChecks receiverChecks = {};
 	// A generic intersection can require liveness validation even for an identity comparison.
 	bool checkedIdentity = false;
+	// A generic comparison can call the concrete type's public equality operator.
+	bool boundEquality = false;
 	// Structural array comparison may dispatch to an element's equality operator.
 	bool callsElementEquality = false;
 	// Array leaves use logical equality even when the outer comparison is inequality.

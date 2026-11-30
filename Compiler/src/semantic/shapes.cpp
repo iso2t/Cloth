@@ -146,7 +146,7 @@ ExpressionInfo BodyChecker::mutateArray (const MemberCallExpression &call, const
 	           b_reserve       = operation == ArrayMutation::Reserve;
 	const bool        b_insert = operation == ArrayMutation::Insert, b_add = operation == ArrayMutation::Append || b_insert;
 	const std::size_t st_arity = b_clear ? 0u : b_insert ? 2u : 1u;
-	checkBuiltinArguments(call, call.typeArguments ? &*call.typeArguments : nullptr, st_arity, st_arity);
+	checkPositionalArguments(call, call.typeArguments ? &*call.typeArguments : nullptr, st_arity, st_arity);
 	if (rt_array.suffixes.back() != arraySuffix())
 		fail(Code::InvalidArrayMutation, call.name.getSpan(), "Changing array storage requires a growable array");
 	if (!b_reserve && dynamic_cast<const IndexExpression *>(call.receiver.get()))

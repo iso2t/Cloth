@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Paths: pathOf;
+using Console: print;
+
+pub fn<int> main(string[] args) {
+    string[]? names := pathOf(args[0]).entries();
+    if (names == null) return 1;
+    for (string name <- names) print(#"{name}\0");
+    return 0;
+}

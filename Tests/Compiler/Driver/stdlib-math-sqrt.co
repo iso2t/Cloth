@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: x86 && (linux || win32)
+// RUN: %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o"
+// RUN: %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o"
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+
+using Math : sqrt;
+
+fn<bool> isNaN(float<64> value) = value != value;
+
+pub fn<int> main() {
+    if (sqrt(9.0) != 3.0 || sqrt(0.25) != 0.5) return 1;
+    float<64> expected := 1.4142135623730951;
+    float<64> tolerance := 0.000000000000001;
+    if (!((sqrt(2.0) - expected).abs() <= tolerance)) return 2;
+
+    float<64> zero := 0.0;
+    float<64> infinity := 1.0 / zero;
+    float<64> positiveZero := sqrt(zero);
+    float<64> negativeZero := sqrt(-zero);
+    if (positiveZero != 0.0 || 1.0 / positiveZero != infinity) return 3;
+    if (negativeZero != 0.0 || 1.0 / negativeZero != -infinity) return 4;
+    if (sqrt(infinity) != infinity) return 5;
+    if (!isNaN(sqrt(-1.0)) || !isNaN(sqrt(-infinity))) return 6;
+    if (!isNaN(sqrt(zero / zero))) return 7;
+
+    // Squaring 2^-537 gives the smallest positive binary64 subnormal.
+    float<64> small := 0.5 ** 537.0;
+    float<64> subnormal := small * small;
+    if (subnormal == 0.0 || sqrt(subnormal) != small) return 8;
+    return 0;
+}

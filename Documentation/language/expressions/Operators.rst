@@ -16,6 +16,7 @@ From weakest to strongest, the binary operators group as follows.
 #. ``?:`` (nullable fallback)
 #. ``||``
 #. ``&&``
+#. ``&`` (integer bitwise AND)
 #. ``==``, ``!=``, and ``===``
 #. ``<``, ``<=``, ``>``, ``>=``, ``:``, and ``is``
 #. ``..`` and ``..=``
@@ -89,6 +90,17 @@ operand width. Adding 1 to an ``int<12>`` with value 2047 produces
 Integer comparisons use the signedness and width of the checked operand
 type. See the `integer examples
 <../../../Tests/Compiler/Driver/Inputs/primitive-integers.co>`_.
+
+Bitwise AND (``&``) keeps the bits set in both operands. For example,
+``46 & 43`` gives 42. Both operands must have the same integer type.
+A literal can take its type from the other operand. The result keeps
+that type, including its width and signedness. Both operands are
+evaluated once, from left to right, even when the first is zero.
+
+Write ``(flags & mask) == mask`` to test whether all the selected bits
+are set. A cast binds more tightly than ``&``, so ``n -> int & mask``
+means ``(n -> int) & mask``. See the
+`runnable bitwise AND example <../../../Tests/Compiler/Driver/integer-bitwise-and.co>`_.
 
 Signed division truncates toward zero. A nonzero remainder has the
 sign of the dividend, so ``-7 / 3`` gives -2 and ``-7 % 3`` gives -1.

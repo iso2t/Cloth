@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: x86 && (linux || win32)
+// RUN: %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o"
+// RUN: %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o"
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+// RUN: echo 'using Collections : Map; typedef<struct> Plain { pub int n; } fn bad(Map<Plain, int> values) {}' > "%t.bad.co"
+// RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --target-bits 32 --src "%t.bad.co" 2> "%t.32.err"
+// RUN: %filecheck "%s" --check-prefix=BOUND --input-file "%t.32.err"
+// RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --target-bits 64 --src "%t.bad.co" 2> "%t.64.err"
+// RUN: %filecheck "%s" --check-prefix=BOUND --input-file "%t.64.err"
+// BOUND: [C3135] Error: Plain does not satisfy the bounds of 'K'
+
+using Collections : Map, MapEntry;
+
+typedef<struct> Key {
+    pub int id, pub int tag;
+    pub operator ==(Key peer) -> bool = id == peer.id;
+}
+
+typedef<struct> Payload { pub int revision; }
+
+fn<bool> equalKeys() {
+    def records = Map<Key, Payload>::new;
+    Key first = {7, 1};
+    Key alias = {7, 2};
+    if (!records.isEmpty() || records.containsKey(first) || records.get(first) != null) return false;
+    records.set(first, {10});
+    records.set(alias, {42});
+    Payload? found = records.get(first);
+    if (records.size() != 1 || found == null || found.revision != 42) return false;
+    if (!records.containsKey(alias)) return false;
+    for (MapEntry<Key, Payload> entry <- records) {
+        if (entry.key.tag != 1 || entry.value.revision != 42) return false;
+    }
+    if (!records.remove(alias) || !records.isEmpty() || records.remove(first)) return false;
+    records.set(alias, {1});
+    if (!records.remove(first) || records.containsKey(alias)) return false;
+    records::delete;
+    return true;
+}
+
+fn<bool> nullableValues() {
+    def counts = Map<string?, int?>::new;
+    counts.set("a\0b", null);
+    if (!counts.containsKey("a\0b") || counts.get("a\0b") != null) return false;
+    if (counts.containsKey("a") || counts.get("a") != null) return false;
+    counts.set("a\0b", 0);
+    counts.set(null, 42);
+    if (counts.size() != 2 || counts.get("a\0b") != 0 || counts.get(null) != 42) return false;
+    counts.set(null, null);
+    if (!counts.containsKey(null) || counts.get(null) != null || !counts.remove(null)) return false;
+    counts.clear();
+    if (!counts.isEmpty() || counts.containsKey("a\0b")) return false;
+    counts::delete;
+    return true;
+}
+
+fn<bool> snapshotOrder() {
+    def values = Map<int, int>::new;
+    values.set(1, 10);
+    values.set(2, 20);
+    values.set(3, 30);
+    values.set(1, 11);
+    values.remove(2);
+    values.set(2, 22);
+    int keys = 0;
+    int revisions = 0;
+    for (def entry <- values) {
+        keys = keys * 10 + entry.key;
+        revisions = revisions * 100 + entry.value;
+        if (entry.key == 1) {
+            values.set(3, 99);
+            values.remove(2);
+            values.set(4, 40);
+        }
+    }
+    if (keys != 132 || revisions != 113022) return false;
+    keys = 0;
+    for (def entry <- values) keys = keys * 10 + entry.key;
+    if (keys != 134 || values.get(3) != 99) return false;
+    values::delete;
+    return true;
+}
+
+fn<bool> arrayCopies() {
+    def rows = Map<int[], int[]>::new;
+    int[] key = [1, 2];
+    int[] value = [7, 8];
+    rows.set(key, value);
+    key[0] = 9;
+    value[0] = 0;
+    int[]? found = rows.get([1, 2]);
+    if (found == null || found != [7, 8] || rows.containsKey(key)) return false;
+    found[0] = 99;
+    if (rows.get([1, 2]) != [7, 8]) return false;
+    rows.set([1, 2], [42]);
+    rows.set([], []);
+    if (rows.size() != 2 || rows.get([1, 2]) != [42] || rows.get([]) != []) return false;
+    rows::delete;
+    return true;
+}
+
+pub fn<int> main() {
+    if (!equalKeys()) return 1;
+    if (!nullableValues()) return 2;
+    if (!snapshotOrder()) return 3;
+    if (!arrayCopies()) return 4;
+    return 0;
+}

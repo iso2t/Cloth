@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: x86 && (linux || win32)
+// RUN: %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o"
+// RUN: %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o"
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+
+using Math : PI, toDegrees, toRadians;
+
+fn<bool> near(float<64> actual, float<64> expected) = (actual - expected).abs() <= 0.000000000001;
+
+pub fn<int> main() {
+    if (!near(toRadians(180.0), PI())) return 1;
+    if (!near(toDegrees(PI() / 2.0), 90.0)) return 2;
+    if (toRadians(0.0) != 0.0 || toDegrees(0.0) != 0.0) return 3;
+
+    float<64> degrees := -123.456789;
+    if (!near(toDegrees(toRadians(degrees)), degrees)) return 4;
+    float<64> radians := toRadians(float<64>::max);
+    if (!(radians > 0.0 && radians < float<64>::max)) return 5;
+    return 0;
+}

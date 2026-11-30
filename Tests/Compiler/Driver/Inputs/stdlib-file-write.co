@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Console: input;
+using Files: File, FileError, FileMode;
+
+pub fn<int> main(string[] args) {
+    if (args::size == 2 && args[0] == "fail") return checkWriteFailure(args[1]);
+    def file = File::new(args[0]);
+    def alias = file;
+    unsigned int<8>[] longer = [0x10, 0x0a, 0x00, 0x1a, 0xff, 0x20];
+    unsigned int<8>[] bytes = [0x41, 0x00, 0xff];
+    unsigned int<8>[] empty = [];
+
+    if (file.open() != FileError.NotFound) return 1;
+    if (file.write(bytes) != FileError.NotOpen) return 2;
+    if (file.open(FileMode.Write) != null || alias.write([0x10, 0x0a, 0x55, 0x1a]) != null) return 3;
+    if (file.write([0xff, 0x20]) != null || alias.seek(2) != null || file.write([0x00]) != null) return 4;
+    unsigned int<8>[]? data, FileError? error = file.read(1);
+    if (data != null || error != FileError.ReadFailed) return 5;
+    if (file.close() != null || file.open(FileMode.Read) != null) return 6;
+    if (alias.open(FileMode.Write) != FileError.AlreadyOpen) return 7;
+    if (file.write(bytes) != FileError.WriteFailed || file.write(empty) != FileError.WriteFailed) return 8;
+    data, error = file.read(32);
+    if (error != null || data == null || data != longer) return 9;
+    if (file.close() != null) return 10;
+
+    if (file.open(FileMode.Write) != null) return 11;
+    if (file.write(empty) != null || file.write(bytes) != null || alias.close() != null) return 12;
+    if (file.write(bytes) != FileError.NotOpen || file.write(empty) != FileError.NotOpen) return 13;
+    if (file.open() != null) return 14;
+    data, error = file.read(32);
+    if (error != null || data == null || data != bytes) return 15;
+    if (file.close() != null) return 16;
+    file::delete;
+    return 42;
+}
+
+fn<int> checkWriteFailure(string path) {
+    def file = File::new(path);
+    if (file.open(FileMode.Write) != null) return 1;
+    input("opened\n");
+    unsigned int<8>[] bytes = [0x41, 0x00, 0xff];
+    FileError? written = file.write(bytes);
+    FileError? closed = file.close();
+    if (written != null && written != FileError.WriteFailed) return 2;
+    if (closed != null && closed != FileError.WriteFailed) return 3;
+    if (written == null && closed == null) return 4;
+    if (file.write(bytes) != FileError.NotOpen || file.close() != FileError.NotOpen) return 5;
+    file::delete;
+    return 42;
+}

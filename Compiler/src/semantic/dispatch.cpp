@@ -95,7 +95,7 @@ Substitutions Analyzer::methodArguments (const MethodRef &source, const Symbol &
 bool Analyzer::sameMethodBounds (const MethodRef &left, const MethodRef &right, const bool constructorContracts) const {
 	const TypeParameterList *tpl_left = typeParameters(*left.symbol);
 	if (!tpl_left || left == right) return true;
-	using Bounds               = std::multiset<std::variant<ResolvedType, ConstructorShape>>;
+	using Bounds               = std::multiset<std::variant<ResolvedType, ConstructorShape, std::monostate, Operator>>;
 	const std::function bounds = [&] (const MethodRef &method, const std::size_t index) {
 		Bounds              s_bounds;
 		const Substitutions m_arguments   = methodArguments(method, *left.symbol);
@@ -107,18 +107,20 @@ bool Analyzer::sameMethodBounds (const MethodRef &left, const MethodRef &right, 
 		for (const auto &[value] : parameter->bounds) {
 			if (const TypeReference *tr_type = std::get_if<TypeReference>(&value)) {
 				s_bounds.emplace(resolve(*tr_type));
-			} else {
-				const auto      &cb_bound = std::get<ConstructorBound>(value);
+			} else if (const auto *cb_bound = std::get_if<ConstructorBound>(&value)) {
 				ConstructorShape cs_shape;
-				for (const ParameterDeclaration &pd_param : cb_bound.declaration.parameters) {
+				for (const ParameterDeclaration &pd_param : cb_bound->declaration.parameters) {
 					cs_shape.parameters.push_back(resolve(pd_param.type));
 					if (constructorContracts) {
 						cs_shape.labels.push_back(pd_param.name.getNameKey());
-						if (pd_param.isOptional()) cs_shape.defaults = &cb_bound;
+						if (pd_param.isOptional()) cs_shape.defaults = cb_bound;
 					}
 				}
 				s_bounds.emplace(std::move(cs_shape));
-			}
+			} else if (std::holds_alternative<EqualityBound>(value))
+				s_bounds.emplace(OEqual);
+			else
+				s_bounds.emplace(std::monostate{});
 		}
 		return s_bounds;
 	};

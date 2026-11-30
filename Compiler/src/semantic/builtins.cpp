@@ -53,8 +53,8 @@ void BodyChecker::checkBuiltinTypeArguments (const CallSite &call, const TypeArg
 	fail(Code::GenericArity, arguments.getSpan(), std::format("'{}' takes no type arguments", call.name.getLexeme()));
 }
 
-void BodyChecker::checkBuiltinArguments (const CallSite &call, const TypeArgumentList *typeArguments, const std::size_t minimum,
-                                         const std::size_t maximum) const {
+void BodyChecker::checkPositionalArguments (const CallSite &call, const TypeArgumentList *typeArguments, const std::size_t minimum,
+                                            const std::size_t maximum) const {
 	if (typeArguments) checkBuiltinTypeArguments(call, *typeArguments);
 	const auto        it_label    = std::ranges::find_if(call.suppliedArguments, [] (const CallArgument &argument) { return argument.label.has_value(); });
 	const std::size_t st_supplied = call.suppliedArguments.size();
@@ -66,7 +66,7 @@ void BodyChecker::checkBuiltinArguments (const CallSite &call, const TypeArgumen
 }
 
 ExpressionInfo BodyChecker::exitCall (const CallSite &call, const TypeArgumentList *typeArguments) {
-	checkBuiltinArguments(call, typeArguments, 1, 2);
+	checkPositionalArguments(call, typeArguments, 1, 2);
 	BuiltinCall                bound{ .operation = BuiltinOperation::Exit, .parameters = {} };
 	bool                       continues = true;
 	std::optional<BodyChecker> unreachable;

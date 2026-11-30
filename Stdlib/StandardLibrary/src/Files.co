@@ -2,9 +2,11 @@
 
 using Paths: Path, pathOf;
 
+pub typedef<enum> FileMode { pub Read, pub Write; }
+
 pub typedef<enum> FileError {
     pub InvalidPath, pub NotFound, pub PermissionDenied, pub OpenFailed,
-    pub AlreadyOpen, pub NotOpen, pub ReadFailed;
+    pub AlreadyOpen, pub NotOpen, pub ReadFailed, pub SeekFailed, pub WriteFailed;
 }
 
 pub final typedef<class> File {
@@ -14,7 +16,16 @@ pub final typedef<class> File {
     pub File(string path) : () { self.path = pathOf(path); }
 
     pub mt<FileError?> open() = self.openNative(self.path.spelling);
+    pub mt<FileError?> open(FileMode mode) {
+        if (mode == FileMode.Write) return self.openWriteNative(self.path.spelling);
+        return self.open();
+    }
+
     pub mt<unsigned int<8>[]?, FileError?> read(usize maxBytes) = intrinsic "io.file.read";
+    pub mt<FileError?> write(unsigned int<8>[] bytes) = intrinsic "io.file.write";
+    pub mt<FileError?> seek(int<64> byteOffset) = intrinsic "io.file.seek";
+    pub mt<FileError?> close() = intrinsic "io.file.close_checked";
 
     mt<FileError?> openNative(string spelling) = intrinsic "io.file.open";
+    mt<FileError?> openWriteNative(string spelling) = intrinsic "io.file.open_write";
 }

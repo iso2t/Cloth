@@ -260,19 +260,25 @@ LLVMTypeRef ModuleFunctions::functionType (const cloth::Symbol &symbol, const cl
 	const cloth::DeclarationInfo &signature = this->signature(symbol, instance);
 	const ResultView              parameters(signature.parameters);
 	const ResultView              results = index ? parameters.subspan(*index, 1) : ResultView(signature.returns);
-	std::vector<LLVMTypeRef>      v_parameters;
+	std::optional<LLVMTypeRef>    ty_receiver;
 	if (hasObjectReceiver(symbol, index.has_value())) {
-		const LLVMContextRef context = LLVMGetModuleContext(module);
+		const LLVMContextRef context  = LLVMGetModuleContext(module);
 		const auto           receiver = receiverType(symbol, instance);
-		v_parameters.push_back(program.structLayouts.contains(receiver)             ? structReceiverType(context) :
-		                       receiver.enumeration() || receiver.primitiveFamily() ? valueTypes.localType(receiver) :
-		                                                                              LLVMInt64TypeInContext(context));
+		ty_receiver                   = program.structLayouts.contains(receiver)             ? structReceiverType(context) :
+		                                receiver.enumeration() || receiver.primitiveFamily() ? valueTypes.localType(receiver) :
+		                                                                                       LLVMInt64TypeInContext(context);
 	}
-	for (const cloth::ResolvedType &type : parameters.first(index.value_or(parameters.size()))) v_parameters.push_back(valueTypes.localType(type));
+	return functionType(parameters.first(index.value_or(parameters.size())), results, symbol.name.getSpan(), ty_receiver);
+}
+
+LLVMTypeRef ModuleFunctions::functionType (ResultView parameters, ResultView results, const cloth::TokenSpan &use, std::optional<LLVMTypeRef> receiver) {
+	std::vector<LLVMTypeRef> v_parameters;
+	if (receiver) v_parameters.push_back(*receiver);
+	for (const cloth::ResolvedType &type : parameters) v_parameters.push_back(valueTypes.localType(type));
 	const LLVMTypeRef ty_result = resultType(results);
 	if (!ty_result || std::ranges::find(v_parameters, nullptr) != v_parameters.end())
 		throw cde::ClothDiagnostic(cde::DiagnosticCode::UnsupportedFunctionAbi, "LLVM lowering requires representable parameter and result types",
-		                           { { .span = symbol.name.getSpan(), .text = "unsupported function signature" } });
+		                           { { .span = use, .text = "unsupported function signature" } });
 	return LLVMFunctionType(ty_result, v_parameters.data(), static_cast<unsigned>(v_parameters.size()), false);
 }
 

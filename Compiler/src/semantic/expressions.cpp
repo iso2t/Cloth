@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -80,10 +81,6 @@ bool suppliesFloatingContext (const ResolvedType &type) {
 	                             (type.name == toString(KRange) && !type.arguments().empty() && suppliesFloatingContext(type.arguments().front())));
 }
 
-bool arithmetic (Operator op) {
-	return op == OPlus || op == OMinus || op == OMul || op == ODiv || op == OMod || op == OMulMul;
-}
-
 bool hasEqualityHint (const Expression &node) {
 	return dynamic_cast<const NameExpression *>(&node) || dynamic_cast<const CallSite *>(&node) || dynamic_cast<const CastExpression *>(&node) ||
 	       dynamic_cast<const IndexExpression *>(&node) || dynamic_cast<const FieldAccessExpression *>(&node) ||
@@ -95,7 +92,7 @@ bool takesNumericContext (const Expression &operand) {
 	if (const auto *ue_value = dynamic_cast<const UnaryExpression *>(&operand))
 		return isNumericPrefix(ue_value->op.getOperator()) && takesNumericContext(*ue_value->operand);
 	if (const auto *be_value = dynamic_cast<const BinaryExpression *>(&operand))
-		return arithmetic(be_value->op.getOperator()) && (takesNumericContext(*be_value->left) || takesNumericContext(*be_value->right));
+		return isNumericBinary(be_value->op.getOperator()) && (takesNumericContext(*be_value->left) || takesNumericContext(*be_value->right));
 	return dynamic_cast<const NumberLiteral *>(&operand) || dynamic_cast<const IfExpression *>(&operand) || dynamic_cast<const ElvisExpression *>(&operand);
 }
 
@@ -136,7 +133,7 @@ ElementEvidence elementEvidence (const Expression &operand) {
 	}
 	if (const auto *be_binary = dynamic_cast<const BinaryExpression *>(&operand)) {
 		const Operator o_operation = be_binary->op.getOperator();
-		if (arithmetic(o_operation) || o_operation == ORange || o_operation == ORangeInclusive)
+		if (isNumericBinary(o_operation) || o_operation == ORange || o_operation == ORangeInclusive)
 			return std::max(elementEvidence(*be_binary->left), elementEvidence(*be_binary->right));
 	}
 	if (const auto *ie_conditional = dynamic_cast<const IfExpression *>(&operand)) {
@@ -163,7 +160,7 @@ ExpressionInfo BodyChecker::expression (const Expression &node, const ResultType
 			                             (broadcast && suppliesFloatingContext(*broadcast)) };
 	ResultTypes v_scalar;
 	const auto *ie_branch = dynamic_cast<const IfExpression *>(&node);
-	if (broadcast && !ie_branch && !dynamic_cast<const ResultListExpression *>(&node)) {
+	if (broadcast && !ie_branch && !dynamic_cast<const ResultListExpression *>(&node) && !(expected && dynamic_cast<const CallSite *>(&node))) {
 		v_scalar.push_back(*broadcast);
 		expected = &v_scalar;
 	}
@@ -179,6 +176,8 @@ ExpressionInfo BodyChecker::expression (const Expression &node, const ResultType
 		}
 		try {
 			return infer(node, expected, discard, *floats);
+		} catch (const ResultInferenceDiagnostic &) {
+			throw;
 		} catch (const cde::ClothDiagnostic &error) {
 			if (dynamic_cast<const CallSite *>(&node) || dynamic_cast<const GuardedAccessExpression *>(&node) ||
 			    dynamic_cast<const FieldAccessExpression *>(&node))
@@ -284,11 +283,26 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 			return ei_field;
 		}
 	}
-	for (const Symbol *sym : b_builtinName ? analyzer.lookupFile(context, spelling) : analyzer.lookup(context, spelling)) {
+	const Candidates candidates = b_builtinName ? analyzer.lookupFile(context, spelling) : analyzer.lookup(context, spelling);
+	for (const Symbol *sym : candidates) {
 		if (sym->kind == SymbolKind::Function) {
 			if (use == NameUse::Assignment) fail(Code::ExpectedBinding, token.getSpan(), "Expected a writable binding", &sym->name);
 			if (use == NameUse::Lexical) return {};
-			fail(Code::FunctionValue, token.getSpan(), "'" + token.getLexeme() + "' is a function", &sym->name);
+			if (candidates.size() != 1)
+				fail(Code::FunctionValue, token.getSpan(), "Cannot infer a function value from overloaded name '" + token.getLexeme() + "'",
+				     &sym->name);
+			if (typeParameters(*sym))
+				fail(Code::FunctionValue, token.getSpan(), "Cannot infer a concrete signature for generic function '" + token.getLexeme() + "'",
+				     &sym->name);
+			analyzer.requireAccess(*sym, context, token.getSpan());
+			ResolvedType rt_function(KFn);
+			ResultTypes  types         = analyzer.declarations.at(sym).parameters;
+			rt_function.functionArity  = types.size();
+			const ResultTypes &results = analyzer.resultsOf(*sym);
+			types.insert(types.end(), results.begin(), results.end());
+			analyzer.applyArguments(rt_function, std::move(types));
+			remember(token, sym->name);
+			return value(std::move(rt_function), sym);
 		}
 		if (!b_builtinName && sym->kind == SymbolKind::Type) {
 			if (use == NameUse::Lexical) unknownName(token);
@@ -543,7 +557,7 @@ std::optional<ResolvedType> BodyChecker::elementHint (const Expression &node, Fl
 	if (const auto *ue_op = dynamic_cast<const UnaryExpression *>(&node); ue_op && isNumericPrefix(ue_op->op.getOperator())) {
 		opt_hint = elementHint(*ue_op->operand, floats);
 		if (!opt_hint) return {};
-	} else if (const auto *be_op = dynamic_cast<const BinaryExpression *>(&node); be_op && arithmetic(be_op->op.getOperator())) {
+	} else if (const auto *be_op = dynamic_cast<const BinaryExpression *>(&node); be_op && isNumericBinary(be_op->op.getOperator())) {
 		opt_hint = elementHint(*be_op->left, floats);
 		if (!opt_hint) opt_hint = elementHint(*be_op->right, floats);
 		if (!opt_hint) return {};
@@ -770,11 +784,9 @@ ExpressionInfo BodyChecker::elvis (const ElvisExpression &node, const ResultType
 		return { .types = ei_fallback.types, .representedType = record ? ei_fallback.representedType : std::nullopt };
 	}
 	std::optional<ResolvedType> opt_context;
-	if (rt_expected && rt_expected->nullable())
+	if (rt_expected) {
 		opt_context = *rt_expected;
-	else if (b_nullLiteral) {
-		opt_context = *rt_expected;
-		opt_context->suffixes.emplace_back(toString(OQuestion));
+		if (!opt_context->nullable()) opt_context->suffixes.emplace_back(toString(OQuestion));
 	}
 	const ExpressionInfo ei_left = scalarInfo(*node.left, opt_context ? &*opt_context : nullptr, floats);
 	if (!ei_left.fallsThrough) {
@@ -826,7 +838,7 @@ void BodyChecker::numericPeers (const Expression &node, NumericPeers &peers, boo
 		if (co_operand->node == &node && co_operand->value.types.size() == 1) opt_type = co_operand->value.types.front();
 	if (!opt_type) {
 		if (const auto *be_op = dynamic_cast<const BinaryExpression *>(&node)) {
-			if (!arithmetic(be_op->op.getOperator())) return;
+			if (!isNumericBinary(be_op->op.getOperator())) return;
 			const OperandProbe *op_cached = nullptr;
 			if (operatorProbes && !captured && !b_inferenceDefaults) {
 				const auto it_probe = operatorProbes->find(&node);
@@ -992,11 +1004,14 @@ ExpressionInfo BodyChecker::builtinBinary (const BinaryExpression &node, const R
 		return value(left);
 	}
 	if (left.nullable() || right.nullable()) fail(Code::NullablePayloadAccess, node.op.getSpan(), "This operation requires a present value");
-	if (!analyzer.numeric(left) || !analyzer.numeric(right) || ((left.parameter || right.parameter) && left != right)) {
+	const bool b_integerOnly = o_operation == OAmpersand;
+	const bool b_numeric     = b_integerOnly ? left.integer() && right.integer() : analyzer.numeric(left) && analyzer.numeric(right);
+	if (!b_numeric || ((left.parameter || right.parameter) && left != right)) {
 		if (!analyzer.members(left, node.op.getNameKey(), SymbolKind::Operator).empty() ||
 		    !analyzer.members(right, node.op.getNameKey(), SymbolKind::Operator).empty())
 			fail(Code::OperatorMatch, node.op.getSpan(), "No matching overload for operator '" + node.op.getLexeme() + "'");
-		fail(Code::BinaryOperands, node.op.getSpan(), std::format("Operator '{}' requires numeric operands", node.op.getLexeme()));
+		fail(Code::BinaryOperands, node.op.getSpan(),
+		     std::format("Operator '{}' requires {} operands", node.op.getLexeme(), b_integerOnly ? "integer" : "numeric"));
 	}
 	if (o_operation == OMulMul && left.integer() && right.integer()) {
 		const auto *exponent = dynamic_cast<const UnaryExpression *>(node.right.get());
@@ -1049,16 +1064,40 @@ std::vector<Candidate> BodyChecker::callCandidates (const CallExpression &node) 
 	return group;
 }
 
-ExpressionInfo BodyChecker::call (const CallExpression &node) {
+ExpressionInfo BodyChecker::callLocal (const CallExpression &node, const Binding &binding) {
+	checkDefaultName(node.name);
+	const ExpressionInfo callee = name(node.name);
+	if (callee.types.size() == 1 && callee.types.front().nullable() && callee.types.front().element().function())
+		requirePresentOperand(callee.types.front(), node.name.getSpan());
+	if (binding.deferred || callee.types.size() != 1 || !callee.types.front().function())
+		fail(Code::NotCallable, node.name.getSpan(), "Local binding '" + node.name.getLexeme() + "' is not callable", binding.name);
+	const ResolvedType &type       = callee.types.front();
+	const auto          parameters = type.functionParameters();
+	checkPositionalArguments(node, node.typeArguments ? &*node.typeArguments : nullptr, parameters.size(), parameters.size());
+	bool                       continues = true;
+	std::optional<BodyChecker> unreachable;
+	for (std::size_t i = 0; i < parameters.size(); ++i)
+		continues &= onPath(continues, unreachable).checkArgument(*node.suppliedArguments[i].expression, parameters[i], true);
+	if (continues) invalidateShared();
+	const auto results = type.functionResults();
+	return { .types = ResultTypes(results.begin(), results.end()), .callsLocal = true, .fallsThrough = continues };
+}
+
+ExpressionInfo BodyChecker::call (const CallExpression &node, const ResultTypes *expected) {
+	if (const Binding *binding = local(node.name.getNameKey())) return callLocal(node, *binding);
 	const std::vector<Candidate> group         = callCandidates(node);
 	const auto                  *typeArguments = node.typeArguments ? &*node.typeArguments : nullptr;
 	if (group.empty() && isBuiltinExitName(node.name.getNameKey())) return exitCall(node, typeArguments);
 	if (group.empty() && node.typeArguments) checkTypeArguments(*node.typeArguments);
 	const auto console      = [&] (const Candidate &candidate) { return analyzer.consoleOverload(*candidate.symbol); };
 	const bool consoleOnly  = !group.empty() && std::ranges::all_of(group, console);
-	const auto checkConsole = [&] { checkBuiltinArguments(node, nullptr, node.name.getNameKey() == "print" ? 1 : 0, 1); };
+	const auto checkConsole = [&] {
+		const auto arity = [&] (const Candidate &candidate) { return analyzer.declarations.at(candidate.symbol).parameters.size(); };
+		const auto [minimum, maximum] = std::ranges::minmax(group | std::views::transform(arity));
+		checkPositionalArguments(node, nullptr, minimum, maximum);
+	};
 	if (consoleOnly) checkConsole();
-	ExpressionInfo ei_call = invoke(node.name, node.getSpan(), node.suppliedArguments, group, typeArguments);
+	ExpressionInfo ei_call = invoke(node.name, node.getSpan(), node.suppliedArguments, group, typeArguments, nullptr, nullptr, expected);
 	if (!consoleOnly && analyzer.consoleOverload(*ei_call.symbol)) checkConsole();
 	if (ei_call.fallsThrough && ei_call.symbol->kind == SymbolKind::Method && owner && owner->kind == SymbolKind::Type &&
 	    dynamic_cast<const StructDeclaration *>(std::get<const TypeDeclaration *>(owner->declaration)))
@@ -1072,11 +1111,11 @@ void BodyChecker::unknownMember (const MemberCallExpression &call, std::string_v
 	fail(Code::UnknownMember, call.name.getSpan(), std::format("Unknown method '{}' on {}", call.name.getLexeme(), receiver));
 }
 
-ExpressionInfo BodyChecker::memberCall (const MemberCallExpression &node) {
+ExpressionInfo BodyChecker::memberCall (const MemberCallExpression &node, const ResultTypes *expected) {
 	const ExpressionInfo    ei_receiver = scalarInfo(*node.receiver);
 	const TypeArgumentList *tal_types   = node.typeArguments ? &*node.typeArguments : nullptr;
-	if (auto numeric = numericMethodCall(node, ei_receiver)) return std::move(*numeric);
-	if (auto text = textMethodCall(node, ei_receiver)) return std::move(*text);
+	if (auto numeric = numericMethodCall(node, ei_receiver, expected)) return std::move(*numeric);
+	if (auto text = textMethodCall(node, ei_receiver, expected)) return std::move(*text);
 	const std::optional<ArrayMutation> opt_mutation = arrayMutationNamed(node.name.getNameKey());
 	if (!ei_receiver.fallsThrough) {
 		if (!opt_mutation) unknownMember(node, "a non-returning receiver");
@@ -1106,7 +1145,7 @@ ExpressionInfo BodyChecker::memberCall (const MemberCallExpression &node) {
 	    asStruct(rt_receiver.declaration))
 		fail(Code::PartialClassInstance, node.receiver->getSpan(), "A method on a stored field requires a fully initialized instance");
 	ExpressionInfo ei_call = invoke(node.name, node.getSpan(), node.suppliedArguments, v_methods, tal_types, nullptr,
-	                                rt_receiver.declaration && !analyzer.referenceType(rt_receiver) ? node.receiver.get() : nullptr);
+	                                rt_receiver.declaration && !analyzer.referenceType(rt_receiver) ? node.receiver.get() : nullptr, expected);
 	if (ei_call.fallsThrough) mutatingReceiver(*node.receiver, rt_receiver);
 	return ei_call;
 }
@@ -1417,7 +1456,7 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 		return field(*n);
 	}
 	if (const auto *n = dynamic_cast<const CallExpression *>(&node)) {
-		return call(*n);
+		return call(*n, expected);
 	}
 	if (const auto *mc_method = dynamic_cast<const MemberCallExpression *>(&node)) {
 		if (!record && !ef_probeConstants && checksNumericMethod(mc_method->name.getNameKey())) {
@@ -1425,11 +1464,11 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 			ExpressionFacts ef_constants;
 			BodyChecker     bc_probe   = *this;
 			bc_probe.ef_probeConstants = &ef_constants;
-			ExpressionInfo ei_call     = bc_probe.memberCall(*mc_method);
+			ExpressionInfo ei_call     = bc_probe.memberCall(*mc_method, expected);
 			fs_flow                    = std::move(bc_probe.fs_flow);
 			return ei_call;
 		}
-		return memberCall(*mc_method);
+		return memberCall(*mc_method, expected);
 	}
 	if (const auto *n = dynamic_cast<const ClassCreationExpression *>(&node)) {
 		return create(*n);
@@ -1537,7 +1576,8 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 		const ResolvedType          &rt_host   = rt_attachment && isSelfReference(*n->receiver) ? *rt_attachment : *opt_receiver;
 		const std::vector<Candidate> v_methods = analyzer.members(rt_host, n->name.getNameKey(), SymbolKind::StateMethodContract);
 		if (v_methods.empty()) fail(Code::InvalidStateTarget, n->name.getSpan(), "Unknown state method '" + n->name.getLexeme() + "'");
-		return invoke(n->name, node.getSpan(), n->suppliedArguments, v_methods, n->typeArguments ? &*n->typeArguments : nullptr);
+		return invoke(n->name, node.getSpan(), n->suppliedArguments, v_methods, n->typeArguments ? &*n->typeArguments : nullptr, nullptr, nullptr,
+		              expected);
 	}
 	if (const auto *n = dynamic_cast<const StateTransitionExpression *>(&node)) {
 		const std::optional<ResolvedType> opt_receiver = scalar(*n->receiver);

@@ -17,9 +17,65 @@ snapshot iteration, and ordered cleanup. It also exports ``Deque``,
 <../Documentation/language/statements/ControlFlow.rst#collection-iteration>`_
 and the `ownership rules <../Documentation/language/objects/Ownership.rst#owning-lists>`_.
 
-Import the console functions a source file uses, for example
-``using Console : println;``. The standard library defines ``print``,
-``println``, and ``input`` in `Console.co <StandardLibrary/src/Console.co>`_.
+Import ``Set`` with ``using Collections : Set;``. A new set is empty.
+``add(value)`` returns ``true`` when it inserts a value and ``false`` when an
+equal value is already present. ``contains(value)`` tests membership, and
+``remove(value)`` returns whether it removed an entry. Each lookup scans in
+insertion order using Cloth's ``==``. Elements must satisfy the
+`equality bound <../Documentation/language/types/Generics.rst#bounds>`_.
+
+.. code-block:: text
+
+   using Collections : Set;
+
+   fn<bool> acceptsOnce() {
+       def names = Set<string>::new;
+       bool first = names.add("Ada");
+       bool again = names.add("Ada");
+       names::delete;
+       return first && !again;
+   }
+
+``size()`` counts entries, ``isEmpty()`` tests for zero entries, and
+``clear()`` removes them all. Iteration takes a snapshot in insertion
+order. Removing and re-adding a value places it last in the next snapshot.
+See the `native Set regression <../Tests/Compiler/Driver/stdlib-set.co>`_.
+
+Import ``Map`` with ``using Collections : Map;``. A new ``Map<K, V>`` is empty.
+``set(key, value)`` scans the entries using the key's ``==``. It appends a
+new key or replaces the value of an equal key, keeping the original key
+and its position. Only the key type needs to support equality.
+
+``get(key)`` returns the stored value or ``null`` when the key is missing.
+When the value type itself is nullable, use ``containsKey(key)`` to
+distinguish a stored ``null`` from a missing entry.
+
+.. code-block:: text
+
+   using Collections : Map;
+
+   fn<bool> pendingScore() {
+       def scores = Map<string, int?>::new;
+       scores.set("Ada", null);
+       bool pending = scores.containsKey("Ada") && scores.get("Ada") == null;
+       scores::delete;
+       return pending;
+   }
+
+``remove(key)`` returns whether it found and removed an entry. ``size()``
+counts entries, ``isEmpty()`` checks for zero entries, and ``clear()``
+removes them all. Iteration yields ``MapEntry<K, V>`` values with public
+``key`` and ``value`` fields in insertion order. See the
+`native Map regression <../Tests/Compiler/Driver/stdlib-map.co>`_.
+
+Import the console functions a source file uses. With
+``using Console : ConsoleStream, println;``, ``println("ready")`` writes to
+standard output and ``println("warning", ConsoleStream.Stderr)`` writes to
+standard error. ``print`` accepts the same stream choices and omits the
+newline. ``eprint`` and ``eprintln`` are shortcuts for standard error.
+``input`` reads a line from standard input. See
+`Console.co <StandardLibrary/src/Console.co>`_ and the
+`console I/O guide <../Documentation/language/expressions/Builtins.rst#text-input-and-output>`_.
 
 Validate the library sources
 ----------------------------
@@ -76,8 +132,8 @@ standard library. On Windows use ``build/cloth.exe``.
 A successful check prints nothing and exits with status 0. Passing
 ``Strings.co`` directly to ``--src`` reports ``C3136`` because the decoder's
 ``text.utf8.decode`` intrinsic requires an import from the selected standard
-library. To check the file or collection APIs, change the import in
-``check.co`` to ``using Files : *;`` or ``using Collections : *;``.
+library. To check another module, change the import in ``check.co`` to
+``using Files : *;``, ``using Collections : *;``, or ``using Math : *;``.
 
 Strings, characters, and booleans
 ---------------------------------
@@ -107,39 +163,137 @@ the receiver's exact type. See the `Cloth declarations
 <../Documentation/language/expressions/Builtins.rst#standard-library-integer-methods>`_.
 
 ``Math`` exports ``E()``, ``PI()``, and ``TAU()`` as 64-bit floating-point values.
-The ``magic<T>(T value)`` function in ``cloth.lang.num.NumberUtilities`` returns
-its argument with the same type. See the `math functions <StandardLibrary/src/Math.co>`_
-and the `numeric utility <StandardLibrary/src/cloth/lang/num/NumberUtilities.co>`_.
+Its angle conversions, ``toRadians(degrees)`` and ``toDegrees(radians)``,
+each take and return ``float<64>``. For example, ``toRadians(180.0)`` gives
+π radians, and ``toDegrees(PI() / 2.0)`` gives 90 degrees.
+
+Import ``sqrt`` with ``using Math : sqrt;`` to take the square root of a
+``float<64>``. For example, ``sqrt(9.0)`` returns ``3.0``. It preserves
+signed zero, positive infinity, and NaN. Negative inputs, including
+negative infinity, yield NaN.
+
+``sin(radians)``, ``cos(radians)``, and ``tan(radians)`` take angles in radians.
+For example, with ``using Math : sin, toRadians;``, ``sin(toRadians(30.0))``
+is approximately ``0.5``. An infinite angle yields NaN.
+
+``asin(x)`` and ``acos(x)`` accept values from −1 to 1 inclusive and yield
+NaN outside that interval. Their results are in [−π/2, π/2] and [0, π],
+respectively. ``atan(x)`` returns an angle in [−π/2, π/2], including the
+endpoints for negative and positive infinity.
+
+``atan2(y, x)`` takes the vertical coordinate first and returns the angle
+from the positive x-axis in [−π, π]. On the negative x-axis, the sign of
+zero selects the endpoint. For example, ``atan2(+0.0, -1.0)`` returns π
+and ``atan2(-0.0, -1.0)`` returns −π. All seven trigonometric functions
+take and return ``float<64>`` and propagate NaN. When linking math code by
+hand on Unix, put ``-lm`` after the object file. See the
+`math functions <StandardLibrary/src/Math.co>`_.
+
+Parsing signed decimal integers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Import ``parse`` from ``Strings``. The destination chooses the signed
+integer type, or you can write it explicitly.
+
+.. code-block:: text
+
+   using Strings : parse;
+
+   fn<int?> count(string text) = parse(text);
+   fn<bool> fitsByte(string text) = parse<int<8>>(text) != null;
+
+``parse`` accepts ASCII decimal digits with an optional leading ``+`` or
+``-``. It returns ``null`` for empty input, a sign alone, whitespace, other
+characters, or a value outside the destination's range. For example,
+``parse<int<8>>("-128")`` succeeds and ``parse<int<8>>("128")`` returns
+``null``. ``isize`` uses the selected target's width. See the
+`calculator <../examples/calculator/Console/src/main.co>`_ and the
+`parser regression <../Tests/Compiler/Driver/Inputs/stdlib-parse.co>`_.
 
 Paths, files, and text
 ----------------------
 
 ``pathOf(string spelling)`` constructs a ``Path`` whose public ``spelling``
-field holds the supplied string. ``File::new`` accepts a ``Path`` or a
-``string``. Import the path, file, and UTF-8 functions from their modules.
+field holds the supplied string. ``pathOf("assets").join("logo.png")``
+returns a new ``Path`` spelled ``assets/logo.png``. Joins use ``/`` as the
+separator. A trailing ``/`` on the base supplies the separator, and a child
+starting with ``/`` supplies the whole path. An empty component yields the
+other spelling. Components such as ``.`` and ``..`` keep their spelling.
+
+Pass the result directly to ``File::new``, which also accepts a ``string``.
+See the `path join example <../Tests/Compiler/Driver/Inputs/stdlib-path-join.co>`_.
+
+``path.isDirectory()`` looks up the path and returns a ``bool?``. It returns
+``true`` for a directory and ``false`` for a regular file or a missing path.
+Other lookup errors return ``null``, including denied access, an empty
+spelling, or a spelling containing a NUL. See the
+`directory query example <../Tests/Compiler/Driver/Inputs/stdlib-path-directory.co>`_.
+
+``path.entries()`` returns a ``string[]?`` containing the names of the
+directory's immediate children in unspecified order. It skips ``.`` and
+``..`` and includes other names beginning with a dot. Use ``path.join(name)``
+to build a child's path. An empty directory returns ``[]``. A missing path,
+a regular file, or a read error returns ``null``, including when an entry
+name cannot be represented as a Cloth string. See the
+`directory listing example <../Tests/Compiler/Driver/Inputs/stdlib-path-entries.co>`_.
 
 .. code-block:: text
 
    using Paths : Path, pathOf;
-   using Files : File, FileError;
+   using Files : File, FileError, FileMode;
    using Strings : encodeUtf8, decodeUtf8;
 
    fn<Path> manifest() = pathOf("module.k");
    fn<File> reader(Path path) = File::new(path);
    fn<FileError?> openFile(File file) = file.open();
+   fn<FileError?> openWriter(File file) = file.open(FileMode.Write);
+   fn<FileError?> writeBytes(File file, unsigned int<8>[] bytes) = file.write(bytes);
    fn<unsigned int<8>[]?, FileError?> chunk(File file, usize limit) = file.read(limit);
+   fn<FileError?> reposition(File file, int<64> byteOffset) = file.seek(byteOffset);
+   fn<FileError?> closeFile(File file) = file.close();
    fn<unsigned int<8>[]> asBytes(string text) = encodeUtf8(text);
    fn<string?> asText(unsigned int<8>[] bytes) = decodeUtf8(bytes);
 
-``file.open()`` returns a nullable ``FileError``. ``file.read(maxBytes)``
-returns two ordered results, a nullable byte array and a nullable error.
-The declared cases are ``InvalidPath``, ``NotFound``, ``PermissionDenied``,
-``OpenFailed``, ``AlreadyOpen``, ``NotOpen``, and ``ReadFailed``. A successful
-read at end of file returns a present empty byte array and a null error.
-Deleting the file closes the native stream. UTF-8 decoding returns an
-independent string on success or ``null`` on malformed input. Encoding
-preserves embedded zero bytes. See the `file declarations <StandardLibrary/src/Files.co>`_,
-`path type <StandardLibrary/src/Paths.co>`_, and `UTF-8 module <StandardLibrary/src/Strings.co>`_.
+``file.open()`` and ``file.open(FileMode.Read)`` open an existing file for
+binary reading. ``file.open(FileMode.Write)`` creates a file or truncates
+an existing file to zero bytes as soon as it opens. Both modes return
+``null`` on success. Opening an already-open ``File`` returns
+``FileError.AlreadyOpen`` and preserves its contents and position. Other
+open errors are ``InvalidPath``, ``NotFound``, ``PermissionDenied``, and
+``OpenFailed``.
+
+``file.read(maxBytes)`` returns a nullable byte array and a nullable error.
+At end of file it returns an empty byte array and ``null``. On a write-only
+stream it returns ``(null, FileError.ReadFailed)``.
+
+``file.write(bytes)`` writes an ``unsigned int<8>[]`` at the current byte
+position. It returns ``null`` when the stream accepts the whole array,
+including an empty array. A write to a read-only stream or a failed write
+returns ``FileError.WriteFailed``. A partial write can leave a prefix of the
+array in the file. Check the result of ``close()`` as well, because output
+can be buffered. See the
+`binary write example <../Tests/Compiler/Driver/Inputs/stdlib-file-write.co>`_.
+
+``file.seek(byteOffset)`` takes an ``int<64>`` byte offset from the start
+of the file. It returns ``null`` on success and clears the end-of-file
+indicator. After ``file.seek(1)``, the next ``file.read(1)`` reads the
+second byte. Seeking past the end of a regular file leaves the next read
+empty. A negative offset or a stream that rejects the seek produces
+``FileError.SeekFailed``.
+
+``file.close()`` releases the stream, returning ``null`` on success or
+``FileError.WriteFailed`` if flushing or closing the output stream fails.
+On a closed ``File``, ``close()``, ``seek(byteOffset)``, and ``write(bytes)``
+return ``FileError.NotOpen``. A read returns
+``(null, FileError.NotOpen)``. Reopening the same ``File`` starts at the
+first byte. Deleting a ``File`` also closes any open stream. See the
+`file declarations <StandardLibrary/src/Files.co>`_,
+`path type <StandardLibrary/src/Paths.co>`_, and
+`file I/O test <../Tests/Compiler/Driver/Inputs/stdlib-io.co>`_.
+
+UTF-8 decoding returns an independent string on success or ``null`` on
+malformed input. Encoding preserves embedded zero bytes. See the
+`UTF-8 module <StandardLibrary/src/Strings.co>`_.
 
 Use library sources
 -------------------

@@ -41,7 +41,7 @@ void expectPrimitiveError (const std::string &source, Code code, const std::file
 }
 
 CheckedProgram checkConsoleSource (const std::string &source) {
-	return checkPrimitiveSource("using Console : print, println, input;\n" + source);
+	return checkPrimitiveSource("using Console : ConsoleStream, print, println, eprint, eprintln, input;\n" + source);
 }
 
 void expectConsoleError (const std::string &source, Code code, std::string_view message = {}, std::string_view operand = {}) {
@@ -109,18 +109,20 @@ fn<string> format(char c) = c::str;
 
 TEST (BuiltinCalls, ConsoleCallsBindLibraryOverloadsAndLocalFunctionsStillTakePrecedence) {
 	const CheckedProgram program = checkPrimitiveSource(R"(
-using Console : println, input;
+using Console : ConsoleStream, println, input;
 fn<int> print(int n) = n;
 fn<int> local() = print(n = 3);
 fn show(char? value) = println(value);
 fn blank() = println();
+fn showTo(char? value, ConsoleStream stream) = println(value, stream);
+fn blankTo(ConsoleStream stream) = println(stream);
 fn<string?> read(int n) = input(n);
 fn<string?> silent() = input(null);
 )");
 	const auto          &local   = resultOf(program, "local");
 	ASSERT_NE(local.symbol, nullptr);
 	EXPECT_EQ(program.declarations.at(local.symbol).file, 0u);
-	for (const auto name : { "show", "blank", "read", "silent" }) {
+	for (const std::string_view name : { "show", "blank", "showTo", "blankTo", "read", "silent" }) {
 		const auto &call = resultOf(program, name);
 		SCOPED_TRACE(name);
 		EXPECT_FALSE(call.builtin);
@@ -128,7 +130,7 @@ fn<string?> silent() = input(null);
 		const auto &decl = program.declarations.at(call.symbol);
 		EXPECT_FALSE(decl.intrinsic);
 		EXPECT_EQ(program.units.at(decl.file)->getSourceUnit().getSource()->getPath().filename(), "Console.co");
-		EXPECT_EQ(call.instance != nullptr, std::string_view(name) != "blank");
+		EXPECT_EQ(call.instance != nullptr, name != "blank" && name != "blankTo");
 	}
 }
 
@@ -148,6 +150,8 @@ TEST (BuiltinCalls, ConsoleNamesRequireAnImportInTheCallingModule) {
 	for (const auto &library : { std::filesystem::path{}, STANDARD_LIBRARY }) {
 		unknown("fn f() { print(1); }", library, "print");
 		unknown("fn f() { println(); }", library, "println");
+		unknown("fn f() { eprint(1); }", library, "eprint");
+		unknown("fn f() { eprintln(); }", library, "eprintln");
 		unknown("fn f() { input(); }", library, "input");
 	}
 	unknown("using Console : print; fn f() { println(); }", STANDARD_LIBRARY, "println");
@@ -232,16 +236,25 @@ TEST (BuiltinCalls, ReportsConsoleErrorsAtTheImportedCall) {
 		const char *message;
 		const char *operand;
 	} cases[] = {
-		{ "fn f() { def x = print; }", Code::FunctionValue, "'print' is a function", "print" },
+		{ .source  = "fn f() { def x = print; }",
+		  .code    = Code::FunctionValue,
+		  .message = "Cannot infer a function value from overloaded name 'print'",
+		  .operand = "print" },
 		{ "fn f() { print = 1; }", Code::ExpectedBinding, "Expected a writable binding", "print" },
 		{ "fn f() { input++; }", Code::ExpectedBinding, "Expected a writable binding", "input" },
 		{ "fn f() { print(); }", Code::CallArity, "No overload of 'print' takes 0 arguments", "print" },
-		{ "fn f() { println(1, 2); }", Code::CallArity, "No overload of 'println' takes 2 arguments", "println" },
+		{ "fn f() { eprint(); }", Code::CallArity, "No overload of 'eprint' takes 0 arguments", "eprint" },
+		{ "fn f() { println(1, 2, 3); }", Code::CallArity, "No overload of 'println' takes 3 arguments", "println" },
+		{ "fn f() { eprintln(1, 2); }", Code::CallArity, "No overload of 'eprintln' takes 2 arguments", "eprintln" },
 		{ "fn f() { input(prompt = 1); }", Code::InvalidArgumentBinding, "'input' takes positional arguments", "prompt" },
+		{ "fn f() { print(1, stream = ConsoleStream.Stderr); }", Code::InvalidArgumentBinding, "'print' takes positional arguments", "stream" },
 		{ "fn f() { print(1, missing); }", Code::UnknownName, "Unknown name 'missing'", "missing" },
 		{ "fn f() { println(value = missing); }", Code::UnknownName, "Unknown name 'missing'", "missing" },
 		{ "typedef<struct> S {} fn f(S?[] items) { println(items); }", Code::InvalidBuiltinArgument, "'println' requires a printable value, got S?[]",
 		  "items" },
+		{ "typedef<struct> S {} fn f(S item) { eprintln(item); }", Code::InvalidBuiltinArgument, "'eprintln' requires a printable value, got S", "item" },
+		{ "typedef<struct> S {} fn f(S item) { println(item, ConsoleStream.Stderr); }", Code::InvalidBuiltinArgument,
+		  "'println' requires a printable value, got S", "item" },
 		{ "fn noop() {} fn f() { print(noop()); }", Code::VoidValue, "Expected one value", "noop()" },
 		{ "fn<int,int> pair() { return 1, 2; } fn f() { println(pair()); }", Code::MultipleResultsInScalar, "Expected one value", "pair()" },
 		{ "fn f() { print([]); }", Code::InvalidArray, "Array literal needs an element type", "[]" },
@@ -331,6 +344,8 @@ TEST (BuiltinCalls, ReportTheInvalidOperandOrCallContract) {
 	expectPrimitiveError("fn f() { true.toInt<int>(missing); }", Code::UnknownName);
 	expectConsoleError("fn f() { print(println()); }", Code::VoidValue);
 	expectConsoleError("fn f() { print(4294967296); }", Code::IntegerRange);
+	expectConsoleError("fn f() { println(1, 2); }", Code::NoMatchingCall);
+	expectConsoleError("fn f() { print(1, null); }", Code::NoMatchingCall);
 	expectConsoleError("typedef<struct> S {}\nfn f(S[] s) { print(s); }", Code::InvalidBuiltinArgument);
 	expectError("fn f() { exit(true); }", Code::InvalidBuiltinArgument);
 	expectError("fn f() { exit(1, null); }", Code::InvalidBuiltinArgument);

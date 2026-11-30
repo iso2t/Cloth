@@ -625,7 +625,7 @@ Values LifetimeChecker::call (const CallSite &node, const ExpressionInfo &info, 
 		case ListOperation::Foreach:
 			break;
 		}
-	} else if (info.argumentContract) {
+	} else if (info.argumentContract || info.callsLocal) {
 		unknownEffect(path, !b_simpleNew);
 	}
 	Values v_result = typedValues(info);
@@ -819,7 +819,7 @@ void LifetimeChecker::binary (const BinaryExpression &node, const ExpressionInfo
 			access(h_left, path, node.left->getSpan(), bf_facts.isDirectReceiver(*node.left), checks.atAccess);
 			access(h_right, path, node.right->getSpan(), bf_facts.isDirectReceiver(*node.right), checks.atAccess);
 		}
-		if (info.callsClassEquality) unknownEffect(path);
+		if (info.callsClassEquality || (info.boundEquality && !info.argumentContract && !info.callsElementEquality)) unknownEffect(path);
 	}
 }
 
