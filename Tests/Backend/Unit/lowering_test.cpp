@@ -2936,6 +2936,7 @@ TEST (BackendObjectEmission, ReportsVerifierFailures) {
 	const LLVMValueRef           fn_main = LLVMGetNamedFunction(lm_module.get(), "main");
 	LLVMInstructionEraseFromParent(LLVMGetBasicBlockTerminator(LLVMGetEntryBasicBlock(fn_main)));
 	expectBackendError(Code::InvalidIr, "terminator", [&] { lm_module.verify(); });
+	expectBackendError(Code::InvalidIr, "terminator", [&] { static_cast<void>(lm_module.emit(backend::EmitKind::LlvmIr)); });
 }
 
 #if defined(__i386__) || defined(__x86_64__)

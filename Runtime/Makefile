@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-# Package the runtime under the same target triple reported by cloth --print-target.
+# Keep the archive under the C toolchain spelling for existing installations.
 RUNTIME_CC ?= $(CC)
 RUNTIME_AR ?= $(AR)
 runtime_arch := $(firstword $(subst -, ,$(cloth_toolchain_triple)))
@@ -23,8 +23,32 @@ runtime_dir := $(BUILD_DIR)/obj/runtime-lib/$(runtime_triple)
 runtime_members := $(addprefix $(runtime_dir)/,$(runtime-obj-y)) $(runtime_dir)/utf8proc.o
 runtime_archive := $(BUILD_DIR)/lib/cloth/$(runtime_triple)/libcloth_runtime.a
 
-.PHONY: runtime
-runtime: $(runtime_archive)
+# Read the driver's target after it has been built. A second make tracks the
+# archive by that name, including when a packaged copy needs to be restored.
+runtime_target_file := $(runtime_dir)/llvm-target
+runtime_target_args := $(if $(RUNTIME_TARGET_BITS),--target-bits $(RUNTIME_TARGET_BITS))
+.PHONY: runtime package-runtime
+runtime: $(runtime_archive) $(runtime_target_file)
+	+@$(MAKE) --no-print-directory package-runtime
+
+$(runtime_target_file): $(program) Runtime/Makefile
+	@$(make_dir)
+	@"$(abspath $(program))" --print-target $(runtime_target_args) > "$@"
+
+# A clean dry run has no generated target file yet.
+runtime_package_triple := $(or $(strip $(file <$(runtime_target_file))),$(runtime_triple))
+runtime_package_archive := $(BUILD_DIR)/lib/cloth/$(runtime_package_triple)/libcloth_runtime.a
+package-runtime: $(runtime_package_archive)
+
+ifneq ($(runtime_package_archive),$(runtime_archive))
+$(runtime_package_archive): $(runtime_archive)
+	@$(make_dir)
+ifeq ($(OS),Windows_NT)
+	@powershell.exe -NoProfile -Command "Copy-Item -LiteralPath '$<' -Destination '$@' -Force -ErrorAction Stop"
+else
+	@cp "$<" "$@"
+endif
+endif
 
 $(runtime_archive): $(runtime_members) Runtime/Kbuild
 	@$(make_dir)

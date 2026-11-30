@@ -39,6 +39,8 @@ config.substitutions.extend([
     ("%filecheck", tool_path(params["filecheck"])),
     ("%llvm_readobj", tool_path(params.get("readobj", "llvm-readobj"))),
     ("%llvm_mc", tool_path(params.get("llvm_mc", "llvm-mc"))),
+    ("%llvm_as", tool_path(params.get("llvm_as", "llvm-as"))),
+    ("%llc", tool_path(params.get("llc", "llc"))),
     ("%cc", params.get("cc", "gcc" if sys.platform == "win32" else "cc")),
     ("%stdlib", tool_path(suite.parent / "Stdlib/StandardLibrary/src")),
     ("%runtime", "-I " + tool_path(suite.parent / "Runtime/include") + " " + tool_path(params["runtime"]) + (" -lshell32" if sys.platform == "win32" else "")),

@@ -13,11 +13,12 @@ struct CheckedProgram;
 
 namespace backend {
 
-enum class EmitKind { Object, Assembly };
+enum class EmitKind { Object, Assembly, LlvmIr };
 
+// The canonical LLVM triple written into modules and reported by --print-target.
 [[nodiscard]] std::string toolchainTriple (unsigned sizeBits);
 
-// Returns native output bytes for a checked executable or named library. An explicit LLVM triple must match its layout.
+// Returns the requested output bytes for a checked executable or named library. An explicit LLVM triple must match its layout.
 // An empty triple selects the Cloth toolchain at the checked pointer width.
 [[nodiscard]] std::vector<std::byte> emit (const cloth::CheckedProgram &program, EmitKind kind, std::string_view targetTriple = {});
 [[nodiscard]] std::vector<std::byte> emitObject (const cloth::CheckedProgram &program, std::string_view targetTriple = {});

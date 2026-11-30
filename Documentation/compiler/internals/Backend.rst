@@ -524,14 +524,16 @@ The `linked exit tests <../../../Tests/Compiler/Driver/process-exit.test>`_
 check observable argument effects, output bytes and process status.
 
 The `backend <../../../Backend/src/backend/backend.cpp>`_ verifies the LLVM
-module and asks the target machine to emit an object or assembly into
-memory. The `driver's writer
+module before emission. For ``--emit llvm-ir`` it prints that module as text.
+For object and assembly output it invokes the target machine. The `driver's writer
 <../../../Compiler/src/file/output_file.cpp>`_ checks that the requested
 destination cannot overwrite an input source. It writes and closes an
 exclusively created temporary file in the destination directory before
 renaming it over the output. A failed check or write preserves a previous
 output file. The `driver test <../../../Tests/Compiler/Driver/emit.test>`_
 checks output names and assembles and runs the emitted code. The
+`IR test <../../../Tests/Compiler/Driver/emit-llvm-ir.test>`_ assembles both
+target widths with ``llvm-as`` and checks their triples. The
 `target tests <../../../Tests/Compiler/Driver/emit-object-targets.test>`_
 inspect the object format, and the `failure tests
 <../../../Tests/Compiler/Driver/emit-object-errors.test>`_ check diagnostics

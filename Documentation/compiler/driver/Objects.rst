@@ -1,10 +1,12 @@
 .. SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-Emitting object files and assembly
-==================================
+.. _emitting-object-files-and-assembly:
 
-Compile the source file that defines ``main``. The emitted object or
-assembly contains the entry point and the functions it calls. Link an
+Emitting object files, assembly, and LLVM IR
+============================================
+
+Compile the source file that defines ``main``. The emitted module
+contains the entry point and the functions it calls. Link an
 object with a C compiler for the same platform and width to produce an
 executable. Shuttle handles these steps in `Run your first Cloth program
 <../../getting-started/FirstProgram.rst>`_.
@@ -45,6 +47,16 @@ explicit path and assemble it for the native target with LLVM's assembler.
 
    ./build/cloth --kind executable --src build/main.co --emit assembly -o build/listing.s
    llvm-mc --filetype=obj build/listing.s -o build/listing.o
+
+Use ``--emit llvm-ir`` to inspect the verified LLVM instructions before
+machine code generation. The module's ``target triple`` matches
+``--print-target`` for the selected width. These commands write the IR
+for the console example and assemble it to LLVM bitcode.
+
+.. code-block:: sh
+
+   ./build/cloth --kind executable --src Tests/Compiler/Driver/Inputs/println.co --emit llvm-ir -o build/println.ll
+   llvm-as build/println.ll -o build/println.bc
 
 The destination directory must already exist. A successful write
 replaces an existing regular file. If compilation fails, the old file

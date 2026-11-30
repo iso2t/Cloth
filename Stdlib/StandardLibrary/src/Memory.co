@@ -4,3 +4,9 @@
 pub fn<T> move<T>(T type) {
     return type;
 }
+
+// Allocates memory of specific size
+pub fn<T> make<T>(T type, usize size) {
+    return type;
+}
+

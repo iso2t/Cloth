@@ -78,7 +78,7 @@ Target width
 <../language/types/Arrays.rst#rank-and-extents>`_. The default is the
 native pointer width.
 
-``--print-target`` writes the target triple to standard output and exits
+``--print-target`` writes LLVM's canonical target triple to standard output and exits
 with status 0. Use ``--target-bits`` to query a supported width. If the
 command also selects a source (``--src``), output (``--emit``, ``-o``,
 ``--output``, or ``--emit-object``), or a lexer mode (``-l`` or ``-L``),
@@ -90,8 +90,9 @@ standard error and exits with status 1.
 Native output
 -------------
 
-``--emit object`` writes a relocatable object file. ``--emit assembly``
-writes assembly for the selected target. Both require ``--src PATH`` and
+``--emit object`` writes a relocatable object file, ``--emit assembly``
+writes target assembly, and ``--emit llvm-ir`` writes the verified module
+as textual LLVM IR. All three require ``--src PATH`` and
 either ``--kind executable`` or a library ``--module-name NAME``.
 Lexer modes stop before code generation. Use ``--extern NAME=SOURCE`` to
 bind a separately built library. With ``--record-extern-interfaces``, the
@@ -99,15 +100,15 @@ compiler checks every ``--extern`` source and records its native interface
 in the output. Shuttle uses this option when linking a prebuilt library.
 See `Native libraries <driver/Objects.rst#native-libraries>`_.
 
-By default, Cloth replaces the source file's extension with ``.o`` or
-``.s`` in the same directory. For ``src/main.co``, assembly goes to
-``src/main.s``. Use ``-o PATH`` or ``--output PATH`` to choose the full
-output path, including its extension.
+By default, Cloth replaces the source file's extension with ``.o``, ``.s``,
+or ``.ll`` in the same directory. For example, ``--emit llvm-ir`` on
+``src/main.co`` writes ``src/main.ll``. Use ``-o PATH`` or ``--output PATH``
+to choose the full output path, including its extension.
 
 An output path alone selects the default object format. The legacy
 spelling ``--emit-object PATH`` is an alias for ``-o PATH``. With no
 emission or output option, the driver checks the source. For compile
-and link commands, see `Emitting object files and assembly <driver/Objects.rst>`_.
+and link commands, see `Emitting object files, assembly, and LLVM IR <driver/Objects.rst>`_.
 
 .. _native-values-and-operations:
 

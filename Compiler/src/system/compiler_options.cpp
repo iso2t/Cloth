@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -33,11 +34,25 @@
 
 namespace cloth::sys {
 namespace {
+constexpr char EMIT_KINDS[] = "object, assembly, or llvm-ir";
+
+struct OutputFormat {
+	std::string_view  name;
+	backend::EmitKind kind;
+	std::string_view  extension;
+};
+
+constexpr OutputFormat OUTPUT_FORMATS[] = {
+	{ .name = "object", .kind = backend::EmitKind::Object, .extension = ".o" },
+	{ .name = "assembly", .kind = backend::EmitKind::Assembly, .extension = ".s" },
+	{ .name = "llvm-ir", .kind = backend::EmitKind::LlvmIr, .extension = ".ll" },
+};
+
 std::filesystem::path compilerExecutable () {
 #ifdef _WIN32
 	std::wstring path(MAX_PATH, L'\0');
 	for (;;) {
-		const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+		const DWORD length = GetModuleFileNameW(nullptr, path.data(), path.size());
 		if (length == 0) throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "Could not locate the Cloth compiler");
 		if (length < path.size()) {
 			path.resize(length);
@@ -123,7 +138,10 @@ CompilerOptions::CompilerOptions (const int argc, const char *const argv[]) {
 	if (action == DriverAction::Compile && !p_sourcePath)
 		throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidCompilationRequest,
 		                           std::format("{} requires --src PATH", s_emitFlag.empty() ? "compilation" : s_emitFlag));
-	if (!s_emitFlag.empty() && !p_outputPath) p_outputPath.emplace(*p_sourcePath).replace_extension(emitKind == backend::EmitKind::Assembly ? ".s" : ".o");
+	if (p_sourcePath && !s_emitFlag.empty() && !p_outputPath) {
+		const auto *const format = std::ranges::find(OUTPUT_FORMATS, emitKind, &OutputFormat::kind);
+		p_outputPath.emplace(*p_sourcePath).replace_extension(format->extension);
+	}
 	if (p_sourcePath && !i_lexer && standardLibraryRoot.empty()) standardLibraryRoot = compilerExecutable().parent_path() / "lib/cloth/stdlib";
 }
 
@@ -206,15 +224,13 @@ void CompilerOptions::buildDefaults () {
 		                                          p_sourcePath.emplace(std::u8string(path.begin(), path.end()));
 	                                          } } });
 	addFlag({ .s_flag   = "--emit",
-	          .s_help   = "Choose the native output format.",
-	          .v_action = CompilerFlag::Value{ .s_description = "object or assembly", .f_func = [this] (const std::string_view name) {
-		                                          if (name == "object")
-			                                          emitKind = backend::EmitKind::Object;
-		                                          else if (name == "assembly")
-			                                          emitKind = backend::EmitKind::Assembly;
-		                                          else
+	          .s_help   = "Choose the output format.",
+	          .v_action = CompilerFlag::Value{ .s_description = EMIT_KINDS, .f_func = [this] (const std::string_view name) {
+		                                          const auto *const format = std::ranges::find(OUTPUT_FORMATS, name, &OutputFormat::name);
+		                                          if (format == std::end(OUTPUT_FORMATS))
 			                                          throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidOptionValue,
-			                                                                     "--emit requires object or assembly");
+			                                                                     std::format("--emit requires {}", EMIT_KINDS));
+		                                          emitKind   = format->kind;
 		                                          s_emitFlag = "--emit";
 	                                          } } });
 	for (const char *flag : { "-o", "--output", "--emit-object" }) {

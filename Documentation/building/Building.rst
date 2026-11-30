@@ -34,7 +34,11 @@ On Windows, use MinGW Make.
 
 The default target builds ``build/cloth`` or ``build/cloth.exe``, copies the
 standard library sources to ``build/lib/cloth/stdlib``, and packages the
-native runtime under ``build/lib/cloth/<target>``. Keep the compiler and
+native runtime under ``build/lib/cloth/<target>``, where ``<target>`` is the
+LLVM triple reported by ``cloth --print-target``. When the C toolchain uses
+another spelling, Make also keeps the archive under that directory name.
+For example, a 64-bit MinGW build supplies both ``x86_64-w64-windows-gnu``
+and ``x86_64-w64-mingw32``. Keep the compiler and
 its ``lib/`` directory together when moving a build. Use ``make stdlib`` to
 refresh the bundled sources or ``make runtime`` to build the runtime archive.
 See the `Shuttle project guide <../../Shuttle/README.rst>`_

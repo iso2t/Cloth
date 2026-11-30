@@ -3396,6 +3396,10 @@ void checkLLVMResult (LLVMBool failed, char *message, Code code, const char *ope
 	}
 }
 
+std::string normalizedTriple (const std::string &triple) {
+	const Message normalized(LLVMNormalizeTargetTriple(triple.c_str()), LLVMDisposeMessage);
+	return normalized.get();
+}
 }
 
 std::string toolchainTriple (unsigned sizeBits) {
@@ -3409,7 +3413,7 @@ std::string toolchainTriple (unsigned sizeBits) {
 		throw cde::ClothDiagnostic(Code::UnsupportedTarget, std::format("The {} toolchain has no configured {}-bit target", s_triple, sizeBits));
 	}
 #endif
-	return s_triple;
+	return normalizedTriple(s_triple);
 }
 
 namespace {
@@ -3418,17 +3422,16 @@ TargetMachine createTargetMachine (const std::string_view targetTriple, const un
 	if (!b_initialized) throw cde::ClothDiagnostic(Code::LlvmInitialization, "LLVM could not initialize the native target and assembly printer");
 
 	if (targetTriple.find('\0') != std::string_view::npos) throw cde::ClothDiagnostic(Code::LlvmTarget, "A target triple contains a null byte");
-	const std::string s_requested = targetTriple.empty() ? toolchainTriple(sizeBits) : std::string(targetTriple);
-	const Message     s_triple(LLVMNormalizeTargetTriple(s_requested.c_str()), LLVMDisposeMessage);
+	const std::string s_triple = targetTriple.empty() ? toolchainTriple(sizeBits) : normalizedTriple(std::string(targetTriple));
 	LLVMTargetRef     t_target = nullptr;
 	char             *s_error  = nullptr;
-	const LLVMBool    b_failed = LLVMGetTargetFromTriple(s_triple.get(), &t_target, &s_error);
+	const LLVMBool    b_failed = LLVMGetTargetFromTriple(s_triple.c_str(), &t_target, &s_error);
 	checkLLVMResult(b_failed, s_error, Code::LlvmTarget, "LLVM target lookup failed");
 
 	// References to constant data must also link into position-independent executables.
-	TargetMachine tm_machine(LLVMCreateTargetMachine(t_target, s_triple.get(), "", "", LLVMCodeGenLevelNone, LLVMRelocPIC, LLVMCodeModelDefault),
+	TargetMachine tm_machine(LLVMCreateTargetMachine(t_target, s_triple.c_str(), "", "", LLVMCodeGenLevelNone, LLVMRelocPIC, LLVMCodeModelDefault),
 	                         LLVMDisposeTargetMachine);
-	if (!tm_machine) throw cde::ClothDiagnostic(Code::LlvmTarget, std::format("LLVM could not create a target machine for '{}'", s_triple.get()));
+	if (!tm_machine) throw cde::ClothDiagnostic(Code::LlvmTarget, std::format("LLVM could not create a target machine for '{}'", s_triple));
 	return tm_machine;
 }
 
@@ -3478,6 +3481,13 @@ void LoweredModule::verify () const {
 
 std::vector<std::byte> LoweredModule::emit (const EmitKind kind) const {
 	verify();
+
+	if (kind == EmitKind::LlvmIr) {
+		const Message ir(LLVMPrintModuleToString(get()), LLVMDisposeMessage);
+		if (!ir) throw cde::ClothDiagnostic(Code::LlvmEmission, "LLVM could not print the module");
+		const auto bytes = std::as_bytes(std::span{ std::string_view(ir.get()) });
+		return { bytes.begin(), bytes.end() };
+	}
 
 	const LLVMCodeGenFileType fileType  = kind == EmitKind::Assembly ? LLVMAssemblyFile : LLVMObjectFile;
 	char                     *s_error   = nullptr;

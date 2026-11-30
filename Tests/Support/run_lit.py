@@ -26,8 +26,9 @@ def main():
     parser.add_argument("compiler", type=Path)
     parser.add_argument("selection", type=Path)
     parser.add_argument("--runtime", type=Path, help="Packaged runtime archive used to link native fixtures")
-    parser.add_argument("--readobj", default="llvm-readobj")
-    parser.add_argument("--llvm-mc", default="llvm-mc")
+    parser.add_argument("--llvm-bindir", type=Path, help="Directory containing the configured LLVM tools")
+    parser.add_argument("--readobj")
+    parser.add_argument("--llvm-mc")
     parser.add_argument("--cc", nargs=argparse.REMAINDER, help="C driver and flags used to link native objects")
     args = parser.parse_args()
 
@@ -48,13 +49,21 @@ def main():
     output = compiler.parent / "Tests"
     output.mkdir(exist_ok=True)
     run_dir = tempfile.mkdtemp(prefix="run-", dir=output)
+
+    def llvm_tool(name):
+        if args.llvm_bindir is None:
+            return name
+        return args.llvm_bindir.resolve() / (name + (".exe" if os.name == "nt" else ""))
+
     command = [
         lit, "-v",
         "-D", f"cloth={compiler}",
         "-D", f"runtime={runtime.resolve()}",
         "-D", f"filecheck={filecheck}",
-        "-D", f"readobj={args.readobj}",
-        "-D", f"llvm_mc={args.llvm_mc}",
+        "-D", f"readobj={args.readobj or llvm_tool('llvm-readobj')}",
+        "-D", f"llvm_mc={args.llvm_mc or llvm_tool('llvm-mc')}",
+        "-D", f"llvm_as={llvm_tool('llvm-as')}",
+        "-D", f"llc={llvm_tool('llc')}",
         "-D", f"cc={shlex.join([cc_path, *cc[1:]])}",
         "-D", f"exec_root={run_dir}",
     ]

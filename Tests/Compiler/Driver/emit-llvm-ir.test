@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: x86 && (linux || win32)
+
+# RUN: mkdir -p "%t"
+# RUN: echo "pub fn<isize> main() = 42;" > "%t/answer.v1.co"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --kind executable --src "%t/answer.v1.co" --target-bits 32 --emit llvm-ir
+# RUN: %llvm_as "%t/answer.v1.ll" -o "%t/32.bc"
+# RUN: %llc -filetype=obj "%t/32.bc" -o "%t/32.o"
+# RUN: %llvm_readobj --file-headers "%t/32.o" | %filecheck "%s" --check-prefix=OBJ32-%host_os
+# RUN: %cloth --print-target --target-bits 32 > "%t/32.txt"
+# RUN: cat "%t/answer.v1.ll" >> "%t/32.txt"
+# RUN: %filecheck "%s" --check-prefixes=IR,IR32 --input-file "%t/32.txt"
+
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --output "%t/64 bit.o" --target-bits 64 --emit llvm-ir --kind executable --src "%t/answer.v1.co"
+# RUN: %llvm_as "%t/64 bit.o" -o "%t/64.bc"
+# RUN: %llc -filetype=obj "%t/64.bc" -o "%t/64.o"
+# RUN: %llvm_readobj --file-headers "%t/64.o" | %filecheck "%s" --check-prefix=OBJ64-%host_os
+# RUN: %cloth --print-target --target-bits 64 > "%t/64.txt"
+# RUN: cat "%t/64 bit.o" >> "%t/64.txt"
+# RUN: %filecheck "%s" --check-prefixes=IR,IR64 --input-file "%t/64.txt"
+
+# IR: {{^}}[[TRIPLE:[a-zA-Z0-9_.-]+]]{{$}}
+# IR: target datalayout = "{{.+}}"
+# IR: target triple = "[[TRIPLE]]"
+# IR32: define internal i32 @cloth.main(
+# IR64: define internal i64 @cloth.main(
+# OBJ32-win32: Format: COFF-i386
+# OBJ32-linux: Format: elf32-i386
+# OBJ64-win32: Format: COFF-x86-64
+# OBJ64-linux: Format: elf64-x86-64
+
+# RUN: echo "pub fn<int> answer() = 42;" > "%t/api.co"
+# RUN: %cloth --module-name Answers --emit llvm-ir --src "%t/api.co"
+# RUN: %llvm_as "%t/api.ll" -o "%t/lib.bc"
+# RUN: %filecheck "%s" --check-prefix=LIB --input-file "%t/api.ll"
+# LIB: @cloth.interfaces = {{.*}}[[EXPORT:cloth_v1_[A-Za-z0-9_]+]];
+# LIB: define i32 @[[EXPORT]]()
+# LIB: ret i32 42

@@ -16,7 +16,7 @@
 # HELP-DAG: -l Scan tokens and exit silently.
 # HELP-DAG: -L Print the token table and exit.
 # HELP-DAG: --src <a file path>
-# HELP-DAG: --emit <object or assembly>
+# HELP-DAG: --emit <object, assembly, or llvm-ir>
 # HELP-DAG: -o <a file path>
 # HELP-DAG: --output <a file path>
 # HELP-DAG: --emit-object <a file path>
@@ -97,8 +97,8 @@
 # RUN: echo "using Lib : base; using lib : offset; pub fn<int> main() = base() + offset();" > "%t.client.co"
 # RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --kind executable --extern "Lib=%t api=v1.co" --extern "lib=%S/Inputs/native-library/offsets.co" --src "%t.client.co"
 
-# RUN: %expect_exit --empty-stdout --stderr-line "[C0002] Error: --emit requires object or assembly" 1 %cloth --emit
-# RUN: %expect_exit --empty-stdout --stderr-line "[C0003] Error: --emit requires object or assembly" 1 %cloth --emit unknown
+# RUN: %expect_exit --empty-stdout --stderr-line "[C0002] Error: --emit requires object, assembly, or llvm-ir" 1 %cloth --emit
+# RUN: %expect_exit --empty-stdout --stderr-line "[C0003] Error: --emit requires object, assembly, or llvm-ir" 1 %cloth --emit unknown
 # RUN: %expect_exit --empty-stdout 1 %cloth --emit assembly --src "%t.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=EMIT-LIBRARY --input-file "%t.err"
 # EMIT-LIBRARY: [C0017] Error: --emit requires --module-name for library output
