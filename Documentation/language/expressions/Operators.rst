@@ -242,13 +242,35 @@ integer to ``bool`` on either side. Thus ``false == 1`` is false,
 ``true == -2`` is true, and ``0 == false`` is true. A nullable value
 preserves its absence through conversion.
 
-Class and interface references support logical comparison and identity.
-Struct values require an applicable equality operator. Enums have a built-in
-equality operation. For ``!=``, an explicit inequality overload takes
-precedence, followed by negating an applicable ``==``. Two absent nullable
-values compare equal. If only one is present, they compare unequal. Two
-present values use their payloads' equality rule, including any overload.
-The built-in identity operator ``===`` compares class and interface references.
+Two values of the same struct type, including its type arguments, compare
+field by field by default. Cloth evaluates the left operand once, then the
+right operand once. It visits all stored fields, including private fields,
+in declaration order and stops at the first pair for which ``==`` is false.
+Two values of the same empty struct type compare equal.
+
+.. code-block:: text
+
+   typedef<struct> Point { pub int x, pub int y; }
+   typedef<struct> UserKey {
+       pub int id, pub int revision;
+       pub operator ==(UserKey other) = id == other.id;
+   }
+
+As points, ``{7, 1}`` and ``{7, 2}`` differ in their second field. As user
+keys, they compare equal because the applicable overload compares their IDs.
+An overload taking a different type can coexist with the same-type default.
+A matching private operator used outside its owner or a pair of equally
+specific matches produces the usual access or ambiguity error. Distinct
+struct types need an applicable operator to compare with each other.
+See the `runnable struct comparisons <../../../Tests/Compiler/Driver/struct-default-equality.co>`_.
+
+For direct ``!=``, an applicable inequality overload takes precedence.
+Otherwise Cloth negates ``==``, including field-by-field equality.
+Two absent nullable values compare equal. If only one is present, they
+compare unequal. Two present values use their payloads' equality rule.
+Enums have built-in equality by case tag. Two ``typeinfo`` values compare
+equal when they describe the same type. Function values cannot be compared
+with ``==`` or ``!=``.
 
 When two base-class or interface references use logical equality, the
 concrete left receiver can supply a public comparison for the peer.
@@ -256,6 +278,7 @@ The most specific applicable overload wins. If the peer satisfies two
 equally specific overloads, the runtime reports an ambiguous comparison
 before calling either body. If no applicable comparison exists, the
 references compare by identity.
+The built-in identity operator ``===`` compares class and interface references.
 The `equality example <../../../Tests/Compiler/Driver/Inputs/equality-dispatch.co>`_
 compares two distinct objects with the same stored value through an
 interface and uses the same rule for array elements.
@@ -265,8 +288,8 @@ Array equality
 
 Arrays compare structurally with ``==`` and ``!=``. The array rank, internal
 nullable positions, and element type must match. Declared extents may
-differ. Array inequality negates the structural equality result, so a
-struct element must supply ``==`` even when the caller writes ``!=``.
+differ. Array inequality negates array equality. Each pair of struct
+elements uses its ``==`` overload or the field-by-field default.
 
 Both operands are evaluated once, from left to right. If the arrays
 themselves are nullable, two absent arrays compare equal. An absent

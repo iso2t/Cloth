@@ -24,8 +24,7 @@ bool Analyzer::consoleOverload (const Symbol &symbol) const {
 		return false;
 	std::span<const ResolvedType> values = decl.parameters;
 	if ((name == "print" || name == "println") && !values.empty()) {
-		const auto &stream = values.back();
-		if (stream.name == "ConsoleStream" && stream.enumeration() && declarations.at(stream.declaration).file == decl.file &&
+		if (const auto &stream = values.back(); stream.name == "ConsoleStream" && stream.enumeration() && declarations.at(stream.declaration).file == decl.file &&
 		    !callable(symbol)->parameters.back().isOptional())
 			values = values.first(values.size() - 1);
 	}

@@ -6,12 +6,6 @@
 // RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
 // RUN: %cc "%t.o" %runtime -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
-// RUN: echo 'using Collections : Map; typedef<struct> Plain { pub int n; } fn bad(Map<Plain, int> values) {}' > "%t.bad.co"
-// RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --target-bits 32 --src "%t.bad.co" 2> "%t.32.err"
-// RUN: %filecheck "%s" --check-prefix=BOUND --input-file "%t.32.err"
-// RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --target-bits 64 --src "%t.bad.co" 2> "%t.64.err"
-// RUN: %filecheck "%s" --check-prefix=BOUND --input-file "%t.64.err"
-// BOUND: [C3135] Error: Plain does not satisfy the bounds of 'K'
 
 using Collections : Map, MapEntry;
 
@@ -21,6 +15,19 @@ typedef<struct> Key {
 }
 
 typedef<struct> Payload { pub int revision; }
+typedef<struct> Point { pub int x, pub int y; }
+
+fn<bool> pointKeys() {
+    def labels = Map<Point, string>::new;
+    labels.set({7, 1}, "first");
+    labels.set({7, 2}, "second");
+    if (labels.size() != 2 || labels.get({7, 1}) != "first" || labels.get({7, 2}) != "second") return false;
+    labels.set({7, 1}, "updated");
+    if (labels.size() != 2 || labels.get({7, 1}) != "updated" || !labels.remove({7, 2})) return false;
+    bool result = labels.containsKey({7, 1}) && !labels.containsKey({7, 2});
+    labels::delete;
+    return result;
+}
 
 fn<bool> equalKeys() {
     def records = Map<Key, Payload>::new;
@@ -108,5 +115,6 @@ pub fn<int> main() {
     if (!nullableValues()) return 2;
     if (!snapshotOrder()) return 3;
     if (!arrayCopies()) return 4;
+    if (!pointKeys()) return 5;
     return 0;
 }

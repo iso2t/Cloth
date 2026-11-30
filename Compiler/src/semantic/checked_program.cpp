@@ -708,7 +708,7 @@ bool Analyzer::accessible (const Symbol &symbol, const Symbol &context) const {
 }
 
 bool Analyzer::accessible (const Candidate &candidate, const Symbol &context) const {
-	if (candidate.viaEqualityBound) return candidate.symbol->visibility == Visibility::Public;
+	if (candidate.viaGenericEquality) return candidate.symbol->visibility == Visibility::Public;
 	if (!candidate.dispatch || candidate.dispatch->kind != DispatchKind::State) return accessible(*candidate.symbol, context);
 	const Symbol &sym_host = *candidate.dispatch->contract.owner.declaration;
 	if (!accessible(sym_host, context)) return false;

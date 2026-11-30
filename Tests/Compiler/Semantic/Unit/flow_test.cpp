@@ -454,21 +454,23 @@ TEST (SemanticFlow, RequiresStoredArraysToStayPresentThroughMutationArguments) {
 	                            "if (cell != null) cell.set(arg); }"));
 }
 
-TEST (SemanticFlow, InvalidatesSharedPresenceWhenArrayElementEqualityCanCallUserCode) {
+TEST (SemanticFlow, InvalidatesSharedPresenceWhenValueEqualityCanCallUserCode) {
 	const std::string s_box = R"(typedef<class> Box { pub def<string?> name = "live"; }
 typedef<struct> Probe { Box box; pub operator ==(Probe other) { self.box.name = null; return true; } }
+typedef<struct> Wrapped { Probe?[] probes; }
 typedef<class> Base(int seed) { pub Base() : (0) {} }
 typedef<class> Child : Base { pub operator ==(Object other) = true; }
 typedef<interface> View {}
 typedef<class> Viewed : View { pub operator ==(Object other) = true; }
 typedef<class> Plain {}
 )";
-	for (const char *s_array : { "Probe[]", "Probe?[][]", "Base[]", "View[]" }) {
+	for (const char *s_array : { "Probe[]", "Probe?[][]", "Base[]", "View[]", "Wrapped", "Wrapped?[]" }) {
 		for (const char *s_op : { " == ", " != " })
 			expectError(s_box + "fn<usize> f(Box box, " + s_array + " a) { if (box.name != null && a" + s_op +
 			                    "a) return box.name::size; return 0; }",
 			            Code::NullablePayloadAccess);
 	}
+	expectError(s_box + "fn f(Wrapped a, Wrapped b, opt<bool> value ?: a == b) {}", Code::InvalidParameterDefault);
 	const CheckedProgram cp_program = checkSource(s_box + R"(fn<bool> compared(Probe[] values) = values == values;
 fn<bool> primitive(int[][] values) = values != values;
 fn<usize> use(Box box, int[][] values) { if (box.name != null && values == values) return box.name::size; return 0; }
@@ -476,8 +478,8 @@ fn<usize> local(string? name, Probe[] values) { if (name != null && values == va
 fn<usize> bounded<T: Plain>(Box box, T[] values) { if (box.name != null && values == values) return box.name::size; return 0; }
 )");
 	const SymbolScope   &ss_globals = cp_program.units.front()->getGlobals();
-	EXPECT_TRUE(cp_program.expressions.at(&bodyExpression(ss_globals.at("compared").front())).callsElementEquality);
-	EXPECT_FALSE(cp_program.expressions.at(&bodyExpression(ss_globals.at("primitive").front())).callsElementEquality);
+	EXPECT_TRUE(cp_program.expressions.at(&bodyExpression(ss_globals.at("compared").front())).nestedEqualityMayCall);
+	EXPECT_FALSE(cp_program.expressions.at(&bodyExpression(ss_globals.at("primitive").front())).nestedEqualityMayCall);
 }
 
 TEST (SemanticFlow, CarriesFactsIntoSpecializationsAndSkipsExitedOperands) {

@@ -78,20 +78,25 @@ When a generic body calls a constructor through its bound, argument names
 and omitted defaults come from the bound. The selected concrete constructor
 receives those values even if its own parameters have different names or defaults.
 
-Write ``T: operator ==`` when the body compares two values of type ``T``.
-For example, ``same(7, 7)`` and ``same("a", "b")`` use integer and string
-equality, respectively.
+Two values of the same type parameter can use ``==`` and ``!=`` directly.
+The concrete type determines how they compare. For example,
+``same(7, 7)`` uses integer equality, and ``same("a", "b")`` uses string
+equality.
 
 .. code-block:: text
 
-   fn<bool> same<T: operator ==>(T a, T b) = a == b;
+   fn<bool> same<T>(T a, T b) = a == b;
 
-A struct satisfies the bound with an unambiguous public ``==`` that accepts
-another value of its type. Nullable and array arguments use the equality
-of their payloads and elements. A generic caller can forward its own
-equality-bound parameter. An argument that cannot supply equality gets
-``C3135`` at the use of the generic. The standard library uses this bound
-for `Set membership and Map key lookup <../../../Stdlib/README.rst>`_.
+For a struct, ``same`` uses an applicable public overload or compares the
+stored fields. The rule also works for ``T?`` and ``T[]`` through the usual
+nullable and array comparisons. If the concrete type has no usable
+comparison, specializing the generic reports an error. See the
+`equality rules <../expressions/Operators.rst#default-equality>`_.
+
+The explicit ``T: operator ==`` bound still requires a usable public
+comparison when the type argument is supplied, even if the body never
+compares two values. Built-in and default struct equality both satisfy
+the bound. An argument that fails it receives ``C3135``.
 
 The standard library's ``Number`` admits signed and unsigned integers,
 ``isize``, ``usize``, and floating-point types. A class can explicitly implement

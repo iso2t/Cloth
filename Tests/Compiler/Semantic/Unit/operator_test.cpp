@@ -156,19 +156,34 @@ fn<bool> absent(int[]? a) = a == null;
 	ASSERT_TRUE(ei_array.elementEquality);
 	EXPECT_NE(ei_array.elementEquality->instance, nullptr);
 	EXPECT_EQ(ei_array.elementEquality->symbol->name.getOperator(), OEqual);
-	EXPECT_TRUE(ei_array.callsElementEquality);
-	EXPECT_FALSE(resultOf(cp_program, "primitive").callsElementEquality);
+	EXPECT_TRUE(ei_array.nestedEqualityMayCall);
+	EXPECT_FALSE(resultOf(cp_program, "primitive").nestedEqualityMayCall);
 	EXPECT_FALSE(resultOf(cp_program, "enumeration").elementEquality);
 	const BinaryExpression &be_empty = dynamic_cast<const BinaryExpression &>(bodyExpression(cp_program.units.front()->getGlobals().at("empty").front()));
 	EXPECT_EQ(cp_program.expressions.at(be_empty.left.get()).types.front().element().suffixes.back(), "[1]");
 	for (const char *s_source :
 	     { "fn<bool> f(int[] a) = a === a;", "fn<bool> f(int a) = a === a;", "fn<bool> f(int?[] a, int[] b) = a == b;",
-	       "fn<bool> f(int[][] a, int[] b) = a != b;", "typedef<struct> P {}\nfn<bool> f(P a) = a == a;", "typedef<struct> P {}\nfn<bool> f(P[] a) = a == [];",
-	       "typedef<struct> P { pub operator !=(P p) = true; }\nfn<bool> f(P[] a) = a != a;" })
+	       "fn<bool> f(int[][] a, int[] b) = a != b;", "typedef<struct> P {}\ntypedef<struct> Q {}\nfn<bool> f(P a, Q b) = a == b;" })
 		expectError(s_source, Code::IncomparableTypes);
 	expectError("fn<bool> f(int[] a) = a == null;", Code::InvalidNullComparison);
 	expectError("typedef<struct> P { pub operator ==(P p) = true;\npub operator ==(P p, self) = false; }\nfn<bool> f(P[] a) = a == a;", Code::OperatorMatch);
 	expectError("typedef<struct> P { operator ==(P p) = true; }\nfn<bool> f(P[] a) = a != a;", Code::PrivateClassMember);
+}
+
+TEST (SemanticOperators, DerivesSameTypeStructEqualityFromStoredFields) {
+	const CheckedProgram program = checkSource(R"(
+typedef<struct> P<T> { T value; pub operator ==(string other) = false; }
+typedef<struct> Empty {}
+fn<bool> direct(P<int> a, P<int> b) = a == b;
+fn<bool> empty(Empty[] a) = a == [];
+fn<bool> array(P<int>[] a) = a == a;
+)");
+	ASSERT_TRUE(resultOf(program, "direct").structEquality);
+	ASSERT_TRUE(resultOf(program, "array").elementEquality);
+	EXPECT_EQ(resultOf(program, "direct").structEquality->instance, resultOf(program, "array").elementEquality->instance);
+	EXPECT_FALSE(resultOf(program, "array").nestedEqualityMayCall);
+	expectError("typedef<struct> Hidden { operator ==(Hidden rhs) = true; }\ntypedef<struct> Wrapper { Hidden key; }\n"
+	            "fn<bool> f(Wrapper a) = a == a;", cde::DiagnosticCode::PrivateClassMember);
 }
 
 TEST (SemanticOperators, AppliesOperandContextsInSourceOrder) {

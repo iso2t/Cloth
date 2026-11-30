@@ -6,18 +6,13 @@
 // RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
 // RUN: %cc "%t.o" %runtime -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
-// RUN: echo 'using Collections : Set; typedef<struct> Plain { pub int value; } fn unused(Set<Plain> values) {}' > "%t.bad.co"
-// RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --target-bits 32 --src "%t.bad.co" 2> "%t.32.err"
-// RUN: %filecheck "%s" --check-prefix=BOUND --input-file "%t.32.err"
-// RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --target-bits 64 --src "%t.bad.co" 2> "%t.64.err"
-// RUN: %filecheck "%s" --check-prefix=BOUND --input-file "%t.64.err"
-// BOUND: [C3135] Error: Plain does not satisfy the bounds of 'T'
-// BOUND: requires built-in equality or an unambiguous public ==
 
 using Collections : Set;
 
 fn<bool> same<T: operator ==>(T left, T right) = left == right;
-fn<bool> forwarded<U: operator ==>(U a, U b) = same(a, b);
+fn<bool> forwarded<U>(U a, U b) = same(a, b);
+
+typedef<struct> Point { pub int x, pub int y; }
 
 typedef<struct> Key {
     pub int id, pub int tag;
@@ -57,6 +52,13 @@ pub fn<int> main() {
     def groups = Set<Key[]>::new;
     if (!groups.add([first]) || groups.add([other]) || !groups.contains([other])) return 13;
     groups::delete;
+
+    def points = Set<Point>::new;
+    if (!points.add({7, 1}) || points.add({7, 1}) || !points.add({7, 2}) || !points.remove({7, 2})) return 14;
+    points::delete;
+    def paths = Set<Point[]>::new;
+    if (!paths.add([{7, 1}]) || paths.add([{7, 1}]) || !paths.contains([{7, 1}])) return 15;
+    paths::delete;
 
     def rows = Set<int[]>::new;
     int[] row = [4, 2];

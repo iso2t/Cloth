@@ -21,8 +21,9 @@ Import ``Set`` with ``using Collections : Set;``. A new set is empty.
 ``add(value)`` returns ``true`` when it inserts a value and ``false`` when an
 equal value is already present. ``contains(value)`` tests membership, and
 ``remove(value)`` returns whether it removed an entry. Each lookup scans in
-insertion order using Cloth's ``==``. Elements must satisfy the
-`equality bound <../Documentation/language/types/Generics.rst#bounds>`_.
+insertion order using Cloth's ``==``. Adding a fresh struct with the same
+field values finds the existing element under the
+`default equality rules <../Documentation/language/expressions/Operators.rst#default-equality>`_.
 
 .. code-block:: text
 
@@ -45,6 +46,12 @@ Import ``Map`` with ``using Collections : Map;``. A new ``Map<K, V>`` is empty.
 ``set(key, value)`` scans the entries using the key's ``==``. It appends a
 new key or replaces the value of an equal key, keeping the original key
 and its position. Only the key type needs to support equality.
+
+For the ``Point`` and ``UserKey`` types in the
+`operator guide <../Documentation/language/expressions/Operators.rst#default-equality>`_,
+setting keys ``{7, 1}`` and ``{7, 2}`` creates two entries in
+``Map<Point, string>``. In ``Map<UserKey, string>``, the same calls update
+one entry because both keys have ID 7.
 
 ``get(key)`` returns the stored value or ``null`` when the key is missing.
 When the value type itself is nullable, use ``containsKey(key)`` to

@@ -194,7 +194,7 @@ pub final typedef<class> OwningList<T: Object>(def<T[]> items) {
 
 pub typedef<struct> MapEntry<K, V> { pub K key, pub V value; }
 
-pub typedef<class> Map<K: operator ==, V>(def<MapEntry<K, V>[]> entries) {
+pub typedef<class> Map<K, V>(def<MapEntry<K, V>[]> entries) {
     pub Map() : ([]) {}
 
     mt<usize?> indexOf(K key) {
@@ -261,7 +261,7 @@ pub typedef<class> Queue<T>(def<Deque<T>> items) {
     pub ~Queue { items::delete; }
 }
 
-pub typedef<class> Set<T: operator ==>(def<ListSlot<T>[]> items) {
+pub typedef<class> Set<T>(def<ListSlot<T>[]> items) {
     pub Set() : ([]) {}
 
     mt<usize?> indexOf(T value) {

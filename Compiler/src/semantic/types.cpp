@@ -717,18 +717,6 @@ bool Analyzer::hasMultipleTypeBounds (const ResolvedType &type) const {
 	                             [] (const TypeParameterBound &bound) { return std::holds_alternative<TypeReference>(bound.value); }) > 1;
 }
 
-bool Analyzer::supportsEquality (const ResolvedType &type) const {
-	if (!type.parameter) return !type.functionArity.has_value();
-	ResolvedType rt_element = type;
-	rt_element.suffixes.clear();
-	return referenceType(rt_element) || numeric(rt_element) || rt_element.primitiveFamily().has_value() || hasEqualityBound(rt_element);
-}
-
-bool Analyzer::hasEqualityBound (const ResolvedType &type) const {
-	return type.parameter && std::ranges::any_of(parameterContract(*type.parameter).parameter->bounds,
-	                                             [] (const TypeParameterBound &bound) { return std::holds_alternative<EqualityBound>(bound.value); });
-}
-
 std::vector<ReferenceEquality> Analyzer::referenceEquality (const ResolvedType &owner, Operator operation) const {
 	std::vector<ReferenceEquality> result;
 	const auto                     moreSpecific = [&] (const ReferenceEquality &a, const ReferenceEquality &b) {

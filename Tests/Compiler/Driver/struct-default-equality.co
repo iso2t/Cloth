@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: x86 && (linux || win32)
+// RUN: %cloth --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o"
+// RUN: %cloth --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o"
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+
+typedef<struct> Point { pub int x, pub int y; }
+typedef<struct> Empty {}
+typedef<struct> Box<T> { pub T value; }
+typedef<struct> Series { pub Point[] points; }
+typedef<class> Counter(pub def<int> count) {
+    pub Counter() : (0) {}
+}
+typedef<struct> Probe {
+    pub Counter counter;
+    pub operator ==(Probe peer, self) {
+        counter.count += 1;
+        return true;
+    }
+}
+typedef<struct> Pair { pub int first, pub Probe second; }
+typedef<struct> Flag {
+    pub int value;
+    pub operator !=(Flag other) = true;
+}
+
+fn<bool> same<T>(T left, T right) = left == right;
+fn<bool> different<T>(T left, T right) = left != right;
+fn<Pair> traced(Counter order, int step, Pair pair) {
+    order.count = order.count * 10 + step;
+    return pair;
+}
+
+pub fn<int> main() {
+    Point origin = {0, 0};
+    Point copy = {0, 0};
+    Point other = {0, 1};
+    if (origin != copy || !same(origin, copy) || same(origin, other)) return 1;
+    Point? maybe = null;
+    if (same<Point?>(origin, maybe) || !same<Point?>(null, maybe)) return 2;
+    maybe = copy;
+    if (maybe != origin) return 3;
+    Box<Point> nested = {origin};
+    Box<Point> nestedCopy = {copy};
+    if (!same(nested, nestedCopy)) return 4;
+    Series series = {[origin, other]};
+    Series seriesCopy = {[copy, other]};
+    if (series != seriesCopy) return 5;
+    Empty empty = {};
+    if (!same(empty, empty)) return 6;
+
+    Counter left = Counter::new;
+    Counter right = Counter::new;
+    Counter order = Counter::new;
+    Pair first = {1, {left}};
+    Pair second = {2, {right}};
+    if (traced(order, 1, first) == traced(order, 2, second)) return 7;
+    if (order.count != 12 || left.count != 0 || right.count != 0) return 8;
+    Pair matches = {1, {right}};
+    if (!same(first, matches) || left.count != 0 || right.count != 1) return 9;
+    Box<Counter> one = {left};
+    Box<Counter> two = {right};
+    if (!same(one, one) || same(one, two)) return 10;
+    left::delete;
+    right::delete;
+    order::delete;
+
+    Box<float> positive = {0.0};
+    Box<float> negative = {-0.0};
+    if (different(positive, negative)) return 11;
+    float zero = 0.0;
+    Box<float> nan = {zero / zero};
+    if (same(nan, nan)) return 12;
+    Flag flag = {1};
+    if (!same(flag, flag) || !different(flag, flag) || [flag] != [flag]) return 13;
+    Box<typeinfo> number = {int::type};
+    Box<typeinfo> text = {string::type};
+    if (!same(number, number) || same(number, text)) return 14;
+    if (series == (if (origin == copy) { series.points[0] = other; series; } else seriesCopy)) return 15;
+    Point?[2] row = [origin, null];
+    Point?[2] rowCopy = [copy, null];
+    if (!same(row, rowCopy)) return 16;
+    rowCopy[1] = origin;
+    if (row == rowCopy) return 17;
+    return 0;
+}

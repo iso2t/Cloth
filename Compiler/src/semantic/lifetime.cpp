@@ -806,7 +806,7 @@ void LifetimeChecker::binary (const BinaryExpression &node, const ExpressionInfo
 		if (info.argumentContract && !b_right && !info.liftedEquality)
 			access(h_left, path, node.left->getSpan(), bf_facts.isDirectReceiver(*node.left), checks.beforeArguments);
 		const Handle h_right = projectedOperand(*node.right, info.rightContext, path, checks.atAccess);
-		if (info.callsElementEquality) unknownEffect(path);
+		if (info.nestedEqualityMayCall) unknownEffect(path);
 		if (info.liftedEquality && (h_left.presence == Presence::Absent || h_right.presence == Presence::Absent)) return;
 		if (info.argumentContract) {
 			const Expression &e_operand = b_right ? *node.right : *node.left;
@@ -819,7 +819,7 @@ void LifetimeChecker::binary (const BinaryExpression &node, const ExpressionInfo
 			access(h_left, path, node.left->getSpan(), bf_facts.isDirectReceiver(*node.left), checks.atAccess);
 			access(h_right, path, node.right->getSpan(), bf_facts.isDirectReceiver(*node.right), checks.atAccess);
 		}
-		if (info.callsClassEquality || (info.boundEquality && !info.argumentContract && !info.callsElementEquality)) unknownEffect(path);
+		if (info.callsClassEquality) unknownEffect(path);
 	}
 }
 

@@ -7,7 +7,9 @@
 #include <cstddef>
 #include <format>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -17,6 +19,7 @@
 #include <ast/decl/struct_declaration.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
+#include <ast/stmt/statements.hpp>
 #include <ast/type/type_reference.hpp>
 #include <diagnostics.hpp>
 #include <parser/subs/expression_parser.hpp>
@@ -198,7 +201,7 @@ void Analyzer::resolveOperator (const Symbol &operation, const MethodDeclaration
 
 namespace {
 std::optional<Candidate> selectBinaryOperator (const Analyzer &analyzer, const Symbol &context, const Token &op, const TokenSpan &span,
-                                               const ResolvedType &left, const ResolvedType &right, bool viaEqualityBound,
+                                               const ResolvedType &left, const ResolvedType &right, bool viaGenericEquality,
                                                const std::function<bool(bool, const ResolvedType &)> &contextualMatch = {},
                                                const Symbol                                         **unmatched       = nullptr) {
 	OperatorMatches om_ordinary, om_booleanConversions;
@@ -216,8 +219,8 @@ std::optional<Candidate> selectBinaryOperator (const Analyzer &analyzer, const S
 				if (!contextualMatch || !contextualMatch(b_right, rt_parameter)) continue;
 				u_rank = 2;
 			}
-			OperatorMatches &om_group    = usesBooleanArgumentConversion(rt_parameter, rt_peer) ? om_booleanConversions : om_ordinary;
-			c_candidate.viaEqualityBound = viaEqualityBound;
+			OperatorMatches &om_group      = usesBooleanArgumentConversion(rt_parameter, rt_peer) ? om_booleanConversions : om_ordinary;
+			c_candidate.viaGenericEquality = viaGenericEquality;
 			if (!analyzer.accessible(c_candidate, context)) {
 				om_group.inaccessible = c_candidate.symbol;
 				continue;
@@ -229,6 +232,108 @@ std::optional<Candidate> selectBinaryOperator (const Analyzer &analyzer, const S
 	}
 	return bestOperator(analyzer, op, span, om_ordinary, om_booleanConversions);
 }
+
+bool genericEqualityMayCall (const Analyzer &analyzer, const ResolvedType &leaf, Operator operation) {
+	if (!leaf.parameter || leaf.primitiveFamily()) return false;
+	if (!analyzer.referenceType(leaf)) return true;
+	// A class bound limits the possible specializations. Either operand can supply the concrete overload.
+	return analyzer.anyReceiverClass(leaf, [&] (const ResolvedType &owner) {
+		const auto hasComparison = [&] (Operator op) {
+			return std::ranges::any_of(analyzer.members(owner, toString(op), SymbolKind::Operator), [&] (const Candidate &candidate) {
+				const OperatorMember &member     = form(candidate);
+				const auto           &parameters = analyzer.declarations.at(candidate.symbol).parameters;
+				return candidate.symbol->visibility == Visibility::Public && !member.provider && !member.selector && parameters.size() == 1 &&
+				       analyzer.accepts(analyzer.substitute(parameters.front(), candidate.arguments), owner);
+			});
+		};
+		return hasComparison(OEqual) || (operation == ONotEqual && hasComparison(ONotEqual));
+	});
+}
+}
+
+bool Analyzer::fieldEqualityMayCall (const ResolvedType &type, const Token &operation) const {
+	std::set<ResolvedType> visited;
+	ResultTypes            pending{ type };
+	bool                   mayCall = false;
+	while (!pending.empty()) {
+		const ResolvedType owner = std::move(pending.back());
+		pending.pop_back();
+		if (!visited.insert(owner).second) continue;
+		const Substitutions arguments = argumentsOf(owner);
+		for (const StructFieldDeclaration &field : asStruct(owner.declaration)->fields) {
+			const auto   &members = owner.declaration->members.at(field.name.getNameKey());
+			const Symbol       &symbol   = *std::ranges::find(members, SymbolKind::Field, &Symbol::kind);
+			const ResolvedType &declared = *declarations.at(&symbol).value;
+			ResolvedType        leaf     = substitute(declared, arguments);
+			leaf.suffixes.clear();
+			if (leaf.functionArity)
+				fail(Code::IncomparableTypes, operation.getSpan(), "Field '" + field.name.getLexeme() + "' has no equality comparison",
+				     &field.name);
+			if (leaf.argumentDepth() > MAX_TYPE_ARG_NESTING)
+				fail(Code::GenericSubstitutionNesting, field.name.getSpan(), "Struct equality exceeds the type argument nesting limit");
+			if (selectBinaryOperator(*this, *owner.declaration, operation, field.name.getSpan(), leaf, leaf, declared.parameter != nullptr))
+				mayCall = true;
+			else if (asStruct(leaf.declaration))
+				pending.push_back(std::move(leaf));
+			else if (genericEqualityMayCall(*this, leaf, OEqual) || (referenceType(leaf) && classEqualityMayCall(leaf)))
+				mayCall = true;
+		}
+	}
+	return mayCall;
+}
+
+namespace {
+std::shared_ptr<const MethodDeclaration> makeStructEquality (const StructDeclaration &structure) {
+	const TokenSpan span = structure.name.getSpan();
+	const Token     peer("$peer", TokenType::Identifier, span), equal("==", OEqual, span), keyword("operator", TokenType::Keyword, span);
+	BlockBody       body{ .span = structure.span };
+	for (const StructFieldDeclaration &field : structure.fields) {
+		const TokenSpan at = field.name.getSpan();
+		auto left       = std::make_shared<FieldAccessExpression>(std::make_shared<NameExpression>(Token("self", TokenType::Keyword, at)), field.name);
+		auto right      = std::make_shared<FieldAccessExpression>(std::make_shared<NameExpression>(peer), field.name);
+		auto comparison = std::make_shared<BinaryExpression>(std::move(left), Token("==", OEqual, at), std::move(right));
+		auto mismatch   = std::make_shared<UnaryExpression>(Token("!", ONot, at), std::move(comparison));
+		auto stop       = std::make_shared<ReturnStatement>(Token("return", TokenType::Keyword, at), std::make_shared<BooleanLiteral>(false, at));
+		std::vector<ConditionalBranch> branches{ { std::move(mismatch), { std::move(stop) }, at } };
+		body.statements.push_back(std::make_shared<ExpressionStatement>(
+		        std::make_shared<IfExpression>(Token("if", TokenType::Keyword, at), std::move(branches), std::nullopt, at, std::nullopt)));
+	}
+	body.statements.push_back(std::make_shared<ReturnStatement>(Token("return", TokenType::Keyword, span), std::make_shared<BooleanLiteral>(true, span)));
+	return std::make_shared<MethodDeclaration>(keyword, equal, std::vector<TypeReference>{},
+	                                           std::vector<ParameterDeclaration>{ { TypeReference(structure.name), peer, span } },
+	                                           FunctionBody{ std::move(body) }, Token("pub", TokenType::Keyword, span),
+	                                           OperatorMember{ .selector = {}, .rightReceiver = false, .provider = false });
+}
+}
+
+OperatorSelection Analyzer::derivedEquality (const ResolvedType &type, const Symbol &context, const TokenSpan &where) {
+	const Symbol &owner = *type.declaration;
+	auto          found = program.structEqualities.find(&owner);
+	if (found == program.structEqualities.end()) {
+		auto   method = makeStructEquality(*asStruct(&owner));
+		Symbol symbol{ SymbolKind::Operator, Visibility::Public, method->name, static_cast<const CallableSignature *>(method.get()), {} };
+		found                    = program.structEqualities.emplace(&owner, DerivedStructEquality{ std::move(method), std::move(symbol) }).first;
+		const Symbol &comparison = found->second.symbol;
+		auto         &signature  = declarations
+		                          .emplace(&comparison, DeclarationInfo{ .file       = declarations.at(&owner).file,
+		                                                                 .owner      = &owner,
+		                                                                 .parameters = { ownerType(owner) },
+		                                                                 .returns    = { ResolvedType(KBoolean) } })
+		                          .first->second;
+		// Bind the open body even when the first use is in a closed specialization.
+		const InstanceWork *previous = std::exchange(iw_active, nullptr);
+		try {
+			BodyChecker checker(*this, comparison, program, {}, signature);
+			checker.resolveDeclarationNames();
+			BodyChecker(*this, comparison, program, {}, signature).check();
+		} catch (...) {
+			iw_active = previous;
+			throw;
+		}
+		iw_active = previous;
+	}
+	const Symbol &comparison = found->second.symbol;
+	return { &comparison, useCallable(comparison, argumentsOf(type), context, where) };
 }
 
 bool Analyzer::satisfiesEqualityBound (ResolvedType type, const Token &operation, const Symbol &context) const {
@@ -236,11 +341,13 @@ bool Analyzer::satisfiesEqualityBound (ResolvedType type, const Token &operation
 	type.suffixes.clear();
 	try {
 		if (selectBinaryOperator(*this, context, operation, operation.getSpan(), type, type, true)) return true;
+		if (asStruct(type.declaration)) (void)fieldEqualityMayCall(type, operation);
 	} catch (const cde::ClothDiagnostic &error) {
-		if (error.getCode() == Code::PrivateClassMember || error.getCode() == Code::OperatorMatch) return false;
+		if (error.getCode() == Code::PrivateClassMember || error.getCode() == Code::OperatorMatch || error.getCode() == Code::IncomparableTypes)
+			return false;
 		throw;
 	}
-	return !asStruct(type.declaration) && supportsEquality(type);
+	return !type.functionArity.has_value();
 }
 
 std::optional<Candidate> BodyChecker::selectOperator (const BinaryExpression &node, const Token &op, const ResolvedType &left, const ResolvedType &right,
@@ -261,13 +368,13 @@ std::optional<Candidate> BodyChecker::selectOperator (const BinaryExpression &no
 			throw;
 		}
 	};
-	bool viaBound = false;
+	bool viaGenericEquality = false;
 	if ((op.getOperator() == OEqual || op.getOperator() == ONotEqual) && !m_arguments.empty()) {
 		const auto &facts      = openFacts().expressions;
 		const auto  comparison = facts.find(&node);
-		viaBound               = comparison != facts.end() && comparison->second.boundEquality;
+		viaGenericEquality     = comparison != facts.end() && comparison->second.genericEquality;
 	}
-	auto opt_match = selectBinaryOperator(analyzer, context, op, node.op.getSpan(), left, right, viaBound, contextualMatch, unmatched);
+	auto opt_match = selectBinaryOperator(analyzer, context, op, node.op.getSpan(), left, right, viaGenericEquality, contextualMatch, unmatched);
 	if (opt_match) rightReceiver = form(*opt_match).rightReceiver;
 	return opt_match;
 }
@@ -410,9 +517,8 @@ std::optional<ExpressionInfo> BodyChecker::applyBinaryOperator (const BinaryExpr
 		                                      node.getSpan(), b_right ? node.left : node.right, &rt_argument);
 		ei_call.negateEquality          = b_negate;
 		ei_call.liftedEquality          = b_lifted;
-		ei_call.boundEquality           = (node.op.getOperator() == OEqual || b_inequality) && rt_a.parameter == rt_b.parameter &&
-		                        analyzer.hasEqualityBound(rt_a);
-		ei_call.rightReceiver = b_right;
+		ei_call.genericEquality         = (node.op.getOperator() == OEqual || b_inequality) && rt_a.parameter && rt_a.parameter == rt_b.parameter;
+		ei_call.rightReceiver           = b_right;
 		return ei_call;
 	}
 	if (sym_unmatched)
@@ -515,12 +621,23 @@ ExpressionInfo BodyChecker::equality (const BinaryExpression &node, const Resolv
 		}
 		return ei_result;
 	}
-	ei_result.boundEquality = rt_left.parameter == rt_right.parameter && analyzer.hasEqualityBound(rt_left);
-	if (ei_result.boundEquality) {
-		// Either operand can be the receiver when this comparison is specialized.
+	const auto markNestedCall = [&] {
 		if (readOnlyDefaultRoot(*node.left) || readOnlyDefaultRoot(*node.right))
 			fail(Code::InvalidParameterDefault, node.op.getSpan(), "A default cannot invoke equality on a read-only operand", &pd_default->name);
+		ei_result.nestedEqualityMayCall = true;
 		invalidateShared();
+	};
+	const auto derive = [&] (const ResolvedType &type) -> std::optional<OperatorSelection> {
+		const Token equal("==", OEqual, node.op.getSpan());
+		if (analyzer.fieldEqualityMayCall(type, equal)) markNestedCall();
+		if (record) return analyzer.derivedEquality(type, context, node.getSpan());
+		return {};
+	};
+	ei_result.genericEquality = rt_left.parameter && rt_left.parameter == rt_right.parameter;
+	if (ei_result.genericEquality) {
+		ResolvedType leaf = rt_left;
+		leaf.suffixes.clear();
+		if (genericEqualityMayCall(analyzer, leaf, rt_left.array() ? OEqual : o_op)) markNestedCall();
 	}
 	if ((rt_left == ResolvedType(KBoolean) && rt_left == rt_right) || rt_left.convertsIntegerToBool(rt_right) || rt_right.convertsIntegerToBool(rt_left)) {
 		ei_result.booleanEquality = true;
@@ -537,17 +654,21 @@ ExpressionInfo BodyChecker::equality (const BinaryExpression &node, const Resolv
 		const Token                    t_equal(std::string(toString(OEqual)), OEqual, node.op.getSpan());
 		bool                           b_right   = false;
 		const std::optional<Candidate> opt_equal = selectOperator(node, t_equal, rt_leaf, rt_leaf, b_right);
-		if (!opt_equal && (asStruct(rt_leaf.declaration) || !analyzer.supportsEquality(rt_leaf))) incomparable();
+		if (rt_leaf.function()) incomparable();
+		if (!opt_equal && asStruct(rt_leaf.declaration)) {
+			ei_result.elementEquality = derive(rt_leaf);
+			return ei_result;
+		}
 		if (opt_equal) {
 			const GenericInstance *gi_instance = record ? analyzer.useCallable(*opt_equal->symbol, opt_equal->arguments, context, node.getSpan()) :
 			                                              nullptr;
 			ei_result.elementEquality = OperatorSelection{ .symbol = opt_equal->symbol, .instance = gi_instance, .rightReceiver = b_right };
 		}
-		ei_result.callsElementEquality = opt_equal.has_value() || (analyzer.referenceType(rt_leaf) && analyzer.classEqualityMayCall(rt_leaf));
-		if (ei_result.callsElementEquality) {
+		if (opt_equal || (analyzer.referenceType(rt_leaf) && analyzer.classEqualityMayCall(rt_leaf))) {
 			if (readOnlyDefaultRoot(b_right ? *node.right : *node.left))
 				fail(Code::InvalidParameterDefault, node.op.getSpan(), "A default cannot invoke element equality on a read-only operand",
 				     &pd_default->name);
+			ei_result.nestedEqualityMayCall = true;
 			invalidateShared();
 		}
 		return ei_result;
@@ -562,7 +683,12 @@ ExpressionInfo BodyChecker::equality (const BinaryExpression &node, const Resolv
 		}
 		return ei_result;
 	}
-	if (!analyzer.supportsEquality(rt_left) || !analyzer.supportsEquality(rt_right) || asStruct(rt_left.declaration) ||
+	if (asStruct(rt_left.declaration)) {
+		if (rt_left != rt_right) incomparable();
+		ei_result.structEquality = derive(rt_left);
+		return ei_result;
+	}
+	if (rt_left.functionArity || rt_right.functionArity ||
 	    (!analyzer.accepts(left, right) && !analyzer.accepts(right, left) &&
 	     !(!left.nullable() && !right.nullable() && (left.integer() || left.floating()) && (right.integer() || right.floating()) &&
 	       (left.floating() || right.floating()))))
@@ -572,7 +698,7 @@ ExpressionInfo BodyChecker::equality (const BinaryExpression &node, const Resolv
 			ei_result.comparisonType = left.nullable() ? left : right;
 		else
 			ei_result.comparisonType = numericOperationType(left, right);
-	} else if (rt_left == rt_right && (rt_left == ResolvedType(KCharacter) || rt_left.enumeration()))
+	} else if (rt_left == rt_right && (rt_left == ResolvedType(KCharacter) || rt_left == ResolvedType(KTypeinfo) || rt_left.enumeration()))
 		ei_result.comparisonType = left.nullable() ? left : right;
 	return ei_result;
 }

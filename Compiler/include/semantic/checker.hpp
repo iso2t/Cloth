@@ -142,8 +142,8 @@ struct Candidate {
 	Substitutions               overridingArguments = {};
 	std::optional<CallDispatch> dispatch            = std::nullopt;
 	unsigned                    operatorWidth       = 0;
-	// A structural equality bound grants access to the public operator on the supplied type.
-	bool viaEqualityBound = false;
+	// A comparison through a type parameter uses the supplied type's public operator.
+	bool viaGenericEquality = false;
 };
 
 enum class MemberLookup { Declaration, CallContract };
@@ -192,8 +192,8 @@ class Analyzer {
 	[[nodiscard]] ResolvedType boundShape (const ResolvedType &type) const;
 	[[nodiscard]] ResultTypes  typeBounds (const ResolvedType &parameter) const;
 	[[nodiscard]] ResultTypes  applicationsOf (const ResolvedType &actual, const Symbol &definition) const;
-	[[nodiscard]] bool                           supportsEquality (const ResolvedType &type) const;
-	[[nodiscard]] bool                           hasEqualityBound (const ResolvedType &type) const;
+	[[nodiscard]] bool                           fieldEqualityMayCall (const ResolvedType &type, const Token &operation) const;
+	[[nodiscard]] OperatorSelection              derivedEquality (const ResolvedType &type, const Symbol &context, const TokenSpan &where);
 	[[nodiscard]] bool                           satisfiesEqualityBound (ResolvedType type, const Token &operation, const Symbol &context) const;
 	[[nodiscard]] bool         classEqualityMayCall (const ResolvedType &type, Operator operation = OEqual) const;
 	[[nodiscard]] std::vector<ReferenceEquality> referenceEquality (const ResolvedType &type, Operator operation) const;

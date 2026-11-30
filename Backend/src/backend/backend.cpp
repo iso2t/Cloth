@@ -786,8 +786,8 @@ LLVMValueRef FunctionLowering::tryLowerArrayEquality (const cloth::BinaryExpress
 	rt_leaf.suffixes.clear();
 	const cloth::ResolvedType *rt_endpoint = cloth::semantic::rangeEndpoint(rt_leaf);
 	const auto                &info        = bf_body.expressions.at(&binary);
-	if (!info.callsElementEquality && !(rt_endpoint && rt_endpoint->integer()) && !sl_scalars.type(rt_leaf) && !rt_leaf.objectReference() &&
-	    rt_leaf != cloth::ResolvedType(cloth::KString))
+	if (!info.elementEquality && !info.nestedEqualityMayCall && !(rt_endpoint && rt_endpoint->integer()) && !sl_scalars.type(rt_leaf) &&
+	    !rt_leaf.objectReference() && rt_leaf != cloth::ResolvedType(cloth::KString))
 		return nullptr;
 
 	const LLVMTypeRef ty_left = mf_functions.valueTypes.localType(rt_left), ty_right = mf_functions.valueTypes.localType(rt_right);
@@ -796,7 +796,7 @@ LLVMValueRef FunctionLowering::tryLowerArrayEquality (const cloth::BinaryExpress
 	// A fixed shape mismatch or a known empty operand needs no cells, even if the other operand has effects.
 	const bool       b_differentShapes = !b_growable && ty_left != ty_right;
 	const bool       b_needCells       = !b_differentShapes && opt_left != 0 && opt_right != 0;
-	const AddressUse au_left = !info.callsElementEquality && !info.rightContext && namedLocal(*binary.right) ? AddressUse::Read : AddressUse::ReadOnly;
+	const AddressUse au_left = !info.nestedEqualityMayCall && !info.rightContext && namedLocal(*binary.right) ? AddressUse::Read : AddressUse::ReadOnly;
 	const auto       buffer = [&] (const cloth::Expression &source, const cloth::ResolvedType &type, const std::optional<cloth::OperatorSelection> &context,
                                  LLVMValueRef value, bool check, AddressUse use) {
                 if (context) value = lowerUnaryOperator(source, *context, value, check);
@@ -815,7 +815,7 @@ LLVMValueRef FunctionLowering::tryLowerArrayEquality (const cloth::BinaryExpress
 	};
 	const ArrayBuffer ab_left  = buffer(*binary.left, leftType, info.leftContext, left, info.receiverChecks.beforeArguments, au_left);
 	const ArrayBuffer ab_right = buffer(*binary.right, rightType, info.rightContext, nullptr, info.receiverChecks.atAccess,
-	                                    info.callsElementEquality ? AddressUse::ReadOnly : AddressUse::Read);
+	                                    info.nestedEqualityMayCall ? AddressUse::ReadOnly : AddressUse::Read);
 	if (b_differentShapes) return LLVMBuildNot(ir_builder, LLVMBuildOr(ir_builder, ab_left.present, ab_right.present, ""), "");
 	return equalArrayBuffers(rectangular ? rows::openType(rt_left) :
 	                         !opt_right  ? rt_right :
@@ -907,7 +907,7 @@ LLVMValueRef FunctionLowering::equalArrayBuffers (const cloth::ResolvedType &typ
 		        mf_functions.valueTypes.loadLocal(ir_builder, rt_element, ir_leftCell, left.descriptor ? StoragePlace::Slot : StoragePlace::Value);
 		const LLVMValueRef ir_right =
 		        mf_functions.valueTypes.loadLocal(ir_builder, rt_element, ir_rightCell, right.descriptor ? StoragePlace::Slot : StoragePlace::Value);
-		if (info.callsElementEquality)
+		if (info.elementEquality || info.nestedEqualityMayCall)
 			ir_equal = compareValues({ .value = ir_left, .type = rt_element }, { .value = ir_right, .type = rt_element }, cloth::OEqual,
 			                         info.elementEquality ? &*info.elementEquality : nullptr, false, at);
 		else if ((rt_element.nullable() ? rt_element.element() : rt_element) == cloth::ResolvedType(cloth::KString))
@@ -1573,10 +1573,14 @@ LLVMValueRef FunctionLowering::lowerBuiltinEquality (const cloth::BinaryExpressi
 	if (const LLVMValueRef same = tryLowerArrayEquality(binary, left, leftType, rightType)) return equalResult(same);
 
 	// Evaluate each context on its written side. A context result does not inherit self's access during destruction.
-	const LLVMValueRef lhs        = lowerContextOperand(*binary.left, info.leftContext, left, info.receiverChecks.beforeArguments);
-	const LLVMValueRef rhs        = lowerContextOperand(*binary.right, info.rightContext, nullptr, info.receiverChecks.atAccess);
-	const bool         directLeft = !info.leftContext && bf_body.isDirectReceiver(*binary.left),
-	           directRight        = !info.rightContext && bf_body.isDirectReceiver(*binary.right);
+	LLVMValueRef lhs = lowerContextOperand(*binary.left, info.leftContext, left, info.receiverChecks.beforeArguments);
+	if (info.structEquality) lhs = snapshot(leftType, lhs);
+	const LLVMValueRef rhs = lowerContextOperand(*binary.right, info.rightContext, nullptr, info.receiverChecks.atAccess);
+	if (info.structEquality)
+		return sl_scalars.boolean(compareValues({ .value = lhs, .type = leftType }, { .value = rhs, .type = rightType }, op, &*info.structEquality,
+		                                        op == cloth::ONotEqual, binary));
+	const bool directLeft  = !info.leftContext && bf_body.isDirectReceiver(*binary.left),
+	           directRight = !info.rightContext && bf_body.isDirectReceiver(*binary.right);
 	if (info.callsClassEquality)
 		return sl_scalars.boolean(compareValues({ .value = lhs, .type = leftType }, { .value = rhs, .type = rightType }, op, nullptr, false, binary,
 		                                        directLeft, directRight));

@@ -353,11 +353,12 @@ struct ExpressionInfo {
 	// A generic intersection can require liveness validation even for an identity comparison.
 	bool checkedIdentity = false;
 	// A generic comparison can call the concrete type's public equality operator.
-	bool boundEquality = false;
-	// Structural array comparison may dispatch to an element's equality operator.
-	bool callsElementEquality = false;
+	bool genericEquality = false;
+	// A field, array element or open type parameter may invoke user-defined equality.
+	bool nestedEqualityMayCall = false;
 	// Array leaves use logical equality even when the outer comparison is inequality.
 	std::optional<OperatorSelection> elementEquality    = {};
+	std::optional<OperatorSelection> structEquality     = {};
 	bool                             callsClassEquality = false;
 	bool                             negateEquality     = false;
 	bool                             liftedEquality     = false;
@@ -460,6 +461,11 @@ struct StructLayout {
 	std::vector<Field> fields;
 };
 
+struct DerivedStructEquality {
+	std::shared_ptr<const CallableSignature> declaration;
+	Symbol                                   symbol;
+};
+
 struct CheckedProgram : BodyFacts {
 	explicit CheckedProgram (SymbolTable entry, TargetLayout layout = {}, std::filesystem::path standardLibraryRoot = {},
 	                         ProgramKind kind = ProgramKind::Library, const NativeModules &modules = {});
@@ -476,6 +482,8 @@ struct CheckedProgram : BodyFacts {
 	// Own the declarations and stable instances referenced by the body facts.
 	std::vector<std::unique_ptr<const SymbolTable>>     units;
 	std::deque<Symbol>                                  constructorRequirements;
+	// Generated equality bodies have the same lifetime as user-defined operators.
+	std::map<const Symbol *, DerivedStructEquality>     structEqualities;
 	std::unordered_map<const Symbol *, DeclarationInfo> declarations;
 	std::map<InstanceKey, GenericInstance>              instances;
 	std::map<ResolvedType, TypeDispatch>                dispatchTables;

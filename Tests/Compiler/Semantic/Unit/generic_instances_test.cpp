@@ -317,23 +317,41 @@ TEST (SemanticGenerics, EqualityBoundChecksTypeArgumentsAndForwardsTheRequiremen
 	EXPECT_NO_THROW(checkSource(equal + "fn<bool> f<U: operator ==>(U?[] a) = same(a,a);"));
 	EXPECT_NO_THROW(checkSource(equal + "typedef<interface> I {}\nfn<bool> f<T: operator == & I>(T a) = a === a && same(a,a);"));
 	EXPECT_NO_THROW(checkSource(equal + "fn<bool> f<T: operator == & int<_>>(T a) = same(a+a,a);\nfn<bool> use() = f(2);"));
-	expectError(equal + "fn<bool> f<U>(U a) = same(a,a);", Code::UnsatisfiedGenericBound);
-	expectError(equal + plain + "fn<bool> f(Plain?[] values) = same(values,values);", Code::UnsatisfiedGenericBound);
-	expectError(plain + "fn unused<T: operator == = Plain>() {}", Code::UnsatisfiedGenericBound);
+	EXPECT_NO_THROW(checkSource(equal + "fn<bool> f<U>(U a) = same(a,a);"));
+	EXPECT_NO_THROW(checkSource(equal + plain + "fn<bool> f(Plain?[] values) = same(values,values);"));
+	EXPECT_NO_THROW(checkSource(plain + "fn unused<T: operator == = Plain>() {}"));
 	expectError("fn f<T: operator == & operator ==>() {}", Code::InvalidGenericBound);
 	expectError(equal + "typedef<struct> Key { operator ==(Key other) = true; }\nfn<bool> f(Key a) = same(a,a);", Code::UnsatisfiedGenericBound);
-	expectError(equal + "typedef<struct> Key { pub operator !=(Key other) = false; }\nfn<bool> f(Key a) = same(a,a);", Code::UnsatisfiedGenericBound);
+	EXPECT_NO_THROW(checkSource(equal + "typedef<struct> Key { pub operator !=(Key other) = false; }\nfn<bool> f(Key a) = same(a,a);"));
 	expectError(equal + "typedef<struct> Key { pub operator ==(Key x) = true; pub operator ==(Key x, self) = true; }\n"
 	                    "fn<bool> f(Key a) = same(a,a);",
 	            Code::UnsatisfiedGenericBound);
 	expectError("typedef<class> Box { pub def<string?> name = \"ok\"; }\n"
-	            "fn<usize> f<T: operator ==>(T a,T b,Box box) { if (box.name == null) return 0; bool result = a == b; return box.name::size; }",
+	            "fn<usize> f<T>(T a,T b,Box box) { if (box.name == null) return 0; bool result = a == b; return box.name::size; }",
 	            Code::NullablePayloadAccess);
 	EXPECT_NO_THROW(checkSource(R"(
 typedef<class> Base(int seed) { pub Base() : (0) {} pub virtual mt<bool> eq<T: operator ==>(T a, T b) = a == b; }
 typedef<class> Child : Base { pub override mt<bool> eq<U>(U a, U b) = a == b; }
 fn<bool> use(Child child) = child.eq("cloth", "cloth");
 )"));
+}
+
+TEST (SemanticGenerics, ChecksConcreteEqualityWhenSpecializingAnUnboundedComparison) {
+	using Code             = cde::DiagnosticCode;
+	const std::string same = "fn<bool> same<T>(T a, T b) = a == b;\n";
+	expectError(same + "typedef<struct> Key { operator ==(Key other) = true; pub mt<bool> test() = same(self, self); }", Code::PrivateClassMember);
+	expectError(same + "typedef<struct> Key { pub operator ==(Key a) = true; pub operator ==(Key a, self) = true; }\n"
+	                   "fn<bool> test(Key key) = same(key, key);",
+	            Code::OperatorMatch);
+	const std::string functions = "fn<int> answer() = 42; fn<bool> use() { def f = answer; return same(f, f); }";
+	expectError(same + functions, Code::IncomparableTypes);
+	expectError("fn<bool> same<T: operator ==>(T a, T b) = a == b;\n" + functions, Code::UnsatisfiedGenericBound);
+	expectError(R"(typedef<struct> Key {
+    operator ==(Key other) = true;
+    pub typedef<struct> Box<T> { T value; }
+}
+fn accept<T: operator ==>(T value) {}
+fn use(Key.Box<Key> value) { accept(value); })", Code::UnsatisfiedGenericBound);
 }
 
 TEST (SemanticGenerics, OnlyTheStandardLibraryNumberGrantsPrimitiveConformance) {
@@ -585,10 +603,11 @@ fn<int> start() = left(1);
 	EXPECT_EQ(cp_program.instances.size(), 2u);
 	using Code = cde::DiagnosticCode;
 	expectError("fn<T> unused<T>(T x) = missing;", Code::UnknownName);
-	expectError("fn<bool> unused<T>(T? x, T? y) = x == y;", Code::IncomparableTypes);
+	EXPECT_NO_THROW(checkSource("fn<bool> unused<T>(T? x, T? y) = x == y;"));
+	expectError("fn<bool> distinct<T, U>(T x, U y) = x == y;", Code::IncomparableTypes);
 	expectError("fn<T> unused<T>(T x) = x + 1;", Code::BinaryOperands);
 	expectError("fn<T> unused<T>() = T::new();", Code::InvalidClassLifecycle);
-	expectError("fn<bool> eq<T>(T[] a, T[] b) = a == b;", Code::IncomparableTypes);
+	EXPECT_NO_THROW(checkSource("fn<bool> eq<T>(T[] a, T[] b) = a == b;"));
 	expectError("fn<usize> bytes<T>(T? item) = item::size;", Code::UnknownProvider);
 	expectError("typedef<class> Base {}\nfn unused<T: Base = int>() {}", Code::UnsatisfiedGenericBound);
 	expectError("fn unused<T: int>() {}", Code::InvalidGenericBound);

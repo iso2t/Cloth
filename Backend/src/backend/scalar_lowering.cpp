@@ -89,6 +89,7 @@ LLVMTypeRef scalarType (LLVMContextRef context, cloth::TargetLayout layout, cons
 	if (type.integer()) return LLVMIntTypeInContext(context, type.width ? type.width : layout.sizeBits);
 	if (type == cloth::ResolvedType(cloth::KBoolean)) return LLVMInt8TypeInContext(context);
 	if (type == cloth::ResolvedType(cloth::KCharacter)) return LLVMInt32TypeInContext(context);
+	if (type == cloth::ResolvedType(cloth::KTypeinfo)) return LLVMPointerTypeInContext(context, 0);
 	if (type.floating()) {
 		switch (type.width) {
 		case 16:
