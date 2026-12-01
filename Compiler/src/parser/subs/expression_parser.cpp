@@ -141,7 +141,7 @@ ExpressionPtr ExpressionParser::parseInfix (ExpressionPtr initial, const int min
 		    o_kind == OSemicolon) {
 			break;
 		}
-		if (o_kind == OPointerRight) {
+		if (o_kind == OPointerRight || o_kind == OPointerLeft) {
 			if (CAST_PRECEDENCE < minimumPrecedence) {
 				break;
 			}
@@ -200,6 +200,11 @@ ExpressionPtr ExpressionParser::parseTypeCheck (ExpressionPtr operand, const Tok
 }
 
 ExpressionPtr ExpressionParser::parseArrowTarget (ExpressionPtr receiver, const Token &op) {
+	if (op.getOperator() == OPointerLeft) {
+		const Token     target = p_parser.expect(TokenType::Identifier, "a state name after '<-'");
+		const TokenSpan span   = TokenSpan::spanThrough(receiver->getSpan(), target.getSpan());
+		return std::make_shared<StateTransitionExpression>(std::move(receiver), op, target, nullptr, span);
+	}
 	if (p_parser.peek().getType() != TokenType::Identifier || !at(OParenOpen, 1)) {
 		return std::make_shared<CastExpression>(std::move(receiver), op, TypeParser(p_parser).parse(/*inCast=*/true));
 	}

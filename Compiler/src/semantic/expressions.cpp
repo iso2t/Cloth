@@ -413,6 +413,16 @@ ExpressionInfo BodyChecker::field (const FieldAccessExpression &node) {
 }
 
 std::optional<Candidate> BodyChecker::stateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand, bool allowType) const {
+	const auto selection    = findStateTarget(receiver, name, operand);
+	const bool attachedSelf = rt_attachment && isSelfReference(operand);
+	if (!selection && (!allowType || !analyzer.hasTypeName(context, name)) && (attachedSelf || analyzer.hasStateName(context, name.getNameKey()))) {
+		const auto &host = attachedSelf ? *rt_attachment : receiver;
+		fail(Code::InvalidStateTarget, name.getSpan(), host.spelling() + " does not support state '" + name.getLexeme() + "'");
+	}
+	return selection;
+}
+
+std::optional<Candidate> BodyChecker::findStateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand) const {
 	const bool               b_attachedSelf = rt_attachment && isSelfReference(operand);
 	const ResolvedType       host           = b_attachedSelf ? *rt_attachment : receiver.nullable() ? receiver.element() : receiver;
 	std::optional<Candidate> opt_state;
@@ -438,10 +448,27 @@ std::optional<Candidate> BodyChecker::stateTarget (const ResolvedType &receiver,
 		if (!b_attachedSelf || analyzer.declarations.at(opt_state->symbol).attachedState != owner)
 			analyzer.requireAccess(*opt_state->symbol, context, name.getSpan());
 		remember(name, opt_state->symbol->name);
-	} else if ((!allowType || !analyzer.hasTypeName(context, name)) && (b_attachedSelf || analyzer.hasStateName(context, name.getNameKey()))) {
-		fail(Code::InvalidStateTarget, name.getSpan(), host.spelling() + " does not support state '" + name.getLexeme() + "'");
 	}
 	return opt_state;
+}
+
+std::optional<ResolvedType> BodyChecker::stateCallReceiver (const StateCallExpression &call, const Symbol *&qualifier) {
+	const auto *scope = dynamic_cast<const ProviderAccessExpression *>(call.receiver.get());
+	if (!scope || receiverType(*scope->receiver)) return scalar(*call.receiver);
+	const CapturedOperand base{ .node = scope->receiver.get(), .value = scalarInfo(*scope->receiver), .previous = captured };
+	if (base.value.fallsThrough) {
+		const auto &type = base.value.types.front();
+		if (const auto target = findStateTarget(type, scope->name, *scope->receiver)) {
+			qualifier = target->symbol;
+			return type;
+		}
+	}
+	// An ordinary provider can itself return the object for a state call.
+	BodyChecker provider = *this;
+	provider.captured    = &base;
+	auto result          = provider.scalar(*call.receiver);
+	fs_flow              = std::move(provider.fs_flow);
+	return result;
 }
 
 bool BodyChecker::statePayload (const ExpressionPtr &payload, const ResolvedType &required, const TokenSpan &span, const Token &state) {
@@ -1572,23 +1599,37 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 	}
 	if (const auto *n = dynamic_cast<const ProviderAccessExpression *>(&node)) return providerAccess(*n);
 	if (const auto *n = dynamic_cast<const StateCallExpression *>(&node)) {
-		const std::optional<ResolvedType> opt_receiver = scalar(*n->receiver);
+		const Symbol                     *qualifier    = nullptr;
+		const std::optional<ResolvedType> opt_receiver = stateCallReceiver(*n, qualifier);
+		const Expression                 &object       = n->objectReceiver(qualifier != nullptr);
 		if (!opt_receiver) {
 			std::optional<BodyChecker> opt_unreachable;
 			for (const CallArgument &ca_argument : n->suppliedArguments) onPath(false, opt_unreachable).scalar(*ca_argument.expression);
 			return ExpressionInfo::never();
 		}
-		if (readOnlyDefaultRoot(*n->receiver))
+		if (readOnlyDefaultRoot(object))
 			fail(Code::InvalidParameterDefault, n->name.getSpan(), "A default cannot call a state method on a read-only receiver",
 			     &pd_default->name);
 		if (opt_receiver->nullable()) fail(Code::NullablePayloadAccess, n->name.getSpan(), "A state call requires a non-null receiver");
-		const ResolvedType          &rt_host   = rt_attachment && isSelfReference(*n->receiver) ? *rt_attachment : *opt_receiver;
+		const ResolvedType          &rt_host     = rt_attachment && isSelfReference(object) ? *rt_attachment : *opt_receiver;
 		const bool                   scalarState = analyzer.program.numberConstraintState && analyzer.numeric(rt_host);
 		std::vector<Candidate>       v_methods   = analyzer.members(scalarState ? analyzer.ownerType(*analyzer.program.numberInterface) : rt_host,
 		                                                            n->name.getNameKey(), SymbolKind::StateMethodContract);
 		if (v_methods.empty()) fail(Code::InvalidStateTarget, n->name.getSpan(), "Unknown state method '" + n->name.getLexeme() + "'");
+		if (qualifier) {
+			std::erase_if(v_methods, [&] (const Candidate &candidate) {
+				if (!candidate.dispatch) return true;
+				const auto        &dispatch = *candidate.dispatch;
+				const StateMethod *method   = analyzer.dispatchFor(dispatch.receiver).stateTarget(dispatch.contract);
+				return !method || !method->implementations.contains(qualifier);
+			});
+			if (v_methods.empty())
+				fail(Code::InvalidStateDispatch, n->name.getSpan(),
+				     "State '" + qualifier->name.getLexeme() + "' does not implement '" + n->name.getLexeme() + "'", &qualifier->name);
+			for (auto &method : v_methods) method.dispatch->qualifier = qualifier;
+		}
 		if (scalarState) {
-			const auto    *name    = dynamic_cast<const NameExpression *>(n->receiver.get());
+			const auto    *name    = dynamic_cast<const NameExpression *>(&object);
 			const Binding *binding = name ? local(name->name.getNameKey()) : nullptr;
 			if (!rt_host.dependent() && (!binding || !binding->constrained))
 				fail(Code::InvalidStateDispatch, n->name.getSpan(), "This numeric binding has no active Constrained state");
@@ -1610,6 +1651,12 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 		const std::optional<Candidate> state = stateTarget(*opt_receiver, n->target, *n->receiver);
 		if (!state) {
 			fail(Code::InvalidStateTarget, n->target.getSpan(), "Unknown state '" + n->target.getLexeme() + "'");
+		}
+		if (n->leavesState()) {
+			if (state->symbol == analyzer.program.numberConstraintState)
+				fail(Code::InvalidStateTarget, n->target.getSpan(), "The Constrained state belongs to the numeric binding");
+			invalidateShared();
+			return { .types = {}, .symbol = state->symbol };
 		}
 		return transition(*state, n->payload, node.getSpan());
 	}

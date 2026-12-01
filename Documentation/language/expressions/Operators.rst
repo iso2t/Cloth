@@ -219,7 +219,7 @@ Use a target selector for a conversion or a type test. For example,
 ``operator<int> ->()`` supplies a conversion to ``int``, and
 ``operator<int> is()`` supplies a boolean test for that target.
 In ``item is Gauge`` the target is a type. For a class's named states the
-same syntax tests the active state, as in `State tests
+same syntax tests whether that named state is active, as in `State tests
 <../objects/States.rst>`_.
 
 For strings and structs, the built-in ``is`` test evaluates the operand

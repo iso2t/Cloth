@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+typedef<class> Player(int id) {
+    pub Player() : (0) {}
+    pub def<int> entries = 0;
+    pub state<int> ::track();
+    pub state<int> ::status(opt<int> offset ?: 0);
+    pub state<int> ::afterUnmute(Player controls, opt<int> offset ?: unmute(controls));
+    pub state<int> Playing {
+        init { self.entries += 1; }
+        mt<int> track() = state;
+        mt<int> status(int offset) = state + offset;
+        mt<int> afterUnmute(Player controls, int offset) = state + offset;
+    }
+    pub state<int?> Muted {
+        mt<int> status(int offset) = (state ?: 100) + offset;
+        mt<int> afterUnmute(Player controls, int offset) = (state ?: 100) + offset;
+    }
+    pub state<int[]> Queue {
+        pub mt<int> pop() { self <- Queue; return state[0]; }
+    }
+}
+
+fn<int> status(Player p) = p::status();
+fn<int> mutedStatus(Player p) = p::Muted::status();
+fn<int> unmute(Player p) { p <- Muted; return 1; }
+fn<int> interrupted(Player p) {
+    return p::Playing::status(if (true) { return 42; } else { 0; });
+}
+
+pub fn<int> main(string[] args) {
+    def p = Player::new();
+    def alias = p;
+    def other = Player::new();
+    if (interrupted(other) != 42) return 10;
+    alias -> Playing(41);
+    p -> Muted(null);
+    if (!(p is Playing && alias is Muted) || other is Playing || p::track() != 41) return 2;
+    if (args::size != 0 && args[0] == "ambiguous") return status(p);
+    if (p::Playing::status(offset = 1) != 42 || mutedStatus(alias) != 100) return 3;
+    alias -> Playing(7);
+    if (p.entries != 2 || p::track() != 7 || p::Muted::status() != 100) return 4;
+    p -> Muted(12);
+    if (p.entries != 2 || p::Muted::status() != 12 || p::Playing::status() != 7) return 5;
+    p -> Queue([19, 23]);
+    if (p::pop() != 19 || p is Queue || !(p is Playing && p is Muted)) return 6;
+    if (p::afterUnmute(alias) != 8 || p is Muted) return 11;
+    alias -> Muted(12);
+    if (p::status(unmute(alias)) != 8 || p is Muted) return 7;
+    p <- Muted;
+    if (args::size != 0 && args[0] == "inactive") return mutedStatus(p);
+    if (status(p) != 7) return 8;
+    alias <- Playing;
+    if (p is Playing || p is Muted) return 9;
+    if (args::size != 0 && args[0] == "empty") return status(p);
+    other -> Queue([42]);
+    other -> Muted(null);
+    other::delete;
+    p::delete;
+    return 42;
+}

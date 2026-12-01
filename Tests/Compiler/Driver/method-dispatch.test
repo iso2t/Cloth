@@ -10,3 +10,19 @@
 # RUN: %cc "%t.state.o" %runtime -o "%t.state.exe"
 # RUN: %expect_exit --stdout-line 41 --stdout-line 40 --stdout-line 41 --empty-stderr 42 "%t.state.exe"
 # RUN: %expect_exit --stdout-line 41 --stdout-line 40 --stderr-line "Cloth runtime error: method is unavailable in the active state" 1 "%t.state.exe" missing
+
+# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/object-initial-state.co" --target-bits 32 --emit-object "%t.initial.32.o"
+# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/object-initial-state.co" --target-bits 64 --emit-object "%t.initial.64.o"
+# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/object-initial-state.co" --emit-object "%t.initial.o"
+# RUN: %cc "%t.initial.o" %runtime -o "%t.initial.exe"
+# RUN: %expect_exit --stdout-line "select station" --stdout-line 19 --stdout-line "muted" --empty-stderr 42 "%t.initial.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is unavailable in the active state" 1 "%t.initial.exe" empty
+
+# RUN: %cloth --kind executable --src "%S/Inputs/active-states.co" --target-bits 32 --emit-object "%t.multi.32.o"
+# RUN: %cloth --kind executable --src "%S/Inputs/active-states.co" --target-bits 64 --emit-object "%t.multi.64.o"
+# RUN: %cloth --kind executable --src "%S/Inputs/active-states.co" --emit-object "%t.multi.o"
+# RUN: %cc "%t.multi.o" %runtime -o "%t.multi.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.multi.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is ambiguous across active states" 1 "%t.multi.exe" ambiguous
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is unavailable in the active state" 1 "%t.multi.exe" inactive
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is unavailable in the active state" 1 "%t.multi.exe" empty

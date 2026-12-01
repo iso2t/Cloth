@@ -666,6 +666,8 @@ class BodyChecker {
 	std::optional<Receiver>       receiver (const Expression &node);
 	ExpressionInfo                field (const FieldAccessExpression &node);
 	std::optional<Candidate>      stateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand, bool allowType = false) const;
+	std::optional<Candidate>      findStateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand) const;
+	std::optional<ResolvedType>   stateCallReceiver (const StateCallExpression &call, const Symbol *&qualifier);
 	bool                          statePayload (const ExpressionPtr &payload, const ResolvedType &required, const TokenSpan &span, const Token &state);
 	ExpressionInfo                transition (const Candidate &state, const ExpressionPtr &payload, const TokenSpan &span);
 	ExpressionInfo                typeCheck (const TypeCheckExpression &node);

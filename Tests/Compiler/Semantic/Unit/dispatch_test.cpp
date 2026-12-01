@@ -293,17 +293,73 @@ TEST (SemanticDispatch, RejectsMismatchedStateContractsAndPayloads) {
 	expectError("typedef<class> C { pub state<int> ::f();\n default state<void> A { mt<bool> f() = true; } }", Code::InvalidStateContract);
 	expectError("typedef<class> C { default state<void> Ready { mt<int> f(opt<int> x ?: 1) = x; } }", Code::InvalidStateContract);
 	expectError("typedef<class> C { default state<void> A {}\n default state<void> B {} }", Code::InvalidStateDeclaration);
+	expectError("typedef<class> Base(int tag) { pub Base() : (0) {} default state<void> Ready; }\ntypedef<class> Child : Base { state<void> Ready; }",
+	            Code::InvalidStateDeclaration);
 	expectError("typedef<state<void>> Bad for int {}", Code::InvalidStateAttachment);
+	expectError("typedef<class> Host {}\ntypedef<state<void>> Ready for Host;\ntypedef<class> Other { state Ready; }", Code::InvalidStateAttachment);
 }
 
-TEST (SemanticDispatch, RequiresADefaultWhereStatesAreIntroduced) {
-	expectError("typedef<class> Host { state<void> Ready {} }", Code::InvalidStateDeclaration);
-	expectError("typedef<state<void>> Ready for Host {}\ntypedef<class> Host { state Ready; }", Code::InvalidStateDeclaration);
-	const std::string s_parent = "typedef<class> Base(int seed) { pub Base() : (0) {}\n default state<void> Ready {} }\n";
-	expectError(s_parent + "typedef<class> Child : Base { state<void> Busy {} }", Code::InvalidStateDeclaration);
-	expectError(s_parent + "typedef<state<void>> Busy for Base {}\ntypedef<class> Child : Base { state Busy; }", Code::InvalidStateDeclaration);
-	EXPECT_NO_THROW(checkSource(s_parent + "typedef<class> Child : Base {}"));
-	EXPECT_NO_THROW(checkSource(s_parent + "typedef<state<void>> Busy for Base {}\ntypedef<class> Child : Base { default state Busy; }"));
+TEST (SemanticDispatch, KeepsNestedAndAttachedStatesSelectableWithoutADefault) {
+	const CheckedProgram cp_program = checkSource(R"(typedef<class> Player {
+    pub state<int> Playing;
+    pub state Paused;
+}
+typedef<state<void>> Paused for Player;
+fn select(Player player) { player -> Playing(7); player -> Paused; }
+)");
+	const Symbol        &sym_player = global(cp_program, "Player");
+	const TypeDispatch  &td_player  = tableFor(cp_program, "select");
+	EXPECT_EQ(td_player.initialState, nullptr);
+	ASSERT_EQ(td_player.states.size(), 2u);
+	EXPECT_EQ(td_player.states.at("Playing").selection, &sym_player.members.at("Playing").front());
+	EXPECT_EQ(td_player.states.at("Paused").selection, &sym_player.members.at("Paused").front());
+	EXPECT_EQ(td_player.states.at("Paused").definition, &global(cp_program, "Paused"));
+}
+
+TEST (SemanticDispatch, InheritsTheNearestNamedDefaultWhenAddingStates) {
+	const CheckedProgram cp_program = checkSource(R"(typedef<class> Device(int tag) { pub Device() : (0) {} }
+typedef<class> Lamp(int tag) : Device {
+    pub Lamp() : (0) {}
+    pub default state<void> Off;
+}
+typedef<class> BasicLamp : Lamp {}
+typedef<class> SmartLamp : Lamp { pub state<void> Pairing; }
+typedef<state<int>> On for Lamp;
+typedef<class> NightLamp(int tag) : Lamp {
+    pub NightLamp() : (0) {}
+    pub default(7) state On;
+}
+typedef<state<void>> Snoozing for NightLamp;
+typedef<class> BedsideLamp : NightLamp { pub state Snoozing; }
+fn device(Device item) {}
+fn<bool> lamp(Lamp item) = item is Off;
+fn<bool> basic(BasicLamp item) = item is Off;
+fn<bool> smart(SmartLamp item) = item is Pairing;
+fn<bool> night(NightLamp item) = item is On;
+fn<bool> bedside(BedsideLamp item) = item is Snoozing;
+)");
+	const TypeDispatch  &td_device  = tableFor(cp_program, "device");
+	EXPECT_EQ(td_device.initialState, nullptr);
+	EXPECT_TRUE(td_device.states.empty());
+
+	const Symbol &sym_lamp = global(cp_program, "Lamp");
+	for (const char *name : { "lamp", "basic", "smart" }) {
+		SCOPED_TRACE(name);
+		const TypeDispatch &table = tableFor(cp_program, name);
+		EXPECT_EQ(table.initialState, &sym_lamp.members.at("Off").front());
+		EXPECT_EQ(table.states.at("Off").owner.declaration, &sym_lamp);
+	}
+
+	const Symbol &sym_night = global(cp_program, "NightLamp");
+	for (const char *name : { "night", "bedside" }) {
+		SCOPED_TRACE(name);
+		const TypeDispatch   &table = tableFor(cp_program, name);
+		const StateSelection &on    = table.states.at("On");
+		EXPECT_EQ(table.initialState, &sym_night.members.at("On").front());
+		EXPECT_EQ(on.owner.declaration, &sym_night);
+		EXPECT_EQ(on.definition, &global(cp_program, "On"));
+		EXPECT_EQ(on.payload, ResolvedType(KInteger));
+	}
 }
 
 TEST (SemanticDispatch, MaterializesGenericImplementationsSelectedThroughStaticContracts) {

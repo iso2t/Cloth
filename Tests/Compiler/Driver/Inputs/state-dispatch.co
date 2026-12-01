@@ -7,7 +7,7 @@ typedef<state<int>> pub Loaded for Identified {
     init { println(state); }
     pub mt<int> reading() = state + self.id();
     pub mt<int> adjusted(int delta) = state + delta;
-    pub mt<int> leave() { self -> Idle; return state; }
+    pub mt<int> leave() { self <- Loaded; self -> Idle; return state; }
 }
 typedef<class> Meter(pub def<int> offset, bool checked) : Identified {
     pub Meter(int offset) : (offset, true) {}
@@ -35,28 +35,32 @@ typedef<class> Recorder<T> : Machine(0) {
     pub Recorder(int tag) : () {}
     pub default([40, 2]) state<int[]> Recording {
         mt<U> echo<U>(U value) = value;
-        pub mt<int> finish() { self -> Ready; return state[0] + state[1]; }
+        pub mt<int> finish() { self <- Recording; self -> Ready; return state[0] + state[1]; }
     }
 }
 fn<int<12>> echo(Machine machine, int<12> value) = machine::echo(value);
 fn<int> read(Meter meter) = meter::reading();
 fn<int> missing(Alternate meter) = meter::reading();
-fn<int> idle(Meter meter) { meter -> Idle; return 36; }
+fn<int> idle(Meter meter) { meter <- Loaded; meter -> Idle; return 36; }
 pub fn<int> main(string[] args) {
     Meter meter := Meter::new(1);
     if (read(meter) != 7 || !(meter is Idle)) return 1;
     Meter alias := meter;
+    alias <- Idle;
     alias -> Loaded(41);
     if (read(meter) != 42 || !(meter is Loaded)) return 2;
     if (meter::adjusted() != 42) return 7;
     if (meter::leave() != 41 || read(alias) != 7) return 3;
     Alternate alternate := Alternate::new(0);
     if (alternate::reading() != 42) return 4;
+    alternate <- Loaded;
     alternate -> Idle;
     if (args::size != 0) return missing(alternate);
     Recorder<int> recorder := Recorder<int>::new(0);
     if (echo(recorder, 42) != 42 || recorder::finish() != 42 || !(recorder is Ready)) return 5;
     if (echo(recorder, 7) != 7) return 6;
+    recorder -> Recording([4, 2]);
+    if (recorder::Ready::echo(11) != 11 || recorder::Recording::echo(13) != 13) return 9;
     meter -> Loaded(41);
     if (meter::adjusted(idle(alias)) != 42) return 8;
     recorder::delete;

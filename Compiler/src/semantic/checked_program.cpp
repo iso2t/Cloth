@@ -272,6 +272,18 @@ const StateMethod *TypeDispatch::stateTarget (const MethodRef &contract) const {
 	return nullptr;
 }
 
+const StateMethod *CheckedProgram::stateTarget (const TypeDispatch &table, const CallDispatch &call) const {
+	if (const auto *method = table.stateTarget(call.contract)) return method;
+	if (!numberConstraintState || !isNumber(call.receiver)) return nullptr;
+	// A public Constrained attachment binds the Number contract to the host's own state method slot.
+	for (const StateMethod &method : table.stateMethods) {
+		for (const auto &[selection, body] : method.implementations) {
+			if (body.symbol == call.contract.symbol && stateIdentity(selection) == numberConstraintState) return &method;
+		}
+	}
+	return nullptr;
+}
+
 const GenericInstance *CheckedProgram::typeInstance (const ResolvedType &type) const {
 	if (!type.declaration || type.arguments().empty()) return nullptr;
 	return &instances.at({ .declaration = type.declaration, .receiver = std::nullopt, .arguments = type.arguments() });

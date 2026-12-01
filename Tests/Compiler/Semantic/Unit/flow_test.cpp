@@ -27,12 +27,28 @@ namespace {
 
 using Code                 = cde::DiagnosticCode;
 const std::string S_ITEM   = "pub typedef<class> Item (pub def<int> value) { pub Item() : (1) {} }\n";
-const std::string S_PLAYER = R"(typedef<class> Player {
+const std::string S_PLAYER = R"(typedef<class> Player(int id) {
+    pub Player() : (0) {}
     pub state<int> ::run(opt<int> n ?: 1);
     pub default state<void> Ready { mt<int> run(int n) = n; }
     pub state<void> Stopped {}
 }
 fn<int> restore(Player p) { p -> Ready; return 4; }
+)";
+
+const std::string S_EMPTY_PLAYER = R"(typedef<class> Player(pub def<int> id) {
+    pub Player() : (0) {}
+    pub Player(bool playing) : (1) { if (playing) self -> Playing(null); }
+    pub state<int> ::read(opt<int> n ?: 1);
+    pub state<int> ::withDefault(Player other, opt<int> n ?: start(other));
+    pub state<int?> Playing {
+        mt<int> read(int n) = state ?: n;
+        mt<int> withDefault(Player other, int n) = n;
+    }
+    pub state<void> Paused;
+    pub state<void> Starting { init { self -> Playing(null); } }
+}
+fn<int> start(Player p) { p -> Playing(null); return 1; }
 )";
 
 const BlockBody &body (const Symbol &symbol) {
@@ -320,13 +336,17 @@ TEST (SemanticFlow, ResolvesStateDispatchAfterItsOperandsAndDefaults) {
 	     { "if (p is Stopped) return p::run(); return 0;", "if (!(p is Stopped)) return 0; def alias = p; return alias::run(1);",
 	       "if (flag) { p -> Stopped; } else { p -> Stopped; } return p::run(1);",
 	       "if (p is Stopped) return p::run(if (flag) { p = other; 1; } else { 2; }); return 0;", "while (p is Stopped) { return p::run(); } return 0;" }) {
-		expectError(S_PLAYER + "fn<int> test(Player p, Player other, bool flag) { " + s_body + " }", Code::InvalidStateDispatch);
+		// Knowing Stopped is active leaves open the possibility that Ready is active too.
+		EXPECT_NO_THROW(checkSource(S_PLAYER + "fn<int> test(Player p, Player other, bool flag) { " + s_body + " }"));
 	}
-	const CheckedProgram cp_program = checkSource(S_PLAYER + R"(fn<int> exact(Player p) {
+	const CheckedProgram cp_program = checkSource(S_PLAYER + R"(fn<int> exact() {
+    def p = Player::new();
     p -> Ready;
     return p::run();
 }
-fn<int> changed(Player p) {
+fn<int> changed() {
+    def p = Player::new();
+    p <- Ready;
     p -> Stopped;
     return p::run(if (true) { p -> Ready; 1; } else { 2; });
 }
@@ -352,6 +372,103 @@ fn<int> unknown(Player p) {
 fn<int> restore(C c) { c -> Ready; return 1; }
 fn<int> test(C c) { c -> Other; return c::run(c); }
 )"));
+}
+
+TEST (SemanticFlow, TracksStateMembershipIndependentlyThroughAliasesAndBranches) {
+	const std::string player = R"(typedef<class> Player(int id) {
+    pub Player() : (0) {}
+    pub state<int> ::score();
+    pub state<void> Ready { mt<int> score() = 1; }
+    pub state<void> Playing { mt<int> score() = 2; }
+    pub state<void> Silent;
+}
+)";
+	for (const char *body :
+	     { "p -> Playing; def alias = p; alias -> Ready; return p::score();", "p -> Ready; if (flag) p -> Playing; else p -> Playing; return p::score();",
+	       "p -> Playing; p <- Ready; return p::Ready::score();", "if (!(p is Ready)) return p::Ready::score(); return 0;", "return p::Silent::score();",
+	       "def a = Player::new(); a -> Ready; a -> Playing; def b = Player::new(); b <- Ready; return a::score();" }) {
+		SCOPED_TRACE(body);
+		expectError(player + "fn<int> f(Player p, bool flag) { " + body + " }", Code::InvalidStateDispatch);
+	}
+	for (const char *body :
+	     { "p -> Playing; p -> Ready; return p::Playing::score();", "def alias = p; p -> Playing; p -> Ready; alias <- Ready; return p::score();",
+	       "p -> Ready; if (flag) p -> Playing; return p::score();", "p -> Ready; while (flag) { p -> Playing; } return p::Ready::score();",
+	       "if (p is Ready && p is Playing) return p::Playing::score(); return 0;" }) {
+		SCOPED_TRACE(body);
+		EXPECT_NO_THROW(checkSource(player + "fn<int> f(Player p, bool flag) { " + body + " }"));
+	}
+}
+
+TEST (SemanticFlow, RejectsStateCallsOnProvenEmptyReceivers) {
+	for (const char *s_body :
+	     { "return Player::new()::read();", "def p = Player::new(); def alias = p; return alias::read();",
+	       "def p = if (flag) { Player::new(); } else { Player::new(); }; return p::read();",
+	       "def p = Player::new(); while (flag) { p = Player::new(); } return p::read();",
+	       "Player? p = Player::new(); if (p != null) return p::read(); return 0;", "def p = Player::new(); return p::withDefault(p, 1);",
+	       "def p = Player::new(); if (p is Playing) p -> Playing(null); return p::read();" }) {
+		expectError(S_EMPTY_PLAYER + "fn<int> test(bool flag) { " + s_body + " }", Code::InvalidStateDispatch);
+	}
+	expectError("typedef<class> Device(int id) { pub Device() : (1) {} pub state<int> ::read(); }\n"
+	            "fn<int> test() = Device::new()::read();",
+	            Code::InvalidStateDispatch);
+	expectError(S_EMPTY_PLAYER + "fn<int> test(Player? p) = p::read();", Code::NullablePayloadAccess);
+	expectError(S_EMPTY_PLAYER + "fn<int> test() { def p = Player::new(); p::delete; return p::read(); }", Code::DeletedClassAccess);
+}
+
+TEST (SemanticFlow, TracksEmptyReceiversThroughTransitionsAndPossibleEffects) {
+	const CheckedProgram cp_program  = checkSource(S_EMPTY_PLAYER + R"(typedef<class> Child(int id) : Player(true) {
+    pub Child() : (0) {}
+}
+fn<int> alias() {
+    def p = Player::new();
+    def controls = p;
+    controls -> Playing(null);
+    return p::read();
+}
+fn<int> argument() {
+    def p = Player::new();
+    def controls = p;
+    return p::read(if (true) { controls -> Playing(null); 1; } else { 2; });
+}
+fn<int> mixed(bool flag) {
+    def p = Player::new();
+    if (flag) p -> Playing(null);
+    return p::read();
+}
+fn<int> loop(bool flag) {
+    def p = Player::new();
+    while (flag) { p -> Playing(null); }
+    return p::read();
+}
+fn<int> helper() {
+    def p = Player::new();
+    start(p);
+    return p::read();
+}
+fn<int> secondary() { return Player::new(true)::read(); }
+fn<int> inherited() { return Child::new()::read(); }
+fn<int> baseView(Player p) { return p::read(); }
+fn<int> omitted() { def p = Player::new(); return p::withDefault(p); }
+fn<int> hook() { def p = Player::new(); p -> Starting; return p::read(); }
+fn<int> unreachable() {
+    def p = Player::new();
+    if (p is Paused) return p::read();
+    return 0;
+}
+)");
+	const Symbol        *sym_playing = &cp_program.units.front()->getGlobals().at("Player").front().members.at("Playing").front();
+	for (const char *s_name : { "alias", "argument" }) {
+		SCOPED_TRACE(s_name);
+		const ReceiverChecks &checks = cp_program.expressions.at(&returned(body(cp_program, s_name).statements.back())).receiverChecks;
+		EXPECT_EQ(checks.knownState, sym_playing);
+		EXPECT_FALSE(checks.activeState);
+	}
+	for (const char *s_name : { "mixed", "loop", "helper", "secondary", "inherited", "baseView", "omitted", "hook" }) {
+		SCOPED_TRACE(s_name);
+		const ReceiverChecks &checks = cp_program.expressions.at(&returned(body(cp_program, s_name).statements.back())).receiverChecks;
+		EXPECT_EQ(checks.knownState, nullptr);
+		EXPECT_TRUE(checks.activeState);
+	}
 }
 
 TEST (SemanticFlow, CapturesReceiversAndRestrictsDestructorPrivileges) {

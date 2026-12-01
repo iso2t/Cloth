@@ -41,7 +41,8 @@ class NativeDispatch {
 	NativeDispatch (LLVMModuleRef module, const cloth::CheckedProgram &program);
 
 	void         declareTable (ClassStorage &owner, const cloth::TypeDispatch &checked);
-	LLVMValueRef method (LLVMBuilderRef builder, const cloth::CallDispatch &call, const cloth::ResultTypes &arguments, LLVMValueRef self, bool directSelf);
+	LLVMValueRef method (LLVMBuilderRef builder, const cloth::CallDispatch &call, const cloth::ResultTypes &arguments, LLVMValueRef self, bool directSelf,
+	                     LLVMValueRef boxedMethod = nullptr);
 	LLVMValueRef compare (LLVMBuilderRef builder, const cloth::ResolvedType &view, cloth::Operator op, LLVMValueRef self, LLVMValueRef peer,
 	                      bool directSelf);
 	LLVMValueRef format (LLVMBuilderRef builder, const cloth::ResolvedType &view, LLVMValueRef self, bool directSelf, bool callsFormatter);
@@ -51,7 +52,7 @@ class NativeDispatch {
 	void         finish ();
 
     private:
-	LLVMValueRef                                      lookup (LLVMBuilderRef builder, const DispatchSlot &request, LLVMValueRef self, bool directSelf);
+	LLVMValueRef lookup (LLVMBuilderRef builder, const DispatchSlot &request, LLVMValueRef self, bool directSelf, LLVMValueRef boxedMethod = nullptr);
 	LLVMValueRef                                      comparisonBody (ModuleFunctions &functions, const cloth::TypeDispatch &checked, cloth::Operator op);
 	LLVMModuleRef                                     mod_module;
 	const cloth::CheckedProgram                      &cp_program;

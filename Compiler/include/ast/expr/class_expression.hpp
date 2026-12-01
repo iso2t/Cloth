@@ -39,7 +39,7 @@ struct ClassDeletionExpression : Expression {
 	}
 };
 
-/** The span includes the parenthesized payload position, even when it is empty. */
+/** Enter a named state, or remove it with the left arrow. */
 struct StateTransitionExpression : Expression {
 	ExpressionPtr receiver;
 	Token         op;
@@ -53,6 +53,10 @@ struct StateTransitionExpression : Expression {
 	        target(target),
 	        payload(std::move(payload)),
 	        span(std::move(span)) {
+	}
+
+	[[nodiscard]] bool leavesState () const {
+		return op.getOperator() == OPointerLeft;
 	}
 
 	[[nodiscard]] TokenSpan getSpan () const override {

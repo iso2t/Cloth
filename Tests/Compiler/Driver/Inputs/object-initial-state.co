@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Console : println;
+
+typedef<class> Player(pub def<int> id) {
+    pub Player() : (1) {}
+    pub def<int> playEntries = 0;
+    pub state<int> ::track();
+    pub state<int> Playing {
+        init { self.playEntries = self.playEntries + 1; }
+        mt<int> track() = state;
+    }
+}
+
+fn<int> readTrack(Player player) = player::track();
+fn<int> initialStation(int station) { println("select station"); return station; }
+
+typedef<class> Radio(pub def<int> station, bool checked) : Player {
+    pub Radio(int station) : (station, true) { self -> Receiving; }
+    pub def<bool> startedTuned = self is Tuned;
+    pub state<void> Receiving;
+    pub default(initialStation(self.station)) state<int> Tuned {
+        init { println(state); }
+        mt<int> track() = state;
+    }
+}
+
+typedef<class> PortableRadio(int station) : Radio(station) {
+    pub PortableRadio() : (19) {}
+    pub state<void> Scanning;
+}
+
+typedef<class> MutedRadio(int station) : Radio(station) {
+    pub MutedRadio() : (23) {}
+    pub def<bool> startedMuted = self is Muted;
+    pub default state<void> Muted {
+        init { println("muted"); }
+        mt<int> track() = 0;
+    }
+}
+
+pub fn<int> main(string[] args) {
+    Player player := Player::new();
+    if (player.id != 1 || player.playEntries != 0 || player is Playing) return 2;
+    if (args::size != 0 && args[0] == "empty") return readTrack(player);
+
+    Player other := Player::new();
+    Player controls := player;
+    controls -> Playing(42);
+    if (!(player is Playing) || player.playEntries != 1) return 3;
+    int result := player::track();
+    if (other is Playing || other.playEntries != 0) return 4;
+    other::delete;
+
+    PortableRadio portable := PortableRadio::new();
+    if (!portable.startedTuned || !(portable is Tuned && portable is Receiving) || portable is Scanning || readTrack(portable) != 19) return 5;
+    Player playback := portable;
+    playback -> Playing(37);
+    portable -> Scanning;
+    if (!(portable is Tuned && portable is Playing && portable is Scanning)) return 7;
+    if (portable::Tuned::track() != 19 || playback::Playing::track() != 37) return 8;
+    portable <- Tuned;
+    if (readTrack(playback) != 37 || !(portable is Scanning)) return 9;
+    MutedRadio muted := MutedRadio::new();
+    if (muted.startedTuned || !muted.startedMuted || !(muted is Muted && muted is Receiving) || readTrack(muted) != 0) return 6;
+
+    muted::delete;
+    portable::delete;
+    player::delete;
+    return result;
+}

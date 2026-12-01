@@ -82,6 +82,39 @@ and its `payload reads <../../../Tests/Compiler/Driver/Inputs/enum-payload-reads
 Classes and interfaces
 ----------------------
 
+The built-in ``Object`` starts with an empty set of states. A class can
+choose one named ``default`` or inherit its base class's choice. Its
+instances can enter and leave additional states independently.
+
+.. code-block:: text
+
+   typedef<class> Player(pub def<int> id) {
+       pub Player() : (1) {}
+       pub state<int> ::track();
+       pub state<int> Playing { mt<int> track() = state; }
+       pub state<void> Muted;
+   }
+
+   pub fn<int> main() {
+       Player player := Player::new();
+       Player controls := player;
+       if (player is Playing) return 1;
+       controls -> Playing(42);
+       controls -> Muted;
+       if (!(player is Playing && player is Muted)) return 2;
+       player <- Muted;
+       int result := player::track();
+       player::delete;
+       return result;
+   }
+
+The new player has an ``id`` of 1 and ``player is Playing`` is false.
+``controls`` and ``player`` refer to the same object. Muting and unmuting
+through either reference preserves the track. The call to ``player::track()``
+reads the ``Playing`` payload and the program returns 42.
+See `Initial state <../objects/States.rst#initial-state>`_
+for inherited defaults and the runnable example.
+
 An interface can require a method or supply a default body. A method
 signature and a parenthesized default each end with a semicolon. A
 braced default ends at its closing brace. A class
@@ -118,5 +151,5 @@ body with ``pub override mt``.
 For creating an instance and initializing its fields, see `Constructors
 <../expressions/Calls.rst#constructors>`_. For access to fields, cases,
 and methods, see `Names and visibility <../source/Visibility.rst>`_.
-A class can also declare a `state method <../objects/States.rst#state-methods>`_
-whose implementation depends on the instance's active state.
+For how ``player::track()`` selects a body, see
+`State methods <../objects/States.rst#state-methods>`_.

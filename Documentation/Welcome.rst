@@ -15,9 +15,11 @@ Cloth gives programmers explicit control over object lifetimes. References to
 an instance share its lifetime, and an owning list can take responsibility for
 deleting it. See `Object ownership <language/objects/Ownership.rst>`_.
 
-A class can define named states with their own payloads and methods. Each
-instance of that class has one active state at a time. See `Named states
-<language/objects/States.rst>`_.
+Every class instance has a set of active states. A player can be both
+``Playing`` and ``Muted``. Each state can carry its own data and methods,
+and all references to the player see the same states. The set starts
+empty unless the class or a base class supplies a ``default``.
+See `Named states <language/objects/States.rst>`_.
 
 Manuals
 -------

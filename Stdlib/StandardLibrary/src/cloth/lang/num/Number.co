@@ -10,7 +10,7 @@ pub typedef<struct> NumberBounds {
 
 fn<bool> ordered(Number left, Number right, bool inclusive) = intrinsic "numeric.ordered";
 
-typedef<state<NumberBounds>> pub Constrained for Number {
+pub typedef<state<NumberBounds>> Constrained for Number {
     pub mt<bool> accepts(Number candidate) =
         ordered(state.lower, candidate, true) && ordered(candidate, state.upper, state.upperInclusive);
 }

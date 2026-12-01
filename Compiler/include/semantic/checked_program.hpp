@@ -263,6 +263,7 @@ struct CallDispatch {
 	DispatchKind kind;
 	ResolvedType receiver;
 	MethodRef    contract;
+	const Symbol *qualifier = nullptr;
 };
 
 struct ReceiverChecks {
@@ -511,6 +512,8 @@ struct CheckedProgram : BodyFacts {
 		               numberConstraintState :
 		               selection;
 	}
+
+	[[nodiscard]] const StateMethod                    *stateTarget (const TypeDispatch &table, const CallDispatch &call) const;
 	[[nodiscard]] const GenericInstance                *typeInstance (const ResolvedType &type) const;
 	[[nodiscard]] std::optional<StorageLayout>          storageLayout (const ResolvedType &type) const;
 	// The selected explicit value or default for this payload field, indexed by case tag.

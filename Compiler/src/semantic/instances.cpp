@@ -151,7 +151,7 @@ void Analyzer::instantiateTargets (const InstanceKey &key, const DispatchUse &us
 		enqueue({ .declaration = body.symbol, .receiver = body.owner, .arguments = key.arguments }, use.where, false);
 	};
 	if (use.call.kind == DispatchKind::State) {
-		if (const StateMethod *method = td_table.stateTarget(use.call.contract))
+		if (const StateMethod *method = program.stateTarget(td_table, use.call))
 			for (const auto &[selection, body] : method->implementations) instantiate(body);
 	} else if (const MethodRef *body = td_table.methodTarget(use.call)) {
 		instantiate(*body);

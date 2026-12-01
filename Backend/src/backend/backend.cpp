@@ -539,20 +539,22 @@ LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &express
 			const auto        &source = ef_expressions.at(test->operand.get()).types.front();
 			if (ei_value.symbol == mf_functions.program.numberConstraintState && (source.integer() || source.floating()))
 				return bl_builtins.number(8, bf_body.bindingConstraints.contains(ef_expressions.at(test->operand.get()).binding));
-			const LLVMValueRef tag =
-			        detail::objectCall(ir_builder, mf_functions.module, detail::ObjectOperation::State,
-			                           { handleOrZero(self, source), LLVMConstInt(sl_scalars.type(cloth::ResolvedType(cloth::KBoolean)),
-			                                                                      bf_body.isDirectReceiver(*test->operand), false) });
-			return sl_scalars.boolean(LLVMBuildICmp(ir_builder, LLVMIntEQ, tag, mf_functions.dispatch.stateTag(*ei_value.symbol), ""));
+			return detail::objectCall(ir_builder, mf_functions.module, detail::ObjectOperation::HasState,
+			                          { handleOrZero(self, source), mf_functions.dispatch.stateTag(*ei_value.symbol),
+			                            bl_builtins.number(8, bf_body.isDirectReceiver(*test->operand)) });
 		}
 		const auto *transition = dynamic_cast<const cloth::StateTransitionExpression *>(&expression);
 		if (const auto *cast = dynamic_cast<const cloth::CastExpression *>(&expression); transition || cast) {
 			const auto &source = transition ? *transition->receiver : *cast->operand;
-			if (const LLVMValueRef self = lowerExpression(source))
+			if (const LLVMValueRef self = lowerExpression(source)) {
+				if (transition && transition->leavesState())
+					return detail::objectCall(ir_builder, mf_functions.module, detail::ObjectOperation::Leave,
+					                          { self, mf_functions.dispatch.stateTag(*ei_value.symbol) });
 				enterState(self,
 				           stateSelection(*ei_value.symbol,
 				                          bf_body.isDirectReceiver(source) ? rt_self : ef_expressions.at(&source).types.front()),
 				           transition ? transition->payload.get() : nullptr);
+			}
 			return nullptr;
 		}
 	}
@@ -586,7 +588,8 @@ LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &express
 			return convertValue(value, v_source.front(), *rt_result, *ce_cast->operand, &ei_value);
 		}
 	}
-	if (const auto *call = dynamic_cast<const cloth::StateCallExpression *>(&expression)) return lowerObjectCall(*call, ei_value, call->receiver.get());
+	if (const auto *call = dynamic_cast<const cloth::StateCallExpression *>(&expression))
+		return lowerObjectCall(*call, ei_value, &call->objectReceiver(ei_value.dispatch && ei_value.dispatch->qualifier));
 	if (const auto *mc_call = dynamic_cast<const cloth::MemberCallExpression *>(&expression)) {
 		if (!ef_expressions.at(mc_call->receiver.get()).fallsThrough) return lowerExpression(*mc_call->receiver);
 		if (ei_value.arrayMutation) return lowerArrayMutation(*mc_call, *ei_value.arrayMutation);
@@ -1999,17 +2002,8 @@ LLVMValueRef FunctionLowering::lowerObjectCall (const cloth::CallSite &call, con
 	if (info.dispatch && info.dispatch->kind != cloth::DispatchKind::Direct) {
 		const auto        &contract = *info.argumentContract;
 		const auto        &typeArguments = mf_functions.arguments(info.contractInstance);
-		LLVMValueRef       function;
-		if (numberState) {
-			// Scalar boxes and classes share this standalone definition. Check activation after evaluating the arguments.
-			const LLVMValueRef active = detail::objectCall(ir_builder, mf_functions.module, detail::ObjectOperation::State,
-			                                               { self, bl_builtins.number(8, directSelf) });
-			const LLVMValueRef tag    = mf_functions.dispatch.stateTag(*mf_functions.program.numberConstraintState);
-			bl_builtins.guard(LLVMBuildICmp(ir_builder, LLVMIntNE, active, tag, ""), "method is unavailable in the active state");
-			function = mf_functions.declareMember(info.dispatch->contract, typeArguments);
-		} else {
-			function = mf_functions.dispatch.method(ir_builder, *info.dispatch, typeArguments, self, directSelf);
-		}
+		const LLVMValueRef boxedMethod   = numberState ? mf_functions.declareMember(info.dispatch->contract, typeArguments) : nullptr;
+		const LLVMValueRef function      = mf_functions.dispatch.method(ir_builder, *info.dispatch, typeArguments, self, directSelf, boxedMethod);
 		arguments.insert(arguments.begin(), self);
 		const LLVMTypeRef  signature = mf_functions.functionType(contract, info.contractInstance);
 		const LLVMValueRef result    = LLVMBuildCall2(ir_builder, signature, function, arguments.data(), static_cast<unsigned>(arguments.size()), "");

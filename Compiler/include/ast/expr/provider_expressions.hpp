@@ -49,6 +49,11 @@ struct StateCallExpression : CallSite {
 	        typeArguments(std::move(typeArguments)) {
 	}
 
+	// A resolved State::method qualifier shares its syntax with a chained provider.
+	[[nodiscard]] const Expression &objectReceiver (bool qualified) const {
+		return qualified ? *static_cast<const ProviderAccessExpression &>(*receiver).receiver : *receiver;
+	}
+
 	[[nodiscard]] TokenSpan getSpan () const override {
 		return span;
 	}

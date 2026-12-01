@@ -62,22 +62,26 @@ LLVMValueRef NativeDispatch::stateTag (const cloth::Symbol &selection) {
 }
 
 LLVMValueRef NativeDispatch::method (LLVMBuilderRef builder, const cloth::CallDispatch &call, const cloth::ResultTypes &arguments, LLVMValueRef self,
-                                     bool directSelf) {
-	return lookup(builder, { .call = call, .arguments = arguments }, self, directSelf);
+                                     bool directSelf, LLVMValueRef boxedMethod) {
+	return lookup(builder, { .call = call, .arguments = arguments }, self, directSelf, boxedMethod);
 }
 
-LLVMValueRef NativeDispatch::lookup (LLVMBuilderRef builder, const DispatchSlot &request, LLVMValueRef self, bool directSelf) {
+LLVMValueRef NativeDispatch::lookup (LLVMBuilderRef builder, const DispatchSlot &request, LLVMValueRef self, bool directSelf, LLVMValueRef boxedMethod) {
 	const auto &call  = request.call;
 	const auto  found = std::ranges::find_if(v_slots, [&] (const DispatchSlot &slot) {
 		return slot.call.kind == call.kind && slot.call.receiver == call.receiver && slot.call.contract == call.contract &&
-		       slot.arguments == request.arguments && slot.comparison == request.comparison && slot.text == request.text;
+		       slot.call.qualifier == call.qualifier && slot.arguments == request.arguments && slot.comparison == request.comparison &&
+		       slot.text == request.text;
 	});
 	const auto  index = static_cast<std::size_t>(found - v_slots.begin());
 	if (found == v_slots.end()) v_slots.push_back(request);
 	const LLVMContextRef context = LLVMGetModuleContext(mod_module);
-	return objectCall(builder, mod_module, ObjectOperation::Method,
-	                  { self, LLVMConstInt(LLVMIntPtrTypeInContext(context, LLVMGetModuleDataLayout(mod_module)), index, false),
-	                    LLVMConstInt(LLVMInt8TypeInContext(context), directSelf, false) });
+	const LLVMValueRef   slot    = LLVMConstInt(LLVMIntPtrTypeInContext(context, LLVMGetModuleDataLayout(mod_module)), index, false);
+	const LLVMValueRef   direct  = LLVMConstInt(LLVMInt8TypeInContext(context), directSelf, false);
+	if (boxedMethod)
+		return objectCall(builder, mod_module, ObjectOperation::NumberStateMethod,
+		                  { self, slot, direct, stateTag(*cp_program.numberConstraintState), boxedMethod });
+	return objectCall(builder, mod_module, ObjectOperation::Method, { self, slot, direct });
 }
 
 LLVMValueRef NativeDispatch::compare (LLVMBuilderRef builder, const cloth::ResolvedType &view, cloth::Operator op, LLVMValueRef self, LLVMValueRef peer,
@@ -183,11 +187,12 @@ void NativeDispatch::resolve (ModuleFunctions &functions) {
 				implementation = functions.declareMember(*body, slot.arguments);
 			}
 			table.methods.push_back(implementation);
-			const auto *stateMethod = compatible && slot.call.kind == cloth::DispatchKind::State ? checked.stateTarget(slot.call.contract) :
+			const auto *stateMethod = compatible && slot.call.kind == cloth::DispatchKind::State ? cp_program.stateTarget(checked, slot.call) :
 			                                                                                       nullptr;
 			for (auto &[selection, row] : table.states) {
 				LLVMValueRef method = absent;
-				if (stateMethod) {
+				if (stateMethod &&
+				    (!slot.call.qualifier || cp_program.stateIdentity(slot.call.qualifier) == cp_program.stateIdentity(selection))) {
 					const auto found = stateMethod->implementations.find(selection);
 					if (found != stateMethod->implementations.end()) method = functions.declareMember(found->second, slot.arguments);
 				}

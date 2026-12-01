@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 // See Documentation/language/objects/Ownership.rst
+// See Documentation/language/objects/States.rst
 
 #include <cloth/object.h>
 #include <stdatomic.h>
@@ -11,6 +12,15 @@
 
 struct Backing {
 	struct Backing *next;
+};
+
+struct Activation {
+	struct Activation *next;
+	const ClothState  *state;
+	struct Backing    *block;
+	void              *payload;
+	ClothDispose       dispose;
+	uint8_t            entered;
 };
 
 enum Lifetime { Vacant, Live, Destroying, BoxedNumber, ConstrainedNumber };
@@ -56,11 +66,7 @@ struct ObjectSlot {
 	void                *resource;
 	ClothDispose         disposeResource;
 	const ClothDispatch *dispatch;
-	const ClothState    *active;
-	struct Backing      *payloadBlock;
-	void                *payload;
-	ClothDispose         disposePayload;
-	uint8_t              entered;
+	struct Activation   *active;
 };
 
 static struct ObjectSlot *slots;
@@ -84,17 +90,45 @@ static _Noreturn void failLocked (const char *reason) {
 	exit(1);
 }
 
-static void freePayload (struct ObjectSlot *slot) {
-	if (slot->disposePayload && slot->payload) slot->disposePayload(slot->payload);
-	free(slot->payloadBlock);
-	slot->payloadBlock   = NULL;
-	slot->payload        = NULL;
-	slot->disposePayload = NULL;
+static struct Activation **activationLink (struct ObjectSlot *slot, const void *tag) {
+	struct Activation **link = &slot->active;
+	while (*link && (*link)->state->tag != tag) link = &(*link)->next;
+	return link;
+}
+
+static struct Activation *activate (struct ObjectSlot *slot, const ClothState *state) {
+	struct Activation **link  = activationLink(slot, state->tag);
+	struct Activation  *entry = *link;
+	if (entry) {
+		*link = entry->next;
+	} else {
+		entry = calloc(1, sizeof(*entry));
+		if (!entry) failLocked("unable to allocate object state");
+		entry->state = state;
+	}
+	entry->next  = slot->active;
+	slot->active = entry;
+	return entry;
+}
+
+static void freePayload (struct Activation *entry) {
+	if (entry->dispose && entry->payload) entry->dispose(entry->payload);
+	free(entry->block);
+	entry->block   = NULL;
+	entry->payload = NULL;
+	entry->dispose = NULL;
+}
+
+static void removeActivation (struct Activation **link) {
+	struct Activation *entry = *link;
+	*link                    = entry->next;
+	freePayload(entry);
+	free(entry);
 }
 
 static void freeStorage (struct ObjectSlot *slot) {
 	if (slot->resource) slot->disposeResource(slot->resource);
-	freePayload(slot);
+	while (slot->active) removeActivation(&slot->active);
 	if (slot->dispose && slot->storage) slot->dispose(slot->storage);
 	while (slot->blocks) {
 		struct Backing *block = slot->blocks;
@@ -271,9 +305,9 @@ uint64_t clothRtNumberConstrain (const uint64_t value, const void *tag, const ui
 	*bucket = box;
 	slot->state   = ConstrainedNumber;
 	slot->storage = box;
-	slot->active  = &box->active;
-	slot->payload = &box->bounds;
-	slot->entered = 1;
+	struct Activation *entry      = activate(slot, &box->active);
+	entry->payload                = &box->bounds;
+	entry->entered                = 1;
 	unlockRegistry();
 	return handle;
 }
@@ -404,24 +438,51 @@ void clothRtObjectConfigure (const uint64_t self, const ClothDispatch *dispatch)
 	lockRegistry();
 	struct ObjectSlot *slot = lookup(self, 0);
 	slot->dispatch          = dispatch;
-	slot->active            = dispatch->initial;
+	if (dispatch->initial) activate(slot, dispatch->initial);
 	unlockRegistry();
+}
+
+static ClothMethod lookupMethod (const struct ObjectSlot *slot, const size_t index) {
+	ClothMethod method = slot->dispatch->methods[index];
+	if (!method) {
+		for (const struct Activation *entry = slot->active; entry; entry = entry->next) {
+			ClothMethod candidate = entry->state->methods[index];
+			if (!candidate) continue;
+			if (method) failLocked("method is ambiguous across active states");
+			method = candidate;
+		}
+	}
+	if (!method) failLocked("method is unavailable in the active state");
+	return method;
 }
 
 ClothMethod clothRtObjectMethod (const uint64_t self, const size_t index, const uint8_t directSelf) {
 	lockRegistry();
-	const struct ObjectSlot *slot   = lookup(self, directSelf);
-	ClothMethod              method = slot->dispatch->methods[index];
-	if (!method && slot->active) method = slot->active->methods[index];
-	if (!method) failLocked("method is unavailable in the active state");
+	const ClothMethod method = lookupMethod(lookup(self, directSelf), index);
+	unlockRegistry();
+	return method;
+}
+
+ClothMethod clothRtNumberStateMethod (const uint64_t self, const size_t index, const uint8_t directSelf, const void *tag, ClothMethod boxedMethod) {
+	lockRegistry();
+	if (self <= LAST_INLINE_INT) failLocked("method is unavailable in the active state");
+	struct ObjectSlot *slot = lookup(self, directSelf);
+	ClothMethod        method;
+	if (slot->dispatch)
+		method = lookupMethod(slot, index);
+	else if (*activationLink(slot, tag))
+		method = boxedMethod;
+	else
+		failLocked("method is unavailable in the active state");
 	unlockRegistry();
 	return method;
 }
 
 uint8_t clothRtObjectBeginInitial (const uint64_t self, const void *concreteType) {
 	lockRegistry();
-	const struct ObjectSlot *slot  = lookup(self, 0);
-	const uint8_t            begin = slot->types[0] == concreteType && !slot->entered;
+	struct ObjectSlot       *slot    = lookup(self, 0);
+	const struct Activation *initial = slot->dispatch->initial ? *activationLink(slot, slot->dispatch->initial->tag) : NULL;
+	const uint8_t            begin   = slot->types[0] == concreteType && initial && !initial->entered;
 	unlockRegistry();
 	return begin;
 }
@@ -430,32 +491,50 @@ const void *clothRtObjectState (const uint64_t self, const uint8_t directSelf) {
 	if (self <= LAST_INLINE_INT) return NULL;
 	lockRegistry();
 	const struct ObjectSlot *slot = lookup(self, directSelf);
-	const void              *tag  = slot->active ? slot->active->tag : NULL;
+	const void              *tag  = slot->active ? slot->active->state->tag : NULL;
 	unlockRegistry();
 	return tag;
+}
+
+uint8_t clothRtObjectHasState (const uint64_t self, const void *tag, const uint8_t directSelf) {
+	if (self <= LAST_INLINE_INT) return 0;
+	lockRegistry();
+	const uint8_t found = *activationLink(lookup(self, directSelf), tag) != NULL;
+	unlockRegistry();
+	return found;
+}
+
+void clothRtObjectLeave (const uint64_t self, const void *tag) {
+	lockRegistry();
+	struct ObjectSlot *slot = lookup(self, 0);
+	if (slot->state != Live) failLocked("cannot change the states of this object");
+	struct Activation **link = activationLink(slot, tag);
+	if (*link) removeActivation(link);
+	unlockRegistry();
 }
 
 void *clothRtObjectEnter (const uint64_t self, const void *tag, const size_t bytes, const size_t alignment, const ClothDispose dispose) {
 	lockRegistry();
 	struct ObjectSlot *slot  = lookup(self, 0);
+	if (!slot->dispatch) failLocked("state is unavailable on this class");
 	const ClothState  *state = slot->dispatch->states;
 	while (state->tag && state->tag != tag) ++state;
 	if (!state->tag) failLocked("state is unavailable on this class");
-	freePayload(slot);
-	slot->active         = state;
-	slot->entered        = 1;
-	slot->disposePayload = dispose;
-	void *payload        = bytes ? allocateBlock(&slot->payloadBlock, bytes, alignment) : NULL;
-	slot->payload        = payload;
+	struct Activation *entry = activate(slot, state);
+	freePayload(entry);
+	entry->entered = 1;
+	entry->dispose = dispose;
+	void *payload  = bytes ? allocateBlock(&entry->block, bytes, alignment) : NULL;
+	entry->payload = payload;
 	unlockRegistry();
 	return payload;
 }
 
 void *clothRtObjectPayload (const uint64_t self, const void *tag) {
 	lockRegistry();
-	const struct ObjectSlot *slot = lookup(self, 1);
-	if (!slot->active || slot->active->tag != tag || !slot->entered) failLocked("state payload is unavailable");
-	void *payload = slot->payload;
+	const struct Activation *entry = *activationLink(lookup(self, 1), tag);
+	if (!entry || !entry->entered) failLocked("state payload is unavailable");
+	void *payload = entry->payload;
 	unlockRegistry();
 	return payload;
 }

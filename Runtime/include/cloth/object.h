@@ -69,8 +69,13 @@ CLOTH_RT_API(void, clothRtObjectCheckMutation, object_check_mutation, uint64_t o
 CLOTH_RT_API(void, clothRtObjectSetCleanup, object_set_cleanup, uint64_t owner, uint8_t active);
 CLOTH_RT_API(void, clothRtObjectConfigure, object_configure, uint64_t self, const ClothDispatch *dispatch);
 CLOTH_RT_API(ClothMethod, clothRtObjectMethod, object_method, uint64_t self, size_t index, uint8_t directSelf);
+CLOTH_RT_API(ClothMethod, clothRtNumberStateMethod, number_state_method, uint64_t self, size_t index, uint8_t directSelf, const void *tag,
+             ClothMethod boxedMethod);
 CLOTH_RT_API(uint8_t, clothRtObjectBeginInitial, object_begin_initial, uint64_t self, const void *concreteType);
+// Compatibility query for the most recently entered state that is still active.
 CLOTH_RT_API(const void *, clothRtObjectState, object_state, uint64_t self, uint8_t directSelf);
+CLOTH_RT_API(uint8_t, clothRtObjectHasState, object_has_state, uint64_t self, const void *tag, uint8_t directSelf);
+CLOTH_RT_API(void, clothRtObjectLeave, object_leave, uint64_t self, const void *tag);
 CLOTH_RT_API(void *, clothRtObjectEnter, object_enter, uint64_t self, const void *tag, size_t bytes, size_t alignment, ClothDispose dispose);
 CLOTH_RT_API(void *, clothRtObjectPayload, object_payload, uint64_t self, const void *tag);
 

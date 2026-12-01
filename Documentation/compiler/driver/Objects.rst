@@ -180,10 +180,11 @@ names and defaults. A class can inherit an interface's default body.
 The `method dispatch example <../../../Tests/Compiler/Driver/Inputs/method-dispatch.co>`_
 calls the same two objects through both a base class and an interface.
 
-A state method uses the state active when the call takes place.
-An alias observes a transition on the same instance. If the active state
-omits the requested method, the runtime reports
-``Cloth runtime error: method is unavailable in the active state``.
+A state call uses the active states of the instance after evaluating its
+arguments. An unqualified call requires exactly one active implementation.
+When two active states provide the method, a call such as
+``player::Playing::status()`` selects one explicitly. All aliases observe
+state entries and removals on the same instance.
 See `named states <../../language/objects/States.rst>`_.
 
 A helper can return several values. For example, ``int low, int high =

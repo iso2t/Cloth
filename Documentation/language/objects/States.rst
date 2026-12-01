@@ -3,9 +3,10 @@
 Named states
 ============
 
-A class instance can change which method a call selects by entering a
-different state. The meter below starts in ``Idle``. Its ``Loaded`` state
-carries an integer and supplies the ``reading()`` method.
+A class instance can have zero, one, or several active named states.
+Each state has its own payload and can supply method bodies. The meter
+below starts in ``Idle``. Entering ``Loaded`` adds a reading of 42.
+Both ``meter is Idle`` and ``meter is Loaded`` then hold for this meter.
 
 .. code-block:: text
 
@@ -25,10 +26,10 @@ carries an integer and supplies the ``reading()`` method.
        return meter::reading();
    }
 
-In ``load``, ``alias`` and ``meter`` refer to the same instance. Entering
-``Loaded`` through ``alias`` selects the body of ``reading()`` for the call
-through ``meter``. Inside that body, ``state`` is the integer supplied on
-entry. See the `meter example <../../../Tests/Compiler/Semantic/Inputs/dispatch/meter.co>`_.
+In ``load``, ``alias`` and ``meter`` refer to the same instance. Only
+``Loaded`` supplies ``reading()``, so the call through ``meter`` uses that
+body. Inside it, ``state`` is the integer supplied on entry. See the
+`meter example <../../../Tests/Compiler/Semantic/Inputs/dispatch/meter.co>`_.
 
 Declaring and attaching states
 ------------------------------
@@ -43,46 +44,112 @@ its file, put ``pub`` after the ``typedef<state<...>>`` header or place
 the definition in a file-level `public block <../source/Visibility.rst#public-declaration-blocks>`_.
 The class controls the visibility of its own ``state Name;`` attachment.
 
-A class that declares or attaches states must mark one of them
-``default``. A derived class that only inherits states keeps its base
-class's choice. A default state with a payload needs an initial value.
-To start the meter with a reading of 1, move ``default`` from ``Idle``
-to the attachment and write ``pub default(1) state Loaded;``.
-
 On a primitive numeric local, a ``.constraint`` block activates the
 standard ``Constrained`` state for ``Number`` and makes ``::accepts``
 available. See `Querying the Constrained state
 <../statements/Bindings.rst#querying-the-constrained-state>`_.
 
+Initial state
+-------------
+
+A class may mark at most one state it defines or attaches as ``default``.
+Construction uses the nearest such default in the class hierarchy. A
+subclass that adds states inherits its base class's choice unless it
+selects its own default. If no class selects one, the object starts with
+no active state. Its fields and ordinary methods are available, and a test
+for any visible state it supports is false.
+
+A default with a non-``void`` payload needs an initial value. For example,
+to start the meter with a reading of 1, move ``default`` from ``Idle`` to the
+attachment and write ``pub default(1) state Loaded;``. The default seeds
+the initial set. Constructors and entry hooks can enter or leave states
+before ``new`` returns. Leaving the default later can make the set empty.
+
+In the `native example <../../../Tests/Compiler/Driver/Inputs/object-initial-state.co>`_,
+``Player`` declares ``Playing`` and starts empty. Its subclass ``Radio``
+selects ``Tuned`` as its default. ``PortableRadio`` adds ``Scanning`` and
+inherits that default. ``PortableRadio::new()`` enters ``Tuned`` with its
+station value of 19. The field initializer inherited from ``Radio`` sees
+``self is Tuned`` as true. The base constructor also enters ``Receiving``.
+Both states are active, and the ``Tuned`` entry hook prints ``19`` once.
+``MutedRadio`` chooses its own ``Muted`` default and its entry hook prints
+``muted``.
+
+Run the `driver test <../../../Tests/Compiler/Driver/method-dispatch.test>`_
+from the repository root. On Windows with MinGW, use ``mingw32-make``.
+
+.. code-block:: console
+
+   make test-file CASE=Tests/Compiler/Driver/method-dispatch.test
+
 Transitions and payloads
 ------------------------
 
-Test the active state with ``meter is Loaded``. Use ``meter -> Loaded(42)``
-to enter a state that takes an integer, or ``meter -> Idle`` to enter a
-``void`` state. A transition changes the instance and has no result.
+Use ``is`` to test membership and the two arrows to change it. Each arrow
+acts on the named state and produces no value.
+
+.. code-block:: text
+
+   player -> Playing(41);
+   player -> Muted(null);
+   player -> Playing(7);
+   player <- Muted;
+
+After the second line, ``player is Playing && player is Muted`` is true.
+The third line replaces the track and runs the ``Playing`` entry hook
+again. ``Muted`` keeps its payload throughout that call. The last line
+removes ``Muted`` and releases its payload. Leaving an absent state has no
+effect. To switch between two mutually exclusive modes, explicitly leave
+the old one and enter the new one.
+
 A state body can use ``self`` to access the host and ``init { ... }`` to
-run code on entry. A running state method keeps the payload it received on
-entry, even if it changes the object's state before returning. In the
+run code each time that state is entered. A running state method keeps
+the payload it received when called. In the
 `native state example <../../../Tests/Compiler/Driver/Inputs/state-dispatch.co>`_,
-``finish()`` enters ``Ready`` and then reads both elements of the previous
-state's array.
+``finish()`` leaves ``Recording``, enters ``Ready``, then reads both
+elements of its original array.
 
 The payload must match the declared type. Changing the transition in
 ``load`` to ``alias -> Loaded(false)`` produces ``C3129`` because
 ``Loaded`` requires an ``int``. See the `rejected transition
 <../../../Tests/Compiler/Semantic/Inputs/dispatch/wrong_payload.co>`_.
 
+If ``Playing`` takes an ``int?`` payload, entering ``Playing(null)`` makes
+``player is Playing`` true. Inside a ``Playing`` method, ``state`` then
+holds ``null``. A ``Player?`` reference can itself hold ``null``. Check that
+it holds an object before testing a state or calling a state method.
+
 State methods
 -------------
 
 The host declaration ``pub state<int> ::reading();`` gives the method's
 name and return type. A state provides its body with ``mt<int> reading()``.
-A call written ``meter::reading()`` selects the active state's body.
-Ordinary class methods use the dot in ``meter.method()``.
+A call written ``meter::reading()`` uses the one active state that
+implements the selected method signature. Any number of other states
+can be active. Ordinary class methods use the dot in ``meter.method()``.
 
-A state may omit a method. Calling ``meter::reading()`` immediately
-after ``meter -> Idle`` produces ``C3130`` because ``Idle`` has no body
-for ``reading()``. If the active state is only known at runtime, the same
-call ends the program with status 1 and reports the missing method.
-See the `missing state method example
-<../../../Tests/Compiler/Semantic/invalid-active-state.co>`_.
+Cloth evaluates the receiver and the call's arguments, including omitted
+defaults, before selecting the body. An argument can enter or leave a
+state through an alias, and the call sees the resulting set.
+
+Cloth reports ``C3130`` at ``track`` if it can prove that ``player`` is
+empty when it reaches ``player::track()``. The same code diagnoses a set
+whose active states all omit the method. See the
+`empty receiver <../../../Tests/Compiler/Semantic/invalid-empty-state.co>`_
+and `missing state method <../../../Tests/Compiler/Semantic/invalid-active-state.co>`_ diagnostics.
+
+If two active states implement the same signature, name the state in
+the call. For example, with both ``Playing`` and ``Muted`` active,
+``player::Playing::status()`` and ``player::Muted::status()`` each run
+the named state's body with its own payload. A qualified call requires
+that state to be active. An unqualified ``player::status()`` is ambiguous
+even if one state was entered more recently. See the
+`native player example <../../../Tests/Compiler/Driver/Inputs/active-states.co>`_
+and the `compile-time ambiguity diagnostic <../../../Tests/Compiler/Semantic/ambiguous-active-states.co>`_.
+
+Cloth reports a provable ambiguity or inactive qualified call as
+``C3130``. If membership depends on runtime data, a missing implementation
+reports ``Cloth runtime error: method is unavailable in the active state``.
+Multiple matching states report
+``Cloth runtime error: method is ambiguous across active states``.
+Both runtime errors exit with status 1.

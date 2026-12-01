@@ -55,11 +55,36 @@ struct Handle {
 using Values = std::vector<Handle>;
 enum class Lifetime { Unknown, Live, Dead, Destroying };
 
+struct Inactive {
+	bool operator==(const Inactive &) const = default;
+};
+
 struct Activation {
 	const Symbol *selection;
 	ResolvedType  host;
 	bool          directOnly                           = false;
 	bool          operator==(const Activation &) const = default;
+};
+
+using Membership = std::variant<std::monostate, Inactive, Activation>;
+
+struct ActiveStates {
+	// Fresh objects have a closed set. On an incoming parameter, unlisted states are unknown.
+	bool                                 closed = false;
+	std::map<const Symbol *, Membership> members;
+	bool                                 operator==(const ActiveStates &) const = default;
+
+	Membership membership (const Symbol *state) const {
+		const auto found = members.find(state);
+		return found != members.end() ? found->second : closed ? Membership{ Inactive{} } : Membership{};
+	}
+
+	void set (const Symbol *state, Membership fact) {
+		if (closed ? std::holds_alternative<Inactive>(fact) : std::holds_alternative<std::monostate>(fact))
+			members.erase(state);
+		else
+			members.insert_or_assign(state, std::move(fact));
+	}
 };
 
 struct Ownership {
@@ -69,12 +94,12 @@ struct Ownership {
 };
 
 struct ObjectFacts {
-	Lifetime                  lifetime = Lifetime::Unknown;
-	std::set<const Token *>   deletions;
-	std::optional<Activation> active;
-	std::optional<Ownership>  ownership;
-	const Symbol             *allocation                            = nullptr;
-	bool                      operator==(const ObjectFacts &) const = default;
+	Lifetime                 lifetime = Lifetime::Unknown;
+	std::set<const Token *>  deletions;
+	ActiveStates             active;
+	std::optional<Ownership> ownership;
+	const Symbol            *allocation                            = nullptr;
+	bool                     operator==(const ObjectFacts &) const = default;
 };
 
 struct Path {
@@ -114,9 +139,20 @@ ObjectFacts common (const ObjectFacts &left, const ObjectFacts &right) {
 		of_result.deletions = left.deletions;
 		of_result.deletions.insert(right.deletions.begin(), right.deletions.end());
 	}
-	if (left.active && right.active && left.active->selection == right.active->selection && left.active->host == right.active->host) {
-		of_result.active = left.active;
-		of_result.active->directOnly |= right.active->directOnly;
+	of_result.active.closed = left.active.closed && right.active.closed;
+	for (const ActiveStates *side : { &left.active, &right.active }) {
+		for (const Symbol *state : side->members | std::views::keys) {
+			if (side == &right.active && left.active.members.contains(state)) continue;
+			const Membership a = left.active.membership(state), b = right.active.membership(state);
+			Membership       joined;
+			if (a == b)
+				joined = a;
+			else if (const auto *first = std::get_if<Activation>(&a), *second = std::get_if<Activation>(&b);
+			         first && second && first->selection == second->selection && first->host == second->host)
+				joined =
+				        Activation{ .selection = first->selection, .host = first->host, .directOnly = first->directOnly || second->directOnly };
+			of_result.active.set(state, std::move(joined));
+		}
 	}
 	if (left.ownership && right.ownership) {
 		of_result.ownership =
@@ -131,7 +167,7 @@ void unknownEffect (Path &path, bool mayChangeOwnership = true) {
 	if (mayChangeOwnership) path.entries.clear();
 	for (ObjectFacts &of_object : path.objects | std::views::values) {
 		if (mayChangeOwnership) of_object.ownership.reset();
-		of_object.active.reset();
+		of_object.active = {};
 		if (of_object.lifetime == Lifetime::Live) of_object.lifetime = Lifetime::Unknown;
 	}
 }
@@ -230,7 +266,7 @@ class LifetimeChecker {
 	static bool                       equivalent (const Path &left, const Path &right, const Path &entry);
 	void                              access (const Handle &handle, const Path &path, const TokenSpan &span, bool permit, bool &runtime) const;
 	[[nodiscard]] const TypeDispatch *table (const ResolvedType &type) const;
-	void                              enter (Path &path, Handle handle, const Symbol &selection, const ResolvedType &host) const;
+	void                              changeState (Path &path, Handle handle, const Symbol &selection, const ResolvedType &host, bool leave = false) const;
 	void     selectState (const ExpressionInfo &call, Handle receiver, bool self, const Token &name, Path &path, ReceiverChecks &checks);
 	void     defaults (const ExpressionInfo &call, Path &path) const;
 	Handle   scalar (const Expression &node, Path &path);
@@ -358,7 +394,7 @@ const TypeDispatch *LifetimeChecker::table (const ResolvedType &type) const {
 	return it_entry == a_analyzer.program.dispatchTables.end() ? nullptr : &it_entry->second;
 }
 
-void LifetimeChecker::enter (Path &path, Handle handle, const Symbol &selection, const ResolvedType &host) const {
+void LifetimeChecker::changeState (Path &path, Handle handle, const Symbol &selection, const ResolvedType &host, bool leave) const {
 	const TypeDispatch *td_host = table(host);
 	if (!td_host) {
 		unknownEffect(path);
@@ -369,41 +405,79 @@ void LifetimeChecker::enter (Path &path, Handle handle, const Symbol &selection,
 		unknownEffect(path);
 		return;
 	}
-	for (const SymbolScope::value_type &entry : it_entry->second.definition->members) {
-		if (std::ranges::any_of(entry.second, [] (const Symbol &member) { return member.kind == SymbolKind::StateInitializer; })) {
-			unknownEffect(path);
-			return;
+	if (!leave) {
+		for (const auto &group : it_entry->second.definition->members | std::views::values) {
+			if (std::ranges::any_of(group, [] (const Symbol &member) { return member.kind == SymbolKind::StateInitializer; })) {
+				unknownEffect(path);
+				return;
+			}
 		}
 	}
-	// Other bindings may refer to this instance. Entering a state without a hook preserves liveness.
-	for (std::map<Identity, ObjectFacts>::value_type &entry : path.objects) entry.second.active.reset();
-	if (handle.identity) path.objects[handle.identity].active = Activation{ .selection = &selection, .host = host };
+	const Symbol *state = a_analyzer.program.stateIdentity(&selection);
+	// A different identity may still alias the receiver. Only this membership can change.
+	for (auto &[id, facts] : path.objects) {
+		if (id == handle.identity || distinctAllocations(id, handle.identity, path)) continue;
+		const Membership prior = facts.active.membership(state);
+		if (leave ? !std::holds_alternative<Inactive>(prior) : !std::holds_alternative<Activation>(prior)) facts.active.set(state, {});
+	}
+	if (handle.identity)
+		path.objects[handle.identity].active.set(state,
+		                                         leave ? Membership{ Inactive{} } : Membership{ Activation{ .selection = &selection, .host = host } });
 }
 
 void LifetimeChecker::selectState (const ExpressionInfo &call, Handle receiver, bool self, const Token &name, Path &path, ReceiverChecks &checks) {
 	if (!path.reachable || !call.dispatch) return;
-	const std::optional<Activation> active = object(receiver.identity, path).active;
-	if (!active || (active->directOnly && !self)) {
-		checks.activeState = true;
+	const ActiveStates &states = object(receiver.identity, path).active;
+	if (b_emit && states.closed && states.members.empty())
+		fail(Code::InvalidStateDispatch, name.getSpan(), "Cannot call '" + name.getLexeme() + "' on an object with no active state",
+		     &call.dispatch->contract.symbol->name);
+	const auto &program = a_analyzer.program;
+	if (const Symbol *qualifier = call.dispatch->qualifier) {
+		const Membership fact = states.membership(program.stateIdentity(qualifier));
+		if (b_emit && std::holds_alternative<Inactive>(fact))
+			fail(Code::InvalidStateDispatch, name.getSpan(), "State '" + qualifier->name.getLexeme() + "' is inactive", &qualifier->name);
+		const auto *active = std::get_if<Activation>(&fact);
+		if (active && (!active->directOnly || self))
+			checks.knownState = qualifier;
+		else
+			checks.activeState = true;
 		return;
 	}
-	const TypeDispatch *td_host     = table(active->host);
-	const StateMethod  *sm_contract = nullptr;
-	for (const TypeDispatch *td_view : { td_host, table(call.dispatch->receiver) }) {
-		if (!td_view) continue;
-		const auto it_entry = std::ranges::find(td_view->stateMethods, call.dispatch->contract, &StateMethod::contract);
-		if (it_entry != td_view->stateMethods.end()) {
-			sm_contract = &*it_entry;
+	const Symbol *provider  = nullptr;
+	const Symbol *single    = nullptr;
+	bool          uncertain = !states.closed;
+	for (const auto &[identity, fact] : states.members) {
+		if (std::holds_alternative<Inactive>(fact)) continue;
+		const auto *active = std::get_if<Activation>(&fact);
+		if (!active || (active->directOnly && !self)) {
+			uncertain = true;
+			continue;
+		}
+		single = active->selection;
+		for (const TypeDispatch *view : { table(active->host), table(call.dispatch->receiver) }) {
+			const StateMethod *method = view ? program.stateTarget(*view, *call.dispatch) : nullptr;
+			if (!method ||
+			    std::ranges::none_of(method->implementations, [&] (const auto &impl) { return program.stateIdentity(impl.first) == identity; }))
+				continue;
+			if (provider && b_emit)
+				fail(Code::InvalidStateDispatch, name.getSpan(),
+				     "Multiple active states implement '" + name.getLexeme() + "'. Qualify the call with a state name",
+				     &call.dispatch->contract.symbol->name);
+			provider = active->selection;
 			break;
 		}
 	}
-	const auto &program = a_analyzer.program;
-	if (b_emit && (!sm_contract || std::ranges::none_of(sm_contract->implementations, [&] (const auto &implementation) {
-		    return program.stateIdentity(implementation.first) == program.stateIdentity(active->selection);
-	    })))
-		fail(Code::InvalidStateDispatch, name.getSpan(),
-		     "State '" + active->selection->name.getLexeme() + "' does not implement '" + name.getLexeme() + "'", &active->selection->name);
-	checks.knownState = active->selection;
+	if (uncertain)
+		checks.activeState = true;
+	else if (provider)
+		checks.knownState = provider;
+	else if (b_emit) {
+		if (single && states.members.size() == 1)
+			fail(Code::InvalidStateDispatch, name.getSpan(),
+			     "State '" + single->name.getLexeme() + "' does not implement '" + name.getLexeme() + "'", &single->name);
+		fail(Code::InvalidStateDispatch, name.getSpan(), "No active state implements '" + name.getLexeme() + "'",
+		     &call.dispatch->contract.symbol->name);
+	}
 }
 
 void LifetimeChecker::defaults (const ExpressionInfo &call, Path &path) const {
@@ -575,7 +649,9 @@ Values LifetimeChecker::call (const CallSite &node, const ExpressionInfo &info, 
 	const auto        *mc_method  = dynamic_cast<const MemberCallExpression *>(&node);
 	const auto        *sc_state   = dynamic_cast<const StateCallExpression *>(&node);
 	const auto        *cc_new     = dynamic_cast<const ClassCreationExpression *>(&node);
-	const Expression  *e_receiver = mc_method ? mc_method->receiver.get() : sc_state ? sc_state->receiver.get() : nullptr;
+	const Expression  *e_receiver = mc_method ? mc_method->receiver.get() :
+	                                sc_state  ? &sc_state->objectReceiver(info.dispatch && info.dispatch->qualifier) :
+	                                            nullptr;
 	const bool         b_method   = info.symbol && info.symbol->kind == SymbolKind::Method;
 	const StorageOwner arrayOwner = info.arrayMutation && e_receiver ? storageOwner(*e_receiver) : StorageOwner{};
 	if (arrayOwner.receiver) m_observed.try_emplace(arrayOwner.receiver);
@@ -628,20 +704,22 @@ Values LifetimeChecker::call (const CallSite &node, const ExpressionInfo &info, 
 		case ListOperation::Foreach:
 			break;
 		}
-	} else if (info.argumentContract || info.callsLocal) {
-		unknownEffect(path, !b_simpleNew);
+	} else if (!b_simpleNew && (info.argumentContract || info.callsLocal)) {
+		unknownEffect(path);
 	}
 	Values v_result = typedValues(info);
 	if (cc_new && !v_result.empty() && v_result.front().identity) {
 		const ResolvedType &rt_host = info.types.front();
-		if (olm_list.owner) path.objects[v_result.front().identity].allocation = rt_host.declaration;
+		path.objects[v_result.front().identity].allocation = rt_host.declaration;
 		if (b_preservesNew) {
 			if (olm_list.owner == rt_host.declaration && b_simpleNew && node.suppliedArguments.empty())
 				path.entries.try_emplace(v_result.front().identity);
-			const TypeDispatch *td_host = table(rt_host);
-			if (td_host && td_host->initialState) enter(path, v_result.front(), *td_host->initialState, rt_host);
 			ObjectFacts &of_new = path.objects[v_result.front().identity];
-			if (!td_host || !td_host->initialState || of_new.active) of_new.lifetime = Lifetime::Live;
+			of_new.lifetime     = Lifetime::Live;
+			if (const TypeDispatch *td_host = table(rt_host)) {
+				of_new.active.closed = true;
+				if (td_host->initialState) changeState(path, v_result.front(), *td_host->initialState, rt_host);
+			}
 		}
 	}
 	return v_result;
@@ -711,19 +789,21 @@ Branches LifetimeChecker::condition (const Expression &node, Path &path) {
 		access(h_receiver, path, tc_test->operand->getSpan(), b_self, rc_check.atAccess);
 		if (b_emit) it_info->second.receiverChecks.atAccess |= rc_check.atAccess;
 		if (!path.reachable) return {};
-		Branches                        br_paths{ .yes = path, .no = path };
-		const Symbol                   *sym_target = it_info->second.symbol;
-		const std::optional<Activation> active     = object(h_receiver.identity, path).active;
-		if (active && a_analyzer.program.stateIdentity(active->selection) == a_analyzer.program.stateIdentity(sym_target))
+		Branches         br_paths{ .yes = path, .no = path };
+		const Symbol    *sym_target = it_info->second.symbol;
+		const Symbol    *identity   = a_analyzer.program.stateIdentity(sym_target);
+		const Membership fact       = object(h_receiver.identity, path).active.membership(identity);
+		const auto      *active     = std::get_if<Activation>(&fact);
+		if (active && (!active->directOnly || b_self))
 			br_paths.no.reset();
-		else if (active)
+		else if (std::holds_alternative<Inactive>(fact))
 			br_paths.yes.reset();
 		if (h_receiver.identity && br_paths.yes) {
 			const ResolvedType &rt_host = lb_job.state && b_self && lb_job.host ? *lb_job.host :
 			                                                                      bf_facts.expressions.at(tc_test->operand.get()).types.front();
-			br_paths.yes->objects[h_receiver.identity].active =
-			        Activation{ .selection = sym_target, .host = rt_host, .directOnly = b_self && (!active || active->directOnly) };
+			br_paths.yes->objects[h_receiver.identity].active.set(identity, Activation{ .selection = sym_target, .host = rt_host });
 		}
+		if (h_receiver.identity && br_paths.no) br_paths.no->objects[h_receiver.identity].active.set(identity, Inactive{});
 		return br_paths;
 	}
 	expression(node, path);
@@ -925,10 +1005,10 @@ Values LifetimeChecker::expression (const Expression &node, Path &path) {
 		} else if (ei_info.symbol && (ei_info.symbol->kind == SymbolKind::State || ei_info.symbol->kind == SymbolKind::StateAttachment)) {
 			access(h_value, path, ce_cast->operand->getSpan(), false, rc_checks.atAccess);
 			if (path.reachable)
-				enter(path, h_value, *ei_info.symbol,
-				      lb_job.state && bf_facts.isDirectReceiver(*ce_cast->operand) ?
-				              *lb_job.host :
-				              bf_facts.expressions.at(ce_cast->operand.get()).types.front());
+				changeState(path, h_value, *ei_info.symbol,
+				            lb_job.state && bf_facts.isDirectReceiver(*ce_cast->operand) ?
+				                    *lb_job.host :
+				                    bf_facts.expressions.at(ce_cast->operand.get()).types.front());
 		} else if (!ei_info.types.empty())
 			v_result.push_back(h_value);
 	} else if (const auto *st_enter = dynamic_cast<const StateTransitionExpression *>(&node)) {
@@ -936,9 +1016,11 @@ Values LifetimeChecker::expression (const Expression &node, Path &path) {
 		if (st_enter->payload) expression(*st_enter->payload, path);
 		access(h_value, path, st_enter->receiver->getSpan(), false, rc_checks.atAccess);
 		if (path.reachable && ei_info.symbol)
-			enter(path, h_value, *ei_info.symbol,
-			      lb_job.state && bf_facts.isDirectReceiver(*st_enter->receiver) ? *lb_job.host :
-			                                                                       bf_facts.expressions.at(st_enter->receiver.get()).types.front());
+			changeState(path, h_value, *ei_info.symbol,
+			            lb_job.state && bf_facts.isDirectReceiver(*st_enter->receiver) ?
+			                    *lb_job.host :
+			                    bf_facts.expressions.at(st_enter->receiver.get()).types.front(),
+			            st_enter->leavesState());
 	} else if (const auto *be_op = dynamic_cast<const BinaryExpression *>(&node)) {
 		binary(*be_op, ei_info, path, rc_checks);
 	} else if (const auto *ue_op = dynamic_cast<const UnaryExpression *>(&node)) {
@@ -1295,9 +1377,10 @@ void LifetimeChecker::check () {
 				if (const TypeDispatch *td_host = table(*lb_job.host)) {
 					const auto it_entry = td_host->states.find(lb_job.state->name.getNameKey());
 					if (it_entry != td_host->states.end() && it_entry->second.definition == lb_job.state)
-						of_self.active = Activation{ .selection  = it_entry->second.selection,
-							                     .host       = *lb_job.host,
-							                     .directOnly = sym_context.kind != SymbolKind::StateInitializer };
+						of_self.active.set(a_analyzer.program.stateIdentity(it_entry->second.selection),
+						                   Activation{ .selection  = it_entry->second.selection,
+						                               .host       = *lb_job.host,
+						                               .directOnly = sym_context.kind != SymbolKind::StateInitializer });
 				}
 			}
 		}

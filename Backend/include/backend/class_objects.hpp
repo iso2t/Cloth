@@ -32,8 +32,10 @@ enum class ObjectOperation {
 	SetCleanup,
 	Configure,
 	Method,
+	NumberStateMethod,
 	BeginInitial,
-	State,
+	HasState,
+	Leave,
 	Enter,
 	Payload
 };

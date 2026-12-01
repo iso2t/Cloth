@@ -428,8 +428,7 @@ void Analyzer::buildStates (const ResolvedType &receiver, TypeDispatch &table) c
 			table.stateMethods.push_back({ .contract = mr_contract, .implementations = {} });
 		}
 	}
-	const std::size_t st_inheritedStates = table.states.size();
-	const Symbol     *sym_initial        = nullptr;
+	const Symbol *sym_localDefault = nullptr;
 	for (const ClassMember &cm_member : asClass(&sym_host)->members) {
 		const StateClassMemberPtr       *sc_member = std::get_if<StateClassMemberPtr>(&cm_member.value);
 		const StateSelectionDeclaration *ss_state  = sc_member ? dynamic_cast<const StateSelectionDeclaration *>(sc_member->get()) : nullptr;
@@ -446,10 +445,10 @@ void Analyzer::buildStates (const ResolvedType &receiver, TypeDispatch &table) c
 			fail(Code::InvalidStateDeclaration, sym_selection.name.getSpan(), "State is already supported on this host",
 			     &it_state.first->second.selection->name);
 		if (ss_state->initial) {
-			if (sym_initial)
+			if (sym_localDefault)
 				fail(Code::InvalidStateDeclaration, ss_state->initial->keyword.getSpan(), "A class can select only one initial state",
-				     &stateSelection(*sym_initial)->initial->keyword);
-			table.initialState = sym_initial = &sym_selection;
+				     &stateSelection(*sym_localDefault)->initial->keyword);
+			table.initialState = sym_localDefault = &sym_selection;
 		}
 		for (const auto &val : sym_definition.members | std::views::values) {
 			for (const Symbol &sym_method : val) {
@@ -485,9 +484,6 @@ void Analyzer::buildStates (const ResolvedType &receiver, TypeDispatch &table) c
 			}
 		}
 	}
-	if (!sym_initial && table.states.size() != st_inheritedStates)
-		fail(Code::InvalidStateDeclaration, sym_host.name.getSpan(),
-		     std::format("Class '{}' must select an initial state with '{}'", sym_host.name.getLexeme(), toString(KDefault)));
 }
 
 bool Analyzer::hasStateName (const Symbol &context, const std::string_view name) const {

@@ -4,6 +4,7 @@ using cloth.lang.num.Number : NumberBounds;
 
 fn<bool> bounded(Number value) = value is Constrained;
 fn<bool> accepts(Number value, Number candidate) = value::accepts(candidate);
+fn<bool> acceptsBounds(Number value, Number candidate) = value::Constrained::accepts(candidate);
 fn<Number> forward(Number value) = value;
 fn<bool> maybeAccepts(Number? value) {
     if (value == null) return false;
@@ -28,6 +29,7 @@ typedef<class> Counter : Number {
     pub Counter(int tag) : () {}
     pub default state<void> Idle {}
     pub state Constrained;
+    pub state<void> Rejecting { pub mt<bool> accepts(Number candidate) = false; }
 }
 
 pub fn<int> main(string[] args) {
@@ -66,6 +68,11 @@ pub fn<int> main(string[] args) {
     NumberBounds bounds := {2, 8, false};
     counter -> Constrained(bounds);
     if (!bounded(counter) || !counter::accepts(7) || !accepts(counter, 2) || accepts(counter, 8)) return 15;
+    counter -> Rejecting;
+    if (args[0] == "ambiguous") return if (accepts(counter, 2)) 19 else 20;
+    if (!acceptsBounds(saved, 2) || !acceptsBounds(counter, 7) || counter::Rejecting::accepts(7)) return 21;
+    counter <- Constrained;
+    if (bounded(counter) || accepts(counter, 7)) return 22;
     counter::delete;
     return 42;
 }

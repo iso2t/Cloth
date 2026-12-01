@@ -250,8 +250,9 @@ and `linked lifetime tests <../../../Tests/Compiler/Driver/class-lifetime.test>`
 Method and state dispatch
 -------------------------
 
-The checked call records a static receiver, a contract, and any concrete
-method type arguments. Lowering assigns that combination a slot. As
+The checked call records a static receiver, a contract, any concrete
+method type arguments, and any state qualifier. Lowering assigns that
+combination a slot. As
 reachable bodies allocate classes or introduce more slots, the backend
 resolves each new class/slot pair against the frontend's ``TypeDispatch``.
 It visits concrete classes in order of first allocation during lowering
@@ -261,12 +262,15 @@ the constant tables in the same order. The call evaluates arguments and
 defaults using its static contract before looking up the implementation
 on the captured handle. See the `dispatch emitter <../../../Backend/src/backend/dispatch.cpp>`_.
 
-Each object records its concrete descriptor and active state. A state row
-contains the callable slots provided by that state. A separate state
+Each object records its concrete descriptor and an activation for each
+active state. A state row contains the callable slots provided by that
+state. The runtime scans active rows for a unique implementation. A
+qualified slot has entries only for its named state. A separate state
 definition attached to two hosts can require two bodies, each using its
-host's checked attachment facts. The runtime replaces the previous payload
-on transition and releases it on deletion. A running method holds a
-snapshot when another transition replaces that payload. See the
+host's checked attachment facts. Re-entry replaces one state's payload,
+leaving releases it, and deleting the object releases every remaining
+payload. A running method holds a snapshot of the payload it received.
+See the
 `object runtime <../../../Runtime/src/object.c>`_.
 
 Reference comparisons through a base class or interface use the checked

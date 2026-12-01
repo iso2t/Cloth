@@ -70,10 +70,14 @@ LLVMValueRef objectCall (LLVMBuilderRef builder, LLVMModuleRef module, ObjectOpe
 		return call("cloth_rt_object_configure", nothing, { handle, pointer });
 	case ObjectOperation::Method:
 		return call("cloth_rt_object_method", pointer, { handle, word, byte });
+	case ObjectOperation::NumberStateMethod:
+		return call("cloth_rt_number_state_method", pointer, { handle, word, byte, pointer, pointer });
 	case ObjectOperation::BeginInitial:
 		return call("cloth_rt_object_begin_initial", byte, { handle, pointer });
-	case ObjectOperation::State:
-		return call("cloth_rt_object_state", pointer, { handle, byte });
+	case ObjectOperation::HasState:
+		return call("cloth_rt_object_has_state", byte, { handle, pointer, byte });
+	case ObjectOperation::Leave:
+		return call("cloth_rt_object_leave", nothing, { handle, pointer });
 	case ObjectOperation::Enter:
 		return call("cloth_rt_object_enter", pointer, { handle, pointer, word, word, pointer });
 	case ObjectOperation::Payload:
