@@ -119,6 +119,18 @@ void BodyChecker::resolveNames (const Statement &node) {
 	if (const auto *bd_local = dynamic_cast<const BindingDeclaration *>(&node)) {
 		checkBindingName(bd_local->name);
 		if (bd_local->type) analyzer.useWidthAnnotation(*bd_local->type, context);
+		for (const BindingOption &option : bd_local->options) {
+			const TokenSpan key = TokenSpan::spanThrough(option.span, option.name.getSpan());
+			if (option.name.getNameKey() != "constraint")
+				fail(Code::UnknownBindingOption, key, std::format("Unknown binding option '{}{}'", toString(ODot), option.name.getLexeme()));
+			const BindingOption &first = bd_local->options.front();
+			if (&option != &first)
+				throw cde::ClothDiagnostic(
+				        Code::DuplicateBindingOption, "A binding can declare its constraint only once",
+				        { { .span = key, .text = "repeated here" },
+				          { .span = TokenSpan::spanThrough(first.span, first.name.getSpan()), .text = "first declared here" } });
+		}
+		if (!bd_local->options.empty()) resolveNames(*bd_local->options.front().value);
 		resolveNames(*bd_local->initializer);
 		bind(bd_local->name, {}, bd_local->isMutable, dynamic_cast<const FunctionBlockExpression *>(bd_local->initializer.get()) != nullptr);
 	} else if (const auto *bg_group = dynamic_cast<const BindingGroupDeclaration *>(&node)) {

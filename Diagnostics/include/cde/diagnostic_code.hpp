@@ -195,6 +195,10 @@ enum class DiagnosticCode : std::uint16_t {
 	InvalidCollectionOwnership       = 3138,
 	InvalidRangeValue                = 3139,
 	DuplicateDeclaration              = 3140,
+	UnknownBindingOption             = 3141,
+	DuplicateBindingOption           = 3142,
+	InvalidBindingConstraint         = 3143,
+	BindingConstraintViolation       = 3144,
 
 	UnsupportedTarget       = 4000,
 	ToolchainOptions        = 4001,

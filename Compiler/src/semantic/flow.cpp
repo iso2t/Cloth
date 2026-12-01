@@ -3,6 +3,8 @@
 // See Documentation/language/statements/ControlFlow.rst
 
 #include <algorithm>
+#include <bit>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
@@ -63,11 +65,20 @@ bool StoragePlace::covers (const StoragePlace &proof, bool descendantsOnly) cons
 	});
 }
 
+bool BodyChecker::FlowFact::operator==(const FlowFact &other) const {
+	if (type != other.type || nominalTests != other.nominalTests) return false;
+	const double *left = std::get_if<double>(&number), *right = std::get_if<double>(&other.number);
+	// Paths storing opposite signed zeros agree on membership but can yield different later arithmetic.
+	if (left && right) return std::bit_cast<std::uint64_t>(*left) == std::bit_cast<std::uint64_t>(*right);
+	return number == other.number;
+}
+
 void BodyChecker::intersect (Narrowing &facts, const Narrowing &other) {
 	for (auto it = facts.begin(); it != facts.end();) {
 		const auto peer = other.find(it->first);
 		if (const bool b_shape = it->first.fact == PlaceFact::CurrentShape || it->first.fact == PlaceFact::RetainedShape;
-		    peer == other.end() || (!b_shape && it->second.type != peer->second.type))
+		    peer == other.end() || (!b_shape && it->second.type != peer->second.type) ||
+		    (it->first.fact == PlaceFact::ConstrainedValue && it->second != peer->second))
 			it = facts.erase(it);
 		else {
 			if (b_shape) it->second.type = commonShape(it->second.type, peer->second.type);
@@ -99,6 +110,16 @@ void BodyChecker::mergeExits (Exits &target, const Exits &source) {
 }
 
 bool BodyChecker::statement (const Statement &node) {
+	// A nested statement consumes numeric proofs only when its own destination has a constraint.
+	struct CandidateScope {
+		bool &enabled;
+		bool  previous = std::exchange(enabled, false);
+
+		~CandidateScope () {
+			enabled = previous;
+		}
+	} const scope{ .enabled = b_constraintCandidate };
+
 	const Exits ex_incoming = std::exchange(fs_flow.exits, {});
 	const bool  b_normal    = checkStatement(node);
 	finishStatement(node, b_normal, ex_incoming);

@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+fn<int<12>> mutableInit(final int<12> input) {
+    int<12> value { .constraint = -2..4 } = input;
+    return value;
+}
+
+fn<unsigned int<12>> immutableInit(final unsigned int<12> input) {
+    unsigned int<12> value { .constraint = 2047..=3000 } := input;
+    return value;
+}
+
+fn<float> reassign(final float<64> input) {
+    float value { .constraint = -1.0..=1.0 } = 0.0;
+    value = input -> float;
+    return value;
+}
+
+fn<int> proven() {
+    int value { .constraint = 0..4 } = 1;
+    value = 2;
+    return value;
+}
+
+fn stopBeforeStore(final bool initializing) {
+    if (initializing) {
+        int value { .constraint = 0..4 } := exit(23);
+    }
+    int value { .constraint = 0..4 } = 0;
+    value = exit(24);
+}
+
+fn<float<64>> nan(final float<64> zero) = zero / zero;
+
+pub fn<int> main(string[] args) {
+    if (args[0] == "mutable") mutableInit(4);
+    if (args[0] == "immutable") immutableInit(2046);
+    if (args[0] == "assign") reassign(1.5);
+    if (args[0] == "nan") reassign(nan(0.0));
+    if (args[0] == "stop-init") stopBeforeStore(true);
+    if (args[0] == "stop-write") stopBeforeStore(false);
+
+    if (mutableInit(-2) != -2 || mutableInit(3) != 3) return 2;
+    if (immutableInit(2047) != 2047 || immutableInit(3000) != 3000) return 3;
+    if (reassign(-1.0) != -1.0 || reassign(1.00000001) != 1.0) return 4;
+    return if (proven() == 2) 42 else 5;
+}

@@ -38,7 +38,7 @@ struct ModuleFunctions {
 	ValueTypes                      valueTypes{ module, program };
 	EnumPayloads                    enumPayloads{ module, program, valueTypes };
 	ClassObjects                    objects{ module, program, valueTypes };
-	NativeDispatch                  dispatch{ module };
+	NativeDispatch                  dispatch{ module, program };
 	std::vector<FunctionBodyToEmit> pending = {};
 
 	const cloth::Symbol          *field (const cloth::Token *declaration) const;

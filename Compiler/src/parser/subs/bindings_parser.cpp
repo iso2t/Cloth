@@ -45,7 +45,7 @@ bool BindingsParser::startsBinding () const {
 			return true;
 		}
 		if (!p_parser.at(OComma, i_end)) {
-			return p_parser.at(OAssign, i_end) || p_parser.at(OFinalAssign, i_end);
+			return p_parser.at(OAssign, i_end) || p_parser.at(OFinalAssign, i_end) || (i_start == 0 && p_parser.at(OBraceOpen, i_end));
 		}
 		i_start      = i_end + 1;
 		opt_typedEnd = p_parser.p_typeParser.typedTargetEnd(i_start);
@@ -66,6 +66,26 @@ std::optional<TypeReference> BindingsParser::parseBindingType () const {
 	return std::nullopt;
 }
 
+std::vector<BindingOption> BindingsParser::parseOptions () const {
+	return p_parser.p_delimitedParser.braces([this] {
+		std::vector<BindingOption> options;
+		while (true) {
+			const Token start = p_parser.peek();
+			if (start.getType() == TokenType::Identifier) throw cde::SyntaxErrors::missingBindingOptionDot(start);
+			p_parser.expect(ODot);
+			const Token name = p_parser.expect(TokenType::Identifier, "a binding option name");
+			p_parser.expect(OAssign);
+			ExpressionPtr   value = p_parser.parseBindingOptionValue();
+			const TokenSpan span  = TokenSpan::spanThrough(start.getSpan(), p_parser.previous().getSpan());
+			options.push_back({ .name = name, .value = std::move(value), .span = span });
+			if (p_parser.at(OBraceClose)) return options;
+			if (p_parser.peek().getSpan().startLine <= span.endLine)
+				throw cde::SyntaxErrors::expected(std::format("a newline between binding options or '{}'", toString(OBraceClose)),
+				                                  p_parser.peek());
+		}
+	});
+}
+
 std::vector<StatementPtr> BindingsParser::parseBindings (bool allowWhileTrailer) const {
 	const Token                t_start = p_parser.peek();
 	std::vector<TypeReference> v_types;
@@ -82,6 +102,10 @@ std::vector<StatementPtr> BindingsParser::parseBindings (bool allowWhileTrailer)
 		}
 		v_targets.push_back(p_parser.parseReceivingTarget());
 	}
+
+	const bool                 singleNamed = v_targets.size() == 1 && std::holds_alternative<ReceivingTarget::Named>(v_targets.front().value);
+	std::vector<BindingOption> options;
+	if (singleNamed && p_parser.at(OBraceOpen)) options = parseOptions();
 
 	const Token        t_assignment = p_parser.peek();
 	const std::string &s_assignment = t_assignment.getLexeme();
@@ -108,7 +132,7 @@ std::vector<StatementPtr> BindingsParser::parseBindings (bool allowWhileTrailer)
 		ep_braced = fn_braces(v_targets.front().getToken());
 	}
 	const bool b_functionBlock = dynamic_cast<const FunctionBlockExpression *>(ep_braced.get()) != nullptr;
-	if (b_functionBlock && v_types.size() <= 1 &&
+	if (b_functionBlock && v_targets.size() > 1 && v_types.size() <= 1 &&
 	    std::ranges::all_of(v_targets, [] (const ReceivingTarget &target) { return std::holds_alternative<ReceivingTarget::Named>(target.value); })) {
 		std::vector<StatementPtr> v_bindings;
 		v_bindings.reserve(v_targets.size());
@@ -138,9 +162,9 @@ std::vector<StatementPtr> BindingsParser::parseBindings (bool allowWhileTrailer)
 	}
 
 	const TokenSpan ts_span = TokenSpan::spanThrough(t_start.getSpan(), p_parser.previousStatementEnd());
-	if (v_targets.size() == 1 && std::holds_alternative<ReceivingTarget::Named>(v_targets.front().value) && v_types.size() <= 1) {
+	if (singleNamed) {
 		return { std::make_shared<BindingDeclaration>(std::move(opt_type), v_targets.front().getToken(), std::move(ep_initializer), b_isMutable,
-			                                      ts_span) };
+			                                      ts_span, std::move(options)) };
 	}
 	return { std::make_shared<BindingGroupDeclaration>(std::move(v_types), std::move(v_targets), std::move(ep_initializer), b_isMutable, ts_span) };
 }

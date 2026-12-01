@@ -38,7 +38,7 @@ LLVMValueRef methodArray (LLVMModuleRef module, LLVMTypeRef pointer, std::vector
 }
 }
 
-NativeDispatch::NativeDispatch (LLVMModuleRef module) : mod_module(module) {
+NativeDispatch::NativeDispatch (LLVMModuleRef module, const cloth::CheckedProgram &program) : mod_module(module), cp_program(program) {
 }
 
 void NativeDispatch::declareTable (ClassStorage &owner, const cloth::TypeDispatch &checked) {
@@ -53,10 +53,11 @@ void NativeDispatch::declareTable (ClassStorage &owner, const cloth::TypeDispatc
 }
 
 LLVMValueRef NativeDispatch::stateTag (const cloth::Symbol &selection) {
-	if (const auto found = m_stateTags.find(&selection); found != m_stateTags.end()) return found->second;
+	const cloth::Symbol *identity = cp_program.stateIdentity(&selection);
+	if (const auto found = m_stateTags.find(identity); found != m_stateTags.end()) return found->second;
 	const LLVMTypeRef  byte = LLVMInt8TypeInContext(LLVMGetModuleContext(mod_module));
 	const LLVMValueRef tag  = constant(mod_module, byte, "cloth.state.tag", LLVMConstNull(byte));
-	m_stateTags.emplace(&selection, tag);
+	m_stateTags.emplace(identity, tag);
 	return tag;
 }
 

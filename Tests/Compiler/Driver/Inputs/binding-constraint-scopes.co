@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+fn<bool> copied(final int input, final int replacement) {
+    int source { .constraint = 0..=8 } = input;
+    int narrow { .constraint = 0..=2 } = source;
+    int wide { .constraint = 0..=5 } = narrow;
+    int plain = narrow;
+    plain = 8;
+    wide = 5;
+    narrow = replacement;
+    return source == input && narrow == replacement && wide == 5 && plain == 8;
+}
+
+fn<bool> shadowed(final int inner, final int outer) {
+    int value { .constraint = 0..=2 } = 1;
+    if (true) {
+        int value { .constraint = 7..=8 } = 7;
+        value = inner;
+        if (value != inner) return false;
+    }
+    value = outer;
+    return value == outer;
+}
+
+fn<T> belowMax<T: Number>(final T initial, final T input) {
+    T value { .constraint = T::min..T::max } = initial;
+    value = input;
+    return value;
+}
+
+fn<int> tag(final int<12> value) = 1;
+fn<int> tag(final unsigned int<12> value) = 2;
+fn<int> tag(final int<16> value) = 3;
+
+pub fn<int> main(string[] args) {
+    string mode := args[0];
+    if (mode == "copy-init") copied(3, 1);
+    if (mode == "copy-write") copied(1, 3);
+    if (mode == "inner") shadowed(2, 2);
+    if (mode == "outer") shadowed(8, 8);
+    if (mode == "generic8") belowMax<int<8>>(0, 127);
+    if (mode == "generic16") belowMax<int<16>>(0, 32767);
+
+    if (!copied(2, 1) || !shadowed(8, 2)) return 2;
+    if (belowMax<int<8>>(0, 126) != 126 || belowMax<int<16>>(0, 127) != 127 || belowMax<int<16>>(0, 32766) != 32766) return 3;
+    int<12> signedValue { .constraint = 0..=2 } := 1;
+    unsigned int<12> unsignedValue { .constraint = 0..=2 } := 1;
+    int<16> widerValue { .constraint = 0..=2 } := 1;
+    return if (tag(signedValue) == 1 && tag(unsignedValue) == 2 && tag(widerValue) == 3) 42 else 4;
+}

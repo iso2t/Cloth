@@ -49,6 +49,11 @@ class's choice. A default state with a payload needs an initial value.
 To start the meter with a reading of 1, move ``default`` from ``Idle``
 to the attachment and write ``pub default(1) state Loaded;``.
 
+On a primitive numeric local, a ``.constraint`` block activates the
+standard ``Constrained`` state for ``Number`` and makes ``::accepts``
+available. See `Querying the Constrained state
+<../statements/Bindings.rst#querying-the-constrained-state>`_.
+
 Transitions and payloads
 ------------------------
 

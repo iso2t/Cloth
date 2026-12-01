@@ -22,6 +22,8 @@ enum class ObjectOperation {
 	Delete,
 	Is,
 	NumberBox,
+	NumberConstrain,
+	NumberOrdered,
 	NumberIs,
 	NumberEqual,
 	Acquire,

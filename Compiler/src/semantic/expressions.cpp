@@ -242,6 +242,10 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 		if (binding->deferred && *binding->type == ResolvedType(KVoid)) return { .types = {}, .binding = binding->name };
 		ExpressionInfo ei_read{ .types = { *binding->type }, .symbol = nullptr, .binding = binding->name };
 		narrowRead(ei_read, { .root = binding->name });
+		if (b_constraintCandidate && use == NameUse::Value) {
+			const auto it = fs_flow.narrowed.find({ .root = binding->name, .fact = PlaceFact::ConstrainedValue });
+			if (it != fs_flow.narrowed.end()) ei_read.numericConstant = it->second.number;
+		}
 		const auto it_metadata = fs_flow.narrowed.find({ .root = binding->name, .path = {}, .fact = PlaceFact::RepresentedType });
 		// Flow-derived metadata is checked on the selected path after overload resolution.
 		if (record && it_metadata != fs_flow.narrowed.end()) ei_read.representedType = it_metadata->second.type;
@@ -412,7 +416,10 @@ std::optional<Candidate> BodyChecker::stateTarget (const ResolvedType &receiver,
 	const bool               b_attachedSelf = rt_attachment && isSelfReference(operand);
 	const ResolvedType       host           = b_attachedSelf ? *rt_attachment : receiver.nullable() ? receiver.element() : receiver;
 	std::optional<Candidate> opt_state;
-	if (host.suffixes.empty() && asClass(host.declaration)) {
+	if (analyzer.program.numberConstraintState && (analyzer.numeric(host) || analyzer.program.isNumber(host)) &&
+	    analyzer.lookupFileState(context, name.getNameKey()) == analyzer.program.numberConstraintState) {
+		opt_state = Candidate{ .symbol = analyzer.program.numberConstraintState };
+	} else if (host.suffixes.empty() && asClass(host.declaration)) {
 		const TypeDispatch &td_table = analyzer.dispatchFor(host);
 		const auto          it_state = td_table.states.find(name.getNameKey());
 		if (it_state != td_table.states.end())
@@ -452,6 +459,8 @@ bool BodyChecker::statePayload (const ExpressionPtr &payload, const ResolvedType
 }
 
 ExpressionInfo BodyChecker::transition (const Candidate &state, const ExpressionPtr &payload, const TokenSpan &span) {
+	if (state.symbol == analyzer.program.numberConstraintState)
+		fail(Code::InvalidStateTarget, span, "Declare .constraint on the numeric binding to activate this state");
 	const ResolvedType required = analyzer.substitute(*analyzer.declarations.at(state.symbol).value, state.arguments);
 	const bool         b_normal = statePayload(payload, required, span, state.symbol->name);
 	invalidateShared();
@@ -1574,8 +1583,18 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 			     &pd_default->name);
 		if (opt_receiver->nullable()) fail(Code::NullablePayloadAccess, n->name.getSpan(), "A state call requires a non-null receiver");
 		const ResolvedType          &rt_host   = rt_attachment && isSelfReference(*n->receiver) ? *rt_attachment : *opt_receiver;
-		const std::vector<Candidate> v_methods = analyzer.members(rt_host, n->name.getNameKey(), SymbolKind::StateMethodContract);
+		const bool                   scalarState = analyzer.program.numberConstraintState && analyzer.numeric(rt_host);
+		std::vector<Candidate>       v_methods   = analyzer.members(scalarState ? analyzer.ownerType(*analyzer.program.numberInterface) : rt_host,
+		                                                            n->name.getNameKey(), SymbolKind::StateMethodContract);
 		if (v_methods.empty()) fail(Code::InvalidStateTarget, n->name.getSpan(), "Unknown state method '" + n->name.getLexeme() + "'");
+		if (scalarState) {
+			const auto    *name    = dynamic_cast<const NameExpression *>(n->receiver.get());
+			const Binding *binding = name ? local(name->name.getNameKey()) : nullptr;
+			if (!rt_host.dependent() && (!binding || !binding->constrained))
+				fail(Code::InvalidStateDispatch, n->name.getSpan(), "This numeric binding has no active Constrained state");
+			if (!rt_host.dependent())
+				for (Candidate &method : v_methods) method.numericLiteralContext = rt_host;
+		}
 		return invoke(n->name, node.getSpan(), n->suppliedArguments, v_methods, n->typeArguments ? &*n->typeArguments : nullptr, nullptr, nullptr,
 		              expected);
 	}

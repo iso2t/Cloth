@@ -83,6 +83,7 @@ constexpr IntrinsicSpec INTRINSICS[] = {
 	{ .id = "math.tan", .operation = LibraryIntrinsic::MathTan, .site = MATH },
 	{ .id = "math.atan2", .operation = LibraryIntrinsic::MathAtan2, .site = MATH },
 	{ .id = "numeric.error", .operation = LibraryIntrinsic::NumericError, .site = NUMERIC },
+	{ .id = "numeric.ordered", .operation = LibraryIntrinsic::NumericOrdered, .site = NUMERIC },
 	{ .id = "text.utf8.decode", .operation = LibraryIntrinsic::DecodeUtf8, .site = UTF8 },
 	{ .id = "io.path.directory_status", .operation = LibraryIntrinsic::PathDirectoryStatus, .site = PATH_IO },
 	{ .id = "io.path.read_directory", .operation = LibraryIntrinsic::PathReadDirectory, .site = PATH_IO },
@@ -314,6 +315,11 @@ void Analyzer::checkIntrinsicSignature (const Symbol &symbol, LibraryIntrinsic o
 		v_results = { f64 };
 		break;
 	}
+	case LibraryIntrinsic::NumericOrdered:
+		if (!program.numberInterface) invalidIntrinsic(ib_body, "requires the standard Number interface");
+		v_parameters = { ownerType(*program.numberInterface), ownerType(*program.numberInterface), ResolvedType(KBoolean) };
+		v_results    = { ResolvedType(KBoolean) };
+		break;
 	case LibraryIntrinsic::ConsoleWrite:
 	case LibraryIntrinsic::ConsoleWriteError:
 	case LibraryIntrinsic::NumericError:

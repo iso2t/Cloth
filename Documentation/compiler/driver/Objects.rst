@@ -162,12 +162,17 @@ operator body. See `generic types and functions <../../language/types/Generics.r
 A function can also return a concrete numeric value as ``Number``. Passing that
 value to a ``Number`` parameter preserves its concrete type for ``is`` checks.
 Two boxed primitives compare equal when their concrete types match and their
-values compare equal under that type's ``==`` operator.
-The native representation stores a signed 32-bit ``int`` directly in the
-interface handle. For other primitive numeric types the runtime shares one
-immutable box per distinct type and bit pattern until the process exits.
-A class that implements ``Number`` uses its existing object handle. See the
-`boxing example <../../../Tests/Compiler/Driver/Inputs/boxed-number.co>`_.
+values compare equal under that type's ``==`` operator, even if their bounds
+differ.
+
+A plain signed 32-bit ``int`` fits directly in the interface handle. For
+other plain primitive numbers the runtime shares one immutable box per
+distinct type and bit pattern until the process exits. Boxing a constrained
+local preserves a snapshot of its value and bounds. A class that implements
+``Number`` uses its existing object handle. See the `boxing example
+<../../../Tests/Compiler/Driver/Inputs/boxed-number.co>`_ and
+`Querying the Constrained state
+<../../language/statements/Bindings.rst#querying-the-constrained-state>`_.
 
 For a virtual or interface call, the receiver's concrete class supplies
 the implementation. The type at the call site supplies the argument
@@ -413,9 +418,10 @@ C compiler's link command. For the effects of printing and exiting, see
   process exits. See `Ending the process
   <../../language/expressions/Builtins.rst#ending-the-process>`_ for the byte
   and newline behavior.
-* Integer division and remainder checks, negative integer exponent checks,
-  float-to-integer conversion checks, floating-point range endpoint checks,
-  array bounds checks, range steps that can stall, and ambiguous reference equality use
+* Numeric binding constraints, integer division and remainder checks, negative
+  integer exponent checks, float-to-integer conversion checks, floating-point
+  range endpoint checks, array bounds checks, range steps that can stall,
+  and ambiguous reference equality use
   `Runtime/src/errors.c <../../../Runtime/src/errors.c>`_.
 * Growable arrays use `Runtime/src/array.c <../../../Runtime/src/array.c>`_
   for allocation, copying, and release, and `Runtime/src/errors.c

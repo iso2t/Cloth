@@ -38,7 +38,7 @@ struct ClassDispatchTable {
 
 class NativeDispatch {
     public:
-	explicit NativeDispatch (LLVMModuleRef module);
+	NativeDispatch (LLVMModuleRef module, const cloth::CheckedProgram &program);
 
 	void         declareTable (ClassStorage &owner, const cloth::TypeDispatch &checked);
 	LLVMValueRef method (LLVMBuilderRef builder, const cloth::CallDispatch &call, const cloth::ResultTypes &arguments, LLVMValueRef self, bool directSelf);
@@ -54,6 +54,7 @@ class NativeDispatch {
 	LLVMValueRef                                      lookup (LLVMBuilderRef builder, const DispatchSlot &request, LLVMValueRef self, bool directSelf);
 	LLVMValueRef                                      comparisonBody (ModuleFunctions &functions, const cloth::TypeDispatch &checked, cloth::Operator op);
 	LLVMModuleRef                                     mod_module;
+	const cloth::CheckedProgram                      &cp_program;
 	std::vector<DispatchSlot>                         v_slots;
 	// First use during lowering fixes the emission order of methods and descriptor globals.
 	std::vector<ClassDispatchTable>                   v_tables;

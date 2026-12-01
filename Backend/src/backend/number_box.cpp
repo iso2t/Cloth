@@ -18,26 +18,28 @@ LLVMValueRef ClassObjects::numberType (const cloth::ResolvedType &primitive, con
 	if (const auto found = m_numberTypes.find(primitive); found != m_numberTypes.end()) return found->second;
 	const LLVMContextRef context = LLVMGetModuleContext(mod_module);
 	const LLVMTypeRef    pointer = LLVMPointerTypeInContext(context, 0), word = LLVMIntPtrTypeInContext(context, LLVMGetModuleDataLayout(mod_module));
-	LLVMValueRef         equal = LLVMConstNull(pointer);
-	if (primitive.floating()) {
+	const auto           comparison = [&] (cloth::Operator op, const char *name) {
 		LLVMTypeRef       parameters[] = { pointer, pointer };
 		const LLVMTypeRef signature    = LLVMFunctionType(LLVMInt8TypeInContext(context), parameters, 2, false);
-		equal                          = LLVMAddFunction(mod_module, "cloth.number.equal", signature);
-		LLVMSetLinkage(equal, LLVMInternalLinkage);
+		const LLVMValueRef function     = LLVMAddFunction(mod_module, name, signature);
+		LLVMSetLinkage(function, LLVMInternalLinkage);
 		const std::unique_ptr<LLVMOpaqueBuilder, decltype(&LLVMDisposeBuilder)> builder(LLVMCreateBuilderInContext(context), LLVMDisposeBuilder);
-		LLVMPositionBuilderAtEnd(builder.get(), LLVMAppendBasicBlockInContext(context, equal, "entry"));
+		LLVMPositionBuilderAtEnd(builder.get(), LLVMAppendBasicBlockInContext(context, function, "entry"));
 		const ScalarLowering scalars(mod_module, builder.get(), cp_program.layout);
 		const auto           load = [&] (unsigned index) {
-			const LLVMValueRef value = LLVMBuildLoad2(builder.get(), scalars.type(primitive), LLVMGetParam(equal, index), "");
+			const LLVMValueRef value = LLVMBuildLoad2(builder.get(), scalars.type(primitive), LLVMGetParam(function, index), "");
 			LLVMSetAlignment(value, 1);
 			return value;
 		};
-		LLVMBuildRet(builder.get(), scalars.binary(cloth::OEqual, load(0), load(1), primitive));
-	}
-	// Match ClothNumberType in the runtime. The same null-terminated views are used by class type tests.
+		LLVMBuildRet(builder.get(), scalars.binary(op, load(0), load(1), primitive));
+		return function;
+	};
+	// ClothOrderedNumberType keeps the original numeric descriptor as its first field.
+	const LLVMValueRef equal      = primitive.floating() ? comparison(cloth::OEqual, "cloth.number.equal") : LLVMConstNull(pointer);
 	LLVMValueRef       views[]    = { typeTag(primitive), typeTag(number), LLVMConstNull(pointer) };
 	LLVMValueRef       fields[]   = { LLVMConstArray2(pointer, views, 3), LLVMConstInt(word, (bits + 7) / 8, false), equal };
-	const LLVMValueRef descriptor = LLVMConstStructInContext(context, fields, 3, false);
+	LLVMValueRef       ordered[]  = { LLVMConstStructInContext(context, fields, 3, false), comparison(cloth::OLess, "cloth.number.less") };
+	const LLVMValueRef descriptor = LLVMConstStructInContext(context, ordered, 2, false);
 	const LLVMValueRef global     = LLVMAddGlobal(mod_module, LLVMTypeOf(descriptor), "cloth.number.type");
 	LLVMSetInitializer(global, descriptor);
 	LLVMSetGlobalConstant(global, true);

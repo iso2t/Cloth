@@ -577,7 +577,10 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 			     .rank                = MatchRank::Exact,
 			     .resultUsesDefault   = resultUsesDefault };
 		for (std::size_t i = 0; i < arguments.size(); ++i) {
-			const ResolvedType parameter = analyzer.substitute(info.parameters[match.placement.destinations[i]], substitutions);
+			ResolvedType parameter = analyzer.substitute(info.parameters[match.placement.destinations[i]], substitutions);
+			if (candidate.numericLiteralContext && analyzer.program.isNumber(parameter) &&
+			    elementEvidence(*arguments[i].expression) == ElementEvidence::Literal)
+				parameter = *candidate.numericLiteralContext;
 			match.parameters.push_back(parameter);
 			const std::optional<ExpressionInfo> &opt_result = v_probes[i].result;
 			if (opt_result && opt_result->fallsThrough) {

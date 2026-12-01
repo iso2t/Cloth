@@ -210,6 +210,16 @@ const TypeDispatch &Analyzer::dispatchFor (const ResolvedType &receiver) const {
 	if (asInterface(receiver.declaration)) td_table.interfaces.push_back(receiver);
 	buildMethods(receiver, td_table);
 	if (asClass(receiver.declaration)) buildStates(receiver, td_table);
+	if (program.isNumber(receiver) && program.numberConstraintState) {
+		const Symbol &state = *program.numberConstraintState;
+		td_table.states.emplace(state.name.getNameKey(), StateSelection{ &state, &state, receiver, *declarations.at(&state).value });
+		for (const auto &group : state.members | std::views::values)
+			for (const Symbol &member : group)
+				if (member.kind == SymbolKind::Method) {
+					const MethodRef body{ .symbol = &member, .owner = receiver };
+					td_table.stateMethods.push_back({ .contract = body, .implementations = { { &state, body } } });
+				}
+	}
 	return m_dispatch.emplace(receiver, std::move(td_table)).first->second;
 }
 

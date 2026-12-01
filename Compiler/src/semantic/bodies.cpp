@@ -3,6 +3,7 @@
 // See Documentation/language/statements/Bindings.rst
 
 #include <algorithm>
+#include <compare>
 #include <cstddef>
 #include <format>
 #include <functional>
@@ -23,6 +24,7 @@
 #include <ast/expr/class_expression.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
+#include <ast/expr/provider_expressions.hpp>
 #include <ast/expr/struct_expressions.hpp>
 #include <ast/stmt/loop_control.hpp>
 #include <ast/stmt/statement.hpp>
@@ -34,6 +36,12 @@
 #include <token/token.hpp>
 
 namespace cloth::semantic {
+namespace {
+std::partial_ordering compareNumbers (const NumericConstant &left, const NumericConstant &right) {
+	if (const auto *integer = std::get_if<IntegerConstant>(&left)) return compareIntegers(*integer, std::get<IntegerConstant>(right)) <=> 0;
+	return std::get<double>(left) <=> std::get<double>(right);
+}
+}
 
 BodyChecker::BodyChecker (Analyzer &analyzer, const Symbol &context, BodyFacts &facts, const Substitutions &arguments, DeclarationInfo &signature,
                           const ResolvedType *attachment, const unsigned operatorWidth) :
@@ -84,6 +92,103 @@ void duplicateBinding (const Token &name, const Token &previous) {
 
 void BodyChecker::checkBindingName (const Token &name) const {
 	if (const auto it_bound = scopes.back().find(name.getNameKey()); it_bound != scopes.back().end()) duplicateBinding(name, *it_bound->second.name);
+}
+
+void BodyChecker::collectConstraintOperands (const Expression &operand, std::vector<const Expression *> &constants, bool &dependent) const {
+	constants.push_back(&operand);
+	if (const auto *unary = dynamic_cast<const UnaryExpression *>(&operand)) {
+		collectConstraintOperands(*unary->operand, constants, dependent);
+	} else if (const auto *binary = dynamic_cast<const BinaryExpression *>(&operand)) {
+		collectConstraintOperands(*binary->left, constants, dependent);
+		collectConstraintOperands(*binary->right, constants, dependent);
+	} else if (const auto *cast = dynamic_cast<const CastExpression *>(&operand)) {
+		dependent |= bodyType(cast->target).dependent();
+		collectConstraintOperands(*cast->operand, constants, dependent);
+	} else if (const auto *provider = dynamic_cast<const ProviderAccessExpression *>(&operand)) {
+		// Built-in metadata can describe a type or stored local without reading a runtime value.
+		if (const std::optional<ResolvedType> type = receiverType(*provider->receiver)) {
+			dependent |= type->dependent();
+			return;
+		}
+		if (const auto *name = dynamic_cast<const NameExpression *>(provider->receiver.get())) {
+			const Binding *binding = local(name->name.getNameKey());
+			if (binding && !binding->deferred && binding->type) {
+				dependent |= binding->type->dependent();
+				return;
+			}
+		}
+		collectConstraintOperands(*provider->receiver, constants, dependent);
+	} else if (!dynamic_cast<const NumberLiteral *>(&operand) && !dynamic_cast<const BooleanLiteral *>(&operand))
+		fail(Code::InvalidBindingConstraint, operand.getSpan(), "A constraint endpoint must be a compile-time numeric constant");
+}
+
+void BodyChecker::checkBindingConstraint (const BindingDeclaration &declaration, const std::optional<ResolvedType> &type) {
+	const BindingOption &option = declaration.options.front();
+	if (!type || !analyzer.numeric(*type) || dynamic_cast<const FunctionBlockExpression *>(declaration.initializer.get()))
+		fail(Code::InvalidBindingConstraint, option.span,
+		     "A constraint requires an explicitly typed, non-null scalar numeric local with an eager initializer", &declaration.name);
+	const auto *range = dynamic_cast<const BinaryExpression *>(option.value.get());
+	if (!range || (range->op.getOperator() != ORange && range->op.getOperator() != ORangeInclusive))
+		fail(Code::InvalidBindingConstraint, option.value->getSpan(),
+		     std::format("A constraint requires an inline range using '{}' or '{}'", toString(ORange), toString(ORangeInclusive)));
+
+	std::vector<const Expression *> constants;
+	bool                            dependent = type->dependent();
+	collectConstraintOperands(*range->left, constants, dependent);
+	collectConstraintOperands(*range->right, constants, dependent);
+	// The same declaration can have different bounds in each concrete instance.
+	if (dependent) return;
+
+	// Bounds describe storage. Checking them must not change the flow state leading into the initializer.
+	BodyChecker     bounds = *this;
+	ExpressionFacts scratch;
+	bounds.we_capture          = nullptr;
+	bounds.ef_probeConstants   = &scratch;
+	bounds.b_inferenceDefaults = false;
+	ExpressionFacts &facts     = record ? bf_facts.expressions : scratch;
+	facts.insert_or_assign(range, bounds.rangeValue(*range, &*type, Code::InvalidBindingConstraint));
+	for (const Expression *operand : constants) {
+		const auto it = facts.find(operand);
+		if (it == facts.end() || std::holds_alternative<std::monostate>(it->second.numericConstant))
+			fail(Code::InvalidBindingConstraint, operand->getSpan(), "A constraint endpoint must be a compile-time numeric constant");
+	}
+	const auto endpoint = [&] (const Expression &operand) -> const NumericConstant & {
+		const NumericConstant &value = facts.at(&operand).numericConstant;
+		if (const auto *integer = std::get_if<IntegerConstant>(&value);
+		    integer && (compareIntegers(*integer, std::get<IntegerConstant>(numericLimit(*type, analyzer.program.layout, false))) < 0 ||
+		                compareIntegers(*integer, std::get<IntegerConstant>(numericLimit(*type, analyzer.program.layout, true))) > 0))
+			fail(Code::IntegerRange, operand.getSpan(), "Constraint endpoint is outside " + type->spelling());
+		return value;
+	};
+	const NumericConstant      &lower = endpoint(*range->left), &upper = endpoint(*range->right);
+	const bool                  inclusive = range->op.getOperator() == ORangeInclusive;
+	const std::partial_ordering order     = compareNumbers(lower, upper);
+	if (order > 0 || (!inclusive && order == 0))
+		fail(Code::InvalidBindingConstraint, range->getSpan(),
+		     inclusive ? "The lower constraint bound must be at most the upper bound" :
+		                 "The lower constraint bound must be less than the exclusive upper bound");
+	if (record)
+		bf_facts.bindingConstraints.insert_or_assign(
+		        &declaration.name, BindingConstraint{ .lower = lower, .upper = upper, .upperInclusive = inclusive, .span = option.span });
+}
+
+void BodyChecker::checkConstraintWrite (const Token &write, const Token &declaration, const NumericConstant &value, const TokenSpan &span) {
+	if (!record) return;
+	const auto it = bf_facts.bindingConstraints.find(&declaration);
+	if (it == bf_facts.bindingConstraints.end()) return;
+	if (std::holds_alternative<std::monostate>(value)) {
+		bf_facts.constraintChecks.insert_or_assign(&write, &declaration);
+		return;
+	}
+	const BindingConstraint    &constraint = it->second;
+	const std::partial_ordering upper      = compareNumbers(value, constraint.upper);
+	if (!(compareNumbers(constraint.lower, value) <= 0 && (constraint.upperInclusive ? upper <= 0 : upper < 0)))
+		throw cde::ClothDiagnostic(Code::BindingConstraintViolation, std::format("Value is outside the constraint on '{}'", declaration.getLexeme()),
+		                           { { .span = span, .text = "this value is outside the interval" },
+		                             { .span = constraint.span, .text = "constraint declared here" } });
+	bf_facts.constraintChecks.erase(&write);
+	fs_flow.narrowed.insert_or_assign({ .root = &declaration, .fact = PlaceFact::ConstrainedValue },
+	                                  FlowFact{ .type = bf_facts.localTypes.at(&declaration), .number = value });
 }
 
 Binding &BodyChecker::bind (const Token &name, std::optional<ResolvedType> type, const bool mutableBinding, const bool deferred) {
@@ -545,6 +650,17 @@ ExpressionInfo BodyChecker::condition (const IfExpression &node, const ResultTyp
 	fs_flow.narrowed = std::move(*opt_joined);
 	if (shapes && !std::ranges::any_of(*shapes, hasArrayShape)) shapes.reset();
 	ExpressionInfo ei_joined{ .types = opt_common.value_or(ResultTypes{}), .arrayShapes = shapes.value_or(ResultTypes{}) };
+	// Box on the selected arm while its binding and constraint are still known.
+	for (std::size_t i = 0; i < ei_joined.types.size(); ++i) {
+		const ResolvedType *target = broadcast && ei_joined.types.size() == 1 ? broadcast :
+		                             expected && i < expected->size()         ? &(*expected)[i] :
+		                                                                        nullptr;
+		ResolvedType       &common = ei_joined.types[i];
+		const auto          scalar = common.nullable() ? common.element() : common;
+		if ((scalar.integer() || scalar.floating()) && target && analyzer.program.isNumber(target->nullable() ? target->element() : *target) &&
+		    analyzer.accepts(*target, common))
+			common = *target;
+	}
 	if (record && opt_metadata && std::ranges::any_of(*opt_metadata, &std::optional<ResolvedType>::has_value)) {
 		if (opt_metadata->size() == 1)
 			ei_joined.representedType = opt_metadata->front();
@@ -590,7 +706,14 @@ void BodyChecker::assign (const Token &name, const std::optional<ResolvedType> &
 			                                  FlowFact{ .type = *represented });
 		if (b_local->type) {
 			setPresence({ .root = b_local->name }, *b_local->type, value);
-			if (value && source) receiveShape(*b_local->name, *b_local->type, shapeOf(*source, *value, slot), source->getSpan());
+			if (value && source) {
+				receiveShape(*b_local->name, *b_local->type, shapeOf(*source, *value, slot), source->getSpan());
+				if (record && b_constraintCandidate) {
+					const auto       *list      = dynamic_cast<const ResultListExpression *>(source);
+					const Expression &candidate = list ? *list->values.at(slot) : *source;
+					checkConstraintWrite(name, *b_local->name, bf_facts.expressions.at(&candidate).numericConstant, candidate.getSpan());
+				}
+			}
 		}
 	} else if (value) {
 		if (const std::optional<TypedPlace> tp_target = locate(NameExpression(name))) {
@@ -625,9 +748,10 @@ bool BodyChecker::receive (const std::vector<ReceivingTarget> &targets, const Ex
 		for (const ReceivingTarget &target : targets) {
 			if (std::holds_alternative<ReceivingTarget::Discard>(target.value))
 				expected.emplace_back();
-			else if (const Binding *binding = assignmentBinding(target.getToken()))
+			else if (const Binding *binding = assignmentBinding(target.getToken())) {
 				expected.push_back(binding->type.value_or(ResolvedType{}));
-			else
+				b_constraintCandidate |= bf_facts.bindingConstraints.contains(binding->name);
+			} else
 				expected.push_back(name(target.getToken(), NameUse::Assignment).types.front());
 		}
 	}
@@ -652,12 +776,16 @@ bool BodyChecker::receive (const std::vector<ReceivingTarget> &targets, const Ex
 	if (!broadcast && result.types.size() != targets.size()) fail(Code::ReceptionArity, producer.getSpan(), "Target count does not match result count");
 	if (annotations && !expected.empty() && ((broadcast && expected.size() > 1) || (!broadcast && expected.size() == 1)))
 		fail(Code::ReceptionAnnotations, producer.getSpan(), "Use one shared annotation for a scalar or one annotation per result");
+	// Validate every destination type before checking any of the individual stores.
+	for (std::size_t i = 0; i < targets.size() && !expected.empty(); ++i) {
+		const ResolvedType &required = expected[expected.size() == 1 ? 0 : i];
+		if (!required.name.empty()) require({ result.types[broadcast ? 0 : i] }, { required }, producer.getSpan());
+	}
 	const FunctionBlockExpression            *fb_block    = annotations ? dynamic_cast<const FunctionBlockExpression *>(&producer) : nullptr;
 	const std::shared_ptr<const WriteEffects> we_presence = fb_block ? deferredPresenceWrites(*fb_block) : nullptr;
 	for (std::size_t i = 0; i < targets.size(); ++i) {
 		const ResolvedType &actual   = result.types[broadcast ? 0 : i];
 		const ResolvedType *required = expected.empty() ? nullptr : &expected[expected.size() == 1 ? 0 : i];
-		if (required && !required->name.empty()) require({ actual }, { *required }, producer.getSpan());
 		if (std::holds_alternative<ReceivingTarget::Discard>(targets[i].value)) continue;
 		const Token &target = targets[i].getToken();
 		if (fb_block) {
@@ -840,19 +968,22 @@ bool BodyChecker::checkStatement (const Statement &node) {
 		if (s->type) {
 			annotation = bodyType(*s->type);
 		}
+		if (!s->options.empty()) checkBindingConstraint(*s, annotation);
 		if (const auto *fb_block = dynamic_cast<const FunctionBlockExpression *>(s->initializer.get())) {
 			expression(*s->initializer);
 			bindDeferred(s->name, annotation, s->isMutable, { .block = fb_block, .resultIndex = 0 }, deferredPresenceWrites(*fb_block));
 			return true;
 		}
 		if (annotation == ResolvedType(KVoid)) fail(Code::VoidType, s->type->getSpan(), "A binding requires a value type");
+		b_constraintCandidate                        = !s->options.empty();
 		const ExpressionInfo              ei_value   = scalarInfo(*s->initializer, annotation ? &*annotation : nullptr);
 		const std::optional<ResolvedType> opt_actual = ei_value.fallsThrough ? std::optional{ ei_value.types.front() } : std::nullopt;
 		if (annotation && opt_actual) {
 			require({ *opt_actual }, { *annotation }, s->initializer->getSpan());
 		}
 		if (!annotation && opt_actual) checkInferredBinding(*opt_actual, s->initializer->getSpan());
-		bind(s->name, annotation ? annotation : opt_actual, s->isMutable);
+		bind(s->name, annotation ? annotation : opt_actual, s->isMutable).constrained = !s->options.empty();
+		if (opt_actual && !s->options.empty()) checkConstraintWrite(s->name, s->name, ei_value.numericConstant, s->initializer->getSpan());
 		if (opt_actual) receiveShape(s->name, annotation ? *annotation : *opt_actual, shapeOf(*s->initializer, *opt_actual), s->initializer->getSpan());
 		if (ei_value.representedType)
 			fs_flow.narrowed.insert_or_assign({ .root = &s->name, .path = {}, .fact = PlaceFact::RepresentedType },
@@ -864,7 +995,8 @@ bool BodyChecker::checkStatement (const Statement &node) {
 		return receive(s->targets, *s->initializer, &s->types, s->isMutable);
 	}
 	if (const auto *s = dynamic_cast<const AssignmentStatement *>(&node)) {
-		const Binding                    *binding  = assignmentBinding(s->name);
+		const Binding *binding                     = assignmentBinding(s->name);
+		b_constraintCandidate                      = binding && bf_facts.bindingConstraints.contains(binding->name);
 		const std::optional<TypedPlace>   tp_field = binding ? std::nullopt : locate(NameExpression(s->name));
 		const std::optional<ResolvedType> opt_type = binding  ? binding->type :
 		                                             tp_field ? tp_field->type :
@@ -873,6 +1005,7 @@ bool BodyChecker::checkStatement (const Statement &node) {
 			if (const std::optional<ResolvedType> opt_left = scalar(*compound->left)) {
 				if (const std::optional<ExpressionInfo> opt_update = updateOperator(node, *opt_left, *s->compoundOperator, compound->right)) {
 					assign(s->name, opt_left);
+					if (binding && opt_update->fallsThrough) checkConstraintWrite(s->name, *binding->name, {}, s->getSpan());
 					return opt_update->fallsThrough;
 				}
 			}
@@ -885,14 +1018,28 @@ bool BodyChecker::checkStatement (const Statement &node) {
 		return receive(s->targets, *s->value, nullptr);
 	}
 	if (const auto *s = dynamic_cast<const UpdateStatement *>(&node)) {
-		if (!assignmentBinding(s->name) && !locate(*s->target)) name(s->name, NameUse::Assignment);
-		const std::optional<ResolvedType> opt_target = scalar(*s->target);
-		if (opt_target && !updateOperator(node, *opt_target, s->op, nullptr) && !analyzer.numeric(*opt_target)) {
-			requirePresentOperand(*opt_target, s->getSpan());
+		const Binding *binding = assignmentBinding(s->name);
+		b_constraintCandidate  = binding && bf_facts.bindingConstraints.contains(binding->name);
+		if (!binding && !locate(*s->target)) name(s->name, NameUse::Assignment);
+		const ExpressionInfo read = scalarInfo(*s->target);
+		if (!read.fallsThrough) {
+			assign(s->name, std::nullopt);
+			return false;
+		}
+		const ResolvedType                 &type     = read.types.front();
+		const std::optional<ExpressionInfo> overload = updateOperator(node, type, s->op, nullptr);
+		if (!overload && !analyzer.numeric(type)) {
+			requirePresentOperand(type, s->getSpan());
 			fail(Code::UnaryOperand, s->op.getSpan(), "Update needs a numeric binding or a matching operator");
 		}
-		assign(s->name, opt_target);
-		return opt_target.has_value();
+		assign(s->name, type);
+		if (overload && !overload->fallsThrough) return false;
+		if (binding && b_constraintCandidate) {
+			const NumericConstant candidate = overload ? NumericConstant{} :
+			                                             numericStep(read.numericConstant, type, s->op.getOperator(), analyzer.program.layout);
+			checkConstraintWrite(s->name, *binding->name, candidate, s->getSpan());
+		}
+		return true;
 	}
 	if (const auto *s = dynamic_cast<const ElementAssignmentStatement *>(&node)) {
 		return writeMember(node, s->target, s->op, s->value, s->compound);

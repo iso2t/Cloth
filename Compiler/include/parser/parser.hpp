@@ -108,6 +108,7 @@ class Parser {
 	BlockBody                    parseBlock ();
 	std::unique_ptr<Expression>  parseBindingBrace (bool allowLiteral, bool allowSingleField,
 	                                                const std::function<std::unique_ptr<FunctionBlockExpression>(BlockBody)> &deferred);
+	ExpressionPtr                parseBindingOptionValue ();
 	std::vector<StatementPtr>    parseStatements ();
 	static bool                  isSemiColon (const Token &token);
 	StatementPtr                 parseStatement (bool allowWhileTrailer = false, bool singleValue = false);

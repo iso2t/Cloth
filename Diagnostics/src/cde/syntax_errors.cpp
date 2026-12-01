@@ -36,6 +36,14 @@ SyntaxException missingSemicolon (const cloth::TokenSpan &last, const std::strin
 		 { .startLine = last.endLine, .startCol = last.endCol, .endLine = last.endLine, .endCol = last.endCol, .source = last.source } };
 }
 
+SyntaxException missingBindingOptionDot (const cloth::Token &name) {
+	cloth::TokenSpan insertion = name.getSpan();
+	insertion.endLine          = insertion.startLine;
+	insertion.endCol           = insertion.startCol;
+	return { DiagnosticCode::ExpectedToken, std::format("Expected '{}' before a binding option name", cloth::toString(cloth::ODot)), insertion,
+		 std::format("Write '{}{}' here.", cloth::toString(cloth::ODot), name.getLexeme()) };
+}
+
 SyntaxException reassignment (const cloth::Token &token) {
 	return { DiagnosticCode::InvalidReassignment,
 		 std::format("'{}' is only allowed in a binding declaration; use '{}' for reassignment", cloth::toString(cloth::Operator::OFinalAssign),

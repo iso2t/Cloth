@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using cloth.lang.num.Number : NumberBounds;
+
+fn<bool> bounded(Number value) = value is Constrained;
+fn<bool> accepts(Number value, Number candidate) = value::accepts(candidate);
+fn<Number> forward(Number value) = value;
+fn<bool> maybeAccepts(Number? value) {
+    if (value == null) return false;
+    return value is Constrained && value::accepts(1);
+}
+fn<Number, Number> pair() {
+    int a { .constraint = 0..3 } = 1;
+    int b { .constraint = 0..6 } = 1;
+    return a, b;
+}
+fn<Number> snapshot(int initial) {
+    int value { .constraint = -2..4 } = initial;
+    return value;
+}
+
+fn<bool> generic<T: Number>(T input) {
+    T value { .constraint = T::min..T::max } = input;
+    return value is Constrained && value::accepts(input) && accepts(value, input);
+}
+
+typedef<class> Counter : Number {
+    pub Counter(int tag) : () {}
+    pub default state<void> Idle {}
+    pub state Constrained;
+}
+
+pub fn<int> main(string[] args) {
+    if (args[0] == "inactive") return if (accepts(2, 2)) 2 else 3;
+    int retries { .constraint = 0..4 } = 2;
+    int wider { .constraint = -1..=4 } := 2;
+    int plain = retries;
+    plain = 9;
+    if (!(retries is Constrained) || plain is Constrained || bounded(plain)) return 4;
+    if (!retries::accepts(candidate = 0) || retries::accepts(4) || !wider::accepts(4)) return 5;
+    Number saved := forward(retries);
+    retries = 3;
+    if (saved != 2 || saved != wider || !(saved is int) || saved is float || !bounded(saved)) return 6;
+    if (accepts(saved, 4) || !accepts(wider, 4) || bounded(retries + 0) || !bounded(retries -> Number)) return 7;
+    Number[] views = [saved, wider, 2];
+    if (views[0] != views[2] || accepts(views[0], -1) || !accepts(views[1], -1) || bounded(views[2])) return 8;
+    if (!accepts(snapshot(1), -2) || accepts(snapshot(1), 4)) return 9;
+    Number a, Number b = pair();
+    if (accepts(a, 4) || !accepts(b, 4)) return 16;
+    a, b = wider, retries;
+    if (!accepts(a, 4) || accepts(b, 4) || !maybeAccepts(retries) || maybeAccepts(null)) return 17;
+    Number chosen := if (plain == 9) retries else wider;
+    if (accepts(chosen, 4) || !accepts((if (plain != 9) retries else wider) -> Number, 4)) return 18;
+
+    int<96> wide { .constraint = 18446744073709551617..18446744073709551618 } := 18446744073709551617;
+    if (!wide::accepts(18446744073709551617) || wide::accepts(18446744073709551618) || !accepts(wide, wide)) return 10;
+    unsigned int<12> top { .constraint = 4094..=4095 } := 4094;
+    if (!top::accepts(4095) || top::accepts(4093) || accepts(top, 4095) || !accepts(top, 4095 -> unsigned int<12>)) return 11;
+    float<16> zero { .constraint = -0.0..=0.0 } := -0.0;
+    float<16> nan := zero / zero;
+    if (!zero::accepts(0.0) || zero::accepts(nan) || !accepts(zero, zero) || accepts(zero, nan)) return 12;
+    if (!generic<int<12>>(7) || !generic<unsigned int<16>>(8)) return 13;
+
+    Counter counter := Counter::new(0);
+    if (bounded(counter)) return 14;
+    NumberBounds bounds := {2, 8, false};
+    counter -> Constrained(bounds);
+    if (!bounded(counter) || !counter::accepts(7) || !accepts(counter, 2) || accepts(counter, 8)) return 15;
+    counter::delete;
+    return 42;
+}

@@ -134,6 +134,39 @@ the array local. A compound update loads the old cell before evaluating
 its right-hand side. See the `nested assignment driver test
 <../../../Tests/Compiler/Driver/rectangular-array-write.test>`_.
 
+Numeric binding constraints
+---------------------------
+
+For each constrained local, ``BodyFacts::bindingConstraints`` maps its
+declaration token to the converted endpoints, upper-bound inclusion, and
+option span. The numeric type comes from ``localTypes`` in the same
+checked body, including for a concrete generic instance. A known
+out-of-range write produces ``C3144``. For a write that still needs a
+runtime check, ``constraintChecks`` maps the individual destination token
+back to its declaration. See the `checked facts
+<../../../Compiler/include/semantic/checked_program.hpp>`_ and the
+`binding checker <../../../Compiler/src/semantic/bodies.cpp>`_.
+
+``FunctionLowering::guardBindingConstraint`` uses those facts after
+converting the initializer and before binding the local. On reassignment
+it checks the converted result just before the store. A grouped write
+captures the right-hand values once and checks each destination in write
+order. A proven in-range write needs no membership guard. The guard
+materializes the endpoints in the destination type and calls
+``rangeContains``, the same comparison used for range membership.
+Integer comparisons use the type's signedness. Ordered floating-point
+comparisons reject NaN. See the `lowering
+implementation <../../../Backend/src/backend/backend.cpp>`_ and the
+`guard placement and boundary tests <../../../Tests/Compiler/Driver/binding-constraints.test>`_.
+
+The local keeps its scalar representation. When a constrained local
+converts to ``Number``, ``convertValue`` boxes its current value and both
+endpoints. ``cloth_rt_number_constrain`` packages them with the state tag
+and inclusion flag in an immutable snapshot. The ``Constrained`` state
+method reads that payload. See the `state definition
+<../../../Stdlib/StandardLibrary/src/cloth/lang/num/Number.co>`_ and the
+`numeric box implementation <../../../Runtime/src/object.c>`_.
+
 .. _growable-integer-locals:
 .. _growable-scalar-locals:
 

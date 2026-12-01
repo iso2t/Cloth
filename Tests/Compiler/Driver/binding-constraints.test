@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: x86 && (linux || win32)
+
+# RUN: %cloth --kind executable --stdlib %stdlib --src "%S/Inputs/binding-constraint-state.co" --target-bits 32 --emit-object "%t.state32.o"
+# RUN: %cloth --kind executable --stdlib %stdlib --src "%S/Inputs/binding-constraint-state.co" --target-bits 64 --emit-object "%t.state64.o"
+# RUN: %cloth --kind executable --stdlib %stdlib --src "%S/Inputs/binding-constraint-state.co" --emit-object "%t.state.o"
+# RUN: %cc "%t.state.o" %runtime -o "%t.state.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.state.exe" valid
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is unavailable in the active state" 1 "%t.state.exe" inactive
+# RUN: echo "fn<bool> check(int plain) = plain::accepts(2);" > "%t.state.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t.state.co" 2> "%t.state.err"
+# RUN: %filecheck "%s" --check-prefix=INACTIVE --input-file "%t.state.err"
+# INACTIVE: [C3130] Error: This numeric binding has no active Constrained state
+# RUN: echo "fn change() { int n { .constraint = 0..4 } = 2; n -> Constrained(0..8); }" > "%t.state.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t.state.co" 2> "%t.state.err"
+# RUN: %filecheck "%s" --check-prefix=TRANSITION --input-file "%t.state.err"
+# TRANSITION: [C3128] Error: Declare .constraint on the numeric binding to activate this state
+
+# RUN: %cloth --kind executable --src "%S/Inputs/binding-constraints.co" --emit llvm-ir -o "%t.ll"
+# RUN: %filecheck "%s" --check-prefix=MUTABLE --input-file "%t.ll"
+# RUN: %filecheck "%s" --check-prefix=IMMUTABLE --input-file "%t.ll"
+# RUN: %filecheck "%s" --check-prefix=ASSIGN --input-file "%t.ll"
+# RUN: %filecheck "%s" --check-prefix=PROVEN --input-file "%t.ll"
+
+# MUTABLE-LABEL: define internal i12 @cloth.mutableInit(
+# MUTABLE-SAME: i12 [[INPUT:%[0-9]+]])
+# MUTABLE-NOT: store i12
+# MUTABLE: icmp sle i12 -2, [[INPUT]]
+# MUTABLE: icmp slt i12 [[INPUT]], 4
+# MUTABLE: br i1 {{.*}}, label %[[FAIL:[^,]+]], label %[[PASS:[a-zA-Z0-9.]+]]
+# MUTABLE: {{^}}[[FAIL]]:
+# MUTABLE-NEXT: call void @cloth_rt_error(
+# MUTABLE-NEXT: unreachable
+# MUTABLE: {{^}}[[PASS]]:
+# MUTABLE-NEXT: store i12 [[INPUT]],
+
+# IMMUTABLE-LABEL: define internal i12 @cloth.immutableInit(
+# IMMUTABLE-SAME: i12 [[INPUT:%[0-9]+]])
+# IMMUTABLE: icmp ule i12 2047, [[INPUT]]
+# IMMUTABLE: icmp ule i12 [[INPUT]],
+# IMMUTABLE: br i1 {{.*}}, label %{{[^,]+}}, label %[[PASS:[a-zA-Z0-9.]+]]
+# IMMUTABLE: {{^}}[[PASS]]:
+# IMMUTABLE-NEXT: ret i12 [[INPUT]]
+
+# ASSIGN-LABEL: define internal float @cloth.reassign(
+# ASSIGN: [[VALUE:%[0-9]+]] = fptrunc double {{.*}} to float
+# ASSIGN: fcmp ole float -1.000000e+00, [[VALUE]]
+# ASSIGN: fcmp ole float [[VALUE]], 1.000000e+00
+# ASSIGN: br i1 {{.*}}, label %{{[^,]+}}, label %[[PASS:[a-zA-Z0-9.]+]]
+# ASSIGN: {{^}}[[PASS]]:
+# ASSIGN-NEXT: store float [[VALUE]],
+
+# PROVEN-LABEL: define internal i32 @cloth.proven()
+# PROVEN-NOT: br i1
+# PROVEN-NOT: @cloth_rt_error
+# PROVEN: ret i32
+
+# RUN: %cloth --kind executable --src "%S/Inputs/binding-constraints.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe" valid
+# DEFINE: %{violation} = Cloth runtime error: binding constraint violated
+# RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.exe" mutable
+# RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.exe" immutable
+# RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.exe" assign
+# RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.exe" nan
+# RUN: %expect_exit --empty-stdout --empty-stderr 23 "%t.exe" stop-init
+# RUN: %expect_exit --empty-stdout --empty-stderr 24 "%t.exe" stop-write
+
+# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/binding-constraint-writes.co" --emit-object "%t.writes.o"
+# RUN: %cc "%t.writes.o" %runtime -o "%t.writes.exe"
+# RUN: %expect_exit --stdout-line results --stdout-line broadcast --stdout-line "last result" --stdout-line 1 --empty-stderr 42 "%t.writes.exe" valid
+# RUN: %expect_exit --stdout-line results --stderr-line "%{violation}" 1 "%t.writes.exe" group
+# RUN: %expect_exit --stdout-line broadcast --stderr-line "%{violation}" 1 "%t.writes.exe" broadcast
+# RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.writes.exe" swap
+# RUN: %expect_exit --stdout-line "last result" --stderr-line "%{violation}" 1 "%t.writes.exe" first-write
+# RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.writes.exe" increment
+# RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.writes.exe" decrement
+# RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.writes.exe" compound
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: integer division by zero" 1 "%t.writes.exe" divide-zero
+# RUN: %expect_exit --stdout-line 2 --stderr-line "%{violation}" 1 "%t.writes.exe" deferred
+
+# Check each folded boundary, then feed the same candidates to a runtime write.
+# RUN: %python "%S/Inputs/binding_constraint_boundaries.py" %cloth "%t.bounds"
+# RUN: %cloth --kind executable --target-bits 32 --src "%t.bounds/bounds32.co" --emit-object "%t.bounds/32.o"
+# RUN: %cloth --kind executable --target-bits 64 --src "%t.bounds/bounds64.co" --emit-object "%t.bounds/64.o"
+# RUN: %cloth --kind executable --src "%t.bounds/native.co" --emit-object "%t.bounds/host.o"
+# RUN: %cc "%t.bounds/host.o" %runtime -o "%t.bounds/host.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.bounds/host.exe" valid
+# DEFINE: %{bounds_fail} = %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.bounds/host.exe"
+# RUN: %{bounds_fail} signed12
+# RUN: %{bounds_fail} unsigned12
+# RUN: %{bounds_fail} wideEnd
+# RUN: %{bounds_fail} wideLowWord
+# RUN: %{bounds_fail} isize
+# RUN: %{bounds_fail} usize
+# RUN: %{bounds_fail} half
+# RUN: %{bounds_fail} single
+# RUN: %{bounds_fail} doubleEdge
+# RUN: %{bounds_fail} nan16
+# RUN: %{bounds_fail} nan32
+# RUN: %{bounds_fail} nan64
+# RUN: %{bounds_fail} positiveInfinity16
+# RUN: %{bounds_fail} positiveInfinity32
+# RUN: %{bounds_fail} positiveInfinity64
+# RUN: %{bounds_fail} negativeInfinity16
+# RUN: %{bounds_fail} negativeInfinity32
+# RUN: %{bounds_fail} negativeInfinity64
+
+# DEFINE: %{scopes} = %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/binding-constraint-scopes.co"
+# RUN: %{scopes} --target-bits 32 --emit-object "%t.scopes32.o"
+# RUN: %{scopes} --target-bits 64 --emit-object "%t.scopes64.o"
+# RUN: %{scopes} --emit-object "%t.scopes.o"
+# RUN: %cc "%t.scopes.o" %runtime -o "%t.scopes.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.scopes.exe" valid
+# DEFINE: %{scope_fail} = %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.scopes.exe"
+# RUN: %{scope_fail} copy-init
+# RUN: %{scope_fail} copy-write
+# RUN: %{scope_fail} inner
+# RUN: %{scope_fail} outer
+# RUN: %{scope_fail} generic8
+# RUN: %{scope_fail} generic16

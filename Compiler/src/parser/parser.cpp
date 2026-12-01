@@ -58,7 +58,8 @@ const std::unordered_set UPDATE_OPERATORS{
 
 template <typename Value> class ScopedValue {
     public:
-	ScopedValue (Value &target, Value current) : val_target(target), val_previous(std::exchange(target, current)) {
+	template <typename Replacement>
+	ScopedValue(Value &target, Replacement &&current) : val_target(target), val_previous(std::exchange(target, std::forward<Replacement>(current))) {
 	}
 
 	~ScopedValue () {
@@ -293,6 +294,26 @@ std::unique_ptr<Expression> Parser::parseBindingBrace (const bool allowLiteral, 
 		i_currentIndex = start;
 	}
 	return deferred(p_functionParser.inBody([this] { return parseBlock(); }));
+}
+
+ExpressionPtr Parser::parseBindingOptionValue () {
+	unsigned depth = 0;
+	for (auto index = static_cast<std::size_t>(i_currentIndex); index < v_tokens.size(); ++index) {
+		Token         &token = v_tokens[index];
+		const Operator op    = token.getOperator();
+		if (op == OParenOpen || op == OBracketOpen || op == OBraceOpen || token.getType() == TokenType::InterpolationStart) {
+			++depth;
+		} else if (op == OParenClose || op == OBracketClose || op == OBraceClose || token.getType() == TokenType::InterpolationEnd) {
+			if (depth == 0) break;
+			--depth;
+		} else if (depth == 0 && op == ODot && index + 2 < v_tokens.size() && v_tokens[index + 1].getType() == TokenType::Identifier &&
+		           v_tokens[index + 2].getOperator() == OAssign && v_tokens[index - 1].getSpan().endLine < token.getSpan().startLine) {
+			// Expose the physical newline to expression and type lookahead. The option parser consumes the dot afterwards.
+			const ScopedValue separator(token, Token("\n", TokenType::NewLine, token.getSpan()));
+			return p_expressionParser.parseExpression();
+		}
+	}
+	return p_expressionParser.parseExpression();
 }
 
 std::vector<StatementPtr> Parser::parseStatements () {

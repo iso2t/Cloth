@@ -49,7 +49,11 @@ LLVMValueRef objectCall (LLVMBuilderRef builder, LLVMModuleRef module, ObjectOpe
 	case ObjectOperation::Is:
 		return call("cloth_rt_object_is", byte, { handle, pointer, byte });
 	case ObjectOperation::NumberBox:
-		return call("cloth_rt_number_box", handle, { pointer, pointer, byte });
+		return call("cloth_rt_number_box_ordered", handle, { pointer, pointer, byte });
+	case ObjectOperation::NumberConstrain:
+		return call("cloth_rt_number_constrain", handle, { handle, pointer, handle, handle, byte });
+	case ObjectOperation::NumberOrdered:
+		return call("cloth_rt_number_ordered", byte, { handle, handle, byte });
 	case ObjectOperation::NumberIs:
 		return call("cloth_rt_number_is", byte, { handle, pointer, byte, byte });
 	case ObjectOperation::NumberEqual:

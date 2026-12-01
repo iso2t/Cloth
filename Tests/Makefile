@@ -17,10 +17,12 @@ unit_sources := Backend/Unit/array_descriptor_test.cpp \
                 Backend/Unit/llvm_link_test.cpp \
                 Backend/Unit/lowering_test.cpp \
                 Compiler/Lexer/Unit/token_test.cpp \
+                Compiler/Parser/Unit/binding_options_test.cpp \
                 Compiler/Parser/Unit/precedence_test.cpp \
                 Compiler/Parser/Unit/semicolon_test.cpp \
                 Compiler/Semantic/Unit/symbol_table_test.cpp \
                 Compiler/Semantic/Unit/checked_program_test.cpp \
+                Compiler/Semantic/Unit/binding_constraints_test.cpp \
                 Compiler/Semantic/Unit/builtin_calls_test.cpp \
                 Compiler/Semantic/Unit/generic_instances_test.cpp \
                 Compiler/Semantic/Unit/dispatch_test.cpp \

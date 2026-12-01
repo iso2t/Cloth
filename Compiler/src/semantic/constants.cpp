@@ -228,6 +228,18 @@ template <typename T> T arithmetic (const Operator op, T left, T right) {
 		return std::fmod(left, right);
 	}
 }
+
+double floatingArithmetic (const Operator op, const double left, const double right, const unsigned width) {
+	return roundedFloat(width == 64 ? arithmetic(op, left, right) : arithmetic(op, static_cast<float>(left), static_cast<float>(right)), width);
+}
+}
+
+NumericConstant numericStep (const NumericConstant &value, const ResolvedType &type, const Operator op, const TargetLayout layout) {
+	if (const auto *integer = std::get_if<IntegerConstant>(&value))
+		return wrap(plus(*integer, { .magnitude = { 1 }, .negative = op == OMinusMinus }), type.width ? type.width : layout.sizeBits,
+		            type.unsignedInteger());
+	if (const auto *real = std::get_if<double>(&value)) return floatingArithmetic(op == OPlusPlus ? OPlus : OMinus, *real, 1., type.width);
+	return {};
 }
 
 int compareIntegers (const IntegerConstant &left, const IntegerConstant &right) {
@@ -347,8 +359,7 @@ void checkNumeric (const Expression &node, ExpressionInfo &result, const Express
 		if (std::holds_alternative<std::monostate>(left) || std::holds_alternative<std::monostate>(right)) return;
 		if (type.floating()) {
 			const double x = asFloat(left, width), y = asFloat(right, width);
-			result.numericConstant =
-			        roundedFloat(width == 64 ? arithmetic(op, x, y) : arithmetic(op, static_cast<float>(x), static_cast<float>(y)), width);
+			result.numericConstant = floatingArithmetic(op, x, y, width);
 		} else if (a && b) {
 			IntegerConstant ic_computed;
 			if (op == OPlus || op == OMinus)

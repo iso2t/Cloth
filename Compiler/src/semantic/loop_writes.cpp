@@ -212,12 +212,13 @@ std::shared_ptr<const WriteEffects> BodyChecker::deferredPresenceWrites (const F
 
 BodyChecker::Narrowing BodyChecker::loopPresence (const LoopStatement &node, bool &canRepeat) {
 	Narrowing n_entry = fs_flow.narrowed;
-	if (std::ranges::none_of(n_entry, [] (const Narrowing::value_type &entry) { return entry.first.fact == PlaceFact::Presence; })) return n_entry;
+	const auto forgetOnWrite = [] (const StoragePlace &place) { return place.fact == PlaceFact::Presence || place.fact == PlaceFact::ConstrainedValue; };
+	if (std::ranges::none_of(n_entry, [&] (const Narrowing::value_type &entry) { return forgetOnWrite(entry.first); })) return n_entry;
 	WriteEffects we_writes;
 	collectRepeatedWrites(node, we_writes, &canRepeat);
 	std::erase_if(n_entry, [&] (const Narrowing::value_type &entry) {
 		const StoragePlace &sp_proof = entry.first;
-		return sp_proof.fact == PlaceFact::Presence &&
+		return forgetOnWrite(sp_proof) &&
 		       (sharedPlace(sp_proof) || std::ranges::any_of(we_writes.places, [&] (const StoragePlace &place) { return place.covers(sp_proof); }) ||
 		        std::ranges::any_of(we_writes.receivers, [&] (const StoragePlace &place) { return place.covers(sp_proof, true); }));
 	});

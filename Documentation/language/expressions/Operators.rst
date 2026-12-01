@@ -63,6 +63,8 @@ and a range with ``==`` tests membership in either operand order.
 left to right. An early return skips the remaining operands.
 For the order in which a loop visits the values, see `Integer ranges
 <../statements/ControlFlow.rst#integer-ranges>`_.
+To enforce membership on every write to a local, see `Numeric binding
+constraints <../statements/Bindings.rst#numeric-binding-constraints>`_.
 
 Comparing two ranges
 ~~~~~~~~~~~~~~~~~~~~

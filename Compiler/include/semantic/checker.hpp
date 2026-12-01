@@ -47,6 +47,7 @@ std::string_view unsignedIntegerSpelling ();
 ResolvedType     numericOperationType (const ResolvedType &left, const ResolvedType &right);
 double           floatingLiteral (std::string_view text, unsigned width);
 NumericConstant  numericLimit (const ResolvedType &type, TargetLayout layout, bool maximum);
+NumericConstant  numericStep (const NumericConstant &value, const ResolvedType &type, Operator op, TargetLayout layout);
 int              compareIntegers (const IntegerConstant &left, const IntegerConstant &right);
 void             checkNumeric (const Expression &node, ExpressionInfo &result, const ExpressionFacts &facts, TargetLayout layout);
 void             requireFinite (const Expression &operand, const ExpressionFacts &facts, cde::DiagnosticCode code);
@@ -144,6 +145,8 @@ struct Candidate {
 	unsigned                    operatorWidth       = 0;
 	// A comparison through a type parameter uses the supplied type's public operator.
 	bool viaGenericEquality = false;
+	// A scalar state receiver supplies the width for numeric literal arguments to Number parameters.
+	std::optional<ResolvedType> numericLiteralContext = {};
 };
 
 enum class MemberLookup { Declaration, CallContract };
@@ -386,7 +389,7 @@ class Analyzer {
 	Guarantees m_guarantees;
 };
 
-enum class PlaceFact { Presence, CurrentShape, RetainedShape, RepresentedType };
+enum class PlaceFact { Presence, CurrentShape, RetainedShape, RepresentedType, ConstrainedValue };
 
 // An integer literal has at least one magnitude word. An empty index matches any element on a write.
 using PlaceSegment = std::variant<const Symbol *, IntegerValue>;
@@ -412,6 +415,7 @@ struct Binding {
 	const Token                        *name;
 	bool                                mutableBinding;
 	bool                                deferred = false;
+	bool                                constrained = false;
 	std::shared_ptr<const WriteEffects> effects  = {};
 	// A deferred read inside a loop also accounts for writes in unreachable source in the deferred body.
 	std::shared_ptr<const WriteEffects> presenceWrites = {};
@@ -491,9 +495,10 @@ class BodyChecker {
 	std::vector<std::map<std::string, Binding>> scopes{ 1 };
 
 	struct FlowFact {
-		ResolvedType type;
-		ResultTypes  nominalTests                       = {};
-		bool         operator==(const FlowFact &) const = default;
+		ResolvedType    type;
+		ResultTypes     nominalTests = {};
+		NumericConstant number       = {};
+		bool            operator==(const FlowFact &other) const;
 	};
 
 	using Narrowing = std::map<StoragePlace, FlowFact>;
@@ -565,6 +570,10 @@ class BodyChecker {
 	Narrowing                               loopPresence (const LoopStatement &node, bool &canRepeat);
 	bool                                    containsNullability (const ResolvedType &type) const;
 	void                                    checkInferredBinding (const ResolvedType &type, const TokenSpan &span) const;
+	void                                    checkBindingConstraint (const BindingDeclaration &declaration, const std::optional<ResolvedType> &type);
+	void                                    checkConstraintWrite (const Token &write, const Token &declaration, const NumericConstant &value,
+	                                                              const TokenSpan &span);
+	void                                    collectConstraintOperands (const Expression &operand, std::vector<const Expression *> &constants, bool &dependent) const;
 	void                                    setPresence (const StoragePlace &place, const ResolvedType &declared, const std::optional<ResolvedType> &value);
 	void                                    assumePresent (const Expression &source);
 	static void                             forgetPresence (Narrowing &facts, const StoragePlace &place);
@@ -601,8 +610,9 @@ class BodyChecker {
 	};
 
 	FlowState fs_flow;
-	bool      record              = true;
-	bool      b_inferenceDefaults = false;
+	bool      record                = true;
+	bool      b_inferenceDefaults   = false;
+	bool      b_constraintCandidate = false;
 
 	[[nodiscard]] const Binding *local (const std::string &name) const;
 	[[nodiscard]] const Binding *assignmentBinding (const Token &target) const;

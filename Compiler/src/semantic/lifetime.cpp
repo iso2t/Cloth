@@ -397,7 +397,10 @@ void LifetimeChecker::selectState (const ExpressionInfo &call, Handle receiver, 
 			break;
 		}
 	}
-	if (b_emit && (!sm_contract || !sm_contract->implementations.contains(active->selection)))
+	const auto &program = a_analyzer.program;
+	if (b_emit && (!sm_contract || std::ranges::none_of(sm_contract->implementations, [&] (const auto &implementation) {
+		    return program.stateIdentity(implementation.first) == program.stateIdentity(active->selection);
+	    })))
 		fail(Code::InvalidStateDispatch, name.getSpan(),
 		     "State '" + active->selection->name.getLexeme() + "' does not implement '" + name.getLexeme() + "'", &active->selection->name);
 	checks.knownState = active->selection;
@@ -711,7 +714,7 @@ Branches LifetimeChecker::condition (const Expression &node, Path &path) {
 		Branches                        br_paths{ .yes = path, .no = path };
 		const Symbol                   *sym_target = it_info->second.symbol;
 		const std::optional<Activation> active     = object(h_receiver.identity, path).active;
-		if (active && active->selection == sym_target)
+		if (active && a_analyzer.program.stateIdentity(active->selection) == a_analyzer.program.stateIdentity(sym_target))
 			br_paths.no.reset();
 		else if (active)
 			br_paths.yes.reset();

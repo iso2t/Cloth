@@ -10,6 +10,7 @@
 
 namespace cloth {
 
+struct BindingOption;
 class Parser;
 
 class BindingsParser {
@@ -23,6 +24,8 @@ class BindingsParser {
 
     private:
 	Parser &p_parser;
+
+	std::vector<BindingOption> parseOptions () const;
 };
 
 }

@@ -1102,6 +1102,24 @@ void Analyzer::checkDeclaredBounds (const TypeParameterDeclaration &parameter, c
 
 void Analyzer::checkDeclarations () {
 	checkInheritance();
+	if (program.numberInterface) {
+		const Symbol *state = lookupFileState(*program.numberInterface, "Constrained");
+		if (state && declarations.at(state).file == declarations.at(program.numberInterface).file &&
+		    declarations.at(state).parents == ResultTypes{ ownerType(*program.numberInterface) }) {
+			// Numeric boxes provide this payload using the native NumberBounds layout.
+			const ResolvedType      &payload = *declarations.at(state).value;
+			const StructDeclaration *bounds  = asStruct(payload.declaration);
+			ResultTypes              fields;
+			if (bounds && payload.suffixes.empty() && !bounds->typeParameters)
+				for (const StructFieldDeclaration &field : bounds->fields) fields.push_back(type(field.type, *payload.declaration));
+			const ResolvedType number = ownerType(*program.numberInterface);
+			if (fields != ResultTypes{ number, number, ResolvedType(KBoolean) })
+				fail(Code::InvalidStatePayload, state->name.getSpan(),
+				     "The numeric constraint state requires lower and upper Number bounds and a boolean inclusion flag");
+			program.numberConstraintState = state;
+			m_stateHosts[state].push_back(number);
+		}
+	}
 	for (const Symbol *sym : v_order) {
 		DeclarationInfo &info = declarations.at(sym);
 		if (sym->kind == SymbolKind::StateAttachment) {

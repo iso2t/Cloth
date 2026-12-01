@@ -141,6 +141,7 @@ enum class LibraryIntrinsic {
 	MathTan,
 	MathAtan2,
 	NumericError,
+	NumericOrdered,
 	DecodeUtf8,
 	FileOpen,
 	FileRead,
@@ -410,6 +411,12 @@ struct DeferredBinding {
 	std::size_t                    resultIndex;
 };
 
+struct BindingConstraint {
+	NumericConstant lower, upper;
+	bool            upperInclusive;
+	TokenSpan       span;
+};
+
 struct BodyFacts {
 	std::unordered_map<const Expression *, ProviderSelection>           textConversions;
 	std::unordered_map<const ForStatement *, Iteration>                 iterations;
@@ -422,6 +429,9 @@ struct BodyFacts {
 	ExpressionFacts                                                     expressions;
 	std::unordered_map<const ClassParentClause *, ExpressionInfo>       parentConstructors;
 	std::unordered_map<const Token *, ResolvedType>                     localTypes;
+	std::unordered_map<const Token *, BindingConstraint>                bindingConstraints;
+	// Writes needing a runtime membership check, keyed by the individual destination token.
+	std::unordered_map<const Token *, const Token *>                    constraintChecks;
 	std::unordered_map<const Token *, DeferredBinding>                  deferredBindings;
 	// An "is" target can resolve to a value after parsing. Keep that expression alive with its bindings.
 	std::unordered_map<const TypeCheckExpression *, std::shared_ptr<const BinaryExpression>> valueTests;
@@ -475,6 +485,7 @@ struct CheckedProgram : BodyFacts {
 	const bool                  recordExternInterfaces;
 	// The numeric interface from the standard library, distinguished from user declarations named Number.
 	const Symbol               *numberInterface = nullptr;
+	const Symbol               *numberConstraintState = nullptr;
 	const Symbol               *entryPoint = nullptr;
 	// Named library entry units share an ABI identity with their separately compiled consumers.
 	std::map<std::size_t, std::string> nativeModules;
@@ -491,6 +502,14 @@ struct CheckedProgram : BodyFacts {
 
 	[[nodiscard]] bool isNumber (const ResolvedType &type) const {
 		return numberInterface && type.declaration == numberInterface && type.suffixes.empty();
+	}
+
+	// A Number view can observe the standard state through a public class attachment.
+	[[nodiscard]] const Symbol *stateIdentity (const Symbol *selection) const {
+		return numberConstraintState && selection->visibility == Visibility::Public &&
+		                       declarations.at(selection).attachedState == numberConstraintState ?
+		               numberConstraintState :
+		               selection;
 	}
 	[[nodiscard]] const GenericInstance                *typeInstance (const ResolvedType &type) const;
 	[[nodiscard]] std::optional<StorageLayout>          storageLayout (const ResolvedType &type) const;

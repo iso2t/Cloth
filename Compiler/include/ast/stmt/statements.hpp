@@ -27,17 +27,25 @@ struct ExpressionStatement : Statement {
 	}
 };
 
+struct BindingOption {
+	Token         name;
+	ExpressionPtr value;
+	TokenSpan     span;
+};
+
 struct BindingDeclaration : Statement {
 	std::optional<TypeReference> type;
 	Token                        name;
+	std::vector<BindingOption>   options;
 	ExpressionPtr                initializer;
 	bool                         isMutable;
 	TokenSpan                    span;
 
 	BindingDeclaration (std::optional<TypeReference> type, const Token &name, ExpressionPtr initializer, const bool isMutable,
-	                    const std::optional<TokenSpan> &span = std::nullopt) :
+	                    const std::optional<TokenSpan> &span = std::nullopt, std::vector<BindingOption> options = {}) :
 	        type(std::move(type)),
 	        name(name),
+	        options(std::move(options)),
 	        initializer(std::move(initializer)),
 	        isMutable(isMutable),
 	        span(span ? *span : TokenSpan::spanThrough(this->type ? this->type->getSpan() : name.getSpan(), this->initializer->getSpan())) {

@@ -189,7 +189,7 @@ class FunctionLowering {
 	                      std::optional<bool> mutableBinding);
 	void         lowerStatement (const cloth::Statement &statement);
 	void         lowerReturn (const cloth::Expression *expression);
-	LLVMValueRef lowerIf (const cloth::IfExpression &conditional, const cloth::ExpressionInfo &info);
+	LLVMValueRef      lowerIf (const cloth::IfExpression &conditional, bool fallsThrough, ResultView types);
 	void         lowerWhile (const cloth::WhileStatement &loop);
 	void         lowerDoWhile (const cloth::DoWhileStatement &loop);
 	void         lowerFor (const cloth::ForStatement &loop);
@@ -235,6 +235,7 @@ class FunctionLowering {
 	LLVMValueRef lowerUnaryOperator (const cloth::Expression &operand, const cloth::ExpressionInfo &info);
 	LLVMValueRef lowerUnaryOperator (const cloth::Expression &source, const cloth::OperatorSelection &selection, LLVMValueRef evaluated, bool check);
 	LLVMValueRef callMember (const cloth::Symbol &symbol, const cloth::GenericInstance *instance, LLVMValueRef self, std::vector<LLVMValueRef> arguments);
+	LLVMValueRef         rangeContains (const RangeValue &range, LLVMValueRef value, const cloth::ResolvedType &type) const;
 	LLVMValueRef lowerRangeMembership (const cloth::BinaryExpression &binary);
 	LLVMValueRef lowerGuardedAccess (const cloth::GuardedAccessExpression &access, const cloth::ResolvedType *result);
 	LLVMValueRef lowerNullableFallback (const cloth::ElvisExpression &expression, const cloth::ResolvedType &result);
@@ -265,6 +266,7 @@ class FunctionLowering {
 	LLVMValueRef lowerExit (const cloth::CallExpression &call, const cloth::BuiltinCall &builtin);
 
 	void         lowerBinding (const cloth::BindingDeclaration &binding);
+	void                     guardBindingConstraint (const cloth::Token &write, LLVMValueRef value);
 	void         lowerAssignment (const cloth::AssignmentStatement &assignment);
 	bool         lowerRectangularWrite (const cloth::IndexExpression &target, cloth::Operator op, const cloth::Expression *value,
 	                                    const cloth::BinaryExpression *compound);
@@ -280,9 +282,9 @@ class FunctionLowering {
 	                           const cloth::Token *writeOp = nullptr, const cloth::Expression *right = nullptr,
 	                           const cloth::BinaryExpression *compound = nullptr);
 	void lowerSelectedUpdate (const cloth::Expression &target, LLVMValueRef receiver, const cloth::Expression *right, const cloth::ExpressionInfo &info);
-	void storeExpression (const LoweredValue &target, const cloth::Expression &value);
+	void         storeExpression (const LoweredValue &target, const cloth::Expression &value, const cloth::Token *write = nullptr);
 	void storeCompound (const LoweredValue &target, const cloth::BinaryExpression &compound);
-	void lowerUpdate (const LoweredValue &target, const cloth::Expression &read, cloth::Operator op);
+	void         lowerUpdate (const LoweredValue &target, const cloth::Expression &read, cloth::Operator op, const cloth::Token *write = nullptr);
 	LoweredValue mutableTarget (const cloth::Statement &write, const cloth::Token &name) const;
 
 	ModuleFunctions                                                 &mf_functions;
@@ -347,9 +349,18 @@ bool isBuiltinOperation (const cloth::ExpressionInfo &info) {
 	return !info.symbol && !info.leftContext && !info.rightContext && !info.argumentContract && !info.dispatch;
 }
 
+const cloth::Expression &resultSource (const cloth::Expression &producer, std::size_t slot) {
+	const auto *list = dynamic_cast<const cloth::ResultListExpression *>(&producer);
+	return list ? *list->values.at(slot) : producer;
+}
+
 LLVMValueRef FunctionLowering::lowerAs (const cloth::Expression &expression, const cloth::ResolvedType &destination, LLVMValueRef evaluated) {
-	const LLVMValueRef           ir_value  = evaluated ? evaluated : lowerExpression(expression);
 	const cloth::ExpressionInfo &ei_source = bf_body.expressions.at(&expression);
+	if (const auto *conditional = dynamic_cast<const cloth::IfExpression *>(&expression);
+	    !evaluated && conditional && ei_source.resultKind() == cloth::ResultKind::Single &&
+	    mf_functions.program.isNumber(destination.nullable() ? destination.element() : destination))
+		return lowerIf(*conditional, ei_source.fallsThrough, ResultView(&destination, 1));
+	const LLVMValueRef ir_value = evaluated ? evaluated : lowerExpression(expression);
 	if (!ei_source.fallsThrough) return nullptr;
 	return convertValue(ir_value, ei_source.types.front(), destination, expression);
 }
@@ -364,7 +375,22 @@ LLVMValueRef FunctionLowering::convertValue (LLVMValueRef value, const cloth::Re
 		if (primitive.integer() || primitive.floating()) {
 			const LLVMValueRef present = source.nullable() ? detail::nullable::presence(ir_builder, value) : nullptr;
 			const LLVMValueRef payload = present ? detail::nullable::payload(ir_builder, value) : value;
-			const LLVMValueRef boxed   = mf_functions.objects.boxNumber(ir_builder, primitive, destinationPayload, payload, present);
+			LLVMValueRef       boxed      = mf_functions.objects.boxNumber(ir_builder, primitive, destinationPayload, payload, present);
+			const auto         sourceInfo = bf_body.expressions.find(&at);
+			if (mf_functions.program.numberConstraintState && sourceInfo != bf_body.expressions.end()) {
+				const auto bounds = bf_body.bindingConstraints.find(sourceInfo->second.binding);
+				if (bounds != bf_body.bindingConstraints.end()) {
+					const auto boxBound = [&] (const cloth::NumericConstant &bound) {
+						return mf_functions.objects.boxNumber(ir_builder, primitive, destinationPayload,
+						                                      detail::scalarConstant(LLVMTypeOf(payload), bound), nullptr);
+					};
+					const auto &range = bounds->second;
+					boxed = detail::objectCall(ir_builder, mf_functions.module, detail::ObjectOperation::NumberConstrain,
+					                           { boxed, mf_functions.dispatch.stateTag(*mf_functions.program.numberConstraintState),
+					                             boxBound(range.lower), boxBound(range.upper),
+					                             bl_builtins.number(8, range.upperInclusive) });
+				}
+			}
 			return destination.nullable() ? detail::nullable::pack(ir_builder, boxed, present) : boxed;
 		}
 	}
@@ -425,7 +451,7 @@ LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &express
 	const cloth::ExpressionInfo  &ei_value       = ef_expressions.at(&expression);
 	const cloth::ResolvedType    *rt_result      = ei_value.resultKind() == cloth::ResultKind::Single ? &ei_value.types.front() : nullptr;
 	if (const auto *ie_conditional = dynamic_cast<const cloth::IfExpression *>(&expression)) {
-		return lowerIf(*ie_conditional, ei_value);
+		return lowerIf(*ie_conditional, ei_value.fallsThrough, ei_value.types);
 	}
 	if (const auto *ga_access = dynamic_cast<const cloth::GuardedAccessExpression *>(&expression)) return lowerGuardedAccess(*ga_access, rt_result);
 	if (const auto *gr_payload = dynamic_cast<const cloth::GuardedReceiver *>(&expression)) return m_guardedPayloads.at(gr_payload);
@@ -511,6 +537,8 @@ LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &express
 			const LLVMValueRef self = lowerExpression(*test->operand);
 			if (!self) return nullptr;
 			const auto        &source = ef_expressions.at(test->operand.get()).types.front();
+			if (ei_value.symbol == mf_functions.program.numberConstraintState && (source.integer() || source.floating()))
+				return bl_builtins.number(8, bf_body.bindingConstraints.contains(ef_expressions.at(test->operand.get()).binding));
 			const LLVMValueRef tag =
 			        detail::objectCall(ir_builder, mf_functions.module, detail::ObjectOperation::State,
 			                           { handleOrZero(self, source), LLVMConstInt(sl_scalars.type(cloth::ResolvedType(cloth::KBoolean)),
@@ -550,9 +578,12 @@ LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &express
 		}
 		const cloth::ResultTypes &v_source = ef_expressions.at(ce_cast->operand.get()).types;
 		if (rt_result && mf_functions.valueTypes.localType(*rt_result) && v_source.size() == 1 && mf_functions.valueTypes.localType(v_source.front())) {
+			if (mf_functions.program.isNumber(rt_result->nullable() ? rt_result->element() : *rt_result) &&
+			    (v_source.front().integer() || v_source.front().floating()))
+				return lowerAs(*ce_cast->operand, *rt_result);
 			const LLVMValueRef value = lowerExpression(*ce_cast->operand);
 			if (ei_value.receiverChecks.atAccess) validateReference(value, v_source.front(), bf_body.isDirectReceiver(*ce_cast->operand));
-			return convertValue(value, v_source.front(), *rt_result, expression, &ei_value);
+			return convertValue(value, v_source.front(), *rt_result, *ce_cast->operand, &ei_value);
 		}
 	}
 	if (const auto *call = dynamic_cast<const cloth::StateCallExpression *>(&expression)) return lowerObjectCall(*call, ei_value, call->receiver.get());
@@ -1487,6 +1518,12 @@ LLVMValueRef FunctionLowering::lowerNullableFallback (const cloth::ElvisExpressi
 	return ir_result;
 }
 
+LLVMValueRef FunctionLowering::rangeContains (const RangeValue &range, LLVMValueRef value, const cloth::ResolvedType &type) const {
+	const LLVMValueRef ir_lower = sl_scalars.compare(cloth::OLessEqual, range.start, value, type);
+	const LLVMValueRef ir_upper = sl_scalars.withinRangeEnd(value, range.end, range.inclusive, type);
+	return LLVMBuildAnd(ir_builder, ir_lower, ir_upper, "");
+}
+
 LLVMValueRef FunctionLowering::lowerRangeMembership (const cloth::BinaryExpression &binary) {
 	const cloth::ExpressionFacts &ef_facts      = bf_body.expressions;
 	const cloth::ResolvedType    &rt_left       = ef_facts.at(binary.left.get()).types.front();
@@ -1496,9 +1533,7 @@ LLVMValueRef FunctionLowering::lowerRangeMembership (const cloth::BinaryExpressi
 	LLVMValueRef     ir_value = b_rangeOnLeft ? nullptr : lowerExpression(*binary.left);
 	const RangeValue range    = lowerRange(b_rangeOnLeft ? *binary.left : *binary.right, rt_member);
 	if (b_rangeOnLeft) ir_value = lowerExpression(*binary.right);
-	const LLVMValueRef ir_lower  = sl_scalars.compare(cloth::OLessEqual, range.start, ir_value, rt_member);
-	const LLVMValueRef ir_upper  = sl_scalars.withinRangeEnd(ir_value, range.end, range.inclusive, rt_member);
-	const LLVMValueRef ir_member = LLVMBuildAnd(ir_builder, ir_lower, ir_upper, "");
+	const LLVMValueRef ir_member = rangeContains(range, ir_value, rt_member);
 	return sl_scalars.boolean(binary.op.getOperator() == cloth::ONotEqual ? LLVMBuildNot(ir_builder, ir_member, "") : ir_member);
 }
 
@@ -1949,7 +1984,8 @@ LLVMValueRef FunctionLowering::lowerConstruction (const cloth::ClassCreationExpr
 }
 
 LLVMValueRef FunctionLowering::lowerObjectCall (const cloth::CallSite &call, const cloth::ExpressionInfo &info, const cloth::Expression *receiver) {
-	const LLVMValueRef self = receiver ? memberReceiver(*receiver) : ir_self;
+	const bool numberState  = info.dispatch && info.dispatch->kind == cloth::DispatchKind::State && mf_functions.program.isNumber(info.dispatch->receiver);
+	const LLVMValueRef self = numberState && receiver ? lowerAs(*receiver, info.dispatch->receiver) : receiver ? memberReceiver(*receiver) : ir_self;
 	if (!self) return nullptr;
 	const auto &type = receiver ? bf_body.expressions.at(receiver).types.front() : rt_self;
 	if (!type.objectReference() && !valueReceiver(type))
@@ -1962,8 +1998,18 @@ LLVMValueRef FunctionLowering::lowerObjectCall (const cloth::CallSite &call, con
 	if (LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(ir_builder))) return afterTerminatingDefault(info);
 	if (info.dispatch && info.dispatch->kind != cloth::DispatchKind::Direct) {
 		const auto        &contract = *info.argumentContract;
-		const LLVMValueRef function =
-		        mf_functions.dispatch.method(ir_builder, *info.dispatch, mf_functions.arguments(info.contractInstance), self, directSelf);
+		const auto        &typeArguments = mf_functions.arguments(info.contractInstance);
+		LLVMValueRef       function;
+		if (numberState) {
+			// Scalar boxes and classes share this standalone definition. Check activation after evaluating the arguments.
+			const LLVMValueRef active = detail::objectCall(ir_builder, mf_functions.module, detail::ObjectOperation::State,
+			                                               { self, bl_builtins.number(8, directSelf) });
+			const LLVMValueRef tag    = mf_functions.dispatch.stateTag(*mf_functions.program.numberConstraintState);
+			bl_builtins.guard(LLVMBuildICmp(ir_builder, LLVMIntNE, active, tag, ""), "method is unavailable in the active state");
+			function = mf_functions.declareMember(info.dispatch->contract, typeArguments);
+		} else {
+			function = mf_functions.dispatch.method(ir_builder, *info.dispatch, typeArguments, self, directSelf);
+		}
 		arguments.insert(arguments.begin(), self);
 		const LLVMTypeRef  signature = mf_functions.functionType(contract, info.contractInstance);
 		const LLVMValueRef result    = LLVMBuildCall2(ir_builder, signature, function, arguments.data(), static_cast<unsigned>(arguments.size()), "");
@@ -2277,8 +2323,21 @@ void FunctionLowering::lowerBinding (const cloth::BindingDeclaration &binding) {
 		        { { .span = binding.type ? binding.type->getSpan() : binding.initializer->getSpan(), .text = "unsupported local type" } });
 	}
 	if (const LLVMValueRef ir_value = lowerAs(*binding.initializer, it_type->second)) {
+		guardBindingConstraint(binding.name, ir_value);
 		bindLocal(binding.name, it_type->second, ir_value, binding.isMutable);
 	}
+}
+
+void FunctionLowering::guardBindingConstraint (const cloth::Token &write, LLVMValueRef value) {
+	const auto it_check = bf_body.constraintChecks.find(&write);
+	if (it_check == bf_body.constraintChecks.end()) return;
+	const cloth::BindingConstraint &constraint = bf_body.bindingConstraints.at(it_check->second);
+	const cloth::ResolvedType      &type       = bf_body.localTypes.at(it_check->second);
+	const LLVMTypeRef               ty_value   = LLVMTypeOf(value);
+	const RangeValue                range{ .start     = detail::scalarConstant(ty_value, constraint.lower),
+		                               .end       = detail::scalarConstant(ty_value, constraint.upper),
+		                               .inclusive = bl_builtins.number(1, constraint.upperInclusive) };
+	bl_builtins.guard(LLVMBuildNot(ir_builder, rangeContains(range, value, type), ""), "binding constraint violated");
 }
 
 LoweredValue FunctionLowering::mutableTarget (const cloth::Statement &write, const cloth::Token &name) const {
@@ -2296,7 +2355,7 @@ LoweredValue FunctionLowering::mutableTarget (const cloth::Statement &write, con
 
 void FunctionLowering::lowerAssignment (const cloth::AssignmentStatement &assignment) {
 	// The checker records a compound assignment's read and arithmetic on its synthetic binary expression.
-	storeExpression(mutableTarget(assignment, assignment.name), *assignment.value);
+	storeExpression(mutableTarget(assignment, assignment.name), *assignment.value, &assignment.name);
 }
 
 void FunctionLowering::lowerElementAssignment (const cloth::IndexExpression &target, cloth::Operator op, const cloth::Expression *value,
@@ -2545,9 +2604,10 @@ void FunctionLowering::lowerFieldWrite (const cloth::FieldWriteStatement &write)
 	                           { { .span = write.target->getSpan(), .text = "unsupported field assignment target" } });
 }
 
-void FunctionLowering::storeExpression (const LoweredValue &target, const cloth::Expression &value) {
+void FunctionLowering::storeExpression (const LoweredValue &target, const cloth::Expression &value, const cloth::Token *write) {
 	if (const LLVMValueRef ir_value = lowerAs(value, target.type)) {
 		validateWrite(target.owner);
+		if (write) guardBindingConstraint(*write, ir_value);
 		const SlotAddress address = target.address();
 		if (growable::ownsBuffer(target.type))
 			assignArray(address.operand, target.type, ir_value, address.witness);
@@ -2569,15 +2629,16 @@ void FunctionLowering::storeCompound (const LoweredValue &target, const cloth::B
 	}
 }
 
-void FunctionLowering::lowerUpdate (const LoweredValue &target, const cloth::Expression &read, cloth::Operator op) {
+void FunctionLowering::lowerUpdate (const LoweredValue &target, const cloth::Expression &read, cloth::Operator op, const cloth::Token *write) {
 	const cloth::ResolvedType &rt_read  = bf_body.expressions.at(&read).types.front();
 	const LLVMValueRef         ir_old   = readValue(target, rt_read);
 	const LLVMTypeRef          ty_value = LLVMTypeOf(ir_old);
 	const LLVMValueRef         ir_one   = rt_read.floating() ? LLVMConstReal(ty_value, 1.) : LLVMConstInt(ty_value, 1, false);
 	const cloth::Operator      o_op     = op == cloth::OPlusPlus ? cloth::OPlus : cloth::OMinus;
 	const LLVMValueRef         ir_new   = sl_scalars.binary(o_op, ir_old, ir_one, rt_read);
-	mf_functions.valueTypes.storeLocal(ir_builder, target.type, target.operand, convertValue(ir_new, rt_read, target.type, read), target.place,
-	                                   target.witness);
+	const LLVMValueRef         ir_value = convertValue(ir_new, rt_read, target.type, read);
+	if (write) guardBindingConstraint(*write, ir_value);
+	mf_functions.valueTypes.storeLocal(ir_builder, target.type, target.operand, ir_value, target.place, target.witness);
 }
 
 LLVMValueRef FunctionLowering::localSlot (const cloth::ResolvedType &type, LLVMValueRef value, ArrayLifetimes::Kind kind) {
@@ -2609,6 +2670,7 @@ LLVMValueRef FunctionLowering::adoptResults (LLVMValueRef value, ResultView type
 
 std::vector<LLVMValueRef> FunctionLowering::lowerValues (const cloth::Expression &expression, ResultView destinations) {
 	const cloth::ExpressionInfo &info      = bf_body.expressions.at(&expression);
+	if (destinations.size() == 1 && info.resultKind() == cloth::ResultKind::Single) return { lowerAs(expression, destinations.front()) };
 	const LLVMValueRef           ir_result = lowerExpression(expression);
 	std::vector<LLVMValueRef>    v_results;
 	if (!info.fallsThrough) return v_results;
@@ -2616,7 +2678,7 @@ std::vector<LLVMValueRef> FunctionLowering::lowerValues (const cloth::Expression
 	for (std::size_t st_index = 0; st_index < destinations.size(); ++st_index) {
 		const std::size_t  st_source = info.types.size() == 1 ? 0 : st_index;
 		const LLVMValueRef ir_slot   = detail::selectResult(ir_builder, ir_result, info.types.size(), st_source);
-		v_results.push_back(convertValue(ir_slot, info.types.at(st_source), destinations[st_index], expression));
+		v_results.push_back(convertValue(ir_slot, info.types.at(st_source), destinations[st_index], resultSource(expression, st_source)));
 	}
 	return v_results;
 }
@@ -2690,14 +2752,14 @@ void FunctionLowering::lowerReturn (const cloth::Expression *expression) {
 		LLVMBuildRetVoid(ir_builder);
 }
 
-LLVMValueRef FunctionLowering::lowerIf (const cloth::IfExpression &conditional, const cloth::ExpressionInfo &info) {
-	const LLVMBasicBlockRef bb_end = info.fallsThrough ? appendBlock("if.end") : nullptr;
-	if (!info.types.empty() && !mf_functions.resultType(info.types))
+LLVMValueRef FunctionLowering::lowerIf (const cloth::IfExpression &conditional, bool fallsThrough, ResultView types) {
+	const LLVMBasicBlockRef bb_end = fallsThrough ? appendBlock("if.end") : nullptr;
+	if (!types.empty() && !mf_functions.resultType(types))
 		throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM lowering requires representable conditional results",
 		                           { { .span = conditional.getSpan(), .text = "unsupported conditional result" } });
-	ResultExit exit     = makeResultExit(info.types, bb_end);
+	ResultExit exit     = makeResultExit(types, bb_end);
 	const auto lowerArm = [&] (const std::vector<cloth::StatementPtr> &statements) {
-		lowerStatements(statements, info.types.empty() ? nullptr : &exit);
+		lowerStatements(statements, types.empty() ? nullptr : &exit);
 		if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(ir_builder))) branchOrUnreachable(bb_end);
 	};
 	for (const cloth::ConditionalBranch &cb_branch : conditional.branches) {
@@ -3011,10 +3073,13 @@ void FunctionLowering::receive (const cloth::Statement &statement, const std::ve
 			throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM lowering requires a supported binding type",
 			                           { { .span = named->token.getSpan(), .text = "unsupported result binding" } });
 		const std::size_t  st_source = info.types.size() == 1 ? 0 : st_index;
-		const LLVMValueRef ir_result = convertValue(v_sources[st_source], info.types[st_source], type, producer);
-		if (mutableBinding)
+		const LLVMValueRef ir_result = convertValue(v_sources[st_source], info.types[st_source], type, resultSource(producer, st_source));
+		if (mutableBinding) {
 			bindLocal(named->token, type, ir_result, *mutableBinding);
-		else if (growable::ownsBuffer(type))
+			continue;
+		}
+		guardBindingConstraint(named->token, ir_result);
+		if (growable::ownsBuffer(type))
 			assignArray(lv_target->operand, type, ir_result, lv_target->witness);
 		else
 			mf_functions.valueTypes.storeLocal(ir_builder, type, lv_target->operand, ir_result, lv_target->place, lv_target->witness);
@@ -3055,7 +3120,7 @@ void FunctionLowering::lowerStatementBody (const cloth::Statement &statement) {
 		return lowerElementAssignment(*ea_write->target, ea_write->op.getOperator(), ea_write->value.get(), ea_write->compound.get());
 	if (const auto *fw_write = dynamic_cast<const cloth::FieldWriteStatement *>(&statement)) return lowerFieldWrite(*fw_write);
 	if (const auto *us_update = dynamic_cast<const cloth::UpdateStatement *>(&statement))
-		return lowerUpdate(mutableTarget(*us_update, us_update->name), *us_update->target, us_update->op.getOperator());
+		return lowerUpdate(mutableTarget(*us_update, us_update->name), *us_update->target, us_update->op.getOperator(), &us_update->name);
 	if (const auto *rs_return = dynamic_cast<const cloth::ReturnStatement *>(&statement)) return lowerReturn(rs_return->value.get());
 	if (const auto *ws_loop = dynamic_cast<const cloth::WhileStatement *>(&statement)) return lowerWhile(*ws_loop);
 	if (const auto *ds_loop = dynamic_cast<const cloth::DoWhileStatement *>(&statement)) return lowerDoWhile(*ds_loop);
@@ -3254,6 +3319,10 @@ void FunctionLowering::lowerLibraryIntrinsic (cloth::LibraryIntrinsic intrinsic,
 		return;
 	case Intrinsic::MathAtan2:
 		LLVMBuildRet(ir_builder, bl_builtins.callMath("atan2", { operands[0], operands[1] }));
+		return;
+	case Intrinsic::NumericOrdered:
+		LLVMBuildRet(ir_builder,
+		             detail::objectCall(ir_builder, mf_functions.module, Operation::NumberOrdered, { operands[0], operands[1], operands[2] }));
 		return;
 	case Intrinsic::NumericError: {
 		const auto message = detail::string_value::bytes(ir_builder, LLVMGetParam(function, 0));
