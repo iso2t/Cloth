@@ -612,7 +612,7 @@ fn<bool> matches(Object value) = value is Ready.Data;
 fn<typeinfo> shadow(Fields Ready) = Ready.Data::type;
 fn<bool> compare(Choice choice, Fields Ready) = choice is Ready.Data;
 pub typedef<class> Host { default state Ready; }
-typedef<state<void>> pub Ready for Host { pub typedef<struct> Data {} }
+pub typedef<state<void>> Ready for Host { pub typedef<struct> Data {} }
 typedef<class> Choice { pub operator is(Choice other) = true; }
 typedef<struct> Fields { pub Choice Data; })");
 	const SymbolScope     &ss_globals = cp_program.units.front()->getGlobals();
@@ -635,7 +635,7 @@ typedef<struct> Fields { pub Choice Data; })");
 
 TEST (SemanticValues, StateTypePathsRespectLexicalVisibilityAndNominalTypePrecedence) {
 	const std::string s_state = R"(pub typedef<class> Host { default state Ready; }
-typedef<state<void>> pub Ready for Host {
+pub typedef<state<void>> Ready for Host {
     typedef<class> Hidden { pub typedef<struct> Leaf {} }
     pub typedef<struct> Data {}
     mt<Hidden.Leaf> keep(Hidden.Leaf value) = value;

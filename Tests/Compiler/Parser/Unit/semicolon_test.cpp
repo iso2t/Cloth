@@ -100,6 +100,7 @@ TEST (ParserSemicolons, PublicBlocksKeepChildSpansAndDeclarationBoundaries) {
 	if (!second.visibility) FAIL() << "Expected the child's written pub modifier";
 	EXPECT_EQ(second.visibility->getSpan().toString(), "5:9-5:12");
 	EXPECT_FALSE(source.declarations[2]->publicBlock);
+	EXPECT_NO_THROW(parseSource("pub { pub typedef<state<void>> S for C; }"));
 
 	using Code = cde::DiagnosticCode;
 
@@ -114,6 +115,7 @@ TEST (ParserSemicolons, PublicBlocksKeepChildSpansAndDeclarationBoundaries) {
 	             InvalidBlock{ .source = "pub {\n  using helpers: *;\n}", .code = Code::ImportOutsideHeader, .span = "2:3-2:8" },
 	             InvalidBlock{ .source = "pub {\nfn f() {}\n", .code = Code::ExpectedToken, .span = "3:1-3:1" },
 	             InvalidBlock{ .source = "pub {\nfn<int> f() = 1\n}", .code = Code::ExpectedSemicolon, .span = "2:16-2:16" },
+	             InvalidBlock{ .source = "pub { typedef<state<void>> pub S for C; }", .code = Code::ExpectedToken, .span = "1:28-1:31" },
 	     }) {
 		SCOPED_TRACE(input);
 		try {
@@ -127,7 +129,7 @@ TEST (ParserSemicolons, PublicBlocksKeepChildSpansAndDeclarationBoundaries) {
 	}
 	for (const char *input :
 	     { "fn f() { pub {} }", "typedef<class> C { mt f() { pub {} } }", "pub {};", "typedef<struct> S { pub { int x; } }",
-	       "typedef<enum> E { pub { One; } }", "typedef<state<void>> S for C { pub {} }", "pub { pub typedef<state<void>> S for C; }" }) {
+	       "typedef<enum> E { pub { One; } }", "typedef<state<void>> S for C { pub {} }" }) {
 		SCOPED_TRACE(input);
 		EXPECT_THROW(parseSource(input), cde::SyntaxException);
 	}
@@ -170,7 +172,7 @@ TEST (ParserSemicolons, HeaderOnlyTypesPreserveFieldsContractsAndStateAttachment
 		SCOPED_TRACE(ending);
 		const std::string source = "typedef<interface> Tag" + ending + " typedef<class> Ticket(pub def<int> number) : Tag" + ending +
 		                           " typedef<struct> Marker" + ending + " pub typedef<class> Machine { pub default state<void> Idle" + ending +
-		                           " pub state Ready; } typedef<state<void>> pub Ready for Machine" + ending +
+		                           " pub state Ready; } pub typedef<state<void>> Ready for Machine" + ending +
 		                           " fn<int> number(Ticket t) = t.number; fn<bool> entered(Machine m) { m -> Ready; return m is Ready; }";
 		EXPECT_NO_THROW((CheckedProgram{ SymbolTable(parseSource(source)) }));
 	}

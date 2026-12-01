@@ -16,7 +16,7 @@ Both ``meter is Idle`` and ``meter is Loaded`` then hold for this meter.
        pub state Loaded;
    }
 
-   typedef<state<int>> pub Loaded for Meter {
+   pub typedef<state<int>> Loaded for Meter {
        mt<int> reading() = state;
    }
 
@@ -40,8 +40,8 @@ to attach a separate definition with that name. A separate state
 names its host with ``for``, as in ``typedef<state<void>> Ready for Lamp;``.
 A state declared for an interface can be
 attached to classes that implement it. To export a separate state from
-its file, put ``pub`` after the ``typedef<state<...>>`` header or place
-the definition in a file-level `public block <../source/Visibility.rst#public-declaration-blocks>`_.
+its file, put ``pub`` before ``typedef`` or place the definition in a
+file-level `public block <../source/Visibility.rst#public-declaration-blocks>`_.
 The class controls the visibility of its own ``state Name;`` attachment.
 
 On a primitive numeric local, a ``.constraint`` block activates the

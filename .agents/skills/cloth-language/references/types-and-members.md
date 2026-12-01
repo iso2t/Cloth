@@ -61,13 +61,13 @@ typedef<class> Lamp {
     state On;
 }
 
-typedef<state<void>> pub On for Lamp {
+pub typedef<state<void>> On for Lamp {
     mt toggle() { self -> Off(); }
 }
 ~~~
 
 Within a class, `state<void> ::toggle();` declares a state-method signature. `state<Type> Name { ... }` declares a nested
 state, and `state Name;` attaches a separately declared state. An empty typed state can use `state<void> Name;`. Place `default` after any `pub` and before `state` to select the initial state.
-Use `pub default(1) state<int> Busy {}` to supply an initial payload. A top-level state places its optional `pub` after `typedef<state<Type>>` and names its host
+Use `pub default(1) state<int> Busy {}` to supply an initial payload. A top-level state places its optional `pub` before `typedef` and names its host
 with `for`. State bodies accept `init` blocks and `mt` methods. In a state method, `state` can appear as a payload
 expression. [State grammar](../../../../Compiler/src/parser/subs/class_parser.cpp) · [State nodes](../../../../Compiler/include/ast/decl/state_declaration.hpp) · [State expressions](../../../../Compiler/src/parser/subs/expression_parser.cpp)

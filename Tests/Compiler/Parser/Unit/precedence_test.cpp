@@ -137,7 +137,7 @@ TEST (ParserDeclarations, RecordsInitialStateModifiersOnDeclarationsAndAttachmen
 typedef<class> Meter {
     pub default(1) state Busy;
 }
-typedef<state<int>> pub Busy for Meter {}
+pub typedef<state<int>> Busy for Meter {}
 )");
 	Parser                        p_parser(l_lexer);
 	const SourceUnit              su_unit  = p_parser.parse();
@@ -156,6 +156,11 @@ typedef<state<int>> pub Busy for Meter {}
 	EXPECT_EQ(sa_busy.initial->payload->getSpan().toString(), "5:17-5:18");
 	EXPECT_EQ(sa_busy.initial->span.toString(), "5:9-5:19");
 	EXPECT_EQ(sa_busy.getSpan().toString(), "5:5-5:30");
+
+	const auto &busy = dynamic_cast<const TopLevelStateDeclaration &>(*su_unit.declarations.at(2));
+	if (!busy.visibility) FAIL() << "Expected an explicit pub on the state declaration";
+	EXPECT_EQ(busy.visibility->getSpan().toString(), "7:1-7:4");
+	EXPECT_EQ(busy.getSpan().toString(), "7:1-7:42");
 }
 
 TEST (ParserDeclarations, RejectsMisplacedInitialStateModifiers) {

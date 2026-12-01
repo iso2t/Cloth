@@ -28,7 +28,7 @@
 # PAYLOAD: 3 | typedef<class> Machine
 # PAYLOAD: declared here
 # RUN: mkdir -p "%t.dir"
-# RUN: echo 'pub typedef<interface> Host {} typedef<state<void>> pub Paused for Host;' > "%t.dir/modes.co"
+# RUN: echo 'pub typedef<interface> Host {} pub typedef<state<void>> Paused for Host;' > "%t.dir/modes.co"
 # RUN: echo 'using modes: Host, Paused; typedef<class> Machine : Host { pub state<void> Ready; pub state Paused; }' > "%t.dir/machine.co"
 # RUN: echo 'fn select(Machine item) { item -> Ready; item -> Paused; }' >> "%t.dir/machine.co"
 # RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --src "%t.dir/machine.co"

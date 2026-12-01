@@ -21,7 +21,8 @@ class ClassParser {
 	explicit ClassParser (Parser &parser) : p_parser(parser) {
 	}
 
-	[[nodiscard]] TopLevelStateDeclaration parseTopLevelState (const Token &typedefKeyword, const Token &keyword, TypeReference payload) const;
+	[[nodiscard]] TopLevelStateDeclaration parseTopLevelState (const Token &typedefKeyword, const Token &keyword, std::optional<Token> visibility,
+	                                                           TypeReference payload) const;
 	[[nodiscard]] ClassDeclaration         parse (const Token &keyword, std::optional<Token> visibility, std::optional<Token> finalKeyword) const;
 
     private:

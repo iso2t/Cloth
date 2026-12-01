@@ -12,4 +12,4 @@ pub typedef<class> Reader : Query {
     pub default(seed()) state<int> Loaded { mt<int> amount(int renamed) = state + renamed; }
 }
 pub fn<T> keep<T>(T value) = value;
-typedef<state<void>> pub Open for Catalog { pub typedef<struct> Entry {} }
+pub typedef<state<void>> Open for Catalog { pub typedef<struct> Entry {} }

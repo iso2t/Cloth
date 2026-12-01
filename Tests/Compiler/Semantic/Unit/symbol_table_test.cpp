@@ -134,7 +134,7 @@ TEST (SemanticSymbols, KeepsClassAndStateMembersInTheirOwningScopes) {
     state Off;
     typedef<struct> Part { pub int light; }
 }
-typedef<state<void>> pub Off for Lamp {
+pub typedef<state<void>> Off for Lamp {
     pub init {}
     pub mt switchOn() {}
     typedef<struct> Part {}

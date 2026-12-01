@@ -31,9 +31,9 @@
 
 namespace cloth {
 
-TopLevelStateDeclaration ClassParser::parseTopLevelState (const Token &typedefKeyword, const Token &keyword, TypeReference payload) const {
-	std::optional<Token> opt_visibility = p_parser.parseVisibility();
-	const Token          t_name         = p_parser.expect(TokenType::Identifier, "a state name");
+TopLevelStateDeclaration ClassParser::parseTopLevelState (const Token &typedefKeyword, const Token &keyword, std::optional<Token> visibility,
+                                                         TypeReference payload) const {
+	const Token t_name = p_parser.expect(TokenType::Identifier, "a state name");
 	if (!p_parser.atKeyword(KFor)) {
 		throw cde::SyntaxErrors::expected(std::format("'{}' before the state host contract", toString(KFor)), p_parser.peek());
 	}
@@ -41,13 +41,14 @@ TopLevelStateDeclaration ClassParser::parseTopLevelState (const Token &typedefKe
 	TypeReference tr_host = p_parser.p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true);
 	std::vector<TypeDeclarationPtr> v_nestedTypes;
 	std::vector<StateMemberPtr>     v_members = parseStateBody(&v_nestedTypes);
+	const TokenSpan                 ts_span   = TokenSpan::spanThrough((visibility ? *visibility : typedefKeyword).getSpan(), p_parser.previous().getSpan());
 	return { keyword,
-		 std::move(opt_visibility),
+		 std::move(visibility),
 		 t_name,
 		 std::move(payload),
 		 std::move(tr_host),
 		 std::move(v_members),
-		 TokenSpan::spanThrough(typedefKeyword.getSpan(), p_parser.previous().getSpan()),
+		 ts_span,
 		 std::move(v_nestedTypes) };
 }
 

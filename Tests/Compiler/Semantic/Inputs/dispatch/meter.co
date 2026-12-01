@@ -6,7 +6,7 @@ pub typedef<class> Meter {
     pub state Loaded;
 }
 
-typedef<state<int>> pub Loaded for Meter {
+pub typedef<state<int>> Loaded for Meter {
     mt<int> reading() = state;
 }
 

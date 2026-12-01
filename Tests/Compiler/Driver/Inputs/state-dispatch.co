@@ -3,7 +3,7 @@
 using Console : println;
 
 pub typedef<interface> Identified { pub mt<int> id(); }
-typedef<state<int>> pub Loaded for Identified {
+pub typedef<state<int>> Loaded for Identified {
     init { println(state); }
     pub mt<int> reading() = state + self.id();
     pub mt<int> adjusted(int delta) = state + delta;

@@ -208,14 +208,11 @@ std::shared_ptr<Declaration> Parser::parseTypeDeclaration (bool nested) {
 			return t_start;
 		}
 		if (!nested && atKeyword(KState)) {
-                        const Token t_state = advance();
-                        if (opt_visibility) {
-                                throw cde::SyntaxErrors::expected(std::format("state visibility after the '{}' header", toString(KTypeDef)), *opt_visibility);
-                        }
+			const Token t_state = advance();
 			opt_payload =
 			        p_delimitedParser.angles([this] () -> TypeReference { return p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true); });
 			return t_state;
-                }
+		}
                 if (nested) {
                         throw cde::SyntaxErrors::expected(std::format("'{}', '{}', '{}', or '{}' as the nested type declaration kind", toString(KStruct),
 			                                                               toString(KClass), toString(KEnum), toString(KInterface)),
@@ -241,7 +238,8 @@ std::shared_ptr<Declaration> Parser::parseTypeDeclaration (bool nested) {
 		return std::make_shared<InterfaceDeclaration>(p_interfaceParser.parse(t_keyword, t_kind, std::move(opt_visibility)));
 	}
 	if (opt_payload) {
-		return std::make_shared<TopLevelStateDeclaration>(p_classParser.parseTopLevelState(t_keyword, t_kind, std::move(*opt_payload)));
+		return std::make_shared<TopLevelStateDeclaration>(
+		        p_classParser.parseTopLevelState(t_keyword, t_kind, std::move(opt_visibility), std::move(*opt_payload)));
 	}
 	return std::make_shared<StructDeclaration>(p_structParser.parse(t_keyword, std::move(opt_visibility)));
 }
