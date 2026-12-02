@@ -276,9 +276,9 @@ void emitAdapterCall (const ModuleFunctions &functions, const cloth::Symbol &sym
 	const auto  abiType     = LLVMGlobalGetValueType(adapter);
 	const auto  clothResult = LLVMGetReturnType(LLVMGlobalGetValueType(wrapper));
 	const auto  unsupported = [&] {
-		return cde::ClothDiagnostic(Code::CInteropToolchain,
-		                            "Unsupported C ABI for '" + symbol.name.getLexeme() + "' on " + LLVMGetTarget(functions.module),
-		                            { { .span = symbol.name.getSpan(), .text = "C interop signature" } });
+                return cde::ClothDiagnostic(Code::CInteropToolchain,
+		                             "Unsupported C ABI for '" + symbol.name.getLexeme() + "' on " + LLVMGetTarget(functions.module),
+		                             { { .span = symbol.name.getSpan(), .text = "C interop signature" } });
 	};
 	const auto bufferCount = std::ranges::count_if(info.parameters, &cloth::ResolvedType::byteBuffer);
 	if (LLVMIsFunctionVarArg(abiType) || LLVMCountParams(adapter) != info.parameters.size() + bufferCount ||
@@ -292,18 +292,18 @@ void emitAdapterCall (const ModuleFunctions &functions, const cloth::Symbol &sym
 	LLVMPositionBuilderAtEnd(builder.get(), block);
 	ScalarLowering scalars(functions.module, builder.get(), functions.program.layout);
 	const auto     convert = [&] (LLVMValueRef value, const cloth::ResolvedType &type, LLVMTypeRef destination) {
-		const auto source = LLVMTypeOf(value);
-		if (type == cloth::ResolvedType(cloth::KBoolean) && LLVMGetTypeKind(source) == LLVMIntegerTypeKind &&
-		    LLVMGetTypeKind(destination) == LLVMIntegerTypeKind) {
-			const auto bit = LLVMGetIntTypeWidth(source) == 1 ? value : scalars.predicate(value);
-			return LLVMBuildZExtOrBitCast(builder.get(), bit, destination, "");
-		}
-		if (source != destination) throw unsupported();
-		return value;
+                const auto source = LLVMTypeOf(value);
+                if (type == cloth::ResolvedType(cloth::KBoolean) && LLVMGetTypeKind(source) == LLVMIntegerTypeKind &&
+                    LLVMGetTypeKind(destination) == LLVMIntegerTypeKind) {
+                        const auto bit = LLVMGetIntTypeWidth(source) == 1 ? value : scalars.predicate(value);
+                        return LLVMBuildZExtOrBitCast(builder.get(), bit, destination, "");
+                }
+                if (source != destination) throw unsupported();
+                return value;
 	};
 	std::vector<LLVMValueRef> arguments;
 	const auto                append = [&] (LLVMValueRef value, const cloth::ResolvedType &type) {
-		arguments.push_back(convert(value, type, LLVMTypeOf(LLVMGetParam(adapter, static_cast<unsigned>(arguments.size())))));
+                arguments.push_back(convert(value, type, LLVMTypeOf(LLVMGetParam(adapter, static_cast<unsigned>(arguments.size())))));
 	};
 	for (unsigned i = 0; i < info.parameters.size(); ++i) {
 		const auto &type  = info.parameters[i];
@@ -311,9 +311,12 @@ void emitAdapterCall (const ModuleFunctions &functions, const cloth::Symbol &sym
 		if (type.byteBuffer()) {
 			// The caller owns the argument snapshot. Export only its initialized bytes.
 			const auto cells = growable_array::elements(builder.get(), value);
-			append(LLVMBuildSelect(builder.get(), LLVMBuildIsNull(builder.get(), cells.length, ""), LLVMConstNull(LLVMTypeOf(cells.data)), cells.data, ""), type);
+			append(LLVMBuildSelect(builder.get(), LLVMBuildIsNull(builder.get(), cells.length, ""), LLVMConstNull(LLVMTypeOf(cells.data)),
+			                       cells.data, ""),
+			       type);
 			append(cells.length, cloth::ResolvedType(cloth::KUsize));
-		} else append(value, type);
+		} else
+			append(value, type);
 	}
 	const auto call = LLVMBuildCall2(builder.get(), abiType, adapter, arguments.data(), static_cast<unsigned>(arguments.size()), "");
 	LLVMSetInstructionCallConv(call, LLVMGetFunctionCallConv(adapter));
@@ -360,8 +363,9 @@ void compileCInterop (const cloth::CheckedProgram &program, const CInputs &input
 		out.open(scratch.adapter, std::ios::binary);
 		// Define the view before a vendor header can introduce macros named data or size.
 		if (std::ranges::any_of(symbols, [&] (const auto *symbol) {
-			return std::ranges::any_of(program.declarations.at(symbol).parameters, &cloth::ResolvedType::byteBuffer);
-		})) out << "struct __cloth_c_bytes { const __UINT8_TYPE__ *data; __SIZE_TYPE__ size; };\n";
+			    return std::ranges::any_of(program.declarations.at(symbol).parameters, &cloth::ResolvedType::byteBuffer);
+		    }))
+			out << "struct __cloth_c_bytes { const __UINT8_TYPE__ *data; __SIZE_TYPE__ size; };\n";
 		// Compare the written and preprocessed parameter name. A function-like macro such as min can still be used as a bare name.
 		out << "#define __cloth_c_spelling(...) #__VA_ARGS__\n"
 		       "#define __cloth_c_parameter(p, valid) _Static_assert((valid) && !__builtin_strcmp(#p, __cloth_c_spelling(p)), "

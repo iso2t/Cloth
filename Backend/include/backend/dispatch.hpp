@@ -52,13 +52,13 @@ class NativeDispatch {
 	void         finish ();
 
     private:
-	LLVMValueRef lookup (LLVMBuilderRef builder, const DispatchSlot &request, LLVMValueRef self, bool directSelf, LLVMValueRef boxedMethod = nullptr);
-	LLVMValueRef                                      comparisonBody (ModuleFunctions &functions, const cloth::TypeDispatch &checked, cloth::Operator op);
-	LLVMModuleRef                                     mod_module;
-	const cloth::CheckedProgram                      &cp_program;
-	std::vector<DispatchSlot>                         v_slots;
+	LLVMValueRef  lookup (LLVMBuilderRef builder, const DispatchSlot &request, LLVMValueRef self, bool directSelf, LLVMValueRef boxedMethod = nullptr);
+	LLVMValueRef  comparisonBody (ModuleFunctions &functions, const cloth::TypeDispatch &checked, cloth::Operator op);
+	LLVMModuleRef mod_module;
+	const cloth::CheckedProgram &cp_program;
+	std::vector<DispatchSlot>    v_slots;
 	// First use during lowering fixes the emission order of methods and descriptor globals.
-	std::vector<ClassDispatchTable>                   v_tables;
-	std::map<const cloth::Symbol *, LLVMValueRef>     m_stateTags;
+	std::vector<ClassDispatchTable>               v_tables;
+	std::map<const cloth::Symbol *, LLVMValueRef> m_stateTags;
 };
 }

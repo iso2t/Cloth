@@ -10,7 +10,7 @@
 namespace backend::detail {
 
 // Returns null for types whose representation belongs to another lowering path.
-LLVMTypeRef scalarType (LLVMContextRef context, cloth::TargetLayout layout, const cloth::ResolvedType &type);
+LLVMTypeRef  scalarType (LLVMContextRef context, cloth::TargetLayout layout, const cloth::ResolvedType &type);
 LLVMValueRef scalarConstant (LLVMTypeRef type, const cloth::NumericConstant &value);
 
 struct IntegerRangeStep {
@@ -21,18 +21,18 @@ struct IntegerRangeStep {
 class ScalarLowering {
     public:
 	ScalarLowering (LLVMModuleRef module, LLVMBuilderRef builder, cloth::TargetLayout layout);
-	[[nodiscard]] LLVMTypeRef  type (const cloth::ResolvedType &resolved) const;
-	LLVMValueRef               convert (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::ResolvedType &destination) const;
-	LLVMValueRef               checkedCast (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::ResolvedType &destination,
-	                                        const cloth::ExpressionInfo &cast) const;
-	LLVMValueRef               predicate (LLVMValueRef integer) const;
-	LLVMValueRef               boolean (LLVMValueRef predicate) const;
-	LLVMValueRef               checkedArrayIndex (LLVMValueRef index, bool isUnsigned, std::uint64_t length) const;
-	LLVMValueRef               checkedArrayIndex (LLVMValueRef index, bool isUnsigned, LLVMValueRef length) const;
-	void                       checkArrayLength (LLVMValueRef length, std::uint64_t expected) const;
+	[[nodiscard]] LLVMTypeRef type (const cloth::ResolvedType &resolved) const;
+	LLVMValueRef              convert (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::ResolvedType &destination) const;
+	LLVMValueRef              checkedCast (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::ResolvedType &destination,
+	                                       const cloth::ExpressionInfo &cast) const;
+	LLVMValueRef              predicate (LLVMValueRef integer) const;
+	LLVMValueRef              boolean (LLVMValueRef predicate) const;
+	LLVMValueRef              checkedArrayIndex (LLVMValueRef index, bool isUnsigned, std::uint64_t length) const;
+	LLVMValueRef              checkedArrayIndex (LLVMValueRef index, bool isUnsigned, LLVMValueRef length) const;
+	void                      checkArrayLength (LLVMValueRef length, std::uint64_t expected) const;
 	// Returns an LLVM i1. Nullable scalars support equality and inequality.
-	LLVMValueRef               compare (cloth::Operator op, LLVMValueRef left, LLVMValueRef right, const cloth::ResolvedType &operandType) const;
-	LLVMValueRef               binary (cloth::Operator op, LLVMValueRef left, LLVMValueRef right, const cloth::ResolvedType &operandType) const;
+	LLVMValueRef compare (cloth::Operator op, LLVMValueRef left, LLVMValueRef right, const cloth::ResolvedType &operandType) const;
+	LLVMValueRef binary (cloth::Operator op, LLVMValueRef left, LLVMValueRef right, const cloth::ResolvedType &operandType) const;
 
 	void             checkFiniteRangeBounds (LLVMValueRef start, LLVMValueRef end, unsigned width) const;
 	LLVMValueRef     withinRangeEnd (LLVMValueRef value, LLVMValueRef end, LLVMValueRef inclusive, const cloth::ResolvedType &type) const;

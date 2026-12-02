@@ -5,10 +5,15 @@ Lowering a checked program
 
 For a program whose ``main`` calls an imported ``identity``, one object
 contains both functions. ``main`` has external linkage and the helper has
-internal linkage. The backend follows selected calls from the checked
+internal linkage. The `program lowering queue
+<../../../Backend/src/backend/program_lowering.cpp>`_ follows selected calls from the checked
 entry point. Declaring each LLVM function before lowering its body lets
 recursive calls use the same declaration. See the `object-file example
 <../driver/Objects.rst#functions-in-another-file>`_.
+
+Each `function body <../../../Backend/src/backend/lowering/function.cpp>`_
+borrows the module's LLVM builder and tracks its own locals, loop targets,
+and array lifetimes.
 
 Separate compilation
 --------------------
@@ -126,12 +131,16 @@ into the selected destination row's backing buffer. For the slot stride
 and fixed shape table, see `array storage
 <../storage/Aggregates.rst#array-storage>`_.
 
-For a built-in indexed write, ``lowerElementAssignment`` asks
-``tryArrayAddress`` for a writable address. Each checked subscript addresses
+For a built-in write such as ``cells[i] = value`` on a fixed-size array,
+the statement dispatcher calls ``lowerElementAssignment``. It obtains
+writable storage from ``tryArrayAddress`` and a checked subscript from
+``lowerArrayOffset``. Each checked subscript addresses
 an element within its parent buffer. Lowering keeps the final cell address
 while it evaluates the right-hand side, even if that expression reassigns
 the array local. A compound update loads the old cell before evaluating
-its right-hand side. See the `nested assignment driver test
+its right-hand side. See `storage access
+<../../../Backend/src/backend/lowering/storage_access.cpp>`_, `array lowering
+<../../../Backend/src/backend/lowering/arrays.cpp>`_, and the `nested assignment driver test
 <../../../Tests/Compiler/Driver/rectangular-array-write.test>`_.
 
 Numeric binding constraints
@@ -156,7 +165,7 @@ materializes the endpoints in the destination type and calls
 ``rangeContains``, the same comparison used for range membership.
 Integer comparisons use the type's signedness. Ordered floating-point
 comparisons reject NaN. See the `lowering
-implementation <../../../Backend/src/backend/backend.cpp>`_ and the
+implementation <../../../Backend/src/backend/lowering/storage_access.cpp>`_ and the
 `guard placement and boundary tests <../../../Tests/Compiler/Driver/binding-constraints.test>`_.
 
 The local keeps its scalar representation. When a constrained local
@@ -309,7 +318,8 @@ source order and places their values using ``parameterForArgument``.
 It then visits ``omittedParameters`` in order. Each default is an internal
 function receiving the preceding parameter values. Its body uses the
 declaring scope, and recursive calls reuse the same LLVM declaration.
-See the `function ABI implementation <../../../Backend/src/backend/function_abi.cpp>`_.
+See `call lowering <../../../Backend/src/backend/lowering/calls.cpp>`_ and
+the `function ABI implementation <../../../Backend/src/backend/function_abi.cpp>`_.
 
 A direct struct method receives the physical address of its receiver,
 the handle of any class that owns that storage, and the receiver's
@@ -346,6 +356,8 @@ control, preserve earlier effects and skip later operands and the operation
 itself. For example, a ``return`` inside a call argument can finish the
 caller before the callee is entered. At a branch join, give an LLVM phi
 node an incoming value only from a block that actually reaches the join.
+See `expression dispatch <../../../Backend/src/backend/lowering/expressions.cpp>`_
+and `control-flow lowering <../../../Backend/src/backend/lowering/control_flow.cpp>`_.
 
 ``lowerGuardedAccess`` evaluates the receiver once. When the checked
 type is nullable, its presence byte branches around the continuation.
@@ -560,7 +572,7 @@ span, including embedded zeros. Both exit helpers are non-returning.
 The `linked exit tests <../../../Tests/Compiler/Driver/process-exit.test>`_
 check observable argument effects, output bytes and process status.
 
-The `backend <../../../Backend/src/backend/backend.cpp>`_ verifies the LLVM
+The `output module <../../../Backend/src/backend/lowered_module.cpp>`_ verifies the LLVM
 module before emission. For ``--emit llvm-ir`` it prints that module as text.
 For object and assembly output it invokes the target machine. The `driver's writer
 <../../../Compiler/src/file/output_file.cpp>`_ checks that the requested

@@ -19,20 +19,20 @@ LLVMValueRef ClassObjects::numberType (const cloth::ResolvedType &primitive, con
 	const LLVMContextRef context = LLVMGetModuleContext(mod_module);
 	const LLVMTypeRef    pointer = LLVMPointerTypeInContext(context, 0), word = LLVMIntPtrTypeInContext(context, LLVMGetModuleDataLayout(mod_module));
 	const auto           comparison = [&] (cloth::Operator op, const char *name) {
-		LLVMTypeRef       parameters[] = { pointer, pointer };
-		const LLVMTypeRef signature    = LLVMFunctionType(LLVMInt8TypeInContext(context), parameters, 2, false);
-		const LLVMValueRef function     = LLVMAddFunction(mod_module, name, signature);
-		LLVMSetLinkage(function, LLVMInternalLinkage);
-		const std::unique_ptr<LLVMOpaqueBuilder, decltype(&LLVMDisposeBuilder)> builder(LLVMCreateBuilderInContext(context), LLVMDisposeBuilder);
-		LLVMPositionBuilderAtEnd(builder.get(), LLVMAppendBasicBlockInContext(context, function, "entry"));
-		const ScalarLowering scalars(mod_module, builder.get(), cp_program.layout);
-		const auto           load = [&] (unsigned index) {
-			const LLVMValueRef value = LLVMBuildLoad2(builder.get(), scalars.type(primitive), LLVMGetParam(function, index), "");
-			LLVMSetAlignment(value, 1);
-			return value;
-		};
-		LLVMBuildRet(builder.get(), scalars.binary(op, load(0), load(1), primitive));
-		return function;
+                LLVMTypeRef        parameters[] = { pointer, pointer };
+                const LLVMTypeRef  signature    = LLVMFunctionType(LLVMInt8TypeInContext(context), parameters, 2, false);
+                const LLVMValueRef function     = LLVMAddFunction(mod_module, name, signature);
+                LLVMSetLinkage(function, LLVMInternalLinkage);
+                const std::unique_ptr<LLVMOpaqueBuilder, decltype(&LLVMDisposeBuilder)> builder(LLVMCreateBuilderInContext(context), LLVMDisposeBuilder);
+                LLVMPositionBuilderAtEnd(builder.get(), LLVMAppendBasicBlockInContext(context, function, "entry"));
+                const ScalarLowering scalars(mod_module, builder.get(), cp_program.layout);
+                const auto           load = [&] (unsigned index) {
+                        const LLVMValueRef value = LLVMBuildLoad2(builder.get(), scalars.type(primitive), LLVMGetParam(function, index), "");
+                        LLVMSetAlignment(value, 1);
+                        return value;
+                };
+                LLVMBuildRet(builder.get(), scalars.binary(op, load(0), load(1), primitive));
+                return function;
 	};
 	// ClothOrderedNumberType keeps the original numeric descriptor as its first field.
 	const LLVMValueRef equal      = primitive.floating() ? comparison(cloth::OEqual, "cloth.number.equal") : LLVMConstNull(pointer);

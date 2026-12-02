@@ -16,7 +16,7 @@ struct Bytes {
 	LLVMValueRef length;
 };
 
-LLVMTypeRef  type (LLVMModuleRef module);
+LLVMTypeRef type (LLVMModuleRef module);
 // A contiguous, null-terminated LLVM constant, including for inputs larger than LLVM 18's string length limit.
 LLVMValueRef literalBytes (LLVMContextRef context, std::string_view bytes);
 LLVMValueRef constant (LLVMModuleRef module, std::string_view text);

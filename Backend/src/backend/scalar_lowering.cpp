@@ -249,8 +249,8 @@ LLVMValueRef ScalarLowering::checkedArrayIndex (LLVMValueRef index, bool isUnsig
 LLVMValueRef ScalarLowering::checkedArrayIndex (LLVMValueRef index, bool isUnsigned, LLVMValueRef length) const {
 	// Keep all index bits and leave a sign bit above the length so negative indices compare out of range.
 	const unsigned     u_bits    = std::max(LLVMGetIntTypeWidth(LLVMTypeOf(index)), LLVMGetIntTypeWidth(LLVMTypeOf(length)) + !isUnsigned);
-	const LLVMTypeRef  ty_check = LLVMIntTypeInContext(LLVMGetModuleContext(mod_module), u_bits);
-	const LLVMValueRef ir_index = LLVMBuildIntCast2(ir_builder, index, ty_check, !isUnsigned, "");
+	const LLVMTypeRef  ty_check  = LLVMIntTypeInContext(LLVMGetModuleContext(mod_module), u_bits);
+	const LLVMValueRef ir_index  = LLVMBuildIntCast2(ir_builder, index, ty_check, !isUnsigned, "");
 	const LLVMValueRef ir_length = LLVMBuildIntCast2(ir_builder, length, ty_check, false, "");
 	failIf(LLVMBuildICmp(ir_builder, LLVMIntUGE, ir_index, ir_length, ""), declareArrayIndexOutOfBounds);
 	return LLVMBuildIntCast2(ir_builder, ir_index, type(cloth::ResolvedType(cloth::KUsize)), false, "");
@@ -265,8 +265,8 @@ void ScalarLowering::checkFiniteRangeBounds (LLVMValueRef start, LLVMValueRef en
 	// In each IEEE format, positive infinity has just the exponent bits set.
 	const LLVMValueRef ir_exponentMask = LLVMConstBitCast(LLVMConstReal(LLVMTypeOf(start), std::numeric_limits<double>::infinity()), ty_bits);
 	const auto         nonFinite       = [&] (LLVMValueRef endpoint) {
-		const LLVMValueRef ir_bits = LLVMBuildBitCast(ir_builder, endpoint, ty_bits, "");
-		return LLVMBuildICmp(ir_builder, LLVMIntEQ, LLVMBuildAnd(ir_builder, ir_bits, ir_exponentMask, ""), ir_exponentMask, "");
+                const LLVMValueRef ir_bits = LLVMBuildBitCast(ir_builder, endpoint, ty_bits, "");
+                return LLVMBuildICmp(ir_builder, LLVMIntEQ, LLVMBuildAnd(ir_builder, ir_bits, ir_exponentMask, ""), ir_exponentMask, "");
 	};
 	const LLVMValueRef ir_badStart = nonFinite(start);
 	const LLVMValueRef ir_badEnd   = nonFinite(end);

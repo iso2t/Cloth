@@ -127,7 +127,7 @@ const ArrayTypes *ValueTypes::arrayTypes (const cloth::ResolvedType &type) {
 	const cloth::ResolvedType rt_element = type.element();
 	const auto                rt_row     = rt_element.nullable() ? rt_element.element() : rt_element;
 	if (rt_row.array() && (!rt_row.arrayExtent() || !arrayTypes(rt_row))) return nullptr;
-	const LLVMTypeRef         ty_stored  = arrayElementPlace(rt_element) == StoragePlace::Embedded ? get(rt_element) : slotType(rt_element);
+	const LLVMTypeRef ty_stored = arrayElementPlace(rt_element) == StoragePlace::Embedded ? get(rt_element) : slotType(rt_element);
 	if (!ty_stored) return nullptr;
 	const LLVMTypeRef ty_element = localType(rt_element);
 	if (!ty_element) return nullptr;
@@ -148,8 +148,8 @@ const ArrayTypes *ValueTypes::arrayTypes (const cloth::ResolvedType &type) {
 		                    type.spelling(), sl_actual.size, sl_actual.alignment, opt_data->size, opt_data->alignment));
 	const LLVMTypeRef ty_value = ty_stored == ty_element ? ty_buffer : LLVMArrayType2(ty_element, *opt_count);
 	if (LLVMABISizeOfType(td_target, ty_value) != u64_valueBytes * *opt_count) return nullptr;
-	const LLVMTypeRef         ty_descriptor = array_descriptor::type(mod_module, cp_program, type);
-	const LLVMValueRef        ir_rowShape   = rt_row.array() ? arrayTypes(rt_row)->fixedShape : nullptr;
+	const LLVMTypeRef  ty_descriptor = array_descriptor::type(mod_module, cp_program, type);
+	const LLVMValueRef ir_rowShape   = rt_row.array() ? arrayTypes(rt_row)->fixedShape : nullptr;
 	return &m_arrays.emplace(type, ArrayTypes{ .buffer       = ty_buffer,
 	                                           .value        = ty_value,
 	                                           .descriptor   = ty_descriptor,

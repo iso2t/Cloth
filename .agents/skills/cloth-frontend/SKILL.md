@@ -13,7 +13,7 @@ from that unit. [Driver](../../../Compiler/src/cloth.cpp) · [File loader](../..
 
 Constructing the `CheckedProgram` loads symbol tables for reachable imports, resolves declaration signatures, and then
 checks bodies. Look here for name and overload resolution, visibility, and expression types. The backend receives the
-checked program. [Frontend checker](../../../Compiler/src/semantic/checked_program.cpp) · [Checked program](../../../Compiler/include/semantic/checked_program.hpp) · [Backend handoff](../../../Backend/src/backend/backend.cpp)
+checked program. [Frontend checker](../../../Compiler/src/semantic/checked_program.cpp) · [Checked program](../../../Compiler/include/semantic/checked_program.hpp) · [Backend handoff](../../../Backend/src/backend/program_lowering.cpp)
 
 ## Tokens and source locations
 

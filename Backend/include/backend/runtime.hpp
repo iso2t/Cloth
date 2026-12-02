@@ -2,8 +2,9 @@
 
 #pragma once
 
-#include <llvm-c/Types.h>
 #include <vector>
+
+#include <llvm-c/Types.h>
 
 namespace backend::detail {
 LLVMValueRef callRuntime (LLVMBuilderRef builder, LLVMModuleRef module, const char *name, LLVMTypeRef result, std::vector<LLVMValueRef> arguments);

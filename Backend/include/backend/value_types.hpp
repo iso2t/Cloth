@@ -72,8 +72,8 @@ class ValueTypes {
 	LLVMValueRef insertStructField (LLVMBuilderRef builder, const cloth::ResolvedType &owner, LLVMValueRef aggregate, unsigned index, LLVMValueRef value);
 	LLVMValueRef arrayFieldWitness (LLVMBuilderRef builder, const cloth::ResolvedType &owner, LLVMValueRef parentAddress, unsigned fieldIndex);
 	void         updateGrowableWitness (LLVMBuilderRef builder, const cloth::ResolvedType &fieldType, LLVMValueRef address, LLVMValueRef witness);
-	LLVMValueRef              arrayData (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef slot);
-	LLVMValueRef              allocateLocal (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef value);
+	LLVMValueRef arrayData (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef slot);
+	LLVMValueRef allocateLocal (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef value);
 	void initializeSlot (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef slot, LLVMValueRef value, LLVMValueRef self = nullptr);
 	LLVMValueRef loadLocal (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef address, StoragePlace place = StoragePlace::Slot);
 	void         storeLocal (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef address, LLVMValueRef value,
@@ -94,16 +94,16 @@ class ValueTypes {
 	LLVMValueRef replaceBuffers (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef slot, LLVMValueRef value, StoragePlace place);
 	std::map<std::tuple<cloth::ResolvedType, bool, StoragePlace>, LLVMValueRef> m_bufferOperations;
 	const StructTypes                                                          *structTypes (const cloth::ResolvedType &type);
-	const ArrayTypes  *arrayTypes (const cloth::ResolvedType &type);
-	LLVMTypeRef        nullableType (LLVMTypeRef payload) const;
-	std::uint64_t      backingBytes (const cloth::ResolvedType &field);
-	LLVMValueRef       allocateBacking (LLVMBuilderRef builder, LLVMTypeRef bufferType, const ArrayPath &path) const;
-	void               copyBuffer (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef buffer, LLVMValueRef snapshot, Transfer direction,
-	                               ArrayPath *initialization, LLVMValueRef sharedShape = nullptr);
-	void               storeValue (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef address, LLVMValueRef value, StoragePlace place,
-	                               ArrayPath *initialization, LLVMValueRef sharedShape = nullptr);
-	void               storeFixedWitness (LLVMBuilderRef builder, const cloth::ResolvedType &fieldType, LLVMValueRef address, LLVMValueRef value,
-	                                      LLVMValueRef remembered);
+	const ArrayTypes                                                           *arrayTypes (const cloth::ResolvedType &type);
+	LLVMTypeRef                                                                 nullableType (LLVMTypeRef payload) const;
+	std::uint64_t                                                               backingBytes (const cloth::ResolvedType &field);
+	LLVMValueRef allocateBacking (LLVMBuilderRef builder, LLVMTypeRef bufferType, const ArrayPath &path) const;
+	void         copyBuffer (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef buffer, LLVMValueRef snapshot, Transfer direction,
+	                         ArrayPath *initialization, LLVMValueRef sharedShape = nullptr);
+	void         storeValue (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef address, LLVMValueRef value, StoragePlace place,
+	                         ArrayPath *initialization, LLVMValueRef sharedShape = nullptr);
+	void         storeFixedWitness (LLVMBuilderRef builder, const cloth::ResolvedType &fieldType, LLVMValueRef address, LLVMValueRef value,
+	                                LLVMValueRef remembered);
 
 	LLVMModuleRef                                      mod_module;
 	const cloth::CheckedProgram                       &cp_program;

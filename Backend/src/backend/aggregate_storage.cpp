@@ -106,7 +106,7 @@ LLVMValueRef ValueTypes::loadLocal (LLVMBuilderRef builder, const cloth::Resolve
 }
 
 void ValueTypes::storeFixedWitness (LLVMBuilderRef builder, const cloth::ResolvedType &fieldType, LLVMValueRef address, LLVMValueRef value,
-                               LLVMValueRef remembered) {
+                                    LLVMValueRef remembered) {
 	const LLVMValueRef        ir_known = LLVMBuildOr(builder, nullable::presence(builder, value), remembered, "");
 	const cloth::ResolvedType rt_array = fieldType.element();
 	const LLVMValueRef        ir_shape = nullable::presentConstant(arrayTypes(rt_array)->fixedShape);
@@ -132,9 +132,9 @@ void ValueTypes::storeValue (LLVMBuilderRef builder, const cloth::ResolvedType &
 					const LLVMTargetDataRef target = LLVMGetModuleDataLayout(mod_module);
 					const LLVMTypeRef       word   = LLVMIntPtrTypeInContext(LLVMGetModuleContext(mod_module), target);
 					ownerSlot                      = allocateEntrySlot(builder, LLVMTypeOf(address));
-					ir_buffer = callRuntime(builder, mod_module, "cloth_rt_cell_backing", LLVMTypeOf(address),
-					                        { ownerSlot, LLVMConstInt(word, LLVMABISizeOfType(target, ty_buffer), false),
-					                          LLVMConstInt(word, LLVMABIAlignmentOfType(target, ty_buffer), false) });
+					ir_buffer                      = callRuntime(builder, mod_module, "cloth_rt_cell_backing", LLVMTypeOf(address),
+					                                             { ownerSlot, LLVMConstInt(word, LLVMABISizeOfType(target, ty_buffer), false),
+					                                               LLVMConstInt(word, LLVMABIAlignmentOfType(target, ty_buffer), false) });
 				} else {
 					ir_buffer = allocateBacking(builder, ty_buffer, *initialization);
 				}

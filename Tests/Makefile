@@ -16,6 +16,7 @@ gtest_source := $(gtest_dir)/src/gtest-all.cc
 unit_sources := Backend/Unit/array_descriptor_test.cpp \
                 Backend/Unit/llvm_link_test.cpp \
                 Backend/Unit/lowering_test.cpp \
+                Backend/Unit/object_emission_test.cpp \
                 Compiler/Lexer/Unit/token_test.cpp \
                 Compiler/Parser/Unit/binding_options_test.cpp \
                 Compiler/Parser/Unit/precedence_test.cpp \
@@ -50,7 +51,7 @@ $(gtest_objects): $(unit_obj_dir)/googletest/%.o: $(gtest_source) Makefile Tests
 	@$(make_dir)
 	$(CXX) $(unit_cxxflags) -I"$(gtest_dir)" -MMD -MP -c "$(gtest_dir)/src/$*.cc" -o "$@"
 
-$(backend_unit_objects): private override CPPFLAGS += $(backend_cppflags)
+$(backend_unit_objects): private override CPPFLAGS += $(backend_cppflags) -ITests/Backend/include
 $(backend_unit_objects): Backend/Kbuild
 $(unit_obj_dir)/Compiler/Lexer/Unit/token_test.o: private override CPPFLAGS += -DUTF8PROC_STATIC
 

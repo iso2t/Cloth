@@ -23,10 +23,10 @@ namespace backend::detail {
 using ResultView = std::span<const cloth::ResolvedType>;
 
 struct FunctionBodyToEmit {
-	const cloth::Symbol       *symbol;
+	const cloth::Symbol          *symbol;
 	const cloth::GenericInstance *instance;
-	LLVMValueRef               function;
-	std::optional<std::size_t> defaultParameter;
+	LLVMValueRef                  function;
+	std::optional<std::size_t>    defaultParameter;
 	const cloth::ResolvedType    *host = nullptr;
 };
 
@@ -41,10 +41,10 @@ struct ModuleFunctions {
 	NativeDispatch                  dispatch{ module, program };
 	std::vector<FunctionBodyToEmit> pending = {};
 
-	const cloth::Symbol          *field (const cloth::Token *declaration) const;
-	LLVMTypeRef  resultType (ResultView results);
-	LLVMTypeRef                   functionType (const cloth::Symbol &symbol, const cloth::GenericInstance *instance, std::optional<std::size_t> index = {});
-	LLVMTypeRef functionType (ResultView parameters, ResultView results, const cloth::TokenSpan &use, std::optional<LLVMTypeRef> receiver = {});
+	const cloth::Symbol *field (const cloth::Token *declaration) const;
+	LLVMTypeRef          resultType (ResultView results);
+	LLVMTypeRef          functionType (const cloth::Symbol &symbol, const cloth::GenericInstance *instance, std::optional<std::size_t> index = {});
+	LLVMTypeRef          functionType (ResultView parameters, ResultView results, const cloth::TokenSpan &use, std::optional<LLVMTypeRef> receiver = {});
 	const cloth::ResultTypes     &arguments (const cloth::GenericInstance *instance) const;
 	LLVMValueRef                  declareMember (const cloth::MethodRef &body, const cloth::ResultTypes &arguments = {});
 	const cloth::DeclarationInfo &signature (const cloth::Symbol &symbol, const cloth::GenericInstance *instance) const;
@@ -53,13 +53,13 @@ struct ModuleFunctions {
 	cloth::ResolvedType           receiverType (const cloth::Symbol &symbol, const cloth::GenericInstance *instance) const;
 	LLVMValueRef                  declareFunction (const cloth::Symbol &symbol, const cloth::GenericInstance *instance = nullptr);
 	// Look up an emitted, nongeneric function without making an unused binding reachable.
-	LLVMValueRef                  findDefinedFunction (const cloth::Symbol &symbol) const;
-	LLVMValueRef                  declareDefault (const cloth::Symbol &contract, std::size_t index, const cloth::GenericInstance *instance);
-	void                          declareExports ();
-	void                          recordInterfaces ();
-	void                          emitNativeEntry (LLVMBuilderRef builder, LLVMValueRef function);
-	std::vector<LLVMValueRef>     textIndexingEntries () const;
-	void                          scopeTextIndexing (LLVMBuilderRef builder, std::span<const LLVMValueRef> entries) const;
+	LLVMValueRef              findDefinedFunction (const cloth::Symbol &symbol) const;
+	LLVMValueRef              declareDefault (const cloth::Symbol &contract, std::size_t index, const cloth::GenericInstance *instance);
+	void                      declareExports ();
+	void                      recordInterfaces ();
+	void                      emitNativeEntry (LLVMBuilderRef builder, LLVMValueRef function);
+	std::vector<LLVMValueRef> textIndexingEntries () const;
+	void                      scopeTextIndexing (LLVMBuilderRef builder, std::span<const LLVMValueRef> entries) const;
 
     private:
 	LLVMValueRef declare (const cloth::Symbol &symbol, const cloth::GenericInstance *instance, std::optional<std::size_t> index,

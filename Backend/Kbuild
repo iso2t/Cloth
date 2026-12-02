@@ -1,9 +1,38 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-backend-obj-y := backend/aggregate_storage.o backend/buffer_ownership.o backend/array_cells.o backend/array_descriptor.o backend/array_lifetimes.o backend/array_storage.o backend/backend.o backend/builtin_lowering.o backend/type_metadata.o backend/class_objects.o backend/number_box.o backend/dispatch.o backend/enum_payloads.o backend/function_abi.o backend/growable_array.o backend/range_value.o backend/rectangular_array.o backend/nullable_value.o backend/runtime.o backend/scalar_lowering.o backend/string_value.o backend/value_types.o
+backend-obj-y := backend/aggregate_storage.o \
+                 backend/array_cells.o \
+                 backend/array_descriptor.o \
+                 backend/array_lifetimes.o \
+                 backend/array_storage.o \
+                 backend/buffer_ownership.o \
+                 backend/builtin_lowering.o \
+                 backend/c_interop.o \
+                 backend/clang_driver.o \
+                 backend/class_objects.o \
+                 backend/dispatch.o \
+                 backend/enum_payloads.o \
+                 backend/function_abi.o \
+                 backend/growable_array.o \
+                 backend/lowered_module.o \
+                 backend/lowering/arrays.o \
+                 backend/lowering/calls.o \
+                 backend/lowering/control_flow.o \
+                 backend/lowering/expressions.o \
+                 backend/lowering/function.o \
+                 backend/lowering/storage_access.o \
+                 backend/nullable_value.o \
+                 backend/number_box.o \
+                 backend/program_lowering.o \
+                 backend/range_value.o \
+                 backend/rectangular_array.o \
+                 backend/runtime.o \
+                 backend/scalar_lowering.o \
+                 backend/string_value.o \
+                 backend/type_metadata.o \
+                 backend/value_types.o
 
 LLVM_CONFIG ?= llvm-config
-backend-obj-y += backend/c_interop.o backend/clang_driver.o
 llvm_query = $(shell "$(LLVM_CONFIG)" $(1))
 llvm_includedir := $(call llvm_query,--includedir)
 ifeq ($(llvm_includedir),)

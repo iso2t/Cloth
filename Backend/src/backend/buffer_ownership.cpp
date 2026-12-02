@@ -34,7 +34,8 @@ bool ValueTypes::ownsBuffers (const cloth::ResolvedType &type) const {
 	       std::ranges::any_of(layout->second.fields, [&] (const auto &field) { return ownsBuffers(field.type); });
 }
 
-void ValueTypes::visitBuffers (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef target, LLVMValueRef source, StoragePlace place, CellCleanup cleanup) {
+void ValueTypes::visitBuffers (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef target, LLVMValueRef source, StoragePlace place,
+                               CellCleanup cleanup) {
 	if (cleanup == CellCleanup::Transfer && growable_array::ownsBuffer(type)) return;
 	const LLVMTypeRef stored = storageType(type, place);
 	if (rectangular_array::supported(type)) {

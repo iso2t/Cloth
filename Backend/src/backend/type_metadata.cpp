@@ -32,7 +32,7 @@ LLVMValueRef ValueTypes::metadata (const cloth::ResolvedType &type) {
 	const auto         width    = numeric ? (subject.width ? subject.width : cp_program.layout.sizeBits) : 0;
 	const LLVMTypeRef  pointer  = LLVMPointerTypeInContext(context, 0);
 	LLVMValueRef       fields[] = { string_value::constant(mod_module, type.spelling()),
-		                        subject.array() ? metadata(subject.element()) : LLVMConstNull(pointer),
+                                  subject.array() ? metadata(subject.element()) : LLVMConstNull(pointer),
 		                        LLVMConstInt(word, rank, false),
 		                        LLVMConstInt(word, subject.arrayExtent().value_or(0), false),
 		                        LLVMConstInt(word, width, false),

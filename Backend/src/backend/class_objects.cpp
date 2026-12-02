@@ -28,12 +28,12 @@ LLVMValueRef objectCall (LLVMBuilderRef builder, LLVMModuleRef module, ObjectOpe
 	const LLVMTypeRef    handle = LLVMInt64TypeInContext(context), byte = LLVMInt8TypeInContext(context), pointer = LLVMPointerTypeInContext(context, 0);
 	const LLVMTypeRef    word = LLVMIntPtrTypeInContext(context, LLVMGetModuleDataLayout(module)), nothing = LLVMVoidTypeInContext(context);
 	const auto           call = [&] (const char *name, LLVMTypeRef result, std::initializer_list<LLVMTypeRef> parameters) {
-		std::vector<LLVMTypeRef> types(parameters);
-		const LLVMTypeRef        signature = LLVMFunctionType(result, types.data(), static_cast<unsigned>(types.size()), false);
-		LLVMValueRef             function  = LLVMGetNamedFunction(module, name);
-		if (!function) function = LLVMAddFunction(module, name, signature);
-		std::vector<LLVMValueRef> inputs(arguments);
-		return LLVMBuildCall2(builder, signature, function, inputs.data(), static_cast<unsigned>(inputs.size()), "");
+                std::vector<LLVMTypeRef> types(parameters);
+                const LLVMTypeRef        signature = LLVMFunctionType(result, types.data(), static_cast<unsigned>(types.size()), false);
+                LLVMValueRef             function  = LLVMGetNamedFunction(module, name);
+                if (!function) function = LLVMAddFunction(module, name, signature);
+                std::vector<LLVMValueRef> inputs(arguments);
+                return LLVMBuildCall2(builder, signature, function, inputs.data(), static_cast<unsigned>(inputs.size()), "");
 	};
 	switch (operation) {
 	case ObjectOperation::Create:
@@ -147,7 +147,7 @@ LLVMValueRef ClassObjects::fieldAddress (LLVMBuilderRef builder, LLVMValueRef st
 	if (!field.classFieldIndex)
 		throw cde::ClothDiagnostic(cde::DiagnosticCode::UnsupportedLowering, "Class field has no checked storage index",
 		                           { { .span = field.name.getSpan(), .text = "expected a stored class field" } });
-	const auto          index = static_cast<unsigned>(field.classFieldIndex.value() + (owner.base ? 1 : 0));
+	const auto index = static_cast<unsigned>(field.classFieldIndex.value() + (owner.base ? 1 : 0));
 	return LLVMBuildStructGEP2(builder, owner.storage, storage, index, "");
 }
 
@@ -170,8 +170,8 @@ void ClassObjects::describe (const cloth::ResolvedType &type, ClassStorage &stor
 		storage.nominalViews.push_back(*view);
 		const cloth::GenericInstance *instance = cp_program.typeInstance(*view);
 		const cloth::ResultTypes     &parents  = (instance ? instance->signature : cp_program.declarations.at(view->declaration)).parents;
-		const auto                base    = std::ranges::find_if(parents, &cloth::ResolvedType::classReference);
-		view                              = base == parents.end() ? nullptr : &*base;
+		const auto                    base     = std::ranges::find_if(parents, &cloth::ResolvedType::classReference);
+		view                                   = base == parents.end() ? nullptr : &*base;
 	}
 	const auto &checked = cp_program.dispatchTables.at(type);
 	storage.nominalViews.insert(storage.nominalViews.end(), checked.interfaces.begin(), checked.interfaces.end());
@@ -195,7 +195,7 @@ void ClassObjects::describe (const cloth::ResolvedType &type, ClassStorage &stor
 	};
 	for (const ClassStorage *current = &storage; current; current = current->base) {
 		if (current->destructor) {
-			LLVMValueRef       self       = callback(storage.destroy, "cloth.destroy", LLVMInt64TypeInContext(context));
+			LLVMValueRef                  self = callback(storage.destroy, "cloth.destroy", LLVMInt64TypeInContext(context));
 			const cloth::GenericInstance *instance =
 			        current->instance ?
 			                &cp_program.instances.at({ .declaration = current->destructor, .receiver = current->type, .arguments = {} }) :
@@ -230,7 +230,7 @@ LLVMValueRef ClassObjects::create (LLVMBuilderRef builder, const cloth::Resolved
 	const LLVMValueRef      self    = objectCall(builder, mod_module, ObjectOperation::Create,
 	                                             { LLVMConstInt(word, LLVMABISizeOfType(target, storage.storage), false),
 	                                               LLVMConstInt(word, LLVMABIAlignmentOfType(target, storage.storage), false), storage.views,
-	                                               storage.destroy ? storage.destroy : absent, storage.dispose ? storage.dispose : absent });
+                                               storage.destroy ? storage.destroy : absent, storage.dispose ? storage.dispose : absent });
 	objectCall(builder, mod_module, ObjectOperation::Configure, { self, storage.dispatch });
 	return self;
 }

@@ -20,7 +20,8 @@ struct Elements {
 [[nodiscard]] bool ownsBuffer (const cloth::ResolvedType &type);
 LLVMValueRef       borrow (LLVMBuilderRef builder, LLVMTypeRef descriptorType, LLVMValueRef data, LLVMValueRef length);
 Elements           elements (LLVMBuilderRef builder, LLVMValueRef descriptor);
-void assign (LLVMBuilderRef builder, LLVMModuleRef module, LLVMValueRef destination, LLVMValueRef data, LLVMValueRef count, cloth::StorageLayout cell, LLVMValueRef operations = nullptr);
+void assign (LLVMBuilderRef builder, LLVMModuleRef module, LLVMValueRef destination, LLVMValueRef data, LLVMValueRef count, cloth::StorageLayout cell,
+             LLVMValueRef operations = nullptr);
 void reserve (LLVMBuilderRef builder, LLVMModuleRef module, LLVMValueRef destination, LLVMValueRef minimum, cloth::StorageLayout cell);
 void append (LLVMBuilderRef builder, LLVMModuleRef module, LLVMValueRef destination, LLVMValueRef cellAddress, cloth::StorageLayout cell);
 void insert (LLVMBuilderRef builder, LLVMModuleRef module, LLVMValueRef destination, LLVMValueRef index, LLVMValueRef cellAddress, cloth::StorageLayout cell);
