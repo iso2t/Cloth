@@ -206,8 +206,8 @@ LLVMValueRef FunctionLowering::tryLowerArrayEquality (const cloth::BinaryExpress
                 if (context) value = lowerUnaryOperator(source, *context, value, check);
                 if (rectangular) {
                         auto open = rows::openType(type.nullable() ? type.element() : type);
-                        if (type.nullable()) open.suffixes.emplace_back(cloth::toString(cloth::OQuestion));
-                        if (open != type) {
+			if (type.nullable()) open.suffixes.emplace_back(cloth::NullableSuffix{});
+			if (open != type) {
                                 if (!value) value = lowerExpression(source);
                                 const OperatorOperand captured{ .value = convertValue(value, type, open, source), .type = open };
                                 return lowerArrayBuffer(source, use, b_needCells, &captured);

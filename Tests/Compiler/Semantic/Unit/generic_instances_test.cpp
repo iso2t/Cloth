@@ -417,7 +417,7 @@ fn<int?> optional(Box<int?> box) = box.copy(null);
 	const Symbol        &sym_saved  = sym_box.members.at("saved").front();
 	const Expression    &e_metadata = bodyExpression(sym_box.members.at("metadata").front());
 	ResolvedType         rt_nullable(KInteger);
-	rt_nullable.suffixes.emplace_back(toString(OQuestion));
+	rt_nullable.suffixes.emplace_back(NullableSuffix{});
 	const GenericInstance &gi_plain    = cp_program.instances.at({ .declaration=&sym_box, .receiver=std::nullopt, .arguments={ ResolvedType(KInteger) } });
 	const GenericInstance &gi_optional = cp_program.instances.at({ .declaration=&sym_box, .receiver=std::nullopt, .arguments={ rt_nullable } });
 	EXPECT_EQ(gi_plain.fields.at(&sym_saved), rt_nullable);

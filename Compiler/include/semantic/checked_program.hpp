@@ -42,6 +42,21 @@ struct StructDeclaration;
 struct TypeArguments;
 struct TypeCheckExpression;
 
+struct NullableSuffix {
+	auto operator<=>(const NullableSuffix &) const = default;
+};
+
+struct ArraySuffix {
+	// An absent extent denotes an open dimension. Zero is a fixed extent.
+	std::optional<std::uint64_t> extent;
+
+	bool                 operator==(const ArraySuffix &) const = default;
+	std::strong_ordering operator<=>(const ArraySuffix &other) const;
+};
+
+using TypeSuffix = std::variant<NullableSuffix, ArraySuffix>;
+std::string suffixSpelling (const TypeSuffix &suffix);
+
 struct ResolvedType {
 	std::string                          name;
 	const Symbol                        *declaration = nullptr;
@@ -50,7 +65,7 @@ struct ResolvedType {
 	// For an inferred function type, arguments() holds parameter types followed by result types.
 	std::optional<std::size_t> functionArity;
 	// Suffixes are ordered from the element outward, so int?[] differs from int[]?.
-	std::vector<std::string> suffixes;
+	std::vector<TypeSuffix>  suffixes;
 	unsigned                 width = 0;
 	// A symbolic leaf of a nullable or array bound selects its payload from the eventual argument.
 	std::size_t projectedSuffixes = 0;
@@ -112,7 +127,6 @@ namespace semantic {
 const StructDeclaration *asStruct (const Symbol *symbol);
 // Returns the declaration for an unsuffixed enum type, or nullptr.
 const EnumDeclaration *enumeration (const ResolvedType &type);
-std::string            arraySuffix (std::string_view extent = {});
 // Arrays and nullable arrays both carry a shape.
 bool hasArrayShape (const ResolvedType &type);
 // A range or nullable range carries its checked endpoint as its single type argument.

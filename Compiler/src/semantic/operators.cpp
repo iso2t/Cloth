@@ -643,7 +643,7 @@ ExpressionInfo BodyChecker::equality (const BinaryExpression &node, const Resolv
 		ei_result.booleanEquality = true;
 		if (left.nullable() || right.nullable()) {
 			ei_result.comparisonType.emplace(KBoolean);
-			ei_result.comparisonType->suffixes.emplace_back(toString(OQuestion));
+			ei_result.comparisonType->suffixes.emplace_back(NullableSuffix{});
 		}
 		return ei_result;
 	}

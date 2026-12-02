@@ -5,9 +5,9 @@
 #include <cstddef>
 #include <format>
 #include <optional>
-#include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <ast/expr/expression.hpp>
@@ -22,7 +22,7 @@ namespace {
 std::vector<std::size_t> dimensions (const ResolvedType &type) {
 	std::vector<std::size_t> result;
 	for (std::size_t st_dimension = type.suffixes.size(); st_dimension-- > 0;)
-		if (type.suffixes[st_dimension] != toString(OQuestion)) result.push_back(st_dimension);
+		if (std::holds_alternative<ArraySuffix>(type.suffixes[st_dimension])) result.push_back(st_dimension);
 	return result;
 }
 }
@@ -37,13 +37,13 @@ ResolvedType comparisonShape (ResolvedType type, const ArrayLiteral *literal) {
 	if (literal) v_rows.push_back(literal);
 	bool b_forget = !literal;
 	for (std::size_t st_suffix = type.suffixes.size(); st_suffix-- > 0;) {
-		std::string &s_suffix = type.suffixes[st_suffix];
-		if (s_suffix == toString(OQuestion)) {
+		TypeSuffix &suffix = type.suffixes[st_suffix];
+		if (std::holds_alternative<NullableSuffix>(suffix)) {
 			std::erase_if(v_rows, [] (const Expression *row) { return dynamic_cast<const NullLiteral *>(row); });
 			continue;
 		}
 		if (!b_forget && v_rows.empty()) break;
-		s_suffix = arraySuffix();
+		suffix = ArraySuffix{};
 		if (b_forget) continue;
 		std::vector<const Expression *> v_elements;
 		for (const Expression *e_row : v_rows) {
@@ -63,14 +63,14 @@ ResolvedType refineShape (ResolvedType target, const ResolvedType &source, const
 	if (!hasArrayShape(target) || !hasArrayShape(source)) return target;
 	const std::vector<std::size_t> v_destination = dimensions(target), v_source = dimensions(source);
 	if (v_destination.size() != v_source.size()) return target;
-	const std::string s_unknown = arraySuffix();
 	for (std::size_t st_dimension = 0; st_dimension < v_destination.size(); ++st_dimension) {
-		std::string       &s_extent   = target.suffixes[v_destination[st_dimension]];
-		const std::string &s_incoming = source.suffixes[v_source[st_dimension]];
-		if (s_extent == s_unknown)
-			s_extent = s_incoming;
-		else if (use && s_incoming != s_unknown && s_extent != s_incoming)
-			fail(Code::InvalidArray, *use, std::format("Array dimension {} requires {}, found {}", st_dimension + 1, s_extent, s_incoming));
+		auto       &dimension = std::get<ArraySuffix>(target.suffixes[v_destination[st_dimension]]);
+		const auto &incoming  = std::get<ArraySuffix>(source.suffixes[v_source[st_dimension]]);
+		if (!dimension.extent)
+			dimension = incoming;
+		else if (use && incoming.extent && dimension != incoming)
+			fail(Code::InvalidArray, *use,
+			     std::format("Array dimension {} requires {}, found {}", st_dimension + 1, suffixSpelling(dimension), suffixSpelling(incoming)));
 	}
 	return target;
 }
@@ -79,7 +79,7 @@ ResolvedType commonShape (ResolvedType left, const ResolvedType &right) {
 	const std::vector<std::size_t> a = dimensions(left), b = dimensions(right);
 	for (std::size_t st_dimension = 0; st_dimension < a.size(); ++st_dimension)
 		if (st_dimension >= b.size() || left.suffixes[a[st_dimension]] != right.suffixes[b[st_dimension]])
-			left.suffixes[a[st_dimension]] = arraySuffix();
+			left.suffixes[a[st_dimension]] = ArraySuffix{};
 	return left;
 }
 
@@ -147,8 +147,7 @@ ExpressionInfo BodyChecker::mutateArray (const MemberCallExpression &call, const
 	const bool        b_insert = operation == ArrayMutation::Insert, b_add = operation == ArrayMutation::Append || b_insert;
 	const std::size_t st_arity = b_clear ? 0u : b_insert ? 2u : 1u;
 	checkPositionalArguments(call, call.typeArguments ? &*call.typeArguments : nullptr, st_arity, st_arity);
-	if (rt_array.suffixes.back() != arraySuffix())
-		fail(Code::InvalidArrayMutation, call.name.getSpan(), "Changing array storage requires a growable array");
+	if (rt_array.arrayExtent()) fail(Code::InvalidArrayMutation, call.name.getSpan(), "Changing array storage requires a growable array");
 	if (!b_reserve && dynamic_cast<const IndexExpression *>(call.receiver.get()))
 		fail(Code::InvalidArrayMutation, call.receiver->getSpan(), "An embedded row must retain its rectangular shape");
 	checkFieldWrite(receiver, call.receiver->getSpan());
@@ -169,9 +168,9 @@ ExpressionInfo BodyChecker::mutateArray (const MemberCallExpression &call, const
 				     std::format("'{}' requires {}, got {}", call.name.getLexeme(), rt_parameter.spelling(), opt_actual->spelling()));
 			if (b_element && hasArrayShape(rt_element)) {
 				const TokenSpan   ts_argument = ca_arg.getSpan();
-				const std::string s_outer     = rt_shape.suffixes.back();
+				const TypeSuffix  outer       = rt_shape.suffixes.back();
 				rt_shape = refineShape(rt_shape.element(), bc_operand.shapeOf(*ca_arg.expression, *opt_actual), &ts_argument);
-				rt_shape.suffixes.push_back(s_outer);
+				rt_shape.suffixes.push_back(outer);
 			}
 		}
 		b_continues &= opt_actual.has_value();
@@ -181,7 +180,7 @@ ExpressionInfo BodyChecker::mutateArray (const MemberCallExpression &call, const
 	requireReceiverProofs(v_proofs);
 	if (b_remove && hasArrayShape(rt_element)) ei_result.arrayShapes = { rt_shape.element() };
 	if (!b_reserve) {
-		rt_shape.suffixes.back()                  = b_clear ? arraySuffix("0") : arraySuffix();
+		rt_shape.suffixes.back()                  = b_clear ? ArraySuffix{ .extent = 0 } : ArraySuffix{};
 		const std::optional<TypedPlace> opt_place = locate(*call.receiver);
 		if (opt_place) {
 			invalidate(opt_place->place, true);

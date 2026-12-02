@@ -537,7 +537,7 @@ bool FunctionLowering::lowerRectangularWrite (const cloth::IndexExpression &targ
 		const LLVMValueRef offset = offsets.back();
 		offsets.pop_back();
 		auto parent = type;
-		parent.suffixes.push_back(cloth::semantic::arraySuffix());
+		parent.suffixes.emplace_back(cloth::ArraySuffix{});
 		const auto layout = rows::layout(mf_functions.module, mf_functions.program, parent);
 		rows::call(ir_builder, mf_functions.module, "cloth_rt_rows_set",
 		           { rowAddress(*root, offsets), offset, storeInEntrySlot(result), layout.rank, layout.stride, layout.alignment });

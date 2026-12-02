@@ -7,6 +7,7 @@
 
 #include <ast/expr/member_call_expression.hpp>
 #include <diagnostics.hpp>
+#include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
 
 namespace cloth::semantic {
@@ -102,13 +103,13 @@ ResolvedType slotType (Slot slot, const ResolvedType &self) {
 		return ResolvedType(KString);
 	case Slot::NullableSize: {
 		ResolvedType size(KUsize);
-		size.suffixes.emplace_back(toString(OQuestion));
+		size.suffixes.emplace_back(NullableSuffix{});
 		return size;
 	}
 	case Slot::Chars:
 	case Slot::Strings: {
 		ResolvedType array(slot == Slot::Chars ? KCharacter : KString);
-		array.suffixes.emplace_back(arraySuffix());
+		array.suffixes.emplace_back(ArraySuffix{});
 		return array;
 	}
 	default:

@@ -9,8 +9,8 @@
 #include <format>
 #include <optional>
 #include <stdexcept>
-#include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <ast/expr/expressions.hpp>
@@ -80,8 +80,8 @@ std::optional<StorageLayout> CheckedProgram::storageLayout (const ResolvedType &
 		// Data pointer, length, capacity, and owner. Each inner extent has a count and a knownness flag.
 		std::uint64_t u64_rank       = 0;
 		bool          b_nullableRows = false;
-		for (const std::string &s_suffix : type.suffixes) {
-			if (s_suffix == toString(OQuestion))
+		for (const TypeSuffix &suffix : type.suffixes) {
+			if (std::holds_alternative<NullableSuffix>(suffix))
 				b_nullableRows |= u64_rank != 0;
 			else
 				++u64_rank;

@@ -17,6 +17,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <tuple>
 #include <utility>
@@ -51,6 +52,36 @@
 #include <util/utf8.hpp>
 
 namespace cloth {
+
+std::strong_ordering ArraySuffix::operator<=>(const ArraySuffix &other) const {
+	if (extent == other.extent) return std::strong_ordering::equal;
+	// Type maps determine specialization and diagnostic traversal order. In the lexical
+	// order of bracketed extents, [10] precedes [1] and every fixed extent precedes [].
+	if (!extent || !other.extent) return other.extent.has_value() <=> extent.has_value();
+	const auto decimalDigits = [] (std::uint64_t value) {
+		unsigned count = 1;
+		while (value >= 10) {
+			value /= 10;
+			++count;
+		}
+		return count;
+	};
+	std::uint64_t  left = *extent, right = *other.extent;
+	const unsigned leftDigits = decimalDigits(left), rightDigits = decimalDigits(right);
+	for (unsigned i = leftDigits; i > rightDigits; --i) left /= 10;
+	for (unsigned i = rightDigits; i > leftDigits; --i) right /= 10;
+	if (const auto prefix = left <=> right; prefix != 0) return prefix;
+	return rightDigits <=> leftDigits;
+}
+
+std::string suffixSpelling (const TypeSuffix &suffix) {
+	if (std::holds_alternative<NullableSuffix>(suffix)) return std::string(toString(OQuestion));
+	const auto &extent = std::get<ArraySuffix>(suffix).extent;
+	std::string spelling(toString(OBracketOpen));
+	if (extent) spelling += std::to_string(*extent);
+	spelling += toString(OBracketClose);
+	return spelling;
+}
 
 ResolvedType::ResolvedType (const Keyword keyword) : ResolvedType(std::string(toString(keyword))) {
 }
@@ -99,21 +130,21 @@ void ResolvedType::visitApplications (const std::function<void(const ResolvedTyp
 }
 
 bool ResolvedType::nullable () const {
-	return !suffixes.empty() && suffixes.back() == toString(OQuestion);
+	return !suffixes.empty() && std::holds_alternative<NullableSuffix>(suffixes.back());
 }
 
 bool ResolvedType::array () const {
-	return !suffixes.empty() && suffixes.back().starts_with(toString(OBracketOpen));
+	return !suffixes.empty() && std::holds_alternative<ArraySuffix>(suffixes.back());
 }
 
 bool ResolvedType::byteBuffer () const {
-	if (suffixes.size() != 1 || suffixes.front() != semantic::arraySuffix() || width != 8 || parameter) return false;
+	if (suffixes.size() != 1 || !array() || arrayExtent() || width != 8 || parameter) return false;
 	return element().unsignedInteger();
 }
 
 std::optional<std::uint64_t> ResolvedType::arrayExtent () const {
-	if (!array() || suffixes.back() == semantic::arraySuffix()) return {};
-	return std::stoull(suffixes.back().substr(toString(OBracketOpen).size()));
+	if (!array()) return {};
+	return std::get<ArraySuffix>(suffixes.back()).extent;
 }
 
 std::optional<PrimitiveFamily> ResolvedType::primitiveFamily () const {
@@ -211,13 +242,15 @@ std::string ResolvedType::spelling () const {
 			writeList(type.functionParameters(), OParenOpen, OParenClose);
 		} else if (!type.arguments().empty())
 			writeList(type.arguments(), OLess, OGreater);
+		// Source syntax lists dimensions outermost first and keeps each nullable marker in place.
 		auto extent = type.suffixes.rbegin();
-		for (const std::string &suffix : type.suffixes) {
-			if (suffix == toString(OQuestion)) {
-				append(suffix);
+		for (const TypeSuffix &suffix : type.suffixes) {
+			if (b_truncated) return;
+			if (std::holds_alternative<NullableSuffix>(suffix)) {
+				append(toString(OQuestion));
 			} else {
-				while (*extent == toString(OQuestion)) ++extent;
-				append(*extent++);
+				while (std::holds_alternative<NullableSuffix>(*extent)) ++extent;
+				append(suffixSpelling(*extent++));
 			}
 		}
 	};
@@ -328,13 +361,6 @@ namespace cloth::semantic {
 std::string_view unsignedIntegerSpelling () {
 	static const std::string S_UNSIGNED_INTEGER = toStringmulti({ KUnsigned, KInteger });
 	return S_UNSIGNED_INTEGER;
-}
-
-std::string arraySuffix (const std::string_view extent) {
-	std::string s_suffix(toString(OBracketOpen));
-	s_suffix += extent;
-	s_suffix += toString(OBracketClose);
-	return s_suffix;
 }
 
 void fail (const Code code, const TokenSpan &span, std::string message, const Token *related) {

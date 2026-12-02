@@ -25,7 +25,7 @@ cloth::ResolvedType leafType (cloth::ResolvedType type) {
 
 cloth::ResolvedType openType (cloth::ResolvedType type) {
 	const auto leaf = leafType(type);
-	for (std::size_t i = leaf.suffixes.size(); i < type.suffixes.size(); ++i) type.suffixes[i] = cloth::semantic::arraySuffix();
+	for (std::size_t i = leaf.suffixes.size(); i < type.suffixes.size(); ++i) type.suffixes[i] = cloth::ArraySuffix{};
 	return type;
 }
 
@@ -37,7 +37,7 @@ bool supported (const cloth::ResolvedType &type) {
 		open |= !row.arrayExtent().has_value();
 		row.suffixes.pop_back();
 	}
-	row.suffixes.push_back(cloth::semantic::arraySuffix());
+	row.suffixes.emplace_back(cloth::ArraySuffix{});
 	return open && growable_array::supported(row);
 }
 

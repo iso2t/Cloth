@@ -48,7 +48,7 @@ std::optional<Iteration> Analyzer::snapshotLayout (const ResolvedType &type) con
 	if (!sd_snapshot || sd_snapshot->fields.size() != 1 || sd_snapshot->fields.front().name.getNameKey() != "slots") return {};
 	const Candidate    c_slots = members(type, sd_snapshot->fields.front().name.getNameKey(), SymbolKind::Field).front();
 	const ResolvedType array   = substitute(*declarations.at(c_slots.symbol).value, c_slots.arguments);
-	if (c_slots.symbol->visibility != Visibility::Private || !array.array() || array.suffixes.back() != arraySuffix()) return {};
+	if (c_slots.symbol->visibility != Visibility::Private || !array.array() || array.arrayExtent()) return {};
 	const ResolvedType       rt_slot = array.element();
 	const StructDeclaration *sd_slot = rt_slot.suffixes.empty() ? asStruct(rt_slot.declaration) : nullptr;
 	if (!sd_slot || sd_slot->fields.size() != 1) return {};

@@ -752,7 +752,7 @@ void BodyChecker::assign (const Token &name, const std::optional<ResolvedType> &
 bool BodyChecker::containsNullability (const ResolvedType &type) const {
 	ResolvedType rt_element = type;
 	rt_element.suffixes.clear();
-	return analyzer.mayBeAbsent(rt_element) || std::ranges::find(type.suffixes, toString(OQuestion)) != type.suffixes.end();
+	return analyzer.mayBeAbsent(rt_element) || std::ranges::find(type.suffixes, TypeSuffix{ NullableSuffix{} }) != type.suffixes.end();
 }
 
 void BodyChecker::checkInferredBinding (const ResolvedType &type, const TokenSpan &span) const {

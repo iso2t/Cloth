@@ -515,8 +515,8 @@ LLVMValueRef FunctionLowering::lowerBuiltinEquality (const cloth::BinaryExpressi
 		const auto &number = mf_functions.program.isNumber(leftPayload) ? leftPayload : rightPayload;
 		const auto  handle = [&] (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::Expression &at) {
                         auto destination = number;
-                        if (source.nullable()) destination.suffixes.emplace_back(cloth::toString(cloth::OQuestion));
-                        return handleOrZero(convertValue(value, source, destination, at), destination);
+			if (source.nullable()) destination.suffixes.emplace_back(cloth::NullableSuffix{});
+			return handleOrZero(convertValue(value, source, destination, at), destination);
 		};
 		return equalResult(equalNumbers({ .handle = handle(lhs, leftType, *binary.left), .directSelf = directLeft },
 		                                { .handle = handle(rhs, rightType, *binary.right), .directSelf = directRight }));
@@ -782,7 +782,7 @@ LLVMValueRef FunctionLowering::formatValue (const cloth::ResolvedType &type, LLV
 		                                     growable::Elements{ .data = storeInEntrySlot(value), .length = LLVMConstInt(word, *extent, false) } :
 		                                     growable::elements(ir_builder, snapshot(type, value));
 		cloth::ResolvedType strings(cloth::KString);
-		strings.suffixes.emplace_back(cloth::semantic::arraySuffix());
+		strings.suffixes.emplace_back(cloth::ArraySuffix{});
 		const LLVMValueRef slot   = allocateArrayOwner(strings, ArrayLifetimes::Kind::Temporary);
 		const auto         cell   = mf_functions.valueTypes.cellLayout(strings.element());
 		const auto         append = [&] (LLVMValueRef part) { growable::append(ir_builder, module, slot, storeInEntrySlot(part), cell); };

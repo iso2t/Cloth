@@ -390,7 +390,7 @@ bool BodyChecker::loop (const LoopStatement &node) {
 			opt_hint = ResolvedType(KRange);
 			analyzer.applyArguments(*opt_hint, { *annotation });
 		} else if (opt_hint)
-			opt_hint->suffixes.push_back(arraySuffix());
+			opt_hint->suffixes.emplace_back(ArraySuffix{});
 		std::optional<ResolvedType> opt_source;
 		try {
 			opt_source = scalar(source, opt_hint ? &*opt_hint : nullptr);

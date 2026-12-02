@@ -497,6 +497,22 @@ TEST (SemanticValues, RangeCompoundStepsRetainTheirTypedUpdate) {
 	expectError("fn f() { for (int i <- 0 .. 4; i /= 0) {} }", Code::IntegerZeroDivisor);
 }
 
+TEST (SemanticValues, KeepsCheckedArrayExtentsAndTheirTypeOrdering) {
+	const CheckedProgram program = checkSource(R"(fn sizes(int? n, int[0] zero, int[10] ten, int[2]?[12]? matrix,
+    int[18446744073709551615] max, int[1] one, int[2] two, int[] open) {})",
+	                                           { .sizeBits = 64 });
+	const Symbol        &sizes   = program.units.front()->getGlobals().at("sizes").front();
+	const ResultTypes   &types   = program.declarations.at(&sizes).parameters;
+	ASSERT_EQ(types.size(), 8u);
+	for (std::size_t i = 1; i < types.size(); ++i) EXPECT_LT(types[i - 1], types[i]);
+	EXPECT_EQ(types[1].arrayExtent(), 0u);
+	EXPECT_EQ(types[3].spelling(), "int[2]?[12]?");
+	EXPECT_EQ(types[3].element().arrayExtent(), 2u);
+	EXPECT_EQ(types[4].arrayExtent(), UINT64_MAX);
+	EXPECT_TRUE(types.back().array());
+	EXPECT_FALSE(types.back().arrayExtent());
+}
+
 TEST (SemanticValues, ArrayBindingsKeepInnerExtentsAndSeparateCountsFromDeclaredTypes) {
 	const CheckedProgram program = checkSource(R"(fn run() {
     int[][] rows = [[1, 2]];

@@ -551,7 +551,7 @@ std::optional<ResolvedType> BodyChecker::elementHint (const Expression &node, Fl
 		std::optional<ResolvedType> opt_element;
 		for (const ExpressionPtr &ep_part : al_array->elements)
 			mergeElementHint(opt_element, elementHint(*ep_part, floats), ep_part->getSpan(), Code::InvalidArray);
-		if (opt_element) opt_element->suffixes.push_back(arraySuffix(std::to_string(al_array->elements.size())));
+		if (opt_element) opt_element->suffixes.emplace_back(ArraySuffix{ .extent = al_array->elements.size() });
 		return opt_element;
 	}
 	if (const auto *ie_conditional = dynamic_cast<const IfExpression *>(&node)) {
@@ -813,14 +813,14 @@ ExpressionInfo BodyChecker::elvis (const ElvisExpression &node, const ResultType
 		if (!ei_fallback.fallsThrough || ei_fallback.types.front() == ResolvedType(KNull))
 			fail(Code::ExplicitNullableType, node.getSpan(), "The fallback must supply a nullable payload type");
 		ResolvedType rt_nullable = ei_fallback.types.front();
-		if (!rt_nullable.nullable()) rt_nullable.suffixes.emplace_back(toString(OQuestion));
+		if (!rt_nullable.nullable()) rt_nullable.suffixes.emplace_back(NullableSuffix{});
 		scalar(*node.left, &rt_nullable);
 		return { .types = ei_fallback.types, .representedType = record ? ei_fallback.representedType : std::nullopt };
 	}
 	std::optional<ResolvedType> opt_context;
 	if (rt_expected) {
 		opt_context = *rt_expected;
-		if (!opt_context->nullable()) opt_context->suffixes.emplace_back(toString(OQuestion));
+		if (!opt_context->nullable()) opt_context->suffixes.emplace_back(NullableSuffix{});
 	}
 	const ExpressionInfo ei_left = scalarInfo(*node.left, opt_context ? &*opt_context : nullptr, floats);
 	if (!ei_left.fallsThrough) {
@@ -1170,8 +1170,7 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 	if (const auto *n = dynamic_cast<const ArrayLiteral *>(&node)) {
 		std::optional<ResolvedType> elem;
 		if (hint && hint->array()) {
-			const std::string &extent = hint->suffixes.back();
-			if (extent != arraySuffix() && extent != arraySuffix(std::to_string(n->elements.size())))
+			if (const auto extent = hint->arrayExtent(); extent && *extent != n->elements.size())
 				fail(Code::InvalidArray, node.getSpan(), "Array literal length does not match " + hint->spelling());
 			elem = hint->element();
 		}
@@ -1204,9 +1203,9 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 			*shape = refineShape(*shape, bc_part.shapeOf(*part, *actual), &span);
 		}
 		if (!b_continues || !elem) return ExpressionInfo::never();
-		const std::string outer = arraySuffix(std::to_string(n->elements.size()));
-		elem->suffixes.push_back(outer);
-		shape->suffixes.push_back(outer);
+		const ArraySuffix outer{ .extent = n->elements.size() };
+		elem->suffixes.emplace_back(outer);
+		shape->suffixes.emplace_back(outer);
 		if (record && !elem->dependent()) analyzer.useArrayLiteral(*elem, *n);
 		return { .types = { *elem }, .arrayShapes = { *shape } };
 	}
@@ -1373,7 +1372,7 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 		result.representedType.reset();
 		for (ResolvedType &rt : result.types) {
 			if (!rt.nullable()) {
-				rt.suffixes.emplace_back(toString(OQuestion));
+				rt.suffixes.emplace_back(NullableSuffix{});
 			}
 		}
 		return result;

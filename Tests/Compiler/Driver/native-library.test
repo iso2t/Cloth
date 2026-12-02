@@ -99,3 +99,13 @@
 # RUN: %cloth --kind executable --target-bits 32 --extern "Geometry=%S/Inputs/native-library/geometry.co" --src "%S/Inputs/native-library/geometry-main.co" --emit-object "%t.dir/geometry-main32.o"
 # RUN: %cloth --kind library --module-name Geometry --target-bits 64 --src "%S/Inputs/native-library/geometry.co" --emit-object "%t.dir/geometry64.o"
 # RUN: %cloth --kind executable --target-bits 64 --extern "Geometry=%S/Inputs/native-library/geometry.co" --src "%S/Inputs/native-library/geometry-main.co" --emit-object "%t.dir/geometry-main64.o"
+
+# Generic result names encode each checked suffix from the element outward.
+# RUN: echo "pub typedef<struct> Tag<T> { pub int code; }" > "%t.dir/shapes.co"
+# RUN: echo "pub fn<Tag<int[0]>> zero() = {1}; pub fn<Tag<int[]>> openSize() = {2};" >> "%t.dir/shapes.co"
+# RUN: echo "pub fn<Tag<int[2]?[12]>> matrix() = {3};" >> "%t.dir/shapes.co"
+# RUN: %cloth --kind library --module-name Shapes --src "%t.dir/shapes.co" --emit-object "%t.dir/shapes.o"
+# RUN: %llvm_readobj --symbols "%t.dir/shapes.o" | %filecheck "%s" --check-prefix=SUFFIX-ABI
+# SUFFIX-ABI-DAG: Name: {{_?}}cloth_v1_536861706573_7a65726f_{{.*}}_696e74_w32_5b305d_args0_
+# SUFFIX-ABI-DAG: Name: {{_?}}cloth_v1_536861706573_6f70656e53697a65_{{.*}}_696e74_w32_5b5d_args0_
+# SUFFIX-ABI-DAG: Name: {{_?}}cloth_v1_536861706573_6d6174726978_{{.*}}_696e74_w32_5b31325d_3f_5b325d_args0_

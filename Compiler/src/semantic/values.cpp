@@ -298,7 +298,7 @@ ExpressionInfo BodyChecker::providerAccess (const ProviderAccessExpression &node
 		}
 		if (!opt_receiver->isType) rejectForm();
 		ResolvedType values = payload;
-		values.suffixes.push_back(arraySuffix(std::to_string(ed_enum->cases.size())));
+		values.suffixes.emplace_back(ArraySuffix{ .extent = ed_enum->cases.size() });
 		return selection(ProviderKind::EnumValues, std::move(values));
 	}
 	if (payload == ResolvedType(KTypeinfo)) {
@@ -324,7 +324,7 @@ ExpressionInfo BodyChecker::providerAccess (const ProviderAccessExpression &node
 				std::string_view   s_requirement;
 				if (b_element && !rt_subject.array())
 					s_requirement = "an array type";
-				else if (mq_query == MetadataQuery::Extent && (!rt_subject.array() || rt_subject.suffixes.back() == arraySuffix()))
+				else if (mq_query == MetadataQuery::Extent && !rt_subject.arrayExtent())
 					s_requirement = "an array type with a statically known outer extent";
 				else if (mq_query == MetadataQuery::Width && !rt_subject.integer() && !rt_subject.floating())
 					s_requirement = "an integer or floating-point type";

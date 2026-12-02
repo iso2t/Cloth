@@ -175,8 +175,8 @@ ResolvedType Analyzer::substitute (ResolvedType type, const Substitutions &argum
 					fail(Code::UnsatisfiedGenericBound, rtType.parameter->name.getSpan(), "Type argument lacks the required payload");
 				rt_result.suffixes.resize(rt_result.suffixes.size() - rtType.projectedSuffixes);
 			}
-			for (const std::string &s_suffix : rtType.suffixes) {
-				if (s_suffix != toString(OQuestion) || !rt_result.nullable()) rt_result.suffixes.push_back(s_suffix);
+			for (const TypeSuffix &suffix : rtType.suffixes) {
+				if (!std::holds_alternative<NullableSuffix>(suffix) || !rt_result.nullable()) rt_result.suffixes.push_back(suffix);
 			}
 			return rt_result;
 		}
@@ -405,10 +405,10 @@ ResolvedType Analyzer::resolveType (const TypeReference &reference, const Symbol
 		}
 	}
 	if (reference.getNullable()) {
-		rt_type.suffixes.emplace_back(toString(OQuestion));
+		rt_type.suffixes.emplace_back(NullableSuffix{});
 	}
 	for (std::size_t i = 0; i < reference.getArraySuffixes().size(); ++i) {
-		std::string       s_extent;
+		ArraySuffix       dimension;
 		const std::size_t index = reference.getArraySuffixes().size() - 1 - i;
 		if (index < reference.getArraySizes().size() && reference.getArraySizes()[index]) {
 			const IntegerValue v_size = integerLiteralValue(*reference.getArraySizes()[index]);
@@ -416,15 +416,15 @@ ResolvedType Analyzer::resolveType (const TypeReference &reference, const Symbol
 				fail(Code::InvalidArray, reference.getArraySizes()[index]->getSpan(),
 				     std::format("Array extent exceeds {} on a {}-bit target", toString(KUsize), program.layout.sizeBits));
 			}
-			std::uint64_t extent = v_size.front();
+			std::uint64_t value = v_size.front();
 			if (v_size.size() == 2) {
-				extent |= static_cast<std::uint64_t>(v_size[1]) << 32;
+				value |= static_cast<std::uint64_t>(v_size[1]) << 32;
 			}
-			s_extent = std::to_string(extent);
+			dimension.extent = value;
 		}
-		rt_type.suffixes.push_back(arraySuffix(s_extent));
+		rt_type.suffixes.emplace_back(dimension);
 		if (i < reference.getArrayNullability().size() && reference.getArrayNullability()[i]) {
-			rt_type.suffixes.emplace_back(toString(OQuestion));
+			rt_type.suffixes.emplace_back(NullableSuffix{});
 		}
 	}
 	if (rt_type.name == toString(KVoid) && !rt_type.suffixes.empty()) {
@@ -658,8 +658,8 @@ ResolvedType Analyzer::boundShape (const ResolvedType &value) const {
 			rt_required.application.reset();
 			rt_required.projectedSuffixes = rt_required.suffixes.size();
 		}
-		for (const std::string &s_suffix : rt_result.suffixes)
-			if (s_suffix != toString(OQuestion) || !rt_required.nullable()) rt_required.suffixes.push_back(s_suffix);
+		for (const TypeSuffix &suffix : rt_result.suffixes)
+			if (!std::holds_alternative<NullableSuffix>(suffix) || !rt_required.nullable()) rt_required.suffixes.push_back(suffix);
 		rt_result = std::move(rt_required);
 	}
 	return rt_result;
@@ -796,8 +796,8 @@ bool Analyzer::accepts (const ResolvedType &expected, const ResolvedType &actual
 	if (expected.convertsIntegerToBool(actual)) return true;
 	if (program.isNumber(expected) && numeric(actual)) return true;
 	if (expected.array() && actual.array()) {
-		if (expected.suffixes.back() != arraySuffix() && actual.suffixes.back() != arraySuffix() &&
-		    expected.suffixes.back() != actual.suffixes.back()) {
+		const auto expectedExtent = expected.arrayExtent(), actualExtent = actual.arrayExtent();
+		if (expectedExtent && actualExtent && expectedExtent != actualExtent) {
 			return false;
 		}
 		const ResolvedType left = expected.element(), right = actual.element();

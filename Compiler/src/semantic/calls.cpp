@@ -157,8 +157,8 @@ struct Inference {
 	              std::set<std::pair<ResolvedType, ResolvedType>> &seen, bool fromResult = false) {
 		if (!pattern.dependent() || actual.name == toString(KNull) || !seen.emplace(pattern, actual).second) return true;
 		if (fromResult && actual.nullable() && !pattern.nullable() && (!pattern.parameter || pattern.array())) actual = actual.element();
-		for (const std::string &s_suffix : std::views::reverse(pattern.suffixes)) {
-			if (s_suffix == toString(OQuestion)) {
+		for (const TypeSuffix &suffix : std::views::reverse(pattern.suffixes)) {
+			if (std::holds_alternative<NullableSuffix>(suffix)) {
 				if (actual.nullable())
 					actual = actual.element();
 				else if (fromResult)

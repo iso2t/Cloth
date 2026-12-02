@@ -144,7 +144,7 @@ ExpressionInfo BodyChecker::resolveMemberCall (const MemberCallExpression &node,
 	if (!ei_receiver.fallsThrough) {
 		if (!opt_mutation) unknownMember(node, "a non-returning receiver");
 		ResolvedType rt_array(KInteger);
-		rt_array.suffixes.push_back(arraySuffix());
+		rt_array.suffixes.emplace_back(ArraySuffix{});
 		return mutateArray(node, { .types = { rt_array }, .fallsThrough = false }, *opt_mutation);
 	}
 	const ResolvedType &rt_receiver = ei_receiver.types.front();

@@ -124,20 +124,20 @@ const Symbol &fileError (const SymbolTable &unit, LibraryIntrinsic operation, co
 }
 
 ResolvedType nullable (ResolvedType type) {
-	type.suffixes.emplace_back(toString(OQuestion));
+	type.suffixes.emplace_back(NullableSuffix{});
 	return type;
 }
 
 ResolvedType bytes () {
 	ResolvedType rt_bytes{ std::string(unsignedIntegerSpelling()) };
 	rt_bytes.width = 8;
-	rt_bytes.suffixes.emplace_back(arraySuffix());
+	rt_bytes.suffixes.emplace_back(ArraySuffix{});
 	return rt_bytes;
 }
 
 ResolvedType arrayOf (Keyword element) {
 	ResolvedType type(element);
-	type.suffixes.emplace_back(arraySuffix());
+	type.suffixes.emplace_back(ArraySuffix{});
 	return type;
 }
 
@@ -407,7 +407,7 @@ const Symbol *Analyzer::entryPoint () const {
 	const DeclarationInfo   &di_main = declarations.at(&sym_main);
 	if (di_main.returns.size() > 1) invalidMainReturn(cs_main);
 	ResolvedType rt_args(KString);
-	rt_args.suffixes.push_back(arraySuffix());
+	rt_args.suffixes.emplace_back(ArraySuffix{});
 	if (!di_main.parameters.empty() && di_main.parameters != ResultTypes{ rt_args } && di_main.parameters != ResultTypes{ nullable(rt_args) })
 		throw cde::ClothDiagnostic(Code::InvalidMainParameters,
 		                           std::format("Main must take no parameters or one {} or {} parameter", rt_args.spelling(),

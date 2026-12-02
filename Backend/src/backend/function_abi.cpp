@@ -89,7 +89,7 @@ void appendStructTypeName (std::string &name, const cloth::ResolvedType &type, c
 	}
 	appendComponent(name, type.name);
 	name += "_w" + std::to_string(type.width);
-	for (const auto &suffix : type.suffixes) appendComponent(name, suffix);
+	for (const auto &suffix : type.suffixes) appendComponent(name, cloth::suffixSpelling(suffix));
 	name += "_args" + std::to_string(type.arguments().size());
 	for (const auto &argument : type.arguments()) appendStructTypeName(name, argument, program, seen);
 }

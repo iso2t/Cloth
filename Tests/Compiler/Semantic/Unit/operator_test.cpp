@@ -160,7 +160,7 @@ fn<bool> absent(int[]? a) = a == null;
 	EXPECT_FALSE(resultOf(cp_program, "primitive").nestedEqualityMayCall);
 	EXPECT_FALSE(resultOf(cp_program, "enumeration").elementEquality);
 	const BinaryExpression &be_empty = dynamic_cast<const BinaryExpression &>(bodyExpression(cp_program.units.front()->getGlobals().at("empty").front()));
-	EXPECT_EQ(cp_program.expressions.at(be_empty.left.get()).types.front().element().suffixes.back(), "[1]");
+	EXPECT_EQ(cp_program.expressions.at(be_empty.left.get()).types.front().element().arrayExtent(), 1u);
 	for (const char *s_source :
 	     { "fn<bool> f(int[] a) = a === a;", "fn<bool> f(int a) = a === a;", "fn<bool> f(int?[] a, int[] b) = a == b;",
 	       "fn<bool> f(int[][] a, int[] b) = a != b;", "typedef<struct> P {}\ntypedef<struct> Q {}\nfn<bool> f(P a, Q b) = a == b;" })
