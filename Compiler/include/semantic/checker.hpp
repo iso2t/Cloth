@@ -471,6 +471,7 @@ class BodyChecker {
 	ResolvedType                                nonReturningNumericReceiver (const CallSite &call) const;
 	[[noreturn]] void                           unknownMember (const MemberCallExpression &call, std::string_view receiver) const;
 	ExpressionInfo                              memberCall (const MemberCallExpression &call, const ResultTypes *expected);
+	ExpressionInfo                              resolveMemberCall (const MemberCallExpression &call, const ResultTypes *expected);
 	void                                        rowShape (const Expression &target, const Expression &value, const ResolvedType &incoming);
 	void                                        checkValidatorReceiver (const Expression *receiver, const TokenSpan &use) const;
 	void                                        enumValue (const EnumFieldDeclaration &field, const Expression &value, const Token *caseName);

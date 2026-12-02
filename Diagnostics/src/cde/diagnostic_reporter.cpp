@@ -77,15 +77,15 @@ struct ReportLevel {
 ReportLevel reportLevel (Severity severity) {
 	switch (severity) {
 	case Severity::Warning:
-		return { .level=MU_WARNING, .name="Warning" };
+		return { .level = MU_WARNING, .name = "Warning" };
 	case Severity::Information:
-		return { .level=MU_CUSTOM_LEVEL, .name="Information" };
+		return { .level = MU_CUSTOM_LEVEL, .name = "Information" };
 	case Severity::Hint:
-		return { .level=MU_CUSTOM_LEVEL, .name="Hint" };
+		return { .level = MU_CUSTOM_LEVEL, .name = "Hint" };
 	case Severity::Error:
-		return { .level=MU_ERROR, .name="Error" };
+		return { .level = MU_ERROR, .name = "Error" };
 	}
-	return { .level=MU_ERROR, .name="Error" };
+	return { .level = MU_ERROR, .name = "Error" };
 }
 
 struct SourceLine {
@@ -111,7 +111,7 @@ struct DisplaySource {
 			const auto newline = input.find_first_of("\r\n", start);
 			const auto line    = input.substr(start, newline == std::string_view::npos ? newline : newline - start);
 			const bool crlf    = newline != std::string_view::npos && input.substr(newline).starts_with("\r\n");
-			lines.push_back({ .offset=text.size(), .length=line.size(), .crlf=crlf });
+			lines.push_back({ .offset = text.size(), .length = line.size(), .crlf = crlf });
 			text.append(line);
 
 			if (newline == std::string_view::npos) {
@@ -127,7 +127,7 @@ struct DisplaySource {
 			return std::nullopt;
 		}
 		const auto &[oft, length, crlf] = lines[line - 1];
-		const auto  byte        = column - 1;
+		const auto byte                 = column - 1;
 		if (byte > length + crlf) {
 			return std::nullopt;
 		}
@@ -171,7 +171,7 @@ std::optional<std::string> render (const ClothDiagnostic &diagnostic, const std:
 	std::string                                                  output;
 	mu_Config                                                    config;
 	SourceCache                                                  cache(nullptr, mu_delcache);
-	std::unique_ptr<mu_Report, decltype(&mu_delete)>             const report(mu_new(nullptr, nullptr), mu_delete);
+	std::unique_ptr<mu_Report, decltype(&mu_delete)> const       report(mu_new(nullptr, nullptr), mu_delete);
 	if (!report) {
 		return std::nullopt;
 	}

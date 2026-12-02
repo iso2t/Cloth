@@ -19,7 +19,7 @@ SyntaxException duplicateSelection (const cloth::Token &first, const cloth::Toke
 		 std::format("Import selection '{}' is repeated", repeated.getLexeme()),
 		 repeated.getSpan(),
 		 std::nullopt,
-		 { { .span=first.getSpan(), .text="First selection here" } } };
+		 { { .span = first.getSpan(), .text = "First selection here" } } };
 }
 
 }

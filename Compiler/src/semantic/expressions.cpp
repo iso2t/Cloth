@@ -12,9 +12,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -1063,193 +1061,6 @@ ExpressionInfo BodyChecker::builtinBinary (const BinaryExpression &node, const R
 	return value(rt_common);
 }
 
-std::vector<Candidate> BodyChecker::callCandidates (const CallExpression &node) const {
-	checkDefaultName(node.name);
-	if (const Binding *b_local = local(node.name.getNameKey()))
-		fail(Code::NotCallable, node.name.getSpan(), "Local binding '" + node.name.getLexeme() + "' is not callable", b_local->name);
-	std::vector<Candidate> group;
-	// The built-in exit occupies the lexical function namespace.
-	const bool b_builtinName = isBuiltinExitName(node.name.getNameKey());
-	if (!b_builtinName && owner && owner->kind == SymbolKind::State) {
-		group = analyzer.members(analyzer.substitute(analyzer.ownerType(*owner), m_arguments), node.name.getNameKey(), SymbolKind::Method,
-		                         MemberLookup::CallContract);
-		for (Candidate &c_method : group) c_method.arguments.insert(m_arguments.begin(), m_arguments.end());
-	}
-	if (!b_builtinName && hasInstance() && group.empty()) {
-		group = analyzer.members(selfType(), node.name.getNameKey(), SymbolKind::Method, MemberLookup::CallContract);
-	}
-	if (!group.empty()) checkValidatorReceiver(nullptr, node.getSpan());
-	if (!group.empty() && rp_receiverPhase == ReceiverPhase::FieldInitializer) {
-		fail(Code::PartialClassInstance, node.name.getSpan(), std::format("Methods on '{}' require a fully initialized instance", toString(KSelf)));
-	}
-	if (!group.empty() && pd_default) {
-		fail(Code::InvalidParameterDefault, node.name.getSpan(), "A default cannot call a method on its receiver", &pd_default->name);
-	}
-	if (group.empty()) {
-		const Candidates candidates = !b_builtinName && hasInstance() ? analyzer.lookup(context, node.name.getNameKey()) :
-		                                                                analyzer.lookupFile(context, node.name.getNameKey());
-		for (const Symbol *sym : candidates) {
-			if (sym->kind == SymbolKind::Function) {
-				group.push_back({ .symbol = sym });
-			}
-		}
-		if (group.empty() && !b_builtinName && !candidates.empty()) {
-			fail(Code::NotCallable, node.name.getSpan(), "'" + node.name.getLexeme() + "' is not callable", &candidates.front()->name);
-		}
-	}
-	return group;
-}
-
-ExpressionInfo BodyChecker::callLocal (const CallExpression &node, const Binding &binding) {
-	checkDefaultName(node.name);
-	const ExpressionInfo callee = name(node.name);
-	if (callee.types.size() == 1 && callee.types.front().nullable() && callee.types.front().element().function())
-		requirePresentOperand(callee.types.front(), node.name.getSpan());
-	if (binding.deferred || callee.types.size() != 1 || !callee.types.front().function())
-		fail(Code::NotCallable, node.name.getSpan(), "Local binding '" + node.name.getLexeme() + "' is not callable", binding.name);
-	const ResolvedType &type       = callee.types.front();
-	const auto          parameters = type.functionParameters();
-	checkPositionalArguments(node, node.typeArguments ? &*node.typeArguments : nullptr, parameters.size(), parameters.size());
-	bool                       continues = true;
-	std::optional<BodyChecker> unreachable;
-	for (std::size_t i = 0; i < parameters.size(); ++i)
-		continues &= onPath(continues, unreachable).checkArgument(*node.suppliedArguments[i].expression, parameters[i], true);
-	if (continues) invalidateShared();
-	const auto results = type.functionResults();
-	return { .types = ResultTypes(results.begin(), results.end()), .callsLocal = true, .fallsThrough = continues };
-}
-
-ExpressionInfo BodyChecker::call (const CallExpression &node, const ResultTypes *expected) {
-	if (const Binding *binding = local(node.name.getNameKey())) return callLocal(node, *binding);
-	const std::vector<Candidate> group         = callCandidates(node);
-	const auto                  *typeArguments = node.typeArguments ? &*node.typeArguments : nullptr;
-	if (group.empty() && isBuiltinExitName(node.name.getNameKey())) return exitCall(node, typeArguments);
-	if (group.empty() && node.typeArguments) checkTypeArguments(*node.typeArguments);
-	const auto console      = [&] (const Candidate &candidate) { return analyzer.consoleOverload(*candidate.symbol); };
-	const bool consoleOnly  = !group.empty() && std::ranges::all_of(group, console);
-	const auto checkConsole = [&] {
-		const auto arity              = [&] (const Candidate &candidate) { return analyzer.declarations.at(candidate.symbol).parameters.size(); };
-		const auto [minimum, maximum] = std::ranges::minmax(group | std::views::transform(arity));
-		checkPositionalArguments(node, nullptr, minimum, maximum);
-	};
-	if (consoleOnly) checkConsole();
-	ExpressionInfo ei_call = invoke(node.name, node.getSpan(), node.suppliedArguments, group, typeArguments, nullptr, nullptr, expected);
-	if (!consoleOnly && analyzer.consoleOverload(*ei_call.symbol)) checkConsole();
-	if (ei_call.fallsThrough && ei_call.symbol->kind == SymbolKind::Method && owner && owner->kind == SymbolKind::Type &&
-	    dynamic_cast<const StructDeclaration *>(std::get<const TypeDeclaration *>(owner->declaration)))
-		invalidate({ .root = &context.name }, true);
-	return ei_call;
-}
-
-void BodyChecker::unknownMember (const MemberCallExpression &call, std::string_view receiver) const {
-	if (call.typeArguments) checkTypeArguments(*call.typeArguments);
-	checkArgumentNames(call, 0);
-	fail(Code::UnknownMember, call.name.getSpan(), std::format("Unknown method '{}' on {}", call.name.getLexeme(), receiver));
-}
-
-ExpressionInfo BodyChecker::memberCall (const MemberCallExpression &node, const ResultTypes *expected) {
-	const ExpressionInfo    ei_receiver = scalarInfo(*node.receiver);
-	const TypeArgumentList *tal_types   = node.typeArguments ? &*node.typeArguments : nullptr;
-	if (auto numeric = numericMethodCall(node, ei_receiver, expected)) return std::move(*numeric);
-	if (auto text = textMethodCall(node, ei_receiver, expected)) return std::move(*text);
-	const std::optional<ArrayMutation> opt_mutation = arrayMutationNamed(node.name.getNameKey());
-	if (!ei_receiver.fallsThrough) {
-		if (!opt_mutation) unknownMember(node, "a non-returning receiver");
-		ResolvedType rt_array(KInteger);
-		rt_array.suffixes.push_back(arraySuffix());
-		return mutateArray(node, { .types = { rt_array }, .fallsThrough = false }, *opt_mutation);
-	}
-	const ResolvedType &rt_receiver = ei_receiver.types.front();
-	if (rt_receiver.nullable()) {
-		const ResolvedType rt_payload = rt_receiver.element();
-		if (!rt_payload.declaration && !rt_payload.parameter && !rt_payload.array() &&
-		    (textMethodNamed(node.name.getNameKey(), rt_payload) || analyzer.members(rt_payload, node.name.getNameKey(), SymbolKind::Method).empty()))
-			unknownMember(node, rt_receiver.spelling());
-		fail(Code::NullablePayloadAccess, node.getSpan(), std::format("Use {} to call a member of a nullable receiver", toString(OSafeDot)));
-	}
-	checkValidatorReceiver(node.receiver.get(), node.getSpan());
-	if (rt_receiver.array() && opt_mutation) {
-		if (readOnlyDefaultRoot(*node.receiver))
-			fail(Code::InvalidParameterDefault, node.name.getSpan(), "A default cannot mutate a read-only receiver", &pd_default->name);
-		return mutateArray(node, ei_receiver, *opt_mutation);
-	}
-	const std::vector<Candidate> v_methods = methodCandidates(node, rt_receiver);
-	if (v_methods.empty()) unknownMember(node, rt_receiver.spelling());
-	if (!rt_receiver.primitiveFamily() && readOnlyDefaultRoot(*node.receiver))
-		fail(Code::InvalidParameterDefault, node.name.getSpan(), "A default cannot call a method on a read-only receiver", &pd_default->name);
-	if (rp_receiverPhase == ReceiverPhase::FieldInitializer && ei_receiver.receiverFieldPath == ReceiverFieldPath::Stored &&
-	    asStruct(rt_receiver.declaration))
-		fail(Code::PartialClassInstance, node.receiver->getSpan(), "A method on a stored field requires a fully initialized instance");
-	ExpressionInfo ei_call = invoke(node.name, node.getSpan(), node.suppliedArguments, v_methods, tal_types, nullptr,
-	                                rt_receiver.declaration && !analyzer.referenceType(rt_receiver) ? node.receiver.get() : nullptr, expected);
-	if (ei_call.fallsThrough) mutatingReceiver(*node.receiver, rt_receiver);
-	return ei_call;
-}
-
-ExpressionInfo BodyChecker::create (const ClassCreationExpression &node) {
-	std::optional<ResolvedType> opt_receiver = receiverType(*node.receiver, true);
-	if (!opt_receiver || (!asClass(opt_receiver->declaration) && !opt_receiver->parameter) || !opt_receiver->suffixes.empty()) {
-		fail(Code::InvalidClassLifecycle, node.receiver->getSpan(), std::format("{} requires a class type or a constructor bound", toString(KNew)));
-	}
-	ResolvedType &rt = *opt_receiver;
-	// The guarantee owns its call syntax, even if the concrete constructor uses different labels or defaults.
-	const Symbol *sym_guarantee = nullptr;
-	Substitutions m_guaranteeArguments;
-	if (!m_arguments.empty()) {
-		const BodyFacts &bf_open = openFacts();
-		if (const auto it_open = bf_open.expressions.find(&node);
-		    it_open != bf_open.expressions.end() && it_open->second.argumentContract &&
-		    dynamic_cast<const ConstructorGuaranteeDeclaration *>(callable(*it_open->second.argumentContract))) {
-			sym_guarantee        = it_open->second.argumentContract;
-			m_guaranteeArguments = m_arguments;
-			for (const Substitutions::value_type &entry : it_open->second.typeArguments)
-				m_guaranteeArguments.insert_or_assign(entry.first, analyzer.substitute(entry.second, m_arguments));
-		}
-	}
-	std::vector<Candidate> constructors;
-	if (sym_guarantee) {
-		constructors.push_back({ .symbol = sym_guarantee, .arguments = m_guaranteeArguments });
-	} else {
-		constructors = analyzer.members(rt, rt.name, SymbolKind::Constructor);
-	}
-	if (constructors.empty()) {
-		fail(Code::InvalidClassLifecycle, node.getSpan(), "No constructor declared for " + rt.spelling());
-	}
-	const TypeParameterList *params     = rt.declaration ? typeParameters(*rt.declaration) : nullptr;
-	const auto              *annotation = dynamic_cast<const TypeReceiverExpression *>(node.receiver.get());
-	const TypeArgumentList  *written    = annotation && annotation->annotation.getApplication() ? &*annotation->annotation.getApplication() : nullptr;
-	if (params && !sym_guarantee) {
-		for (Candidate &candidate : constructors) {
-			candidate.inferOwner = params;
-			for (const TypeParameterDeclaration &tp_parameter : params->parameters) candidate.arguments.erase(&tp_parameter);
-		}
-	}
-	ExpressionInfo result = invoke(node.name, node.getSpan(), node.suppliedArguments, constructors, params && !sym_guarantee ? written : nullptr);
-	if (params && !sym_guarantee) rt = analyzer.substitute(analyzer.ownerType(*rt.declaration), result.typeArguments);
-	analyzer.checkBounds(rt, node.getSpan(), context);
-	if (sym_guarantee) {
-		ResultTypes v_parameters;
-		for (const ResolvedType &rt_parameter : analyzer.declarations.at(sym_guarantee).parameters) {
-			v_parameters.push_back(analyzer.substitute(rt_parameter, m_guaranteeArguments));
-		}
-		result.symbol = analyzer.constructorFor(rt, v_parameters, nullptr);
-		if (!result.symbol) fail(Code::UnsatisfiedGenericBound, node.getSpan(), "Missing guaranteed constructor", &sym_guarantee->name);
-		remember(node.name, result.symbol->name);
-		if (record) {
-			result.instance         = analyzer.useCallable(*result.symbol, analyzer.argumentsOf(rt), context, node.getSpan());
-			result.contractInstance = analyzer.guaranteeOwner(*sym_guarantee, m_guaranteeArguments, context, node.getSpan());
-		}
-	}
-	if (record) {
-		TokenSpan ts_use = node.getSpan();
-		if (written) ts_use = written->hasPlaceholders() ? written->getSpan() : node.receiver->getSpan();
-		analyzer.useType(rt, context, ts_use);
-		bf_facts.expressions.at(node.receiver.get()).representedType = rt;
-	}
-	result.types = { rt };
-	return result;
-}
-
 ExpressionInfo BodyChecker::cast (const CastExpression &node) {
 	if (node.target.getSpelling() == toString(KVoid)) {
 		const ExpressionInfo ei_operand = expression(*node.operand, nullptr, true);
@@ -1495,15 +1306,6 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 		return call(*n, expected);
 	}
 	if (const auto *mc_method = dynamic_cast<const MemberCallExpression *>(&node)) {
-		if (!record && !ef_probeConstants && checksNumericMethod(mc_method->name.getNameKey())) {
-			// A numeric method can reject its own operands before an enclosing overload is selected.
-			ExpressionFacts ef_constants;
-			BodyChecker     bc_probe   = *this;
-			bc_probe.ef_probeConstants = &ef_constants;
-			ExpressionInfo ei_call     = bc_probe.memberCall(*mc_method, expected);
-			fs_flow                    = std::move(bc_probe.fs_flow);
-			return ei_call;
-		}
 		return memberCall(*mc_method, expected);
 	}
 	if (const auto *n = dynamic_cast<const ClassCreationExpression *>(&node)) {

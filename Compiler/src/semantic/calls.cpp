@@ -9,7 +9,6 @@
 #include <optional>
 #include <ranges>
 #include <set>
-#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -17,7 +16,6 @@
 #include <ast/decl/declarations.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
-#include <ast/expr/member_call_expression.hpp>
 #include <ast/type/type_parameters.hpp>
 #include <ast/type/type_reference.hpp>
 #include <diagnostics.hpp>
@@ -391,22 +389,6 @@ bool BodyChecker::checkArguments (const std::vector<CallArgument> &arguments, co
 		b_continues &= bc_operand.checkArgument(e_argument, rt_parameter, contextual);
 	}
 	return b_continues;
-}
-
-std::vector<Candidate> BodyChecker::methodCandidates (const MemberCallExpression &site, const ResolvedType &receiver) const {
-	receiverClassBound(*site.receiver, receiver);
-	std::vector<Candidate> v_candidates = analyzer.members(receiver, site.name.getNameKey(), SymbolKind::Method, MemberLookup::CallContract);
-	if (!m_arguments.empty()) {
-		using Facts          = std::unordered_map<const Expression *, ExpressionInfo>;
-		const Facts &m_open  = openFacts().expressions;
-		const auto   it_call = m_open.find(&site);
-		if (const auto it_receiver = m_open.find(site.receiver.get()); it_receiver != m_open.end() && it_call != m_open.end() &&
-		                                                               it_call->second.argumentContract && it_receiver->second.types.size() == 1 &&
-		                                                               it_receiver->second.types.front().parameter) {
-			return { analyzer.boundMethod(it_call->second, receiver, v_candidates, m_arguments) };
-		}
-	}
-	return v_candidates;
 }
 
 ExpressionInfo BodyChecker::invoke (const Token &name, const TokenSpan &span, const std::vector<CallArgument> &arguments, const std::vector<Candidate> &group,

@@ -30,6 +30,7 @@ obj-y := cloth.o \
          semantic/bodies.o \
          semantic/builtins.o \
          semantic/program_boundaries.o \
+         semantic/call_expressions.o \
          semantic/calls.o \
          semantic/constants.o \
          semantic/collections.o \
