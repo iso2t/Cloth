@@ -15,7 +15,6 @@
 #include <llvm-c/Target.h>
 #include <llvm-c/Types.h>
 #include <semantic/checked_program.hpp>
-#include <semantic/checker.hpp>
 
 namespace backend::detail::rectangular_array {
 

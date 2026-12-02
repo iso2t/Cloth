@@ -22,7 +22,6 @@
 #include <llvm-c/Target.h>
 #include <llvm-c/Types.h>
 #include <semantic/checked_program.hpp>
-#include <semantic/checker.hpp>
 #include <token/token.hpp>
 
 namespace backend::detail {

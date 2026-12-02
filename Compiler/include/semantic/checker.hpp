@@ -52,7 +52,6 @@ int              compareIntegers (const IntegerConstant &left, const IntegerCons
 void             checkNumeric (const Expression &node, ExpressionInfo &result, const ExpressionFacts &facts, TargetLayout layout);
 void             requireFinite (const Expression &operand, const ExpressionFacts &facts, cde::DiagnosticCode code);
 void             requirePresentOperand (const ResolvedType &type, const TokenSpan &use);
-std::string      arraySuffix (std::string_view extent = {});
 enum class ElementEvidence { None, Literal, Typed };
 
 // A numeric expression can have an integer peer and a separate format for floating literals.
@@ -128,9 +127,7 @@ bool                             acceptsTypeArgumentCount (const TypeParameterLi
 [[noreturn]] void                rejectTypeArgumentCount (const TypeArgumentList &arguments, const Symbol &declaration, bool generic);
 const CallableSignature         *callable (const Symbol &symbol);
 const TypeParameterList         *typeParameters (const Symbol &symbol);
-const StructDeclaration         *asStruct (const Symbol *symbol);
 const IntrinsicTypeDeclaration  *asIntrinsicType (const Symbol *symbol);
-const EnumDeclaration           *enumeration (const ResolvedType &type);
 const ClassDeclaration          *asClass (const Symbol *symbol);
 const Symbol                    &objectRoot ();
 const InterfaceDeclaration      *asInterface (const Symbol *symbol);

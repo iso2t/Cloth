@@ -32,11 +32,13 @@ namespace cloth {
 
 struct BinaryExpression;
 struct ClassParentClause;
+struct EnumDeclaration;
 struct FunctionBlockExpression;
 struct GenericInstance;
 struct ForStatement;
 struct LoopTarget;
 struct LoopJumpStatement;
+struct StructDeclaration;
 struct TypeArguments;
 struct TypeCheckExpression;
 
@@ -107,6 +109,10 @@ struct TypeArguments {
 };
 
 namespace semantic {
+const StructDeclaration *asStruct (const Symbol *symbol);
+// Returns the declaration for an unsuffixed enum type, or nullptr.
+const EnumDeclaration *enumeration (const ResolvedType &type);
+std::string            arraySuffix (std::string_view extent = {});
 // Arrays and nullable arrays both carry a shape.
 bool hasArrayShape (const ResolvedType &type);
 // A range or nullable range carries its checked endpoint as its single type argument.

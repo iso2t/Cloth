@@ -22,6 +22,7 @@
 
 #include <ast/decl/class_declaration.hpp>
 #include <ast/decl/declarations.hpp>
+#include <ast/decl/enum_declaration.hpp>
 #include <ast/decl/state_declaration.hpp>
 #include <ast/expr/class_expression.hpp>
 #include <ast/expr/expression.hpp>
@@ -37,7 +38,6 @@
 #include <llvm-c/Target.h>
 #include <llvm-c/Types.h>
 #include <semantic/checked_program.hpp>
-#include <semantic/checker.hpp>
 #include <semantic/symbol_table.hpp>
 #include <token/token.hpp>
 

@@ -37,7 +37,6 @@
 #include <llvm-c/Core.h>
 #include <llvm-c/Types.h>
 #include <semantic/checked_program.hpp>
-#include <semantic/checker.hpp>
 #include <semantic/symbol_table.hpp>
 #include <token/token.hpp>
 
