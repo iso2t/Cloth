@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+typedef<enum> Reading(pub def<int?> code = null) {
+    pub Missing, pub Zero(0), pub Answer(42);
+
+    pub operator ==(int expected) -> bool {
+        if (self.code == null) return false;
+        return sameInt(code, expected);
+    }
+
+    pub operator !=(int expected) -> bool {
+        if (code == null) return true;
+        return !sameInt(self.code, expected);
+    }
+}
+
+fn<bool> sameInt(final int actual, final int expected) = actual == expected;
+
+pub fn<int> main() {
+    if (Reading.Missing == 0 || !(Reading.Missing != 0)) return 1;
+    if (!(Reading.Zero == 0) || Reading.Zero != 0) return 2;
+    if (!(Reading.Answer == 42) || Reading.Answer != 42) return 3;
+    if (Reading.Answer == 7 || !(Reading.Answer != 7)) return 4;
+    return 42;
+}

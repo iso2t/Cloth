@@ -79,6 +79,11 @@ gives its tag. Casting a nullable enum to ``int?`` preserves absence.
 See the `enum example <../../../Tests/Compiler/Driver/Inputs/enum-payload.co>`_
 and its `payload reads <../../../Tests/Compiler/Driver/Inputs/enum-payload-reads.co>`_.
 
+When ``code`` names an ``int?`` payload field inside an enum operator,
+``if (code == null) return false;`` narrows subsequent reads of both
+``code`` and ``self.code`` to ``int``. See the
+`nullable payload example <../../../Tests/Compiler/Driver/Inputs/enum-payload-narrowing.co>`_.
+
 Classes and interfaces
 ----------------------
 

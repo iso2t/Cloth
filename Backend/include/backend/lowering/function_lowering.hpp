@@ -180,6 +180,7 @@ class FunctionLowering {
 	LLVMValueRef formatValue (const cloth::ResolvedType &type, LLVMValueRef value, const cloth::ProviderSelection &format, const cloth::Expression &at);
 	LLVMValueRef lowerProvider (const cloth::ProviderAccessExpression &expr, const cloth::ExpressionInfo &info, const cloth::ProviderSelection &provider);
 	LLVMValueRef lowerExpression (const cloth::Expression &expression);
+	LLVMValueRef readEnumField (const cloth::Symbol &field, LLVMValueRef tag, const cloth::ResolvedType &view, const cloth::TokenSpan &use) const;
 	LLVMValueRef lowerUntilExit (const std::vector<cloth::ExpressionPtr> &elements);
 	LLVMValueRef lowerStructLiteral (const cloth::StructLiteral &literal, const cloth::ExpressionInfo &info);
 	LLVMValueRef lowerAs (const cloth::Expression &expression, const cloth::ResolvedType &destination, LLVMValueRef evaluated = nullptr);

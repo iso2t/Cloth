@@ -145,6 +145,16 @@ LLVMValueRef FunctionLowering::convertValue (LLVMValueRef value, const cloth::Re
 	return nullable::pack(ir_builder, ir_payload, ir_presence);
 }
 
+LLVMValueRef FunctionLowering::readEnumField (const cloth::Symbol &field, LLVMValueRef tag, const cloth::ResolvedType &view,
+                                              const cloth::TokenSpan &use) const {
+	const auto &type = mf_functions.program.declarations.at(&field).value;
+	if (!type)
+		throw cde::ClothDiagnostic(Code::UnsupportedLowering, "Enum payload field has no checked value type",
+		                           { { .span = use, .text = field.name.getLexeme() } });
+	const LLVMValueRef value = mf_functions.enumPayloads.read(ir_builder, field, tag, use);
+	return readValue({ .operand = value, .type = *type, .storage = ValueStorage::Direct }, view);
+}
+
 LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &expression) {
 	const cloth::ExpressionFacts &ef_expressions = bf_body.expressions;
 	const cloth::ExpressionInfo  &ei_value       = ef_expressions.at(&expression);
@@ -183,10 +193,7 @@ LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &express
 		if (ei_value.symbol && std::holds_alternative<const cloth::EnumFieldDeclaration *>(ei_value.symbol->declaration)) {
 			const LLVMValueRef ir_tag = lowerExpression(*fa_read->receiver);
 			if (!ir_tag) return nullptr;
-			const LLVMValueRef ir_field = mf_functions.enumPayloads.read(ir_builder, *ei_value.symbol, ir_tag, fa_read->getSpan());
-			return readValue(
-			        { .operand = ir_field, .type = *mf_functions.program.declarations.at(ei_value.symbol).value, .storage = ValueStorage::Direct },
-			        *rt_result);
+			return readEnumField(*ei_value.symbol, ir_tag, *rt_result, fa_read->getSpan());
 		}
 		const std::optional<LoweredValue> opt_field = lowerField(*fa_read);
 		return opt_field ? readValue(*opt_field, *rt_result) : nullptr;
@@ -218,7 +225,7 @@ LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &express
 		if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Function) return mf_functions.declareFunction(*ei_value.symbol);
 		if (ir_self && bf_body.isDirectReceiver(expression)) return ir_self;
 		if (ir_self && ei_value.symbol && std::holds_alternative<const cloth::EnumFieldDeclaration *>(ei_value.symbol->declaration))
-			return mf_functions.enumPayloads.read(ir_builder, *ei_value.symbol, ir_self, expression.getSpan());
+			return readEnumField(*ei_value.symbol, ir_self, *rt_result, expression.getSpan());
 		if (ir_self && isStoredField(ei_value.symbol)) return readValue(selfField(*ei_value.symbol), *rt_result);
 	}
 	const bool stateSymbol = ei_value.symbol &&
