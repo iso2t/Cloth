@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+interop<C> {
+    #include "integers.h"
+    char plain_char(char value);
+}
+
+fn<int<16>> wrongSign(unsigned int<16> value) = interop<C>("flip_u16");
+fn<int<16>> wrongWidth(int<8> value) = interop<C>("flip_i16");
+fn<unsigned int<32>> truncated(unsigned int<64> value) = interop<C>("flip_u64");
+fn<int<8>> wrongChar(int<8> value) = interop<C>("plain_char");

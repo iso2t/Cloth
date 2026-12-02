@@ -80,6 +80,8 @@ class Lexer {
 	void                    consumeIdentifierParts ();
 	void                    interpolatedString ();
 	void                    rawString ();
+	bool                    startsCBlock () const;
+	void                    cBlock ();
 	void                    advanceStringScalar ();
 	void                    advanceStringCharacter (std::string_view kind);
 	void                    advanceEscape (Position start, std::string_view kind);

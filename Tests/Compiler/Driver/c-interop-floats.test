@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: clang, x86 && (linux || win32)
+
+# RUN: mkdir -p "%t"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/floats.co" -o "%t/cloth.o"
+# RUN: %cc -std=c11 -O2 -c "%S/Inputs/c-interop/floats.c" -o "%t/c.o"
+# RUN: %cc "%t/cloth.o" "%t/c.o" -o "%t/separate.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/separate.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/floats.co" --c-source "%S/Inputs/c-interop/floats.c" --emit llvm-ir -o "%t/merged.ll"
+# RUN: %llvm_as "%t/merged.ll" -o "%t/merged.bc"
+# RUN: %llc -relocation-model=pic -filetype=obj "%t/merged.bc" -o "%t/merged.o"
+# RUN: %cc "%t/merged.o" -o "%t/merged.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/merged.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/float-math.co" -o "%t/math.o"
+# RUN: %cc "%t/math.o" -lm -o "%t/math.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/math.exe"
+
+# RUN: %cloth --kind executable --target-bits 32 --src "%S/Inputs/c-interop/floats.co" --emit llvm-ir -o "%t/32.ll"
+# RUN: %filecheck %s --check-prefix=ABI < "%t/32.ll"
+# RUN: %cloth --kind executable --target-bits 64 --src "%S/Inputs/c-interop/floats.co" --emit llvm-ir -o "%t/64.ll"
+# RUN: %filecheck %s --check-prefix=ABI < "%t/64.ll"
+# RUN: not %cloth --src "%S/Inputs/c-interop/floats-wrong.co" 2>&1 | %filecheck %s --check-prefix=MISMATCH
+# RUN: echo 'fn<float<16>> half(float value) = interop<C> { return value; };' > "%t/half.co"
+# RUN: not %cloth --src "%t/half.co" 2>&1 | %filecheck %s --check-prefix=TYPE
+# RUN: echo 'fn<float> maybe(float<64>? value) = interop<C>("maybe");' > "%t/nullable.co"
+# RUN: not %cloth --src "%t/nullable.co" 2>&1 | %filecheck %s --check-prefix=TYPE
+
+# Model a target with a lower-precision C double. A float-only binding still checks.
+# RUN: echo 'interop<C> {' > "%t/format.co"
+# RUN: echo '#undef __DBL_MANT_DIG__' >> "%t/format.co"
+# RUN: echo '#define __DBL_MANT_DIG__ 24' >> "%t/format.co"
+# RUN: echo '}' >> "%t/format.co"
+# RUN: echo 'fn<float> single(float value) = interop<C> { return value; };' >> "%t/format.co"
+# RUN: %cloth --src "%t/format.co"
+# RUN: echo 'fn<void> needsDouble(float<64> value) = interop<C> {};' >> "%t/format.co"
+# RUN: not %cloth --src "%t/format.co" 2>&1 | %filecheck %s --check-prefix=FORMAT
+# RUN: echo 'interop<C> {' > "%t/denorm.co"
+# RUN: echo '#undef __FLT_HAS_DENORM__' >> "%t/denorm.co"
+# RUN: echo '#define __FLT_HAS_DENORM__ 0' >> "%t/denorm.co"
+# RUN: echo 'float sample(void); }' >> "%t/denorm.co"
+# RUN: echo 'fn<float> sample() = interop<C>("sample");' >> "%t/denorm.co"
+# RUN: not %cloth --src "%t/denorm.co" 2>&1 | %filecheck %s --check-prefix=DENORM
+
+# ABI-DAG: call float @__cloth_c_binding_{{[^(]+}}(float
+# ABI-DAG: call double @__cloth_c_binding_{{[^(]+}}(double
+# ABI-DAG: call double @__cloth_c_binding_{{[^(]+}}(float {{[^,]*}}, i32 {{[^,]*}}, double
+# ABI-DAG: call float @meter_negate_sample(float
+# ABI-DAG: call double @meter_negate_reading(double
+# ABI-DAG: call double @meter_calibrate(float {{[^,]*}}, i32 {{[^,]*}}, double
+# MISMATCH: floats-wrong.co:9:{{[0-9]+}}: error: {{.*}}C signature mismatch for meter_negate_sample
+# MISMATCH: floats-wrong.co:10:{{[0-9]+}}: error: {{.*}}C signature mismatch for meter_negate_reading
+# MISMATCH: floats-wrong.co:11:{{[0-9]+}}: error: {{.*}}C signature mismatch for extended
+# MISMATCH: floats-wrong.co:12:{{[0-9]+}}: error: {{.*}}C signature mismatch for loose
+# MISMATCH: floats-wrong.co:13:{{[0-9]+}}: error: {{.*}}C signature mismatch for variadic
+# MISMATCH: floats-wrong.co:14:{{[0-9]+}}: error: {{.*}}C signature mismatch for meter_negate_sample
+# MISMATCH: [C4041]
+# TYPE: [C3145]
+# FORMAT: format.co:6:{{[0-9]+}}: error: {{.*}}Cloth float<64> requires a binary64 C double
+# FORMAT: [C4041]
+# DENORM: denorm.co:5:{{[0-9]+}}: error: {{.*}}Cloth float<32> requires a binary32 C float
+# DENORM: [C4041]

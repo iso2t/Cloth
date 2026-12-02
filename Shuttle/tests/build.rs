@@ -719,6 +719,874 @@ fn whole_project_runs_keep_each_executables_library_bindings() {
     );
 }
 
+fn has_clang() -> bool {
+    env::var_os("CLOTH_CLANG").is_some() || Command::new("clang").arg("--version").output().is_ok()
+}
+
+fn vendor_archive(dir: &Path, source: &str, bits: Option<&str>) -> PathBuf {
+    write(dir, "vendor.c", source);
+    let cc = env::var_os("CC").unwrap_or_else(|| if cfg!(windows) { "gcc" } else { "cc" }.into());
+    let mut compile = Command::new(cc);
+    if let Some(bits) = bits {
+        compile.arg(format!("-m{bits}"));
+    }
+    success(
+        compile
+            .current_dir(dir)
+            .args(["-c", "vendor.c", "-o", "vendor.o"])
+            .output()
+            .unwrap(),
+    );
+    success(
+        Command::new(env::var_os("AR").unwrap_or_else(|| "ar".into()))
+            .current_dir(dir)
+            .args(["crs", "libmeter.a", "vendor.o"])
+            .output()
+            .unwrap(),
+    );
+    fs::remove_file(dir.join("vendor.c")).unwrap();
+    fs::remove_file(dir.join("vendor.o")).unwrap();
+    dir.join("libmeter.a")
+}
+
+#[test]
+fn c_archives_follow_source_and_prebuilt_providers_to_both_executables() {
+    if !has_clang() {
+        return;
+    }
+    let work = Directory::new("archive projects π");
+    let base = work.0.join("base");
+    let meter = work.0.join("meter");
+    let app = work.0.join("app");
+    let bits = env::var("SHUTTLE_TEST_TARGET_BITS").ok();
+    // All three archives share a filename. The target archive calls the module's
+    // archive, which calls the archive from the transitive Base provider.
+    let scale = vendor_archive(
+        &base.join("vendor"),
+        "int scale(int n) { return n * 2; }",
+        bits.as_deref(),
+    );
+    vendor_archive(
+        &meter.join("vendor"),
+        "int adjust(int); int reading(void) { return adjust(20); }",
+        bits.as_deref(),
+    );
+    vendor_archive(
+        &meter.join("Meter/vendor"),
+        "int scale(int); int adjust(int n) { return scale(n + 1); }",
+        bits.as_deref(),
+    );
+    write(
+        &base,
+        "build.k",
+        r#"project Base {
+        target library entry="src/api.co" { native c { archive "vendor/libmeter.a" } }
+    }"#,
+    );
+    write(&base, "src/api.co", "pub fn<int> version() = 1;\n");
+    write(
+        &meter,
+        "build.k",
+        r#"project meter {
+        include Meter
+        dependency Base path="../base"
+        target library module="Meter" { native c { archive "vendor/libmeter.a" } }
+    }"#,
+    );
+    write(
+        &meter,
+        "Meter/module.k",
+        r#"module Meter api="src/api.co" {
+        uses Base
+        native c {
+            include-dir "private headers"
+            archive "vendor/libmeter.a"
+        }
+    }"#,
+    );
+    write(
+        &meter,
+        "Meter/private headers/meter.h",
+        "int reading(void);\n",
+    );
+    let api = "interop<C> {\n#include \"meter.h\"\n}\n\
+        pub fn<int> reading() = interop<C>(\"reading\");\n\
+        pub fn<T> choose<T>(T yes, T no) = if (reading() == 42) yes else no;\n";
+    write(&meter, "Meter/src/api.co", api);
+    let consumer = r#"project app {
+        dependency Meter path="../meter"
+        target executable entry="src/main.co" { uses Meter }
+        target executable name="other" entry="src/other.co" { uses Meter }
+    }"#;
+    write(&app, "build.k", consumer);
+    write(
+        &app,
+        "src/main.co",
+        "using Meter : choose;\npub fn<int> main() = choose<int>(42, 1);\n",
+    );
+    write(
+        &app,
+        "src/other.co",
+        "using Meter : reading;\npub fn<int> main() = reading();\n",
+    );
+    let executable = artifact(&mut build(&app));
+    let other = executable.with_file_name(format!("other{}", env::consts::EXE_SUFFIX));
+    assert_program(shuttle(&app, "run").output().unwrap(), 42, "");
+    run(&other, 42, "");
+
+    artifact(&mut build(&base));
+    let base_dep = fs::read_to_string(meter.join("build.k")).unwrap();
+    write(
+        &meter,
+        "build.k",
+        &base_dep.replace("path=\"../base\"", "path=\"../base\" prebuilt=#true"),
+    );
+    let provider = artifact(&mut build(&meter));
+    let published = fs::read(&provider).unwrap();
+    write(
+        &meter,
+        "Meter/private headers/meter.h",
+        "int renamed_reading(void);\n",
+    );
+    failure(
+        build(&meter).output().unwrap(),
+        "undeclared identifier 'reading'",
+    );
+    assert_eq!(fs::read(&provider).unwrap(), published);
+    fs::remove_file(meter.join("Meter/private headers/meter.h")).unwrap();
+    write(
+        &app,
+        "build.k",
+        &consumer.replace("path=\"../meter\"", "path=\"../meter\" prebuilt=#true"),
+    );
+    let prebuilt = || {
+        let mut command = shuttle(&app, "run");
+        command.env("CLOTH_CLANG", "cloth-missing-clang");
+        command
+    };
+    assert_program(prebuilt().output().unwrap(), 42, "");
+    run(&other, 42, "");
+    let previous = [&executable, &other, &provider].map(|path| fs::read(path).unwrap());
+
+    let private_call = api.replace("if (reading()", "if (privateReading()");
+    write(
+        &meter,
+        "Meter/src/api.co",
+        &format!("{private_call}fn<int> privateReading() = interop<C>(\"reading\");\n"),
+    );
+    failure(
+        prebuilt().output().unwrap(),
+        "must be called through its provider's public function",
+    );
+    write(
+        &meter,
+        "Meter/src/api.co",
+        &format!("{api}pub fn<int> calibration() = 1;\n"),
+    );
+    failure(
+        prebuilt().output().unwrap(),
+        "rebuild prebuilt library 'Meter'",
+    );
+    write(&meter, "Meter/src/api.co", api);
+    fs::remove_file(&scale).unwrap();
+    let missing = prebuilt().output().unwrap();
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("target 'Base'"));
+    failure(missing, "libmeter.a");
+    assert_eq!(
+        [&executable, &other, &provider].map(|path| fs::read(path).unwrap()),
+        previous
+    );
+    run(&executable, 42, "");
+    run(&other, 42, "");
+}
+
+#[test]
+fn workspace_libraries_can_import_the_same_private_c_helper() {
+    if !has_clang() {
+        return;
+    }
+    let work = Directory::new("shared private helper");
+    let root = &work.0;
+    write(
+        root,
+        "build.k",
+        r#"project app {
+        target library module=Left name=left entry="src/left.co" { native c { include-dir "left" } }
+        target library module=Right name=right entry="src/right.co" { native c { include-dir "right" } }
+        target executable entry="src/main.co" {
+            uses Left
+            uses Right
+        }
+    }"#,
+    );
+    write(
+        root,
+        "left/value.h",
+        "static int private_value(void) { return 40; }\n",
+    );
+    write(
+        root,
+        "right/value.h",
+        "static int private_value(void) { return 2; }\n",
+    );
+    write(
+        root,
+        "src/helper.co",
+        "interop<C> {\n#include \"value.h\"\n}\npub fn<int> value() = interop<C>(\"private_value\");\n",
+    );
+    write(
+        root,
+        "src/left.co",
+        "using helper : value;\npub fn<int> left() = value();\n",
+    );
+    write(
+        root,
+        "src/right.co",
+        "using helper : value;\npub fn<int> right() = value();\n",
+    );
+    write(
+        root,
+        "src/main.co",
+        "using Left : left;\nusing Right : right;\npub fn<int> main() = left() + right();\n",
+    );
+    assert_program(shuttle(root, "run").output().unwrap(), 42, "");
+}
+
+#[test]
+fn standalone_targets_check_the_archive_before_publication() {
+    if !has_clang() {
+        return;
+    }
+    let work = Directory::new("standalone archive");
+    let dir = &work.0;
+    let bits = env::var("SHUTTLE_TEST_TARGET_BITS").ok();
+    let archive = vendor_archive(
+        &dir.join("vendor"),
+        "int reading(void) { return 42; }",
+        bits.as_deref(),
+    );
+    write(
+        dir,
+        "build.k",
+        r#"project App {
+        target executable entry="src/main.co" { native c { archive "vendor/libmeter.a" } }
+        target library name="api" module=Api entry="src/api.co" { native c { archive "vendor/libmeter.a" } }
+    }"#,
+    );
+    write(dir, "src/api.co", "pub fn<int> value() = 42;\n");
+    write(
+        dir,
+        "src/main.co",
+        "interop<C> { int reading(void); }\nfn<int> reading() = interop<C>(\"reading\");\npub fn<int> main() = reading();\n",
+    );
+    let library = artifact(build(dir).arg("api"));
+    let executable = artifact(&mut build(dir));
+    let original = fs::read(&library).unwrap();
+    fs::write(&archive, b"invalid archive").unwrap();
+    failure(
+        build(dir).arg("api").output().unwrap(),
+        "invalid static archive",
+    );
+    fs::write(&archive, b"!<thin>\n").unwrap();
+    failure(build(dir).output().unwrap(), "thin archive");
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+    {
+        fs::remove_file(&archive).unwrap();
+        let opposite = match bits.as_deref() {
+            Some("32") => "64",
+            Some("64") => "32",
+            _ if cfg!(target_pointer_width = "64") => "32",
+            _ => "64",
+        };
+        vendor_archive(
+            &dir.join("vendor"),
+            "int reading(void) { return 42; }",
+            Some(opposite),
+        );
+        failure(build(dir).arg("api").output().unwrap(), "member 'vendor.o'");
+    }
+    assert_eq!(fs::read(library).unwrap(), original);
+    run(&executable, 42, "");
+}
+
+#[test]
+fn c_body_uses_a_header_without_companion_source() {
+    if !has_clang() {
+        return;
+    }
+    let work = Directory::new("C header macro");
+    write(
+        &work.0,
+        "build.k",
+        r#"project "reader" {
+        target "executable" entry="src/main.co" { native "c" { include-dir "vendor/include" } }
+    }"#,
+    );
+    write(
+        &work.0,
+        "src/main.co",
+        "interop<C> {\n#include \"meter.h\"\n}\n\
+        fn<bool> ready(int<32> flags) = interop<C> { return flags & METER_READY; };\n\
+        pub fn<int> main() = if (ready(256) && !ready(1)) 42 else 1;\n",
+    );
+    write(
+        &work.0,
+        "vendor/include/meter.h",
+        "#define METER_READY 0x100\n",
+    );
+    assert_program(shuttle(&work.0, "run").output().unwrap(), 42, "");
+}
+
+#[test]
+fn generated_byte_borrows_check_the_header_and_survive_prebuilt_distribution() {
+    if !has_clang() {
+        return;
+    }
+    let work = Directory::new("borrowed bytes π");
+    let meter = work.0.join("meter");
+    let app = work.0.join("app");
+    let manifest = r#"project meter {
+        target library module=MeterRaw {
+            native c {
+                include-dir "vendor"
+                source "vendor/bytes.c"
+                bindings MeterRaw header="bytes.h" {
+                    select meter_checksum as=checksum { borrow data count=length }
+                    select pair {
+                        borrow first count=n
+                        borrow second count=m
+                    }
+                }
+            }
+        }
+    }"#;
+    write(&meter, "build.k", manifest);
+    let header = include_str!("../../Tests/Compiler/Driver/Inputs/c-interop/bytes.h");
+    let extra = "typedef const meter_byte *byte_view;\nstatic inline int pair(byte_view first, meter_count n, int tag, const meter_byte second[], size_t m) { return n == 3 && m == 1 && first[1] == 255 && second[0] == 11 && tag == 2; }\n";
+    write(&meter, "vendor/bytes.h", &format!("{header}{extra}"));
+    write(
+        &meter,
+        "vendor/bytes.c",
+        include_str!("../../Tests/Compiler/Driver/Inputs/c-interop/bytes.c"),
+    );
+    let consumer = "project app {\ndependency MeterRaw path=\"../meter\"\ntarget executable entry=\"src/main.co\" { uses MeterRaw }\n}";
+    write(&app, "build.k", consumer);
+    write(
+        &app,
+        "src/main.co",
+        "using MeterRaw: checksum, pair;\npub fn<int> main() {\nunsigned int<8>[] bytes = [0, 255, 7];\nif (checksum(bytes, 2) != 826 || checksum([], 2) != 2) return 1;\nreturn if (pair(bytes, if (true) { bytes = [11]; 2; } else 0, bytes) == 1) 42 else 2;\n}\n",
+    );
+    assert_program(shuttle(&app, "run").output().unwrap(), 42, "");
+    let object = artifact(&mut build(&meter));
+    let sidecar = object.with_extension("MeterRaw.co");
+    let api = fs::read_to_string(&sidecar).unwrap();
+    assert!(
+        api.contains("checksum(final unsigned int<8>[] data, unsigned int<32> seed)"),
+        "{api}"
+    );
+    assert!(
+        api.contains(
+            "pair(final unsigned int<8>[] first, int<32> tag, final unsigned int<8>[] second)"
+        ),
+        "{api}"
+    );
+
+    for (bad, reason) in [
+        ("select meter_checksum", "requires a borrow declaration"),
+        (
+            "select meter_checksum { borrow missing count=length }",
+            "unknown buffer parameter",
+        ),
+        (
+            "select meter_checksum { borrow data count=seed }",
+            "immediately following size_t",
+        ),
+    ] {
+        write(
+            &meter,
+            "build.k",
+            &manifest.replace(
+                "select meter_checksum as=checksum { borrow data count=length }",
+                bad,
+            ),
+        );
+        let output = build(&meter).output().unwrap();
+        assert!(String::from_utf8_lossy(&output.stderr).contains("bytes.h:"));
+        failure(output, reason);
+    }
+    write(&meter, "build.k", manifest);
+    for (from, to, reason) in [
+        (
+            "const meter_byte *data",
+            "meter_byte *data",
+            "nonvolatile unsigned bytes",
+        ),
+        (
+            "const meter_byte *data",
+            "const volatile meter_byte *data",
+            "nonvolatile unsigned bytes",
+        ),
+        (
+            "meter_count length",
+            "int length",
+            "immediately following size_t",
+        ),
+    ] {
+        write(
+            &meter,
+            "vendor/bytes.h",
+            &format!("{}{extra}", header.replace(from, to)),
+        );
+        failure(build(&meter).output().unwrap(), reason);
+    }
+    assert_eq!(fs::read_to_string(&sidecar).unwrap(), api);
+    fs::remove_dir_all(meter.join("vendor")).unwrap();
+    write(
+        &app,
+        "build.k",
+        &consumer.replace("path=\"../meter\"", "path=\"../meter\" prebuilt=#true"),
+    );
+    let prebuilt = || {
+        shuttle(&app, "run")
+            .env("CLOTH_CLANG", "missing-clang")
+            .env("LIBCLANG_PATH", "missing-libclang")
+            .output()
+            .unwrap()
+    };
+    assert_program(prebuilt(), 42, "");
+    write(
+        &app,
+        "src/main.co",
+        "using MeterRaw: pair;\npub fn<int> main() = if (pair([0, 255, 7], 2, [11]) == 1) 42 else 1;\n",
+    );
+    fs::write(
+        sidecar,
+        api.replace("final unsigned int<8>[] data", "unsigned int<8> data"),
+    )
+    .unwrap();
+    failure(prebuilt(), "rebuild prebuilt library 'MeterRaw'");
+}
+
+#[test]
+fn generated_header_api_rebuilds_relocates_and_ships_without_its_headers() {
+    if !has_clang() {
+        return;
+    }
+    let work = Directory::new("header bindings π");
+    let meter = work.0.join("provider");
+    let app = work.0.join("app");
+    let manifest = r#"project meter {
+        target library module=MeterRaw {
+            native c {
+                include-dir "vendor headers"
+                bindings MeterRaw header="meter.h" {
+                    select meter_status
+                    select METER_COUNT as=count
+                }
+            }
+        }
+    }"#;
+    let types = "#include <stddef.h>\ntypedef size_t meter_size;\ntypedef int meter_word;\n#define METER_COUNT ((meter_size)2)\n#define TWICE(x) ((x) + (x))\n";
+    let header = "#include \"types.h\"\nstatic inline meter_word meter_status(meter_size n) { return (meter_word)(40 + n); }\n";
+    let package = |dir: &Path, types: &str| {
+        write(dir, "build.k", manifest);
+        write(dir, "vendor headers/types.h", types);
+        write(dir, "vendor headers/meter.h", header);
+    };
+    package(&meter, types);
+    let consumer = r#"project reader {
+        dependency MeterRaw path="../provider"
+        target executable entry="src/main.co" { uses MeterRaw }
+    }"#;
+    write(&app, "build.k", consumer);
+    write(
+        &app,
+        "src/main.co",
+        "using MeterRaw: meter_status, count;\npub fn<int> main() = meter_status(count()) -> int;\n",
+    );
+    assert_program(shuttle(&app, "run").output().unwrap(), 42, "");
+    let provider = artifact(&mut build(&meter));
+    let api = provider.with_extension("MeterRaw.co");
+    let source = fs::read_to_string(&api).unwrap();
+    assert!(source.contains("fn<int<32>> meter_status(usize n)"));
+    assert!(source.contains("fn<usize> count() = 2;"));
+    assert!(!source.contains("TWICE"));
+
+    let changed = types
+        .replace("int meter_word", "short meter_word")
+        .replace("meter_size)2", "meter_size)3");
+    write(&meter, "vendor headers/types.h", &changed);
+    artifact(&mut build(&meter));
+    let source = fs::read_to_string(&api).unwrap();
+    assert!(source.contains("fn<int<16>> meter_status("));
+    assert!(source.contains("fn<usize> count() = 3;"));
+    assert_program(shuttle(&app, "run").output().unwrap(), 43, "");
+    let relocated = work.0.join("second checkout").join("provider");
+    package(&relocated, &changed);
+    let moved = artifact(&mut build(&relocated)).with_extension("MeterRaw.co");
+    assert_eq!(fs::read(moved).unwrap(), source.as_bytes());
+
+    let object = fs::read(&provider).unwrap();
+    write(
+        &meter,
+        "build.k",
+        &manifest.replace("select meter_status", "select TWICE"),
+    );
+    let unsupported = build(&meter).output().unwrap();
+    let error = String::from_utf8_lossy(&unsupported.stderr);
+    for expected in [
+        "build.k:",
+        "types.h:5:9",
+        "TWICE",
+        "function-like macro",
+        "handwritten C body",
+    ] {
+        assert!(error.contains(expected), "{error}");
+    }
+    assert!(!unsupported.status.success());
+    assert_eq!(fs::read(&provider).unwrap(), object);
+    assert_eq!(fs::read(&api).unwrap(), source.as_bytes());
+    write(&meter, "build.k", manifest);
+
+    fs::remove_dir_all(meter.join("vendor headers")).unwrap();
+    write(
+        &app,
+        "build.k",
+        &consumer.replace(
+            "path=\"../provider\"",
+            "path=\"../provider\" prebuilt=#true",
+        ),
+    );
+    let prebuilt = || {
+        shuttle(&app, "run")
+            .env("CLOTH_CLANG", "missing-clang")
+            .env("LIBCLANG_PATH", "missing-libclang")
+            .output()
+            .unwrap()
+    };
+    assert_program(prebuilt(), 43, "");
+    fs::write(&api, source.replace("usize n)", "usize other)")).unwrap();
+    failure(prebuilt(), "rebuild prebuilt library 'MeterRaw'");
+    fs::remove_file(&api).unwrap();
+    failure(prebuilt(), "reading generated API");
+    assert_eq!(fs::read(&provider).unwrap(), object);
+}
+
+#[test]
+fn header_discovery_limits_exports_and_reports_skipped_declarations() {
+    if !has_clang() {
+        return;
+    }
+    let work = Directory::new("discover C header");
+    let root = &work.0;
+    let manifest = r#"project reader {
+        target executable entry="src/main.co" {
+            native c {
+                include-dir "vendor"
+                bindings MeterRaw header="meter.h"
+            }
+        }
+    }"#;
+    write(root, "build.k", manifest);
+    write(
+        root,
+        "vendor/types.h",
+        "typedef unsigned short meter_word;\nstatic int incidental(void) { return 9; }\n",
+    );
+    write(
+        root,
+        "vendor/meter.h",
+        "#include \"types.h\"\n#define METER_SCALE 1.75\n#define METER_READY ((_Bool)1)\n#define METER_TYPE unsigned int\n#define DOUBLE(x) ((x) + (x))\nchar *label(void);\nenum { OFFSET = 2 };\nstatic inline meter_word meter_status(int fn, int arg0) { return fn + arg0; }\nstatic inline int fn(void) { return 42; }\n#define TEMP_VALUE 9\n#undef TEMP_VALUE\nint adjusted(int);\n#define adjusted(x) ((x) + 1)\n",
+    );
+    write(
+        root,
+        "src/main.co",
+        "using MeterRaw: meter_status, OFFSET, METER_SCALE, METER_READY;\npub fn<int> main() = if (METER_READY() && METER_SCALE() == 1.75) meter_status(40, OFFSET()) -> int else 1;\n",
+    );
+    let built = build(root).output().unwrap();
+    let error = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{error}");
+    for message in [
+        "meter.h:4:9",
+        "METER_TYPE",
+        "function-like macro",
+        "unsupported C type 'char *'",
+        "Give the selection an 'as' name",
+        "cannot generate 'adjusted': function-like macro",
+    ] {
+        assert!(error.contains(message), "{error}");
+    }
+    let executable = Path::new(std::str::from_utf8(&built.stdout).unwrap().trim());
+    run(executable, 42, "");
+    let source = fs::read_to_string(executable.with_file_name("reader.MeterRaw.co")).unwrap();
+    assert!(
+        source.contains("fn<unsigned int<16>> meter_status(int<32> arg0_, int<32> arg0)"),
+        "{source}"
+    );
+    assert!(!source.contains("incidental"));
+    assert!(!error.contains("TEMP_VALUE") && !source.contains("TEMP_VALUE"));
+    assert!(!error.contains("cannot generate 'types.h'"));
+    write(
+        root,
+        "build.k",
+        &manifest.replace(
+            "header=\"meter.h\"",
+            "header=\"meter.h\" { select fn as=answer }",
+        ),
+    );
+    write(
+        root,
+        "src/main.co",
+        "using MeterRaw: answer;\npub fn<int> main() = answer();\n",
+    );
+    assert_program(shuttle(root, "run").output().unwrap(), 42, "");
+    write(root, "src/MeterRaw.clib", "pub fn<int> answer() = 7;\n");
+    let clash = build(root).output().unwrap();
+    assert!(String::from_utf8_lossy(&clash.stderr).contains("build.k:"));
+    failure(clash, "MeterRaw.clib");
+    run(executable, 42, "");
+}
+
+#[test]
+fn included_generated_api_uses_the_target_width_and_the_selected_dependency() {
+    if !has_clang() {
+        return;
+    }
+    let work = Directory::new("included generated API");
+    let provider = work.0.join("provider");
+    let middle = work.0.join("middle");
+    let app = work.0.join("app");
+    write(
+        &provider,
+        "build.k",
+        "project meter {\ninclude Meter\ntarget library module=MeterRaw\n}\n",
+    );
+    write(
+        &provider,
+        "Meter/module.k",
+        "module MeterRaw {\nnative c {\ninclude-dir include\nbindings MeterRaw header=\"meter.h\"\n}\n}\n",
+    );
+    write(
+        &provider,
+        "Meter/include/meter.h",
+        "#include <stddef.h>\n#define WORD_BITS ((size_t)(sizeof(size_t) * 8))\nstatic inline int meter_status(size_t bits) { return bits == WORD_BITS ? 42 : 1; }\n",
+    );
+    write(
+        &middle,
+        "build.k",
+        "project facade {\ndependency MeterRaw path=\"../provider\" prebuilt=#true\ntarget library module=Meter entry=\"src/api.co\" { uses MeterRaw }\n}\n",
+    );
+    write(
+        &middle,
+        "src/api.co",
+        "using MeterRaw: meter_status, WORD_BITS;\npub fn<int> reading() = meter_status(WORD_BITS());\n",
+    );
+    write(
+        &app,
+        "build.k",
+        "project reader {\ndependency Meter path=\"../middle\"\ndependency MeterRaw path=\"../provider\"\ntarget executable entry=\"src/main.co\" {\nuses Meter\nuses MeterRaw\n}\n}\n",
+    );
+    write(
+        &app,
+        "src/main.co",
+        "using Meter: reading;\npub fn<int> main() = reading();\n",
+    );
+    // The direct source dependency wins even before the first provider publication.
+    assert_program(shuttle(&app, "run").output().unwrap(), 42, "");
+    for bits in ["32", "64"] {
+        let object = artifact(build(&provider).args(["--target-bits", bits]));
+        let api = fs::read_to_string(object.with_extension("MeterRaw.co")).unwrap();
+        assert!(
+            api.contains(&format!("fn<usize> WORD_BITS() = {bits};")),
+            "{api}"
+        );
+        fs::remove_file(object).unwrap();
+    }
+    // Checking a library's API only needs the prebuilt sources. The final executable needs the object.
+    fs::remove_file(provider.join("Meter/include/meter.h")).unwrap();
+    artifact(build(&middle).env("CLOTH_CLANG", "missing-clang"));
+}
+
+#[test]
+fn generated_imports_follow_their_owning_library_through_shared_sources() {
+    if !has_clang() {
+        return;
+    }
+    let work = Directory::new("scoped header modules");
+    let root = &work.0;
+    write(
+        root,
+        "build.k",
+        r#"project reader {
+        target library module=Left name=left entry="src/left.co" {
+            native c {
+                include-dir "left"
+                bindings Raw header="value.h"
+            }
+        }
+        target library module=Right name=right entry="src/right.co" {
+            native c {
+                include-dir "right"
+                bindings Raw header="value.h"
+            }
+        }
+        target executable entry="src/main.co" {
+            uses Left
+            uses Right
+        }
+    }"#,
+    );
+    for (owner, c_type, value) in [("left", "int", 40), ("right", "short", 2)] {
+        write(
+            root,
+            &format!("{owner}/value.h"),
+            &format!("static inline {c_type} read_value(void) {{ return {value}; }}\n"),
+        );
+        write(
+            root,
+            &format!("src/{owner}.co"),
+            &format!("using helper: value;\npub fn<int> {owner}() = value();\n"),
+        );
+    }
+    write(
+        root,
+        "src/helper.co",
+        "using Raw: read_value;\npub fn<int> value() = read_value() -> int;\n",
+    );
+    write(
+        root,
+        "src/main.co",
+        "using Left: left;\nusing Right: right;\npub fn<int> main() = left() + right();\n",
+    );
+    assert_program(shuttle(root, "run").output().unwrap(), 42, "");
+    let client = root.join("client");
+    write(
+        &client,
+        "build.k",
+        r#"project client {
+        dependency Left path=".." prebuilt=#true
+        dependency Right path=".." prebuilt=#true
+        target executable entry="src/main.co" {
+            uses Left
+            uses Right
+        }
+    }"#,
+    );
+    fs::remove_file(root.join("left/value.h")).unwrap();
+    fs::remove_file(root.join("right/value.h")).unwrap();
+    write(
+        &client,
+        "src/main.co",
+        &fs::read_to_string(root.join("src/main.co")).unwrap(),
+    );
+    assert_program(
+        shuttle(&client, "run")
+            .env("CLOTH_CLANG", "missing-clang")
+            .output()
+            .unwrap(),
+        42,
+        "",
+    );
+}
+
+#[test]
+fn c_binding_runs_from_source_and_from_a_prebuilt_provider() {
+    if !has_clang() {
+        return;
+    }
+    let work = Directory::new("C bindings π");
+    let api = work.0.join("provider");
+    let app = work.0.join("consumer");
+    write(
+        &api,
+        "build.k",
+        r#"project "meter" {
+        include "Meter"
+        target "library" module="Meter" { native "c" { include-dir "vendor headers" } }
+    }"#,
+    );
+    write(
+        &api,
+        "Meter/module.k",
+        r#"module "Meter" api="src/api.co" {
+        native "c" { source "vendor/add.c" }
+    }"#,
+    );
+    write(
+        &api,
+        "Meter/src/api.co",
+        "interop<C> {\n#include \"add.h\"\n#include <string.h>\n}\n\
+        pub fn<int<32>> addOne(int<32> n) = interop<C>(\"add_one\");\n\
+        pub fn<int<64>> advance(int<64> reading, int<8> step, unsigned int<16> ticks) = interop<C>(\"meter_advance\");\n\
+        pub fn<float<64>> calibrate(float sample, float<64> offset) = interop<C> { return sample + offset; };\n\
+        pub fn<usize> labelEnd(usize start) = interop<C> { return start + strlen(meter_label()); };\n\
+        pub fn<bool> invert(bool value) = interop<C>(\"meter_invert\");\n\
+        pub fn<bool> ready(int<32> flags) = interop<C> { return flags & METER_READY; };\n",
+    );
+    let header = "#include <stdint.h>\n#define METER_READY 0x100\n_Bool meter_invert(_Bool value);\n\
+        int64_t meter_advance(int64_t reading, int8_t step, uint16_t ticks);\n\
+        const char *meter_label(void);\n";
+    write(
+        &api,
+        "vendor headers/add.h",
+        &format!("{header}int32_t add_one(int32_t n);\n"),
+    );
+    write(
+        &api,
+        "Meter/vendor/add.c",
+        "#include \"add.h\"\nint32_t add_one(int32_t n) { return n + 1; }\n\
+        int64_t meter_advance(int64_t reading, int8_t step, uint16_t ticks) { return reading + step * ticks; }\n\
+        _Bool meter_invert(_Bool value) { return !value; }\n\
+        const char *meter_label(void) { return \"meter\"; }\n",
+    );
+    let consumer = |prebuilt| {
+        format!(
+            r#"project "answer" {{
+        dependency "Meter" path="../provider" prebuilt=#{prebuilt}
+        target "executable" entry="src/main.co" {{ uses "Meter" }}
+    }}"#
+        )
+    };
+    write(
+        &app,
+        "src/main.co",
+        "using Meter : addOne, advance, calibrate, labelEnd, invert, ready;\n\
+        pub fn<int> main() {\n\
+            if (advance(4294967296, -1, 65535) != 4294901761) return 2;\n\
+            float<64> expected = 16777217.75;\n\
+            if (calibrate(0.5, 16777217.25) != expected) return 3;\n\
+            if (labelEnd(0) != 5 || labelEnd(usize::max - 5) != usize::max) return 4;\n\
+            return if (invert(ready(0)) && !invert(ready(256))) addOne(41) else 1;\n\
+        }\n",
+    );
+    write(&app, "build.k", &consumer(false));
+    assert_program(shuttle(&app, "run").output().unwrap(), 42, "");
+    let library = artifact(&mut build(&api));
+    let original = fs::read(&library).unwrap();
+    write(
+        &api,
+        "vendor headers/add.h",
+        &format!("{header}uint32_t add_one(int32_t n);\n"),
+    );
+    failure(
+        build(&api).output().unwrap(),
+        "C signature mismatch for add_one",
+    );
+    assert_eq!(fs::read(&library).unwrap(), original);
+
+    fs::remove_file(api.join("vendor headers/add.h")).unwrap();
+    fs::remove_file(api.join("Meter/vendor/add.c")).unwrap();
+    write(&app, "build.k", &consumer(true));
+    assert_program(
+        shuttle(&app, "run")
+            .env("CLOTH_CLANG", "cloth-missing-clang")
+            .output()
+            .unwrap(),
+        42,
+        "",
+    );
+}
+
 #[test]
 fn prebuilt_library_must_match_the_named_argument_interface() {
     let work = Directory::new("prebuilt API π");

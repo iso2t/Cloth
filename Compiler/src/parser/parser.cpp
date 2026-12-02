@@ -128,11 +128,24 @@ SourceUnit Parser::parse () {
 	return parseDeclarations();
 }
 
+void Parser::parseCInteropTag () {
+	advance(); // interop
+	expect(OLess);
+	const Token language = expect(TokenType::Identifier, "'C'");
+	if (language.getLexeme() != "C") throw cde::SyntaxErrors::expected("'C'", language);
+	expect(OGreater);
+}
+
 SourceUnit Parser::parseDeclarations () {
 	std::vector<DeclarationPtr>    v_declarations;
 	std::vector<ImportDeclaration> v_imports;
 	while (atKeyword(KUsing)) {
 		v_imports.push_back(p_importParser.parse());
+	}
+	std::optional<Token> preamble;
+	if (atKeyword(KInterop)) {
+		parseCInteropTag();
+		preamble = expect(TokenType::CBlock, "a braced C preamble");
 	}
 	parseDeclarationItems(/*braced=*/false, [&] (const PublicBlockOrigin &publicBlock) {
 		if (atKeyword(KUsing)) {
@@ -144,7 +157,7 @@ SourceUnit Parser::parseDeclarations () {
 		dp_declaration->publicBlock                 = publicBlock;
 		v_declarations.push_back(std::move(dp_declaration));
 	});
-	return { .declarations = std::move(v_declarations), .end = peek().getSpan(), .imports = std::move(v_imports) };
+	return { .declarations = std::move(v_declarations), .end = peek().getSpan(), .imports = std::move(v_imports), .cPreamble = std::move(preamble) };
 }
 
 void Parser::parseDeclarationItems (const bool braced, const std::function<void(const PublicBlockOrigin &)> &parseItem) {

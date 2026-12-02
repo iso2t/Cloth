@@ -122,11 +122,19 @@ bool appendExportResult (std::string &name, const cloth::ResolvedType &type, con
 
 std::optional<std::string> exportName (const std::string &module, const cloth::Symbol &symbol, const cloth::CheckedProgram &program) {
 	const auto &signature = program.declarations.at(&symbol);
-	if (!std::ranges::all_of(signature.parameters, exportType)) return std::nullopt;
-	std::string s_name = "cloth_v1";
+	const auto &params    = std::get<const cloth::CallableSignature *>(symbol.declaration)->parameters;
+	std::string s_name    = "cloth_v1";
 	appendComponent(s_name, module);
 	appendComponent(s_name, symbol.name.getNameKey());
-	for (const cloth::ResolvedType &type : signature.parameters) appendExportType(s_name, type);
+	for (std::size_t i = 0; i < signature.parameters.size(); ++i) {
+		const auto &type = signature.parameters[i];
+		if (exportType(type))
+			appendExportType(s_name, type);
+		else if (type.byteBuffer() && !params[i].isMutable())
+			s_name += "_bytes";
+		else
+			return std::nullopt;
+	}
 	s_name += "_r";
 	for (const auto &type : signature.returns)
 		if (!appendExportResult(s_name, type, program)) return std::nullopt;
@@ -228,6 +236,11 @@ LLVMValueRef ModuleFunctions::declareFunction (const cloth::Symbol &symbol, cons
 	return declare(symbol, instance, std::nullopt);
 }
 
+LLVMValueRef ModuleFunctions::findDefinedFunction (const cloth::Symbol &symbol) const {
+	const auto found = m_functions.find({ &symbol, nullptr, std::nullopt, nullptr });
+	return found != m_functions.end() && !LLVMIsDeclaration(found->second) ? found->second : nullptr;
+}
+
 bool hasObjectReceiver (const cloth::Symbol &symbol, bool isDefault) {
 	return symbol.kind == cloth::SymbolKind::StateMethodContract || symbol.kind == cloth::SymbolKind::StateInitializer ||
 	       symbol.kind == cloth::SymbolKind::State || symbol.kind == cloth::SymbolKind::StateAttachment || symbol.kind == cloth::SymbolKind::Method ||
@@ -296,7 +309,7 @@ LLVMValueRef ModuleFunctions::declare (const cloth::Symbol &symbol, const cloth:
 		if (!name)
 			throw cde::ClothDiagnostic(
 			        cde::DiagnosticCode::UnsupportedFunctionAbi,
-			        "A native library export requires scalar or string parameters and scalar, string, or scalar-field struct results",
+			        "A native library export requires scalar, string, or read-only byte buffer parameters and scalar, string, or scalar-field struct results",
 			        { { .span = symbol.name.getSpan(), .text = "unsupported native export signature" } });
 		s_name = std::move(*name);
 	}
@@ -368,12 +381,28 @@ void ModuleFunctions::recordInterfaces () {
 	LLVMSetAlignment(global, 1);
 	const bool machO = std::string_view(LLVMGetDataLayoutStr(module)).find("m:o") != std::string_view::npos;
 	LLVMSetSection(global, machO ? "__DATA,__clapi" : ".clapi");
+	// Shuttle reads this section from the object. It has no ordinary IR user.
+	LLVMValueRef entries[] = { global };
+	const auto   values    = LLVMConstArray2(LLVMTypeOf(global), entries, 1);
+	const auto   used      = LLVMAddGlobal(module, LLVMTypeOf(values), "llvm.used");
+	LLVMSetLinkage(used, LLVMAppendingLinkage);
+	LLVMSetInitializer(used, values);
+	LLVMSetSection(used, "llvm.metadata");
 }
 
-void ModuleFunctions::scopeTextIndexing (LLVMBuilderRef builder) const {
+std::vector<LLVMValueRef> ModuleFunctions::textIndexingEntries () const {
 	if (!LLVMGetNamedFunction(module, "cloth_rt_text_at") &&
 	    std::ranges::none_of(m_functions, [] (const auto &entry) { return LLVMIsDeclaration(entry.second); }))
-		return;
+		return {};
+	std::vector<LLVMValueRef> entries;
+	for (LLVMValueRef function = LLVMGetFirstFunction(module); function; function = LLVMGetNextFunction(function)) {
+		if (!LLVMIsDeclaration(function) && LLVMGetLinkage(function) == LLVMExternalLinkage) entries.push_back(function);
+	}
+	return entries;
+}
+
+void ModuleFunctions::scopeTextIndexing (LLVMBuilderRef builder, std::span<const LLVMValueRef> entries) const {
+	if (entries.empty()) return;
 	// A separately compiled callee may use charAt. Scalar-only projects can still link without the text runtime.
 	const LLVMContextRef context     = LLVMGetModuleContext(module);
 	LLVMTypeRef          flag        = LLVMInt8TypeInContext(context);
@@ -385,8 +414,7 @@ void ModuleFunctions::scopeTextIndexing (LLVMBuilderRef builder) const {
 
 	// A native caller can reuse a string's backing storage after returning from the outermost Cloth call.
 	LLVMValueRef enabled = LLVMConstInt(flag, 1, false);
-	for (LLVMValueRef function = LLVMGetFirstFunction(module); function; function = LLVMGetNextFunction(function)) {
-		if (LLVMIsDeclaration(function) || LLVMGetLinkage(function) != LLVMExternalLinkage) continue;
+	for (const auto function : entries) {
 		LLVMPositionBuilderBefore(builder, LLVMGetFirstInstruction(LLVMGetEntryBasicBlock(function)));
 		LLVMValueRef previous = LLVMBuildCall2(builder, signature, setIndexing, &enabled, 1, "");
 		for (LLVMBasicBlockRef block = LLVMGetFirstBasicBlock(function); block; block = LLVMGetNextBasicBlock(block)) {

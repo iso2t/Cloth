@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+fn<void> zFirst() = interop<C> {
+    #define READY_VALUE 42
+    #define min(a, b) ((a) < (b) ? (a) : (b))
+    const char *closing = "}\"";
+    (void)closing; /* } */
+    // This comment continues over the closing brace on the next line. \
+    }
+};
+fn<int<32>> aSecond(int<32> min) = interop<C> {
+    if ('}' != '\0') <% return min(READY_VALUE, min); %>
+    return 0;
+};
+pub fn<int> main() = aSecond(50);

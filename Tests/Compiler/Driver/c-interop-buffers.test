@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: clang, x86 && (linux || win32)
+
+# RUN: mkdir -p "%t"
+# RUN: %cc -std=c11 -O2 "%S/Inputs/c-interop/bytes-reference.c" "%S/Inputs/c-interop/bytes.c" -o "%t/reference.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/reference.exe"
+# RUN: %cc -std=c11 -O2 -c "%S/Inputs/c-interop/bytes.c" -o "%t/vendor.o"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/bytes.co" -o "%t/cloth.o"
+# RUN: %cc "%t/cloth.o" "%t/vendor.o" %runtime -o "%t/cloth.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/cloth.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/bytes.co" --c-source "%S/Inputs/c-interop/bytes.c" --emit llvm-ir -o "%t/merged.ll"
+# RUN: %llvm_as "%t/merged.ll" -o "%t/merged.bc"
+# RUN: %llc -relocation-model=pic -filetype=obj "%t/merged.bc" -o "%t/merged.o"
+# RUN: %cc "%t/merged.o" %runtime -o "%t/merged.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/merged.exe"
+
+# RUN: %cloth --kind executable --target-bits 32 --src "%S/Inputs/c-interop/bytes.co" --emit llvm-ir -o "%t/32.ll"
+# RUN: %filecheck %s --check-prefix=ABI -DCOUNT=i32 < "%t/32.ll"
+# RUN: %cloth --kind executable --target-bits 64 --src "%S/Inputs/c-interop/bytes.co" --emit llvm-ir -o "%t/64.ll"
+# RUN: %filecheck %s --check-prefix=ABI -DCOUNT=i64 < "%t/64.ll"
+# ABI: call i32 @meter_checksum(ptr {{[^,]*}}, [[COUNT]] {{[^,]*}}, i32 {{[^)]*}})
+
+# RUN: echo 'fn<void> change(unsigned int<8>[] bytes) = interop<C> {};' > "%t/mutable.co"
+# RUN: not %cloth --src "%t/mutable.co" 2>&1 | %filecheck %s --check-prefix=MUTABLE
+# MUTABLE: [C3145] Error: {{.*}}read-only byte buffer declared 'final unsigned int<8>[]'
+# RUN: echo 'fn<unsigned int<8>[]> escape() = interop<C> {};' > "%t/escape.co"
+# RUN: not %cloth --src "%t/escape.co" 2>&1 | %filecheck %s --check-prefix=RESULT
+# RESULT: [C3145] Error: A C binding returns one supported scalar or void
+# RUN: echo 'fn<void> write(final unsigned int<8>[] bytes) = interop<C> { bytes.data[0] = 1; };' > "%t/write.co"
+# RUN: not %cloth --src "%t/write.co" 2>&1 | %filecheck %s --check-prefix=WRITE
+# WRITE: write.co:1:{{[0-9]+}}: error:
+# RUN: echo 'interop<C> { void wrong(unsigned char *p, __SIZE_TYPE__ n); }' > "%t/wrong.co"
+# RUN: echo 'fn<void> check(final unsigned int<8>[] bytes) = interop<C>("wrong");' >> "%t/wrong.co"
+# RUN: not %cloth --src "%t/wrong.co" 2>&1 | %filecheck %s --check-prefix=PROTOTYPE
+# PROTOTYPE: wrong.co:2:{{[0-9]+}}: error: {{.*}}C signature mismatch for wrong
+# RUN: echo 'interop<C> { void needs_address(const unsigned char *p, __SIZE_TYPE__ n) __attribute__((nonnull(1))); }' > "%t/nonnull.co"
+# RUN: echo 'fn<void> check(final unsigned int<8>[] bytes) = interop<C>("needs_address");' >> "%t/nonnull.co"
+# RUN: not %cloth --src "%t/nonnull.co" 2>&1 | %filecheck %s --check-prefix=NONNULL
+# NONNULL: nonnull.co:2:{{[0-9]+}}: error: null passed to a callee that requires a non-null argument
+# RUN: echo 'interop<C> { void read_bytes(const unsigned char *, __SIZE_TYPE__);' > "%t/macros.co"
+# RUN: echo '#define data 1' >> "%t/macros.co"
+# RUN: echo '#define size 2' >> "%t/macros.co"
+# RUN: echo '}' >> "%t/macros.co"
+# RUN: echo 'fn<void> read(final unsigned int<8>[] bytes) = interop<C>("read_bytes");' >> "%t/macros.co"
+# RUN: %cloth --src "%t/macros.co"

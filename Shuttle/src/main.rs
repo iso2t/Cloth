@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+mod archive;
+mod bindings;
 mod build;
 mod init;
 mod interface;

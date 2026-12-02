@@ -52,11 +52,14 @@ struct ModuleFunctions {
 	const cloth::BodyFacts       &bodyFacts (const FunctionBodyToEmit &body, const cloth::ResolvedType &receiver) const;
 	cloth::ResolvedType           receiverType (const cloth::Symbol &symbol, const cloth::GenericInstance *instance) const;
 	LLVMValueRef                  declareFunction (const cloth::Symbol &symbol, const cloth::GenericInstance *instance = nullptr);
+	// Look up an emitted, nongeneric function without making an unused binding reachable.
+	LLVMValueRef                  findDefinedFunction (const cloth::Symbol &symbol) const;
 	LLVMValueRef                  declareDefault (const cloth::Symbol &contract, std::size_t index, const cloth::GenericInstance *instance);
 	void                          declareExports ();
 	void                          recordInterfaces ();
 	void                          emitNativeEntry (LLVMBuilderRef builder, LLVMValueRef function);
-	void                          scopeTextIndexing (LLVMBuilderRef builder) const;
+	std::vector<LLVMValueRef>     textIndexingEntries () const;
+	void                          scopeTextIndexing (LLVMBuilderRef builder, std::span<const LLVMValueRef> entries) const;
 
     private:
 	LLVMValueRef declare (const cloth::Symbol &symbol, const cloth::GenericInstance *instance, std::optional<std::size_t> index,

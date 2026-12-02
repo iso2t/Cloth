@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+interop<C> {
+    static inline unsigned identity(unsigned n) { return n + 1; }
+}
+pub fn<unsigned int<32>> base(unsigned int<32> n) = interop<C>("identity");

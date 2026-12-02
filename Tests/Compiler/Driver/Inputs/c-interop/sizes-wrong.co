@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+interop<C> {
+    #include <stddef.h>
+    size_t signed_count(ptrdiff_t count);
+    ptrdiff_t signed_result(size_t count);
+}
+
+fn<usize> wrongParameter(usize count) = interop<C>("signed_count");
+fn<usize> wrongResult(usize count) = interop<C>("signed_result");

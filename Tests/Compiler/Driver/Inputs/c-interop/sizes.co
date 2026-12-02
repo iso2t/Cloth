@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+interop<C> {
+    #include "sizes.h"
+}
+
+fn<usize> advance(usize start, unsigned int<32> step) = interop<C>("meter_advance_count");
+fn<usize> countBytes(usize count) = interop<C> { return count * sizeof(size_t); };
+
+pub fn<int> main() {
+    if (countBytes(0) != 0 || countBytes(1) != usize::size) return 1;
+    if (advance(usize::max, 1) != 0 || advance(usize::max - 1, 1) != usize::max) return 2;
+    unsigned int<64> wide = 0x1234567887654321;
+    usize count = wide -> usize;
+    if (countBytes(count) != count * usize::size) return 3;
+    unsigned int<64> result = advance(count, 2) -> unsigned int<64>;
+    if (usize::size == 8 && result != wide + 2) return 4;
+    if (usize::size == 4 && result != 0x87654323) return 5;
+    return 42;
+}

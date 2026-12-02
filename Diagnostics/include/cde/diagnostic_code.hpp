@@ -39,6 +39,7 @@ enum class DiagnosticCode : std::uint16_t {
 	UnterminatedInterpolation    = 1011,
 	UnmatchedInterpolationBrace = 1012,
 	InvalidNumericLiteral       = 1013,
+	UnterminatedCBlock          = 1014,
 
 	ExpectedToken             = 2000,
 	InvalidReassignment       = 2002,
@@ -199,6 +200,7 @@ enum class DiagnosticCode : std::uint16_t {
 	DuplicateBindingOption           = 3142,
 	InvalidBindingConstraint         = 3143,
 	BindingConstraintViolation       = 3144,
+	InvalidCBinding                  = 3145,
 
 	UnsupportedTarget       = 4000,
 	ToolchainOptions        = 4001,
@@ -230,6 +232,7 @@ enum class DiagnosticCode : std::uint16_t {
 	// C4038 retired after ordinary generic method specialization.
 	// C4039 retired after native stored range storage and comparisons.
 	UnsupportedLowering = 4040,
+	CInteropToolchain   = 4041,
 
 	INTERNAL   = 9000,
 	InvalidIr = 9001,

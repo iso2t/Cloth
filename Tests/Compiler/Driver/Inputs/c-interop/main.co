@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+using peer : base;
+interop<C> {
+    #include "add.h"
+    static inline unsigned identity(unsigned x) { /* } */ return x; }
+    static inline void touch(void) { (void)"}"; }
+}
+fn<int<32>> addOne(int<32> n) = interop<C>("add_one");
+fn<unsigned int<32>> same(unsigned int<32> n) = interop<C>("identity");
+fn<void> touch() = interop<C>("touch");
+pub fn<int> main() {
+    touch();
+    return addOne(same(base(40)) -> int<32>);
+}

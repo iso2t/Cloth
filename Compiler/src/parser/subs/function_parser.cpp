@@ -276,6 +276,19 @@ FunctionBody FunctionParser::parseBody (std::string_view kind, bool allowStateme
 		}
 		const Token t_equals = p_parser.advance();
 		const Token t_next   = p_parser.peek();
+		if (kind == "function" && p_parser.atKeyword(KInterop)) {
+			p_parser.parseCInteropTag();
+			if (p_parser.peek().getType() == TokenType::CBlock) {
+				const Token block = p_parser.advance();
+				return { CInteropBody{
+					.equals = t_equals, .implementation = block, .span = TokenSpan::spanThrough(t_equals.getSpan(), block.getSpan()) } };
+			}
+			if (!at(OParenOpen)) throw cde::SyntaxErrors::expected("a braced C body or a parenthesized C function name", p_parser.peek());
+			p_parser.advance();
+			const Token symbol = p_parser.expect(TokenType::StringLiteral, "a C function name");
+			const Token end    = p_parser.expect(OParenClose);
+			return { CInteropBody{ t_equals, symbol, TokenSpan::spanThrough(t_equals.getSpan(), end.getSpan()) } };
+		}
 		if (allowIntrinsic && t_next.getType() == TokenType::Identifier && t_next.getLexeme() == toString(KIntrinsic) &&
 		    p_parser.peek(1).getType() == TokenType::StringLiteral) {
 			p_parser.advance();

@@ -27,7 +27,11 @@ struct TokenSpan {
 	}
 
 	static TokenSpan spanThrough (const TokenSpan &start, const TokenSpan &end) {
-		return { .startLine=start.startLine, .startCol=start.startCol, .endLine=end.endLine, .endCol=end.endCol, .source=start.source == end.source ? start.source : nullptr };
+		return { .startLine = start.startLine,
+			 .startCol  = start.startCol,
+			 .endLine   = end.endLine,
+			 .endCol    = end.endCol,
+			 .source    = start.source == end.source ? start.source : nullptr };
 	}
 };
 
@@ -44,6 +48,7 @@ enum class TokenType {
 	IntegerLiteral,
 	StringLiteral,
 	RawStringLiteral,
+	CBlock,
 	CharacterLiteral,
 	InterpolationStart,
 	StringSegment,
@@ -187,6 +192,8 @@ std::string_view        toString (Keyword keyword);
 std::string             toStringmulti (const std::vector<Keyword> &keywords);
 bool                    isReserved (Keyword keyword);
 std::string_view        toString (Operator op);
+char                    toChar (std::string_view string);
+char                    toChar (Operator op);
 std::string_view        operatorName (Operator op);
 std::optional<Operator> fromCharacter (std::string_view spelling);
 bool                    isTokenized (Operator op);

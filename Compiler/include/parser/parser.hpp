@@ -95,6 +95,7 @@ class Parser {
 	Token                        previous ();
 	Token                        advance ();
 	Token                        requireSemicolon (std::string_view after);
+	void                         parseCInteropTag ();
 	bool                         consumeEmptyTypeHeader (std::string_view after);
 	void                         parseDeclarationItems (bool braced, const std::function<void(const PublicBlockOrigin &)> &parseItem);
 	void                         finishStatement (const Token &first, const Statement &last);

@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-use crate::manifest::{Kind, Manifest, Module, Target, Uses};
+use crate::manifest::{Kind, Manifest, Module, NativeC, Target, Uses};
 use crate::{Action, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::{fs, io::ErrorKind};
+use unicode_normalization::UnicodeNormalization;
 
 pub struct Project {
     pub manifest: PathBuf,
     pub name: String,
     pub module: String,
     pub kind: Kind,
-    pub entry: PathBuf,
+    // A library without a handwritten entry uses the bindings with its module name.
+    pub entry: Option<PathBuf>,
+    pub native: NativeC,
     pub output: PathBuf,
     // A target links a prebuilt object only if every path to that dependency requests it.
     pub dependencies: BTreeMap<usize, bool>,
@@ -31,6 +34,10 @@ impl Kind {
 }
 
 impl Project {
+    pub fn binding_name(&self, module: &str) -> String {
+        binding_name(&self.name, module)
+    }
+
     pub fn artifact(&self, target: &str) -> PathBuf {
         self.output
             .join(target)
@@ -40,6 +47,10 @@ impl Project {
     fn add_dependency(&mut self, index: usize, prebuilt: bool) {
         *self.dependencies.entry(index).or_insert(true) &= prebuilt;
     }
+}
+
+fn binding_name(target: &str, module: &str) -> String {
+    format!("{target}.{module}.co")
 }
 
 fn canonical(path: &Path) -> Result<PathBuf> {
@@ -121,6 +132,10 @@ impl Unit {
 }
 
 impl Package {
+    fn source_owner(&self, entry: &Path) -> Option<&IncludedModule> {
+        self.modules.values().find(|m| entry.starts_with(&m.root))
+    }
+
     fn read(path: &Path) -> Result<Self> {
         let directory = path
             .parent()
@@ -142,8 +157,19 @@ impl Package {
                 )
                 .into());
             }
-            let root = canonical(&directory.join("src"))?;
-            if !root.is_dir() {
+            let root = directory.join("src");
+            let generated_api = definition
+                .settings
+                .native
+                .bindings
+                .iter()
+                .any(|b| b.name == name);
+            let root = if root.is_dir() {
+                canonical(&root)?
+            } else {
+                root
+            };
+            if !root.is_dir() && !(definition.api.is_none() && generated_api) {
                 return Err(format!(
                     "module source root '{}' must be a directory",
                     root.display()
@@ -178,7 +204,15 @@ impl Package {
                     )
                     .into());
                 }
-                if target.entry.is_none() && !modules.contains_key(module) {
+                if target.entry.is_none()
+                    && !modules.contains_key(module)
+                    && !target
+                        .settings
+                        .native
+                        .bindings
+                        .iter()
+                        .any(|b| &b.name == module)
+                {
                     return Err(format!(
                         "{}: target '{name}' refers to unknown module '{module}'",
                         path.display()
@@ -260,15 +294,15 @@ impl Package {
                 kind: Kind::Library,
                 module: Some(name.clone()),
                 entry: None,
-                uses: Uses::new(),
+                settings: Default::default(),
             },
         };
-        let mut uses = target.uses;
+        let mut settings = target.settings;
         let module = target.module.unwrap_or_default();
         let entry = if let Some(relative) = target.entry {
             let file = source_file(&self.directory, &relative)?;
-            if let Some(owner) = self.modules.values().find(|m| file.starts_with(&m.root)) {
-                uses.extend(owner.definition.uses.clone());
+            if let Some(owner) = self.source_owner(&file) {
+                settings.include(&owner.definition.settings);
             } else if !self
                 .root
                 .as_ref()
@@ -281,37 +315,113 @@ impl Package {
                 )
                 .into());
             }
-            file
+            Some(file)
+        } else if let Some(owner) = self.modules.get(&module) {
+            settings.include(&owner.definition.settings);
+            owner
+                .definition
+                .api
+                .as_ref()
+                .map(|api| -> Result<PathBuf> {
+                    let file = source_file(&owner.directory, api)?;
+                    if !file.starts_with(&owner.root) {
+                        return Err(format!(
+                            "{}: api '{}' is outside the module src directory",
+                            owner.manifest.display(),
+                            api.display()
+                        )
+                        .into());
+                    }
+                    Ok(file)
+                })
+                .transpose()?
         } else {
-            let owner = &self.modules[&module];
-            let api = owner.definition.api.as_ref().ok_or_else(|| {
-                format!(
-                    "{}: module '{module}' requires an api for library use",
-                    owner.manifest.display()
-                )
-            })?;
-            let file = source_file(&owner.directory, api)?;
-            if !file.starts_with(&owner.root) {
+            None
+        };
+        let mut names = BTreeMap::new();
+        for binding in &settings.native.bindings {
+            if let Some(previous) = names.insert(&binding.name, &binding.location) {
                 return Err(format!(
-                    "{}: api '{}' is outside the module src directory",
-                    owner.manifest.display(),
-                    api.display()
+                    "{}: duplicate generated module '{}' (first declared at {previous})",
+                    binding.location, binding.name
                 )
                 .into());
             }
-            uses.extend(owner.definition.uses.clone());
-            file
-        };
+            if let Some(path) = entry.as_ref().filter(|_| binding.name == module) {
+                return Err(format!(
+                    "{}: generated module '{}' conflicts with {}",
+                    binding.location,
+                    binding.name,
+                    path.display()
+                )
+                .into());
+            }
+            if (self.modules.contains_key(&binding.name)
+                || self.libraries.contains_key(&binding.name)
+                || self.manifest.dependencies.contains_key(&binding.name))
+                && binding.name != module
+            {
+                let other = self
+                    .modules
+                    .get(&binding.name)
+                    .map(|m| m.definition.location.clone())
+                    .unwrap_or_else(|| self.path.display().to_string());
+                return Err(format!(
+                    "{}: generated module '{}' conflicts with a module in {other}",
+                    binding.location, binding.name
+                )
+                .into());
+            }
+        }
+        let root = entry
+            .as_deref()
+            .and_then(Path::parent)
+            .or_else(|| self.modules.get(&module).map(|m| m.root.as_path()))
+            .or(self.root.as_deref());
+        if let Some(root) = root.filter(|p| !names.is_empty() && p.is_dir()) {
+            for file in fs::read_dir(root)? {
+                let path = file?.path();
+                if !matches!(
+                    path.extension().and_then(|e| e.to_str()),
+                    Some("co" | "clib")
+                ) {
+                    continue;
+                }
+                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                let name: String = stem.nfc().collect();
+                if let Some(origin) = names.get(&name).filter(|_| path.is_file()) {
+                    return Err(format!(
+                        "{origin}: generated module '{name}' conflicts with {}",
+                        path.display()
+                    )
+                    .into());
+                }
+            }
+        }
+        if entry.is_none() && !names.contains_key(&module) {
+            let origin = self
+                .modules
+                .get(&module)
+                .map_or(&self.path, |owner| &owner.manifest);
+            return Err(format!(
+                "{}: module '{module}' requires an api for library use",
+                origin.display()
+            )
+            .into());
+        }
         let project = Project {
             manifest: self.path.clone(),
             name: unit.name().into(),
             kind: target.kind,
             module,
             entry,
+            native: settings.native,
             output: self.directory.join(&self.manifest.output),
             dependencies: BTreeMap::new(),
         };
-        Ok((project, uses))
+        Ok((project, settings.uses))
     }
 }
 
@@ -322,7 +432,7 @@ pub struct Graph {
     pub projects: Vec<Project>,
     pub targets: Vec<usize>,
     pub sources: BTreeSet<usize>,
-    prebuilt: BTreeSet<usize>,
+    pub prebuilt: BTreeSet<usize>,
     packages: BTreeMap<PathBuf, Rc<Package>>,
     loaded: BTreeMap<Key, usize>,
     visiting: BTreeSet<Key>,
@@ -362,7 +472,16 @@ impl Graph {
                 graph.plan(&package, Unit::Target(name.clone()), action)?;
             }
             for (name, module) in &package.modules {
-                if module.definition.api.is_some() && !package.libraries.contains_key(name) {
+                if (module.definition.api.is_some()
+                    || module
+                        .definition
+                        .settings
+                        .native
+                        .bindings
+                        .iter()
+                        .any(|b| &b.name == name))
+                    && !package.libraries.contains_key(name)
+                {
                     graph.plan(&package, Unit::LocalModule(name.clone()), action)?;
                 }
             }
@@ -388,7 +507,11 @@ impl Graph {
         Ok(index)
     }
 
-    pub fn check_destinations(&self, target: &str, need_prebuilt: bool) -> Result<()> {
+    pub fn check_destinations(
+        &self,
+        target: &str,
+        native_inputs: &BTreeSet<PathBuf>,
+    ) -> Result<()> {
         for package in self.packages.values() {
             let mut filenames = BTreeMap::new();
             for (name, declaration) in &package.manifest.targets {
@@ -404,25 +527,52 @@ impl Graph {
                     .into());
                 }
             }
-        }
-        let mut prebuilt_inputs = BTreeSet::new();
-        for &index in &self.prebuilt {
-            let path = self.projects[index].artifact(target);
-            if path.is_file() {
-                prebuilt_inputs.insert(canonical(&path)?);
-            } else if need_prebuilt {
-                return Err(format!(
-                    "missing prebuilt library for {target} at {}",
-                    path.display()
-                )
-                .into());
+            for (target_name, declaration) in &package.manifest.targets {
+                let owner = if let Some(relative) = &declaration.entry {
+                    let path = package.directory.join(relative);
+                    package.source_owner(&dunce::canonicalize(&path).unwrap_or(path))
+                } else {
+                    declaration
+                        .module
+                        .as_ref()
+                        .and_then(|name| package.modules.get(name))
+                };
+                for binding in declaration.settings.native.bindings.iter().chain(
+                    owner
+                        .into_iter()
+                        .flat_map(|m| &m.definition.settings.native.bindings),
+                ) {
+                    let name = binding_name(target_name, &binding.name);
+                    let key = if cfg!(windows) {
+                        name.to_lowercase()
+                    } else {
+                        name.clone()
+                    };
+                    if let Some(other) = filenames.insert(key, target_name) {
+                        return Err(format!(
+                            "{}: generated file '{name}' conflicts with output of '{other}'",
+                            binding.location
+                        )
+                        .into());
+                    }
+                }
             }
         }
         for &index in &self.targets {
-            let artifact = self.projects[index].artifact(target);
-            if artifact.try_exists()? {
+            let project = &self.projects[index];
+            let dir = project.output.join(target);
+            for artifact in std::iter::once(project.artifact(target)).chain(
+                project
+                    .native
+                    .bindings
+                    .iter()
+                    .map(|b| dir.join(project.binding_name(&b.name))),
+            ) {
+                if !artifact.try_exists()? {
+                    continue;
+                }
                 let existing = canonical(&artifact)?;
-                if self.inputs.contains(&existing) || prebuilt_inputs.contains(&existing) {
+                if self.inputs.contains(&existing) || native_inputs.contains(&existing) {
                     return Err(format!(
                         "output would overwrite a project input at {}",
                         artifact.display()
@@ -476,7 +626,17 @@ impl Graph {
             .into());
         }
         let (mut project, uses) = package.resolve(&key.1)?;
-        self.inputs.insert(project.entry.clone());
+        self.inputs.extend(project.entry.iter().cloned());
+        for input in project
+            .native
+            .sources
+            .iter()
+            .chain(&project.native.archives)
+        {
+            if input.try_exists()? {
+                self.inputs.insert(canonical(input)?);
+            }
+        }
         for (name, location) in uses {
             let (index, prebuilt) = self.dependency(package, &name, &location)?;
             for (&dependency, &prebuilt) in &self.projects[index].dependencies {

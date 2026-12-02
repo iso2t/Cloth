@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+interop<C> {
+    #include "meter.h"
+    static unsigned saved;
+}
+
+fn<void> save(unsigned int<32> value) = interop<C> { saved = value; };
+fn<unsigned int<32>> readSaved() = interop<C> { return saved; };
+
+fn<int<32>> readyBits(int<32> flags) = interop<C> {
+    if (flags) {
+        return flags & METER_READY;
+    }
+    return 0;
+};
+fn<int<32>> reading(final int<32> base, int<32> bits) = interop<C> {
+    return METER_VALUE(base, bits);
+};
+
+fn<void> unused() = interop<C> {
+    extern void unlinked_meter_function(void);
+    unlinked_meter_function();
+};
+
+pub fn<int> main() {
+    save(40);
+    return reading(readSaved() -> int<32>, readyBits(3));
+}

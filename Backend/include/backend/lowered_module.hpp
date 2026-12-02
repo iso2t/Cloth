@@ -20,7 +20,7 @@ namespace backend {
 
 class LoweredModule {
     public:
-	explicit LoweredModule (const cloth::CheckedProgram &program, std::string_view targetTriple = {});
+	explicit LoweredModule (const cloth::CheckedProgram &program, std::string_view targetTriple = {}, const CInputs &inputs = {});
 
 	// The LLVM handle is valid for the lifetime of this object.
 	[[nodiscard]] LLVMModuleRef          get () const;

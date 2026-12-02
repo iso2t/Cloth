@@ -6,6 +6,8 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process;
 
+const PUBLISHING: &str = "publishing-v1";
+
 pub(crate) struct Staging {
     pub(crate) path: PathBuf,
     keep: bool,
@@ -42,6 +44,96 @@ fn artifact_type(path: &Path) -> io::Result<Option<fs::FileType>> {
     }
 }
 
+fn restore(artifact: &Path, previous: Option<&Path>) -> io::Result<()> {
+    let current = artifact_type(artifact)?;
+    match previous {
+        Some(backup) => fs::rename(backup, artifact),
+        None if current.is_some() => fs::remove_file(artifact),
+        None => Ok(()),
+    }
+}
+
+// Only a publisher holding the output lock creates this marker. A marker
+// still present when the lock is reacquired belongs to an unfinished publish.
+fn unfinished(directory: &Path) -> Result<Vec<PathBuf>> {
+    let mut pending = Vec::new();
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(pending),
+        Err(e) => return Err(e.into()),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let scratch = name
+            .to_str()
+            .and_then(|s| s.strip_prefix(".shuttle-"))
+            .and_then(|s| s.split_once('-'))
+            .is_some_and(|(pid, attempt)| {
+                pid.parse::<u32>().is_ok() && attempt.parse::<u32>().is_ok()
+            });
+        if !scratch {
+            continue;
+        }
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        if kind.is_dir() {
+            match fs::symlink_metadata(entry.path().join(PUBLISHING)) {
+                Ok(marker) if marker.is_file() => pending.push(entry.path()),
+                Ok(_) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+    Ok(pending)
+}
+
+fn recover(directory: &Path) -> Result<()> {
+    for scratch in unfinished(directory)? {
+        for (subdir, existed) in [("previous", true), ("created", false)] {
+            let records = scratch.join(subdir);
+            if !fs::symlink_metadata(&records)?.is_dir() {
+                return Err(format!("invalid publication records at {}", records.display()).into());
+            }
+            let entries = fs::read_dir(records)?.collect::<io::Result<Vec<_>>>()?;
+            for entry in entries {
+                let artifact = directory.join(entry.file_name());
+                restore(&artifact, existed.then_some(entry.path()).as_deref()).map_err(|e| {
+                    format!(
+                        "recovering {} from {}: {e}",
+                        artifact.display(),
+                        scratch.display()
+                    )
+                })?;
+            }
+        }
+        fs::remove_file(scratch.join(PUBLISHING))?;
+        fs::remove_dir_all(scratch)?;
+    }
+    Ok(())
+}
+
+// Distributed prebuilt directories can be read-only and can omit the lock.
+pub(crate) fn read_published(directory: &Path) -> Result<Option<fs::File>> {
+    let lock = directory.parent().unwrap().join(".shuttle.lock");
+    let file = match fs::File::open(&lock) {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("opening {}: {e}", lock.display()).into()),
+    };
+    fs2::FileExt::lock_shared(&file)?;
+    if !unfinished(directory)?.is_empty() {
+        fs2::FileExt::unlock(&file)?;
+        fs2::FileExt::lock_exclusive(&file)?;
+        recover(directory)?;
+    }
+    Ok(Some(file))
+}
+
 impl<'a> Replacement<'a> {
     fn prepare(staged: &'a Path, artifact: &'a Path) -> Result<Self> {
         artifact_type(artifact).map_err(|e| format!("publishing {}: {e}", artifact.display()))?;
@@ -53,7 +145,7 @@ impl<'a> Replacement<'a> {
         })
     }
 
-    fn install(&mut self, backups: &Path) -> io::Result<()> {
+    fn install(&mut self, backups: &Path, created: &Path) -> io::Result<()> {
         if let Some(kind) = artifact_type(self.artifact)? {
             let backup = self
                 .previous
@@ -69,6 +161,8 @@ impl<'a> Replacement<'a> {
                     return Err(io::Error::other("output changed type during publication"));
                 }
             }
+        } else {
+            fs::File::create_new(created.join(self.artifact.file_name().unwrap()))?;
         }
         fs::rename(self.staged, self.artifact)?;
         self.changed = true;
@@ -76,12 +170,7 @@ impl<'a> Replacement<'a> {
     }
 
     fn restore(&self) -> io::Result<()> {
-        let current = artifact_type(self.artifact)?;
-        match &self.previous {
-            Some(backup) => fs::rename(backup, self.artifact),
-            None if current.is_some() => fs::remove_file(self.artifact),
-            None => Ok(()),
-        }
+        restore(self.artifact, self.previous.as_deref())
     }
 }
 
@@ -99,12 +188,22 @@ impl Staging {
         unreachable!()
     }
 
+    fn begin_publication(&self) -> io::Result<(PathBuf, PathBuf)> {
+        let backups = self.path.join("previous");
+        let created = self.path.join("created");
+        fs::create_dir(&backups)?;
+        fs::create_dir(&created)?;
+        fs::File::create_new(self.path.join(PUBLISHING))?;
+        Ok((backups, created))
+    }
+
     pub(crate) fn publish(
         mut self,
         output_root: &Path,
         outputs: &[(PathBuf, PathBuf)],
     ) -> Result<()> {
         let _lock = lock_directory(output_root)?;
+        recover(self.path.parent().unwrap())?;
 
         if let [(staged, artifact)] = outputs {
             return artifact_type(artifact)
@@ -112,20 +211,31 @@ impl Staging {
                 .map_err(|e| format!("publishing {}: {e}", artifact.display()).into());
         }
 
-        let backups = self.path.join("previous");
-        fs::create_dir(&backups)?;
         let mut replacements = outputs
             .iter()
             .map(|(staged, artifact)| Replacement::prepare(staged, artifact))
             .collect::<Result<Vec<_>>>()?;
-        replacements
+        let marker = self.path.join(PUBLISHING);
+        let (backups, created) = self.begin_publication()?;
+        let result = replacements
             .iter_mut()
             .try_for_each(|entry| {
                 entry
-                    .install(&backups)
+                    .install(&backups, &created)
                     .map_err(|e| format!("publishing {}: {e}", entry.artifact.display()))
             })
-            .map_err(|message| self.rollback(&replacements, &backups, message).into())
+            .and_then(|_| {
+                fs::remove_file(&marker)
+                    .map_err(|e| format!("committing {}: {e}", self.path.display()))
+            });
+        if let Err(message) = result {
+            let message = self.rollback(&replacements, &backups, message);
+            if !self.keep {
+                fs::remove_file(&marker)?;
+            }
+            return Err(message.into());
+        }
+        Ok(())
     }
 
     fn rollback(
@@ -152,7 +262,7 @@ impl Staging {
 
 impl Drop for Staging {
     fn drop(&mut self) {
-        if !self.keep {
+        if !self.keep && !self.path.join(PUBLISHING).try_exists().unwrap_or(true) {
             let _ = fs::remove_dir_all(&self.path);
         }
     }
@@ -161,6 +271,50 @@ impl Drop for Staging {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_prebuilt_reader_recovers_an_interrupted_publication() -> Result<()> {
+        const CHILD: &str = "SHUTTLE_TEST_INTERRUPTED_PUBLICATION";
+        if let Some(root) = std::env::var_os(CHILD) {
+            let root = Path::new(&root);
+            let directory = root.join("target");
+            let _lock = lock_directory(root)?;
+            let staging = Staging::create(&directory)?;
+            let (backups, created) = staging.begin_publication()?;
+            for name in ["old.o", "new.o"] {
+                let staged = staging.path.join(name);
+                fs::write(&staged, b"unfinished")?;
+                Replacement::prepare(&staged, &directory.join(name))?
+                    .install(&backups, &created)?;
+            }
+            // Exit between renames, without unwinding or releasing the lock in Rust.
+            process::exit(19);
+        }
+        let work = Staging::create(&std::env::temp_dir())?;
+        let directory = work.path.join("target");
+        fs::create_dir(&directory)?;
+        fs::write(directory.join("old.o"), b"published")?;
+        let result = process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "staging::tests::a_prebuilt_reader_recovers_an_interrupted_publication",
+            ])
+            .env(CHILD, &work.path)
+            .output()?;
+        assert_eq!(
+            result.status.code(),
+            Some(19),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        assert_eq!(fs::read(directory.join("old.o"))?, b"unfinished");
+        assert!(directory.join("new.o").is_file());
+        drop(read_published(&directory)?);
+        assert_eq!(fs::read(directory.join("old.o"))?, b"published");
+        assert!(!directory.join("new.o").try_exists()?);
+        assert!(unfinished(&directory)?.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn a_late_rename_failure_restores_replacements_and_removes_new_files() -> Result<()> {
@@ -194,6 +348,8 @@ mod tests {
         let mut staging = Staging::create(&work.path)?;
         let backups = staging.path.join("previous");
         fs::create_dir(&backups)?;
+        let created = staging.path.join("created");
+        fs::create_dir(&created)?;
         let old = work.path.join("app");
         let new = work.path.join("new");
         let staged_new = staging.path.join("new");
@@ -206,7 +362,7 @@ mod tests {
             Replacement::prepare(&staged_old, &old)?,
         ];
         for entry in &mut replacements {
-            entry.install(&backups)?;
+            entry.install(&backups, &created)?;
         }
         // Another writer has put a directory where the executable must be restored.
         fs::remove_file(&old)?;
@@ -236,7 +392,7 @@ mod tests {
         fs::remove_file(&artifact)?;
         fs::create_dir(&artifact)?;
         fs::write(artifact.join("keep"), b"user file")?;
-        assert!(entry.install(&backups).is_err());
+        assert!(entry.install(&backups, &staging.path).is_err());
         assert!(!entry.changed);
         drop(staging);
         assert_eq!(fs::read(artifact.join("keep"))?, b"user file");
@@ -261,8 +417,9 @@ mod tests {
         fs::write(&good[0].0, b"successful build")?;
         fs::write(&bad[0].0, b"incomplete build")?;
 
-        let lock = fs::File::create(work.path.join(".shuttle.lock"))?;
-        fs2::FileExt::lock_exclusive(&lock)?;
+        fs::write(&shared, b"published")?;
+        drop(lock_directory(&work.path)?);
+        let lock = read_published(&directory)?.unwrap();
         let ready = Barrier::new(3);
         let (done, finished) = mpsc::channel();
         std::thread::scope(|scope| {
@@ -280,6 +437,7 @@ mod tests {
             });
             ready.wait();
             let waiting = finished.recv_timeout(Duration::from_millis(100));
+            assert_eq!(fs::read(&shared).unwrap(), b"published");
             drop(lock);
             assert_eq!(waiting, Err(mpsc::RecvTimeoutError::Timeout));
         });

@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: clang, x86 && (linux || win32)
+
+# RUN: mkdir -p "%t"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/sizes.co" -o "%t/cloth.o"
+# RUN: %cc -std=c11 -O2 -c "%S/Inputs/c-interop/sizes.c" -o "%t/c.o"
+# RUN: %cc "%t/cloth.o" "%t/c.o" -o "%t/separate.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/separate.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/sizes.co" --c-source "%S/Inputs/c-interop/sizes.c" --emit llvm-ir -o "%t/merged.ll"
+# RUN: %llvm_as "%t/merged.ll" -o "%t/merged.bc"
+# RUN: %llc -relocation-model=pic -filetype=obj "%t/merged.bc" -o "%t/merged.o"
+# RUN: %cc "%t/merged.o" -o "%t/merged.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/merged.exe"
+
+# RUN: %cloth --kind executable --target-bits 32 --src "%S/Inputs/c-interop/sizes.co" --emit llvm-ir -o "%t/32.ll"
+# RUN: %filecheck %s --check-prefix=ABI -DCOUNT=i32 < "%t/32.ll"
+# RUN: %cloth --kind executable --target-bits 64 --src "%S/Inputs/c-interop/sizes.co" --emit llvm-ir -o "%t/64.ll"
+# RUN: %filecheck %s --check-prefix=ABI -DCOUNT=i64 < "%t/64.ll"
+# RUN: not %cloth --target-bits 32 --src "%S/Inputs/c-interop/sizes-wrong.co" 2>&1 | %filecheck %s --check-prefix=SIGNED
+# RUN: not %cloth --target-bits 64 --src "%S/Inputs/c-interop/sizes-wrong.co" 2>&1 | %filecheck %s --check-prefix=SIGNED
+
+# Only the Windows x86-64 target uses unsigned long long for size_t.
+# RUN: echo 'interop<C> { unsigned long long count_items(unsigned long long n); }' > "%t/underlying.co"
+# RUN: echo 'fn<usize> countItems(usize n) = interop<C>("count_items");' >> "%t/underlying.co"
+# RUN: not %cloth --target-bits 32 --src "%t/underlying.co" 2>&1 | %filecheck %s --check-prefix=UNDERLYING
+# RUN: %if win32 %{ %cloth --target-bits 64 --src "%t/underlying.co" %}
+# RUN: %if linux %{ not %cloth --target-bits 64 --src "%t/underlying.co" 2>&1 | %filecheck %s --check-prefix=UNDERLYING %}
+# RUN: echo 'fn<usize> maybe(usize? n) = interop<C> { return n; };' > "%t/nullable.co"
+# RUN: not %cloth --src "%t/nullable.co" 2>&1 | %filecheck %s --check-prefix=TYPE
+
+# Check an unused header-free binding when the C size type differs from the Cloth target.
+# RUN: echo 'interop<C> {' > "%t/width.co"
+# RUN: echo '#undef __SIZE_TYPE__' >> "%t/width.co"
+# RUN: echo '#define __SIZE_TYPE__ unsigned int' >> "%t/width.co"
+# RUN: echo '}' >> "%t/width.co"
+# RUN: echo 'fn<void> consume(usize count) = interop<C> {};' >> "%t/width.co"
+# RUN: %cloth --target-bits 32 --src "%t/width.co"
+# RUN: not %cloth --target-bits 64 --src "%t/width.co" 2>&1 | %filecheck %s --check-prefix=WIDTH
+
+# ABI-DAG: call [[COUNT]] @__cloth_c_binding_{{[^(]+}}([[COUNT]] {{[^,]*}}, i32
+# ABI-DAG: call [[COUNT]] @__cloth_c_binding_{{[^(]+}}([[COUNT]] {{[^,)]*}})
+# ABI-DAG: call [[COUNT]] @meter_advance_count([[COUNT]] {{[^,]*}}, i32
+# SIGNED: sizes-wrong.co:8:{{[0-9]+}}: error: {{.*}}C signature mismatch for signed_count
+# SIGNED: sizes-wrong.co:9:{{[0-9]+}}: error: {{.*}}C signature mismatch for signed_result
+# SIGNED: [C4041]
+# UNDERLYING: underlying.co:2:{{[0-9]+}}: error: {{.*}}C signature mismatch for count_items
+# UNDERLYING: [C4041]
+# TYPE: [C3145]
+# WIDTH: width.co:5:{{[0-9]+}}: error: {{.*}}Cloth usize requires a 64-bit C size_t
+# WIDTH: [C4041]

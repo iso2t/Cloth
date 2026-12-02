@@ -42,12 +42,16 @@ void checkDestination (const CheckedProgram &program, const fs::path &output) {
 	}
 }
 
-
 }
 
-void emitFile (const CheckedProgram &program, backend::EmitKind kind, const fs::path &output) {
+void emitFile (const CheckedProgram &program, backend::EmitKind kind, const fs::path &output, const backend::CInputs &inputs) {
 	checkDestination(program, output);
-	const auto bytes = backend::emit(program, kind);
+	for (const fs::path &source : inputs.sources) {
+		std::error_code ec;
+		if (fs::equivalent(output, source, ec))
+			throw cde::ClothDiagnostic(cde::DiagnosticCode::OutputOverwritesSource, std::format("Output would overwrite C source '{}'", pathUtf8(source)));
+	}
+	const auto bytes = backend::emit(program, kind, {}, inputs);
 	try {
 		publishFile(output, bytes);
 	} catch (const std::system_error &error) {

@@ -79,6 +79,7 @@ struct ResolvedType {
 	void                                           visitApplications (const std::function<void(const ResolvedType &)> &visit) const;
 	[[nodiscard]] bool                             nullable () const;
 	[[nodiscard]] bool                             array () const;
+	[[nodiscard]] bool                             byteBuffer () const;
 	[[nodiscard]] std::optional<std::uint64_t>     arrayExtent () const;
 	[[nodiscard]] bool                             integer () const;
 	[[nodiscard]] std::optional<PrimitiveFamily>   primitiveFamily () const;
@@ -490,6 +491,8 @@ struct CheckedProgram : BodyFacts {
 	const Symbol               *entryPoint = nullptr;
 	// Named library entry units share an ABI identity with their separately compiled consumers.
 	std::map<std::size_t, std::string> nativeModules;
+	// C declarations owned by this compilation, including files with just a preamble.
+	std::map<std::size_t, std::vector<const Symbol *>> cInteropUnits;
 
 	// Own the declarations and stable instances referenced by the body facts.
 	std::vector<std::unique_ptr<const SymbolTable>>     units;

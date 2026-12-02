@@ -12,6 +12,19 @@ expression body starts with ``=`` and ends with a semicolon. A braced
 function ends at ``}``. Inside it, a single ``return`` can deliver several
 comma-separated results with one terminator, as in ``return low, high;``.
 
+A top-level function can bind a C symbol with ``= interop<C>("symbol");``
+or supply a C body with ``= interop<C> { ... };``. Callers use the
+declared Cloth name and parameter types. See
+`Calling C functions <../../compiler/driver/Objects.rst#calling-c-functions>`_
+for the header preamble and supported signatures. To call a declaration
+directly from a C header, import its generated module with ``using``.
+See `Import a C header as a Cloth module
+<../../../Shuttle/README.rst#import-a-c-header-as-a-cloth-module>`_.
+
+A C binding can take a ``final unsigned int<8>[]`` argument. Its bytes and
+length are captured together in argument evaluation order. See
+`Passing a read-only byte buffer <../../compiler/driver/Objects.rst#passing-a-read-only-byte-buffer>`_.
+
 .. code-block:: text
 
    fn<int> shift(int value, opt<int> amount ?: 1) = value + amount;

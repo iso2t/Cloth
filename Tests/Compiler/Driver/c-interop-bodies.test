@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: clang, x86 && (linux || win32)
+
+# RUN: mkdir -p "%t"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/inline.co"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/inline.co" -o "%t/direct.o"
+# RUN: %cc "%t/direct.o" -o "%t/direct.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/direct.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/inline.co" --emit llvm-ir -o "%t/inline.ll"
+# RUN: %filecheck %s --check-prefix=IR --implicit-check-not=unlinked_meter_function < "%t/inline.ll"
+# RUN: %llvm_as "%t/inline.ll" -o "%t/inline.bc"
+# RUN: %llc -relocation-model=pic -filetype=obj "%t/inline.bc" -o "%t/from-ir.o"
+# RUN: %cc "%t/from-ir.o" -o "%t/from-ir.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/from-ir.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/inline.co" --emit assembly -o "%t/inline.s"
+# RUN: %llvm_mc --filetype=obj "%t/inline.s" -o "%t/from-asm.o"
+# RUN: %cc "%t/from-asm.o" -o "%t/from-asm.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/from-asm.exe"
+
+# RUN: %python -c "from pathlib import Path; src=Path(r'%S/Inputs/c-interop/inline-lines.co').read_bytes(); Path(r'%t/lines.co').write_bytes(src.replace(b'\r\n',b'\n').replace(b'\n',b'\r\n'))"
+# RUN: %cloth --kind executable --src "%t/lines.co" -o "%t/lines.o"
+# RUN: %cc "%t/lines.o" -o "%t/lines.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/lines.exe"
+
+# RUN: echo 'fn<int<32>> unused(int<32> n) = interop<C> { return misspelled + n; };' > "%t/typo.co"
+# RUN: echo 'pub fn<int> main() = 0;' >> "%t/typo.co"
+# RUN: not %cloth --kind executable --src "%t/typo.co" 2>&1 | %filecheck %s --check-prefix=TYPO
+# RUN: echo previous > "%t/keep.o"
+# RUN: not %cloth --kind executable --src "%t/typo.co" -o "%t/keep.o" 2>&1 | %filecheck %s --check-prefix=TYPO
+# RUN: %filecheck %s --check-prefix=KEPT < "%t/keep.o"
+
+# RUN: echo 'fn<int<32>> partial(int<32> flags) = interop<C> {' > "%t/partial.co"
+# RUN: echo '    if (flags) return flags;' >> "%t/partial.co"
+# RUN: echo '};' >> "%t/partial.co"
+# RUN: not %cloth --src "%t/partial.co" 2>&1 | %filecheck %s --check-prefix=RETURN
+# RUN: echo 'fn<void> update(final int<32> n) = interop<C> { ++n; };' > "%t/final.co"
+# RUN: not %cloth --src "%t/final.co" 2>&1 | %filecheck %s --check-prefix=FINAL
+# RUN: echo 'fn<void> bad(int<32> switch) = interop<C> {};' > "%t/keyword.co"
+# RUN: not %cloth --src "%t/keyword.co" 2>&1 | %filecheck %s --check-prefix=KEYWORD
+# RUN: echo 'interop<C> { #define bits 2 }' > "%t/macro.co"
+# RUN: echo 'fn<void> bad(int<32> bits) = interop<C> {};' >> "%t/macro.co"
+# RUN: not %cloth --src "%t/macro.co" 2>&1 | %filecheck %s --check-prefix=MACRO
+# RUN: echo 'fn<void> empty() = interop<C> {}' > "%t/end.co"
+# RUN: not %cloth --src "%t/end.co" 2>&1 | %filecheck %s --check-prefix=END
+# RUN: echo 'fn<unsigned int<128>> wide() = interop<C> { return 1; };' > "%t/type.co"
+# RUN: not %cloth --src "%t/type.co" 2>&1 | %filecheck %s --check-prefix=TYPE
+
+# IR: define internal {{.*}}@__cloth_c_binding_
+# TYPO: typo.co:1:53: error: use of undeclared identifier 'misspelled'
+# KEPT: previous
+# RETURN: partial.co:3:1: error: non-void function does not return a value
+# FINAL: final.co:1:{{[0-9]+}}: error: cannot assign to variable 'n'
+# KEYWORD: keyword.co:1:22: error:
+# KEYWORD-SAME: C interop parameter 'switch'
+# MACRO: macro.co:2:22: error:
+# MACRO-SAME: C interop parameter 'bits'
+# END: [C2013]
+# TYPE: [C3145]

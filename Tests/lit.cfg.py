@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 from pathlib import Path
+import os
 import platform
 import shlex
+import shutil
 import sys
 
 import lit.formats
@@ -31,6 +33,11 @@ if "case" in params:
 
 config.test_exec_root = params["exec_root"]
 config.available_features.add(sys.platform)
+if "CLOTH_CLANG" in os.environ:
+    config.environment["CLOTH_CLANG"] = os.environ["CLOTH_CLANG"]
+    config.available_features.add("clang")
+elif shutil.which("clang"):
+    config.available_features.add("clang")
 if platform.machine().lower() in {"amd64", "x86_64", "x86", "i386", "i486", "i586", "i686"}:
     config.available_features.add("x86")
 config.substitutions.extend([

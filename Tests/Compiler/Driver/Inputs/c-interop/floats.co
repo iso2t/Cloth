@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+interop<C> {
+    #include "floats.h"
+}
+
+fn<float> negateSample(float<32> value) = interop<C>("meter_negate_sample");
+fn<float<64>> negateReading(float<64> value) = interop<C>("meter_negate_reading");
+fn<float<64>> calibrate(float<32> sample, int<32> count, float<64> offset) = interop<C>("meter_calibrate");
+
+fn<float<32>> narrow(float<64> reading) = interop<C> { return (float)reading; };
+fn<float<64>> widen(float sample) = interop<C> { return sample; };
+fn<float<32>> smallestSample() = interop<C> { return 0x1p-149f; };
+fn<float<64>> smallestReading() = interop<C> { return 0x1p-1074; };
+
+fn<bool> same(float<64> actual, float<64> expected) {
+    if (expected != expected) return actual != actual;
+    return actual == expected && (expected != 0.0 || 1.0 / actual == 1.0 / expected);
+}
+
+fn<bool> bothWidths(float<64> value) {
+    return same(widen(negateSample(narrow(value))), -value) && same(negateReading(value), -value);
+}
+
+fn<bool> specialValues(float<64> zero) {
+    float<64> infinity = 1.0 / zero;
+    return bothWidths(zero) && bothWidths(-zero) && bothWidths(infinity)
+        && bothWidths(-infinity) && bothWidths(zero / zero);
+}
+
+pub fn<int> main() {
+    if (!specialValues(0.0)) return 1;
+    float<64> reading = 16777217.0;
+    if (widen(negateSample(narrow(reading))) != -16777216.0) return 2;
+    if (widen(narrow(reading)) == reading || negateReading(reading) != -reading) return 3;
+    if (!same(calibrate(1.5, -2, 16777217.25), 16777214.25)) return 4;
+    float<64> tinySample = widen(smallestSample());
+    float<64> tinyReading = smallestReading();
+    if (!(tinySample > tinyReading && tinyReading > 0.0)) return 5;
+    if (!bothWidths(tinySample) || negateReading(tinyReading) != -tinyReading) return 6;
+    return 42;
+}

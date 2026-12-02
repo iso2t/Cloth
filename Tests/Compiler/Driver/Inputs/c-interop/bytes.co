@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+interop<C> {
+    #include "bytes.h"
+    static int first_byte(const unsigned char *p) __attribute__((nonnull(1)));
+    static int first_byte(const unsigned char *p) { return *p; }
+}
+
+fn<unsigned int<32>> checksum(final unsigned int<8>[] data, unsigned int<32> seed) = interop<C>("meter_checksum");
+fn<bool> pair(final unsigned int<8>[] first, int tag, final unsigned int<8>[] second) = interop<C> {
+    return tag == 2 && first.size == 3 && second.size == 1 &&
+           meter_checksum(first.data, first.size, tag) == 826 && second.data[0] == 11;
+};
+fn<bool> empty(final unsigned int<8>[] bytes) = interop<C> {
+    return bytes.data == NULL && bytes.size == 0;
+};
+fn<int> firstOr42(final unsigned int<8>[] bytes) = interop<C> {
+    static const unsigned char fallback = 42;
+    return first_byte(bytes.size ? bytes.data : &fallback);
+};
+
+pub fn<int> main() {
+    unsigned int<8>[] bytes = [0, 255, 7];
+    def callback := checksum;
+    if (callback(bytes, 2) != 826 || checksum([], 2) != 2 || firstOr42(bytes) != 0) return 1;
+    int calls = 0;
+    if (!pair(first = bytes, tag = if (true) {
+        calls++;
+        bytes.clear();
+        bytes.reserve(2048);
+        bytes.append(11);
+        2;
+    } else 0, second = bytes)) return 2;
+    if (calls != 1 || checksum(bytes, 2) != 17) return 3;
+    bytes.clear();
+    if (!empty(bytes) || !empty([]) || firstOr42(bytes) != 42) return 4;
+    unsigned int<8>[3] fixed := [0, 255, 7];
+    return if (checksum(fixed, 2) == 826) 42 else 5;
+}

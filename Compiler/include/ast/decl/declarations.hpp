@@ -116,8 +116,20 @@ struct IntrinsicBody : IntrinsicBinding {
 	}
 };
 
+struct CInteropBody {
+	Token     equals;
+	Token     implementation; // A quoted C symbol or a complete braced C block.
+	TokenSpan span;
+
+	[[nodiscard]] std::optional<std::string_view> symbolName () const {
+		if (implementation.getType() == TokenType::CBlock) return std::nullopt;
+		const std::string_view literal = implementation.getLexeme();
+		return literal.substr(1, literal.size() - 2);
+	}
+};
+
 struct FunctionBody {
-	std::variant<BlockBody, ExpressionBody, IntrinsicBody> value;
+	std::variant<BlockBody, ExpressionBody, IntrinsicBody, CInteropBody> value;
 
 	[[nodiscard]] TokenSpan getSpan () const {
 		return std::visit([]<typename Body>(const Body &body) -> TokenSpan { return body.span; }, value);

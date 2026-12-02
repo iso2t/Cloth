@@ -78,6 +78,7 @@ test: lit-all unit-all test-shuttle
 
 test-shuttle: export CLOTHC := $(abspath $(program))
 test-shuttle: export CARGO_TARGET_DIR ?= $(abspath $(BUILD_DIR)/Tests/shuttle)
+test-shuttle: export LIBCLANG_PATH ?= $(if $(filter Windows_NT,$(OS)),$(call llvm_query,--bindir),$(llvm_libdir))
 test-shuttle: $(program) runtime
 	cargo test --locked --manifest-path Shuttle/Cargo.toml
 test-lexer: lit-lexer unit-lexer

@@ -3,8 +3,9 @@
 use crate::interface::Interfaces;
 use crate::manifest::Kind;
 use crate::project::{self, Graph, Project};
-use crate::staging::Staging;
+use crate::staging::{Staging, read_published};
 use crate::{Action, Options, Result};
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -55,14 +56,57 @@ fn compiler(options: &Options) -> Command {
     command
 }
 
+fn binding_path(scratch: &Path, index: usize, prebuilt: bool, module: &str) -> PathBuf {
+    let group = if prebuilt { "prebuilt" } else { "source" };
+    scratch
+        .join(format!("{group}-{index}"))
+        .join(format!("module-{module}.co"))
+}
+
+fn entry(project: &Project, scratch: &Path, index: usize, prebuilt: bool) -> PathBuf {
+    project
+        .entry
+        .clone()
+        .unwrap_or_else(|| binding_path(scratch, index, prebuilt, &project.module))
+}
+
+fn register_sources(
+    command: &mut Command,
+    project: &Project,
+    scratch: &Path,
+    index: usize,
+    prebuilt: bool,
+    external: bool,
+) {
+    for binding in &project.native.bindings {
+        if binding.name == project.module && project.entry.is_none() {
+            continue;
+        }
+        let mut arg = OsString::new();
+        if external {
+            arg.push(&project.module);
+            arg.push(".");
+        }
+        arg.push(&binding.name);
+        arg.push("=");
+        arg.push(binding_path(scratch, index, prebuilt, &binding.name));
+        command.arg("--source-module").arg(arg);
+    }
+}
+
 fn compile(
     options: &Options,
-    projects: &[Project],
-    project: &Project,
+    graph: &Graph,
+    index: usize,
+    scratch: &Path,
     output: &Path,
 ) -> Result<()> {
+    let project = &graph.projects[index];
     let mut command = compiler(options);
-    command.arg("--src").arg(&project.entry);
+    command
+        .arg("--src")
+        .arg(entry(project, scratch, index, false));
+    register_sources(&mut command, project, scratch, index, false, false);
     match project.kind {
         Kind::Library => {
             command.args(["--kind", "library", "--module-name", &project.module]);
@@ -77,12 +121,21 @@ fn compile(
     if let Some(stdlib) = &options.stdlib {
         command.arg("--stdlib").arg(stdlib);
     }
-    for &index in project.dependencies.keys() {
-        let library = &projects[index];
+    for (&index, &prebuilt) in &project.dependencies {
+        let library = &graph.projects[index];
+        // A source path to the same provider can win in the enclosing executable.
+        let prebuilt = prebuilt && graph.prebuilt.contains(&index);
         let mut binding = OsString::from(&library.module);
         binding.push("=");
-        binding.push(&library.entry);
+        binding.push(entry(library, scratch, index, prebuilt));
         command.arg("--extern").arg(binding);
+        register_sources(&mut command, library, scratch, index, prebuilt, true);
+    }
+    for dir in &project.native.include_dirs {
+        command.arg("--c-include").arg(dir);
+    }
+    for src in &project.native.sources {
+        command.arg("--c-source").arg(src);
     }
     checked(command.arg("--emit-object").arg(output))
 }
@@ -124,6 +177,58 @@ struct LibraryInput<'a> {
     prebuilt: bool,
 }
 
+fn stage_prebuilts(
+    graph: &Graph,
+    target: &str,
+    needed: bool,
+    scratch: &Path,
+) -> Result<BTreeSet<PathBuf>> {
+    let mut directories = BTreeMap::<PathBuf, Vec<usize>>::new();
+    for &index in &graph.prebuilt {
+        let output = &graph.projects[index].output;
+        let root = if output.is_dir() {
+            dunce::canonicalize(output)?
+        } else {
+            output.clone()
+        };
+        directories
+            .entry(root.join(target))
+            .or_default()
+            .push(index);
+    }
+    let mut inputs = BTreeSet::new();
+    for (directory, indices) in directories {
+        // Copy the entire set from this publication under one lock. Release it
+        // before opening another provider or starting a compiler or linker.
+        let _lock = read_published(&directory)?;
+        for index in indices {
+            let project = &graph.projects[index];
+            for binding in &project.native.bindings {
+                let source = directory.join(project.binding_name(&binding.name));
+                let copy = binding_path(scratch, index, true, &binding.name);
+                fs::create_dir_all(copy.parent().unwrap())?;
+                fs::copy(&source, copy).map_err(|e| format!("reading generated API {} for prebuilt '{}': {e}. Rebuild or distribute the provider's generated source", source.display(), project.module))?;
+                inputs.insert(dunce::canonicalize(source)?);
+            }
+            let path = project.artifact(target);
+            if path.is_file() {
+                inputs.insert(dunce::canonicalize(&path)?);
+                if needed {
+                    fs::copy(&path, scratch.join(format!("prebuilt-{index}.o")))
+                        .map_err(|e| format!("reading prebuilt library {}: {e}", path.display()))?;
+                }
+            } else if needed {
+                return Err(format!(
+                    "missing prebuilt library for {target} at {}",
+                    path.display()
+                )
+                .into());
+            }
+        }
+    }
+    Ok(inputs)
+}
+
 impl LibraryInput<'_> {
     fn stage(&self, interfaces: Option<&Interfaces>, directory: &Path, name: &str) -> Result<()> {
         let Some(expected) = interfaces else {
@@ -148,16 +253,15 @@ impl LibraryInput<'_> {
                     )
                 }
             })?;
-        // The linker must see the bytes we checked even if the provider replaces or rewrites its object.
-        fs::write(directory.join(name), bytes)?;
-        Ok(())
+        link_input(&self.object, directory, name)
     }
 }
 
-fn link(
+fn link<'a>(
     options: &Options,
     target: &str,
     libraries: &[LibraryInput],
+    archives: impl Iterator<Item = &'a PathBuf>,
     entry: &Path,
     output: &Path,
 ) -> Result<()> {
@@ -203,6 +307,7 @@ fn link(
     }
     link_input(entry, directory, "main.o")?;
     command.arg("main.o");
+    command.args(archives.map(|name| Path::new("..").join(name)));
     link_input(&archive, directory, "libcloth_runtime.a")?;
     command.arg("libcloth_runtime.a");
     if target.contains("mingw") || target.contains("windows") {
@@ -228,21 +333,40 @@ pub fn project(mut options: Options, action: Action) -> Result<Artifact> {
     options.compiler = find_compiler(&options.compiler)?;
     let target = target(&options)?;
     let selected = &graph.projects[root];
-    graph.check_destinations(
+    let path = selected.artifact(&target);
+    drop(read_published(path.parent().unwrap())?);
+    let staging = Staging::create(path.parent().unwrap())?;
+    let mut native_inputs = stage_prebuilts(
+        &graph,
         &target,
         action == Action::Run || selected.kind == Kind::Executable,
+        &staging.path,
     )?;
-    let path = selected.artifact(&target);
-    let staging = Staging::create(path.parent().unwrap())?;
+    let mut api_sources = graph.sources.clone();
+    for &index in &graph.sources {
+        api_sources.extend(graph.projects[index].dependencies.iter().filter_map(
+            |(&i, &prebuilt)| (!prebuilt || !graph.prebuilt.contains(&i)).then_some(i),
+        ));
+    }
+    for index in api_sources {
+        let project = &graph.projects[index];
+        for binding in &project.native.bindings {
+            let path = binding_path(&staging.path, index, false, &binding.name);
+            fs::create_dir_all(path.parent().unwrap())?;
+            let headers =
+                crate::bindings::generate(binding, &project.native.include_dirs, &target, &path)
+                    .map_err(|e| {
+                        format!("{}: generating '{}': {e}", binding.location, binding.name)
+                    })?;
+            native_inputs.extend(headers);
+        }
+    }
+    graph.check_destinations(&target, &native_inputs)?;
     let object = |index: usize| staging.path.join(format!("{index}.o"));
     for &index in &graph.sources {
-        compile(
-            &options,
-            &graph.projects,
-            &graph.projects[index],
-            &object(index),
-        )?;
+        compile(&options, &graph, index, &staging.path, &object(index))?;
     }
+    let archives = crate::archive::stage(&graph, &target, &object(root), &staging.path)?;
 
     let mut outputs = Vec::new();
     for &index in &graph.targets {
@@ -265,14 +389,26 @@ pub fn project(mut options: Options, action: Action) -> Result<Artifact> {
                     libraries.push(LibraryInput {
                         project: library,
                         object: if prebuilt {
-                            library.artifact(&target)
+                            staging.path.join(format!("prebuilt-{dependency}.o"))
                         } else {
                             object(dependency)
                         },
                         prebuilt,
                     });
                 }
-                link(&options, &target, &libraries, &object(index), &output)?;
+                // Graph indices put dependencies first. A static linker needs the
+                // reverse order so references from one archive can pull from the next.
+                let link_archives = std::iter::once(&index)
+                    .chain(project.dependencies.keys().rev())
+                    .flat_map(|&owner| &archives[owner]);
+                link(
+                    &options,
+                    &target,
+                    &libraries,
+                    link_archives,
+                    &object(index),
+                    &output,
+                )?;
                 output
             }
         };
@@ -280,6 +416,15 @@ pub fn project(mut options: Options, action: Action) -> Result<Artifact> {
             return Err(format!("no staged file for {}", artifact.display()).into());
         }
         outputs.push((output, artifact));
+        for binding in &project.native.bindings {
+            outputs.push((
+                binding_path(&staging.path, index, false, &binding.name),
+                project
+                    .output
+                    .join(&target)
+                    .join(project.binding_name(&binding.name)),
+            ));
+        }
     }
     staging.publish(&selected.output, &outputs)?;
     Ok(Artifact {

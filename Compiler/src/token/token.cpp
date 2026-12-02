@@ -46,6 +46,8 @@ std::string_view toString (const TokenType type) {
 		return "StringLiteral";
 	case TokenType::RawStringLiteral:
 		return "RawStringLiteral";
+	case TokenType::CBlock:
+		return "CBlock";
 	case TokenType::CharacterLiteral:
 		return "CharacterLiteral";
 	case TokenType::InterpolationStart:
@@ -209,113 +211,113 @@ constexpr std::pair<Operator, Operator> COMPOUND_ASSIGNMENTS[] = {
 OperatorInfo operatorInfo (Operator op) {
 	switch (op) {
 	case OPlus:
-		return { .spelling="+", .name="PLUS" };
+		return { .spelling = "+", .name = "PLUS" };
 	case OPlusPlus:
-		return { .spelling="++", .name="PLUS_PLUS" };
+		return { .spelling = "++", .name = "PLUS_PLUS" };
 	case OPlusEqual:
-		return { .spelling="+=", .name="PLUS_EQUAL" };
+		return { .spelling = "+=", .name = "PLUS_EQUAL" };
 	case OMinus:
-		return { .spelling="-", .name="MINUS" };
+		return { .spelling = "-", .name = "MINUS" };
 	case OMinusMinus:
-		return { .spelling="--", .name="MINUS_MINUS" };
+		return { .spelling = "--", .name = "MINUS_MINUS" };
 	case OMinusEqual:
-		return { .spelling="-=", .name="MINUS_EQUAL" };
+		return { .spelling = "-=", .name = "MINUS_EQUAL" };
 	case OMul:
-		return { .spelling="*", .name="MULTIPLY" };
+		return { .spelling = "*", .name = "MULTIPLY" };
 	case OMulMul:
-		return { .spelling="**", .name="MUL_MUL" };
+		return { .spelling = "**", .name = "MUL_MUL" };
 	case OMulEqual:
-		return { .spelling="*=", .name="MUL_EQUAL" };
+		return { .spelling = "*=", .name = "MUL_EQUAL" };
 	case ODiv:
-		return { .spelling="/", .name="DIVIDE" };
+		return { .spelling = "/", .name = "DIVIDE" };
 	case ODivEqual:
-		return { .spelling="/=", .name="DIV_EQUAL" };
+		return { .spelling = "/=", .name = "DIV_EQUAL" };
 	case OMod:
-		return { .spelling="%", .name="MODULO" };
+		return { .spelling = "%", .name = "MODULO" };
 	case OModEqual:
-		return { .spelling="%=", .name="MOD_EQUAL" };
+		return { .spelling = "%=", .name = "MOD_EQUAL" };
 	case OAssign:
-		return { .spelling="=", .name="ASSIGN" };
+		return { .spelling = "=", .name = "ASSIGN" };
 	case OFinalAssign:
-		return { .spelling=":=", .name="FINAL_ASSIGN" };
+		return { .spelling = ":=", .name = "FINAL_ASSIGN" };
 	case OEqual:
-		return { .spelling="==", .name="EQUAL" };
+		return { .spelling = "==", .name = "EQUAL" };
 	case OIdentity:
-		return { .spelling="===", .name="IDENTITY" };
+		return { .spelling = "===", .name = "IDENTITY" };
 	case ONotEqual:
-		return { .spelling="!=", .name="NOT_EQUAL" };
+		return { .spelling = "!=", .name = "NOT_EQUAL" };
 	case ONot:
-		return { .spelling="!", .name="NOT" };
+		return { .spelling = "!", .name = "NOT" };
 	case OAnd:
-		return { .spelling="&&", .name="AND" };
+		return { .spelling = "&&", .name = "AND" };
 	case OAmpersand:
-		return { .spelling="&", .name="AMPERSAND" };
+		return { .spelling = "&", .name = "AMPERSAND" };
 	case OOr:
-		return { .spelling="||", .name="OR" };
+		return { .spelling = "||", .name = "OR" };
 	case OGreater:
-		return { .spelling=">", .name="GREATER" };
+		return { .spelling = ">", .name = "GREATER" };
 	case OLess:
-		return { .spelling="<", .name="LESS" };
+		return { .spelling = "<", .name = "LESS" };
 	case OGreaterEqual:
-		return { .spelling=">=", .name="GREATER_EQUAL" };
+		return { .spelling = ">=", .name = "GREATER_EQUAL" };
 	case OLessEqual:
-		return { .spelling="<=", .name="LESS_EQUAL" };
+		return { .spelling = "<=", .name = "LESS_EQUAL" };
 	case OPointerRight:
-		return { .spelling="->", .name="POINTER_RIGHT" };
+		return { .spelling = "->", .name = "POINTER_RIGHT" };
 	case OPointerLeft:
-		return { .spelling="<-", .name="POINTER_LEFT" };
+		return { .spelling = "<-", .name = "POINTER_LEFT" };
 	case OQuestion:
-		return { .spelling="?", .name="QUESTION" };
+		return { .spelling = "?", .name = "QUESTION" };
 	case OSafeDot:
-		return { .spelling="?.", .name="SAFE_DOT" };
+		return { .spelling = "?.", .name = "SAFE_DOT" };
 	case OElvis:
-		return { .spelling="?:", .name="ELVIS" };
+		return { .spelling = "?:", .name = "ELVIS" };
 	case ORange:
-		return { .spelling="..", .name="RANGE" };
+		return { .spelling = "..", .name = "RANGE" };
 	case ORangeInclusive:
-		return { .spelling="..=", .name="RANGE_INCLUSIVE" };
+		return { .spelling = "..=", .name = "RANGE_INCLUSIVE" };
 	case OParenOpen:
-		return { .spelling="(", .name="PAREN_OPEN" };
+		return { .spelling = "(", .name = "PAREN_OPEN" };
 	case OParenClose:
-		return { .spelling=")", .name="PAREN_CLOSE" };
+		return { .spelling = ")", .name = "PAREN_CLOSE" };
 	case OBraceOpen:
-		return { .spelling="{", .name="BRACE_OPEN" };
+		return { .spelling = "{", .name = "BRACE_OPEN" };
 	case OBraceClose:
-		return { .spelling="}", .name="BRACE_CLOSE" };
+		return { .spelling = "}", .name = "BRACE_CLOSE" };
 	case OBracketOpen:
-		return { .spelling="[", .name="BRACKET_OPEN" };
+		return { .spelling = "[", .name = "BRACKET_OPEN" };
 	case OBracketClose:
-		return { .spelling="]", .name="BRACKET_CLOSE" };
+		return { .spelling = "]", .name = "BRACKET_CLOSE" };
 	case OComma:
-		return { .spelling=",", .name="COMMA" };
+		return { .spelling = ",", .name = "COMMA" };
 	case ODot:
-		return { .spelling=".", .name="DOT" };
+		return { .spelling = ".", .name = "DOT" };
 	case OColon:
-		return { .spelling=":", .name="COLON" };
+		return { .spelling = ":", .name = "COLON" };
 	case OBacktick:
-		return { .spelling="`", .name="BACKTICK" };
+		return { .spelling = "`", .name = "BACKTICK" };
 	case OQuotation:
-		return { .spelling="'", .name="QUOTATION" };
+		return { .spelling = "'", .name = "QUOTATION" };
 	case ODoubleQuotation:
-		return { .spelling="\"", .name="DOUBLE_QUOTATION" };
+		return { .spelling = "\"", .name = "DOUBLE_QUOTATION" };
 	case OTilde:
-		return { .spelling="~", .name="TILDE" };
+		return { .spelling = "~", .name = "TILDE" };
 	case OPound:
-		return { .spelling="#", .name="POUND" };
+		return { .spelling = "#", .name = "POUND" };
 	case OColonColon:
-		return { .spelling="::", .name="COLON_COLON" };
+		return { .spelling = "::", .name = "COLON_COLON" };
 	case OSemicolon:
-		return { .spelling=";", .name="SEMICOLON" };
+		return { .spelling = ";", .name = "SEMICOLON" };
 	case OUnderscore:
-		return { .spelling="_", .name="UNDERSCORE" };
+		return { .spelling = "_", .name = "UNDERSCORE" };
 	case OIndexRead:
-		return { .spelling="[]", .name="INDEX_READ", .tokenized=false };
+		return { .spelling = "[]", .name = "INDEX_READ", .tokenized = false };
 	case OIndexValidate:
-		return { .spelling="[]?", .name="INDEX_VALIDATE", .tokenized=false };
+		return { .spelling = "[]?", .name = "INDEX_VALIDATE", .tokenized = false };
 	case OIndexWrite:
-		return { .spelling="[]=", .name="INDEX_WRITE", .tokenized=false };
+		return { .spelling = "[]=", .name = "INDEX_WRITE", .tokenized = false };
 	case OForeach:
-		return { .spelling="foreach", .name="FOREACH", .tokenized=false };
+		return { .spelling = "foreach", .name = "FOREACH", .tokenized = false };
 	case OError:
 		break;
 	}
@@ -326,6 +328,14 @@ OperatorInfo operatorInfo (Operator op) {
 
 std::string_view toString (Operator op) {
 	return operatorInfo(op).spelling;
+}
+
+char toChar (const std::string_view string) {
+	return string[0];
+}
+
+char toChar (const Operator op) {
+	return toChar(toString(op));
 }
 
 std::string_view rawStringDelimiter () {

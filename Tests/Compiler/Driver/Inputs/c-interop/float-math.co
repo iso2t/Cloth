@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+interop<C> {
+    #include <math.h>
+}
+fn<float> nextSample(float value, float toward) = interop<C>("nextafterf");
+fn<float<64>> nextReading(float<64> value, float<64> toward) = interop<C>("nextafter");
+
+pub fn<int> main() {
+    float<64> reading = nextReading(1.0, 2.0);
+    return if (reading > 1.0 && (nextSample(1.0, 2.0) -> float<64>) > reading) 42 else 1;
+}

@@ -269,11 +269,76 @@ Operator Lexer::matchOperator () {
 	return OError;
 }
 
-/**
- * @brief Scans the next token from the source and adds it to the list of
- * tokens.
- * @return void
- */
+bool Lexer::startsCBlock () const {
+	auto token = v_tokens.rbegin();
+	for (const std::string_view spelling : { ">", "C", "<", "interop" }) {
+		while (token != v_tokens.rend() && token->getType() == TokenType::NewLine) ++token;
+		if (token == v_tokens.rend() || token->getLexeme() != spelling) return false;
+		++token;
+	}
+	return true;
+}
+
+void Lexer::cBlock () {
+	const std::string_view source = sourceText();
+	// The C preprocessor splices physical lines before recognizing comments or quotes.
+	const auto next = [&] (std::size_t &at) {
+		while (at + 1 < source.size() && source[at] == '\\' && isLineBreak(source[at + 1])) {
+			at += 2;
+			if (source[at - 1] == '\r' && at < source.size() && source[at] == '\n') ++at;
+		}
+		return at < source.size() ? source[at++] : '\0';
+	};
+	enum class Mode { Code, LineComment, BlockComment, String, Character };
+	Mode        mode  = Mode::Code;
+	std::size_t depth = 1;
+	std::size_t at    = st_current + 1;
+	while (at < source.size()) {
+		const char  c         = next(at);
+		std::size_t after     = at;
+		const char  following = next(after);
+		switch (mode) {
+		case Mode::LineComment:
+			if (isLineBreak(c)) mode = Mode::Code;
+			break;
+		case Mode::BlockComment:
+			if (c == toChar(OMul) && following == toChar(ODiv)) {
+				at   = after;
+				mode = Mode::Code;
+			}
+			break;
+		case Mode::String:
+		case Mode::Character:
+			if (c == '\\')
+				at = after;
+			else if (c == (mode == Mode::String ? toChar(ODoubleQuotation) : '\''))
+				mode = Mode::Code;
+			break;
+		case Mode::Code:
+			if (c == toChar(ODiv) && (following == toChar(OMul) || following == toChar(ODiv))) {
+				mode = following == toChar(OMul) ? Mode::BlockComment : Mode::LineComment;
+				at   = after;
+			} else if (c == toChar(ODoubleQuotation) || c == '\'') {
+				mode = c == toChar(ODoubleQuotation) ? Mode::String : Mode::Character;
+			} else if (c == toChar(OBraceOpen) || (c == toChar(OLess) && following == toChar(OMod))) {
+				if (c == toChar(OLess)) at = after;
+				++depth;
+			} else if (c == toChar(OBraceClose) || (depth > 1 && c == toChar(OMod) && following == toChar(OGreater))) {
+				if (c == toChar(OMod)) at = after;
+				if (--depth == 0) {
+					advanceBytes(at - st_current);
+					addToken(TokenType::CBlock, span(), sourceText().substr(st_start, at - st_start));
+					return;
+				}
+			}
+			break;
+		}
+	}
+	advance(); // Mark the opening brace.
+	throw cde::SyntaxException{ DiagnosticCode::UnterminatedCBlock, "Unterminated C interop block", span() };
+}
+
+/** Scans the next token from the source and adds it to the token list. */
 void Lexer::scanToken () {
 	if (consumeLineBreak()) {
 		addToken(TokenType::NewLine, span(), "\n");
@@ -281,6 +346,10 @@ void Lexer::scanToken () {
 	}
 	const std::string_view s_remaining = std::string_view{ sourceText() }.substr(st_current);
 
+	if (s_remaining.starts_with(toChar(OBraceOpen)) && startsCBlock()) {
+		cBlock();
+		return;
+	}
 	if (s_remaining.starts_with(S_INTERPOLATION_PREFIX)) {
 		advanceBytes(S_INTERPOLATION_PREFIX.size());
 		addToken(TokenType::InterpolationStart, span(), sourceText().substr(st_start, st_current - st_start));
@@ -369,7 +438,7 @@ bool Lexer::skipComments () {
 		advance();
 		const TokenSpan ts_opening = span();
 		while (!isAtEnd()) {
-			if (peek() == '*' && charAt(sourceText(), st_current + 1) == '/') {
+			if (peek() == toChar(OMul) && charAt(sourceText(), st_current + 1) == toChar(ODiv)) {
 				advance();
 				advance();
 				return true;
@@ -399,7 +468,7 @@ void Lexer::number () {
 
 	if (i_radix != 10) {
 		advanceBytes(2);
-		if (peek() == '_') {
+		if (peek() == toChar(ODiv)) {
 			invalidNumericSeparator();
 		}
 		if (radixDigitLength(s_source, st_current, i_radix) == 0) {
@@ -413,7 +482,7 @@ void Lexer::number () {
 		const bool b_completeSuffix = identifierPartLength(s_source, st_current + 2) == 0;
 		const bool b_trailingFloat  = b_completeSuffix && (c_next == 'f' || c_next == 'F');
 		if (const bool b_trailingInteger = b_completeSuffix && (c_next == 'i' || c_next == 'I');
-		    decimalDigit(s_source.substr(st_current + 1)).length != 0 || b_trailingFloat || b_trailingInteger || c_next == '_') {
+		    decimalDigit(s_source.substr(st_current + 1)).length != 0 || b_trailingFloat || b_trailingInteger || c_next == toChar(OUnderscore)) {
 			advance();
 			if (i_radix != 10) {
 				invalidNumber("Base-prefixed literals cannot have a decimal point or suffix");

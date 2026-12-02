@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+interop<C> {
+    #include "flags.h"
+    static bool saved;
+}
+
+fn<bool> invert(bool value) = interop<C>("meter_invert");
+fn<int<32>> score(bool first, int<32> base, bool last) = interop<C>("meter_score");
+fn<bool> active(int<32> flags) = interop<C> { return flags & METER_ACTIVE; };
+fn<void> save(final bool value) = interop<C> { saved = value; };
+fn<bool> readSaved() = interop<C> { return saved; };
+
+pub fn<int> main() {
+    if (invert(true) || !invert(false)) return 1;
+    if (!active(256) || active(1)) return 2;
+    save(true);
+    if (!readSaved()) return 3;
+    save(false);
+    if (readSaved()) return 4;
+    if (score(true, 40, false) != 41) return 5;
+    return score(false, 40, true);
+}

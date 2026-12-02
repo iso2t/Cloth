@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: clang, x86 && (linux || win32)
+
+# RUN: mkdir -p "%t"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/flags.co" -o "%t/cloth.o"
+# RUN: %cc -c "%S/Inputs/c-interop/flags.c" -o "%t/c.o"
+# RUN: %cc "%t/cloth.o" "%t/c.o" -o "%t/flags.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/flags.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/flags.co" --c-source "%S/Inputs/c-interop/flags.c" --target-bits 32 --emit llvm-ir -o "%t/32.ll"
+# RUN: %filecheck %s --check-prefix=ABI < "%t/32.ll"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/flags.co" --c-source "%S/Inputs/c-interop/flags.c" --target-bits 64 --emit llvm-ir -o "%t/64.ll"
+# RUN: %filecheck %s --check-prefix=ABI < "%t/64.ll"
+
+# RUN: echo 'pub fn<bool> enabled(bool flag) = interop<C> { return flag; };' > "%t/scoped.co"
+# RUN: echo 'pub fn<char> readAt(string text, usize index) = text.charAt(index);' >> "%t/scoped.co"
+# RUN: %cloth --kind library --module-name Flags --src "%t/scoped.co" --c-source "%S/Inputs/c-interop/flags.c" --emit llvm-ir -o "%t/scoped.ll"
+# RUN: %filecheck %s --check-prefix=SCOPE < "%t/scoped.ll"
+
+# RUN: not %cloth --target-bits 32 --src "%S/Inputs/c-interop/flags-wrong.co" 2>&1 | %filecheck %s --check-prefix=MISMATCH
+# RUN: not %cloth --target-bits 64 --src "%S/Inputs/c-interop/flags-wrong.co" 2>&1 | %filecheck %s --check-prefix=MISMATCH
+# RUN: echo 'fn<bool> nullable(bool? value) = interop<C> { return value; };' > "%t/nullable.co"
+# RUN: not %cloth --src "%t/nullable.co" 2>&1 | %filecheck %s --check-prefix=NULLABLE
+
+# ABI-LABEL: define internal i8 @cloth.invert(i8
+# ABI: icmp ne i8 {{.*}}, 0
+# ABI-NEXT: {{.*}}call zeroext i1 @__cloth_c_binding_{{[^(]+}}(i1 {{[^,]*}}zeroext
+# ABI-NEXT: {{.*}}zext i1 {{.*}} to i8
+# ABI-DAG: call i32 @__cloth_c_binding_{{[^(]+}}(i1 {{[^,]*}}zeroext {{[^,]*}}, i32 {{[^,]*}}, i1 {{[^,]*}}zeroext
+# ABI-DAG: call zeroext i1 @meter_invert(i1 {{[^,]*}}zeroext
+# SCOPE-LABEL: define i8 @{{[^ (]+}}(i8
+# SCOPE: [[PREVIOUS:%[0-9]+]] = call i8 @cloth_rt_set_text_indexing(i8 1)
+# SCOPE: call zeroext i1 @__cloth_c_binding_
+# SCOPE: call i8 @cloth_rt_set_text_indexing(i8 [[PREVIOUS]])
+# SCOPE-NEXT: ret i8
+# SCOPE-LABEL: define {{.*}}@meter_invert(
+# SCOPE-NOT: @cloth_rt_set_text_indexing
+# SCOPE: ret i1
+# MISMATCH: flags-wrong.co:6:{{[0-9]+}}: error: {{.*}}C signature mismatch for meter_score
+# MISMATCH: flags-wrong.co:7:{{[0-9]+}}: error: {{.*}}C signature mismatch for meter_score
+# MISMATCH: flags-wrong.co:8:{{[0-9]+}}: error: {{.*}}C signature mismatch for meter_invert
+# MISMATCH: [C4041]
+# NULLABLE: [C3145]

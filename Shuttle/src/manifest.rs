@@ -21,11 +21,61 @@ pub enum Kind {
 pub type Uses = BTreeMap<String, String>;
 
 #[derive(Clone)]
+pub struct Selection {
+    pub name: String,
+    pub borrows: BTreeMap<String, String>,
+}
+
+#[derive(Clone)]
+pub struct Bindings {
+    pub name: String,
+    pub header: String,
+    pub location: String,
+    pub selected: BTreeMap<String, Selection>,
+}
+
+#[derive(Clone, Default)]
+pub struct NativeC {
+    pub include_dirs: Vec<PathBuf>,
+    pub sources: Vec<PathBuf>,
+    pub archives: Vec<PathBuf>,
+    pub bindings: Vec<Bindings>,
+}
+
+#[derive(Clone, Default)]
+pub struct Settings {
+    pub uses: Uses,
+    pub native: NativeC,
+}
+
+impl Settings {
+    pub fn include(&mut self, module: &Settings) {
+        self.uses.extend(module.uses.clone());
+        for (dest, paths) in [
+            (&mut self.native.include_dirs, &module.native.include_dirs),
+            (&mut self.native.sources, &module.native.sources),
+        ] {
+            for path in paths {
+                if !dest.contains(path) {
+                    dest.push(path.clone());
+                }
+            }
+        }
+        self.native
+            .archives
+            .extend_from_slice(&module.native.archives);
+        self.native
+            .bindings
+            .extend_from_slice(&module.native.bindings);
+    }
+}
+
+#[derive(Clone)]
 pub struct Target {
     pub kind: Kind,
     pub entry: Option<PathBuf>,
     pub module: Option<String>,
-    pub uses: Uses,
+    pub settings: Settings,
 }
 
 pub struct Dependency {
@@ -46,7 +96,7 @@ pub struct Module {
     pub name: String,
     pub location: String,
     pub api: Option<PathBuf>,
-    pub uses: Uses,
+    pub settings: Settings,
 }
 
 struct Source<'a> {
@@ -124,9 +174,134 @@ impl Source<'_> {
         node.entry(key).map(|entry| self.string(entry)).transpose()
     }
 
-    fn uses(&self, node: &KdlNode) -> Result<Uses> {
-        let mut uses = Uses::new();
+    fn native_c(&self, node: &KdlNode) -> Result<NativeC> {
+        let language = self.argument(node, &[], true)?;
+        if language != "c" {
+            return Err(self.error(
+                node.span().offset(),
+                format!("unknown native language '{language}'"),
+            ));
+        }
+        let mut native = NativeC::default();
         for child in node.iter_children() {
+            let kind = child.name().value();
+            if kind == "bindings" {
+                native.bindings.push(self.bindings(child)?);
+                continue;
+            }
+            let paths = match kind {
+                "include-dir" => &mut native.include_dirs,
+                "source" => &mut native.sources,
+                "archive" => &mut native.archives,
+                other => {
+                    return Err(self.error(
+                        child.span().offset(),
+                        format!("unknown native C node '{other}'"),
+                    ));
+                }
+            };
+            let value = self.argument(child, &[], false)?;
+            let path = self.path.parent().unwrap().join(value);
+            if kind != "archive" && paths.contains(&path) {
+                return Err(self.error(
+                    child.span().offset(),
+                    format!("duplicate native C path '{value}'"),
+                ));
+            }
+            paths.push(path);
+        }
+        Ok(native)
+    }
+
+    fn bindings(&self, node: &KdlNode) -> Result<Bindings> {
+        let offset = node.span().offset();
+        let name = self.identifier(node, self.argument(node, &["header"], true)?)?;
+        let header = self
+            .property(node, "header")?
+            .ok_or_else(|| self.error(offset, "bindings requires a header"))?;
+        if header.contains(['<', '>', '"', '\\', ':'])
+            || header.chars().any(char::is_control)
+            || Path::new(header).is_absolute()
+        {
+            return Err(self.error(
+                offset,
+                "header must be a relative C include name using forward slashes",
+            ));
+        }
+        let mut selected = BTreeMap::new();
+        let mut aliases = BTreeSet::new();
+        for child in node.iter_children() {
+            if child.name().value() != "select" {
+                return Err(self.error(child.span().offset(), "expected select in bindings"));
+            }
+            let symbol = self.argument(child, &["as"], true)?;
+            if !c_identifier(symbol) {
+                return Err(self.error(
+                    child.span().offset(),
+                    format!("invalid C identifier '{symbol}'"),
+                ));
+            }
+            let alias = match self.property(child, "as")? {
+                Some(alias) => self.identifier(child, alias)?,
+                None => symbol.to_owned(),
+            };
+            let mut borrows = BTreeMap::new();
+            let mut parameters = BTreeSet::new();
+            for pair in child.iter_children() {
+                let offset = pair.span().offset();
+                if pair.name().value() != "borrow" {
+                    return Err(self.error(offset, "expected borrow in select"));
+                }
+                let pointer = self.argument(pair, &["count"], false)?;
+                let count = self
+                    .property(pair, "count")?
+                    .ok_or_else(|| self.error(offset, "borrow requires a count parameter"))?;
+                for param in [pointer, count] {
+                    if !c_identifier(param) || !parameters.insert(param) {
+                        return Err(self.error(
+                            offset,
+                            format!("invalid or repeated C borrow parameter '{param}'"),
+                        ));
+                    }
+                }
+                borrows.insert(pointer.to_owned(), count.to_owned());
+            }
+            if selected
+                .insert(
+                    symbol.into(),
+                    Selection {
+                        name: alias.clone(),
+                        borrows,
+                    },
+                )
+                .is_some()
+                || !aliases.insert(alias.clone())
+            {
+                return Err(self.error(
+                    child.span().offset(),
+                    format!("duplicate binding selection or name '{alias}'"),
+                ));
+            }
+        }
+        Ok(Bindings {
+            name,
+            header: header.into(),
+            selected,
+            location: self.location(offset),
+        })
+    }
+
+    fn settings(&self, node: &KdlNode) -> Result<Settings> {
+        let mut uses = Uses::new();
+        let mut native = None;
+        for child in node.iter_children() {
+            if child.name().value() == "native" {
+                if native.is_some() {
+                    return Err(self.error(child.span().offset(), "duplicate native configuration"));
+                }
+                native = Some(self.native_c(child)?);
+                continue;
+            }
             if child.name().value() != "uses" {
                 return Err(self.error(
                     child.span().offset(),
@@ -148,7 +323,10 @@ impl Source<'_> {
                 return Err(self.error(child.span().offset(), format!("duplicate use of '{name}'")));
             }
         }
-        Ok(uses)
+        Ok(Settings {
+            uses,
+            native: native.unwrap_or_default(),
+        })
     }
 
     fn identifier(&self, node: &KdlNode, name: &str) -> Result<String> {
@@ -207,6 +385,14 @@ const RESERVED: &[&str] = &[
     "void",
     "while",
 ];
+
+pub fn c_identifier(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b == b'_' || b.is_ascii_alphabetic())
+        && bytes.all(|b| b == b'_' || b.is_ascii_alphanumeric())
+}
 
 pub fn identifier(name: &str) -> Result<String> {
     let mut chars = name.chars();
@@ -278,7 +464,7 @@ impl Module {
                 name: source.identifier(node, name)?,
                 location: source.location(node.span().offset()),
                 api: source.property(node, "api")?.map(PathBuf::from),
-                uses: source.uses(node)?,
+                settings: source.settings(node)?,
             })
         })
     }
@@ -408,7 +594,7 @@ impl Manifest {
             kind,
             entry,
             module,
-            uses: source.uses(node)?,
+            settings: source.settings(node)?,
         };
         if self.targets.insert(target_name.clone(), target).is_some() {
             return Err(source.error(offset, format!("duplicate target name '{target_name}'")));

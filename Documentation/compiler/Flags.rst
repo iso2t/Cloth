@@ -100,6 +100,21 @@ compiler checks every ``--extern`` source and records its native interface
 in the output. Shuttle uses this option when linking a prebuilt library.
 See `Native libraries <driver/Objects.rst#native-libraries>`_.
 
+Use ``--source-module NAME=SOURCE`` to resolve an import to a Cloth
+source file compiled with the current target. For an external library,
+``--source-module OWNER.NAME=SOURCE`` makes that import available to the
+sources of the corresponding ``--extern OWNER=API``. For example,
+``--source-module Meter.Raw=generated/meter.co`` lets Meter's sources
+write ``using Raw: status;``. Two libraries can each have a private
+``Raw``. A matching ordinary module in the same import scope produces an
+ambiguity diagnostic. Shuttle supplies these options for generated headers.
+
+With ``--src``, use ``--c-include DIR`` to add a C header search directory
+and ``--c-source FILE`` to compile a companion C source. Both options can
+be repeated. Paths on the command line are relative to the working
+directory. Source checking invokes Clang for C inputs. Native emission
+also links their bitcode. See `Calling C functions <driver/Objects.rst#calling-c-functions>`_.
+
 By default, Cloth replaces the source file's extension with ``.o``, ``.s``,
 or ``.ll`` in the same directory. For example, ``--emit llvm-ir`` on
 ``src/main.co`` writes ``src/main.ll``. Use ``-o PATH`` or ``--output PATH``

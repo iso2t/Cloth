@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+using integerBodies : *;
+
+interop<C> {
+    #include "integers.h"
+}
+
+fn<int<8>> flipI8(int<8> value) = interop<C>("flip_i8");
+fn<unsigned int<8>> flipU8(unsigned int<8> value) = interop<C>("flip_u8");
+fn<int<16>> flipI16(int<16> value) = interop<C>("flip_i16");
+fn<unsigned int<16>> flipU16(unsigned int<16> value) = interop<C>("flip_u16");
+fn<int<64>> flipI64(int<64> value) = interop<C>("flip_i64");
+fn<unsigned int<64>> flipU64(unsigned int<64> value) = interop<C>("flip_u64");
+
+pub fn<int> main() {
+    if (flipI8(passI8(-128)) != 127 || flipI8(passI8(127)) != -128) return 1;
+    if (flipU8(passU8(0)) != 255 || flipU8(passU8(255)) != 0) return 2;
+    if (flipI16(passI16(-32768)) != 32767 || flipI16(passI16(32767)) != -32768) return 3;
+    if (flipU16(passU16(0)) != 65535 || flipU16(passU16(65535)) != 0) return 4;
+    int<64> low = -9223372036854775808;
+    int<64> high = 9223372036854775807;
+    if (flipI64(offsetI64(0, 0, low)) != high || flipI64(offsetI64(0, 0, high)) != low) return 5;
+    unsigned int<64> maxWord = 18446744073709551615;
+    if (flipU64(passU64(0)) != maxWord || flipU64(passU64(maxWord)) != 0) return 6;
+    if (flipU64(passU64(0xfedcba9876543210)) != 0x0123456789abcdef) return 7;
+    if (offsetI64(-1, 65535, 4294967296) != 4294901761) return 8;
+    return 42;
+}

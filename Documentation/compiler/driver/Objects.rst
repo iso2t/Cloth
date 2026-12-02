@@ -69,6 +69,192 @@ format. Linux uses ELF and Windows uses COFF. The default width is the
 native pointer width. The choice also affects `integer size and alignment
 <../storage/Integers.rst>`_.
 
+Calling C functions
+-------------------
+
+Shuttle can generate an importable Cloth module for scalar functions,
+read-only byte buffers and constants from a C header. It uses the same C bindings and target ABI as
+the handwritten declarations below. See `Import a C header as a Cloth module
+<../../../Shuttle/README.rst#import-a-c-header-as-a-cloth-module>`_.
+
+Put a C preamble after the file's ``using`` imports and before its first
+declaration. Braces enclose ordinary C. Bind a function from the header
+with its C name, then call it by its Cloth name.
+
+.. code-block:: text
+
+   interop<C> {
+       #include "add.h"
+   }
+   fn<int<32>> addOne(int<32> n) = interop<C>("add_one");
+   pub fn<int> main() = addOne(41);
+
+For a header declaring ``int add_one(int n);`` and an ``add.c`` defining
+it as ``return n + 1;``, the resulting program exits with 42. Build and
+link the example from the directory containing those three files.
+
+.. code-block:: sh
+
+   cloth --kind executable --src main.co --c-source add.c -o main.o
+   cc main.o -o answer
+
+A binding is a top-level function with required parameters. Parameters
+and results accept ``int<N>`` and ``unsigned int<N>`` for widths of 8,
+16, 32 or 64 bits. These match the target's ``intN_t`` and ``uintN_t``
+types from ``<stdint.h>``. For example, a header declaration of
+``uint16_t read_sample(int8_t channel);`` binds as follows.
+
+.. code-block:: text
+
+   fn<unsigned int<16>> sample(int<8> channel) = interop<C>("read_sample");
+
+Clang checks the underlying C type of each typedef. On x86-64, the GNU
+toolchains use ``long`` for ``int64_t`` on Linux and ``long long`` on Windows.
+Plain C ``char`` is a distinct type from both ``signed char`` and
+``unsigned char``.
+
+Cloth ``usize`` matches C ``size_t`` for parameters and results. Its width
+follows the target selected by ``--target-bits``. For example, a header
+declaring ``size_t meter_advance_count(size_t start, unsigned int step);``
+can supply a named binding. If the header also declares
+``const char *meter_label(void);``, a braced body can measure that C string
+and return its ending byte offset to Cloth.
+
+.. code-block:: text
+
+   interop<C> {
+       #include "meter.h"
+       #include <string.h>
+   }
+   fn<usize> advance(usize start, unsigned int<32> step) = interop<C>("meter_advance_count");
+   fn<usize> labelEnd(usize start) = interop<C> { return start + strlen(meter_label()); };
+
+C typedefs of ``size_t`` work in the same binding. When a header spells out
+the integer type, it must match the target's typedef. For example, on x86-64
+the GNU toolchains use ``unsigned long`` on Linux and ``unsigned long long``
+on Windows.
+
+Cloth ``float`` and ``float<32>`` match C ``float``. Cloth ``float<64>``
+matches C ``double``. Clang checks that the target provides binary32 or
+binary64 for each width the binding uses. For example, ``<math.h>`` exposes
+a function at each precision for stepping to the next representable value.
+
+.. code-block:: text
+
+   interop<C> {
+       #include <math.h>
+   }
+   fn<float> nextSample(float value, float toward) = interop<C>("nextafterf");
+   fn<float<64>> nextReading(float<64> value, float<64> toward) = interop<C>("nextafter");
+
+Starting at 1.0 and stepping toward 2.0 moves farther in single precision.
+Link the math library after the object with ``cc main.o -lm -o answer``.
+For a comparison that needs double precision, give the expected Cloth value
+a type, for example ``float<64> expected = 16777217.0;``.
+
+Cloth ``bool`` matches C ``_Bool``, including ``bool`` from ``<stdbool.h>``.
+Use ``fn<void>`` for a function returning C ``void``. A zero-argument C
+function needs a prototype such as ``int status(void);``. The C name can
+also name a ``static inline`` function defined in the header.
+
+To wrap a macro, give the Cloth function a C body. Suppose ``meter.h``
+defines ``METER_READY`` as ``0x100``. The function below converts the set
+bit to ``true``, and the program exits with 42.
+
+.. code-block:: text
+
+   interop<C> {
+       #include "meter.h"
+   }
+   fn<bool> ready(int<32> flags) = interop<C> {
+       return flags & METER_READY;
+   };
+   pub fn<int> main() = if (ready(256)) 42 else 1;
+
+Named bindings must match the header's prototype. To expose a C predicate
+declared as ``int meter_ready(void);`` as a Cloth ``bool``, use a C body
+such as ``fn<bool> ready() = interop<C> { return meter_ready() != 0; };``.
+
+The body uses C statements and ``return``. The closing ``};`` ends the
+equals-bodied Cloth declaration. Use the Cloth parameter names directly
+in C. Each must be a C identifier that keeps its spelling after preprocessing.
+A ``final`` parameter is ``const`` inside C. Bodies in a Cloth file share
+its preamble and are processed in declaration order. Clang checks every
+binding and body, including unused functions. Errors inside a body point
+to the original Cloth file.
+
+Cloth matches braces before C preprocessing. Keep the block balanced as
+written. A header can hold C code whose braces depend on macro expansion.
+Quoted includes search beside the Cloth source, then the directories
+passed with ``--c-include``. Provide one
+``--c-source`` per companion translation unit. Use the same header in the
+C implementation so its compiler also checks the definition.
+
+Clang defaults to ``clang`` on the executable search path. Set
+``CLOTH_CLANG`` to the Clang executable from the same LLVM release as Cloth
+when using another installation. Cloth passes its selected target to Clang
+and includes the compiled C in object, assembly and IR output. A prebuilt
+library carries the C implementation in its object. Its consumers use the
+public Cloth API. For manifest examples, see
+`C sources and headers in Shuttle <../../../Shuttle/README.rst#c-sources-and-headers>`_.
+
+When a vendor supplies a static library, pass it after the objects that
+call it, for example ``cc main.o libmeter.a -o answer``. A Shuttle module
+can declare the archive once for every consumer, including prebuilt
+consumers. See `Link a static C library <../../../Shuttle/README.rst#link-a-static-c-library>`_.
+
+Passing a read-only byte buffer
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Declare a C binding parameter as ``final unsigned int<8>[]`` to pass the
+bytes of an array and their length together. For example, given this
+C prototype, Cloth supplies the first two C arguments from ``data``.
+
+.. code-block:: c
+
+   unsigned int meter_checksum(const unsigned char *data, size_t length, unsigned int seed);
+
+.. code-block:: text
+
+   interop<C> {
+       #include "bytes.h"
+   }
+   fn<unsigned int<32>> checksum(final unsigned int<8>[] data, unsigned int<32> seed) = interop<C>("meter_checksum");
+
+   pub fn<int> main() {
+       unsigned int<8>[] data = [0, 255, 7];
+       return if (checksum(data, 2) == 826) 42 else 1;
+   }
+
+The C pointer designates ``length`` readable bytes, including any embedded
+zeros. An empty array supplies ``(NULL, 0)``, including an array with reserved
+capacity. The binding author promises that C accepts this empty case, reads
+within the supplied length, and uses the address only until the call returns.
+Clang checks the pointer and count types and diagnoses a declared non-null
+requirement on a named binding. The C implementation is responsible for
+honoring the lifetime and read-only contract.
+
+Cloth evaluates arguments once in written order. It takes an independent
+array snapshot at the point the argument is evaluated. A later argument
+can overwrite cells, reserve space, clear the array or replace it. C sees
+the earlier contents and their matching length. Passing the same array
+twice takes a snapshot at each argument position. A fixed byte array can
+also be passed to this parameter through the usual array conversion.
+See the `executable checksum and argument-order example
+<../../../Tests/Compiler/Driver/Inputs/c-interop/bytes.co>`_ and its
+`C reference caller <../../../Tests/Compiler/Driver/Inputs/c-interop/bytes-reference.c>`_.
+
+In a braced C body the parameter has two read-only fields, ``data`` and
+``size``. For a synchronous API that requires a valid address even for
+zero bytes, adapt the empty case inside that body.
+
+.. code-block:: text
+
+   fn<unsigned int<32>> checksumNonNull(final unsigned int<8>[] bytes) = interop<C> {
+       static const unsigned char empty = 0;
+       return vendor_checksum(bytes.size ? bytes.data : &empty, bytes.size);
+   };
+
 Native libraries
 ----------------
 
@@ -98,7 +284,9 @@ records when linking a prebuilt, including calls made inside that object
 to another library.
 
 Native library parameters accept integers, floats, booleans, characters,
-strings, and their nullable forms. A function can return any of these types
+strings, and their nullable forms. A library can also export a function
+taking ``final unsigned int<8>[]`` as a read-only byte input.
+A function can return a scalar or string described above, its nullable form,
 or a struct whose fields are integers, floats, booleans, or characters.
 Both the struct and its scalar fields can be nullable. Multiple results
 can include a struct, and a function can also return ``void``.

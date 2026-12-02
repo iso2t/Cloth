@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+interop<C> {
+    #include "floats.h"
+    long double extended(void);
+    float loose();
+    double variadic(float value, ...);
+}
+
+fn<float<64>> wrongResult(float value) = interop<C>("meter_negate_sample");
+fn<float<64>> wrongParameter(float value) = interop<C>("meter_negate_reading");
+fn<float<64>> wrongExtended() = interop<C>("extended");
+fn<float> missingPrototype(float value) = interop<C>("loose");
+fn<float<64>> variadicCall(float value) = interop<C>("variadic");
+fn<float> wrongInteger(int<32> value) = interop<C>("meter_negate_sample");

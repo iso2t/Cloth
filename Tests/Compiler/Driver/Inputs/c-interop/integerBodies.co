@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+pub fn<int<8>> passI8(int<8> value) = interop<C> { return value; };
+pub fn<unsigned int<8>> passU8(unsigned int<8> value) = interop<C> { return value; };
+pub fn<int<16>> passI16(int<16> value) = interop<C> { return value; };
+pub fn<unsigned int<16>> passU16(unsigned int<16> value) = interop<C> { return value; };
+pub fn<unsigned int<64>> passU64(unsigned int<64> value) = interop<C> { return value; };
+pub fn<int<64>> offsetI64(int<8> step, unsigned int<16> count, int<64> value) = interop<C> {
+    return value + step * count;
+};

@@ -120,6 +120,13 @@ CompilerOptions::CompilerOptions (const int argc, const char *const argv[]) {
 	}
 	if (modules.recordExternInterfaces && (!p_sourcePath || i_lexer))
 		throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidCompilationRequest, "--record-extern-interfaces requires a checked --src PATH");
+	for (const auto &[owner, imports] : modules.sourceImports) {
+		if (!p_sourcePath || i_lexer || (!owner.empty() && !modules.imports.contains(owner)))
+			throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidCompilationRequest,
+			                           "--source-module requires a checked source and a declared --extern for a qualified owner");
+	}
+	if ((!cInputs.sources.empty() || !cInputs.includeDirectories.empty()) && (action == DriverAction::PrintTarget || i_lexer))
+		throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidCompilationRequest, "C inputs require a checked --src PATH");
 	if (!modules.name.empty()) {
 		if (kind != ProgramKind::Library)
 			throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidCompilationRequest, "--module-name is only valid for library builds");
@@ -189,6 +196,27 @@ void CompilerOptions::buildDefaults () {
 			                  throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidCompilationRequest,
 			                                             std::format("Duplicate --extern module name '{}'", name));
 	                  } } });
+	addFlag({ .s_flag   = "--source-module",
+	          .s_help   = "Bind an import to a source compiled with its owner.",
+	          .v_action = CompilerFlag::Value{
+	                  .s_description = "[OWNER.]NAME=SOURCE", .f_func = [this] (std::string_view binding) {
+		                  const auto equal = binding.find('=');
+		                  if (equal == binding.npos || !equal || equal + 1 == binding.size())
+			                  throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidOptionValue, "--source-module requires [OWNER.]NAME=SOURCE");
+		                  auto        name = binding.substr(0, equal);
+		                  std::string owner;
+		                  if (const auto dot = name.find('.'); dot != name.npos) {
+			                  owner = moduleName(name.substr(0, dot), "--source-module");
+			                  name.remove_prefix(dot + 1);
+		                  }
+		                  const auto path = binding.substr(equal + 1);
+		                  const auto [existing, inserted] =
+		                          modules.sourceImports[owner].emplace(moduleName(name, "--source-module"), std::u8string(path.begin(), path.end()));
+		                  if (!inserted)
+			                  throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidCompilationRequest,
+			                                             std::format("Duplicate source module '{}' at '{}' and '{}'", binding.substr(0, equal),
+			                                                         pathUtf8(existing->second), path));
+	                  } } });
 	addFlag({ .s_flag   = "--kind",
 	          .s_help   = "Select the program kind (library by default).",
 	          .v_action = CompilerFlag::Value{ .s_description = "library or executable", .f_func = [this] (const std::string_view kindName) {
@@ -215,6 +243,16 @@ void CompilerOptions::buildDefaults () {
 	          .s_help   = "Set the standard library source directory.",
 	          .v_action = CompilerFlag::Value{ .s_description = "a directory", .f_func = [this] (const std::string_view path) {
 		                                          standardLibraryRoot = std::u8string(path.begin(), path.end());
+	                                          } } });
+	addFlag({ .s_flag   = "--c-include",
+	          .s_help   = "Add a C header search directory.",
+	          .v_action = CompilerFlag::Value{ .s_description = "a directory", .f_func = [this] (std::string_view path) {
+		                                          cInputs.includeDirectories.emplace_back(std::u8string(path.begin(), path.end()));
+	                                          } } });
+	addFlag({ .s_flag   = "--c-source",
+	          .s_help   = "Compile a companion C source into this object.",
+	          .v_action = CompilerFlag::Value{ .s_description = "a file path", .f_func = [this] (std::string_view path) {
+		                                          cInputs.sources.emplace_back(std::u8string(path.begin(), path.end()));
 	                                          } } });
 	addFlag({ .s_flag = "-l", .s_help = "Scan tokens and exit silently.", .v_action = [this] { i_lexer = 1; } });
 	addFlag({ .s_flag = "-L", .s_help = "Print the token table and exit.", .v_action = [this] { i_lexer = 2; } });

@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: clang, x86 && (linux || win32)
+
+# RUN: mkdir -p "%t"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/main.co" --c-source "%S/Inputs/c-interop/add.c"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/main.co" --c-source "%S/Inputs/c-interop/add.c" --emit llvm-ir -o "%t/main.ll"
+# RUN: %filecheck %s --check-prefix=IR < "%t/main.ll"
+# RUN: %llvm_as "%t/main.ll" -o "%t/main.bc"
+# RUN: %llc -relocation-model=pic -filetype=obj "%t/main.bc" -o "%t/from-ir.o"
+# RUN: %cc "%t/from-ir.o" -o "%t/from-ir.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/from-ir.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/main.co" --c-source "%S/Inputs/c-interop/add.c" --emit assembly -o "%t/main.s"
+# RUN: %llvm_mc --filetype=obj "%t/main.s" -o "%t/from-asm.o"
+# RUN: %cc "%t/from-asm.o" -o "%t/from-asm.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/from-asm.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/main.co" --target-bits 32 --c-source "%S/Inputs/c-interop/add.c" -o "%t/main32.o"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/main.co" --target-bits 64 --c-source "%S/Inputs/c-interop/add.c" -o "%t/main64.o"
+# RUN: not %cloth --kind executable --src "%S/Inputs/c-interop/wrong.co" 2>&1 | %filecheck %s --check-prefix=MISMATCH
+# RUN: echo previous > "%t/keep.o"
+# RUN: not %cloth --kind executable --src "%S/Inputs/c-interop/wrong.co" -o "%t/keep.o"
+# RUN: %filecheck %s --check-prefix=KEPT < "%t/keep.o"
+
+# RUN: echo "interop<C> { int loose(); }" > "%t/old.co"
+# RUN: echo 'fn<int<32>> loose(int<32> n) = interop<C>("loose");' >> "%t/old.co"
+# RUN: not %cloth --src "%t/old.co" 2>&1 | %filecheck %s --check-prefix=PROTOTYPE
+# RUN: echo "interop<C> {" > "%t/missing.co"
+# RUN: echo '#include "cloth_header_missing.h"' >> "%t/missing.co"
+# RUN: echo "}" >> "%t/missing.co"
+# RUN: not %cloth --src "%t/missing.co" 2>&1 | %filecheck %s --check-prefix=HEADER
+# RUN: echo 'fn<int<24>> sample() = interop<C>("sample");' > "%t/type.co"
+# RUN: not %cloth --src "%t/type.co" 2>&1 | %filecheck %s --check-prefix=TYPE
+# RUN: echo 'fn<T> id<T>(T n) = interop<C>("id");' > "%t/generic.co"
+# RUN: not %cloth --src "%t/generic.co" 2>&1 | %filecheck %s --check-prefix=GENERIC
+# RUN: echo "interop<C> { /* } */" > "%t/open.co"
+# RUN: not %cloth --src "%t/open.co" 2>&1 | %filecheck %s --check-prefix=BRACE
+# RUN: not env CLOTH_CLANG=cloth-test-missing-clang %cloth --kind executable --src "%S/Inputs/c-interop/main.co" 2>&1 | %filecheck %s --check-prefix=TOOL
+# RUN: echo "pub fn<int> main() = 1;" > "%t/plain.co"
+# RUN: env CLOTH_CLANG=cloth-test-missing-clang %cloth --kind executable --src "%t/plain.co" -o "%t/plain.o"
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/main.co" -o "%t/unresolved.o"
+# RUN: not %cc "%t/unresolved.o" -o "%t/unresolved.exe" 2>&1 | %filecheck %s --check-prefix=UNRESOLVED
+# RUN: not %cloth --kind executable --src "%S/Inputs/c-interop/main.co" --c-source "%S/Inputs/c-interop/add.c" --c-source "%S/Inputs/c-interop/add.c" -o "%t/keep.o" 2>&1 | %filecheck %s --check-prefix=DUPLICATE
+# RUN: %filecheck %s --check-prefix=KEPT < "%t/keep.o"
+
+# IR-DAG: define internal {{.*}}@__cloth_c_binding_
+# IR-DAG: define {{.*}}@add_one(
+# MISMATCH: wrong.co:5:
+# MISMATCH-SAME: C signature mismatch for add_one
+# MISMATCH: [C4041]
+# KEPT: previous
+# TOOL: [C4041]
+# TOOL-SAME: Could not run C compiler 'cloth-test-missing-clang'
+# UNRESOLVED: add_one
+# DUPLICATE: [C4041]
+# DUPLICATE: add_one
+# PROTOTYPE: old.co:2:
+# PROTOTYPE-SAME: C signature mismatch for loose
+# HEADER: missing.co:2:
+# HEADER-SAME: cloth_header_missing.h
+# TYPE: [C3145]
+# GENERIC: [C3145]
+# BRACE: [C1014]

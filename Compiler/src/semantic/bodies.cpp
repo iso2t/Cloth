@@ -369,6 +369,31 @@ void BodyChecker::checkBody (const FunctionBody &body) {
 		}
 	} else if (const ExpressionBody *bodyExpr = std::get_if<ExpressionBody>(&body.value)) {
 		checkReturn(*bodyExpr->expression);
+	} else if (const auto *binding = std::get_if<CInteropBody>(&body.value)) {
+		if (const auto name = binding->symbolName()) {
+			constexpr std::string_view letters = "_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+			if (name->empty() || letters.find(name->front()) == letters.npos ||
+			    name->find_first_not_of("_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != name->npos)
+				fail(Code::InvalidCBinding, binding->implementation.getSpan(), "Expected a C function identifier");
+		}
+		const auto &parameters = callable(context)->parameters;
+		if (typeParameters(context) || std::ranges::any_of(parameters, [] (const auto &p) { return p.defaultValue != nullptr; }))
+			fail(Code::InvalidCBinding, context.name.getSpan(), "A C binding requires a concrete function with required parameters");
+		const auto supported = [] (const ResolvedType &type) {
+			if (type.parameter) return false;
+			if (type.floating()) return type.width == 32 || type.width == 64;
+			const bool fixedWidth = type.width == 8 || type.width == 16 || type.width == 32 || type.width == 64;
+			return type == ResolvedType(KBoolean) || type == ResolvedType(KUsize) || (fixedWidth && type.integer());
+		};
+		for (std::size_t i = 0; i < parameters.size(); ++i) {
+			const auto &type = di_signature.parameters[i];
+			if (supported(type)) continue;
+			if (!type.byteBuffer() || parameters[i].isMutable())
+				fail(Code::InvalidCBinding, parameters[i].span,
+				     "C parameters require a supported scalar or a read-only byte buffer declared 'final unsigned int<8>[]'");
+		}
+		if (returns.size() > 1 || !std::ranges::all_of(returns, supported))
+			fail(Code::InvalidCBinding, context.name.getSpan(), "A C binding returns one supported scalar or void");
 	}
 }
 

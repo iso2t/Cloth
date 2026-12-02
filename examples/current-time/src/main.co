@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Console : eprintln, println;
+
+interop<C> {
+    #include <time.h>
+}
+
+fn<int<64>> unixSeconds() = interop<C> { return time(NULL); };
+
+fn<string> twoDigits(int<64> n) = if (n < 10) #"0{n}" else n::str;
+
+pub fn<int> main() {
+    int<64> now := unixSeconds();
+    if (now == -1) {
+        eprintln("Could not read the system clock.");
+        return 1;
+    }
+
+    int<64> secondsToday = now % 86400;
+    if (secondsToday < 0) secondsToday += 86400;
+    def hours := secondsToday / 3600;
+    def minutes := secondsToday / 60 % 60;
+    def seconds := secondsToday % 60;
+    println(#"{twoDigits(hours)}:{twoDigits(minutes)}:{twoDigits(seconds)} UTC");
+    return 0;
+}

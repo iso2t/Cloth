@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+interop<C> {
+    #include "add.h"
+}
+fn<int<32>> wrong(unsigned int<32> n) = interop<C>("add_one");
+pub fn<int> main() = 0;

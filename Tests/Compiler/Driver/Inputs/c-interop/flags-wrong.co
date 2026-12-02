@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+interop<C> {
+    #include "flags.h"
+}
+
+fn<bool> wrongResult(bool first, int<32> base, bool last) = interop<C>("meter_score");
+fn<int<32>> wrongParameter(bool first, bool base, bool last) = interop<C>("meter_score");
+fn<bool> wrongInteger(int<32> value) = interop<C>("meter_invert");

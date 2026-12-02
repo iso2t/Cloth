@@ -53,6 +53,7 @@ class CompilerOptions {
 	std::filesystem::path                standardLibraryRoot;
 	ProgramKind                          kind = ProgramKind::Library;
 	NativeModules                        modules;
+	backend::CInputs                     cInputs;
 	DriverAction                         action = DriverAction::Compile;
 
 	[[nodiscard]] int getLexerFlag () const {

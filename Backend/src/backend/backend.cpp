@@ -6,6 +6,7 @@
 #include <backend/array_lifetimes.hpp>
 #include <backend/backend.hpp>
 #include <backend/builtin_lowering.hpp>
+#include <backend/c_interop.hpp>
 #include <backend/class_objects.hpp>
 #include <backend/function_abi.hpp>
 #include <backend/growable_array.hpp>
@@ -3388,6 +3389,14 @@ void FunctionLowering::lowerFunction (const detail::FunctionBodyToEmit &body) {
 	// Native helpers read the incoming operands directly.
 	if (di_function.intrinsic && !body.defaultParameter) return lowerLibraryIntrinsic(*di_function.intrinsic, function);
 	const auto       &signature = *std::get<const cloth::CallableSignature *>(body.symbol->declaration);
+	if (const auto *implementation = signature.executableBody(); implementation && std::holds_alternative<cloth::CInteropBody>(implementation->value)) {
+		if (!mf_functions.program.cInteropUnits.contains(di_function.file))
+			throw cde::ClothDiagnostic(Code::InvalidCBinding, "This C binding must be called through its provider's public function",
+			                           { { .span = body.symbol->name.getSpan(), .text = "C binding in another native module" } });
+		// Keep a valid definition until Clang supplies the target ABI for this call.
+		LLVMBuildUnreachable(ir_builder);
+		return;
+	}
 	const auto       *primary   = dynamic_cast<const cloth::PrimaryConstructorDeclaration *>(&signature);
 	const std::size_t st_count  = body.defaultParameter.value_or(signature.parameters.size());
 	for (std::size_t st_index = 0; st_index < st_count; ++st_index) {
@@ -3429,7 +3438,7 @@ void FunctionLowering::lowerBody (const cloth::FunctionBody &body) {
 	                           { { .span = body.getSpan(), .text = "unsupported function body" } });
 }
 
-void lowerProgram (const cloth::CheckedProgram &program, LLVMModuleRef module) {
+void lowerProgram (const cloth::CheckedProgram &program, LLVMModuleRef module, const CInputs &inputs) {
 	if (!program.entryPoint && !program.nativeModules.contains(0)) {
 		throw cde::ClothDiagnostic(Code::InvalidCompilationRequest, "LLVM lowering requires a checked executable or a named library");
 	}
@@ -3453,7 +3462,10 @@ void lowerProgram (const cloth::CheckedProgram &program, LLVMModuleRef module) {
 		mf_functions.dispatch.resolve(mf_functions);
 	} while (st_index < mf_functions.pending.size());
 	mf_functions.dispatch.finish();
-	mf_functions.scopeTextIndexing(ir_builder.get());
+	// Only Cloth entry points own a text-indexing scope. Wrap their returns after C bodies have been filled in.
+	const auto entries = mf_functions.textIndexingEntries();
+	detail::compileCInterop(program, inputs, LLVMGetTarget(module), &mf_functions);
+	mf_functions.scopeTextIndexing(ir_builder.get(), entries);
 }
 
 void checkLLVMResult (LLVMBool failed, char *message, Code code, const char *operation) {
@@ -3528,12 +3540,12 @@ void configureModule (LLVMModuleRef module, LLVMTargetMachineRef machine, const 
 
 }
 
-LoweredModule::LoweredModule (const cloth::CheckedProgram &program, std::string_view targetTriple) :
+LoweredModule::LoweredModule (const cloth::CheckedProgram &program, std::string_view targetTriple, const CInputs &inputs) :
         ctx_context(LLVMContextCreate(), LLVMContextDispose),
         tm_machine(createTargetMachine(targetTriple, program.layout.sizeBits)),
         mod_module(LLVMModuleCreateWithNameInContext("cloth", ctx_context.get()), LLVMDisposeModule) {
 	configureModule(mod_module.get(), tm_machine.get(), program.layout);
-	lowerProgram(program, mod_module.get());
+	lowerProgram(program, mod_module.get(), inputs);
 }
 
 LLVMModuleRef LoweredModule::get () const {
@@ -3569,8 +3581,8 @@ std::vector<std::byte> LoweredModule::emit (const EmitKind kind) const {
 	return { p_bytes, p_bytes + LLVMGetBufferSize(buffer.get()) };
 }
 
-std::vector<std::byte> emit (const cloth::CheckedProgram &program, EmitKind kind, std::string_view targetTriple) {
-	return LoweredModule(program, targetTriple).emit(kind);
+std::vector<std::byte> emit (const cloth::CheckedProgram &program, EmitKind kind, std::string_view targetTriple, const CInputs &inputs) {
+	return LoweredModule(program, targetTriple, inputs).emit(kind);
 }
 
 std::vector<std::byte> emitObject (const cloth::CheckedProgram &program, std::string_view targetTriple) {

@@ -169,7 +169,166 @@ restores the previous executables and library objects and removes any
 outputs the failed build added. If the filesystem prevents a restore,
 Shuttle reports the affected path and keeps the backups for recovery.
 Concurrent builds use ``.shuttle.lock`` in the output directory to publish
-one at a time.
+one at a time. If a process stops during publication, the next Shuttle
+build or prebuilt reader for that target restores the previous set before
+using it.
+
+C sources and headers
+---------------------
+
+A target or included module that owns a C binding can declare its C
+inputs. Paths resolve from the ``build.k`` or ``module.k`` that declares
+them. For example, this target builds ``vendor/add.c`` and makes
+``vendor/include/add.h`` available as ``#include "add.h"``.
+
+.. code-block:: text
+
+   project "answer" {
+       target "executable" entry="src/main.co" {
+           native "c" {
+               include-dir "vendor/include"
+               source "vendor/add.c"
+           }
+       }
+   }
+
+``shuttle run`` builds and runs the target. Each source is compiled once
+for its owner. A prebuilt consumer needs the provider's Cloth API and
+object. The provider's C headers, sources and Clang are needed when
+rebuilding that provider. See the `Cloth binding example
+<../Documentation/compiler/driver/Objects.rst#calling-c-functions>`_.
+
+Import a C header as a Cloth module
+----------------------------------
+
+Add ``bindings`` to a target's or included module's ``native "c"`` block.
+For example, this ``build.k`` publishes a library named ``MeterRaw``
+directly from ``vendor headers/meter.h``.
+
+.. code-block:: text
+
+   project "meter" {
+       target "library" module="MeterRaw" {
+           native "c" {
+               include-dir "vendor headers"
+               bindings "MeterRaw" header="meter.h" {
+                   select "meter_status"
+                   select "METER_COUNT" as="count"
+               }
+           }
+       }
+   }
+
+Given the following header, a consumer that declares ``uses "MeterRaw"``
+can call the generated functions with an ordinary Cloth import.
+
+.. code-block:: c
+
+   #include <stddef.h>
+   typedef size_t meter_size;
+   #define METER_COUNT ((meter_size)2)
+   static inline int meter_status(meter_size n) { return (int)(40 + n); }
+
+.. code-block:: text
+
+   using MeterRaw: meter_status, count;
+   pub fn<int> main() = meter_status(count()) -> int;
+
+``shuttle run`` in the consumer returns 42. For a function defined outside
+the header, declare its companion ``source`` or ``archive`` in the provider.
+To use a generated module privately, give it a name of its own and import
+it from the target's handwritten Cloth sources.
+
+Each ``select`` names a C declaration in the header or its includes.
+``as`` gives it a Cloth name, including when the C name is a Cloth keyword.
+With no selections, Shuttle considers declarations written in the named
+header. It reads transitive includes to resolve types. Functions need a
+fixed C prototype using the supported scalar types or declared byte buffers. Typedefs are resolved
+in signatures, including aliases of ``size_t``. Scalar object-like macros
+and C enumerators become typed, zero-argument functions. Shuttle reports
+skipped declarations at the header location. Selecting an unsupported item
+fails the build. Wrap a function-like macro in a handwritten C body when
+its argument evaluation needs C semantics.
+
+To bind a C function that consumes bytes synchronously, name its pointer
+and count in the selection. For example, for ``meter_checksum(const unsigned
+char *data, size_t length, unsigned int seed)``, use the following selection
+inside the header's ``bindings`` block.
+
+.. code-block:: text
+
+   select "meter_checksum" as="checksum" {
+       borrow "data" count="length"
+   }
+
+Cloth callers write ``checksum(bytes, 2)``. Shuttle emits a single
+``final unsigned int<8>[] data`` parameter for the adjacent C pointer and
+count, followed by ``seed``. The pointer must point to read-only bytes, and
+the count must match the target's ``size_t``. Repeat ``borrow`` for a second
+pair in the same function. Each declaration promises that C accepts
+``(NULL, 0)`` for empty input and finishes using the bytes within the call.
+Check the vendor's contract before making that promise. See
+`Passing a read-only byte buffer
+<../Documentation/compiler/driver/Objects.rst#passing-a-read-only-byte-buffer>`_.
+
+Generation uses the provider's ``CLOTH_CLANG``, target and ordered include
+directories. Install the matching libclang shared library. If several LLVM
+installations are present, set ``LIBCLANG_PATH`` to the directory containing
+its ``libclang.dll`` or ``libclang.so``. Shuttle reads the headers again on
+each source build and publishes the generated source alongside the target
+as ``<target>.<module>.co``. For a prebuilt MeterRaw provider, distribute
+``meter.MeterRaw.co`` with ``meter.o`` in the provider's target-triple
+directory. A consumer can then check the published API and run without the
+private headers, Clang or libclang.
+
+Link a static C library
+-----------------------
+
+Declare a vendor archive in the target or module that calls it. For
+example, if ``meter.h`` declares ``int reading(void);`` and ``libmeter.a``
+defines the function, the provider can use this ``Meter/module.k``.
+
+.. code-block:: text
+
+   module "Meter" api="src/api.co" {
+       native "c" {
+           include-dir "vendor/include"
+           archive "vendor/libmeter.a"
+       }
+   }
+
+In ``Meter/src/api.co``, expose the function under its Cloth name.
+
+.. code-block:: text
+
+   interop<C> {
+       #include "meter.h"
+   }
+   pub fn<int> reading() = interop<C>("reading");
+
+An executable or another library declares ``uses "Meter"``. Shuttle follows
+the dependency chain to the final link. It passes every Cloth object
+first, then the executable's archives, then each provider's archives
+before those of its dependencies. Within one owner, target entries come
+before included-module entries. List archives in linker order. If ``liba.a``
+calls into ``libb.a``, list ``liba.a`` first. An archive can be repeated
+when a circular native dependency requires a second pass.
+
+Use a regular static archive of relocatable native objects for the
+selected target. For example, from the vendor directory run
+``cc -c meter.c -o meter.o`` and ``ar rcs libmeter.a meter.o`` with
+the target toolchain. Shuttle checks the members' object format and
+architecture and stages the checked bytes for the linker. A missing
+archive or incompatible member identifies the owner and archive path.
+
+To distribute Meter prebuilt, ship its manifests, Cloth API and imported
+Cloth sources, the target-specific library object, and the vendor archive
+at the path declared in ``module.k``. Paths are relative to the manifest
+that declares them. Keep generic Cloth bodies available for specialization
+in the consumer. Put C access used by a public generic behind an exported
+concrete function so each specialization calls into the provider object.
+The provider needs its private C headers and companion sources when it
+rebuilds that object.
 
 Use a library from another project
 ----------------------------------
