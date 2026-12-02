@@ -127,9 +127,9 @@ TEST (ParserSemicolons, PublicBlocksKeepChildSpansAndDeclarationBoundaries) {
 			EXPECT_EQ(error.getSourceLabels().front().span.toString(), span);
 		}
 	}
-	for (const char *input :
-	     { "fn f() { pub {} }", "typedef<class> C { mt f() { pub {} } }", "pub {};", "typedef<struct> S { pub { int x; } }",
-	       "typedef<enum> E { pub { One; } }", "typedef<state<void>> S for C { pub {} }" }) {
+	for (const char *input : { "fn f() { pub {} }", "typedef<class> C { mt f() { pub {} } }", "pub {};", "typedef<struct> S { pub { int x } }",
+	                           "typedef<struct> S { pub { int x, } }", "typedef<struct> S { pub { mt f() {} } int x; }", "typedef<enum> E { pub { One; } }",
+	                           "typedef<state<void>> S for C { pub {} }" }) {
 		SCOPED_TRACE(input);
 		EXPECT_THROW(parseSource(input), cde::SyntaxException);
 	}

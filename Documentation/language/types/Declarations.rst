@@ -15,13 +15,19 @@ Structs
 A positional literal such as ``{true, {true, 42}}`` initializes fields
 in declaration order. Each initializer is evaluated once. If one returns
 from the function, later fields are skipped. Copying a struct copies
-its nested struct fields as well. Separate consecutive fields with commas
-and end the last field with a semicolon, including before the closing brace.
+its nested struct fields as well. Declare fields before methods and operators.
+Each field list ends with a semicolon and can contain several fields
+separated by commas. Wrap a list in ``pub { ... }`` to make every field
+in it public.
 
 .. code-block:: text
 
-   typedef<struct> Inner { pub bool ready, pub int<12> value; }
-   typedef<struct> Sample { pub bool tagged, pub Inner inner; }
+   typedef<struct> Inner {
+       pub { bool ready, int<12> value; }
+   }
+   typedef<struct> Sample {
+       pub { bool tagged, Inner inner; }
+   }
 
    pub fn<int> main() {
        Sample sample = {true, {true, 42}};

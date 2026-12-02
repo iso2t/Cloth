@@ -24,12 +24,9 @@ class StructParser {
     private:
 	Parser &p_parser;
 
-	std::vector<StructFieldDeclaration> parseFields () const;
-	std::vector<MethodDeclaration>      parseMembers (std::vector<TypeDeclarationPtr> *nestedTypes) const;
-	void                                rejectFunction () const;
-	int                                 memberOffset () const;
-	bool                                atMember () const;
-	bool                                atEnd () const;
+	std::optional<Token> parseMemberVisibility () const;
+	void parseFields (std::vector<StructFieldDeclaration> &fields, std::optional<Token> visibility, const PublicBlockOrigin &publicBlock) const;
+	MethodDeclaration parseMethod (std::optional<Token> visibility, bool allowIntrinsic) const;
 };
 
 }

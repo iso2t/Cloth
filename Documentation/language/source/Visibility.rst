@@ -24,9 +24,10 @@ over members and file-level names.
 Public declaration blocks
 -------------------------
 
-At file scope or inside a class or interface, write ``pub { ... }`` to
-make each direct declaration public. You can mix blocks with individual
-modifiers in the same file.
+At file scope or inside a struct, class, or interface, write ``pub { ... }``
+to make each direct declaration public. You can mix blocks with individual
+modifiers in the same file. For grouped fields, see the
+`struct example <../types/Declarations.rst#structs>`_.
 
 .. code-block:: text
 

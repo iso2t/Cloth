@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-typedef<struct> Inner { pub bool ready, pub int<12> value; }
-typedef<struct> Sample { pub bool tagged, pub Inner inner; }
+typedef<struct> Inner {
+    pub { bool ready, int<12> value; }
+}
+typedef<struct> Sample {
+    pub { bool tagged, Inner inner; }
+}
 
 pub fn<int> main() {
     Sample sample = {true, {true, 42}};

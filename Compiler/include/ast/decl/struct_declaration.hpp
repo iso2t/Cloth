@@ -17,7 +17,8 @@ namespace cloth {
 struct StructFieldDeclaration {
 	TypeReference        type;
 	Token                name;
-	std::optional<Token> visibility = std::nullopt;
+	std::optional<Token> visibility  = std::nullopt;
+	PublicBlockOrigin    publicBlock = nullptr;
 
 	[[nodiscard]] TokenSpan getSpan () const {
 		return TokenSpan::spanThrough(visibility ? visibility->getSpan() : type.getSpan(), name.getSpan());

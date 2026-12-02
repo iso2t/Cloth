@@ -28,18 +28,19 @@ StructDeclaration StructParser::parse (const Token &keyword, std::optional<Token
 	std::vector<StructFieldDeclaration> v_fields;
 	std::vector<MethodDeclaration>      v_methods;
 	if (!p_parser.consumeEmptyTypeHeader("struct header")) {
-		p_parser.p_delimitedParser.braces([this, &v_nestedTypes, &v_fields, &v_methods] () -> void {
-			while (p_parser.startsTypeDeclaration()) {
-				v_nestedTypes.emplace_back(p_parser.parseNestedTypeDeclaration());
+		const auto parseItem = [&] (const PublicBlockOrigin &publicBlock) {
+			if (p_parser.startsTypeDeclaration()) {
+				v_nestedTypes.emplace_back(p_parser.parseNestedTypeDeclaration(publicBlock));
+				return;
 			}
-			if (!atMember()) {
-				v_fields = parseFields();
-				if (!v_fields.empty()) {
-					p_parser.requireSemicolon("struct field list");
-				}
+			std::optional<Token> memberVisibility = parseMemberVisibility();
+			if (v_methods.empty() && !p_parser.atKeyword(KMt) && !p_parser.atKeyword(KOperator)) {
+				parseFields(v_fields, std::move(memberVisibility), publicBlock);
+				return;
 			}
-			v_methods = parseMembers(&v_nestedTypes);
-		});
+			v_methods.emplace_back(parseMethod(std::move(memberVisibility), /*allowIntrinsic=*/false)).publicBlock = publicBlock;
+		};
+		p_parser.p_delimitedParser.braces([&] { p_parser.parseDeclarationItems(/*braced=*/true, parseItem); });
 	}
 	const TokenSpan ts_span = TokenSpan::spanThrough((visibility ? *visibility : keyword).getSpan(), p_parser.previous().getSpan());
 	return { keyword,
@@ -52,20 +53,16 @@ StructDeclaration StructParser::parse (const Token &keyword, std::optional<Token
 		 std::move(v_nestedTypes) };
 }
 
-std::vector<StructFieldDeclaration> StructParser::parseFields () const {
-	return p_parser.p_delimitedParser.commaSeparated(
-	        OBraceClose,
-	        [this] () -> bool {
-		        return p_parser.isSemiColon(p_parser.peek()) || atMember() || p_parser.startsTypeDeclaration() ||
-		               p_parser.peek().getType() == TokenType::EndOfFile || p_parser.atKeyword(KFn, memberOffset());
-	        },
-	        [this] () -> StructFieldDeclaration {
-		        rejectFunction();
-		        std::optional<Token> opt_visibility = p_parser.parseVisibility();
-		        TypeReference        tr_type        = p_parser.p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true);
-		        const Token          t_name         = p_parser.expect(TokenType::Identifier, "a struct field name");
-		        return { .type = std::move(tr_type), .name = t_name, .visibility = std::move(opt_visibility) };
-	        });
+void StructParser::parseFields (std::vector<StructFieldDeclaration> &fields, std::optional<Token> visibility, const PublicBlockOrigin &publicBlock) const {
+	while (true) {
+		TypeReference type = p_parser.p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true);
+		const Token   name = p_parser.expect(TokenType::Identifier, "a struct field name");
+		fields.push_back({ .type = std::move(type), .name = name, .visibility = std::move(visibility), .publicBlock = publicBlock });
+		if (!p_parser.at(OComma)) break;
+		p_parser.advance();
+		visibility = parseMemberVisibility();
+	}
+	p_parser.requireSemicolon("struct field list");
 }
 
 IntrinsicTypeDeclaration StructParser::parseIntrinsic (const Token &keyword, std::optional<Token> visibility, IntrinsicBinding binding) const {
@@ -76,51 +73,30 @@ IntrinsicTypeDeclaration StructParser::parseIntrinsic (const Token &keyword, std
 		p_parser.expect(OColon);
 		tr_parent = p_parser.p_typeParser.parse();
 	}
-	std::vector<MethodDeclaration> v_methods = p_parser.p_delimitedParser.braces([this] { return parseMembers(nullptr); });
-	const TokenSpan                ts_span   = TokenSpan::spanThrough((visibility ? *visibility : keyword).getSpan(), p_parser.previous().getSpan());
+	std::vector<MethodDeclaration> v_methods;
+	p_parser.p_delimitedParser.braces([&] {
+		while (!p_parser.at(OBraceClose)) {
+			v_methods.push_back(parseMethod(parseMemberVisibility(), /*allowIntrinsic=*/true));
+		}
+	});
+	const TokenSpan ts_span = TokenSpan::spanThrough((visibility ? *visibility : keyword).getSpan(), p_parser.previous().getSpan());
 	return { t_name, std::move(visibility), ts_span, std::move(binding), std::move(tr_parent), std::move(v_methods) };
 }
 
-std::vector<MethodDeclaration> StructParser::parseMembers (std::vector<TypeDeclarationPtr> *nestedTypes) const {
-	const bool                     primitiveFamily = nestedTypes == nullptr;
-	std::vector<MethodDeclaration> v_methods;
-	while (!atEnd()) {
-		if (nestedTypes && p_parser.startsTypeDeclaration()) {
-			nestedTypes->emplace_back(p_parser.parseNestedTypeDeclaration());
-			continue;
-		}
-		rejectFunction();
-		std::optional<Token> opt_visibility = p_parser.parseVisibility();
-		if (p_parser.atKeyword(KMt)) {
-			v_methods.push_back(p_parser.p_functionParser.parseMethod(std::move(opt_visibility), std::nullopt, std::nullopt,
-			                                                          /*allowIntrinsic=*/primitiveFamily,
-			                                                          /*allowTypeParameters=*/true));
-		} else if (p_parser.atKeyword(KOperator)) {
-			v_methods.push_back(p_parser.p_functionParser.parseOperator(std::move(opt_visibility), /*allowIntrinsic=*/primitiveFamily));
-		} else {
-			throw cde::SyntaxErrors::expected(std::format("a '{}' or '{}' declaration", toString(KMt), toString(KOperator)), p_parser.peek());
-		}
+MethodDeclaration StructParser::parseMethod (std::optional<Token> visibility, const bool allowIntrinsic) const {
+	if (p_parser.atKeyword(KMt)) {
+		return p_parser.p_functionParser.parseMethod(std::move(visibility), std::nullopt, std::nullopt, allowIntrinsic, /*allowTypeParameters=*/true);
 	}
-	return v_methods;
-}
-
-void StructParser::rejectFunction () const {
-	if (const int i_offset = memberOffset(); p_parser.atKeyword(KFn, i_offset)) {
-		throw cde::SyntaxErrors::functionInType(p_parser.peek(i_offset));
+	if (p_parser.atKeyword(KOperator)) {
+		return p_parser.p_functionParser.parseOperator(std::move(visibility), allowIntrinsic);
 	}
+	throw cde::SyntaxErrors::expected(std::format("a '{}' or '{}' declaration", toString(KMt), toString(KOperator)), p_parser.peek());
 }
 
-int StructParser::memberOffset () const {
-	return p_parser.atKeyword(KPublic) ? 1 : 0;
-}
-
-bool StructParser::atMember () const {
-	const int i_offset = memberOffset();
-	return p_parser.atKeyword(KMt, i_offset) || p_parser.atKeyword(KOperator, i_offset);
-}
-
-bool StructParser::atEnd () const {
-	return p_parser.peek().getLexeme() == toString(OBraceClose);
+std::optional<Token> StructParser::parseMemberVisibility () const {
+	std::optional<Token> visibility = p_parser.parseVisibility();
+	if (p_parser.atKeyword(KFn)) throw cde::SyntaxErrors::functionInType(p_parser.peek());
+	return visibility;
 }
 
 }

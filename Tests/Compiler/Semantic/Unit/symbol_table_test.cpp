@@ -177,12 +177,18 @@ pub typedef<state<void>> Off for Lamp {
 	expectSymbol(ss_off, "Part", SymbolKind::Type);
 }
 
-TEST (SemanticSymbols, RequiresExplicitPublicVisibilityOnStructEnumAndInterfaceMembers) {
+TEST (SemanticSymbols, ResolvesIndividualAndGroupedMemberVisibility) {
 	const SymbolTable  st_table   = collect(R"(pub typedef<struct> Pair {
-    pub int left, int right;
-    pub mt<int> first() = left;
+    pub {
+        int left, pub int middle;
+        pub { typedef<struct> Part { int hidden; } }
+    }
+    int right;
+    pub {
+        mt<int> first() = left;
+        operator +(int delta) -> int = delta;
+    }
     mt<int> second() = right;
-    pub operator +(int delta) -> int = delta;
 }
 pub typedef<enum> Mode(pub def<int> code) {
     pub On(1), Off(0);
@@ -196,7 +202,12 @@ typedef<interface> Sized {
 	const SymbolScope &ss_globals = st_table.getGlobals();
 	const SymbolScope &ss_pair    = ss_globals.at("Pair").front().members;
 	expectSymbol(ss_pair, "left", SymbolKind::Field, Visibility::Public);
+	expectSymbol(ss_pair, "middle", SymbolKind::Field, Visibility::Public);
+	EXPECT_TRUE(ss_pair.at("left").front().publicBlock);
+	EXPECT_FALSE(ss_pair.at("middle").front().publicBlock);
 	expectSymbol(ss_pair, "right", SymbolKind::Field);
+	expectSymbol(ss_pair, "Part", SymbolKind::Type, Visibility::Public);
+	expectSymbol(ss_pair.at("Part").front().members, "hidden", SymbolKind::Field);
 	expectSymbol(ss_pair, "first", SymbolKind::Method, Visibility::Public);
 	expectSymbol(ss_pair, "second", SymbolKind::Method);
 	expectSymbol(ss_pair, toString(OPlus), SymbolKind::Operator, Visibility::Public);

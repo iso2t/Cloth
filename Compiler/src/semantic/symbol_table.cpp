@@ -128,10 +128,10 @@ void SymbolTable::collectType (SymbolScope &scope, const TypeDeclarationPtr &typ
 		collectClassMembers(ss_members, *cdp_class);
 	} else if (const auto *sd_struct = dynamic_cast<const StructDeclaration *>(type.get())) {
 		for (const StructFieldDeclaration &sfd_field : sd_struct->fields) {
-			declare(ss_members, SymbolKind::Field, sfd_field.name, sfd_field.visibility, &sfd_field);
+			declare(ss_members, SymbolKind::Field, sfd_field.name, sfd_field.visibility, &sfd_field, sfd_field.publicBlock);
 		}
 		for (const MethodDeclaration &md_method : sd_struct->methods) {
-			collectMethod(ss_members, md_method);
+			collectMethod(ss_members, md_method, md_method.publicBlock);
 		}
 	} else if (const auto *intrinsic = dynamic_cast<const IntrinsicTypeDeclaration *>(type.get())) {
 		for (const MethodDeclaration &method : intrinsic->methods) collectMethod(ss_members, method);
