@@ -493,7 +493,7 @@ void BodyChecker::typeBody () {
 		rp_receiverPhase = ReceiverPhase::Delegation;
 		for (std::size_t i = 0; i < cd->parents.size(); ++i) {
 			constexpr std::vector<CallArgument> v_noArguments;
-			const ResolvedType &rt_parent = info.parents[i];
+			const ResolvedType                 &rt_parent = info.parents[i];
 			if (!asClass(rt_parent.declaration) || rt_parent.declaration == &objectRoot()) continue;
 			const ClassParentClause         &cp_parent   = cd->parents[i];
 			const std::vector<CallArgument> &v_arguments = cp_parent.constructorArguments ? *cp_parent.constructorArguments : v_noArguments;
@@ -505,7 +505,8 @@ void BodyChecker::typeBody () {
 		if (const auto *const field = std::get_if<const ClassFieldDeclaration *>(&context.declaration)) {
 			rp_receiverPhase = ReceiverPhase::FieldInitializer;
 			expect(*(*field)->initializer, *info.value);
-		} else if (const auto *const fieldDecl = std::get_if<const EnumFieldDeclaration *>(&context.declaration); fieldDecl && (*fieldDecl)->defaultValue) {
+		} else if (const auto *const fieldDecl = std::get_if<const EnumFieldDeclaration *>(&context.declaration);
+		           fieldDecl && (*fieldDecl)->defaultValue) {
 			enumValue(**fieldDecl, *(*fieldDecl)->defaultValue, nullptr);
 		}
 	} else if (context.kind == SymbolKind::EnumCase) {
@@ -967,8 +968,7 @@ bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr 
 void BodyChecker::checkReturnContext (const ReturnStatement &statement) const {
 	if (t_deferredBinding) return;
 	if (pd_default)
-		fail(Code::InvalidParameterDefault, statement.span, std::format("'{}' cannot leave a parameter default", toString(KReturn)),
-		     &pd_default->name);
+		fail(Code::InvalidParameterDefault, statement.span, std::format("'{}' cannot leave a parameter default", toString(KReturn)), &pd_default->name);
 	if (rp_receiverPhase != ReceiverPhase::Ready || stateSelection(context))
 		fail(Code::PartialClassInstance, statement.span, std::format("'{}' cannot leave class initialization", toString(KReturn)));
 }

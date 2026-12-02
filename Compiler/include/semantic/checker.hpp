@@ -79,10 +79,12 @@ ResolvedType                 commonShape (ResolvedType left, const ResolvedType 
 
 using Code       = cde::DiagnosticCode;
 using Candidates = std::vector<const Symbol *>;
+
 struct FileNameBinding {
 	Candidates symbols;
 	bool       fromPrelude = false;
 };
+
 using Names = std::map<std::string, FileNameBinding, std::less<>>;
 
 struct GenericLimit {
@@ -175,41 +177,40 @@ class Analyzer {
 	[[nodiscard]] bool                            hasExplicitTypeName (const Symbol &context, const Token &name) const;
 	[[nodiscard]] ResolvedType                    ownerType (const Symbol &symbol) const;
 	[[nodiscard]] Substitutions                   argumentsOf (const ResolvedType &type) const;
-	[[nodiscard]] Candidates                      lookup (const Symbol &context, const std::string &name, std::optional<SymbolKind> kind = {},
-	                                                      bool includePrelude = true) const;
-	[[nodiscard]] const Symbol                   *lookupTypeRoot (const Symbol &context, const std::string &name, bool qualified) const;
-	[[nodiscard]] const Symbol                   *lookupFileState (const Symbol &context, const std::string &name) const;
-	[[nodiscard]] Candidates                      lookupFile (const Symbol &context, const std::string &name, bool includePrelude = true) const;
-	[[nodiscard]] std::vector<Candidate>          members (const ResolvedType &type, std::string_view name, SymbolKind kind,
-	                                                       MemberLookup lookup = MemberLookup::Declaration) const;
-	[[nodiscard]] const Symbol                   *primitiveOwner (const ResolvedType &type) const;
-	[[nodiscard]] bool                            accessible (const Symbol &symbol, const Symbol &context) const;
-	void                                          requireAccess (const Symbol &symbol, const Symbol &context, const TokenSpan &use) const;
-	[[nodiscard]] bool                            accepts (const ResolvedType &expected, const ResolvedType &actual) const;
+	[[nodiscard]] Candidates lookup (const Symbol &context, const std::string &name, std::optional<SymbolKind> kind = {}, bool includePrelude = true) const;
+	[[nodiscard]] const Symbol          *lookupTypeRoot (const Symbol &context, const std::string &name, bool qualified) const;
+	[[nodiscard]] const Symbol          *lookupFileState (const Symbol &context, const std::string &name) const;
+	[[nodiscard]] Candidates             lookupFile (const Symbol &context, const std::string &name, bool includePrelude = true) const;
+	[[nodiscard]] std::vector<Candidate> members (const ResolvedType &type, std::string_view name, SymbolKind kind,
+	                                              MemberLookup lookup = MemberLookup::Declaration) const;
+	[[nodiscard]] const Symbol          *primitiveOwner (const ResolvedType &type) const;
+	[[nodiscard]] bool                   accessible (const Symbol &symbol, const Symbol &context) const;
+	void                                 requireAccess (const Symbol &symbol, const Symbol &context, const TokenSpan &use) const;
+	[[nodiscard]] bool                   accepts (const ResolvedType &expected, const ResolvedType &actual) const;
 
 	[[nodiscard]] bool hasReferenceDeclarations () const {
 		return b_hasReferenceDeclarations;
 	}
 
-	[[nodiscard]] bool         numeric (const ResolvedType &type) const;
-	[[nodiscard]] ResolvedType boundShape (const ResolvedType &type) const;
-	[[nodiscard]] ResultTypes  typeBounds (const ResolvedType &parameter) const;
-	[[nodiscard]] ResultTypes  applicationsOf (const ResolvedType &actual, const Symbol &definition) const;
+	[[nodiscard]] bool                           numeric (const ResolvedType &type) const;
+	[[nodiscard]] ResolvedType                   boundShape (const ResolvedType &type) const;
+	[[nodiscard]] ResultTypes                    typeBounds (const ResolvedType &parameter) const;
+	[[nodiscard]] ResultTypes                    applicationsOf (const ResolvedType &actual, const Symbol &definition) const;
 	[[nodiscard]] bool                           fieldEqualityMayCall (const ResolvedType &type, const Token &operation) const;
 	[[nodiscard]] OperatorSelection              derivedEquality (const ResolvedType &type, const Symbol &context, const TokenSpan &where);
 	[[nodiscard]] bool                           satisfiesEqualityBound (ResolvedType type, const Token &operation, const Symbol &context) const;
-	[[nodiscard]] bool         classEqualityMayCall (const ResolvedType &type, Operator operation = OEqual) const;
+	[[nodiscard]] bool                           classEqualityMayCall (const ResolvedType &type, Operator operation = OEqual) const;
 	[[nodiscard]] std::vector<ReferenceEquality> referenceEquality (const ResolvedType &type, Operator operation) const;
 	[[nodiscard]] bool                           moreSpecificOperator (const ResolvedType &left, const ResolvedType &right, const ResolvedType &otherLeft,
 	                                                                   const ResolvedType &otherRight) const;
-	[[nodiscard]] bool         anyReceiverClass (const ResolvedType &type, const std::function<bool(const ResolvedType &)> &matches) const;
-	std::optional<MethodRef>                     formatterFor (const ResolvedType &type) const;
-	void                       checkFormatterDefault (const ResolvedType &element, const TokenSpan &receiver, const Token &parameter, bool record);
-	bool                       checkDefaultExpression (const std::function<bool()> &check);
-	[[nodiscard]] bool         mayBeAbsent (const ResolvedType &type) const;
-	[[nodiscard]] bool         hasMultipleTypeBounds (const ResolvedType &type) const;
-	[[nodiscard]] bool         referenceType (const ResolvedType &type) const;
-	void                       checkBounds (const ResolvedType &type, const TokenSpan &where, const Symbol &use) const;
+	[[nodiscard]] bool       anyReceiverClass (const ResolvedType &type, const std::function<bool(const ResolvedType &)> &matches) const;
+	std::optional<MethodRef> formatterFor (const ResolvedType &type) const;
+	void                     checkFormatterDefault (const ResolvedType &element, const TokenSpan &receiver, const Token &parameter, bool record);
+	bool                     checkDefaultExpression (const std::function<bool()> &check);
+	[[nodiscard]] bool       mayBeAbsent (const ResolvedType &type) const;
+	[[nodiscard]] bool       hasMultipleTypeBounds (const ResolvedType &type) const;
+	[[nodiscard]] bool       referenceType (const ResolvedType &type) const;
+	void                     checkBounds (const ResolvedType &type, const TokenSpan &where, const Symbol &use) const;
 	void checkBounds (const TypeParameterDeclaration &parameter, const Substitutions &arguments, const Symbol &use, const TokenSpan &where) const;
 
 	struct LifetimeBody {
@@ -244,7 +245,7 @@ class Analyzer {
     private:
 	bool                                             b_hasReferenceDeclarations = false;
 	std::map<PrimitiveFamily, const Symbol *>        m_primitiveFamilies;
-	const Symbol                                    *sym_owningList             = nullptr;
+	const Symbol                                    *sym_owningList = nullptr;
 	std::set<std::string, std::less<>>               s_operatorNames;
 	std::vector<LifetimeBody>                        v_lifetimeBodies;
 	std::map<ResolvedType, std::set<const Symbol *>> m_initializationEffects;
@@ -330,7 +331,7 @@ class Analyzer {
 	// A unit can be reached through several imports. Only selections from the standard library confer a library path.
 	using LibraryPaths = std::map<std::size_t, std::set<std::string, std::less<>>>;
 	LibraryPaths m_libraryPaths;
-	void                                         loadImports (const NativeModules &modules);
+	void         loadImports (const NativeModules &modules);
 	void         registerIntrinsics ();
 	void         checkIntrinsicSignature (const Symbol &symbol, LibraryIntrinsic operation) const;
 	void         registerScope (const SymbolScope &scope, std::size_t file, const Symbol *owner);
@@ -414,9 +415,9 @@ struct Binding {
 	std::optional<ResolvedType>         type;
 	const Token                        *name;
 	bool                                mutableBinding;
-	bool                                deferred = false;
+	bool                                deferred    = false;
 	bool                                constrained = false;
-	std::shared_ptr<const WriteEffects> effects  = {};
+	std::shared_ptr<const WriteEffects> effects     = {};
 	// A deferred read inside a loop also accounts for writes in unreachable source in the deferred body.
 	std::shared_ptr<const WriteEffects> presenceWrites = {};
 };
@@ -464,15 +465,15 @@ class BodyChecker {
 	std::optional<ExpressionInfo> textMethodCall (const MemberCallExpression &call, const ExpressionInfo &receiver, const ResultTypes *expected);
 	std::optional<ExpressionInfo> numericMethodCall (const MemberCallExpression &call, const ExpressionInfo &receiver, const ResultTypes *expected);
 	void checkPositionalArguments (const CallSite &call, const TypeArgumentList *typeArguments, std::size_t minimum, std::size_t maximum) const;
-	void              checkArgumentNames (const CallSite &call, std::size_t start) const;
-	[[noreturn]] void checkBuiltinTypeArguments (const CallSite &call, const TypeArgumentList &arguments) const;
-	void              checkTypeArguments (const TypeArgumentList &arguments) const;
-	ResolvedType      nonReturningNumericReceiver (const CallSite &call) const;
-	[[noreturn]] void unknownMember (const MemberCallExpression &call, std::string_view receiver) const;
-	ExpressionInfo                memberCall (const MemberCallExpression &call, const ResultTypes *expected);
-	void              rowShape (const Expression &target, const Expression &value, const ResolvedType &incoming);
-	void              checkValidatorReceiver (const Expression *receiver, const TokenSpan &use) const;
-	void              enumValue (const EnumFieldDeclaration &field, const Expression &value, const Token *caseName);
+	void checkArgumentNames (const CallSite &call, std::size_t start) const;
+	[[noreturn]] void                           checkBuiltinTypeArguments (const CallSite &call, const TypeArgumentList &arguments) const;
+	void                                        checkTypeArguments (const TypeArgumentList &arguments) const;
+	ResolvedType                                nonReturningNumericReceiver (const CallSite &call) const;
+	[[noreturn]] void                           unknownMember (const MemberCallExpression &call, std::string_view receiver) const;
+	ExpressionInfo                              memberCall (const MemberCallExpression &call, const ResultTypes *expected);
+	void                                        rowShape (const Expression &target, const Expression &value, const ResolvedType &incoming);
+	void                                        checkValidatorReceiver (const Expression *receiver, const TokenSpan &use) const;
+	void                                        enumValue (const EnumFieldDeclaration &field, const Expression &value, const Token *caseName);
 	std::optional<ProviderSelection>            textConversion (const ResolvedType &type) const;
 	bool                                        formatterMayRun (const Expression &receiver, const ResolvedType &type, bool declared);
 	void                                        applyTextConversion (const Expression &receiver, ProviderSelection &format);
@@ -563,20 +564,19 @@ class BodyChecker {
 		[[nodiscard]] SourceFlow either (const SourceFlow &other) const;
 	};
 
-	SourceFlow                              collectWrites (const Expression &node, WriteEffects &writes);
-	SourceFlow                              collectWrites (const std::vector<StatementPtr> &statements, WriteEffects &writes);
-	SourceFlow                              collectRepeatedWrites (const LoopStatement &node, WriteEffects &writes, bool *canRepeat = nullptr);
-	std::shared_ptr<const WriteEffects>     deferredPresenceWrites (const FunctionBlockExpression &node);
-	Narrowing                               loopPresence (const LoopStatement &node, bool &canRepeat);
-	bool                                    containsNullability (const ResolvedType &type) const;
-	void                                    checkInferredBinding (const ResolvedType &type, const TokenSpan &span) const;
-	void                                    checkBindingConstraint (const BindingDeclaration &declaration, const std::optional<ResolvedType> &type);
-	void                                    checkConstraintWrite (const Token &write, const Token &declaration, const NumericConstant &value,
-	                                                              const TokenSpan &span);
-	void                                    collectConstraintOperands (const Expression &operand, std::vector<const Expression *> &constants, bool &dependent) const;
-	void                                    setPresence (const StoragePlace &place, const ResolvedType &declared, const std::optional<ResolvedType> &value);
-	void                                    assumePresent (const Expression &source);
-	static void                             forgetPresence (Narrowing &facts, const StoragePlace &place);
+	SourceFlow                          collectWrites (const Expression &node, WriteEffects &writes);
+	SourceFlow                          collectWrites (const std::vector<StatementPtr> &statements, WriteEffects &writes);
+	SourceFlow                          collectRepeatedWrites (const LoopStatement &node, WriteEffects &writes, bool *canRepeat = nullptr);
+	std::shared_ptr<const WriteEffects> deferredPresenceWrites (const FunctionBlockExpression &node);
+	Narrowing                           loopPresence (const LoopStatement &node, bool &canRepeat);
+	bool                                containsNullability (const ResolvedType &type) const;
+	void                                checkInferredBinding (const ResolvedType &type, const TokenSpan &span) const;
+	void                                checkBindingConstraint (const BindingDeclaration &declaration, const std::optional<ResolvedType> &type);
+	void        checkConstraintWrite (const Token &write, const Token &declaration, const NumericConstant &value, const TokenSpan &span);
+	void        collectConstraintOperands (const Expression &operand, std::vector<const Expression *> &constants, bool &dependent) const;
+	void        setPresence (const StoragePlace &place, const ResolvedType &declared, const std::optional<ResolvedType> &value);
+	void        assumePresent (const Expression &source);
+	static void forgetPresence (Narrowing &facts, const StoragePlace &place);
 	[[nodiscard]] std::optional<TypedPlace> locate (const Expression &expression) const;
 	[[nodiscard]] ResolvedType              readType (const StoragePlace &place, const ResolvedType &declared) const;
 
@@ -640,7 +640,7 @@ class BodyChecker {
 	ExpressionInfo expression (const Expression &node, const ResultTypes *expected = nullptr, bool discard = false, std::optional<FloatContext> floats = {},
 	                           const ResolvedType *broadcast = nullptr);
 	BodyChecker   &onPath (bool reachable, std::optional<BodyChecker> &unreachable);
-	bool                         checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual);
+	bool           checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual);
 	bool           checkArguments (const std::vector<CallArgument> &arguments, const ResultTypes &parameters, const std::vector<ArgumentProbe> &probes,
 	                               bool contextual);
 	ExpressionInfo infer (const Expression &node, const ResultTypes *expected, bool discard, FloatContext floats);
@@ -660,22 +660,22 @@ class BodyChecker {
 	bool checkReturn (const Expression &node);
 	void checkReturnContext (const ReturnStatement &statement) const;
 	enum class NameUse { Value, Assignment, Lexical };
-	ExpressionInfo                name (const Token &token, NameUse use = NameUse::Value);
-	bool                          hasValueName (const Token &name) const;
-	std::optional<ResolvedType>   receiverType (const Expression &node, bool forConstruction = false) const;
-	std::optional<Receiver>       receiver (const Expression &node);
-	ExpressionInfo                field (const FieldAccessExpression &node);
-	std::optional<Candidate>      stateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand, bool allowType = false) const;
-	std::optional<Candidate>      findStateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand) const;
-	std::optional<ResolvedType>   stateCallReceiver (const StateCallExpression &call, const Symbol *&qualifier);
-	bool                          statePayload (const ExpressionPtr &payload, const ResolvedType &required, const TokenSpan &span, const Token &state);
-	ExpressionInfo                transition (const Candidate &state, const ExpressionPtr &payload, const TokenSpan &span);
-	ExpressionInfo                typeCheck (const TypeCheckExpression &node);
-	ExpressionInfo binary (const BinaryExpression &node, const ResolvedType *expected, const FloatContext &floats, bool allowContexts = true);
-	ExpressionInfo                builtinBinary (const BinaryExpression &node, const ResolvedType *expected, FloatContext floats);
-	ExpressionInfo                logical (const BinaryExpression &node, const std::optional<Candidate> &leftContext = {},
-	                                       const std::optional<Candidate> &rightContext = {});
-	ExpressionInfo                elvis (const ElvisExpression &node, const ResultTypes *expected, FloatContext floats);
+	ExpressionInfo              name (const Token &token, NameUse use = NameUse::Value);
+	bool                        hasValueName (const Token &name) const;
+	std::optional<ResolvedType> receiverType (const Expression &node, bool forConstruction = false) const;
+	std::optional<Receiver>     receiver (const Expression &node);
+	ExpressionInfo              field (const FieldAccessExpression &node);
+	std::optional<Candidate>    stateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand, bool allowType = false) const;
+	std::optional<Candidate>    findStateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand) const;
+	std::optional<ResolvedType> stateCallReceiver (const StateCallExpression &call, const Symbol *&qualifier);
+	bool                        statePayload (const ExpressionPtr &payload, const ResolvedType &required, const TokenSpan &span, const Token &state);
+	ExpressionInfo              transition (const Candidate &state, const ExpressionPtr &payload, const TokenSpan &span);
+	ExpressionInfo              typeCheck (const TypeCheckExpression &node);
+	ExpressionInfo              binary (const BinaryExpression &node, const ResolvedType *expected, const FloatContext &floats, bool allowContexts = true);
+	ExpressionInfo              builtinBinary (const BinaryExpression &node, const ResolvedType *expected, FloatContext floats);
+	ExpressionInfo              logical (const BinaryExpression &node, const std::optional<Candidate> &leftContext = {},
+	                                     const std::optional<Candidate> &rightContext = {});
+	ExpressionInfo              elvis (const ElvisExpression &node, const ResultTypes *expected, FloatContext floats);
 	std::optional<ExpressionInfo> binaryOperator (const BinaryExpression &node, const ResolvedType *expected, bool allowContexts,
 	                                              const FloatContext &floats);
 	std::optional<ExpressionInfo> applyBinaryOperator (const BinaryExpression &node, const ResolvedType &rtLeft, const ResolvedType &rtRight,

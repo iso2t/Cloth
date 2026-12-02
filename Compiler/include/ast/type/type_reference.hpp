@@ -27,7 +27,7 @@ struct TypeArgumentList {
 class TypeReference {
     public:
 	explicit TypeReference (const Token &name, bool isUnsigned = false, std::optional<Token> width = std::nullopt,
-	                        const std::optional<TokenSpan>& span = std::nullopt, std::vector<TokenSpan> arraySuffixes = {},
+	                        const std::optional<TokenSpan> &span = std::nullopt, std::vector<TokenSpan> arraySuffixes = {},
 	                        std::vector<std::optional<Token>> arraySizes = {}, std::optional<TokenSpan> nullable = std::nullopt,
 	                        std::vector<std::optional<TokenSpan>> arrayNullability = {}, std::optional<TypeArgumentList> application = std::nullopt);
 

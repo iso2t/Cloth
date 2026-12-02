@@ -15,7 +15,7 @@
 namespace cloth {
 
 struct StateClassMember {
-	virtual ~StateClassMember ()                            = default;
+	virtual ~StateClassMember ()                           = default;
 	[[nodiscard]] virtual const Token &getKeyword () const = 0;
 	[[nodiscard]] virtual TokenSpan    getSpan () const    = 0;
 };
@@ -38,7 +38,7 @@ struct StateSelectionDeclaration : StateClassMember {
 };
 
 struct StateMember {
-	virtual ~StateMember ()                           = default;
+	virtual ~StateMember ()                          = default;
 	[[nodiscard]] virtual TokenSpan getSpan () const = 0;
 };
 
@@ -51,7 +51,7 @@ struct StateBodyDeclaration {
 	TypeReference               payloadType;
 	std::vector<StateMemberPtr> members;
 
-	virtual ~StateBodyDeclaration ()                  = default;
+	virtual ~StateBodyDeclaration ()                 = default;
 	[[nodiscard]] virtual TokenSpan getSpan () const = 0;
 
     protected:
@@ -117,7 +117,7 @@ struct StateMethodContractDeclaration : StateClassMember, CallableSignature {
 	std::optional<TypeParameterList> typeParameters;
 
 	StateMethodContractDeclaration (const Token &keyword, std::optional<Token> visibility, const Token &name, std::vector<TypeReference> returnTypes,
-	                                std::vector<ParameterDeclaration> parameters, const TokenSpan& span,
+	                                std::vector<ParameterDeclaration> parameters, const TokenSpan &span,
 	                                std::optional<TypeParameterList> typeParameters = std::nullopt);
 
 	[[nodiscard]] const Token &getKeyword () const override {

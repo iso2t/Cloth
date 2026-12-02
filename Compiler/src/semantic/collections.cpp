@@ -41,8 +41,8 @@ std::optional<Iteration> Analyzer::snapshotLayout (const ResolvedType &type) con
 	const DeclarationInfo &di_signature = declarations.at(owner);
 	if (di_signature.owner) return {};
 	const SourceFile *source = program.units[di_signature.file]->getSourceUnit().getSource();
-	if (std::error_code ec_file; !source || source->getPath().empty() ||
-	                             !std::filesystem::equivalent(source->getPath(), program.standardLibraryRoot / COLLECTIONS_MODULE, ec_file))
+	if (std::error_code ec_file;
+	    !source || source->getPath().empty() || !std::filesystem::equivalent(source->getPath(), program.standardLibraryRoot / COLLECTIONS_MODULE, ec_file))
 		return {};
 	const StructDeclaration *sd_snapshot = asStruct(owner);
 	if (!sd_snapshot || sd_snapshot->fields.size() != 1 || sd_snapshot->fields.front().name.getNameKey() != "slots") return {};

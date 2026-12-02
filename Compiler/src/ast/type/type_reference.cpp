@@ -16,7 +16,7 @@ bool TypeArgumentList::hasPlaceholders () const {
 	return std::ranges::any_of(arguments, [] (const TypeReference &argument) { return argument.isPlaceholder(); });
 }
 
-TypeReference::TypeReference (const Token &name, bool isUnsigned, std::optional<Token> width, const std::optional<TokenSpan>& span,
+TypeReference::TypeReference (const Token &name, bool isUnsigned, std::optional<Token> width, const std::optional<TokenSpan> &span,
                               std::vector<TokenSpan> arraySuffixes, std::vector<std::optional<Token>> arraySizes, std::optional<TokenSpan> nullable,
                               std::vector<std::optional<TokenSpan>> arrayNullability, std::optional<TypeArgumentList> application) :
         t_name(name),

@@ -24,10 +24,10 @@ DoWhileStatement DoWhileLoopParser::parseDoWhile () const {
 		throw cde::SyntaxErrors::expected(std::format("'{}' after a '{}' body", toString(KWhile), toString(KDo)), p_parser.peek());
 	}
 
-	const Token t_whileKeyword = p_parser.advance();
-	const Token t_opening = p_parser.expect(OParenOpen);
-	ExpressionPtr ep_condition = p_parser.p_expressionParser.parseExpression();
-	const Token t_closing = p_parser.expect(OParenClose);
+	const Token   t_whileKeyword = p_parser.advance();
+	const Token   t_opening      = p_parser.expect(OParenOpen);
+	ExpressionPtr ep_condition   = p_parser.p_expressionParser.parseExpression();
+	const Token   t_closing      = p_parser.expect(OParenClose);
 	p_parser.requireSemicolon("do-while condition");
 
 	return { t_keyword, std::move(lb_body), t_whileKeyword, t_opening, std::move(ep_condition), t_closing };

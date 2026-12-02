@@ -161,7 +161,8 @@ struct Inference {
 		if (fromResult && actual.nullable() && !pattern.nullable() && (!pattern.parameter || pattern.array())) actual = actual.element();
 		for (const std::string &s_suffix : std::views::reverse(pattern.suffixes)) {
 			if (s_suffix == toString(OQuestion)) {
-				if (actual.nullable()) actual = actual.element();
+				if (actual.nullable())
+					actual = actual.element();
 				else if (fromResult)
 					return true;
 			} else {
@@ -175,7 +176,7 @@ struct Inference {
 			if (snd) spans.emplace(pattern.parameter, use);
 			if (snd || fst->second == actual) return true;
 			if (report) {
-				const Token &t_parameter = pattern.parameter->name;
+				const Token               &t_parameter = pattern.parameter->name;
 				const cde::ClothDiagnostic error(Code::GenericInferenceFailed, "Conflicting types for '" + t_parameter.getLexeme() + "'",
 				                                 { { .span = spans.at(pattern.parameter), .text = "infers " + fst->second.spelling() },
 				                                   { .span = use, .text = "infers " + actual.spelling() },
@@ -261,9 +262,9 @@ bool inferCall (const Analyzer &analyzer, const PlacedCandidate &placed, const S
 	Inference                                    in_match{ .analyzer = analyzer, .arguments = arguments, .spans = {}, .report = report };
 	InferenceSlots                               s_slots;
 	const auto                                   rejectResult = [&] (ResultInferenceDiagnostic error) {
-		if (report) throw error;
-		if (!firstResultFailure) firstResultFailure = std::move(error);
-		return false;
+                if (report) throw error;
+                if (!firstResultFailure) firstResultFailure = std::move(error);
+                return false;
 	};
 	for (std::size_t st_slot = 0; st_slot < v_parameters.size(); ++st_slot) {
 		const TypeParameterDeclaration *tp_parameter = &v_parameters[st_slot];
@@ -440,7 +441,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 	std::vector<PlacedCandidate> v_placed = bindCandidates(name, span, arguments, group, validateArgumentLabels(arguments), typeArguments);
 	const auto it_firstGeneric = std::stable_partition(v_placed.begin(), v_placed.end(), [] (const PlacedCandidate &placed) { return !placed.parameters; });
 	const bool b_singleTemplate = v_placed.end() - it_firstGeneric == 1;
-	const bool                   consoleOnly =
+	const bool consoleOnly =
 	        std::ranges::all_of(v_placed, [&] (const PlacedCandidate &placed) { return analyzer.consoleOverload(*placed.candidate->symbol); });
 	std::vector<std::optional<ResolvedType>> explicitTypes;
 	if (typeArguments) {
@@ -553,12 +554,12 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 			if (!matches.empty()) break;
 			st_ordinaryConversions = v_booleanConversions.size();
 		}
-		PlacedCandidate       &pc_placed     = *it_placed;
-		const Candidate       &candidate     = *pc_placed.candidate;
-		ArgumentPlacement     &ap_placement  = pc_placed.placement;
-		const Symbol          &symbol        = *candidate.symbol;
-		const DeclarationInfo &info          = analyzer.declarations.at(&symbol);
-		Substitutions          substitutions = candidate.arguments;
+		PlacedCandidate       &pc_placed         = *it_placed;
+		const Candidate       &candidate         = *pc_placed.candidate;
+		ArgumentPlacement     &ap_placement      = pc_placed.placement;
+		const Symbol          &symbol            = *candidate.symbol;
+		const DeclarationInfo &info              = analyzer.declarations.at(&symbol);
+		Substitutions          substitutions     = candidate.arguments;
 		bool                   resultUsesDefault = false;
 		if (pc_placed.parameters) {
 			if (!inferCall(analyzer, pc_placed, context, span, typeArguments, explicitTypes, v_evidence, expected, b_singleTemplate, substitutions,

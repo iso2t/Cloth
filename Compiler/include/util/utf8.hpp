@@ -20,7 +20,7 @@ inline std::size_t utf8ScalarLength (std::string_view bytes) {
 
 	// Bound the second byte to reject overlong encodings, surrogates and
 	// code points beyond U+10FFFF.
-	std::size_t   length = 0;
+	std::size_t   length    = 0;
 	unsigned char secondMin = 0x80;
 	unsigned char secondMax = 0xBF;
 	if (first >= 0xC2 && first <= 0xDF) {

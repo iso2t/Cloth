@@ -32,24 +32,17 @@
 namespace cloth {
 
 TopLevelStateDeclaration ClassParser::parseTopLevelState (const Token &typedefKeyword, const Token &keyword, std::optional<Token> visibility,
-                                                         TypeReference payload) const {
+                                                          TypeReference payload) const {
 	const Token t_name = p_parser.expect(TokenType::Identifier, "a state name");
 	if (!p_parser.atKeyword(KFor)) {
 		throw cde::SyntaxErrors::expected(std::format("'{}' before the state host contract", toString(KFor)), p_parser.peek());
 	}
 	p_parser.advance();
-	TypeReference tr_host = p_parser.p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true);
+	TypeReference                   tr_host = p_parser.p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true);
 	std::vector<TypeDeclarationPtr> v_nestedTypes;
 	std::vector<StateMemberPtr>     v_members = parseStateBody(&v_nestedTypes);
-	const TokenSpan                 ts_span   = TokenSpan::spanThrough((visibility ? *visibility : typedefKeyword).getSpan(), p_parser.previous().getSpan());
-	return { keyword,
-		 std::move(visibility),
-		 t_name,
-		 std::move(payload),
-		 std::move(tr_host),
-		 std::move(v_members),
-		 ts_span,
-		 std::move(v_nestedTypes) };
+	const TokenSpan                 ts_span = TokenSpan::spanThrough((visibility ? *visibility : typedefKeyword).getSpan(), p_parser.previous().getSpan());
+	return { keyword, std::move(visibility), t_name, std::move(payload), std::move(tr_host), std::move(v_members), ts_span, std::move(v_nestedTypes) };
 }
 
 ClassDeclaration ClassParser::parse (const Token &keyword, std::optional<Token> visibility, std::optional<Token> finalKeyword) const {
@@ -182,7 +175,7 @@ ClassMember::Value ClassParser::parseMember (const Token &owner) const {
 }
 
 InitialStatePrefix ClassParser::parseInitialState () const {
-	const Token t_keyword = p_parser.advance();
+	const Token   t_keyword = p_parser.advance();
 	ExpressionPtr ep_payload;
 	if (at(OParenOpen)) {
 		ep_payload = p_parser.p_functionParser.inBody([this] () -> ExpressionPtr {
@@ -219,7 +212,7 @@ StateClassMemberPtr ClassParser::parseState (std::optional<Token> visibility, st
 		const Token &t_unexpected = v_types.size() > 1 ? v_types[1].getName() : t_typeStart;
 		throw cde::SyntaxErrors::expected(std::format("one payload type in a nested '{}' declaration", toString(KState)), t_unexpected);
 	}
-	const Token t_name = p_parser.expect(TokenType::Identifier, "a state name");
+	const Token                 t_name    = p_parser.expect(TokenType::Identifier, "a state name");
 	std::vector<StateMemberPtr> v_members = parseStateBody();
 	return std::make_shared<NestedStateDeclaration>(t_keyword, std::move(visibility), t_name, std::move(v_types.front()), std::move(initial),
 	                                                std::move(v_members), TokenSpan::spanThrough(ts_start, p_parser.previous().getSpan()));

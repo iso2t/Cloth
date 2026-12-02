@@ -9,7 +9,7 @@
 namespace cloth {
 
 struct Expression {
-	virtual ~Expression ()                            = default;
+	virtual ~Expression ()                           = default;
 	[[nodiscard]] virtual TokenSpan getSpan () const = 0;
 };
 

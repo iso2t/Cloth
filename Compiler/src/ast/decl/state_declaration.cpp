@@ -53,7 +53,7 @@ TopLevelStateDeclaration::TopLevelStateDeclaration (const Token &keyword, std::o
 
 StateMethodContractDeclaration::StateMethodContractDeclaration (const Token &keyword, std::optional<Token> visibility, const Token &name,
                                                                 std::vector<TypeReference> returnTypes, std::vector<ParameterDeclaration> parameters,
-                                                                const TokenSpan& span, std::optional<TypeParameterList> typeParameters) :
+                                                                const TokenSpan &span, std::optional<TypeParameterList> typeParameters) :
         CallableSignature(keyword, std::move(parameters), span, std::move(returnTypes), std::move(visibility)),
         name(name),
         typeParameters(std::move(typeParameters)) {

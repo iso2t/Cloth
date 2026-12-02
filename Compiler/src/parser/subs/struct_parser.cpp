@@ -69,16 +69,14 @@ std::vector<StructFieldDeclaration> StructParser::parseFields () const {
 }
 
 IntrinsicTypeDeclaration StructParser::parseIntrinsic (const Token &keyword, std::optional<Token> visibility, IntrinsicBinding binding) const {
-	const Token t_name = p_parser.expect(TokenType::Identifier, "an intrinsic type name");
+	const Token                  t_name = p_parser.expect(TokenType::Identifier, "an intrinsic type name");
 	std::optional<TypeReference> tr_parent;
 	const auto                   family = primitiveFamilyForBinding(binding.getId());
 	if (p_parser.peek().getOperator() == OColon || (family && numericFamily(*family))) {
 		p_parser.expect(OColon);
 		tr_parent = p_parser.p_typeParser.parse();
 	}
-	std::vector<MethodDeclaration> v_methods = p_parser.p_delimitedParser.braces([this] {
-		return parseMembers(nullptr);
-	});
+	std::vector<MethodDeclaration> v_methods = p_parser.p_delimitedParser.braces([this] { return parseMembers(nullptr); });
 	const TokenSpan                ts_span   = TokenSpan::spanThrough((visibility ? *visibility : keyword).getSpan(), p_parser.previous().getSpan());
 	return { t_name, std::move(visibility), ts_span, std::move(binding), std::move(tr_parent), std::move(v_methods) };
 }

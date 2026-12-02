@@ -28,9 +28,9 @@ namespace cloth::semantic {
 namespace {
 
 struct IntrinsicSite {
-	std::string_view path;
-	std::string_view owner;
-	bool             ownership = false;
+	std::string_view               path;
+	std::string_view               owner;
+	bool                           ownership = false;
 	std::optional<PrimitiveFamily> family    = {};
 };
 
@@ -107,8 +107,8 @@ constexpr IntrinsicSpec INTRINSICS[] = {
 }
 
 const Symbol &fileError (const SymbolTable &unit, LibraryIntrinsic operation, const IntrinsicBody &body) {
-	const SymbolScope         &ss_globals = unit.getGlobals();
-	const auto                 it_enum    = ss_globals.find("FileError");
+	const SymbolScope &ss_globals = unit.getGlobals();
+	const auto         it_enum    = ss_globals.find("FileError");
 	if (it_enum != ss_globals.end()) {
 		for (const Symbol &sym : it_enum->second) {
 			const TypeDeclaration *const *td_type   = std::get_if<const TypeDeclaration *>(&sym.declaration);
@@ -166,7 +166,7 @@ std::string typeList (const ResultTypes &types) {
 void Analyzer::registerIntrinsics () {
 	// Symbol scopes are ordered by name. Report duplicate bindings in declaration order.
 	struct IntrinsicDeclaration {
-		const Symbol        *symbol;
+		const Symbol           *symbol;
 		const IntrinsicBinding *body;
 	};
 
@@ -186,10 +186,10 @@ void Analyzer::registerIntrinsics () {
 	});
 	std::map<LibraryIntrinsic, const IntrinsicBinding *> m_registered;
 	for (const IntrinsicDeclaration &binding : v_bindings) {
-		const Symbol        &sym          = *binding.symbol;
+		const Symbol           &sym          = *binding.symbol;
 		const IntrinsicBinding &ib_body      = *binding.body;
-		DeclarationInfo     &di_signature = declarations.at(&sym);
-		const auto           it_paths     = m_libraryPaths.find(di_signature.file);
+		DeclarationInfo        &di_signature = declarations.at(&sym);
+		const auto              it_paths     = m_libraryPaths.find(di_signature.file);
 		if (it_paths == m_libraryPaths.end()) invalidIntrinsic(ib_body, "requires a declaration imported from the selected standard library");
 		if (const auto *type = asIntrinsicType(&sym)) {
 			if (!type->self.primitiveSelf) invalidIntrinsic(ib_body, "unknown primitive family");

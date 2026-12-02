@@ -71,7 +71,7 @@ EnumFieldDeclaration EnumParser::parseField () const {
 	p_parser.advance();
 	TypeReference tr_type =
 	        p_parser.p_delimitedParser.angles([this] () -> TypeReference { return p_parser.p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true); });
-	const Token   t_name  = p_parser.expect(TokenType::Identifier, "an enum payload field name");
+	const Token   t_name = p_parser.expect(TokenType::Identifier, "an enum payload field name");
 	ExpressionPtr ep_defaultValue;
 	if (at(OAssign)) {
 		p_parser.advance();

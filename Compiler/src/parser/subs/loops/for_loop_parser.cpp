@@ -23,13 +23,13 @@
 namespace cloth {
 
 ForStatement ForLoopParser::parseFor (bool allowWhileTrailer) const {
-	const Token t_keyword = p_parser.advance();
-	const Token t_opening = p_parser.expect(OParenOpen);
-	const Token                  t_start  = p_parser.peek();
-	std::optional<TypeReference> opt_type = p_parser.p_bindingParser.parseBindingType();
-	const Token t_name = p_parser.expect(TokenType::Identifier, "a loop binding name");
-	ForBinding  fb_binding{ .start = t_start, .type = std::move(opt_type), .name = t_name };
-	const Token t_arrow = p_parser.expect(OPointerLeft);
+	const Token                  t_keyword = p_parser.advance();
+	const Token                  t_opening = p_parser.expect(OParenOpen);
+	const Token                  t_start   = p_parser.peek();
+	std::optional<TypeReference> opt_type  = p_parser.p_bindingParser.parseBindingType();
+	const Token                  t_name    = p_parser.expect(TokenType::Identifier, "a loop binding name");
+	ForBinding                   fb_binding{ .start = t_start, .type = std::move(opt_type), .name = t_name };
+	const Token                  t_arrow = p_parser.expect(OPointerLeft);
 
 	const TokenSpan ts_sourceStart = p_parser.peek().getSpan();
 	ExpressionPtr   ep_first       = p_parser.p_expressionParser.parseExpression(0, /*stopAtAssignment=*/false, /*stopAtRange=*/true);
@@ -40,10 +40,10 @@ ForStatement ForLoopParser::parseFor (bool allowWhileTrailer) const {
 	const bool         b_isRange    = s_afterFirst == toString(ORange) || s_afterFirst == toString(ORangeInclusive);
 	ForSource          fs_source{ ForSource::Elements{ .expression = ep_first, .span = ts_firstSpan } };
 	if (b_isRange) {
-		const Token t_delimiter = p_parser.advance();
-		ExpressionPtr ep_end = p_parser.p_expressionParser.parseExpression(0, /*stopAtAssignment=*/false, /*stopAtRange=*/true);
-		fs_source.value      = ForSource::Range{ .expression = std::make_shared<BinaryExpression>(std::move(ep_first), t_delimiter, std::move(ep_end)),
-			                                 .span       = TokenSpan::spanThrough(ts_sourceStart, p_parser.previous().getSpan()) };
+		const Token   t_delimiter = p_parser.advance();
+		ExpressionPtr ep_end      = p_parser.p_expressionParser.parseExpression(0, /*stopAtAssignment=*/false, /*stopAtRange=*/true);
+		fs_source.value = ForSource::Range{ .expression = std::make_shared<BinaryExpression>(std::move(ep_first), t_delimiter, std::move(ep_end)),
+			                            .span       = TokenSpan::spanThrough(ts_sourceStart, p_parser.previous().getSpan()) };
 	}
 
 	std::optional<Token> opt_separator = p_parser.isSemiColon(p_parser.peek()) ? std::make_optional(p_parser.advance()) : std::nullopt;

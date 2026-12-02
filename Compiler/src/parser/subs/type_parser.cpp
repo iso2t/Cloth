@@ -60,10 +60,10 @@ std::optional<TypeParameterList> TypeParser::parseTypeParameters () {
 	if (!at(OLess)) {
 		return std::nullopt;
 	}
-	const Token t_opening = p_parser.advance();
+	const Token                           t_opening = p_parser.advance();
 	std::vector<TypeParameterDeclaration> v_parameters;
 	while (true) {
-		const Token t_name = p_parser.expect(TokenType::Identifier, "a type parameter name");
+		const Token                     t_name = p_parser.expect(TokenType::Identifier, "a type parameter name");
 		std::vector<TypeParameterBound> v_bounds;
 		if (at(OColon)) {
 			v_bounds = parseBounds();
@@ -168,9 +168,9 @@ std::optional<int> TypeParser::angleListEnd (const int start) const {
 			}
 			continue;
 		}
-		const TokenType tt_type     = t_token.getType();
+		const TokenType tt_type       = t_token.getType();
 		const bool      b_typeToken   = tt_type == TokenType::Identifier || tt_type == TokenType::Keyword || tt_type == TokenType::IntegerLiteral;
-		const bool b_punctuation = s_lexeme == toString(OComma) || s_lexeme == toString(ODot) || s_lexeme == toString(OQuestion) ||
+		const bool      b_punctuation = s_lexeme == toString(OComma) || s_lexeme == toString(ODot) || s_lexeme == toString(OQuestion) ||
 		                           s_lexeme == toString(OBracketOpen) || s_lexeme == toString(OBracketClose) || s_lexeme == toString(OUnderscore);
 		if (!b_typeToken && !b_punctuation) {
 			return std::nullopt;

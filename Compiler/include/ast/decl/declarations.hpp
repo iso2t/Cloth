@@ -155,7 +155,7 @@ struct CallableSignature : Declaration {
 	std::vector<TypeReference>        returnTypes;
 	std::vector<ParameterDeclaration> parameters;
 
-	~CallableSignature () override                       = default;
+	~CallableSignature () override                      = default;
 	[[nodiscard]] virtual const Token &getName () const = 0;
 
 	[[nodiscard]] virtual const FunctionBody *executableBody () const {

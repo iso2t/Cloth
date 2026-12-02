@@ -50,7 +50,7 @@ ClassDeclaration::ClassDeclaration (const Token &keyword, const Token &name, std
 }
 
 PrimaryConstructorDeclaration::PrimaryConstructorDeclaration (std::shared_ptr<const ClassDeclaration> owner) :
-        CallableDeclaration(owner->keyword, owner->name, collectPrimaryParameters(*owner), FunctionBody{ BlockBody{ .span=owner->name.getSpan() } },
+        CallableDeclaration(owner->keyword, owner->name, collectPrimaryParameters(*owner), FunctionBody{ BlockBody{ .span = owner->name.getSpan() } },
                             owner->name.getSpan()),
         owner(std::move(owner)) {
 }

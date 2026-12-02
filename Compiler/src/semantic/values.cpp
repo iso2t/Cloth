@@ -132,8 +132,8 @@ std::optional<MethodRef> Analyzer::formatterFor (const ResolvedType &type) const
 }
 
 std::optional<ProviderSelection> BodyChecker::textConversion (const ResolvedType &type) const {
-	const ResolvedType           rt_element = formatElement(type);
-	ProviderSelection            ps_format{ .kind = ProviderKind::Format, .receiver = type, .typeReceiver = false };
+	const ResolvedType rt_element = formatElement(type);
+	ProviderSelection  ps_format{ .kind = ProviderKind::Format, .receiver = type, .typeReceiver = false };
 	ps_format.formatter = analyzer.formatterFor(rt_element);
 	if (ps_format.formatter) {
 		ps_format.callsFormatter = true;
@@ -151,8 +151,7 @@ std::optional<ProviderSelection> BodyChecker::textConversion (const ResolvedType
 		ps_format.callsFormatter = true;
 		return ps_format;
 	}
-	if (enumeration(rt_element) || rt_element == ResolvedType(KTypeinfo) || rt_element == ResolvedType(KNull))
-		return ps_format;
+	if (enumeration(rt_element) || rt_element == ResolvedType(KTypeinfo) || rt_element == ResolvedType(KNull)) return ps_format;
 	return {};
 }
 

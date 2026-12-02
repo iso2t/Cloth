@@ -81,8 +81,8 @@ constexpr std::optional<PrimitiveFamily> primitiveFamilyForBinding (std::string_
 
 struct TypeParameterDeclaration {
 	Token                           name;
-	std::vector<TypeParameterBound> bounds      = {};
-	std::optional<TypeReference>    defaultType = std::nullopt;
+	std::vector<TypeParameterBound> bounds        = {};
+	std::optional<TypeReference>    defaultType   = std::nullopt;
 	std::optional<PrimitiveFamily>  primitiveSelf = {};
 
 	[[nodiscard]] bool hasSignedIntegerBound () const {

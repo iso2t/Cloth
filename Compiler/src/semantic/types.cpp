@@ -639,7 +639,7 @@ ResolvedType Analyzer::boundShape (const ResolvedType &value) const {
 	while (rt_result.parameter && !rt_result.projectedSuffixes) {
 		const ParameterContract pc_contract = parameterContract(*rt_result.parameter);
 		if (pc_contract.parameter != rt_result.parameter && pc_contract.parameter->hasSignedIntegerBound()) rt_result.inheritedSignedInteger = true;
-		const TypeReference    *tr_shape    = nullptr;
+		const TypeReference *tr_shape = nullptr;
 		for (const TypeParameterBound &tp_bound : pc_contract.parameter->bounds) {
 			const TypeReference *tr_bound = std::get_if<TypeReference>(&tp_bound.value);
 			if (tr_bound && (!tr_bound->getArraySuffixes().empty() || tr_bound->getNullable())) {
@@ -720,7 +720,7 @@ bool Analyzer::hasMultipleTypeBounds (const ResolvedType &type) const {
 std::vector<ReferenceEquality> Analyzer::referenceEquality (const ResolvedType &owner, Operator operation) const {
 	std::vector<ReferenceEquality> result;
 	const auto                     moreSpecific = [&] (const ReferenceEquality &a, const ReferenceEquality &b) {
-		return moreSpecificOperator(a.method.owner, a.parameter, b.method.owner, b.parameter);
+                return moreSpecificOperator(a.method.owner, a.parameter, b.method.owner, b.parameter);
 	};
 	for (const Candidate &candidate : members(owner, toString(operation), SymbolKind::Operator)) {
 		const auto &method = dynamic_cast<const MethodDeclaration &>(*callable(*candidate.symbol));

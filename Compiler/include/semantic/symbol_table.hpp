@@ -61,7 +61,7 @@ struct Symbol {
 	// Initialization order within the declaring class, starting with parameter fields.
 	std::optional<std::size_t> classFieldIndex = std::nullopt;
 	// For EnumCase, the zero-based position among all cases of its declaring enum.
-	std::size_t enumCaseOrdinal = 0;
+	std::size_t       enumCaseOrdinal = 0;
 	PublicBlockOrigin publicBlock     = nullptr;
 };
 

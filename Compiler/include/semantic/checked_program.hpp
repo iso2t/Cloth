@@ -74,21 +74,22 @@ struct ResolvedType {
 		if (!functionArity) return {};
 		return std::span{ arguments() }.subspan(*functionArity);
 	}
-	[[nodiscard]] bool                             dependent () const;
-	[[nodiscard]] unsigned                         argumentDepth () const;
-	void                                           visitApplications (const std::function<void(const ResolvedType &)> &visit) const;
-	[[nodiscard]] bool                             nullable () const;
-	[[nodiscard]] bool                             array () const;
-	[[nodiscard]] bool                             byteBuffer () const;
-	[[nodiscard]] std::optional<std::uint64_t>     arrayExtent () const;
-	[[nodiscard]] bool                             integer () const;
-	[[nodiscard]] std::optional<PrimitiveFamily>   primitiveFamily () const;
-	[[nodiscard]] bool                             unsignedInteger () const;
-	[[nodiscard]] bool                             floating () const;
-	[[nodiscard]] bool                             enumeration () const;
-	[[nodiscard]] bool                             classReference () const;
-	[[nodiscard]] bool                             objectReference () const;
-	[[nodiscard]] bool                             payloadFreeEnum () const;
+
+	[[nodiscard]] bool                           dependent () const;
+	[[nodiscard]] unsigned                       argumentDepth () const;
+	void                                         visitApplications (const std::function<void(const ResolvedType &)> &visit) const;
+	[[nodiscard]] bool                           nullable () const;
+	[[nodiscard]] bool                           array () const;
+	[[nodiscard]] bool                           byteBuffer () const;
+	[[nodiscard]] std::optional<std::uint64_t>   arrayExtent () const;
+	[[nodiscard]] bool                           integer () const;
+	[[nodiscard]] std::optional<PrimitiveFamily> primitiveFamily () const;
+	[[nodiscard]] bool                           unsignedInteger () const;
+	[[nodiscard]] bool                           floating () const;
+	[[nodiscard]] bool                           enumeration () const;
+	[[nodiscard]] bool                           classReference () const;
+	[[nodiscard]] bool                           objectReference () const;
+	[[nodiscard]] bool                           payloadFreeEnum () const;
 	// A typed destination normalizes a present integer to zero or one. Nullable destinations preserve absence.
 	[[nodiscard]] bool         convertsIntegerToBool (const ResolvedType &source) const;
 	[[nodiscard]] ResolvedType element () const;
@@ -161,9 +162,8 @@ enum class LibraryIntrinsic {
 };
 
 inline std::span<const std::string_view> fileErrorCases (LibraryIntrinsic operation) {
-	static constexpr std::string_view cases[] = {
-		"InvalidPath", "NotFound", "PermissionDenied", "OpenFailed", "AlreadyOpen", "NotOpen", "ReadFailed", "SeekFailed", "WriteFailed"
-	};
+	static constexpr std::string_view cases[] = { "InvalidPath", "NotFound",   "PermissionDenied", "OpenFailed", "AlreadyOpen",
+		                                      "NotOpen",     "ReadFailed", "SeekFailed",       "WriteFailed" };
 	switch (operation) {
 	case LibraryIntrinsic::FileOpen:
 	case LibraryIntrinsic::FileOpenWrite:
@@ -247,12 +247,12 @@ using StateSelections = std::map<std::string, StateSelection, std::less<>>;
 struct CallDispatch;
 
 struct TypeDispatch {
-	std::vector<MethodSlot>      methods;
-	std::vector<ResolvedType>    interfaces;
-	std::vector<InterfaceTarget> interfaceTargets;
-	StateSelections              states;
-	const Symbol                *initialState = nullptr;
-	std::vector<StateMethod>     stateMethods;
+	std::vector<MethodSlot>                            methods;
+	std::vector<ResolvedType>                          interfaces;
+	std::vector<InterfaceTarget>                       interfaceTargets;
+	StateSelections                                    states;
+	const Symbol                                      *initialState = nullptr;
+	std::vector<StateMethod>                           stateMethods;
 	std::map<Operator, std::vector<ReferenceEquality>> referenceEquality;
 	std::optional<MethodRef>                           formatter = {};
 	[[nodiscard]] const MethodRef                     *methodTarget (const CallDispatch &call) const;
@@ -261,9 +261,9 @@ struct TypeDispatch {
 
 // The static receiver and contract select a slot in the concrete receiver's dispatch table.
 struct CallDispatch {
-	DispatchKind kind;
-	ResolvedType receiver;
-	MethodRef    contract;
+	DispatchKind  kind;
+	ResolvedType  receiver;
+	MethodRef     contract;
 	const Symbol *qualifier = nullptr;
 };
 
@@ -298,7 +298,7 @@ enum class BuiltinOperation { Exit };
 // Operand expressions retain their source types. These are the types after the selected call's adapters.
 struct BuiltinCall {
 	BuiltinOperation operation;
-	ResultTypes parameters;
+	ResultTypes      parameters;
 };
 
 struct ProviderSelection {
@@ -350,7 +350,7 @@ struct ExpressionInfo {
 	std::optional<ResolvedType> testedType = std::nullopt;
 	// The checker resolves primitive conformance to a nominal interface before native type testing.
 	bool                        primitiveMatchesTest = false;
-	std::optional<CallDispatch> dispatch   = std::nullopt;
+	std::optional<CallDispatch> dispatch             = std::nullopt;
 
 	ReceiverChecks receiverChecks = {};
 	// A generic intersection can require liveness validation even for an identity comparison.
@@ -433,8 +433,8 @@ struct BodyFacts {
 	std::unordered_map<const Token *, ResolvedType>                     localTypes;
 	std::unordered_map<const Token *, BindingConstraint>                bindingConstraints;
 	// Writes needing a runtime membership check, keyed by the individual destination token.
-	std::unordered_map<const Token *, const Token *>                    constraintChecks;
-	std::unordered_map<const Token *, DeferredBinding>                  deferredBindings;
+	std::unordered_map<const Token *, const Token *>   constraintChecks;
+	std::unordered_map<const Token *, DeferredBinding> deferredBindings;
 	// An "is" target can resolve to a value after parsing. Keep that expression alive with its bindings.
 	std::unordered_map<const TypeCheckExpression *, std::shared_ptr<const BinaryExpression>> valueTests;
 	std::unordered_map<const Statement *, ExpressionInfo>                                    writes;
@@ -486,17 +486,17 @@ struct CheckedProgram : BodyFacts {
 	const ProgramKind           kind;
 	const bool                  recordExternInterfaces;
 	// The numeric interface from the standard library, distinguished from user declarations named Number.
-	const Symbol               *numberInterface = nullptr;
-	const Symbol               *numberConstraintState = nullptr;
-	const Symbol               *entryPoint = nullptr;
+	const Symbol *numberInterface       = nullptr;
+	const Symbol *numberConstraintState = nullptr;
+	const Symbol *entryPoint            = nullptr;
 	// Named library entry units share an ABI identity with their separately compiled consumers.
 	std::map<std::size_t, std::string> nativeModules;
 	// C declarations owned by this compilation, including files with just a preamble.
 	std::map<std::size_t, std::vector<const Symbol *>> cInteropUnits;
 
 	// Own the declarations and stable instances referenced by the body facts.
-	std::vector<std::unique_ptr<const SymbolTable>>     units;
-	std::deque<Symbol>                                  constructorRequirements;
+	std::vector<std::unique_ptr<const SymbolTable>> units;
+	std::deque<Symbol>                              constructorRequirements;
 	// Generated equality bodies have the same lifetime as user-defined operators.
 	std::map<const Symbol *, DerivedStructEquality>     structEqualities;
 	std::unordered_map<const Symbol *, DeclarationInfo> declarations;
@@ -516,9 +516,9 @@ struct CheckedProgram : BodyFacts {
 		               selection;
 	}
 
-	[[nodiscard]] const StateMethod                    *stateTarget (const TypeDispatch &table, const CallDispatch &call) const;
-	[[nodiscard]] const GenericInstance                *typeInstance (const ResolvedType &type) const;
-	[[nodiscard]] std::optional<StorageLayout>          storageLayout (const ResolvedType &type) const;
+	[[nodiscard]] const StateMethod           *stateTarget (const TypeDispatch &table, const CallDispatch &call) const;
+	[[nodiscard]] const GenericInstance       *typeInstance (const ResolvedType &type) const;
+	[[nodiscard]] std::optional<StorageLayout> storageLayout (const ResolvedType &type) const;
 	// The selected explicit value or default for this payload field, indexed by case tag.
 	[[nodiscard]] std::vector<const Expression *> enumFieldValues (const Symbol &field) const;
 	// Contiguous element storage, excluding the array descriptor. One element gives the stride.

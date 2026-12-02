@@ -69,8 +69,10 @@ int main (const int argc, char *argv[]) try {
 	cloth::SymbolTable          st_symbols{ p_parser.parse() };
 	const cloth::CheckedProgram cp_program{ std::move(st_symbols), co_options.targetLayout, co_options.standardLibraryRoot, co_options.kind,
 		                                co_options.modules };
-	if (co_options.p_outputPath) cloth::emitFile(cp_program, co_options.emitKind, *co_options.p_outputPath, co_options.cInputs);
-	else backend::checkCInterop(cp_program, co_options.cInputs);
+	if (co_options.p_outputPath)
+		cloth::emitFile(cp_program, co_options.emitKind, *co_options.p_outputPath, co_options.cInputs);
+	else
+		backend::checkCInterop(cp_program, co_options.cInputs);
 
 	return SUCCESS;
 } catch (const cde::ClothDiagnostic &error) {

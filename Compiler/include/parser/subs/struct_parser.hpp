@@ -18,7 +18,7 @@ class StructParser {
 	explicit StructParser (Parser &parser) : p_parser(parser) {
 	}
 
-	StructDeclaration parse (const Token &keyword, std::optional<Token> visibility) const;
+	StructDeclaration        parse (const Token &keyword, std::optional<Token> visibility) const;
 	IntrinsicTypeDeclaration parseIntrinsic (const Token &keyword, std::optional<Token> visibility, IntrinsicBinding binding) const;
 
     private:

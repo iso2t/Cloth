@@ -27,7 +27,7 @@ InterfaceDeclaration InterfaceParser::parse (const Token &keyword, const Token &
 	std::optional<TypeParameterList> opt_parameters = p_parser.p_typeParser.parseTypeParameters();
 	std::vector<TypeReference>       v_parents =
 	        p_parser.p_typeParser.parseParents("an interface parent name", [] (TypeReference type, const Token &) -> TypeReference { return type; });
-	std::vector<TypeDeclarationPtr> v_nestedTypes;
+	std::vector<TypeDeclarationPtr>         v_nestedTypes;
 	std::vector<InterfaceMethodDeclaration> v_methods;
 	if (!p_parser.consumeEmptyTypeHeader("interface header")) {
 		v_methods = p_parser.p_delimitedParser.braces([this, &v_nestedTypes] () { return parseMembers(v_nestedTypes); });
@@ -61,7 +61,7 @@ std::vector<InterfaceMethodDeclaration> InterfaceParser::parseMembers (std::vect
 		InterfaceMethodDeclaration &method = v_methods.emplace_back(p_parser.p_functionParser.parseInterfaceMethod(std::move(opt_visibility)));
 		method.publicBlock                 = publicBlock;
 		const FunctionBody *fb_body        = method.executableBody();
-		const bool          b_block = fb_body && std::holds_alternative<BlockBody>(fb_body->value);
+		const bool          b_block        = fb_body && std::holds_alternative<BlockBody>(fb_body->value);
 		if (!b_block) {
 			p_parser.requireSemicolon("interface method");
 		}

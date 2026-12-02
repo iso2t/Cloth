@@ -933,20 +933,20 @@ ExpressionInfo BodyChecker::logical (const BinaryExpression &node, const std::op
 	const ResolvedType boolean(KBoolean);
 	ExpressionInfo     result{ .types = {}, .shortCircuit = true };
 	const auto         operand = [&] (BodyChecker &checker, const Expression &source, const std::optional<Candidate> &context,
-	                                  std::optional<OperatorSelection> &selection) {
-		ExpressionInfo info = checker.testOperand(source);
-		if (info.fallsThrough && context) {
-			info           = checker.callOperator(*context, source, info.types.front(), node.op, node.getSpan());
-			selection      = OperatorSelection{ .symbol = info.symbol, .instance = info.instance };
-			checker.e_test = nullptr;
-		}
-		if (info.fallsThrough) {
-			requirePresentOperand(info.types.front(), source.getSpan());
-			if (info.types.front() != boolean)
-				fail(Code::BinaryOperands, node.op.getSpan(),
-				     std::format("Operator '{}' requires {} operands", node.op.getLexeme(), toString(KBoolean)));
-		}
-		return checker.splitTest(source, info);
+                                  std::optional<OperatorSelection> &selection) {
+                ExpressionInfo info = checker.testOperand(source);
+                if (info.fallsThrough && context) {
+                        info           = checker.callOperator(*context, source, info.types.front(), node.op, node.getSpan());
+                        selection      = OperatorSelection{ .symbol = info.symbol, .instance = info.instance };
+                        checker.e_test = nullptr;
+                }
+                if (info.fallsThrough) {
+                        requirePresentOperand(info.types.front(), source.getSpan());
+                        if (info.types.front() != boolean)
+                                fail(Code::BinaryOperands, node.op.getSpan(),
+				             std::format("Operator '{}' requires {} operands", node.op.getLexeme(), toString(KBoolean)));
+                }
+                return checker.splitTest(source, info);
 	};
 	TestPaths   tp_left     = operand(*this, *node.left, leftContext, result.leftContext);
 	const bool  b_and       = node.op.getOperator() == OAnd;
@@ -1128,7 +1128,7 @@ ExpressionInfo BodyChecker::call (const CallExpression &node, const ResultTypes 
 	const auto console      = [&] (const Candidate &candidate) { return analyzer.consoleOverload(*candidate.symbol); };
 	const bool consoleOnly  = !group.empty() && std::ranges::all_of(group, console);
 	const auto checkConsole = [&] {
-		const auto arity = [&] (const Candidate &candidate) { return analyzer.declarations.at(candidate.symbol).parameters.size(); };
+		const auto arity              = [&] (const Candidate &candidate) { return analyzer.declarations.at(candidate.symbol).parameters.size(); };
 		const auto [minimum, maximum] = std::ranges::minmax(group | std::views::transform(arity));
 		checkPositionalArguments(node, nullptr, minimum, maximum);
 	};
@@ -1611,10 +1611,10 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 			fail(Code::InvalidParameterDefault, n->name.getSpan(), "A default cannot call a state method on a read-only receiver",
 			     &pd_default->name);
 		if (opt_receiver->nullable()) fail(Code::NullablePayloadAccess, n->name.getSpan(), "A state call requires a non-null receiver");
-		const ResolvedType          &rt_host     = rt_attachment && isSelfReference(object) ? *rt_attachment : *opt_receiver;
-		const bool                   scalarState = analyzer.program.numberConstraintState && analyzer.numeric(rt_host);
-		std::vector<Candidate>       v_methods   = analyzer.members(scalarState ? analyzer.ownerType(*analyzer.program.numberInterface) : rt_host,
-		                                                            n->name.getNameKey(), SymbolKind::StateMethodContract);
+		const ResolvedType    &rt_host     = rt_attachment && isSelfReference(object) ? *rt_attachment : *opt_receiver;
+		const bool             scalarState = analyzer.program.numberConstraintState && analyzer.numeric(rt_host);
+		std::vector<Candidate> v_methods   = analyzer.members(scalarState ? analyzer.ownerType(*analyzer.program.numberInterface) : rt_host,
+		                                                    n->name.getNameKey(), SymbolKind::StateMethodContract);
 		if (v_methods.empty()) fail(Code::InvalidStateTarget, n->name.getSpan(), "Unknown state method '" + n->name.getLexeme() + "'");
 		if (qualifier) {
 			std::erase_if(v_methods, [&] (const Candidate &candidate) {

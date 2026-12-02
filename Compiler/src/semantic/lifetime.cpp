@@ -270,7 +270,7 @@ class LifetimeChecker {
 	void     selectState (const ExpressionInfo &call, Handle receiver, bool self, const Token &name, Path &path, ReceiverChecks &checks);
 	void     defaults (const ExpressionInfo &call, Path &path) const;
 	Handle   scalar (const Expression &node, Path &path);
-	Handle                       projectedOperand (const Expression &source, const std::optional<OperatorSelection> &projection, Path &path, bool &runtime);
+	Handle   projectedOperand (const Expression &source, const std::optional<OperatorSelection> &projection, Path &path, bool &runtime);
 	Values   expression (const Expression &node, Path &path);
 	Values   conditional (const IfExpression &node, Path &path);
 	Values   guardedAccess (const GuardedAccessExpression &node, Path &path);
@@ -709,7 +709,7 @@ Values LifetimeChecker::call (const CallSite &node, const ExpressionInfo &info, 
 	}
 	Values v_result = typedValues(info);
 	if (cc_new && !v_result.empty() && v_result.front().identity) {
-		const ResolvedType &rt_host = info.types.front();
+		const ResolvedType &rt_host                        = info.types.front();
 		path.objects[v_result.front().identity].allocation = rt_host.declaration;
 		if (b_preservesNew) {
 			if (olm_list.owner == rt_host.declaration && b_simpleNew && node.suppliedArguments.empty())
@@ -764,11 +764,11 @@ Branches LifetimeChecker::condition (const Expression &node, Path &path) {
 		if (it_info != bf_facts.expressions.end() && it_info->second.shortCircuit) {
 			ExpressionInfo &info    = it_info->second;
 			const auto      operand = [&] (const Expression &source, const std::optional<OperatorSelection> &context, Path &incoming, bool &check) {
-				if (!context) return condition(source, incoming);
-				bool runtime = false;
-				projectedOperand(source, context, incoming, runtime);
-				if (b_emit) check |= runtime;
-				return incoming.reachable ? Branches{ .yes = incoming, .no = incoming } : Branches{};
+                                if (!context) return condition(source, incoming);
+                                bool runtime = false;
+                                projectedOperand(source, context, incoming, runtime);
+                                if (b_emit) check |= runtime;
+                                return incoming.reachable ? Branches{ .yes = incoming, .no = incoming } : Branches{};
 			};
 			Branches      br_left = operand(*be_test->left, info.leftContext, path, info.receiverChecks.beforeArguments);
 			OptionalPath &p_next  = o_operation == OAnd ? br_left.yes : br_left.no;

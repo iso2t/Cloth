@@ -261,7 +261,7 @@ bool Analyzer::fieldEqualityMayCall (const ResolvedType &type, const Token &oper
 		if (!visited.insert(owner).second) continue;
 		const Substitutions arguments = argumentsOf(owner);
 		for (const StructFieldDeclaration &field : asStruct(owner.declaration)->fields) {
-			const auto   &members = owner.declaration->members.at(field.name.getNameKey());
+			const auto         &members  = owner.declaration->members.at(field.name.getNameKey());
 			const Symbol       &symbol   = *std::ranges::find(members, SymbolKind::Field, &Symbol::kind);
 			const ResolvedType &declared = *declarations.at(&symbol).value;
 			ResolvedType        leaf     = substitute(declared, arguments);
@@ -513,12 +513,12 @@ std::optional<ExpressionInfo> BodyChecker::applyBinaryOperator (const BinaryExpr
 		const ResolvedType &rt_peer     = b_right ? *opt_left : *opt_right;
 		const ResolvedType  rt_argument = b_lifted && !analyzer.accepts(rt_param, rt_peer) ? payload(rt_peer) : rt_peer;
 		const ResolvedType &rt_receiver = b_right ? *opt_right : *opt_left;
-		ExpressionInfo ei_call = callOperator(*opt_full, b_right ? *node.right : *node.left, b_lifted ? payload(rt_receiver) : rt_receiver, node.op,
-		                                      node.getSpan(), b_right ? node.left : node.right, &rt_argument);
-		ei_call.negateEquality          = b_negate;
-		ei_call.liftedEquality          = b_lifted;
-		ei_call.genericEquality         = (node.op.getOperator() == OEqual || b_inequality) && rt_a.parameter && rt_a.parameter == rt_b.parameter;
-		ei_call.rightReceiver           = b_right;
+		ExpressionInfo ei_call  = callOperator(*opt_full, b_right ? *node.right : *node.left, b_lifted ? payload(rt_receiver) : rt_receiver, node.op,
+		                                       node.getSpan(), b_right ? node.left : node.right, &rt_argument);
+		ei_call.negateEquality  = b_negate;
+		ei_call.liftedEquality  = b_lifted;
+		ei_call.genericEquality = (node.op.getOperator() == OEqual || b_inequality) && rt_a.parameter && rt_a.parameter == rt_b.parameter;
+		ei_call.rightReceiver   = b_right;
 		return ei_call;
 	}
 	if (sym_unmatched)

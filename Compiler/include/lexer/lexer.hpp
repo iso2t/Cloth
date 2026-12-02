@@ -55,8 +55,8 @@ class Lexer {
 	std::size_t                       st_start   = 0;
 	std::size_t                       st_current = 0;
 
-	Position p_start{ .line=1, .column=1 };
-	Position p_current{ .line=1, .column=1 };
+	Position p_start{ .line = 1, .column = 1 };
+	Position p_current{ .line = 1, .column = 1 };
 
 	[[nodiscard]] const std::string &sourceText () const noexcept {
 		return p_source->getContents();

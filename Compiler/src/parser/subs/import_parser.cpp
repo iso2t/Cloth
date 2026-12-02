@@ -24,7 +24,7 @@ ImportDeclaration ImportParser::parse () const {
 		v_dots.push_back(p_parser.advance());
 		v_components.push_back(p_parser.expect(TokenType::Identifier, "an import path identifier"));
 	}
-	const Token t_colon = p_parser.expect(OColon);
+	const Token     t_colon      = p_parser.expect(OColon);
 	ImportSelection is_selection = at(OMul) ? ImportSelection{ ImportSelection::Wildcard{ p_parser.advance() } } : ImportSelection{ names() };
 
 	return { .keyword    = t_keyword,

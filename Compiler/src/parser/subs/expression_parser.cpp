@@ -213,7 +213,7 @@ ExpressionPtr ExpressionParser::parseArrowTarget (ExpressionPtr receiver, const 
                 if (at(OParenClose)) {
                         return nullptr;
                 }
-		return parseExpression();
+                return parseExpression();
         });
 	const TokenSpan ts_span    = TokenSpan::spanThrough(receiver->getSpan(), p_parser.previous().getSpan());
 	return std::make_shared<StateTransitionExpression>(std::move(receiver), op, t_target, std::move(ep_payload), ts_span);
