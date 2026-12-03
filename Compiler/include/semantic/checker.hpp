@@ -392,9 +392,6 @@ class Analyzer {
 
 enum class PlaceFact { Presence, CurrentShape, RetainedShape, RepresentedType, ConstrainedValue, PointerTarget, PointerRegion };
 
-// An integer literal has at least one magnitude word. An empty index matches any element on a write.
-using PlaceSegment = std::variant<const Symbol *, IntegerValue>;
-
 struct StoragePlace {
 	const Token              *root;
 	std::size_t               dereferences                            = 0;
@@ -575,7 +572,7 @@ class BodyChecker {
 	[[nodiscard]] bool            sharedPlace (const StoragePlace &place) const;
 	[[nodiscard]] bool            couldBorrowField (const StoragePlace &place) const;
 	[[nodiscard]] bool            replacesBorrowedStorage (const StoragePlace &write, const StoragePlace &proof) const;
-	[[nodiscard]] const Token    *containingFixedArray (const StoragePlace &place) const;
+	[[nodiscard]] BorrowTarget    fixedArrayTarget (const StoragePlace &place) const;
 	void                          forgetShared (bool indexedOnly = false, bool writesBorrowedFields = true);
 	void                          mutatingReceiver (const Expression &receiver, const ResolvedType &type);
 	void                          invalidateShared (bool writesBorrowedFields = true);
@@ -585,10 +582,10 @@ class BodyChecker {
 	[[nodiscard]] BorrowTarget    knownPointerTarget (StoragePlace place) const;
 	void                          recordPointerValue (StoragePlace place, const ResolvedType &type, const PointerBorrow &borrow);
 	std::optional<std::size_t>    borrowSource (const ExpressionInfo &value, const ResolvedType &type, const TokenSpan &use) const;
-	void                          collectBorrowWrite (WriteEffects &writes, const ResolvedType &type, BorrowTarget target) const;
+	void                          collectBorrowWrite (WriteEffects &writes, const ResolvedType &type, const BorrowTarget &target) const;
 	[[nodiscard]] bool            collectArgumentWrites (WriteEffects &writes, ResolvedType parameter, bool mutableParameter, BorrowTarget target) const;
 	void                          invalidateBorrows (const WriteEffects &writes);
-	void                          writeBorrowedSlot (const ResolvedType &type, BorrowTarget target);
+	void                          writeBorrowedSlot (const ResolvedType &type, const BorrowTarget &target);
 	[[nodiscard]] bool            borrowMayChange (const BorrowWrite &write, const StoragePlace &proof) const;
 	[[nodiscard]] bool            writesPlace (const WriteEffects &writes, const StoragePlace &place) const;
 	void                          noteBorrowedName (const Expression &source);

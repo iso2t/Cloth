@@ -256,13 +256,16 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 		if (binding->deferred && *binding->type == ResolvedType(KVoid)) return { .types = {}, .binding = binding->name };
 		ExpressionInfo ei_read{ .types = { *binding->type }, .symbol = nullptr, .binding = binding->name };
 		ei_read.borrow.regions = binding->pointerRegions;
-		if (!binding->deferred && (binding->type->addressableScalar() || binding->type->pointerDepth() || binding->type->borrowableGrowableArray() ||
-		                           binding->type->borrowableFixedArray() || (binding->type->suffixes.empty() && asStruct(binding->type->declaration))))
-			ei_read.storage = AddressableStorage{ .type         = *binding->type,
-				                              .region       = binding->storageRegion,
-				                              .writable     = binding->mutableBinding,
-				                              .target       = { .slot = binding->storageRoot(), .fixedArray = binding->alias.fixedArray },
-				                              .backingLocal = binding->name };
+		if (!binding->deferred &&
+		    (binding->type->addressableScalar() || binding->type->pointerDepth() || binding->type->borrowableGrowableArray() ||
+		     binding->type->borrowableFixedArray() || (binding->type->suffixes.empty() && asStruct(binding->type->declaration)))) {
+			ei_read.storage              = AddressableStorage{ .type         = *binding->type,
+				                                           .region       = binding->storageRegion,
+				                                           .writable     = binding->mutableBinding,
+				                                           .target       = binding->alias,
+				                                           .backingLocal = binding->name };
+			ei_read.storage->target.slot = binding->storageRoot();
+		}
 		narrowRead(ei_read, { .root = binding->storageRoot() });
 		if (b_constraintCandidate && use == NameUse::Value) {
 			const auto it = fs_flow.narrowed.find({ .root = binding->name, .fact = PlaceFact::ConstrainedValue });
@@ -1312,6 +1315,10 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 				                                             .backingLocal    = base.backingLocal,
 				                                             .objectField     = base.objectField,
 				                                             .growableElement = !fixedLocal };
+			if (fixedLocal) {
+				const auto *index = dynamic_cast<const IntegerLiteral *>(n->index.get());
+				ei_element.storage->target.fixedPath.emplace_back(index ? index->value : IntegerValue{});
+			}
 		}
 		if (!ei_array.arrayShapes.empty() && hasArrayShape(array.element())) ei_element.arrayShapes = { ei_array.arrayShapes.front().element() };
 		ei_element.fallsThrough = ei_array.fallsThrough && opt_index.has_value();

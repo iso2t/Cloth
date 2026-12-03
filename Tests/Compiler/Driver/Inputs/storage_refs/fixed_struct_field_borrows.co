@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using reference_results_api: bump, slot;
+
+typedef<struct> Row { pub int value; }
+typedef<struct> Pair { pub Row left, pub Row right; }
+typedef<struct> Sample { pub int[2] cells, pub int? reading; }
+
+fn<int> read(final int& value) = value;
+fn<int> index(int i, int& calls) { calls++; return i; }
+
+fn<int> replaceRow() {
+    Row[2] rows = [{1}, {9}];
+    int& value = rows[0].value;
+    Row[2] copy := rows;
+    rows[0] = {40};
+    value += 2;
+    if (copy[0].value != 1) return 1;
+    return rows[0].value;
+}
+
+fn<bool> keepFourFields() {
+    Pair[2] rows = [{{1}, {2}}, {{3}, {4}}];
+    int* firstLeft = &rows[0].left.value;
+    int* firstRight = &rows[0].right.value;
+    int* lastLeft = &rows[1].left.value;
+    int* lastRight = &rows[1].right.value;
+    int calls = 0;
+    for (int i <- 0..2) {
+        int* left = &slot(rows[index(i, calls)].left.value);
+        int* right = &rows[index(i, calls)].right.value;
+        if (i == 0) {
+            firstLeft = left;
+            firstRight = right;
+        } else {
+            lastLeft = left;
+            lastRight = right;
+        }
+    }
+    rows = [{{10}, {20}}, {{30}, {40}}];
+    *firstLeft += 1;
+    *firstRight += 2;
+    *lastLeft += 3;
+    *lastRight += 4;
+    return calls == 4 && rows[0].left.value == 11 && rows[0].right.value == 22
+        && rows[1].left.value == 33 && rows[1].right.value == 44;
+}
+
+fn<bool> nullableField() {
+    Sample[1] samples = [{[1, 2], 9}];
+    Sample[1] copy := samples;
+    int?& reading = samples[0].reading;
+    samples[0] = {[3, 4], null};
+    if (reading != null) return false;
+    samples = [{[5, 6], 40}];
+    if (reading == null) return false;
+    reading += 2;
+    return samples[0].reading == 42 && samples[0].cells[0] == 5 && copy[0].reading == 9;
+}
+
+pub fn<int> main(string[] args) {
+    Row[2] rows = [{6}, {7}];
+    if (args::size != 0) {
+        if (args[0] == "negative") return read(rows[-1].value);
+        if (args[0] == "past-end") { def p := &rows[2].value; return *p; }
+        if (args[0] == "empty") { Row[0] empty = []; return read(empty[0].value); }
+    }
+    Row[2] frozen := rows;
+    const int* view := &frozen[1].value;
+    int calls = 0;
+    bump(rows[index(1, calls)].value);
+    int& saved := frozen[0].value;
+    if (calls != 1 || rows[1].value != 8 || read(frozen[0].value) != 6 || *view != 7 || saved != 6) return 2;
+    if (!keepFourFields()) return 3;
+    if (!nullableField()) return 4;
+    return replaceRow();
+}

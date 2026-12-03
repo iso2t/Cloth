@@ -403,15 +403,17 @@ struct StorageRegion {
 	}
 };
 
-struct BorrowTarget {
-	// A named slot can identify an exact target. A fixed array identifies the containing local even for a computed index.
-	const Token *slot                                    = nullptr;
-	const Token *fixedArray                              = nullptr;
-	auto         operator<=>(const BorrowTarget &) const = default;
+// An empty index matches any element. Field segments identify stored members by declaration.
+using PlaceSegment = std::variant<const Symbol *, IntegerValue>;
 
-	[[nodiscard]] BorrowTarget commonWith (const BorrowTarget &other) const {
-		return { .slot = slot == other.slot ? slot : nullptr, .fixedArray = fixedArray == other.fixedArray ? fixedArray : nullptr };
-	}
+struct BorrowTarget {
+	const Token *slot       = nullptr;
+	const Token *fixedArray = nullptr;
+	// A capture records its index and inline struct fields. A join can keep just their common prefix.
+	std::vector<PlaceSegment> fixedPath                               = {};
+	auto                      operator<=>(const BorrowTarget &) const = default;
+
+	[[nodiscard]] BorrowTarget commonWith (const BorrowTarget &other) const;
 };
 
 struct PointerBorrow {

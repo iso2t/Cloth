@@ -2,6 +2,7 @@
 # REQUIRES: x86 && (linux || win32)
 
 # DEFINE: %{caller} = %cloth --kind executable --src "%S/Inputs/storage_refs/fixed_array_borrows.co"
+# DEFINE: %{fields} = %cloth --kind executable --src "%S/Inputs/storage_refs/fixed_struct_field_borrows.co"
 # DEFINE: %{api} = %S/Inputs/storage_refs/reference_results_api.co
 # DEFINE: %{ok} = %expect_exit --empty-stdout --empty-stderr 42
 # DEFINE: %{bounds} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array index out of bounds" 1
@@ -17,3 +18,14 @@
 # RUN: %{caller} --extern "reference_results_api=%{api}" --emit-object "%t.native.o"
 # RUN: %cc "%t.native.o" "%t.api.o" %runtime -o "%t.native.exe"
 # RUN: %{ok} "%t.native.exe"
+
+# RUN: %{fields} --emit-object "%t.fields.o"
+# RUN: %cc "%t.fields.o" %runtime -o "%t.fields.exe"
+# RUN: %{ok} "%t.fields.exe"
+# RUN: %{bounds} "%t.fields.exe" negative
+# RUN: %{bounds} "%t.fields.exe" past-end
+# RUN: %{bounds} "%t.fields.exe" empty
+
+# RUN: %{fields} --extern "reference_results_api=%{api}" --emit-object "%t.fields.native.o"
+# RUN: %cc "%t.fields.native.o" "%t.api.o" %runtime -o "%t.fields.native.exe"
+# RUN: %{ok} "%t.fields.native.exe"

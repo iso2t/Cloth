@@ -59,6 +59,31 @@ hold numbers, booleans, characters, class handles, and nullable forms
 of these types. See the `fixed-array borrow example
 <../../../Tests/Compiler/Driver/Inputs/storage_refs/fixed_array_borrows.co>`_.
 
+When a cell holds a struct, you can borrow a stored scalar field of
+that struct. The field stays at the same address when you replace the
+row or assign a new array to the local.
+
+.. code-block:: text
+
+   typedef<struct> Row { pub int value; }
+
+   pub fn<int> main() {
+       Row[2] rows = [{1}, {9}];
+       int& value = rows[0].value;
+       Row[2] copy := rows;
+       rows[0] = {40};
+       value += 2;
+       if (copy[0].value != 1) return 1;
+       return rows[0].value;
+   }
+
+This returns 42. You can also take ``&rows[i].value`` or pass
+``rows[i].value`` to a reference parameter. The same rules apply to
+nested inline fields such as ``rows[i].left.value``. An immutable array
+supplies a read-only borrow. If a replacement can clear a nullable
+field, check it again before reading its payload. See the `struct field
+borrow example <../../../Tests/Compiler/Driver/Inputs/storage_refs/fixed_struct_field_borrows.co>`_.
+
 Fixed-size array fields
 -----------------------
 

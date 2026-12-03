@@ -349,8 +349,9 @@ The runtime retires that generation when a structural change invalidates
 the cells. Checking
 the recorded pair before access also detects reuse of the same allocation
 address. A fixed-size local array keeps its cells in place. When a
-record is required, a computed index selects a record for that cell so
-successive loop iterations can retain pointers to different cells. See
+record is required, a computed index selects a record for the row and
+the byte offset of the borrowed field within it. Capturing a different
+row or field preserves earlier pointers. See
 the `fixed-array borrow test <../../../Tests/Compiler/Driver/fixed-array-borrows.test>`_.
 
 A named native library and its consumers always use the full

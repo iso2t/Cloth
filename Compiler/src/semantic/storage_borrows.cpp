@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <variant>
 
 #include <ast/decl/declarations.hpp>
@@ -15,9 +16,30 @@
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
 #include <semantic/symbol_table.hpp>
+#include <token/numeric_literals.hpp>
 #include <token/token.hpp>
 
 namespace cloth::semantic {
+namespace {
+bool inlineArrayPath (std::span<const PlaceSegment> path) {
+	if (path.empty()) return true;
+	return std::holds_alternative<IntegerValue>(path.front()) && std::ranges::all_of(path.subspan(1), [] (const PlaceSegment &segment) {
+		       const auto *field = std::get_if<const Symbol *>(&segment);
+		       return field && std::holds_alternative<const StructFieldDeclaration *>((*field)->declaration);
+	       });
+}
+
+// The shorter path can name a containing row or struct, and a computed index can alias a literal index on either side.
+bool overlappingArrayPaths (std::span<const PlaceSegment> left, std::span<const PlaceSegment> right) {
+	const std::size_t count = std::min(left.size(), right.size());
+	for (std::size_t i = 0; i < count; ++i) {
+		if (left[i] == right[i]) continue;
+		const auto *a = std::get_if<IntegerValue>(&left[i]), *b = std::get_if<IntegerValue>(&right[i]);
+		if (!a || !b || (!a->empty() && !b->empty())) return false;
+	}
+	return true;
+}
+}
 
 void WriteEffects::include (const WriteEffects &other) {
 	places.insert(other.places.begin(), other.places.end());
@@ -47,22 +69,27 @@ void BodyChecker::recordBorrow (const AddressableStorage &storage, bool writable
 }
 
 void BodyChecker::fieldStorage (ExpressionInfo &field, const AddressableStorage *base, bool implicit) const {
-	const auto &type = field.types.front();
-	if (!type.addressableScalar() && !type.borrowableGrowableArray() && !(type.suffixes.empty() && asStruct(type.declaration))) return;
+	const auto &type        = field.types.front();
 	const bool structField = std::holds_alternative<const StructFieldDeclaration *>(field.symbol->declaration);
 	if (!structField && !field.symbol->classFieldIndex) return;
 	// A struct projection needs an actual inline slot. A getter result and a narrowed nullable struct have no stable subobject to lend.
 	if (structField && !implicit && (!base || base->type.nullable())) return;
+	const auto *parent   = structField ? base : nullptr;
+	const bool  fixedRow = parent && parent->target.fixedArray;
+	if (!type.addressableScalar() && !(type.suffixes.empty() && asStruct(type.declaration)) && (fixedRow || !type.borrowableGrowableArray())) return;
 	const bool protectedSelf =
 	        (rp_receiverPhase == ReceiverPhase::FieldInitializer && field.receiverFieldPath != ReceiverFieldPath::None) ||
 	        (field.receiverFieldPath == ReceiverFieldPath::Stored && context.kind == SymbolKind::Operator && context.name.getOperator() == OIndexValidate);
-	const auto *parent = structField ? base : nullptr;
 	field.storage      = AddressableStorage{ .type            = type,
 		                                 .region          = parent ? parent->region : StorageRegion{ .depth = scopes.size() },
 		                                 .writable        = !protectedSelf && (!parent || parent->writable),
 		                                 .backingLocal    = parent ? parent->backingLocal : nullptr,
 		                                 .objectField     = !parent || parent->objectField,
 		                                 .growableElement = parent && parent->growableElement };
+	if (fixedRow) {
+		field.storage->target = parent->target;
+		field.storage->target.fixedPath.emplace_back(field.symbol);
+	}
 }
 
 const Binding *BodyChecker::storageBinding (const Token *root) const {
@@ -108,16 +135,12 @@ std::optional<std::size_t> BodyChecker::borrowSource (const ExpressionInfo &valu
 	fail(Code::PointerLifetime, use, "This address must come from the same caller pointer or reference parameter on every path", &context.name);
 }
 
-void BodyChecker::collectBorrowWrite (WriteEffects &writes, const ResolvedType &type, BorrowTarget target) const {
+void BodyChecker::collectBorrowWrite (WriteEffects &writes, const ResolvedType &type, const BorrowTarget &target) const {
 	const bool numeric = type.integer() || type.floating();
 	if (!numeric && !type.pointerDepth() && !type.classReference() && !(type.nullable() && type.addressableScalar())) return;
 	const Binding *binding = storageBinding(target.slot);
 	if (numeric && binding && !binding->unknownStorage && !binding->constrained) return;
-	if (binding && binding->unknownStorage) {
-		target.slot       = nullptr;
-		target.fixedArray = binding->alias.fixedArray;
-	}
-	writes.borrows.insert({ .type = type, .target = target });
+	writes.borrows.insert({ .type = type, .target = binding && binding->unknownStorage ? binding->alias : target });
 }
 
 bool BodyChecker::collectArgumentWrites (WriteEffects &writes, ResolvedType parameter, bool mutableParameter, BorrowTarget target) const {
@@ -145,8 +168,8 @@ bool BodyChecker::borrowMayChange (const BorrowWrite &write, const StoragePlace 
 	} else if (proof.fact != PlaceFact::Presence && proof.fact != PlaceFact::PointerTarget && proof.fact != PlaceFact::PointerRegion)
 		return false;
 	if (write.target.fixedArray) {
-		const Token *array = containingFixedArray(proof);
-		if (array && array != write.target.fixedArray) return false;
+		const BorrowTarget target = fixedArrayTarget(proof);
+		if (target.fixedArray) return target.fixedArray == write.target.fixedArray && overlappingArrayPaths(write.target.fixedPath, target.fixedPath);
 	}
 	const Token   *root    = write.target.slot;
 	const Binding *binding = storageBinding(proof.root);
@@ -176,20 +199,25 @@ bool BodyChecker::writesPlace (const WriteEffects &writes, const StoragePlace &p
 	       std::ranges::any_of(writes.borrows, [&] (const BorrowWrite &write) { return borrowMayChange(write, place); });
 }
 
-const Token *BodyChecker::containingFixedArray (const StoragePlace &place) const {
-	if (place.dereferences && place.path.empty()) return knownPointerTarget({ .root = place.root, .dereferences = place.dereferences - 1 }).fixedArray;
+BorrowTarget BodyChecker::fixedArrayTarget (const StoragePlace &place) const {
+	if (place.dereferences && place.path.empty()) return knownPointerTarget({ .root = place.root, .dereferences = place.dereferences - 1 });
 	const Binding *root = storageBinding(place.root);
-	if (!root) return nullptr;
-	if (place.path.empty()) return root->alias.fixedArray;
-	return place.path.size() == 1 && root->type && root->type->borrowableFixedArray() ? root->name : nullptr;
+	if (!root) return {};
+	if (place.path.empty()) return root->alias;
+	if (root->type && root->type->borrowableFixedArray() && inlineArrayPath(place.path)) return { .fixedArray = root->name, .fixedPath = place.path };
+	return {};
 }
 
 bool BodyChecker::replacesBorrowedStorage (const StoragePlace &write, const StoragePlace &proof) const {
-	if (const Token *array = containingFixedArray(proof)) return write.root == array && write.path.size() <= 1;
+	if (proof.path.empty()) {
+		const BorrowTarget target = fixedArrayTarget(proof);
+		if (target.fixedArray)
+			return write.root == target.fixedArray && inlineArrayPath(write.path) && overlappingArrayPaths(write.path, target.fixedPath);
+	}
 	if (!couldBorrowField(proof)) return false;
 	const Binding *root = storageBinding(write.root);
 	// A pointer whose targets differ across branches may still refer to a cell of this array.
-	if (root && root->type && root->type->borrowableFixedArray() && write.path.size() <= 1) {
+	if (root && root->type && root->type->borrowableFixedArray() && inlineArrayPath(write.path)) {
 		const Binding *borrower = storageBinding(proof.root);
 		return borrower && !borrower->storageRegion.parameter && analyzer.borrowedLocals.contains(root->name);
 	}
@@ -206,7 +234,7 @@ bool BodyChecker::couldBorrowField (const StoragePlace &place) const {
 		type = type.element();
 	}
 	// Pointer-valued slots can only live in a function frame.
-	return type.addressableScalar() && !containingFixedArray(place);
+	return type.addressableScalar() && !fixedArrayTarget(place).fixedArray;
 }
 
 void BodyChecker::invalidateBorrows (const WriteEffects &writes) {
@@ -217,7 +245,7 @@ void BodyChecker::invalidateBorrows (const WriteEffects &writes) {
 	});
 }
 
-void BodyChecker::writeBorrowedSlot (const ResolvedType &type, BorrowTarget target) {
+void BodyChecker::writeBorrowedSlot (const ResolvedType &type, const BorrowTarget &target) {
 	WriteEffects writes;
 	collectBorrowWrite(writes, type, target);
 	invalidateBorrows(writes);

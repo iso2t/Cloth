@@ -17,6 +17,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -176,7 +177,7 @@ LLVMValueRef FunctionLowering::tryArrayAddress (const cloth::Expression &array, 
 }
 
 LLVMValueRef FunctionLowering::tryIndexAddress (const cloth::IndexExpression &index, AddressUse use, ObjectAccess *owner, ReloadPointer *reload,
-                                                LLVMValueRef *borrowRecord) {
+                                                LLVMValueRef *borrowRecord, std::uint64_t fieldOffset) {
 	const cloth::ExpressionFacts &ef_facts = bf_body.expressions;
 	const cloth::ExpressionInfo  &ei_index = ef_facts.at(&index);
 	if (!ei_index.fallsThrough || ei_index.indexed || !isBuiltinOperation(ei_index)) return nullptr;
@@ -227,9 +228,9 @@ LLVMValueRef FunctionLowering::tryIndexAddress (const cloth::IndexExpression &in
 	if (!offset) return nullptr;
 	if (owner) checkOwner(*owner);
 	if (borrowRecord && mf_functions.borrows.type && ei_index.storage && ei_index.storage->target.fixedArray && !LLVMIsAConstantInt(offset)) {
-		// Re-evaluating this subscript can lend another cell while the earlier borrow is still live.
+		// Keep one record per row and field so later captures cannot redirect a live borrow.
 		const LLVMTypeRef records = LLVMArrayType2(mf_functions.borrows.type, LLVMGetArrayLength2(ty_outer));
-		LLVMValueRef     &slots   = m_fixedArrayBorrowRecords[ir_outer];
+		LLVMValueRef     &slots   = m_fixedArrayBorrowRecords[{ ir_outer, fieldOffset }];
 		if (!slots) slots = allocateEntrySlot(ir_builder, records);
 		*borrowRecord = arrayElementAddress(records, slots, offset);
 	}
@@ -259,7 +260,8 @@ const cloth::Expression &FunctionLowering::indexRoot (const cloth::Expression &e
 	return *base;
 }
 
-std::optional<LoweredValue> FunctionLowering::lowerField (const cloth::FieldAccessExpression &field, std::optional<AddressUse> addressUse) {
+std::optional<LoweredValue> FunctionLowering::lowerField (const cloth::FieldAccessExpression &field, std::optional<AddressUse> addressUse,
+                                                          LLVMValueRef *borrowRecord) {
 	struct FieldStep {
 		const cloth::ResolvedType &owner;
 		LLVMTypeRef                storage;
@@ -279,6 +281,7 @@ std::optional<LoweredValue> FunctionLowering::lowerField (const cloth::FieldAcce
 	ObjectAccess             object;
 	const cloth::Expression *e_root = &field;
 	std::vector<FieldStep>   v_path;
+	std::uint64_t            fieldOffset = 0;
 	while (const auto *fa_step = dynamic_cast<const cloth::FieldAccessExpression *>(e_root)) {
 		e_root                                   = fa_step->receiver.get();
 		const cloth::ExpressionInfo &ei_receiver = bf_body.expressions.at(e_root);
@@ -294,7 +297,9 @@ std::optional<LoweredValue> FunctionLowering::lowerField (const cloth::FieldAcce
 			                           { { .span = fa_step->getSpan(), .text = "unsupported field access" } });
 		}
 		const cloth::StructLayout &sl_layout = cp_program.structLayouts.at(ei_receiver.types.front());
-		const unsigned u_index = LLVMElementAtOffset(LLVMGetModuleDataLayout(mf_functions.module), ty_struct, sl_layout.fieldOffsets.at(sym_field));
+		const std::uint64_t        offset    = sl_layout.fieldOffsets.at(sym_field);
+		const unsigned             u_index   = LLVMElementAtOffset(LLVMGetModuleDataLayout(mf_functions.module), ty_struct, offset);
+		fieldOffset += offset;
 		v_path.push_back({ .owner = ei_receiver.types.front(), .storage = ty_struct, .index = u_index, .type = sl_layout.fields[u_index].type });
 		if (!ei_receiver.symbol || !std::holds_alternative<const cloth::StructFieldDeclaration *>(ei_receiver.symbol->declaration)) break;
 	}
@@ -302,7 +307,8 @@ std::optional<LoweredValue> FunctionLowering::lowerField (const cloth::FieldAcce
 	const auto *ie_root = dynamic_cast<const cloth::IndexExpression *>(e_root);
 	// A read may project a single field when its index leaves the receiver intact.
 	ReloadPointer               reload;
-	LLVMValueRef                ir_operand = ie_root ? tryIndexAddress(*ie_root, addressUse.value_or(AddressUse::Read), &object, &reload) : nullptr;
+	LLVMValueRef ir_operand = ie_root ? tryIndexAddress(*ie_root, addressUse.value_or(AddressUse::Read), &object, &reload, borrowRecord, fieldOffset) :
+	                                    nullptr;
 	ValueStorage                vs_storage = ValueStorage::Direct;
 	bool                        b_nullable = false;
 	std::optional<LoweredValue> rootField;
@@ -452,7 +458,8 @@ LLVMValueRef FunctionLowering::storageAddress (const cloth::Expression &source) 
 		if (const LLVMValueRef cell = tryIndexAddress(*index, AddressUse::StorageBorrow, &owner, nullptr, &record))
 			return address({ .operand = cell, .type = info.types.front(), .storage = ValueStorage::MutableSlot, .owner = owner }, record);
 	} else if (const auto *field = dynamic_cast<const cloth::FieldAccessExpression *>(&source)) {
-		if (const auto slot = lowerField(*field, AddressUse::StorageBorrow)) return address(*slot);
+		LLVMValueRef record = nullptr;
+		if (const auto slot = lowerField(*field, AddressUse::StorageBorrow, &record)) return address(*slot, record);
 	} else if (isStoredField(info.symbol)) {
 		return address(selfField(*info.symbol));
 	}

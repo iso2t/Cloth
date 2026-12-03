@@ -157,15 +157,19 @@ bool ResolvedType::addressableScalar () const {
 	return !parameter && (integer() || floating() || *this == ResolvedType(KBoolean) || *this == ResolvedType(KCharacter) || classReference());
 }
 
+namespace {
+bool borrowableArrayElement (const ResolvedType &cell) {
+	return cell.addressableScalar() || (cell.suffixes.empty() && semantic::asStruct(cell.declaration));
+}
+}
+
 bool ResolvedType::borrowableGrowableArray () const {
 	if (nullable()) return element().borrowableGrowableArray();
-	if (!array() || arrayExtent()) return false;
-	const ResolvedType cell = element();
-	return cell.addressableScalar() || (cell.suffixes.empty() && semantic::asStruct(cell.declaration));
+	return array() && !arrayExtent() && borrowableArrayElement(element());
 }
 
 bool ResolvedType::borrowableFixedArray () const {
-	return arrayExtent().has_value() && element().addressableScalar();
+	return arrayExtent().has_value() && borrowableArrayElement(element());
 }
 
 bool ResolvedType::byteBuffer () const {
@@ -305,6 +309,16 @@ std::vector<StorageRegion> ExpressionInfo::slotRegions () const {
 	auto regions = borrow.regions;
 	if (storage && storage->pointerSlotRegion) regions.back() = *storage->pointerSlotRegion;
 	return regions;
+}
+
+BorrowTarget BorrowTarget::commonWith (const BorrowTarget &other) const {
+	BorrowTarget common{ .slot = slot == other.slot ? slot : nullptr, .fixedArray = fixedArray == other.fixedArray ? fixedArray : nullptr };
+	if (common.fixedArray && !fixedPath.empty() && !other.fixedPath.empty()) {
+		common.fixedPath.push_back(fixedPath.front() == other.fixedPath.front() ? fixedPath.front() : PlaceSegment{ IntegerValue{} });
+		const auto end = std::mismatch(fixedPath.begin() + 1, fixedPath.end(), other.fixedPath.begin() + 1, other.fixedPath.end()).first;
+		common.fixedPath.insert(common.fixedPath.end(), fixedPath.begin() + 1, end);
+	}
+	return common;
 }
 
 PointerBorrow AddressableStorage::addressBorrow (std::vector<StorageRegion> slotRegions) const {

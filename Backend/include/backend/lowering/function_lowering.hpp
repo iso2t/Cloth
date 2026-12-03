@@ -10,10 +10,13 @@
 #include <backend/value_types.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <ast/expr/expression.hpp>
@@ -227,13 +230,14 @@ class FunctionLowering {
 	LLVMValueRef                storeInEntrySlot (LLVMValueRef value) const;
 	const LoweredValue         &bindLocal (const cloth::Token &name, const cloth::ResolvedType &type, LLVMValueRef value, bool isMutable);
 	std::optional<LoweredValue> writableArray (const cloth::Expression &array);
-	std::optional<LoweredValue> lowerField (const cloth::FieldAccessExpression &field, std::optional<AddressUse> addressUse = std::nullopt);
+	std::optional<LoweredValue> lowerField (const cloth::FieldAccessExpression &field, std::optional<AddressUse> addressUse = std::nullopt,
+	                                        LLVMValueRef *borrowRecord = nullptr);
 	LLVMValueRef localSlot (const cloth::ResolvedType &type, LLVMValueRef value, ArrayLifetimes::Kind kind = ArrayLifetimes::Kind::Temporary);
 	LLVMValueRef snapshot (const cloth::ResolvedType &type, LLVMValueRef value);
 	LLVMValueRef adoptResults (LLVMValueRef value, ResultView types);
 	LLVMValueRef tryArrayAddress (const cloth::Expression &array, AddressUse use, ObjectAccess *owner = nullptr, ReloadPointer *reload = nullptr);
 	LLVMValueRef tryIndexAddress (const cloth::IndexExpression &index, AddressUse use, ObjectAccess *owner = nullptr, ReloadPointer *reload = nullptr,
-	                              LLVMValueRef *borrowRecord = nullptr);
+	                              LLVMValueRef *borrowRecord = nullptr, std::uint64_t fieldOffset = 0);
 	LLVMValueRef objectData (ObjectAccess access) const;
 	LoweredValue objectField (const cloth::Symbol &field, const ObjectAccess &access, const cloth::ResolvedType *receiver = nullptr) const;
 	void         validateWrite (const ObjectAccess &owner) const;
@@ -293,7 +297,7 @@ class FunctionLowering {
 	std::optional<LoweredValue>                                      lv_self;
 	std::unordered_map<const cloth::GuardedReceiver *, LoweredValue> m_guardedPlaces;
 	std::unordered_map<const cloth::Token *, LoweredValue>           m_locals;
-	std::unordered_map<LLVMValueRef, LLVMValueRef>                   m_fixedArrayBorrowRecords;
+	std::map<std::pair<LLVMValueRef, std::uint64_t>, LLVMValueRef>   m_fixedArrayBorrowRecords;
 	std::unordered_map<const cloth::GuardedReceiver *, LLVMValueRef> m_guardedPayloads;
 	std::unordered_map<const cloth::LoopTarget *, LoopBlocks>        m_loopBlocks;
 };
