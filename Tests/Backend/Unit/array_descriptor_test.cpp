@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 #include <backend/array_descriptor.hpp>
+#include <backend/checked_program_test_support.hpp>
 #include <backend/lowered_module.hpp>
 #include <backend/nullable_value.hpp>
 #include <backend/value_types.hpp>
@@ -24,6 +25,8 @@
 
 namespace {
 
+using backend::test::nativeTargetWidths;
+
 cloth::CheckedProgram descriptorProgram (unsigned    bits,
                                          std::string source = R"(typedef<struct> Record { pub bool enabled, pub int<12>[2][0] rows, pub usize stamp; }
 fn shapes(Record record, int[] growable, int[]?[] nullableRows, Record[1] records) {}
@@ -33,7 +36,7 @@ pub fn<int> main() { Record value = {false, [[], []], 42}; return value.stamp ->
 }
 
 TEST (BackendArrayDescriptor, FieldAndShapeOffsetsFollowTheCheckedTarget) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram  cp_program = descriptorProgram(u_bits);
 		const backend::LoweredModule lm_module(cp_program);
@@ -81,7 +84,7 @@ TEST (BackendArrayDescriptor, FieldAndShapeOffsetsFollowTheCheckedTarget) {
 }
 
 TEST (BackendArrayDescriptor, FixedFieldPointsAtItsOwnBufferAndRetainsKnownEmptyRows) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram  cp_program = descriptorProgram(u_bits);
 		const backend::LoweredModule lm_module(cp_program);
@@ -108,7 +111,7 @@ TEST (BackendArrayDescriptor, FixedFieldPointsAtItsOwnBufferAndRetainsKnownEmpty
 }
 
 TEST (BackendArrayDescriptor, AggregateSnapshotsMustFitTheTarget) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const std::uint64_t u64_chunk = std::uint64_t{ 1 } << (u_bits - 4);
 		std::string         s_source  = "typedef<struct> Part { int<8>[" + std::to_string(u64_chunk) + "] cells; }\ntypedef<struct> Whole { ";
@@ -130,7 +133,7 @@ TEST (BackendArrayDescriptor, AggregateSnapshotsMustFitTheTarget) {
 }
 
 TEST (BackendArrayDescriptor, NullableFieldsAppendIndependentPointerFreeShapeWitnesses) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram cp_program =
 		        descriptorProgram(u_bits, R"(typedef<struct> Record { pub int<12>[2][0]? rows, pub usize stamp, pub int[3]? cells; }
@@ -199,7 +202,7 @@ pub fn<int> main() { Record value = {[[], []], 42, null}; value.rows = null; Rec
 }
 
 TEST (BackendArrayDescriptor, GrowableFieldWitnessRemembersKnownEmptyRowsWithoutOwningCells) {
-	for (const unsigned bits : { 32u, 64u }) {
+	for (const unsigned bits : nativeTargetWidths) {
 		SCOPED_TRACE(bits);
 		const auto                   program = descriptorProgram(bits, R"(typedef<struct> Grid { pub int[][]? rows; }
 fn shape(Grid grid) {}
@@ -232,7 +235,7 @@ pub fn<int> main() = 42;)");
 }
 
 TEST (BackendArrayDescriptor, StructArrayCopiesUseOneBackingBlockPerFieldPathAndDestination) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram  cp_program = descriptorProgram(u_bits, R"(typedef<struct> Cell { pub int<12>[2]? cells, pub usize stamp; }
 fn shapes(Cell?[3][2] small, Cell?[3][4096] large, Cell?[268435455][0] empty) {}
@@ -291,7 +294,7 @@ pub fn<int> main() = 42;)");
 }
 
 TEST (BackendArrayDescriptor, BackingBlocksMustFitAcrossAllEnclosingExtents) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const std::uint64_t         u64_chunk  = std::uint64_t{ 1 } << (u_bits - 4);
 		const std::uint64_t         u64_count  = u64_chunk / (std::uint64_t{ 4 } * (u_bits / 8));
@@ -314,7 +317,7 @@ TEST (BackendArrayDescriptor, BackingBlocksMustFitAcrossAllEnclosingExtents) {
 }
 
 TEST (BackendArrayDescriptor, NullableRowsUseCheckedStridesAndShareKnownShapeSuffixes) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram  cp_program = descriptorProgram(u_bits, R"(typedef<struct> Grid { pub int[2]?[3]?[0]? rows; }
 fn shape(Grid grid) {}
@@ -385,7 +388,7 @@ pub fn<int> main() { Grid grid = {[null, [[], null, []]]}; Grid copy = grid; gri
 }
 
 TEST (BackendArrayDescriptor, NullableRowBackingMustFitEvenWhenSnapshotsAreSmall) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const std::uint64_t         u64_chunk = std::uint64_t{ 1 } << (u_bits - 4);
 		const std::string           s_count   = std::to_string(u64_chunk / (std::uint64_t{ 4 } * (u_bits / 8)));

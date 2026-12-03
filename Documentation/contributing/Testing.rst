@@ -111,29 +111,37 @@ Continuous integration
 ----------------------
 
 On each push and pull request, GitHub Actions runs the whole suite on
-Ubuntu 24.04 with GCC and Windows Server 2025 with MinGW. Each job builds
+Ubuntu 24.04 (x64 and ARM64) with GCC, macOS 15 (Apple silicon) with
+Homebrew GCC, and Windows Server 2025 (x64) with MinGW. Each job builds
 the compiler and unit-test executable with ``make -j2 test-build``, then
-runs ``make -k test``. Ubuntu also builds the compiler in ``build/ubsan``
-with UndefinedBehaviorSanitizer enabled for C and C++ and reruns the CLI
+runs ``make -k test``. On macOS, CI uses ``gmake`` and targets
+``arm64-apple-macosx15.0.0`` so Cloth and Clang use the same triple
+for C interop. Backend tests exercise both pointer widths on x86 and
+the native width on ARM64.
+
+Both Ubuntu jobs also build the compiler in ``build/ubsan`` with
+UndefinedBehaviorSanitizer enabled for C and C++ and rerun the CLI
 fixtures. A sanitizer finding fails the fixture even when it expects a
 Cloth diagnostic. Lit uses two workers and a 60-second timeout per fixture.
-A failure on either host leaves the other job running.
+A failure on one runner leaves the other jobs running.
 
 The job summary shows each runner's executed count, elapsed time, result
 codes, and slowest case. A missing report or a runner with zero executed
-cases fails the job. The ``test-results-<OS>-<attempt>`` artifact retains
-the build and test logs, lit JSON and xUnit results, GoogleTest XML, and
-any failed lit run directories for 14 days. To rerun a lit failure, prefix
-the path after ``Cloth ::`` with ``Tests/`` and pass it to ``test-file``.
+cases fails the job. The ``test-results-<runner-label>-<attempt>``
+artifact retains the build and test logs, lit JSON and xUnit results,
+GoogleTest XML, and any failed lit run directories for 14 days. To rerun
+a lit failure, prefix the path after ``Cloth ::`` with ``Tests/`` and pass
+it to ``test-file``.
 Use GoogleTest's ``Suite.Case`` name with ``test-unit``.
 See the `test workflow <../../.github/workflows/tests.yml>`_.
 
 Checking shard coverage
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-CI runs the full set of fixtures on each host. To try two shards locally,
-use the same compiler build, suite, and lexical order for all three runs.
-The shard commands can run concurrently after the build finishes.
+CI discovers all fixtures on each host. Lit reports fixtures whose platform
+requirements do not match the runner as unsupported. To try two shards
+locally, use the same compiler build, suite, and lexical order for all
+three runs. The shard commands can run concurrently after the build finishes.
 
 .. code-block:: console
 

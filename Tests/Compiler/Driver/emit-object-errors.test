@@ -7,7 +7,7 @@
 # RUN: echo "}" >> "%t/entry.co"
 # RUN: cd "%t" && %expect_exit --empty-stdout --empty-stderr 0 %cloth --src entry.co
 # RUN: cd "%t" && %expect_exit --empty-stdout --empty-stderr 0 %cloth --src entry.co --kind executable
-# RUN: cd "%t" && %expect_exit --empty-stdout 1 %cloth --kind executable --target-bits 32 --src entry.co --emit-object answer.o 2> "%t.err"
+# RUN: cd "%t" && %expect_exit --empty-stdout 1 %cloth --kind executable %if x86 %{ --target-bits 32 %} --src entry.co --emit-object answer.o 2> "%t.err"
 # RUN: %filecheck "%/s" --check-prefix=STATEMENT --input-file "%t.err"
 # STATEMENT: [C4040] Error: LLVM lowering does not support this expression
 # STATEMENT: entry.co:2:5
@@ -17,7 +17,7 @@
 
 # RUN: echo "previous object" > "%t.saved"
 # RUN: echo "previous object" > "%t/answer.o"
-# RUN: cd "%t" && %expect_exit --empty-stdout 1 %cloth --kind executable --target-bits 64 --src entry.co --emit-object answer.o 2> "%t.err"
+# RUN: cd "%t" && %expect_exit --empty-stdout 1 %cloth --kind executable %if x86 %{ --target-bits 64 %} --src entry.co --emit-object answer.o 2> "%t.err"
 # RUN: %filecheck "%/s" --check-prefix=STATEMENT --input-file "%t.err"
 # RUN: diff "%t.saved" "%t/answer.o"
 # RUN: echo "pub fn<int> main () {" > "%t/entry.co"

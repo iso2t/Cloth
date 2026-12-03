@@ -1393,8 +1393,13 @@ fn included_generated_api_uses_the_target_width_and_the_selected_dependency() {
     );
     // The direct source dependency wins even before the first provider publication.
     assert_program(shuttle(&app, "run").output().unwrap(), 42, "");
-    for bits in ["32", "64"] {
-        let object = artifact(build(&provider).args(["--target-bits", bits]));
+    let widths: &[u32] = if cfg!(any(target_arch = "x86", target_arch = "x86_64")) {
+        &[32, 64]
+    } else {
+        &[usize::BITS]
+    };
+    for bits in widths {
+        let object = artifact(build(&provider).arg("--target-bits").arg(bits.to_string()));
         let api = fs::read_to_string(object.with_extension("MeterRaw.co")).unwrap();
         assert!(
             api.contains(&format!("fn<usize> WORD_BITS() = {bits};")),

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <memory>
@@ -35,6 +36,7 @@
 namespace {
 
 using backend::test::checkProgram;
+using backend::test::nativeTargetWidths;
 using Code = cde::DiagnosticCode;
 
 cloth::CheckedProgram checkConsoleProgram (const std::string &source, cloth::TargetLayout layout = {}) {
@@ -69,7 +71,7 @@ void expectReturn (const cloth::CheckedProgram &program, unsigned expected) {
 }
 
 TEST (BackendLowering, ReturnsTheLiteralFromTheSelectedEntryOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		expectReturn(checkProgram("pub fn<int> main () = 42;", { .sizeBits=u_bits }), 42);
 		expectReturn(checkProgram("pub fn<int> main () {\n    return 42;\n}", { .sizeBits=u_bits }), 42);
@@ -90,7 +92,7 @@ TEST (BackendLowering, ReadsTheLiteralValueFromCheckedFacts) {
 }
 
 TEST (BackendLowering, ReturnsImmutableIntegerLocalsOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		expectReturn(checkProgram("pub fn<int> main() { int answer := 42; return answer; }", { .sizeBits=u_bits }), 42);
 		expectReturn(checkProgram("pub fn<int> main() { def answer := 7; return answer; }", { .sizeBits=u_bits }), 7);
@@ -117,7 +119,7 @@ TEST (BackendLowering, UsesTheEnumCaseSelectedByTheFrontend) {
 }
 
 TEST (BackendLowering, StoresAndComparesFullWidthEnumTagsOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(typedef<enum> Mode { pub Off, pub On; }
 typedef<struct> Setting { pub bool enabled, pub Mode mode; }
@@ -152,7 +154,7 @@ fn<bool> different(final Mode a, final Mode b) = a != b;)",
 }
 
 TEST (BackendLowering, IndexesOneReadOnlyTablePerPayloadFieldUsingCheckedCaseValues) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		cloth::CheckedProgram     cp_program = checkProgram(R"(typedef<enum> Mode(def<string> label = "mode", pub def<usize> code = 7) {
     Hidden("hidden", 90), pub Off, pub On("on", 42);
@@ -187,7 +189,7 @@ fn<usize> read(final Mode mode) = mode.code;)",
 }
 
 TEST (BackendLowering, NullableScalarsStoreAPresenceByteAndAnAlignedPayload) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		for (const std::string s_payload : { "int", "unsigned int<1>", "int<12>", "unsigned int<64>", "int<97>", "usize", "isize", "float<16>", "float",
 		                                     "float<64>", "bool", "char", "Mode" }) {
 			SCOPED_TRACE(::testing::Message() << s_payload << " on " << u_bits << "-bit target");
@@ -223,7 +225,7 @@ TEST (BackendLowering, NullableScalarsStoreAPresenceByteAndAnAlignedPayload) {
 }
 
 TEST (BackendLowering, NullableBooleansStorePresenceAndTruthInSeparateBytes) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram cp_program =
 		        checkProgram(R"(typedef<enum> Signal(pub def<bool?> flag = null) { pub Missing, pub Off(0), pub On(256 -> int?); }
@@ -262,7 +264,7 @@ fn<bool?> identity(final bool? flag) = flag;)",
 }
 
 TEST (BackendLowering, UsesCheckedStorageForImmutableStructFieldsOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(typedef<struct> Sample<T> { pub bool ready, pub T value; }
 pub fn<int> main() = small(true, 42) + sized(true, 0);
@@ -303,7 +305,7 @@ fn<int> sized(final bool flag, final usize n) {
 }
 
 TEST (BackendLowering, StructRangeFieldsUseInlineStorageOnBothTargets) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(typedef<struct> Window {
     pub bool marked, pub range<int<12>> span, pub range<usize>? bounds, pub bool tail;
@@ -335,7 +337,7 @@ fn<int> main() { Window window = {true, -3..=2, null, false}; return if (window.
 }
 
 TEST (BackendLowering, NullableStructLocalsUseTheCheckedPayloadAlignment) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram cp_program = checkProgram(R"(typedef<struct> Sample { pub bool ready, pub usize word; }
 fn<int> main() { Sample? sample = {false, 0}; return if (sample == null) 7 else sample.word -> int; })",
@@ -369,7 +371,7 @@ fn<int> main() { Sample? sample = {false, 0}; return if (sample == null) 7 else 
 }
 
 TEST (BackendLowering, GuardedStructFieldReadsTheTargetSizedFieldOnThePresentEdge) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(typedef<struct> Sample { pub bool flag, pub usize word; }
 fn<usize?> read(final bool present, final usize word) {
@@ -406,7 +408,7 @@ fn<int> main() = (read(true, 42) ?: 7) -> int;)",
 }
 
 TEST (BackendLowering, NullableFixedArrayLocalsStorePresenceBeforeTheAlignedBuffer) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() = read(1);
 fn<int> read(final usize index) {
@@ -435,7 +437,7 @@ fn<int> read(final usize index) {
 }
 
 TEST (BackendLowering, NullableFixedArraySizeIncludesItsPresenceByte) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram cp_program =
 		        checkProgram("fn<int> main() { unsigned int<8>[4294967295]? bytes = null; return 42; }", { .sizeBits = u_bits });
@@ -449,7 +451,7 @@ TEST (BackendLowering, NullableFixedArraySizeIncludesItsPresenceByte) {
 }
 
 TEST (BackendLowering, FixedArrayReadsAndWritesUseTheCheckedElementStrideOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram                           cp_program = checkProgram(R"(fn<int> main() = replace(1, 42);
 fn<int> replace(final usize index, final int<12> next) { int<12>[2] values = [7, 9]; values[index] = next; return values[index] -> int; })",
@@ -505,7 +507,7 @@ fn<int> replace(final usize index, final int<12> next) { int<12>[2] values = [7,
 }
 
 TEST (BackendLowering, GrowableArrayRuntimeReceivesCheckedStrideAndTargetSizedCounts) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		for (const char *s_declaration :
 		     { "int<65>[] values = [7];", "bool[] values = [false];", "char[] values = ['A'];", "float<16>[] values = [7.0];", "float<32>[] values = [7.0];",
@@ -561,7 +563,7 @@ TEST (BackendLowering, GrowableArrayRuntimeReceivesCheckedStrideAndTargetSizedCo
 }
 
 TEST (BackendLowering, RectangularArrayReadsUseInlineRowsAndCheckEachIndex) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram cp_program = checkProgram(R"(fn<int> main() = at(1, 2);
 fn<int> at(final usize row, final usize col) {
@@ -606,7 +608,7 @@ fn<int> at(final usize row, final usize col) {
 }
 
 TEST (BackendLowering, RectangularArrayStoresAddressTheCellInTheMutableLocal) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() = put(1, 2, 7);
 fn<int> put(final usize row, final usize col, final int<12> value) {
@@ -635,7 +637,7 @@ fn<int> put(final usize row, final usize col, final int<12> value) {
 }
 
 TEST (BackendLowering, RectangularArrayIterationCopiesEachRowIntoAnEntrySlot) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() {
     int<65>[2][3] rows := [[1, 2, 20], [3, 4, 22]];
@@ -675,7 +677,7 @@ TEST (BackendLowering, RectangularArrayIterationCopiesEachRowIntoAnEntrySlot) {
 }
 
 TEST (BackendLowering, CompoundArrayUpdateLoadsAndStoresThroughTheSameAddress) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() = change(1);
 fn<int> change(final usize index) { int<65>[2] values = [7, 40]; values[index] += delta(); return 42; }
@@ -712,7 +714,7 @@ fn<int<65>> delta() = 2;)",
 }
 
 TEST (BackendLowering, FixedIntegerArrayEqualityLoopsOverFullWidthElements) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() = if (same(7)) 42 else 1;
 fn<bool> same(final int<65> n) { int<65>[5] a = [n, 1, 2, 3, 4]; int<65>[5] b = [7, 1, 2, 3, 4]; return a == b; })",
@@ -751,7 +753,7 @@ fn<bool> same(final int<65> n) { int<65>[5] a = [n, 1, 2, 3, 4]; int<65>[5] b = 
 }
 
 TEST (BackendLowering, GrowableArrayTraversalGuardsFullWidthCellLoadsOnBothTargets) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() {
     int<65>[] values = [7, 42];
@@ -793,7 +795,7 @@ TEST (BackendLowering, GrowableArrayTraversalGuardsFullWidthCellLoadsOnBothTarge
 }
 
 TEST (BackendLowering, NullableFixedArrayEqualityGuardsCellLoadsWithBothPresenceFlags) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() = if (same(true, false)) 1 else 42;
 fn<bool> same(final bool a, final bool b) {
@@ -835,7 +837,7 @@ fn<bool> same(final bool a, final bool b) {
 }
 
 TEST (BackendLowering, RectangularArrayEqualityFoldsDifferentShapesAndEmptyBuffers) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() = if (!differentShapes(7) && emptyRows()) 42 else 1;
 fn<bool> differentShapes(final int n) {
@@ -861,7 +863,7 @@ fn<bool> emptyRows() { int[2][0] a := [[], []]; return a == a; })",
 }
 
 TEST (BackendLowering, FixedFloatArrayInequalityUsesOrderedElementEquality) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		for (const unsigned u_width : { 16u, 32u, 64u }) {
 			SCOPED_TRACE(u_width);
@@ -894,7 +896,7 @@ TEST (BackendLowering, FixedFloatArrayInequalityUsesOrderedElementEquality) {
 }
 
 TEST (BackendLowering, AbsentScalarEqualityIgnoresTheUnusedPayload) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram  cp_program = checkProgram("fn<int> main() { usize? value := null; return 42; }", { .sizeBits=u_bits });
 		const backend::LoweredModule lm_module(cp_program);
@@ -932,7 +934,7 @@ TEST (BackendLowering, AbsentRangeElementsIgnoreTheUnusedEndpointsAndInclusionFl
 }
 
 TEST (BackendLowering, FixedArrayLayoutMatchesEverySupportedIntegerWidth) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram cp_program =
 		        checkProgram("fn<int> main() { int[3] signedValues := [0, 0, 0]; unsigned int[3] unsignedValues := [0, 0, 0]; return 42; }", { .sizeBits=u_bits });
@@ -960,7 +962,7 @@ TEST (BackendLowering, FixedArrayLayoutMatchesEverySupportedIntegerWidth) {
 }
 
 TEST (BackendLowering, EmbedsNestedStructFieldsAtTheirTargetAlignment) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(typedef<struct> Inner<T> { pub bool ready, pub T word, pub int<12> value; }
 typedef<struct> Sample { pub bool first, pub Inner<usize> inner, pub bool last; }
@@ -993,7 +995,7 @@ fn<int> main() { Sample sample = {false, {true, 1, 42}, false}; sample.inner.val
 }
 
 TEST (BackendLowering, StoresIntoTheStructFieldSelectedByCheckedFactsOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		cloth::CheckedProgram      cp_program = checkProgram(R"(typedef<struct> Pair { pub int<12> left, pub int<12> right; }
 fn<int> main() { Pair pair = {42, 0}; pair.left = 7; return pair.right -> int; })",
@@ -1049,7 +1051,7 @@ TEST (BackendLowering, ReadsTheLocalSelectedByCheckedFacts) {
 }
 
 TEST (BackendLowering, WritesAndReadsOneIntegerSlotOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram("pub fn<int> main() { int answer = 42; answer = 7; return answer; }", { .sizeBits=u_bits }));
 		ASSERT_NO_THROW(lm_module.verify());
@@ -1113,7 +1115,7 @@ TEST (BackendLowering, WritesTheLocalSelectedByCheckedFacts) {
 }
 
 TEST (BackendLowering, CallsALaterPrivateFunctionOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkConsoleProgram(R"(pub fn<int> main() { return identity(42); }
 fn<int> identity(bool value) { println(1); return 7; }
@@ -1144,7 +1146,7 @@ fn<int> identity(int value) = value;
 }
 
 TEST (BackendLowering, BranchesOnceAndReturnsFromTheSelectedArmOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = choose(true);
 fn<int> choose(final bool flag) { if (probe(flag)) { return 42; } else { return 7; } }
@@ -1186,7 +1188,7 @@ fn<bool> probe(final bool flag) = flag;
 }
 
 TEST (BackendLowering, JoinsBothConditionalValuesAtTheReturnOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = choose(true);
 fn<int> choose(final bool flag) { return if (flag) 42 else 7; }
@@ -1223,7 +1225,7 @@ fn<int> choose(final bool flag) { return if (flag) 42 else 7; }
 }
 
 TEST (BackendLowering, JoinsOnlyTheContinuingPredecessorAfterAGuardedDivision) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = offset(false, 84, 2) -> int;
 fn<int<12>> offset(final bool flag, final int<12> n, final int<12> divisor) {
@@ -1257,7 +1259,7 @@ fn<int<12>> offset(final bool flag, final int<12> n, final int<12> divisor) {
 }
 
 TEST (BackendLowering, SkipsTheCallWhenItsConditionalArgumentAlwaysReturns) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = unused(if (true) { return 42; } else 7);
 fn<int> unused(int n) = n;
@@ -1276,7 +1278,7 @@ fn<int> unused(int n) = n;
 }
 
 TEST (BackendLowering, EmitsOnlyTheOperandsReachedBeforeAReturn) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkConsoleProgram(R"(pub fn<int> main() = (first() / (if (true) { return 42; } else 0)) + skipped();
 fn<int> first() = 7;
@@ -1292,7 +1294,7 @@ fn<int> skipped() { println(1); return 0; }
 }
 
 TEST (BackendLowering, RechecksTheWhileConditionAndReusesLoopLocalStorage) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = sum(3);
 fn<int> sum(int remaining) {
@@ -1343,7 +1345,7 @@ fn<bool> more(final int n) = n > 0;
 }
 
 TEST (BackendLowering, TraversesReadOnlyFixedArraysWithATargetSizedIndex) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() {
     for (int unused <- []) skipped();
@@ -1381,7 +1383,7 @@ fn<void> skipped() {})",
 }
 
 TEST (BackendLowering, IntegerRangesCompareAndAdvanceAtTheCheckedWidth) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(
 		        checkProgram(R"(fn<int> main() = signedRange(-1, 1) + unsignedRange(0, 1) + signedInclusive(-1, 1) + unsignedInclusive(0, 1);
@@ -1423,7 +1425,7 @@ fn<int> unsignedInclusive(final usize first, final usize last) { for (def n <- f
 }
 
 TEST (BackendLowering, InlineIntegerMembershipComparesAtTheCheckedWidth) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() = if (signedMember(0, -1, 1) && unsignedMember(1, 0, 1)) 42 else 0;
 fn<bool> signedMember(final int<65> n, final int<65> low, final int<65> high) = n : low..high;
@@ -1448,7 +1450,7 @@ fn<bool> unsignedMember(final usize n, final usize low, final usize high) = low.
 }
 
 TEST (BackendLowering, RangeEqualityComparesBothEndpointsAtTheirFullWidth) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() = if (wide(0, 1, 0, 1) && word(0, 1, 1, 0)) 42 else 1;
 fn<bool> wide(final int<65> start, final int<65> end, final int<65> otherStart, final int<65> otherEnd) = start..=end == otherStart..=otherEnd;
@@ -1471,7 +1473,7 @@ fn<bool> word(final usize start, final usize end, final usize otherStart, final 
 }
 
 TEST (BackendLowering, StoredIntegerRangesUseTheCheckedEndpointAndFlagLayout) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram  cp_program = checkProgram(R"(fn<int> main() {
     def small := int<1>::min..int<1>::max;
@@ -1509,7 +1511,7 @@ TEST (BackendLowering, StoredIntegerRangesUseTheCheckedEndpointAndFlagLayout) {
 }
 
 TEST (BackendLowering, NullableIntegerRangeLocalsAlignTheRangeAfterThePresenceByte) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram  cp_program = checkProgram(R"(fn<int> main() {
     range<int<1>>? bit = null;
@@ -1544,7 +1546,7 @@ TEST (BackendLowering, NullableIntegerRangeLocalsAlignTheRangeAfterThePresenceBy
 }
 
 TEST (BackendLowering, PostfixRangeStepsUseTheCounterWidthAndAllowOverflowDetection) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() {
     for (int<65> n <- int<65>::min..=int<65>::max; n++) n = int<65>::max;
@@ -1575,7 +1577,7 @@ TEST (BackendLowering, PostfixRangeStepsUseTheCounterWidthAndAllowOverflowDetect
 }
 
 TEST (BackendLowering, RangeAdditionAndSubtractionCheckOverflowAtTheCounterWidth) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = walk(-2, 2);
 fn<int> walk(final int<65> signedStep, final usize unsignedStep) {
@@ -1600,7 +1602,7 @@ fn<int> walk(final int<65> signedStep, final usize unsignedStep) {
 }
 
 TEST (BackendLowering, RangeProductsUseCheckedNativeOrMultiwordMultiplication) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = walk(-2, 2, -1);
 fn<int> walk(final isize signedFactor, final usize unsignedFactor, final int<129> wideFactor) {
@@ -1628,7 +1630,7 @@ fn<int> walk(final isize signedFactor, final usize unsignedFactor, final int<129
 }
 
 TEST (BackendLowering, RangeDivisionAndRemainderUseTheSignednessAndWidthOfTheCounter) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = walk(-2, 2, 2, 2);
 fn<int> walk(final isize signedNative, final usize unsignedNative, final int<97> signedWide, final unsigned int<65> unsignedWide) {
@@ -1672,7 +1674,7 @@ fn<int> walk(final isize signedNative, final usize unsignedNative, final int<97>
 }
 
 TEST (BackendLowering, RangeAssignmentUsesTheReplacementAsTheNextCounter) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() {
     for (isize n <- 0..=19; n = replacement()) { if (n == 19) break; }
@@ -1698,7 +1700,7 @@ fn<isize> replacement() = 19;)",
 }
 
 TEST (BackendLowering, LeavesEndlessLoopsWithoutAnImplicitReturn) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		for (const char *s_source : { "pub fn<int> main() { while (true) {} }", "pub fn<int> main() { do {} while (true); }" }) {
 			SCOPED_TRACE(s_source);
@@ -1716,7 +1718,7 @@ TEST (BackendLowering, LeavesEndlessLoopsWithoutAnImplicitReturn) {
 }
 
 TEST (BackendLowering, ReturnsFromAWhileConditionBeforeEnteringTheBody) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = answer(true);
 fn<int> answer(final bool flag) {
@@ -1731,7 +1733,7 @@ fn<void> unused() {}
 }
 
 TEST (BackendLowering, TestsTheDoWhileConditionAfterTheBody) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() {
     do { touch(); } while (again());
@@ -1769,7 +1771,7 @@ fn<bool> again() = false;
 }
 
 TEST (BackendLowering, SkipsTheDoWhileConditionWhenTheBodyReturns) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(
 		        checkProgram("pub fn<int> main() { do { return 42; } while (unused()); }\nfn<bool> unused() = true;", { .sizeBits=u_bits }));
@@ -1779,7 +1781,7 @@ TEST (BackendLowering, SkipsTheDoWhileConditionWhenTheBodyReturns) {
 }
 
 TEST (BackendLowering, UsesTheCheckedLoopTargetForANestedContinue) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		cloth::CheckedProgram cp_program = checkProgram(R"(pub fn<int> main() = route(false, false);
 fn<int> route(final bool outer, final bool inner) {
@@ -1823,7 +1825,7 @@ fn<int> route(final bool outer, final bool inner) {
 }
 
 TEST (BackendLowering, SkipsTheDoWhileConditionAfterBreakWithADeadContinue) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() {
     do { if (false) continue; break; } while (unused());
@@ -1838,7 +1840,7 @@ fn<bool> unused() = true;
 }
 
 TEST (BackendLowering, KeepsADeadBreakFromOpeningAnEndlessLoop) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		for (const char *s_source :
 		     { "fn<int> main() { while (true) { if (false) break; } }", "fn<int> main() { do { if (false) break; continue; } while (true); }" }) {
@@ -1855,7 +1857,7 @@ TEST (BackendLowering, KeepsADeadBreakFromOpeningAnEndlessLoop) {
 }
 
 TEST (BackendLowering, CallsAPrivateVoidHelperBeforeReturningOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram("pub fn<int> main() { touch(); return 42; }\nfn<void> touch() {}", { .sizeBits=u_bits }));
 		ASSERT_NO_THROW(lm_module.verify());
@@ -1890,7 +1892,7 @@ TEST (BackendLowering, CallsAPrivateVoidHelperBeforeReturningOnBothTargetWidths)
 }
 
 TEST (BackendLowering, LibraryPrintlnWritesThroughTheTextIntrinsicOnBothTargetWidths) {
-	for (const unsigned bits : { 32u, 64u }) {
+	for (const unsigned bits : nativeTargetWidths) {
 		SCOPED_TRACE(bits);
 		const backend::LoweredModule module(checkConsoleProgram("pub fn<int> main() { println(1); echo(2); return 42; }\n"
 		                                                        "fn echo(int value) = println(value);",
@@ -1916,7 +1918,7 @@ TEST (BackendLowering, OmitsThePrintRuntimeForLocalAndUnreachedCalls) {
 }
 
 TEST (BackendLowering, PassesTheCheckedInt32StatusToANonReturningExitOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = stop(7);
 fn<int> stop(final unsigned int<97> status) = exit(status);
@@ -1957,7 +1959,7 @@ fn<int> stop(final unsigned int<97> status) = exit(status);
 }
 
 TEST (BackendLowering, PassesTheUtf8ByteSpanToANonReturningExitOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() = exit(7, "é\0😀");)", { .sizeBits = u_bits }));
 		ASSERT_NO_THROW(lm_module.verify());
@@ -2020,7 +2022,7 @@ void expectWrappingParameterOperation (const cloth::CheckedProgram &program, con
 }
 
 TEST (BackendLowering, AddsTwoIntegerParametersWithWrappingSemanticsOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		expectWrappingParameterOperation(checkProgram("pub fn<int> main() = add(40, 2);\nfn<int> add(final int left, final int right) = left + right;",
 		                                              { .sizeBits=u_bits }),
@@ -2030,7 +2032,7 @@ TEST (BackendLowering, AddsTwoIntegerParametersWithWrappingSemanticsOnBothTarget
 }
 
 TEST (BackendLowering, SubtractsTwoIntegerParametersWithWrappingSemanticsOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		expectWrappingParameterOperation(
 		        checkProgram("pub fn<int> main() = subtract(44, 2);\nfn<int> subtract(final int left, final int right) = left - right;", { .sizeBits=u_bits }),
@@ -2040,7 +2042,7 @@ TEST (BackendLowering, SubtractsTwoIntegerParametersWithWrappingSemanticsOnBothT
 }
 
 TEST (BackendLowering, MultipliesTwoIntegerParametersWithWrappingSemanticsOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		expectWrappingParameterOperation(
 		        checkProgram("pub fn<int> main() = multiply(6, 7);\nfn<int> multiply(final int left, final int right) = left * right;", { .sizeBits=u_bits }),
@@ -2051,7 +2053,7 @@ TEST (BackendLowering, MultipliesTwoIntegerParametersWithWrappingSemanticsOnBoth
 }
 
 TEST (BackendLowering, NegatesAnIntegerOperandOnceWithWrappingSemanticsOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = negate(-42);
 fn<int> negate(final int value) = -operand(value);
@@ -2082,7 +2084,7 @@ fn<int> operand(final int value) = value;
 }
 
 TEST (BackendLowering, NegatesIntegerLiteralsIncludingTheSignedMinimumOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		expectReturn(checkProgram("fn<int> main() = -42;", { .sizeBits=u_bits }), 0xffffffd6u);
 		expectReturn(checkProgram("fn<int> main() = -(-42);", { .sizeBits=u_bits }), 42u);
@@ -2093,7 +2095,7 @@ TEST (BackendLowering, NegatesIntegerLiteralsIncludingTheSignedMinimumOnBothTarg
 }
 
 TEST (BackendLowering, UnaryPlusReturnsItsOperandDirectlyOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(
 		        checkProgram("pub fn<int> main() = +positive(42);\nfn<int> positive(final int value) = +value;", { .sizeBits=u_bits }));
@@ -2120,7 +2122,7 @@ TEST (BackendLowering, UnaryPlusReturnsItsOperandDirectlyOnBothTargetWidths) {
 }
 
 TEST (BackendLowering, UnaryPlusPreservesSignedIntegerLiteralsOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		expectReturn(checkProgram("fn<int> main() = +42;", { .sizeBits=u_bits }), 42u);
 		expectReturn(checkProgram("fn<int> main() = +(-42);", { .sizeBits=u_bits }), 0xffffffd6u);
@@ -2131,7 +2133,7 @@ TEST (BackendLowering, UnaryPlusPreservesSignedIntegerLiteralsOnBothTargetWidths
 }
 
 TEST (BackendLowering, ComplementsAnIntegerOperandOnceOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = invert(-43);
 fn<int> invert(final int value) = ~operand(value);
@@ -2162,7 +2164,7 @@ fn<int> operand(final int value) = value;
 }
 
 TEST (BackendLowering, ComplementsIntegerLiteralsOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		expectReturn(checkProgram("fn<int> main() = ~0;", { .sizeBits=u_bits }), 0xffffffffu);
 		expectReturn(checkProgram("fn<int> main() = ~(-1);", { .sizeBits=u_bits }), 0u);
@@ -2226,7 +2228,7 @@ void expectGuardedDivisionOperation (LLVMModuleRef module, const char *functionN
 }
 
 TEST (BackendLowering, GuardsSignedDivisionAndRemainderAfterEvaluatingBothOperandsOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = remainder(divide(284, 2), 100);
 fn<int> divide(final int left, final int right) = operand(left) / operand(right);
@@ -2241,7 +2243,7 @@ fn<int> operand(final int value) = value;
 }
 
 TEST (BackendLowering, GuardsWideUnsignedDivisorsWithANonReturningRuntimeCall) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = remainder(84, 2) -> int;
 fn<unsigned int<97>> remainder(final unsigned int<97> n, final unsigned int<97> d) = n % d;
@@ -2281,7 +2283,7 @@ fn<unsigned int<97>> remainder(final unsigned int<97> n, final unsigned int<97> 
 }
 
 TEST (BackendLowering, GuardsFloatToIntegerCastsBeforeConvertingAtTheTargetWidth) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		expectReturn(checkProgram("pub fn<int> main() = 42.75 -> int;", { .sizeBits=u_bits }), 42u);
 		const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = (asSigned(42.75) -> int) + (asUnsigned(0.5) -> int);
@@ -2316,7 +2318,7 @@ fn<usize> asUnsigned(final float<64> value) = value -> usize;
 }
 
 TEST (BackendLowering, TruncatesSignedQuotientsTowardZeroOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		expectReturn(checkProgram("fn<int> main() = 85 / 2;", { .sizeBits=u_bits }), 42u);
 		expectReturn(checkProgram("fn<int> main() = (0 - 85) / 2;", { .sizeBits=u_bits }), 0xffffffd6u);
@@ -2327,7 +2329,7 @@ TEST (BackendLowering, TruncatesSignedQuotientsTowardZeroOnBothTargetWidths) {
 }
 
 TEST (BackendLowering, SignedRemaindersHaveTheSignOfTheDividendOnBothTargetWidths) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		expectReturn(checkProgram("fn<int> main() = 142 % 100;", { .sizeBits=u_bits }), 42u);
 		expectReturn(checkProgram("fn<int> main() = (0 - 142) % 100;", { .sizeBits=u_bits }), 0xffffffd6u);
@@ -2481,7 +2483,7 @@ void expectUnsupported (const std::string &source, Code code, std::string_view m
 }
 
 TEST (BackendLowering, UsesTheCheckedSignednessAndEmitsWrappingArithmetic) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const backend::LoweredModule lm_module(checkProgram(
 		        R"(pub fn<int> main() = (if (signedLess(-1, 1)) 1 else 0) + (if (unsignedLess(4095, 1)) 1 else 0) + (sum(4095, 2) -> int) + (product(-2, 3) -> int);
@@ -2513,7 +2515,7 @@ fn<int<97>> product(final int<97> left, final int<97> right) = left * right;
 }
 
 TEST (BackendLowering, PreservesPrimitiveWidthsAndTruthAtTheBoundaries) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		for (const auto &[body, expected] : {
 		             std::pair{ "{ bool b := 0; return b; }", false },
@@ -2583,7 +2585,7 @@ fn<int> main() { Box value = {{[[7]]}}; return 7; })",
 }
 
 TEST (BackendLowering, StringLiteralStoresItsUtf8BytesAndTargetSizedByteLength) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram cp_program =
 		        checkProgram(R"(fn<int> main() { string text = "A\0é😀"; return text::size -> int; })", { .sizeBits = u_bits });
@@ -2686,7 +2688,7 @@ fn<int> main() { Cursor[1] a = [{7}]; a[0] += 2; return a[0].at; })");
 }
 
 TEST (BackendLowering, ClassHandleWidthIsIndependentOfPointerWidth) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		SCOPED_TRACE(u_bits);
 		const cloth::CheckedProgram  cp_program = checkProgram(R"(typedef<class> Marker { pub Marker(int tag) : () {} }
 fn<Marker> make() = Marker::new(7);
@@ -2719,7 +2721,7 @@ typedef<class> Unused : Contract {
 }
 fn<int> invoke(Contract value) = value.read();
 fn<int> main() = invoke(Ready::new(0));)";
-	for (const unsigned bits : { 32u, 64u }) {
+	for (const unsigned bits : nativeTargetWidths) {
 		const auto                   program = checkConsoleProgram(source, { .sizeBits = bits });
 		const backend::LoweredModule module(program);
 		EXPECT_NE(LLVMGetNamedFunction(module.get(), "cloth.read"), nullptr);
@@ -2735,7 +2737,7 @@ TEST (BackendLowering, ChecksTheCapturedReceiverAroundArguments) {
 fn<int> invalidate(Item item) { item::delete; return 7; }
 fn<int> use(Item item) = item.read(invalidate(item));
 fn<int> main() = use(Item::new(42));)";
-	for (const unsigned bits : { 32u, 64u }) {
+	for (const unsigned bits : nativeTargetWidths) {
 		SCOPED_TRACE(bits);
 		const cloth::CheckedProgram  program = checkProgram(source, { .sizeBits = bits });
 		const backend::LoweredModule module(program);
@@ -2763,14 +2765,17 @@ fn<int> main() = use(Item::new(42));)";
 }
 
 TEST (BackendLowering, RejectsClassFieldsWhoseCombinedSizeExceedsTheTarget) {
-	expectUnsupported(R"(typedef<class> Large(int seed) {
-    pub def<int[536870912]> first = unused();
-    pub def<int[536870912]> second = unused();
-    pub Large() : (0) {}
-}
-fn<int[536870912]> unused() = exit(7);
-fn<int> main() { Large::new(); return 42; })",
-	                  Code::UnsupportedLowering, "Large", 1, { .sizeBits = 32 });
+	for (const unsigned bits : nativeTargetWidths) {
+		SCOPED_TRACE(bits);
+		// Each field fits in LLVM's 64-bit bit count, but all sixteen fill the target address space.
+		const std::uint64_t bytes = std::uint64_t{ 1 } << (bits - 4);
+		std::ostringstream source;
+		source << "typedef<class> Large(int seed) {\n";
+		for (unsigned i = 0; i < 16; ++i) source << "pub def<int<8>[" << bytes << "]> field" << i << " = unused();\n";
+		source << "pub Large() : (0) {}\n}\nfn<int<8>[" << bytes << "]> unused() = exit(7);\n"
+		       << "fn<int> main() { Large::new(); return 42; }";
+		expectUnsupported(source.str(), Code::UnsupportedLowering, "Large", 1, { .sizeBits = bits });
+	}
 }
 
 TEST (BackendLowering, ReusesClosedInstancesAcrossCallersAndRecursion) {
@@ -2781,7 +2786,7 @@ fn<int<12>> again() = identity<int<12>>(7);
 fn<int> wide() = identity(11);
 fn<T> unused<T>(T n) = n;
 fn<int> main() = (step(narrow(), 2) -> int) + (again() -> int) - wide();)";
-	for (const unsigned bits : { 32u, 64u }) {
+	for (const unsigned bits : nativeTargetWidths) {
 		SCOPED_TRACE(bits);
 		const cloth::CheckedProgram  program = checkProgram(source, { .sizeBits = bits });
 		const backend::LoweredModule module(program);
@@ -2823,7 +2828,7 @@ TEST (BackendLowering, LabelsUnsupportedHelperSignatures) {
 }
 
 TEST (BackendLowering, AdaptsCheckedEntriesToTheNativeCSignature) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		for (const char *source :
 		     { "fn<int> main(string[] args) = 42;", "fn<int<12>> main(string[]? args) = 42;", "fn<isize> main() = 42;", "fn<void> main() {}" }) {
 			SCOPED_TRACE(source);
@@ -2843,7 +2848,7 @@ TEST (BackendLowering, AdaptsCheckedEntriesToTheNativeCSignature) {
 }
 
 TEST (BackendLowering, ReusesTheDeclaredDefaultAndPacksOrderedResults) {
-	for (const unsigned u_bits : { 32u, 64u }) {
+	for (const unsigned u_bits : nativeTargetWidths) {
 		const cloth::CheckedProgram  program = checkProgram(R"(
 fn<int<12>, bool> pair(opt<int<12>> n ?: 42) = n, true;
 fn<int> main() { def a, ok := pair(); def b, _ := pair(); return if (ok) (a + b -> int) else 0; }
