@@ -23,6 +23,9 @@
 #include <langinfo.h>
 #include <locale.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <xlocale.h> // nl_langinfo_l
+#endif
 #endif
 
 #include <musubi.h>
