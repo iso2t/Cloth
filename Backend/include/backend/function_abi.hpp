@@ -35,6 +35,9 @@ struct ModuleFunctions {
 
 	const cloth::CheckedProgram    &program;
 	LLVMModuleRef                   module;
+	// Separately compiled Cloth modules always exchange the full object and array borrow record.
+	const bool                      checkObjectBorrows = program.borrowsObjectFields || !program.nativeModules.empty();
+	const bool                      checkArrayBorrows  = program.borrowsArrayElements || !program.nativeModules.empty();
 	ValueTypes                      valueTypes{ module, program };
 	EnumPayloads                    enumPayloads{ module, program, valueTypes };
 	ClassObjects                    objects{ module, program, valueTypes };

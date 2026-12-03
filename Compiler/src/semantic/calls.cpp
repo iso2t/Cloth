@@ -348,6 +348,26 @@ struct BodyChecker::Match {
 	[[nodiscard]] const ParameterDeclaration &parameterForArgument (std::size_t index) const {
 		return callable(*contract)->parameters[placement.destinations[index]];
 	}
+
+	[[nodiscard]] PointerBorrow returnedBorrow (const DeclarationInfo &signature, const std::vector<PointerBorrow> &borrows) const {
+		PointerBorrow result;
+		auto          source = signature.pointerResultSource;
+		while (source) {
+			const auto arg = std::ranges::find(placement.destinations, *source);
+			if (arg != placement.destinations.end()) {
+				result = borrows[arg - placement.destinations.begin()];
+				break;
+			}
+			const auto earlier = signature.pointerDefaultSources.find(*source);
+			if (earlier == signature.pointerDefaultSources.end()) break;
+			source = earlier->second;
+		}
+		const std::size_t depth = signature.returns.front().pointerDepth();
+		// Following an intermediate slot preserves its lifetime contract, but the callee may have redirected it.
+		if (result.regions.size() != depth) result.target = nullptr;
+		result.regions.resize(depth);
+		return result;
+	}
 };
 
 bool usesBooleanArgumentConversion (const ResolvedType &parameter, const ResolvedType &argument) {
@@ -374,12 +394,12 @@ ExpressionInfo BodyChecker::checkArgument (const Expression &argument, const Res
 	return actual;
 }
 
-static const Token *borrowRoot (const ExpressionInfo &argument, const ResolvedType &parameter) {
-	return parameter.reference() && argument.storage ? argument.storage->root : argument.pointerTarget;
+static PointerBorrow argumentBorrow (const ExpressionInfo &argument, const ResolvedType &parameter) {
+	return parameter.reference() && argument.storage ? argument.storage->addressBorrow(argument.slotRegions()) : argument.borrow;
 }
 
 bool BodyChecker::checkArguments (const std::vector<CallArgument> &arguments, const Match &match, const std::vector<ArgumentProbe> &probes,
-                                  const bool contextual, std::vector<const Token *> *borrowRoots) {
+                                  const bool contextual, std::vector<PointerBorrow> *borrows) {
 	bool                       b_continues = true;
 	std::optional<BodyChecker> opt_unreachable;
 	for (std::size_t st_source = 0; st_source < arguments.size(); ++st_source) {
@@ -401,7 +421,7 @@ bool BodyChecker::checkArguments (const std::vector<CallArgument> &arguments, co
 			continue;
 		}
 		const ExpressionInfo actual = bc_operand.checkArgument(e_argument, rt_parameter, contextual, match.parameterForArgument(st_source).isMutable());
-		if (borrowRoots) (*borrowRoots)[st_source] = borrowRoot(actual, rt_parameter);
+		if (borrows) (*borrows)[st_source] = argumentBorrow(actual, rt_parameter);
 		b_continues &= actual.fallsThrough;
 	}
 	return b_continues;
@@ -694,10 +714,10 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 		fail(Code::MissingInterfaceImplementation, span, "Private interface method '" + spelling + "' has no body", &best.contract->name);
 	}
 	bool b_continues = true;
-	std::vector<const Token *> borrowRoots;
+	std::vector<PointerBorrow> borrows;
 	if (std::ranges::any_of(best.parameters, [] (const ResolvedType &type) { return type.reference() || type.pointerDepth(); })) {
 		for (std::size_t i = 0; i < v_probes.size(); ++i)
-			borrowRoots.push_back(v_probes[i].result ? borrowRoot(*v_probes[i].result, best.parameters[i]) : nullptr);
+			borrows.push_back(v_probes[i].result ? argumentBorrow(*v_probes[i].result, best.parameters[i]) : PointerBorrow{});
 	}
 	if (!knownArguments || best.rank == MatchRank::Contextual) {
 		// Only the selected contract commits facts. Replay written arguments in source order.
@@ -705,16 +725,15 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 			fs_flow     = std::move(natural.fs_flow);
 			b_continues = b_naturalContinues;
 		} else {
-			b_continues =
-			        checkArguments(arguments, best, v_probes, best.rank == MatchRank::Contextual, borrowRoots.empty() ? nullptr : &borrowRoots);
+			b_continues = checkArguments(arguments, best, v_probes, best.rank == MatchRank::Contextual, borrows.empty() ? nullptr : &borrows);
 		}
 	}
 	if (b_continues) requireReceiverProofs(proofs);
-	if (b_continues && !borrowRoots.empty()) {
+	if (b_continues && !borrows.empty()) {
 		WriteEffects writes;
 		for (std::size_t i = 0; i < arguments.size(); ++i) {
 			if (dynamic_cast<const NullLiteral *>(arguments[i].expression.get())) continue;
-			const bool mayWrite = collectArgumentWrites(writes, best.parameters[i], best.parameterForArgument(i).isMutable(), borrowRoots[i]);
+			const bool mayWrite = collectArgumentWrites(writes, best.parameters[i], best.parameterForArgument(i).isMutable(), borrows[i].target);
 			if (pd_default && mayWrite)
 				fail(Code::InvalidParameterDefault, arguments[i].getSpan(), "A default cannot pass a writable borrow to another function",
 				     &pd_default->name);
@@ -726,9 +745,12 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 		checkConsoleText(name, *arguments.front().expression, actual ? actual->types.front() : best.parameters.front());
 	}
 	ResultTypes results = analyzer.callResults(*best.contract, best.substitutions, best.operatorWidth);
-	// A result inferred from its destination follows the same lifetime rule as a written pointer result.
-	if (std::ranges::any_of(results, &ResolvedType::pointerDepth))
-		fail(Code::PointerLifetime, span, "A function cannot return a borrowed pointer", &best.contract->name);
+	PointerBorrow resultBorrow;
+	if (std::ranges::any_of(results, &ResolvedType::pointerDepth)) {
+		resultBorrow = best.returnedBorrow(analyzer.pointerResultContract(*best.contract, span), borrows);
+		// A returned reference argument can expose a named slot even when its caller never wrote an explicit address-of.
+		if (resultBorrow.target) analyzer.borrowedLocals.insert(resultBorrow.target);
+	}
 	remember(name, best.symbol->name);
 	const GenericInstance *gi_contract = nullptr, *gi_target = nullptr;
 	if (record) {
@@ -758,6 +780,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 		 .typeArguments         = std::move(best.substitutions),
 		 .instance              = gi_target,
 		 .contractInstance      = gi_contract,
-		 .dispatch              = best.dispatch };
+		 .dispatch              = best.dispatch,
+		 .borrow                = std::move(resultBorrow) };
 }
 }

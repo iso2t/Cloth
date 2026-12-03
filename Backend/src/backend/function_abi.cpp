@@ -64,6 +64,17 @@ void appendExportType (std::string &name, const cloth::ResolvedType &type) {
 	if (type.nullable()) name += "_q";
 }
 
+bool appendExportBorrow (std::string &name, const cloth::ResolvedType &type) {
+	if (!type.reference() && !type.pointerDepth()) return false;
+	cloth::ResolvedType leaf = type;
+	leaf.suffixes.clear();
+	if (!exportScalar(leaf)) return false;
+	name += "_borrow";
+	appendExportType(name, leaf);
+	for (const auto &suffix : type.suffixes) appendComponent(name, cloth::suffixSpelling(suffix));
+	return true;
+}
+
 // Back-references to shared generic applications use their first position in this traversal.
 void appendStructTypeName (std::string &name, const cloth::ResolvedType &type, const cloth::CheckedProgram &program,
                            std::map<cloth::ResolvedType, std::size_t> &seen) {
@@ -130,14 +141,20 @@ std::optional<std::string> exportName (const std::string &module, const cloth::S
 		const auto &type = signature.parameters[i];
 		if (exportType(type))
 			appendExportType(s_name, type);
-		else if (type.byteBuffer() && !params[i].isMutable())
+		else if (appendExportBorrow(s_name, type)) {
+			if (type.reference() && !params[i].isMutable()) s_name += "_ro";
+		} else if (type.byteBuffer() && !params[i].isMutable())
 			s_name += "_bytes";
 		else
 			return std::nullopt;
 	}
 	s_name += "_r";
-	for (const auto &type : signature.returns)
-		if (!appendExportResult(s_name, type, program)) return std::nullopt;
+	for (const auto &type : signature.returns) {
+		if (appendExportBorrow(s_name, type))
+			s_name += signature.pointerResultSource ? "_from" + std::to_string(*signature.pointerResultSource) : "_absent";
+		else if (!appendExportResult(s_name, type, program))
+			return std::nullopt;
+	}
 	return s_name;
 }
 
@@ -307,10 +324,10 @@ LLVMValueRef ModuleFunctions::declare (const cloth::Symbol &symbol, const cloth:
 	if (fn_export) {
 		auto name = exportName(it_module->second, symbol, program);
 		if (!name)
-			throw cde::ClothDiagnostic(
-			        cde::DiagnosticCode::UnsupportedFunctionAbi,
-			        "A native library export requires scalar, string, or read-only byte buffer parameters and scalar, string, or scalar-field struct results",
-			        { { .span = symbol.name.getSpan(), .text = "unsupported native export signature" } });
+			throw cde::ClothDiagnostic(cde::DiagnosticCode::UnsupportedFunctionAbi,
+			                           "A native library export requires scalar, string, scalar borrow, or read-only byte buffer parameters "
+			                           "and scalar, string, borrowed pointer, or scalar-field struct results",
+			                           { { .span = symbol.name.getSpan(), .text = "unsupported native export signature" } });
 		s_name = std::move(*name);
 	}
 	if (index) s_name += ".default." + std::to_string(*index);
@@ -346,9 +363,15 @@ void ModuleFunctions::recordInterfaces () {
 				if (!fn) continue;
 				// An unused import may have an unsupported export. Such an API cannot match an emitted provider.
 				std::string signature = exportName(name, symbol, program).value_or("unsupported");
-				for (const auto &parameter : fn->parameters) {
+				const auto &info      = program.declarations.at(&symbol);
+				for (std::size_t i = 0; i < fn->parameters.size(); ++i) {
+					const auto &parameter = fn->parameters[i];
 					appendComponent(signature, parameter.name.getNameKey());
 					if (parameter.defaultValue) signature += '?';
+					if (parameter.defaultValue && info.parameters[i].pointerDepth()) {
+						const auto source = info.pointerDefaultSources.find(i);
+						signature += source == info.pointerDefaultSources.end() ? "_absent" : "_from" + std::to_string(source->second);
+					}
 				}
 				exports.push_back(std::move(signature));
 			}

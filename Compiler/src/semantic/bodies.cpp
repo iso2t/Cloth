@@ -40,10 +40,23 @@ namespace {
 // The outer pointer may borrow longer-lived storage. Deeper levels describe writable pointer slots:
 // reading and writing through the same slot must agree on the lifetime it can hold.
 void checkPointerStore (const std::vector<StorageRegion> &destination, const std::vector<StorageRegion> &source, const Expression &value) {
-	if (dynamic_cast<const NullLiteral *>(&value)) return;
+	if (dynamic_cast<const NullLiteral *>(&value) || (!source.empty() && source.back().absent())) return;
 	if (destination.empty() || destination.size() != source.size() || !source.back().outlives(destination.back()) ||
 	    !std::equal(source.begin(), source.end() - 1, destination.begin()))
 		fail(Code::PointerLifetime, value.getSpan(), "The pointer target may not live long enough for this storage");
+}
+
+void joinBranchBorrow (PointerBorrow &joined, const PointerBorrow &incoming, StorageRegion scope, const TokenSpan &span) {
+	if (incoming.absent()) return;
+	if (joined.absent()) {
+		joined = incoming;
+		return;
+	}
+	if (joined.regions.size() != incoming.regions.size() || !std::equal(joined.regions.begin(), joined.regions.end() - 1, incoming.regions.begin()))
+		fail(Code::PointerLifetime, span, "The branches borrow pointer slots with different lifetimes");
+	// Both addresses survive the branch. Distinct outer targets can still be used within their common scope.
+	if (joined.regions.back() != incoming.regions.back()) joined.regions.back() = scope;
+	if (joined.target != incoming.target) joined.target = nullptr;
 }
 
 std::partial_ordering compareNumbers (const NumericConstant &left, const NumericConstant &right) {
@@ -346,17 +359,20 @@ bool BodyChecker::expect (const Expression &node, const ResolvedType &type) {
 	const ExpressionInfo actual = scalarInfo(node, &type, {}, pd_default && type.pointerDepth());
 	if (actual.fallsThrough) {
 		require(actual.types, { type }, node.getSpan());
-		if (pd_default && type.pointerDepth() && !actual.pointerRegions.empty() && !actual.pointerRegions.back().parameter)
-			fail(Code::PointerLifetime, node.getSpan(), "A pointer default must borrow storage that outlives its evaluation");
+		if (pd_default && type.pointerDepth()) {
+			const auto source = pointerSource(actual, type, node.getSpan());
+			if (record && source) di_signature.pointerDefaultSources.emplace(pd_default - callable(context)->parameters.data(), *source);
+		}
 	}
 	return actual.fallsThrough;
 }
 
 bool BodyChecker::checkReturn (const Expression &node) {
 	const Token   *t_contract = t_deferredBinding ? t_deferredBinding : &context.name;
+	const bool     borrowedResult = !t_deferredBinding && returns.size() == 1 && returns.front().pointerDepth();
 	ExpressionInfo ei_result;
 	try {
-		ei_result = expression(node, &returns);
+		ei_result = expression(node, &returns, false, {}, nullptr, borrowedResult);
 	} catch (const cde::ClothDiagnostic &error) {
 		throw IntrinsicDiagnostic(error);
 	}
@@ -378,6 +394,14 @@ bool BodyChecker::checkReturn (const Expression &node) {
 			fail(Code::ReturnType, rl_list ? rl_list->values[st_slot]->getSpan() : node.getSpan(),
 			     std::format("Expected {} for result {}, found {}", returns[st_slot].spelling(), st_slot + 1, ei_result.types[st_slot].spelling()),
 			     t_contract);
+		}
+	}
+	if (borrowedResult) {
+		const auto source = pointerSource(ei_result, returns.front(), node.getSpan());
+		if (record && source) {
+			if (di_signature.pointerResultSource && di_signature.pointerResultSource != source)
+				fail(Code::PointerLifetime, node.getSpan(), "Every non-null result must borrow from the same parameter", t_contract);
+			di_signature.pointerResultSource = source;
 		}
 	}
 	return true;
@@ -481,8 +505,10 @@ void BodyChecker::typeBody () {
 		}
 		// Defaults see the incoming pointers. The body can later redirect a mutable by-value copy to callee storage.
 		for (auto &binding : scopes.back() | std::views::values)
-			if (binding.mutableBinding && !binding.unknownStorage && !binding.pointerRegions.empty())
+			if (binding.type && binding.mutableBinding && !binding.unknownStorage && !binding.pointerRegions.empty()) {
+				recordPointerValue({ .root = binding.name }, *binding.type, { .regions = binding.pointerRegions });
 				binding.pointerRegions.back() = binding.storageRegion;
+			}
 		if (const auto *cd_constructor = dynamic_cast<const ConstructorDeclaration *>(signature)) {
 			rp_receiverPhase = ReceiverPhase::Delegation;
 			const Candidate              c_primary{ .symbol    = analyzer.declarations.at(owner).primaryConstructor,
@@ -600,7 +626,7 @@ void BodyChecker::leaveScope () {
 }
 
 ExpressionInfo BodyChecker::block (const std::vector<StatementPtr> &statements, const ResultTypes *expected, const bool value,
-                                   const std::optional<FloatContext> floats, const ResolvedType *broadcast) {
+                                   const std::optional<FloatContext> &floats, const ResolvedType *broadcast, bool allowPointer) {
 	scopes.emplace_back();
 
 	struct ScopeExit {
@@ -621,7 +647,9 @@ ExpressionInfo BodyChecker::block (const std::vector<StatementPtr> &statements, 
 		if (value && &stmt == &statements.back()) {
 			if (const auto *last = dynamic_cast<const ExpressionStatement *>(stmt.get())) {
 				const Exits ex_incoming = std::exchange(fs_flow.exits, {});
-				result                  = expression(*last->expression, expected, false, floats, broadcast);
+				result                  = expression(*last->expression, expected, false, floats, broadcast, allowPointer);
+				if (!result.borrow.absent() && !result.borrow.regions.back().outlives({ .depth = scopes.size() - 1 }))
+					fail(Code::PointerLifetime, last->getSpan(), "The pointer target must outlive this branch");
 				finishStatement(*last, result.fallsThrough, ex_incoming);
 				continue;
 			}
@@ -633,20 +661,22 @@ ExpressionInfo BodyChecker::block (const std::vector<StatementPtr> &statements, 
 }
 
 ExpressionInfo BodyChecker::condition (const IfExpression &node, const ResultTypes *expected, const bool discard, FloatContext floats,
-                                       const ResolvedType *broadcast) {
+                                       const ResolvedType *broadcast, bool allowPointer) {
 	std::optional<ResultTypes>                              opt_common, shapes;
 	std::optional<std::vector<std::optional<ResolvedType>>> opt_metadata;
 	std::optional<Narrowing>                                opt_joined;
 	Exits                                                   exits;
+	PointerBorrow                                           borrow;
 	const std::function branch = [&] (const std::vector<StatementPtr> &statements, const TokenSpan &span, const bool reachable) {
 		BodyChecker bc_branch   = *this;
 		bc_branch.fs_flow.exits = {};
 		if (!reachable) bc_branch.we_capture = nullptr;
-		const ExpressionInfo ei_result = bc_branch.block(statements, expected, !discard, floats, broadcast);
+		const ExpressionInfo ei_result = bc_branch.block(statements, expected, !discard, floats, broadcast, allowPointer);
 		if (reachable) {
 			mergeExits(exits, bc_branch.fs_flow.exits);
 			if (ei_result.fallsThrough) {
 				join(opt_joined, bc_branch.fs_flow.narrowed);
+				joinBranchBorrow(borrow, ei_result.borrow, { .depth = scopes.size() }, span);
 				if (!opt_metadata) {
 					opt_metadata.emplace();
 					for (std::size_t i = 0; i < ei_result.types.size(); ++i) opt_metadata->push_back(ei_result.representedAt(i));
@@ -687,8 +717,8 @@ ExpressionInfo BodyChecker::condition (const IfExpression &node, const ResultTyp
 			                              expected && st_slot < expected->size() ? &(*expected)[st_slot] :
 			                                                                       nullptr;
 			if (rt_slot &&
-			    (rt_slot->nullable() || rt_slot->array() || *rt_slot == ResolvedType(KBoolean) || asClass(rt_slot->declaration) ||
-			     asInterface(rt_slot->declaration)) &&
+			    (rt_slot->nullable() || rt_slot->pointerDepth() || rt_slot->array() || *rt_slot == ResolvedType(KBoolean) ||
+			     asClass(rt_slot->declaration) || asInterface(rt_slot->declaration)) &&
 			    analyzer.accepts(*rt_slot, rt_common) && analyzer.accepts(*rt_slot, v_next[st_slot])) {
 				rt_common = *rt_slot;
 			} else {
@@ -721,6 +751,10 @@ ExpressionInfo BodyChecker::condition (const IfExpression &node, const ResultTyp
 	fs_flow.narrowed = std::move(*opt_joined);
 	if (shapes && !std::ranges::any_of(*shapes, hasArrayShape)) shapes.reset();
 	ExpressionInfo ei_joined{ .types = opt_common.value_or(ResultTypes{}), .arrayShapes = shapes.value_or(ResultTypes{}) };
+	if (ei_joined.types.size() == 1 && ei_joined.types.front().pointerDepth()) {
+		borrow.regions.resize(ei_joined.types.front().pointerDepth());
+		ei_joined.borrow = std::move(borrow);
+	}
 	// Box on the selected arm while its binding and constraint are still known.
 	for (std::size_t i = 0; i < ei_joined.types.size(); ++i) {
 		const ResolvedType *target = broadcast && ei_joined.types.size() == 1 ? broadcast :
@@ -983,7 +1017,7 @@ bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr 
 	const auto                     *indirect  = isDereference(*target) && selected.storage ? &*selected.storage : nullptr;
 	if (indirect && !indirect->writable) fail(Code::ImmutableBinding, target->getSpan(), "Cannot write through a pointer to read-only storage");
 	const ResolvedType             &rt_storage  = indirect ? indirect->type : tp_target ? tp_target->type : rt;
-	const auto                      finishWrite = [&] (const std::optional<ResolvedType> &value, const Token *pointee, bool stable) {
+	const auto                      finishWrite = [&] (const std::optional<ResolvedType> &value, const PointerBorrow &borrow, bool stable) {
 		if (tp_target)
 			invalidate(tp_target->place);
 		else if (!indirect)
@@ -992,12 +1026,12 @@ bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr 
 		writeBorrowedSlot(rt_storage, indirect->root);
 		if (tp_target && stable) {
 			setPresence(tp_target->place, rt_storage, value);
-			recordPointerTarget(tp_target->place, rt_storage, pointee);
+			recordPointerValue(tp_target->place, rt_storage, borrow);
 		}
 	};
 	if (compound || !rhs) {
 		if (const std::optional<ExpressionInfo> opt_call = updateOperator(statement, rt, op, rhs)) {
-			if (opt_call->fallsThrough) finishWrite({}, nullptr, false);
+			if (opt_call->fallsThrough) finishWrite({}, {}, false);
 			return opt_call->fallsThrough;
 		}
 	}
@@ -1020,21 +1054,21 @@ bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr 
 		const std::optional<ResolvedType> opt_value  = incoming.fallsThrough ? std::optional{ incoming.types.front() } : std::nullopt;
 		if (opt_value) {
 			requireStoredValue(rt_storage, *opt_value, rhs->getSpan(), b_element ? Code::InvalidArray : Code::InvalidStructField);
-			if (rt_storage.pointerDepth()) checkPointerStore(selected.pointerRegions, incoming.pointerRegions, e_value);
+			if (rt_storage.pointerDepth()) checkPointerStore(selected.slotRegions(), incoming.borrow.regions, e_value);
 			const ResolvedType shape = shapeOf(e_value, *opt_value);
 			const TokenSpan    span  = e_value.getSpan();
 			if (!selected.arrayShapes.empty()) refineShape(selected.arrayShapes.front(), shape, &span);
 			rowShape(*target, e_value, shape);
 		}
 		if (b_plainElement) writable(*target);
-		if (opt_value) finishWrite(opt_value, incoming.pointerTarget, stable);
+		if (opt_value) finishWrite(opt_value, incoming.borrow, stable);
 		return opt_value.has_value();
 	}
 	if (!analyzer.numeric(rt)) {
 		requirePresentOperand(rt, target->getSpan());
 		fail(Code::UnaryOperand, op.getSpan(), "Update needs a numeric target");
 	}
-	finishWrite(rt, nullptr, true);
+	finishWrite(rt, {}, true);
 	return true;
 }
 
@@ -1099,14 +1133,16 @@ bool BodyChecker::checkStatement (const Statement &node) {
 		}
 		if (bound.type && bound.type->pointerDepth()) {
 			const ResolvedType &type = *bound.type;
-			bound.pointerRegions = ei_value.pointerRegions;
+			bound.pointerRegions     = alias ? ei_value.slotRegions() : ei_value.borrow.regions;
 			// A null or noncontinuing initializer supplies no target. Later writes still have to meet the local's lifetime.
-			if (bound.pointerRegions.empty())
+			if (bound.pointerRegions.empty() || bound.pointerRegions.back().absent())
 				bound.pointerRegions.assign(type.pointerDepth(), bound.storageRegion);
 			else if (!alias && s->isMutable)
 				bound.pointerRegions.back() = bound.storageRegion;
-			if (opt_actual) checkPointerStore(bound.pointerRegions, ei_value.pointerRegions, *s->initializer);
-			recordPointerTarget({ .root = bound.storageRoot() }, type, ei_value.pointerTarget);
+			if (opt_actual) {
+				checkPointerStore(bound.pointerRegions, ei_value.borrow.regions, *s->initializer);
+				recordPointerValue({ .root = bound.storageRoot() }, type, ei_value.borrow);
+			}
 		}
 		if (opt_actual && !s->options.empty()) checkConstraintWrite(s->name, s->name, ei_value.numericConstant, s->initializer->getSpan());
 		if (opt_actual) receiveShape(s->name, annotation ? *annotation : *opt_actual, shapeOf(*s->initializer, *opt_actual), s->initializer->getSpan());
@@ -1142,8 +1178,8 @@ bool BodyChecker::checkStatement (const Statement &node) {
 		const ExpressionInfo ei_value = scalarInfo(*s->value, opt_type ? &*opt_type : nullptr, {}, pointer);
 		assign(s->name, ei_value.fallsThrough ? std::optional{ ei_value.types.front() } : std::nullopt, s->value.get(), 0, ei_value.representedType);
 		if (pointer && ei_value.fallsThrough) {
-			checkPointerStore(binding->pointerRegions, ei_value.pointerRegions, *s->value);
-			recordPointerTarget({ .root = binding->storageRoot() }, *opt_type, ei_value.pointerTarget);
+			checkPointerStore(binding->pointerRegions, ei_value.borrow.regions, *s->value);
+			recordPointerValue({ .root = binding->storageRoot() }, *opt_type, ei_value.borrow);
 		}
 		return ei_value.fallsThrough;
 	}

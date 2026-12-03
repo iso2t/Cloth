@@ -123,10 +123,9 @@ initialized from another pointer chain keeps its inner slot's lifetime.
 Initializing it to ``null`` uses the local's scope for that lifetime.
 For ``T& cell = items[i];`` and ``def p := &items[i];``, see
 `Borrowing growable array elements <../types/Arrays.rst#borrowing-growable-array-elements>`_.
-Pointer results and writable addresses of constrained locals are
-outside this local-storage model.
-See `Reference parameters <../expressions/Calls.rst#reference-parameters>`_
-to pass a writable or read-only view to another function.
+An address taken from a constrained local is read-only. To forward a
+caller's address through a function result, see `Returning a borrowed pointer
+<../expressions/Calls.rst#returning-a-borrowed-pointer>`_.
 
 Borrowing a stored field
 ~~~~~~~~~~~~~~~~~~~~~~~~

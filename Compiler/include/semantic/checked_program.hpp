@@ -241,6 +241,10 @@ struct DeclarationInfo {
 	std::optional<LibraryIntrinsic> intrinsic          = {};
 	// A secondary constructor can bind its primary call without changing an existing object's ownership.
 	bool delegationPreservesOwnership = false;
+	// A single borrowed result keeps the innermost layers of this parameter. No source means null or no returning path.
+	std::optional<std::size_t> pointerResultSource = {};
+	// Omitted pointer arguments can borrow from an earlier parameter, including through another default.
+	std::map<std::size_t, std::size_t> pointerDefaultSources = {};
 };
 
 // Stored paths select storage in the enclosing instance. Indirect paths continue
@@ -374,7 +378,8 @@ struct OperatorSelection {
 	bool                   rightReceiver = false;
 };
 
-// A local region is a lexical depth. A caller region names a parameter and its pointer layer.
+// Local depths start at one. Depth zero without a parameter denotes an absent target.
+// A caller region names a parameter and its pointer layer.
 // Caller storage outlives the call, but separate caller regions have no known lifetime ordering.
 struct StorageRegion {
 	std::size_t  depth     = 0;
@@ -382,9 +387,23 @@ struct StorageRegion {
 
 	bool operator==(const StorageRegion &) const = default;
 
+	[[nodiscard]] bool absent () const {
+		return !parameter && depth == 0;
+	}
+
 	[[nodiscard]] bool outlives (const StorageRegion &destination) const {
 		if (destination.parameter) return *this == destination;
 		return parameter || depth <= destination.depth;
+	}
+};
+
+struct PointerBorrow {
+	// Innermost target first. A null pointer carries no target.
+	std::vector<StorageRegion> regions = {};
+	const Token               *target  = nullptr;
+
+	[[nodiscard]] bool absent () const {
+		return regions.empty() || regions.back().absent();
 	}
 };
 
@@ -398,6 +417,9 @@ struct AddressableStorage {
 	const Token *backingLocal = nullptr;
 	bool         objectField  = false;
 	bool         arrayElement = false;
+	// The current value of a pointer can outlive what a later store in this slot must guarantee.
+	std::optional<StorageRegion> pointerSlotRegion = {};
+	[[nodiscard]] PointerBorrow  addressBorrow (std::vector<StorageRegion> slotRegions) const;
 };
 
 struct ExpressionInfo {
@@ -456,10 +478,9 @@ struct ExpressionInfo {
 	// Known extents for each result, independent of the declared or overload-selected type.
 	ResultTypes                               arrayShapes        = {};
 	std::vector<std::optional<ResolvedType>>  representedResults = {};
-	// Innermost target first. Each entry is the lifetime guaranteed by that pointer layer.
-	std::vector<StorageRegion>                pointerRegions = {};
-	const Token                              *pointerTarget  = nullptr;
+	PointerBorrow                             borrow             = {};
 	std::optional<AddressableStorage>         storage        = {};
+	[[nodiscard]] std::vector<StorageRegion>  slotRegions () const;
 	[[nodiscard]] const AddressableStorage   *referenceStorage (const ResolvedType &target, bool writable) const;
 	[[nodiscard]] std::optional<ResolvedType> representedAt (std::size_t slot) const;
 

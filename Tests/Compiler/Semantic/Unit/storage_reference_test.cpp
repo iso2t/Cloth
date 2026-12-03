@@ -111,7 +111,7 @@ TEST (SemanticStorageReferences, DirectCallsRequireTheDeclaredPointerType) {
 TEST (SemanticStorageReferences, BorrowedCallerSlotsKeepTheirOwnLifetimes) {
 	EXPECT_NO_THROW(checkSource("fn store(int** slot) { *slot = &**slot; **slot = 7; } "
 	                            "fn relay(int** slot) { store(slot); } fn run(int* p) { relay(&p); int local = 1; p = &local; }"));
-	expectError("fn<int*> leak(int* p) = p;", Code::PointerLifetime);
+	EXPECT_NO_THROW(checkSource("fn<int*> same(int* p) = p;"));
 	expectError("fn<T> stop<T>(int* p) = exit(1); fn run(int* p) { int* q = stop(p); }", Code::PointerLifetime);
 	expectError("fn leak(int* p) { def values = [p]; }", Code::PointerLifetime);
 	expectError("fn save(int** dst) { int n = 1; *dst = &n; }", Code::PointerLifetime);
@@ -120,6 +120,56 @@ TEST (SemanticStorageReferences, BorrowedCallerSlotsKeepTheirOwnLifetimes) {
 	expectError("fn save(int** dst, int** src) { int*& r = *dst; r = *src; }", Code::PointerLifetime);
 	expectError("fn save(int*** dst, int** src) { *dst = src; }", Code::PointerLifetime);
 	expectError("fn save(int* p, bool condition) { if (condition) { int inner = 1; p = &inner; } }", Code::PointerLifetime);
+}
+
+TEST (SemanticStorageReferences, PointerResultsFollowOneCallerBorrow) {
+	const std::string same = "fn<int*> same(int* p) = p; ";
+	EXPECT_NO_THROW(checkSource(same + "fn<int*> relay(int* p) { def saved = p; int n = 0; p = &n; return same(saved); }"));
+	EXPECT_NO_THROW(checkSource(same + "fn discard(int* p) { same(p); }"));
+	EXPECT_NO_THROW(checkSource("fn<const int*> view(final int& n) = &n; fn<int*> inner(int** pp) = *pp; "
+	                            "fn<int**> chain(int** pp) = &*pp; fn<int*> relay(int** pp) = inner(chain(pp));"));
+	for (const char *body : { "int n = 0; p = &n; return p;", "int n = 0; def pp := &p; *pp = &n; return p;", "int n = 0; int*& r = p; r = &n; return p;",
+	                          "int n = 0; if (b) p = &n; return p;", "int n = 0; void later = { p = &n; }; later; return p;",
+	                          "int n = 0; while (b) { p = &n; } return p;", "int n = 0; return same(&n);", "if (b) return p; return q;" }) {
+		SCOPED_TRACE(body);
+		expectError(same + "fn<int*> bad(int* p, int* q, bool b) { " + body + " }", Code::PointerLifetime);
+	}
+	expectError("fn<int**> bad(int* p) = &p;", Code::PointerLifetime);
+	expectError(same + "fn bad(int* outer, bool b) { if (b) { int inner = 0; outer = same(&inner); } }", Code::PointerLifetime);
+	expectError("fn<int*> bad(int[] a) = &a[0];", Code::PointerLifetime);
+	expectError("fn<int&> bad(int& n) = n;", Code::PointerLifetime);
+}
+
+TEST (SemanticStorageReferences, MapsReturnedPointerLayersAndOmittedArguments) {
+	const std::string forward = "fn<int*> last(int* p, opt<int*> q ?: p, opt<int*> r ?: q) = r; ";
+	EXPECT_NO_THROW(checkSource(forward + "fn<int*> use(int* p) = last(p);"));
+	expectError(forward + "fn<int*> bad(int* p) { int n = 0; return last(p, q = &n); }", Code::PointerLifetime);
+	const std::string pick = "fn<int*> take(int* p, int n) = p; ";
+	EXPECT_NO_THROW(checkSource(pick + "fn<int*> saved(int* p) { int n = 0; return take(p = p, n = if (true) { p = &n; 0; } else 0); }"));
+	expectError(pick + "fn<int*> bad(int* p) { int n = 0; def saved := p; p = &n; "
+	                   "return take(p = p, n = if (true) { p = saved; 0; } else 0); }",
+	            Code::PointerLifetime);
+	EXPECT_NO_THROW(checkSource("fn<int*?> empty() = null; fn<int*?> maybe(int* p, bool b) = if (b) p else empty(); "
+	                            "fn<int*?> copy(int*? p, bool b) { if (b) p = null; return p; }"));
+	expectError("fn<const int*> view(int* p) = p; fn bad(int* p) { *view(p) = 1; }", Code::ImmutableBinding);
+	expectError("fn<int**> chain(int** pp) = pp; fn bad(int** pp) { int n = 0; *chain(pp) = &n; }", Code::PointerLifetime);
+	expectError("fn<int*> first(int** pp) = *pp; fn<int*> bad(int* p) { int n = 0; p = &n; return first(&p); }", Code::PointerLifetime);
+	expectError("fn<int*> bad(bool b, int* p) = if (b) { int local = 0; &local; } else p;", Code::PointerLifetime);
+	expectError("fn<int*> a(int* p) = b(p); fn<int*> b(int* p) = a(p);", Code::PointerLifetime);
+	expectError("fn<int*?> empty() = null; fn bad() { def f = empty; }", Code::FunctionValue);
+}
+
+TEST (SemanticStorageReferences, AReturnedBorrowInvalidatesAliasedSlots) {
+	const std::string helpers = "fn<int?*> addr(int?& n) = &n; fn<int*?*> slot(int*?& p) = &p; ";
+	expectError(helpers + "fn<int> bad(bool b) { int? x = 1; int? y = 2; def p = addr(x); if (b) { p = addr(y); } "
+	                      "int?& cell = *p; cell = null; return x + 1; }",
+	            Code::NullablePayloadAccess);
+	expectError(helpers + "fn<int*?> bad(int*? p, bool b) { int local = 0; int*? q = null; def dst = slot(p); "
+	                      "if (b) { dst = slot(q); } int*?& ref = *dst; ref = &local; return p; }",
+	            Code::PointerLifetime);
+	expectError("fn take(int*?& p) { p = null; } fn<int*?> bad(int*? p, bool b) { int n = 0; p = &n; "
+	            "if (b) { take(p); } return p; }",
+	            Code::PointerLifetime);
 }
 
 TEST (SemanticStorageReferences, DefaultsCanReadBorrowedPointers) {
@@ -221,7 +271,7 @@ TEST (SemanticStorageReferences, NullableParametersAcceptOnlyMatchingBorrowsOrNu
 	expectError("fn<T> keep<T>(T x) = x; fn bad(int*? p) { int*? copy = keep(p); }", Code::NoMatchingCall);
 	expectError("fn bad(int*? p) { int*? saved = { return p; }; }", Code::PointerLifetime);
 	expectError("fn bad(int*? p) { def items = [p]; }", Code::PointerLifetime);
-	expectError("fn<int*?> leak(int*? p) = p;", Code::PointerLifetime);
+	EXPECT_NO_THROW(checkSource("fn<int*?> same(int*? p) = p;"));
 	expectError("fn<T> stop<T>() = exit(1); fn bad() { int*? p = stop(); }", Code::PointerLifetime);
 	expectError("typedef<class> Box { pub mt read(int*? p) {} }", Code::InvalidStorageReference);
 }

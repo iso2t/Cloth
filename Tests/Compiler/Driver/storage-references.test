@@ -70,12 +70,21 @@
 # NULLABLE: extractvalue { i8, ptr } {{.*}}, 1
 # NULLABLE: load i32, ptr
 
-# RUN: %expect_exit --empty-stdout 1 %cloth --kind library --module-name Helpers --src "%S/Inputs/storage_refs/helpers.co" --emit object -o "%t.lib.o" 2> "%t.err"
-# RUN: %filecheck "%s" --check-prefix=ABI --input-file "%t.err"
-# RUN: %expect_exit --empty-stdout 1 %cloth --kind library --module-name Pointers --src "%S/Inputs/storage_refs/pointer_helpers.co" --emit object -o "%t.lib.o" 2> "%t.err"
-# RUN: %filecheck "%s" --check-prefix=ABI --input-file "%t.err"
-# RUN: %expect_exit --empty-stdout 1 %cloth --kind library --module-name ReadOnly --src "%S/Inputs/storage_refs/read_only_helpers.co" --emit object -o "%t.lib.o" 2> "%t.err"
-# RUN: %filecheck "%s" --check-prefix=ABI --input-file "%t.err"
-# RUN: %expect_exit --empty-stdout 1 %cloth --kind library --module-name Nullable --src "%S/Inputs/storage_refs/nullable_pointer_helpers.co" --emit object -o "%t.lib.o" 2> "%t.err"
-# RUN: %filecheck "%s" --check-prefix=ABI --input-file "%t.err"
-# ABI: [C4030] Error: A native library export requires
+# RUN: %cloth --kind library --module-name Helpers --src "%S/Inputs/storage_refs/helpers.co" --emit object -o "%t.ref.lib.o"
+# RUN: %cloth --kind library --module-name Pointers --src "%S/Inputs/storage_refs/pointer_helpers.co" --emit object -o "%t.ptr.lib.o"
+# RUN: %cloth --kind library --module-name ReadOnly --src "%S/Inputs/storage_refs/read_only_helpers.co" --emit object -o "%t.ro.lib.o"
+# RUN: %cloth --kind library --module-name Nullable --src "%S/Inputs/storage_refs/nullable_pointer_helpers.co" --emit object -o "%t.null.lib.o"
+# RUN: echo "pub typedef<class> Box {} pub fn<Box*> hold(Box* p) = p;" > "%t.class-api.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --kind library --module-name Boxes --src "%t.class-api.co" --emit-object "%t.box.lib.o" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=BOX --input-file "%t.err"
+# BOX: [C4030] Error: A native library export requires
+
+# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/storage_refs/pointer_results.co" --emit-object "%t.result.o"
+# RUN: %cc "%t.result.o" %runtime -o "%t.result.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.result.exe"
+# RUN: %cloth --kind library --module-name pointer_results_api --src "%S/Inputs/storage_refs/pointer_results_api.co" --emit-object "%t.result.lib.o"
+# RUN: %cloth --stdlib %stdlib --kind executable --extern "pointer_results_api=%S/Inputs/storage_refs/pointer_results_api.co" --src "%S/Inputs/storage_refs/pointer_results.co" --emit-object "%t.consumer.o"
+# RUN: %cc "%t.consumer.o" "%t.result.lib.o" %runtime -o "%t.consumer.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.consumer.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.consumer.exe" array
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.consumer.exe" object

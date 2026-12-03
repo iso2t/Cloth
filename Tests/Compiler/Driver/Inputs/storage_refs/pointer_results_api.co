@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+pub fn<int*> same(int* p) = p;
+pub fn<int*> fromRef(int& cell) = &cell;
+pub fn<int*> inner(int** pp) = *pp;
+pub fn<int*> throughDefault(int* p, opt<int*> q ?: p, opt<int*> r ?: q) = r;
+pub fn<const int*> view(const int* p) = &*p;
+pub fn<int> read(const int* p) = *p;
+pub fn<int*?> maybe(int*? p, bool keep) {
+    if (keep) return p;
+    return null;
+}
+
+pub fn<int*> saved(int* p, int* other) {
+    def original := p;
+    p = other;
+    return same(original);
+}

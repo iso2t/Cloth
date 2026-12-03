@@ -278,14 +278,21 @@ specialization.
 Named library objects record their target triple, module name, and checked
 native interfaces for the library and its imported native modules. Each
 export records its parameter names in order, which parameters have defaults,
-and its parameter and result types. Reordering overload declarations or
-editing a function body preserves the interface. Shuttle checks these
+and its parameter and result types. For borrows it also records reference
+write access, qualifiers on every pointer layer, and the source parameter
+of a pointer result or default. Reordering overload declarations preserves
+the interface. Changing which parameter supplies a returned pointer
+requires rebuilding the provider. Shuttle checks these
 records when linking a prebuilt, including calls made inside that object
 to another library.
 
 Native library parameters accept integers, floats, booleans, characters,
 strings, and their nullable forms. A library can also export a function
 taking ``final unsigned int<8>[]`` as a read-only byte input.
+A Cloth library can take references or pointer chains to integer, float,
+boolean, or character slots, including nullable slots. It can return one
+such pointer. See `Returning a borrowed pointer
+<../../language/expressions/Calls.rst#returning-a-borrowed-pointer>`_.
 A function can return a scalar or string described above, its nullable form,
 or a struct whose fields are integers, floats, booleans, or characters.
 Both the struct and its scalar fields can be nullable. Multiple results

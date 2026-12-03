@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using pointer_results_api: same, fromRef, inner, throughDefault, view, read, maybe, saved;
+
+typedef<class> Box(pub def<int> value, bool ready) {
+    pub Box(int value) : (value, true) {}
+}
+
+fn destroy(Box box) { box::delete; }
+
+pub fn<int> main(string[] args) {
+    int count = 40;
+    *same(&count) += 1;
+    def p = &count;
+    int other = 3;
+    *saved(p = p, other = if (true) { p = &other; &other; } else &other) += 1;
+    if (*inner(&p) != 3 || *view(throughDefault(&count)) != 42) return 2;
+    int*? optValue = maybe(&count, true);
+    if (optValue == null) return 3;
+    if (*optValue != 42) return 4;
+    int*? absent = maybe(null, false);
+    if (absent != null) return 5;
+    int[] items = [count];
+    def cell := same(&items[0]);
+    Box box := Box::new(7);
+    def field := fromRef(box.value);
+    if (args::size != 0) {
+        if (args[0] == "array") { items.clear(); return read(cell); }
+        destroy(box);
+        return read(field);
+    }
+    int& output = *field;
+    output = *cell;
+    return box.value;
+}

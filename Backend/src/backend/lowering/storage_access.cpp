@@ -387,9 +387,9 @@ LLVMValueRef FunctionLowering::storageAddress (const cloth::Expression &source) 
 			checkOwner(slot.owner);
 			return slot.borrow;
 		}
-		if (!mf_functions.program.borrowsObjectFields && !mf_functions.program.borrowsArrayElements) return slot.operand;
+		if (!mf_functions.checkObjectBorrows && !mf_functions.checkArrayBorrows) return slot.operand;
 		LLVMValueRef descriptor = packStructReceiver(slot.operand, slot.owner);
-		if (mf_functions.program.borrowsArrayElements) {
+		if (mf_functions.checkArrayBorrows) {
 			const LLVMValueRef fields[] = { descriptor,
 				                        slot.owner.arrayBorrow ? slot.owner.arrayBorrow : LLVMConstNull(arrayBorrowType(mf_functions.module)) };
 			descriptor                  = packResults(ir_builder, fields);
@@ -416,21 +416,21 @@ LLVMValueRef FunctionLowering::storageAddress (const cloth::Expression &source) 
 
 LoweredValue FunctionLowering::borrowedSlot (LLVMValueRef borrow, const cloth::ResolvedType &type, bool writable) const {
 	LoweredValue slot{ .operand = borrow, .type = type, .storage = writable ? ValueStorage::MutableSlot : ValueStorage::ReadOnlySlot, .borrow = borrow };
-	if (mf_functions.program.borrowsObjectFields || mf_functions.program.borrowsArrayElements) {
+	if (mf_functions.checkObjectBorrows || mf_functions.checkArrayBorrows) {
 		const LLVMModuleRef  module     = mf_functions.module;
 		const LLVMContextRef context    = LLVMGetModuleContext(module);
 		LLVMTypeRef          recordType = structReceiverType(context);
-		if (mf_functions.program.borrowsArrayElements) {
+		if (mf_functions.checkArrayBorrows) {
 			LLVMTypeRef fields[] = { recordType, arrayBorrowType(module) };
 			recordType           = LLVMStructTypeInContext(context, fields, 2, false);
 		}
 		LLVMValueRef descriptor = LLVMBuildLoad2(ir_builder, recordType, borrow, "");
-		if (mf_functions.program.borrowsArrayElements) {
+		if (mf_functions.checkArrayBorrows) {
 			slot.owner.arrayBorrow = LLVMBuildExtractValue(ir_builder, descriptor, 1, "");
 			descriptor             = LLVMBuildExtractValue(ir_builder, descriptor, 0, "");
 		}
 		slot.operand                  = LLVMBuildExtractValue(ir_builder, descriptor, 0, "");
-		if (mf_functions.program.borrowsObjectFields) {
+		if (mf_functions.checkObjectBorrows) {
 			slot.owner.handle     = LLVMBuildExtractValue(ir_builder, descriptor, 1, "");
 			slot.owner.permission = LLVMBuildExtractValue(ir_builder, descriptor, 2, "");
 		}

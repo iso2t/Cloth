@@ -215,7 +215,8 @@ std::shared_ptr<const WriteEffects> BodyChecker::deferredPresenceWrites (const F
 BodyChecker::Narrowing BodyChecker::loopPresence (const LoopStatement &node, bool &canRepeat) {
 	Narrowing  n_entry       = fs_flow.narrowed;
 	const auto forgetOnWrite = [] (const StoragePlace &place) {
-		return place.fact == PlaceFact::Presence || place.fact == PlaceFact::ConstrainedValue || place.fact == PlaceFact::PointerTarget;
+		return place.fact == PlaceFact::Presence || place.fact == PlaceFact::ConstrainedValue || place.fact == PlaceFact::PointerTarget ||
+		       place.fact == PlaceFact::PointerRegion;
 	};
 	if (std::ranges::none_of(n_entry, [&] (const Narrowing::value_type &entry) { return forgetOnWrite(entry.first); })) return n_entry;
 	WriteEffects we_writes;

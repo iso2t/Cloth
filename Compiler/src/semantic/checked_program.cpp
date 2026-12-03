@@ -297,6 +297,17 @@ const AddressableStorage *ExpressionInfo::referenceStorage (const ResolvedType &
 	return &*storage;
 }
 
+std::vector<StorageRegion> ExpressionInfo::slotRegions () const {
+	auto regions = borrow.regions;
+	if (storage && storage->pointerSlotRegion) regions.back() = *storage->pointerSlotRegion;
+	return regions;
+}
+
+PointerBorrow AddressableStorage::addressBorrow (std::vector<StorageRegion> slotRegions) const {
+	slotRegions.push_back(region);
+	return { .regions = std::move(slotRegions), .target = root };
+}
+
 std::optional<ResolvedType> ExpressionInfo::representedAt (const std::size_t slot) const {
 	if (slot < representedResults.size()) return representedResults[slot];
 	return slot == 0 ? representedType : std::nullopt;
@@ -975,6 +986,15 @@ const ResultTypes &Analyzer::resultsOf (const Symbol &symbol) {
 		checkBodyOf(symbol);
 	}
 	return declarations.at(&symbol).returns;
+}
+
+const DeclarationInfo &Analyzer::pointerResultContract (const Symbol &symbol, const TokenSpan &span) {
+	const DeclarationInfo &info = declarations.at(&symbol);
+	if (info.returns.size() != 1 || !info.returns.front().pointerDepth())
+		fail(Code::PointerLifetime, span, "An inferred pointer result has no declared borrow contract", &symbol.name);
+	if (s_checking.contains(&symbol)) fail(Code::PointerLifetime, span, "Cannot infer a pointer result through a recursive call", &symbol.name);
+	checkBodyOf(symbol);
+	return info;
 }
 
 ResultTypes Analyzer::callResults (const Symbol &symbol, const Substitutions &arguments, unsigned operatorWidth) {

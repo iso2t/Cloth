@@ -4,9 +4,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <ranges>
 #include <variant>
 
+#include <ast/decl/declarations.hpp>
 #include <ast/decl/struct_declaration.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
@@ -74,10 +76,32 @@ const Token *BodyChecker::knownPointerTarget (StoragePlace place) const {
 	return found == fs_flow.narrowed.end() ? nullptr : found->second.pointerTarget;
 }
 
-void BodyChecker::recordPointerTarget (StoragePlace place, const ResolvedType &type, const Token *target) {
-	if (!target) return;
-	place.fact = PlaceFact::PointerTarget;
-	fs_flow.narrowed.insert_or_assign(place, FlowFact{ .type = type, .pointerTarget = target });
+void BodyChecker::recordPointerValue (StoragePlace place, const ResolvedType &type, const PointerBorrow &borrow) {
+	if (!type.pointerDepth()) return;
+	place.fact = PlaceFact::PointerRegion;
+	fs_flow.narrowed.insert_or_assign(place, FlowFact{ .type = type, .pointerRegion = borrow.regions.empty() ? StorageRegion{} : borrow.regions.back() });
+	if (borrow.target) {
+		place.fact = PlaceFact::PointerTarget;
+		fs_flow.narrowed.insert_or_assign(place, FlowFact{ .type = type, .pointerTarget = borrow.target });
+	}
+}
+
+std::optional<std::size_t> BodyChecker::pointerSource (const ExpressionInfo &value, const ResolvedType &type, const TokenSpan &use) const {
+	if (value.types.front() == ResolvedType(KNull)) return {};
+	const auto &regions = value.borrow.regions;
+	if (regions.size() == type.pointerDepth()) {
+		if (regions.back().absent()) return {};
+		const Token *source = regions.back().parameter;
+		const auto  &params = callable(context)->parameters;
+		const auto   param  = std::ranges::find_if(params, [source] (const ParameterDeclaration &p) { return &p.name == source; });
+		if (param != params.end()) {
+			for (std::size_t layer = 0; layer < regions.size(); ++layer)
+				if (regions[layer] != StorageRegion{ .depth = layer, .parameter = source })
+					fail(Code::PointerLifetime, use, "Every returned pointer layer must come from the same caller borrow", source);
+			return static_cast<std::size_t>(param - params.begin());
+		}
+	}
+	fail(Code::PointerLifetime, use, "This address must come from a caller's pointer or reference parameter", &context.name);
 }
 
 void BodyChecker::collectBorrowWrite (WriteEffects &writes, const ResolvedType &type, const Token *root) const {
@@ -107,7 +131,7 @@ bool BodyChecker::collectArgumentWrites (WriteEffects &writes, ResolvedType para
 }
 
 bool BodyChecker::borrowMayChange (const BorrowWrite &write, const StoragePlace &proof) const {
-	if (proof.fact != PlaceFact::Presence && proof.fact != PlaceFact::PointerTarget) return false;
+	if (proof.fact != PlaceFact::Presence && proof.fact != PlaceFact::PointerTarget && proof.fact != PlaceFact::PointerRegion) return false;
 	const Binding *binding = storageBinding(proof.root);
 	if (!proof.path.empty()) return !write.root || write.root == proof.root || proof.dereferences || (binding && binding->unknownStorage);
 	if (!binding || !binding->type) return false;

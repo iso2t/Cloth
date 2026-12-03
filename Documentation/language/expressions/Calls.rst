@@ -118,11 +118,11 @@ integer local also matches both, and a literal selects the value overload.
 Declaring both ``f(int& x)`` and ``f(final int& x)`` gives a duplicate
 signature because ``final`` alone does not distinguish overloads.
 
-Direct calls through ordinary source imports also support reference
-parameters. The compiler reports an error if you store such a function
-in a variable or export it from a native library. See `Local references and pointers
-<../statements/Bindings.rst#local-references-and-pointers>`_ and the
-`native examples <../../../Tests/Compiler/Driver/storage-references.test>`_.
+Reference parameters require a direct call. They work through ordinary
+source imports. Native libraries can also export references to scalar
+storage. See `Local references and pointers
+<../statements/Bindings.rst#local-references-and-pointers>`_ and
+`Native libraries <../../compiler/driver/Objects.rst#native-libraries>`_.
 
 Class handles and stored fields
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -255,6 +255,43 @@ type stored in that slot must match exactly, so passing an ``int**``
 to a ``const int**`` parameter is an error. See the
 `runnable read-only pointer example
 <../../../Tests/Compiler/Driver/Inputs/storage_refs/read_only_pointers.co>`_.
+
+Returning a borrowed pointer
+----------------------------
+
+A concrete top-level Cloth function can return one pointer into its
+caller's storage. Write the pointer type in the usual result brackets.
+This program returns 42.
+
+.. code-block:: text
+
+   fn<int*> same(int* p) = p;
+
+   pub fn<int> main() {
+       int count = 41;
+       *same(&count) += 1;
+       return count;
+   }
+
+Every path that returns an address must draw it from the same pointer
+or reference parameter. For example, ``fn<int*> addr(int& n) = &n;``
+returns the caller's slot, and ``fn<int*> inner(int** pp) = *pp;`` returns
+the pointer held in that slot. A ``const int*`` result grants read access.
+A ``T*?`` result can also return ``null``. Cloth infers the source from
+the function body. Recursive calls that would require the compiler to
+infer the same result before finishing that body produce ``C3147``.
+
+Reassigning a by-value parameter changes which address it holds. A copy
+saved before reassignment still designates the original target. Returning
+``&local``, or returning ``p`` after assigning ``p = &local;``, produces
+``C3147``. At the call site, the result inherits the lifetime of the
+argument captured in written order. An omitted pointer argument follows
+its default back to the earlier argument it borrows.
+
+A caller can pass a stored field or array cell to ``same``. The returned
+pointer retains the original deletion or array invalidation checks, including
+across a native library boundary. See the `imported pointer-result example
+<../../../Tests/Compiler/Driver/Inputs/storage_refs/pointer_results.co>`_.
 
 Storing a named function
 ------------------------

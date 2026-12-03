@@ -211,6 +211,20 @@ TEST (ParserSemicolons, StorageBorrowsRequireATerminator) {
 	}
 }
 
+TEST (ParserSemicolons, PointerResultRequiresATerminator) {
+	const std::string source = "fn<int*> same(int* p) = p";
+	Lexer             lexer(source);
+	Parser            parser(lexer);
+	try {
+		parser.parse();
+		FAIL() << "Expected a missing semicolon";
+	} catch (const cde::SyntaxException &error) {
+		EXPECT_EQ(error.getCode(), cde::DiagnosticCode::ExpectedSemicolon);
+		ASSERT_EQ(error.getSourceLabels().size(), 1u);
+		EXPECT_EQ(error.getSourceLabels().front().span.toString(), "1:26-1:26");
+	}
+}
+
 TEST (ParserDeclarations, ReportsMissingInitializerForUnambiguousTypedLocals) {
 	for (const char *s_declaration : { "Wibble x", "Outer.Item? value", "int<12> n", "Item[2] items", "Box<T> box, bool ok" }) {
 		SCOPED_TRACE(s_declaration);

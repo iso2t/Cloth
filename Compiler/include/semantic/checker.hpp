@@ -224,6 +224,7 @@ class Analyzer {
 	void                        recordLifetimeBody (LifetimeBody body, bool initializationMayCall);
 	[[nodiscard]] bool          preservesNewReceiver (const ResolvedType &host, const Symbol &constructor) const;
 	const ResultTypes          &resultsOf (const Symbol &symbol);
+	const DeclarationInfo      &pointerResultContract (const Symbol &symbol, const TokenSpan &span);
 	ResultTypes                 callResults (const Symbol &symbol, const Substitutions &arguments, unsigned operatorWidth);
 	DeclarationInfo             widthSignature (const Symbol &symbol, const Substitutions &arguments, unsigned width);
 	const BodyFacts            &widthTemplate (const Symbol &symbol, unsigned width);
@@ -389,7 +390,7 @@ class Analyzer {
 	Guarantees m_guarantees;
 };
 
-enum class PlaceFact { Presence, CurrentShape, RetainedShape, RepresentedType, ConstrainedValue, PointerTarget };
+enum class PlaceFact { Presence, CurrentShape, RetainedShape, RepresentedType, ConstrainedValue, PointerTarget, PointerRegion };
 
 // An integer literal has at least one magnitude word. An empty index matches any element on a write.
 using PlaceSegment = std::variant<const Symbol *, IntegerValue>;
@@ -521,6 +522,7 @@ class BodyChecker {
 		ResultTypes     nominalTests = {};
 		NumericConstant number       = {};
 		const Token    *pointerTarget = nullptr;
+		StorageRegion   pointerRegion = {};
 		bool            operator==(const FlowFact &other) const;
 	};
 
@@ -581,7 +583,8 @@ class BodyChecker {
 	void                          applyWrites (const Binding &binding);
 	[[nodiscard]] const Binding  *storageBinding (const Token *root) const;
 	[[nodiscard]] const Token    *knownPointerTarget (StoragePlace place) const;
-	void                          recordPointerTarget (StoragePlace place, const ResolvedType &type, const Token *target);
+	void                          recordPointerValue (StoragePlace place, const ResolvedType &type, const PointerBorrow &borrow);
+	std::optional<std::size_t>    pointerSource (const ExpressionInfo &value, const ResolvedType &type, const TokenSpan &use) const;
 	void                          collectBorrowWrite (WriteEffects &writes, const ResolvedType &type, const Token *root) const;
 	[[nodiscard]] bool            collectArgumentWrites (WriteEffects &writes, ResolvedType parameter, bool mutableParameter, const Token *root) const;
 	void                          invalidateBorrows (const WriteEffects &writes);
@@ -680,7 +683,7 @@ class BodyChecker {
 	void                         fieldStorage (ExpressionInfo &field, const AddressableStorage *base, bool implicit = false) const;
 	ExpressionInfo               checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual, bool writable = true);
 	bool checkArguments (const std::vector<CallArgument> &arguments, const Match &match, const std::vector<ArgumentProbe> &probes, bool contextual,
-	                     std::vector<const Token *> *borrowRoots = nullptr);
+	                     std::vector<PointerBorrow> *borrows = nullptr);
 	ExpressionInfo infer (const Expression &node, const ResultTypes *expected, bool discard, FloatContext floats);
 	std::optional<ResolvedType>   scalar (const Expression &node, const ResolvedType *expected = nullptr, const std::optional<FloatContext> &floats = {},
 	                                      bool allowPointer = false);
@@ -733,9 +736,10 @@ class BodyChecker {
 	                       const TypeArgumentList *typeArguments = nullptr, const ResultTypes *knownArguments = nullptr,
 	                       const Expression *storedReceiver = nullptr, const ResultTypes *expected = nullptr);
 	[[nodiscard]] std::vector<Candidate> methodCandidates (const MemberCallExpression &site, const ResolvedType &receiver) const;
-	ExpressionInfo condition (const IfExpression &node, const ResultTypes *expected, bool discard, FloatContext floats, const ResolvedType *broadcast);
+	ExpressionInfo condition (const IfExpression &node, const ResultTypes *expected, bool discard, FloatContext floats, const ResolvedType *broadcast,
+	                          bool allowPointer);
 	ExpressionInfo block (const std::vector<StatementPtr> &statements, const ResultTypes *expected = nullptr, bool value = false,
-	                      std::optional<FloatContext> floats = {}, const ResolvedType *broadcast = nullptr);
+	                      const std::optional<FloatContext> &floats = {}, const ResolvedType *broadcast = nullptr, bool allowPointer = false);
 	bool           statement (const Statement &node);
 	void           assign (const Token &name, const std::optional<ResolvedType> &value, const Expression *source = nullptr, std::size_t slot = 0,
 	                       const std::optional<ResolvedType> &represented = {});

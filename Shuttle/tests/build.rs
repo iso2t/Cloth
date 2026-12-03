@@ -1671,6 +1671,65 @@ fn prebuilt_library_must_match_the_named_argument_interface() {
 }
 
 #[test]
+fn prebuilt_library_must_match_the_returned_borrow() {
+    let work = Directory::new("prebuilt pointer result");
+    let api = work.0.join("provider");
+    let app = work.0.join("consumer");
+    write(
+        &api,
+        "build.k",
+        r#"project Slots { target library entry="src/api.co" }"#,
+    );
+    write(
+        &app,
+        "build.k",
+        r#"project answer {
+            dependency Slots path="../provider" prebuilt=#true
+            target executable entry="src/main.co" { uses Slots }
+        }"#,
+    );
+    write(
+        &app,
+        "src/main.co",
+        "using Slots: pick, fallback, read;\npub fn<int> main() { int a = 7; int b = 0; \
+         *fallback(&a, &b) = 8; *pick(second = &b, first = &a) = 42; return read(a); }\n",
+    );
+    let provider = |result: &str, default: &str, qualifier: &str| {
+        write(
+            &api,
+            "src/api.co",
+            &format!(
+                "pub fn<int*> pick(int* first, int* second) = {result};\n\
+                 pub fn<int*> fallback(int* first, int* second, opt<int*> p ?: {default}) = p;\n\
+                 pub fn<int> read({qualifier}int& n) = n;\n"
+            ),
+        );
+    };
+    provider("first", "first", "");
+    artifact(&mut build(&api));
+    let executable = artifact(&mut build(&app));
+    run(&executable, 42, "");
+    provider("&*first", "first", "");
+    run(&artifact(&mut build(&app)), 42, "");
+
+    for (result, default, qualifier) in [
+        ("second", "first", ""),
+        ("first", "second", ""),
+        ("first", "first", "final "),
+    ] {
+        provider(result, default, qualifier);
+        failure(
+            build(&app).output().unwrap(),
+            "rebuild prebuilt library 'Slots'",
+        );
+    }
+    run(&executable, 42, "");
+    provider("second", "first", "");
+    artifact(&mut build(&api));
+    run(&artifact(&mut build(&app)), 8, "");
+}
+
+#[test]
 fn prebuilt_library_must_match_the_returned_struct_layout() {
     let work = Directory::new("prebuilt struct");
     let api = work.0.join("provider");

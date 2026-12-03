@@ -330,15 +330,18 @@ right-hand side can delete that owner. The same receiver ABI applies to
 defaults and directly selected operators. See the `linked specialization
 and borrowed-receiver tests <../../../Tests/Compiler/Driver/generic-specialization.test>`_.
 
-Cloth pointers and reference parameters occupy one target word. Programs
-that borrow only local slots use their raw addresses. When a program borrows
+Cloth pointers and reference parameters occupy one target word. Standalone
+programs that borrow only local slots use raw addresses. When a program borrows
 an object field or array element, the word points to a function-local
 record. It carries the slot address, owner handle, and permission to access
 a field during destruction. Programs that borrow array elements also carry
 the buffer's integer address and borrow generation. The runtime retires
 that generation when a structural change invalidates the cells. Checking
 the recorded pair before access also detects reuse of the same allocation
-address. Forwarding a borrow passes the original record. See the `storage borrow test
+address. A named native library and its consumers use the full record even
+when only one of them borrows an object field or an array element. Returning
+or forwarding a caller's pointer passes the original record. Its storage
+lives in the frame that captured the address. See the `storage borrow test
 <../../../Tests/Compiler/Driver/storage-references.test>`_.
 
 Zero results use LLVM ``void``, one uses its value type, and several use

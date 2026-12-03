@@ -163,7 +163,7 @@ ExpressionInfo BodyChecker::expression (const Expression &node, const ResultType
 		expected = &v_scalar;
 	}
 	ExpressionInfo info = [&] () -> ExpressionInfo {
-		if (ie_branch) return condition(*ie_branch, expected, discard, *floats, broadcast);
+		if (ie_branch) return condition(*ie_branch, expected, discard, *floats, broadcast, allowPointer);
 		if (const auto *be_operation = dynamic_cast<const BinaryExpression *>(&node)) {
 			const ResolvedType *rt_hint = expected && expected->size() == 1 ? &expected->front() : nullptr;
 			if (rt_hint && rt_hint->nullable()) {
@@ -185,8 +185,10 @@ ExpressionInfo BodyChecker::expression (const Expression &node, const ResultType
 	}();
 	for (ResolvedType &rt_type : info.types)
 		if (rt_type.parameter) rt_type = analyzer.boundShape(rt_type);
-	if (!allowPointer && std::ranges::any_of(info.types, &ResolvedType::pointerDepth))
-		fail(Code::PointerLifetime, node.getSpan(), "A pointer can only be stored locally, dereferenced, or passed to a pointer parameter");
+	if (!allowPointer && !discard && std::ranges::any_of(info.types, &ResolvedType::pointerDepth))
+		fail(Code::PointerLifetime, node.getSpan(), "This expression does not accept a borrowed pointer");
+	if (info.resultKind() == ResultKind::Single && info.types.front().pointerDepth() != info.borrow.regions.size())
+		fail(Code::PointerLifetime, node.getSpan(), "This pointer value has no checked storage lifetime");
 	if (!dynamic_cast<const NameExpression *>(&node) && !dynamic_cast<const FieldAccessExpression *>(&node) &&
 	    !dynamic_cast<const IndexExpression *>(&node) && !isDereference(node))
 		info.storage.reset();
@@ -246,8 +248,7 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 		applyWrites(*binding);
 		if (binding->deferred && *binding->type == ResolvedType(KVoid)) return { .types = {}, .binding = binding->name };
 		ExpressionInfo ei_read{ .types = { *binding->type }, .symbol = nullptr, .binding = binding->name };
-		narrowRead(ei_read, { .root = binding->storageRoot() });
-		ei_read.pointerRegions = binding->pointerRegions;
+		ei_read.borrow.regions = binding->pointerRegions;
 		if (!binding->deferred && (binding->type->addressableScalar() || binding->type->pointerDepth() || binding->type->borrowableArray() ||
 		                           (binding->type->suffixes.empty() && asStruct(binding->type->declaration))))
 			ei_read.storage = AddressableStorage{ .type         = *binding->type,
@@ -255,6 +256,7 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 				                              .writable     = binding->mutableBinding && !binding->constrained,
 				                              .root         = binding->storageRoot(),
 				                              .backingLocal = binding->name };
+		narrowRead(ei_read, { .root = binding->storageRoot() });
 		if (b_constraintCandidate && use == NameUse::Value) {
 			const auto it = fs_flow.narrowed.find({ .root = binding->name, .fact = PlaceFact::ConstrainedValue });
 			if (it != fs_flow.narrowed.end()) ei_read.numericConstant = it->second.number;
@@ -323,6 +325,8 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 				fail(Code::FunctionValue, token.getSpan(), "Call a function with pointer or reference parameters directly", &sym->name);
 			rt_function.functionArity  = types.size();
 			const ResultTypes &results = analyzer.resultsOf(*sym);
+			if (std::ranges::any_of(results, &ResolvedType::pointerDepth))
+				fail(Code::FunctionValue, token.getSpan(), "Call a function with a borrowed result directly", &sym->name);
 			types.insert(types.end(), results.begin(), results.end());
 			analyzer.applyArguments(rt_function, std::move(types));
 			remember(token, sym->name);
@@ -1122,7 +1126,9 @@ ExpressionInfo BodyChecker::cast (const CastExpression &node) {
 	if (!(analyzer.numeric(source) && analyzer.numeric(target)) && !ordinal && !analyzer.accepts(to, from)) {
 		fail(Code::InvalidCast, node.getSpan(), "Cannot cast " + from.spelling() + " to " + to.spelling());
 	}
-	return { .types = { to }, .representedType = to == ResolvedType(KTypeinfo) ? ei_operand.representedType : std::nullopt };
+	ExpressionInfo result{ .types = { to }, .representedType = to == ResolvedType(KTypeinfo) ? ei_operand.representedType : std::nullopt };
+	if (from == ResolvedType(KNull)) result.borrow.regions.resize(to.pointerDepth());
+	return result;
 }
 
 ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *expected, bool discard, FloatContext floats) {
@@ -1159,7 +1165,9 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 		return value(ResolvedType(KString));
 	}
 	if (dynamic_cast<const NullLiteral *>(&node)) {
-		return value(payload ? expected->front() : ResolvedType(KNull));
+		ExpressionInfo result = value(payload ? expected->front() : ResolvedType(KNull));
+		result.borrow.regions.resize(result.types.front().pointerDepth());
+		return result;
 	}
 	if (const auto *n = dynamic_cast<const InterpolatedString *>(&node)) {
 		bool                       b_continues = true;
@@ -1313,21 +1321,21 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 				recordBorrow(*operand.storage, operand.storage->writable);
 				type = operand.storage->type;
 				type.suffixes.emplace_back(PointerSuffix{ .readOnlyTarget = !operand.storage->writable });
-				operand.pointerRegions.push_back(operand.storage->region);
-				return { .types          = { std::move(type) },
-					 .pointerRegions = std::move(operand.pointerRegions),
-					 .pointerTarget  = operand.storage->root };
+				return { .types = { std::move(type) }, .borrow = operand.storage->addressBorrow(operand.slotRegions()) };
 			}
 			if (!type.pointerDepth()) fail(Code::InvalidStorageReference, n->op.getSpan(), "Dereference requires a pointer operand");
 			requirePresentOperand(type, n->operand->getSpan());
-			const StorageRegion target = operand.pointerRegions.back();
-			operand.pointerRegions.pop_back();
+			const StorageRegion target = operand.borrow.regions.back();
+			operand.borrow.regions.pop_back();
 			const ResolvedType slot = type.element();
-			ExpressionInfo result{ .types          = { slot },
-				               .pointerRegions = std::move(operand.pointerRegions),
-				               .storage        = AddressableStorage{
-				                       .type = slot, .region = target, .writable = !type.readOnlyPointer(), .root = operand.pointerTarget } };
-			if (const auto place = locate(node)) narrowRead(result, place->place);
+			ExpressionInfo result{ .types   = { slot },
+				               .borrow  = { .regions = std::move(operand.borrow.regions) },
+				               .storage = AddressableStorage{
+				                       .type = slot, .region = target, .writable = !type.readOnlyPointer(), .root = operand.borrow.target } };
+			if (operand.borrow.target)
+				narrowRead(result, { .root = operand.borrow.target });
+			else if (const auto place = locate(node))
+				narrowRead(result, place->place);
 			return result;
 		}
 		if (const auto *literal = dynamic_cast<const IntegerLiteral *>(n->operand.get()); literal && o_operation == OMinus) {
@@ -1460,7 +1468,7 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 		std::erase_if(inner.fs_flow.narrowed, [&] (const Narrowing::value_type &entry) {
 			if (entry.first.fact == PlaceFact::RepresentedType) return false;
 			// A fixed local pointer still designates the same slot when the deferred body runs.
-			if (entry.first.fact == PlaceFact::PointerTarget && !entry.first.dereferences) {
+			if ((entry.first.fact == PlaceFact::PointerTarget || entry.first.fact == PlaceFact::PointerRegion) && !entry.first.dereferences) {
 				const Binding *binding = storageBinding(entry.first.root);
 				if (binding && !binding->mutableBinding && !binding->unknownStorage) return false;
 			}

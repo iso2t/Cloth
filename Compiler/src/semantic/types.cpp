@@ -860,8 +860,13 @@ void Analyzer::resolveDeclaration (const Symbol &symbol) {
 			info.parameters.push_back(std::move(type));
 		}
 		for (const TypeReference &ref : cs->returnTypes) {
-			if (ref.getPointerDepth() || ref.isReference())
-				fail(Code::PointerLifetime, ref.getSpan(), "A function cannot return a local pointer or reference");
+			if (ref.isReference()) fail(Code::PointerLifetime, ref.getSpan(), "A function cannot return a reference");
+			if (ref.getPointerDepth()) {
+				const FunctionBody *body = cs->executableBody();
+				if (symbol.kind != SymbolKind::Function || typeParameters(symbol) || cs->returnTypes.size() != 1 || !body ||
+				    std::holds_alternative<CInteropBody>(body->value) || std::holds_alternative<IntrinsicBody>(body->value))
+					fail(Code::PointerLifetime, ref.getSpan(), "A pointer result requires a single result on a concrete Cloth function");
+			}
 			ResolvedType rt = type(ref, symbol);
 			if (rt.name != toString(KVoid)) {
 				info.returns.push_back(std::move(rt));
