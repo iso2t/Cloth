@@ -1286,11 +1286,12 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 			if (!operand.fallsThrough) return ExpressionInfo::never();
 			ResolvedType type = operand.types.front();
 			if (o_operation == OAmpersand) {
-				if (!operand.storage || !operand.storage->writable)
+				if (!operand.storage)
 					fail(Code::InvalidStorageReference, n->operand->getSpan(),
-					     "Taking an address requires writable, unconstrained local storage");
+					     "Taking an address requires an eager local, reference, or dereference");
+				if (record && !operand.storage->writable && operand.binding) bf_facts.referencedLocals.insert(operand.binding);
 				type = operand.storage->type;
-				type.suffixes.emplace_back(PointerSuffix{});
+				type.suffixes.emplace_back(PointerSuffix{ .readOnlyTarget = !operand.storage->writable });
 				operand.pointerRegions.push_back(operand.storage->region);
 				return { .types          = { std::move(type) },
 					 .pointerRegions = std::move(operand.pointerRegions),
@@ -1303,8 +1304,8 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 			const ResolvedType slot = type.element();
 			ExpressionInfo result{ .types          = { slot },
 				               .pointerRegions = std::move(operand.pointerRegions),
-				               .storage =
-				                       AddressableStorage{ .type = slot, .region = target, .writable = true, .root = operand.pointerTarget } };
+				               .storage        = AddressableStorage{
+				                       .type = slot, .region = target, .writable = !type.readOnlyPointer(), .root = operand.pointerTarget } };
 			if (const auto place = locate(node)) narrowRead(result, place->place);
 			return result;
 		}

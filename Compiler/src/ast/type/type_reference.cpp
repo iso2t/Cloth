@@ -32,13 +32,13 @@ TypeReference::TypeReference (const Token &name, bool isUnsigned, std::optional<
 
 bool TypeReference::hasNullability () const {
 	return opt_nullable || std::ranges::any_of(vopt_arrayNullability, &std::optional<TokenSpan>::has_value) ||
-	       std::ranges::any_of(vopt_pointerNullability, &std::optional<TokenSpan>::has_value);
+	       std::ranges::any_of(v_pointerLayers, &std::optional<TokenSpan>::has_value, &PointerLayer::nullable);
 }
 
-void TypeReference::finishStorageType (std::vector<std::optional<TokenSpan>> pointerNullability, bool byReference, const TokenSpan &end) {
-	vopt_pointerNullability = std::move(pointerNullability);
-	b_reference             = byReference;
-	t_span                  = TokenSpan::spanThrough(t_span, end);
+void TypeReference::finishStorageType (std::vector<PointerLayer> pointers, bool byReference, const TokenSpan &span) {
+	v_pointerLayers = std::move(pointers);
+	b_reference     = byReference;
+	t_span          = span;
 }
 
 bool TypeReference::isPlaceholder () const {
@@ -56,7 +56,7 @@ const std::vector<TypeReference> &TypeReference::getTypeArguments () const {
 
 const Token *TypeReference::getBareIdentifier () const {
 	if (t_name.getType() == TokenType::Identifier && t_name.getLexeme().find(toString(ODot)) == std::string::npos && !b_unsigned && !opt_width &&
-	    v_arraySuffixes.empty() && !hasNullability() && !opt_application && vopt_pointerNullability.empty() && !b_reference) {
+	    v_arraySuffixes.empty() && !hasNullability() && !opt_application && v_pointerLayers.empty() && !b_reference) {
 		return &t_name;
 	}
 	return nullptr;
@@ -64,6 +64,10 @@ const Token *TypeReference::getBareIdentifier () const {
 
 std::string TypeReference::getSpelling () const {
 	std::string s_spelling;
+	if (!v_pointerLayers.empty() && v_pointerLayers.front().readOnlyTarget) {
+		s_spelling += toString(KConst);
+		s_spelling += ' ';
+	}
 	if (b_unsigned) {
 		s_spelling += toString(KUnsigned);
 		s_spelling += ' ';
@@ -104,9 +108,13 @@ std::string TypeReference::getSpelling () const {
 		}
 	}
 
-	for (const auto &nullable : vopt_pointerNullability) {
+	for (const PointerLayer &layer : v_pointerLayers) {
+		if (&layer != &v_pointerLayers.front() && layer.readOnlyTarget) {
+			s_spelling += ' ';
+			s_spelling += toString(KConst);
+		}
 		s_spelling += toString(OMul);
-		if (nullable) s_spelling += toString(OQuestion);
+		if (layer.nullable) s_spelling += toString(OQuestion);
 	}
 	if (b_reference) s_spelling += toString(OAmpersand);
 	return s_spelling;

@@ -247,7 +247,9 @@ bool TypeParser::startsQualifiedTypeCheck () const {
 }
 
 std::optional<int> TypeParser::typedTargetEnd (const int start) const {
-	const int   i_name = p_parser.atKeyword(KUnsigned, start) ? start + 1 : start;
+	int i_name = start;
+	if (p_parser.atKeyword(KConst, i_name)) ++i_name;
+	if (p_parser.atKeyword(KUnsigned, i_name)) ++i_name;
 	const Token t_name = p_parser.peek(i_name);
 	if (!isTypeName(t_name)) {
 		return std::nullopt;
@@ -259,6 +261,7 @@ std::optional<int> TypeParser::typedTargetEnd (const int start) const {
 	while (at(OMul, target) || at(OMulMul, target)) {
 		++target;
 		if (at(OQuestion, target)) ++target;
+		if (p_parser.atKeyword(KConst, target)) ++target;
 	}
 	if (at(OAmpersand, target)) ++target;
 	if (!Parser::isReceivingTarget(p_parser.peek(target))) {
@@ -281,15 +284,25 @@ bool TypeParser::typeCanEndAt (const int offset) const {
 }
 
 TypeReference TypeParser::parseStorageType () {
-	TypeReference                         type = parse(false, true);
-	std::vector<std::optional<TokenSpan>> pointers;
+	const TokenSpan start    = p_parser.peek().getSpan();
+	bool            readOnly = p_parser.atKeyword(KConst);
+	if (readOnly) p_parser.advance();
+	TypeReference             type = parse(false, true);
+	std::vector<PointerLayer> pointers;
 	while (at(OMul) || at(OMulMul)) {
-		if (p_parser.advance().getOperator() == OMulMul) pointers.emplace_back();
-		pointers.push_back(nullableMarker());
+		if (p_parser.advance().getOperator() == OMulMul) {
+			pointers.push_back({ .readOnlyTarget = readOnly });
+			readOnly = false;
+		}
+		pointers.push_back({ .readOnlyTarget = readOnly, .nullable = nullableMarker() });
+		readOnly = p_parser.atKeyword(KConst);
+		if (readOnly) p_parser.advance();
 	}
+	if (readOnly) throw cde::SyntaxErrors::expected(std::format("a pointer layer '{}' for '{}'", toString(OMul), toString(KConst)), p_parser.peek());
 	const bool reference = at(OAmpersand);
 	if (reference) p_parser.advance();
-	if (!pointers.empty() || reference) type.finishStorageType(std::move(pointers), reference, p_parser.previous().getSpan());
+	if (!pointers.empty() || reference)
+		type.finishStorageType(std::move(pointers), reference, TokenSpan::spanThrough(start, p_parser.previous().getSpan()));
 	return type;
 }
 

@@ -579,7 +579,7 @@ class BodyChecker {
 	[[nodiscard]] const Token    *knownPointerTarget (StoragePlace place) const;
 	void                          recordPointerTarget (StoragePlace place, const ResolvedType &type, const Token *target);
 	void                          collectBorrowWrite (WriteEffects &writes, const ResolvedType &type, const Token *root) const;
-	void                          collectArgumentWrites (WriteEffects &writes, ResolvedType parameter, bool mutableParameter, const Token *root) const;
+	[[nodiscard]] bool            collectArgumentWrites (WriteEffects &writes, ResolvedType parameter, bool mutableParameter, const Token *root) const;
 	void                          invalidateBorrows (const WriteEffects &writes);
 	void                          writeBorrowedSlot (const ResolvedType &type, const Token *root);
 	[[nodiscard]] bool            borrowMayChange (const BorrowWrite &write, const StoragePlace &proof) const;

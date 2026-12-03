@@ -87,9 +87,10 @@ supply the required slot.
    }
 
 This returns 42. Both references designate ``count``. The function can
-forward ``view`` to another read-only parameter. Assigning to ``view``,
-passing it to a writable reference, or taking its writable address
-produces a compile error. See the `runnable read-only reference example
+forward ``view`` to another read-only parameter or pass ``&view`` as a
+``const int*``. Assigning to ``view`` or passing it to a writable
+reference produces a compile error. See the
+`runnable read-only reference example
 <../../../Tests/Compiler/Driver/Inputs/storage_refs/read_only_references.co>`_.
 
 A writable ``int?&`` parameter can fill or clear the caller's nullable
@@ -126,7 +127,7 @@ Pointer parameters
 
 A direct Cloth call can borrow a non-null pointer for the duration of
 the call. Pass an address such as ``&a`` or an existing pointer of the
-exact parameter type. The callee receives its own copy of the address.
+matching target type. The callee receives its own copy of the address.
 
 .. code-block:: text
 
@@ -181,6 +182,45 @@ A parameter of type ``int*?&`` can clear the caller's pointer itself.
 Check the pointer again before dereferencing it. See the
 `runnable nullable storage example
 <../../../Tests/Compiler/Driver/Inputs/storage_refs/nullable_storage.co>`_.
+
+Read-only pointer parameters
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Declare ``const int* p`` to read an integer through its address. A write
+such as ``*p = 7;`` is a compile error. The caller can supply either a
+writable or a read-only pointer. If overloads accept both, a writable
+pointer selects ``int*`` and a read-only pointer selects ``const int*``.
+
+.. code-block:: text
+
+   fn<int> read(const int* p) = *p;
+
+   pub fn<int> main() {
+       int answer := 42;
+       def p = &answer;
+       return read(p);
+   }
+
+This returns 42. A ``const int* p`` parameter may take another address.
+Use ``final const int* p`` to fix that address too. A ``final int* p``
+still permits writes to the integer. A parameter default can call
+``read(&n)`` on an earlier integer. A pointer produced by a default must
+designate storage that outlives the evaluation, such as the caller's
+slot for an earlier reference parameter.
+
+In ``const int?*``, the integer slot can hold ``null``. In ``const int*?``,
+the pointer itself can hold ``null``. Passing the first type to a reader
+preserves a presence check on its target if the call has no other way
+to write that slot.
+
+Write ``int* const* pp`` to read the intermediate pointer slot and write
+the integer with ``**pp = 7;``. In ``const int** pp``, the intermediate
+slot can instead be updated with a pointer to a read-only integer.
+A conversion can drop write access at the outer pointer layer. The
+type stored in that slot must match exactly, so passing an ``int**``
+to a ``const int**`` parameter is an error. See the
+`runnable read-only pointer example
+<../../../Tests/Compiler/Driver/Inputs/storage_refs/read_only_pointers.co>`_.
 
 Storing a named function
 ------------------------

@@ -17,8 +17,8 @@ using Code = cde::DiagnosticCode;
 TEST (SemanticStorageReferences, RequiresExactWritableStorage) {
 	const std::string bump = "fn bump(int& n) { n++; } ";
 	for (const char *body : { "bump(1 + 2);", "int n := 2; bump(n);", "int<12> n = 2; bump(n);", "int n = { return 2; }; bump(n);",
-	                          "int n { .constraint = 0..3 } = 2; bump(n);", "int? n = 2; bump(n);", "int n := 2; def p = &n;", "int n = 2; def v = *n;",
-	                          "int n := 2; int& r = n;", "int n { .constraint = 0..3 } = 2; def p = &n;" })
+	                          "int n { .constraint = 0..3 } = 2; bump(n);", "int? n = 2; bump(n);", "int n = 2; def v = *n;", "int n := 2; int& r = n;",
+	                          "int n { .constraint = 0..3 } = 2; def p = &n; bump(*p);" })
 		expectError(bump + "fn run() { " + body + " }", Code::InvalidStorageReference);
 	expectError(bump + "fn run() { def f = bump; }", Code::FunctionValue);
 	expectError("fn reset(int& n) { n = 9; n = 1; } fn run() { int n { .constraint = 0..3 } = 1; reset(n); }", Code::InvalidStorageReference);
@@ -66,7 +66,7 @@ TEST (SemanticStorageReferences, ReadOnlyAliasesCannotGrantWriteAccess) {
 		SCOPED_TRACE(write);
 		expectError(prefix + write + " }", Code::ImmutableBinding);
 	}
-	for (const char *borrow : { "int& alias = view;", "bump(x);", "bump(view);", "def p = &view;" }) {
+	for (const char *borrow : { "int& alias = view;", "bump(x);", "bump(view);", "def p = &view; bump(*p);" }) {
 		SCOPED_TRACE(borrow);
 		expectError(prefix + borrow + " }", Code::InvalidStorageReference);
 	}
@@ -79,7 +79,7 @@ TEST (SemanticStorageReferences, ReadOnlyPointerReferencesProtectTheSlot) {
 	expectError("fn rebind(int*& slot) {}", Code::InvalidStorageReference);
 	expectError("fn bad(final int*& slot, int* other) { slot = other; }", Code::ImmutableBinding);
 	expectError("fn bad(final int*& slot) { int*& writer = slot; }", Code::InvalidStorageReference);
-	expectError("fn bad(final int*& slot) { def p = &slot; }", Code::InvalidStorageReference);
+	expectError("fn bad(final int*& slot) { def p = &slot; *p = slot; }", Code::ImmutableBinding);
 	expectError("fn bad(final int**& slot) { int local = 1; *slot = &local; }", Code::PointerLifetime);
 	expectError("fn bad(final int**& slot, final int* other) { *slot = other; }", Code::PointerLifetime);
 }
@@ -101,7 +101,7 @@ TEST (SemanticStorageReferences, DirectCallsRequireTheDeclaredPointerType) {
 	expectError(clear + "fn run() { int n = 1; clear(n); }", Code::NoMatchingCall);
 	expectError(clear + "fn run() { int<8> n = 1; clear(&n); }", Code::NoMatchingCall);
 	expectError(clear + "fn run() { clear(null); }", Code::NoMatchingCall);
-	expectError(clear + "fn run() { int n := 1; clear(&n); }", Code::InvalidStorageReference);
+	expectError(clear + "fn run() { int n := 1; clear(&n); }", Code::NoMatchingCall);
 	expectError(clear + "fn run() { def f = clear; }", Code::FunctionValue);
 	expectError("fn<T> keep<T>(T x) = x; fn run() { int n = 1; def p = keep(&n); }", Code::NoMatchingCall);
 	expectError("fn clear(final int* p) { int n = 0; p = &n; }", Code::ImmutableBinding);
@@ -126,7 +126,7 @@ TEST (SemanticStorageReferences, DefaultsCanReadBorrowedPointers) {
 	EXPECT_NO_THROW(checkSource("fn<int> read(int* p, opt<int*> q ?: p, opt<int> n ?: *q) = n;"));
 	expectError("fn clear(int* p) { *p = 0; } fn bad(int* p, opt<int> n ?: if (true) { clear(p); 1; } else 0) {}", Code::InvalidParameterDefault);
 	expectError("fn bad(int* p, opt<int> n ?: if (true) { def q = p; *q = 0; 1; } else 0) {}", Code::InvalidParameterDefault);
-	expectError("fn bad(int value, opt<int*> p ?: &value) {}", Code::InvalidStorageReference);
+	expectError("fn bad(int value, opt<int*> p ?: &value) {}", Code::TypeMismatch);
 	expectError("fn bump(int& n) { n++; } fn bad(int* p, opt<int> n ?: if (true) { bump(*p); 1; } else 0) {}", Code::InvalidStorageReference);
 }
 
@@ -233,6 +233,74 @@ TEST (SemanticStorageReferences, NullablePointersPreserveEachTargetLifetime) {
 	expectError("fn bad(bool b) { int n = 1; int**? pp = null; if (b) { int* p = &n; pp = &p; } }", Code::PointerLifetime);
 	expectError("fn bad(int**? pp) { if (pp != null) { int n = 1; *pp = &n; } }", Code::PointerLifetime);
 	expectError("fn bad(int**? pp, final int* other) { if (pp != null) { *pp = other; } }", Code::PointerLifetime);
+}
+
+TEST (SemanticStorageReferences, ReadOnlyPointersCanObserveEagerStorage) {
+	const std::string read = "fn<int> read(const int* p) = *p; ";
+	EXPECT_NO_THROW(checkSource(read + "fn<int> run(final int n) { int frozen := 4; int bounded { .constraint = 0..6 } = 3; "
+	                                   "int& view := bounded; const int* p = &n; p = &frozen; return *p + read(&bounded) + read(&view); }"));
+	for (const char *body : { "*p = 1;", "*p += 1;", "*p++;", "def copy = &*p; *copy = 1;" }) {
+		SCOPED_TRACE(body);
+		expectError(std::string("fn bad(const int* p) { ") + body + " }", Code::ImmutableBinding);
+	}
+	expectError("fn bad(const int* p) { int& writer = *p; }", Code::InvalidStorageReference);
+	expectError("fn write(int* p) {} fn bad(const int* p) { write(p); }", Code::NoMatchingCall);
+	expectError("fn bad(const int* p) { int* q = p; }", Code::TypeMismatch);
+	expectError("fn bad(final const int* p, const int* other) { p = other; }", Code::ImmutableBinding);
+	expectError(read + "fn bad() { read(&42); }", Code::InvalidStorageReference);
+	expectError(read + "fn bad() { int x = { return 42; }; read(&x); }", Code::InvalidStorageReference);
+}
+
+TEST (SemanticStorageReferences, PointerQualificationIsLocalToEachLayer) {
+	EXPECT_NO_THROW(checkSource("fn put(int* const* pp) { **pp = 42; } fn<int> read(const int* const* pp) = **pp; "
+	                            "fn<int> run(int x) { int* p = &x; put(&p); const int* view = p; return read(&view); }"));
+	for (const char *body : { "*pp = &x;", "def copy = &*pp; *copy = &x;" }) {
+		SCOPED_TRACE(body);
+		expectError(std::string("fn bad(int* const* pp, int x) { ") + body + " }", Code::ImmutableBinding);
+	}
+	expectError("fn bad(int* const* pp) { int*& slot = *pp; }", Code::InvalidStorageReference);
+	expectError("fn bad(const int** pp) { **pp = 1; }", Code::ImmutableBinding);
+	// A writable inner slot cannot acquire a pointer to immutable storage through a second spelling.
+	expectError("fn replace(const int** pp) {} fn bad(int** pp) { replace(pp); }", Code::NoMatchingCall);
+	expectError("fn bad(int* p) { const int*& slot = p; }", Code::InvalidStorageReference);
+	expectError("fn bad(const int*?* slot) { int local := 1; *slot = &local; }", Code::PointerLifetime);
+	expectError("fn bad(const int*?& slot) { int local := 1; slot = &local; }", Code::PointerLifetime);
+	expectError("fn<const int*> leak(final int x) = &x;", Code::PointerLifetime);
+}
+
+TEST (SemanticStorageReferences, ReadOnlyCallsPreserveOnlyProtectedSlots) {
+	EXPECT_NO_THROW(checkSource("fn inspect(const int?* p) {} fn<int> run(int? x) { "
+	                            "if (x != null) { inspect(&x); return x + 1; } return 0; }"));
+	EXPECT_NO_THROW(checkSource("fn inspect(int?*? const* slot) {} fn<int> run(int?*? p) { "
+	                            "if (p != null) { inspect(&p); if (*p != null) return *p; } return 0; }"));
+	expectError("fn clear(int?* const* pp) { **pp = null; } fn<int> bad(int? x) { def p = &x; "
+	            "if (x != null) { clear(&p); return x + 1; } return 0; }",
+	            Code::NullablePayloadAccess);
+	expectError("fn forget(const int*?* slot) { *slot = null; } fn<int> bad(const int*? p) { "
+	            "if (p != null) { forget(&p); return *p; } return 0; }",
+	            Code::NullablePayloadAccess);
+	expectError("fn bad(const int?* p) { if (*p != null) *p = null; }", Code::ImmutableBinding);
+}
+
+TEST (SemanticStorageReferences, PointerDefaultsBorrowCallerStorage) {
+	const std::string read = "fn<int> read(const int* p) = *p; ";
+	EXPECT_NO_THROW(checkSource(read + "fn<int> earlier(int n, opt<int> v ?: read(&n)) = v; "
+	                                   "fn<int> copy(int* p, opt<const int*> q ?: p) = *q; "
+	                                   "fn<int> borrow(final int& n, opt<const int*> q ?: &n) = *q;"));
+	expectError("fn bad(int n, opt<const int*> p ?: &n) {}", Code::PointerLifetime);
+	expectError("fn bad(int* p, opt<int* const*> pp ?: &p) {}", Code::PointerLifetime);
+	expectError("fn<int> edit(int* const* pp) { **pp = 2; return 0; } fn bad(int* const* pp, opt<int> n ?: edit(pp)) {}", Code::InvalidParameterDefault);
+}
+
+TEST (SemanticStorageReferences, QualifiersSurviveResolutionAndSpelling) {
+	const auto  program    = checkSource("fn f(const int?* a, const int*? b, int* const* c, final const unsigned int<8>*? const**?& d) {}");
+	const auto &parameters = program.declarations.at(&program.units.front()->getGlobals().at("f").front()).parameters;
+	ASSERT_EQ(parameters.size(), 4u);
+	EXPECT_EQ(parameters[0].spelling(), "const int?*");
+	EXPECT_EQ(parameters[1].spelling(), "const int*?");
+	EXPECT_EQ(parameters[2].spelling(), "int* const*");
+	EXPECT_EQ(parameters[3].spelling(), "const unsigned int<8>*? const**?&");
+	expectError("fn same(const int* p) {} fn same(final const int* p) {}", Code::DuplicateFunction);
 }
 
 TEST (SemanticStorageReferences, UsesTheTargetPointerWidthAtEachLevel) {

@@ -22,6 +22,9 @@
 # RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/nullable_storage.co" --emit object -o "%t.storage.o"
 # RUN: %cc "%t.storage.o" %runtime -o "%t.storage.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.storage.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/read_only_pointers.co" --emit object -o "%t.readptr.o"
+# RUN: %cc "%t.readptr.o" %runtime -o "%t.readptr.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.readptr.exe"
 
 # RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/pointers.co" --target-bits 32 --emit llvm-ir -o "%t.32.ll"
 # RUN: %filecheck "%s" --input-file "%t.32.ll"

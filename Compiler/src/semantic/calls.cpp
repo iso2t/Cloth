@@ -500,9 +500,6 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 			}
 		}
 		if (ap_probe.result && ap_probe.result->resultKind() == ResultKind::Single && ap_probe.result->types.front().pointerDepth()) {
-			if (pd_default)
-				fail(Code::InvalidParameterDefault, arg.getSpan(), "A default cannot pass a writable pointer to another function",
-				     &pd_default->name);
 			const ResolvedType &actual = ap_probe.result->types.front();
 			// An explicit pointer or reference to its slot promises a call-scoped borrow. A generic value parameter can retain its argument.
 			std::erase_if(v_placed, [&] (const PlacedCandidate &placed) {
@@ -707,9 +704,13 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 	if (b_continues) requireReceiverProofs(proofs);
 	if (b_continues && !borrowRoots.empty()) {
 		WriteEffects writes;
-		for (std::size_t i = 0; i < arguments.size(); ++i)
-			if (!dynamic_cast<const NullLiteral *>(arguments[i].expression.get()))
-				collectArgumentWrites(writes, best.parameters[i], best.parameterForArgument(i).isMutable(), borrowRoots[i]);
+		for (std::size_t i = 0; i < arguments.size(); ++i) {
+			if (dynamic_cast<const NullLiteral *>(arguments[i].expression.get())) continue;
+			const bool mayWrite = collectArgumentWrites(writes, best.parameters[i], best.parameterForArgument(i).isMutable(), borrowRoots[i]);
+			if (pd_default && mayWrite)
+				fail(Code::InvalidParameterDefault, arguments[i].getSpan(), "A default cannot pass a writable borrow to another function",
+				     &pd_default->name);
+		}
 		invalidateBorrows(writes);
 	}
 	if (b_continues && !arguments.empty() && analyzer.consoleOverload(*best.symbol) && typeParameters(*best.symbol)) {

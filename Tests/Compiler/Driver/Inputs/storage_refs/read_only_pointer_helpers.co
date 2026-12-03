@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+pub fn<int> read(const int* p) = *p;
+
+pub fn<int> redirect(const int* p, const int* other) {
+    p = other;
+    return *p;
+}
+
+pub fn put(int* const* slot, int value) {
+    **slot = value;
+}
+
+pub fn<int> readSlot(const int* const* slot) = **slot;
+
+pub fn<int> readNullable(final const int?* p) {
+    if (*p == null) return 0;
+    return *p;
+}

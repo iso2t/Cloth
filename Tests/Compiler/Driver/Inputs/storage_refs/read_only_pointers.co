@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using read_only_pointer_helpers: read, redirect, put, readSlot, readNullable;
+
+fn<int> pick(int* p) = 1;
+fn<int> pick(const int* p) = 2;
+fn<int> readDefault(final int& n, opt<const int*> p ?: &n) = *p;
+fn<int> readCopy(int n, opt<int> result ?: read(&n)) = result;
+fn<int> forward(int* p, opt<const int*> view ?: p) = *view;
+
+fn<int> maybeRead(int*? source) {
+    const int*? p = source;
+    if (p == null) return 0;
+    return *p;
+}
+
+pub fn<int> main() {
+    int frozen := 42;
+    def fixedTarget = &frozen;
+    int count = 3;
+    const int* view = &count;
+    if (pick(&count) != 1 || pick(view) != 2 || pick(fixedTarget) != 2) return 1;
+    if (redirect(view, fixedTarget) != 42 || *view != 3) return 2;
+
+    int* p = &count;
+    put(&p, 40);
+    if (*view != 40) return 3;
+    def fixed := &count;
+    put(&fixed, 41);
+    if (readSlot(&view) != 41) return 3;
+    int& alias := count;
+    view = &alias;
+    count++;
+    if (read(view) != 42 || forward(p) != 42) return 4;
+    if (readDefault(frozen) != 42 || readCopy(count) != 42) return 5;
+    if (maybeRead(null) != 0 || maybeRead(p) != 42) return 6;
+
+    int? slot = null;
+    if (readNullable(&slot) != 0) return 7;
+    slot = 42;
+    if (readNullable(&slot) != 42) return 8;
+    int bounded { .constraint = 0..=42 } = 40;
+    def observer := &bounded;
+    bounded += 2;
+    return *observer;
+}

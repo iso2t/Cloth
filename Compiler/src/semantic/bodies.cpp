@@ -343,7 +343,11 @@ void BodyChecker::requireReference (const ExpressionInfo &value, const ResolvedT
 
 bool BodyChecker::expect (const Expression &node, const ResolvedType &type) {
 	const ExpressionInfo actual = scalarInfo(node, &type, {}, pd_default && type.pointerDepth());
-	if (actual.fallsThrough) require(actual.types, { type }, node.getSpan());
+	if (actual.fallsThrough) {
+		require(actual.types, { type }, node.getSpan());
+		if (pd_default && type.pointerDepth() && !actual.pointerRegions.empty() && !actual.pointerRegions.back().parameter)
+			fail(Code::PointerLifetime, node.getSpan(), "A pointer default must borrow storage that outlives its evaluation");
+	}
 	return actual.fallsThrough;
 }
 
@@ -469,11 +473,13 @@ void BodyChecker::typeBody () {
 			if (const std::size_t depth = type.pointerDepth()) {
 				for (std::size_t layer = 0; layer < depth; ++layer)
 					binding.pointerRegions.push_back({ .depth = layer, .parameter = &param.name });
-				// Assignment can redirect the callee's copy. Indirect stores still obey the caller's inner slot contracts.
-				if (binding.mutableBinding && !parameter.reference()) binding.pointerRegions.back() = binding.storageRegion;
 			}
 			receiveShape(param.name, type, type, param.name.getSpan());
 		}
+		// Defaults see the incoming pointers. The body can later redirect a mutable by-value copy to callee storage.
+		for (auto &binding : scopes.back() | std::views::values)
+			if (binding.mutableBinding && !binding.unknownStorage && !binding.pointerRegions.empty())
+				binding.pointerRegions.back() = binding.storageRegion;
 		if (const auto *cd_constructor = dynamic_cast<const ConstructorDeclaration *>(signature)) {
 			rp_receiverPhase = ReceiverPhase::Delegation;
 			const Candidate              c_primary{ .symbol    = analyzer.declarations.at(owner).primaryConstructor,
@@ -972,6 +978,7 @@ bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr 
 	if (!b_plainElement) writable(*target);
 	const std::optional<TypedPlace> tp_target = locate(*target);
 	const auto                     &indirect    = selected.storage;
+	if (indirect && !indirect->writable) fail(Code::ImmutableBinding, target->getSpan(), "Cannot write through a pointer to read-only storage");
 	const ResolvedType             &rt_storage  = indirect ? indirect->type : tp_target ? tp_target->type : rt;
 	const auto                      finishWrite = [&] (const std::optional<ResolvedType> &value, const Token *pointee, bool stable) {
 		if (tp_target)

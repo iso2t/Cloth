@@ -155,14 +155,46 @@ TEST (ParserDeclarations, PreservesNullabilityAtEachPointerLayer) {
 	const auto &decl = dynamic_cast<const BindingDeclaration &>(*body.front());
 	if (!decl.type) FAIL() << "Expected an explicit pointer type";
 	EXPECT_EQ(decl.type->getSpelling(), "int**?");
-	const auto &markers = decl.type->getPointerNullability();
-	ASSERT_EQ(markers.size(), 2u);
-	EXPECT_FALSE(markers.front());
-	EXPECT_TRUE(markers.back());
+	const auto &layers = decl.type->getPointerLayers();
+	ASSERT_EQ(layers.size(), 2u);
+	EXPECT_FALSE(layers.front().nullable);
+	EXPECT_TRUE(layers.back().nullable);
+}
+
+TEST (ParserDeclarations, QualifiesTheTargetOfEachPointer) {
+	Lexer            lexer("fn f(const int* p, final const int?*? maybe, int* const* pp) { const unsigned int<8>*? const**?& slot = p; }");
+	Parser           parser(lexer);
+	const SourceUnit unit = parser.parse();
+	const auto      &fn   = dynamic_cast<const FunctionDeclaration &>(*unit.declarations.front());
+	ASSERT_EQ(fn.parameters.size(), 3u);
+	EXPECT_EQ(fn.parameters[0].type.getSpelling(), "const int*");
+	EXPECT_EQ(fn.parameters[0].type.getSpan().toString(), "1:6-1:16");
+	EXPECT_FALSE(fn.parameters[1].isMutable());
+	EXPECT_EQ(fn.parameters[1].type.getSpelling(), "const int?*?");
+	EXPECT_EQ(fn.parameters[2].type.getSpelling(), "int* const*");
+	const auto &body = std::get<BlockBody>(fn.body.value).statements;
+	const auto &decl = dynamic_cast<const BindingDeclaration &>(*body.front());
+	if (!decl.type) FAIL() << "Expected a qualified pointer binding";
+	EXPECT_EQ(decl.type->getSpelling(), "const unsigned int<8>*? const**?&");
+	const auto &layers = decl.type->getPointerLayers();
+	ASSERT_EQ(layers.size(), 3u);
+	EXPECT_TRUE(layers[0].readOnlyTarget);
+	EXPECT_TRUE(layers[0].nullable);
+	EXPECT_TRUE(layers[1].readOnlyTarget);
+	EXPECT_FALSE(layers[1].nullable);
+	EXPECT_FALSE(layers[2].readOnlyTarget);
+	EXPECT_TRUE(layers[2].nullable);
+	for (const std::string type : { "const int", "const int&", "int* const", "int* const&" }) {
+		SCOPED_TRACE(type);
+		Lexer  invalid("fn f(" + type + " p) {}");
+		Parser candidate(invalid);
+		EXPECT_THROW(candidate.parse(), cde::SyntaxException);
+	}
 }
 
 TEST (ParserSemicolons, NullablePointerBindingsRequireATerminator) {
-	for (const std::string source : { "fn f() { int*? p = null }", "fn f(int? x) { int?& alias = x }", "fn f(int?* p) { *p = null }" }) {
+	for (const std::string source :
+	     { "fn f() { int*? p = null }", "fn f(int? x) { int?& alias = x }", "fn f(int?* p) { *p = null }", "fn f(int x) { const int*? p = &x }" }) {
 		SCOPED_TRACE(source);
 		Lexer  lexer(source);
 		Parser parser(lexer);

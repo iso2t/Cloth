@@ -355,7 +355,7 @@ std::optional<LoweredValue> FunctionLowering::dereferenceSlot (const cloth::Expr
 	if (!storage)
 		throw cde::ClothDiagnostic(Code::UnsupportedLowering, "Dereference requires a checked storage type",
 		                           { { .span = source.getSpan(), .text = "dereference here" } });
-	return LoweredValue{ .operand = address, .type = storage->type, .storage = ValueStorage::MutableSlot };
+	return LoweredValue{ .operand = address, .type = storage->type, .storage = storage->writable ? ValueStorage::MutableSlot : ValueStorage::ReadOnlySlot };
 }
 
 std::optional<LoweredValue> FunctionLowering::structPlace (const cloth::Expression &source) {

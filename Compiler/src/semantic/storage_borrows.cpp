@@ -53,8 +53,9 @@ void BodyChecker::collectBorrowWrite (WriteEffects &writes, const ResolvedType &
 	writes.borrows.insert({ .type = type, .root = binding && binding->unknownStorage ? nullptr : root });
 }
 
-void BodyChecker::collectArgumentWrites (WriteEffects &writes, ResolvedType parameter, bool mutableParameter, const Token *root) const {
+bool BodyChecker::collectArgumentWrites (WriteEffects &writes, ResolvedType parameter, bool mutableParameter, const Token *root) const {
 	// The first address was captured at argument evaluation. The callee follows every later pointer slot after all arguments have run.
+	bool mayWrite = parameter.reference() && mutableParameter;
 	if (parameter.reference()) {
 		parameter = parameter.element();
 		if (mutableParameter) collectBorrowWrite(writes, parameter, root);
@@ -62,10 +63,13 @@ void BodyChecker::collectArgumentWrites (WriteEffects &writes, ResolvedType para
 	}
 	while (parameter.pointerDepth()) {
 		if (parameter.nullable()) parameter = parameter.element();
+		const bool writable = !parameter.readOnlyPointer();
 		parameter = parameter.element();
-		collectBorrowWrite(writes, parameter, root);
+		if (writable) collectBorrowWrite(writes, parameter, root);
+		mayWrite |= writable;
 		root = root ? knownPointerTarget({ .root = root }) : nullptr;
 	}
+	return mayWrite;
 }
 
 bool BodyChecker::borrowMayChange (const BorrowWrite &write, const StoragePlace &proof) const {

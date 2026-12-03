@@ -55,6 +55,7 @@ struct ArraySuffix {
 };
 
 struct PointerSuffix {
+	bool readOnlyTarget                           = false;
 	auto operator<=>(const PointerSuffix &) const = default;
 };
 
@@ -108,6 +109,10 @@ struct ResolvedType {
 
 	[[nodiscard]] bool pointer () const {
 		return !suffixes.empty() && std::holds_alternative<PointerSuffix>(suffixes.back());
+	}
+
+	[[nodiscard]] bool readOnlyPointer () const {
+		return pointer() && std::get<PointerSuffix>(suffixes.back()).readOnlyTarget;
 	}
 
 	// Count address layers in a pointer value. Presence tags carry no target lifetime.

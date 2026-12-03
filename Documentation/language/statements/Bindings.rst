@@ -31,9 +31,9 @@ Local references and pointers
 
 Use ``T& alias = target;`` to give writable storage another name.
 Assigning to that name updates the original local. Use ``&x`` to take
-its address and ``*p`` to read or write through a pointer. The target
-may be an eager, mutable integer, float, boolean, character, or local
-pointer. The target's declared type must match exactly.
+its address and ``*p`` to read or write through a pointer. An eager
+integer, float, boolean, character, or pointer can supply a slot.
+Writing through a borrow requires mutable, unconstrained storage.
 
 .. code-block:: text
 
@@ -85,12 +85,32 @@ Write ``int& view := count;`` for a read-only reference. Reading
 ``view`` observes the current value of ``count``, including later writes
 through another name. The target can also be immutable or carry a
 numeric constraint. A read-only view can supply another read-only
-reference. Assignments, updates, and ``&view`` require writable storage.
+reference. Taking ``&view`` produces a pointer to read-only storage.
 
 With ``int*& slot := p;``, the view follows the original pointer slot.
 Redirecting ``p`` changes which integer ``*slot`` designates. Writing
 ``*slot = 7;`` updates that integer. Assigning to ``slot`` itself is an
 error. A ``final int*& slot`` parameter has the same behavior during a call.
+
+Use ``const int* p`` to give ``p`` read-only access to an integer. For a
+mutable, unconstrained integer, ``&x`` produces ``int*``. If ``x`` is an
+immutable binding, a read-only reference, or a constrained integer,
+``&x`` produces ``const int*``. Either type can initialize ``p``. Changes
+through another writable name remain visible.
+
+.. code-block:: text
+
+   pub fn<int> main() {
+       int count = 40;
+       const int* view = &count;
+       count += 2;
+       return *view;
+   }
+
+This returns 42. The ``=`` binding lets ``view`` take another address.
+Writing ``const int* view := &count;`` also fixes the address held in
+``view``. See `Read-only pointer parameters
+<../expressions/Calls.rst#read-only-pointer-parameters>`_ for nested pointers.
 
 Pointers can be copied among local bindings, dereferenced, and passed
 to `pointer parameters <../expressions/Calls.rst#pointer-parameters>`_.

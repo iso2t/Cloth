@@ -69,6 +69,8 @@ LLVMValueRef FunctionLowering::convertValue (LLVMValueRef value, const cloth::Re
 	if (source == destination) return value;
 	if (source.objectReference() && destination.objectReference()) return value;
 	const auto destinationPayload = destination.nullable() ? destination.element() : destination;
+	if (destinationPayload.pointer() && source.pointerDepth())
+		return destination.nullable() && !source.nullable() ? nullable::pack(ir_builder, value) : value;
 	if (mf_functions.program.isNumber(destinationPayload)) {
 		const auto primitive = source.nullable() ? source.element() : source;
 		if (primitive.integer() || primitive.floating()) {

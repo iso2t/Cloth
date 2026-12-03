@@ -75,7 +75,8 @@ std::strong_ordering ArraySuffix::operator<=>(const ArraySuffix &other) const {
 }
 
 std::string suffixSpelling (const TypeSuffix &suffix) {
-	if (std::holds_alternative<PointerSuffix>(suffix)) return std::string(toString(OMul));
+	if (const auto *pointer = std::get_if<PointerSuffix>(&suffix))
+		return pointer->readOnlyTarget ? std::format(" {}{}", toString(KConst), toString(OMul)) : std::string(toString(OMul));
 	if (std::holds_alternative<ReferenceSuffix>(suffix)) return std::string(toString(OAmpersand));
 	if (std::holds_alternative<NullableSuffix>(suffix)) return std::string(toString(OQuestion));
 	const auto &extent = std::get<ArraySuffix>(suffix).extent;
@@ -237,6 +238,12 @@ std::string ResolvedType::spelling () const {
                 b_truncated = true;
 	};
 	const std::function<void(const ResolvedType &)> write = [&] (const ResolvedType &type) {
+		const auto firstPointer =
+		        std::ranges::find_if(type.suffixes, [] (const TypeSuffix &suffix) { return std::holds_alternative<PointerSuffix>(suffix); });
+		if (firstPointer != type.suffixes.end() && std::get<PointerSuffix>(*firstPointer).readOnlyTarget) {
+			append(toString(KConst));
+			append(" ");
+		}
 		if (type.parameter)
 			append(type.parameter->name.getLexeme());
 		else if (type.declaration)
@@ -263,13 +270,15 @@ std::string ResolvedType::spelling () const {
 			writeList(type.arguments(), OLess, OGreater);
 		// Source syntax lists dimensions outermost first and keeps each nullable marker in place.
 		auto extent = type.suffixes.rbegin();
-		for (const TypeSuffix &suffix : type.suffixes) {
+		for (auto it = type.suffixes.begin(); it != type.suffixes.end(); ++it) {
 			if (b_truncated) return;
-			if (std::holds_alternative<ArraySuffix>(suffix)) {
+			if (it == firstPointer) {
+				append(toString(OMul));
+			} else if (std::holds_alternative<ArraySuffix>(*it)) {
 				while (!std::holds_alternative<ArraySuffix>(*extent)) ++extent;
 				append(suffixSpelling(*extent++));
 			} else
-				append(suffixSpelling(suffix));
+				append(suffixSpelling(*it));
 		}
 	};
 	write(*this);

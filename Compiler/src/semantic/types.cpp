@@ -429,9 +429,9 @@ ResolvedType Analyzer::resolveType (const TypeReference &reference, const Symbol
 	}
 	if (reference.getPointerDepth() || reference.isReference()) {
 		if (!rt_type.addressableScalar()) fail(Code::InvalidStorageReference, ts_span, "A storage address requires a scalar or pointer slot");
-		for (const auto &nullable : reference.getPointerNullability()) {
-			rt_type.suffixes.emplace_back(PointerSuffix{});
-			if (nullable) rt_type.suffixes.emplace_back(NullableSuffix{});
+		for (const PointerLayer &layer : reference.getPointerLayers()) {
+			rt_type.suffixes.emplace_back(PointerSuffix{ .readOnlyTarget = layer.readOnlyTarget });
+			if (layer.nullable) rt_type.suffixes.emplace_back(NullableSuffix{});
 		}
 		if (reference.isReference()) rt_type.suffixes.emplace_back(ReferenceSuffix{});
 	}
@@ -801,6 +801,8 @@ bool Analyzer::accepts (const ResolvedType &expected, const ResolvedType &actual
 	if (actual.nullable()) {
 		return false;
 	}
+	// A copied address can lose write access. Every type stored inside the addressed slot must still match exactly.
+	if (expected.readOnlyPointer() && actual.pointer()) return expected.element() == actual.element();
 	if (expected.convertsIntegerToBool(actual)) return true;
 	if (program.isNumber(expected) && numeric(actual)) return true;
 	if (expected.array() && actual.array()) {

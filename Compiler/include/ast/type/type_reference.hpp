@@ -25,6 +25,11 @@ struct TypeArgumentList {
 	[[nodiscard]] bool hasPlaceholders () const;
 };
 
+struct PointerLayer {
+	bool                     readOnlyTarget = false;
+	std::optional<TokenSpan> nullable       = {};
+};
+
 class TypeReference {
     public:
 	explicit TypeReference (const Token &name, bool isUnsigned = false, std::optional<Token> width = std::nullopt,
@@ -75,20 +80,19 @@ class TypeReference {
 	[[nodiscard]] const Token                      *getBareIdentifier () const;
 	[[nodiscard]] std::string                       getSpelling () const;
 
-	// Each pointer layer can carry its own nullable marker.
-	[[nodiscard]] const std::vector<std::optional<TokenSpan>> &getPointerNullability () const {
-		return vopt_pointerNullability;
+	[[nodiscard]] const std::vector<PointerLayer> &getPointerLayers () const {
+		return v_pointerLayers;
 	}
 
 	[[nodiscard]] std::size_t getPointerDepth () const {
-		return vopt_pointerNullability.size();
+		return v_pointerLayers.size();
 	}
 
 	[[nodiscard]] bool isReference () const {
 		return b_reference;
 	}
 
-	void finishStorageType (std::vector<std::optional<TokenSpan>> pointerNullability, bool byReference, const TokenSpan &end);
+	void finishStorageType (std::vector<PointerLayer> pointers, bool byReference, const TokenSpan &span);
 
     private:
 	Token                                 t_name;
@@ -100,7 +104,7 @@ class TypeReference {
 	std::optional<TokenSpan>              opt_nullable;
 	std::vector<std::optional<TokenSpan>> vopt_arrayNullability;
 	std::optional<TypeArgumentList>       opt_application;
-	std::vector<std::optional<TokenSpan>> vopt_pointerNullability;
+	std::vector<PointerLayer>             v_pointerLayers;
 	bool                                  b_reference = false;
 };
 
