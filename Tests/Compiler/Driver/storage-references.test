@@ -35,6 +35,23 @@
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class.exe" a b c d e
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class.exe" a b c d e f
 
+# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/array_borrows.co" --emit object -o "%t.cells.o"
+# RUN: %cc "%t.cells.o" %runtime -o "%t.cells.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.cells.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.cells.exe" reserve
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.cells.exe" append
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.cells.exe" remove
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.cells.exe" insert
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.cells.exe" clear
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.cells.exe" replace
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.cells.exe" later
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.cells.exe" rhs
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.cells.exe" compound
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.cells.exe" index
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.cells.exe" field
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array index out of bounds" 1 "%t.cells.exe" bounds
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.cells.exe" owner
+
 # RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/pointers.co" --target-bits 32 --emit llvm-ir -o "%t.32.ll"
 # RUN: %filecheck "%s" --input-file "%t.32.ll"
 # RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/pointers.co" --target-bits 64 --emit llvm-ir -o "%t.64.ll"

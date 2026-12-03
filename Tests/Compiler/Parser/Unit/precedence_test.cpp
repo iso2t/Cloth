@@ -193,8 +193,9 @@ TEST (ParserDeclarations, QualifiesTheTargetOfEachPointer) {
 }
 
 TEST (ParserSemicolons, StorageBorrowsRequireATerminator) {
-	for (const std::string source : { "fn f() { int*? p = null }", "fn f(int? x) { int?& alias = x }", "fn f(int?* p) { *p = null }",
-	                                  "fn f(int x) { const int*? p = &x }", "fn f(Box box) { int& field = box.value }" }) {
+	for (const std::string source :
+	     { "fn f() { int*? p = null }", "fn f(int? x) { int?& alias = x }", "fn f(int?* p) { *p = null }", "fn f(int x) { const int*? p = &x }",
+	       "fn f(Box box) { int& field = box.value }", "fn f(int[] items) { int& cell = items[0] }", "fn f(int[] items) { def p := &items[0] }" }) {
 		SCOPED_TRACE(source);
 		Lexer  lexer(source);
 		Parser parser(lexer);

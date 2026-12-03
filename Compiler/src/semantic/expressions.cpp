@@ -187,7 +187,9 @@ ExpressionInfo BodyChecker::expression (const Expression &node, const ResultType
 		if (rt_type.parameter) rt_type = analyzer.boundShape(rt_type);
 	if (!allowPointer && std::ranges::any_of(info.types, &ResolvedType::pointerDepth))
 		fail(Code::PointerLifetime, node.getSpan(), "A pointer can only be stored locally, dereferenced, or passed to a pointer parameter");
-	if (!dynamic_cast<const NameExpression *>(&node) && !dynamic_cast<const FieldAccessExpression *>(&node) && !isDereference(node)) info.storage.reset();
+	if (!dynamic_cast<const NameExpression *>(&node) && !dynamic_cast<const FieldAccessExpression *>(&node) &&
+	    !dynamic_cast<const IndexExpression *>(&node) && !isDereference(node))
+		info.storage.reset();
 	if (pd_default && info.storage) info.storage->writable = false;
 	if (validateAfter == &node && info.fallsThrough) invalidateShared();
 	if (ExpressionFacts const *ef_numeric = record ? &bf_facts.expressions : ef_probeConstants)
@@ -246,7 +248,7 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 		ExpressionInfo ei_read{ .types = { *binding->type }, .symbol = nullptr, .binding = binding->name };
 		narrowRead(ei_read, { .root = binding->storageRoot() });
 		ei_read.pointerRegions = binding->pointerRegions;
-		if (!binding->deferred && (binding->type->addressableScalar() || binding->type->pointerDepth() ||
+		if (!binding->deferred && (binding->type->addressableScalar() || binding->type->pointerDepth() || binding->type->borrowableArray() ||
 		                           (binding->type->suffixes.empty() && asStruct(binding->type->declaration))))
 			ei_read.storage = AddressableStorage{ .type         = *binding->type,
 				                              .region       = binding->storageRegion,
@@ -1271,6 +1273,7 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 			BodyChecker               &bc_index = onPath(ei_array.fallsThrough, opt_unreachable);
 			ExpressionInfo ei_element = bc_index.invoke(v_getters.front().symbol->name, node.getSpan(), { { .expression = n->index } }, v_getters);
 			ei_element.indexed        = bc_index.indexAccess(ei_element, node.getSpan());
+			ei_element.storage.reset();
 			if (ei_element.fallsThrough) bc_index.mutatingReceiver(*n->array, array);
 			if (ei_array.receiverFieldPath != ReceiverFieldPath::None) {
 				ei_element.receiverFieldPath = ReceiverFieldPath::Indirect;
@@ -1284,6 +1287,15 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 			fail(Code::InvalidIndex, node.getSpan(), "Indexing requires an array and an integer index");
 		}
 		ExpressionInfo ei_element = value(array.element(), nullptr, ei_array.receiverFieldPath);
+		if (ei_array.storage && array.borrowableArray()) {
+			const AddressableStorage &base = *ei_array.storage;
+			ei_element.storage             = AddressableStorage{ .type         = array.element(),
+				                                             .region       = { .depth = scopes.size() },
+				                                             .writable     = base.writable,
+				                                             .backingLocal = base.backingLocal,
+				                                             .objectField  = base.objectField,
+				                                             .arrayElement = true };
+		}
 		if (!ei_array.arrayShapes.empty() && hasArrayShape(array.element())) ei_element.arrayShapes = { ei_array.arrayShapes.front().element() };
 		ei_element.fallsThrough = ei_array.fallsThrough && opt_index.has_value();
 		return ei_element;

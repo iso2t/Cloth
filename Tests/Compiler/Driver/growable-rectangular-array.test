@@ -9,7 +9,7 @@
 
 # Count every row buffer allocated by construction, assignment, function returns and mutation.
 # RUN: %cc -I "%S/../../../Runtime/include" -DCLOTH_TEST_TRACK_ARRAYS -include "%S/Inputs/growable-array-allocator.h" -c "%S/../../../Runtime/src/array.c" -o "%t.array.o"
-# RUN: %cc "%t.o" "%t.array.o" -I "%S/Inputs" -I "%S/../../../Runtime/include" "%S/Inputs/growable-array-allocator.c" "%S/../../../Runtime/src/array_rows.c" "%S/../../../Runtime/src/errors.c" -o "%t.exe"
+# RUN: %cc "%t.o" "%t.array.o" -I "%S/Inputs" -I "%S/../../../Runtime/include" "%S/Inputs/growable-array-allocator.c" "%S/../../../Runtime/src/array_rows.c" "%S/../../../Runtime/src/array_borrows.c" "%S/../../../Runtime/src/errors.c" -o "%t.exe"
 # RUN: %expect_exit --stdout-line "Growable array allocations balanced" --empty-stderr 42 "%t.exe"
 
 # DEFINE: %{bounds} = Cloth runtime error: array index out of bounds

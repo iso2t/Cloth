@@ -62,8 +62,10 @@ Pass the variable directly. This program returns 3.
 
 With ``int n`` as the parameter, the same caller returns 2. A writable
 reference argument must supply unconstrained, writable storage of the
-exact declared type. A directly stored field, a local reference, or a
-dereference can also supply it. Two reference arguments can designate
+exact declared type. A directly stored field, a growable array element,
+a local reference, or a dereference can also supply it. See
+`Borrowing growable array elements <../types/Arrays.rst#borrowing-growable-array-elements>`_
+for the operations that invalidate a cell. Two reference arguments can designate
 the same slot, and each write is immediately visible through both.
 Arguments are evaluated once in written order.
 

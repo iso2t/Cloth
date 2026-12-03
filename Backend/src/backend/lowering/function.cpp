@@ -152,7 +152,10 @@ void FunctionLowering::lowerStatementBody (const cloth::Statement &statement) {
 		const auto slot = dereferenceSlot(*write->target);
 		if (!slot) return;
 		if (write->compound) return storeCompound(*slot, *write->compound);
-		if (write->value) return storeExpression(*slot, *write->value);
+		if (write->value) {
+			checkOwner(slot->owner);
+			return storeExpression(*slot, *write->value);
+		}
 		return lowerUpdate(*slot, *write->target, write->op.getOperator());
 	}
 	if (const auto *fw_write = dynamic_cast<const cloth::FieldWriteStatement *>(&statement)) return lowerFieldWrite(*fw_write);

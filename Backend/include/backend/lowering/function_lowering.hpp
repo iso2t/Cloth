@@ -65,13 +65,19 @@ struct ResultExit {
 
 enum class ValueStorage { Direct, ReadOnlySlot, MutableSlot };
 // A borrowed receiver must keep its address throughout a call. A write can reload a growable cell by index.
-enum class AddressUse { Read, ReadOnly, Write, Borrow };
+enum class AddressUse { Read, ReadOnly, Write, Borrow, StorageBorrow };
 
 struct ObjectAccess {
 	LLVMValueRef handle     = nullptr;
 	bool         directSelf = false;
 	// A borrowed struct carries the owning object's destructor-access permission from its caller.
 	LLVMValueRef permission = nullptr;
+	// An explicit element borrow carries the buffer key and generation across direct calls.
+	LLVMValueRef arrayBorrow = nullptr;
+
+	bool guarded () const {
+		return permission || arrayBorrow;
+	}
 };
 
 struct SlotAddress {

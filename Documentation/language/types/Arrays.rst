@@ -192,6 +192,50 @@ An indexed row such as ``rows[0]`` can reserve capacity, but its length
 cannot change independently of the other rows. See the `array mutation tests
 <../../../Tests/Compiler/Semantic/Unit/value_semantics_test.cpp>`_.
 
+Borrowing growable array elements
+---------------------------------
+
+Use ``&items[i]`` to take a pointer to a cell of a stored, rank-one
+growable array. Use ``T& cell = items[i];`` to bind a reference, or pass
+``items[i]`` directly to a reference parameter. Cloth evaluates the
+array and the index once, in that order, and checks the index bounds.
+
+.. code-block:: text
+
+   fn bump(int& value) { value++; }
+
+   pub fn<int> main() {
+       int[] items = [40];
+       items.reserve(4);
+       int& first = items[0];
+       def p := &items[0];
+       items.append(7);
+       bump(first);
+       *p += 1;
+       return items[0];
+   }
+
+This returns 42. An element write updates the cell seen through both
+borrows. Appending into reserved capacity keeps existing cells in place.
+The same rules apply to a directly stored field such as
+``rows[i].value``. An immutable array supplies a read-only reference or
+``const T*``. To borrow from an array returned by a function or getter,
+bind the returned value to a local first.
+
+A reserve or append that moves the buffer invalidates every existing
+borrow into it. Inserting before an existing element, removing any
+element, clearing, or replacing the array also invalidates them, even
+when capacity stays the same. A subsequent access reports
+``Cloth runtime error: access to an invalidated array element``.
+Take a fresh borrow to access a cell in the changed array. A copy of an
+array has its own cells and can grow independently.
+
+An element address can be used in the block where it was captured and
+forwarded to direct calls. The validity check follows the borrow into the
+callee and runs again before a write whose right-hand side could change
+the array. See the `runnable examples
+<../../../Tests/Compiler/Driver/Inputs/storage_refs/array_borrows.co>`_.
+
 Indexing and updates
 --------------------
 

@@ -357,6 +357,23 @@ TEST (SemanticStorageReferences, FieldBorrowsInvalidatePresenceOnAliasedWrites) 
 	            Code::NullablePayloadAccess);
 }
 
+TEST (SemanticStorageReferences, BorrowsStoredGrowableArrayElements) {
+	const std::string prelude = "typedef<struct> Row { pub int n; } fn bump(int& n) { n++; } fn read(final int& n) {} ";
+	EXPECT_NO_THROW(checkSource(prelude + "fn run(int[] a, final int[] b, Row[] rows) { int& n = a[0]; bump(n); read(b[0]); bump(rows[0].n); }"));
+	EXPECT_NO_THROW(checkSource(prelude + "fn run(int[]? a) { if (a != null) bump(a[0]); }"));
+	expectError(prelude + "fn bad(final int[] a) { bump(a[0]); }", Code::InvalidStorageReference);
+	expectError(prelude + "fn bad(final Row[] rows) { bump(rows[0].n); }", Code::InvalidStorageReference);
+	expectError(prelude + "fn<int[]> copy(int[] a) = a; fn bad(int[] a) { read(copy(a)[0]); }", Code::InvalidStorageReference);
+	expectError(prelude + "typedef<class> Rows(pub def<int[]> data) { pub operator [](int i) -> int[] = data; } "
+	                      "fn bad(Rows rows) { read(rows[0][0]); }",
+	            Code::InvalidStorageReference);
+	expectError(prelude + "fn bad() { def p = &[1, 2][0]; }", Code::InvalidStorageReference);
+	expectError(prelude + "fn bad(int*?& saved, int[] a) { saved = &a[0]; }", Code::PointerLifetime);
+	expectError("typedef<class> Bucket(pub def<int[]> a); fn<int> bad(Bucket b) { def p = &b.a[0]; b::delete; return *p; }", Code::DeletedClassAccess);
+	expectError(prelude + "fn bad(int[] a) { int*? saved = null; if (true) { saved = &a[0]; } }", Code::PointerLifetime);
+	expectError(prelude + "fn<int> bad(int?[] a) { int?& n = a[0]; if (n != null) { a[0] = null; return n + 1; } return 0; }", Code::NullablePayloadAccess);
+}
+
 TEST (SemanticStorageReferences, UsesTheTargetPointerWidthAtEachLevel) {
 	for (const unsigned bits : { 32u, 64u }) {
 		const auto          program = checkSource("fn f(int& n, int**? maybe) { def p = &n; int** pp = &p; }", { .sizeBits = bits });

@@ -121,8 +121,10 @@ pointer. For writable pointer chains, the inner pointer slots must
 agree on the scope of the targets they can hold. An ``int**?`` local
 initialized from another pointer chain keeps its inner slot's lifetime.
 Initializing it to ``null`` uses the local's scope for that lifetime.
-Pointer results, addresses of array cells, and writable addresses of
-constrained locals are outside this local-storage model.
+For ``T& cell = items[i];`` and ``def p := &items[i];``, see
+`Borrowing growable array elements <../types/Arrays.rst#borrowing-growable-array-elements>`_.
+Pointer results and writable addresses of constrained locals are
+outside this local-storage model.
 See `Reference parameters <../expressions/Calls.rst#reference-parameters>`_
 to pass a writable or read-only view to another function.
 

@@ -29,6 +29,7 @@ static ClothArray allocateBuffer (const size_t capacity, const size_t stride, co
 }
 
 static void replace (ClothArray *array, const ClothArray next) {
+	clothRtInvalidateArrayBorrows(array->data);
 	if (array->owner) free(array->owner);
 	*array = next;
 }
@@ -41,6 +42,7 @@ static ClothArray allocateGrownBuffer (const ClothArray *array, const size_t min
 }
 
 void clothRtArrayClear (ClothArray *array) {
+	clothRtInvalidateArrayBorrows(array->data);
 	if (array->owner)
 		array->length = 0;
 	else
@@ -54,6 +56,7 @@ void clothRtArrayAssign (ClothArray *array, const void *data, const size_t count
 		return;
 	}
 	if (array->owner && count <= array->capacity) {
+		clothRtInvalidateArrayBorrows(array->data);
 		memmove(array->data, data, count * stride);
 		array->length = count;
 		return;
@@ -84,6 +87,7 @@ void clothRtArrayInsert (ClothArray *array, const size_t index, const void *cell
 	if (array->owner && length <= array->capacity) {
 		unsigned char *at = array->data + prefix;
 		if (suffix) {
+			clothRtInvalidateArrayBorrows(array->data);
 			// A source cell in the shifted suffix will be one slot farther along after the move.
 			if ((uintptr_t)cell - (uintptr_t)at < suffix) cell = (const unsigned char *)cell + stride;
 			memmove(at + stride, at, suffix);
@@ -108,6 +112,7 @@ void clothRtArrayAppend (ClothArray *array, const void *cell, const size_t strid
 void clothRtArrayRemoveAt (ClothArray *array, const size_t index, void *removed, const size_t stride, const size_t alignment) {
 	if (index >= array->length) clothRtArrayIndexOutOfBounds();
 	if (!array->owner) clothRtArrayReserve(array, array->length, stride, alignment);
+	clothRtInvalidateArrayBorrows(array->data);
 	unsigned char *at = array->data + index * stride;
 	memcpy(removed, at, stride);
 	const size_t suffix = (array->length - index - 1) * stride;

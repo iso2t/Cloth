@@ -157,6 +157,13 @@ bool ResolvedType::addressableScalar () const {
 	return !parameter && (integer() || floating() || *this == ResolvedType(KBoolean) || *this == ResolvedType(KCharacter) || classReference());
 }
 
+bool ResolvedType::borrowableArray () const {
+	if (nullable()) return element().borrowableArray();
+	if (!array() || arrayExtent()) return false;
+	const ResolvedType cell = element();
+	return cell.addressableScalar() || (cell.suffixes.empty() && semantic::asStruct(cell.declaration));
+}
+
 bool ResolvedType::byteBuffer () const {
 	if (suffixes.size() != 1 || !array() || arrayExtent() || width != 8 || parameter) return false;
 	return element().unsignedInteger();

@@ -40,7 +40,7 @@ unit_objects := $(addprefix $(unit_obj_dir)/,$(unit_sources:.cpp=.o))
 backend_unit_objects := $(filter $(unit_obj_dir)/Backend/%,$(unit_objects))
 gtest_objects := $(addprefix $(unit_obj_dir)/googletest/,gtest-all.o gtest_main.o)
 # The host Unicode digit test uses text.o and its array and error helpers.
-unit_runtime_objects := $(addprefix $(unit_obj_dir)/Runtime/,text.o array.o errors.o)
+unit_runtime_objects := $(addprefix $(unit_obj_dir)/Runtime/,text.o array.o array_borrows.o errors.o)
 unit_cloth_objects := $(filter-out $(BUILD_DIR)/obj/cloth.o,$(objects)) $(unit_runtime_objects)
 unit_program := $(BUILD_DIR)/Tests/cloth-unit$(exe_suffix)
 unit_cxxflags = @compile_flags.txt $(CPPFLAGS) $(CXXFLAGS) $(gtest_thread_flags) -I"$(gtest_dir)/include"

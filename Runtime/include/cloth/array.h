@@ -3,6 +3,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "abi.h"
 
@@ -24,6 +25,8 @@ CLOTH_RT_API(void, clothRtArrayInsert, array_insert, ClothArray *array, size_t i
 CLOTH_RT_API(void, clothRtArrayAppend, array_append, ClothArray *array, const void *cell, size_t stride, size_t alignment);
 CLOTH_RT_API(void, clothRtArrayRemoveAt, array_remove_at, ClothArray *array, size_t index, void *removed, size_t stride, size_t alignment);
 CLOTH_RT_API(void, clothRtArrayRelease, array_release, ClothArray *array);
+CLOTH_RT_API(uint64_t, clothRtArrayBorrow, array_borrow, uintptr_t buffer);
+CLOTH_RT_API(void, clothRtArrayCheckBorrow, array_check_borrow, uintptr_t buffer, uint64_t generation);
 
 typedef struct {
 	size_t stride;

@@ -464,10 +464,10 @@ LLVMValueRef FunctionLowering::lowerArrayMutation (const cloth::MemberCallExpres
 	const auto                argument   = [&] (std::size_t index, const cloth::ResolvedType &type) {
                 const LLVMValueRef value = lowerAs(*call.suppliedArguments[index].expression, type);
                 if (value && index + 1 == call.suppliedArguments.size() && lv_local) {
-                        if (lv_local->owner.permission || bf_body.expressions.at(&call).receiverChecks.atAccess) checkOwner(lv_local->owner);
-                        if (lv_local->reload) ir_slot = payloadSlot(lv_local->address().operand);
-                }
-                return value;
+			if (lv_local->owner.guarded() || bf_body.expressions.at(&call).receiverChecks.atAccess) checkOwner(lv_local->owner);
+			if (lv_local->reload) ir_slot = payloadSlot(lv_local->address().operand);
+		}
+		return value;
 	};
 	LLVMValueRef result = nullptr;
 	if (rows::supported(rt_array)) {

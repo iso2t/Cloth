@@ -11,6 +11,7 @@
 #include <backend/nullable_value.hpp>
 #include <backend/range_value.hpp>
 #include <backend/rectangular_array.hpp>
+#include <backend/runtime.hpp>
 #include <backend/scalar_lowering.hpp>
 #include <backend/value_types.hpp>
 
@@ -50,6 +51,11 @@ bool permitsSlot (const ValueStorage storage, const AddressUse use) {
 	return storage != ValueStorage::Direct;
 }
 
+LLVMTypeRef arrayBorrowType (LLVMModuleRef module) {
+	const LLVMContextRef context  = LLVMGetModuleContext(module);
+	LLVMTypeRef          fields[] = { LLVMIntPtrTypeInContext(context, LLVMGetModuleDataLayout(module)), LLVMInt64TypeInContext(context) };
+	return LLVMStructTypeInContext(context, fields, 2, false);
+}
 }
 
 const LoweredValue *FunctionLowering::findLocal (const cloth::Token *declaration) const {
@@ -68,7 +74,7 @@ const LoweredValue *FunctionLowering::namedLocal (const cloth::Expression &expre
 }
 
 LLVMValueRef FunctionLowering::readValue (const LoweredValue &value, const cloth::ResolvedType &view) const {
-	if (value.owner.permission) checkOwner(value.owner);
+	if (value.owner.guarded()) checkOwner(value.owner);
 	const LLVMValueRef operand = value.address().operand;
 	const LLVMValueRef ir_value =
 	        value.storage == ValueStorage::Direct ? operand :
@@ -90,7 +96,7 @@ LLVMValueRef FunctionLowering::tryArrayAddress (const cloth::Expression &array, 
 		if (use == AddressUse::ReadOnly) return nullptr;
 		const LoweredValue field = selfField(*info.symbol);
 		if (owner) *owner = field.owner;
-		if (field.place == StoragePlace::Embedded)
+		if (field.place == StoragePlace::Embedded && !(use == AddressUse::StorageBorrow && growable::supported(info.types.front())))
 			return info.types.front().nullable() ? nullptr : mf_functions.valueTypes.arrayData(ir_builder, field.type, field.operand);
 		return field.type.nullable() && !info.types.front().nullable() ?
 		               nullable::payloadAddress(ir_builder, mf_functions.valueTypes.slotType(field.type.element()), field.operand) :
@@ -114,7 +120,10 @@ LLVMValueRef FunctionLowering::tryArrayAddress (const cloth::Expression &array, 
 		const std::optional<LoweredValue> opt_field = lowerField(*fa_field, use == AddressUse::Write && !reload ? AddressUse::Borrow : use);
 		if (!opt_field) return nullptr;
 		if (owner) *owner = opt_field->owner;
-		const auto bufferAt = [this, type = opt_field->type, place = opt_field->place] (LLVMValueRef slot) {
+		const bool descriptor = use == AddressUse::StorageBorrow && growable::supported(ei_field.types.front());
+		const auto bufferAt   = [this, type = opt_field->type, place = opt_field->place, descriptor] (LLVMValueRef slot) {
+			if (descriptor)
+				return type.nullable() ? nullable::payloadAddress(ir_builder, mf_functions.valueTypes.slotType(type.element()), slot) : slot;
 			if (type.nullable() && place == StoragePlace::Slot)
 				return nullable::payloadAddress(ir_builder, mf_functions.valueTypes.slotType(type.element()), slot);
 			return place == StoragePlace::Embedded ? mf_functions.valueTypes.arrayData(ir_builder, type, slot) : slot;
@@ -145,6 +154,26 @@ LLVMValueRef FunctionLowering::tryIndexAddress (const cloth::IndexExpression &in
 	const cloth::ExpressionInfo  &ei_index = ef_facts.at(&index);
 	if (!ei_index.fallsThrough || ei_index.indexed || !isBuiltinOperation(ei_index)) return nullptr;
 	const cloth::ResolvedType &rt_array = ef_facts.at(index.array.get()).types.front();
+	if (growable::supported(rt_array) && use == AddressUse::StorageBorrow && owner) {
+		const LLVMValueRef slot = tryArrayAddress(*index.array, use, owner);
+		if (!slot) return nullptr;
+		checkOwner(*owner);
+		const LLVMValueRef       descriptor = LLVMBuildLoad2(ir_builder, mf_functions.valueTypes.localType(rt_array), slot, "");
+		const growable::Elements elements   = growable::elements(ir_builder, descriptor);
+		const LLVMModuleRef      module     = mf_functions.module;
+		const LLVMContextRef     context    = LLVMGetModuleContext(module);
+		const LLVMValueRef key = LLVMBuildPtrToInt(ir_builder, elements.data, LLVMIntPtrTypeInContext(context, LLVMGetModuleDataLayout(module)), "");
+		const LLVMValueRef generation = callRuntime(ir_builder, module, "cloth_rt_array_borrow", LLVMInt64TypeInContext(context), { key });
+		const LLVMValueRef guard[]    = { key, generation };
+		owner->arrayBorrow            = packResults(ir_builder, guard);
+		// The subscript can run user code. Validate the captured buffer before forming a cell address in it.
+		const LLVMValueRef coordinate = lowerExpression(*index.index);
+		if (!coordinate) return nullptr;
+		checkOwner(*owner);
+		const bool   unsignedIndex = ef_facts.at(index.index.get()).types.front().unsignedInteger();
+		LLVMValueRef offset        = sl_scalars.checkedArrayIndex(coordinate, unsignedIndex, elements.length);
+		return LLVMBuildGEP2(ir_builder, mf_functions.valueTypes.slotType(rt_array.element()), elements.data, &offset, 1, "");
+	}
 	if (growable::supported(rt_array) && use == AddressUse::Write && reload) {
 		const auto root = writableArray(*index.array);
 		if (!root) return nullptr;
@@ -254,7 +283,7 @@ std::optional<LoweredValue> FunctionLowering::lowerField (const cloth::FieldAcce
 	}
 	if (const LoweredValue *lv_root = rootField ? &*rootField : namedLocal(*e_root)) {
 		object = lv_root->owner;
-		if (object.permission) checkOwner(object);
+		if (object.guarded()) checkOwner(object);
 		if (addressUse && !permitsSlot(lv_root->storage, *addressUse)) return std::nullopt;
 		vs_storage = lv_root->storage;
 		ir_operand = lv_root->operand;
@@ -308,10 +337,15 @@ void FunctionLowering::checkOwner (ObjectAccess owner) const {
 	} else if (owner.handle) {
 		std::ignore = objectData(owner);
 	}
+	if (owner.arrayBorrow && !LLVMIsNull(owner.arrayBorrow)) {
+		const LLVMModuleRef module = mf_functions.module;
+		callRuntime(ir_builder, module, "cloth_rt_array_check_borrow", LLVMVoidTypeInContext(LLVMGetModuleContext(module)),
+		            { LLVMBuildExtractValue(ir_builder, owner.arrayBorrow, 0, ""), LLVMBuildExtractValue(ir_builder, owner.arrayBorrow, 1, "") });
+	}
 }
 
 void FunctionLowering::validateWrite (const ObjectAccess &owner) const {
-	if (owner.permission || rc_write.atAccess) checkOwner(owner);
+	if (owner.guarded() || rc_write.atAccess) checkOwner(owner);
 }
 
 LoweredValue FunctionLowering::objectField (const cloth::Symbol &field, const ObjectAccess &access, const cloth::ResolvedType *receiver) const {
@@ -348,35 +382,58 @@ LLVMValueRef FunctionLowering::storageAddress (const cloth::Expression &source) 
 		lowerExpression(source);
 		return nullptr;
 	}
-	if (dynamic_cast<const cloth::UnaryExpression *>(&source)) {
-		const auto slot = dereferenceSlot(source);
-		return slot ? slot->borrow : nullptr;
-	}
 	const auto address = [&] (const LoweredValue &slot) {
 		if (slot.borrow) {
 			checkOwner(slot.owner);
 			return slot.borrow;
 		}
-		return mf_functions.program.borrowsObjectFields ? storeInEntrySlot(packStructReceiver(slot.operand, slot.owner)) : slot.operand;
+		if (!mf_functions.program.borrowsObjectFields && !mf_functions.program.borrowsArrayElements) return slot.operand;
+		LLVMValueRef descriptor = packStructReceiver(slot.operand, slot.owner);
+		if (mf_functions.program.borrowsArrayElements) {
+			const LLVMValueRef fields[] = { descriptor,
+				                        slot.owner.arrayBorrow ? slot.owner.arrayBorrow : LLVMConstNull(arrayBorrowType(mf_functions.module)) };
+			descriptor                  = packResults(ir_builder, fields);
+		}
+		return storeInEntrySlot(descriptor);
 	};
+	if (dynamic_cast<const cloth::UnaryExpression *>(&source)) {
+		const auto slot = dereferenceSlot(source);
+		return slot ? address(*slot) : nullptr;
+	}
 	if (const auto *local = namedLocal(source)) return address(*local);
-	if (const auto *field = dynamic_cast<const cloth::FieldAccessExpression *>(&source)) {
-		if (const auto slot = lowerField(*field, AddressUse::Read)) return address(*slot);
+	if (const auto *index = dynamic_cast<const cloth::IndexExpression *>(&source)) {
+		ObjectAccess owner;
+		if (const LLVMValueRef cell = tryIndexAddress(*index, AddressUse::StorageBorrow, &owner))
+			return address({ .operand = cell, .type = info.types.front(), .storage = ValueStorage::MutableSlot, .owner = owner });
+	} else if (const auto *field = dynamic_cast<const cloth::FieldAccessExpression *>(&source)) {
+		if (const auto slot = lowerField(*field, AddressUse::StorageBorrow)) return address(*slot);
 	} else if (isStoredField(info.symbol)) {
 		return address(selfField(*info.symbol));
 	}
-	throw cde::ClothDiagnostic(Code::UnsupportedLowering, "Borrow requires a stored field or binding",
+	throw cde::ClothDiagnostic(Code::UnsupportedLowering, "Borrow requires a stored binding, field, or array element",
 	                           { { .span = source.getSpan(), .text = "borrow here" } });
 }
 
 LoweredValue FunctionLowering::borrowedSlot (LLVMValueRef borrow, const cloth::ResolvedType &type, bool writable) const {
 	LoweredValue slot{ .operand = borrow, .type = type, .storage = writable ? ValueStorage::MutableSlot : ValueStorage::ReadOnlySlot, .borrow = borrow };
-	if (mf_functions.program.borrowsObjectFields) {
-		const LLVMValueRef descriptor = LLVMBuildLoad2(ir_builder, structReceiverType(LLVMGetModuleContext(mf_functions.module)), borrow, "");
+	if (mf_functions.program.borrowsObjectFields || mf_functions.program.borrowsArrayElements) {
+		const LLVMModuleRef  module     = mf_functions.module;
+		const LLVMContextRef context    = LLVMGetModuleContext(module);
+		LLVMTypeRef          recordType = structReceiverType(context);
+		if (mf_functions.program.borrowsArrayElements) {
+			LLVMTypeRef fields[] = { recordType, arrayBorrowType(module) };
+			recordType           = LLVMStructTypeInContext(context, fields, 2, false);
+		}
+		LLVMValueRef descriptor = LLVMBuildLoad2(ir_builder, recordType, borrow, "");
+		if (mf_functions.program.borrowsArrayElements) {
+			slot.owner.arrayBorrow = LLVMBuildExtractValue(ir_builder, descriptor, 1, "");
+			descriptor             = LLVMBuildExtractValue(ir_builder, descriptor, 0, "");
+		}
 		slot.operand                  = LLVMBuildExtractValue(ir_builder, descriptor, 0, "");
-		slot.owner                    = { .handle     = LLVMBuildExtractValue(ir_builder, descriptor, 1, ""),
-			                          .permission = LLVMBuildExtractValue(ir_builder, descriptor, 2, "") };
-		checkOwner(slot.owner);
+		if (mf_functions.program.borrowsObjectFields) {
+			slot.owner.handle     = LLVMBuildExtractValue(ir_builder, descriptor, 1, "");
+			slot.owner.permission = LLVMBuildExtractValue(ir_builder, descriptor, 2, "");
+		}
 	}
 	return slot;
 }
@@ -423,7 +480,9 @@ LLVMValueRef FunctionLowering::storeInEntrySlot (LLVMValueRef value) const {
 
 const LoweredValue &FunctionLowering::bindReference (const cloth::Token &name, LLVMValueRef address, bool writable) {
 	m_locals.erase(&name);
-	return m_locals.emplace(&name, borrowedSlot(address, bf_body.localTypes.at(&name), writable)).first->second;
+	const LoweredValue &slot = m_locals.emplace(&name, borrowedSlot(address, bf_body.localTypes.at(&name), writable)).first->second;
+	checkOwner(slot.owner);
+	return slot;
 }
 
 const LoweredValue &FunctionLowering::bindLocal (const cloth::Token &name, const cloth::ResolvedType &type, LLVMValueRef value, bool isMutable) {

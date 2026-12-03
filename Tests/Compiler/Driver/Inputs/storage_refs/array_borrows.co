@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using helpers: bump;
+using read_only_pointer_helpers: read, put, readNullable;
+
+typedef<struct> Cell { pub int value; }
+typedef<struct> Group { pub int[]? items; }
+typedef<class> Bucket(pub def<int[]> items, bool ready) {
+    pub Bucket(int[] items) : (items, true) {}
+}
+
+fn<int> next(int& calls) { calls++; return 1; }
+fn<int> grow(Bucket bucket) { bucket.items.reserve(256); return 0; }
+fn destroy(Bucket bucket) { bucket::delete; }
+fn set(int& target, int value) { target = value; }
+fn clearCopy(int[] copy) { copy.clear(); }
+
+pub fn<int> main(string[] args) {
+    int[] items = [7, 40, 9];
+    items.reserve(8);
+    int calls = 0;
+    int* p = &items[next(calls)];
+    int& cell = items[1];
+    Bucket bucket := Bucket::new(items);
+    Cell[] rows = [{1}, {2}];
+    int& field = rows[0].value;
+
+    if (args::size != 0) {
+        string mode := args[0];
+        if (mode == "reserve") { items.reserve(256); return read(p); }
+        if (mode == "append") { int[] full = [3]; def old := &full[0]; full.append(4); return *old; }
+        if (mode == "remove") { items.removeAt(0); cell = 8; return items[1]; }
+        if (mode == "insert") { items.insert(0, 6); return *p; }
+        if (mode == "clear") { items.clear(); items.append(2); return cell; }
+        if (mode == "replace") { items = [6, 9]; def fresh := &items[1]; *fresh = 3; return *p; }
+        if (mode == "later") { set(bucket.items[1], grow(bucket)); return 4; }
+        if (mode == "rhs") { def at := &bucket.items[1]; *at = grow(bucket); return 5; }
+        if (mode == "compound") { int& at = bucket.items[1]; at += grow(bucket); return 6; }
+        if (mode == "index") { def at := &bucket.items[grow(bucket)]; return *at; }
+        if (mode == "field") { rows.removeAt(0); return field; }
+        if (mode == "bounds") { return read(&items[-1]); }
+        if (mode == "owner") { def at := &bucket.items[1]; destroy(bucket); return *at; }
+    }
+
+    clearCopy(items);
+    items.reserve(8);
+    items.append(10);
+    items[1] = 39;
+    bump(cell);
+    put(&p, *p + 2);
+    if (calls != 1 || read(p) != 42 || items[1] != 42 || bucket.items[1] != 40) return 1;
+    items.removeAt(0);
+    p = &items[0];
+    field = 42;
+    int[] fixed := [42];
+    int?[] optional = [null];
+    int?& nullable = optional[0];
+    nullable = 42;
+    if (rows[0].value != 42 || read(&fixed[0]) != 42 || readNullable(&optional[0]) != 42) return 2;
+    Group group = {[8]};
+    if (group.items == null) return 3;
+    set(group.items[0], 42);
+    if (read(&group.items[0]) != 42) return 4;
+    Bucket[] buckets = [bucket];
+    Bucket replacement := Bucket::new([3]);
+    Bucket& selected = buckets[0];
+    selected = replacement;
+    if (!(buckets[0] === replacement)) return 5;
+    return *p;
+}

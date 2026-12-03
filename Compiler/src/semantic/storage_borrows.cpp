@@ -33,6 +33,7 @@ void BodyChecker::noteBorrowedName (const Expression &source) {
 void BodyChecker::recordBorrow (const AddressableStorage &storage, bool writable) {
 	if (!record) return;
 	analyzer.program.borrowsObjectFields |= storage.objectField;
+	analyzer.program.borrowsArrayElements |= storage.arrayElement;
 	if (!storage.writable && storage.backingLocal) bf_facts.referencedLocals.insert(storage.backingLocal);
 	const auto &type = storage.type;
 	if (writable && storage.root && ((type.nullable() ? type.element() : type).classReference() || type.pointerDepth()))
@@ -41,7 +42,7 @@ void BodyChecker::recordBorrow (const AddressableStorage &storage, bool writable
 
 void BodyChecker::fieldStorage (ExpressionInfo &field, const AddressableStorage *base, bool implicit) const {
 	const auto &type = field.types.front();
-	if (!type.addressableScalar() && !(type.suffixes.empty() && asStruct(type.declaration))) return;
+	if (!type.addressableScalar() && !type.borrowableArray() && !(type.suffixes.empty() && asStruct(type.declaration))) return;
 	const bool structField = std::holds_alternative<const StructFieldDeclaration *>(field.symbol->declaration);
 	if (!structField && !field.symbol->classFieldIndex) return;
 	// A struct projection needs an actual inline slot. A getter result and a narrowed nullable struct have no stable subobject to lend.
@@ -54,7 +55,8 @@ void BodyChecker::fieldStorage (ExpressionInfo &field, const AddressableStorage 
 		                                 .region       = parent ? parent->region : StorageRegion{ .depth = scopes.size() },
 		                                 .writable     = !protectedSelf && (!parent || parent->writable),
 		                                 .backingLocal = parent ? parent->backingLocal : nullptr,
-		                                 .objectField  = !parent || parent->objectField };
+		                                 .objectField  = !parent || parent->objectField,
+		                                 .arrayElement = parent && parent->arrayElement };
 }
 
 const Binding *BodyChecker::storageBinding (const Token *root) const {
