@@ -621,6 +621,26 @@ fn<typeinfo> shadow(Fields Outer) = Outer.Leaf::type;
 	expectError("typedef<enum> E { A; }\nfn f() { E.missing::type; }", Code::InvalidEnumMember);
 }
 
+TEST (SemanticValues, NamedArrayReceiversKeepQualifiedLookupAndExtentDiagnostics) {
+	const CheckedProgram program = checkSource(R"(typedef<class> Outer { pub typedef<struct> Row {} }
+typedef<struct> Fields { pub int[3][4] Row; }
+fn<typeinfo> nested() = Outer.Row[2][3]::type::element;
+fn<typeinfo> shadow(Fields Outer) = Outer.Row[2]::type;
+)");
+	const auto          &nested  = returned(program, "nested").representedType;
+	const auto          &shadow  = returned(program, "shadow").representedType;
+	if (!nested || !shadow) {
+		FAIL() << "Expected type metadata for both qualified receivers";
+	}
+	EXPECT_EQ(nested->arrayExtent(), 3u);
+	EXPECT_EQ(nested->element().declaration, &program.units.front()->getGlobals().at("Outer").front().members.at("Row").front());
+	EXPECT_EQ(shadow->spelling(), "int[4]");
+
+	const std::string row = "typedef<struct> Row {}\n";
+	expectError(row + "fn f(int Row) { Row[2]::type; }", Code::InvalidIndex);
+	expectError(row + "fn f() { Row[18446744073709551616]::type; }", Code::InvalidArray);
+}
+
 TEST (SemanticValues, TopLevelStateQualifiesTheSameTypeInSignaturesMetadataAndTests) {
 	const CheckedProgram   cp_program = checkSource(R"(fn<Ready.Data> echo(Ready.Data data) = data;
 fn<typeinfo> metadata() = Ready.Data::type;

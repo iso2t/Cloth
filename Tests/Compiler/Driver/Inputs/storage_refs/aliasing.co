@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using helpers: bump;
+
+fn<int> increment(int& n) { n++; return n; }
+fn<int> observe(int& left, int& right) { left += 3; return right; }
+fn<int> order(int first, int& slot, int second) = first * 100 + second * 10 + slot;
+fn<int> pick(int n) = n;
+fn<int> pick(int& n) = n + 10;
+
+fn flip(bool& value) { value = !value; }
+fn mark(char& value) { value = 'R'; }
+
+pub fn<int> main() {
+    int<12> small = 5;
+    def narrow := &small;
+    def sum = *narrow + 1;
+    *narrow = 1 + sum;
+    if (*narrow != 7 || 7 != *narrow) return 5;
+    bool selected = false;
+    char flag = 'x';
+    flip(selected);
+    mark(flag);
+    if (!selected || flag != 'R') return 6;
+    int count = 0;
+    if (order(second = increment(count), slot = count, first = increment(count)) != 212) return 1;
+    int& alias = count;
+    def saved = alias;
+    if (observe(alias, count) != 5 || saved != 2) return 2;
+    int other = 6;
+    def p = &count;
+    int** pp := &p;
+    *pp = &other;
+    bump(*p);
+    def fixed := &other;
+    *fixed += 2;
+    if (*p ** 2 != 81 || other != 9 || count != 5) return 3;
+    int*& pointerAlias = p;
+    pointerAlias = &count;
+    **pp = *fixed;
+    int frozen := 8;
+    return if (count == 9 && pick(7) == 7 && pick(frozen) == 8) 42 else 4;
+}

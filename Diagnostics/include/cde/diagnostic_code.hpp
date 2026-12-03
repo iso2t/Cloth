@@ -201,6 +201,8 @@ enum class DiagnosticCode : std::uint16_t {
 	InvalidBindingConstraint         = 3143,
 	BindingConstraintViolation       = 3144,
 	InvalidCBinding                  = 3145,
+	InvalidStorageReference          = 3146,
+	PointerLifetime                  = 3147,
 
 	UnsupportedTarget      = 4000,
 	ToolchainOptions       = 4001,

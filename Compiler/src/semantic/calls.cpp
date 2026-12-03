@@ -356,6 +356,14 @@ bool usesBooleanArgumentConversion (const ResolvedType &parameter, const Resolve
 }
 
 bool BodyChecker::checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual) {
+	if (parameter.reference()) {
+		const ExpressionInfo actual = scalarInfo(argument);
+		if (!actual.fallsThrough) return false;
+		if (!actual.writableDepth || actual.types.front() != parameter.element())
+			fail(Code::InvalidStorageReference, argument.getSpan(),
+			     "Reference argument requires writable, unconstrained storage of exactly " + parameter.element().spelling());
+		return true;
+	}
 	const auto actual = scalar(argument, contextual ? &parameter : nullptr, FloatContext{ .contextual = contextual });
 	if (!actual) return false;
 	const TokenSpan span = argument.getSpan();
@@ -494,6 +502,8 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 		v_probes.push_back(std::move(ap_probe));
 	}
 	std::vector<Match>  matches, v_booleanConversions;
+	std::optional<std::size_t>  rejectedReference;
+	const ParameterDeclaration *referenceParameter     = nullptr;
 	std::size_t         st_ordinaryConversions = 0;
 	const Symbol       *inaccessible = nullptr, *sym_privateConversion = nullptr;
 	const std::function fn_addMatch = [&] (Match &match, const Symbol *hidden) {
@@ -559,6 +569,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 			     .operatorWidth       = candidate.operatorWidth,
 			     .rank                = MatchRank::Exact,
 			     .resultUsesDefault   = resultUsesDefault };
+		bool  eligible = true;
 		for (std::size_t i = 0; i < arguments.size(); ++i) {
 			ResolvedType parameter = analyzer.substitute(info.parameters[match.placement.destinations[i]], substitutions);
 			if (candidate.numericLiteralContext && analyzer.program.isNumber(parameter) &&
@@ -566,6 +577,14 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 				parameter = *candidate.numericLiteralContext;
 			match.parameters.push_back(parameter);
 			const std::optional<ExpressionInfo> &opt_result = v_probes[i].result;
+			if (parameter.reference()) {
+				if (opt_result && opt_result->fallsThrough && opt_result->writableDepth && opt_result->types.front() == parameter.element())
+					continue;
+				rejectedReference  = i;
+				referenceParameter = &callable(symbol)->parameters[match.placement.destinations[i]];
+				eligible           = false;
+				break;
+			}
 			if (opt_result && opt_result->fallsThrough) {
 				const ResolvedType &rt_actual = opt_result->types.front();
 				if (rt_actual == parameter) continue;
@@ -581,6 +600,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 			}
 			match.rank = MatchRank::Contextual;
 		}
+		if (!eligible) continue;
 		const Symbol *sym_private = nullptr;
 		if (!analyzer.accessible(candidate, context))
 			sym_private = &symbol;
@@ -601,6 +621,10 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 	}
 	if (matches.empty()) {
 		if (sym_privateConversion) analyzer.requireAccess(*sym_privateConversion, context, span);
+		if (rejectedReference)
+			fail(Code::InvalidStorageReference, arguments[*rejectedReference].getSpan(),
+			     "Reference argument requires writable, unconstrained storage matching " + referenceParameter->type.getSpelling(),
+			     &referenceParameter->name);
 		if (!b_inferred && opt_boundFailure) throw *opt_boundFailure;
 		if (resultFailure && (!b_inferred || !expected)) throw *resultFailure;
 		fail(Code::NoMatchingCall, span, "No overload of '" + spelling + "' accepts these arguments", &group.front().symbol->name);
@@ -612,6 +636,18 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 		std::erase_if(matches, [st_omitted] (const Match &match) { return match.omittedCount() != st_omitted; });
 	}
 	if (matches.size() != 1) {
+		if (std::ranges::any_of(matches, [] (const Match &match) { return std::ranges::any_of(match.parameters, &ResolvedType::reference); })) {
+			std::vector<cde::SourceLabel> labels{ { .span = span, .text = "ambiguous call" } };
+			for (const Match &match : matches) {
+				std::string signature = spelling + "(";
+				for (const auto &parameter : analyzer.declarations.at(match.contract).parameters) {
+					if (signature.back() != '(') signature += ", ";
+					signature += parameter.spelling();
+				}
+				labels.push_back({ .span = match.contract->name.getSpan(), .text = signature + ")" });
+			}
+			throw cde::ClothDiagnostic(Code::AmbiguousCall, "Ambiguous call to '" + spelling + "'", std::move(labels));
+		}
 		fail(Code::AmbiguousCall, span, "Ambiguous call to '" + spelling + "'", &matches.front().symbol->name);
 	}
 	Match &best = matches.front();

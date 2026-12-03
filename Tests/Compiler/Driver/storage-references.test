@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: x86 && (linux || win32)
+
+# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/references.co" --emit object -o "%t.ref.o"
+# RUN: %cc "%t.ref.o" %runtime -o "%t.ref.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 3 "%t.ref.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/pointers.co" --emit object -o "%t.ptr.o"
+# RUN: %cc "%t.ptr.o" %runtime -o "%t.ptr.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 16 "%t.ptr.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/aliasing.co" --emit object -o "%t.alias.o"
+# RUN: %cc "%t.alias.o" %runtime -o "%t.alias.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.alias.exe"
+
+# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/pointers.co" --target-bits 32 --emit llvm-ir -o "%t.32.ll"
+# RUN: %filecheck "%s" --input-file "%t.32.ll"
+# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/pointers.co" --target-bits 64 --emit llvm-ir -o "%t.64.ll"
+# RUN: %filecheck "%s" --input-file "%t.64.ll"
+# CHECK: alloca ptr
+# CHECK: load ptr, ptr
+# CHECK: define internal void @cloth.bump(ptr
+
+# RUN: %expect_exit --empty-stdout 1 %cloth --kind library --module-name Helpers --src "%S/Inputs/storage_refs/helpers.co" --emit object -o "%t.lib.o" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=ABI --input-file "%t.err"
+# ABI: [C4030] Error: A native library export requires

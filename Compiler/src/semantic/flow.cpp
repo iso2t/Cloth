@@ -379,6 +379,8 @@ bool BodyChecker::loop (const LoopStatement &node) {
 		std::optional<ResolvedType> annotation;
 		if (fs_for->binding.type) {
 			annotation = bodyType(*fs_for->binding.type);
+			if (annotation->reference() || annotation->pointer())
+				fail(Code::InvalidStorageReference, fs_for->binding.getSpan(), "Iteration binds an element value");
 			if (*annotation == ResolvedType(KVoid))
 				fail(Code::InvalidForLoop, fs_for->binding.getSpan(), "An iteration binding requires a value type");
 		}

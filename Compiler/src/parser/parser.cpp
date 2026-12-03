@@ -437,7 +437,8 @@ StatementPtr Parser::parseStatement (bool allowWhileTrailer, bool singleValue) {
 		}
 		const bool                             b_fieldTarget = hasFieldTarget(*ep_expression);
 		std::shared_ptr<const IndexExpression> iep_index     = std::dynamic_pointer_cast<const IndexExpression>(ep_expression);
-		if (!b_fieldTarget && !iep_index) {
+		const bool                             dereference   = isDereference(*ep_expression);
+		if (!b_fieldTarget && !iep_index && !dereference) {
 			throw cde::SyntaxErrors::expected("an indexed array assignment target", t_operator);
 		}
 		advance();
@@ -447,6 +448,7 @@ StatementPtr Parser::parseStatement (bool allowWhileTrailer, bool singleValue) {
 		} else if (!UPDATE_OPERATORS.contains(s_operator)) {
 			ep_value = p_expressionParser.parseExpression(0, /*stopAtAssignment=*/false, /*stopAtRange=*/false, allowWhileTrailer);
 		}
+		if (dereference) return std::make_shared<DereferenceWriteStatement>(std::move(ep_expression), t_operator, std::move(ep_value));
 		if (b_fieldTarget) {
 			return std::make_shared<FieldWriteStatement>(std::move(ep_expression), t_operator, std::move(ep_value));
 		}
@@ -548,18 +550,18 @@ ExpressionPtr Parser::parseResults (ExpressionPtr first, const std::optional<Tok
 	return std::make_shared<ResultListExpression>(std::move(v_values), ts_span);
 }
 
-std::vector<TypeReference> Parser::parseTypeList () {
+std::vector<TypeReference> Parser::parseTypeList (bool storageTypes) {
 	if (!at(OLess)) {
 		return {};
 	}
-	return p_delimitedParser.angles([this] () -> std::vector<TypeReference> {
-		std::vector<TypeReference> v_types;
-		v_types.push_back(p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true));
+	return p_delimitedParser.angles([this, storageTypes] {
+		const auto                 parseType = [&] { return storageTypes ? p_typeParser.parseStorageType() : p_typeParser.parse(false, true); };
+		std::vector<TypeReference> types{ parseType() };
 		while (at(OComma)) {
 			advance();
-			v_types.push_back(p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true));
+			types.push_back(parseType());
 		}
-		return v_types;
+		return types;
 	});
 }
 

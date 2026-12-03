@@ -427,6 +427,11 @@ ResolvedType Analyzer::resolveType (const TypeReference &reference, const Symbol
 			rt_type.suffixes.emplace_back(NullableSuffix{});
 		}
 	}
+	if (reference.getPointerDepth() || reference.isReference()) {
+		if (!rt_type.addressableScalar()) fail(Code::InvalidStorageReference, ts_span, "A storage address requires a non-null scalar target type");
+		rt_type.suffixes.insert(rt_type.suffixes.end(), reference.getPointerDepth(), PointerSuffix{});
+		if (reference.isReference()) rt_type.suffixes.emplace_back(ReferenceSuffix{});
+	}
 	if (rt_type.name == toString(KVoid) && !rt_type.suffixes.empty()) {
 		if (reference.hasNullability())
 			fail(Code::InvalidNullableType, ts_span, std::format("{} has no value and cannot be nullable", toString(KVoid)));
@@ -833,9 +838,20 @@ void Analyzer::resolveDeclaration (const Symbol &symbol) {
 			if (!s_names.insert(param.name.getNameKey()).second) {
 				fail(Code::DuplicateBinding, param.name.getSpan(), "Duplicate parameter '" + param.name.getLexeme() + "'");
 			}
-			info.parameters.push_back(valueType(param.type));
+			ResolvedType type = valueType(param.type);
+			if (type.pointer()) fail(Code::PointerLifetime, param.type.getSpan(), "Pointer values are local to their function");
+			if (type.reference()) {
+				const FunctionBody *body = cs->executableBody();
+				if (symbol.kind != SymbolKind::Function || !type.element().addressableScalar() || !param.isMutable() || param.isOptional() ||
+				    !body || std::holds_alternative<CInteropBody>(body->value) || std::holds_alternative<IntrinsicBody>(body->value))
+					fail(Code::InvalidStorageReference, param.type.getSpan(),
+					     "A writable scalar reference requires an ordinary Cloth function parameter");
+			}
+			info.parameters.push_back(std::move(type));
 		}
 		for (const TypeReference &ref : cs->returnTypes) {
+			if (ref.getPointerDepth() || ref.isReference())
+				fail(Code::PointerLifetime, ref.getSpan(), "A function cannot return a local pointer or reference");
 			ResolvedType rt = type(ref, symbol);
 			if (rt.name != toString(KVoid)) {
 				info.returns.push_back(std::move(rt));
@@ -1066,7 +1082,11 @@ void Analyzer::checkDeclaredBounds (const TypeParameterDeclaration &parameter, c
 			if (typeBoundCount != 1) fail(Code::InvalidGenericBound, tp_bound.getSpan(), "int<_> must be the only type bound", &parameter.name);
 		} else if (const ConstructorBound *cb_bound = std::get_if<ConstructorBound>(&tp_bound.value)) {
 			ResultTypes v_signature;
-			for (const ParameterDeclaration &pd_argument : cb_bound->declaration.parameters) v_signature.push_back(type(pd_argument.type, symbol));
+			for (const ParameterDeclaration &pd_argument : cb_bound->declaration.parameters) {
+				if (pd_argument.type.isReference() || pd_argument.type.getPointerDepth())
+					fail(Code::InvalidStorageReference, pd_argument.type.getSpan(), "A constructor bound requires value parameters");
+				v_signature.push_back(type(pd_argument.type, symbol));
+			}
 			const Token                                       &t_keyword   = cb_bound->declaration.keyword;
 			const std::pair<ConstructorBounds::iterator, bool> it_previous = m_constructors.emplace(std::move(v_signature), &t_keyword);
 			if (!it_previous.second) fail(Code::InvalidGenericBound, tp_bound.getSpan(), "Duplicate constructor bound", it_previous.first->second);

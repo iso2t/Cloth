@@ -117,6 +117,11 @@ struct UnaryExpression : Expression {
 	}
 };
 
+inline bool isDereference (const Expression &expression) {
+	const auto *unary = dynamic_cast<const UnaryExpression *>(&expression);
+	return unary && unary->op.getOperator() == OMul;
+}
+
 struct BinaryExpression : Expression {
 	ExpressionPtr left;
 	Token         op;

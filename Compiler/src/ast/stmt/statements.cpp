@@ -19,7 +19,7 @@ ElementAssignmentStatement::ElementAssignmentStatement (std::shared_ptr<const In
         compound(compoundExpression(this->target, op, this->value)) {
 }
 
-FieldWriteStatement::FieldWriteStatement (ExpressionPtr target, const Token &op, ExpressionPtr value) :
+StorageWriteStatement::StorageWriteStatement (ExpressionPtr target, const Token &op, ExpressionPtr value) :
         target(std::move(target)),
         op(op),
         value(std::move(value)),
@@ -37,7 +37,7 @@ std::pair<ExpressionPtr, ExpressionPtr> updateOperands (const Statement &stateme
 	if (const auto *us_update = dynamic_cast<const UpdateStatement *>(&statement)) {
 		return { us_update->target, nullptr };
 	}
-	if (const auto *fws_write = dynamic_cast<const FieldWriteStatement *>(&statement)) {
+	if (const auto *fws_write = dynamic_cast<const StorageWriteStatement *>(&statement)) {
 		return { fws_write->target, fws_write->value };
 	}
 	if (const auto *eas_assignment = dynamic_cast<const ElementAssignmentStatement *>(&statement)) {

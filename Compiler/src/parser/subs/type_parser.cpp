@@ -225,7 +225,7 @@ bool TypeParser::startsNamedTypeReceiver () const {
 	std::optional<int> opt_end;
 	if (at(OLess, i_offset)) {
 		opt_end = applicationEnd(i_offset);
-	} else if (at(OQuestion, i_offset) || (at(OBracketOpen, i_offset) && at(OBracketClose, i_offset + 1))) {
+	} else if (at(OQuestion, i_offset) || at(OBracketOpen, i_offset)) {
 		opt_end = suffixEnd(i_offset);
 	}
 	return opt_end && at(OColonColon, *opt_end);
@@ -254,10 +254,14 @@ std::optional<int> TypeParser::typedTargetEnd (const int start) const {
 	}
 	const int                i_end      = t_name.getType() == TokenType::Identifier ? nameEnd(i_name) : i_name + 1;
 	const std::optional<int> opt_target = at(OLess, i_end) ? applicationEnd(i_end) : suffixEnd(i_end);
-	if (!opt_target || !Parser::isReceivingTarget(p_parser.peek(*opt_target))) {
+	if (!opt_target) return std::nullopt;
+	int target = *opt_target;
+	while (at(OMul, target) || at(OMulMul, target)) ++target;
+	if (at(OAmpersand, target)) ++target;
+	if (!Parser::isReceivingTarget(p_parser.peek(target))) {
 		return std::nullopt;
 	}
-	return *opt_target + 1;
+	return target + 1;
 }
 
 int TypeParser::nameEnd (const int start) const {
@@ -271,6 +275,16 @@ int TypeParser::nameEnd (const int start) const {
 bool TypeParser::typeCanEndAt (const int offset) const {
 	const TokenType tt_type = p_parser.peek(offset).getType();
 	return tt_type == TokenType::Operator || tt_type == TokenType::EndOfFile || p_parser.atKeyword(KIs, offset);
+}
+
+TypeReference TypeParser::parseStorageType () {
+	TypeReference type     = parse(false, true);
+	unsigned      pointers = 0;
+	while (at(OMul) || at(OMulMul)) pointers += p_parser.advance().getOperator() == OMulMul ? 2 : 1;
+	const bool reference = at(OAmpersand);
+	if (reference) p_parser.advance();
+	if (pointers || reference) type.finishStorageType(pointers, reference, p_parser.previous().getSpan());
+	return type;
 }
 
 TypeReference TypeParser::parse (bool inCast, bool allowArrays) {

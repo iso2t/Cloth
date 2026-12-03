@@ -75,6 +75,8 @@ std::strong_ordering ArraySuffix::operator<=>(const ArraySuffix &other) const {
 }
 
 std::string suffixSpelling (const TypeSuffix &suffix) {
+	if (std::holds_alternative<PointerSuffix>(suffix)) return std::string(toString(OMul));
+	if (std::holds_alternative<ReferenceSuffix>(suffix)) return std::string(toString(OAmpersand));
 	if (std::holds_alternative<NullableSuffix>(suffix)) return std::string(toString(OQuestion));
 	const auto &extent = std::get<ArraySuffix>(suffix).extent;
 	std::string spelling(toString(OBracketOpen));
@@ -135,6 +137,10 @@ bool ResolvedType::nullable () const {
 
 bool ResolvedType::array () const {
 	return !suffixes.empty() && std::holds_alternative<ArraySuffix>(suffixes.back());
+}
+
+bool ResolvedType::addressableScalar () const {
+	return !parameter && (integer() || floating() || *this == ResolvedType(KBoolean) || *this == ResolvedType(KCharacter));
 }
 
 bool ResolvedType::byteBuffer () const {
@@ -246,12 +252,11 @@ std::string ResolvedType::spelling () const {
 		auto extent = type.suffixes.rbegin();
 		for (const TypeSuffix &suffix : type.suffixes) {
 			if (b_truncated) return;
-			if (std::holds_alternative<NullableSuffix>(suffix)) {
-				append(toString(OQuestion));
-			} else {
-				while (std::holds_alternative<NullableSuffix>(*extent)) ++extent;
+			if (std::holds_alternative<ArraySuffix>(suffix)) {
+				while (!std::holds_alternative<ArraySuffix>(*extent)) ++extent;
 				append(suffixSpelling(*extent++));
-			}
+			} else
+				append(suffixSpelling(suffix));
 		}
 	};
 	write(*this);

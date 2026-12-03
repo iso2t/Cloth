@@ -42,6 +42,39 @@ Write ``final int value`` to prevent reassignment of that parameter.
 For a type parameter or an explicit type argument, see `Generic types
 and functions <../types/Generics.rst>`_.
 
+Reference parameters
+--------------------
+
+A top-level Cloth function can take a writable scalar reference.
+Pass the variable directly. This program returns 3.
+
+.. code-block:: text
+
+   fn bump(int& n) {
+       n += 1;
+   }
+
+   pub fn<int> main() {
+       int count = 2;
+       bump(count);
+       return count;
+   }
+
+With ``int n`` as the parameter, the same caller returns 2. A reference
+argument must supply writable storage of the exact declared type. A
+local reference or a dereference can also supply it. Two reference
+arguments can designate the same local, and each write is immediately
+visible through both. Arguments are evaluated once in written order.
+
+Given overloads taking ``int`` and ``int&``, a writable integer local
+matches both and the call is ambiguous. A literal or immutable integer
+selects the value overload. Direct calls through ordinary source imports
+also support reference parameters. The compiler reports an error if
+you store such a function in a variable or export it from a native
+library. See `Local references and pointers
+<../statements/Bindings.rst#local-references-and-pointers>`_ and the
+`native examples <../../../Tests/Compiler/Driver/storage-references.test>`_.
+
 Storing a named function
 ------------------------
 

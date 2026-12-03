@@ -169,6 +169,7 @@ LLVMValueRef FunctionLowering::afterTerminatingDefault (const cloth::ExpressionI
 }
 
 LLVMValueRef FunctionLowering::lowerArgument (const cloth::Expression &argument, const cloth::ResolvedType &type) {
+	if (type.reference()) return storageAddress(argument);
 	if (bf_body.expressions.at(&argument).fallsThrough && !mf_functions.valueTypes.localType(type))
 		throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM lowering requires a supported argument type",
 		                           { { .span = argument.getSpan(), .text = "unsupported argument type" } });

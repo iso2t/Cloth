@@ -22,6 +22,7 @@ class TypeParser {
 	}
 
 	TypeReference                    parse (bool inCast = false, bool allowArrays = false);
+	TypeReference                    parseStorageType ();
 	std::optional<TypeParameterList> parseTypeParameters ();
 	TypeArgumentList                 arguments ();
 	bool                             startsCallTypeArguments (int nameOffset = 0) const;

@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+pub fn bump(int& n) {
+    n += 1;
+}
+
+pub fn bumpValue(int n) {
+    n += 1;
+}

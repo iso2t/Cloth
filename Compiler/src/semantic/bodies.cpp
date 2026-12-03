@@ -37,6 +37,14 @@
 
 namespace cloth::semantic {
 namespace {
+// The outer pointer may borrow longer-lived storage. Deeper levels describe writable pointer slots:
+// reading and writing through the same slot must agree on the lifetime it can hold.
+void checkPointerStore (const std::vector<std::size_t> &destination, const std::vector<std::size_t> &source, const TokenSpan &span) {
+	if (destination.empty() || destination.size() != source.size() || source.back() > destination.back() ||
+	    !std::equal(source.begin(), source.end() - 1, destination.begin()))
+		fail(Code::PointerLifetime, span, "The pointer target may not live long enough for this storage");
+}
+
 std::partial_ordering compareNumbers (const NumericConstant &left, const NumericConstant &right) {
 	if (const auto *integer = std::get_if<IntegerConstant>(&left)) return compareIntegers(*integer, std::get<IntegerConstant>(right)) <=> 0;
 	return std::get<double>(left) <=> std::get<double>(right);
@@ -194,7 +202,8 @@ void BodyChecker::checkConstraintWrite (const Token &write, const Token &declara
 Binding &BodyChecker::bind (const Token &name, std::optional<ResolvedType> type, const bool mutableBinding, const bool deferred) {
 	if (type && type->parameter) type = analyzer.boundShape(*type);
 	const auto [fst, snd] = scopes.back().emplace(
-	        name.getNameKey(), Binding{ .type = std::move(type), .name = &name, .mutableBinding = mutableBinding, .deferred = deferred });
+	        name.getNameKey(),
+	        Binding{ .type = std::move(type), .name = &name, .mutableBinding = mutableBinding, .deferred = deferred, .storageDepth = scopes.size() });
 	if (!snd) {
 		duplicateBinding(name, *fst->second.name);
 	}
@@ -437,8 +446,13 @@ void BodyChecker::typeBody () {
 					bf_facts.defaultEffects.insert_or_assign(&param, DefaultEffects{ .fallsThrough    = b_normal,
 					                                                                 .mayCallOrMutate = we_effects.sharedFields });
 			}
-			bind(param.name, info.parameters[i], param.isMutable());
-			receiveShape(param.name, info.parameters[i], info.parameters[i], param.name.getSpan());
+			const auto &type = info.parameters[i];
+			if (type.reference())
+				bind(param.name, type.element(), true).storageDepth = 0;
+			else {
+				bind(param.name, type, param.isMutable());
+				receiveShape(param.name, type, type, param.name.getSpan());
+			}
 		}
 		if (const auto *cd_constructor = dynamic_cast<const ConstructorDeclaration *>(signature)) {
 			rp_receiverPhase = ReceiverPhase::Delegation;
@@ -835,6 +849,7 @@ bool BodyChecker::receive (const std::vector<ReceivingTarget> &targets, const Ex
 }
 
 void BodyChecker::writable (const Expression &target) {
+	if (isDereference(target)) return;
 	if (const auto *field = dynamic_cast<const FieldAccessExpression *>(&target)) {
 		std::optional<ExpressionInfo> opt_probe;
 		if (!record) {
@@ -905,7 +920,8 @@ bool BodyChecker::writeMember (const Statement &statement, const ExpressionPtr &
 		bc_store.captured = &*opt_array;
 		bc_store.fs_flow  = fs_flow;
 	}
-	const ExpressionInfo  ei_target = bc_store.scalarInfo(*target);
+	const bool            indirect  = dynamic_cast<const DereferenceWriteStatement *>(&statement);
+	const ExpressionInfo  ei_target = bc_store.scalarInfo(*target, nullptr, {}, indirect);
 	const CapturedOperand co_target{ .node = target.get(), .value = ei_target, .previous = bc_store.captured };
 	bc_store.captured      = &co_target;
 	const bool b_continues = bc_store.writeStorage(statement, target, ei_target, op, rhs, compound);
@@ -939,9 +955,11 @@ bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr 
 	if (compound || rhs) {
 		const ResolvedType               &rt_storage = tp_target ? tp_target->type : rt;
 		const Expression                 &e_value    = compound ? *compound : *rhs;
-		const std::optional<ResolvedType> opt_value  = scalar(e_value, &rt_storage);
+		const ExpressionInfo              incoming   = scalarInfo(e_value, &rt_storage, {}, rt_storage.pointer());
+		const std::optional<ResolvedType> opt_value  = incoming.fallsThrough ? std::optional{ incoming.types.front() } : std::nullopt;
 		if (opt_value) {
 			requireStoredValue(rt_storage, *opt_value, rhs->getSpan(), b_element ? Code::InvalidArray : Code::InvalidStructField);
+			if (rt_storage.pointer()) checkPointerStore(selected.pointerRegions, incoming.pointerRegions, rhs->getSpan());
 			const ResolvedType shape = shapeOf(e_value, *opt_value);
 			const TokenSpan    span  = e_value.getSpan();
 			if (!selected.arrayShapes.empty()) refineShape(selected.arrayShapes.front(), shape, &span);
@@ -995,19 +1013,39 @@ bool BodyChecker::checkStatement (const Statement &node) {
 		}
 		if (!s->options.empty()) checkBindingConstraint(*s, annotation);
 		if (const auto *fb_block = dynamic_cast<const FunctionBlockExpression *>(s->initializer.get())) {
+			if (annotation && (annotation->reference() || annotation->pointer()))
+				fail(Code::PointerLifetime, s->getSpan(), "A local address requires an eager initializer");
 			expression(*s->initializer);
 			bindDeferred(s->name, annotation, s->isMutable, { .block = fb_block, .resultIndex = 0 }, deferredPresenceWrites(*fb_block));
 			return true;
 		}
 		if (annotation == ResolvedType(KVoid)) fail(Code::VoidType, s->type->getSpan(), "A binding requires a value type");
 		b_constraintCandidate                        = !s->options.empty();
-		const ExpressionInfo              ei_value   = scalarInfo(*s->initializer, annotation ? &*annotation : nullptr);
+		const bool alias                             = annotation && annotation->reference();
+		if (alias) {
+			if (!s->isMutable) fail(Code::InvalidStorageReference, s->name.getSpan(), "A writable reference binding uses '='");
+			annotation = annotation->element();
+		}
+		const ExpressionInfo              ei_value   = scalarInfo(*s->initializer, annotation ? &*annotation : nullptr, {}, true);
 		const std::optional<ResolvedType> opt_actual = ei_value.fallsThrough ? std::optional{ ei_value.types.front() } : std::nullopt;
 		if (annotation && opt_actual) {
+			if (alias && (!ei_value.writableDepth || *opt_actual != *annotation))
+				fail(Code::InvalidStorageReference, s->initializer->getSpan(),
+				     "A reference requires writable, unconstrained storage of exactly " + annotation->spelling());
 			require({ *opt_actual }, { *annotation }, s->initializer->getSpan());
 		}
 		if (!annotation && opt_actual) checkInferredBinding(*opt_actual, s->initializer->getSpan());
-		bind(s->name, annotation ? annotation : opt_actual, s->isMutable).constrained = !s->options.empty();
+		Binding &bound    = bind(s->name, annotation ? annotation : opt_actual, s->isMutable);
+		bound.constrained = !s->options.empty();
+		if (alias && ei_value.writableDepth) bound.storageDepth = *ei_value.writableDepth;
+		if (opt_actual && opt_actual->pointer()) {
+			bound.pointerRegions = ei_value.pointerRegions;
+			if (!alias && s->isMutable) bound.pointerRegions.back() = bound.storageDepth;
+			checkPointerStore(bound.pointerRegions, ei_value.pointerRegions, s->initializer->getSpan());
+		} else if (bound.type && bound.type->pointer()) {
+			// Later unreachable statements still reference the declared local.
+			bound.pointerRegions.assign(bound.type->suffixes.size(), bound.storageDepth);
+		}
 		if (opt_actual && !s->options.empty()) checkConstraintWrite(s->name, s->name, ei_value.numericConstant, s->initializer->getSpan());
 		if (opt_actual) receiveShape(s->name, annotation ? *annotation : *opt_actual, shapeOf(*s->initializer, *opt_actual), s->initializer->getSpan());
 		if (ei_value.representedType)
@@ -1017,6 +1055,9 @@ bool BodyChecker::checkStatement (const Statement &node) {
 		return opt_actual.has_value();
 	}
 	if (const auto *s = dynamic_cast<const BindingGroupDeclaration *>(&node)) {
+		for (const auto &type : s->types)
+			if (type.isReference() || type.getPointerDepth())
+				fail(Code::InvalidStorageReference, type.getSpan(), "Bind one storage address at a time");
 		return receive(s->targets, *s->initializer, &s->types, s->isMutable);
 	}
 	if (const auto *s = dynamic_cast<const AssignmentStatement *>(&node)) {
@@ -1035,8 +1076,10 @@ bool BodyChecker::checkStatement (const Statement &node) {
 				}
 			}
 		}
-		const ExpressionInfo ei_value = scalarInfo(*s->value, opt_type ? &*opt_type : nullptr);
+		const ExpressionInfo ei_value = scalarInfo(*s->value, opt_type ? &*opt_type : nullptr, {}, binding && opt_type && opt_type->pointer());
 		assign(s->name, ei_value.fallsThrough ? std::optional{ ei_value.types.front() } : std::nullopt, s->value.get(), 0, ei_value.representedType);
+		if (binding && opt_type && opt_type->pointer() && ei_value.fallsThrough)
+			checkPointerStore(binding->pointerRegions, ei_value.pointerRegions, s->value->getSpan());
 		return ei_value.fallsThrough;
 	}
 	if (const auto *s = dynamic_cast<const MultiAssignmentStatement *>(&node)) {
@@ -1069,7 +1112,7 @@ bool BodyChecker::checkStatement (const Statement &node) {
 	if (const auto *s = dynamic_cast<const ElementAssignmentStatement *>(&node)) {
 		return writeMember(node, s->target, s->op, s->value, s->compound);
 	}
-	if (const auto *s = dynamic_cast<const FieldWriteStatement *>(&node)) {
+	if (const auto *s = dynamic_cast<const StorageWriteStatement *>(&node)) {
 		return writeMember(node, s->target, s->op, s->value, s->compound);
 	}
 	if (const auto *s = dynamic_cast<const LoopJumpStatement *>(&node)) {

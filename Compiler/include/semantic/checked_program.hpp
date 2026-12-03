@@ -54,7 +54,15 @@ struct ArraySuffix {
 	std::strong_ordering operator<=>(const ArraySuffix &other) const;
 };
 
-using TypeSuffix = std::variant<NullableSuffix, ArraySuffix>;
+struct PointerSuffix {
+	auto operator<=>(const PointerSuffix &) const = default;
+};
+
+struct ReferenceSuffix {
+	auto operator<=>(const ReferenceSuffix &) const = default;
+};
+
+using TypeSuffix = std::variant<NullableSuffix, ArraySuffix, PointerSuffix, ReferenceSuffix>;
 std::string suffixSpelling (const TypeSuffix &suffix);
 
 struct ResolvedType {
@@ -97,6 +105,16 @@ struct ResolvedType {
 	void                                         visitApplications (const std::function<void(const ResolvedType &)> &visit) const;
 	[[nodiscard]] bool                           nullable () const;
 	[[nodiscard]] bool                           array () const;
+
+	[[nodiscard]] bool pointer () const {
+		return !suffixes.empty() && std::holds_alternative<PointerSuffix>(suffixes.back());
+	}
+
+	[[nodiscard]] bool reference () const {
+		return !suffixes.empty() && std::holds_alternative<ReferenceSuffix>(suffixes.back());
+	}
+
+	[[nodiscard]] bool                           addressableScalar () const;
 	[[nodiscard]] bool                           byteBuffer () const;
 	[[nodiscard]] std::optional<std::uint64_t>   arrayExtent () const;
 	[[nodiscard]] bool                           integer () const;
@@ -403,6 +421,9 @@ struct ExpressionInfo {
 	// Known extents for each result, independent of the declared or overload-selected type.
 	ResultTypes                               arrayShapes        = {};
 	std::vector<std::optional<ResolvedType>>  representedResults = {};
+	// Each level records how long its target must live. Smaller lexical depths outlive larger ones.
+	std::vector<std::size_t>                  pointerRegions = {};
+	std::optional<std::size_t>                writableDepth  = {};
 	[[nodiscard]] std::optional<ResolvedType> representedAt (std::size_t slot) const;
 
 	[[nodiscard]] std::optional<bool> integerTruth () const;

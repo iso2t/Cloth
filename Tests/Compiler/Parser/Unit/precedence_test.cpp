@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+#include <cstddef>
 #include <gtest/gtest.h>
 #include <string>
 #include <variant>
@@ -92,6 +93,50 @@ TEST (ParserDeclarations, RejectsBracketedLocalTypesAndMisplacedOverrideModifier
 		Lexer  l_lexer(s_source);
 		Parser p_parser(l_lexer);
 		EXPECT_THROW(p_parser.parse(), cde::SyntaxException);
+	}
+}
+
+TEST (ParserPrecedence, DistinguishesPointerLayersDereferencesAndBinaryOperators) {
+	Lexer            lexer("fn probe(int& x) { int** pp = &p; **pp = *p ** 2; a ** b; a * (*p); n -> int * scale; a && b; }");
+	Parser           parser(lexer);
+	const SourceUnit unit = parser.parse();
+	const auto      &fn   = dynamic_cast<const FunctionDeclaration &>(*unit.declarations.front());
+	EXPECT_EQ(fn.parameters.front().type.getSpelling(), "int&");
+	const auto &body = std::get<BlockBody>(fn.body.value).statements;
+	ASSERT_EQ(body.size(), 6u);
+	const auto &binding = dynamic_cast<const BindingDeclaration &>(*body[0]);
+	if (!binding.type) FAIL() << "Expected an explicit pointer type";
+	EXPECT_EQ(binding.type->getSpelling(), "int**");
+	EXPECT_EQ(dynamic_cast<const UnaryExpression &>(*binding.initializer).op.getOperator(), OAmpersand);
+	const auto &write = dynamic_cast<const DereferenceWriteStatement &>(*body[1]);
+	const auto &outer = dynamic_cast<const UnaryExpression &>(*write.target);
+	const auto &inner = dynamic_cast<const UnaryExpression &>(*outer.operand);
+	EXPECT_EQ(outer.op.getOperator(), OMul);
+	EXPECT_EQ(inner.op.getOperator(), OMul);
+	EXPECT_EQ(outer.op.getSpan().endCol, inner.op.getSpan().startCol);
+	const auto &power = dynamic_cast<const BinaryExpression &>(*write.value);
+	EXPECT_EQ(power.op.getOperator(), OMulMul);
+	EXPECT_EQ(dynamic_cast<const UnaryExpression &>(*power.left).op.getOperator(), OMul);
+	const auto binary = [&] (std::size_t index) -> const BinaryExpression & {
+		return dynamic_cast<const BinaryExpression &>(*dynamic_cast<const ExpressionStatement &>(*body[index]).expression);
+	};
+	EXPECT_EQ(binary(2).op.getOperator(), OMulMul);
+	EXPECT_EQ(binary(3).op.getOperator(), OMul);
+	EXPECT_EQ(binary(4).op.getOperator(), OMul);
+	EXPECT_NE(dynamic_cast<const CastExpression *>(binary(4).left.get()), nullptr);
+	EXPECT_EQ(binary(5).op.getOperator(), OAnd);
+}
+
+TEST (ParserSemicolons, DereferenceWritesRequireATerminator) {
+	Lexer  lexer("fn probe() { *p = 4 }");
+	Parser parser(lexer);
+	try {
+		parser.parse();
+		FAIL() << "Expected a missing semicolon";
+	} catch (const cde::SyntaxException &error) {
+		EXPECT_EQ(error.getCode(), cde::DiagnosticCode::ExpectedSemicolon);
+		ASSERT_EQ(error.getSourceLabels().size(), 1u);
+		EXPECT_EQ(error.getSourceLabels().front().span.toString(), "1:20-1:20");
 	}
 }
 

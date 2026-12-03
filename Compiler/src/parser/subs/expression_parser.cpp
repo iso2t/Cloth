@@ -3,6 +3,7 @@
 // See Documentation/language/expressions/Operators.rst
 // See Documentation/language/objects/States.rst
 
+#include <algorithm>
 #include <cstddef>
 #include <format>
 #include <memory>
@@ -220,23 +221,37 @@ ExpressionPtr ExpressionParser::parseArrowTarget (ExpressionPtr receiver, const 
 }
 
 ExpressionPtr ExpressionParser::parseUnary (const bool stopAtRange, const bool allowWhileTrailer) {
-	const Token t_token = p_parser.peek();
-	if (const Operator o_op = t_token.getOperator(); o_op == ONot || isNumericPrefix(o_op)) {
+	const Token    t_token = p_parser.peek();
+	const Operator prefix  = t_token.getOperator();
+	if (prefix == OMul || prefix == OAmpersand || prefix == OMulMul) {
 		p_parser.advance();
-		ExpressionPtr ep_operand = o_op == ONot ? parseUnary(stopAtRange, allowWhileTrailer) :
-		                                          parseExpression(POWER_PRECEDENCE, /*stopAtAssignment=*/false, stopAtRange, allowWhileTrailer);
+		ExpressionPtr operand = parseUnary(stopAtRange, allowWhileTrailer);
+		if (prefix != OMulMul) return std::make_shared<UnaryExpression>(t_token, std::move(operand));
+		TokenSpan first = t_token.getSpan(), second = first;
+		--first.endCol;
+		++second.startCol;
+		const std::string star(toString(OMul));
+		operand = std::make_shared<UnaryExpression>(Token(star, OMul, second), std::move(operand));
+		return std::make_shared<UnaryExpression>(Token(star, OMul, first), std::move(operand));
+	}
+	if (prefix == ONot || isNumericPrefix(prefix)) {
+		p_parser.advance();
+		ExpressionPtr ep_operand = prefix == ONot ? parseUnary(stopAtRange, allowWhileTrailer) :
+		                                            parseExpression(POWER_PRECEDENCE, /*stopAtAssignment=*/false, stopAtRange, allowWhileTrailer);
 		return std::make_shared<UnaryExpression>(t_token, std::move(ep_operand));
 	}
 	return parsePostfix(parsePrimary(allowWhileTrailer));
 }
 
-ExpressionPtr ExpressionParser::parsePostfix (ExpressionPtr primary) {
+ExpressionPtr ExpressionParser::parsePostfix (ExpressionPtr primary, TypeReference *indexedType) {
 	ExpressionPtr ep_value = std::move(primary);
 	while (true) {
 		const Token        t_next   = p_parser.peek();
 		const std::string &s_lexeme = t_next.getLexeme();
 		if (s_lexeme == toString(OBracketOpen)) {
 			ExpressionPtr   ep_index = p_parser.p_delimitedParser.brackets([this] () -> ExpressionPtr { return parseExpression(); });
+			if (indexedType && at(OColonColon))
+				return std::make_shared<IndexedTypeReceiverExpression>(std::move(ep_value), std::move(ep_index), std::move(*indexedType));
 			const TokenSpan ts_span  = TokenSpan::spanThrough(ep_value->getSpan(), p_parser.previous().getSpan());
 			ep_value                 = std::make_shared<IndexExpression>(std::move(ep_value), std::move(ep_index), ts_span);
 		} else if (s_lexeme == toString(ODot)) {
@@ -292,7 +307,15 @@ ExpressionPtr ExpressionParser::parseDoubleColon (ExpressionPtr receiver) {
 ExpressionPtr ExpressionParser::parsePrimary (const bool allowWhileTrailer) {
 	const Token t_token = p_parser.peek();
 	if (p_parser.p_typeParser.startsNamedTypeReceiver()) {
-		return std::make_shared<TypeReceiverExpression>(p_parser.p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true));
+		const int     start = p_parser.i_currentIndex;
+		TypeReference type  = p_parser.p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true);
+		if (type.getApplication() || type.hasNullability() ||
+		    std::ranges::any_of(type.getArraySizes(), [] (const std::optional<Token> &size) { return !size; }))
+			return std::make_shared<TypeReceiverExpression>(std::move(type));
+
+		// Keep the ordinary index expression as well. Only name lookup can tell what Row[2] denotes.
+		p_parser.i_currentIndex = start;
+		return parsePostfix(std::make_shared<NameExpression>(p_parser.advance()), &type);
 	}
 
 	const std::string &s_lexeme = t_token.getLexeme();

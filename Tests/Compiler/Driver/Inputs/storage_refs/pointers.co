@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using helpers: bump;
+
+pub fn<int> main() {
+    int count = 2;
+    bump(count);
+    def p = &count;
+    int** pp = &p;
+    **pp = *p + 1;
+    return count ** 2;
+}

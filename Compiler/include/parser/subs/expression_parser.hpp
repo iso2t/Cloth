@@ -9,6 +9,7 @@
 
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
+#include <ast/type/type_reference.hpp>
 #include <token/token.hpp>
 
 namespace cloth {
@@ -45,7 +46,7 @@ class ExpressionParser {
 	ExpressionPtr             parseInfix (ExpressionPtr initial, int minimumPrecedence, bool stopAtAssignment, bool stopAtRange, bool allowWhileTrailer);
 	ExpressionPtr             parseTypeCheck (ExpressionPtr operand, const Token &op, bool stopAtRange, bool allowWhileTrailer);
 	ExpressionPtr             parseArrowTarget (ExpressionPtr receiver, const Token &op);
-	ExpressionPtr             parsePostfix (ExpressionPtr primary);
+	ExpressionPtr             parsePostfix (ExpressionPtr primary, TypeReference *indexedType = nullptr);
 	ExpressionPtr             parseMember (ExpressionPtr receiver);
 	ExpressionPtr             parseDoubleColon (ExpressionPtr receiver);
 	ExpressionPtr             parseInterpolation ();

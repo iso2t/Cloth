@@ -40,8 +40,10 @@ bool BindingsParser::startsBinding () const {
 	}
 	while (true) {
 		const int i_end = opt_typedEnd.value_or(i_start + 1);
-		// Only a named type with '>' immediately before the target can also be a comparison.
-		if (opt_typedEnd && (p_parser.peek(i_start).getType() != TokenType::Identifier || !p_parser.at(OGreater, i_end - 2))) {
+		// A named type followed by these operators can also start an expression or result list.
+		const Operator beforeName = p_parser.peek(i_end - 2).getOperator();
+		if (opt_typedEnd && (p_parser.peek(i_start).getType() != TokenType::Identifier ||
+		                     (beforeName != OGreater && beforeName != OMul && beforeName != OMulMul && beforeName != OAmpersand))) {
 			return true;
 		}
 		if (!p_parser.at(OComma, i_end)) {
@@ -57,7 +59,7 @@ bool BindingsParser::startsBinding () const {
 
 std::optional<TypeReference> BindingsParser::parseBindingType () const {
 	if (!p_parser.atKeyword(KDef)) {
-		return p_parser.p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true);
+		return p_parser.p_typeParser.parseStorageType();
 	}
 	p_parser.advance();
 	if (p_parser.at(OLess)) {
@@ -97,7 +99,7 @@ std::vector<StatementPtr> BindingsParser::parseBindings (bool allowWhileTrailer)
 		p_parser.advance();
 		if (!v_types.empty()) {
 			if (p_parser.p_typeParser.typedTargetEnd()) {
-				v_types.push_back(p_parser.p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true));
+				v_types.push_back(p_parser.p_typeParser.parseStorageType());
 			}
 		}
 		v_targets.push_back(p_parser.parseReceivingTarget());

@@ -26,6 +26,48 @@ at ``null``, write ``int? count = null;``. A ``for`` loop also accepts
 a type or ``def`` before its binding name. See `Control flow
 <ControlFlow.rst>`_.
 
+Local references and pointers
+-----------------------------
+
+Use ``T&`` to give writable storage another name. Assigning to that
+name updates the original local. Use ``&x`` to take its address and
+``*p`` to read or write through a pointer. The target may be an eager,
+mutable integer, float, boolean, character, or local pointer. The
+target's declared type must match exactly.
+
+.. code-block:: text
+
+   pub fn<int> main() {
+       int count = 2;
+       int& alias = count;
+       def saved = alias;
+       alias += 1;
+       def p = &count;
+       int** pp = &p;
+       **pp = *p + 1;
+       return count ** saved;
+   }
+
+This returns 16. Reading ``alias`` copied the integer 2 into ``saved``.
+Both later writes update ``count``. In a type, ``**`` adds two pointer
+layers. At the start of an operand it dereferences twice. Between
+operands it raises the left value to a power.
+
+Assigning ``p = &other;`` redirects a mutable pointer. Declaring
+``def p := &count;`` fixes its address and still permits ``*p = 7;``.
+A writable reference local uses ``=`` in its declaration.
+
+Pointers can be copied among local bindings and dereferenced within
+the function. The compiler checks that each target lives long enough
+for the destination. For example, assigning an inner block's local
+address to an outer pointer gives ``C3147``, including through another
+pointer. For writable pointer chains, the inner pointer slots must
+agree on the scope of the targets they can hold. Pointer results,
+pointer arguments, addresses of fields and array cells, and writable
+addresses of constrained locals are outside this local-storage model.
+See `Reference parameters <../expressions/Calls.rst#reference-parameters>`_
+to pass writable scalar storage to another function.
+
 Numeric binding constraints
 ---------------------------
 

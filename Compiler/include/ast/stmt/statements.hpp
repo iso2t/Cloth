@@ -158,17 +158,25 @@ struct ElementAssignmentStatement : Statement {
 	}
 };
 
-struct FieldWriteStatement : Statement {
+struct StorageWriteStatement : Statement {
 	ExpressionPtr                           target;
 	Token                                   op;
 	ExpressionPtr                           value;
 	std::shared_ptr<const BinaryExpression> compound;
 
-	FieldWriteStatement (ExpressionPtr target, const Token &op, ExpressionPtr value);
+	StorageWriteStatement (ExpressionPtr target, const Token &op, ExpressionPtr value);
 
 	[[nodiscard]] TokenSpan getSpan () const override {
 		return TokenSpan::spanThrough(target->getSpan(), value ? value->getSpan() : op.getSpan());
 	}
+};
+
+struct FieldWriteStatement : StorageWriteStatement {
+	using StorageWriteStatement::StorageWriteStatement;
+};
+
+struct DereferenceWriteStatement : StorageWriteStatement {
+	using StorageWriteStatement::StorageWriteStatement;
 };
 
 struct UpdateStatement : Statement {

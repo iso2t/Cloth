@@ -80,10 +80,10 @@ bool suppliesFloatingContext (const ResolvedType &type) {
 }
 
 bool hasEqualityHint (const Expression &node) {
-	return dynamic_cast<const NameExpression *>(&node) || dynamic_cast<const CallSite *>(&node) || dynamic_cast<const CastExpression *>(&node) ||
-	       dynamic_cast<const IndexExpression *>(&node) || dynamic_cast<const FieldAccessExpression *>(&node) ||
-	       dynamic_cast<const ProviderAccessExpression *>(&node) || dynamic_cast<const ElvisExpression *>(&node) ||
-	       dynamic_cast<const GuardedAccessExpression *>(&node);
+	return isDereference(node) || dynamic_cast<const NameExpression *>(&node) || dynamic_cast<const CallSite *>(&node) ||
+	       dynamic_cast<const CastExpression *>(&node) || dynamic_cast<const IndexExpression *>(&node) ||
+	       dynamic_cast<const FieldAccessExpression *>(&node) || dynamic_cast<const ProviderAccessExpression *>(&node) ||
+	       dynamic_cast<const ElvisExpression *>(&node) || dynamic_cast<const GuardedAccessExpression *>(&node);
 }
 
 bool takesNumericContext (const Expression &operand) {
@@ -147,7 +147,7 @@ ElementEvidence elementEvidence (const Expression &operand) {
 }
 
 ExpressionInfo BodyChecker::expression (const Expression &node, const ResultTypes *expected, bool discard, std::optional<FloatContext> floats,
-                                        const ResolvedType *broadcast) {
+                                        const ResolvedType *broadcast, bool allowPointer) {
 	for (const CapturedOperand *operand = captured; operand; operand = operand->previous)
 		if (operand->node == &node) {
 			if (ef_probeConstants) ef_probeConstants->insert_or_assign(&node, operand->value);
@@ -185,6 +185,9 @@ ExpressionInfo BodyChecker::expression (const Expression &node, const ResultType
 	}();
 	for (ResolvedType &rt_type : info.types)
 		if (rt_type.parameter) rt_type = analyzer.boundShape(rt_type);
+	if (!allowPointer && std::ranges::any_of(info.types, &ResolvedType::pointer))
+		fail(Code::PointerLifetime, node.getSpan(), "A local pointer can only initialize or update a local pointer, or be dereferenced");
+	if (!dynamic_cast<const NameExpression *>(&node) && !isDereference(node)) info.writableDepth.reset();
 	if (validateAfter == &node && info.fallsThrough) invalidateShared();
 	if (ExpressionFacts const *ef_numeric = record ? &bf_facts.expressions : ef_probeConstants)
 		checkNumeric(node, info, *ef_numeric, analyzer.program.layout);
@@ -210,12 +213,12 @@ std::optional<ResolvedType> BodyChecker::scalar (const Expression &node, const R
 	return std::move(ei_value.types.front());
 }
 
-ExpressionInfo BodyChecker::scalarInfo (const Expression &node, const ResolvedType *expected, std::optional<FloatContext> floats) {
+ExpressionInfo BodyChecker::scalarInfo (const Expression &node, const ResolvedType *expected, std::optional<FloatContext> floats, bool allowPointer) {
 	ResultTypes types;
 	if (expected) {
 		types.push_back(*expected);
 	}
-	const ExpressionInfo result = expression(node, expected ? &types : nullptr, false, floats);
+	const ExpressionInfo result = expression(node, expected ? &types : nullptr, false, std::move(floats), nullptr, allowPointer);
 	if (result.resultKind() == ResultKind::Empty || result.resultKind() == ResultKind::Multiple) {
 		fail(result.types.empty() ? Code::VoidValue : Code::MultipleResultsInScalar, node.getSpan(), "Expected one value");
 	}
@@ -240,6 +243,10 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 		if (binding->deferred && *binding->type == ResolvedType(KVoid)) return { .types = {}, .binding = binding->name };
 		ExpressionInfo ei_read{ .types = { *binding->type }, .symbol = nullptr, .binding = binding->name };
 		narrowRead(ei_read, { .root = binding->name });
+		ei_read.pointerRegions = binding->pointerRegions;
+		if (binding->mutableBinding && !binding->deferred && !binding->constrained && !pd_default &&
+		    (binding->type->addressableScalar() || binding->type->pointer()) && ei_read.types.front() == *binding->type)
+			ei_read.writableDepth = binding->storageDepth;
 		if (b_constraintCandidate && use == NameUse::Value) {
 			const auto it = fs_flow.narrowed.find({ .root = binding->name, .fact = PlaceFact::ConstrainedValue });
 			if (it != fs_flow.narrowed.end()) ei_read.numericConstant = it->second.number;
@@ -299,6 +306,8 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 			analyzer.requireAccess(*sym, context, token.getSpan());
 			ResolvedType rt_function(KFn);
 			ResultTypes  types         = analyzer.declarations.at(sym).parameters;
+			if (std::ranges::any_of(types, &ResolvedType::reference))
+				fail(Code::FunctionValue, token.getSpan(), "Call a function with reference parameters directly", &sym->name);
 			rt_function.functionArity  = types.size();
 			const ResultTypes &results = analyzer.resultsOf(*sym);
 			types.insert(types.end(), results.begin(), results.end());
@@ -336,12 +345,16 @@ std::optional<ResolvedType> BodyChecker::receiverType (const Expression &node, b
 		} catch (const cde::ClothDiagnostic &error) {
 			throw IntrinsicDiagnostic(error);
 		}
-	} else if (const std::optional<Token> opt_path = typeNameCandidate(node, [&] (const Token &root) {
-		           const bool b_qualified = dynamic_cast<const FieldAccessExpression *>(&node) != nullptr;
-		           return (forConstruction || !hasValueName(root)) && analyzer.hasTypeName(context, root, b_qualified);
-	           })) {
+	} else {
+		const auto                *indexed  = dynamic_cast<const IndexedTypeReceiverExpression *>(&node);
+		const Expression          &path     = indexed ? indexed->namePath() : node;
+		const std::optional<Token> opt_path = typeNameCandidate(path, [&] (const Token &root) {
+			const bool qualified = dynamic_cast<const FieldAccessExpression *>(&path) != nullptr;
+			return (forConstruction || !hasValueName(root)) && analyzer.hasTypeName(context, root, qualified);
+		});
+		if (!opt_path) return {};
 		try {
-			opt_type = bodyType(TypeReference(*opt_path), forConstruction);
+			opt_type = indexed ? bodyType(indexed->annotation, forConstruction) : bodyType(TypeReference(*opt_path), forConstruction);
 		} catch (const cde::ClothDiagnostic &error) {
 			if (error.getCode() != Code::UnsupportedType) {
 				throw;
@@ -889,8 +902,7 @@ void BodyChecker::numericPeers (const Expression &node, NumericPeers &peers, boo
 				numericPeers(*be_op->right, peers, contextualFloat);
 				return;
 			}
-		} else if (const auto *ue_op = dynamic_cast<const UnaryExpression *>(&node)) {
-			if (!isNumericPrefix(ue_op->op.getOperator())) return;
+		} else if (const auto *ue_op = dynamic_cast<const UnaryExpression *>(&node); ue_op && isNumericPrefix(ue_op->op.getOperator())) {
 			if (analyzer.hasOperator(ue_op->op.getNameKey()) && elementEvidence(*ue_op->operand) == ElementEvidence::Typed) {
 				const ExpressionInfo ei_result = scalarInfo(node);
 				if (ei_result.symbol && ei_result.types.size() == 1) opt_type = ei_result.types.front();
@@ -899,7 +911,7 @@ void BodyChecker::numericPeers (const Expression &node, NumericPeers &peers, boo
 				numericPeers(*ue_op->operand, peers, contextualFloat);
 				return;
 			}
-		} else if (dynamic_cast<const NameExpression *>(&node) || dynamic_cast<const CastExpression *>(&node) ||
+		} else if (isDereference(node) || dynamic_cast<const NameExpression *>(&node) || dynamic_cast<const CastExpression *>(&node) ||
 		           dynamic_cast<const CallSite *>(&node) || dynamic_cast<const IndexExpression *>(&node) ||
 		           dynamic_cast<const FieldAccessExpression *>(&node) || dynamic_cast<const ProviderAccessExpression *>(&node))
 			opt_type = scalar(node);
@@ -1263,6 +1275,23 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 	}
 	if (const auto *n = dynamic_cast<const UnaryExpression *>(&node)) {
 		const Operator o_operation = n->op.getOperator();
+		if (o_operation == OAmpersand || o_operation == OMul) {
+			ExpressionInfo operand = scalarInfo(*n->operand, nullptr, {}, true);
+			if (!operand.fallsThrough) return ExpressionInfo::never();
+			ResolvedType type = operand.types.front();
+			if (o_operation == OAmpersand) {
+				if (!operand.writableDepth)
+					fail(Code::InvalidStorageReference, n->operand->getSpan(),
+					     "Taking an address requires writable, unconstrained local storage");
+				type.suffixes.emplace_back(PointerSuffix{});
+				operand.pointerRegions.push_back(*operand.writableDepth);
+				return { .types = { std::move(type) }, .pointerRegions = std::move(operand.pointerRegions) };
+			}
+			if (!type.pointer()) fail(Code::InvalidStorageReference, n->op.getSpan(), "Dereference requires a pointer operand");
+			const auto depth = operand.pointerRegions.back();
+			operand.pointerRegions.pop_back();
+			return { .types = { type.element() }, .pointerRegions = std::move(operand.pointerRegions), .writableDepth = depth };
+		}
 		if (const auto *literal = dynamic_cast<const IntegerLiteral *>(n->operand.get()); literal && o_operation == OMinus) {
 			const ExpressionInfo result = value(literalInteger(*literal, hint, true, analyzer.program.layout, b_inferenceDefaults));
 			if (ExpressionFacts *ef_numeric = record ? &bf_facts.expressions : ef_probeConstants) {

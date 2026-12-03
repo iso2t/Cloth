@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// REQUIRES: x86 && (linux || win32)
+// RUN: %cloth --kind executable --src "%s" --target-bits 32 --emit-object "%t.32.o"
+// RUN: %cloth --kind executable --src "%s" --target-bits 64 --emit-object "%t.64.o"
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+
+typedef<struct> Row { pub int value; }
+
+fn<usize> typeExtent() = Row[2]::type::extent;
+fn<usize> valueExtent(int[3][4] Row) = Row[2]::type::extent;
+
+pub fn<int> main() {
+    if (typeExtent() != 2) return 1;
+    if (valueExtent([[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]) != 4) return 2;
+    return 0;
+}

@@ -1249,6 +1249,9 @@ void LifetimeChecker::statement (const Statement &node, Path &path) {
 				if (b_emit) bf_facts.writeChecks[&node].atAccess |= b_runtime;
 			}
 		}
+	} else if (const auto *indirect = dynamic_cast<const DereferenceWriteStatement *>(&node)) {
+		expression(*indirect->target, path);
+		if (indirect->value && path.reachable) expression(*indirect->value, path);
 	} else if (const auto *fw_field = dynamic_cast<const FieldWriteStatement *>(&node)) {
 		write(node, *fw_field->target, fw_field->value, fw_field->compound, path);
 	} else if (const auto *ea_element = dynamic_cast<const ElementAssignmentStatement *>(&node)) {

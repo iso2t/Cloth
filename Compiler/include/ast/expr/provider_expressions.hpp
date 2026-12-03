@@ -24,6 +24,22 @@ struct TypeReceiverExpression : Expression {
 	}
 };
 
+// A named receiver with only fixed dimensions is also a valid chain of value subscripts.
+struct IndexedTypeReceiverExpression : IndexExpression {
+	TypeReference annotation;
+
+	IndexedTypeReceiverExpression (ExpressionPtr array, ExpressionPtr index, TypeReference annotation) :
+	        IndexExpression(std::move(array), std::move(index), annotation.getSpan()),
+	        annotation(std::move(annotation)) {
+	}
+
+	[[nodiscard]] const Expression &namePath () const {
+		const Expression *path = array.get();
+		while (const auto *subscript = dynamic_cast<const IndexExpression *>(path)) path = subscript->array.get();
+		return *path;
+	}
+};
+
 struct ProviderAccessExpression : Expression {
 	ExpressionPtr receiver;
 	Token         name;

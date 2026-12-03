@@ -168,7 +168,7 @@ LLVMTypeRef ValueTypes::get (const cloth::ResolvedType &type) {
 	}
 	if (const LLVMTypeRef ty_scalar = scalarType(ctx_context, cp_program.layout, type)) return ty_scalar;
 	if (type == cloth::ResolvedType(cloth::KString)) return string_value::type(mod_module);
-	if (type.function()) return LLVMPointerTypeInContext(ctx_context, 0);
+	if (type.function() || type.pointer() || type.reference()) return LLVMPointerTypeInContext(ctx_context, 0);
 	if (const cloth::ResolvedType *rt_endpoint = cloth::semantic::rangeEndpoint(type)) {
 		const LLVMTypeRef ty_endpoint = scalarType(ctx_context, cp_program.layout, *rt_endpoint);
 		return ty_endpoint ? RangeValue::type(ty_endpoint) : nullptr;

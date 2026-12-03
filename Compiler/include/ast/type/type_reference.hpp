@@ -74,6 +74,17 @@ class TypeReference {
 	[[nodiscard]] const Token                      *getBareIdentifier () const;
 	[[nodiscard]] std::string                       getSpelling () const;
 
+	// Local storage types end in zero or more pointer layers and an optional reference binding.
+	[[nodiscard]] unsigned getPointerDepth () const {
+		return u_pointerDepth;
+	}
+
+	[[nodiscard]] bool isReference () const {
+		return b_reference;
+	}
+
+	void finishStorageType (unsigned pointers, bool byReference, const TokenSpan &end);
+
     private:
 	Token                                 t_name;
 	bool                                  b_unsigned;
@@ -84,6 +95,8 @@ class TypeReference {
 	std::optional<TokenSpan>              opt_nullable;
 	std::vector<std::optional<TokenSpan>> vopt_arrayNullability;
 	std::optional<TypeArgumentList>       opt_application;
+	unsigned                              u_pointerDepth = 0;
+	bool                                  b_reference    = false;
 };
 
 }

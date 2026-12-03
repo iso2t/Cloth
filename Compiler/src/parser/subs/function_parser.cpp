@@ -66,7 +66,7 @@ FunctionDeclaration FunctionParser::parseFunction () {
 		throw cde::SyntaxErrors::expected(std::format("a '{}' declaration", toString(KFn)), p_parser.peek());
 	}
 	const Token                       t_keyword          = p_parser.advance();
-	std::vector<TypeReference>        v_returnTypes      = p_parser.parseTypeList();
+	std::vector<TypeReference>        v_returnTypes      = p_parser.parseTypeList(true);
 	const Token                       t_name             = p_parser.expect(TokenType::Identifier, "a function name");
 	std::optional<TypeParameterList>  opt_typeParameters = p_parser.p_typeParser.parseTypeParameters();
 	std::vector<ParameterDeclaration> v_parameters       = parseParameters();
@@ -93,7 +93,7 @@ ParameterDeclaration FunctionParser::parseParameter () {
 	if (opt_optionalKeyword) {
 		opt_opening = p_parser.expect(OLess);
 	}
-	TypeReference        tr_type = p_parser.p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true);
+	TypeReference        tr_type = p_parser.p_typeParser.parseStorageType();
 	std::optional<Token> opt_closing;
 	if (opt_optionalKeyword) {
 		opt_closing = p_parser.expect(OGreater);
