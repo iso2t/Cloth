@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using reference_results_api: slot, counted, choose, throughDefault, whole, stop;
+
+typedef<class> Box(pub def<int> value) {
+    pub Box() : (7) {}
+    pub operator +(int n) -> Box = self;
+}
+
+fn<Box&> objectSlot(Box& box) = box;
+
+fn<int> destroy(Box box) {
+    box::delete;
+    return 1;
+}
+
+pub fn<int> main(string[] args) {
+    int count { .constraint = 0..3 } = 1;
+    int calls = 0;
+    if (args::size != 0) {
+        string mode := args[0];
+        if (mode == "constraint") counted(count, calls) += 2;
+        if (mode == "assign") slot(count) = 3;
+        if (mode == "increment") { slot(count) = 2; slot(count)++; }
+        if (mode == "decrement") { slot(count) = 0; slot(count)--; }
+        if (mode == "redirect-constraint") {
+            int other = 0;
+            def p = &count;
+            throughDefault(p) = if (true) { p = &other; 3; } else 0;
+        }
+        if (mode == "array") {
+            int[] items = [1];
+            slot(items[0]) = if (true) { items.clear(); 2; } else 0;
+        }
+        if (mode == "field") {
+            Box box := Box::new();
+            slot(box.value) += destroy(box);
+        }
+        if (mode == "operator-owner") {
+            Box box = Box::new();
+            objectSlot(box) += destroy(box);
+        }
+        if (mode == "default") stop(count) = exit(99);
+        if (mode == "argument") choose(count, exit(24)) += exit(99);
+        return 90;
+    }
+
+    int n = 3;
+    int visits = 0;
+    counted(n, visits) = visits + 4;
+    counted(n, visits)++;
+    counted(n, visits)--;
+    if (visits != 3 || n != 5) return 91;
+
+    int other = 9;
+    def p = &n;
+    throughDefault(p) += if (true) { p = &other; n = 30; 2; } else 0;
+    if (n != 7 || other != 9) return 92;
+    slot(n) *= 3;
+    slot(n) -= 1;
+    slot(n) /= 2;
+    slot(n) %= 6;
+    if (n != 4) return 95;
+
+    int? value = null;
+    whole(value) = 7;
+    if (value + 1 != 8) return 93;
+    whole(value) = null;
+    if (value != null) return 94;
+
+    counted(count, calls) += 1;
+    return 10 * calls + count;
+}

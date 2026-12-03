@@ -339,6 +339,42 @@ retain their deletion and invalidation checks, including across a native
 library call. See the `runnable reference-result example
 <../../../Tests/Compiler/Driver/Inputs/storage_refs/reference_results.co>`_.
 
+Writing through a reference result
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A call returning writable ``T&`` can appear on the left of ``=`` or a
+compound assignment. For example, ``slot(count) = 2;`` assigns 2 to
+``count``. A numeric result also supports postfix ``++`` and ``--``.
+End each write with a semicolon.
+
+.. code-block:: text
+
+   fn<int&> counted(int& n, int& calls) {
+       calls++;
+       return n;
+   }
+
+   pub fn<int> main() {
+       int count { .constraint = 0..3 } = 1;
+       int calls = 0;
+       counted(count, calls) += 1;
+       return 10 * calls + count;
+   }
+
+The program returns 12. Cloth calls ``counted`` once, reads 1 from
+``count``, and stores 2. Changing the statement to
+``counted(count, calls) += 2;`` attempts to store 3 and stops with
+``binding constraint violated``.
+
+Cloth captures the slot before evaluating the right-hand side. A compound
+assignment also reads the old value at that point. If the right-hand side
+redirects a pointer used to select the slot, the write still goes to the
+original slot. Deleting the object that owns a field or invalidating a
+borrowed array element during the right-hand side causes the store to
+fail. For a function returning ``T*``, use an explicit dereference such
+as ``*address(count) = 2;``. See the `runnable direct-write example
+<../../../Tests/Compiler/Driver/Inputs/storage_refs/reference_result_writes.co>`_.
+
 Storing a named function
 ------------------------
 

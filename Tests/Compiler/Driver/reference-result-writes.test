@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: x86 && (linux || win32)
+
+# DEFINE: %{caller} = %cloth --kind executable --src "%S/Inputs/storage_refs/reference_result_writes.co"
+# DEFINE: %{api} = %S/Inputs/storage_refs/reference_results_api.co
+# DEFINE: %{run} = %expect_exit --empty-stdout --empty-stderr
+# DEFINE: %{error} = %expect_exit --empty-stdout --stderr-line
+# DEFINE: %{constraint} = %{error} "Cloth runtime error: binding constraint violated" 1
+# DEFINE: %{array} = %{error} "Cloth runtime error: access to an invalidated array element" 1
+# DEFINE: %{field} = %{error} "Cloth runtime error: access to a deleted class instance" 1
+
+# RUN: %{caller} --emit-object "%t.source.o"
+# RUN: %cc "%t.source.o" %runtime -o "%t.source.exe"
+# RUN: %{run} 12 "%t.source.exe"
+# RUN: %{run} 23 "%t.source.exe" default
+# RUN: %{run} 24 "%t.source.exe" argument
+# RUN: %{constraint} "%t.source.exe" constraint
+# RUN: %{constraint} "%t.source.exe" assign
+# RUN: %{constraint} "%t.source.exe" increment
+# RUN: %{constraint} "%t.source.exe" decrement
+# RUN: %{constraint} "%t.source.exe" redirect-constraint
+# RUN: %{array} "%t.source.exe" array
+# RUN: %{field} "%t.source.exe" field
+# RUN: %{field} "%t.source.exe" operator-owner
+
+# RUN: %cloth --kind library --module-name reference_results_api --src "%{api}" --emit-object "%t.api.o"
+# RUN: %{caller} --extern "reference_results_api=%{api}" --emit-object "%t.caller.o"
+# RUN: %cc "%t.caller.o" "%t.api.o" %runtime -o "%t.native.exe"
+# RUN: %{run} 12 "%t.native.exe"
+# RUN: %{run} 23 "%t.native.exe" default
+# RUN: %{run} 24 "%t.native.exe" argument
+# RUN: %{constraint} "%t.native.exe" constraint
+# RUN: %{constraint} "%t.native.exe" assign
+# RUN: %{constraint} "%t.native.exe" increment
+# RUN: %{constraint} "%t.native.exe" decrement
+# RUN: %{constraint} "%t.native.exe" redirect-constraint
+# RUN: %{array} "%t.native.exe" array
+# RUN: %{field} "%t.native.exe" field
+# RUN: %{field} "%t.native.exe" operator-owner

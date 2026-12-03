@@ -175,7 +175,7 @@ struct FieldWriteStatement : StorageWriteStatement {
 	using StorageWriteStatement::StorageWriteStatement;
 };
 
-struct DereferenceWriteStatement : StorageWriteStatement {
+struct IndirectWriteStatement : StorageWriteStatement {
 	using StorageWriteStatement::StorageWriteStatement;
 };
 

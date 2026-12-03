@@ -308,6 +308,18 @@ PointerBorrow AddressableStorage::addressBorrow (std::vector<StorageRegion> slot
 	return { .regions = std::move(slotRegions), .target = root };
 }
 
+std::optional<std::size_t> DeclarationInfo::borrowResultArgument (std::span<const std::size_t> parameterForArgument) const {
+	auto source = borrowResultSource;
+	while (source) {
+		const auto argument = std::ranges::find(parameterForArgument, *source);
+		if (argument != parameterForArgument.end()) return static_cast<std::size_t>(argument - parameterForArgument.begin());
+		const auto earlier = pointerDefaultSources.find(*source);
+		if (earlier == pointerDefaultSources.end()) break;
+		source = earlier->second;
+	}
+	return {};
+}
+
 std::optional<ResolvedType> ExpressionInfo::representedAt (const std::size_t slot) const {
 	if (slot < representedResults.size()) return representedResults[slot];
 	return slot == 0 ? representedType : std::nullopt;

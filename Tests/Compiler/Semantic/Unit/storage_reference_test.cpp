@@ -192,6 +192,43 @@ TEST (SemanticStorageReferences, RejectsReferenceResultsWithoutAStableWritableSo
 	expectError("fn<int&> stop() = exit(1); fn bad() { def indirect = stop; }", Code::FunctionValue);
 }
 
+TEST (SemanticStorageReferences, CallWritesRequireAWritableReferenceResult) {
+	const std::string functions = "fn<int> copy(int n) = n; fn<int*> address(int& n) = &n; fn<int&> slot(int& n) = n; ";
+	for (const std::string target : { "copy(n)", "address(n)" }) {
+		for (const char *op : { " = 2;", " += 1;", "++;", "--;" }) {
+			SCOPED_TRACE(target + op);
+			expectError(functions + "fn bad(int n) { " + target + op + " }", Code::InvalidStorageReference);
+		}
+	}
+	expectError(functions + "fn bad(final int n) { slot(n) = 2; }", Code::InvalidStorageReference);
+	expectError(functions + "fn bad() { copy(exit(7)) = 1; }", Code::InvalidStorageReference);
+	expectError(functions + "fn bad(int n) { slot(n) = \"wrong\"; }", Code::TypeMismatch);
+	expectError("fn<bool&> flag(bool& b) = b; fn bad(bool b) { flag(b)++; }", Code::UnaryOperand);
+}
+
+TEST (SemanticStorageReferences, CallWritesTrackTheCapturedNullableSlot) {
+	const std::string functions = "fn<int?&> whole(int?& n) = n; fn<int?&> cell(int?* p) = *p; ";
+	EXPECT_NO_THROW(checkSource(functions + "fn<int> run(int? n) { whole(n) = 1; return n + 1; }"));
+	expectError(functions + "fn<int> bad(int? n) { whole(n) = if (true) { n = 1; null; } else null; return n + 1; }", Code::NullablePayloadAccess);
+	const std::string redirect = functions + "fn<int> run() { int? a = null; int? b = null; def p = &a; "
+	                                         "cell(p) = if (true) { p = &b; 1; } else 0; ";
+	EXPECT_NO_THROW(checkSource(redirect + "return a + 1; }"));
+	expectError(redirect + "return *p + 1; }", Code::NullablePayloadAccess);
+	expectError(functions + "fn<int> bad(int?* p, int?* q) { cell(p) = if (true) { p = q; 1; } else 0; return *p + 1; }", Code::NullablePayloadAccess);
+	expectError(functions + "fn<int> bad(bool pick) { int? a = null; int? b = null; def p = &a; if (pick) p = &b; "
+	                        "cell(p) = if (true) { a = 1; null; } else null; return a + 1; }", Code::NullablePayloadAccess);
+}
+
+TEST (SemanticStorageReferences, CallWritesCheckTheOriginalFieldOwnerAfterTheRightOperand) {
+	const std::string functions = "typedef<class> Box(pub def<int> n); fn<int&> pick(int& left, int& right) = right; "
+	                              "fn<int&> cell(int* p, opt<int*> q ?: p) = *q; fn test(Box a, Box b) { ";
+	for (const char *target : { "pick(right = a.n, left = b.n)", "cell(&a.n)", "pick(b.n, cell(&a.n))" }) {
+		SCOPED_TRACE(target);
+		expectError(functions + target + " += if (true) { a::delete; 1; } else 0; }", Code::DeletedClassAccess);
+		EXPECT_NO_THROW(checkSource(functions + target + " = if (true) { a = b; a::delete; 1; } else 0; }"));
+	}
+}
+
 TEST (SemanticStorageReferences, MapsReturnedPointerLayersAndOmittedArguments) {
 	const std::string forward = "fn<int*> last(int* p, opt<int*> q ?: p, opt<int*> r ?: q) = r; ";
 	EXPECT_NO_THROW(checkSource(forward + "fn<int*> use(int* p) = last(p);"));

@@ -2,6 +2,7 @@
 
 // See Documentation/language/statements/ControlFlow.rst
 // See Documentation/language/source/Visibility.rst
+// See Documentation/language/expressions/Calls.rst
 
 #include <cstddef>
 #include <cstdint>
@@ -437,9 +438,9 @@ StatementPtr Parser::parseStatement (bool allowWhileTrailer, bool singleValue) {
 		}
 		const bool                             b_fieldTarget = hasFieldTarget(*ep_expression);
 		std::shared_ptr<const IndexExpression> iep_index     = std::dynamic_pointer_cast<const IndexExpression>(ep_expression);
-		const bool                             dereference   = isDereference(*ep_expression);
-		if (!b_fieldTarget && !iep_index && !dereference) {
-			throw cde::SyntaxErrors::expected("an indexed array assignment target", t_operator);
+		const bool                             indirect      = isDereference(*ep_expression) || dynamic_cast<const CallExpression *>(ep_expression.get());
+		if (!b_fieldTarget && !iep_index && !indirect) {
+			throw cde::SyntaxErrors::expected("a writable assignment target", t_operator);
 		}
 		advance();
 		ExpressionPtr ep_value;
@@ -448,7 +449,7 @@ StatementPtr Parser::parseStatement (bool allowWhileTrailer, bool singleValue) {
 		} else if (!UPDATE_OPERATORS.contains(s_operator)) {
 			ep_value = p_expressionParser.parseExpression(0, /*stopAtAssignment=*/false, /*stopAtRange=*/false, allowWhileTrailer);
 		}
-		if (dereference) return std::make_shared<DereferenceWriteStatement>(std::move(ep_expression), t_operator, std::move(ep_value));
+		if (indirect) return std::make_shared<IndirectWriteStatement>(std::move(ep_expression), t_operator, std::move(ep_value));
 		if (b_fieldTarget) {
 			return std::make_shared<FieldWriteStatement>(std::move(ep_expression), t_operator, std::move(ep_value));
 		}

@@ -108,7 +108,7 @@ TEST (ParserPrecedence, DistinguishesPointerLayersDereferencesAndBinaryOperators
 	if (!binding.type) FAIL() << "Expected an explicit pointer type";
 	EXPECT_EQ(binding.type->getSpelling(), "int**");
 	EXPECT_EQ(dynamic_cast<const UnaryExpression &>(*binding.initializer).op.getOperator(), OAmpersand);
-	const auto &write = dynamic_cast<const DereferenceWriteStatement &>(*body[1]);
+	const auto &write = dynamic_cast<const IndirectWriteStatement &>(*body[1]);
 	const auto &outer = dynamic_cast<const UnaryExpression &>(*write.target);
 	const auto &inner = dynamic_cast<const UnaryExpression &>(*outer.operand);
 	EXPECT_EQ(outer.op.getOperator(), OMul);
@@ -138,6 +138,18 @@ TEST (ParserSemicolons, DereferenceWritesRequireATerminator) {
 		ASSERT_EQ(error.getSourceLabels().size(), 1u);
 		EXPECT_EQ(error.getSourceLabels().front().span.toString(), "1:20-1:20");
 	}
+}
+
+TEST (ParserPrecedence, PreservesTheCallInACompoundAssignmentTarget) {
+	Lexer            lexer("fn f() { slot(n) += 1; }");
+	Parser           parser(lexer);
+	const SourceUnit unit  = parser.parse();
+	const auto      &fn    = dynamic_cast<const FunctionDeclaration &>(*unit.declarations.front());
+	const auto      &write = dynamic_cast<const IndirectWriteStatement &>(*std::get<BlockBody>(fn.body.value).statements.front());
+	EXPECT_EQ(dynamic_cast<const CallExpression &>(*write.target).name.getLexeme(), "slot");
+	ASSERT_NE(write.compound, nullptr);
+	EXPECT_EQ(write.compound->left, write.target);
+	EXPECT_EQ(write.compound->right, write.value);
 }
 
 TEST (ParserDeclarations, PreservesNullabilityAtEachPointerLayer) {
@@ -196,7 +208,8 @@ TEST (ParserSemicolons, StorageBorrowsRequireATerminator) {
 	for (const std::string source :
 	     { "fn f() { int*? p = null }", "fn f(int? x) { int?& alias = x }", "fn f(int?* p) { *p = null }", "fn f(int x) { const int*? p = &x }",
 	       "fn f(Box box) { int& field = box.value }", "fn f(int[] items) { int& cell = items[0] }", "fn f(int[] items) { def p := &items[0] }",
-	       "fn f() { int n { .constraint = 0..3 } = 1; int& alias = n }" }) {
+	       "fn f() { int n { .constraint = 0..3 } = 1; int& alias = n }", "fn f() { slot(n) = 1 }", "fn f() { slot(n) += 1 }",
+	       "fn f() { slot(n)++ }", "fn f() { slot(n)-- }" }) {
 		SCOPED_TRACE(source);
 		Lexer  lexer(source);
 		Parser parser(lexer);

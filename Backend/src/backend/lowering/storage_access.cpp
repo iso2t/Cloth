@@ -430,7 +430,7 @@ LLVMValueRef FunctionLowering::storageAddress (const cloth::Expression &source) 
 		return storeInEntrySlot(descriptor);
 	};
 	if (dynamic_cast<const cloth::UnaryExpression *>(&source)) {
-		const auto slot = dereferenceSlot(source);
+		const auto slot = indirectSlot(source);
 		return slot ? address(*slot) : nullptr;
 	}
 	if (const auto *local = namedLocal(source)) return address(*local);
@@ -465,14 +465,14 @@ LoweredValue FunctionLowering::borrowedSlot (LLVMValueRef borrow, const cloth::R
 	return slot;
 }
 
-std::optional<LoweredValue> FunctionLowering::dereferenceSlot (const cloth::Expression &source) {
-	const auto        &dereference = static_cast<const cloth::UnaryExpression &>(source);
-	const LLVMValueRef address     = lowerExpression(*dereference.operand);
+std::optional<LoweredValue> FunctionLowering::indirectSlot (const cloth::Expression &source) {
+	const auto        *call    = dynamic_cast<const cloth::CallExpression *>(&source);
+	const LLVMValueRef address = call ? lowerCall(*call) : lowerExpression(*static_cast<const cloth::UnaryExpression &>(source).operand);
 	if (!address) return std::nullopt;
 	const auto &storage = bf_body.expressions.at(&source).storage;
 	if (!storage)
-		throw cde::ClothDiagnostic(Code::UnsupportedLowering, "Dereference requires a checked storage type",
-		                           { { .span = source.getSpan(), .text = "dereference here" } });
+		throw cde::ClothDiagnostic(Code::UnsupportedLowering, "Indirect access requires a checked storage type",
+		                           { { .span = source.getSpan(), .text = "storage access here" } });
 	return borrowedSlot(address, storage->type, storage->writable);
 }
 

@@ -351,17 +351,7 @@ struct BodyChecker::Match {
 
 	[[nodiscard]] PointerBorrow returnedBorrow (const DeclarationInfo &signature, const std::vector<PointerBorrow> &borrows) const {
 		PointerBorrow result;
-		auto          source = signature.borrowResultSource;
-		while (source) {
-			const auto arg = std::ranges::find(placement.destinations, *source);
-			if (arg != placement.destinations.end()) {
-				result = borrows[arg - placement.destinations.begin()];
-				break;
-			}
-			const auto earlier = signature.pointerDefaultSources.find(*source);
-			if (earlier == signature.pointerDefaultSources.end()) break;
-			source = earlier->second;
-		}
+		if (const auto source = signature.borrowResultArgument(placement.destinations)) result = borrows[*source];
 		const std::size_t depth = signature.returns.front().borrowDepth();
 		// Following an intermediate slot preserves its lifetime contract, but the callee may have redirected it.
 		if (result.regions.size() != depth) result.target = nullptr;

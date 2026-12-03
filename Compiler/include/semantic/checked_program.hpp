@@ -249,6 +249,7 @@ struct DeclarationInfo {
 	std::optional<std::size_t> borrowResultSource = {};
 	// Omitted pointer arguments can borrow from an earlier parameter, including through another default.
 	std::map<std::size_t, std::size_t> pointerDefaultSources = {};
+	[[nodiscard]] std::optional<std::size_t> borrowResultArgument (std::span<const std::size_t> parameterForArgument) const;
 };
 
 // Stored paths select storage in the enclosing instance. Indirect paths continue

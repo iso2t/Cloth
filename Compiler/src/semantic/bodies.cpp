@@ -989,7 +989,7 @@ bool BodyChecker::writeMember (const Statement &statement, const ExpressionPtr &
 		bc_store.captured = &*opt_array;
 		bc_store.fs_flow  = fs_flow;
 	}
-	const bool            indirect  = dynamic_cast<const DereferenceWriteStatement *>(&statement);
+	const bool            indirect  = dynamic_cast<const IndirectWriteStatement *>(&statement);
 	const ExpressionInfo  ei_target = bc_store.scalarInfo(*target, nullptr, {}, indirect);
 	const CapturedOperand co_target{ .node = target.get(), .value = ei_target, .previous = bc_store.captured };
 	bc_store.captured      = &co_target;
@@ -1000,6 +1000,9 @@ bool BodyChecker::writeMember (const Statement &statement, const ExpressionPtr &
 
 bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr &target, const ExpressionInfo &selected, const Token &op,
                                 const ExpressionPtr &rhs, const ExpressionPtr &compound) {
+	const bool callTarget = dynamic_cast<const CallExpression *>(target.get());
+	if (callTarget && (!selected.storage || !selected.storage->writable))
+		fail(Code::InvalidStorageReference, target->getSpan(), "Writing to a call result requires a writable reference result");
 	if (!selected.fallsThrough) {
 		if (rhs) {
 			BodyChecker bc_unreachable = *this;
@@ -1013,10 +1016,11 @@ bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr 
 	const bool          b_element = dynamic_cast<const ElementAssignmentStatement *>(&statement) != nullptr;
 	// An indexed store diagnoses an incompatible value before checking the mutability of its root.
 	const bool b_plainElement = b_element && rhs && !compound;
-	if (!b_plainElement) writable(*target);
-	const std::optional<TypedPlace> tp_target = locate(*target);
-	const auto                     *indirect  = isDereference(*target) && selected.storage ? &*selected.storage : nullptr;
+	if (!callTarget && !b_plainElement) writable(*target);
+	const auto *indirect = (callTarget || isDereference(*target)) && selected.storage ? &*selected.storage : nullptr;
 	if (indirect && !indirect->writable) fail(Code::ImmutableBinding, target->getSpan(), "Cannot write through a pointer to read-only storage");
+	const std::optional<TypedPlace> tp_target =
+	        indirect && indirect->root ? TypedPlace{ .place = { .root = indirect->root }, .type = indirect->type } : locate(*target);
 	const ResolvedType             &rt_storage  = indirect ? indirect->type : tp_target ? tp_target->type : rt;
 	const auto                      finishWrite = [&] (const std::optional<ResolvedType> &value, const PointerBorrow &borrow, bool stable) {
 		if (tp_target)
@@ -1054,7 +1058,10 @@ bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr 
 		}
 		const std::optional<ResolvedType> opt_value  = incoming.fallsThrough ? std::optional{ incoming.types.front() } : std::nullopt;
 		if (opt_value) {
-			requireStoredValue(rt_storage, *opt_value, rhs->getSpan(), b_element ? Code::InvalidArray : Code::InvalidStructField);
+			if (callTarget)
+				require({ *opt_value }, { rt_storage }, rhs->getSpan());
+			else
+				requireStoredValue(rt_storage, *opt_value, rhs->getSpan(), b_element ? Code::InvalidArray : Code::InvalidStructField);
 			if (rt_storage.pointerDepth()) checkPointerStore(selected.slotRegions(), incoming.borrow.regions, e_value);
 			const ResolvedType shape = shapeOf(e_value, *opt_value);
 			const TokenSpan    span  = e_value.getSpan();

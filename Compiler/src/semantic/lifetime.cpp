@@ -287,7 +287,7 @@ class LifetimeChecker {
 	void     statements (const std::vector<StatementPtr> &body, Path &path);
 	void     statement (const Statement &node, Path &path);
 	void     loop (const LoopStatement &node, Path &path);
-	void                              arguments (const CallSite &call, Path &path, bool *formatCheck = nullptr, const ExpressionInfo *contract = nullptr);
+	FieldOwner                        arguments (const CallSite &call, Path &path, bool *formatCheck = nullptr, const ExpressionInfo *contract = nullptr);
 	void     formatText (const Expression &operand, Path &path, bool &runtime);
 	std::optional<std::uint64_t> constantIndex (const Expression &index) const;
 	void                         append (Identity list, Handle item, const CallSite &call, Path &path) const;
@@ -302,7 +302,7 @@ class LifetimeChecker {
 	[[nodiscard]] const Token   *binding (const Token &name) const;
 	[[nodiscard]] StorageOwner   storageOwner (const Expression &target) const;
 	void   write (const Statement &node, const Expression &target, const ExpressionPtr &value, const ExpressionPtr &compound, Path &path);
-	Values call (const CallSite &node, const ExpressionInfo &info, Path &path, ReceiverChecks &checks);
+	Values call (const CallSite &node, const ExpressionInfo &info, Path &path, ReceiverChecks &checks, FieldOwner &resultOwner);
 };
 
 Handle LifetimeChecker::fresh (const ResolvedType &type) {
@@ -543,8 +543,11 @@ Handle LifetimeChecker::scalar (const Expression &node, Path &path) {
 	return h_value;
 }
 
-void LifetimeChecker::arguments (const CallSite &call, Path &path, bool *formatCheck, const ExpressionInfo *contract) {
+FieldOwner LifetimeChecker::arguments (const CallSite &call, Path &path, bool *formatCheck, const ExpressionInfo *contract) {
 	std::vector<std::pair<FieldOwner, TokenSpan>> references;
+	const DeclarationInfo *signature = contract && contract->argumentContract ? &a_analyzer.declarations.at(contract->argumentContract) : nullptr;
+	const auto source = signature && contract->storage ? signature->borrowResultArgument(contract->parameterForArgument) : std::nullopt;
+	FieldOwner resultOwner;
 	for (std::size_t i = 0; i < call.suppliedArguments.size(); ++i) {
 		const auto &ca_arg = call.suppliedArguments[i];
 		if (!path.reachable) break;
@@ -552,12 +555,15 @@ void LifetimeChecker::arguments (const CallSite &call, Path &path, bool *formatC
 			formatText(*ca_arg.expression, path, *formatCheck);
 		else {
 			const Values values = expression(*ca_arg.expression, path);
-			if (values.size() != 1 || !values.front().field.identity || !contract || !contract->argumentContract) continue;
-			const auto &parameter = a_analyzer.declarations.at(contract->argumentContract).parameters.at(contract->parameterForArgument.at(i));
+			if (values.size() != 1 || !values.front().field.identity || !signature) continue;
+			const auto &parameter = signature->parameters.at(contract->parameterForArgument.at(i));
+			// A deeper pointer chain can select a different slot inside the callee.
+			if (source == i && parameter.borrowDepth() == signature->returns.front().borrowDepth()) resultOwner = values.front().field;
 			if (parameter.reference() && !parameter.element().pointerDepth()) references.emplace_back(values.front().field, ca_arg.getSpan());
 		}
 	}
 	for (const auto &[owner, use] : references) accessField(owner, path, use);
+	return resultOwner;
 }
 
 void LifetimeChecker::formatText (const Expression &operand, Path &path, bool &runtime) {
@@ -681,7 +687,7 @@ void LifetimeChecker::destroyOwned (Identity list, const Token &site, Path &path
 	}
 }
 
-Values LifetimeChecker::call (const CallSite &node, const ExpressionInfo &info, Path &path, ReceiverChecks &checks) {
+Values LifetimeChecker::call (const CallSite &node, const ExpressionInfo &info, Path &path, ReceiverChecks &checks, FieldOwner &resultOwner) {
 	const auto        *mc_method  = dynamic_cast<const MemberCallExpression *>(&node);
 	const auto        *sc_state   = dynamic_cast<const StateCallExpression *>(&node);
 	const auto        *cc_new     = dynamic_cast<const ClassCreationExpression *>(&node);
@@ -704,7 +710,7 @@ Values LifetimeChecker::call (const CallSite &node, const ExpressionInfo &info, 
 	if (opt_operation == ListOperation::Append)
 		h_argument = scalar(*node.suppliedArguments.front().expression, path);
 	else
-		arguments(node, path, &checks.atAccess, &info);
+		resultOwner = arguments(node, path, &checks.atAccess, &info);
 	defaults(info, path);
 	if (!path.reachable) return {};
 	if (sc_state || b_method) access(h_receiver, path, ts_receiver, b_self, checks.atAccess);
@@ -1005,7 +1011,7 @@ Values LifetimeChecker::expression (const Expression &node, Path &path) {
 			path.entries.erase(h_value.identity);
 		}
 	} else if (const auto *cs_call = dynamic_cast<const CallSite *>(&node)) {
-		v_result = call(*cs_call, ei_info, path, rc_checks);
+		v_result = call(*cs_call, ei_info, path, rc_checks, field);
 	} else if (const auto *gr_value = dynamic_cast<const GuardedReceiver *>(&node)) {
 		v_result = { m_guarded.at(gr_value) };
 	} else if (const auto *ga_access = dynamic_cast<const GuardedAccessExpression *>(&node)) {
@@ -1146,10 +1152,11 @@ StorageOwner LifetimeChecker::storageOwner (const Expression &target) const {
 void LifetimeChecker::write (const Statement &node, const Expression &target, const ExpressionPtr &value, const ExpressionPtr &compound, Path &path) {
 	const auto *fa_field      = dynamic_cast<const FieldAccessExpression *>(&target);
 	const auto *ie_index      = dynamic_cast<const IndexExpression *>(&target);
+	const bool  indirect      = dynamic_cast<const IndirectWriteStatement *>(&node);
 	const auto  it_write      = bf_facts.writes.find(&node);
 	const bool  b_indexUpdate = ie_index && it_write != bf_facts.writes.end() && it_write->second.indexed &&
 	                           isUpdate(it_write->second.symbol->name.getOperator());
-	if (b_indexUpdate && a_analyzer.referenceType(bf_facts.expressions.at(&target).types.front())) {
+	if ((indirect && it_write != bf_facts.writes.end()) || (b_indexUpdate && a_analyzer.referenceType(bf_facts.expressions.at(&target).types.front()))) {
 		const Handle   h_item = scalar(target, path);
 		ReceiverChecks rc_item;
 		access(h_item, path, target.getSpan(), false, rc_item.beforeArguments);
@@ -1160,6 +1167,21 @@ void LifetimeChecker::write (const Statement &node, const Expression &target, co
 			bf_facts.writeChecks[&node].atAccess |= rc_item.atAccess;
 		}
 		unknownEffect(path);
+		return;
+	}
+	if (indirect) {
+		FieldOwner owner;
+		if (compound && bf_facts.expressions.contains(compound.get())) {
+			// Visit the whole operation, including overloaded operators, and retain the slot captured by its left operand.
+			m_observed.try_emplace(&target);
+			expression(*compound, path);
+			owner = m_observed.at(&target).field;
+			m_observed.erase(&target);
+		} else {
+			owner = scalar(target, path).field;
+			if (value) expression(*value, path);
+		}
+		accessField(owner, path, target.getSpan());
 		return;
 	}
 	const Expression  &e_receiver = fa_field ? *fa_field->receiver : *ie_index->array;
@@ -1308,12 +1330,8 @@ void LifetimeChecker::statement (const Statement &node, Path &path) {
 				if (b_emit) bf_facts.writeChecks[&node].atAccess |= b_runtime;
 			}
 		}
-	} else if (const auto *indirect = dynamic_cast<const DereferenceWriteStatement *>(&node)) {
-		const Handle target = scalar(*indirect->target, path);
-		if (indirect->value && path.reachable) expression(*indirect->value, path);
-		accessField(target.field, path, indirect->target->getSpan());
-	} else if (const auto *fw_field = dynamic_cast<const FieldWriteStatement *>(&node)) {
-		write(node, *fw_field->target, fw_field->value, fw_field->compound, path);
+	} else if (const auto *storage = dynamic_cast<const StorageWriteStatement *>(&node)) {
+		write(node, *storage->target, storage->value, storage->compound, path);
 	} else if (const auto *ea_element = dynamic_cast<const ElementAssignmentStatement *>(&node)) {
 		write(node, *ea_element->target, ea_element->value, ea_element->compound, path);
 	} else if (const auto *us_update = dynamic_cast<const UpdateStatement *>(&node)) {

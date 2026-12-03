@@ -144,8 +144,8 @@ void FunctionLowering::lowerStatementBody (const cloth::Statement &statement) {
 	if (const auto *as_write = dynamic_cast<const cloth::AssignmentStatement *>(&statement)) return lowerAssignment(*as_write);
 	if (const auto *ea_write = dynamic_cast<const cloth::ElementAssignmentStatement *>(&statement); ea_write && !bf_body.writes.contains(ea_write))
 		return lowerElementAssignment(*ea_write->target, ea_write->op.getOperator(), ea_write->value.get(), ea_write->compound.get());
-	if (const auto *write = dynamic_cast<const cloth::DereferenceWriteStatement *>(&statement)) {
-		const auto slot = dereferenceSlot(*write->target);
+	if (const auto *write = dynamic_cast<const cloth::IndirectWriteStatement *>(&statement)) {
+		const auto slot = indirectSlot(*write->target);
 		if (!slot) return;
 		if (write->compound) return storeCompound(*slot, *write->compound);
 		if (write->value) {

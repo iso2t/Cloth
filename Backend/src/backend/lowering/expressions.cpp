@@ -277,9 +277,9 @@ LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &express
 		if (const auto *test = dynamic_cast<const cloth::TypeCheckExpression *>(&expression)) return lowerUnaryOperator(*test->operand, ei_value);
 	}
 	if (const auto *ce_call = dynamic_cast<const cloth::CallExpression *>(&expression)) {
-		const LLVMValueRef result = lowerCall(*ce_call);
-		if (result && ei_value.storage) return readValue(borrowedSlot(result, ei_value.storage->type, ei_value.storage->writable), *rt_result);
-		return result;
+		if (!ei_value.storage) return lowerCall(*ce_call);
+		const auto slot = indirectSlot(expression);
+		return slot ? readValue(*slot, *rt_result) : nullptr;
 	}
 	if (const auto *ce_cast = dynamic_cast<const cloth::CastExpression *>(&expression); ce_cast && isBuiltinOperation(ei_value)) {
 		if (!ei_value.fallsThrough || ei_value.resultKind() == cloth::ResultKind::Empty) {
@@ -346,7 +346,7 @@ LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &express
 		if (!ei_value.fallsThrough) return lowerExpression(*ue_unary->operand);
 		if (ue_unary->op.getOperator() == cloth::OAmpersand) return storageAddress(*ue_unary->operand);
 		if (ue_unary->op.getOperator() == cloth::OMul) {
-			const auto slot = dereferenceSlot(expression);
+			const auto slot = indirectSlot(expression);
 			return slot ? readValue(*slot, *rt_result) : nullptr;
 		}
 		if (rt_result && sl_scalars.type(*rt_result)) {
