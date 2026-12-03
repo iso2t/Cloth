@@ -39,8 +39,8 @@ namespace cloth::semantic {
 namespace {
 // The outer pointer may borrow longer-lived storage. Deeper levels describe writable pointer slots:
 // reading and writing through the same slot must agree on the lifetime it can hold.
-void checkPointerStore (const std::vector<std::size_t> &destination, const std::vector<std::size_t> &source, const TokenSpan &span) {
-	if (destination.empty() || destination.size() != source.size() || source.back() > destination.back() ||
+void checkPointerStore (const std::vector<StorageRegion> &destination, const std::vector<StorageRegion> &source, const TokenSpan &span) {
+	if (destination.empty() || destination.size() != source.size() || !source.back().outlives(destination.back()) ||
 	    !std::equal(source.begin(), source.end() - 1, destination.begin()))
 		fail(Code::PointerLifetime, span, "The pointer target may not live long enough for this storage");
 }
@@ -201,9 +201,11 @@ void BodyChecker::checkConstraintWrite (const Token &write, const Token &declara
 
 Binding &BodyChecker::bind (const Token &name, std::optional<ResolvedType> type, const bool mutableBinding, const bool deferred) {
 	if (type && type->parameter) type = analyzer.boundShape(*type);
-	const auto [fst, snd] = scopes.back().emplace(
-	        name.getNameKey(),
-	        Binding{ .type = std::move(type), .name = &name, .mutableBinding = mutableBinding, .deferred = deferred, .storageDepth = scopes.size() });
+	const auto [fst, snd] = scopes.back().emplace(name.getNameKey(), Binding{ .type           = std::move(type),
+	                                                                          .name           = &name,
+	                                                                          .mutableBinding = mutableBinding,
+	                                                                          .deferred       = deferred,
+	                                                                          .storageRegion  = { .depth = scopes.size() } });
 	if (!snd) {
 		duplicateBinding(name, *fst->second.name);
 	}
@@ -230,6 +232,7 @@ void BodyChecker::checkDefaultName (const Token &name) const {
 
 bool BodyChecker::readOnlyDefaultRoot (const Expression &node) const {
 	if (!pd_default) return false;
+	if (isDereference(node)) return true;
 	if (const auto *fa_field = dynamic_cast<const FieldAccessExpression *>(&node)) return readOnlyDefaultRoot(*fa_field->receiver);
 	if (const auto *ie_index = dynamic_cast<const IndexExpression *>(&node)) return readOnlyDefaultRoot(*ie_index->array);
 	if (const auto *ce_cast = dynamic_cast<const CastExpression *>(&node)) return readOnlyDefaultRoot(*ce_cast->operand);
@@ -328,10 +331,19 @@ void BodyChecker::requireStoredValue (const ResolvedType &expected, const Resolv
 	throw cde::ClothDiagnostic(code, s_message, { { .span = span, .text = code == Code::InvalidArray ? "here" : "field use here" } });
 }
 
+void BodyChecker::requireReference (const ExpressionInfo &value, const ResolvedType &target, bool writable, const TokenSpan &span) {
+	if (!value.canBindReference(target, writable)) {
+		const char *requirement = writable ? "A writable reference requires writable, unconstrained storage of exactly " :
+		                                     "A read-only reference requires addressable storage of exactly ";
+		fail(Code::InvalidStorageReference, span, requirement + target.spelling());
+	}
+	if (record && !writable && value.binding) bf_facts.referencedLocals.insert(value.binding);
+}
+
 bool BodyChecker::expect (const Expression &node, const ResolvedType &type) {
-	const std::optional<ResolvedType> opt_actual = scalar(node, &type);
-	if (opt_actual) require({ *opt_actual }, { type }, node.getSpan());
-	return opt_actual.has_value();
+	const ExpressionInfo actual = scalarInfo(node, &type, {}, pd_default && type.pointer());
+	if (actual.fallsThrough) require(actual.types, { type }, node.getSpan());
+	return actual.fallsThrough;
 }
 
 bool BodyChecker::checkReturn (const Expression &node) {
@@ -446,13 +458,17 @@ void BodyChecker::typeBody () {
 					bf_facts.defaultEffects.insert_or_assign(&param, DefaultEffects{ .fallsThrough    = b_normal,
 					                                                                 .mayCallOrMutate = we_effects.sharedFields });
 			}
-			const auto &type = info.parameters[i];
-			if (type.reference())
-				bind(param.name, type.element(), true).storageDepth = 0;
-			else {
-				bind(param.name, type, param.isMutable());
-				receiveShape(param.name, type, type, param.name.getSpan());
+			const ResolvedType &parameter = info.parameters[i];
+			const ResolvedType  type      = parameter.reference() ? parameter.element() : parameter;
+			Binding            &binding   = bind(param.name, type, param.isMutable());
+			if (parameter.reference()) binding.storageRegion = { .depth = type.suffixes.size(), .parameter = &param.name };
+			if (type.pointer()) {
+				for (std::size_t layer = 0; layer < type.suffixes.size(); ++layer)
+					binding.pointerRegions.push_back({ .depth = layer, .parameter = &param.name });
+				// Assignment can redirect the callee's copy. Indirect stores still obey the caller's inner slot contracts.
+				if (binding.mutableBinding) binding.pointerRegions.back() = binding.storageRegion;
 			}
+			receiveShape(param.name, type, type, param.name.getSpan());
 		}
 		if (const auto *cd_constructor = dynamic_cast<const ConstructorDeclaration *>(signature)) {
 			rp_receiverPhase = ReceiverPhase::Delegation;
@@ -1022,29 +1038,26 @@ bool BodyChecker::checkStatement (const Statement &node) {
 		if (annotation == ResolvedType(KVoid)) fail(Code::VoidType, s->type->getSpan(), "A binding requires a value type");
 		b_constraintCandidate                        = !s->options.empty();
 		const bool alias                             = annotation && annotation->reference();
-		if (alias) {
-			if (!s->isMutable) fail(Code::InvalidStorageReference, s->name.getSpan(), "A writable reference binding uses '='");
-			annotation = annotation->element();
-		}
+		if (alias) annotation = annotation->element();
 		const ExpressionInfo              ei_value   = scalarInfo(*s->initializer, annotation ? &*annotation : nullptr, {}, true);
 		const std::optional<ResolvedType> opt_actual = ei_value.fallsThrough ? std::optional{ ei_value.types.front() } : std::nullopt;
 		if (annotation && opt_actual) {
-			if (alias && (!ei_value.writableDepth || *opt_actual != *annotation))
-				fail(Code::InvalidStorageReference, s->initializer->getSpan(),
-				     "A reference requires writable, unconstrained storage of exactly " + annotation->spelling());
-			require({ *opt_actual }, { *annotation }, s->initializer->getSpan());
+			if (alias)
+				requireReference(ei_value, *annotation, s->isMutable, s->initializer->getSpan());
+			else
+				require({ *opt_actual }, { *annotation }, s->initializer->getSpan());
 		}
 		if (!annotation && opt_actual) checkInferredBinding(*opt_actual, s->initializer->getSpan());
 		Binding &bound    = bind(s->name, annotation ? annotation : opt_actual, s->isMutable);
 		bound.constrained = !s->options.empty();
-		if (alias && ei_value.writableDepth) bound.storageDepth = *ei_value.writableDepth;
+		if (alias && ei_value.storage) bound.storageRegion = ei_value.storage->region;
 		if (opt_actual && opt_actual->pointer()) {
 			bound.pointerRegions = ei_value.pointerRegions;
-			if (!alias && s->isMutable) bound.pointerRegions.back() = bound.storageDepth;
+			if (!alias && s->isMutable) bound.pointerRegions.back() = bound.storageRegion;
 			checkPointerStore(bound.pointerRegions, ei_value.pointerRegions, s->initializer->getSpan());
 		} else if (bound.type && bound.type->pointer()) {
 			// Later unreachable statements still reference the declared local.
-			bound.pointerRegions.assign(bound.type->suffixes.size(), bound.storageDepth);
+			bound.pointerRegions.assign(bound.type->suffixes.size(), bound.storageRegion);
 		}
 		if (opt_actual && !s->options.empty()) checkConstraintWrite(s->name, s->name, ei_value.numericConstant, s->initializer->getSpan());
 		if (opt_actual) receiveShape(s->name, annotation ? *annotation : *opt_actual, shapeOf(*s->initializer, *opt_actual), s->initializer->getSpan());

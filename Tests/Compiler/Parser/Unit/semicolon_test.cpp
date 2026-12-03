@@ -230,6 +230,17 @@ TEST (ParserSemicolons, WrappedReturnCallsAndIndexingKeepTheirValues) {
 	}
 }
 
+TEST (ParserSemicolons, ReadOnlyReferenceBindingRequiresATerminator) {
+	try {
+		parseSource("fn f(final int& n) {\n  int& view := n\n}");
+		FAIL() << "Expected a missing semicolon after the reference binding";
+	} catch (const cde::SyntaxException &error) {
+		EXPECT_EQ(error.getCode(), cde::DiagnosticCode::ExpectedSemicolon);
+		ASSERT_EQ(error.getSourceLabels().size(), 1u);
+		EXPECT_EQ(error.getSourceLabels().front().span.toString(), "2:17-2:17");
+	}
+}
+
 TEST (ParserSemicolons, MissingTerminatorLabelsTheExclusiveUtf8End) {
 	const std::string source = "fn f() {\r\n  return caf\xc3\xa9 // trailing comment\r\n}";
 	try {

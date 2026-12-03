@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using pointer_helpers: clear, redirect, store;
+
+fn forward(final int* p) { clear(p); }
+fn<int> advance(int* p) { *p += 1; return *p; }
+fn<int> order(int first, final int* p, int last) = 100 * first + 10 * last + *p;
+fn<int> pick(int value) = value + 10;
+fn<int> pick(int* p) = *p;
+fn update(int* p, opt<int*> q ?: p, opt<int> old ?: *q) { *q = old + 2; }
+
+pub fn<int> main() {
+    int count = 8;
+    def p = &count;
+    clear(&count);
+    if (count != 0) return 1;
+    count = 2;
+    forward(p);
+    if (count != 0) return 2;
+
+    int other = 2;
+    redirect(p, &other);
+    if (other != 7 || *p != 0 || count != 0) return 3;
+    int** pp = &p;
+    store(pp, 3);
+    if (pick(count) != 13 || pick(*pp) != 3) return 4;
+    if (order(last = advance(p), p = p, first = advance(p)) != 545) return 5;
+    if (order(first = 0, p = p, last = if (true) { p = &other; 0; } else 0) != 5 || *p != 7) return 6;
+    p = &count;
+    update(p);
+    return if (count == 7 && other == 7) 42 else 8;
+}

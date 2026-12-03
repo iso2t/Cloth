@@ -839,13 +839,17 @@ void Analyzer::resolveDeclaration (const Symbol &symbol) {
 				fail(Code::DuplicateBinding, param.name.getSpan(), "Duplicate parameter '" + param.name.getLexeme() + "'");
 			}
 			ResolvedType type = valueType(param.type);
-			if (type.pointer()) fail(Code::PointerLifetime, param.type.getSpan(), "Pointer values are local to their function");
-			if (type.reference()) {
+			if (type.pointer() || type.reference()) {
 				const FunctionBody *body = cs->executableBody();
-				if (symbol.kind != SymbolKind::Function || !type.element().addressableScalar() || !param.isMutable() || param.isOptional() ||
-				    !body || std::holds_alternative<CInteropBody>(body->value) || std::holds_alternative<IntrinsicBody>(body->value))
+				if (symbol.kind != SymbolKind::Function || !body || std::holds_alternative<CInteropBody>(body->value) ||
+				    std::holds_alternative<IntrinsicBody>(body->value))
 					fail(Code::InvalidStorageReference, param.type.getSpan(),
-					     "A writable scalar reference requires an ordinary Cloth function parameter");
+					     "Pointer and reference parameters require an ordinary Cloth function");
+				if (type.reference() && param.isOptional())
+					fail(Code::InvalidStorageReference, param.type.getSpan(), "A reference parameter requires an explicit argument");
+				if (type.reference() && param.isMutable() && !type.element().addressableScalar())
+					fail(Code::InvalidStorageReference, param.type.getSpan(),
+					     "A writable reference parameter requires an integer, float, boolean, or character slot");
 			}
 			info.parameters.push_back(std::move(type));
 		}

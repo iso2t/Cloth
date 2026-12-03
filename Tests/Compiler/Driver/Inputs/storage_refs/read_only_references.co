@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using read_only_helpers: read;
+
+fn<int> observe(final int& view, int& writer) {
+    writer += 1;
+    return read(view);
+}
+
+fn<int> first(final int& view, int ignored) = view;
+fn<int> withDefault(final int value, opt<int> result ?: read(value)) = result;
+fn<int> advance(final int*& slot) { *slot += 1; return *slot; }
+fn<bool> check(final int<12>& small, final bool& flag, final char& letter) = small == 7 && flag && letter == 'R';
+
+typedef<class> Sample(final int seed, final int step, opt<int> copy ?: read(step)) {
+    pub Sample() : (40, 2) {}
+    pub def<int> value = read(seed) + copy;
+}
+
+pub fn<int> main() {
+    int count = 40;
+    int& view := count;
+    count += 1;
+    if (observe(writer = count, view = view) != 42 || view != 42) return 1;
+
+    int frozen := 9;
+    int limited { .constraint = 0..4 } = 1;
+    int& bounded := limited;
+    limited = 3;
+    if (read(frozen) != 9 || read(bounded) != 3 || withDefault(8) != 8) return 2;
+
+    int other = 6;
+    def p = &count;
+    int*& slot := p;
+    if (first(view = *p, ignored = if (true) { p = &other; 0; } else 1) != 42) return 3;
+    if (advance(slot) != 7 || other != 7 || *slot != 7) return 4;
+    def fixed := &other;
+    if (advance(fixed) != 8 || other != 8) return 5;
+
+    int<12> narrow := 7;
+    bool yes := true;
+    char letter := 'R';
+    if (!check(narrow, yes, letter)) return 6;
+    def sample := Sample::new();
+    if (sample.value != 42) return 7;
+    sample::delete;
+    return view;
+}

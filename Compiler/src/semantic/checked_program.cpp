@@ -263,6 +263,10 @@ std::string ResolvedType::spelling () const {
 	return s_result;
 }
 
+bool ExpressionInfo::canBindReference (const ResolvedType &target, bool writable) const {
+	return storage && (!writable || storage->writable) && resultKind() == ResultKind::Single && types.front() == target;
+}
+
 std::optional<ResolvedType> ExpressionInfo::representedAt (const std::size_t slot) const {
 	if (slot < representedResults.size()) return representedResults[slot];
 	return slot == 0 ? representedType : std::nullopt;

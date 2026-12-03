@@ -60,20 +60,85 @@ Pass the variable directly. This program returns 3.
        return count;
    }
 
-With ``int n`` as the parameter, the same caller returns 2. A reference
-argument must supply writable storage of the exact declared type. A
-local reference or a dereference can also supply it. Two reference
-arguments can designate the same local, and each write is immediately
-visible through both. Arguments are evaluated once in written order.
+With ``int n`` as the parameter, the same caller returns 2. A writable
+reference argument must supply unconstrained, writable storage of the
+exact declared type. A local reference or a dereference can also supply
+it. Two reference arguments can designate the same local, and each
+write is immediately visible through both. Arguments are evaluated
+once in written order.
+
+Use ``final int&`` to read the caller's integer through a reference.
+The target can be an eager mutable, immutable, or constrained local,
+a parameter, a reference to that storage, or a dereference. A literal,
+computed value, deferred binding, or local of a different width cannot
+supply the required slot.
+
+.. code-block:: text
+
+   fn<int> observe(final int& view, int& writer) {
+       writer += 1;
+       return view;
+   }
+
+   pub fn<int> main() {
+       int count = 41;
+       int& view := count;
+       return observe(view, count);
+   }
+
+This returns 42. Both references designate ``count``. The function can
+forward ``view`` to another read-only parameter. Assigning to ``view``,
+passing it to a writable reference, or taking its writable address
+produces a compile error. See the `runnable read-only reference example
+<../../../Tests/Compiler/Driver/Inputs/storage_refs/read_only_references.co>`_.
 
 Given overloads taking ``int`` and ``int&``, a writable integer local
 matches both and the call is ambiguous. A literal or immutable integer
-selects the value overload. Direct calls through ordinary source imports
-also support reference parameters. The compiler reports an error if
-you store such a function in a variable or export it from a native
-library. See `Local references and pointers
+selects the value overload. With ``int`` and ``final int&``, an immutable
+integer local also matches both, and a literal selects the value overload.
+Declaring both ``f(int& x)`` and ``f(final int& x)`` gives a duplicate
+signature because ``final`` alone does not distinguish overloads.
+
+Direct calls through ordinary source imports also support reference
+parameters. The compiler reports an error if you store such a function
+in a variable or export it from a native library. See `Local references and pointers
 <../statements/Bindings.rst#local-references-and-pointers>`_ and the
 `native examples <../../../Tests/Compiler/Driver/storage-references.test>`_.
+
+Pointer parameters
+------------------
+
+A direct Cloth call can borrow a non-null pointer for the duration of
+the call. Pass an address such as ``&a`` or an existing pointer of the
+exact parameter type. The callee receives its own copy of the address.
+
+.. code-block:: text
+
+   fn redirect(int* p, int* other) {
+       p = other;
+       *p = 7;
+   }
+
+   pub fn<int> main() {
+       int a = 2;
+       int b = 0;
+       def p = &a;
+       redirect(p, &b);
+       return *p + b;
+   }
+
+This returns 9. The caller's ``p`` still points at ``a``, and the callee
+wrote 7 into ``b``. Declaring ``final int* p`` fixes the callee's copy
+and still permits a write through ``*p``. An optional parameter can
+default to an earlier pointer, and a scalar default can read its target.
+
+Pointers can be forwarded in direct calls, including across source
+imports. With ``int** slot``, a callee can write the scalar through
+``**slot``. Storing an address in the caller's pointer slot requires
+proof that the target lives long enough. The compiler rejects the
+address of a callee local and a borrow from an independently supplied
+parameter there. See the `runnable pointer parameter example
+<../../../Tests/Compiler/Driver/Inputs/storage_refs/pointer_parameters.co>`_.
 
 Storing a named function
 ------------------------

@@ -414,8 +414,8 @@ struct Binding {
 	bool                                mutableBinding;
 	bool                                deferred    = false;
 	bool                                constrained = false;
-	std::size_t                         storageDepth   = 0;
-	std::vector<std::size_t>            pointerRegions = {};
+	StorageRegion                       storageRegion  = {};
+	std::vector<StorageRegion>          pointerRegions = {};
 	std::shared_ptr<const WriteEffects> effects     = {};
 	// A deferred read inside a loop also accounts for writes in unreachable source in the deferred body.
 	std::shared_ptr<const WriteEffects> presenceWrites = {};
@@ -608,6 +608,7 @@ class BodyChecker {
 		std::optional<ExpressionInfo> result;
 		FlowState                     before, after;
 	};
+	struct Match;
 
 	FlowState fs_flow;
 	bool      record                = true;
@@ -640,9 +641,9 @@ class BodyChecker {
 	ExpressionInfo expression (const Expression &node, const ResultTypes *expected = nullptr, bool discard = false, std::optional<FloatContext> floats = {},
 	                           const ResolvedType *broadcast = nullptr, bool allowPointer = false);
 	BodyChecker   &onPath (bool reachable, std::optional<BodyChecker> &unreachable);
-	bool           checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual);
-	bool           checkArguments (const std::vector<CallArgument> &arguments, const ResultTypes &parameters, const std::vector<ArgumentProbe> &probes,
-	                               bool contextual);
+	void                         requireReference (const ExpressionInfo &value, const ResolvedType &target, bool writable, const TokenSpan &span);
+	bool                         checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual, bool writable = true);
+	bool checkArguments (const std::vector<CallArgument> &arguments, const Match &match, const std::vector<ArgumentProbe> &probes, bool contextual);
 	ExpressionInfo infer (const Expression &node, const ResultTypes *expected, bool discard, FloatContext floats);
 	std::optional<ResolvedType>   scalar (const Expression &node, const ResolvedType *expected = nullptr, std::optional<FloatContext> floats = {});
 	ExpressionInfo                scalarInfo (const Expression &node, const ResolvedType *expected = nullptr, std::optional<FloatContext> floats = {},

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+pub fn clear(int* p) {
+    *p = 0;
+}
+
+pub fn redirect(int* p, final int* other) {
+    p = other;
+    *p = 7;
+}
+
+pub fn store(final int** slot, int value) {
+    **slot = value;
+}

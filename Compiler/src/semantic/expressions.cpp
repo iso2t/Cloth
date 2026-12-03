@@ -186,8 +186,9 @@ ExpressionInfo BodyChecker::expression (const Expression &node, const ResultType
 	for (ResolvedType &rt_type : info.types)
 		if (rt_type.parameter) rt_type = analyzer.boundShape(rt_type);
 	if (!allowPointer && std::ranges::any_of(info.types, &ResolvedType::pointer))
-		fail(Code::PointerLifetime, node.getSpan(), "A local pointer can only initialize or update a local pointer, or be dereferenced");
-	if (!dynamic_cast<const NameExpression *>(&node) && !isDereference(node)) info.writableDepth.reset();
+		fail(Code::PointerLifetime, node.getSpan(), "A pointer can only be stored locally, dereferenced, or passed to a pointer parameter");
+	if (!dynamic_cast<const NameExpression *>(&node) && !isDereference(node)) info.storage.reset();
+	if (pd_default && info.storage) info.storage->writable = false;
 	if (validateAfter == &node && info.fallsThrough) invalidateShared();
 	if (ExpressionFacts const *ef_numeric = record ? &bf_facts.expressions : ef_probeConstants)
 		checkNumeric(node, info, *ef_numeric, analyzer.program.layout);
@@ -244,9 +245,8 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 		ExpressionInfo ei_read{ .types = { *binding->type }, .symbol = nullptr, .binding = binding->name };
 		narrowRead(ei_read, { .root = binding->name });
 		ei_read.pointerRegions = binding->pointerRegions;
-		if (binding->mutableBinding && !binding->deferred && !binding->constrained && !pd_default &&
-		    (binding->type->addressableScalar() || binding->type->pointer()) && ei_read.types.front() == *binding->type)
-			ei_read.writableDepth = binding->storageDepth;
+		if (!binding->deferred && (binding->type->addressableScalar() || binding->type->pointer()) && ei_read.types.front() == *binding->type)
+			ei_read.storage = AddressableStorage{ .region = binding->storageRegion, .writable = binding->mutableBinding && !binding->constrained };
 		if (b_constraintCandidate && use == NameUse::Value) {
 			const auto it = fs_flow.narrowed.find({ .root = binding->name, .fact = PlaceFact::ConstrainedValue });
 			if (it != fs_flow.narrowed.end()) ei_read.numericConstant = it->second.number;
@@ -306,8 +306,8 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 			analyzer.requireAccess(*sym, context, token.getSpan());
 			ResolvedType rt_function(KFn);
 			ResultTypes  types         = analyzer.declarations.at(sym).parameters;
-			if (std::ranges::any_of(types, &ResolvedType::reference))
-				fail(Code::FunctionValue, token.getSpan(), "Call a function with reference parameters directly", &sym->name);
+			if (std::ranges::any_of(types, [] (const ResolvedType &type) { return type.pointer() || type.reference(); }))
+				fail(Code::FunctionValue, token.getSpan(), "Call a function with pointer or reference parameters directly", &sym->name);
 			rt_function.functionArity  = types.size();
 			const ResultTypes &results = analyzer.resultsOf(*sym);
 			types.insert(types.end(), results.begin(), results.end());
@@ -1280,17 +1280,19 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 			if (!operand.fallsThrough) return ExpressionInfo::never();
 			ResolvedType type = operand.types.front();
 			if (o_operation == OAmpersand) {
-				if (!operand.writableDepth)
+				if (!operand.storage || !operand.storage->writable)
 					fail(Code::InvalidStorageReference, n->operand->getSpan(),
 					     "Taking an address requires writable, unconstrained local storage");
 				type.suffixes.emplace_back(PointerSuffix{});
-				operand.pointerRegions.push_back(*operand.writableDepth);
+				operand.pointerRegions.push_back(operand.storage->region);
 				return { .types = { std::move(type) }, .pointerRegions = std::move(operand.pointerRegions) };
 			}
 			if (!type.pointer()) fail(Code::InvalidStorageReference, n->op.getSpan(), "Dereference requires a pointer operand");
-			const auto depth = operand.pointerRegions.back();
+			const StorageRegion target = operand.pointerRegions.back();
 			operand.pointerRegions.pop_back();
-			return { .types = { type.element() }, .pointerRegions = std::move(operand.pointerRegions), .writableDepth = depth };
+			return { .types          = { type.element() },
+				 .pointerRegions = std::move(operand.pointerRegions),
+				 .storage        = AddressableStorage{ .region = target, .writable = true } };
 		}
 		if (const auto *literal = dynamic_cast<const IntegerLiteral *>(n->operand.get()); literal && o_operation == OMinus) {
 			const ExpressionInfo result = value(literalInteger(*literal, hint, true, analyzer.program.layout, b_inferenceDefaults));

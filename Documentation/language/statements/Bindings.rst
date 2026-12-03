@@ -29,11 +29,11 @@ a type or ``def`` before its binding name. See `Control flow
 Local references and pointers
 -----------------------------
 
-Use ``T&`` to give writable storage another name. Assigning to that
-name updates the original local. Use ``&x`` to take its address and
-``*p`` to read or write through a pointer. The target may be an eager,
-mutable integer, float, boolean, character, or local pointer. The
-target's declared type must match exactly.
+Use ``T& alias = target;`` to give writable storage another name.
+Assigning to that name updates the original local. Use ``&x`` to take
+its address and ``*p`` to read or write through a pointer. The target
+may be an eager, mutable integer, float, boolean, character, or local
+pointer. The target's declared type must match exactly.
 
 .. code-block:: text
 
@@ -55,18 +55,29 @@ operands it raises the left value to a power.
 
 Assigning ``p = &other;`` redirects a mutable pointer. Declaring
 ``def p := &count;`` fixes its address and still permits ``*p = 7;``.
-A writable reference local uses ``=`` in its declaration.
 
-Pointers can be copied among local bindings and dereferenced within
-the function. The compiler checks that each target lives long enough
+Write ``int& view := count;`` for a read-only reference. Reading
+``view`` observes the current value of ``count``, including later writes
+through another name. The target can also be immutable or carry a
+numeric constraint. A read-only view can supply another read-only
+reference. Assignments, updates, and ``&view`` require writable storage.
+
+With ``int*& slot := p;``, the view follows the original pointer slot.
+Redirecting ``p`` changes which integer ``*slot`` designates. Writing
+``*slot = 7;`` updates that integer. Assigning to ``slot`` itself is an
+error. A ``final int*& slot`` parameter has the same behavior during a call.
+
+Pointers can be copied among local bindings, dereferenced, and passed
+to `pointer parameters <../expressions/Calls.rst#pointer-parameters>`_.
+The compiler checks that each target lives long enough
 for the destination. For example, assigning an inner block's local
 address to an outer pointer gives ``C3147``, including through another
 pointer. For writable pointer chains, the inner pointer slots must
 agree on the scope of the targets they can hold. Pointer results,
-pointer arguments, addresses of fields and array cells, and writable
+addresses of fields and array cells, and writable
 addresses of constrained locals are outside this local-storage model.
 See `Reference parameters <../expressions/Calls.rst#reference-parameters>`_
-to pass writable scalar storage to another function.
+to pass a writable or read-only view to another function.
 
 Numeric binding constraints
 ---------------------------

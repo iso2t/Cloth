@@ -388,9 +388,12 @@ const LoweredValue &FunctionLowering::bindReference (const cloth::Token &name, L
 
 const LoweredValue &FunctionLowering::bindLocal (const cloth::Token &name, const cloth::ResolvedType &type, LLVMValueRef value, bool isMutable) {
 	if (type.reference()) return bindReference(name, value, isMutable);
-	const ValueStorage vs_storage = isMutable                                                                           ? ValueStorage::MutableSlot :
-	                                (cloth::semantic::hasArrayShape(type) || mf_functions.valueTypes.ownsBuffers(type)) ? ValueStorage::ReadOnlySlot :
-	                                                                                                                      ValueStorage::Direct;
+	ValueStorage vs_storage = ValueStorage::MutableSlot;
+	if (!isMutable) {
+		const bool needsSlot = bf_body.referencedLocals.contains(&name) || cloth::semantic::hasArrayShape(type) ||
+		                       mf_functions.valueTypes.ownsBuffers(type);
+		vs_storage = needsSlot ? ValueStorage::ReadOnlySlot : ValueStorage::Direct;
+	}
 	if (vs_storage != ValueStorage::Direct) value = localSlot(type, value, ArrayLifetimes::Kind::Local);
 	// A deferred block can bind the same declaration at several read sites.
 	m_locals.erase(&name);
@@ -411,7 +414,7 @@ void FunctionLowering::lowerBinding (const cloth::BindingDeclaration &binding) {
 		        { { .span = binding.type ? binding.type->getSpan() : binding.initializer->getSpan(), .text = "unsupported local type" } });
 	}
 	if (binding.type && binding.type->isReference()) {
-		bindReference(binding.name, storageAddress(*binding.initializer), true);
+		bindReference(binding.name, storageAddress(*binding.initializer), binding.isMutable);
 		return;
 	}
 	if (const LLVMValueRef ir_value = lowerAs(*binding.initializer, it_type->second)) {

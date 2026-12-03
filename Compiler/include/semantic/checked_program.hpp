@@ -365,6 +365,25 @@ struct OperatorSelection {
 	bool                   rightReceiver = false;
 };
 
+// A local region is a lexical depth. A caller region names a parameter and its pointer layer.
+// Caller storage outlives the call, but separate caller regions have no known lifetime ordering.
+struct StorageRegion {
+	std::size_t  depth     = 0;
+	const Token *parameter = nullptr;
+
+	bool operator==(const StorageRegion &) const = default;
+
+	[[nodiscard]] bool outlives (const StorageRegion &destination) const {
+		if (destination.parameter) return *this == destination;
+		return parameter || depth <= destination.depth;
+	}
+};
+
+struct AddressableStorage {
+	StorageRegion region;
+	bool          writable;
+};
+
 struct ExpressionInfo {
 	ResultTypes   types;
 	const Symbol *symbol  = nullptr;
@@ -421,9 +440,10 @@ struct ExpressionInfo {
 	// Known extents for each result, independent of the declared or overload-selected type.
 	ResultTypes                               arrayShapes        = {};
 	std::vector<std::optional<ResolvedType>>  representedResults = {};
-	// Each level records how long its target must live. Smaller lexical depths outlive larger ones.
-	std::vector<std::size_t>                  pointerRegions = {};
-	std::optional<std::size_t>                writableDepth  = {};
+	// Innermost target first. Each entry is the lifetime guaranteed by that pointer layer.
+	std::vector<StorageRegion>                pointerRegions = {};
+	std::optional<AddressableStorage>         storage        = {};
+	[[nodiscard]] bool                        canBindReference (const ResolvedType &target, bool writable) const;
 	[[nodiscard]] std::optional<ResolvedType> representedAt (std::size_t slot) const;
 
 	[[nodiscard]] std::optional<bool> integerTruth () const;
@@ -472,6 +492,8 @@ struct BodyFacts {
 	ExpressionFacts                                                     expressions;
 	std::unordered_map<const ClassParentClause *, ExpressionInfo>       parentConstructors;
 	std::unordered_map<const Token *, ResolvedType>                     localTypes;
+	// A named value borrowed by reference needs one stable slot even when the binding is immutable.
+	std::set<const Token *>                                             referencedLocals;
 	std::unordered_map<const Token *, BindingConstraint>                bindingConstraints;
 	// Writes needing a runtime membership check, keyed by the individual destination token.
 	std::unordered_map<const Token *, const Token *>   constraintChecks;

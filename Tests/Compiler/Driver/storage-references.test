@@ -10,6 +10,12 @@
 # RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/aliasing.co" --emit object -o "%t.alias.o"
 # RUN: %cc "%t.alias.o" %runtime -o "%t.alias.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.alias.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/pointer_parameters.co" --emit object -o "%t.params.o"
+# RUN: %cc "%t.params.o" %runtime -o "%t.params.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.params.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/read_only_references.co" --emit object -o "%t.readonly.o"
+# RUN: %cc "%t.readonly.o" %runtime -o "%t.readonly.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.readonly.exe"
 
 # RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/pointers.co" --target-bits 32 --emit llvm-ir -o "%t.32.ll"
 # RUN: %filecheck "%s" --input-file "%t.32.ll"
@@ -20,5 +26,9 @@
 # CHECK: define internal void @cloth.bump(ptr
 
 # RUN: %expect_exit --empty-stdout 1 %cloth --kind library --module-name Helpers --src "%S/Inputs/storage_refs/helpers.co" --emit object -o "%t.lib.o" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=ABI --input-file "%t.err"
+# RUN: %expect_exit --empty-stdout 1 %cloth --kind library --module-name Pointers --src "%S/Inputs/storage_refs/pointer_helpers.co" --emit object -o "%t.lib.o" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=ABI --input-file "%t.err"
+# RUN: %expect_exit --empty-stdout 1 %cloth --kind library --module-name ReadOnly --src "%S/Inputs/storage_refs/read_only_helpers.co" --emit object -o "%t.lib.o" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=ABI --input-file "%t.err"
 # ABI: [C4030] Error: A native library export requires
