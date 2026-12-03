@@ -16,6 +16,12 @@
 # RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/read_only_references.co" --emit object -o "%t.readonly.o"
 # RUN: %cc "%t.readonly.o" %runtime -o "%t.readonly.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.readonly.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/nullable_pointers.co" --emit object -o "%t.nullable.o"
+# RUN: %cc "%t.nullable.o" %runtime -o "%t.nullable.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.nullable.exe"
+# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/nullable_storage.co" --emit object -o "%t.storage.o"
+# RUN: %cc "%t.storage.o" %runtime -o "%t.storage.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.storage.exe"
 
 # RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/pointers.co" --target-bits 32 --emit llvm-ir -o "%t.32.ll"
 # RUN: %filecheck "%s" --input-file "%t.32.ll"
@@ -25,10 +31,22 @@
 # CHECK: load ptr, ptr
 # CHECK: define internal void @cloth.bump(ptr
 
+# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/nullable_pointers.co" --target-bits 32 --emit llvm-ir -o "%t.nullable.32.ll"
+# RUN: %filecheck "%s" --check-prefix=NULLABLE --input-file "%t.nullable.32.ll"
+# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/nullable_pointers.co" --target-bits 64 --emit llvm-ir -o "%t.nullable.64.ll"
+# RUN: %filecheck "%s" --check-prefix=NULLABLE --input-file "%t.nullable.64.ll"
+# NULLABLE-LABEL: define internal i32 @cloth.readOrZero({ i8, ptr }
+# NULLABLE: extractvalue { i8, ptr } {{.*}}, 0
+# NULLABLE: br i1
+# NULLABLE: extractvalue { i8, ptr } {{.*}}, 1
+# NULLABLE: load i32, ptr
+
 # RUN: %expect_exit --empty-stdout 1 %cloth --kind library --module-name Helpers --src "%S/Inputs/storage_refs/helpers.co" --emit object -o "%t.lib.o" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=ABI --input-file "%t.err"
 # RUN: %expect_exit --empty-stdout 1 %cloth --kind library --module-name Pointers --src "%S/Inputs/storage_refs/pointer_helpers.co" --emit object -o "%t.lib.o" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=ABI --input-file "%t.err"
 # RUN: %expect_exit --empty-stdout 1 %cloth --kind library --module-name ReadOnly --src "%S/Inputs/storage_refs/read_only_helpers.co" --emit object -o "%t.lib.o" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=ABI --input-file "%t.err"
+# RUN: %expect_exit --empty-stdout 1 %cloth --kind library --module-name Nullable --src "%S/Inputs/storage_refs/nullable_pointer_helpers.co" --emit object -o "%t.lib.o" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=ABI --input-file "%t.err"
 # ABI: [C4030] Error: A native library export requires

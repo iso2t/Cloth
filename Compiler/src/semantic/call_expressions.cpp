@@ -76,7 +76,7 @@ ExpressionInfo BodyChecker::callLocal (const CallExpression &node, const Binding
 	bool                       continues = true;
 	std::optional<BodyChecker> unreachable;
 	for (std::size_t i = 0; i < parameters.size(); ++i)
-		continues &= onPath(continues, unreachable).checkArgument(*node.suppliedArguments[i].expression, parameters[i], true);
+		continues &= onPath(continues, unreachable).checkArgument(*node.suppliedArguments[i].expression, parameters[i], true).fallsThrough;
 	if (continues) invalidateShared();
 	const auto results = type.functionResults();
 	return { .types = ResultTypes(results.begin(), results.end()), .callsLocal = true, .fallsThrough = continues };

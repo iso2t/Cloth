@@ -348,6 +348,16 @@ LLVMValueRef FunctionLowering::storageAddress (const cloth::Expression &source) 
 	return lowerExpression(*dereference.operand);
 }
 
+std::optional<LoweredValue> FunctionLowering::dereferenceSlot (const cloth::Expression &source) {
+	const LLVMValueRef address = storageAddress(source);
+	if (!address) return std::nullopt;
+	const auto &storage = bf_body.expressions.at(&source).storage;
+	if (!storage)
+		throw cde::ClothDiagnostic(Code::UnsupportedLowering, "Dereference requires a checked storage type",
+		                           { { .span = source.getSpan(), .text = "dereference here" } });
+	return LoweredValue{ .operand = address, .type = storage->type, .storage = ValueStorage::MutableSlot };
+}
+
 std::optional<LoweredValue> FunctionLowering::structPlace (const cloth::Expression &source) {
 	const auto &info = bf_body.expressions.at(&source);
 	const auto &view = info.types.front();

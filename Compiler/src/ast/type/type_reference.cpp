@@ -31,13 +31,14 @@ TypeReference::TypeReference (const Token &name, bool isUnsigned, std::optional<
 }
 
 bool TypeReference::hasNullability () const {
-	return opt_nullable || std::ranges::any_of(vopt_arrayNullability, [] (const std::optional<TokenSpan> &nullability) { return nullability.has_value(); });
+	return opt_nullable || std::ranges::any_of(vopt_arrayNullability, &std::optional<TokenSpan>::has_value) ||
+	       std::ranges::any_of(vopt_pointerNullability, &std::optional<TokenSpan>::has_value);
 }
 
-void TypeReference::finishStorageType (unsigned pointers, bool byReference, const TokenSpan &end) {
-	u_pointerDepth = pointers;
-	b_reference    = byReference;
-	t_span         = TokenSpan::spanThrough(t_span, end);
+void TypeReference::finishStorageType (std::vector<std::optional<TokenSpan>> pointerNullability, bool byReference, const TokenSpan &end) {
+	vopt_pointerNullability = std::move(pointerNullability);
+	b_reference             = byReference;
+	t_span                  = TokenSpan::spanThrough(t_span, end);
 }
 
 bool TypeReference::isPlaceholder () const {
@@ -55,7 +56,7 @@ const std::vector<TypeReference> &TypeReference::getTypeArguments () const {
 
 const Token *TypeReference::getBareIdentifier () const {
 	if (t_name.getType() == TokenType::Identifier && t_name.getLexeme().find(toString(ODot)) == std::string::npos && !b_unsigned && !opt_width &&
-	    v_arraySuffixes.empty() && !hasNullability() && !opt_application && !u_pointerDepth && !b_reference) {
+	    v_arraySuffixes.empty() && !hasNullability() && !opt_application && vopt_pointerNullability.empty() && !b_reference) {
 		return &t_name;
 	}
 	return nullptr;
@@ -103,7 +104,10 @@ std::string TypeReference::getSpelling () const {
 		}
 	}
 
-	s_spelling.append(u_pointerDepth, toChar(OMul));
+	for (const auto &nullable : vopt_pointerNullability) {
+		s_spelling += toString(OMul);
+		if (nullable) s_spelling += toString(OQuestion);
+	}
 	if (b_reference) s_spelling += toString(OAmpersand);
 	return s_spelling;
 }

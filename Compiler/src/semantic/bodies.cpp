@@ -39,10 +39,11 @@ namespace cloth::semantic {
 namespace {
 // The outer pointer may borrow longer-lived storage. Deeper levels describe writable pointer slots:
 // reading and writing through the same slot must agree on the lifetime it can hold.
-void checkPointerStore (const std::vector<StorageRegion> &destination, const std::vector<StorageRegion> &source, const TokenSpan &span) {
+void checkPointerStore (const std::vector<StorageRegion> &destination, const std::vector<StorageRegion> &source, const Expression &value) {
+	if (dynamic_cast<const NullLiteral *>(&value)) return;
 	if (destination.empty() || destination.size() != source.size() || !source.back().outlives(destination.back()) ||
 	    !std::equal(source.begin(), source.end() - 1, destination.begin()))
-		fail(Code::PointerLifetime, span, "The pointer target may not live long enough for this storage");
+		fail(Code::PointerLifetime, value.getSpan(), "The pointer target may not live long enough for this storage");
 }
 
 std::partial_ordering compareNumbers (const NumericConstant &left, const NumericConstant &right) {
@@ -341,7 +342,7 @@ void BodyChecker::requireReference (const ExpressionInfo &value, const ResolvedT
 }
 
 bool BodyChecker::expect (const Expression &node, const ResolvedType &type) {
-	const ExpressionInfo actual = scalarInfo(node, &type, {}, pd_default && type.pointer());
+	const ExpressionInfo actual = scalarInfo(node, &type, {}, pd_default && type.pointerDepth());
 	if (actual.fallsThrough) require(actual.types, { type }, node.getSpan());
 	return actual.fallsThrough;
 }
@@ -461,12 +462,15 @@ void BodyChecker::typeBody () {
 			const ResolvedType &parameter = info.parameters[i];
 			const ResolvedType  type      = parameter.reference() ? parameter.element() : parameter;
 			Binding            &binding   = bind(param.name, type, param.isMutable());
-			if (parameter.reference()) binding.storageRegion = { .depth = type.suffixes.size(), .parameter = &param.name };
-			if (type.pointer()) {
-				for (std::size_t layer = 0; layer < type.suffixes.size(); ++layer)
+			if (parameter.reference()) {
+				binding.unknownStorage = true;
+				binding.storageRegion  = { .depth = type.pointerDepth(), .parameter = &param.name };
+			}
+			if (const std::size_t depth = type.pointerDepth()) {
+				for (std::size_t layer = 0; layer < depth; ++layer)
 					binding.pointerRegions.push_back({ .depth = layer, .parameter = &param.name });
 				// Assignment can redirect the callee's copy. Indirect stores still obey the caller's inner slot contracts.
-				if (binding.mutableBinding) binding.pointerRegions.back() = binding.storageRegion;
+				if (binding.mutableBinding && !parameter.reference()) binding.pointerRegions.back() = binding.storageRegion;
 			}
 			receiveShape(param.name, type, type, param.name.getSpan());
 		}
@@ -570,12 +574,14 @@ BodyChecker &BodyChecker::onPath (const bool reachable, std::optional<BodyChecke
 
 void BodyChecker::leaveScope () {
 	if (const std::map<std::string, Binding> &m_locals = scopes.back(); !m_locals.empty()) {
+		const auto leaves = [&] (const Token *root) {
+			if (!root) return false;
+			const auto found = m_locals.find(root->getNameKey());
+			return found != m_locals.end() && found->second.name == root;
+		};
 		const std::function forget = [&] (Narrowing &facts) {
-			std::erase_if(facts, [&] (const Narrowing::value_type &entry) {
-				const Token &t_root   = *entry.first.root;
-				const auto   it_local = m_locals.find(t_root.getNameKey());
-				return it_local != m_locals.end() && it_local->second.name == &t_root;
-			});
+			std::erase_if(facts,
+			              [&] (const Narrowing::value_type &entry) { return leaves(entry.first.root) || leaves(entry.second.pointerTarget); });
 		};
 		forget(fs_flow.narrowed);
 		for (JumpPaths *jp_edges : { &fs_flow.exits.breaks, &fs_flow.exits.continues })
@@ -756,12 +762,14 @@ void BodyChecker::assign (const Token &name, const std::optional<ResolvedType> &
 	assignmentTarget(name);
 	if (const Binding *b_local = local(name.getNameKey())) {
 		if (value && b_local->type) require({ *value }, { *b_local->type }, name.getSpan());
-		invalidate({ .root = b_local->name });
+		const StoragePlace place{ .root = b_local->storageRoot() };
+		invalidate(place);
 		if (represented)
 			fs_flow.narrowed.insert_or_assign({ .root = b_local->name, .path = {}, .fact = PlaceFact::RepresentedType },
 			                                  FlowFact{ .type = *represented });
 		if (b_local->type) {
-			setPresence({ .root = b_local->name }, *b_local->type, value);
+			writeBorrowedSlot(*b_local->type, place.root);
+			setPresence(place, *b_local->type, value);
 			if (value && source) {
 				receiveShape(*b_local->name, *b_local->type, shapeOf(*source, *value, slot), source->getSpan());
 				if (record && b_constraintCandidate) {
@@ -780,6 +788,7 @@ void BodyChecker::assign (const Token &name, const std::optional<ResolvedType> &
 }
 
 bool BodyChecker::containsNullability (const ResolvedType &type) const {
+	if (type.pointerDepth()) return type.nullable();
 	ResolvedType rt_element = type;
 	rt_element.suffixes.clear();
 	return analyzer.mayBeAbsent(rt_element) || std::ranges::find(type.suffixes, TypeSuffix{ NullableSuffix{} }) != type.suffixes.end();
@@ -962,40 +971,60 @@ bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr 
 	const bool b_plainElement = b_element && rhs && !compound;
 	if (!b_plainElement) writable(*target);
 	const std::optional<TypedPlace> tp_target = locate(*target);
+	const auto                     &indirect    = selected.storage;
+	const ResolvedType             &rt_storage  = indirect ? indirect->type : tp_target ? tp_target->type : rt;
+	const auto                      finishWrite = [&] (const std::optional<ResolvedType> &value, const Token *pointee, bool stable) {
+		if (tp_target)
+			invalidate(tp_target->place);
+		else if (!indirect)
+			invalidateShared();
+		if (!indirect) return;
+		writeBorrowedSlot(rt_storage, indirect->root);
+		if (tp_target && stable) {
+			setPresence(tp_target->place, rt_storage, value);
+			recordPointerTarget(tp_target->place, rt_storage, pointee);
+		}
+	};
 	if (compound || !rhs) {
 		if (const std::optional<ExpressionInfo> opt_call = updateOperator(statement, rt, op, rhs)) {
-			if (opt_call->fallsThrough && tp_target) invalidate(tp_target->place);
+			if (opt_call->fallsThrough) finishWrite({}, nullptr, false);
 			return opt_call->fallsThrough;
 		}
 	}
 	if (compound || rhs) {
-		const ResolvedType               &rt_storage = tp_target ? tp_target->type : rt;
 		const Expression                 &e_value    = compound ? *compound : *rhs;
-		const ExpressionInfo              incoming   = scalarInfo(e_value, &rt_storage, {}, rt_storage.pointer());
+		// The address is evaluated before the RHS. A symbolic *p still names it only if the pointer path survives the RHS.
+		const bool    trackAddress = indirect && tp_target && tp_target->place.dereferences;
+		WriteEffects  rhsWrites;
+		WriteEffects *outer = we_capture;
+		if (trackAddress) we_capture = &rhsWrites;
+		const ExpressionInfo incoming = scalarInfo(e_value, &rt_storage, {}, rt_storage.pointerDepth());
+		bool                 stable   = true;
+		if (trackAddress) {
+			we_capture = outer;
+			if (outer) outer->include(rhsWrites);
+			StoragePlace pointer = tp_target->place;
+			--pointer.dereferences;
+			stable = !writesPlace(rhsWrites, pointer);
+		}
 		const std::optional<ResolvedType> opt_value  = incoming.fallsThrough ? std::optional{ incoming.types.front() } : std::nullopt;
 		if (opt_value) {
 			requireStoredValue(rt_storage, *opt_value, rhs->getSpan(), b_element ? Code::InvalidArray : Code::InvalidStructField);
-			if (rt_storage.pointer()) checkPointerStore(selected.pointerRegions, incoming.pointerRegions, rhs->getSpan());
+			if (rt_storage.pointerDepth()) checkPointerStore(selected.pointerRegions, incoming.pointerRegions, e_value);
 			const ResolvedType shape = shapeOf(e_value, *opt_value);
 			const TokenSpan    span  = e_value.getSpan();
 			if (!selected.arrayShapes.empty()) refineShape(selected.arrayShapes.front(), shape, &span);
 			rowShape(*target, e_value, shape);
 		}
 		if (b_plainElement) writable(*target);
-		if (tp_target)
-			invalidate(tp_target->place);
-		else
-			invalidateShared();
+		if (opt_value) finishWrite(opt_value, incoming.pointerTarget, stable);
 		return opt_value.has_value();
 	}
 	if (!analyzer.numeric(rt)) {
 		requirePresentOperand(rt, target->getSpan());
 		fail(Code::UnaryOperand, op.getSpan(), "Update needs a numeric target");
 	}
-	if (tp_target)
-		invalidate(tp_target->place);
-	else
-		invalidateShared();
+	finishWrite(rt, nullptr, true);
 	return true;
 }
 
@@ -1029,7 +1058,7 @@ bool BodyChecker::checkStatement (const Statement &node) {
 		}
 		if (!s->options.empty()) checkBindingConstraint(*s, annotation);
 		if (const auto *fb_block = dynamic_cast<const FunctionBlockExpression *>(s->initializer.get())) {
-			if (annotation && (annotation->reference() || annotation->pointer()))
+			if (annotation && (annotation->reference() || annotation->pointerDepth()))
 				fail(Code::PointerLifetime, s->getSpan(), "A local address requires an eager initializer");
 			expression(*s->initializer);
 			bindDeferred(s->name, annotation, s->isMutable, { .block = fb_block, .resultIndex = 0 }, deferredPresenceWrites(*fb_block));
@@ -1050,21 +1079,28 @@ bool BodyChecker::checkStatement (const Statement &node) {
 		if (!annotation && opt_actual) checkInferredBinding(*opt_actual, s->initializer->getSpan());
 		Binding &bound    = bind(s->name, annotation ? annotation : opt_actual, s->isMutable);
 		bound.constrained = !s->options.empty();
-		if (alias && ei_value.storage) bound.storageRegion = ei_value.storage->region;
-		if (opt_actual && opt_actual->pointer()) {
+		if (alias && ei_value.storage) {
+			bound.storageRegion  = ei_value.storage->region;
+			bound.aliasRoot      = ei_value.storage->root;
+			bound.unknownStorage = !bound.aliasRoot;
+		}
+		if (bound.type && bound.type->pointerDepth()) {
+			const ResolvedType &type = *bound.type;
 			bound.pointerRegions = ei_value.pointerRegions;
-			if (!alias && s->isMutable) bound.pointerRegions.back() = bound.storageRegion;
-			checkPointerStore(bound.pointerRegions, ei_value.pointerRegions, s->initializer->getSpan());
-		} else if (bound.type && bound.type->pointer()) {
-			// Later unreachable statements still reference the declared local.
-			bound.pointerRegions.assign(bound.type->suffixes.size(), bound.storageRegion);
+			// A null or noncontinuing initializer supplies no target. Later writes still have to meet the local's lifetime.
+			if (bound.pointerRegions.empty())
+				bound.pointerRegions.assign(type.pointerDepth(), bound.storageRegion);
+			else if (!alias && s->isMutable)
+				bound.pointerRegions.back() = bound.storageRegion;
+			if (opt_actual) checkPointerStore(bound.pointerRegions, ei_value.pointerRegions, *s->initializer);
+			recordPointerTarget({ .root = bound.storageRoot() }, type, ei_value.pointerTarget);
 		}
 		if (opt_actual && !s->options.empty()) checkConstraintWrite(s->name, s->name, ei_value.numericConstant, s->initializer->getSpan());
 		if (opt_actual) receiveShape(s->name, annotation ? *annotation : *opt_actual, shapeOf(*s->initializer, *opt_actual), s->initializer->getSpan());
 		if (ei_value.representedType)
 			fs_flow.narrowed.insert_or_assign({ .root = &s->name, .path = {}, .fact = PlaceFact::RepresentedType },
 			                                  FlowFact{ .type = *ei_value.representedType });
-		if (annotation) setPresence({ .root = &s->name }, *annotation, opt_actual);
+		if (annotation) setPresence({ .root = bound.storageRoot() }, *annotation, opt_actual);
 		return opt_actual.has_value();
 	}
 	if (const auto *s = dynamic_cast<const BindingGroupDeclaration *>(&node)) {
@@ -1089,10 +1125,13 @@ bool BodyChecker::checkStatement (const Statement &node) {
 				}
 			}
 		}
-		const ExpressionInfo ei_value = scalarInfo(*s->value, opt_type ? &*opt_type : nullptr, {}, binding && opt_type && opt_type->pointer());
+		const bool           pointer  = binding && opt_type && opt_type->pointerDepth();
+		const ExpressionInfo ei_value = scalarInfo(*s->value, opt_type ? &*opt_type : nullptr, {}, pointer);
 		assign(s->name, ei_value.fallsThrough ? std::optional{ ei_value.types.front() } : std::nullopt, s->value.get(), 0, ei_value.representedType);
-		if (binding && opt_type && opt_type->pointer() && ei_value.fallsThrough)
-			checkPointerStore(binding->pointerRegions, ei_value.pointerRegions, s->value->getSpan());
+		if (pointer && ei_value.fallsThrough) {
+			checkPointerStore(binding->pointerRegions, ei_value.pointerRegions, *s->value);
+			recordPointerTarget({ .root = binding->storageRoot() }, *opt_type, ei_value.pointerTarget);
+		}
 		return ei_value.fallsThrough;
 	}
 	if (const auto *s = dynamic_cast<const MultiAssignmentStatement *>(&node)) {

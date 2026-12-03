@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+pub fn clear(int?& slot) {
+    slot = null;
+}
+
+pub fn<int> read(final int?& slot) {
+    if (slot == null) return 0;
+    return slot;
+}
+
+pub fn<int> increment(final int?* p) {
+    if (*p == null) return 0;
+    *p += 1;
+    *p++;
+    return *p;
+}
+
+pub fn forget(int?*?& p) {
+    p = null;
+}

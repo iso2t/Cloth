@@ -148,14 +148,11 @@ void FunctionLowering::lowerStatementBody (const cloth::Statement &statement) {
 	if (const auto *ea_write = dynamic_cast<const cloth::ElementAssignmentStatement *>(&statement); ea_write && !bf_body.writes.contains(ea_write))
 		return lowerElementAssignment(*ea_write->target, ea_write->op.getOperator(), ea_write->value.get(), ea_write->compound.get());
 	if (const auto *write = dynamic_cast<const cloth::DereferenceWriteStatement *>(&statement)) {
-		const LLVMValueRef address = storageAddress(*write->target);
-		if (!address) return;
-		const LoweredValue target{ .operand = address,
-			                   .type    = bf_body.expressions.at(write->target.get()).types.front(),
-			                   .storage = ValueStorage::MutableSlot };
-		if (write->compound) return storeCompound(target, *write->compound);
-		if (write->value) return storeExpression(target, *write->value);
-		return lowerUpdate(target, *write->target, write->op.getOperator());
+		const auto slot = dereferenceSlot(*write->target);
+		if (!slot) return;
+		if (write->compound) return storeCompound(*slot, *write->compound);
+		if (write->value) return storeExpression(*slot, *write->value);
+		return lowerUpdate(*slot, *write->target, write->op.getOperator());
 	}
 	if (const auto *fw_write = dynamic_cast<const cloth::FieldWriteStatement *>(&statement)) return lowerFieldWrite(*fw_write);
 	if (const auto *us_update = dynamic_cast<const cloth::UpdateStatement *>(&statement))

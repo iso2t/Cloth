@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+pub fn<int> readOrZero(int*? p) {
+    if (p != null) return *p;
+    return 0;
+}
+
+pub fn set(final int**? slot, int value) {
+    if (null == slot) return;
+    **slot = value;
+}

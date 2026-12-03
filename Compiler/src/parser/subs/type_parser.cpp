@@ -256,7 +256,10 @@ std::optional<int> TypeParser::typedTargetEnd (const int start) const {
 	const std::optional<int> opt_target = at(OLess, i_end) ? applicationEnd(i_end) : suffixEnd(i_end);
 	if (!opt_target) return std::nullopt;
 	int target = *opt_target;
-	while (at(OMul, target) || at(OMulMul, target)) ++target;
+	while (at(OMul, target) || at(OMulMul, target)) {
+		++target;
+		if (at(OQuestion, target)) ++target;
+	}
 	if (at(OAmpersand, target)) ++target;
 	if (!Parser::isReceivingTarget(p_parser.peek(target))) {
 		return std::nullopt;
@@ -278,12 +281,15 @@ bool TypeParser::typeCanEndAt (const int offset) const {
 }
 
 TypeReference TypeParser::parseStorageType () {
-	TypeReference type     = parse(false, true);
-	unsigned      pointers = 0;
-	while (at(OMul) || at(OMulMul)) pointers += p_parser.advance().getOperator() == OMulMul ? 2 : 1;
+	TypeReference                         type = parse(false, true);
+	std::vector<std::optional<TokenSpan>> pointers;
+	while (at(OMul) || at(OMulMul)) {
+		if (p_parser.advance().getOperator() == OMulMul) pointers.emplace_back();
+		pointers.push_back(nullableMarker());
+	}
 	const bool reference = at(OAmpersand);
 	if (reference) p_parser.advance();
-	if (pointers || reference) type.finishStorageType(pointers, reference, p_parser.previous().getSpan());
+	if (!pointers.empty() || reference) type.finishStorageType(std::move(pointers), reference, p_parser.previous().getSpan());
 	return type;
 }
 

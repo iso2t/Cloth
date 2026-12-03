@@ -49,6 +49,7 @@ obj-y := cloth.o \
          semantic/console.o \
          semantic/operators.o \
          semantic/shapes.o \
+         semantic/storage_borrows.o \
          semantic/storage_layout.o \
          semantic/symbol_table.o \
          semantic/types.o \

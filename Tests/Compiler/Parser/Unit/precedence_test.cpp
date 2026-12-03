@@ -140,6 +140,44 @@ TEST (ParserSemicolons, DereferenceWritesRequireATerminator) {
 	}
 }
 
+TEST (ParserDeclarations, PreservesNullabilityAtEachPointerLayer) {
+	Lexer            lexer("fn f(int*? a, int?* b, int*?* c, int?*?& slot) { int**? chain = null; }");
+	Parser           parser(lexer);
+	const SourceUnit unit = parser.parse();
+	const auto      &fn   = dynamic_cast<const FunctionDeclaration &>(*unit.declarations.front());
+	ASSERT_EQ(fn.parameters.size(), 4u);
+	EXPECT_EQ(fn.parameters[0].type.getSpelling(), "int*?");
+	EXPECT_EQ(fn.parameters[1].type.getSpelling(), "int?*");
+	EXPECT_EQ(fn.parameters[2].type.getSpelling(), "int*?*");
+	EXPECT_EQ(fn.parameters[3].type.getSpelling(), "int?*?&");
+	EXPECT_TRUE(fn.parameters[3].type.isReference());
+	const auto &body = std::get<BlockBody>(fn.body.value).statements;
+	const auto &decl = dynamic_cast<const BindingDeclaration &>(*body.front());
+	if (!decl.type) FAIL() << "Expected an explicit pointer type";
+	EXPECT_EQ(decl.type->getSpelling(), "int**?");
+	const auto &markers = decl.type->getPointerNullability();
+	ASSERT_EQ(markers.size(), 2u);
+	EXPECT_FALSE(markers.front());
+	EXPECT_TRUE(markers.back());
+}
+
+TEST (ParserSemicolons, NullablePointerBindingsRequireATerminator) {
+	for (const std::string source : { "fn f() { int*? p = null }", "fn f(int? x) { int?& alias = x }", "fn f(int?* p) { *p = null }" }) {
+		SCOPED_TRACE(source);
+		Lexer  lexer(source);
+		Parser parser(lexer);
+		try {
+			parser.parse();
+			FAIL() << "Expected a missing semicolon";
+		} catch (const cde::SyntaxException &error) {
+			EXPECT_EQ(error.getCode(), cde::DiagnosticCode::ExpectedSemicolon);
+			ASSERT_EQ(error.getSourceLabels().size(), 1u);
+			const std::string insertion = "1:" + std::to_string(source.find(" }") + 1);
+			EXPECT_EQ(error.getSourceLabels().front().span.toString(), insertion + "-" + insertion);
+		}
+	}
+}
+
 TEST (ParserDeclarations, ReportsMissingInitializerForUnambiguousTypedLocals) {
 	for (const char *s_declaration : { "Wibble x", "Outer.Item? value", "int<12> n", "Item[2] items", "Box<T> box, bool ok" }) {
 		SCOPED_TRACE(s_declaration);

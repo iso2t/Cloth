@@ -341,8 +341,10 @@ LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &express
 	if (const auto *ue_unary = dynamic_cast<const cloth::UnaryExpression *>(&expression); ue_unary && isBuiltinOperation(ei_value)) {
 		if (!ei_value.fallsThrough) return lowerExpression(*ue_unary->operand);
 		if (ue_unary->op.getOperator() == cloth::OAmpersand) return storageAddress(*ue_unary->operand);
-		if (ue_unary->op.getOperator() == cloth::OMul)
-			return mf_functions.valueTypes.loadLocal(ir_builder, *rt_result, lowerExpression(*ue_unary->operand));
+		if (ue_unary->op.getOperator() == cloth::OMul) {
+			const auto slot = dereferenceSlot(expression);
+			return slot ? readValue(*slot, *rt_result) : nullptr;
+		}
 		if (rt_result && sl_scalars.type(*rt_result)) {
 			const LLVMValueRef ir_operand = lowerExpression(*ue_unary->operand);
 			switch (ue_unary->op.getOperator()) {

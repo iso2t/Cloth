@@ -56,6 +56,31 @@ operands it raises the left value to a power.
 Assigning ``p = &other;`` redirects a mutable pointer. Declaring
 ``def p := &count;`` fixes its address and still permits ``*p = 7;``.
 
+Declare a pointer that can be absent with ``int*? p = null;``.
+Assigning ``p = &count;`` establishes that ``*p`` is valid.
+After assigning a possibly absent pointer, check ``p != null`` before
+the next dereference. Assigning ``p = null;`` clears any earlier
+presence proof. In ``int**?``, the outer pointer can be absent.
+
+With ``int? value = null;``, the expression ``&value`` has type
+``int?*`` and points to the whole nullable slot. This type stays the
+same inside ``if (value != null)``. A present value written through
+the pointer or through an ``int?&`` alias can be read from the original
+local. Writing ``null`` through either name clears it.
+
+.. code-block:: text
+
+   pub fn<int> main() {
+       int? value = null;
+       int?& alias = value;
+       def p = &value;
+       *p = 42;
+       int saved = alias;
+       *p = null;
+       if (value != null) return value;
+       return saved;
+   }
+
 Write ``int& view := count;`` for a read-only reference. Reading
 ``view`` observes the current value of ``count``, including later writes
 through another name. The target can also be immutable or carry a
@@ -73,8 +98,10 @@ The compiler checks that each target lives long enough
 for the destination. For example, assigning an inner block's local
 address to an outer pointer gives ``C3147``, including through another
 pointer. For writable pointer chains, the inner pointer slots must
-agree on the scope of the targets they can hold. Pointer results,
-addresses of fields and array cells, and writable
+agree on the scope of the targets they can hold. An ``int**?`` local
+initialized from another pointer chain keeps its inner slot's lifetime.
+Initializing it to ``null`` uses the local's scope for that lifetime.
+Pointer results, addresses of fields and array cells, and writable
 addresses of constrained locals are outside this local-storage model.
 See `Reference parameters <../expressions/Calls.rst#reference-parameters>`_
 to pass a writable or read-only view to another function.

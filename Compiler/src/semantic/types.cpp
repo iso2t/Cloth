@@ -428,8 +428,11 @@ ResolvedType Analyzer::resolveType (const TypeReference &reference, const Symbol
 		}
 	}
 	if (reference.getPointerDepth() || reference.isReference()) {
-		if (!rt_type.addressableScalar()) fail(Code::InvalidStorageReference, ts_span, "A storage address requires a non-null scalar target type");
-		rt_type.suffixes.insert(rt_type.suffixes.end(), reference.getPointerDepth(), PointerSuffix{});
+		if (!rt_type.addressableScalar()) fail(Code::InvalidStorageReference, ts_span, "A storage address requires a scalar or pointer slot");
+		for (const auto &nullable : reference.getPointerNullability()) {
+			rt_type.suffixes.emplace_back(PointerSuffix{});
+			if (nullable) rt_type.suffixes.emplace_back(NullableSuffix{});
+		}
 		if (reference.isReference()) rt_type.suffixes.emplace_back(ReferenceSuffix{});
 	}
 	if (rt_type.name == toString(KVoid) && !rt_type.suffixes.empty()) {
@@ -839,7 +842,7 @@ void Analyzer::resolveDeclaration (const Symbol &symbol) {
 				fail(Code::DuplicateBinding, param.name.getSpan(), "Duplicate parameter '" + param.name.getLexeme() + "'");
 			}
 			ResolvedType type = valueType(param.type);
-			if (type.pointer() || type.reference()) {
+			if (type.pointerDepth() || type.reference()) {
 				const FunctionBody *body = cs->executableBody();
 				if (symbol.kind != SymbolKind::Function || !body || std::holds_alternative<CInteropBody>(body->value) ||
 				    std::holds_alternative<IntrinsicBody>(body->value))
@@ -847,9 +850,9 @@ void Analyzer::resolveDeclaration (const Symbol &symbol) {
 					     "Pointer and reference parameters require an ordinary Cloth function");
 				if (type.reference() && param.isOptional())
 					fail(Code::InvalidStorageReference, param.type.getSpan(), "A reference parameter requires an explicit argument");
-				if (type.reference() && param.isMutable() && !type.element().addressableScalar())
+				if (type.reference() && param.isMutable() && type.element().pointer())
 					fail(Code::InvalidStorageReference, param.type.getSpan(),
-					     "A writable reference parameter requires an integer, float, boolean, or character slot");
+					     "A writable pointer reference parameter requires a nullable pointer slot");
 			}
 			info.parameters.push_back(std::move(type));
 		}

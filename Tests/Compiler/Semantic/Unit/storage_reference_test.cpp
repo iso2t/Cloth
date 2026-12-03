@@ -130,9 +130,114 @@ TEST (SemanticStorageReferences, DefaultsCanReadBorrowedPointers) {
 	expectError("fn bump(int& n) { n++; } fn bad(int* p, opt<int> n ?: if (true) { bump(*p); 1; } else 0) {}", Code::InvalidStorageReference);
 }
 
+TEST (SemanticStorageReferences, DereferenceRequiresPresenceAtThePointOfUse) {
+	EXPECT_NO_THROW(checkSource("fn<int> read(int*? p) { if (null == p) return 0; return *p; } "
+	                            "fn update(int*? p) { if (p != null && *p == 1) { def copy := p; p = null; *copy = 2; } }"));
+	for (const char *body : { "return *p;", "if (p != null) { p = null; return *p; } return 0;", "if (p != null) { p = other; *p = 0; } return 0;",
+	                          "void clear = { p = null; }; if (p != null) { clear; return *p; } return 0;" }) {
+		SCOPED_TRACE(body);
+		expectError(std::string("fn<int> bad(int*? p, int*? other) { ") + body + " }", Code::NullablePayloadAccess);
+	}
+	expectError("fn bad(int*? p) { def copy = p; }", Code::ExplicitNullableType);
+	expectError("fn bad(final int*? p) { p = null; }", Code::ImmutableBinding);
+	EXPECT_NO_THROW(checkSource("fn clear(int*? p) { if (p != null) { int*?* pp = &p; *pp = null; } }"));
+	expectError("fn bad(int*? p) { if (p != null) { int*& view := p; } }", Code::InvalidStorageReference);
+}
+
+TEST (SemanticStorageReferences, NullableBorrowsUseTheDeclaredSlot) {
+	EXPECT_NO_THROW(checkSource("fn<int> look(final int?& x) { if (x == null) return 0; return x; } "
+	                            "fn<int> read(int?* p) { if (*p != null) return *p; return 0; } "
+	                            "fn<int> run() { int? x = 2; int?& alias = x; int?& view := alias; def p = &x; "
+	                            "alias = null; *p = 41; alias++; return x + look(view) + read(&alias); }"));
+	expectError("fn read(final int& x) {} fn bad(int? x) { if (x != null) read(x); }", Code::InvalidStorageReference);
+	expectError("fn read(int* p) {} fn bad(int? x) { if (x != null) read(&x); }", Code::NoMatchingCall);
+	expectError("fn read(int?* p) {} fn bad(int x) { read(&x); }", Code::NoMatchingCall);
+	expectError("fn clear(int?& x) {} fn bad() { int? x := 1; clear(x); }", Code::InvalidStorageReference);
+}
+
+TEST (SemanticStorageReferences, AliasedWritesInvalidatePresence) {
+	const std::string functions = "fn clear(int?& x) { x = null; } fn erase(final int?* p) { *p = null; } ";
+	for (const char *write : { "clear(x);", "erase(p);", "clear(*p);", "*p = null;", "alias = null;", "clear(alias);", "int?& second = *p; second = null;",
+	                           "void later = { clear(alias); }; later;" }) {
+		SCOPED_TRACE(write);
+		expectError(functions + "fn<int> bad(int? x) { int?& alias = x; def p = &x; if (x != null) { " + write + " return x + 1; } return 0; }",
+		            Code::NullablePayloadAccess);
+	}
+	EXPECT_NO_THROW(checkSource(functions + "fn inspect(final int?& x) {} fn<int> run(int? x) { "
+	                                        "if (x != null) { int? y = 2; def p = &y; erase(p); inspect(x); int copy = x; "
+	                                        "clear(x); if (x != null) return x + copy; } return 0; }"));
+	expectError(functions + "fn<int> bad(final int?& x, int?& y) { if (x != null) { clear(y); return x + 1; } return 0; }", Code::NullablePayloadAccess);
+	expectError("fn<int> bad(int?* p, final int?* q) { if (*p != null) { *q = null; return *p + 1; } return 0; }", Code::NullablePayloadAccess);
+}
+
+TEST (SemanticStorageReferences, PointerRedirectionAndJoinsRespectAliasIdentity) {
+	const std::string locals = "fn<int> run(bool b) { int? x = 1; int? y = 2; def p = &x; ";
+	EXPECT_NO_THROW(checkSource(locals + "int?& alias = *p; p = &y; alias = null; return *p + y; }"));
+	EXPECT_NO_THROW(checkSource(locals + "if (b) p = &y; int? separate = 42; *p = null; return separate; }"));
+	expectError(locals + "if (b) p = &y; *p = null; return x + 1; }", Code::NullablePayloadAccess);
+	expectError(locals + "void later = { *p = null; }; p = &y; later; return y + 1; }", Code::NullablePayloadAccess);
+	EXPECT_NO_THROW(checkSource(locals + "def fixed := &y; void later = { *fixed = null; }; later; return x + 1; }"));
+	expectError(locals + "if (b) p = &y; def q = &x; if (true) { int?& alias = *p; q = &alias; } def copy = q; *copy = null; return x + 1; }",
+	            Code::NullablePayloadAccess);
+	EXPECT_NO_THROW(checkSource(locals + "if (b) { int? x = 3; *p = null; return x; } return 0; }"));
+	expectError(locals + "while (b) { int n = x + 1; *p = null; } return 0; }", Code::NullablePayloadAccess);
+	expectError("fn clear(int?& n) { n = null; } " + locals + "while (b) { int n = x + 1; clear(x); } return 0; }", Code::NullablePayloadAccess);
+	EXPECT_NO_THROW(checkSource("fn clear(int?& n) { n = null; } " + locals + "while (x != null) { int n = x + 1; clear(x); } return 0; }"));
+}
+
+TEST (SemanticStorageReferences, WrittenArgumentsCaptureAddressesBeforeTheCall) {
+	const std::string functions = "fn erase(int?* p, int n) { *p = null; } fn chain(int?** pp, int n) { **pp = null; } "
+	                              "fn view(final int?*& p, int n) { *p = null; } ";
+	const std::string locals    = functions + "fn<int> run() { int? x = 1; int? y = 2; def p = &x; ";
+	const std::string redirect  = "n = if (true) { p = &y; 0; } else 0); ";
+	EXPECT_NO_THROW(checkSource(locals + "erase(p = p, " + redirect + "return y + 1; }"));
+	expectError(locals + "erase(p = p, " + redirect + "return x + 1; }", Code::NullablePayloadAccess);
+	for (const char *call : { "chain(pp = &p, ", "view(p = p, " }) {
+		SCOPED_TRACE(call);
+		EXPECT_NO_THROW(checkSource(locals + call + redirect + "return x + 1; }"));
+		expectError(locals + call + redirect + "return y + 1; }", Code::NullablePayloadAccess);
+	}
+	expectError("fn<int> bad(int?* p, int?* other) { *p = if (true) { p = other; 1; } else 0; return *p + 1; }", Code::NullablePayloadAccess);
+}
+
+TEST (SemanticStorageReferences, NullablePointerSlotsRetainTheCallersLifetime) {
+	const std::string clear = "fn clear(int*?& p) { p = null; } ";
+	expectError(clear + "fn<int> bad(int*? p) { if (p != null) { clear(p); return *p; } return 0; }", Code::NullablePayloadAccess);
+	expectError("fn bad(int*?& p) { int local = 1; p = &local; }", Code::PointerLifetime);
+	expectError("fn bad(int*?& p, final int* other) { p = other; }", Code::PointerLifetime);
+	expectError("fn bad(int*?* pp) { int local = 1; *pp = &local; }", Code::PointerLifetime);
+	EXPECT_NO_THROW(checkSource("fn retain(int*?& p) { if (p != null) p = &*p; } "
+	                            "fn<int> run(int*?* pp) { if (*pp != null) { **pp = 42; return **pp; } return 0; }"));
+}
+
+TEST (SemanticStorageReferences, NullableParametersAcceptOnlyMatchingBorrowsOrNull) {
+	const std::string read = "fn<int> read(int*? p) { if (p != null) return *p; return 0; } ";
+	EXPECT_NO_THROW(checkSource(read + "fn<int> relay(int*? p, opt<int*?> q ?: p) = read(q); "
+	                                   "fn<int> run() { int n = 42; return relay(&n) + relay(null); }"));
+	expectError(read + "fn bad() { int<8> n = 1; read(&n); }", Code::NoMatchingCall);
+	expectError(read + "fn bad() { def callback = read; }", Code::FunctionValue);
+	expectError(read + "fn bad(int*? p, opt<int> n ?: read(p)) {}", Code::InvalidParameterDefault);
+	expectError("fn need(int* p) {} fn bad(int*? p) { need(p); }", Code::NoMatchingCall);
+	expectError("fn<T> keep<T>(T x) = x; fn bad(int*? p) { int*? copy = keep(p); }", Code::NoMatchingCall);
+	expectError("fn bad(int*? p) { int*? saved = { return p; }; }", Code::PointerLifetime);
+	expectError("fn bad(int*? p) { def items = [p]; }", Code::PointerLifetime);
+	expectError("fn<int*?> leak(int*? p) = p;", Code::PointerLifetime);
+	expectError("fn<T> stop<T>() = exit(1); fn bad() { int*? p = stop(); }", Code::PointerLifetime);
+	expectError("typedef<class> Box { pub mt read(int*? p) {} }", Code::InvalidStorageReference);
+}
+
+TEST (SemanticStorageReferences, NullablePointersPreserveEachTargetLifetime) {
+	EXPECT_NO_THROW(checkSource("fn set(int**? pp) { if (pp != null) { *pp = &**pp; **pp = 42; } } "
+	                            "fn run() { int n = 0; int* p = &n; int**? pp = null; pp = &p; set(pp); pp = null; }"));
+	expectError("fn bad(bool b) { int*? p = null; if (b) { int n = 1; p = &n; } }", Code::PointerLifetime);
+	expectError("fn bad(bool b) { int n = 1; int**? pp = null; if (b) { int* p = &n; pp = &p; } }", Code::PointerLifetime);
+	expectError("fn bad(int**? pp) { if (pp != null) { int n = 1; *pp = &n; } }", Code::PointerLifetime);
+	expectError("fn bad(int**? pp, final int* other) { if (pp != null) { *pp = other; } }", Code::PointerLifetime);
+}
+
 TEST (SemanticStorageReferences, UsesTheTargetPointerWidthAtEachLevel) {
 	for (const unsigned bits : { 32u, 64u }) {
-		const auto          program = checkSource("fn f(int& n) { def p = &n; int** pp = &p; }", { .sizeBits = bits });
+		const auto          program = checkSource("fn f(int& n, int**? maybe) { def p = &n; int** pp = &p; }", { .sizeBits = bits });
 		const StorageLayout expected{ .size = bits / 8, .alignment = bits / 8 };
 		const auto         &signature = program.declarations.at(&program.units.front()->getGlobals().at("f").front());
 		EXPECT_EQ(program.storageLayout(signature.parameters.front()), expected);
@@ -143,6 +248,11 @@ TEST (SemanticStorageReferences, UsesTheTargetPointerWidthAtEachLevel) {
 			EXPECT_EQ(program.storageLayout(type), expected) << name->getLexeme();
 		}
 		EXPECT_EQ(pointers, 2u);
+		const auto &type = signature.parameters.back();
+		EXPECT_EQ(type.pointerDepth(), 2u);
+		EXPECT_EQ(type.spelling(), "int**?");
+		EXPECT_EQ(program.storageLayout(type), (StorageLayout{ .size = 2 * expected.size, .alignment = expected.alignment }));
+		EXPECT_EQ(program.storageLayout(type.element()), expected);
 	}
 }
 }

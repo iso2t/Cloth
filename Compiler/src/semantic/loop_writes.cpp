@@ -89,9 +89,7 @@ BodyChecker::SourceFlow BodyChecker::collectWrites (const Expression &node, Writ
 	SourceFlow sf_operands;
 	if (const auto *ne_name = dynamic_cast<const NameExpression *>(&node)) {
 		if (const Binding *b_local = local(ne_name->name.getNameKey()); b_local && b_local->presenceWrites) {
-			const WriteEffects &we_block = *b_local->presenceWrites;
-			writes.places.insert(we_block.places.begin(), we_block.places.end());
-			writes.receivers.insert(we_block.receivers.begin(), we_block.receivers.end());
+			writes.include(*b_local->presenceWrites);
 		}
 	} else if (const auto *mc_call = dynamic_cast<const MemberCallExpression *>(&node)) {
 		if (const std::optional<TypedPlace> tp_receiver = locate(*mc_call->receiver)) {
@@ -129,7 +127,11 @@ BodyChecker::SourceFlow BodyChecker::collectWrites (const Expression &node, Writ
 
 BodyChecker::SourceFlow BodyChecker::collectWrites (const std::vector<StatementPtr> &statements, WriteEffects &writes) {
 	const std::function fn_write = [&] (const Expression &target) {
-		if (const std::optional<TypedPlace> tp_target = locate(target)) writes.places.insert(tp_target->place);
+		if (const std::optional<TypedPlace> tp_target = locate(target)) {
+			writes.places.insert(tp_target->place);
+			if (tp_target->place.path.empty())
+				collectBorrowWrite(writes, tp_target->type, tp_target->place.dereferences ? nullptr : tp_target->place.root);
+		}
 	};
 	SourceFlow sf_result;
 	scopes.emplace_back();
@@ -212,15 +214,15 @@ std::shared_ptr<const WriteEffects> BodyChecker::deferredPresenceWrites (const F
 
 BodyChecker::Narrowing BodyChecker::loopPresence (const LoopStatement &node, bool &canRepeat) {
 	Narrowing  n_entry       = fs_flow.narrowed;
-	const auto forgetOnWrite = [] (const StoragePlace &place) { return place.fact == PlaceFact::Presence || place.fact == PlaceFact::ConstrainedValue; };
+	const auto forgetOnWrite = [] (const StoragePlace &place) {
+		return place.fact == PlaceFact::Presence || place.fact == PlaceFact::ConstrainedValue || place.fact == PlaceFact::PointerTarget;
+	};
 	if (std::ranges::none_of(n_entry, [&] (const Narrowing::value_type &entry) { return forgetOnWrite(entry.first); })) return n_entry;
 	WriteEffects we_writes;
 	collectRepeatedWrites(node, we_writes, &canRepeat);
 	std::erase_if(n_entry, [&] (const Narrowing::value_type &entry) {
 		const StoragePlace &sp_proof = entry.first;
-		return forgetOnWrite(sp_proof) &&
-		       (sharedPlace(sp_proof) || std::ranges::any_of(we_writes.places, [&] (const StoragePlace &place) { return place.covers(sp_proof); }) ||
-		        std::ranges::any_of(we_writes.receivers, [&] (const StoragePlace &place) { return place.covers(sp_proof, true); }));
+		return forgetOnWrite(sp_proof) && (sharedPlace(sp_proof) || writesPlace(we_writes, sp_proof));
 	});
 	return n_entry;
 }

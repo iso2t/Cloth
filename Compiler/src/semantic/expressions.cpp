@@ -185,7 +185,7 @@ ExpressionInfo BodyChecker::expression (const Expression &node, const ResultType
 	}();
 	for (ResolvedType &rt_type : info.types)
 		if (rt_type.parameter) rt_type = analyzer.boundShape(rt_type);
-	if (!allowPointer && std::ranges::any_of(info.types, &ResolvedType::pointer))
+	if (!allowPointer && std::ranges::any_of(info.types, &ResolvedType::pointerDepth))
 		fail(Code::PointerLifetime, node.getSpan(), "A pointer can only be stored locally, dereferenced, or passed to a pointer parameter");
 	if (!dynamic_cast<const NameExpression *>(&node) && !isDereference(node)) info.storage.reset();
 	if (pd_default && info.storage) info.storage->writable = false;
@@ -208,8 +208,9 @@ ExpressionInfo BodyChecker::expression (const Expression &node, const ResultType
 	return info;
 }
 
-std::optional<ResolvedType> BodyChecker::scalar (const Expression &node, const ResolvedType *expected, const std::optional<FloatContext> floats) {
-	ExpressionInfo ei_value = scalarInfo(node, expected, floats);
+std::optional<ResolvedType> BodyChecker::scalar (const Expression &node, const ResolvedType *expected, const std::optional<FloatContext> &floats,
+                                                 bool allowPointer) {
+	ExpressionInfo ei_value = scalarInfo(node, expected, floats, allowPointer);
 	if (!ei_value.fallsThrough) return std::nullopt;
 	return std::move(ei_value.types.front());
 }
@@ -243,10 +244,13 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 		applyWrites(*binding);
 		if (binding->deferred && *binding->type == ResolvedType(KVoid)) return { .types = {}, .binding = binding->name };
 		ExpressionInfo ei_read{ .types = { *binding->type }, .symbol = nullptr, .binding = binding->name };
-		narrowRead(ei_read, { .root = binding->name });
+		narrowRead(ei_read, { .root = binding->storageRoot() });
 		ei_read.pointerRegions = binding->pointerRegions;
-		if (!binding->deferred && (binding->type->addressableScalar() || binding->type->pointer()) && ei_read.types.front() == *binding->type)
-			ei_read.storage = AddressableStorage{ .region = binding->storageRegion, .writable = binding->mutableBinding && !binding->constrained };
+		if (!binding->deferred && (binding->type->addressableScalar() || binding->type->pointerDepth()))
+			ei_read.storage = AddressableStorage{ .type     = *binding->type,
+				                              .region   = binding->storageRegion,
+				                              .writable = binding->mutableBinding && !binding->constrained,
+				                              .root     = binding->storageRoot() };
 		if (b_constraintCandidate && use == NameUse::Value) {
 			const auto it = fs_flow.narrowed.find({ .root = binding->name, .fact = PlaceFact::ConstrainedValue });
 			if (it != fs_flow.narrowed.end()) ei_read.numericConstant = it->second.number;
@@ -306,7 +310,7 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 			analyzer.requireAccess(*sym, context, token.getSpan());
 			ResolvedType rt_function(KFn);
 			ResultTypes  types         = analyzer.declarations.at(sym).parameters;
-			if (std::ranges::any_of(types, [] (const ResolvedType &type) { return type.pointer() || type.reference(); }))
+			if (std::ranges::any_of(types, [] (const ResolvedType &type) { return type.pointerDepth() || type.reference(); }))
 				fail(Code::FunctionValue, token.getSpan(), "Call a function with pointer or reference parameters directly", &sym->name);
 			rt_function.functionArity  = types.size();
 			const ResultTypes &results = analyzer.resultsOf(*sym);
@@ -1036,13 +1040,15 @@ ExpressionInfo BodyChecker::builtinBinary (const BinaryExpression &node, const R
 	if (equality && numericLiteral(*node.left) && hasEqualityHint(*node.right)) {
 		if (const std::optional<ResolvedType> opt_peer = comparisonHint(*node.right); opt_peer && opt_peer->nullable()) opt_hint = opt_peer;
 	}
-	const std::optional<ResolvedType> opt_left = scalar(*node.left, opt_hint ? &*opt_hint : nullptr, floats);
+	const bool nullTest = (o_operation == OEqual || o_operation == ONotEqual) &&
+	                      (dynamic_cast<const NullLiteral *>(node.left.get()) || dynamic_cast<const NullLiteral *>(node.right.get()));
+	const std::optional<ResolvedType> opt_left = scalar(*node.left, opt_hint ? &*opt_hint : nullptr, floats, nullTest);
 	std::optional<BodyChecker>        opt_unreachable;
 	opt_hint = opt_numeric;
 	if (equality && opt_left && !analyzer.numeric(*opt_left) && !rangeEndpoint(*opt_left) && !dynamic_cast<const NullLiteral *>(node.right.get()))
 		opt_hint = hasArrayShape(*opt_left) ? comparisonShape(opt_left->nullable() ? opt_left->element() : *opt_left) : *opt_left;
 	const std::optional<ResolvedType> opt_right =
-	        onPath(opt_left.has_value(), opt_unreachable).scalar(*node.right, opt_hint ? &*opt_hint : nullptr, floats);
+	        onPath(opt_left.has_value(), opt_unreachable).scalar(*node.right, opt_hint ? &*opt_hint : nullptr, floats, nullTest);
 	if (!opt_left || !opt_right) return ExpressionInfo::never();
 	const ResolvedType &left = *opt_left, &right = *opt_right;
 	if (isEquality(o_operation) || equality) return this->equality(node, left, right);
@@ -1283,16 +1289,24 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 				if (!operand.storage || !operand.storage->writable)
 					fail(Code::InvalidStorageReference, n->operand->getSpan(),
 					     "Taking an address requires writable, unconstrained local storage");
+				type = operand.storage->type;
 				type.suffixes.emplace_back(PointerSuffix{});
 				operand.pointerRegions.push_back(operand.storage->region);
-				return { .types = { std::move(type) }, .pointerRegions = std::move(operand.pointerRegions) };
+				return { .types          = { std::move(type) },
+					 .pointerRegions = std::move(operand.pointerRegions),
+					 .pointerTarget  = operand.storage->root };
 			}
-			if (!type.pointer()) fail(Code::InvalidStorageReference, n->op.getSpan(), "Dereference requires a pointer operand");
+			if (!type.pointerDepth()) fail(Code::InvalidStorageReference, n->op.getSpan(), "Dereference requires a pointer operand");
+			requirePresentOperand(type, n->operand->getSpan());
 			const StorageRegion target = operand.pointerRegions.back();
 			operand.pointerRegions.pop_back();
-			return { .types          = { type.element() },
-				 .pointerRegions = std::move(operand.pointerRegions),
-				 .storage        = AddressableStorage{ .region = target, .writable = true } };
+			const ResolvedType slot = type.element();
+			ExpressionInfo result{ .types          = { slot },
+				               .pointerRegions = std::move(operand.pointerRegions),
+				               .storage =
+				                       AddressableStorage{ .type = slot, .region = target, .writable = true, .root = operand.pointerTarget } };
+			if (const auto place = locate(node)) narrowRead(result, place->place);
+			return result;
 		}
 		if (const auto *literal = dynamic_cast<const IntegerLiteral *>(n->operand.get()); literal && o_operation == OMinus) {
 			const ExpressionInfo result = value(literalInteger(*literal, hint, true, analyzer.program.layout, b_inferenceDefaults));
@@ -1421,7 +1435,15 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 		inner.scopes.emplace_back();
 		inner.lt_loop       = nullptr;
 		inner.fs_flow.exits = {};
-		std::erase_if(inner.fs_flow.narrowed, [] (const Narrowing::value_type &entry) { return entry.first.fact != PlaceFact::RepresentedType; });
+		std::erase_if(inner.fs_flow.narrowed, [&] (const Narrowing::value_type &entry) {
+			if (entry.first.fact == PlaceFact::RepresentedType) return false;
+			// A fixed local pointer still designates the same slot when the deferred body runs.
+			if (entry.first.fact == PlaceFact::PointerTarget && !entry.first.dereferences) {
+				const Binding *binding = storageBinding(entry.first.root);
+				if (binding && !binding->mutableBinding && !binding->unknownStorage) return false;
+			}
+			return true;
+		});
 		inner.forgetMutableMetadata(inner.fs_flow.narrowed);
 		std::shared_ptr<WriteEffects> we_writes = std::make_shared<WriteEffects>();
 		inner.we_capture                        = we_writes.get();

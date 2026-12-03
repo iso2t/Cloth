@@ -131,6 +131,7 @@ void BodyChecker::resolveNames (const Statement &node) {
 				          { .span = TokenSpan::spanThrough(first.span, first.name.getSpan()), .text = "first declared here" } });
 		}
 		if (!bd_local->options.empty()) resolveNames(*bd_local->options.front().value);
+		if (bd_local->type && bd_local->type->isReference()) noteBorrowedName(*bd_local->initializer);
 		resolveNames(*bd_local->initializer);
 		bind(bd_local->name, {}, bd_local->isMutable, dynamic_cast<const FunctionBlockExpression *>(bd_local->initializer.get()) != nullptr);
 	} else if (const auto *bg_group = dynamic_cast<const BindingGroupDeclaration *>(&node)) {
@@ -237,6 +238,7 @@ void BodyChecker::resolveCallName (const CallExpression &call) {
 }
 
 void BodyChecker::resolveNames (const Expression &node) {
+	if (const auto *take = dynamic_cast<const UnaryExpression *>(&node); take && take->op.getOperator() == OAmpersand) noteBorrowedName(*take->operand);
 	if (const auto *ne_name = dynamic_cast<const NameExpression *>(&node)) {
 		name(ne_name->name, NameUse::Lexical);
 	} else if (const auto *cs_call = dynamic_cast<const CallSite *>(&node)) {

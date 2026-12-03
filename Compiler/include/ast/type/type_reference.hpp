@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <vector>
@@ -74,16 +75,20 @@ class TypeReference {
 	[[nodiscard]] const Token                      *getBareIdentifier () const;
 	[[nodiscard]] std::string                       getSpelling () const;
 
-	// Local storage types end in zero or more pointer layers and an optional reference binding.
-	[[nodiscard]] unsigned getPointerDepth () const {
-		return u_pointerDepth;
+	// Each pointer layer can carry its own nullable marker.
+	[[nodiscard]] const std::vector<std::optional<TokenSpan>> &getPointerNullability () const {
+		return vopt_pointerNullability;
+	}
+
+	[[nodiscard]] std::size_t getPointerDepth () const {
+		return vopt_pointerNullability.size();
 	}
 
 	[[nodiscard]] bool isReference () const {
 		return b_reference;
 	}
 
-	void finishStorageType (unsigned pointers, bool byReference, const TokenSpan &end);
+	void finishStorageType (std::vector<std::optional<TokenSpan>> pointerNullability, bool byReference, const TokenSpan &end);
 
     private:
 	Token                                 t_name;
@@ -95,8 +100,8 @@ class TypeReference {
 	std::optional<TokenSpan>              opt_nullable;
 	std::vector<std::optional<TokenSpan>> vopt_arrayNullability;
 	std::optional<TypeArgumentList>       opt_application;
-	unsigned                              u_pointerDepth = 0;
-	bool                                  b_reference    = false;
+	std::vector<std::optional<TokenSpan>> vopt_pointerNullability;
+	bool                                  b_reference = false;
 };
 
 }

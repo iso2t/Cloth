@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using nullable_storage_helpers: clear, read, increment, forget;
+
+fn<int> observe(final int?& view, int?& writer) {
+    clear(writer);
+    if (view != null) return 1;
+    writer = 40;
+    if (view != null) return view;
+    return 0;
+}
+
+pub fn<int> main() {
+    int? value = null;
+    def p = &value;
+    if (increment(p) != 0) return 1;
+    int?& alias = *p;
+    if (observe(value, alias) != 40 || increment(p) != 42) return 2;
+    if (value == null) return 3;
+    int saved = value;
+    clear(*p);
+    if (value != null || read(alias) != 0) return 4;
+
+    int? other = null;
+    *p = if (true) { p = &other; saved; } else 0;
+    if (read(value) != 42 || *p != null) return 5;
+    int? frozen := value;
+    if (read(frozen) != 42) return 8;
+    *p = 21;
+    *p += *p;
+    int?*? maybe = p;
+    int?*?* slot = &maybe;
+    if (*slot == null || **slot != 42) return 6;
+    forget(maybe);
+    if (*slot != null || read(value) != 42) return 7;
+    return read(other);
+}

@@ -92,6 +92,22 @@ passing it to a writable reference, or taking its writable address
 produces a compile error. See the `runnable read-only reference example
 <../../../Tests/Compiler/Driver/Inputs/storage_refs/read_only_references.co>`_.
 
+A writable ``int?&`` parameter can fill or clear the caller's nullable
+slot. After the call, check presence again before reading the payload.
+A ``final int?&`` parameter can observe the slot and preserves a caller's
+proof when the call has no other way to write it.
+
+.. code-block:: text
+
+   fn clear(int?& slot) { slot = null; }
+
+   pub fn<int> main() {
+       int? value = 42;
+       clear(value);
+       if (value != null) return value;
+       return 0;
+   }
+
 Given overloads taking ``int`` and ``int&``, a writable integer local
 matches both and the call is ambiguous. A literal or immutable integer
 selects the value overload. With ``int`` and ``final int&``, an immutable
@@ -139,6 +155,32 @@ proof that the target lives long enough. The compiler rejects the
 address of a callee local and a borrow from an independently supplied
 parameter there. See the `runnable pointer parameter example
 <../../../Tests/Compiler/Driver/Inputs/storage_refs/pointer_parameters.co>`_.
+
+A parameter of type ``T*?`` accepts a matching pointer, a matching
+nullable pointer, or ``null``. Check for presence before dereferencing.
+With ``int count = 42;``, this function returns 42 for
+``readOrZero(&count)`` and 0 for ``readOrZero(null)``.
+
+.. code-block:: text
+
+   fn<int> readOrZero(int*? p) {
+       if (p != null) return *p;
+       return 0;
+   }
+
+Assigning ``p = null;`` clears the callee's copy. A write through
+``*p`` on the present branch updates the caller's target. An optional
+parameter can default to ``null`` or to an earlier pointer of a compatible
+type. See the `runnable nullable pointer example
+<../../../Tests/Compiler/Driver/Inputs/storage_refs/nullable_pointers.co>`_.
+
+An ``int?*`` parameter takes the address of a nullable integer. A callee
+can write ``*p = null;`` even with ``final int?* p``, so a call through
+that pointer also invalidates a presence check on its target.
+A parameter of type ``int*?&`` can clear the caller's pointer itself.
+Check the pointer again before dereferencing it. See the
+`runnable nullable storage example
+<../../../Tests/Compiler/Driver/Inputs/storage_refs/nullable_storage.co>`_.
 
 Storing a named function
 ------------------------

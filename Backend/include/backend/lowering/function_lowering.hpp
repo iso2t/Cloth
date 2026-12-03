@@ -210,6 +210,7 @@ class FunctionLowering {
 	LoweredValue                selfField (const cloth::Symbol &field) const;
 	std::optional<LoweredValue> structPlace (const cloth::Expression &source);
 	LLVMValueRef                storageAddress (const cloth::Expression &source);
+	std::optional<LoweredValue> dereferenceSlot (const cloth::Expression &source);
 	const LoweredValue         &bindReference (const cloth::Token &name, LLVMValueRef address, bool writable);
 	void                        checkOwner (ObjectAccess owner) const;
 	LLVMValueRef                storeInEntrySlot (LLVMValueRef value) const;

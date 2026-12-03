@@ -155,6 +155,8 @@ class Analyzer {
 	explicit Analyzer (CheckedProgram &program, const NativeModules &modules);
 	CheckedProgram                                      &program;
 	std::unordered_map<const Symbol *, DeclarationInfo> &declarations;
+	// Named storage that can be reached through a local pointer or reference in a body.
+	std::set<const Token *>                              borrowedLocals;
 	[[nodiscard]] bool                                   consoleOverload (const Symbol &symbol) const;
 
 	[[nodiscard]] const Symbol            *indexValidator (const Symbol &operation) const;
@@ -387,13 +389,14 @@ class Analyzer {
 	Guarantees m_guarantees;
 };
 
-enum class PlaceFact { Presence, CurrentShape, RetainedShape, RepresentedType, ConstrainedValue };
+enum class PlaceFact { Presence, CurrentShape, RetainedShape, RepresentedType, ConstrainedValue, PointerTarget };
 
 // An integer literal has at least one magnitude word. An empty index matches any element on a write.
 using PlaceSegment = std::variant<const Symbol *, IntegerValue>;
 
 struct StoragePlace {
 	const Token              *root;
+	std::size_t               dereferences                            = 0;
 	std::vector<PlaceSegment> path                                    = {};
 	PlaceFact                 fact                                    = PlaceFact::Presence;
 	std::strong_ordering      operator<=>(const StoragePlace &) const = default;
@@ -402,9 +405,19 @@ struct StoragePlace {
 	[[nodiscard]] bool        covers (const StoragePlace &proof, bool descendantsOnly = false) const;
 };
 
+struct BorrowWrite {
+	ResolvedType type;
+	// Null represents a write through a borrow whose physical slot is unknown.
+	const Token *root;
+	auto         operator<=>(const BorrowWrite &) const = default;
+};
+
 struct WriteEffects {
 	std::set<StoragePlace> places, receivers;
 	bool                   sharedFields = false;
+	std::set<BorrowWrite>  borrows      = {};
+
+	void include (const WriteEffects &other);
 };
 
 struct Binding {
@@ -416,9 +429,15 @@ struct Binding {
 	bool                                constrained = false;
 	StorageRegion                       storageRegion  = {};
 	std::vector<StorageRegion>          pointerRegions = {};
+	const Token                        *aliasRoot      = nullptr;
+	bool                                unknownStorage = false;
 	std::shared_ptr<const WriteEffects> effects     = {};
 	// A deferred read inside a loop also accounts for writes in unreachable source in the deferred body.
 	std::shared_ptr<const WriteEffects> presenceWrites = {};
+
+	[[nodiscard]] const Token *storageRoot () const {
+		return aliasRoot ? aliasRoot : name;
+	}
 };
 
 class BodyChecker {
@@ -499,6 +518,7 @@ class BodyChecker {
 		ResolvedType    type;
 		ResultTypes     nominalTests = {};
 		NumericConstant number       = {};
+		const Token    *pointerTarget = nullptr;
 		bool            operator==(const FlowFact &other) const;
 	};
 
@@ -555,6 +575,16 @@ class BodyChecker {
 	void                          invalidateShared ();
 	void                          forgetMutableMetadata (Narrowing &facts) const;
 	void                          applyWrites (const Binding &binding);
+	[[nodiscard]] const Binding  *storageBinding (const Token *root) const;
+	[[nodiscard]] const Token    *knownPointerTarget (StoragePlace place) const;
+	void                          recordPointerTarget (StoragePlace place, const ResolvedType &type, const Token *target);
+	void                          collectBorrowWrite (WriteEffects &writes, const ResolvedType &type, const Token *root) const;
+	void                          collectArgumentWrites (WriteEffects &writes, ResolvedType parameter, bool mutableParameter, const Token *root) const;
+	void                          invalidateBorrows (const WriteEffects &writes);
+	void                          writeBorrowedSlot (const ResolvedType &type, const Token *root);
+	[[nodiscard]] bool            borrowMayChange (const BorrowWrite &write, const StoragePlace &proof) const;
+	[[nodiscard]] bool            writesPlace (const WriteEffects &writes, const StoragePlace &place) const;
+	void                          noteBorrowedName (const Expression &source);
 
 	struct SourceFlow {
 		// The write walk visits all source. These paths describe which statements can reach a post-test loop's next iteration.
@@ -642,10 +672,12 @@ class BodyChecker {
 	                           const ResolvedType *broadcast = nullptr, bool allowPointer = false);
 	BodyChecker   &onPath (bool reachable, std::optional<BodyChecker> &unreachable);
 	void                         requireReference (const ExpressionInfo &value, const ResolvedType &target, bool writable, const TokenSpan &span);
-	bool                         checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual, bool writable = true);
-	bool checkArguments (const std::vector<CallArgument> &arguments, const Match &match, const std::vector<ArgumentProbe> &probes, bool contextual);
+	ExpressionInfo               checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual, bool writable = true);
+	bool checkArguments (const std::vector<CallArgument> &arguments, const Match &match, const std::vector<ArgumentProbe> &probes, bool contextual,
+	                     std::vector<const Token *> *borrowRoots = nullptr);
 	ExpressionInfo infer (const Expression &node, const ResultTypes *expected, bool discard, FloatContext floats);
-	std::optional<ResolvedType>   scalar (const Expression &node, const ResolvedType *expected = nullptr, std::optional<FloatContext> floats = {});
+	std::optional<ResolvedType>   scalar (const Expression &node, const ResolvedType *expected = nullptr, const std::optional<FloatContext> &floats = {},
+	                                      bool allowPointer = false);
 	ExpressionInfo                scalarInfo (const Expression &node, const ResolvedType *expected = nullptr, std::optional<FloatContext> floats = {},
 	                                          bool allowPointer = false);
 	void                          numericPeers (const Expression &node, NumericPeers &peers, bool contextualFloat);

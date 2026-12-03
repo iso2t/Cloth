@@ -58,7 +58,9 @@ bool StoragePlace::indexed () const {
 }
 
 bool StoragePlace::covers (const StoragePlace &proof, bool descendantsOnly) const {
-	if (root != proof.root || path.size() > proof.path.size() || (descendantsOnly && path.size() == proof.path.size())) return false;
+	if (root != proof.root || dereferences > proof.dereferences || path.size() > proof.path.size() ||
+	    (descendantsOnly && dereferences == proof.dereferences && path.size() == proof.path.size()))
+		return false;
 	return std::equal(path.begin(), path.end(), proof.path.begin(), [] (const PlaceSegment &write, const PlaceSegment &read) {
 		const IntegerValue *iv_index = std::get_if<IntegerValue>(&write);
 		return write == read || (iv_index && iv_index->empty() && std::holds_alternative<IntegerValue>(read));
@@ -66,7 +68,7 @@ bool StoragePlace::covers (const StoragePlace &proof, bool descendantsOnly) cons
 }
 
 bool BodyChecker::FlowFact::operator==(const FlowFact &other) const {
-	if (type != other.type || nominalTests != other.nominalTests) return false;
+	if (type != other.type || nominalTests != other.nominalTests || pointerTarget != other.pointerTarget) return false;
 	const double *left = std::get_if<double>(&number), *right = std::get_if<double>(&other.number);
 	// Paths storing opposite signed zeros agree on membership but can yield different later arithmetic.
 	if (left && right) return std::bit_cast<std::uint64_t>(*left) == std::bit_cast<std::uint64_t>(*right);
@@ -78,7 +80,7 @@ void BodyChecker::intersect (Narrowing &facts, const Narrowing &other) {
 		const auto peer = other.find(it->first);
 		if (const bool b_shape = it->first.fact == PlaceFact::CurrentShape || it->first.fact == PlaceFact::RetainedShape;
 		    peer == other.end() || (!b_shape && it->second.type != peer->second.type) ||
-		    (it->first.fact == PlaceFact::ConstrainedValue && it->second != peer->second))
+		    ((it->first.fact == PlaceFact::ConstrainedValue || it->first.fact == PlaceFact::PointerTarget) && it->second != peer->second))
 			it = facts.erase(it);
 		else {
 			if (b_shape) it->second.type = commonShape(it->second.type, peer->second.type);
@@ -137,13 +139,28 @@ void BodyChecker::finishStatement (const Statement &node, const bool fallsThroug
 }
 
 std::optional<BodyChecker::TypedPlace> BodyChecker::locate (const Expression &expression) const {
+	if (isDereference(expression)) {
+		const Expression &address = *static_cast<const UnaryExpression &>(expression).operand;
+		if (const auto *take = dynamic_cast<const UnaryExpression *>(&address); take && take->op.getOperator() == OAmpersand)
+			return locate(*take->operand);
+		auto pointer = locate(address);
+		if (!pointer) return {};
+		const ResolvedType type = pointer->type.nullable() ? pointer->type.element() : pointer->type;
+		if (!type.pointer()) return {};
+		if (const Token *root = knownPointerTarget(pointer->place))
+			pointer->place = { .root = root };
+		else
+			++pointer->place.dereferences;
+		pointer->type = type.element();
+		return pointer;
+	}
 	std::optional<TypedPlace> tp_receiver;
 	const Token              *t_field  = nullptr;
 	const auto               *ie_index = dynamic_cast<const IndexExpression *>(&expression);
 	if (const auto *ne_name = dynamic_cast<const NameExpression *>(&expression)) {
 		if (const Binding *b_local = local(ne_name->name.getNameKey())) {
 			if (!b_local->type || b_local->deferred) return std::nullopt;
-			return TypedPlace{ .place = { .root = b_local->name }, .type = *b_local->type };
+			return TypedPlace{ .place = { .root = b_local->storageRoot() }, .type = *b_local->type };
 		}
 		if (!hasInstance()) return std::nullopt;
 		if (ne_name->name.getLexeme() == toString(KState) && owner && owner->kind == SymbolKind::State)
@@ -244,6 +261,7 @@ ResolvedType BodyChecker::readType (const StoragePlace &place, const ResolvedTyp
 
 void BodyChecker::narrowRead (ExpressionInfo &value, const StoragePlace &place) const {
 	value.types.front() = readType(place, value.types.front());
+	if (value.types.front().pointerDepth()) value.pointerTarget = knownPointerTarget(place);
 }
 
 void BodyChecker::forgetPresence (Narrowing &facts, const StoragePlace &place) {
@@ -302,6 +320,7 @@ void BodyChecker::applyWrites (const Binding &binding) {
 	if (!binding.effects) return;
 	for (const StoragePlace &sp_place : binding.effects->places) invalidate(sp_place);
 	for (const StoragePlace &sp_receiver : binding.effects->receivers) invalidate(sp_receiver, true);
+	invalidateBorrows(*binding.effects);
 	if (binding.effects->sharedFields && we_capture) we_capture->sharedFields = true;
 	forgetShared();
 }
@@ -379,7 +398,7 @@ bool BodyChecker::loop (const LoopStatement &node) {
 		std::optional<ResolvedType> annotation;
 		if (fs_for->binding.type) {
 			annotation = bodyType(*fs_for->binding.type);
-			if (annotation->reference() || annotation->pointer())
+			if (annotation->reference() || annotation->pointerDepth())
 				fail(Code::InvalidStorageReference, fs_for->binding.getSpan(), "Iteration binds an element value");
 			if (*annotation == ResolvedType(KVoid))
 				fail(Code::InvalidForLoop, fs_for->binding.getSpan(), "An iteration binding requires a value type");

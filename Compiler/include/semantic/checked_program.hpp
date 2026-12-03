@@ -110,6 +110,9 @@ struct ResolvedType {
 		return !suffixes.empty() && std::holds_alternative<PointerSuffix>(suffixes.back());
 	}
 
+	// Count address layers in a pointer value. Presence tags carry no target lifetime.
+	[[nodiscard]] std::size_t pointerDepth () const;
+
 	[[nodiscard]] bool reference () const {
 		return !suffixes.empty() && std::holds_alternative<ReferenceSuffix>(suffixes.back());
 	}
@@ -380,8 +383,11 @@ struct StorageRegion {
 };
 
 struct AddressableStorage {
+	ResolvedType  type;
 	StorageRegion region;
 	bool          writable;
+	// A known named slot is stable even if a pointer used to reach it is redirected.
+	const Token *root = nullptr;
 };
 
 struct ExpressionInfo {
@@ -442,6 +448,7 @@ struct ExpressionInfo {
 	std::vector<std::optional<ResolvedType>>  representedResults = {};
 	// Innermost target first. Each entry is the lifetime guaranteed by that pointer layer.
 	std::vector<StorageRegion>                pointerRegions = {};
+	const Token                              *pointerTarget  = nullptr;
 	std::optional<AddressableStorage>         storage        = {};
 	[[nodiscard]] bool                        canBindReference (const ResolvedType &target, bool writable) const;
 	[[nodiscard]] std::optional<ResolvedType> representedAt (std::size_t slot) const;

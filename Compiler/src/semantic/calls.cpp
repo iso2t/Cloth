@@ -359,24 +359,27 @@ bool usesBooleanArgumentConversion (const ResolvedType &parameter, const Resolve
 	return rt_leaf.integer();
 }
 
-bool BodyChecker::checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual, bool writable) {
+ExpressionInfo BodyChecker::checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual, bool writable) {
 	if (parameter.reference()) {
 		const ResolvedType   target = parameter.element();
-		const ExpressionInfo actual = scalarInfo(argument, nullptr, {}, target.pointer());
-		if (!actual.fallsThrough) return false;
-		requireReference(actual, target, writable, argument.getSpan());
-		return true;
+		ExpressionInfo       actual = scalarInfo(argument, nullptr, {}, target.pointerDepth());
+		if (actual.fallsThrough) requireReference(actual, target, writable, argument.getSpan());
+		return actual;
 	}
-	const ExpressionInfo actual = scalarInfo(argument, contextual ? &parameter : nullptr, FloatContext{ .contextual = contextual }, parameter.pointer());
-	if (!actual.fallsThrough) return false;
+	ExpressionInfo actual = scalarInfo(argument, contextual ? &parameter : nullptr, FloatContext{ .contextual = contextual }, parameter.pointerDepth());
+	if (!actual.fallsThrough) return actual;
 	const TokenSpan span = argument.getSpan();
 	require(actual.types, { parameter }, span);
 	if (record && hasArrayShape(parameter)) refineShape(parameter, shapeOf(argument, actual.types.front()), &span);
-	return true;
+	return actual;
+}
+
+static const Token *borrowRoot (const ExpressionInfo &argument, const ResolvedType &parameter) {
+	return parameter.reference() && argument.storage ? argument.storage->root : argument.pointerTarget;
 }
 
 bool BodyChecker::checkArguments (const std::vector<CallArgument> &arguments, const Match &match, const std::vector<ArgumentProbe> &probes,
-                                  const bool contextual) {
+                                  const bool contextual, std::vector<const Token *> *borrowRoots) {
 	bool                       b_continues = true;
 	std::optional<BodyChecker> opt_unreachable;
 	for (std::size_t st_source = 0; st_source < arguments.size(); ++st_source) {
@@ -397,7 +400,9 @@ bool BodyChecker::checkArguments (const std::vector<CallArgument> &arguments, co
 			b_continues &= result->fallsThrough;
 			continue;
 		}
-		b_continues &= bc_operand.checkArgument(e_argument, rt_parameter, contextual, match.parameterForArgument(st_source).isMutable());
+		const ExpressionInfo actual = bc_operand.checkArgument(e_argument, rt_parameter, contextual, match.parameterForArgument(st_source).isMutable());
+		if (borrowRoots) (*borrowRoots)[st_source] = borrowRoot(actual, rt_parameter);
+		b_continues &= actual.fallsThrough;
 	}
 	return b_continues;
 }
@@ -494,7 +499,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 				}
 			}
 		}
-		if (ap_probe.result && ap_probe.result->resultKind() == ResultKind::Single && ap_probe.result->types.front().pointer()) {
+		if (ap_probe.result && ap_probe.result->resultKind() == ResultKind::Single && ap_probe.result->types.front().pointerDepth()) {
 			if (pd_default)
 				fail(Code::InvalidParameterDefault, arg.getSpan(), "A default cannot pass a writable pointer to another function",
 				     &pd_default->name);
@@ -503,7 +508,10 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 			std::erase_if(v_placed, [&] (const PlacedCandidate &placed) {
 				const auto &signature = analyzer.declarations.at(placed.candidate->symbol);
 				const auto &parameter = signature.parameters[placed.placement.destinations[v_probes.size()]];
-				return parameter != actual && !(parameter.reference() && parameter.element() == actual);
+				if (parameter.reference())
+					return parameter.element() != actual &&
+					       (!ap_probe.result->storage || parameter.element() != ap_probe.result->storage->type);
+				return !parameter.pointerDepth() || !analyzer.accepts(parameter, actual);
 			});
 			if (v_placed.empty())
 				fail(Code::NoMatchingCall, arg.getSpan(), "A pointer argument requires a parameter accepting " + actual.spelling(),
@@ -681,23 +689,36 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 		fail(Code::MissingInterfaceImplementation, span, "Private interface method '" + spelling + "' has no body", &best.contract->name);
 	}
 	bool b_continues = true;
+	std::vector<const Token *> borrowRoots;
+	if (std::ranges::any_of(best.parameters, [] (const ResolvedType &type) { return type.reference() || type.pointerDepth(); })) {
+		for (std::size_t i = 0; i < v_probes.size(); ++i)
+			borrowRoots.push_back(v_probes[i].result ? borrowRoot(*v_probes[i].result, best.parameters[i]) : nullptr);
+	}
 	if (!knownArguments || best.rank == MatchRank::Contextual) {
 		// Only the selected contract commits facts. Replay written arguments in source order.
 		if (!record && !we_capture && best.rank != MatchRank::Contextual) {
 			fs_flow     = std::move(natural.fs_flow);
 			b_continues = b_naturalContinues;
 		} else {
-			b_continues = checkArguments(arguments, best, v_probes, best.rank == MatchRank::Contextual);
+			b_continues =
+			        checkArguments(arguments, best, v_probes, best.rank == MatchRank::Contextual, borrowRoots.empty() ? nullptr : &borrowRoots);
 		}
 	}
 	if (b_continues) requireReceiverProofs(proofs);
+	if (b_continues && !borrowRoots.empty()) {
+		WriteEffects writes;
+		for (std::size_t i = 0; i < arguments.size(); ++i)
+			if (!dynamic_cast<const NullLiteral *>(arguments[i].expression.get()))
+				collectArgumentWrites(writes, best.parameters[i], best.parameterForArgument(i).isMutable(), borrowRoots[i]);
+		invalidateBorrows(writes);
+	}
 	if (b_continues && !arguments.empty() && analyzer.consoleOverload(*best.symbol) && typeParameters(*best.symbol)) {
 		const auto &actual = v_probes.front().result;
 		checkConsoleText(name, *arguments.front().expression, actual ? actual->types.front() : best.parameters.front());
 	}
 	ResultTypes results = analyzer.callResults(*best.contract, best.substitutions, best.operatorWidth);
 	// A result inferred from its destination follows the same lifetime rule as a written pointer result.
-	if (std::ranges::any_of(results, &ResolvedType::pointer))
+	if (std::ranges::any_of(results, &ResolvedType::pointerDepth))
 		fail(Code::PointerLifetime, span, "A function cannot return a borrowed pointer", &best.contract->name);
 	remember(name, best.symbol->name);
 	const GenericInstance *gi_contract = nullptr, *gi_target = nullptr;

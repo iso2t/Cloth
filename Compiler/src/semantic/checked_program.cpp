@@ -139,7 +139,20 @@ bool ResolvedType::array () const {
 	return !suffixes.empty() && std::holds_alternative<ArraySuffix>(suffixes.back());
 }
 
+std::size_t ResolvedType::pointerDepth () const {
+	auto        layer = suffixes.rbegin();
+	std::size_t depth = 0;
+	while (layer != suffixes.rend()) {
+		if (std::holds_alternative<NullableSuffix>(*layer)) ++layer;
+		if (layer == suffixes.rend() || !std::holds_alternative<PointerSuffix>(*layer)) break;
+		++depth;
+		++layer;
+	}
+	return depth;
+}
+
 bool ResolvedType::addressableScalar () const {
+	if (nullable()) return element().addressableScalar();
 	return !parameter && (integer() || floating() || *this == ResolvedType(KBoolean) || *this == ResolvedType(KCharacter));
 }
 
@@ -264,7 +277,7 @@ std::string ResolvedType::spelling () const {
 }
 
 bool ExpressionInfo::canBindReference (const ResolvedType &target, bool writable) const {
-	return storage && (!writable || storage->writable) && resultKind() == ResultKind::Single && types.front() == target;
+	return storage && (!writable || storage->writable) && resultKind() == ResultKind::Single && storage->type == target;
 }
 
 std::optional<ResolvedType> ExpressionInfo::representedAt (const std::size_t slot) const {

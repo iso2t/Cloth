@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using nullable_pointer_helpers: readOrZero, set;
+
+fn<int> pick(int* p) = 1;
+fn<int> pick(int*? p) = 2;
+fn<int> forward(int*? p) = pick(p);
+fn<int> readDefault(opt<int*?> p ?: null, opt<int*?> copy ?: p) = readOrZero(copy);
+
+fn<int> clearCopy(int*? p) {
+    int*? copy := p;
+    if (p != null) *p += 1;
+    p = null;
+    return readOrZero(copy);
+}
+
+pub fn<int> main() {
+    int count = 42;
+    if (readOrZero(&count) != 42 || readOrZero(null) != 0) return 1;
+    if (readDefault() != 0 || readDefault(&count) != 42) return 2;
+
+    int*? p = null;
+    if (null != p || pick(p) != 2) return 3;
+    p = &count;
+    if (pick(p) != 1 || forward(p) != 2) return 4;
+    if (clearCopy(p) != 43 || *p != 43 || clearCopy(null) != 0) return 5;
+
+    def address = &count;
+    int**? slot = null;
+    set(slot, 0);
+    if (count != 43) return 6;
+    slot = &address;
+    set(slot, 42);
+    p = null;
+    if (p != null && *p == 42) return 7;
+    return count;
+}
