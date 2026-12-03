@@ -122,6 +122,10 @@ struct ResolvedType {
 		return !suffixes.empty() && std::holds_alternative<ReferenceSuffix>(suffixes.back());
 	}
 
+	[[nodiscard]] std::size_t borrowDepth () const {
+		return reference() ? element().pointerDepth() + 1 : pointerDepth();
+	}
+
 	[[nodiscard]] bool                           addressableScalar () const;
 	[[nodiscard]] bool                           borrowableArray () const;
 	[[nodiscard]] bool                           byteBuffer () const;
@@ -242,7 +246,7 @@ struct DeclarationInfo {
 	// A secondary constructor can bind its primary call without changing an existing object's ownership.
 	bool delegationPreservesOwnership = false;
 	// A single borrowed result keeps the innermost layers of this parameter. No source means null or no returning path.
-	std::optional<std::size_t> pointerResultSource = {};
+	std::optional<std::size_t> borrowResultSource = {};
 	// Omitted pointer arguments can borrow from an earlier parameter, including through another default.
 	std::map<std::size_t, std::size_t> pointerDefaultSources = {};
 };

@@ -89,10 +89,10 @@ void BodyChecker::recordPointerValue (StoragePlace place, const ResolvedType &ty
 	}
 }
 
-std::optional<std::size_t> BodyChecker::pointerSource (const ExpressionInfo &value, const ResolvedType &type, const TokenSpan &use) const {
+std::optional<std::size_t> BodyChecker::borrowSource (const ExpressionInfo &value, const ResolvedType &type, const TokenSpan &use) const {
 	if (value.types.front() == ResolvedType(KNull)) return {};
 	const auto &regions = value.borrow.regions;
-	if (regions.size() == type.pointerDepth()) {
+	if (regions.size() == type.borrowDepth()) {
 		if (regions.back().absent()) return {};
 		const Token *source = regions.back().parameter;
 		const auto  &params = callable(context)->parameters;
@@ -104,7 +104,7 @@ std::optional<std::size_t> BodyChecker::pointerSource (const ExpressionInfo &val
 			return static_cast<std::size_t>(param - params.begin());
 		}
 	}
-	fail(Code::PointerLifetime, use, "This address must come from a caller's pointer or reference parameter", &context.name);
+	fail(Code::PointerLifetime, use, "This address must come from the same caller pointer or reference parameter on every path", &context.name);
 }
 
 void BodyChecker::collectBorrowWrite (WriteEffects &writes, const ResolvedType &type, const Token *root) const {

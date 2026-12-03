@@ -277,7 +277,9 @@ LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &express
 		if (const auto *test = dynamic_cast<const cloth::TypeCheckExpression *>(&expression)) return lowerUnaryOperator(*test->operand, ei_value);
 	}
 	if (const auto *ce_call = dynamic_cast<const cloth::CallExpression *>(&expression)) {
-		return lowerCall(*ce_call);
+		const LLVMValueRef result = lowerCall(*ce_call);
+		if (result && ei_value.storage) return readValue(borrowedSlot(result, ei_value.storage->type, ei_value.storage->writable), *rt_result);
+		return result;
 	}
 	if (const auto *ce_cast = dynamic_cast<const cloth::CastExpression *>(&expression); ce_cast && isBuiltinOperation(ei_value)) {
 		if (!ei_value.fallsThrough || ei_value.resultKind() == cloth::ResultKind::Empty) {

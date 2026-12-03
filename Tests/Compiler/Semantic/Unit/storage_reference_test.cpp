@@ -150,7 +150,46 @@ TEST (SemanticStorageReferences, PointerResultsFollowOneCallerBorrow) {
 	expectError("fn<int**> bad(int* p) = &p;", Code::PointerLifetime);
 	expectError(same + "fn bad(int* outer, bool b) { if (b) { int inner = 0; outer = same(&inner); } }", Code::PointerLifetime);
 	expectError("fn<int*> bad(int[] a) = &a[0];", Code::PointerLifetime);
-	expectError("fn<int&> bad(int& n) = n;", Code::PointerLifetime);
+}
+
+TEST (SemanticStorageReferences, ReturnsWritableScalarStorageFromOneParameter) {
+	const std::string slot    = "fn<int&> slot(int& n) = n; ";
+	const auto        program = checkSource(slot + "fn<int&> relay(bool b, int& n) = if (b) slot(n) else { int& alias = n; alias; }; "
+	                                               "fn<int*> address(int& n) = &relay(false, n); fn set(int& n) { n = 2; } "
+	                                               "fn<int> run(int& n) { int& alias = slot(n); def saved = slot(n); set(slot(alias)); return saved; }");
+	const auto       &relay   = program.declarations.at(&program.units.front()->getGlobals().at("relay").front());
+	ASSERT_TRUE(relay.returns.front().reference());
+	EXPECT_EQ(relay.borrowResultSource, 1u);
+	EXPECT_NO_THROW(checkSource("fn<int&> cell(int** pp) = **pp; fn<int&> outer(int* p, opt<int*> q ?: p) = *q; "
+	                            "fn<int&> saved(int* p) { int& n = outer(p); int local = 0; p = &local; return n; }"));
+	EXPECT_NO_THROW(checkSource("fn<int?&> whole(int?& x) { if (x != null) return x; return x; } "
+	                            "fn<int&> early(int& n, bool b) = if (b) { return n; } else if (b) exit(1) else n;"));
+	expectError("fn<int?&> whole(int?& x) = x; fn<int> bad() { int? x = 1; int?& alias = whole(x); alias = null; return x + 1; }",
+	            Code::NullablePayloadAccess);
+	expectError(slot + "fn bad(int*?& dst) { int n = 0; dst = &slot(n); }", Code::PointerLifetime);
+	expectError(slot + "fn<int&> bad(int n) = slot(n);", Code::PointerLifetime);
+	expectError(slot + "fn<int&> bad(int& n) { def saved = slot(n); return saved; }", Code::PointerLifetime);
+	expectError(slot + "fn bad(int& n, bool b) { int& alias = if (b) slot(n) else slot(n); }", Code::InvalidStorageReference);
+}
+
+TEST (SemanticStorageReferences, RejectsReferenceResultsWithoutAStableWritableSource) {
+	for (const char *source :
+	     { "fn<int&> bad() { int local = 0; return local; }", "fn<int&> bad(int n) = n;",
+	       "fn<int&> bad(int& n, bool b) = if (b) { int local = 0; local; } else n;", "fn<int&> bad(int* p) { int local = 0; p = &local; return *p; }",
+	       "fn<int&> bad(int& a, int& b, bool pick) { if (pick) return a; return b; }", "fn<int&> bad(int& a, int& b, bool pick) = if (pick) a else b;",
+	       "fn<int&> bad(int& n) = bad(n);", "fn<int&> bad(int[] items) = items[0];", "fn<int&> bad<T>(int& n) = n;", "fn<int&, int> bad(int& n) = n, 1;",
+	       "fn<int*&> bad(final int*& p) = p;" }) {
+		SCOPED_TRACE(source);
+		expectError(source, Code::PointerLifetime);
+	}
+	for (const char *source :
+	     { "fn<int&> bad(int& n) = n + 0;", "fn<int&> bad() = 3;", "fn<int&> bad(final int& n) = n;", "fn<int&> bad(const int* p) = *p;",
+	       "fn<int&> bad(int& n) { int& view := n; return view; }", "fn<int&> bad(int<12>& n) = n;",
+	       "fn<int&> bad(int?& n) { if (n != null) return n; exit(1); }", "fn<int&> bad(int& n, bool pick) = if (pick) n else n + 1;" }) {
+		SCOPED_TRACE(source);
+		expectError(source, Code::InvalidStorageReference);
+	}
+	expectError("fn<int&> stop() = exit(1); fn bad() { def indirect = stop; }", Code::FunctionValue);
 }
 
 TEST (SemanticStorageReferences, MapsReturnedPointerLayersAndOmittedArguments) {

@@ -408,6 +408,8 @@ LLVMValueRef FunctionLowering::storageAddress (const cloth::Expression &source) 
 		lowerExpression(source);
 		return nullptr;
 	}
+	if (const auto *call = dynamic_cast<const cloth::CallExpression *>(&source)) return lowerCall(*call);
+	if (const auto *branch = dynamic_cast<const cloth::IfExpression *>(&source)) return lowerIf(*branch, true, info.types);
 	const auto address = [&] (const LoweredValue &slot) {
 		if (slot.borrow) {
 			checkOwner(slot.owner);

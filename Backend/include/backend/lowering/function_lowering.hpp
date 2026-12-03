@@ -181,7 +181,7 @@ class FunctionLowering {
 	LLVMValueRef              lowerObjectCall (const cloth::CallSite &call, const cloth::ExpressionInfo &info, const cloth::Expression *receiver);
 	void                      invokeConstructor (const cloth::ExpressionInfo &info, std::vector<LLVMValueRef> arguments, LLVMValueRef self) const;
 	bool                      hasTerminatingDefault (const cloth::ExpressionInfo &info) const;
-	LLVMValueRef              afterTerminatingDefault (const cloth::ExpressionInfo &info) const;
+	LLVMValueRef              afterTerminatingDefault (ResultView results) const;
 	LLVMValueRef              lowerConstruction (const cloth::ClassCreationExpression &creation, const cloth::ExpressionInfo &info);
 	LLVMValueRef              lowerExit (const cloth::CallExpression &call, const cloth::BuiltinCall &builtin);
 

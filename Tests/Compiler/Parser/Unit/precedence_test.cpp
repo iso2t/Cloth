@@ -212,18 +212,32 @@ TEST (ParserSemicolons, StorageBorrowsRequireATerminator) {
 	}
 }
 
-TEST (ParserSemicolons, PointerResultRequiresATerminator) {
-	const std::string source = "fn<int*> same(int* p) = p";
-	Lexer             lexer(source);
-	Parser            parser(lexer);
-	try {
-		parser.parse();
-		FAIL() << "Expected a missing semicolon";
-	} catch (const cde::SyntaxException &error) {
-		EXPECT_EQ(error.getCode(), cde::DiagnosticCode::ExpectedSemicolon);
-		ASSERT_EQ(error.getSourceLabels().size(), 1u);
-		EXPECT_EQ(error.getSourceLabels().front().span.toString(), "1:26-1:26");
+TEST (ParserSemicolons, BorrowedResultsRequireATerminator) {
+	for (const std::string source : { "fn<int*> same(int* p) = p", "fn<int&> slot(int& n) = n" }) {
+		SCOPED_TRACE(source);
+		Lexer  lexer(source);
+		Parser parser(lexer);
+		try {
+			parser.parse();
+			FAIL() << "Expected a missing semicolon";
+		} catch (const cde::SyntaxException &error) {
+			EXPECT_EQ(error.getCode(), cde::DiagnosticCode::ExpectedSemicolon);
+			ASSERT_EQ(error.getSourceLabels().size(), 1u);
+			EXPECT_EQ(error.getSourceLabels().front().span.toString(), "1:26-1:26");
+		}
 	}
+}
+
+TEST (ParserDeclarations, ParsesAReferenceResultWithAPlaceExpression) {
+	Lexer            lexer("fn<int&> slot(int& n) = n;");
+	Parser           parser(lexer);
+	const SourceUnit unit = parser.parse();
+	const auto      &fn   = dynamic_cast<const FunctionDeclaration &>(*unit.declarations.front());
+	ASSERT_EQ(fn.returnTypes.size(), 1u);
+	EXPECT_TRUE(fn.returnTypes.front().isReference());
+	EXPECT_EQ(fn.returnTypes.front().getSpelling(), "int&");
+	const auto &body = std::get<ExpressionBody>(fn.body.value);
+	EXPECT_EQ(dynamic_cast<const NameExpression &>(*body.expression).name.getLexeme(), "n");
 }
 
 TEST (ParserDeclarations, ReportsMissingInitializerForUnambiguousTypedLocals) {

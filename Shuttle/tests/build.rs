@@ -1672,7 +1672,7 @@ fn prebuilt_library_must_match_the_named_argument_interface() {
 
 #[test]
 fn prebuilt_library_must_match_the_returned_borrow() {
-    let work = Directory::new("prebuilt pointer result");
+    let work = Directory::new("prebuilt borrowed result");
     let api = work.0.join("provider");
     let app = work.0.join("consumer");
     write(
@@ -1691,42 +1691,47 @@ fn prebuilt_library_must_match_the_returned_borrow() {
     write(
         &app,
         "src/main.co",
-        "using Slots: pick, fallback, read;\npub fn<int> main() { int a = 7; int b = 0; \
-         *fallback(&a, &b) = 8; *pick(second = &b, first = &a) = 42; return read(a); }\n",
+        "using Slots: pick, slot, fallback, read;\npub fn<int> main() { int a = 7; int b = 0; \
+         *fallback(&a, &b) = 8; *pick(second = &b, first = &a) = 42; return read(slot(a, b)); }\n",
     );
-    let provider = |result: &str, default: &str, qualifier: &str| {
+    let provider = |result: &str, reference: &str, default: &str, qualifier: &str| {
         write(
             &api,
             "src/api.co",
             &format!(
                 "pub fn<int*> pick(int* first, int* second) = {result};\n\
+                 pub fn<int&> slot(int& first, int& second) = {reference};\n\
                  pub fn<int*> fallback(int* first, int* second, opt<int*> p ?: {default}) = p;\n\
                  pub fn<int> read({qualifier}int& n) = n;\n"
             ),
         );
     };
-    provider("first", "first", "");
+    provider("first", "first", "first", "");
     artifact(&mut build(&api));
     let executable = artifact(&mut build(&app));
     run(&executable, 42, "");
-    provider("&*first", "first", "");
+    provider("&*first", "first", "first", "");
     run(&artifact(&mut build(&app)), 42, "");
 
-    for (result, default, qualifier) in [
-        ("second", "first", ""),
-        ("first", "second", ""),
-        ("first", "first", "final "),
+    for (result, reference, default, qualifier) in [
+        ("second", "first", "first", ""),
+        ("first", "second", "first", ""),
+        ("first", "first", "second", ""),
+        ("first", "first", "first", "final "),
     ] {
-        provider(result, default, qualifier);
+        provider(result, reference, default, qualifier);
         failure(
             build(&app).output().unwrap(),
             "rebuild prebuilt library 'Slots'",
         );
     }
     run(&executable, 42, "");
-    provider("second", "first", "");
+    provider("second", "first", "first", "");
     artifact(&mut build(&api));
     run(&artifact(&mut build(&app)), 8, "");
+    provider("second", "second", "first", "");
+    artifact(&mut build(&api));
+    run(&artifact(&mut build(&app)), 42, "");
 }
 
 #[test]

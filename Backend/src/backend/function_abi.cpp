@@ -152,7 +152,7 @@ std::optional<std::string> exportName (const std::string &module, const cloth::S
 	s_name += "_r";
 	for (const auto &type : signature.returns) {
 		if (appendExportBorrow(s_name, type))
-			s_name += signature.pointerResultSource ? "_from" + std::to_string(*signature.pointerResultSource) : "_absent";
+			s_name += signature.borrowResultSource ? "_from" + std::to_string(*signature.borrowResultSource) : "_absent";
 		else if (!appendExportResult(s_name, type, program))
 			return std::nullopt;
 	}
@@ -327,7 +327,7 @@ LLVMValueRef ModuleFunctions::declare (const cloth::Symbol &symbol, const cloth:
 		if (!name)
 			throw cde::ClothDiagnostic(cde::DiagnosticCode::UnsupportedFunctionAbi,
 			                           "A native library export requires scalar, string, scalar borrow, or read-only byte buffer parameters "
-			                           "and scalar, string, borrowed pointer, or scalar-field struct results",
+			                           "and scalar, string, borrowed scalar reference, pointer, or scalar-field struct results",
 			                           { { .span = symbol.name.getSpan(), .text = "unsupported native export signature" } });
 		s_name = std::move(*name);
 	}

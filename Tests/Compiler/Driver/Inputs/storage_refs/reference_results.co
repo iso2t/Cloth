@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using reference_results_api: slot, choose, counted, throughDefault, whole, stop, bump;
+
+typedef<class> Box(pub def<int> value, bool ready) {
+    pub Box(int value) : (value, true) {}
+}
+
+fn destroy(Box box) { box::delete; }
+
+pub fn<int> main(string[] args) {
+    int count { .constraint = 0..3 } = 1;
+    int& alias = slot(count);
+    def saved = slot(count);
+    if (args::size != 0) {
+        if (args[0] == "constraint") { alias = 3; return 90; }
+        if (args[0] == "default-value") return stop(count);
+        if (args[0] == "default-alias") { int& never = stop(count); return never; }
+        if (args[0] == "array") {
+            int[] items = [count];
+            int& cell = choose(items[0], false);
+            items.clear();
+            return cell;
+        }
+        Box box := Box::new(7);
+        def field := &slot(box.value);
+        destroy(box);
+        return *field;
+    }
+    alias = 2;
+
+    int calls = 0;
+    int n = 4;
+    int& captured = counted(n, calls);
+    def copy = counted(n, calls);
+    def address = &counted(n, calls);
+    bump(counted(n, calls));
+    if (calls != 4 || copy != 4 || captured != 5 || *address != 5) return 91;
+    int other = 9;
+    def p = &n;
+    int& first = choose(n = *p, first = if (true) { p = &other; true; } else false);
+    first = 6;
+    bump(throughDefault(p));
+    if (n != 6 || other != 10) return 92;
+
+    int? value = null;
+    int?& cell = whole(value);
+    cell = 7;
+    int? snapshot = whole(value);
+    cell = null;
+    if (snapshot == null) return 93;
+    if (snapshot != 7 || value != null) return 94;
+    return 10 * saved + count;
+}

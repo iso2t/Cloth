@@ -351,7 +351,7 @@ struct BodyChecker::Match {
 
 	[[nodiscard]] PointerBorrow returnedBorrow (const DeclarationInfo &signature, const std::vector<PointerBorrow> &borrows) const {
 		PointerBorrow result;
-		auto          source = signature.pointerResultSource;
+		auto          source = signature.borrowResultSource;
 		while (source) {
 			const auto arg = std::ranges::find(placement.destinations, *source);
 			if (arg != placement.destinations.end()) {
@@ -362,7 +362,7 @@ struct BodyChecker::Match {
 			if (earlier == signature.pointerDefaultSources.end()) break;
 			source = earlier->second;
 		}
-		const std::size_t depth = signature.returns.front().pointerDepth();
+		const std::size_t depth = signature.returns.front().borrowDepth();
 		// Following an intermediate slot preserves its lifetime contract, but the callee may have redirected it.
 		if (result.regions.size() != depth) result.target = nullptr;
 		result.regions.resize(depth);
@@ -407,11 +407,12 @@ bool BodyChecker::checkArguments (const std::vector<CallArgument> &arguments, co
 		const Expression   &e_argument      = *arguments[st_source].expression;
 		BodyChecker        &bc_operand      = onPath(b_continues, opt_unreachable);
 		const auto &[result, before, after] = probes[st_source];
-		const bool b_sameInput              = result && before == bc_operand.fs_flow;
-		const bool b_fits                   = b_sameInput && (!result->fallsThrough || analyzer.accepts(rt_parameter, result->types.front()));
+		// Only value parameters can reuse a probe by its value type. Replay references against the argument's storage and write access.
+		const bool reusableValue            = !rt_parameter.reference() && result && before == bc_operand.fs_flow;
+		const bool b_fits                   = reusableValue && (!result->fallsThrough || analyzer.accepts(rt_parameter, result->types.front()));
 		const bool refineDefault            = result && result->resultUsesTypeDefault && result->fallsThrough && result->types.front() != rt_parameter;
 		// Written arguments determine a nested call's result unless inference fell back to a type default.
-		if (b_sameInput && !b_fits && !refineDefault && dynamic_cast<const CallSite *>(&e_argument)) {
+		if (reusableValue && !b_fits && !refineDefault && dynamic_cast<const CallSite *>(&e_argument)) {
 			require(result->types, { rt_parameter }, e_argument.getSpan());
 		}
 		if (b_fits && !refineDefault && !record && !we_capture && (!contextual || dynamic_cast<const CallSite *>(&e_argument))) {
@@ -746,10 +747,18 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 	}
 	ResultTypes results = analyzer.callResults(*best.contract, best.substitutions, best.operatorWidth);
 	PointerBorrow resultBorrow;
-	if (std::ranges::any_of(results, &ResolvedType::pointerDepth)) {
-		resultBorrow = best.returnedBorrow(analyzer.pointerResultContract(*best.contract, span), borrows);
+	std::optional<AddressableStorage> storage;
+	if (std::ranges::any_of(results, &ResolvedType::borrowDepth)) {
+		resultBorrow = best.returnedBorrow(analyzer.borrowResultContract(*best.contract, span), borrows);
 		// A returned reference argument can expose a named slot even when its caller never wrote an explicit address-of.
 		if (resultBorrow.target) analyzer.borrowedLocals.insert(resultBorrow.target);
+		if (results.front().reference()) {
+			results.front() = results.front().element();
+			storage         = AddressableStorage{
+				.type = results.front(), .region = resultBorrow.regions.back(), .writable = true, .root = resultBorrow.target
+			};
+			resultBorrow = {};
+		}
 	}
 	remember(name, best.symbol->name);
 	const GenericInstance *gi_contract = nullptr, *gi_target = nullptr;
@@ -781,6 +790,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 		 .instance              = gi_target,
 		 .contractInstance      = gi_contract,
 		 .dispatch              = best.dispatch,
-		 .borrow                = std::move(resultBorrow) };
+		 .borrow                = std::move(resultBorrow),
+		 .storage               = std::move(storage) };
 }
 }

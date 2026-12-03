@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: x86 && (linux || win32)
+
+# DEFINE: %{caller} = %cloth --kind executable --src "%S/Inputs/storage_refs/reference_results.co"
+# DEFINE: %{api} = %S/Inputs/storage_refs/reference_results_api.co
+# DEFINE: %{provider} = %cloth --kind library --module-name reference_results_api --src "%{api}"
+# DEFINE: %{run} = %expect_exit --empty-stdout --empty-stderr
+# DEFINE: %{error} = %expect_exit --empty-stdout --stderr-line
+# RUN: %{caller} --emit-object "%t.source.o"
+# RUN: %cc "%t.source.o" %runtime -o "%t.source.exe"
+# RUN: %{run} 12 "%t.source.exe"
+# RUN: %{run} 23 "%t.source.exe" default-value
+# RUN: %{run} 23 "%t.source.exe" default-alias
+# RUN: %{error} "Cloth runtime error: binding constraint violated" 1 "%t.source.exe" constraint
+# RUN: %{error} "Cloth runtime error: access to an invalidated array element" 1 "%t.source.exe" array
+# RUN: %{error} "Cloth runtime error: access to a deleted class instance" 1 "%t.source.exe" field
+
+# The reference result forwards the caller's borrow record on either target.
+# RUN: %{provider} --target-bits 32 --emit llvm-ir -o "%t.32.ll"
+# RUN: %filecheck "%s" --input-file "%t.32.ll"
+# RUN: %{provider} --target-bits 64 --emit llvm-ir -o "%t.64.ll"
+# RUN: %filecheck "%s" --input-file "%t.64.ll"
+# CHECK-LABEL: define ptr @cloth_v1_{{[0-9a-f]+}}_736c6f74_borrow2_696e74_w32_26_r_borrow2_696e74_w32_26_from0(
+# CHECK-SAME: ptr [[SLOT:%[0-9a-zA-Z_.]+]])
+# CHECK: ret ptr [[SLOT]]
+
+# RUN: %{provider} --emit-object "%t.api.o"
+# RUN: %{caller} --extern "reference_results_api=%{api}" --emit-object "%t.caller.o"
+# RUN: %cc "%t.caller.o" "%t.api.o" %runtime -o "%t.native.exe"
+# RUN: %{run} 12 "%t.native.exe"
+# RUN: %{run} 23 "%t.native.exe" default-value
+# RUN: %{run} 23 "%t.native.exe" default-alias
+# RUN: %{error} "Cloth runtime error: binding constraint violated" 1 "%t.native.exe" constraint
+# RUN: %{error} "Cloth runtime error: access to an invalidated array element" 1 "%t.native.exe" array
+# RUN: %{error} "Cloth runtime error: access to a deleted class instance" 1 "%t.native.exe" field

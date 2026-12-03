@@ -988,11 +988,11 @@ const ResultTypes &Analyzer::resultsOf (const Symbol &symbol) {
 	return declarations.at(&symbol).returns;
 }
 
-const DeclarationInfo &Analyzer::pointerResultContract (const Symbol &symbol, const TokenSpan &span) {
+const DeclarationInfo &Analyzer::borrowResultContract (const Symbol &symbol, const TokenSpan &span) {
 	const DeclarationInfo &info = declarations.at(&symbol);
-	if (info.returns.size() != 1 || !info.returns.front().pointerDepth())
-		fail(Code::PointerLifetime, span, "An inferred pointer result has no declared borrow contract", &symbol.name);
-	if (s_checking.contains(&symbol)) fail(Code::PointerLifetime, span, "Cannot infer a pointer result through a recursive call", &symbol.name);
+	if (info.returns.size() != 1 || !info.returns.front().borrowDepth())
+		fail(Code::PointerLifetime, span, "An inferred result has no declared borrow contract", &symbol.name);
+	if (s_checking.contains(&symbol)) fail(Code::PointerLifetime, span, "Cannot infer a borrowed result through a recursive call", &symbol.name);
 	checkBodyOf(symbol);
 	return info;
 }

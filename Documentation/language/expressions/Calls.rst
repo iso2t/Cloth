@@ -298,6 +298,47 @@ pointer retains the original deletion or array invalidation checks, including
 across a native library boundary. See the `imported pointer-result example
 <../../../Tests/Compiler/Driver/Inputs/storage_refs/pointer_results.co>`_.
 
+Returning a borrowed reference
+------------------------------
+
+Write ``fn<int&>`` to return a writable integer slot. Binding the result
+with ``int&`` gives that slot another name. Using the call in a value
+binding reads the integer at the time of the call.
+
+.. code-block:: text
+
+   fn<int&> slot(int& n) = n;
+
+   pub fn<int> main() {
+       int count { .constraint = 0..3 } = 1;
+       int& alias = slot(count);
+       def saved = slot(count);
+       alias = 2;
+       return 10 * saved + count;
+   }
+
+This returns 12. The write through ``alias`` changes ``count`` to 2,
+and ``saved`` still holds 1. Changing the write to ``alias = 3;`` stops
+the program with ``binding constraint violated``. The upper endpoint of
+``0..3`` is exclusive.
+
+A concrete top-level Cloth function can return one reference to scalar
+storage. Every returning path must select writable storage of exactly
+the declared target type from the same caller parameter. A reference
+parameter can supply the slot directly. A pointer parameter can supply
+it through a dereference, as in ``fn<int&> cell(int* p) = *p;``.
+A local alias to either slot can also be returned. Returning a local
+variable's own slot or a by-value parameter's own slot produces
+``C3147``. Returning a temporary or a read-only view produces ``C3146``.
+
+Pass ``slot(count)`` to another reference parameter to forward the slot,
+or take ``&slot(count)`` to get its pointer. Each evaluates the call once.
+A reference returned from an ``if`` expression takes its slot from the
+selected arm. Stored fields and growable array cells passed by the caller
+retain their deletion and invalidation checks, including across a native
+library call. See the `runnable reference-result example
+<../../../Tests/Compiler/Driver/Inputs/storage_refs/reference_results.co>`_.
+
 Storing a named function
 ------------------------
 

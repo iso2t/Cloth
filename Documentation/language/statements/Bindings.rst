@@ -54,6 +54,11 @@ Both later writes update ``count``. In a type, ``**`` adds two pointer
 layers. At the start of an operand it dereferences twice. Between
 operands it raises the left value to a power.
 
+A call that returns ``int&`` can also supply the slot in
+``int& alias = slot(count);``. To copy its current integer, write
+``def saved = slot(count);``. See `Returning a borrowed reference
+<../expressions/Calls.rst#returning-a-borrowed-reference>`_.
+
 Assigning ``p = &other;`` redirects a mutable pointer. Declaring
 ``def p := &count;`` fixes its address and still permits ``*p = 7;``.
 

@@ -70,7 +70,7 @@ void FunctionLowering::invokeConstructor (const cloth::ExpressionInfo &info, std
 LLVMValueRef FunctionLowering::lowerConstruction (const cloth::ClassCreationExpression &creation, const cloth::ExpressionInfo &info) {
 	std::vector<LLVMValueRef> arguments = lowerArguments(creation.suppliedArguments, info);
 	if (!info.fallsThrough) return nullptr;
-	if (LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(ir_builder))) return afterTerminatingDefault(info);
+	if (LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(ir_builder))) return afterTerminatingDefault(info.types);
 	const cloth::ResolvedType &type = info.types.front();
 	const LLVMValueRef         self = mf_functions.objects.create(ir_builder, type, mf_functions);
 	invokeConstructor(info, std::move(arguments), self);
@@ -89,7 +89,7 @@ LLVMValueRef FunctionLowering::lowerObjectCall (const cloth::CallSite &call, con
 	if (info.receiverChecks.beforeArguments) checkMemberReceiver(self, type, directSelf, true);
 	std::vector<LLVMValueRef> arguments = lowerArguments(call.suppliedArguments, info, self);
 	if (!info.fallsThrough) return nullptr;
-	if (LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(ir_builder))) return afterTerminatingDefault(info);
+	if (LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(ir_builder))) return afterTerminatingDefault(info.types);
 	if (info.dispatch && info.dispatch->kind != cloth::DispatchKind::Direct) {
 		const auto        &contract      = *info.argumentContract;
 		const auto        &typeArguments = mf_functions.arguments(info.contractInstance);
@@ -144,10 +144,11 @@ LLVMValueRef FunctionLowering::lowerCall (const cloth::CallExpression &call) {
 	                                                                                         nullptr;
 	std::vector<LLVMValueRef> v_arguments = lowerArguments(call.suppliedArguments, ei_call);
 	if (!ei_call.fallsThrough) return nullptr;
-	if (!fn_callee) return afterTerminatingDefault(ei_call);
+	const auto &results = mf_functions.signature(*sym_callee, ei_call.instance).returns;
+	if (!fn_callee) return afterTerminatingDefault(results);
 	const LLVMValueRef ir_result =
 	        LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(fn_callee), fn_callee, v_arguments.data(), static_cast<unsigned>(v_arguments.size()), "");
-	return adoptResults(ir_result, mf_functions.signature(*sym_callee, ei_call.instance).returns);
+	return adoptResults(ir_result, results);
 }
 
 bool FunctionLowering::hasTerminatingDefault (const cloth::ExpressionInfo &info) const {
@@ -158,12 +159,11 @@ bool FunctionLowering::hasTerminatingDefault (const cloth::ExpressionInfo &info)
 	                           [&] (std::size_t index) { return !facts.defaultEffects.at(&contract.parameters.at(index)).fallsThrough; });
 }
 
-LLVMValueRef FunctionLowering::afterTerminatingDefault (const cloth::ExpressionInfo &info) const {
-	// The body checker types the enclosing expression with the call's declared results.
-	// Its nominal continuation has no predecessors after a default that always exits.
+LLVMValueRef FunctionLowering::afterTerminatingDefault (ResultView results) const {
+	// The default exits before the call. Its nominal continuation still needs the native result type, including an address for a reference.
 	LLVMPositionBuilderAtEnd(ir_builder, appendBlock("default.unreachable"));
-	if (info.types.empty()) return nullptr;
-	const LLVMTypeRef ty_result = mf_functions.resultType(info.types);
+	if (results.empty()) return nullptr;
+	const LLVMTypeRef ty_result = mf_functions.resultType(results);
 	if (!ty_result) throw cde::ClothDiagnostic(Code::UnsupportedFunctionAbi, "LLVM lowering requires representable call results");
 	return LLVMGetUndef(ty_result);
 }

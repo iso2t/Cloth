@@ -148,6 +148,14 @@ ElementEvidence elementEvidence (const Expression &operand) {
 
 ExpressionInfo BodyChecker::expression (const Expression &node, const ResultTypes *expected, bool discard, std::optional<FloatContext> floats,
                                         const ResolvedType *broadcast, bool allowPointer) {
+	const auto *ie_branch = dynamic_cast<const IfExpression *>(&node);
+	if (!ie_branch && expected && expected->size() == 1 && expected->front().reference()) {
+		// A reference return (including a conditional arm) yields the checked place. Keep its ordinary expression facts for lowering.
+		const ExpressionInfo place = expression(node, nullptr, false, {}, nullptr, true);
+		if (!place.fallsThrough) return place;
+		const AddressableStorage &storage = requireReference(place, expected->front().element(), true, node.getSpan());
+		return { .types = *expected, .borrow = storage.addressBorrow(place.slotRegions()) };
+	}
 	for (const CapturedOperand *operand = captured; operand; operand = operand->previous)
 		if (operand->node == &node) {
 			if (ef_probeConstants) ef_probeConstants->insert_or_assign(&node, operand->value);
@@ -157,7 +165,6 @@ ExpressionInfo BodyChecker::expression (const Expression &node, const ResultType
 		floats = FloatContext{ .contextual = (expected && std::ranges::any_of(*expected, suppliesFloatingContext)) ||
 			                             (broadcast && suppliesFloatingContext(*broadcast)) };
 	ResultTypes v_scalar;
-	const auto *ie_branch = dynamic_cast<const IfExpression *>(&node);
 	if (broadcast && !ie_branch && !dynamic_cast<const ResultListExpression *>(&node) && !(expected && dynamic_cast<const CallSite *>(&node))) {
 		v_scalar.push_back(*broadcast);
 		expected = &v_scalar;
@@ -187,10 +194,10 @@ ExpressionInfo BodyChecker::expression (const Expression &node, const ResultType
 		if (rt_type.parameter) rt_type = analyzer.boundShape(rt_type);
 	if (!allowPointer && !discard && std::ranges::any_of(info.types, &ResolvedType::pointerDepth))
 		fail(Code::PointerLifetime, node.getSpan(), "This expression does not accept a borrowed pointer");
-	if (info.resultKind() == ResultKind::Single && info.types.front().pointerDepth() != info.borrow.regions.size())
-		fail(Code::PointerLifetime, node.getSpan(), "This pointer value has no checked storage lifetime");
+	if (info.resultKind() == ResultKind::Single && info.types.front().borrowDepth() != info.borrow.regions.size())
+		fail(Code::PointerLifetime, node.getSpan(), "This borrow has no checked storage lifetime");
 	if (!dynamic_cast<const NameExpression *>(&node) && !dynamic_cast<const FieldAccessExpression *>(&node) &&
-	    !dynamic_cast<const IndexExpression *>(&node) && !isDereference(node))
+	    !dynamic_cast<const IndexExpression *>(&node) && !dynamic_cast<const CallExpression *>(&node) && !isDereference(node))
 		info.storage.reset();
 	if (pd_default && info.storage) info.storage->writable = false;
 	if (validateAfter == &node && info.fallsThrough) invalidateShared();
@@ -325,7 +332,7 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 				fail(Code::FunctionValue, token.getSpan(), "Call a function with pointer or reference parameters directly", &sym->name);
 			rt_function.functionArity  = types.size();
 			const ResultTypes &results = analyzer.resultsOf(*sym);
-			if (std::ranges::any_of(results, &ResolvedType::pointerDepth))
+			if (std::ranges::any_of(results, &ResolvedType::borrowDepth))
 				fail(Code::FunctionValue, token.getSpan(), "Call a function with a borrowed result directly", &sym->name);
 			types.insert(types.end(), results.begin(), results.end());
 			analyzer.applyArguments(rt_function, std::move(types));

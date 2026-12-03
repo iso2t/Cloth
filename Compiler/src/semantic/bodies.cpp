@@ -345,7 +345,7 @@ void BodyChecker::requireStoredValue (const ResolvedType &expected, const Resolv
 	throw cde::ClothDiagnostic(code, s_message, { { .span = span, .text = code == Code::InvalidArray ? "here" : "field use here" } });
 }
 
-void BodyChecker::requireReference (const ExpressionInfo &value, const ResolvedType &target, bool writable, const TokenSpan &span) {
+const AddressableStorage &BodyChecker::requireReference (const ExpressionInfo &value, const ResolvedType &target, bool writable, const TokenSpan &span) {
 	const AddressableStorage *storage = value.referenceStorage(target, writable);
 	if (!storage) {
 		const char *requirement = writable ? "A writable reference requires writable storage of exactly " :
@@ -353,6 +353,7 @@ void BodyChecker::requireReference (const ExpressionInfo &value, const ResolvedT
 		fail(Code::InvalidStorageReference, span, requirement + target.spelling());
 	}
 	recordBorrow(*storage, writable);
+	return *storage;
 }
 
 bool BodyChecker::expect (const Expression &node, const ResolvedType &type) {
@@ -360,7 +361,7 @@ bool BodyChecker::expect (const Expression &node, const ResolvedType &type) {
 	if (actual.fallsThrough) {
 		require(actual.types, { type }, node.getSpan());
 		if (pd_default && type.pointerDepth()) {
-			const auto source = pointerSource(actual, type, node.getSpan());
+			const auto source = borrowSource(actual, type, node.getSpan());
 			if (record && source) di_signature.pointerDefaultSources.emplace(pd_default - callable(context)->parameters.data(), *source);
 		}
 	}
@@ -369,7 +370,7 @@ bool BodyChecker::expect (const Expression &node, const ResolvedType &type) {
 
 bool BodyChecker::checkReturn (const Expression &node) {
 	const Token   *t_contract = t_deferredBinding ? t_deferredBinding : &context.name;
-	const bool     borrowedResult = !t_deferredBinding && returns.size() == 1 && returns.front().pointerDepth();
+	const bool     borrowedResult = !t_deferredBinding && returns.size() == 1 && returns.front().borrowDepth();
 	ExpressionInfo ei_result;
 	try {
 		ei_result = expression(node, &returns, false, {}, nullptr, borrowedResult);
@@ -397,11 +398,11 @@ bool BodyChecker::checkReturn (const Expression &node) {
 		}
 	}
 	if (borrowedResult) {
-		const auto source = pointerSource(ei_result, returns.front(), node.getSpan());
+		const auto source = borrowSource(ei_result, returns.front(), node.getSpan());
 		if (record && source) {
-			if (di_signature.pointerResultSource && di_signature.pointerResultSource != source)
+			if (di_signature.borrowResultSource && di_signature.borrowResultSource != source)
 				fail(Code::PointerLifetime, node.getSpan(), "Every non-null result must borrow from the same parameter", t_contract);
-			di_signature.pointerResultSource = source;
+			di_signature.borrowResultSource = source;
 		}
 	}
 	return true;
@@ -649,7 +650,7 @@ ExpressionInfo BodyChecker::block (const std::vector<StatementPtr> &statements, 
 				const Exits ex_incoming = std::exchange(fs_flow.exits, {});
 				result                  = expression(*last->expression, expected, false, floats, broadcast, allowPointer);
 				if (!result.borrow.absent() && !result.borrow.regions.back().outlives({ .depth = scopes.size() - 1 }))
-					fail(Code::PointerLifetime, last->getSpan(), "The pointer target must outlive this branch");
+					fail(Code::PointerLifetime, last->getSpan(), "The borrowed storage must outlive this branch");
 				finishStatement(*last, result.fallsThrough, ex_incoming);
 				continue;
 			}
@@ -751,8 +752,8 @@ ExpressionInfo BodyChecker::condition (const IfExpression &node, const ResultTyp
 	fs_flow.narrowed = std::move(*opt_joined);
 	if (shapes && !std::ranges::any_of(*shapes, hasArrayShape)) shapes.reset();
 	ExpressionInfo ei_joined{ .types = opt_common.value_or(ResultTypes{}), .arrayShapes = shapes.value_or(ResultTypes{}) };
-	if (ei_joined.types.size() == 1 && ei_joined.types.front().pointerDepth()) {
-		borrow.regions.resize(ei_joined.types.front().pointerDepth());
+	if (ei_joined.types.size() == 1 && ei_joined.types.front().borrowDepth()) {
+		borrow.regions.resize(ei_joined.types.front().borrowDepth());
 		ei_joined.borrow = std::move(borrow);
 	}
 	// Box on the selected arm while its binding and constraint are still known.

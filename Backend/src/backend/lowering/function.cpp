@@ -68,7 +68,8 @@ FunctionLowering::FunctionLowering (ModuleFunctions &functions, const LLVMBuilde
 
 std::vector<LLVMValueRef> FunctionLowering::lowerValues (const cloth::Expression &expression, ResultView destinations) {
 	const cloth::ExpressionInfo &info = bf_body.expressions.at(&expression);
-	if (destinations.size() == 1 && info.resultKind() == cloth::ResultKind::Single) return { lowerAs(expression, destinations.front()) };
+	if (destinations.size() == 1 && info.resultKind() == cloth::ResultKind::Single)
+		return { destinations.front().reference() ? storageAddress(expression) : lowerAs(expression, destinations.front()) };
 	const LLVMValueRef        ir_result = lowerExpression(expression);
 	std::vector<LLVMValueRef> v_results;
 	if (!info.fallsThrough) return v_results;

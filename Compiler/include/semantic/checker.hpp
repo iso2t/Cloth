@@ -224,7 +224,7 @@ class Analyzer {
 	void                        recordLifetimeBody (LifetimeBody body, bool initializationMayCall);
 	[[nodiscard]] bool          preservesNewReceiver (const ResolvedType &host, const Symbol &constructor) const;
 	const ResultTypes          &resultsOf (const Symbol &symbol);
-	const DeclarationInfo      &pointerResultContract (const Symbol &symbol, const TokenSpan &span);
+	const DeclarationInfo      &borrowResultContract (const Symbol &symbol, const TokenSpan &span);
 	ResultTypes                 callResults (const Symbol &symbol, const Substitutions &arguments, unsigned operatorWidth);
 	DeclarationInfo             widthSignature (const Symbol &symbol, const Substitutions &arguments, unsigned width);
 	const BodyFacts            &widthTemplate (const Symbol &symbol, unsigned width);
@@ -584,7 +584,7 @@ class BodyChecker {
 	[[nodiscard]] const Binding  *storageBinding (const Token *root) const;
 	[[nodiscard]] const Token    *knownPointerTarget (StoragePlace place) const;
 	void                          recordPointerValue (StoragePlace place, const ResolvedType &type, const PointerBorrow &borrow);
-	std::optional<std::size_t>    pointerSource (const ExpressionInfo &value, const ResolvedType &type, const TokenSpan &use) const;
+	std::optional<std::size_t>    borrowSource (const ExpressionInfo &value, const ResolvedType &type, const TokenSpan &use) const;
 	void                          collectBorrowWrite (WriteEffects &writes, const ResolvedType &type, const Token *root) const;
 	[[nodiscard]] bool            collectArgumentWrites (WriteEffects &writes, ResolvedType parameter, bool mutableParameter, const Token *root) const;
 	void                          invalidateBorrows (const WriteEffects &writes);
@@ -678,7 +678,7 @@ class BodyChecker {
 	ExpressionInfo expression (const Expression &node, const ResultTypes *expected = nullptr, bool discard = false, std::optional<FloatContext> floats = {},
 	                           const ResolvedType *broadcast = nullptr, bool allowPointer = false);
 	BodyChecker   &onPath (bool reachable, std::optional<BodyChecker> &unreachable);
-	void                         requireReference (const ExpressionInfo &value, const ResolvedType &target, bool writable, const TokenSpan &span);
+	const AddressableStorage    &requireReference (const ExpressionInfo &value, const ResolvedType &target, bool writable, const TokenSpan &span);
 	void                         recordBorrow (const AddressableStorage &storage, bool writable);
 	void                         fieldStorage (ExpressionInfo &field, const AddressableStorage *base, bool implicit = false) const;
 	ExpressionInfo               checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual, bool writable = true);
