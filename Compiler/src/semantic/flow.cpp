@@ -284,10 +284,12 @@ void BodyChecker::invalidate (const StoragePlace &place, bool descendantsOnly) {
 		return;
 	}
 	const bool b_sharedWrite = !descendantsOnly && sharedPlace(place);
+	const bool replacesField = canReplaceField(place);
 	std::erase_if(fs_flow.narrowed, [&] (const Narrowing::value_type &entry) {
 		const StoragePlace &sp_proof = entry.first;
 		if (sp_proof.fact == PlaceFact::RetainedShape) return false;
 		if (place.covers(sp_proof, descendantsOnly)) return true;
+		if (replacesField && couldBorrowField(sp_proof)) return true;
 		return b_sharedWrite && sharedPlace(sp_proof);
 	});
 }
@@ -299,14 +301,18 @@ void BodyChecker::mutatingReceiver (const Expression &receiver, const ResolvedTy
 	if (const std::optional<TypedPlace> tp_receiver = locate(receiver)) invalidate(tp_receiver->place, true);
 }
 
-void BodyChecker::invalidateShared () {
-	if (we_capture) we_capture->sharedFields = true;
-	forgetShared();
+void BodyChecker::invalidateShared (bool writesBorrowedFields) {
+	if (we_capture) {
+		we_capture->sharedFields = true;
+		we_capture->writesBorrowedFields |= writesBorrowedFields;
+	}
+	forgetShared(false, writesBorrowedFields);
 }
 
-void BodyChecker::forgetShared (const bool indexedOnly) {
-	std::erase_if(fs_flow.narrowed,
-	              [&] (const Narrowing::value_type &entry) { return (!indexedOnly || entry.first.indexed()) && sharedPlace(entry.first); });
+void BodyChecker::forgetShared (const bool indexedOnly, bool writesBorrowedFields) {
+	std::erase_if(fs_flow.narrowed, [&] (const Narrowing::value_type &entry) {
+		return (!indexedOnly || entry.first.indexed()) && (sharedPlace(entry.first) || (writesBorrowedFields && couldBorrowField(entry.first)));
+	});
 }
 
 void BodyChecker::forgetMutableMetadata (Narrowing &facts) const {
@@ -321,8 +327,11 @@ void BodyChecker::applyWrites (const Binding &binding) {
 	for (const StoragePlace &sp_place : binding.effects->places) invalidate(sp_place);
 	for (const StoragePlace &sp_receiver : binding.effects->receivers) invalidate(sp_receiver, true);
 	invalidateBorrows(*binding.effects);
-	if (binding.effects->sharedFields && we_capture) we_capture->sharedFields = true;
-	forgetShared();
+	if (we_capture) {
+		we_capture->sharedFields |= binding.effects->sharedFields;
+		we_capture->writesBorrowedFields |= binding.effects->writesBorrowedFields;
+	}
+	forgetShared(false, binding.effects->writesBorrowedFields);
 }
 
 BodyChecker::TestPaths BodyChecker::splitTest (const Expression &node, const ExpressionInfo &result) {

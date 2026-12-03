@@ -154,7 +154,7 @@ std::size_t ResolvedType::pointerDepth () const {
 
 bool ResolvedType::addressableScalar () const {
 	if (nullable()) return element().addressableScalar();
-	return !parameter && (integer() || floating() || *this == ResolvedType(KBoolean) || *this == ResolvedType(KCharacter));
+	return !parameter && (integer() || floating() || *this == ResolvedType(KBoolean) || *this == ResolvedType(KCharacter) || classReference());
 }
 
 bool ResolvedType::byteBuffer () const {
@@ -285,8 +285,9 @@ std::string ResolvedType::spelling () const {
 	return s_result;
 }
 
-bool ExpressionInfo::canBindReference (const ResolvedType &target, bool writable) const {
-	return storage && (!writable || storage->writable) && resultKind() == ResultKind::Single && storage->type == target;
+const AddressableStorage *ExpressionInfo::referenceStorage (const ResolvedType &target, bool writable) const {
+	if (!storage || (writable && !storage->writable) || resultKind() != ResultKind::Single || storage->type != target) return nullptr;
+	return &*storage;
 }
 
 std::optional<ResolvedType> ExpressionInfo::representedAt (const std::size_t slot) const {

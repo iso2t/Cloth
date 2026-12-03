@@ -5,11 +5,15 @@
 #include <algorithm>
 #include <cstddef>
 #include <ranges>
+#include <variant>
 
+#include <ast/decl/struct_declaration.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/symbol_table.hpp>
+#include <token/token.hpp>
 
 namespace cloth::semantic {
 
@@ -18,11 +22,39 @@ void WriteEffects::include (const WriteEffects &other) {
 	receivers.insert(other.receivers.begin(), other.receivers.end());
 	borrows.insert(other.borrows.begin(), other.borrows.end());
 	sharedFields |= other.sharedFields;
+	writesBorrowedFields |= other.writesBorrowedFields;
 }
 
 void BodyChecker::noteBorrowedName (const Expression &source) {
 	if (const auto *name = dynamic_cast<const NameExpression *>(&source))
 		if (const Binding *binding = local(name->name.getNameKey())) analyzer.borrowedLocals.insert(binding->name);
+}
+
+void BodyChecker::recordBorrow (const AddressableStorage &storage, bool writable) {
+	if (!record) return;
+	analyzer.program.borrowsObjectFields |= storage.objectField;
+	if (!storage.writable && storage.backingLocal) bf_facts.referencedLocals.insert(storage.backingLocal);
+	const auto &type = storage.type;
+	if (writable && storage.root && ((type.nullable() ? type.element() : type).classReference() || type.pointerDepth()))
+		bf_facts.aliasedAddressSlots.insert(storage.root);
+}
+
+void BodyChecker::fieldStorage (ExpressionInfo &field, const AddressableStorage *base, bool implicit) const {
+	const auto &type = field.types.front();
+	if (!type.addressableScalar() && !(type.suffixes.empty() && asStruct(type.declaration))) return;
+	const bool structField = std::holds_alternative<const StructFieldDeclaration *>(field.symbol->declaration);
+	if (!structField && !field.symbol->classFieldIndex) return;
+	// A struct projection needs an actual inline slot. A getter result and a narrowed nullable struct have no stable subobject to lend.
+	if (structField && !implicit && (!base || base->type.nullable())) return;
+	const bool protectedSelf =
+	        (rp_receiverPhase == ReceiverPhase::FieldInitializer && field.receiverFieldPath != ReceiverFieldPath::None) ||
+	        (field.receiverFieldPath == ReceiverFieldPath::Stored && context.kind == SymbolKind::Operator && context.name.getOperator() == OIndexValidate);
+	const auto *parent = structField ? base : nullptr;
+	field.storage      = AddressableStorage{ .type         = type,
+		                                 .region       = parent ? parent->region : StorageRegion{ .depth = scopes.size() },
+		                                 .writable     = !protectedSelf && (!parent || parent->writable),
+		                                 .backingLocal = parent ? parent->backingLocal : nullptr,
+		                                 .objectField  = !parent || parent->objectField };
 }
 
 const Binding *BodyChecker::storageBinding (const Token *root) const {
@@ -48,7 +80,7 @@ void BodyChecker::recordPointerTarget (StoragePlace place, const ResolvedType &t
 
 void BodyChecker::collectBorrowWrite (WriteEffects &writes, const ResolvedType &type, const Token *root) const {
 	// A pointer store can redirect a later dereference. Only a nullable scalar store can change a scalar presence tag.
-	if (!type.pointerDepth() && !(type.nullable() && type.addressableScalar())) return;
+	if (!type.pointerDepth() && !type.classReference() && !(type.nullable() && type.addressableScalar())) return;
 	const Binding *binding = storageBinding(root);
 	writes.borrows.insert({ .type = type, .root = binding && binding->unknownStorage ? nullptr : root });
 }
@@ -73,8 +105,9 @@ bool BodyChecker::collectArgumentWrites (WriteEffects &writes, ResolvedType para
 }
 
 bool BodyChecker::borrowMayChange (const BorrowWrite &write, const StoragePlace &proof) const {
-	if (!proof.path.empty() || (proof.fact != PlaceFact::Presence && proof.fact != PlaceFact::PointerTarget)) return false;
+	if (proof.fact != PlaceFact::Presence && proof.fact != PlaceFact::PointerTarget) return false;
 	const Binding *binding = storageBinding(proof.root);
+	if (!proof.path.empty()) return !write.root || write.root == proof.root || proof.dereferences || (binding && binding->unknownStorage);
 	if (!binding || !binding->type) return false;
 	// A proof about **p also depends on the pointer slots used to reach it.
 	ResolvedType type = *binding->type;
@@ -91,9 +124,32 @@ bool BodyChecker::borrowMayChange (const BorrowWrite &write, const StoragePlace 
 }
 
 bool BodyChecker::writesPlace (const WriteEffects &writes, const StoragePlace &place) const {
-	return std::ranges::any_of(writes.places, [&] (const StoragePlace &write) { return write.covers(place); }) ||
-	       std::ranges::any_of(writes.receivers, [&] (const StoragePlace &write) { return write.covers(place, true); }) ||
+	const bool fieldBorrow = couldBorrowField(place);
+	const auto overlaps    = [&] (const StoragePlace &write, bool descendants) {
+		return write.covers(place, descendants) || (fieldBorrow && canReplaceField(write));
+	};
+	return (writes.sharedFields && sharedPlace(place)) || (writes.writesBorrowedFields && fieldBorrow) ||
+	       std::ranges::any_of(writes.places, [&] (const StoragePlace &write) { return overlaps(write, false); }) ||
+	       std::ranges::any_of(writes.receivers, [&] (const StoragePlace &write) { return overlaps(write, true); }) ||
 	       std::ranges::any_of(writes.borrows, [&] (const BorrowWrite &write) { return borrowMayChange(write, place); });
+}
+
+bool BodyChecker::canReplaceField (const StoragePlace &place) const {
+	const Binding *root = storageBinding(place.root);
+	return !place.path.empty() || (root && root->type && asStruct(root->type->declaration) && !root->type->pointerDepth());
+}
+
+bool BodyChecker::couldBorrowField (const StoragePlace &place) const {
+	const auto *binding = storageBinding(place.root);
+	if (!binding || !binding->type || (!binding->unknownStorage && !place.dereferences)) return false;
+	ResolvedType type = *binding->type;
+	for (std::size_t depth = 0; depth < place.dereferences; ++depth) {
+		if (type.nullable()) type = type.element();
+		if (!type.pointer()) return false;
+		type = type.element();
+	}
+	// Pointer-valued slots can only live in a function frame.
+	return type.addressableScalar();
 }
 
 void BodyChecker::invalidateBorrows (const WriteEffects &writes) {

@@ -187,7 +187,7 @@ ExpressionInfo BodyChecker::expression (const Expression &node, const ResultType
 		if (rt_type.parameter) rt_type = analyzer.boundShape(rt_type);
 	if (!allowPointer && std::ranges::any_of(info.types, &ResolvedType::pointerDepth))
 		fail(Code::PointerLifetime, node.getSpan(), "A pointer can only be stored locally, dereferenced, or passed to a pointer parameter");
-	if (!dynamic_cast<const NameExpression *>(&node) && !isDereference(node)) info.storage.reset();
+	if (!dynamic_cast<const NameExpression *>(&node) && !dynamic_cast<const FieldAccessExpression *>(&node) && !isDereference(node)) info.storage.reset();
 	if (pd_default && info.storage) info.storage->writable = false;
 	if (validateAfter == &node && info.fallsThrough) invalidateShared();
 	if (ExpressionFacts const *ef_numeric = record ? &bf_facts.expressions : ef_probeConstants)
@@ -246,11 +246,13 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 		ExpressionInfo ei_read{ .types = { *binding->type }, .symbol = nullptr, .binding = binding->name };
 		narrowRead(ei_read, { .root = binding->storageRoot() });
 		ei_read.pointerRegions = binding->pointerRegions;
-		if (!binding->deferred && (binding->type->addressableScalar() || binding->type->pointerDepth()))
-			ei_read.storage = AddressableStorage{ .type     = *binding->type,
-				                              .region   = binding->storageRegion,
-				                              .writable = binding->mutableBinding && !binding->constrained,
-				                              .root     = binding->storageRoot() };
+		if (!binding->deferred && (binding->type->addressableScalar() || binding->type->pointerDepth() ||
+		                           (binding->type->suffixes.empty() && asStruct(binding->type->declaration))))
+			ei_read.storage = AddressableStorage{ .type         = *binding->type,
+				                              .region       = binding->storageRegion,
+				                              .writable     = binding->mutableBinding && !binding->constrained,
+				                              .root         = binding->storageRoot(),
+				                              .backingLocal = binding->name };
 		if (b_constraintCandidate && use == NameUse::Value) {
 			const auto it = fs_flow.narrowed.find({ .root = binding->name, .fact = PlaceFact::ConstrainedValue });
 			if (it != fs_flow.narrowed.end()) ei_read.numericConstant = it->second.number;
@@ -274,7 +276,11 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 			fail(Code::PartialClassInstance, token.getSpan(),
 			     std::format("'{}' cannot be used as a value during field initialization", toString(KSelf)));
 		}
-		return value(selfType());
+		ExpressionInfo self = value(selfType());
+		if (asStruct(self.types.front().declaration))
+			self.storage =
+			        AddressableStorage{ .type = self.types.front(), .region = { .depth = scopes.size() }, .writable = true, .objectField = true };
+		return self;
 	}
 	if (spelling == toString(KState) && owner && owner->kind == SymbolKind::State) {
 		const ResolvedType rt_payload = analyzer.substitute(*analyzer.declarations.at(owner).value, m_arguments);
@@ -292,6 +298,7 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 			remember(token, field.symbol->name);
 			ExpressionInfo ei_field = value(analyzer.substitute(*analyzer.declarations.at(field.symbol).value, field.arguments), field.symbol,
 			                                ReceiverFieldPath::Stored);
+			fieldStorage(ei_field, nullptr, true);
 			narrowRead(ei_field, { .root = &context.name, .path = { field.symbol } });
 			return ei_field;
 		}
@@ -380,7 +387,8 @@ std::optional<BodyChecker::Receiver> BodyChecker::receiver (const Expression &no
 	return Receiver{ .type         = std::move(ei_value.types.front()),
 		         .fieldPath    = ei_value.receiverFieldPath,
 		         .fallsThrough = ei_value.fallsThrough,
-		         .represented  = ei_value.representedType };
+		         .represented  = ei_value.representedType,
+		         .storage      = std::move(ei_value.storage) };
 }
 
 ExpressionInfo BodyChecker::field (const FieldAccessExpression &node) {
@@ -423,6 +431,7 @@ ExpressionInfo BodyChecker::field (const FieldAccessExpression &node) {
 	remember(node.name, member.symbol->name);
 	ExpressionInfo ei_field = value(analyzer.substitute(*analyzer.declarations.at(member.symbol).value, member.arguments), member.symbol, rfp_path);
 	ei_field.fallsThrough   = r_receiver.fallsThrough;
+	fieldStorage(ei_field, r_receiver.storage ? &*r_receiver.storage : nullptr);
 	if (const std::optional<TypedPlace> tp_place = locate(node)) narrowRead(ei_field, tp_place->place);
 	return ei_field;
 }
@@ -1286,10 +1295,10 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 			if (!operand.fallsThrough) return ExpressionInfo::never();
 			ResolvedType type = operand.types.front();
 			if (o_operation == OAmpersand) {
-				if (!operand.storage)
+				if (!operand.storage || (!operand.storage->type.addressableScalar() && !operand.storage->type.pointerDepth()))
 					fail(Code::InvalidStorageReference, n->operand->getSpan(),
-					     "Taking an address requires an eager local, reference, or dereference");
-				if (record && !operand.storage->writable && operand.binding) bf_facts.referencedLocals.insert(operand.binding);
+					     "Taking an address requires a stored scalar, class handle, or pointer");
+				recordBorrow(*operand.storage, operand.storage->writable);
 				type = operand.storage->type;
 				type.suffixes.emplace_back(PointerSuffix{ .readOnlyTarget = !operand.storage->writable });
 				operand.pointerRegions.push_back(operand.storage->region);

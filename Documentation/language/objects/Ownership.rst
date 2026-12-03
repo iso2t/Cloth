@@ -44,6 +44,14 @@ invalidate it. A later allocation leaves every alias to the deleted
 instance stale. See the `linked lifetime examples
 <../../../Tests/Compiler/Driver/class-lifetime.test>`_.
 
+A reference or pointer to a field follows the lifetime of the captured
+object. Deleting that object, directly or through its owning list, ends
+access to the field. A proven use after deletion produces ``C3092``.
+When deletion depends on another call, Cloth checks the original object's
+handle before accessing the field. A later object can reuse the storage
+and still has a different generation. See the `field borrow examples
+<../../../Tests/Compiler/Driver/Inputs/storage_refs/class_borrows.co>`_.
+
 Owning lists
 ------------
 

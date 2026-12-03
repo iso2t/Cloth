@@ -46,9 +46,17 @@ using Identity = std::size_t;
 // Identity zero denotes a value without a tracked object.
 enum class Presence { Unknown, Present, Absent };
 
+struct FieldOwner {
+	Identity identity                             = 0;
+	bool     directSelf                           = false;
+	bool     operator==(const FieldOwner &) const = default;
+};
+
 struct Handle {
 	Identity identity                         = 0;
 	Presence presence                         = Presence::Unknown;
+	// The owner of a field place, or the owner designated by a pointer to that field.
+	FieldOwner field                            = {};
 	bool     operator==(const Handle &) const = default;
 };
 
@@ -279,7 +287,7 @@ class LifetimeChecker {
 	void     statements (const std::vector<StatementPtr> &body, Path &path);
 	void     statement (const Statement &node, Path &path);
 	void     loop (const LoopStatement &node, Path &path);
-	void     arguments (const CallSite &call, Path &path, bool *formatCheck = nullptr);
+	void                              arguments (const CallSite &call, Path &path, bool *formatCheck = nullptr, const ExpressionInfo *contract = nullptr);
 	void     formatText (const Expression &operand, Path &path, bool &runtime);
 	std::optional<std::uint64_t> constantIndex (const Expression &index) const;
 	void                         append (Identity list, Handle item, const CallSite &call, Path &path) const;
@@ -287,7 +295,8 @@ class LifetimeChecker {
 	Handle                       remove (Identity list, std::optional<std::uint64_t> index, Path &path) const;
 	bool                         mayRunDestructor (const Symbol *allocation) const;
 	void                         destroyOwned (Identity list, const Token &site, Path &path) const;
-	void                         store (const Token &name, Handle handle, Path &path);
+	void                              store (const Token &name, Handle handle, Path &path, bool bindReference = false);
+	void                              accessField (FieldOwner field, const Path &path, const TokenSpan &span) const;
 	Values                       runDeferred (const FunctionBlockExpression &block, Path &path);
 	void                         checkDeferred (const FunctionBlockExpression &block, Path path);
 	[[nodiscard]] const Token   *binding (const Token &name) const;
@@ -337,7 +346,9 @@ void LifetimeChecker::join (OptionalPath &paths, const Path &other) {
                         // This identity selects between objects. It cannot prove distinct allocations.
                         p_joined.objects[id_object].allocation = nullptr;
                 }
-                return Handle{ .identity = id_object, .presence = a.presence == b.presence ? a.presence : Presence::Unknown };
+		return Handle{ .identity = id_object,
+			       .presence = a.presence == b.presence ? a.presence : Presence::Unknown,
+			       .field    = a.field == b.field ? a.field : FieldOwner{} };
 	};
 	for (const std::map<const Token *, Handle>::value_type &entry : left.bindings) {
 		const auto it_entry = other.bindings.find(entry.first);
@@ -354,8 +365,8 @@ bool LifetimeChecker::equivalent (const Path &left, const Path &right, const Pat
 	if (left.entries != right.entries) return false;
 	// Compare alias partitions independently of the fresh numbers allocated for joins.
 	std::map<Identity, Identity> forward, reverse;
-	for (const auto &[identity, presence] : entry.bindings | std::views::values) {
-		forward[identity] = reverse[identity] = identity;
+	for (const Handle &handle : entry.bindings | std::views::values) {
+		forward[handle.identity] = reverse[handle.identity] = handle.identity;
 	}
 	for (const auto &key : entry.objects | std::views::keys) {
 		if (object(key, left) != object(key, right)) return false;
@@ -366,7 +377,7 @@ bool LifetimeChecker::equivalent (const Path &left, const Path &right, const Pat
 		const auto it_entry = right.bindings.find(token);
 		if (it_entry == right.bindings.end()) return false;
 		const Handle a = handle, b = it_entry->second;
-		if (a.presence != b.presence || object(a.identity, left) != object(b.identity, right)) return false;
+		if (a.presence != b.presence || a.field != b.field || object(a.identity, left) != object(b.identity, right)) return false;
 		if (forward.try_emplace(a.identity, b.identity).first->second != b.identity ||
 		    reverse.try_emplace(b.identity, a.identity).first->second != a.identity)
 			return false;
@@ -499,11 +510,29 @@ const Token *LifetimeChecker::binding (const Token &name) const {
 	return it_entry == bf_facts.references.end() ? &name : it_entry->second;
 }
 
-void LifetimeChecker::store (const Token &name, Handle handle, Path &path) {
+void LifetimeChecker::accessField (FieldOwner field, const Path &path, const TokenSpan &span) const {
+	bool runtime = false; // Native borrows carry the generation check across calls.
+	access({ .identity = field.identity }, path, span, field.directSelf, runtime);
+}
+
+void LifetimeChecker::store (const Token &name, Handle handle, Path &path, bool bindReference) {
 	const auto it_entry = bf_facts.localTypes.find(&name);
 	if (it_entry == bf_facts.localTypes.end()) return;
+	const auto prior = path.bindings.find(&name);
+	FieldOwner field = handle.field;
+	if (!bindReference && !it_entry->second.pointerDepth()) field = prior == path.bindings.end() ? FieldOwner{} : prior->second.field;
+	if (bf_facts.aliasedAddressSlots.contains(&name)) {
+		// A class reference keeps its field place while other writers can replace the handle in it.
+		handle = {};
+		if (it_entry->second.pointerDepth()) field = {};
+		if (!field.identity) return;
+	}
 	if (!handle.identity && handle.presence == Presence::Unknown) handle = fresh(it_entry->second);
-	if (handle.identity || it_entry->second.nullable()) path.bindings[&name] = handle;
+	handle.field = field;
+	if (handle.identity || it_entry->second.nullable() || field.identity)
+		path.bindings[&name] = handle;
+	else
+		path.bindings.erase(&name);
 }
 
 Handle LifetimeChecker::scalar (const Expression &node, Path &path) {
@@ -514,14 +543,21 @@ Handle LifetimeChecker::scalar (const Expression &node, Path &path) {
 	return h_value;
 }
 
-void LifetimeChecker::arguments (const CallSite &call, Path &path, bool *formatCheck) {
-	for (const CallArgument &ca_arg : call.suppliedArguments) {
+void LifetimeChecker::arguments (const CallSite &call, Path &path, bool *formatCheck, const ExpressionInfo *contract) {
+	std::vector<std::pair<FieldOwner, TokenSpan>> references;
+	for (std::size_t i = 0; i < call.suppliedArguments.size(); ++i) {
+		const auto &ca_arg = call.suppliedArguments[i];
 		if (!path.reachable) break;
 		if (formatCheck && bf_facts.textConversions.contains(ca_arg.expression.get()))
 			formatText(*ca_arg.expression, path, *formatCheck);
-		else
-			expression(*ca_arg.expression, path);
+		else {
+			const Values values = expression(*ca_arg.expression, path);
+			if (values.size() != 1 || !values.front().field.identity || !contract || !contract->argumentContract) continue;
+			const auto &parameter = a_analyzer.declarations.at(contract->argumentContract).parameters.at(contract->parameterForArgument.at(i));
+			if (parameter.reference() && !parameter.element().pointerDepth()) references.emplace_back(values.front().field, ca_arg.getSpan());
+		}
 	}
+	for (const auto &[owner, use] : references) accessField(owner, path, use);
 }
 
 void LifetimeChecker::formatText (const Expression &operand, Path &path, bool &runtime) {
@@ -668,7 +704,7 @@ Values LifetimeChecker::call (const CallSite &node, const ExpressionInfo &info, 
 	if (opt_operation == ListOperation::Append)
 		h_argument = scalar(*node.suppliedArguments.front().expression, path);
 	else
-		arguments(node, path, &checks.atAccess);
+		arguments(node, path, &checks.atAccess, &info);
 	defaults(info, path);
 	if (!path.reachable) return {};
 	if (sc_state || b_method) access(h_receiver, path, ts_receiver, b_self, checks.atAccess);
@@ -913,6 +949,7 @@ Values LifetimeChecker::expression (const Expression &node, Path &path) {
 	ExpressionInfo &ei_info = it_entry->second;
 	ReceiverChecks  rc_checks;
 	Values          v_result;
+	FieldOwner      field;
 	if (const auto *ne_name = dynamic_cast<const NameExpression *>(&node)) {
 		const auto it_deferred = bf_facts.deferredBindings.find(ei_info.binding);
 		if (it_deferred != bf_facts.deferredBindings.end()) {
@@ -924,12 +961,16 @@ Values LifetimeChecker::expression (const Expression &node, Path &path) {
 			const auto   it_binding = path.bindings.find(t_key);
 			if (it_binding != path.bindings.end()) {
 				Handle h_value = it_binding->second;
+				field          = h_value.field;
+				if (field.identity && !bf_facts.localTypes.at(t_key).pointerDepth()) accessField(field, path, ne_name->getSpan());
+				if (field.identity && bf_facts.aliasedAddressSlots.contains(t_key)) h_value = fresh(bf_facts.localTypes.at(t_key));
 				if (!ei_info.types.empty() && !ei_info.types.front().nullable() && !ei_info.types.front().parameter)
 					h_value.presence = Presence::Present;
 				v_result.push_back(h_value);
 			}
 		} else if (ei_info.symbol && ei_info.symbol->kind == SymbolKind::Field) {
 			access(path.bindings[&lb_job.context->name], path, ne_name->getSpan(), true, rc_checks.atAccess);
+			if (ei_info.symbol->classFieldIndex) field = { .identity = path.bindings[&lb_job.context->name].identity, .directSelf = true };
 		}
 	} else if (dynamic_cast<const NullLiteral *>(&node)) {
 		v_result.push_back({ .identity = 0, .presence = Presence::Absent });
@@ -937,8 +978,12 @@ Values LifetimeChecker::expression (const Expression &node, Path &path) {
 		v_result = conditional(*ie_if, path);
 	} else if (const auto *fa_field = dynamic_cast<const FieldAccessExpression *>(&node)) {
 		const Handle h_value = scalar(*fa_field->receiver, path);
-		if (ei_info.symbol && ei_info.symbol->kind == SymbolKind::Field)
+		if (ei_info.symbol && ei_info.symbol->kind == SymbolKind::Field) {
 			access(h_value, path, node.getSpan(), bf_facts.isDirectReceiver(*fa_field->receiver), rc_checks.atAccess);
+			field = ei_info.symbol->classFieldIndex ?
+			                FieldOwner{ .identity = h_value.identity, .directSelf = bf_facts.isDirectReceiver(*fa_field->receiver) } :
+			                h_value.field;
+		}
 	} else if (const auto *cd_delete = dynamic_cast<const ClassDeletionExpression *>(&node)) {
 		const Handle h_value = scalar(*cd_delete->receiver, path);
 		access(h_value, path, node.getSpan(), false, rc_checks.atAccess);
@@ -1028,6 +1073,12 @@ Values LifetimeChecker::expression (const Expression &node, Path &path) {
 		if (ei_info.argumentContract) {
 			access(h_value, path, node.getSpan(), bf_facts.isDirectReceiver(*ue_op->operand), rc_checks.atAccess);
 			unknownEffect(path);
+		} else if (ue_op->op.getOperator() == OMul) {
+			field = h_value.field;
+			accessField(field, path, node.getSpan());
+		} else if (ue_op->op.getOperator() == OAmpersand) {
+			const auto &storage = bf_facts.expressions.at(ue_op->operand.get()).storage;
+			if (storage && !storage->type.pointerDepth()) field = h_value.field;
 		}
 	} else if (const auto *ie_index = dynamic_cast<const IndexExpression *>(&node)) {
 		const Handle h_value = scalar(*ie_index->array, path);
@@ -1074,7 +1125,10 @@ Values LifetimeChecker::expression (const Expression &node, Path &path) {
 	}
 	path.reachable &= ei_info.fallsThrough;
 	if (!path.reachable) return {};
-	return v_result.empty() ? typedValues(ei_info) : v_result;
+	if (v_result.empty()) v_result = typedValues(ei_info);
+	if (v_result.size() == 1)
+		v_result.front().field = (ei_info.storage || (!ei_info.types.empty() && ei_info.types.front().pointerDepth())) ? field : FieldOwner{};
+	return v_result;
 }
 
 StorageOwner LifetimeChecker::storageOwner (const Expression &target) const {
@@ -1202,7 +1256,7 @@ void LifetimeChecker::statement (const Statement &node, Path &path) {
 		if (const auto *fb_body = dynamic_cast<const FunctionBlockExpression *>(bd_binding->initializer.get())) {
 			checkDeferred(*fb_body, path);
 		} else
-			store(bd_binding->name, scalar(*bd_binding->initializer, path), path);
+			store(bd_binding->name, scalar(*bd_binding->initializer, path), path, bd_binding->type && bd_binding->type->isReference());
 	} else if (const auto *as_assignment = dynamic_cast<const AssignmentStatement *>(&node)) {
 		const Token   *t_binding = binding(as_assignment->name);
 		const bool     b_field   = !bf_facts.localTypes.contains(t_binding);
@@ -1218,8 +1272,12 @@ void LifetimeChecker::statement (const Statement &node, Path &path) {
 			const Handle h_value = scalar(*as_assignment->value, path);
 			if (b_field)
 				access(path.bindings[&lb_job.context->name], path, as_assignment->name.getSpan(), true, checks.atAccess);
-			else if (path.reachable)
+			else if (path.reachable) {
+				if (const auto stored = path.bindings.find(t_binding);
+				    stored != path.bindings.end() && !bf_facts.localTypes.at(t_binding).pointerDepth())
+					accessField(stored->second.field, path, as_assignment->name.getSpan());
 				store(*t_binding, h_value, path);
+			}
 		}
 		if (b_emit && (b_field || bf_facts.writes.contains(&node))) {
 			ReceiverChecks &rc_write = bf_facts.writeChecks[&node];
@@ -1250,8 +1308,9 @@ void LifetimeChecker::statement (const Statement &node, Path &path) {
 			}
 		}
 	} else if (const auto *indirect = dynamic_cast<const DereferenceWriteStatement *>(&node)) {
-		expression(*indirect->target, path);
+		const Handle target = scalar(*indirect->target, path);
 		if (indirect->value && path.reachable) expression(*indirect->value, path);
+		accessField(target.field, path, indirect->target->getSpan());
 	} else if (const auto *fw_field = dynamic_cast<const FieldWriteStatement *>(&node)) {
 		write(node, *fw_field->target, fw_field->value, fw_field->compound, path);
 	} else if (const auto *ea_element = dynamic_cast<const ElementAssignmentStatement *>(&node)) {

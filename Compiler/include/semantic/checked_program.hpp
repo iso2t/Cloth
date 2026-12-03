@@ -393,6 +393,9 @@ struct AddressableStorage {
 	bool          writable;
 	// A known named slot is stable even if a pointer used to reach it is redirected.
 	const Token *root = nullptr;
+	// An inline struct field can need its enclosing immutable local materialized.
+	const Token *backingLocal = nullptr;
+	bool         objectField  = false;
 };
 
 struct ExpressionInfo {
@@ -455,7 +458,7 @@ struct ExpressionInfo {
 	std::vector<StorageRegion>                pointerRegions = {};
 	const Token                              *pointerTarget  = nullptr;
 	std::optional<AddressableStorage>         storage        = {};
-	[[nodiscard]] bool                        canBindReference (const ResolvedType &target, bool writable) const;
+	[[nodiscard]] const AddressableStorage   *referenceStorage (const ResolvedType &target, bool writable) const;
 	[[nodiscard]] std::optional<ResolvedType> representedAt (std::size_t slot) const;
 
 	[[nodiscard]] std::optional<bool> integerTruth () const;
@@ -506,6 +509,8 @@ struct BodyFacts {
 	std::unordered_map<const Token *, ResolvedType>                     localTypes;
 	// A named value borrowed by reference needs one stable slot even when the binding is immutable.
 	std::set<const Token *>                                             referencedLocals;
+	// Another spelling can replace the handle or pointer held in these slots.
+	std::set<const Token *>                                             aliasedAddressSlots;
 	std::unordered_map<const Token *, BindingConstraint>                bindingConstraints;
 	// Writes needing a runtime membership check, keyed by the individual destination token.
 	std::unordered_map<const Token *, const Token *>   constraintChecks;
@@ -564,6 +569,7 @@ struct CheckedProgram : BodyFacts {
 	const Symbol *numberInterface       = nullptr;
 	const Symbol *numberConstraintState = nullptr;
 	const Symbol *entryPoint            = nullptr;
+	bool          borrowsObjectFields   = false;
 	// Named library entry units share an ABI identity with their separately compiled consumers.
 	std::map<std::size_t, std::string> nativeModules;
 	// C declarations owned by this compilation, including files with just a preamble.

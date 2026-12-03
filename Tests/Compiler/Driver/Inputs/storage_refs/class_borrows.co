@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using class_borrow_helpers: Box, Cell, replace, replaceCopy, replacePointer, switchBox, set, read, readPointer, forward, recycle;
+using Collections: OwningList;
+
+typedef<class> Holder(pub def<Box> item, bool checked) {
+    pub Holder(Box item) : (item, true) {}
+}
+
+fn clearList(OwningList<Box> boxes) { boxes.clear(); }
+
+pub fn<int> main(string[] args) {
+    Box box = Box::new(1);
+    Box original := box;
+    Box other := Box::new(40);
+    const Box* slot := &box;
+    int* field := &box.cell.value;
+    int& alias = box.value;
+    if (args::size == 1) { set(box.value, recycle(box)); return 10; }
+    if (args::size == 2) { *field = recycle(box); return 11; }
+    if (args::size == 3) { recycle(box); return forward(alias); }
+    if (args::size == 4) { recycle(box); return readPointer(field); }
+    if (args::size == 5) { alias += recycle(box); return 12; }
+    if (args::size == 6) {
+        def boxes = OwningList<Box>::new;
+        boxes.append(box);
+        clearList(boxes);
+        return *field;
+    }
+
+    replaceCopy(box, other);
+    if (!(box === original)) return 2;
+    replace(box, other);
+    if (!(box === other) || (*slot).value != 40 || original.value != 1) return 3;
+    set(alias, 7);
+    *field = 8;
+    if (original.value != 7 || original.cell.value != 8 || box.value != 40) return 4;
+    Box& handle = box;
+    replacePointer(&handle, original);
+    if (!(box === original)) return 5;
+    Box? maybe = null;
+    Box?& view = maybe;
+    view = other;
+    if (maybe == null) return 6;
+    maybe.increment();
+    set(maybe.cell.value, read(maybe.value) + 1);
+    Cell fixed := {42};
+    if (forward(fixed.value) != 42) return 7;
+    Holder holder := Holder::new(original);
+    set(holder.item.value, switchBox(holder.item, other));
+    if (holder.item.value != 41 || original.value != 23) return 8;
+    return other.cell.value;
+}

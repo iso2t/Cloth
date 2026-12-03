@@ -333,12 +333,13 @@ void BodyChecker::requireStoredValue (const ResolvedType &expected, const Resolv
 }
 
 void BodyChecker::requireReference (const ExpressionInfo &value, const ResolvedType &target, bool writable, const TokenSpan &span) {
-	if (!value.canBindReference(target, writable)) {
+	const AddressableStorage *storage = value.referenceStorage(target, writable);
+	if (!storage) {
 		const char *requirement = writable ? "A writable reference requires writable, unconstrained storage of exactly " :
 		                                     "A read-only reference requires addressable storage of exactly ";
 		fail(Code::InvalidStorageReference, span, requirement + target.spelling());
 	}
-	if (record && !writable && value.binding) bf_facts.referencedLocals.insert(value.binding);
+	recordBorrow(*storage, writable);
 }
 
 bool BodyChecker::expect (const Expression &node, const ResolvedType &type) {
@@ -469,6 +470,8 @@ void BodyChecker::typeBody () {
 			if (parameter.reference()) {
 				binding.unknownStorage = true;
 				binding.storageRegion  = { .depth = type.pointerDepth(), .parameter = &param.name };
+				if (record && ((type.nullable() ? type.element() : type).classReference() || type.pointerDepth()))
+					bf_facts.aliasedAddressSlots.insert(&param.name);
 			}
 			if (const std::size_t depth = type.pointerDepth()) {
 				for (std::size_t layer = 0; layer < depth; ++layer)
@@ -977,7 +980,7 @@ bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr 
 	const bool b_plainElement = b_element && rhs && !compound;
 	if (!b_plainElement) writable(*target);
 	const std::optional<TypedPlace> tp_target = locate(*target);
-	const auto                     &indirect    = selected.storage;
+	const auto                     *indirect  = isDereference(*target) && selected.storage ? &*selected.storage : nullptr;
 	if (indirect && !indirect->writable) fail(Code::ImmutableBinding, target->getSpan(), "Cannot write through a pointer to read-only storage");
 	const ResolvedType             &rt_storage  = indirect ? indirect->type : tp_target ? tp_target->type : rt;
 	const auto                      finishWrite = [&] (const std::optional<ResolvedType> &value, const Token *pointee, bool stable) {
@@ -1090,6 +1093,9 @@ bool BodyChecker::checkStatement (const Statement &node) {
 			bound.storageRegion  = ei_value.storage->region;
 			bound.aliasRoot      = ei_value.storage->root;
 			bound.unknownStorage = !bound.aliasRoot;
+			if (record && annotation &&
+			    ((annotation->nullable() ? annotation->element() : *annotation).classReference() || annotation->pointerDepth()))
+				bf_facts.aliasedAddressSlots.insert(&s->name);
 		}
 		if (bound.type && bound.type->pointerDepth()) {
 			const ResolvedType &type = *bound.type;

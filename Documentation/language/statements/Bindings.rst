@@ -32,7 +32,7 @@ Local references and pointers
 Use ``T& alias = target;`` to give writable storage another name.
 Assigning to that name updates the original local. Use ``&x`` to take
 its address and ``*p`` to read or write through a pointer. An eager
-integer, float, boolean, character, or pointer can supply a slot.
+integer, float, boolean, character, class handle, or pointer can supply a slot.
 Writing through a borrow requires mutable, unconstrained storage.
 
 .. code-block:: text
@@ -121,10 +121,40 @@ pointer. For writable pointer chains, the inner pointer slots must
 agree on the scope of the targets they can hold. An ``int**?`` local
 initialized from another pointer chain keeps its inner slot's lifetime.
 Initializing it to ``null`` uses the local's scope for that lifetime.
-Pointer results, addresses of fields and array cells, and writable
-addresses of constrained locals are outside this local-storage model.
+Pointer results, addresses of array cells, and writable addresses of
+constrained locals are outside this local-storage model.
 See `Reference parameters <../expressions/Calls.rst#reference-parameters>`_
 to pass a writable or read-only view to another function.
+
+Borrowing a stored field
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+A field of a mutable struct local can supply a writable reference.
+Replacing the struct updates the field at the same location.
+
+.. code-block:: text
+
+   typedef<struct> Count { pub int value; }
+
+   pub fn<int> main() {
+       Count current = {1};
+       int& n = current.value;
+       current = {40};
+       n += 2;
+       return current.value;
+   }
+
+This returns 42. An immutable struct local supplies a read-only field
+borrow. Borrowing an inline field requires a non-nullable struct slot.
+A struct returned by a function or index getter is a copy. Bind the
+copy to a local to borrow one of its fields.
+
+A class field can also supply a reference or pointer, including an
+inline struct field such as ``box.cell.value``. Its address can be used
+in the block that captures it and forwarded to direct calls. Rebinding
+the class handle leaves the borrow attached to its original object.
+See `Class handles and stored fields
+<../expressions/Calls.rst#class-handles-and-stored-fields>`_.
 
 Numeric binding constraints
 ---------------------------

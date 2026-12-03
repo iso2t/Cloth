@@ -108,6 +108,7 @@ void FunctionLowering::receive (const cloth::Statement &statement, const std::ve
 			continue;
 		}
 		guardBindingConstraint(named->token, ir_result);
+		validateWrite(lv_target->owner);
 		if (growable::ownsBuffer(type))
 			assignArray(lv_target->operand, type, ir_result, lv_target->witness);
 		else

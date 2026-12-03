@@ -25,6 +25,15 @@
 # RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/read_only_pointers.co" --emit object -o "%t.readptr.o"
 # RUN: %cc "%t.readptr.o" %runtime -o "%t.readptr.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.readptr.exe"
+# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/storage_refs/class_borrows.co" --emit object -o "%t.class.o"
+# RUN: %cc "%t.class.o" %runtime -o "%t.class.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.class.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class.exe" a
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class.exe" a b
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class.exe" a b c
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class.exe" a b c d
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class.exe" a b c d e
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class.exe" a b c d e f
 
 # RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/pointers.co" --target-bits 32 --emit llvm-ir -o "%t.32.ll"
 # RUN: %filecheck "%s" --input-file "%t.32.ll"

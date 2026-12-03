@@ -90,6 +90,8 @@ struct LoweredValue {
 	ObjectAccess               owner   = {};
 	// A subobject of a growable cell resolves its saved coordinates again after user code runs.
 	std::function<SlotAddress()> reload = {};
+	// Retain the original borrow when a caller-owned reference is forwarded.
+	LLVMValueRef borrow = nullptr;
 
 	SlotAddress address () const {
 		return reload ? reload() : SlotAddress{ .operand = operand, .witness = witness };
@@ -210,6 +212,7 @@ class FunctionLowering {
 	LoweredValue                selfField (const cloth::Symbol &field) const;
 	std::optional<LoweredValue> structPlace (const cloth::Expression &source);
 	LLVMValueRef                storageAddress (const cloth::Expression &source);
+	LoweredValue                borrowedSlot (LLVMValueRef borrow, const cloth::ResolvedType &type, bool writable) const;
 	std::optional<LoweredValue> dereferenceSlot (const cloth::Expression &source);
 	const LoweredValue         &bindReference (const cloth::Token &name, LLVMValueRef address, bool writable);
 	void                        checkOwner (ObjectAccess owner) const;

@@ -62,10 +62,10 @@ Pass the variable directly. This program returns 3.
 
 With ``int n`` as the parameter, the same caller returns 2. A writable
 reference argument must supply unconstrained, writable storage of the
-exact declared type. A local reference or a dereference can also supply
-it. Two reference arguments can designate the same local, and each
-write is immediately visible through both. Arguments are evaluated
-once in written order.
+exact declared type. A directly stored field, a local reference, or a
+dereference can also supply it. Two reference arguments can designate
+the same slot, and each write is immediately visible through both.
+Arguments are evaluated once in written order.
 
 Use ``final int&`` to read the caller's integer through a reference.
 The target can be an eager mutable, immutable, or constrained local,
@@ -121,6 +121,38 @@ parameters. The compiler reports an error if you store such a function
 in a variable or export it from a native library. See `Local references and pointers
 <../statements/Bindings.rst#local-references-and-pointers>`_ and the
 `native examples <../../../Tests/Compiler/Driver/storage-references.test>`_.
+
+Class handles and stored fields
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A plain ``Box`` parameter receives a copy of the object handle. A
+``Box&`` parameter can also replace the handle in the caller's slot.
+Taking ``&box`` gives a pointer to that slot. Taking ``&box.value``
+captures the field on the object selected at that point.
+
+.. code-block:: text
+
+   typedef<class> Box(pub def<int> value, bool ready) {
+       pub Box(int n) : (n, true) {}
+   }
+
+   fn replace(Box& slot, Box next) { slot = next; }
+
+   pub fn<int> main() {
+       Box box = Box::new(1);
+       def field := &box.value;
+       replace(box, Box::new(40));
+       *field = 2;
+       return box.value + *field;
+   }
+
+This returns 42. After ``replace``, ``box.value`` reads 40 from the
+replacement and ``*field`` still accesses the original object.
+Passing ``box.value`` to an ``int&`` parameter captures its field in
+written argument order. A later argument can rebind ``box``, and the
+reference still designates the captured field. See `Aliases and deletion
+<../objects/Ownership.rst#aliases-and-deletion>`_ for the effect of deleting
+the object during the call.
 
 Pointer parameters
 ------------------

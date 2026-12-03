@@ -330,6 +330,14 @@ right-hand side can delete that owner. The same receiver ABI applies to
 defaults and directly selected operators. See the `linked specialization
 and borrowed-receiver tests <../../../Tests/Compiler/Driver/generic-specialization.test>`_.
 
+Cloth pointers and reference parameters occupy one target word. When a
+program borrows an object field, that word points to a function-local
+record containing the slot address, owner handle, and permission to
+access a field during destruction. Forwarding a borrow passes the
+original record. Programs that borrow only local slots use their raw
+addresses. See the `field borrow test
+<../../../Tests/Compiler/Driver/storage-references.test>`_.
+
 Zero results use LLVM ``void``, one uses its value type, and several use
 an LLVM struct in declaration order. A grouped write captures the source
 values before changing any destination. Growable results transfer

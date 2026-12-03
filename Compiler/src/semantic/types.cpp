@@ -428,7 +428,8 @@ ResolvedType Analyzer::resolveType (const TypeReference &reference, const Symbol
 		}
 	}
 	if (reference.getPointerDepth() || reference.isReference()) {
-		if (!rt_type.addressableScalar()) fail(Code::InvalidStorageReference, ts_span, "A storage address requires a scalar or pointer slot");
+		if (!rt_type.addressableScalar())
+			fail(Code::InvalidStorageReference, ts_span, "A storage address requires a scalar, class handle, or pointer slot");
 		for (const PointerLayer &layer : reference.getPointerLayers()) {
 			rt_type.suffixes.emplace_back(PointerSuffix{ .readOnlyTarget = layer.readOnlyTarget });
 			if (layer.nullable) rt_type.suffixes.emplace_back(NullableSuffix{});

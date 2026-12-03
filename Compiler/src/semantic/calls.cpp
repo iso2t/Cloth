@@ -412,7 +412,15 @@ ExpressionInfo BodyChecker::invoke (const Token &name, const TokenSpan &span, co
                                     const ResultTypes *expected) {
 	const ReceiverProofs v_proofs = receiverProofs(arguments.empty() ? nullptr : storedReceiver);
 	ExpressionInfo       ei_call  = bindCall(name, span, arguments, group, typeArguments, knownArguments, v_proofs, expected);
-	if (ei_call.fallsThrough) invalidateShared();
+	if (ei_call.fallsThrough) {
+		const auto &parameters = analyzer.declarations.at(ei_call.argumentContract).parameters;
+		const bool  mayReachObjects =
+		        ei_call.argumentContract->kind != SymbolKind::Function ||
+		        std::ranges::any_of(parameters, [] (const ResolvedType &type) { return type.declaration || type.parameter || type.function(); });
+		// With only primitive values and explicit borrows, bindCall has already invalidated every slot the callee can write.
+		if (mayReachObjects || std::ranges::none_of(parameters, [] (const ResolvedType &type) { return type.reference() || type.pointerDepth(); }))
+			invalidateShared(mayReachObjects);
+	}
 	return ei_call;
 }
 
@@ -604,7 +612,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 			const std::optional<ExpressionInfo> &opt_result = v_probes[i].result;
 			if (parameter.reference()) {
 				const ParameterDeclaration &declaration = match.parameterForArgument(i);
-				if (opt_result && opt_result->canBindReference(parameter.element(), declaration.isMutable())) continue;
+				if (opt_result && opt_result->referenceStorage(parameter.element(), declaration.isMutable())) continue;
 				rejectedReference  = i;
 				referenceParameter = &declaration;
 				eligible           = false;

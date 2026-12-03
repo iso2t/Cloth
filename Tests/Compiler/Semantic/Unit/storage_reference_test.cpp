@@ -303,6 +303,60 @@ TEST (SemanticStorageReferences, QualifiersSurviveResolutionAndSpelling) {
 	expectError("fn same(const int* p) {} fn same(final const int* p) {}", Code::DuplicateFunction);
 }
 
+TEST (SemanticStorageReferences, BorrowsTheClassHandleSlot) {
+	const std::string boxes = "typedef<class> Box { pub def<int> value = 0; pub Box(int n) : () {} } typedef<class> Child : Box(0) {} "
+	                          "fn replace(Box& slot, Box other) { slot = other; } ";
+	EXPECT_NO_THROW(checkSource(boxes + "fn<int> run(Box first, Box next) { Box old := first; first::delete; replace(first, next); "
+	                                    "Box& alias = first; const Box* fixed = &alias; (*fixed).value = 42; return first.value; }"));
+	expectError(boxes + "fn bad(final Box box, Box other) { replace(box, other); }", Code::InvalidStorageReference);
+	expectError(boxes + "fn bad(Child child, Box other) { replace(child, other); }", Code::InvalidStorageReference);
+	expectError(boxes + "fn bad(const Box* slot, Box other) { *slot = other; }", Code::ImmutableBinding);
+	expectError(boxes + "fn reset(Box?& slot) { slot = null; } fn<int> bad(Box? box) { "
+	                    "if (box != null) { reset(box); return box.value; } return 0; }",
+	            Code::NullablePayloadAccess);
+}
+
+TEST (SemanticStorageReferences, BorrowsOnlyStoredFields) {
+	const std::string cells = "typedef<struct> Cell { pub int value; } typedef<class> Box(pub def<Cell> cell) { "
+	                          "pub operator [](int i) -> Cell { return cell; } } fn change(int& n) { n++; } fn<Cell> copy(Cell c) = c; ";
+	EXPECT_NO_THROW(checkSource(cells + "fn<int> run(Box box, Cell cell) { change(box.cell.value); change(cell.value); "
+	                                    "Cell fixed := cell; const int* p = &fixed.value; return *p; }"));
+	expectError(cells + "fn bad(final Cell cell) { change(cell.value); }", Code::InvalidStorageReference);
+	expectError(cells + "fn bad(Cell cell) { def p = &copy(cell).value; }", Code::InvalidStorageReference);
+	expectError(cells + "fn bad(Box box) { change(box[0].value); }", Code::InvalidStorageReference);
+	expectError(cells + "fn bad(Box box) { def p = &box[0]; }", Code::InvalidStorageReference);
+	expectError(cells + "fn bad(int*?& saved, Box box) { saved = &box.cell.value; }", Code::PointerLifetime);
+	expectError(cells + "fn bad(Box box) { box::delete; def p = &box.cell.value; }", Code::DeletedClassAccess);
+}
+
+TEST (SemanticStorageReferences, ChecksTheCapturedFieldOwnerAtUse) {
+	const std::string prelude = "typedef<class> Box(pub def<int> n); fn set(int& n, int value) { n = value; } ";
+	for (const char *use :
+	     { "def p = &a.n; a::delete; return *p;", "int& n = a.n; a::delete; n = 0; return 0;", "Box old := a; def p = &a.n; a = b; old::delete; return *p;",
+	       "set(a.n, if (true) { a::delete; 42; } else 0); return 0;", "def p = &a.n; *p = if (true) { a::delete; 1; } else 0; return 0;" }) {
+		SCOPED_TRACE(use);
+		expectError(prelude + "fn<int> bad(Box a, Box b) { " + use + " }", Code::DeletedClassAccess);
+	}
+	EXPECT_NO_THROW(checkSource(prelude + "fn<int> good(Box a, Box b) { def p = &a.n; p = &b.n; a::delete; return *p; }"));
+	EXPECT_NO_THROW(checkSource(prelude + "fn<int> good(Box a) { int& n = a.n; int copy := n; a::delete; return copy; }"));
+}
+
+TEST (SemanticStorageReferences, FieldBorrowsInvalidatePresenceOnAliasedWrites) {
+	const std::string fields = "typedef<struct> Cell { pub int? n; } typedef<class> Box(pub def<int?> n); ";
+	EXPECT_NO_THROW(checkSource(fields + "fn look(final int?& n) {} fn<int> read(Box box) { int?& r := box.n; "
+	                                     "if (r != null) { look(r); return r; } return 0; }"));
+	EXPECT_NO_THROW(checkSource(fields + "fn look(const int?* n) {} fn<int> read(Box box) { "
+	                                     "if (box.n != null) { look(&box.n); return box.n; } return 0; }"));
+	expectError(fields + "fn<int> bad(Box box) { def p = &box.n; if (box.n != null) { *p = null; return box.n + 1; } return 0; }",
+	            Code::NullablePayloadAccess);
+	expectError(fields + "fn<int> bad(Box box) { int?& r = box.n; if (r != null) { box.n = null; return r + 1; } return 0; }", Code::NullablePayloadAccess);
+	expectError(fields + "fn<int> bad(Cell cell) { def p = &cell.n; if (*p != null) { cell = {null}; return *p + 1; } return 0; }",
+	            Code::NullablePayloadAccess);
+	expectError(fields + "fn clear(Box box) { box.n = null; } fn<int> bad(Box box) { def p = &box.n; "
+	                     "if (*p != null) { clear(box); return *p + 1; } return 0; }",
+	            Code::NullablePayloadAccess);
+}
+
 TEST (SemanticStorageReferences, UsesTheTargetPointerWidthAtEachLevel) {
 	for (const unsigned bits : { 32u, 64u }) {
 		const auto          program = checkSource("fn f(int& n, int**? maybe) { def p = &n; int** pp = &p; }", { .sizeBits = bits });

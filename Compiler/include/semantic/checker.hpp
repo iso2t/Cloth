@@ -415,6 +415,7 @@ struct BorrowWrite {
 struct WriteEffects {
 	std::set<StoragePlace> places, receivers;
 	bool                   sharedFields = false;
+	bool                   writesBorrowedFields = false;
 	std::set<BorrowWrite>  borrows      = {};
 
 	void include (const WriteEffects &other);
@@ -457,6 +458,7 @@ class BodyChecker {
 		ReceiverFieldPath           fieldPath    = ReceiverFieldPath::None;
 		bool                        fallsThrough = true;
 		std::optional<ResolvedType> represented  = {};
+		std::optional<AddressableStorage> storage      = {};
 	};
 
 	struct GuardedPayload {
@@ -570,9 +572,11 @@ class BodyChecker {
 	static void                   mergeExits (Exits &target, const Exits &source);
 	void                          invalidate (const StoragePlace &place, bool descendantsOnly = false);
 	[[nodiscard]] bool            sharedPlace (const StoragePlace &place) const;
-	void                          forgetShared (bool indexedOnly = false);
+	[[nodiscard]] bool            couldBorrowField (const StoragePlace &place) const;
+	[[nodiscard]] bool            canReplaceField (const StoragePlace &place) const;
+	void                          forgetShared (bool indexedOnly = false, bool writesBorrowedFields = true);
 	void                          mutatingReceiver (const Expression &receiver, const ResolvedType &type);
-	void                          invalidateShared ();
+	void                          invalidateShared (bool writesBorrowedFields = true);
 	void                          forgetMutableMetadata (Narrowing &facts) const;
 	void                          applyWrites (const Binding &binding);
 	[[nodiscard]] const Binding  *storageBinding (const Token *root) const;
@@ -672,6 +676,8 @@ class BodyChecker {
 	                           const ResolvedType *broadcast = nullptr, bool allowPointer = false);
 	BodyChecker   &onPath (bool reachable, std::optional<BodyChecker> &unreachable);
 	void                         requireReference (const ExpressionInfo &value, const ResolvedType &target, bool writable, const TokenSpan &span);
+	void                         recordBorrow (const AddressableStorage &storage, bool writable);
+	void                         fieldStorage (ExpressionInfo &field, const AddressableStorage *base, bool implicit = false) const;
 	ExpressionInfo               checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual, bool writable = true);
 	bool checkArguments (const std::vector<CallArgument> &arguments, const Match &match, const std::vector<ArgumentProbe> &probes, bool contextual,
 	                     std::vector<const Token *> *borrowRoots = nullptr);

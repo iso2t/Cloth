@@ -192,9 +192,9 @@ TEST (ParserDeclarations, QualifiesTheTargetOfEachPointer) {
 	}
 }
 
-TEST (ParserSemicolons, NullablePointerBindingsRequireATerminator) {
-	for (const std::string source :
-	     { "fn f() { int*? p = null }", "fn f(int? x) { int?& alias = x }", "fn f(int?* p) { *p = null }", "fn f(int x) { const int*? p = &x }" }) {
+TEST (ParserSemicolons, StorageBorrowsRequireATerminator) {
+	for (const std::string source : { "fn f() { int*? p = null }", "fn f(int? x) { int?& alias = x }", "fn f(int?* p) { *p = null }",
+	                                  "fn f(int x) { const int*? p = &x }", "fn f(Box box) { int& field = box.value }" }) {
 		SCOPED_TRACE(source);
 		Lexer  lexer(source);
 		Parser parser(lexer);

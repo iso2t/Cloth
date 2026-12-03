@@ -343,19 +343,53 @@ LoweredValue FunctionLowering::selfField (const cloth::Symbol &field) const {
 }
 
 LLVMValueRef FunctionLowering::storageAddress (const cloth::Expression &source) {
-	if (const auto *local = namedLocal(source)) return local->operand;
-	const auto &dereference = dynamic_cast<const cloth::UnaryExpression &>(source);
-	return lowerExpression(*dereference.operand);
+	const auto &info = bf_body.expressions.at(&source);
+	if (!info.fallsThrough) {
+		lowerExpression(source);
+		return nullptr;
+	}
+	if (dynamic_cast<const cloth::UnaryExpression *>(&source)) {
+		const auto slot = dereferenceSlot(source);
+		return slot ? slot->borrow : nullptr;
+	}
+	const auto address = [&] (const LoweredValue &slot) {
+		if (slot.borrow) {
+			checkOwner(slot.owner);
+			return slot.borrow;
+		}
+		return mf_functions.program.borrowsObjectFields ? storeInEntrySlot(packStructReceiver(slot.operand, slot.owner)) : slot.operand;
+	};
+	if (const auto *local = namedLocal(source)) return address(*local);
+	if (const auto *field = dynamic_cast<const cloth::FieldAccessExpression *>(&source)) {
+		if (const auto slot = lowerField(*field, AddressUse::Read)) return address(*slot);
+	} else if (isStoredField(info.symbol)) {
+		return address(selfField(*info.symbol));
+	}
+	throw cde::ClothDiagnostic(Code::UnsupportedLowering, "Borrow requires a stored field or binding",
+	                           { { .span = source.getSpan(), .text = "borrow here" } });
+}
+
+LoweredValue FunctionLowering::borrowedSlot (LLVMValueRef borrow, const cloth::ResolvedType &type, bool writable) const {
+	LoweredValue slot{ .operand = borrow, .type = type, .storage = writable ? ValueStorage::MutableSlot : ValueStorage::ReadOnlySlot, .borrow = borrow };
+	if (mf_functions.program.borrowsObjectFields) {
+		const LLVMValueRef descriptor = LLVMBuildLoad2(ir_builder, structReceiverType(LLVMGetModuleContext(mf_functions.module)), borrow, "");
+		slot.operand                  = LLVMBuildExtractValue(ir_builder, descriptor, 0, "");
+		slot.owner                    = { .handle     = LLVMBuildExtractValue(ir_builder, descriptor, 1, ""),
+			                          .permission = LLVMBuildExtractValue(ir_builder, descriptor, 2, "") };
+		checkOwner(slot.owner);
+	}
+	return slot;
 }
 
 std::optional<LoweredValue> FunctionLowering::dereferenceSlot (const cloth::Expression &source) {
-	const LLVMValueRef address = storageAddress(source);
+	const auto        &dereference = static_cast<const cloth::UnaryExpression &>(source);
+	const LLVMValueRef address     = lowerExpression(*dereference.operand);
 	if (!address) return std::nullopt;
 	const auto &storage = bf_body.expressions.at(&source).storage;
 	if (!storage)
 		throw cde::ClothDiagnostic(Code::UnsupportedLowering, "Dereference requires a checked storage type",
 		                           { { .span = source.getSpan(), .text = "dereference here" } });
-	return LoweredValue{ .operand = address, .type = storage->type, .storage = storage->writable ? ValueStorage::MutableSlot : ValueStorage::ReadOnlySlot };
+	return borrowedSlot(address, storage->type, storage->writable);
 }
 
 std::optional<LoweredValue> FunctionLowering::structPlace (const cloth::Expression &source) {
@@ -389,11 +423,7 @@ LLVMValueRef FunctionLowering::storeInEntrySlot (LLVMValueRef value) const {
 
 const LoweredValue &FunctionLowering::bindReference (const cloth::Token &name, LLVMValueRef address, bool writable) {
 	m_locals.erase(&name);
-	return m_locals
-	        .emplace(&name, LoweredValue{ .operand = address,
-	                                      .type    = bf_body.localTypes.at(&name),
-	                                      .storage = writable ? ValueStorage::MutableSlot : ValueStorage::ReadOnlySlot })
-	        .first->second;
+	return m_locals.emplace(&name, borrowedSlot(address, bf_body.localTypes.at(&name), writable)).first->second;
 }
 
 const LoweredValue &FunctionLowering::bindLocal (const cloth::Token &name, const cloth::ResolvedType &type, LLVMValueRef value, bool isMutable) {
@@ -424,7 +454,7 @@ void FunctionLowering::lowerBinding (const cloth::BindingDeclaration &binding) {
 		        { { .span = binding.type ? binding.type->getSpan() : binding.initializer->getSpan(), .text = "unsupported local type" } });
 	}
 	if (binding.type && binding.type->isReference()) {
-		bindReference(binding.name, storageAddress(*binding.initializer), binding.isMutable);
+		if (const LLVMValueRef address = storageAddress(*binding.initializer)) bindReference(binding.name, address, binding.isMutable);
 		return;
 	}
 	if (const LLVMValueRef ir_value = lowerAs(*binding.initializer, it_type->second)) {

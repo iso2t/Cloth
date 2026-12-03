@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+pub typedef<struct> Cell { pub int value; }
+
+pub typedef<class> Box(pub def<int> value, pub def<Cell> cell) {
+    pub Box(int n) : (n, {n}) {}
+    pub mt increment() { int& n = value; n++; }
+}
+
+pub fn replace(Box& slot, Box other) { slot = other; }
+pub fn replaceCopy(Box slot, Box other) { slot = other; }
+pub fn replacePointer(Box* slot, Box other) { *slot = other; }
+pub fn<int> switchBox(Box& slot, Box other) { slot = other; return 23; }
+pub fn set(int& field, int value) { field = value; }
+pub fn<int> read(final int& field) = field;
+pub fn<int> readPointer(const int* field) = *field;
+pub fn<int> forward(final int& field, opt<const int*> address ?: &field) = readPointer(address);
+pub fn<int> recycle(Box box) {
+    box::delete;
+    Box replacement := Box::new(99);
+    return replacement.value;
+}
