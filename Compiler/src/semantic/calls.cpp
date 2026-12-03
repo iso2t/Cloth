@@ -742,7 +742,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 		resultBorrow = best.returnedBorrow(analyzer.borrowResultContract(*best.contract, span), borrows);
 		// A returned reference argument can expose a named slot even when its caller never wrote an explicit address-of.
 		if (resultBorrow.target.slot) analyzer.borrowedLocals.insert(resultBorrow.target.slot);
-		if (resultBorrow.target.fixedArray) analyzer.borrowedLocals.insert(resultBorrow.target.fixedArray);
+		if (resultBorrow.target.aggregateRoot) analyzer.borrowedLocals.insert(resultBorrow.target.aggregateRoot);
 		if (results.front().reference()) {
 			results.front() = results.front().element();
 			storage         = AddressableStorage{

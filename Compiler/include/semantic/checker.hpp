@@ -572,7 +572,7 @@ class BodyChecker {
 	[[nodiscard]] bool            sharedPlace (const StoragePlace &place) const;
 	[[nodiscard]] bool            couldBorrowField (const StoragePlace &place) const;
 	[[nodiscard]] bool            replacesBorrowedStorage (const StoragePlace &write, const StoragePlace &proof) const;
-	[[nodiscard]] BorrowTarget    fixedArrayTarget (const StoragePlace &place) const;
+	[[nodiscard]] BorrowTarget    aggregateTarget (const StoragePlace &place) const;
 	void                          forgetShared (bool indexedOnly = false, bool writesBorrowedFields = true);
 	void                          mutatingReceiver (const Expression &receiver, const ResolvedType &type);
 	void                          invalidateShared (bool writesBorrowedFields = true);

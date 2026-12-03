@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using reference_results_api: bump, slot;
+
+typedef<struct> Row { pub int[2] cells; }
+typedef<struct> Pair { pub Row left, pub Row right; }
+typedef<struct> Sample { pub int?[2] cells; }
+typedef<struct> Empty { pub int[0] cells; }
+
+fn<int> read(final int& cell) = cell;
+fn<int> index(int i, int& calls) { calls++; return i; }
+fn touchCopy(Row row) { bump(row.cells[0]); }
+
+fn<int> replace() {
+    Row row = {[1, 9]};
+    Row saved := row;
+    int i = 0;
+    int& cell = row.cells[i];
+    row.cells = [20, 9];
+    if (cell != 20) return 2;
+    row = {[40, 9]};
+    cell += 2;
+    if (saved.cells[0] != 1) return 1;
+    return row.cells[0];
+}
+
+fn<bool> keepPointers() {
+    Pair pair = {{[1, 2]}, {[3, 4]}};
+    int* firstLeft = &pair.left.cells[0];
+    int* firstRight = &pair.right.cells[0];
+    int* lastLeft = &pair.left.cells[1];
+    int* lastRight = &pair.right.cells[1];
+    int calls = 0;
+    for (int i <- 0..2) {
+        int* left = &slot(pair.left.cells[index(i, calls)]);
+        int* right = &pair.right.cells[index(i, calls)];
+        if (i == 0) {
+            firstLeft = left;
+            firstRight = right;
+        } else {
+            lastLeft = left;
+            lastRight = right;
+        }
+    }
+    pair.left = {[10, 20]};
+    pair.right.cells = [30, 40];
+    *firstLeft += 1;
+    *lastLeft += 2;
+    *firstRight += 3;
+    *lastRight += 4;
+    return calls == 4 && pair.left.cells[0] == 11 && pair.left.cells[1] == 22
+        && pair.right.cells[0] == 33 && pair.right.cells[1] == 44;
+}
+
+fn<bool> nullableCell() {
+    Sample sample = {[9, null]};
+    Sample copy := sample;
+    int?& cell = sample.cells[0];
+    sample.cells = [null, 2];
+    if (cell != null) return false;
+    sample = {[40, null]};
+    if (cell == null) return false;
+    cell += 2;
+    return sample.cells[0] == 42 && copy.cells[0] == 9;
+}
+
+pub fn<int> main(string[] args) {
+    Row row = {[6, 7]};
+    if (args::size != 0) {
+        if (args[0] == "negative") return read(row.cells[-1]);
+        if (args[0] == "past-end") { def p := &row.cells[2]; return *p; }
+        if (args[0] == "empty") { Empty empty = {[]}; return read(empty.cells[0]); }
+    }
+    Row frozen := row;
+    int& view := frozen.cells[0];
+    const int* p := &frozen.cells[1];
+    int calls = 0;
+    bump(row.cells[index(1, calls)]);
+    touchCopy(row);
+    if (calls != 1 || row.cells[0] != 6 || row.cells[1] != 8 || view != 6 || *p != 7) return 3;
+    if (!keepPointers()) return 4;
+    if (!nullableCell()) return 5;
+    return replace();
+}

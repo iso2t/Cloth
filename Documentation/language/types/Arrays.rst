@@ -54,7 +54,7 @@ such as ``int& view := items[i];``, a ``final int&`` parameter, or a
 ``const int*`` pointer. Each borrow lasts at most as long as the local
 array. An array passed by value has its own cells in the callee.
 
-The array must be a non-nullable, eagerly bound local. Its cells can
+The array local must be non-nullable and eagerly bound. Its cells can
 hold numbers, booleans, characters, class handles, and nullable forms
 of these types. See the `fixed-array borrow example
 <../../../Tests/Compiler/Driver/Inputs/storage_refs/fixed_array_borrows.co>`_.
@@ -93,6 +93,35 @@ In the `array field example <../../../Tests/Compiler/Driver/Inputs/fixed-array-f
 still holds 42 in that cell. Assigning a whole array to the field also
 copies its elements. A rectangular field keeps the same row and column
 order as an array local.
+
+An eagerly bound struct local can lend a scalar cell of a stored,
+non-nullable, one-dimensional fixed-size array field. The borrow stays
+with that cell when the field or the entire struct is replaced.
+
+.. code-block:: text
+
+   typedef<struct> Row { pub int[2] cells; }
+
+   pub fn<int> main() {
+       Row row = {[1, 9]};
+       Row saved := row;
+       int i = 0;
+       int& cell = row.cells[i];
+       row.cells = [20, 9];
+       if (cell != 20) return 2;
+       row = {[40, 9]};
+       cell += 2;
+       if (saved.cells[0] != 1) return 1;
+       return row.cells[0];
+   }
+
+This returns 42. You can also take ``&row.cells[i]`` or pass
+``row.cells[i]`` to a reference parameter. The index is evaluated once
+and checked against the field's bounds. A borrow lasts at most as long
+as the owning local, and an immutable struct supplies a read-only borrow.
+If the cell holds a nullable scalar, check its presence again after a
+replacement that can clear it. See the `array field borrow example
+<../../../Tests/Compiler/Driver/Inputs/storage_refs/fixed_array_field_borrows.co>`_.
 
 A nullable field such as ``int<12>[2][2]? rows`` can hold a two-by-two
 array or ``null``. Clearing ``sample.rows`` leaves an earlier struct

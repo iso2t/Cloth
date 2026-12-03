@@ -78,7 +78,8 @@ holds the cells inline. A mutable struct slot uses the checked field
 offsets and a descriptor pointing to a buffer allocated for that slot.
 ``ValueTypes::loadLocal`` takes a value snapshot and ``storeLocal`` writes
 the cells into the destination's buffer. Whole-struct assignment therefore
-preserves a cell address already captured for an indexed write. See
+preserves a cell address already captured for an indexed write or a
+scalar borrow from a local struct. See
 `aggregate loads and stores <../../../Backend/src/backend/aggregate_storage.cpp>`_,
 `array storage <../storage/Aggregates.rst#array-storage>`_, and the
 `linked field tests <../../../Tests/Compiler/Driver/fixed-array-fields.test>`_.

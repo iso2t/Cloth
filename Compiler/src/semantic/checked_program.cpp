@@ -312,11 +312,16 @@ std::vector<StorageRegion> ExpressionInfo::slotRegions () const {
 }
 
 BorrowTarget BorrowTarget::commonWith (const BorrowTarget &other) const {
-	BorrowTarget common{ .slot = slot == other.slot ? slot : nullptr, .fixedArray = fixedArray == other.fixedArray ? fixedArray : nullptr };
-	if (common.fixedArray && !fixedPath.empty() && !other.fixedPath.empty()) {
-		common.fixedPath.push_back(fixedPath.front() == other.fixedPath.front() ? fixedPath.front() : PlaceSegment{ IntegerValue{} });
-		const auto end = std::mismatch(fixedPath.begin() + 1, fixedPath.end(), other.fixedPath.begin() + 1, other.fixedPath.end()).first;
-		common.fixedPath.insert(common.fixedPath.end(), fixedPath.begin() + 1, end);
+	BorrowTarget common{ .slot = slot == other.slot ? slot : nullptr, .aggregateRoot = aggregateRoot == other.aggregateRoot ? aggregateRoot : nullptr };
+	if (!common.aggregateRoot) return common;
+	// Different indices can still select the same field. Different fields share only the containing struct.
+	for (std::size_t i = 0; i < std::min(path.size(), other.path.size()); ++i) {
+		if (path[i] == other.path[i])
+			common.path.push_back(path[i]);
+		else if (std::holds_alternative<IntegerValue>(path[i]) && std::holds_alternative<IntegerValue>(other.path[i]))
+			common.path.emplace_back(IntegerValue{});
+		else
+			break;
 	}
 	return common;
 }

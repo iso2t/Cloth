@@ -227,7 +227,7 @@ LLVMValueRef FunctionLowering::tryIndexAddress (const cloth::IndexExpression &in
 	const LLVMValueRef offset   = lowerArrayOffset(*index.index, ty_outer);
 	if (!offset) return nullptr;
 	if (owner) checkOwner(*owner);
-	if (borrowRecord && mf_functions.borrows.type && ei_index.storage && ei_index.storage->target.fixedArray && !LLVMIsAConstantInt(offset)) {
+	if (borrowRecord && mf_functions.borrows.type && ei_index.storage && ei_index.storage->target.aggregateRoot && !LLVMIsAConstantInt(offset)) {
 		// Keep one record per row and field so later captures cannot redirect a live borrow.
 		const LLVMTypeRef records = LLVMArrayType2(mf_functions.borrows.type, LLVMGetArrayLength2(ty_outer));
 		LLVMValueRef     &slots   = m_fixedArrayBorrowRecords[{ ir_outer, fieldOffset }];

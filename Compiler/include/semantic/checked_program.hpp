@@ -407,10 +407,10 @@ struct StorageRegion {
 using PlaceSegment = std::variant<const Symbol *, IntegerValue>;
 
 struct BorrowTarget {
-	const Token *slot       = nullptr;
-	const Token *fixedArray = nullptr;
-	// A capture records its index and inline struct fields. A join can keep just their common prefix.
-	std::vector<PlaceSegment> fixedPath                               = {};
+	const Token *slot = nullptr;
+	// A local struct or fixed array owns the fields and cells in this path.
+	const Token              *aggregateRoot                           = nullptr;
+	std::vector<PlaceSegment> path                                    = {};
 	auto                      operator<=>(const BorrowTarget &) const = default;
 
 	[[nodiscard]] BorrowTarget commonWith (const BorrowTarget &other) const;

@@ -21,6 +21,7 @@
 #else
 #include <cerrno>
 #include <cstdlib>
+#include <unistd.h> // mkdtemp on macOS
 #endif
 
 #include <cde/cloth_diagnostic.hpp>

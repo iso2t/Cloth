@@ -619,7 +619,7 @@ void BodyChecker::leaveScope () {
 			for (auto it = facts.begin(); it != facts.end();) {
 				BorrowTarget &target = it->second.pointerTarget;
 				if (leaves(target.slot)) target.slot = nullptr;
-				if (leaves(it->first.root) || leaves(target.fixedArray) ||
+				if (leaves(it->first.root) || leaves(target.aggregateRoot) ||
 				    (it->first.fact == PlaceFact::PointerTarget && target == BorrowTarget{}))
 					it = facts.erase(it);
 				else

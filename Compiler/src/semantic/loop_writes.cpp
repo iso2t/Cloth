@@ -128,9 +128,18 @@ BodyChecker::SourceFlow BodyChecker::collectWrites (const Expression &node, Writ
 BodyChecker::SourceFlow BodyChecker::collectWrites (const std::vector<StatementPtr> &statements, WriteEffects &writes) {
 	const std::function fn_write = [&] (const Expression &target) {
 		if (const std::optional<TypedPlace> tp_target = locate(target)) {
-			writes.places.insert(tp_target->place);
-			if (tp_target->place.path.empty())
-				collectBorrowWrite(writes, tp_target->type, { .slot = tp_target->place.dereferences ? nullptr : tp_target->place.root });
+			const StoragePlace &place = tp_target->place;
+			writes.places.insert(place);
+			if (!place.path.empty()) return;
+			BorrowTarget borrow;
+			if (!place.dereferences) {
+				borrow.slot = place.root;
+			} else if (place.dereferences == 1) {
+				// A fixed pointer value designates the same cell on every iteration and deferred read.
+				const Binding *pointer = storageBinding(place.root);
+				if (pointer && !pointer->mutableBinding && !pointer->unknownStorage) borrow = knownPointerTarget({ .root = place.root });
+			}
+			collectBorrowWrite(writes, tp_target->type, borrow);
 		}
 	};
 	SourceFlow sf_result;

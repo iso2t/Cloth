@@ -1305,19 +1305,20 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 			fail(Code::InvalidIndex, node.getSpan(), "Indexing requires an array and an integer index");
 		}
 		ExpressionInfo ei_element = value(array.element(), nullptr, ei_array.receiverFieldPath);
-		const bool     fixedLocal = ei_array.binding && ei_array.storage && ei_array.storage->type.borrowableFixedArray();
+		const bool     fixedLocal = ei_array.storage && ei_array.storage->backingLocal && ei_array.storage->type.borrowableFixedArray();
 		if (ei_array.storage && (fixedLocal || array.borrowableGrowableArray())) {
 			const AddressableStorage &base = *ei_array.storage;
 			ei_element.storage             = AddressableStorage{ .type            = array.element(),
 				                                             .region          = fixedLocal ? base.region : StorageRegion{ .depth = scopes.size() },
 				                                             .writable        = base.writable,
-				                                             .target          = { .fixedArray = fixedLocal ? ei_array.binding : nullptr },
 				                                             .backingLocal    = base.backingLocal,
 				                                             .objectField     = base.objectField,
 				                                             .growableElement = !fixedLocal };
 			if (fixedLocal) {
 				const auto *index = dynamic_cast<const IntegerLiteral *>(n->index.get());
-				ei_element.storage->target.fixedPath.emplace_back(index ? index->value : IntegerValue{});
+				BorrowTarget &target = ei_element.storage->target;
+				target               = { .aggregateRoot = base.backingLocal, .path = base.target.path };
+				target.path.emplace_back(index ? index->value : IntegerValue{});
 			}
 		}
 		if (!ei_array.arrayShapes.empty() && hasArrayShape(array.element())) ei_element.arrayShapes = { ei_array.arrayShapes.front().element() };
