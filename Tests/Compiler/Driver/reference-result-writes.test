@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
 # DEFINE: %{caller} = %cloth --kind executable --src "%S/Inputs/storage_refs/reference_result_writes.co"
 # DEFINE: %{api} = %S/Inputs/storage_refs/reference_results_api.co

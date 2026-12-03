@@ -2,9 +2,9 @@
 
 from pathlib import Path
 import os
-import platform
 import shlex
 import shutil
+import subprocess
 import sys
 
 import lit.formats
@@ -38,8 +38,24 @@ if "CLOTH_CLANG" in os.environ:
     config.available_features.add("clang")
 elif shutil.which("clang"):
     config.available_features.add("clang")
-if platform.machine().lower() in {"amd64", "x86_64", "x86", "i386", "i486", "i586", "i686"}:
+# Use the compiler's configured targets even when the Python interpreter has a different architecture.
+compiler = params["cloth"]
+native_triple = subprocess.check_output([compiler, "--print-target"], text=True).strip()
+machine = native_triple.split("-", 1)[0]
+if machine in {"amd64", "x86_64", "x86", "i386", "i486", "i586", "i686"}:
     config.available_features.add("x86")
+elif machine in {"aarch64", "arm64"}:
+    config.available_features.add("aarch64")
+
+native_bits = None
+for bits in (32, 64):
+    target = subprocess.run([compiler, "--print-target", "--target-bits", str(bits)], capture_output=True, text=True)
+    if target.returncode == 0:
+        config.available_features.add(f"target-{bits}")
+        if target.stdout.strip() == native_triple:
+            native_bits = bits
+if native_bits is None:
+    lit_config.fatal(f"Neither pointer width matches the compiler's native target '{native_triple}'.")
 config.substitutions.extend([
     ("%python", tool_path(sys.executable)),
     ("%cloth", tool_path(params["cloth"])),
@@ -52,5 +68,6 @@ config.substitutions.extend([
     ("%stdlib", tool_path(suite.parent / "Stdlib/StandardLibrary/src")),
     ("%runtime", "-I " + tool_path(suite.parent / "Runtime/include") + " " + tool_path(params["runtime"]) + (" -lshell32" if sys.platform == "win32" else "")),
     ("%host_os", sys.platform),
+    ("%native_bits", str(native_bits)),
     ("%expect_exit", tool_path(sys.executable) + " " + tool_path(suite / "Support" / "expect_exit.py")),
 ])

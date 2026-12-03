@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
 # DEFINE: %{caller} = %cloth --kind executable --src "%S/Inputs/storage_refs/constrained_borrows.co"
 # DEFINE: %{api} = %S/Inputs/storage_refs/constrained_borrows_api.co

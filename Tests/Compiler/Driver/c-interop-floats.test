@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: clang, x86 && (linux || win32)
+# REQUIRES: clang
 
 # RUN: mkdir -p "%t"
 # RUN: %cloth --kind executable --src "%S/Inputs/c-interop/floats.co" -o "%t/cloth.o"
@@ -15,10 +15,10 @@
 # RUN: %cc "%t/math.o" -lm -o "%t/math.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/math.exe"
 
-# RUN: %cloth --kind executable --target-bits 32 --src "%S/Inputs/c-interop/floats.co" --emit llvm-ir -o "%t/32.ll"
-# RUN: %filecheck %s --check-prefix=ABI < "%t/32.ll"
-# RUN: %cloth --kind executable --target-bits 64 --src "%S/Inputs/c-interop/floats.co" --emit llvm-ir -o "%t/64.ll"
-# RUN: %filecheck %s --check-prefix=ABI < "%t/64.ll"
+# RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%S/Inputs/c-interop/floats.co" --emit llvm-ir -o "%t/32.ll" %}
+# RUN: %if target-32 %{ %filecheck %s --check-prefix=ABI < "%t/32.ll" %}
+# RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%S/Inputs/c-interop/floats.co" --emit llvm-ir -o "%t/64.ll" %}
+# RUN: %if target-64 %{ %filecheck %s --check-prefix=ABI < "%t/64.ll" %}
 # RUN: not %cloth --src "%S/Inputs/c-interop/floats-wrong.co" 2>&1 | %filecheck %s --check-prefix=MISMATCH
 # RUN: echo 'fn<float<16>> half(float value) = interop<C> { return value; };' > "%t/half.co"
 # RUN: not %cloth --src "%t/half.co" 2>&1 | %filecheck %s --check-prefix=TYPE

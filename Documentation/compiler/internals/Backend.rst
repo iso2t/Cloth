@@ -349,10 +349,11 @@ element borrows carry the buffer's integer address and borrow generation.
 The runtime retires that generation when a structural change invalidates
 the cells. Checking
 the recorded pair before access also detects reuse of the same allocation
-address. A fixed-size local array keeps its cells in place. When a
-record is required, a computed index selects a record for the row and
-the byte offset of the borrowed field within it. Capturing a different
-row or field preserves earlier pointers. See
+address. A fixed-size local array keeps its cells in place. For a borrow
+such as ``rows[i].cells[j]``, the local slot, field declarations, and
+literal indices identify the record table. The backend uses the already
+bounds-checked computed indices to select the record for that cell.
+Capturing another row, field, or column preserves earlier pointers. See
 the `fixed-array borrow test <../../../Tests/Compiler/Driver/fixed-array-borrows.test>`_.
 
 A named native library and its consumers always use the full

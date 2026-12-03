@@ -362,17 +362,36 @@ void ScalarLowering::guardRangeProgress (LLVMValueRef unchanged, LLVMValueRef ca
 
 LLVMValueRef ScalarLowering::floatToInteger (LLVMValueRef value, LLVMTypeRef target, bool isUnsigned) const {
 	// fpto[su]i truncates toward zero. Check the open interval around the representable integers before emitting it.
-	const LLVMTypeRef  ty_double = LLVMDoubleTypeInContext(LLVMGetModuleContext(mod_module));
-	const LLVMValueRef ir_wide   = LLVMBuildFPCast(ir_builder, value, ty_double, "");
-	const double       d_upper   = std::ldexp(1., static_cast<int>(LLVMGetIntTypeWidth(target)) - !isUnsigned);
-	const double       d_minimum = isUnsigned ? 0. : -d_upper;
-	const double       d_lower   = d_minimum - 1.;
+	const LLVMContextRef ctx_context = LLVMGetModuleContext(mod_module);
+	const LLVMTypeRef    ty_double   = LLVMDoubleTypeInContext(ctx_context);
+	const LLVMValueRef   ir_wide     = LLVMBuildFPCast(ir_builder, value, ty_double, "");
+	const unsigned       u_width     = LLVMGetIntTypeWidth(target);
+	const double         d_upper     = std::ldexp(1., static_cast<int>(u_width) - !isUnsigned);
+	const double         d_minimum   = isUnsigned ? 0. : -d_upper;
+	const double         d_lower     = d_minimum - 1.;
 	// At large widths the extra unit rounds away. An infinite bound must still exclude infinities.
 	const LLVMRealPredicate p_lower  = d_lower == d_minimum && std::isfinite(d_lower) ? LLVMRealOGE : LLVMRealOGT;
 	const LLVMValueRef      ir_lower = LLVMBuildFCmp(ir_builder, p_lower, ir_wide, LLVMConstReal(ty_double, d_lower), "");
 	const LLVMValueRef      ir_upper = LLVMBuildFCmp(ir_builder, LLVMRealOLT, ir_wide, LLVMConstReal(ty_double, d_upper), "");
 	failIf(LLVMBuildNot(ir_builder, LLVMBuildAnd(ir_builder, ir_lower, ir_upper, ""), ""), declareInvalidFloatToInteger);
-	return isUnsigned ? LLVMBuildFPToUI(ir_builder, value, target, "") : LLVMBuildFPToSI(ir_builder, value, target, "");
+	if (u_width <= 128) return isUnsigned ? LLVMBuildFPToUI(ir_builder, value, target, "") : LLVMBuildFPToSI(ir_builder, value, target, "");
+
+	// AArch64 has no conversion libcall above i128. Keep the sign and all 53 significand bits
+	// in a binary64 value small enough for fptosi i64, then restore the excess exponent by shifting.
+	const LLVMTypeRef  ty_i64          = LLVMInt64TypeInContext(ctx_context);
+	const LLVMValueRef ir_bits         = LLVMBuildBitCast(ir_builder, ir_wide, ty_i64, "");
+	const LLVMValueRef ir_fractionBits = integerConstant(ty_i64, 52);
+	const LLVMValueRef ir_exp    = LLVMBuildAnd(ir_builder, LLVMBuildLShr(ir_builder, ir_bits, ir_fractionBits, ""), integerConstant(ty_i64, 0x7ff), "");
+	const LLVMValueRef ir_limit  = integerConstant(ty_i64, 1023 + 52);
+	const LLVMValueRef ir_shift  = LLVMBuildSelect(ir_builder, LLVMBuildICmp(ir_builder, LLVMIntUGT, ir_exp, ir_limit, ""),
+	                                               LLVMBuildSub(ir_builder, ir_exp, ir_limit, ""), LLVMConstNull(ty_i64), "");
+	const LLVMValueRef ir_scaled = LLVMBuildSub(ir_builder, ir_bits, LLVMBuildShl(ir_builder, ir_shift, ir_fractionBits, ""), "");
+	const LLVMValueRef ir_int    = LLVMBuildFPToSI(ir_builder, LLVMBuildBitCast(ir_builder, ir_scaled, ty_double, ""), ty_i64, "");
+	// Every finite binary64 value fits in a signed 1025-bit integer.
+	const LLVMTypeRef  ty_work = LLVMIntTypeInContext(ctx_context, std::min(u_width, 1025u));
+	const LLVMValueRef ir_result =
+	        LLVMBuildShl(ir_builder, LLVMBuildSExt(ir_builder, ir_int, ty_work, ""), LLVMBuildZExt(ir_builder, ir_shift, ty_work, ""), "");
+	return LLVMBuildIntCast2(ir_builder, ir_result, target, !isUnsigned, "");
 }
 
 LLVMValueRef ScalarLowering::convert (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::ResolvedType &destination) const {

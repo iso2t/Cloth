@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
-# RUN: %cloth --kind executable --stdlib %stdlib --src "%S/Inputs/binding-constraint-state.co" --target-bits 32 --emit-object "%t.state32.o"
-# RUN: %cloth --kind executable --stdlib %stdlib --src "%S/Inputs/binding-constraint-state.co" --target-bits 64 --emit-object "%t.state64.o"
+# RUN: %if target-32 %{ %cloth --kind executable --stdlib %stdlib --src "%S/Inputs/binding-constraint-state.co" --target-bits 32 --emit-object "%t.state32.o" %}
+# RUN: %if target-64 %{ %cloth --kind executable --stdlib %stdlib --src "%S/Inputs/binding-constraint-state.co" --target-bits 64 --emit-object "%t.state64.o" %}
 # RUN: %cloth --kind executable --stdlib %stdlib --src "%S/Inputs/binding-constraint-state.co" --emit-object "%t.state.o"
 # RUN: %cc "%t.state.o" %runtime -o "%t.state.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.state.exe" valid
@@ -82,9 +81,9 @@
 
 # Check each folded boundary, then feed the same candidates to a runtime write.
 # RUN: %python "%S/Inputs/binding_constraint_boundaries.py" %cloth "%t.bounds"
-# RUN: %cloth --kind executable --target-bits 32 --src "%t.bounds/bounds32.co" --emit-object "%t.bounds/32.o"
-# RUN: %cloth --kind executable --target-bits 64 --src "%t.bounds/bounds64.co" --emit-object "%t.bounds/64.o"
-# RUN: %cloth --kind executable --src "%t.bounds/native.co" --emit-object "%t.bounds/host.o"
+# RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%t.bounds/bounds32.co" --emit-object "%t.bounds/32.o" %}
+# RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%t.bounds/bounds64.co" --emit-object "%t.bounds/64.o" %}
+# RUN: %cloth --kind executable --src "%t.bounds/bounds%native_bits.co" --emit-object "%t.bounds/host.o"
 # RUN: %cc "%t.bounds/host.o" %runtime -o "%t.bounds/host.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.bounds/host.exe" valid
 # DEFINE: %{bounds_fail} = %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.bounds/host.exe"
@@ -128,8 +127,8 @@
 # RUN: %{bounds_fail} negativeInfinity64 borrowed
 
 # DEFINE: %{scopes} = %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/binding-constraint-scopes.co"
-# RUN: %{scopes} --target-bits 32 --emit-object "%t.scopes32.o"
-# RUN: %{scopes} --target-bits 64 --emit-object "%t.scopes64.o"
+# RUN: %if target-32 %{ %{scopes} --target-bits 32 --emit-object "%t.scopes32.o" %}
+# RUN: %if target-64 %{ %{scopes} --target-bits 64 --emit-object "%t.scopes64.o" %}
 # RUN: %{scopes} --emit-object "%t.scopes.o"
 # RUN: %cc "%t.scopes.o" %runtime -o "%t.scopes.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.scopes.exe" valid

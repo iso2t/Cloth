@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
 # RUN: echo "pub fn<int> main () = identity(42);" > "%t.co"
 # RUN: echo "fn<int> identity(int value) = value;" >> "%t.co"
@@ -7,16 +6,19 @@
 # RUN: %cc "%t.o" -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
-# RUN: %cloth --kind executable --target-bits 32 --src "%t.co" --emit-object "%t.32.o"
-# RUN: %llvm_readobj --symbols "%t.32.o" | %filecheck "%/s" --check-prefix=HELPER-%host_os
-# RUN: %cloth --kind executable --target-bits 64 --src "%t.co" --emit-object "%t.64.o"
-# RUN: %llvm_readobj --symbols "%t.64.o" | %filecheck "%/s" --check-prefix=HELPER-%host_os
+# RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%t.co" --emit-object "%t.32.o" %}
+# RUN: %if target-32 %{ %llvm_readobj --symbols "%t.32.o" | %filecheck "%/s" --check-prefix=HELPER-%host_os %}
+# RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%t.co" --emit-object "%t.64.o" %}
+# RUN: %if target-64 %{ %llvm_readobj --symbols "%t.64.o" | %filecheck "%/s" --check-prefix=HELPER-%host_os %}
 # HELPER-win32: Name: {{_?}}cloth.identity{{$}}
 # HELPER-win32-NOT: }
 # HELPER-win32: StorageClass: Static
 # HELPER-linux: Name: cloth.identity (
 # HELPER-linux-NOT: }
 # HELPER-linux: Binding: Local
+# HELPER-darwin: Name: _cloth.identity (
+# HELPER-darwin-NEXT: Type: Section
+# HELPER-darwin-NEXT: Section: __text (
 
 # RUN: echo "pub fn<int> main () { int answer = 42; answer = choose(last = 42, first = replace(answer)); return answer; }" > "%t.co"
 # RUN: echo "fn<int> choose(final int first, int last) = first;" >> "%t.co"

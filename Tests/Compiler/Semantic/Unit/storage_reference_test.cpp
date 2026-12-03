@@ -594,7 +594,6 @@ TEST (SemanticStorageReferences, BorrowsScalarCellsOfFixedArrayFieldsInLocalStru
 	                    "fn bad(Box box) { read(box[0].cells[0]); }",
 	            Code::InvalidStorageReference);
 	expectError(start + "typedef<class> Box(pub def<Row> row); fn bad(Box box) { read(box.row.cells[0]); }", Code::InvalidStorageReference);
-	expectError(start + "fn bad(Row[1] rows) { read(rows[0].cells[0]); }", Code::InvalidStorageReference);
 	expectError(start + "fn bad() { Row row = { return {[1, 2]}; }; read(row.cells[0]); }", Code::InvalidStorageReference);
 	expectError(start + "fn bad(Row? row) { if (row != null) read(row.cells[0]); }", Code::InvalidStorageReference);
 	expectError(start + "typedef<struct> Maybe { pub int[2]? cells; } fn bad(Maybe row) { if (row.cells != null) read(row.cells[0]); }",
@@ -635,6 +634,48 @@ TEST (SemanticStorageReferences, TracksNullableCellsBorrowedFromStructArrayField
 	EXPECT_NO_THROW(checkSource(cell + "def q := &row.other[0]; " + loop + "} return r + 1; } return 0; }"));
 	expectError(cell + "def q := &row.cells[0]; " + loop + "} } return 0; }", Code::NullablePayloadAccess);
 	expectError(cell + "def q = &row.other[0]; " + loop + "q = &row.cells[0]; } } return 0; }", Code::NullablePayloadAccess);
+}
+
+TEST (SemanticStorageReferences, BorrowsFixedArrayCellsInIndexedStructRows) {
+	const std::string start = "typedef<struct> Row { pub int[2] cells; } typedef<struct> Pair { pub Row left, pub Row right; } "
+	                          "fn bump(int& n) { n++; } fn read(final int& n) {} ";
+	EXPECT_NO_THROW(checkSource(start + "fn run(Pair[2] pairs, final Row[2] rows, int i, int j) { "
+	                                    "int& cell = pairs[i].left.cells[j]; bump(pairs[i].right.cells[j]); "
+	                                    "int& view := rows[i].cells[j]; const int* p = &rows[i].cells[j]; read(rows[0].cells[0]); }"));
+	expectError(start + "fn bad(final Row[2] rows) { bump(rows[0].cells[1]); }", Code::InvalidStorageReference);
+	expectError(start + "fn bad(final Row[2] rows) { def p = &rows[0].cells[1]; *p = 2; }", Code::ImmutableBinding);
+	expectError(start + "fn bad(Row[] rows) { read(rows[0].cells[0]); }", Code::InvalidStorageReference);
+	expectError(start + "fn bad(Row[2]? rows) { if (rows != null) read(rows[0].cells[0]); }", Code::InvalidStorageReference);
+	expectError(start + "typedef<struct> Maybe { pub int[2]? cells; } fn bad(Maybe[1] rows) { if (rows[0].cells != null) read(rows[0].cells[0]); }",
+	            Code::InvalidStorageReference);
+	expectError(start + "fn<Row[1]> copy() = [{[1, 2]}]; fn bad() { read(copy()[0].cells[0]); }", Code::InvalidStorageReference);
+	expectError(start + "typedef<class> Box(pub def<Row[1]> rows) { pub operator [](int i) -> Row[1] = rows; } "
+	                    "fn bad(Box box) { read(box[0][0].cells[0]); }",
+	            Code::InvalidStorageReference);
+	expectError(start + "fn<int&> bad(Row[1] rows) = rows[0].cells[0];", Code::PointerLifetime);
+	expectError(start + "fn bad(bool b) { int*? p = null; if (b) { Row[1] rows = [{[1, 2]}]; p = &rows[0].cells[0]; } }", Code::PointerLifetime);
+}
+
+TEST (SemanticStorageReferences, TracksNullableCellsThroughBothFixedIndices) {
+	const std::string start = "typedef<struct> Row { pub int?[2] cells, pub int?[2] other; } fn clear(int?& n) { n = null; } "
+	                          "fn<int> run(Row[2] rows, int i, int j, bool again) { Row[2] copy = rows; ";
+	for (const char *read : { "r", "*p" }) {
+		const std::string check = start + "int?& r = rows[0].cells[0]; def p := &rows[0].cells[0]; if (" + read + " != null) { ";
+		for (const char *write : { "rows = copy;", "rows[i] = copy[1];", "rows[i].cells = [null, 2];", "rows[0].cells[j] = null;",
+		                           "clear(rows[i].cells[j]);", "*p = null;" }) {
+			SCOPED_TRACE(std::string(read) + " after " + write);
+			expectError(check + write + " return " + read + " + 1; } return 0; }", Code::NullablePayloadAccess);
+		}
+		EXPECT_NO_THROW(checkSource(check +
+		                            "rows[1] = copy[0]; clear(rows[1].cells[j]); clear(rows[i].cells[1]); "
+		                            "clear(rows[i].other[j]); copy = rows; clear(copy[0].cells[0]); return " +
+		                            read + " + 1; } return 0; }"));
+	}
+	const std::string joined = start + "def p = if (again) &rows[0].cells[0] else &rows[1].cells[0]; if (*p != null) { ";
+	EXPECT_NO_THROW(checkSource(joined + "clear(rows[i].cells[1]); return *p + 1; } return 0; }"));
+	expectError(joined + "rows[1].cells = [null, 2]; return *p + 1; } return 0; }", Code::NullablePayloadAccess);
+	expectError(start + "int?& r = rows[i].cells[j]; if (r != null) { while (again) { int n = r + 1; rows[0] = copy[0]; } } return 0; }",
+	            Code::NullablePayloadAccess);
 }
 
 TEST (SemanticStorageReferences, ReplacingFixedCellsInvalidatesTheirNullableBorrows) {

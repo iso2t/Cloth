@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
 # RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/references.co" --emit object -o "%t.ref.o"
 # RUN: %cc "%t.ref.o" %runtime -o "%t.ref.exe"
@@ -52,18 +51,18 @@
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array index out of bounds" 1 "%t.cells.exe" bounds
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.cells.exe" owner
 
-# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/pointers.co" --target-bits 32 --emit llvm-ir -o "%t.32.ll"
-# RUN: %filecheck "%s" --input-file "%t.32.ll"
-# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/pointers.co" --target-bits 64 --emit llvm-ir -o "%t.64.ll"
-# RUN: %filecheck "%s" --input-file "%t.64.ll"
+# RUN: %if target-32 %{ %cloth --kind executable --src "%S/Inputs/storage_refs/pointers.co" --target-bits 32 --emit llvm-ir -o "%t.32.ll" %}
+# RUN: %if target-32 %{ %filecheck "%s" --input-file "%t.32.ll" %}
+# RUN: %if target-64 %{ %cloth --kind executable --src "%S/Inputs/storage_refs/pointers.co" --target-bits 64 --emit llvm-ir -o "%t.64.ll" %}
+# RUN: %if target-64 %{ %filecheck "%s" --input-file "%t.64.ll" %}
 # CHECK: alloca ptr
 # CHECK: load ptr, ptr
 # CHECK: define internal void @cloth.bump(ptr
 
-# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/nullable_pointers.co" --target-bits 32 --emit llvm-ir -o "%t.nullable.32.ll"
-# RUN: %filecheck "%s" --check-prefix=NULLABLE --input-file "%t.nullable.32.ll"
-# RUN: %cloth --kind executable --src "%S/Inputs/storage_refs/nullable_pointers.co" --target-bits 64 --emit llvm-ir -o "%t.nullable.64.ll"
-# RUN: %filecheck "%s" --check-prefix=NULLABLE --input-file "%t.nullable.64.ll"
+# RUN: %if target-32 %{ %cloth --kind executable --src "%S/Inputs/storage_refs/nullable_pointers.co" --target-bits 32 --emit llvm-ir -o "%t.nullable.32.ll" %}
+# RUN: %if target-32 %{ %filecheck "%s" --check-prefix=NULLABLE --input-file "%t.nullable.32.ll" %}
+# RUN: %if target-64 %{ %cloth --kind executable --src "%S/Inputs/storage_refs/nullable_pointers.co" --target-bits 64 --emit llvm-ir -o "%t.nullable.64.ll" %}
+# RUN: %if target-64 %{ %filecheck "%s" --check-prefix=NULLABLE --input-file "%t.nullable.64.ll" %}
 # NULLABLE-LABEL: define internal i32 @cloth.readOrZero({ i8, ptr }
 # NULLABLE: extractvalue { i8, ptr } {{.*}}, 0
 # NULLABLE: br i1

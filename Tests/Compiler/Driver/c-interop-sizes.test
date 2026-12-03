@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: clang, x86 && (linux || win32)
+# REQUIRES: clang
 
 # RUN: mkdir -p "%t"
 # RUN: %cloth --kind executable --src "%S/Inputs/c-interop/sizes.co" -o "%t/cloth.o"
@@ -12,19 +12,19 @@
 # RUN: %cc "%t/merged.o" -o "%t/merged.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/merged.exe"
 
-# RUN: %cloth --kind executable --target-bits 32 --src "%S/Inputs/c-interop/sizes.co" --emit llvm-ir -o "%t/32.ll"
-# RUN: %filecheck %s --check-prefix=ABI -DCOUNT=i32 < "%t/32.ll"
-# RUN: %cloth --kind executable --target-bits 64 --src "%S/Inputs/c-interop/sizes.co" --emit llvm-ir -o "%t/64.ll"
-# RUN: %filecheck %s --check-prefix=ABI -DCOUNT=i64 < "%t/64.ll"
-# RUN: not %cloth --target-bits 32 --src "%S/Inputs/c-interop/sizes-wrong.co" 2>&1 | %filecheck %s --check-prefix=SIGNED
-# RUN: not %cloth --target-bits 64 --src "%S/Inputs/c-interop/sizes-wrong.co" 2>&1 | %filecheck %s --check-prefix=SIGNED
+# RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%S/Inputs/c-interop/sizes.co" --emit llvm-ir -o "%t/32.ll" %}
+# RUN: %if target-32 %{ %filecheck %s --check-prefix=ABI -DCOUNT=i32 < "%t/32.ll" %}
+# RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%S/Inputs/c-interop/sizes.co" --emit llvm-ir -o "%t/64.ll" %}
+# RUN: %if target-64 %{ %filecheck %s --check-prefix=ABI -DCOUNT=i64 < "%t/64.ll" %}
+# RUN: %if target-32 %{ not %cloth --target-bits 32 --src "%S/Inputs/c-interop/sizes-wrong.co" 2>&1 | %filecheck %s --check-prefix=SIGNED %}
+# RUN: %if target-64 %{ not %cloth --target-bits 64 --src "%S/Inputs/c-interop/sizes-wrong.co" 2>&1 | %filecheck %s --check-prefix=SIGNED %}
 
-# Only the Windows x86-64 target uses unsigned long long for size_t.
+# The 64-bit Windows ABI uses unsigned long long for size_t.
 # RUN: echo 'interop<C> { unsigned long long count_items(unsigned long long n); }' > "%t/underlying.co"
 # RUN: echo 'fn<usize> countItems(usize n) = interop<C>("count_items");' >> "%t/underlying.co"
-# RUN: not %cloth --target-bits 32 --src "%t/underlying.co" 2>&1 | %filecheck %s --check-prefix=UNDERLYING
-# RUN: %if win32 %{ %cloth --target-bits 64 --src "%t/underlying.co" %}
-# RUN: %if linux %{ not %cloth --target-bits 64 --src "%t/underlying.co" 2>&1 | %filecheck %s --check-prefix=UNDERLYING %}
+# RUN: %if target-32 %{ not %cloth --target-bits 32 --src "%t/underlying.co" 2>&1 | %filecheck %s --check-prefix=UNDERLYING %}
+# RUN: %if target-64 && win32 %{ %cloth --target-bits 64 --src "%t/underlying.co" %}
+# RUN: %if target-64 && (linux || darwin) %{ not %cloth --target-bits 64 --src "%t/underlying.co" 2>&1 | %filecheck %s --check-prefix=UNDERLYING %}
 # RUN: echo 'fn<usize> maybe(usize? n) = interop<C> { return n; };' > "%t/nullable.co"
 # RUN: not %cloth --src "%t/nullable.co" 2>&1 | %filecheck %s --check-prefix=TYPE
 
@@ -34,8 +34,8 @@
 # RUN: echo '#define __SIZE_TYPE__ unsigned int' >> "%t/width.co"
 # RUN: echo '}' >> "%t/width.co"
 # RUN: echo 'fn<void> consume(usize count) = interop<C> {};' >> "%t/width.co"
-# RUN: %cloth --target-bits 32 --src "%t/width.co"
-# RUN: not %cloth --target-bits 64 --src "%t/width.co" 2>&1 | %filecheck %s --check-prefix=WIDTH
+# RUN: %if target-32 %{ %cloth --target-bits 32 --src "%t/width.co" %}
+# RUN: %if target-64 %{ not %cloth --target-bits 64 --src "%t/width.co" 2>&1 | %filecheck %s --check-prefix=WIDTH %}
 
 # ABI-DAG: call [[COUNT]] @__cloth_c_binding_{{[^(]+}}([[COUNT]] {{[^,]*}}, i32
 # ABI-DAG: call [[COUNT]] @__cloth_c_binding_{{[^(]+}}([[COUNT]] {{[^,)]*}})

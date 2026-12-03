@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
 # RUN: echo "using Console : println; pub fn<int> main() { println(1); exit(7); }" > "%t.co"
-# RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --target-bits 32 --emit-object "%t.32.o"
-# RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --target-bits 64 --emit-object "%t.64.o"
+# RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --src "%t.co" --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --src "%t.co" --target-bits 64 --emit-object "%t.64.o" %}
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --stdout-line 1 --empty-stderr 7 "%t.exe"
@@ -35,8 +34,8 @@
 
 # Evaluate each argument once in source order, then write the complete UTF-8 span.
 # The percent sign is data, the message contains a literal LF, and its last byte is Z.
-# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/process-exit-message.co" --target-bits 32 --emit-object "%t.32.o"
-# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/process-exit-message.co" --target-bits 64 --emit-object "%t.64.o"
+# RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/process-exit-message.co" --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/process-exit-message.co" --target-bits 64 --emit-object "%t.64.o" %}
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/process-exit-message.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %python -c "import os, sys; from pathlib import Path; Path(sys.argv[1]).write_bytes(('1' + os.linesep + '2' + os.linesep).encode('ascii') + bytes.fromhex('4100c3a9f09f9880250a5a'))" "%t.stdout"

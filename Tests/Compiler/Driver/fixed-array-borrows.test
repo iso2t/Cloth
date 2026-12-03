@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
 # DEFINE: %{caller} = %cloth --kind executable --src "%S/Inputs/storage_refs/fixed_array_borrows.co"
 # DEFINE: %{fields} = %cloth --kind executable --src "%S/Inputs/storage_refs/fixed_struct_field_borrows.co"
 # DEFINE: %{field_cells} = %cloth --kind executable --src "%S/Inputs/storage_refs/fixed_array_field_borrows.co"
+# DEFINE: %{row_cells} = %cloth --kind executable --src "%S/Inputs/storage_refs/fixed_row_cell_borrows.co"
 # DEFINE: %{api} = %S/Inputs/storage_refs/reference_results_api.co
 # DEFINE: %{ok} = %expect_exit --empty-stdout --empty-stderr 42
 # DEFINE: %{bounds} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array index out of bounds" 1
@@ -41,3 +41,17 @@
 # RUN: %{field_cells} --extern "reference_results_api=%{api}" --emit-object "%t.cells.native.o"
 # RUN: %cc "%t.cells.native.o" "%t.api.o" %runtime -o "%t.cells.native.exe"
 # RUN: %{ok} "%t.cells.native.exe"
+
+# RUN: %{row_cells} --emit-object "%t.rows.o"
+# RUN: %cc "%t.rows.o" %runtime -o "%t.rows.exe"
+# RUN: %{ok} "%t.rows.exe"
+# RUN: %{bounds} "%t.rows.exe" row-negative
+# RUN: %{bounds} "%t.rows.exe" row-past-end
+# RUN: %{bounds} "%t.rows.exe" row-empty
+# RUN: %{bounds} "%t.rows.exe" cell-negative
+# RUN: %{bounds} "%t.rows.exe" cell-past-end
+# RUN: %{bounds} "%t.rows.exe" cell-empty
+
+# RUN: %{row_cells} --extern "reference_results_api=%{api}" --emit-object "%t.rows.native.o"
+# RUN: %cc "%t.rows.native.o" "%t.api.o" %runtime -o "%t.rows.native.exe"
+# RUN: %{ok} "%t.rows.native.exe"

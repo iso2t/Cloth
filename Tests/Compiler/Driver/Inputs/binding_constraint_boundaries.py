@@ -91,12 +91,9 @@ def main():
     compiler, destination = sys.argv[1:]
     directory = Path(destination)
     directory.mkdir(parents=True, exist_ok=True)
-    native = subprocess.check_output([compiler, "--print-target"])
     for bits in (32, 64):
         source = write_program(compiler, directory, bits)
         (directory / f"bounds{bits}.co").write_text(source, encoding="utf-8")
-        if subprocess.check_output([compiler, "--print-target", "--target-bits", str(bits)]) == native:
-            (directory / "native.co").write_text(source, encoding="utf-8")
 
 
 if __name__ == "__main__":

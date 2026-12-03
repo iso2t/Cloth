@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: clang, x86 && (linux || win32)
+# REQUIRES: clang
 
 # RUN: mkdir -p "%t"
 # RUN: %cloth --kind executable --src "%S/Inputs/c-interop/integers.co" -o "%t/cloth.o"
@@ -13,18 +13,18 @@
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/merged.exe"
 
 # Check the calls into Clang's adapters on both targets without requiring a second target's system headers.
-# RUN: %cloth --kind library --module-name Widths --src "%S/Inputs/c-interop/integerBodies.co" --target-bits 32 --emit llvm-ir -o "%t/32.ll"
-# RUN: %filecheck %s --check-prefix=EXT < "%t/32.ll"
-# RUN: %cloth --kind library --module-name Widths --src "%S/Inputs/c-interop/integerBodies.co" --target-bits 64 --emit llvm-ir -o "%t/64.ll"
-# RUN: %if linux %{ %filecheck %s --check-prefix=EXT < "%t/64.ll" %}
-# RUN: %if win32 %{ %filecheck %s --check-prefix=WIN64 --implicit-check-not=signext --implicit-check-not=zeroext < "%t/64.ll" %}
+# RUN: %if target-32 %{ %cloth --kind library --module-name Widths --src "%S/Inputs/c-interop/integerBodies.co" --target-bits 32 --emit llvm-ir -o "%t/32.ll" %}
+# RUN: %if target-32 %{ %filecheck %s --check-prefix=EXT < "%t/32.ll" %}
+# RUN: %if target-64 %{ %cloth --kind library --module-name Widths --src "%S/Inputs/c-interop/integerBodies.co" --target-bits 64 --emit llvm-ir -o "%t/64.ll" %}
+# RUN: %if target-64 && (darwin || (linux && x86)) %{ %filecheck %s --check-prefix=EXT < "%t/64.ll" %}
+# RUN: %if target-64 && (win32 || (linux && aarch64)) %{ %filecheck %s --check-prefix=NOEXT --implicit-check-not=signext --implicit-check-not=zeroext < "%t/64.ll" %}
 
 # RUN: not %cloth --src "%S/Inputs/c-interop/integers-wrong.co" 2>&1 | %filecheck %s --check-prefix=MISMATCH
 # RUN: echo 'interop<C> { long long read_wide(void); }' > "%t/wide.co"
 # RUN: echo 'fn<int<64>> readWide() = interop<C>("read_wide");' >> "%t/wide.co"
-# RUN: %cloth --target-bits 32 --src "%t/wide.co"
-# RUN: %if win32 %{ %cloth --target-bits 64 --src "%t/wide.co" %}
-# RUN: %if linux %{ not %cloth --target-bits 64 --src "%t/wide.co" 2>&1 | %filecheck %s --check-prefix=LONG %}
+# RUN: %if target-32 %{ %cloth --target-bits 32 --src "%t/wide.co" %}
+# RUN: %if target-64 && (win32 || darwin) %{ %cloth --target-bits 64 --src "%t/wide.co" %}
+# RUN: %if target-64 && linux %{ not %cloth --target-bits 64 --src "%t/wide.co" 2>&1 | %filecheck %s --check-prefix=LONG %}
 # RUN: echo 'fn<isize> signedSize(isize value) = interop<C> { return value; };' > "%t/size.co"
 # RUN: not %cloth --target-bits 32 --src "%t/size.co" 2>&1 | %filecheck %s --check-prefix=SIZE
 # RUN: not %cloth --target-bits 64 --src "%t/size.co" 2>&1 | %filecheck %s --check-prefix=SIZE
@@ -35,10 +35,10 @@
 # EXT-DAG: call zeroext i16 @__cloth_c_binding_{{[^(]+}}(i16 {{[^,)]*}}zeroext %
 # EXT-DAG: call i64 @__cloth_c_binding_{{[^(]+}}(i8 {{[^,]*}}signext {{[^,]*}}, i16 {{[^,]*}}zeroext {{[^,]*}}, i64
 # EXT-DAG: call i64 @__cloth_c_binding_{{[^(]+}}(i64
-# WIN64-DAG: call i8 @__cloth_c_binding_{{[^(]+}}(i8
-# WIN64-DAG: call i16 @__cloth_c_binding_{{[^(]+}}(i16
-# WIN64-DAG: call i64 @__cloth_c_binding_{{[^(]+}}(i8 {{[^,]*}}, i16 {{[^,]*}}, i64
-# WIN64-DAG: call i64 @__cloth_c_binding_{{[^(]+}}(i64
+# NOEXT-DAG: call i8 @__cloth_c_binding_{{[^(]+}}(i8
+# NOEXT-DAG: call i16 @__cloth_c_binding_{{[^(]+}}(i16
+# NOEXT-DAG: call i64 @__cloth_c_binding_{{[^(]+}}(i8 {{[^,]*}}, i16 {{[^,]*}}, i64
+# NOEXT-DAG: call i64 @__cloth_c_binding_{{[^(]+}}(i64
 # MISMATCH: integers-wrong.co:7:{{[0-9]+}}: error: {{.*}}C signature mismatch for flip_u16
 # MISMATCH: integers-wrong.co:8:{{[0-9]+}}: error: {{.*}}C signature mismatch for flip_i16
 # MISMATCH: integers-wrong.co:9:{{[0-9]+}}: error: {{.*}}C signature mismatch for flip_u64

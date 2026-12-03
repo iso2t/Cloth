@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
 # RUN: %cloth --kind executable --stdlib "%S/../../../Stdlib/StandardLibrary/src" --src "%S/Inputs/stdlib-collections.co" --emit-object "%t.collections.o"
 # RUN: %cc "%t.collections.o" %runtime -o "%t.collections.exe"

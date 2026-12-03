@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: clang, x86 && (linux || win32)
+# REQUIRES: clang
 
 # RUN: mkdir -p "%t"
 # RUN: %cloth --kind executable --src "%S/Inputs/c-interop/inline.co"

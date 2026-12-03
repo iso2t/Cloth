@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 # DEFINE: %{cast_error} = Cloth runtime error: invalid float-to-integer cast (NaN or out of range)
 
 # A failing cast evaluates its operand once and exits before the next statement.
 # RUN: echo "using Console : println; pub fn<int> main() { int<8> n := sample() -> int<8>; println(99); return n -> int; }" > "%t.co"
 # RUN: echo "fn<float> sample() { println(7); return 128.0; }" >> "%t.co"
-# RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --target-bits 32 --emit-object "%t.32.o"
-# RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --target-bits 64 --emit-object "%t.64.o"
+# RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --src "%t.co" --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --src "%t.co" --target-bits 64 --emit-object "%t.64.o" %}
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --stdout-line 7 --stderr-line "%{cast_error}" 1 "%t.exe"
@@ -34,6 +33,16 @@
 # RUN: %cloth --kind executable --src "%t.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --stderr-line "%{cast_error}" 1 "%t.exe"
+
+# Preserve the sign and significand above 128 bits and truncate fractions toward zero.
+# RUN: echo "fn<int<1025>> signedWide(float<64> n) = n -> int<1025>;" > "%t.co"
+# RUN: echo "fn<unsigned int<129>> unsignedWide(float<64> n) = n -> unsigned int<129>;" >> "%t.co"
+# RUN: echo "pub fn<int> main() { float<64> n := 1.5 * 18446744073709551616.0 * 18446744073709551616.0;" >> "%t.co"
+# RUN: echo "    if (signedWide(-n) != -510423550381407695195061911147652317184 || unsignedWide(n) != 510423550381407695195061911147652317184) return 1;" >> "%t.co"
+# RUN: echo "    return if (signedWide(-42.75) == -42 && unsignedWide(-0.75) == 0) 42 else 2; }" >> "%t.co"
+# RUN: %cloth --kind executable --src "%t.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
 # An invalid constant cast only fails if its branch executes.
 # RUN: echo "fn<int> choose(bool take) = if (take) { (1.0 / 0.0) -> int; } else { 42; };" > "%t.choose"

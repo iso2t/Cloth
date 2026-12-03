@@ -1,34 +1,41 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
 # RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --kind executable --src "%S/Inputs/imported-calls/main.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
-# RUN: %cloth --kind executable --src "%S/Inputs/imported-calls/main.co" --target-bits 32 --emit-object "%t.32.o"
-# RUN: %llvm_readobj --file-headers --symbols "%t.32.o" > "%t.32.txt"
-# RUN: %filecheck "%/s" --check-prefixes=OBJ32,ENTRY,ENTRY-%host_os --input-file "%t.32.txt"
-# RUN: %filecheck "%/s" --check-prefixes=HELPER,HELPER-%host_os --input-file "%t.32.txt"
-# RUN: %cloth --kind executable --src "%S/Inputs/imported-calls/main.co" --target-bits 64 --emit-object "%t.64.o"
-# RUN: %llvm_readobj --file-headers --symbols "%t.64.o" > "%t.64.txt"
-# RUN: %filecheck "%/s" --check-prefixes=OBJ64,ENTRY,ENTRY-%host_os --input-file "%t.64.txt"
-# RUN: %filecheck "%/s" --check-prefixes=HELPER,HELPER-%host_os --input-file "%t.64.txt"
+# RUN: %if target-32 %{ %cloth --kind executable --src "%S/Inputs/imported-calls/main.co" --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-32 %{ %llvm_readobj --file-headers --symbols "%t.32.o" > "%t.32.txt" %}
+# RUN: %if target-32 %{ %filecheck "%/s" --check-prefixes=OBJ32,ENTRY,ENTRY-%host_os --input-file "%t.32.txt" %}
+# RUN: %if target-32 %{ %filecheck "%/s" --check-prefixes=HELPER,HELPER-%host_os --input-file "%t.32.txt" %}
+# RUN: %if target-64 %{ %cloth --kind executable --src "%S/Inputs/imported-calls/main.co" --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %if target-64 %{ %llvm_readobj --file-headers --symbols "%t.64.o" > "%t.64.txt" %}
+# RUN: %if target-64 %{ %filecheck "%/s" --check-prefixes=OBJ64,ENTRY,ENTRY-%host_os --input-file "%t.64.txt" %}
+# RUN: %if target-64 %{ %filecheck "%/s" --check-prefixes=HELPER,HELPER-%host_os --input-file "%t.64.txt" %}
 # OBJ32: AddressSize: 32bit
 # OBJ64: AddressSize: 64bit
 # ENTRY-win32: Name: {{_?}}main{{$}}
 # ENTRY-linux: Name: main (
+# ENTRY-darwin: Name: _main (
+# ENTRY-darwin-NEXT: Extern
 # ENTRY-NOT: }
 # ENTRY-linux: Binding: Global
 # ENTRY-linux-NOT: }
-# ENTRY: Section: .text (
+# ENTRY-linux: Section: .text (
+# ENTRY-win32: Section: .text (
+# ENTRY-darwin: Section: __text (
 # ENTRY-win32-NOT: }
 # ENTRY-win32: StorageClass: External
 # HELPER-win32: Name: {{_?}}cloth.identity{{$}}
 # HELPER-linux: Name: cloth.identity (
+# HELPER-darwin: Name: _cloth.identity (
+# HELPER-darwin-NEXT: Type: Section
 # HELPER-NOT: }
 # HELPER-linux: Binding: Local
 # HELPER-linux-NOT: }
-# HELPER: Section: .text (
+# HELPER-linux: Section: .text (
+# HELPER-win32: Section: .text (
+# HELPER-darwin: Section: __text (
 # HELPER-win32-NOT: }
 # HELPER-win32: StorageClass: Static
 

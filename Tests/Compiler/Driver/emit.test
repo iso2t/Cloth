@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
 # RUN: mkdir -p "%t/src"
 # RUN: echo "pub fn<int> main () = 42;" > "%t/src/answer.v1.co"
@@ -23,5 +22,5 @@
 # RUN: %cloth --kind executable -o "%t/default" --src "%t/src/answer.v1.co"
 # RUN: %llvm_readobj --file-headers "%t/default" | %filecheck "%/s" --check-prefix=OBJECT
 
-# OBJECT: Format: {{COFF|elf}}
+# OBJECT: Format: {{COFF|elf|Mach-O}}
 # ASSEMBLY: {{^_?main:}}

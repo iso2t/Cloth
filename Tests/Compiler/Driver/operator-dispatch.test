@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/equality-dispatch.co" --emit-object "%t.eq.o"
 # RUN: %cc "%t.eq.o" %runtime -o "%t.eq.exe"
@@ -7,14 +6,14 @@
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a class instance during destruction" 1 "%t.eq.exe" destroying-peer
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: ambiguous reference equality overload" 1 "%t.eq.exe" ambiguous peer
 
-# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/equality-context.co" --target-bits 32 --emit-object "%t.context.32.o"
-# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/equality-context.co" --target-bits 64 --emit-object "%t.context.64.o"
+# RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/equality-context.co" --target-bits 32 --emit-object "%t.context.32.o" %}
+# RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/equality-context.co" --target-bits 64 --emit-object "%t.context.64.o" %}
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/equality-context.co" --emit-object "%t.context.o"
 # RUN: %cc "%t.context.o" %runtime -o "%t.context.exe"
 # RUN: %expect_exit --stdout-line 1 --stdout-line 2 --empty-stderr 42 "%t.context.exe"
 
-# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/logical-context.co" --target-bits 32 --emit-object "%t.logical.32.o"
-# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/logical-context.co" --target-bits 64 --emit-object "%t.logical.64.o"
+# RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/logical-context.co" --target-bits 32 --emit-object "%t.logical.32.o" %}
+# RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/logical-context.co" --target-bits 64 --emit-object "%t.logical.64.o" %}
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/logical-context.co" --emit-object "%t.logical.o"
 # RUN: %cc "%t.logical.o" %runtime -o "%t.logical.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.logical.exe"

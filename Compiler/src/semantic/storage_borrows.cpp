@@ -77,10 +77,9 @@ void BodyChecker::fieldStorage (ExpressionInfo &field, const AddressableStorage 
 	const bool  localField = parent && parent->backingLocal && !parent->objectField && !parent->growableElement;
 	if (!type.addressableScalar() && !(type.suffixes.empty() && asStruct(type.declaration))) {
 		const bool fixedCells = localField && type.arrayExtent() && type.element().addressableScalar();
-		if (!fixedCells && !type.borrowableGrowableArray()) return;
-		// Only one fixed-array subscript can contribute to a borrow.
-		if (parent && std::ranges::any_of(parent->target.path, [] (const PlaceSegment &step) { return std::holds_alternative<IntegerValue>(step); }))
-			return;
+		const bool indexedParent = parent && std::ranges::any_of(parent->target.path,
+		                                                         [] (const PlaceSegment &step) { return std::holds_alternative<IntegerValue>(step); });
+		if (!fixedCells && (!type.borrowableGrowableArray() || indexedParent)) return;
 	}
 	const bool protectedSelf =
 	        (rp_receiverPhase == ReceiverPhase::FieldInitializer && field.receiverFieldPath != ReceiverFieldPath::None) ||

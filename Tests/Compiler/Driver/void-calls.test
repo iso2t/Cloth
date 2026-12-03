@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
 # RUN: echo "pub fn<int> main () { touch(); return 42; }" > "%t.co"
 # RUN: echo "fn<void> touch() {}" >> "%t.co"
@@ -7,10 +6,10 @@
 # RUN: %cc "%t.o" -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
-# RUN: %cloth --kind executable --target-bits 32 --src "%t.co" --emit-object "%t.32.o"
-# RUN: %llvm_readobj --file-headers --symbols "%t.32.o" | %filecheck "%/s" --check-prefixes=OBJ32,HELPER-%host_os
-# RUN: %cloth --kind executable --target-bits 64 --src "%t.co" --emit-object "%t.64.o"
-# RUN: %llvm_readobj --file-headers --symbols "%t.64.o" | %filecheck "%/s" --check-prefixes=OBJ64,HELPER-%host_os
+# RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%t.co" --emit-object "%t.32.o" %}
+# RUN: %if target-32 %{ %llvm_readobj --file-headers --symbols "%t.32.o" | %filecheck "%/s" --check-prefixes=OBJ32,HELPER-%host_os %}
+# RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%t.co" --emit-object "%t.64.o" %}
+# RUN: %if target-64 %{ %llvm_readobj --file-headers --symbols "%t.64.o" | %filecheck "%/s" --check-prefixes=OBJ64,HELPER-%host_os %}
 # OBJ32: AddressSize: 32bit
 # OBJ64: AddressSize: 64bit
 # HELPER-win32: Name: {{_?}}cloth.touch{{$}}
@@ -19,6 +18,9 @@
 # HELPER-linux: Name: cloth.touch (
 # HELPER-linux-NOT: }
 # HELPER-linux: Binding: Local
+# HELPER-darwin: Name: _cloth.touch (
+# HELPER-darwin-NEXT: Type: Section
+# HELPER-darwin-NEXT: Section: __text (
 
 # RUN: echo "using Console : println; pub fn<int> main () { touch(); return 42; }" > "%t.co"
 # RUN: echo "fn<void> touch() {" >> "%t.co"

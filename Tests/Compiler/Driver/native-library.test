@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
 # RUN: mkdir -p "%t.dir"
 # RUN: %cloth --kind library --module-name Arithmetic --src "%S/Inputs/native-library/api.co" --emit-object "%t.dir/lib.o"
@@ -18,19 +17,27 @@
 # RUN: %llvm_readobj --symbols "%t.dir/app.o" > "%t.app.txt"
 # RUN: %filecheck "%s" --check-prefixes=IMPORT,IMPORT-%host_os --input-file "%t.app.txt"
 # HELPER: Name: {{_?}}cloth.adjust
+# HELPER-darwin-NEXT: Type: Section
 # HELPER-NOT: }
 # HELPER-linux: Binding: Local
-# HELPER: Section: .text (
+# HELPER-linux: Section: .text (
+# HELPER-win32: Section: .text (
+# HELPER-darwin: Section: __text (
 # HELPER-win32-NOT: }
 # HELPER-win32: StorageClass: Static
 # EXPORT: Name: {{_?}}cloth_v1_
+# EXPORT-darwin-NEXT: Extern
 # EXPORT-NOT: }
 # EXPORT-linux: Binding: Global
-# EXPORT: Section: .text (
+# EXPORT-linux: Section: .text (
+# EXPORT-win32: Section: .text (
+# EXPORT-darwin: Section: __text (
 # EXPORT-win32-NOT: }
 # EXPORT-win32: StorageClass: External
 # IMPORT: Name: {{_?}}cloth_v1_
 # IMPORT-NOT: }
+# IMPORT-darwin-NEXT: Extern
+# IMPORT-darwin-NEXT: Type: Undef
 # IMPORT-linux: Section: Undefined
 # IMPORT-win32: Section: IMAGE_SYM_UNDEFINED
 
@@ -84,10 +91,10 @@
 # RUN: %filecheck "%s" --check-prefix=ABI --input-file "%t.err"
 # ABI: [C4030] Error: A native library export requires scalar, string, scalar borrow, or read-only byte buffer parameters and scalar, string, borrowed scalar reference, pointer, or scalar-field struct results
 
-# RUN: %cloth --kind library --module-name Arithmetic --target-bits 32 --src "%S/Inputs/native-library/api.co" --emit-object "%t.dir/lib32.o"
-# RUN: %cloth --kind library --module-name Arithmetic --target-bits 64 --src "%S/Inputs/native-library/api.co" --emit-object "%t.dir/lib64.o"
-# RUN: %llvm_readobj --file-headers "%t.dir/lib32.o" | %filecheck "%s" --check-prefix=BITS32
-# RUN: %llvm_readobj --file-headers "%t.dir/lib64.o" | %filecheck "%s" --check-prefix=BITS64
+# RUN: %if target-32 %{ %cloth --kind library --module-name Arithmetic --target-bits 32 --src "%S/Inputs/native-library/api.co" --emit-object "%t.dir/lib32.o" %}
+# RUN: %if target-64 %{ %cloth --kind library --module-name Arithmetic --target-bits 64 --src "%S/Inputs/native-library/api.co" --emit-object "%t.dir/lib64.o" %}
+# RUN: %if target-32 %{ %llvm_readobj --file-headers "%t.dir/lib32.o" | %filecheck "%s" --check-prefix=BITS32 %}
+# RUN: %if target-64 %{ %llvm_readobj --file-headers "%t.dir/lib64.o" | %filecheck "%s" --check-prefix=BITS64 %}
 # BITS32: AddressSize: 32bit
 # BITS64: AddressSize: 64bit
 
@@ -95,10 +102,10 @@
 # RUN: %cloth --kind executable --extern "Geometry=%S/Inputs/native-library/geometry.co" --src "%S/Inputs/native-library/geometry-main.co" --emit-object "%t.dir/geometry-main.o"
 # RUN: %cc "%t.dir/geometry-main.o" "%t.dir/geometry.o" -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
-# RUN: %cloth --kind library --module-name Geometry --target-bits 32 --src "%S/Inputs/native-library/geometry.co" --emit-object "%t.dir/geometry32.o"
-# RUN: %cloth --kind executable --target-bits 32 --extern "Geometry=%S/Inputs/native-library/geometry.co" --src "%S/Inputs/native-library/geometry-main.co" --emit-object "%t.dir/geometry-main32.o"
-# RUN: %cloth --kind library --module-name Geometry --target-bits 64 --src "%S/Inputs/native-library/geometry.co" --emit-object "%t.dir/geometry64.o"
-# RUN: %cloth --kind executable --target-bits 64 --extern "Geometry=%S/Inputs/native-library/geometry.co" --src "%S/Inputs/native-library/geometry-main.co" --emit-object "%t.dir/geometry-main64.o"
+# RUN: %if target-32 %{ %cloth --kind library --module-name Geometry --target-bits 32 --src "%S/Inputs/native-library/geometry.co" --emit-object "%t.dir/geometry32.o" %}
+# RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --extern "Geometry=%S/Inputs/native-library/geometry.co" --src "%S/Inputs/native-library/geometry-main.co" --emit-object "%t.dir/geometry-main32.o" %}
+# RUN: %if target-64 %{ %cloth --kind library --module-name Geometry --target-bits 64 --src "%S/Inputs/native-library/geometry.co" --emit-object "%t.dir/geometry64.o" %}
+# RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --extern "Geometry=%S/Inputs/native-library/geometry.co" --src "%S/Inputs/native-library/geometry-main.co" --emit-object "%t.dir/geometry-main64.o" %}
 
 # Generic result names encode each checked suffix from the element outward.
 # RUN: echo "pub typedef<struct> Tag<T> { pub int code; }" > "%t.dir/shapes.co"

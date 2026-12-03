@@ -6,8 +6,8 @@ import sys
 
 
 def main():
-    compiler, stdlib, source, prefix = sys.argv[1:]
-    for bits in ("32", "64"):
+    compiler, stdlib, source, prefix, *widths = sys.argv[1:]
+    for bits in widths:
         for kind, extension in (("object", "o"), ("assembly", "s")):
             output = Path(f"{prefix}.{bits}.{extension}")
             command = [compiler, "--kind", "executable", "--stdlib", stdlib, "--src", source,

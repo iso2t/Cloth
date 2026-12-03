@@ -138,6 +138,44 @@ A fixed-size array of structs copies the fields of every element. In the
 directly with ``rows[0].cells[1] = 7``. An element bound by a
 ``for`` loop has its own copy of the cells.
 
+Borrowing a cell in a struct row
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When both arrays have fixed sizes, ``rows[i].cells[j]`` can lend a
+scalar cell from a stored field of the selected row. Cloth evaluates
+and bounds-checks ``i`` before evaluating ``j``. On a successful borrow,
+each index runs once.
+
+.. code-block:: text
+
+   typedef<struct> Row { pub int[2] cells; }
+
+   pub fn<int> main() {
+       Row[2] rows = [{[7, 8]}, {[1, 9]}];
+       Row[2] saved := rows;
+       int i = 1;
+       int j = 0;
+       int& cell = rows[i].cells[j];
+       rows[i].cells = [10, 9];
+       if (cell != 10) return 2;
+       rows[i] = {[20, 9]};
+       if (cell != 20) return 3;
+       rows = [{[7, 8]}, {[40, 9]}];
+       cell += 2;
+       if (saved[1].cells[0] != 1 || rows[0].cells[0] != 7) return 4;
+       return rows[1].cells[0];
+   }
+
+This returns 42. The reference follows replacements of the field, the
+row, and the whole array at its captured coordinates. The earlier copy
+keeps its own cells. You can also take ``&rows[i].cells[j]`` or pass
+``rows[i].cells[j]`` to a reference parameter. Both arrays must be
+non-nullable and one-dimensional. The borrow lasts at most as long as
+the owning local. An immutable local supplies a read-only borrow. For a
+nullable cell, check the borrowed value again after a write that can
+clear it. See the `nested cell borrow example
+<../../../Tests/Compiler/Driver/Inputs/storage_refs/fixed_row_cell_borrows.co>`_.
+
 Rank and extents
 ----------------
 

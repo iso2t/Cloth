@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
 # RUN: mkdir -p "%t"
 # RUN: echo "pub fn<int> main () { return 42; }" > "%t/answer.co"

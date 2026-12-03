@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: clang, x86 && (linux || win32)
+# REQUIRES: clang
 
 # RUN: mkdir -p "%t"
 # RUN: %cc -std=c11 -O2 "%S/Inputs/c-interop/bytes-reference.c" "%S/Inputs/c-interop/bytes.c" -o "%t/reference.exe"
@@ -14,10 +14,10 @@
 # RUN: %cc "%t/merged.o" %runtime -o "%t/merged.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/merged.exe"
 
-# RUN: %cloth --kind executable --target-bits 32 --src "%S/Inputs/c-interop/bytes.co" --emit llvm-ir -o "%t/32.ll"
-# RUN: %filecheck %s --check-prefix=ABI -DCOUNT=i32 < "%t/32.ll"
-# RUN: %cloth --kind executable --target-bits 64 --src "%S/Inputs/c-interop/bytes.co" --emit llvm-ir -o "%t/64.ll"
-# RUN: %filecheck %s --check-prefix=ABI -DCOUNT=i64 < "%t/64.ll"
+# RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%S/Inputs/c-interop/bytes.co" --emit llvm-ir -o "%t/32.ll" %}
+# RUN: %if target-32 %{ %filecheck %s --check-prefix=ABI -DCOUNT=i32 < "%t/32.ll" %}
+# RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%S/Inputs/c-interop/bytes.co" --emit llvm-ir -o "%t/64.ll" %}
+# RUN: %if target-64 %{ %filecheck %s --check-prefix=ABI -DCOUNT=i64 < "%t/64.ll" %}
 # ABI: call i32 @meter_checksum(ptr {{[^,]*}}, [[COUNT]] {{[^,]*}}, i32 {{[^)]*}})
 
 # RUN: echo 'fn<void> change(unsigned int<8>[] bytes) = interop<C> {};' > "%t/mutable.co"

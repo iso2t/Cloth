@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: clang, x86 && (linux || win32)
+# REQUIRES: clang
 
 # RUN: mkdir -p "%t"
 # RUN: %cloth --kind executable --src "%S/Inputs/c-interop/main.co" --c-source "%S/Inputs/c-interop/add.c"
@@ -13,8 +13,8 @@
 # RUN: %llvm_mc --filetype=obj "%t/main.s" -o "%t/from-asm.o"
 # RUN: %cc "%t/from-asm.o" -o "%t/from-asm.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/from-asm.exe"
-# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/main.co" --target-bits 32 --c-source "%S/Inputs/c-interop/add.c" -o "%t/main32.o"
-# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/main.co" --target-bits 64 --c-source "%S/Inputs/c-interop/add.c" -o "%t/main64.o"
+# RUN: %if target-32 %{ %cloth --kind executable --src "%S/Inputs/c-interop/main.co" --target-bits 32 --c-source "%S/Inputs/c-interop/add.c" -o "%t/main32.o" %}
+# RUN: %if target-64 %{ %cloth --kind executable --src "%S/Inputs/c-interop/main.co" --target-bits 64 --c-source "%S/Inputs/c-interop/add.c" -o "%t/main64.o" %}
 # RUN: not %cloth --kind executable --src "%S/Inputs/c-interop/wrong.co" 2>&1 | %filecheck %s --check-prefix=MISMATCH
 # RUN: echo previous > "%t/keep.o"
 # RUN: not %cloth --kind executable --src "%S/Inputs/c-interop/wrong.co" -o "%t/keep.o"

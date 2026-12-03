@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
-# RUN: %python "%S/Inputs/check_reproducible.py" %cloth %stdlib "%S/Inputs/stdlib-collections.co" "%t.collections"
-# RUN: %python "%S/Inputs/check_reproducible.py" %cloth %stdlib "%S/Inputs/state-dispatch.co" "%t.states"
+# RUN: %python "%S/Inputs/check_reproducible.py" %cloth %stdlib "%S/Inputs/stdlib-collections.co" "%t.collections" %if target-32 %{ 32 %} %if target-64 %{ 64 %}
+# RUN: %python "%S/Inputs/check_reproducible.py" %cloth %stdlib "%S/Inputs/state-dispatch.co" "%t.states" %if target-32 %{ 32 %} %if target-64 %{ 64 %}

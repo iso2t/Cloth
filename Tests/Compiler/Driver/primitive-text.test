@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
-# RUN: %cloth --kind executable --stdlib "%S/../../../Stdlib/StandardLibrary/src" --src "%S/Inputs/primitive-text.co" --target-bits 32 --emit-object "%t.32.o"
-# RUN: %cloth --kind executable --stdlib "%S/../../../Stdlib/StandardLibrary/src" --src "%S/Inputs/primitive-text.co" --target-bits 64 --emit-object "%t.64.o"
+# RUN: %if target-32 %{ %cloth --kind executable --stdlib "%S/../../../Stdlib/StandardLibrary/src" --src "%S/Inputs/primitive-text.co" --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %cloth --kind executable --stdlib "%S/../../../Stdlib/StandardLibrary/src" --src "%S/Inputs/primitive-text.co" --target-bits 64 --emit-object "%t.64.o" %}
 # RUN: %cloth --kind executable --stdlib "%S/../../../Stdlib/StandardLibrary/src" --src "%S/Inputs/primitive-text.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --stdout-line "true false 😀 😀" --stdout-line "[λ, ٣]" --empty-stderr 0 "%t.exe"

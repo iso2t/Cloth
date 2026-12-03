@@ -10,7 +10,6 @@
 #include <backend/value_types.hpp>
 
 #include <cstddef>
-#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
@@ -223,6 +222,7 @@ class FunctionLowering {
 	LoweredValue                selfField (const cloth::Symbol &field) const;
 	std::optional<LoweredValue> structPlace (const cloth::Expression &source);
 	LLVMValueRef                storageAddress (const cloth::Expression &source);
+	LLVMValueRef                fixedBorrowRecord (const cloth::BorrowTarget &target, std::span<const ArrayDimension> dimensions);
 	LoweredValue                borrowedSlot (LLVMValueRef borrow, const cloth::ResolvedType &type, bool writable) const;
 	std::optional<LoweredValue> indirectSlot (const cloth::Expression &source);
 	const LoweredValue         &bindReference (const cloth::Token &name, LLVMValueRef address, bool writable);
@@ -231,13 +231,14 @@ class FunctionLowering {
 	const LoweredValue         &bindLocal (const cloth::Token &name, const cloth::ResolvedType &type, LLVMValueRef value, bool isMutable);
 	std::optional<LoweredValue> writableArray (const cloth::Expression &array);
 	std::optional<LoweredValue> lowerField (const cloth::FieldAccessExpression &field, std::optional<AddressUse> addressUse = std::nullopt,
-	                                        LLVMValueRef *borrowRecord = nullptr);
+	                                        std::vector<ArrayDimension> *borrowIndices = nullptr);
 	LLVMValueRef localSlot (const cloth::ResolvedType &type, LLVMValueRef value, ArrayLifetimes::Kind kind = ArrayLifetimes::Kind::Temporary);
 	LLVMValueRef snapshot (const cloth::ResolvedType &type, LLVMValueRef value);
 	LLVMValueRef adoptResults (LLVMValueRef value, ResultView types);
-	LLVMValueRef tryArrayAddress (const cloth::Expression &array, AddressUse use, ObjectAccess *owner = nullptr, ReloadPointer *reload = nullptr);
+	LLVMValueRef tryArrayAddress (const cloth::Expression &array, AddressUse use, ObjectAccess *owner = nullptr, ReloadPointer *reload = nullptr,
+	                              std::vector<ArrayDimension> *borrowIndices = nullptr);
 	LLVMValueRef tryIndexAddress (const cloth::IndexExpression &index, AddressUse use, ObjectAccess *owner = nullptr, ReloadPointer *reload = nullptr,
-	                              LLVMValueRef *borrowRecord = nullptr, std::uint64_t fieldOffset = 0);
+	                              std::vector<ArrayDimension> *borrowIndices = nullptr);
 	LLVMValueRef objectData (ObjectAccess access) const;
 	LoweredValue objectField (const cloth::Symbol &field, const ObjectAccess &access, const cloth::ResolvedType *receiver = nullptr) const;
 	void         validateWrite (const ObjectAccess &owner) const;
@@ -281,6 +282,8 @@ class FunctionLowering {
 	LLVMValueRef lowerArrayOffset (const cloth::Expression &index, LLVMTypeRef arrayType);
 	LLVMValueRef arrayElementAddress (LLVMTypeRef arrayType, LLVMValueRef slot, LLVMValueRef offset) const;
 
+	using FixedBorrowKey = std::pair<LLVMValueRef, std::vector<cloth::PlaceSegment>>;
+
 	ModuleFunctions                                                 &mf_functions;
 	LLVMBuilderRef                                                   ir_builder;
 	const cloth::DeclarationInfo                                    &di_function;
@@ -297,7 +300,7 @@ class FunctionLowering {
 	std::optional<LoweredValue>                                      lv_self;
 	std::unordered_map<const cloth::GuardedReceiver *, LoweredValue> m_guardedPlaces;
 	std::unordered_map<const cloth::Token *, LoweredValue>           m_locals;
-	std::map<std::pair<LLVMValueRef, std::uint64_t>, LLVMValueRef>   m_fixedArrayBorrowRecords;
+	std::map<FixedBorrowKey, LLVMValueRef>                           m_fixedArrayBorrowRecords;
 	std::unordered_map<const cloth::GuardedReceiver *, LLVMValueRef> m_guardedPayloads;
 	std::unordered_map<const cloth::LoopTarget *, LoopBlocks>        m_loopBlocks;
 };

@@ -1,36 +1,55 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: x86 && (linux || win32)
 
-# RUN: %expect_exit --empty-stderr 0 %cloth --print-target --target-bits 32 > "%t.triples"
-# RUN: %expect_exit --empty-stderr 0 %cloth --target-bits 64 --print-target >> "%t.triples"
-# RUN: %filecheck "%s" --check-prefix=TRIPLES --match-full-lines --implicit-check-not={{.+}} --input-file "%t.triples"
-# TRIPLES: {{i[3-6]86|x86}}-[[SUFFIX:[a-zA-Z0-9_.-]+]]
-# TRIPLES-NEXT: {{x86_64|amd64}}-[[SUFFIX]]
+# RUN: %if x86 %{ %expect_exit --empty-stderr 0 %cloth --print-target --target-bits 32 > "%t.triples" %}
+# RUN: %if x86 %{ %expect_exit --empty-stderr 0 %cloth --target-bits 64 --print-target >> "%t.triples" %}
+# RUN: %if x86 %{ %filecheck "%s" --check-prefix=X86 --match-full-lines --implicit-check-not={{.+}} --input-file "%t.triples" %}
+# X86: {{i[3-6]86|x86}}-[[SUFFIX:[a-zA-Z0-9_.-]+]]
+# X86-NEXT: {{x86_64|amd64}}-[[SUFFIX]]
+# RUN: %if aarch64 %{ %expect_exit --empty-stderr 0 %cloth --print-target --target-bits 64 | %filecheck "%s" --check-prefix=ARM64 --match-full-lines --implicit-check-not={{.+}} %}
+# ARM64: {{(aarch64|arm64)-[a-zA-Z0-9_.-]+}}
 
 # RUN: echo "pub fn<int> main () { int answer = 42; answer = 7; return answer; }" > "%t.co"
-# RUN: %cloth --kind executable --src "%t.co" --target-bits 32 --emit-object "%t.32.o"
-# RUN: %llvm_readobj --file-headers --symbols "%t.32.o" | %filecheck "%/s" --check-prefixes=OBJ32,OBJ32-%host_os
-# RUN: %cloth --kind executable --src "%t.co" --target-bits 64 --emit-object "%t.64.o"
-# RUN: %llvm_readobj --file-headers --symbols "%t.64.o" | %filecheck "%/s" --check-prefixes=OBJ64,OBJ64-%host_os
+# RUN: %if target-32 %{ %cloth --kind executable --src "%t.co" --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-32 %{ %llvm_readobj --file-headers --symbols "%t.32.o" | %filecheck "%/s" --check-prefixes=OBJ32,OBJ32-%host_os %if x86 %{ --check-prefix=X86-32-%host_os %} %}
+# RUN: %if target-64 %{ %cloth --kind executable --src "%t.co" --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %if target-64 %{ %llvm_readobj --file-headers --symbols "%t.64.o" | %filecheck "%/s" --check-prefixes=OBJ64,OBJ64-%host_os %if x86 %{ --check-prefix=X86-64-%host_os %} %if aarch64 %{ --check-prefix=ARM64-%host_os %} %}
 
-# OBJ32-win32: Format: COFF-i386
-# OBJ32-linux: Format: elf32-i386
+# X86-32-win32: Format: COFF-i386
+# X86-32-linux: Format: elf32-i386
+# X86-32-darwin: Format: Mach-O 32-bit i386
 # OBJ32: AddressSize: 32bit
-# OBJ32-win32: Machine: IMAGE_FILE_MACHINE_I386
-# OBJ32-linux: Machine: EM_386
+# X86-32-win32: Machine: IMAGE_FILE_MACHINE_I386
+# X86-32-linux: Machine: EM_386
+# X86-32-darwin: CpuType: X86
 # OBJ32-win32: Name: _main{{$}}
 # OBJ32-linux: Name: main (
-# OBJ32-DAG: Section: .text (
+# OBJ32-darwin: Name: _main (
+# OBJ32-darwin-NEXT: Extern
+# OBJ32-darwin: Section: __text (
+# OBJ32-win32-DAG: Section: .text (
 # OBJ32-win32-DAG: StorageClass: External
+# OBJ32-linux-DAG: Section: .text (
 # OBJ32-linux-DAG: Binding: Global
 
-# OBJ64-win32: Format: COFF-x86-64
-# OBJ64-linux: Format: elf64-x86-64
+# X86-64-win32: Format: COFF-x86-64
+# X86-64-linux: Format: elf64-x86-64
+# X86-64-darwin: Format: Mach-O 64-bit x86-64
+# ARM64-linux: Format: elf64-littleaarch64
+# ARM64-darwin: Format: Mach-O arm64
+# ARM64-win32: Format: COFF-ARM64
 # OBJ64: AddressSize: 64bit
-# OBJ64-win32: Machine: IMAGE_FILE_MACHINE_AMD64
-# OBJ64-linux: Machine: EM_X86_64
+# X86-64-win32: Machine: IMAGE_FILE_MACHINE_AMD64
+# X86-64-linux: Machine: EM_X86_64
+# X86-64-darwin: CpuType: X86-64
+# ARM64-linux: Machine: EM_AARCH64
+# ARM64-darwin: CpuType: Arm64
+# ARM64-win32: Machine: IMAGE_FILE_MACHINE_ARM64
 # OBJ64-win32: Name: main{{$}}
 # OBJ64-linux: Name: main (
-# OBJ64-DAG: Section: .text (
+# OBJ64-darwin: Name: _main (
+# OBJ64-darwin-NEXT: Extern
+# OBJ64-darwin: Section: __text (
+# OBJ64-win32-DAG: Section: .text (
 # OBJ64-win32-DAG: StorageClass: External
+# OBJ64-linux-DAG: Section: .text (
 # OBJ64-linux-DAG: Binding: Global

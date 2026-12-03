@@ -102,6 +102,11 @@ empty.
 
    // RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --src "%/s"
 
+Keep native compile, link, and execution commands unconditional. For an
+explicit-width backend check, wrap the command and any reads of its output
+in ``%if target-32 %{ ... %}`` or ``%if target-64 %{ ... %}``. Lit gets the
+available widths from the selected compiler's ``--print-target`` output.
+
 Pass the compiler's full status constant to ``%expect_exit``. The helper
 handles the low eight bits visible on POSIX. For example, silent lexing
 success and a compiler error both produce status ``1`` on Linux. Check
