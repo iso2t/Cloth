@@ -175,7 +175,8 @@ LLVMValueRef FunctionLowering::tryArrayAddress (const cloth::Expression &array, 
 	return nullptr;
 }
 
-LLVMValueRef FunctionLowering::tryIndexAddress (const cloth::IndexExpression &index, AddressUse use, ObjectAccess *owner, ReloadPointer *reload) {
+LLVMValueRef FunctionLowering::tryIndexAddress (const cloth::IndexExpression &index, AddressUse use, ObjectAccess *owner, ReloadPointer *reload,
+                                                LLVMValueRef *borrowRecord) {
 	const cloth::ExpressionFacts &ef_facts = bf_body.expressions;
 	const cloth::ExpressionInfo  &ei_index = ef_facts.at(&index);
 	if (!ei_index.fallsThrough || ei_index.indexed || !isBuiltinOperation(ei_index)) return nullptr;
@@ -225,6 +226,13 @@ LLVMValueRef FunctionLowering::tryIndexAddress (const cloth::IndexExpression &in
 	const LLVMValueRef offset   = lowerArrayOffset(*index.index, ty_outer);
 	if (!offset) return nullptr;
 	if (owner) checkOwner(*owner);
+	if (borrowRecord && mf_functions.borrows.type && ei_index.storage && ei_index.storage->target.fixedArray && !LLVMIsAConstantInt(offset)) {
+		// Re-evaluating this subscript can lend another cell while the earlier borrow is still live.
+		const LLVMTypeRef records = LLVMArrayType2(mf_functions.borrows.type, LLVMGetArrayLength2(ty_outer));
+		LLVMValueRef     &slots   = m_fixedArrayBorrowRecords[ir_outer];
+		if (!slots) slots = allocateEntrySlot(ir_builder, records);
+		*borrowRecord = arrayElementAddress(records, slots, offset);
+	}
 	if (parent) {
 		*reload = [this, ty_outer, parent, offset] { return arrayElementAddress(ty_outer, parent(), offset); };
 		return (*reload)();
@@ -410,7 +418,7 @@ LLVMValueRef FunctionLowering::storageAddress (const cloth::Expression &source) 
 	}
 	if (const auto *call = dynamic_cast<const cloth::CallExpression *>(&source)) return lowerCall(*call);
 	if (const auto *branch = dynamic_cast<const cloth::IfExpression *>(&source)) return lowerIf(*branch, true, info.types);
-	const auto address = [&] (const LoweredValue &slot) {
+	const auto address = [&] (const LoweredValue &slot, LLVMValueRef record = nullptr) {
 		if (slot.borrow) {
 			checkOwner(slot.owner);
 			return slot.borrow;
@@ -427,6 +435,10 @@ LLVMValueRef FunctionLowering::storageAddress (const cloth::Expression &source) 
 		};
 		insertGuard(layout.arrayField, slot.owner.arrayBorrow);
 		insertGuard(layout.constraintField, slot.constraint);
+		if (record) {
+			LLVMBuildStore(ir_builder, descriptor, record);
+			return record;
+		}
 		return storeInEntrySlot(descriptor);
 	};
 	if (dynamic_cast<const cloth::UnaryExpression *>(&source)) {
@@ -436,8 +448,9 @@ LLVMValueRef FunctionLowering::storageAddress (const cloth::Expression &source) 
 	if (const auto *local = namedLocal(source)) return address(*local);
 	if (const auto *index = dynamic_cast<const cloth::IndexExpression *>(&source)) {
 		ObjectAccess owner;
-		if (const LLVMValueRef cell = tryIndexAddress(*index, AddressUse::StorageBorrow, &owner))
-			return address({ .operand = cell, .type = info.types.front(), .storage = ValueStorage::MutableSlot, .owner = owner });
+		LLVMValueRef record = nullptr;
+		if (const LLVMValueRef cell = tryIndexAddress(*index, AddressUse::StorageBorrow, &owner, nullptr, &record))
+			return address({ .operand = cell, .type = info.types.front(), .storage = ValueStorage::MutableSlot, .owner = owner }, record);
 	} else if (const auto *field = dynamic_cast<const cloth::FieldAccessExpression *>(&source)) {
 		if (const auto slot = lowerField(*field, AddressUse::StorageBorrow)) return address(*slot);
 	} else if (isStoredField(info.symbol)) {

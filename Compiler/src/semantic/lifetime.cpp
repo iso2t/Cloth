@@ -1088,7 +1088,7 @@ Values LifetimeChecker::expression (const Expression &node, Path &path) {
 		}
 	} else if (const auto *ie_index = dynamic_cast<const IndexExpression *>(&node)) {
 		const Handle h_value = scalar(*ie_index->array, path);
-		if (ei_info.storage && ei_info.storage->arrayElement) field = h_value.field;
+		if (ei_info.storage && ei_info.storage->growableElement) field = h_value.field;
 		const bool   b_self  = ei_info.argumentContract && bf_facts.isDirectReceiver(*ie_index->array);
 		if (ei_info.argumentContract) access(h_value, path, ie_index->array->getSpan(), b_self, rc_checks.beforeArguments);
 		expression(*ie_index->index, path);

@@ -27,6 +27,38 @@ reference. The corresponding cells refer to the same instance, so
 first one. See the `class array copy example
 <../../../Tests/Compiler/Driver/Inputs/class-array-copy.co>`_.
 
+Borrowing fixed-size array elements
+----------------------------------
+
+A scalar cell in a one-dimensional fixed-size local array can supply a
+reference or pointer. The index is evaluated once and checked against
+the array's bounds. Assigning a new array to the local overwrites its
+cells in place, so an existing borrow sees the replacement value.
+
+.. code-block:: text
+
+   pub fn<int> main() {
+       int[2] items = [1, 2];
+       int& first = items[0];
+       int[2] copy = items;
+       items = [40, 0];
+       first += 2;
+       if (copy[0] != 1) return 1;
+       return items[0];
+   }
+
+This returns 42. The copy keeps its original elements. You can also
+write ``int* p = &items[i];`` or pass ``items[i]`` directly to an
+``int&`` parameter. For an immutable array, use a read-only reference
+such as ``int& view := items[i];``, a ``final int&`` parameter, or a
+``const int*`` pointer. Each borrow lasts at most as long as the local
+array. An array passed by value has its own cells in the callee.
+
+The array must be a non-nullable, eagerly bound local. Its cells can
+hold numbers, booleans, characters, class handles, and nullable forms
+of these types. See the `fixed-array borrow example
+<../../../Tests/Compiler/Driver/Inputs/storage_refs/fixed_array_borrows.co>`_.
+
 Fixed-size array fields
 -----------------------
 

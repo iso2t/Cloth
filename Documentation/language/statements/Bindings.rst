@@ -128,7 +128,8 @@ agree on the scope of the targets they can hold. An ``int**?`` local
 initialized from another pointer chain keeps its inner slot's lifetime.
 Initializing it to ``null`` uses the local's scope for that lifetime.
 For ``T& cell = items[i];`` and ``def p := &items[i];``, see
-`Borrowing growable array elements <../types/Arrays.rst#borrowing-growable-array-elements>`_.
+`Borrowing fixed-size array elements <../types/Arrays.rst#borrowing-fixed-size-array-elements>`_
+and `Borrowing growable array elements <../types/Arrays.rst#borrowing-growable-array-elements>`_.
 To forward a caller's address through a function result, see
 `Returning a borrowed pointer
 <../expressions/Calls.rst#returning-a-borrowed-pointer>`_.

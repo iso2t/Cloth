@@ -127,7 +127,8 @@ struct ResolvedType {
 	}
 
 	[[nodiscard]] bool                           addressableScalar () const;
-	[[nodiscard]] bool                           borrowableArray () const;
+	[[nodiscard]] bool                           borrowableGrowableArray () const;
+	[[nodiscard]] bool                           borrowableFixedArray () const;
 	[[nodiscard]] bool                           byteBuffer () const;
 	[[nodiscard]] std::optional<std::uint64_t>   arrayExtent () const;
 	[[nodiscard]] bool                           integer () const;
@@ -402,10 +403,21 @@ struct StorageRegion {
 	}
 };
 
+struct BorrowTarget {
+	// A named slot can identify an exact target. A fixed array identifies the containing local even for a computed index.
+	const Token *slot                                    = nullptr;
+	const Token *fixedArray                              = nullptr;
+	auto         operator<=>(const BorrowTarget &) const = default;
+
+	[[nodiscard]] BorrowTarget commonWith (const BorrowTarget &other) const {
+		return { .slot = slot == other.slot ? slot : nullptr, .fixedArray = fixedArray == other.fixedArray ? fixedArray : nullptr };
+	}
+};
+
 struct PointerBorrow {
 	// Innermost target first. A null pointer carries no target.
 	std::vector<StorageRegion> regions = {};
-	const Token               *target  = nullptr;
+	BorrowTarget               target  = {};
 
 	[[nodiscard]] bool absent () const {
 		return regions.empty() || regions.back().absent();
@@ -416,12 +428,11 @@ struct AddressableStorage {
 	ResolvedType  type;
 	StorageRegion region;
 	bool          writable;
-	// A known named slot is stable even if a pointer used to reach it is redirected.
-	const Token *root = nullptr;
-	// An inline struct field can need its enclosing immutable local materialized.
+	BorrowTarget  target = {};
+	// An inline field or cell can need its enclosing immutable local materialized.
 	const Token *backingLocal = nullptr;
 	bool         objectField  = false;
-	bool         arrayElement = false;
+	bool         growableElement = false;
 	// The current value of a pointer can outlive what a later store in this slot must guarantee.
 	std::optional<StorageRegion> pointerSlotRegion = {};
 	[[nodiscard]] PointerBorrow  addressBorrow (std::vector<StorageRegion> slotRegions) const;

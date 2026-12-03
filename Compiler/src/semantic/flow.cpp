@@ -79,6 +79,14 @@ bool BodyChecker::FlowFact::operator==(const FlowFact &other) const {
 void BodyChecker::intersect (Narrowing &facts, const Narrowing &other) {
 	for (auto it = facts.begin(); it != facts.end();) {
 		const auto peer = other.find(it->first);
+		if (it->first.fact == PlaceFact::PointerTarget && peer != other.end() && it->second.type == peer->second.type) {
+			it->second.pointerTarget = it->second.pointerTarget.commonWith(peer->second.pointerTarget);
+			if (it->second.pointerTarget == BorrowTarget{})
+				it = facts.erase(it);
+			else
+				++it;
+			continue;
+		}
 		if (it->first.fact == PlaceFact::PointerRegion && peer != other.end() && peer->second.type == it->second.type &&
 		    (it->second.pointerRegion.absent() || peer->second.pointerRegion.absent())) {
 			// The absent path contributes no target to the joined pointer.
@@ -88,9 +96,7 @@ void BodyChecker::intersect (Narrowing &facts, const Narrowing &other) {
 		}
 		if (const bool b_shape = it->first.fact == PlaceFact::CurrentShape || it->first.fact == PlaceFact::RetainedShape;
 		    peer == other.end() || (!b_shape && it->second.type != peer->second.type) ||
-		    ((it->first.fact == PlaceFact::ConstrainedValue || it->first.fact == PlaceFact::PointerTarget ||
-		      it->first.fact == PlaceFact::PointerRegion) &&
-		     it->second != peer->second))
+		    ((it->first.fact == PlaceFact::ConstrainedValue || it->first.fact == PlaceFact::PointerRegion) && it->second != peer->second))
 			it = facts.erase(it);
 		else {
 			if (b_shape) it->second.type = commonShape(it->second.type, peer->second.type);
@@ -157,7 +163,7 @@ std::optional<BodyChecker::TypedPlace> BodyChecker::locate (const Expression &ex
 		if (!pointer) return {};
 		const ResolvedType type = pointer->type.nullable() ? pointer->type.element() : pointer->type;
 		if (!type.pointer()) return {};
-		if (const Token *root = knownPointerTarget(pointer->place))
+		if (const Token *root = knownPointerTarget(pointer->place).slot)
 			pointer->place = { .root = root };
 		else
 			++pointer->place.dereferences;
@@ -302,12 +308,11 @@ void BodyChecker::invalidate (const StoragePlace &place, bool descendantsOnly) {
 		return;
 	}
 	const bool b_sharedWrite = !descendantsOnly && sharedPlace(place);
-	const bool replacesField = canReplaceField(place);
 	std::erase_if(fs_flow.narrowed, [&] (const Narrowing::value_type &entry) {
 		const StoragePlace &sp_proof = entry.first;
 		if (sp_proof.fact == PlaceFact::RetainedShape) return false;
 		if (place.covers(sp_proof, descendantsOnly)) return true;
-		if (replacesField && couldBorrowField(sp_proof)) return true;
+		if (replacesBorrowedStorage(place, sp_proof)) return true;
 		return b_sharedWrite && sharedPlace(sp_proof);
 	});
 }

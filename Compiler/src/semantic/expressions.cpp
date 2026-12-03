@@ -256,12 +256,12 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 		if (binding->deferred && *binding->type == ResolvedType(KVoid)) return { .types = {}, .binding = binding->name };
 		ExpressionInfo ei_read{ .types = { *binding->type }, .symbol = nullptr, .binding = binding->name };
 		ei_read.borrow.regions = binding->pointerRegions;
-		if (!binding->deferred && (binding->type->addressableScalar() || binding->type->pointerDepth() || binding->type->borrowableArray() ||
-		                           (binding->type->suffixes.empty() && asStruct(binding->type->declaration))))
+		if (!binding->deferred && (binding->type->addressableScalar() || binding->type->pointerDepth() || binding->type->borrowableGrowableArray() ||
+		                           binding->type->borrowableFixedArray() || (binding->type->suffixes.empty() && asStruct(binding->type->declaration))))
 			ei_read.storage = AddressableStorage{ .type         = *binding->type,
 				                              .region       = binding->storageRegion,
 				                              .writable     = binding->mutableBinding,
-				                              .root         = binding->storageRoot(),
+				                              .target       = { .slot = binding->storageRoot(), .fixedArray = binding->alias.fixedArray },
 				                              .backingLocal = binding->name };
 		narrowRead(ei_read, { .root = binding->storageRoot() });
 		if (b_constraintCandidate && use == NameUse::Value) {
@@ -1302,14 +1302,16 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 			fail(Code::InvalidIndex, node.getSpan(), "Indexing requires an array and an integer index");
 		}
 		ExpressionInfo ei_element = value(array.element(), nullptr, ei_array.receiverFieldPath);
-		if (ei_array.storage && array.borrowableArray()) {
+		const bool     fixedLocal = ei_array.binding && ei_array.storage && ei_array.storage->type.borrowableFixedArray();
+		if (ei_array.storage && (fixedLocal || array.borrowableGrowableArray())) {
 			const AddressableStorage &base = *ei_array.storage;
-			ei_element.storage             = AddressableStorage{ .type         = array.element(),
-				                                             .region       = { .depth = scopes.size() },
-				                                             .writable     = base.writable,
-				                                             .backingLocal = base.backingLocal,
-				                                             .objectField  = base.objectField,
-				                                             .arrayElement = true };
+			ei_element.storage             = AddressableStorage{ .type            = array.element(),
+				                                             .region          = fixedLocal ? base.region : StorageRegion{ .depth = scopes.size() },
+				                                             .writable        = base.writable,
+				                                             .target          = { .fixedArray = fixedLocal ? ei_array.binding : nullptr },
+				                                             .backingLocal    = base.backingLocal,
+				                                             .objectField     = base.objectField,
+				                                             .growableElement = !fixedLocal };
 		}
 		if (!ei_array.arrayShapes.empty() && hasArrayShape(array.element())) ei_element.arrayShapes = { ei_array.arrayShapes.front().element() };
 		ei_element.fallsThrough = ei_array.fallsThrough && opt_index.has_value();
@@ -1338,9 +1340,9 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 			ExpressionInfo result{ .types   = { slot },
 				               .borrow  = { .regions = std::move(operand.borrow.regions) },
 				               .storage = AddressableStorage{
-				                       .type = slot, .region = target, .writable = !type.readOnlyPointer(), .root = operand.borrow.target } };
-			if (operand.borrow.target)
-				narrowRead(result, { .root = operand.borrow.target });
+				                       .type = slot, .region = target, .writable = !type.readOnlyPointer(), .target = operand.borrow.target } };
+			if (operand.borrow.target.slot)
+				narrowRead(result, { .root = operand.borrow.target.slot });
 			else if (const auto place = locate(node))
 				narrowRead(result, place->place);
 			return result;

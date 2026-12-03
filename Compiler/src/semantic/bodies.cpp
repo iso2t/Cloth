@@ -56,7 +56,7 @@ void joinBranchBorrow (PointerBorrow &joined, const PointerBorrow &incoming, Sto
 		fail(Code::PointerLifetime, span, "The branches borrow pointer slots with different lifetimes");
 	// Both addresses survive the branch. Distinct outer targets can still be used within their common scope.
 	if (joined.regions.back() != incoming.regions.back()) joined.regions.back() = scope;
-	if (joined.target != incoming.target) joined.target = nullptr;
+	joined.target = joined.target.commonWith(incoming.target);
 }
 
 std::partial_ordering compareNumbers (const NumericConstant &left, const NumericConstant &right) {
@@ -616,8 +616,15 @@ void BodyChecker::leaveScope () {
 			return found != m_locals.end() && found->second.name == root;
 		};
 		const std::function forget = [&] (Narrowing &facts) {
-			std::erase_if(facts,
-			              [&] (const Narrowing::value_type &entry) { return leaves(entry.first.root) || leaves(entry.second.pointerTarget); });
+			for (auto it = facts.begin(); it != facts.end();) {
+				BorrowTarget &target = it->second.pointerTarget;
+				if (leaves(target.slot)) target.slot = nullptr;
+				if (leaves(it->first.root) || leaves(target.fixedArray) ||
+				    (it->first.fact == PlaceFact::PointerTarget && target == BorrowTarget{}))
+					it = facts.erase(it);
+				else
+					++it;
+			}
 		};
 		forget(fs_flow.narrowed);
 		for (JumpPaths *jp_edges : { &fs_flow.exits.breaks, &fs_flow.exits.continues })
@@ -753,6 +760,8 @@ ExpressionInfo BodyChecker::condition (const IfExpression &node, const ResultTyp
 	if (shapes && !std::ranges::any_of(*shapes, hasArrayShape)) shapes.reset();
 	ExpressionInfo ei_joined{ .types = opt_common.value_or(ResultTypes{}), .arrayShapes = shapes.value_or(ResultTypes{}) };
 	if (ei_joined.types.size() == 1 && ei_joined.types.front().borrowDepth()) {
+		// A branch-local alias may name a cell that outlives the branch. Only the enclosing storage remains visible here.
+		if (borrow.target.slot && !storageBinding(borrow.target.slot)) borrow.target.slot = nullptr;
 		borrow.regions.resize(ei_joined.types.front().borrowDepth());
 		ei_joined.borrow = std::move(borrow);
 	}
@@ -812,7 +821,7 @@ void BodyChecker::assign (const Token &name, const std::optional<ResolvedType> &
 			fs_flow.narrowed.insert_or_assign({ .root = b_local->name, .path = {}, .fact = PlaceFact::RepresentedType },
 			                                  FlowFact{ .type = *represented });
 		if (b_local->type) {
-			writeBorrowedSlot(*b_local->type, place.root);
+			writeBorrowedSlot(*b_local->type, { .slot = place.root });
 			setPresence(place, *b_local->type, value);
 			if (value && source) {
 				receiveShape(*b_local->name, *b_local->type, shapeOf(*source, *value, slot), source->getSpan());
@@ -1020,7 +1029,7 @@ bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr 
 	const auto *indirect = (callTarget || isDereference(*target)) && selected.storage ? &*selected.storage : nullptr;
 	if (indirect && !indirect->writable) fail(Code::ImmutableBinding, target->getSpan(), "Cannot write through a pointer to read-only storage");
 	const std::optional<TypedPlace> tp_target =
-	        indirect && indirect->root ? TypedPlace{ .place = { .root = indirect->root }, .type = indirect->type } : locate(*target);
+	        indirect && indirect->target.slot ? TypedPlace{ .place = { .root = indirect->target.slot }, .type = indirect->type } : locate(*target);
 	const ResolvedType             &rt_storage  = indirect ? indirect->type : tp_target ? tp_target->type : rt;
 	const auto                      finishWrite = [&] (const std::optional<ResolvedType> &value, const PointerBorrow &borrow, bool stable) {
 		if (tp_target)
@@ -1028,7 +1037,7 @@ bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr 
 		else if (!indirect)
 			invalidateShared();
 		if (!indirect) return;
-		writeBorrowedSlot(rt_storage, indirect->root);
+		writeBorrowedSlot(rt_storage, indirect->target);
 		if (tp_target && stable) {
 			setPresence(tp_target->place, rt_storage, value);
 			recordPointerValue(tp_target->place, rt_storage, borrow);
@@ -1133,8 +1142,8 @@ bool BodyChecker::checkStatement (const Statement &node) {
 		bound.constrained = !s->options.empty();
 		if (alias && ei_value.storage) {
 			bound.storageRegion  = ei_value.storage->region;
-			bound.aliasRoot      = ei_value.storage->root;
-			bound.unknownStorage = !bound.aliasRoot;
+			bound.alias          = ei_value.storage->target;
+			bound.unknownStorage = !bound.alias.slot;
 			if (record && annotation &&
 			    ((annotation->nullable() ? annotation->element() : *annotation).classReference() || annotation->pointerDepth()))
 				bf_facts.aliasedAddressSlots.insert(&s->name);

@@ -130,7 +130,7 @@ BodyChecker::SourceFlow BodyChecker::collectWrites (const std::vector<StatementP
 		if (const std::optional<TypedPlace> tp_target = locate(target)) {
 			writes.places.insert(tp_target->place);
 			if (tp_target->place.path.empty())
-				collectBorrowWrite(writes, tp_target->type, tp_target->place.dereferences ? nullptr : tp_target->place.root);
+				collectBorrowWrite(writes, tp_target->type, { .slot = tp_target->place.dereferences ? nullptr : tp_target->place.root });
 		}
 	};
 	SourceFlow sf_result;

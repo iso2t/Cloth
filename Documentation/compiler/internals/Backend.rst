@@ -343,11 +343,17 @@ Cloth pointers and reference parameters occupy one target word. Standalone
 programs use raw addresses when their borrows need no runtime checks.
 Otherwise the word points to a function-local record containing the slot
 address. Programs that borrow object fields also carry the owner handle
-and permission to access a field during destruction. Array element borrows carry
-the buffer's integer address and borrow generation. The runtime retires
-that generation when a structural change invalidates the cells. Checking
+and permission to access a field during destruction. Growable array
+element borrows carry the buffer's integer address and borrow generation.
+The runtime retires that generation when a structural change invalidates
+the cells. Checking
 the recorded pair before access also detects reuse of the same allocation
-address. A named native library and its consumers always use the full
+address. A fixed-size local array keeps its cells in place. When a
+record is required, a computed index selects a record for that cell so
+successive loop iterations can retain pointers to different cells. See
+the `fixed-array borrow test <../../../Tests/Compiler/Driver/fixed-array-borrows.test>`_.
+
+A named native library and its consumers always use the full
 record, including the pointer to a numeric binding's range. Returning
 or forwarding a caller's pointer passes the original record. Its storage
 lives in the frame that captured the address. See the `storage borrow test

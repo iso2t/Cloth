@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using reference_results_api: bump, slot;
+
+typedef<class> Marker { pub Marker(int tag) : () {} }
+
+fn<int> next(int& calls) { calls++; return 1; }
+fn<int> read(final int& value) = value;
+fn<int> peek(const int* value) = *value;
+fn touchCopy(int[2] copy) { bump(copy[0]); }
+
+fn<bool> replaceHandle() {
+    Marker old := Marker::new(1);
+    Marker other := Marker::new(2);
+    Marker[1] items = [old];
+    Marker[1] copy := items;
+    Marker& cell = items[0];
+    items = [other];
+    if (!(cell === other) || !(copy[0] === old)) return false;
+    cell = old;
+    return items[0] === old;
+}
+
+fn<int> replace() {
+    int[2] items = [1, 2];
+    int& first = items[0];
+    int[2] copy = items;
+    items = [40, 0];
+    first += 2;
+    if (copy[0] != 1) return 1;
+    return items[0];
+}
+
+pub fn<int> main(string[] args) {
+    int[2] items = [40, 2];
+    if (args::size != 0) {
+        if (args[0] == "past-end") return peek(&items[2]);
+        if (args[0] == "negative") return read(items[-1]);
+        if (args[0] == "empty") { int[0] empty = []; return read(empty[0]); }
+    }
+
+    int* saved = &items[1];
+    for (int i <- 0..2) {
+        int* current = &slot(items[i]);
+        if (i == 0) saved = current;
+    }
+    bump(items[0]);
+    touchCopy(items);
+    if (*saved != 41) return 2;
+
+    int calls = 0;
+    int* p = &items[next(calls)];
+    slot(items[next(calls)]) += 2;
+    if (calls != 2 || *p != 4) return 3;
+    int[2] frozen := items;
+    int& view := frozen[1];
+    items = [10, 20];
+    if (*p != 20 || *saved != 10 || view != 4 || peek(&frozen[0]) != 41 || read(frozen[1]) != 4) return 4;
+
+    int?[2] optional = [1, null];
+    int?& cell = optional[0];
+    if (cell == null) return 5;
+    optional = [null, 2];
+    if (cell != null) return 6;
+    cell = 42;
+    if (optional[0] != 42) return 7;
+    if (!replaceHandle()) return 8;
+    return replace();
+}

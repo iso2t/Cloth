@@ -354,7 +354,7 @@ struct BodyChecker::Match {
 		if (const auto source = signature.borrowResultArgument(placement.destinations)) result = borrows[*source];
 		const std::size_t depth = signature.returns.front().borrowDepth();
 		// Following an intermediate slot preserves its lifetime contract, but the callee may have redirected it.
-		if (result.regions.size() != depth) result.target = nullptr;
+		if (result.regions.size() != depth) result.target = {};
 		result.regions.resize(depth);
 		return result;
 	}
@@ -741,11 +741,12 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 	if (std::ranges::any_of(results, &ResolvedType::borrowDepth)) {
 		resultBorrow = best.returnedBorrow(analyzer.borrowResultContract(*best.contract, span), borrows);
 		// A returned reference argument can expose a named slot even when its caller never wrote an explicit address-of.
-		if (resultBorrow.target) analyzer.borrowedLocals.insert(resultBorrow.target);
+		if (resultBorrow.target.slot) analyzer.borrowedLocals.insert(resultBorrow.target.slot);
+		if (resultBorrow.target.fixedArray) analyzer.borrowedLocals.insert(resultBorrow.target.fixedArray);
 		if (results.front().reference()) {
 			results.front() = results.front().element();
 			storage         = AddressableStorage{
-				.type = results.front(), .region = resultBorrow.regions.back(), .writable = true, .root = resultBorrow.target
+				.type = results.front(), .region = resultBorrow.regions.back(), .writable = true, .target = resultBorrow.target
 			};
 			resultBorrow = {};
 		}

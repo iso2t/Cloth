@@ -232,7 +232,8 @@ class FunctionLowering {
 	LLVMValueRef snapshot (const cloth::ResolvedType &type, LLVMValueRef value);
 	LLVMValueRef adoptResults (LLVMValueRef value, ResultView types);
 	LLVMValueRef tryArrayAddress (const cloth::Expression &array, AddressUse use, ObjectAccess *owner = nullptr, ReloadPointer *reload = nullptr);
-	LLVMValueRef tryIndexAddress (const cloth::IndexExpression &index, AddressUse use, ObjectAccess *owner = nullptr, ReloadPointer *reload = nullptr);
+	LLVMValueRef tryIndexAddress (const cloth::IndexExpression &index, AddressUse use, ObjectAccess *owner = nullptr, ReloadPointer *reload = nullptr,
+	                              LLVMValueRef *borrowRecord = nullptr);
 	LLVMValueRef objectData (ObjectAccess access) const;
 	LoweredValue objectField (const cloth::Symbol &field, const ObjectAccess &access, const cloth::ResolvedType *receiver = nullptr) const;
 	void         validateWrite (const ObjectAccess &owner) const;
@@ -292,6 +293,7 @@ class FunctionLowering {
 	std::optional<LoweredValue>                                      lv_self;
 	std::unordered_map<const cloth::GuardedReceiver *, LoweredValue> m_guardedPlaces;
 	std::unordered_map<const cloth::Token *, LoweredValue>           m_locals;
+	std::unordered_map<LLVMValueRef, LLVMValueRef>                   m_fixedArrayBorrowRecords;
 	std::unordered_map<const cloth::GuardedReceiver *, LLVMValueRef> m_guardedPayloads;
 	std::unordered_map<const cloth::LoopTarget *, LoopBlocks>        m_loopBlocks;
 };

@@ -157,11 +157,15 @@ bool ResolvedType::addressableScalar () const {
 	return !parameter && (integer() || floating() || *this == ResolvedType(KBoolean) || *this == ResolvedType(KCharacter) || classReference());
 }
 
-bool ResolvedType::borrowableArray () const {
-	if (nullable()) return element().borrowableArray();
+bool ResolvedType::borrowableGrowableArray () const {
+	if (nullable()) return element().borrowableGrowableArray();
 	if (!array() || arrayExtent()) return false;
 	const ResolvedType cell = element();
 	return cell.addressableScalar() || (cell.suffixes.empty() && semantic::asStruct(cell.declaration));
+}
+
+bool ResolvedType::borrowableFixedArray () const {
+	return arrayExtent().has_value() && element().addressableScalar();
 }
 
 bool ResolvedType::byteBuffer () const {
@@ -305,7 +309,7 @@ std::vector<StorageRegion> ExpressionInfo::slotRegions () const {
 
 PointerBorrow AddressableStorage::addressBorrow (std::vector<StorageRegion> slotRegions) const {
 	slotRegions.push_back(region);
-	return { .regions = std::move(slotRegions), .target = root };
+	return { .regions = std::move(slotRegions), .target = target };
 }
 
 std::optional<std::size_t> DeclarationInfo::borrowResultArgument (std::span<const std::size_t> parameterForArgument) const {

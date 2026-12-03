@@ -64,8 +64,8 @@ TEST (SemanticStorageReferences, ReadOnlyReferencesRequireExactEagerStorage) {
 	const std::string read = "fn<int> read(final int& n) = n; ";
 	EXPECT_NO_THROW(checkSource(read + "fn<int> relay(final int& n) { int& view := n; return read(view); } "
 	                                   "fn<int> run(final int n, opt<int> v ?: read(n)) = v;"));
-	for (const char *body : { "read(1 + 2);", "int<12> n := 2; read(n);", "int n = { return 2; }; read(n);", "int? n = 2; if (n != null) read(n);",
-	                          "int[2] a = [1, 2]; read(a[0]);", "int& r := 3;" }) {
+	for (const char *body :
+	     { "read(1 + 2);", "int<12> n := 2; read(n);", "int n = { return 2; }; read(n);", "int? n = 2; if (n != null) read(n);", "int& r := 3;" }) {
 		SCOPED_TRACE(body);
 		expectError(read + "fn run() { " + body + " }", Code::InvalidStorageReference);
 	}
@@ -511,6 +511,55 @@ TEST (SemanticStorageReferences, BorrowsStoredGrowableArrayElements) {
 	expectError("typedef<class> Bucket(pub def<int[]> a); fn<int> bad(Bucket b) { def p = &b.a[0]; b::delete; return *p; }", Code::DeletedClassAccess);
 	expectError(prelude + "fn bad(int[] a) { int*? saved = null; if (true) { saved = &a[0]; } }", Code::PointerLifetime);
 	expectError(prelude + "fn<int> bad(int?[] a) { int?& n = a[0]; if (n != null) { a[0] = null; return n + 1; } return 0; }", Code::NullablePayloadAccess);
+}
+
+TEST (SemanticStorageReferences, BorrowsScalarCellsOfEagerFixedArrayLocals) {
+	const std::string prelude = "fn bump(int& n) { n++; } fn<int> read(final int& n) = n; ";
+	EXPECT_NO_THROW(checkSource(prelude + "fn<int> run(int[2] items, final int[2] frozen) { bump(items[1]); int& r := frozen[0]; "
+	                                      "const int* p = &frozen[1]; return read(frozen[0]) + r + *p; }"));
+	for (const char *body : { "int[2] a := [1, 2]; bump(a[0]);", "int[2] a := [1, 2]; int& r = a[0];", "int[2]? a = [1, 2]; if (a != null) read(a[0]);",
+	                          "int[2] a = { return [1, 2]; }; read(a[0]);", "int[1][2] a = [[1, 2]]; read(a[0][0]);", "read([1, 2][0]);" }) {
+		SCOPED_TRACE(body);
+		expectError(prelude + "fn bad() { " + body + " }", Code::InvalidStorageReference);
+	}
+	const std::string fields = "typedef<struct> Row { pub int n; } typedef<class> Box(pub def<int[2]> a) { pub operator [](int i) -> int[2] = a; } ";
+	for (const char *cell : { "box.a[0]", "box[0][0]", "rows[0].n", "copy()[0]" }) {
+		SCOPED_TRACE(cell);
+		expectError(prelude + fields + "fn<int[2]> copy() = [1, 2]; fn bad(Box box, Row[2] rows) { read(" + cell + "); }",
+		            Code::InvalidStorageReference);
+	}
+	expectError("fn bad() { int[1] a := [1]; def p = &a[0]; *p = 2; }", Code::ImmutableBinding);
+}
+
+TEST (SemanticStorageReferences, FixedCellsLiveAsLongAsTheirArray) {
+	EXPECT_NO_THROW(checkSource("fn<int> run(bool pick, int[2] a) { int* p = &a[0]; if (pick) p = &a[1]; return *p; }"));
+	expectError("fn bad(bool flag) { int*? p = null; if (flag) { int[1] a = [1]; p = &a[0]; } }", Code::PointerLifetime);
+	expectError("fn<int*> bad(int[1] copy) = &copy[0];", Code::PointerLifetime);
+	expectError("fn<int&> bad() { int[1] a = [1]; return a[0]; }", Code::PointerLifetime);
+}
+
+TEST (SemanticStorageReferences, ReplacingFixedCellsInvalidatesTheirNullableBorrows) {
+	const std::string start = "fn clear(int?& value) { value = null; } fn<int> run(int?[2] a, bool repeat) { int?[2] copy = a; ";
+	for (const char *read : { "r", "*p" }) {
+		const std::string check = start + "int?& r = a[0]; def p := &a[0]; if (" + read + " != null) { ";
+		for (const char *write : { "a = [null, 2];", "a[0] = null;", "clear(a[0]);", "void later := { a = [null, 2]; }; later;" }) {
+			SCOPED_TRACE(std::string(read) + " after " + write);
+			expectError(check + write + " return " + read + " + 1; } return 0; }", Code::NullablePayloadAccess);
+		}
+		EXPECT_NO_THROW(checkSource(check + "copy = [null, 2]; copy[0] = null; clear(copy[0]); return " + read + " + 1; } return 0; }"));
+		expectError(check + "while (repeat) { int use = " + read + " + 1; a = [null, 2]; } } return 0; }", Code::NullablePayloadAccess);
+	}
+	EXPECT_NO_THROW(checkSource("fn<int> run(int?& n, int?[2] a) { int?& cell = a[0]; if (n != null) { a = [null, 2]; return n + 1; } return 0; }"));
+	EXPECT_NO_THROW(checkSource(start + "def p = &a[0]; if (repeat) { int?& r = a[1]; p = &r; } "
+	                                    "if (*p != null) { copy = [null, 2]; return *p + 1; } return 0; }"));
+	expectError(start + "def p = if (repeat) &a[0] else &copy[0]; if (*p != null) { a = [null, 2]; return *p + 1; } return 0; }",
+	            Code::NullablePayloadAccess);
+	expectError(start + "def p = if (true) { int?& r = a[0]; &r; } else &a[0]; "
+	                    "if (*p != null) { a = [null, 2]; return *p + 1; } return 0; }",
+	            Code::NullablePayloadAccess);
+	expectError(start + "int?& r = a[0]; def p = &copy[0]; void later := { *p = null; }; p = &a[0]; "
+	                    "if (r != null) { later; return r + 1; } return 0; }",
+	            Code::NullablePayloadAccess);
 }
 
 TEST (SemanticStorageReferences, UsesTheTargetPointerWidthAtEachLevel) {
