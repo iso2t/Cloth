@@ -107,12 +107,7 @@ void FunctionLowering::receive (const cloth::Statement &statement, const std::ve
 			bindLocal(named->token, type, ir_result, *mutableBinding);
 			continue;
 		}
-		guardBindingConstraint(named->token, ir_result);
-		validateWrite(lv_target->owner);
-		if (growable::ownsBuffer(type))
-			assignArray(lv_target->operand, type, ir_result, lv_target->witness);
-		else
-			mf_functions.valueTypes.storeLocal(ir_builder, type, lv_target->operand, ir_result, lv_target->place, lv_target->witness);
+		storeValue(*lv_target, ir_result, &named->token);
 	}
 }
 

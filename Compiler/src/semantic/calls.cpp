@@ -675,7 +675,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 	if (matches.empty()) {
 		if (sym_privateConversion) analyzer.requireAccess(*sym_privateConversion, context, span);
 		if (rejectedReference) {
-			const char *requirement = referenceParameter->isMutable() ? "A writable reference requires writable, unconstrained storage matching " :
+			const char *requirement = referenceParameter->isMutable() ? "A writable reference requires writable storage matching " :
 			                                                            "A read-only reference requires addressable storage matching ";
 			fail(Code::InvalidStorageReference, arguments[*rejectedReference].getSpan(), requirement + referenceParameter->type.getSpelling(),
 			     &referenceParameter->name);

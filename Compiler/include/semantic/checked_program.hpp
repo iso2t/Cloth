@@ -589,11 +589,12 @@ struct CheckedProgram : BodyFacts {
 	const ProgramKind           kind;
 	const bool                  recordExternInterfaces;
 	// The numeric interface from the standard library, distinguished from user declarations named Number.
-	const Symbol *numberInterface       = nullptr;
-	const Symbol *numberConstraintState = nullptr;
-	const Symbol *entryPoint            = nullptr;
-	bool          borrowsObjectFields   = false;
-	bool          borrowsArrayElements  = false;
+	const Symbol *numberInterface          = nullptr;
+	const Symbol *numberConstraintState    = nullptr;
+	const Symbol *entryPoint               = nullptr;
+	bool          borrowsObjectFields      = false;
+	bool          borrowsArrayElements     = false;
+	bool          borrowsConstrainedLocals = false;
 	// Named library entry units share an ABI identity with their separately compiled consumers.
 	std::map<std::size_t, std::string> nativeModules;
 	// C declarations owned by this compilation, including files with just a preamble.

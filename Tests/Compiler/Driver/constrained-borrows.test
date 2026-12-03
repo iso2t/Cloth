@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: x86 && (linux || win32)
+
+# DEFINE: %{caller} = %cloth --kind executable --src "%S/Inputs/storage_refs/constrained_borrows.co"
+# DEFINE: %{api} = %S/Inputs/storage_refs/constrained_borrows_api.co
+# DEFINE: %{provider} = %cloth --kind library --module-name constrained_borrows_api --src "%{api}"
+# DEFINE: %{violation} = Cloth runtime error: binding constraint violated
+# RUN: %{caller} --emit-object "%t.source.o"
+# RUN: %cc "%t.source.o" %runtime -o "%t.source.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.source.exe"
+# DEFINE: %{source_fail} = %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.source.exe"
+# RUN: %{source_fail} reset
+# RUN: %{source_fail} reference-compound
+# RUN: %{source_fail} reference-step
+# RUN: %{source_fail} pointer-compound
+# RUN: %{source_fail} pointer-step
+# RUN: %{source_fail} returned
+# RUN: %{source_fail} chain
+# RUN: %{source_fail} group-first
+# RUN: %{source_fail} group-last
+# RUN: %{source_fail} direct-after-call
+# RUN: %{source_fail} direct-after-join
+# RUN: %{source_fail} direct-after-deferred
+# RUN: %{source_fail} loop
+# RUN: %{source_fail} captured
+# RUN: %{source_fail} wide
+# RUN: %{source_fail} nan
+
+# The provider has no constrained declaration of its own. Its exports and interface identify the record layout.
+# RUN: %{provider} --emit llvm-ir -o "%t.api.ll"
+# RUN: %filecheck "%s" --input-file "%t.api.ll"
+# CHECK: @cloth.interfaces = {{.*}}_736574_borrow2_696e74_w32_26_r
+# CHECK: define void @cloth_v1_{{[0-9a-f]+}}_736574_borrow2_696e74_w32_26_r(ptr
+# RUN: %{provider} --emit-object "%t.api.o"
+# RUN: %{caller} --extern "constrained_borrows_api=%{api}" --emit-object "%t.caller.o"
+# RUN: %cc "%t.caller.o" "%t.api.o" %runtime -o "%t.native.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.native.exe"
+# DEFINE: %{native_fail} = %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.native.exe"
+# RUN: %{native_fail} reset
+# RUN: %{native_fail} pointer-compound
+# RUN: %{native_fail} returned
+# RUN: %{native_fail} chain
+# RUN: %{native_fail} group-first
+# RUN: %{native_fail} group-last
+# RUN: %{native_fail} wide
+# RUN: %{native_fail} nan

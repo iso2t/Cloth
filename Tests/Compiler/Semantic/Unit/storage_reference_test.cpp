@@ -17,14 +17,27 @@ using Code = cde::DiagnosticCode;
 TEST (SemanticStorageReferences, RequiresExactWritableStorage) {
 	const std::string bump = "fn bump(int& n) { n++; } ";
 	for (const char *body : { "bump(1 + 2);", "int n := 2; bump(n);", "int<12> n = 2; bump(n);", "int n = { return 2; }; bump(n);",
-	                          "int n { .constraint = 0..3 } = 2; bump(n);", "int? n = 2; bump(n);", "int n = 2; def v = *n;", "int n := 2; int& r = n;",
-	                          "int n { .constraint = 0..3 } = 2; def p = &n; bump(*p);" })
+	                          "int n { .constraint = 0..3 } := 2; bump(n);", "int? n = 2; bump(n);", "int n = 2; def v = *n;", "int n := 2; int& r = n;",
+	                          "int n { .constraint = 0..3 } := 2; def p = &n; bump(*p);" })
 		expectError(bump + "fn run() { " + body + " }", Code::InvalidStorageReference);
 	expectError(bump + "fn run() { def f = bump; }", Code::FunctionValue);
-	expectError("fn reset(int& n) { n = 9; n = 1; } fn run() { int n { .constraint = 0..3 } = 1; reset(n); }", Code::InvalidStorageReference);
+	EXPECT_NO_THROW(checkSource("fn reset(int& n) { n = 9; n = 1; } fn run() { int n { .constraint = 0..3 } = 1; reset(n); }"));
 	expectError("fn run() { int n = 1; int copy, int& alias = n, n; }", Code::InvalidStorageReference);
 	expectError("fn run() { for (int& n <- [1, 2]) {} }", Code::InvalidStorageReference);
 	expectError("fn run() { int n = 2; def p := &n; p = &n; }", Code::ImmutableBinding);
+}
+
+TEST (SemanticStorageReferences, WritesThroughBorrowsInvalidateNumericProofs) {
+	const std::string functions = "fn set(int& n) { n = 2; } fn put(int* p) { *p = 2; } fn<int*> address(int& n) = &n; ";
+	const std::string start     = functions + "fn run(bool flag) { int n { .constraint = 0..3 } = 1; int other = 1; ";
+	for (const char *write : { "set(n);", "def p := &n; put(p);", "int& r = n; r++;", "*address(n) = 2;", "def p = &other; if (flag) p = &n; *p = 2;",
+	                           "void later := { set(n); }; later;" }) {
+		SCOPED_TRACE(write);
+		EXPECT_EQ(checkSource(start + write + " n++; }").constraintChecks.size(), 1u);
+	}
+	EXPECT_TRUE(checkSource(start + "def p := &n; set(other); n++; }").constraintChecks.empty());
+	const std::string read = "fn read(final int& n) {} fn peek(const int* p) {} ";
+	expectError(read + "fn run() { int n { .constraint = 0..3 } = 2; read(n); peek(&n); n++; }", Code::BindingConstraintViolation);
 }
 
 TEST (SemanticStorageReferences, ShowsBothExactOverloads) {

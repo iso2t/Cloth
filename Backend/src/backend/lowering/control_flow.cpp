@@ -174,7 +174,7 @@ void FunctionLowering::yieldResults (const ResultExit &exit, std::span<LLVMValue
 	if (exit.phi) LLVMAddIncoming(exit.phi, &ir_result, &bb_from, 1);
 }
 
-LLVMValueRef FunctionLowering::lowerDeferred (const cloth::DeferredBinding &binding, const cloth::ResolvedType &view) {
+LLVMValueRef FunctionLowering::lowerDeferred (const cloth::DeferredBinding &binding, const cloth::ResolvedType *view) {
 	const cloth::FunctionBlockExpression &block    = *binding.block;
 	const ResultView                      types    = bf_body.expressions.at(&block).types;
 	ResultExit                            exit     = makeResultExit(types, appendBlock("deferred.end"));
@@ -182,10 +182,12 @@ LLVMValueRef FunctionLowering::lowerDeferred (const cloth::DeferredBinding &bind
 	re_deferred                                    = &exit;
 	lowerStatements(std::get<cloth::BlockBody>(block.declaration.body.value).statements);
 	re_deferred = re_outer;
+	if (types.empty() && !LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(ir_builder))) LLVMBuildBr(ir_builder, exit.block);
 	LLVMPositionBuilderAtEnd(ir_builder, exit.block);
+	if (types.empty()) return nullptr;
 	const LLVMValueRef         ir_result = selectResult(ir_builder, exit.phi, types.size(), binding.resultIndex);
 	const cloth::ResolvedType &type      = types[binding.resultIndex];
-	return type.nullable() && !view.nullable() ? nullable::payload(ir_builder, ir_result) : ir_result;
+	return type.nullable() && view && !view->nullable() ? nullable::payload(ir_builder, ir_result) : ir_result;
 }
 
 void FunctionLowering::lowerReturn (const cloth::Expression *expression) {

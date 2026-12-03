@@ -253,7 +253,7 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 		                           (binding->type->suffixes.empty() && asStruct(binding->type->declaration))))
 			ei_read.storage = AddressableStorage{ .type         = *binding->type,
 				                              .region       = binding->storageRegion,
-				                              .writable     = binding->mutableBinding && !binding->constrained,
+				                              .writable     = binding->mutableBinding,
 				                              .root         = binding->storageRoot(),
 				                              .backingLocal = binding->name };
 		narrowRead(ei_read, { .root = binding->storageRoot() });

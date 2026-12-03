@@ -15,6 +15,7 @@
 #include <backend/scalar_lowering.hpp>
 #include <backend/value_types.hpp>
 
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <ranges>
@@ -56,6 +57,31 @@ LLVMTypeRef arrayBorrowType (LLVMModuleRef module) {
 	LLVMTypeRef          fields[] = { LLVMIntPtrTypeInContext(context, LLVMGetModuleDataLayout(module)), LLVMInt64TypeInContext(context) };
 	return LLVMStructTypeInContext(context, fields, 2, false);
 }
+
+RangeValue constraintRange (const cloth::BindingConstraint &constraint, LLVMTypeRef type) {
+	return { .start     = scalarConstant(type, constraint.lower),
+		 .end       = scalarConstant(type, constraint.upper),
+		 .inclusive = LLVMConstInt(LLVMInt1TypeInContext(LLVMGetTypeContext(type)), constraint.upperInclusive, false) };
+}
+}
+
+StorageBorrowLayout::StorageBorrowLayout (const cloth::CheckedProgram &program, LLVMModuleRef module) :
+        object(program.borrowsObjectFields || !program.nativeModules.empty()) {
+	// A separately compiled caller and provider must agree even if only one uses a particular kind of borrow.
+	const bool                 native  = !program.nativeModules.empty();
+	const LLVMContextRef       context = LLVMGetModuleContext(module);
+	const LLVMTypeRef          pointer = LLVMPointerTypeInContext(context, 0);
+	std::array<LLVMTypeRef, 3> fields{ object ? structReceiverType(context) : pointer };
+	unsigned                   count = 1;
+	if (program.borrowsArrayElements || native) {
+		arrayField         = count++;
+		fields[arrayField] = arrayBorrowType(module);
+	}
+	if (program.borrowsConstrainedLocals || native) {
+		constraintField         = count++;
+		fields[constraintField] = pointer;
+	}
+	if (object || count > 1) type = LLVMStructTypeInContext(context, fields.data(), count, false);
 }
 
 const LoweredValue *FunctionLowering::findLocal (const cloth::Token *declaration) const {
@@ -387,13 +413,18 @@ LLVMValueRef FunctionLowering::storageAddress (const cloth::Expression &source) 
 			checkOwner(slot.owner);
 			return slot.borrow;
 		}
-		if (!mf_functions.checkObjectBorrows && !mf_functions.checkArrayBorrows) return slot.operand;
-		LLVMValueRef descriptor = packStructReceiver(slot.operand, slot.owner);
-		if (mf_functions.checkArrayBorrows) {
-			const LLVMValueRef fields[] = { descriptor,
-				                        slot.owner.arrayBorrow ? slot.owner.arrayBorrow : LLVMConstNull(arrayBorrowType(mf_functions.module)) };
-			descriptor                  = packResults(ir_builder, fields);
-		}
+		const StorageBorrowLayout &layout = mf_functions.borrows;
+		if (!layout.type) return slot.operand;
+		const LLVMValueRef base        = layout.object ? packStructReceiver(slot.operand, slot.owner) : slot.operand;
+		LLVMValueRef       descriptor  = LLVMBuildInsertValue(ir_builder, LLVMGetUndef(layout.type), base, 0, "");
+		const auto         insertGuard = [&] (unsigned field, LLVMValueRef guard) {
+			if (field) {
+				if (!guard) guard = LLVMConstNull(LLVMStructGetTypeAtIndex(layout.type, field));
+				descriptor = LLVMBuildInsertValue(ir_builder, descriptor, guard, field, "");
+			}
+		};
+		insertGuard(layout.arrayField, slot.owner.arrayBorrow);
+		insertGuard(layout.constraintField, slot.constraint);
 		return storeInEntrySlot(descriptor);
 	};
 	if (dynamic_cast<const cloth::UnaryExpression *>(&source)) {
@@ -416,25 +447,19 @@ LLVMValueRef FunctionLowering::storageAddress (const cloth::Expression &source) 
 
 LoweredValue FunctionLowering::borrowedSlot (LLVMValueRef borrow, const cloth::ResolvedType &type, bool writable) const {
 	LoweredValue slot{ .operand = borrow, .type = type, .storage = writable ? ValueStorage::MutableSlot : ValueStorage::ReadOnlySlot, .borrow = borrow };
-	if (mf_functions.checkObjectBorrows || mf_functions.checkArrayBorrows) {
-		const LLVMModuleRef  module     = mf_functions.module;
-		const LLVMContextRef context    = LLVMGetModuleContext(module);
-		LLVMTypeRef          recordType = structReceiverType(context);
-		if (mf_functions.checkArrayBorrows) {
-			LLVMTypeRef fields[] = { recordType, arrayBorrowType(module) };
-			recordType           = LLVMStructTypeInContext(context, fields, 2, false);
-		}
-		LLVMValueRef descriptor = LLVMBuildLoad2(ir_builder, recordType, borrow, "");
-		if (mf_functions.checkArrayBorrows) {
-			slot.owner.arrayBorrow = LLVMBuildExtractValue(ir_builder, descriptor, 1, "");
-			descriptor             = LLVMBuildExtractValue(ir_builder, descriptor, 0, "");
-		}
-		slot.operand                  = LLVMBuildExtractValue(ir_builder, descriptor, 0, "");
-		if (mf_functions.checkObjectBorrows) {
-			slot.owner.handle     = LLVMBuildExtractValue(ir_builder, descriptor, 1, "");
-			slot.owner.permission = LLVMBuildExtractValue(ir_builder, descriptor, 2, "");
-		}
+	const StorageBorrowLayout &layout = mf_functions.borrows;
+	if (!layout.type) return slot;
+	const LLVMValueRef descriptor = LLVMBuildLoad2(ir_builder, layout.type, borrow, "");
+	const LLVMValueRef base       = LLVMBuildExtractValue(ir_builder, descriptor, 0, "");
+	slot.operand                  = base;
+	if (layout.object) {
+		slot.operand          = LLVMBuildExtractValue(ir_builder, base, 0, "");
+		slot.owner.handle     = LLVMBuildExtractValue(ir_builder, base, 1, "");
+		slot.owner.permission = LLVMBuildExtractValue(ir_builder, base, 2, "");
 	}
+	if (layout.arrayField) slot.owner.arrayBorrow = LLVMBuildExtractValue(ir_builder, descriptor, layout.arrayField, "");
+	if (layout.constraintField && writable && (type.integer() || type.floating()))
+		slot.constraint = LLVMBuildExtractValue(ir_builder, descriptor, layout.constraintField, "");
 	return slot;
 }
 
@@ -493,10 +518,22 @@ const LoweredValue &FunctionLowering::bindLocal (const cloth::Token &name, const
 		                       mf_functions.valueTypes.ownsBuffers(type);
 		vs_storage = needsSlot ? ValueStorage::ReadOnlySlot : ValueStorage::Direct;
 	}
+	LLVMValueRef bounds = nullptr;
+	if (isMutable && mf_functions.borrows.constraintField && bf_body.referencedLocals.contains(&name)) {
+		const auto constraint = bf_body.bindingConstraints.find(&name);
+		if (constraint != bf_body.bindingConstraints.end()) {
+			const LLVMValueRef range = constraintRange(constraint->second, LLVMTypeOf(value)).pack(ir_builder);
+			bounds                   = LLVMAddGlobal(mf_functions.module, LLVMTypeOf(range), "cloth.binding.range");
+			LLVMSetInitializer(bounds, range);
+			LLVMSetLinkage(bounds, LLVMPrivateLinkage);
+			LLVMSetGlobalConstant(bounds, true);
+			LLVMSetUnnamedAddress(bounds, LLVMGlobalUnnamedAddr);
+		}
+	}
 	if (vs_storage != ValueStorage::Direct) value = localSlot(type, value, ArrayLifetimes::Kind::Local);
 	// A deferred block can bind the same declaration at several read sites.
 	m_locals.erase(&name);
-	return m_locals.emplace(&name, LoweredValue{ .operand = value, .type = type, .storage = vs_storage }).first->second;
+	return m_locals.emplace(&name, LoweredValue{ .operand = value, .type = type, .storage = vs_storage, .constraint = bounds }).first->second;
 }
 
 void FunctionLowering::lowerBinding (const cloth::BindingDeclaration &binding) {
@@ -527,10 +564,10 @@ void FunctionLowering::guardBindingConstraint (const cloth::Token &write, LLVMVa
 	if (it_check == bf_body.constraintChecks.end()) return;
 	const cloth::BindingConstraint &constraint = bf_body.bindingConstraints.at(it_check->second);
 	const cloth::ResolvedType      &type       = bf_body.localTypes.at(it_check->second);
-	const LLVMTypeRef               ty_value   = LLVMTypeOf(value);
-	const RangeValue                range{ .start     = scalarConstant(ty_value, constraint.lower),
-		                               .end       = scalarConstant(ty_value, constraint.upper),
-		                               .inclusive = bl_builtins.number(1, constraint.upperInclusive) };
+	guardConstraintRange(constraintRange(constraint, LLVMTypeOf(value)), value, type);
+}
+
+void FunctionLowering::guardConstraintRange (const RangeValue &range, LLVMValueRef value, const cloth::ResolvedType &type) {
 	bl_builtins.guard(LLVMBuildNot(ir_builder, rangeContains(range, value, type), ""), "binding constraint violated");
 }
 
@@ -799,28 +836,34 @@ void FunctionLowering::lowerFieldWrite (const cloth::FieldWriteStatement &write)
 }
 
 void FunctionLowering::storeExpression (const LoweredValue &target, const cloth::Expression &value, const cloth::Token *write) {
-	if (const LLVMValueRef ir_value = lowerAs(value, target.type)) {
-		validateWrite(target.owner);
-		if (write) guardBindingConstraint(*write, ir_value);
-		const SlotAddress address = target.address();
-		if (growable::ownsBuffer(target.type))
-			assignArray(address.operand, target.type, ir_value, address.witness);
-		else
-			mf_functions.valueTypes.storeLocal(ir_builder, target.type, address.operand, ir_value, target.place, address.witness);
+	if (const LLVMValueRef ir_value = lowerAs(value, target.type)) storeValue(target, ir_value, write);
+}
+
+void FunctionLowering::storeValue (const LoweredValue &target, LLVMValueRef value, const cloth::Token *write) {
+	validateWrite(target.owner);
+	if (write) guardBindingConstraint(*write, value);
+	if (target.borrow && target.constraint) {
+		const LLVMBasicBlockRef check = appendBlock("constraint.check"), store = appendBlock("constraint.store");
+		LLVMBuildCondBr(ir_builder, LLVMBuildIsNotNull(ir_builder, target.constraint, ""), check, store);
+		LLVMPositionBuilderAtEnd(ir_builder, check);
+		const LLVMValueRef range = LLVMBuildLoad2(ir_builder, RangeValue::type(LLVMTypeOf(value)), target.constraint, "");
+		guardConstraintRange(RangeValue::unpack(ir_builder, range), value, target.type);
+		LLVMBuildBr(ir_builder, store);
+		LLVMPositionBuilderAtEnd(ir_builder, store);
 	}
+	const SlotAddress address = target.address();
+	if (growable::ownsBuffer(target.type))
+		assignArray(address.operand, target.type, value, address.witness);
+	else
+		mf_functions.valueTypes.storeLocal(ir_builder, target.type, address.operand, value, target.place, address.witness);
 }
 
 void FunctionLowering::storeCompound (const LoweredValue &target, const cloth::BinaryExpression &compound) {
 	// Capture the element or field before the right operand can change the target.
 	const cloth::ExpressionFacts &ef_facts = bf_body.expressions;
 	const LLVMValueRef            ir_old   = readValue(target, ef_facts.at(compound.left.get()).types.front());
-	if (const LLVMValueRef ir_new = lowerBinary(compound, ir_old)) {
-		validateWrite(target.owner);
-		const SlotAddress address = target.address();
-		mf_functions.valueTypes.storeLocal(ir_builder, target.type, address.operand,
-		                                   convertValue(ir_new, ef_facts.at(&compound).types.front(), target.type, compound), target.place,
-		                                   address.witness);
-	}
+	if (const LLVMValueRef ir_new = lowerBinary(compound, ir_old))
+		storeValue(target, convertValue(ir_new, ef_facts.at(&compound).types.front(), target.type, compound));
 }
 
 void FunctionLowering::lowerUpdate (const LoweredValue &target, const cloth::Expression &read, cloth::Operator op, const cloth::Token *write) {
@@ -831,8 +874,7 @@ void FunctionLowering::lowerUpdate (const LoweredValue &target, const cloth::Exp
 	const cloth::Operator      o_op     = op == cloth::OPlusPlus ? cloth::OPlus : cloth::OMinus;
 	const LLVMValueRef         ir_new   = sl_scalars.binary(o_op, ir_old, ir_one, rt_read);
 	const LLVMValueRef         ir_value = convertValue(ir_new, rt_read, target.type, read);
-	if (write) guardBindingConstraint(*write, ir_value);
-	mf_functions.valueTypes.storeLocal(ir_builder, target.type, target.operand, ir_value, target.place, target.witness);
+	storeValue(target, ir_value, write);
 }
 
 LLVMValueRef FunctionLowering::localSlot (const cloth::ResolvedType &type, LLVMValueRef value, ArrayLifetimes::Kind kind) {

@@ -278,13 +278,18 @@ specialization.
 Named library objects record their target triple, module name, and checked
 native interfaces for the library and its imported native modules. Each
 export records its parameter names in order, which parameters have defaults,
-and its parameter and result types. For borrows it also records reference
-write access, qualifiers on every pointer layer, and the source parameter
-of a pointer result or default. Reordering overload declarations preserves
-the interface. Changing which parameter supplies a returned pointer
-requires rebuilding the provider. Shuttle checks these
-records when linking a prebuilt, including calls made inside that object
-to another library.
+and its parameter and result types. For borrows it also records the borrow
+layout version, reference write access, qualifiers on every pointer layer,
+and the source parameter of a pointer result or default. Reordering
+overload declarations preserves the interface. Changing which parameter
+supplies a returned pointer requires rebuilding the provider. Shuttle
+checks these records when linking a prebuilt, including calls made
+inside that object to another library.
+
+Rebuild prebuilt libraries that export or import a Cloth reference or
+pointer from a compiler predating writable constrained borrows. The
+current record carries the caller's numeric range across the library
+boundary so the callee can check each store.
 
 Native library parameters accept integers, floats, booleans, characters,
 strings, and their nullable forms. A library can also export a function

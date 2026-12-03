@@ -67,21 +67,22 @@ def write_program(compiler, directory, bits):
                           "[C3144] Error: Value is outside the constraint on 'value'")
         check = f"check_{name}"
         first, *remaining = inside
-        functions.append(f"fn<{kind}> {check}(final {kind} input) {{")
+        functions.append(f"fn<{kind}> {check}(final {kind} input, bool borrowed) {{")
         functions.append(f"    {binding} = {first};")
         for literal in remaining:
             functions.append(f"    value = {literal};")
-        functions.extend(["    value = input;", "    return value;", "}", ""])
+        functions.extend(["    if (borrowed) {", f"        {kind}& slot = value;", "        slot = input;",
+                          "    } else value = input;", "    return value;", "}", ""])
         for index, (literal, stored) in enumerate(inside.items()):
             expected = f"expected_{name}_{index}"
             accepted.append(f"    {kind} {expected} := {stored};")
-            accepted.append(f"    if ({check}({literal}) != {expected}) return {status};")
+            accepted.append(f"    if ({check}({literal}, borrowed) != {expected}) return {status};")
             if literal in ("0.0", "-0.0"):
                 sign = "<" if literal == "0.0" else ">"
-                accepted.append(f"    if (1.0 / {check}({literal}) {sign} 0.0) return {status};")
-        rejected.append(f'    if (mode == "{name}") {{ {check}({outside}); return {status}; }}')
+                accepted.append(f"    if (1.0 / {check}({literal}, borrowed) {sign} 0.0) return {status};")
+        rejected.append(f'    if (mode == "{name}") {{ {check}({outside}, borrowed); return {status}; }}')
 
-    entry = ["pub fn<int> main(string[] args) {", "    string mode := args[0];", *rejected,
+    entry = ["pub fn<int> main(string[] args) {", "    string mode := args[0];", "    bool borrowed := args::size > 1;", *rejected,
              '    if (mode != "valid") return 1;', *accepted, "    return 42;", "}"]
     return "\n".join([*functions, *entry, ""])
 

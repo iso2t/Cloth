@@ -61,13 +61,18 @@ Pass the variable directly. This program returns 3.
    }
 
 With ``int n`` as the parameter, the same caller returns 2. A writable
-reference argument must supply unconstrained, writable storage of the
+reference argument must supply writable storage of the
 exact declared type. A directly stored field, a growable array element,
 a local reference, or a dereference can also supply it. See
 `Borrowing growable array elements <../types/Arrays.rst#borrowing-growable-array-elements>`_
 for the operations that invalidate a cell. Two reference arguments can designate
 the same slot, and each write is immediately visible through both.
 Arguments are evaluated once in written order.
+
+When the caller's numeric local has a ``.constraint``, a write through
+the parameter checks the caller's bounds before storing the value. The
+same rule applies to a write through a pointer parameter. See
+`Numeric binding constraints <../statements/Bindings.rst#numeric-binding-constraints>`_.
 
 Use ``final int&`` to read the caller's integer through a reference.
 The target can be an eager mutable, immutable, or constrained local,

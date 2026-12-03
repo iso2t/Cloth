@@ -30,14 +30,22 @@ struct FunctionBodyToEmit {
 	const cloth::ResolvedType    *host = nullptr;
 };
 
+struct StorageBorrowLayout {
+	StorageBorrowLayout (const cloth::CheckedProgram &program, LLVMModuleRef module);
+
+	// A null type uses the slot address directly. Field zero of a record always locates the slot.
+	LLVMTypeRef type = nullptr;
+	bool        object;
+	unsigned    arrayField      = 0;
+	unsigned    constraintField = 0;
+};
+
 struct ModuleFunctions {
 	ModuleFunctions (const cloth::CheckedProgram &checked, LLVMModuleRef output);
 
 	const cloth::CheckedProgram    &program;
 	LLVMModuleRef                   module;
-	// Separately compiled Cloth modules always exchange the full object and array borrow record.
-	const bool                      checkObjectBorrows = program.borrowsObjectFields || !program.nativeModules.empty();
-	const bool                      checkArrayBorrows  = program.borrowsArrayElements || !program.nativeModules.empty();
+	const StorageBorrowLayout       borrows{ program, module };
 	ValueTypes                      valueTypes{ module, program };
 	EnumPayloads                    enumPayloads{ module, program, valueTypes };
 	ClassObjects                    objects{ module, program, valueTypes };

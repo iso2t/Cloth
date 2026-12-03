@@ -36,7 +36,10 @@ void BodyChecker::recordBorrow (const AddressableStorage &storage, bool writable
 	if (!record) return;
 	analyzer.program.borrowsObjectFields |= storage.objectField;
 	analyzer.program.borrowsArrayElements |= storage.arrayElement;
-	if (!storage.writable && storage.backingLocal) bf_facts.referencedLocals.insert(storage.backingLocal);
+	if (storage.backingLocal) {
+		bf_facts.referencedLocals.insert(storage.backingLocal);
+		if (writable && bf_facts.bindingConstraints.contains(storage.backingLocal)) analyzer.program.borrowsConstrainedLocals = true;
+	}
 	const auto &type = storage.type;
 	if (writable && storage.root && ((type.nullable() ? type.element() : type).classReference() || type.pointerDepth()))
 		bf_facts.aliasedAddressSlots.insert(storage.root);
@@ -105,9 +108,10 @@ std::optional<std::size_t> BodyChecker::pointerSource (const ExpressionInfo &val
 }
 
 void BodyChecker::collectBorrowWrite (WriteEffects &writes, const ResolvedType &type, const Token *root) const {
-	// A pointer store can redirect a later dereference. Only a nullable scalar store can change a scalar presence tag.
-	if (!type.pointerDepth() && !type.classReference() && !(type.nullable() && type.addressableScalar())) return;
+	const bool numeric = type.integer() || type.floating();
+	if (!numeric && !type.pointerDepth() && !type.classReference() && !(type.nullable() && type.addressableScalar())) return;
 	const Binding *binding = storageBinding(root);
+	if (numeric && binding && !binding->unknownStorage && !binding->constrained) return;
 	writes.borrows.insert({ .type = type, .root = binding && binding->unknownStorage ? nullptr : root });
 }
 
@@ -131,7 +135,10 @@ bool BodyChecker::collectArgumentWrites (WriteEffects &writes, ResolvedType para
 }
 
 bool BodyChecker::borrowMayChange (const BorrowWrite &write, const StoragePlace &proof) const {
-	if (proof.fact != PlaceFact::Presence && proof.fact != PlaceFact::PointerTarget && proof.fact != PlaceFact::PointerRegion) return false;
+	if (write.type.integer() || write.type.floating()) {
+		if (proof.fact != PlaceFact::ConstrainedValue) return false;
+	} else if (proof.fact != PlaceFact::Presence && proof.fact != PlaceFact::PointerTarget && proof.fact != PlaceFact::PointerRegion)
+		return false;
 	const Binding *binding = storageBinding(proof.root);
 	if (!proof.path.empty()) return !write.root || write.root == proof.root || proof.dereferences || (binding && binding->unknownStorage);
 	if (!binding || !binding->type) return false;

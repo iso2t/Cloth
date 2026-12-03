@@ -107,6 +107,26 @@
 # RUN: %{bounds_fail} negativeInfinity32
 # RUN: %{bounds_fail} negativeInfinity64
 
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.bounds/host.exe" valid borrowed
+# RUN: %{bounds_fail} signed12 borrowed
+# RUN: %{bounds_fail} unsigned12 borrowed
+# RUN: %{bounds_fail} wideEnd borrowed
+# RUN: %{bounds_fail} wideLowWord borrowed
+# RUN: %{bounds_fail} isize borrowed
+# RUN: %{bounds_fail} usize borrowed
+# RUN: %{bounds_fail} half borrowed
+# RUN: %{bounds_fail} single borrowed
+# RUN: %{bounds_fail} doubleEdge borrowed
+# RUN: %{bounds_fail} nan16 borrowed
+# RUN: %{bounds_fail} nan32 borrowed
+# RUN: %{bounds_fail} nan64 borrowed
+# RUN: %{bounds_fail} positiveInfinity16 borrowed
+# RUN: %{bounds_fail} positiveInfinity32 borrowed
+# RUN: %{bounds_fail} positiveInfinity64 borrowed
+# RUN: %{bounds_fail} negativeInfinity16 borrowed
+# RUN: %{bounds_fail} negativeInfinity32 borrowed
+# RUN: %{bounds_fail} negativeInfinity64 borrowed
+
 # DEFINE: %{scopes} = %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/binding-constraint-scopes.co"
 # RUN: %{scopes} --target-bits 32 --emit-object "%t.scopes32.o"
 # RUN: %{scopes} --target-bits 64 --emit-object "%t.scopes64.o"

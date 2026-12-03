@@ -195,7 +195,8 @@ TEST (ParserDeclarations, QualifiesTheTargetOfEachPointer) {
 TEST (ParserSemicolons, StorageBorrowsRequireATerminator) {
 	for (const std::string source :
 	     { "fn f() { int*? p = null }", "fn f(int? x) { int?& alias = x }", "fn f(int?* p) { *p = null }", "fn f(int x) { const int*? p = &x }",
-	       "fn f(Box box) { int& field = box.value }", "fn f(int[] items) { int& cell = items[0] }", "fn f(int[] items) { def p := &items[0] }" }) {
+	       "fn f(Box box) { int& field = box.value }", "fn f(int[] items) { int& cell = items[0] }", "fn f(int[] items) { def p := &items[0] }",
+	       "fn f() { int n { .constraint = 0..3 } = 1; int& alias = n }" }) {
 		SCOPED_TRACE(source);
 		Lexer  lexer(source);
 		Parser parser(lexer);
@@ -205,7 +206,7 @@ TEST (ParserSemicolons, StorageBorrowsRequireATerminator) {
 		} catch (const cde::SyntaxException &error) {
 			EXPECT_EQ(error.getCode(), cde::DiagnosticCode::ExpectedSemicolon);
 			ASSERT_EQ(error.getSourceLabels().size(), 1u);
-			const std::string insertion = "1:" + std::to_string(source.find(" }") + 1);
+			const std::string insertion = "1:" + std::to_string(source.rfind(" }") + 1);
 			EXPECT_EQ(error.getSourceLabels().front().span.toString(), insertion + "-" + insertion);
 		}
 	}

@@ -168,6 +168,15 @@ comparisons reject NaN. See the `lowering
 implementation <../../../Backend/src/backend/lowering/storage_access.cpp>`_ and the
 `guard placement and boundary tests <../../../Tests/Compiler/Driver/binding-constraints.test>`_.
 
+A writable borrow of a constrained local carries a pointer to a private
+constant range. The endpoints use the local's exact LLVM type. A null
+range pointer designates unrestricted storage. ``storeValue`` uses the
+same membership check for a reference assignment, dereference update,
+or individual grouped destination. A write through a borrow also
+invalidates the checker's numeric proof for any constrained local it
+could have changed. See the `native borrow tests
+<../../../Tests/Compiler/Driver/constrained-borrows.test>`_.
+
 The local keeps its scalar representation. When a constrained local
 converts to ``Number``, ``convertValue`` boxes its current value and both
 endpoints. ``cloth_rt_number_constrain`` packages them with the state tag
@@ -331,15 +340,15 @@ defaults and directly selected operators. See the `linked specialization
 and borrowed-receiver tests <../../../Tests/Compiler/Driver/generic-specialization.test>`_.
 
 Cloth pointers and reference parameters occupy one target word. Standalone
-programs that borrow only local slots use raw addresses. When a program borrows
-an object field or array element, the word points to a function-local
-record. It carries the slot address, owner handle, and permission to access
-a field during destruction. Programs that borrow array elements also carry
+programs use raw addresses when their borrows need no runtime checks.
+Otherwise the word points to a function-local record containing the slot
+address. Programs that borrow object fields also carry the owner handle
+and permission to access a field during destruction. Array element borrows carry
 the buffer's integer address and borrow generation. The runtime retires
 that generation when a structural change invalidates the cells. Checking
 the recorded pair before access also detects reuse of the same allocation
-address. A named native library and its consumers use the full record even
-when only one of them borrows an object field or an array element. Returning
+address. A named native library and its consumers always use the full
+record, including the pointer to a numeric binding's range. Returning
 or forwarding a caller's pointer passes the original record. Its storage
 lives in the frame that captured the address. See the `storage borrow test
 <../../../Tests/Compiler/Driver/storage-references.test>`_.

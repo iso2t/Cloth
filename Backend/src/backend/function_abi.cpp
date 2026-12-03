@@ -69,7 +69,8 @@ bool appendExportBorrow (std::string &name, const cloth::ResolvedType &type) {
 	cloth::ResolvedType leaf = type;
 	leaf.suffixes.clear();
 	if (!exportScalar(leaf)) return false;
-	name += "_borrow";
+	// Version 2 includes the optional binding range in the native borrow record.
+	name += "_borrow2";
 	appendExportType(name, leaf);
 	for (const auto &suffix : type.suffixes) appendComponent(name, cloth::suffixSpelling(suffix));
 	return true;

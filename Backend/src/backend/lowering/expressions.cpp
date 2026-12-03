@@ -221,7 +221,7 @@ LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &express
 	if (const auto *sl_literal = dynamic_cast<const cloth::StringLiteral *>(&expression)) return string_value::literal(mf_functions.module, *sl_literal);
 	if (dynamic_cast<const cloth::NameExpression *>(&expression)) {
 		if (const auto it_deferred = bf_body.deferredBindings.find(ei_value.binding); it_deferred != bf_body.deferredBindings.end())
-			return lowerDeferred(it_deferred->second, *rt_result);
+			return lowerDeferred(it_deferred->second, rt_result);
 		if (const LoweredValue *lv_local = namedLocal(expression)) return readValue(*lv_local, *rt_result);
 		if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Function) return mf_functions.declareFunction(*ei_value.symbol);
 		if (ir_self && bf_body.isDirectReceiver(expression)) return ir_self;

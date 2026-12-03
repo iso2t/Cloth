@@ -348,7 +348,7 @@ void BodyChecker::requireStoredValue (const ResolvedType &expected, const Resolv
 void BodyChecker::requireReference (const ExpressionInfo &value, const ResolvedType &target, bool writable, const TokenSpan &span) {
 	const AddressableStorage *storage = value.referenceStorage(target, writable);
 	if (!storage) {
-		const char *requirement = writable ? "A writable reference requires writable, unconstrained storage of exactly " :
+		const char *requirement = writable ? "A writable reference requires writable storage of exactly " :
 		                                     "A read-only reference requires addressable storage of exactly ";
 		fail(Code::InvalidStorageReference, span, requirement + target.spelling());
 	}

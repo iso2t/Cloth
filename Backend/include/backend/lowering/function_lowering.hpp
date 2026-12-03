@@ -98,6 +98,8 @@ struct LoweredValue {
 	std::function<SlotAddress()> reload = {};
 	// Retain the original borrow when a caller-owned reference is forwarded.
 	LLVMValueRef borrow = nullptr;
+	// Address of the original binding's typed range, or null for an unrestricted slot.
+	LLVMValueRef constraint = nullptr;
 
 	SlotAddress address () const {
 		return reload ? reload() : SlotAddress{ .operand = operand, .witness = witness };
@@ -147,7 +149,7 @@ class FunctionLowering {
 	void              lowerStatements (const std::vector<cloth::StatementPtr> &statements, const ResultExit *tail = nullptr);
 	ResultExit        makeResultExit (ResultView types, LLVMBasicBlockRef block);
 	void              yieldResults (const ResultExit &exit, std::span<LLVMValueRef> values) const;
-	LLVMValueRef      lowerDeferred (const cloth::DeferredBinding &binding, const cloth::ResolvedType &view);
+	LLVMValueRef      lowerDeferred (const cloth::DeferredBinding &binding, const cloth::ResolvedType *view);
 	void              lowerReturn (const cloth::Expression *expression);
 	LLVMValueRef      lowerIf (const cloth::IfExpression &conditional, bool fallsThrough, ResultView types);
 	void              lowerWhile (const cloth::WhileStatement &loop);
@@ -236,6 +238,7 @@ class FunctionLowering {
 	void         validateWrite (const ObjectAccess &owner) const;
 	void         lowerBinding (const cloth::BindingDeclaration &binding);
 	void         guardBindingConstraint (const cloth::Token &write, LLVMValueRef value);
+	void         guardConstraintRange (const RangeValue &range, LLVMValueRef value, const cloth::ResolvedType &type);
 	void         lowerAssignment (const cloth::AssignmentStatement &assignment);
 	bool         lowerRectangularWrite (const cloth::IndexExpression &target, cloth::Operator op, const cloth::Expression *value,
 	                                    const cloth::BinaryExpression *compound);
@@ -252,6 +255,7 @@ class FunctionLowering {
 	                           const cloth::BinaryExpression *compound = nullptr);
 	void lowerSelectedUpdate (const cloth::Expression &target, LLVMValueRef receiver, const cloth::Expression *right, const cloth::ExpressionInfo &info);
 	void storeExpression (const LoweredValue &target, const cloth::Expression &value, const cloth::Token *write = nullptr);
+	void storeValue (const LoweredValue &target, LLVMValueRef value, const cloth::Token *write = nullptr);
 	void storeCompound (const LoweredValue &target, const cloth::BinaryExpression &compound);
 	void lowerUpdate (const LoweredValue &target, const cloth::Expression &read, cloth::Operator op, const cloth::Token *write = nullptr);
 	LoweredValue mutableTarget (const cloth::Statement &write, const cloth::Token &name) const;

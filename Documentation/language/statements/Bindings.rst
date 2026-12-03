@@ -33,7 +33,8 @@ Use ``T& alias = target;`` to give writable storage another name.
 Assigning to that name updates the original local. Use ``&x`` to take
 its address and ``*p`` to read or write through a pointer. An eager
 integer, float, boolean, character, class handle, or pointer can supply a slot.
-Writing through a borrow requires mutable, unconstrained storage.
+Writing through a borrow requires mutable storage. A numeric local keeps
+its ``.constraint`` on writes through either a reference or a pointer.
 
 .. code-block:: text
 
@@ -93,8 +94,8 @@ Redirecting ``p`` changes which integer ``*slot`` designates. Writing
 error. A ``final int*& slot`` parameter has the same behavior during a call.
 
 Use ``const int* p`` to give ``p`` read-only access to an integer. For a
-mutable, unconstrained integer, ``&x`` produces ``int*``. If ``x`` is an
-immutable binding, a read-only reference, or a constrained integer,
+mutable integer, ``&x`` produces ``int*``. If ``x`` is an
+immutable binding or a read-only reference,
 ``&x`` produces ``const int*``. Either type can initialize ``p``. Changes
 through another writable name remain visible.
 
@@ -123,8 +124,8 @@ initialized from another pointer chain keeps its inner slot's lifetime.
 Initializing it to ``null`` uses the local's scope for that lifetime.
 For ``T& cell = items[i];`` and ``def p := &items[i];``, see
 `Borrowing growable array elements <../types/Arrays.rst#borrowing-growable-array-elements>`_.
-An address taken from a constrained local is read-only. To forward a
-caller's address through a function result, see `Returning a borrowed pointer
+To forward a caller's address through a function result, see
+`Returning a borrowed pointer
 <../expressions/Calls.rst#returning-a-borrowed-pointer>`_.
 
 Borrowing a stored field
@@ -198,6 +199,27 @@ assignments, ``++``, ``--``, and writes from a deferred block. In a
 grouped assignment each destination checks its own value. The check
 uses the result after arithmetic and conversion to the destination type.
 See the `write examples <../../../Tests/Compiler/Driver/Inputs/binding-constraint-writes.co>`_.
+
+A mutable reference or pointer can update a constrained local. Each store
+checks the range on the slot it designates, including inside a separately
+compiled Cloth library. An address returned by a function keeps that range.
+
+.. code-block:: text
+
+   fn set(int& n) { n = 2; }
+   fn reset(int& n) { n = 9; n = 1; }
+
+   pub fn<int> main() {
+       int n { .constraint = 0..3 } = 1;
+       set(n);
+       return n;
+   }
+
+This returns 2. Changing the call to ``reset(n);`` stops at ``n = 9;``
+with ``binding constraint violated``. The following assignment never runs.
+Reassigning a pointer to another local makes the next store use that
+local's bounds. See the `runnable borrow examples
+<../../../Tests/Compiler/Driver/Inputs/storage_refs/constrained_borrows.co>`_.
 
 Querying the Constrained state
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
