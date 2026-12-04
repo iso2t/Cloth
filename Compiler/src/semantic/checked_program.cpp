@@ -169,7 +169,12 @@ bool ResolvedType::borrowableGrowableArray () const {
 }
 
 bool ResolvedType::borrowableFixedArray () const {
-	return arrayExtent().has_value() && borrowableArrayElement(element());
+	if (!arrayExtent()) return false;
+	ResolvedType cell = element();
+	if (!cell.array()) return borrowableArrayElement(cell);
+	// A multidimensional borrow must reach a scalar through fixed-size rows.
+	while (cell.arrayExtent()) cell.suffixes.pop_back();
+	return cell.addressableScalar();
 }
 
 bool ResolvedType::byteBuffer () const {

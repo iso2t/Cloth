@@ -518,7 +518,7 @@ TEST (SemanticStorageReferences, BorrowsScalarCellsOfEagerFixedArrayLocals) {
 	EXPECT_NO_THROW(checkSource(prelude + "fn<int> run(int[2] items, final int[2] frozen) { bump(items[1]); int& r := frozen[0]; "
 	                                      "const int* p = &frozen[1]; return read(frozen[0]) + r + *p; }"));
 	for (const char *body : { "int[2] a := [1, 2]; bump(a[0]);", "int[2] a := [1, 2]; int& r = a[0];", "int[2]? a = [1, 2]; if (a != null) read(a[0]);",
-	                          "int[2] a = { return [1, 2]; }; read(a[0]);", "int[1][2] a = [[1, 2]]; read(a[0][0]);", "read([1, 2][0]);" }) {
+	                          "int[2] a = { return [1, 2]; }; read(a[0]);", "read([1, 2][0]);" }) {
 		SCOPED_TRACE(body);
 		expectError(prelude + "fn bad() { " + body + " }", Code::InvalidStorageReference);
 	}
@@ -528,6 +528,45 @@ TEST (SemanticStorageReferences, BorrowsScalarCellsOfEagerFixedArrayLocals) {
 		expectError(prelude + fields + "fn<int[2]> copy() = [1, 2]; fn bad(Box box) { read(" + cell + "); }", Code::InvalidStorageReference);
 	}
 	expectError("fn bad() { int[1] a := [1]; def p = &a[0]; *p = 2; }", Code::ImmutableBinding);
+}
+
+TEST (SemanticStorageReferences, BorrowsScalarCellsAcrossFixedDimensions) {
+	const std::string start = "fn bump(int& n) { n++; } fn read(final int& n) {} ";
+	EXPECT_NO_THROW(checkSource(start + "fn run(int[2][3] grid, final int[2][3] frozen, int i, int j) { "
+	                                    "int& cell = grid[i][j]; int* p = &grid[i][j]; bump(grid[i][j]); "
+	                                    "int& view := frozen[i][j]; const int* q = &frozen[i][j]; read(frozen[i][j]); }"));
+	EXPECT_NO_THROW(checkSource(start + "fn run(int[2][1][3] cube, int i) { bump(cube[i][0][1]); }"));
+	for (const char *type : { "int[][3]", "int[2][]", "int[][]" }) {
+		SCOPED_TRACE(type);
+		expectError(start + "fn bad(" + type + " grid) { read(grid[0][0]); }", Code::InvalidStorageReference);
+	}
+	expectError(start + "fn bad(int[2][3]? grid) { if (grid != null) read(grid[0][0]); }", Code::InvalidStorageReference);
+	expectError(start + "fn bad(int[2]?[3] grid) { if (grid[0] != null) read(grid[0][0]); }", Code::InvalidStorageReference);
+	expectError(start + "fn bad(int[2][3] grid) { def p = &grid[0]; }", Code::InvalidStorageReference);
+	expectError(start + "fn bad(final int[2][3] grid) { bump(grid[0][0]); }", Code::InvalidStorageReference);
+	expectError(start + "fn bad(final int[2][3] grid) { def p = &grid[0][0]; *p = 2; }", Code::ImmutableBinding);
+	expectError(start + "fn bad() { int[1][1] grid = { return [[1]]; }; read(grid[0][0]); }", Code::InvalidStorageReference);
+	expectError(start + "fn<int[1][1]> make() = [[1]]; fn bad() { read(make()[0][0]); }", Code::InvalidStorageReference);
+	expectError("fn<int&> bad(int[1][1] grid) = grid[0][0];", Code::PointerLifetime);
+	expectError("fn bad(bool flag) { int*? p = null; if (flag) { int[1][1] grid = [[1]]; p = &grid[0][0]; } }", Code::PointerLifetime);
+}
+
+TEST (SemanticStorageReferences, TracksNullableBorrowsAcrossFixedDimensions) {
+	const std::string start = "fn clear(int?& n) { n = null; } fn<int> run(int?[2][3] grid, int i, int j, bool again) { int?[2][3] copy = grid; ";
+	for (const char *read : { "cell", "*p" }) {
+		const std::string check = start + "int?& cell = grid[1][2]; def p := &grid[1][2]; if (" + read + " != null) { ";
+		for (const char *write : { "grid = copy;", "grid[i] = [1, 2, null];", "grid[1][j] = null;", "clear(grid[i][j]);", "*p = null;" }) {
+			SCOPED_TRACE(std::string(read) + " after " + write);
+			expectError(check + write + " return " + read + " + 1; } return 0; }", Code::NullablePayloadAccess);
+		}
+		EXPECT_NO_THROW(checkSource(check + "grid[0] = copy[1]; clear(grid[0][j]); clear(grid[i][1]); copy = grid; clear(copy[1][2]); return " + read +
+		                            " + 1; } return 0; }"));
+	}
+	const std::string joined = start + "def p = if (again) &grid[0][2] else &grid[1][2]; if (*p != null) { ";
+	EXPECT_NO_THROW(checkSource(joined + "clear(grid[i][1]); return *p + 1; } return 0; }"));
+	expectError(joined + "grid[1] = copy[0]; return *p + 1; } return 0; }", Code::NullablePayloadAccess);
+	expectError(start + "int?& cell = grid[i][j]; if (cell != null) { while (again) { int n = cell + 1; grid[0] = copy[0]; } } return 0; }",
+	            Code::NullablePayloadAccess);
 }
 
 TEST (SemanticStorageReferences, BorrowsInlineFieldsOfFixedArrayRows) {

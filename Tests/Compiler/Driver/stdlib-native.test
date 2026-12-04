@@ -14,7 +14,7 @@
 # RUN: %cc "%t.write.o" %runtime -o "%t.write.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.write.exe" "%t.writé.data"
 # RUN: %python -c "from pathlib import Path; assert Path(r'%t.writé.data').read_bytes() == bytes.fromhex('4100ff')"
-# RUN: %expect_exit --empty-stdout --empty-stderr 42 %python "%S/Inputs/file_write_failure.py" "%t.write.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 %python -B "%S/Inputs/file_write_failure.py" "%t.write.exe"
 # RUN: %cloth --kind executable --stdlib %stdlib --src "%S/Inputs/stdlib-path-join.co" --emit-object "%t.join.o"
 # RUN: %cc "%t.join.o" %runtime -o "%t.join.exe"
 # RUN: mkdir -p "%t.joined paths"

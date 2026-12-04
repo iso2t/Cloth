@@ -4,6 +4,7 @@
 # DEFINE: %{fields} = %cloth --kind executable --src "%S/Inputs/storage_refs/fixed_struct_field_borrows.co"
 # DEFINE: %{field_cells} = %cloth --kind executable --src "%S/Inputs/storage_refs/fixed_array_field_borrows.co"
 # DEFINE: %{row_cells} = %cloth --kind executable --src "%S/Inputs/storage_refs/fixed_row_cell_borrows.co"
+# DEFINE: %{matrix} = %cloth --kind executable --src "%S/Inputs/storage_refs/fixed_matrix_borrows.co"
 # DEFINE: %{api} = %S/Inputs/storage_refs/reference_results_api.co
 # DEFINE: %{ok} = %expect_exit --empty-stdout --empty-stderr 42
 # DEFINE: %{bounds} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array index out of bounds" 1
@@ -55,3 +56,18 @@
 # RUN: %{row_cells} --extern "reference_results_api=%{api}" --emit-object "%t.rows.native.o"
 # RUN: %cc "%t.rows.native.o" "%t.api.o" %runtime -o "%t.rows.native.exe"
 # RUN: %{ok} "%t.rows.native.exe"
+
+# RUN: %{matrix} --emit-object "%t.matrix.o"
+# RUN: %cc "%t.matrix.o" %runtime -o "%t.matrix.exe"
+# RUN: %{ok} "%t.matrix.exe"
+# RUN: %{bounds} "%t.matrix.exe" row-negative
+# RUN: %{bounds} "%t.matrix.exe" row-past-end
+# RUN: %{bounds} "%t.matrix.exe" col-negative
+# RUN: %{bounds} "%t.matrix.exe" col-past-end
+# RUN: %{bounds} "%t.matrix.exe" empty-rows
+# RUN: %{bounds} "%t.matrix.exe" empty-cols
+# RUN: %{bounds} "%t.matrix.exe" middle-past-end
+
+# RUN: %{matrix} --extern "reference_results_api=%{api}" --emit-object "%t.matrix.native.o"
+# RUN: %cc "%t.matrix.native.o" "%t.api.o" %runtime -o "%t.matrix.native.exe"
+# RUN: %{ok} "%t.matrix.native.exe"

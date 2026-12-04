@@ -30,10 +30,10 @@ first one. See the `class array copy example
 Borrowing fixed-size array elements
 ----------------------------------
 
-A scalar cell in a one-dimensional fixed-size local array can supply a
-reference or pointer. The index is evaluated once and checked against
-the array's bounds. Assigning a new array to the local overwrites its
-cells in place, so an existing borrow sees the replacement value.
+A scalar cell in a fixed-size local array can supply a reference or
+pointer. Each index is evaluated once and checked against its dimension.
+Assigning a new array to the local overwrites its cells in place, so an
+existing borrow sees the replacement value.
 
 .. code-block:: text
 
@@ -59,9 +59,9 @@ hold numbers, booleans, characters, class handles, and nullable forms
 of these types. See the `fixed-array borrow example
 <../../../Tests/Compiler/Driver/Inputs/storage_refs/fixed_array_borrows.co>`_.
 
-When a cell holds a struct, you can borrow a stored scalar field of
-that struct. The field stays at the same address when you replace the
-row or assign a new array to the local.
+When a one-dimensional array holds structs, you can borrow a stored
+scalar field of a struct. The field stays at the same address when you
+replace the row or assign a new array to the local.
 
 .. code-block:: text
 
@@ -83,6 +83,42 @@ nested inline fields such as ``rows[i].left.value``. An immutable array
 supplies a read-only borrow. If a replacement can clear a nullable
 field, check it again before reading its payload. See the `struct field
 borrow example <../../../Tests/Compiler/Driver/Inputs/storage_refs/fixed_struct_field_borrows.co>`_.
+
+Borrowing a multidimensional cell
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Use one subscript per dimension to borrow a scalar from a fixed-size
+local such as ``int[2][3] grid``. The local and each intermediate row
+must be non-nullable. Cloth checks the row bounds before evaluating
+the column index. The borrow keeps its selected coordinates when an
+index variable changes.
+
+.. code-block:: text
+
+   pub fn<int> main() {
+       int[2][3] grid = [[7, 8, 9], [4, 5, 1]];
+       int[2][3] saved := grid;
+       int row = 1;
+       int col = 2;
+       int& cell = grid[row][col];
+       row = 0;
+       col = 0;
+       grid[1] = [4, 5, 20];
+       if (cell != 20) return 1;
+       grid = [[7, 8, 9], [4, 5, 40]];
+       cell += 2;
+       if (saved[1][2] != 1 || grid[row][col] != 7) return 2;
+       return grid[1][2];
+   }
+
+This returns 42. The reference sees both the row replacement and the
+whole-matrix replacement. The earlier copy keeps its original cell.
+The same rules apply to ``int* p = &grid[row][col];``, a reference
+argument such as ``bump(grid[row][col]);``, and higher dimensions such
+as ``cube[plane][row][col]``. An immutable local lends a read-only cell.
+If the cell holds a nullable value, check the borrowed value again after
+a write that could clear it. See the `multidimensional borrow example
+<../../../Tests/Compiler/Driver/Inputs/storage_refs/fixed_matrix_borrows.co>`_.
 
 Fixed-size array fields
 -----------------------
