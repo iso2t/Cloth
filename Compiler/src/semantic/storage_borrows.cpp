@@ -63,26 +63,26 @@ void BodyChecker::recordBorrow (const AddressableStorage &storage, bool writable
 
 void BodyChecker::fieldStorage (ExpressionInfo &field, const AddressableStorage *base, bool implicit) const {
 	const auto &type        = field.types.front();
-	const bool structField = std::holds_alternative<const StructFieldDeclaration *>(field.symbol->declaration);
+	const bool  structField = std::holds_alternative<const StructFieldDeclaration *>(field.symbol->declaration);
 	if (!structField && !field.symbol->classFieldIndex) return;
 	// A struct projection needs an actual inline slot. A getter result and a narrowed nullable struct have no stable subobject to lend.
 	if (structField && !implicit && (!base || base->type.nullable())) return;
 	const auto *parent     = structField ? base : nullptr;
 	const bool  localField = parent && parent->backingLocal && !parent->objectField && !parent->growableElement;
 	if (!type.addressableScalar() && !(type.suffixes.empty() && asStruct(type.declaration))) {
-		const bool fixedCells = localField && type.arrayExtent() && type.element().addressableScalar();
+		const bool fixedCells    = localField && type.arrayExtent() && type.element().addressableScalar();
 		const bool indexedParent = parent && std::ranges::any_of(parent->target.path, isIndexSegment);
 		if (!fixedCells && (!type.borrowableGrowableArray() || indexedParent)) return;
 	}
 	const bool protectedSelf =
 	        (rp_receiverPhase == ReceiverPhase::FieldInitializer && field.receiverFieldPath != ReceiverFieldPath::None) ||
 	        (field.receiverFieldPath == ReceiverFieldPath::Stored && context.kind == SymbolKind::Operator && context.name.getOperator() == OIndexValidate);
-	field.storage      = AddressableStorage{ .type            = type,
-		                                 .region          = parent ? parent->region : StorageRegion{ .depth = scopes.size() },
-		                                 .writable        = !protectedSelf && (!parent || parent->writable),
-		                                 .backingLocal    = parent ? parent->backingLocal : nullptr,
-		                                 .objectField     = !parent || parent->objectField,
-		                                 .growableElement = parent && parent->growableElement };
+	field.storage = AddressableStorage{ .type            = type,
+		                            .region          = parent ? parent->region : StorageRegion{ .depth = scopes.size() },
+		                            .writable        = !protectedSelf && (!parent || parent->writable),
+		                            .backingLocal    = parent ? parent->backingLocal : nullptr,
+		                            .objectField     = !parent || parent->objectField,
+		                            .growableElement = parent && parent->growableElement };
 	if (localField) {
 		field.storage->target = { .aggregateRoot = parent->backingLocal, .path = parent->target.path };
 		field.storage->target.path.emplace_back(field.symbol);
@@ -151,7 +151,7 @@ bool BodyChecker::collectArgumentWrites (WriteEffects &writes, ResolvedType para
 	while (parameter.pointerDepth()) {
 		if (parameter.nullable()) parameter = parameter.element();
 		const bool writable = !parameter.readOnlyPointer();
-		parameter = parameter.element();
+		parameter           = parameter.element();
 		if (writable) collectBorrowWrite(writes, parameter, target);
 		mayWrite |= writable;
 		target = target.slot ? knownPointerTarget({ .root = target.slot }) : BorrowTarget{};

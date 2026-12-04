@@ -93,15 +93,15 @@ class TypeReference {
 	void finishStorageType (std::vector<PointerLayer> pointers, bool byReference, const TokenSpan &span);
 
     private:
-	Token                                 t_name;
-	bool                                  b_unsigned;
-	std::optional<Token>                  opt_width;
-	TokenSpan                             t_span;
-	std::vector<ParsedArraySuffix>        v_arraySuffixes;
-	std::optional<TokenSpan>              opt_nullable;
-	std::optional<TypeArgumentList>       opt_application;
-	std::vector<PointerLayer>             v_pointerLayers;
-	bool                                  b_reference = false;
+	Token                           t_name;
+	bool                            b_unsigned;
+	std::optional<Token>            opt_width;
+	TokenSpan                       t_span;
+	std::vector<ParsedArraySuffix>  v_arraySuffixes;
+	std::optional<TokenSpan>        opt_nullable;
+	std::optional<TypeArgumentList> opt_application;
+	std::vector<PointerLayer>       v_pointerLayers;
+	bool                            b_reference = false;
 };
 
 }

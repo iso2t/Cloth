@@ -375,7 +375,7 @@ bool BodyChecker::expect (const Expression &node, const ResolvedType &type) {
 }
 
 bool BodyChecker::checkReturn (const Expression &node) {
-	const Token   *t_contract = t_deferredBinding ? t_deferredBinding : &context.name;
+	const Token   *t_contract     = t_deferredBinding ? t_deferredBinding : &context.name;
 	const bool     borrowedResult = !t_deferredBinding && returns.size() == 1 && returns.front().borrowDepth();
 	ExpressionInfo ei_result;
 	try {
@@ -1036,18 +1036,18 @@ bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr 
 	if (indirect && !indirect->writable) fail(Code::ImmutableBinding, target->getSpan(), "Cannot write through a pointer to read-only storage");
 	const std::optional<TypedPlace> tp_target =
 	        indirect && indirect->target.slot ? TypedPlace{ .place = { .root = indirect->target.slot }, .type = indirect->type } : locate(*target);
-	const ResolvedType             &rt_storage  = indirect ? indirect->type : tp_target ? tp_target->type : rt;
-	const auto                      finishWrite = [&] (const std::optional<ResolvedType> &value, const PointerBorrow &borrow, bool stable) {
-		if (tp_target)
-			invalidate(tp_target->place);
-		else if (!indirect)
-			invalidateShared();
-		if (!indirect) return;
-		writeBorrowedSlot(rt_storage, indirect->target);
-		if (tp_target && stable) {
-			setPresence(tp_target->place, rt_storage, value);
-			recordPointerValue(tp_target->place, rt_storage, borrow);
-		}
+	const ResolvedType &rt_storage  = indirect ? indirect->type : tp_target ? tp_target->type : rt;
+	const auto          finishWrite = [&] (const std::optional<ResolvedType> &value, const PointerBorrow &borrow, bool stable) {
+                if (tp_target)
+                        invalidate(tp_target->place);
+                else if (!indirect)
+                        invalidateShared();
+                if (!indirect) return;
+                writeBorrowedSlot(rt_storage, indirect->target);
+                if (tp_target && stable) {
+                        setPresence(tp_target->place, rt_storage, value);
+                        recordPointerValue(tp_target->place, rt_storage, borrow);
+                }
 	};
 	if (compound || !rhs) {
 		if (const std::optional<ExpressionInfo> opt_call = updateOperator(statement, rt, op, rhs)) {
@@ -1056,7 +1056,7 @@ bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr 
 		}
 	}
 	if (compound || rhs) {
-		const Expression                 &e_value    = compound ? *compound : *rhs;
+		const Expression &e_value = compound ? *compound : *rhs;
 		// The address is evaluated before the RHS. A symbolic *p still names it only if the pointer path survives the RHS.
 		const bool    trackAddress = indirect && tp_target && tp_target->place.dereferences;
 		WriteEffects  rhsWrites;
@@ -1071,7 +1071,7 @@ bool BodyChecker::writeStorage (const Statement &statement, const ExpressionPtr 
 			--pointer.dereferences;
 			stable = !writesPlace(rhsWrites, pointer);
 		}
-		const std::optional<ResolvedType> opt_value  = incoming.fallsThrough ? std::optional{ incoming.types.front() } : std::nullopt;
+		const std::optional<ResolvedType> opt_value = incoming.fallsThrough ? std::optional{ incoming.types.front() } : std::nullopt;
 		if (opt_value) {
 			if (callTarget)
 				require({ *opt_value }, { rt_storage }, rhs->getSpan());
@@ -1132,8 +1132,8 @@ bool BodyChecker::checkStatement (const Statement &node) {
 			return true;
 		}
 		if (annotation == ResolvedType(KVoid)) fail(Code::VoidType, s->type->getSpan(), "A binding requires a value type");
-		b_constraintCandidate                        = !s->options.empty();
-		const bool alias                             = annotation && annotation->reference();
+		b_constraintCandidate = !s->options.empty();
+		const bool alias      = annotation && annotation->reference();
 		if (alias) annotation = annotation->element();
 		const ExpressionInfo              ei_value   = scalarInfo(*s->initializer, annotation ? &*annotation : nullptr, {}, true);
 		const std::optional<ResolvedType> opt_actual = ei_value.fallsThrough ? std::optional{ ei_value.types.front() } : std::nullopt;

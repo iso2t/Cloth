@@ -438,7 +438,7 @@ StatementPtr Parser::parseStatement (bool allowWhileTrailer, bool singleValue) {
 		}
 		const bool                             b_fieldTarget = hasFieldTarget(*ep_expression);
 		std::shared_ptr<const IndexExpression> iep_index     = std::dynamic_pointer_cast<const IndexExpression>(ep_expression);
-		const bool                             indirect      = isDereference(*ep_expression) || dynamic_cast<const CallExpression *>(ep_expression.get());
+		const bool                             indirect = isDereference(*ep_expression) || dynamic_cast<const CallExpression *>(ep_expression.get());
 		if (!b_fieldTarget && !iep_index && !indirect) {
 			throw cde::SyntaxErrors::expected("a writable assignment target", t_operator);
 		}

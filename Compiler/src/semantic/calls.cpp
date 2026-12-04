@@ -375,8 +375,8 @@ bool usesBooleanArgumentConversion (const ResolvedType &parameter, const Resolve
 
 ExpressionInfo BodyChecker::checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual, bool writable) {
 	if (parameter.reference()) {
-		const ResolvedType   target = parameter.element();
-		ExpressionInfo       actual = scalarInfo(argument, nullptr, {}, target.pointerDepth());
+		const ResolvedType target = parameter.element();
+		ExpressionInfo     actual = scalarInfo(argument, nullptr, {}, target.pointerDepth());
 		if (actual.fallsThrough) requireReference(actual, target, writable, argument.getSpan());
 		return actual;
 	}
@@ -402,9 +402,9 @@ bool BodyChecker::checkArguments (const std::vector<CallArgument> &arguments, co
 		BodyChecker        &bc_operand      = onPath(b_continues, opt_unreachable);
 		const auto &[result, before, after] = probes[st_source];
 		// Only value parameters can reuse a probe by its value type. Replay references against the argument's storage and write access.
-		const bool reusableValue            = !rt_parameter.reference() && result && before == bc_operand.fs_flow;
-		const bool b_fits                   = reusableValue && (!result->fallsThrough || analyzer.accepts(rt_parameter, result->types.front()));
-		const bool refineDefault            = result && result->resultUsesTypeDefault && result->fallsThrough && result->types.front() != rt_parameter;
+		const bool reusableValue = !rt_parameter.reference() && result && before == bc_operand.fs_flow;
+		const bool b_fits        = reusableValue && (!result->fallsThrough || analyzer.accepts(rt_parameter, result->types.front()));
+		const bool refineDefault = result && result->resultUsesTypeDefault && result->fallsThrough && result->types.front() != rt_parameter;
 		// Written arguments determine a nested call's result unless inference fell back to a type default.
 		if (reusableValue && !b_fits && !refineDefault && dynamic_cast<const CallSite *>(&e_argument)) {
 			require(result->types, { rt_parameter }, e_argument.getSpan());
@@ -459,9 +459,9 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
                                       const ResultTypes *expected) {
 	const std::string &spelling = name.getLexeme();
 	if (group.empty()) unknownName(name);
-	std::vector<PlacedCandidate> v_placed = bindCandidates(name, span, arguments, group, validateArgumentLabels(arguments), typeArguments);
+	std::vector<PlacedCandidate> v_placed   = bindCandidates(name, span, arguments, group, validateArgumentLabels(arguments), typeArguments);
 	const bool                   hasGeneric = std::ranges::any_of(v_placed, &PlacedCandidate::parameters);
-	const bool consoleOnly =
+	const bool                   consoleOnly =
 	        std::ranges::all_of(v_placed, [&] (const PlacedCandidate &placed) { return analyzer.consoleOverload(*placed.candidate->symbol); });
 	std::vector<std::optional<ResolvedType>> explicitTypes;
 	if (typeArguments) {
@@ -490,8 +490,8 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 			BodyChecker bc_operand   = bc_input;
 			const bool  consoleValue = consoleOnly && v_probes.empty();
 			try {
-				ap_probe.result = consoleValue ? bc_operand.scalarInfo(*arg.expression) :
-				                                 bc_operand.expression(*arg.expression, nullptr, false, {}, nullptr, /*allowPointer=*/true);
+				ap_probe.result              = consoleValue ? bc_operand.scalarInfo(*arg.expression) :
+				                                              bc_operand.expression(*arg.expression, nullptr, false, {}, nullptr, /*allowPointer=*/true);
 				const ResultKind rk_argument = ap_probe.result->resultKind();
 				if (rk_argument == ResultKind::Empty)
 					fail(Code::NoMatchingCall, span, "No overload of '" + spelling + "' accepts an argument that produces no value",
@@ -549,16 +549,16 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 	}
 	const auto it_firstGeneric = std::stable_partition(v_placed.begin(), v_placed.end(), [] (const PlacedCandidate &placed) { return !placed.parameters; });
 	const bool b_singleTemplate = v_placed.end() - it_firstGeneric == 1;
-	std::vector<Match>  matches, v_booleanConversions;
+	std::vector<Match>          matches, v_booleanConversions;
 	std::optional<std::size_t>  rejectedReference;
 	const ParameterDeclaration *referenceParameter     = nullptr;
-	std::size_t         st_ordinaryConversions = 0;
-	const Symbol       *inaccessible = nullptr, *sym_privateConversion = nullptr;
-	const std::function fn_addMatch = [&] (Match &match, const Symbol *hidden) {
-		if (hidden)
-			(match.convertsIntegerToBool ? sym_privateConversion : inaccessible) = hidden;
-		else
-			(match.convertsIntegerToBool ? v_booleanConversions : matches).push_back(std::move(match));
+	std::size_t                 st_ordinaryConversions = 0;
+	const Symbol               *inaccessible = nullptr, *sym_privateConversion = nullptr;
+	const std::function         fn_addMatch = [&] (Match &match, const Symbol *hidden) {
+                if (hidden)
+                        (match.convertsIntegerToBool ? sym_privateConversion : inaccessible) = hidden;
+                else
+                        (match.convertsIntegerToBool ? v_booleanConversions : matches).push_back(std::move(match));
 	};
 	std::optional<cde::ClothDiagnostic>           opt_boundFailure;
 	std::optional<ResultInferenceDiagnostic>      resultFailure;
@@ -575,8 +575,8 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
                                 trial.we_capture        = nullptr;
                                 trial.ef_probeConstants = &ef_trial;
                                 try {
-					trial.checkArguments(arguments, match, v_probes, true);
-				} catch (const cde::ClothDiagnostic &error) {
+                                        trial.checkArguments(arguments, match, v_probes, true);
+                                } catch (const cde::ClothDiagnostic &error) {
                                         if (const bool b_private = error.getCode() == Code::PrivateClassMember || error.getCode() == Code::PrivateNestedType;
                                             b_private && group.size() > 1 && !dynamic_cast<const IntrinsicDiagnostic *>(&error))
                                                 continue;
@@ -689,7 +689,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 		if (std::ranges::any_of(matches, [] (const Match &match) { return std::ranges::any_of(match.parameters, &ResolvedType::reference); })) {
 			std::vector<cde::SourceLabel> labels{ { .span = span, .text = "ambiguous call" } };
 			for (const Match &match : matches) {
-				std::string signature = spelling + "(";
+				std::string        signature  = spelling + "(";
 				const ResultTypes &parameters = analyzer.declarations.at(match.contract).parameters;
 				for (std::size_t i = 0; i < parameters.size(); ++i) {
 					if (signature.back() != '(') signature += ", ";
@@ -708,7 +708,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 	    !callable(*best.contract)->executableBody()) {
 		fail(Code::MissingInterfaceImplementation, span, "Private interface method '" + spelling + "' has no body", &best.contract->name);
 	}
-	bool b_continues = true;
+	bool                       b_continues = true;
 	std::vector<PointerBorrow> borrows;
 	if (std::ranges::any_of(best.parameters, [] (const ResolvedType &type) { return type.reference() || type.pointerDepth(); })) {
 		for (std::size_t i = 0; i < v_probes.size(); ++i)
@@ -739,8 +739,8 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 		const auto &actual = v_probes.front().result;
 		checkConsoleText(name, *arguments.front().expression, actual ? actual->types.front() : best.parameters.front());
 	}
-	ResultTypes results = analyzer.callResults(*best.contract, best.substitutions, best.operatorWidth);
-	PointerBorrow resultBorrow;
+	ResultTypes                       results = analyzer.callResults(*best.contract, best.substitutions, best.operatorWidth);
+	PointerBorrow                     resultBorrow;
 	std::optional<AddressableStorage> storage;
 	if (std::ranges::any_of(results, &ResolvedType::borrowDepth)) {
 		resultBorrow = best.returnedBorrow(analyzer.borrowResultContract(*best.contract, span), borrows);
@@ -750,7 +750,7 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 		if (results.front().reference()) {
 			results.front() = results.front().element();
 			storage         = AddressableStorage{
-				.type = results.front(), .region = resultBorrow.regions.back(), .writable = true, .target = resultBorrow.target
+				        .type = results.front(), .region = resultBorrow.regions.back(), .writable = true, .target = resultBorrow.target
 			};
 			resultBorrow = {};
 		}

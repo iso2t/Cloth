@@ -249,11 +249,11 @@ ExpressionPtr ExpressionParser::parsePostfix (ExpressionPtr primary, TypeReferen
 		const Token        t_next   = p_parser.peek();
 		const std::string &s_lexeme = t_next.getLexeme();
 		if (s_lexeme == toString(OBracketOpen)) {
-			ExpressionPtr   ep_index = p_parser.p_delimitedParser.brackets([this] () -> ExpressionPtr { return parseExpression(); });
+			ExpressionPtr ep_index = p_parser.p_delimitedParser.brackets([this] () -> ExpressionPtr { return parseExpression(); });
 			if (indexedType && at(OColonColon))
 				return std::make_shared<IndexedTypeReceiverExpression>(std::move(ep_value), std::move(ep_index), std::move(*indexedType));
-			const TokenSpan ts_span  = TokenSpan::spanThrough(ep_value->getSpan(), p_parser.previous().getSpan());
-			ep_value                 = std::make_shared<IndexExpression>(std::move(ep_value), std::move(ep_index), ts_span);
+			const TokenSpan ts_span = TokenSpan::spanThrough(ep_value->getSpan(), p_parser.previous().getSpan());
+			ep_value                = std::make_shared<IndexExpression>(std::move(ep_value), std::move(ep_index), ts_span);
 		} else if (s_lexeme == toString(ODot)) {
 			p_parser.advance();
 			ep_value = parseMember(std::move(ep_value));

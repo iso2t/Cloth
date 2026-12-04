@@ -172,8 +172,8 @@ ExpressionInfo BodyChecker::mutateArray (const MemberCallExpression &call, const
 				fail(Code::InvalidBuiltinArgument, ca_arg.getSpan(),
 				     std::format("'{}' requires {}, got {}", call.name.getLexeme(), rt_parameter.spelling(), opt_actual->spelling()));
 			if (b_element && hasArrayShape(rt_element)) {
-				const TokenSpan   ts_argument = ca_arg.getSpan();
-				const TypeSuffix  outer       = rt_shape.suffixes.back();
+				const TokenSpan  ts_argument = ca_arg.getSpan();
+				const TypeSuffix outer       = rt_shape.suffixes.back();
 				rt_shape = refineShape(rt_shape.element(), bc_operand.shapeOf(*ca_arg.expression, *opt_actual), &ts_argument);
 				rt_shape.suffixes.push_back(outer);
 			}

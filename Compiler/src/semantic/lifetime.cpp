@@ -137,37 +137,38 @@ class LifetimeChecker {
 	bool                                 b_emit    = true;
 	OptionalPath                        *p_returns = nullptr;
 
-	Handle                            fresh (const ResolvedType &type);
-	Values                            typedValues (const ExpressionInfo &info);
+	Handle fresh (const ResolvedType &type);
+	Values typedValues (const ExpressionInfo &info);
 
 	void join (OptionalPath &paths, const Path &other) {
 		joinPaths(paths, other, id_next);
 	}
+
 	void                              access (const Handle &handle, const Path &path, const TokenSpan &span, bool permit, bool &runtime) const;
 	[[nodiscard]] const TypeDispatch *table (const ResolvedType &type) const;
 	void                              changeState (Path &path, Handle handle, const Symbol &selection, const ResolvedType &host, bool leave = false) const;
-	void     selectState (const ExpressionInfo &call, Handle receiver, bool self, const Token &name, Path &path, ReceiverChecks &checks);
-	void     defaults (const ExpressionInfo &call, Path &path) const;
-	Handle   scalar (const Expression &node, Path &path);
-	Handle   projectedOperand (const Expression &source, const std::optional<OperatorSelection> &projection, Path &path, bool &runtime);
-	Values   expression (const Expression &node, Path &path);
-	Values   conditional (const IfExpression &node, Path &path);
-	Values   guardedAccess (const GuardedAccessExpression &node, Path &path);
-	void     binary (const BinaryExpression &node, const ExpressionInfo &info, Path &path, ReceiverChecks &checks);
-	Branches condition (const Expression &node, Path &path);
-	void     statements (const std::vector<StatementPtr> &body, Path &path);
-	void     statement (const Statement &node, Path &path);
-	void     loop (const LoopStatement &node, Path &path);
-	FieldOwner                        arguments (const CallSite &call, Path &path, bool *formatCheck = nullptr, const ExpressionInfo *contract = nullptr);
-	void     formatText (const Expression &operand, Path &path, bool &runtime);
+	void       selectState (const ExpressionInfo &call, Handle receiver, bool self, const Token &name, Path &path, ReceiverChecks &checks);
+	void       defaults (const ExpressionInfo &call, Path &path) const;
+	Handle     scalar (const Expression &node, Path &path);
+	Handle     projectedOperand (const Expression &source, const std::optional<OperatorSelection> &projection, Path &path, bool &runtime);
+	Values     expression (const Expression &node, Path &path);
+	Values     conditional (const IfExpression &node, Path &path);
+	Values     guardedAccess (const GuardedAccessExpression &node, Path &path);
+	void       binary (const BinaryExpression &node, const ExpressionInfo &info, Path &path, ReceiverChecks &checks);
+	Branches   condition (const Expression &node, Path &path);
+	void       statements (const std::vector<StatementPtr> &body, Path &path);
+	void       statement (const Statement &node, Path &path);
+	void       loop (const LoopStatement &node, Path &path);
+	FieldOwner arguments (const CallSite &call, Path &path, bool *formatCheck = nullptr, const ExpressionInfo *contract = nullptr);
+	void       formatText (const Expression &operand, Path &path, bool &runtime);
 	std::optional<std::uint64_t> constantIndex (const Expression &index) const;
 	void                         append (Identity list, Handle item, const CallSite &call, Path &path) const;
 	Handle                       readOwned (Identity list, std::optional<std::uint64_t> index, const ResolvedType &type, Path &path);
 	Handle                       remove (Identity list, std::optional<std::uint64_t> index, Path &path) const;
 	bool                         mayRunDestructor (const Symbol *allocation) const;
 	void                         destroyOwned (Identity list, const Token &site, Path &path) const;
-	void                              store (const Token &name, Handle handle, Path &path, bool bindReference = false);
-	void                              accessField (FieldOwner field, const Path &path, const TokenSpan &span) const;
+	void                         store (const Token &name, Handle handle, Path &path, bool bindReference = false);
+	void                         accessField (FieldOwner field, const Path &path, const TokenSpan &span) const;
 	Values                       runDeferred (const FunctionBlockExpression &block, Path &path);
 	void                         checkDeferred (const FunctionBlockExpression &block, Path path);
 	[[nodiscard]] const Token   *binding (const Token &name) const;
@@ -350,8 +351,8 @@ Handle LifetimeChecker::scalar (const Expression &node, Path &path) {
 FieldOwner LifetimeChecker::arguments (const CallSite &call, Path &path, bool *formatCheck, const ExpressionInfo *contract) {
 	std::vector<std::pair<FieldOwner, TokenSpan>> references;
 	const DeclarationInfo *signature = contract && contract->argumentContract ? &a_analyzer.declarations.at(contract->argumentContract) : nullptr;
-	const auto source = signature && contract->storage ? signature->borrowResultArgument(contract->parameterForArgument) : std::nullopt;
-	FieldOwner resultOwner;
+	const auto             source    = signature && contract->storage ? signature->borrowResultArgument(contract->parameterForArgument) : std::nullopt;
+	FieldOwner             resultOwner;
 	for (std::size_t i = 0; i < call.suppliedArguments.size(); ++i) {
 		const auto &ca_arg = call.suppliedArguments[i];
 		if (!path.reachable) break;
@@ -893,7 +894,7 @@ Values LifetimeChecker::expression (const Expression &node, Path &path) {
 	} else if (const auto *ie_index = dynamic_cast<const IndexExpression *>(&node)) {
 		const Handle h_value = scalar(*ie_index->array, path);
 		if (ei_info.storage && ei_info.storage->growableElement) field = h_value.field;
-		const bool   b_self  = ei_info.argumentContract && bf_facts.isDirectReceiver(*ie_index->array);
+		const bool b_self = ei_info.argumentContract && bf_facts.isDirectReceiver(*ie_index->array);
 		if (ei_info.argumentContract) access(h_value, path, ie_index->array->getSpan(), b_self, rc_checks.beforeArguments);
 		expression(*ie_index->index, path);
 		if (ei_info.argumentContract) {

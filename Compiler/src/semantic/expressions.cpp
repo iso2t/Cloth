@@ -325,7 +325,7 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 				     &sym->name);
 			analyzer.requireAccess(*sym, context, token.getSpan());
 			ResolvedType rt_function(KFn);
-			ResultTypes  types         = analyzer.declarations.at(sym).parameters;
+			ResultTypes  types = analyzer.declarations.at(sym).parameters;
 			if (std::ranges::any_of(types, [] (const ResolvedType &type) { return type.pointerDepth() || type.reference(); }))
 				fail(Code::FunctionValue, token.getSpan(), "Call a function with pointer or reference parameters directly", &sym->name);
 			rt_function.functionArity  = types.size();
@@ -1232,10 +1232,10 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 			const StorageRegion target = operand.borrow.regions.back();
 			operand.borrow.regions.pop_back();
 			const ResolvedType slot = type.element();
-			ExpressionInfo result{ .types   = { slot },
-				               .borrow  = { .regions = std::move(operand.borrow.regions) },
-				               .storage = AddressableStorage{
-				                       .type = slot, .region = target, .writable = !type.readOnlyPointer(), .target = operand.borrow.target } };
+			ExpressionInfo     result{ .types   = { slot },
+				                   .borrow  = { .regions = std::move(operand.borrow.regions) },
+				                   .storage = AddressableStorage{
+				                           .type = slot, .region = target, .writable = !type.readOnlyPointer(), .target = operand.borrow.target } };
 			if (operand.borrow.target.slot)
 				narrowRead(result, { .root = operand.borrow.target.slot });
 			else if (const auto place = locate(node))

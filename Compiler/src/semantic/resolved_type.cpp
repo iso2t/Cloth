@@ -221,15 +221,15 @@ std::string ResolvedType::spelling () const {
 	std::string                s_result;
 	bool                       b_truncated = false;
 	const std::function        append      = [&] (const std::string_view part) {
-		if (b_truncated) return;
-		const std::size_t st_left = ST_MAX_BYTES - s_result.size();
-		s_result.append(part.substr(0, st_left));
-		if (part.size() <= st_left) return;
-		std::size_t st_end = ST_MAX_BYTES - S_ELLIPSIS.size();
-		while (st_end && (static_cast<unsigned char>(s_result[st_end]) & 0xc0) == 0x80) --st_end;
-		s_result.resize(st_end);
-		s_result += S_ELLIPSIS;
-		b_truncated = true;
+                if (b_truncated) return;
+                const std::size_t st_left = ST_MAX_BYTES - s_result.size();
+                s_result.append(part.substr(0, st_left));
+                if (part.size() <= st_left) return;
+                std::size_t st_end = ST_MAX_BYTES - S_ELLIPSIS.size();
+                while (st_end && (static_cast<unsigned char>(s_result[st_end]) & 0xc0) == 0x80) --st_end;
+                s_result.resize(st_end);
+                s_result += S_ELLIPSIS;
+                b_truncated = true;
 	};
 	const std::function<void(const ResolvedType &)> write = [&] (const ResolvedType &type) {
 		const auto firstPointer =

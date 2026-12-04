@@ -126,7 +126,7 @@ class Parser {
 	static bool                  isReceivingTarget (const Token &token, bool assignment = false);
 	ReceivingTarget              parseReceivingTarget (bool assignment = false);
 	ExpressionPtr parseResults (ExpressionPtr first = nullptr, const std::optional<TokenSpan> &start = std::nullopt, bool allowWhileTrailer = false);
-	std::vector<TypeReference>   parseTypeList (bool storageTypes = false);
+	std::vector<TypeReference> parseTypeList (bool storageTypes = false);
 	Token                      expect (TokenType type, const std::string &description);
 	Token                      expect (Operator op);
 };

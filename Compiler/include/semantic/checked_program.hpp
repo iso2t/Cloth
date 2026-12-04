@@ -125,7 +125,7 @@ struct DeclarationInfo {
 	// A single borrowed result keeps the innermost layers of this parameter. No source means null or no returning path.
 	std::optional<std::size_t> borrowResultSource = {};
 	// Omitted pointer arguments can borrow from an earlier parameter, including through another default.
-	std::map<std::size_t, std::size_t> pointerDefaultSources = {};
+	std::map<std::size_t, std::size_t>       pointerDefaultSources = {};
 	[[nodiscard]] std::optional<std::size_t> borrowResultArgument (std::span<const std::size_t> parameterForArgument) const;
 };
 
@@ -295,8 +295,8 @@ struct AddressableStorage {
 	bool          writable;
 	BorrowTarget  target = {};
 	// An inline field or cell can need its enclosing immutable local materialized.
-	const Token *backingLocal = nullptr;
-	bool         objectField  = false;
+	const Token *backingLocal    = nullptr;
+	bool         objectField     = false;
 	bool         growableElement = false;
 	// The current value of a pointer can outlive what a later store in this slot must guarantee.
 	std::optional<StorageRegion> pointerSlotRegion = {};
@@ -359,7 +359,7 @@ struct ExpressionInfo {
 	ResultTypes                               arrayShapes        = {};
 	std::vector<std::optional<ResolvedType>>  representedResults = {};
 	PointerBorrow                             borrow             = {};
-	std::optional<AddressableStorage>         storage        = {};
+	std::optional<AddressableStorage>         storage            = {};
 	[[nodiscard]] std::vector<StorageRegion>  slotRegions () const;
 	[[nodiscard]] const AddressableStorage   *referenceStorage (const ResolvedType &target, bool writable) const;
 	[[nodiscard]] std::optional<ResolvedType> representedAt (std::size_t slot) const;
@@ -413,10 +413,10 @@ struct BodyFacts {
 	std::unordered_map<const ClassParentClause *, ExpressionInfo>       parentConstructors;
 	std::unordered_map<const Token *, ResolvedType>                     localTypes;
 	// A named value borrowed by reference needs one stable slot even when the binding is immutable.
-	std::set<const Token *>                                             referencedLocals;
+	std::set<const Token *> referencedLocals;
 	// Another spelling can replace the handle or pointer held in these slots.
-	std::set<const Token *>                                             aliasedAddressSlots;
-	std::unordered_map<const Token *, BindingConstraint>                bindingConstraints;
+	std::set<const Token *>                              aliasedAddressSlots;
+	std::unordered_map<const Token *, BindingConstraint> bindingConstraints;
 	// Writes needing a runtime membership check, keyed by the individual destination token.
 	std::unordered_map<const Token *, const Token *>   constraintChecks;
 	std::unordered_map<const Token *, DeferredBinding> deferredBindings;
@@ -426,7 +426,7 @@ struct BodyFacts {
 	std::unordered_map<const Token *, const Token *>                                         references;
 
 	// Immediate uses of self retain receiver access through built-in casts.
-	[[nodiscard]] bool isDirectReceiver (const Expression &expression) const;
+	[[nodiscard]] bool                     isDirectReceiver (const Expression &expression) const;
 	[[nodiscard]] const ProviderSelection *providerFor (const Expression &expression) const;
 };
 
