@@ -134,8 +134,7 @@ class Analyzer {
 	                                    const ResolvedType *stateHost = nullptr, unsigned operatorWidth = 0);
 	void                   useDispatch (const CallDispatch &dispatch, const Substitutions &arguments, const Symbol &context, const TokenSpan &where);
 	const Symbol          *constructorFor (const ResolvedType &type, const ResultTypes &parameters, const Symbol *access) const;
-	Candidate              boundMethod (const ExpressionInfo &call, const ResolvedType &receiver, const std::vector<Candidate> &candidates,
-	                                    const Substitutions &arguments) const;
+	Candidate              boundMethod (const ExpressionInfo &call, const ResolvedType &receiver, const Substitutions &arguments) const;
 	bool                   accessible (const Candidate &candidate, const Symbol &context) const;
 	const TypeDispatch    &dispatchFor (const ResolvedType &receiver) const;
 	bool                   hasStateName (const Symbol &context, std::string_view name) const;

@@ -42,6 +42,7 @@ obj-y := cloth.o \
          semantic/dispatch.o \
          semantic/expressions.o \
          semantic/flow.o \
+         semantic/generic_bounds.o \
          semantic/inheritance.o \
          semantic/imports.o \
          semantic/instances.o \

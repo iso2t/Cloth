@@ -579,6 +579,34 @@ fn<bool> direct(Child<string> child) = child.pick(item=child);
 	EXPECT_EQ(call.instance, &program.instances.at({ .declaration = &childMethods.front(), .receiver = child, .arguments = {} }));
 }
 
+TEST (SemanticGenerics, ClassBoundKeepsTheInterfaceContractAndSelectsTheChildOverride) {
+	const CheckedProgram   program        = checkSource(R"(typedef<interface> Reader {
+    pub mt<int> read(opt<int> amount ?: 2) = default (amount);
+}
+typedef<class> Base : Reader { pub Base(int tag) : () {} }
+typedef<class> Child : Base(0) {
+    pub Child(int tag) : () {}
+    pub override mt<int> read(int renamed) = renamed + 40;
+}
+fn<int> invoke<T: Base>(T value) = value.read();
+fn<int> use(Child value) = invoke(value);
+)");
+	const SymbolScope     &globals        = program.units.front()->getGlobals();
+	const Symbol          &contract       = globals.at("Reader").front().members.at("read").front();
+	const Symbol          &implementation = globals.at("Child").front().members.at("read").front();
+	const Expression      &site           = bodyExpression(globals.at("invoke").front());
+	const GenericInstance *instance       = callIn(program, "use").instance;
+	ASSERT_NE(instance, nullptr);
+	const ExpressionInfo &call = instance->body.expressions.at(&site);
+	EXPECT_EQ(call.argumentContract, &contract);
+	EXPECT_EQ(call.omittedParameters, std::vector<std::size_t>{ 0 });
+	EXPECT_EQ(call.symbol, &implementation);
+	if (!call.dispatch) FAIL() << "Expected interface dispatch through the class bound";
+	EXPECT_EQ(call.dispatch->kind, DispatchKind::Interface);
+	EXPECT_EQ(call.dispatch->receiver.declaration, &globals.at("Base").front());
+	EXPECT_EQ(call.dispatch->contract.symbol, &contract);
+}
+
 TEST (SemanticGenerics, ConstructorsAndTypeTestsResolveShadowedTypeNames) {
 	using Code                        = cde::DiagnosticCode;
 	const CheckedProgram  cp_program  = checkSource(R"(typedef<class> Item(int ignored) { pub Item() : (0) {} }

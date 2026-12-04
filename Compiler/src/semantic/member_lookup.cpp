@@ -144,8 +144,7 @@ std::vector<Candidate> Analyzer::members (const ResolvedType &type, std::string_
 	return unique;
 }
 
-Candidate Analyzer::boundMethod (const ExpressionInfo &call, const ResolvedType &receiver, const std::vector<Candidate> &candidates,
-                                 const Substitutions &arguments) const {
+Candidate Analyzer::boundMethod (const ExpressionInfo &call, const ResolvedType &receiver, const Substitutions &arguments) const {
 	// The template selects the overload. A concrete receiver can supply an implementation of the same method.
 	Candidate c_contract{ .symbol = call.argumentContract };
 	for (const Substitutions::value_type &entry : call.typeArguments) {
@@ -155,16 +154,14 @@ Candidate Analyzer::boundMethod (const ExpressionInfo &call, const ResolvedType 
 		c_contract.dispatch                 = *call.dispatch;
 		c_contract.dispatch->receiver       = substitute(call.dispatch->receiver, arguments);
 		c_contract.dispatch->contract.owner = substitute(call.dispatch->contract.owner, arguments);
-		if (call.dispatch->kind == DispatchKind::Interface && asClass(receiver.declaration)) {
-			for (const InterfaceTarget &it_target : dispatchFor(receiver).interfaceTargets) {
-				if (it_target.view == c_contract.dispatch->receiver && it_target.contract == c_contract.dispatch->contract) {
-					c_contract.overridingMethod = overrideFor(*c_contract.symbol, it_target.implementation);
-					return c_contract;
-				}
+		if (receiver.classReference()) {
+			if (const MethodRef *implementation = dispatchFor(receiver).methodTarget(*c_contract.dispatch)) {
+				c_contract.overridingMethod = overrideFor(*c_contract.symbol, *implementation);
+				return c_contract;
 			}
 		}
 	}
-	for (const Candidate &c_target : candidates) {
+	for (const Candidate &c_target : members(receiver, call.argumentContract->name.getNameKey(), SymbolKind::Method, MemberLookup::CallContract)) {
 		if (c_target.symbol == call.argumentContract) {
 			c_contract.arguments.insert(c_target.arguments.begin(), c_target.arguments.end());
 			c_contract.overridingMethod = c_target.overridingMethod;

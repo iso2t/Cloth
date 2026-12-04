@@ -17,9 +17,15 @@ typedef<class> Derived : Base(40) {
 typedef<interface> Parent { pub mt<int> pick(opt<int> n ?: 2) = default (n); }
 typedef<interface> Child : Parent { pub mt<int> pick(opt<int> m ?: 7) = default (m + 35); }
 typedef<class> Inherits : Child { pub Inherits(int tag) : () {} }
+typedef<class> CustomPicker : Inherits(0) {
+    pub CustomPicker(int tag) : () {}
+    pub override mt<int> pick(int amount) = amount + 40;
+    pub mt<int> pick() = 11;
+}
 fn<int> through(Readable value) = value.read();
 fn<int> virtualCall(Base value) = value.read();
 fn<int> inherited(Parent value) = value.pick();
+fn<int> boundedPick<T: Inherits>(T value) = value.pick();
 fn<int<12>> echo(Readable value, int<12> n) = value.echo(n);
 
 pub fn<int> main() {
@@ -31,6 +37,9 @@ pub fn<int> main() {
     if (view.twice() != 76 || echo(view, 42) != 42) return 3;
     Inherits choice := Inherits::new(0);
     if (choice.pick() != 42 || inherited(choice) != 37) return 4;
+    CustomPicker custom := CustomPicker::new(0);
+    if (custom.pick() != 11 || boundedPick(custom) != 47) return 5;
+    custom::delete;
     first::delete;
     second::delete;
     choice::delete;

@@ -108,17 +108,16 @@ ExpressionInfo BodyChecker::call (const CallExpression &node, const ResultTypes 
 
 std::vector<Candidate> BodyChecker::methodCandidates (const MemberCallExpression &site, const ResolvedType &receiver) const {
 	receiverClassBound(*site.receiver, receiver);
-	std::vector<Candidate> v_candidates = analyzer.members(receiver, site.name.getNameKey(), SymbolKind::Method, MemberLookup::CallContract);
 	if (!m_arguments.empty()) {
 		const ExpressionFacts &m_open  = openFacts().expressions;
 		const auto             it_call = m_open.find(&site);
 		if (const auto it_receiver = m_open.find(site.receiver.get()); it_receiver != m_open.end() && it_call != m_open.end() &&
 		                                                               it_call->second.argumentContract && it_receiver->second.types.size() == 1 &&
 		                                                               it_receiver->second.types.front().parameter) {
-			return { analyzer.boundMethod(it_call->second, receiver, v_candidates, m_arguments) };
+			return { analyzer.boundMethod(it_call->second, receiver, m_arguments) };
 		}
 	}
-	return v_candidates;
+	return analyzer.members(receiver, site.name.getNameKey(), SymbolKind::Method, MemberLookup::CallContract);
 }
 
 void BodyChecker::unknownMember (const MemberCallExpression &call, std::string_view receiver) const {
