@@ -14,6 +14,7 @@
 
 #include <climits>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
@@ -163,7 +164,8 @@ ArrayBuffer FunctionLowering::lowerArrayBuffer (const cloth::Expression &operand
 	// A shape-only comparison needs effects, presence and length. A mutable slot's tag can be read immediately.
 	// A snapshot of descriptor-bearing cells has a different stride from the physical buffer.
 	if (!evaluated && (!needCells || mf_functions.valueTypes.slotType(rt_payload) == ty_buffer)) {
-		if (const LLVMValueRef ir_slot = tryArrayAddress(operand, needCells ? use : AddressUse::Read)) {
+		if (const auto address = tryArrayAddress(operand, { .use = needCells ? use : AddressUse::Read, .immediateRead = true })) {
+			const LLVMValueRef ir_slot = address->operand;
 			if (!b_nullable) return { .address = needCells ? ir_slot : nullptr, .present = ir_true, .length = ir_length };
 			return { .address = needCells ? nullable::payloadAddress(ir_builder, ty_buffer, ir_slot) : nullptr,
 				 .present = sl_scalars.predicate(nullable::loadPresence(ir_builder, ir_slot)),
@@ -346,7 +348,8 @@ LLVMValueRef FunctionLowering::lowerIndex (const cloth::IndexExpression &index, 
 	if (!ei_array.fallsThrough) return lowerExpression(*index.array);
 	if (growable::ownsBuffer(ei_array.types.front())) return lowerGrowableIndex(index, ei_array.types.front().element(), info.types.front());
 	const AddressUse   use       = arrayReadSlot(*index.index);
-	const LLVMValueRef ir_buffer = tryArrayAddress(*index.array, use);
+	const auto         buffer    = tryArrayAddress(*index.array, { .use = use, .immediateRead = true });
+	const LLVMValueRef ir_buffer = buffer ? buffer->operand : nullptr;
 	LLVMValueRef       ir_array  = ir_buffer ? nullptr : lowerExpression(*index.array);
 	if (!ir_buffer && !ir_array) return nullptr;
 	if (ir_array && use == AddressUse::ReadOnly) ir_array = snapshot(ei_array.types.front(), ir_array);

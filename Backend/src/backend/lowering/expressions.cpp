@@ -196,8 +196,8 @@ LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &express
 			if (!ir_tag) return nullptr;
 			return readEnumField(*ei_value.symbol, ir_tag, *rt_result, fa_read->getSpan());
 		}
-		const std::optional<LoweredValue> opt_field = lowerField(*fa_read);
-		return opt_field ? readValue(*opt_field, *rt_result) : nullptr;
+		const auto field = lowerField(*fa_read);
+		return field ? readValue(field->value, *rt_result) : nullptr;
 	}
 	if (dynamic_cast<const cloth::NullLiteral *>(&expression) && rt_result) {
 		if (const LLVMTypeRef ty_null = mf_functions.valueTypes.localType(*rt_result)) return LLVMConstNull(ty_null);

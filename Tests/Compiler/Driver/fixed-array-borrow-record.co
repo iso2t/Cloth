@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{library} = %cloth --kind library --module-name matrix --src "%/s" --emit llvm-ir
+// DEFINE: %{check} = %filecheck "%s" --implicit-check-not="alloca [2 x [3 x {"
+// RUN: %if target-32 %{ %{library} --target-bits 32 -o "%t.32.ll" && %{check} --input-file "%t.32.ll" %}
+// RUN: %if target-64 %{ %{library} --target-bits 64 -o "%t.64.ll" && %{check} --input-file "%t.64.ll" %}
+
+fn<int> read(final int& cell) = cell;
+
+pub fn<int> pick(int row, int col) {
+    int[2][3] grid = [[1, 2, 3], [4, 5, 6]];
+    return read(grid[row][col]);
+}
+
+// A single evaluation passes its own record directly to the callee.
+// CHECK: [[RECORD:%[a-zA-Z0-9_.]+]] = alloca {
+// CHECK: store {{.*}}, ptr [[RECORD]],
+// CHECK: call i32 @cloth.read(ptr [[RECORD]])

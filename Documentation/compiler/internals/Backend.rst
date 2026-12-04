@@ -133,15 +133,17 @@ and fixed shape table, see `array storage
 <../storage/Aggregates.rst#array-storage>`_.
 
 For a built-in write such as ``cells[i] = value`` on a fixed-size array,
-the statement dispatcher calls ``lowerElementAssignment``. It obtains
-writable storage from ``tryArrayAddress`` and a checked subscript from
-``lowerArrayOffset``. Each checked subscript addresses
-an element within its parent buffer. Lowering keeps the final cell address
-while it evaluates the right-hand side, even if that expression reassigns
-the array local. A compound update loads the old cell before evaluating
-its right-hand side. See `storage access
-<../../../Backend/src/backend/lowering/storage_access.cpp>`_, `array lowering
-<../../../Backend/src/backend/lowering/arrays.cpp>`_, and the `nested assignment driver test
+the statement dispatcher calls ``lowerElementAssignment``. ``tryArrayAddress``
+selects the buffer and its owner. ``fixedElementAddress`` checks the
+subscript and projects the cell address. A compound update reads that cell
+before evaluating the right-hand side. A fixed-size local keeps its
+address across reassignment. For a fixed-size field inside a growable
+array element, the selection carries a reload operation. Before the
+store, it uses the saved indices to find the cell in the current buffer
+and checks that the growable element still exists. See `address selection
+<../../../Backend/src/backend/lowering/storage_access.cpp>`_, `assignment lowering
+<../../../Backend/src/backend/lowering/assignments.cpp>`_, the `buffer replacement test
+<../../../Tests/Compiler/Driver/growable-struct-cells.test>`_, and the `nested assignment test
 <../../../Tests/Compiler/Driver/rectangular-array-write.test>`_.
 
 Numeric binding constraints
@@ -165,8 +167,8 @@ order. A proven in-range write needs no membership guard. The guard
 materializes the endpoints in the destination type and calls
 ``rangeContains``, the same comparison used for range membership.
 Integer comparisons use the type's signedness. Ordered floating-point
-comparisons reject NaN. See the `lowering
-implementation <../../../Backend/src/backend/lowering/storage_access.cpp>`_ and the
+comparisons reject NaN. See the `constraint implementation
+<../../../Backend/src/backend/lowering/assignments.cpp>`_ and the
 `guard placement and boundary tests <../../../Tests/Compiler/Driver/binding-constraints.test>`_.
 
 A writable borrow of a constrained local carries a pointer to a private
@@ -263,8 +265,12 @@ evaluation. A field write retains its receiver through evaluation of
 the source expression. Deletion marks the instance as being destroyed,
 invokes the concrete destructor chain, releases native field storage,
 and retires the handle. Direct destructor access to ``self`` is permitted
-during that chain. See the `runtime ABI <../../../Runtime/include/cloth/object.h>`_
-and `linked lifetime tests <../../../Tests/Compiler/Driver/class-lifetime.test>`_.
+during that chain. An immediate read of a fixed matrix with local indices
+checks the owner when it selects the field. During an indexed write,
+a subscript can delete the owner, so lowering rechecks it before selecting
+the next cell. See the `runtime ABI <../../../Runtime/include/cloth/object.h>`_,
+the `linked lifetime tests <../../../Tests/Compiler/Driver/class-lifetime.test>`_,
+and the `matrix owner check test <../../../Tests/Compiler/Driver/fixed-array-owner-checks.co>`_.
 
 Method and state dispatch
 -------------------------
@@ -349,12 +355,17 @@ element borrows carry the buffer's integer address and borrow generation.
 The runtime retires that generation when a structural change invalidates
 the cells. Checking
 the recorded pair before access also detects reuse of the same allocation
-address. A fixed-size local array keeps its cells in place. For a borrow
-such as ``rows[i].cells[j]``, the local slot, field declarations, and
-literal indices identify the record table. The backend uses the already
-bounds-checked computed indices to select the record for that cell.
-Capturing another row, field, or column preserves earlier pointers. See
-the `fixed-array borrow test <../../../Tests/Compiler/Driver/fixed-array-borrows.test>`_.
+address. A fixed-size local array keeps its cells in place. A borrow site
+outside repeated control flow needs one record in the function's entry
+block, even when both indices in ``rows[i].cells[j]`` are computed.
+When a loop can revisit the site with different indices, the local slot,
+field declarations, and literal indices identify a record table.
+Address selection returns the bounds-checked indices in outer-to-inner
+order. Borrow lowering uses them to select the record for each captured cell,
+so pointers saved on earlier iterations still reach their original cells.
+See `borrow record construction <../../../Backend/src/backend/lowering/storage_borrows.cpp>`_,
+the `single-record IR test <../../../Tests/Compiler/Driver/fixed-array-borrow-record.co>`_,
+and the `fixed-array borrow test <../../../Tests/Compiler/Driver/fixed-array-borrows.test>`_.
 
 A named native library and its consumers always use the full
 record, including the pointer to a numeric binding's range. Returning

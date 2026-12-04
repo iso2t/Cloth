@@ -16,11 +16,13 @@ backend-obj-y := backend/aggregate_storage.o \
                  backend/growable_array.o \
                  backend/lowered_module.o \
                  backend/lowering/arrays.o \
+                 backend/lowering/assignments.o \
                  backend/lowering/calls.o \
                  backend/lowering/control_flow.o \
                  backend/lowering/expressions.o \
                  backend/lowering/function.o \
                  backend/lowering/storage_access.o \
+                 backend/lowering/storage_borrows.o \
                  backend/nullable_value.o \
                  backend/number_box.o \
                  backend/program_lowering.o \

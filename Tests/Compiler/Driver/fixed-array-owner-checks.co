@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// DEFINE: %{compile} = %cloth --kind executable --src "%/s"
+// DEFINE: %{check} = %filecheck "%s"
+// RUN: %if target-32 %{ %{compile} --target-bits 32 --emit llvm-ir -o "%t.32.ll" && %{check} --input-file "%t.32.ll" %}
+// RUN: %if target-64 %{ %{compile} --target-bits 64 --emit llvm-ir -o "%t.64.ll" && %{check} --input-file "%t.64.ll" %}
+// RUN: %{compile} --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" delete
+
+typedef<class> Grid(pub def<int[2][3]> rows) {
+    pub Grid(int value) : ([[1, 2, 3], [4, 5, value]]) {}
+}
+
+fn<int> read(Grid grid, int row, int col) = grid.rows[row][col];
+// CHECK-LABEL: define internal i32 @cloth.read(
+// CHECK: call ptr @cloth_rt_object_data(
+// CHECK-NOT: @cloth_rt_object_data(
+// CHECK: ret i32
+
+fn<int> discard(Grid grid) { grid::delete; return 1; }
+fn<int> laterIndex() = exit(17);
+
+pub fn<int> main(string[] args) {
+    Grid grid := Grid::new(42);
+    if (args::size != 0) grid.rows[discard(grid)][laterIndex()] = 7;
+    return read(grid, 1, 2);
+}

@@ -41,6 +41,34 @@ using Code         = cde::DiagnosticCode;
 namespace growable = growable_array;
 namespace rows     = rectangular_array;
 
+// A loop can revisit its condition, body, and step, including deferred reads emitted within them.
+class LoopRepetition {
+    public:
+	LoopRepetition (bool &active, bool canRepeat) : b_active(active), b_outer(active) {
+		active |= canRepeat;
+	}
+
+	~LoopRepetition () {
+		b_active = b_outer;
+	}
+
+	LoopRepetition (const LoopRepetition &)           = delete;
+	LoopRepetition &operator=(const LoopRepetition &) = delete;
+
+    private:
+	bool      &b_active;
+	const bool b_outer;
+};
+
+bool reachesLoopContinuation (const cloth::BodyFacts &facts, const cloth::LoopStatement &loop, const cloth::LoopBody &body) {
+	const cloth::LoopTarget *target = loop.getLoopTarget().get();
+	for (const cloth::StatementPtr &statement : body.statements) {
+		const cloth::ControlFlow &flow = facts.controlFlow.at(statement.get());
+		if (flow.continues.contains(target)) return true;
+		if (!flow.fallsThrough) return false;
+	}
+	return true;
+}
 }
 
 LLVMValueRef FunctionLowering::lowerLogical (const cloth::BinaryExpression &binary, const cloth::ExpressionInfo &info, LLVMValueRef left) {
@@ -287,6 +315,7 @@ void FunctionLowering::lowerLoopBody (const cloth::LoopStatement &loop, const cl
 }
 
 void FunctionLowering::lowerWhile (const cloth::WhileStatement &loop) {
+	const LoopRepetition       repetition(b_siteMayRepeat, reachesLoopContinuation(bf_body, loop, loop.body));
 	const LLVMBasicBlockRef    bb_test      = branchToNewBlock("while.cond");
 	const ArrayLifetimes::Mark condition    = al_arrays.mark();
 	const LLVMValueRef         ir_condition = lowerExpression(*loop.condition);
@@ -302,18 +331,13 @@ void FunctionLowering::lowerWhile (const cloth::WhileStatement &loop) {
 }
 
 LLVMBasicBlockRef FunctionLowering::loopContinuation (const cloth::LoopStatement &loop, const cloth::LoopBody &body, const char *name) const {
-	const cloth::LoopTarget *lt_target = loop.getLoopTarget().get();
-	for (const cloth::StatementPtr &sp_statement : body.statements) {
-		const cloth::ControlFlow &cf_flow = bf_body.controlFlow.at(sp_statement.get());
-		if (cf_flow.continues.contains(lt_target)) break;
-		if (!cf_flow.fallsThrough) return nullptr;
-	}
-	return appendBlock(name);
+	return reachesLoopContinuation(bf_body, loop, body) ? appendBlock(name) : nullptr;
 }
 
 void FunctionLowering::lowerDoWhile (const cloth::DoWhileStatement &loop) {
 	const LLVMBasicBlockRef bb_body = branchToNewBlock("do.body");
 	const LoopBlocks        lb_blocks{ .continuation = loopContinuation(loop, loop.body, "do.cond"), .exit = loopExit(loop) };
+	const LoopRepetition    repetition(b_siteMayRepeat, lb_blocks.continuation != nullptr);
 	lowerLoopBody(loop, loop.body, lb_blocks);
 	if (lb_blocks.continuation) {
 		LLVMPositionBuilderAtEnd(ir_builder, lb_blocks.continuation);
@@ -377,6 +401,7 @@ void FunctionLowering::lowerFor (const cloth::ForStatement &loop) {
 	LLVMBasicBlockRef       bb_start = LLVMGetInsertBlock(ir_builder);
 	const LLVMBasicBlockRef bb_body  = appendBlock("for.body");
 	LoopBlocks              lb_blocks{ .continuation = loopContinuation(loop, loop.body, "for.next"), .exit = loopExit(loop) };
+	const LoopRepetition    repetition(b_siteMayRepeat, lb_blocks.continuation != nullptr && (b_growable || LLVMGetArrayLength2(ty_source) > 1));
 	if (b_growable)
 		branchOnLoopCondition(LLVMBuildIsNotNull(ir_builder, ab_source.length, ""), bb_body, lb_blocks.exit);
 	else
@@ -451,6 +476,7 @@ void FunctionLowering::lowerIntegerRange (const cloth::ForStatement &loop, Range
 	LLVMBasicBlockRef       bb_entry = LLVMGetInsertBlock(ir_builder);
 	const LLVMBasicBlockRef bb_body  = appendBlock("range.body");
 	LoopBlocks const        lb_blocks{ .continuation = loopContinuation(loop, loop.body, "range.next"), .exit = loopExit(loop) };
+	const LoopRepetition    repetition(b_siteMayRepeat, lb_blocks.continuation != nullptr);
 	branchOnLoopCondition(ir_nonempty, bb_body, lb_blocks.exit);
 	LLVMPositionBuilderAtEnd(ir_builder, bb_body);
 	const LLVMValueRef ir_counter = LLVMBuildPhi(ir_builder, LLVMTypeOf(range.start), "");

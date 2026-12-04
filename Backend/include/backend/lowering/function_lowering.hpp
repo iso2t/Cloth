@@ -67,7 +67,13 @@ struct ResultExit {
 
 enum class ValueStorage { Direct, ReadOnlySlot, MutableSlot };
 // A borrowed receiver must keep its address throughout a call. A write can reload a growable cell by index.
-enum class AddressUse { Read, ReadOnly, Write, Borrow, StorageBorrow };
+enum class AddressUse { Read, ReadOnly, Write, Borrow, StorageBorrow, RepeatedFixedBorrow };
+
+struct ArrayAccess {
+	AddressUse use;
+	// An immediate buffer read only lends storage that stays valid through subscript evaluation.
+	bool immediateRead = false;
+};
 
 struct ObjectAccess {
 	LLVMValueRef handle     = nullptr;
@@ -87,7 +93,15 @@ struct SlotAddress {
 	LLVMValueRef witness = nullptr;
 };
 
-using ReloadPointer = std::function<LLVMValueRef()>;
+using ReloadSlot = std::function<SlotAddress()>;
+
+struct ArrayAddress {
+	LLVMValueRef operand;
+	ObjectAccess owner  = {};
+	ReloadSlot   reload = {};
+	// Checked coordinates used to retain distinct fixed-array borrows at a repeated capture site.
+	std::vector<ArrayDimension> borrowDimensions = {};
+};
 
 struct LoweredValue {
 	LLVMValueRef               operand;
@@ -97,7 +111,7 @@ struct LoweredValue {
 	LLVMValueRef               witness = nullptr;
 	ObjectAccess               owner   = {};
 	// A subobject of a growable cell resolves its saved coordinates again after user code runs.
-	std::function<SlotAddress()> reload = {};
+	ReloadSlot reload = {};
 	// Retain the original borrow when a caller-owned reference is forwarded.
 	LLVMValueRef borrow = nullptr;
 	// Address of the original binding's typed range, or null for an unrestricted slot.
@@ -106,6 +120,11 @@ struct LoweredValue {
 	SlotAddress address () const {
 		return reload ? reload() : SlotAddress{ .operand = operand, .witness = witness };
 	}
+};
+
+struct SelectedField {
+	LoweredValue                value;
+	std::vector<ArrayDimension> borrowDimensions = {};
 };
 
 // A projection can change the operand type before the checked binary operation.
@@ -230,15 +249,13 @@ class FunctionLowering {
 	LLVMValueRef                storeInEntrySlot (LLVMValueRef value) const;
 	const LoweredValue         &bindLocal (const cloth::Token &name, const cloth::ResolvedType &type, LLVMValueRef value, bool isMutable);
 	std::optional<LoweredValue> writableArray (const cloth::Expression &array);
-	std::optional<LoweredValue> lowerField (const cloth::FieldAccessExpression &field, std::optional<AddressUse> addressUse = std::nullopt,
-	                                        std::vector<ArrayDimension> *borrowIndices = nullptr);
+	std::optional<SelectedField> lowerField (const cloth::FieldAccessExpression &field, std::optional<AddressUse> addressUse = std::nullopt);
 	LLVMValueRef localSlot (const cloth::ResolvedType &type, LLVMValueRef value, ArrayLifetimes::Kind kind = ArrayLifetimes::Kind::Temporary);
 	LLVMValueRef snapshot (const cloth::ResolvedType &type, LLVMValueRef value);
 	LLVMValueRef adoptResults (LLVMValueRef value, ResultView types);
-	LLVMValueRef tryArrayAddress (const cloth::Expression &array, AddressUse use, ObjectAccess *owner = nullptr, ReloadPointer *reload = nullptr,
-	                              std::vector<ArrayDimension> *borrowIndices = nullptr);
-	LLVMValueRef tryIndexAddress (const cloth::IndexExpression &index, AddressUse use, ObjectAccess *owner = nullptr, ReloadPointer *reload = nullptr,
-	                              std::vector<ArrayDimension> *borrowIndices = nullptr);
+	std::optional<ArrayAddress>  tryArrayAddress (const cloth::Expression &array, ArrayAccess access);
+	std::optional<ArrayAddress>  tryIndexAddress (const cloth::IndexExpression &index, ArrayAccess access);
+	std::optional<ArrayAddress>  fixedElementAddress (ArrayAddress array, LLVMTypeRef type, const cloth::Expression &subscript, ArrayAccess access);
 	LLVMValueRef objectData (ObjectAccess access) const;
 	LoweredValue objectField (const cloth::Symbol &field, const ObjectAccess &access, const cloth::ResolvedType *receiver = nullptr) const;
 	void         validateWrite (const ObjectAccess &owner) const;
@@ -294,6 +311,7 @@ class FunctionLowering {
 	LLVMValueRef                                                     ir_self         = nullptr;
 	LLVMValueRef                                                     ir_statePayload = nullptr;
 	cloth::ReceiverChecks                                            rc_write        = {};
+	bool                                                             b_siteMayRepeat = false;
 	ScalarLowering                                                   sl_scalars;
 	BuiltinLowering                                                  bl_builtins;
 	ArrayLifetimes                                                   al_arrays;
