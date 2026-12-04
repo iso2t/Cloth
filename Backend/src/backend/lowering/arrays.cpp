@@ -208,8 +208,8 @@ LLVMValueRef FunctionLowering::tryLowerArrayEquality (const cloth::BinaryExpress
                 if (context) value = lowerUnaryOperator(source, *context, value, check);
                 if (rectangular) {
                         auto open = rows::openType(type.nullable() ? type.element() : type);
-			if (type.nullable()) open.suffixes.emplace_back(cloth::NullableSuffix{});
-			if (open != type) {
+                        if (type.nullable()) open.suffixes.emplace_back(cloth::NullableSuffix{});
+                        if (open != type) {
                                 if (!value) value = lowerExpression(source);
                                 const OperatorOperand captured{ .value = convertValue(value, type, open, source), .type = open };
                                 return lowerArrayBuffer(source, use, b_needCells, &captured);
@@ -467,10 +467,10 @@ LLVMValueRef FunctionLowering::lowerArrayMutation (const cloth::MemberCallExpres
 	const auto                argument   = [&] (std::size_t index, const cloth::ResolvedType &type) {
                 const LLVMValueRef value = lowerAs(*call.suppliedArguments[index].expression, type);
                 if (value && index + 1 == call.suppliedArguments.size() && lv_local) {
-			if (lv_local->owner.guarded() || bf_body.expressions.at(&call).receiverChecks.atAccess) checkOwner(lv_local->owner);
-			if (lv_local->reload) ir_slot = payloadSlot(lv_local->address().operand);
-		}
-		return value;
+                        if (lv_local->owner.guarded() || bf_body.expressions.at(&call).receiverChecks.atAccess) checkOwner(lv_local->owner);
+                        if (lv_local->reload) ir_slot = payloadSlot(lv_local->address().operand);
+                }
+                return value;
 	};
 	LLVMValueRef result = nullptr;
 	if (rows::supported(rt_array)) {

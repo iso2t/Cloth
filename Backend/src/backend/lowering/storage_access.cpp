@@ -182,10 +182,10 @@ std::optional<ArrayAddress> FunctionLowering::tryIndexAddress (const cloth::Inde
 		const bool        unsignedIndex = facts.at(index.index.get()).types.front().unsignedInteger();
 		const LLVMTypeRef cell          = mf_functions.valueTypes.slotType(type.element());
 		ReloadSlot        reload        = [this, root = *root, type, coordinate, unsignedIndex, cell] {
-			checkOwner(root.owner);
-			const auto   buffer = growable::elements(ir_builder, readValue(root, type));
-			LLVMValueRef offset = sl_scalars.checkedArrayIndex(coordinate, unsignedIndex, buffer.length);
-			return SlotAddress{ .operand = LLVMBuildGEP2(ir_builder, cell, buffer.data, &offset, 1, "") };
+                        checkOwner(root.owner);
+                        const auto   buffer = growable::elements(ir_builder, readValue(root, type));
+                        LLVMValueRef offset = sl_scalars.checkedArrayIndex(coordinate, unsignedIndex, buffer.length);
+                        return SlotAddress{ .operand = LLVMBuildGEP2(ir_builder, cell, buffer.data, &offset, 1, "") };
 		};
 		return ArrayAddress{ .operand = reload().operand, .owner = root->owner, .reload = std::move(reload) };
 	}
@@ -315,22 +315,22 @@ std::optional<SelectedField> FunctionLowering::lowerField (const cloth::FieldAcc
 	}
 	const bool                 b_address = vs_storage != ValueStorage::Direct;
 	const cloth::ResolvedType &rt_field  = v_path.front().type;
-	auto project                         = [this, path = std::move(v_path), b_address, b_nullable] (LLVMValueRef operand) {
-		LLVMValueRef ir_witness = nullptr;
-		bool         nullable   = b_nullable;
-		for (const FieldStep &fs_step : std::views::reverse(path)) {
-			// A presence proof exposes the payload inside the nullable receiver's storage.
-			if (nullable)
-				operand = b_address ? nullable::payloadAddress(ir_builder, fs_step.storage, operand) : nullable::payload(ir_builder, operand);
-			if (b_address && fs_step.type.nullable() && fs_step.type.element().array())
-				ir_witness = mf_functions.valueTypes.arrayFieldWitness(ir_builder, fs_step.owner, operand, fs_step.index);
-			operand  = b_address ? LLVMBuildStructGEP2(ir_builder, fs_step.storage, operand, fs_step.index, "") :
-			                       LLVMBuildExtractValue(ir_builder, operand, fs_step.index, "");
-			nullable = fs_step.type.nullable();
-		}
-		const auto &type = path.front().type;
-		if (b_address && type.arrayExtent() && !rows::supported(type)) operand = mf_functions.valueTypes.arrayData(ir_builder, type, operand);
-		return SlotAddress{ .operand = operand, .witness = ir_witness };
+	auto                       project   = [this, path = std::move(v_path), b_address, b_nullable] (LLVMValueRef operand) {
+                LLVMValueRef ir_witness = nullptr;
+                bool         nullable   = b_nullable;
+                for (const FieldStep &fs_step : std::views::reverse(path)) {
+                        // A presence proof exposes the payload inside the nullable receiver's storage.
+                        if (nullable)
+                                operand = b_address ? nullable::payloadAddress(ir_builder, fs_step.storage, operand) : nullable::payload(ir_builder, operand);
+                        if (b_address && fs_step.type.nullable() && fs_step.type.element().array())
+                                ir_witness = mf_functions.valueTypes.arrayFieldWitness(ir_builder, fs_step.owner, operand, fs_step.index);
+                        operand  = b_address ? LLVMBuildStructGEP2(ir_builder, fs_step.storage, operand, fs_step.index, "") :
+			                                               LLVMBuildExtractValue(ir_builder, operand, fs_step.index, "");
+                        nullable = fs_step.type.nullable();
+                }
+                const auto &type = path.front().type;
+                if (b_address && type.arrayExtent() && !rows::supported(type)) operand = mf_functions.valueTypes.arrayData(ir_builder, type, operand);
+                return SlotAddress{ .operand = operand, .witness = ir_witness };
 	};
 	const SlotAddress first = project(ir_operand);
 	LoweredValue      result{ .operand = first.operand,

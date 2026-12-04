@@ -270,9 +270,9 @@ impl Drop for Staging {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+	use super::*;
 
-    #[test]
+	#[test]
     fn a_prebuilt_reader_recovers_an_interrupted_publication() -> Result<()> {
         const CHILD: &str = "SHUTTLE_TEST_INTERRUPTED_PUBLICATION";
         if let Some(root) = std::env::var_os(CHILD) {
@@ -401,10 +401,10 @@ mod tests {
 
     #[test]
     fn a_failed_publisher_cannot_undo_a_concurrent_single_target_build() -> Result<()> {
-        use std::sync::{Barrier, mpsc};
-        use std::time::Duration;
+	    use std::sync::{Barrier, mpsc};
+	    use std::time::Duration;
 
-        let work = Staging::create(&std::env::temp_dir())?;
+	    let work = Staging::create(&std::env::temp_dir())?;
         let directory = work.path.join("target");
         let shared = directory.join("app");
         let single = Staging::create(&directory)?;

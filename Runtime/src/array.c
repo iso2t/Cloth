@@ -4,12 +4,11 @@
 // See Documentation/compiler/driver/Objects.rst
 
 #include <cloth/array.h>
+#include <runtime.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-
-#include <runtime.h>
 
 _Static_assert(offsetof(ClothArray, length) == sizeof(size_t) && offsetof(ClothArray, capacity) == 2 * sizeof(size_t) &&
                        offsetof(ClothArray, owner) == 3 * sizeof(size_t) && sizeof(ClothArray) == 4 * sizeof(size_t),

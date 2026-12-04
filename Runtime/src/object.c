@@ -48,8 +48,8 @@ struct ConstrainedBox {
 
 // Ordinary object handles have a nonzero generation and a nonzero slot.
 // The 2^32 handles from 1 through 2^32 encode every signed int without allocating.
-static const uint64_t    LAST_INLINE_INT = UINT64_C(1) << 32;
-static struct NumberBox *numberBuckets[1021];
+static const uint64_t         LAST_INLINE_INT = UINT64_C(1) << 32;
+static struct NumberBox      *numberBuckets[1021];
 static struct ConstrainedBox *constraintBuckets[1021];
 
 struct ObjectSlot {
@@ -303,11 +303,11 @@ uint64_t clothRtNumberConstrain (const uint64_t value, const void *tag, const ui
 	const uint64_t         handle = ((uint64_t)slot->generation << 32) | index;
 	*box    = (struct ConstrainedBox){ .next = *bucket, .handle = handle, .value = value, .active = { .tag = tag }, .bounds = { lower, upper, inclusive } };
 	*bucket = box;
-	slot->state   = ConstrainedNumber;
-	slot->storage = box;
-	struct Activation *entry      = activate(slot, &box->active);
-	entry->payload                = &box->bounds;
-	entry->entered                = 1;
+	slot->state              = ConstrainedNumber;
+	slot->storage            = box;
+	struct Activation *entry = activate(slot, &box->active);
+	entry->payload           = &box->bounds;
+	entry->entered           = 1;
 	unlockRegistry();
 	return handle;
 }
@@ -515,9 +515,9 @@ void clothRtObjectLeave (const uint64_t self, const void *tag) {
 
 void *clothRtObjectEnter (const uint64_t self, const void *tag, const size_t bytes, const size_t alignment, const ClothDispose dispose) {
 	lockRegistry();
-	struct ObjectSlot *slot  = lookup(self, 0);
+	struct ObjectSlot *slot = lookup(self, 0);
 	if (!slot->dispatch) failLocked("state is unavailable on this class");
-	const ClothState  *state = slot->dispatch->states;
+	const ClothState *state = slot->dispatch->states;
 	while (state->tag && state->tag != tag) ++state;
 	if (!state->tag) failLocked("state is unavailable on this class");
 	struct Activation *entry = activate(slot, state);

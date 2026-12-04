@@ -525,8 +525,8 @@ LLVMValueRef FunctionLowering::lowerBuiltinEquality (const cloth::BinaryExpressi
 		const auto &number = mf_functions.program.isNumber(leftPayload) ? leftPayload : rightPayload;
 		const auto  handle = [&] (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::Expression &at) {
                         auto destination = number;
-			if (source.nullable()) destination.suffixes.emplace_back(cloth::NullableSuffix{});
-			return handleOrZero(convertValue(value, source, destination, at), destination);
+                        if (source.nullable()) destination.suffixes.emplace_back(cloth::NullableSuffix{});
+                        return handleOrZero(convertValue(value, source, destination, at), destination);
 		};
 		return equalResult(equalNumbers({ .handle = handle(lhs, leftType, *binary.left), .directSelf = directLeft },
 		                                { .handle = handle(rhs, rightType, *binary.right), .directSelf = directRight }));

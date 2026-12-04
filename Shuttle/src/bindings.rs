@@ -4,8 +4,8 @@ use crate::Result;
 use crate::manifest::{Bindings, Selection, c_identifier, identifier};
 use clang::source::File;
 use clang::{
-    CallingConvention, Clang, Entity, EntityKind, EvaluationResult, Index, TranslationUnit, Type,
-    TypeKind,
+	CallingConvention, Clang, Entity, EntityKind, EvaluationResult, Index, TranslationUnit, Type,
+	TypeKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

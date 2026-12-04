@@ -160,8 +160,8 @@ static bool readDirectory (const NativePathChar *name, ClothArray *entries) {
 	const HANDLE directory = openPathHandle(name, FILE_LIST_DIRECTORY);
 	if (directory == INVALID_HANDLE_VALUE) return false;
 	_Alignas(8) unsigned char batch[16 * 1024];
-	ClothArray utf8 = { 0 };
-	bool       success;
+	ClothArray                utf8 = { 0 };
+	bool                      success;
 	for (;;) {
 		if (!GetFileInformationByHandleEx(directory, FileIdBothDirectoryInfo, batch, sizeof(batch))) {
 			const DWORD error = GetLastError();
@@ -183,7 +183,7 @@ static bool readDirectory (const NativePathChar *name, ClothArray *entries) {
 	if (!directory) return false;
 	bool success;
 	for (;;) {
-		errno = 0;
+		errno                = 0;
 		struct dirent *entry = readdir(directory);
 		if (!entry) {
 			success = errno == 0;
@@ -220,8 +220,10 @@ static void openFile (void **resource, void *argument) {
 	}
 	file->writable  = request->writable;
 	request->result = openStream(file, *request->path);
-	if (request->result == Ok) *resource = file;
-	else free(file);
+	if (request->result == Ok)
+		*resource = file;
+	else
+		free(file);
 }
 
 static void readFile (void **resource, void *argument) {
@@ -270,8 +272,7 @@ static void writeFile (void **resource, void *argument) {
 	const ClothArray *bytes = request->input;
 	if (!bytes->length) return;
 	clearerr(file->stream);
-	if (fwrite(bytes->data, 1, bytes->length, file->stream) != bytes->length || ferror(file->stream))
-		request->result = WriteFailed;
+	if (fwrite(bytes->data, 1, bytes->length, file->stream) != bytes->length || ferror(file->stream)) request->result = WriteFailed;
 }
 
 static void seekFile (void **resource, void *argument) {

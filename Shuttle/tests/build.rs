@@ -551,8 +551,8 @@ fn failed_publication_preserves_every_previous_output() {
     fs::remove_dir(&blocked).unwrap();
     #[cfg(windows)]
     {
-        use std::os::windows::fs::OpenOptionsExt;
-        // Reading is allowed, but Windows will refuse to replace this executable.
+	    use std::os::windows::fs::OpenOptionsExt;
+	    // Reading is allowed, but Windows will refuse to replace this executable.
         let _held = fs::File::options()
             .read(true)
             .share_mode(1)

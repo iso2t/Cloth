@@ -10,11 +10,11 @@ mod project;
 mod staging;
 
 use std::{
-    env,
-    error::Error,
-    ffi::OsString,
-    path::PathBuf,
-    process::{Command, ExitCode},
+	env,
+	error::Error,
+	ffi::OsString,
+	path::PathBuf,
+	process::{Command, ExitCode},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;

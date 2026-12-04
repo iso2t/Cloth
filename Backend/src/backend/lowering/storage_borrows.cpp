@@ -93,27 +93,27 @@ LLVMValueRef FunctionLowering::storageAddress (const cloth::Expression &source) 
 	                                   AddressUse::RepeatedFixedBorrow :
 	                                   AddressUse::StorageBorrow;
 	const auto       address = [&] (const LoweredValue &slot, std::span<const ArrayDimension> dimensions = {}) {
-		if (slot.borrow) {
-			checkOwner(slot.owner);
-			return slot.borrow;
-		}
-		const StorageBorrowLayout &layout = mf_functions.borrows;
-		if (!layout.type) return slot.operand;
-		const LLVMValueRef base        = layout.object ? packStructReceiver(slot.operand, slot.owner) : slot.operand;
-		LLVMValueRef       descriptor  = LLVMBuildInsertValue(ir_builder, LLVMGetUndef(layout.type), base, 0, "");
-		const auto         insertGuard = [&] (unsigned field, LLVMValueRef guard) {
-			if (field) {
-				if (!guard) guard = LLVMConstNull(LLVMStructGetTypeAtIndex(layout.type, field));
-				descriptor = LLVMBuildInsertValue(ir_builder, descriptor, guard, field, "");
-			}
-		};
-		insertGuard(layout.arrayField, slot.owner.arrayBorrow);
-		insertGuard(layout.constraintField, slot.constraint);
-		if (std::ranges::all_of(dimensions, [] (const ArrayDimension &dimension) { return LLVMIsAConstantInt(dimension.index); }))
-			return storeInEntrySlot(descriptor);
-		const LLVMValueRef record = fixedBorrowRecord(info.storage->target, dimensions);
-		LLVMBuildStore(ir_builder, descriptor, record);
-		return record;
+                if (slot.borrow) {
+                        checkOwner(slot.owner);
+                        return slot.borrow;
+                }
+                const StorageBorrowLayout &layout = mf_functions.borrows;
+                if (!layout.type) return slot.operand;
+                const LLVMValueRef base        = layout.object ? packStructReceiver(slot.operand, slot.owner) : slot.operand;
+                LLVMValueRef       descriptor  = LLVMBuildInsertValue(ir_builder, LLVMGetUndef(layout.type), base, 0, "");
+                const auto         insertGuard = [&] (unsigned field, LLVMValueRef guard) {
+                        if (field) {
+                                if (!guard) guard = LLVMConstNull(LLVMStructGetTypeAtIndex(layout.type, field));
+                                descriptor = LLVMBuildInsertValue(ir_builder, descriptor, guard, field, "");
+                        }
+                };
+                insertGuard(layout.arrayField, slot.owner.arrayBorrow);
+                insertGuard(layout.constraintField, slot.constraint);
+                if (std::ranges::all_of(dimensions, [] (const ArrayDimension &dimension) { return LLVMIsAConstantInt(dimension.index); }))
+                        return storeInEntrySlot(descriptor);
+                const LLVMValueRef record = fixedBorrowRecord(info.storage->target, dimensions);
+                LLVMBuildStore(ir_builder, descriptor, record);
+                return record;
 	};
 	if (dynamic_cast<const cloth::UnaryExpression *>(&source)) {
 		const auto slot = indirectSlot(source);
