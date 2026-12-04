@@ -48,6 +48,7 @@ obj-y := cloth.o \
          semantic/lifetime.o \
          semantic/lifetime_path.o \
          semantic/loop_writes.o \
+         semantic/member_lookup.o \
          semantic/names.o \
          semantic/numeric_methods.o \
          semantic/text_methods.o \

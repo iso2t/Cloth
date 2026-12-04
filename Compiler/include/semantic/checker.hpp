@@ -89,16 +89,14 @@ const TypeReference             *widthSelector (const Symbol &symbol);
 
 struct Candidate {
 	const Symbol               *symbol;
-	Substitutions               arguments           = {};
-	const TypeParameterList    *inferOwner          = nullptr;
-	const Symbol               *overridingMethod    = nullptr;
-	Substitutions               overridingArguments = {};
-	std::optional<CallDispatch> dispatch            = std::nullopt;
-	unsigned                    operatorWidth       = 0;
+	Substitutions               arguments        = {};
+	const TypeParameterList    *inferOwner       = nullptr;
+	std::optional<MethodRef>    overridingMethod = std::nullopt;
+	std::optional<CallDispatch> dispatch         = std::nullopt;
+	unsigned                    operatorWidth    = 0;
 	// A comparison through a type parameter uses the supplied type's public operator.
 	bool viaGenericEquality = false;
 	// A scalar state receiver supplies the width for numeric literal arguments to Number parameters.
 	std::optional<ResolvedType> numericLiteralContext = {};
 };
-
 }

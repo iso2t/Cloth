@@ -169,8 +169,8 @@ ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, 
 		const TokenSpan     ts_use  = typeArguments ? typeArguments->getSpan() : span;
 		gi_target = gi_contract = analyzer.useCallable(contract, best.substitutions, context, ts_use, rt_host, candidate.operatorWidth);
 		if (candidate.dispatch) analyzer.useDispatch(*candidate.dispatch, best.substitutions, context, span);
-		if (&target != &contract) {
-			Substitutions m_target = candidate.overridingArguments;
+		if (candidate.overridingMethod) {
+			Substitutions m_target = analyzer.argumentsOf(candidate.overridingMethod->owner);
 			if (const TypeParameterList *tpl_method = typeParameters(target)) {
 				const TypeParameterList &tpl_contract = *typeParameters(contract);
 				for (std::size_t st_index = 0; st_index < tpl_method->parameters.size(); ++st_index) {

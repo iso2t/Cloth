@@ -545,6 +545,40 @@ fn<bool> use() = read(1);)",
 	            cde::DiagnosticCode::ReturnType);
 }
 
+TEST (SemanticGenerics, BoundedCallKeepsBaseLabelsAndDefaultsWhenSelectingAChildOverride) {
+	const CheckedProgram program      = checkSource(R"(typedef<class> Base(int seed) {
+    pub Base() : (0) {}
+    pub virtual mt<int> pick(opt<int> count ?: 7, Base item) = count;
+}
+typedef<class> Child<U> : Base {
+    pub override mt<int> pick(int renamedCount, Base renamedItem) = renamedCount;
+    pub mt<bool> pick(Child<U> item) = true;
+}
+fn<int> read<T: Base>(T value) = value.pick(item=value);
+fn<int> use(Child<string> child) = read(child);
+fn<bool> direct(Child<string> child) = child.pick(item=child);
+)");
+	const SymbolScope   &globals      = program.units.front()->getGlobals();
+	const Symbol        &contract     = globals.at("Base").front().members.at("pick").front();
+	const auto          &childMethods = globals.at("Child").front().members.at("pick");
+	EXPECT_EQ(callIn(program, "direct").symbol, &childMethods.back());
+
+	const Expression &site = bodyExpression(globals.at("read").front());
+	EXPECT_EQ(program.expressions.at(&site).argumentContract, &contract);
+	const GenericInstance *read = callIn(program, "use").instance;
+	ASSERT_NE(read, nullptr);
+	const ExpressionInfo &call = read->body.expressions.at(&site);
+	EXPECT_EQ(call.argumentContract, &contract);
+	EXPECT_EQ(call.parameterForArgument, std::vector<std::size_t>{ 1 });
+	EXPECT_EQ(call.omittedParameters, std::vector<std::size_t>{ 0 });
+	EXPECT_EQ(call.symbol, &childMethods.front());
+	if (!call.dispatch) FAIL() << "Expected virtual dispatch for the specialized call";
+	EXPECT_EQ(call.dispatch->kind, DispatchKind::Virtual);
+	EXPECT_EQ(call.dispatch->contract.symbol, &contract);
+	const ResolvedType &child = program.declarations.at(&globals.at("use").front()).parameters.front();
+	EXPECT_EQ(call.instance, &program.instances.at({ .declaration = &childMethods.front(), .receiver = child, .arguments = {} }));
+}
+
 TEST (SemanticGenerics, ConstructorsAndTypeTestsResolveShadowedTypeNames) {
 	using Code                        = cde::DiagnosticCode;
 	const CheckedProgram  cp_program  = checkSource(R"(typedef<class> Item(int ignored) { pub Item() : (0) {} }

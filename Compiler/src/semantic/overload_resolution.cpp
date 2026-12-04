@@ -570,8 +570,8 @@ CallSelection BodyChecker::selectCall (const Token &name, const TokenSpan &span,
 		const Symbol *sym_private = nullptr;
 		if (!analyzer.accessible(candidate, context))
 			sym_private = &symbol;
-		else if (!candidate.dispatch && candidate.overridingMethod && !analyzer.accessible(*candidate.overridingMethod, context))
-			sym_private = candidate.overridingMethod;
+		else if (!candidate.dispatch && candidate.overridingMethod && !analyzer.accessible(*candidate.overridingMethod->symbol, context))
+			sym_private = candidate.overridingMethod->symbol;
 		match.substitutions = std::move(substitutions);
 		if (match.rank == CallRank::Contextual)
 			v_contextual.emplace_back(std::move(match), sym_private);

@@ -36,7 +36,7 @@ struct CallMatch {
 	bool              resultUsesDefault     = false;
 
 	[[nodiscard]] const Symbol &target () const {
-		return candidate->overridingMethod ? *candidate->overridingMethod : *candidate->symbol;
+		return candidate->overridingMethod ? *candidate->overridingMethod->symbol : *candidate->symbol;
 	}
 
 	[[nodiscard]] std::size_t omittedCount () const {
