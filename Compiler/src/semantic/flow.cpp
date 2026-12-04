@@ -530,9 +530,7 @@ bool BodyChecker::loop (const LoopStatement &node) {
 		return it_result;
 	};
 	const std::function<Iteration(const Narrowing &)> fn_trial = [&] (const Narrowing &header) {
-		BodyChecker bc_trial = *this;
-		bc_trial.record      = false;
-		bc_trial.we_capture  = nullptr;
+		BodyChecker bc_trial = makeProbe(ef_probeConstants);
 		bc_trial.fs_flow     = { .narrowed = header, .exits = {} };
 		return iteration(bc_trial);
 	};

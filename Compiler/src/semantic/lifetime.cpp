@@ -1019,7 +1019,7 @@ void LifetimeChecker::write (const Statement &node, const Expression &target, co
 	const bool   b_update = it_write != bf_facts.writes.end() && !b_setter;
 	const ExpressionInfo *ei_binary    = compound && bf_facts.expressions.contains(compound.get()) ? &bf_facts.expressions.at(compound.get()) : nullptr;
 	const bool            b_binaryCall = ei_binary && ei_binary->argumentContract;
-	const bool b_right = b_binaryCall && dynamic_cast<const MethodDeclaration &>(*callable(*ei_binary->argumentContract)).operatorMember->rightReceiver;
+	const bool            b_right      = b_binaryCall && ei_binary->rightReceiver;
 	if (b_update || (b_binaryCall && !b_right)) access(h_target, path, target.getSpan(), false, rc_checks.beforeArguments);
 	const Handle h_rhs = value ? scalar(*value, path) : Handle{};
 	if (b_binaryCall) {

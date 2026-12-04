@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -72,10 +73,6 @@ std::optional<Candidate> bestOperator (const Analyzer &analyzer, const Token &op
 	return om_selected->candidate;
 }
 
-const OperatorMember &form (const Candidate &candidate) {
-	return *dynamic_cast<const MethodDeclaration &>(*callable(*candidate.symbol)).operatorMember;
-}
-
 ResolvedType payload (const ResolvedType &type) {
 	return type.nullable() ? type.element() : type;
 }
@@ -90,9 +87,16 @@ bool Analyzer::hasOperator (std::string_view name) const {
 	return s_operatorNames.contains(name);
 }
 
+const OperatorMember &operatorForm (const Symbol &symbol) {
+	const auto *method = dynamic_cast<const MethodDeclaration *>(callable(symbol));
+	if (symbol.kind != SymbolKind::Operator || !method || !method->operatorMember)
+		throw std::logic_error("Expected an operator method for '" + symbol.name.getLexeme() + "'");
+	return *method->operatorMember;
+}
+
 const TypeReference *widthSelector (const Symbol &symbol) {
 	if (symbol.kind != SymbolKind::Operator) return nullptr;
-	const OperatorMember &om_form = *dynamic_cast<const MethodDeclaration &>(*callable(symbol)).operatorMember;
+	const OperatorMember &om_form = operatorForm(symbol);
 	return om_form.selector && om_form.selector->capturesWidth() ? &*om_form.selector : nullptr;
 }
 
@@ -150,21 +154,22 @@ const BodyFacts &Analyzer::widthTemplate (const Symbol &symbol, unsigned width) 
 	return gi_template.body;
 }
 
-void Analyzer::resolveOperator (const Symbol &operation, const MethodDeclaration &method) {
-	DeclarationInfo      &di_signature = declarations.at(&operation);
-	const OperatorMember &om_form      = *method.operatorMember;
-	const Operator        o_op         = method.name.getOperator();
-	const bool            b_is         = method.name.getLexeme() == toString(KIs);
-	const bool            b_unary      = isNumericPrefix(o_op) || o_op == ONot;
-	const bool            b_cast       = o_op == OPointerRight;
-	const bool            b_binary     = ExpressionParser::BINARY_OPERATORS.contains(o_op) || o_op == ORange || o_op == ORangeInclusive || b_is;
-	const bool            b_index      = o_op == OIndexRead || o_op == OIndexWrite || o_op == OIndexValidate;
-	const bool            b_update     = isUpdate(o_op) || o_op == OIndexWrite;
-	const std::size_t     st_arity     = method.parameters.size();
-	const std::function   invalid      = [&] (std::string_view message) {
-                fail(Code::InvalidOperatorDeclaration, method.span, std::format("Operator '{}' {}", method.name.getLexeme(), message));
+void Analyzer::resolveOperator (const Symbol &operation) {
+	DeclarationInfo         &di_signature = declarations.at(&operation);
+	const OperatorMember    &om_form      = operatorForm(operation);
+	const CallableSignature &method       = *callable(operation);
+	const Operator           o_op         = operation.name.getOperator();
+	const bool               b_is         = operation.name.getLexeme() == toString(KIs);
+	const bool               b_unary      = isNumericPrefix(o_op) || o_op == ONot;
+	const bool               b_cast       = o_op == OPointerRight;
+	const bool               b_binary     = ExpressionParser::BINARY_OPERATORS.contains(o_op) || o_op == ORange || o_op == ORangeInclusive || b_is;
+	const bool               b_index      = o_op == OIndexRead || o_op == OIndexWrite || o_op == OIndexValidate;
+	const bool               b_update     = isUpdate(o_op) || o_op == OIndexWrite;
+	const std::size_t        st_arity     = method.parameters.size();
+	const std::function      invalid      = [&] (std::string_view message) {
+		fail(Code::InvalidOperatorDeclaration, method.span, std::format("Operator '{}' {}", operation.name.getLexeme(), message));
 	};
-	s_operatorNames.insert(method.name.getNameKey());
+	s_operatorNames.insert(operation.name.getNameKey());
 	if (std::ranges::any_of(method.parameters, &ParameterDeclaration::isOptional)) invalid("requires explicit operands");
 	if (om_form.provider || om_form.selector) {
 		if (om_form.rightReceiver || st_arity || (om_form.provider && om_form.selector))
@@ -190,7 +195,7 @@ void Analyzer::resolveOperator (const Symbol &operation, const MethodDeclaration
 		opt_fixed = di_signature.value;
 	else if ((!om_form.selector && (o_op == ONot || isComparison(o_op) || o_op == OColon || o_op == OIndexValidate)) || b_is)
 		opt_fixed = ResolvedType(KBoolean);
-	else if (om_form.provider && method.name.getNameKey() == provider::S_STRING)
+	else if (om_form.provider && operation.name.getNameKey() == provider::S_STRING)
 		opt_fixed = ResolvedType(KString);
 	if (opt_fixed) {
 		if (!method.returnTypes.empty() && di_signature.returns != ResultTypes{ *opt_fixed }) invalid("must return " + opt_fixed->spelling());
@@ -213,7 +218,7 @@ std::optional<Candidate> selectBinaryOperator (const Analyzer &analyzer, const S
 	for (bool const b_right : { false, true }) {
 		const ResolvedType &rt_receiver = b_right ? right : left, &rt_peer = b_right ? left : right;
 		for (Candidate &c_candidate : analyzer.members(rt_receiver, op.getNameKey(), SymbolKind::Operator)) {
-			const OperatorMember  &om_form      = form(c_candidate);
+			const OperatorMember  &om_form      = operatorForm(*c_candidate.symbol);
 			const DeclarationInfo &di_signature = analyzer.declarations.at(c_candidate.symbol);
 			if (om_form.provider || om_form.selector || om_form.rightReceiver != b_right || di_signature.parameters.size() != 1) continue;
 			if (unmatched && rt_peer.name.empty()) *unmatched = c_candidate.symbol;
@@ -245,7 +250,7 @@ bool genericEqualityMayCall (const Analyzer &analyzer, const ResolvedType &leaf,
 	return analyzer.anyReceiverClass(leaf, [&] (const ResolvedType &owner) {
 		const auto hasComparison = [&] (Operator op) {
 			return std::ranges::any_of(analyzer.members(owner, toString(op), SymbolKind::Operator), [&] (const Candidate &candidate) {
-				const OperatorMember &member     = form(candidate);
+				const OperatorMember &member     = operatorForm(*candidate.symbol);
 				const auto           &parameters = analyzer.declarations.at(candidate.symbol).parameters;
 				return candidate.symbol->visibility == Visibility::Public && !member.provider && !member.selector && parameters.size() == 1 &&
 				       analyzer.accepts(analyzer.substitute(parameters.front(), candidate.arguments), owner);
@@ -360,10 +365,7 @@ std::optional<Candidate> BodyChecker::selectOperator (const BinaryExpression &no
 	const auto contextualMatch = [&] (bool rightSide, const ResolvedType &parameter) {
 		if (!contextual) return false;
 		ExpressionFacts facts;
-		BodyChecker     trial   = *this;
-		trial.record            = false;
-		trial.we_capture        = nullptr;
-		trial.ef_probeConstants = &facts;
+		BodyChecker     trial = makeProbe(&facts);
 		try {
 			const auto peer = trial.scalar(rightSide ? *node.left : *node.right, &parameter);
 			return !peer || analyzer.accepts(parameter, *peer);
@@ -380,14 +382,14 @@ std::optional<Candidate> BodyChecker::selectOperator (const BinaryExpression &no
 		viaGenericEquality     = comparison != facts.end() && comparison->second.genericEquality;
 	}
 	auto opt_match = selectBinaryOperator(analyzer, context, op, node.op.getSpan(), left, right, viaGenericEquality, contextualMatch, unmatched);
-	if (opt_match) rightReceiver = form(*opt_match).rightReceiver;
+	if (opt_match) rightReceiver = operatorForm(*opt_match->symbol).rightReceiver;
 	return opt_match;
 }
 
 std::optional<Candidate> BodyChecker::selectContext (const Token &op, const ResolvedType &receiver, const ResolvedType &peer, bool typeTarget) const {
 	OperatorMatches om_ordinary, om_booleanConversions;
 	for (const Candidate &c_context : analyzer.members(receiver, op.getNameKey(), SymbolKind::Operator)) {
-		const OperatorMember &om_form = form(c_context);
+		const OperatorMember &om_form = operatorForm(*c_context.symbol);
 		if (!om_form.selector) continue;
 		const DeclarationInfo &di_signature = analyzer.declarations.at(c_context.symbol);
 		ResolvedType           rt_selector  = analyzer.substitute(*di_signature.value, c_context.arguments);
@@ -434,10 +436,7 @@ std::optional<ExpressionInfo> BodyChecker::binaryOperator (const BinaryExpressio
 	const bool b_inequality = node.op.getOperator() == ONotEqual;
 	if (!analyzer.hasOperator(node.op.getNameKey()) && !(b_inequality && analyzer.hasOperator(toString(OEqual)))) return {};
 	ExpressionFacts ef_natural;
-	BodyChecker     bc_probe   = *this;
-	bc_probe.record            = false;
-	bc_probe.we_capture        = nullptr;
-	bc_probe.ef_probeConstants = &ef_natural;
+	BodyChecker         bc_probe = makeProbe(&ef_natural);
 	const std::function probe  = [&] (const Expression &operand) {
                 const bool b_cache = operatorProbes && !captured && !b_inferenceDefaults &&
                                      (dynamic_cast<const BinaryExpression *>(&operand) || dynamic_cast<const ElvisExpression *>(&operand));

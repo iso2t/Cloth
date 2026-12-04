@@ -710,11 +710,9 @@ std::vector<ReferenceEquality> Analyzer::referenceEquality (const ResolvedType &
                 return moreSpecificOperator(a.method.owner, a.parameter, b.method.owner, b.parameter);
 	};
 	for (const Candidate &candidate : members(owner, toString(operation), SymbolKind::Operator)) {
-		const auto &method = dynamic_cast<const MethodDeclaration &>(*callable(*candidate.symbol));
-		if (!method.operatorMember) continue;
-		const auto &form = *method.operatorMember;
+		const OperatorMember &form = operatorForm(*candidate.symbol);
 		const auto &decl = declarations.at(candidate.symbol);
-		if (form.provider || form.selector || form.rightReceiver || method.parameters.size() != 1 || candidate.symbol->visibility != Visibility::Public)
+		if (form.provider || form.selector || form.rightReceiver || decl.parameters.size() != 1 || candidate.symbol->visibility != Visibility::Public)
 			continue;
 		const ResolvedType parameter = substitute(decl.parameters.front(), candidate.arguments);
 		if (!accepts(parameter, owner)) continue;
@@ -854,7 +852,7 @@ void Analyzer::resolveDeclaration (const Symbol &symbol) {
 			}
 		}
 		if (symbol.kind == SymbolKind::Operator) {
-			resolveOperator(symbol, dynamic_cast<const MethodDeclaration &>(*cs));
+			resolveOperator(symbol);
 		}
 	} else if (symbol.kind == SymbolKind::Field) {
 		info.value = valueType(fieldType(symbol));
@@ -959,8 +957,8 @@ void Analyzer::checkOverload (const Symbol &symbol, const Substitutions &argumen
 		    !sameSignature({ .symbol = &sym_prior, .arguments = arguments }, { .symbol = &symbol, .arguments = arguments }))
 			continue;
 		if (symbol.kind == SymbolKind::Operator) {
-			const OperatorMember &om_prior   = *dynamic_cast<const MethodDeclaration &>(*callable(sym_prior)).operatorMember;
-			const OperatorMember &om_current = *dynamic_cast<const MethodDeclaration &>(*callable(symbol)).operatorMember;
+			const OperatorMember &om_prior   = operatorForm(sym_prior);
+			const OperatorMember &om_current = operatorForm(symbol);
 			if (om_prior.rightReceiver != om_current.rightReceiver || om_prior.provider != om_current.provider ||
 			    specialize(declarations.at(&sym_prior), arguments).value != specialize(di_info, arguments).value)
 				continue;

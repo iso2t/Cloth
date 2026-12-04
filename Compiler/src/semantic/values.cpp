@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <ast/decl/enum_declaration.hpp>
+#include <ast/decl/struct_declaration.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
 #include <ast/expr/provider_expressions.hpp>
@@ -56,9 +57,7 @@ IntegerConstant countConstant (std::uint64_t value) {
 
 std::vector<Candidate> dataProviders (const Analyzer &analyzer, const ResolvedType &receiver, std::string_view name) {
 	std::vector<Candidate> v_candidates = analyzer.members(receiver, name, SymbolKind::Operator);
-	std::erase_if(v_candidates, [] (const Candidate &candidate) {
-		return !dynamic_cast<const MethodDeclaration &>(*callable(*candidate.symbol)).operatorMember->provider;
-	});
+	std::erase_if(v_candidates, [] (const Candidate &candidate) { return !operatorForm(*candidate.symbol).provider; });
 	return v_candidates;
 }
 

@@ -33,10 +33,7 @@ void BodyChecker::checkTypeArguments (const TypeArgumentList &arguments) const {
 
 void BodyChecker::checkArgumentNames (const CallSite &call, const std::size_t start) const {
 	// Preserve name diagnostics in the remaining operands when this call already has a binding error.
-	BodyChecker bc_probe       = *this;
-	bc_probe.record            = false;
-	bc_probe.we_capture        = nullptr;
-	bc_probe.ef_probeConstants = nullptr;
+	BodyChecker bc_probe = makeProbe(nullptr);
 	for (std::size_t st_index = start; st_index < call.suppliedArguments.size(); ++st_index) {
 		try {
 			bc_probe.expression(*call.suppliedArguments[st_index].expression);

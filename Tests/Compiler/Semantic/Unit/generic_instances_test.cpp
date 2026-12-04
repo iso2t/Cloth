@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include <ast/expr/expressions.hpp>
 #include <ast/stmt/statements.hpp>
 #include <semantic/resolved_type.hpp>
 
@@ -71,6 +72,37 @@ fn<typeinfo> boolean() = describe(true);)");
 	EXPECT_EQ(integer->body.providers.at(&provider).receiver, ResolvedType(KInteger));
 	EXPECT_EQ(boolean->body.providers.at(&provider).receiver, ResolvedType(KBoolean));
 	EXPECT_NE(program.providers.at(&provider).receiver.parameter, nullptr);
+}
+
+TEST (SemanticGenerics, RejectedOverloadLeavesOnlyTheWinningNestedCallAndProvider) {
+	const std::string narrow = "fn<int> pick(int<8>? value, int<8> limit) = 1;\n";
+	const std::string wide   = "fn<int> pick(int<64>? value, int<64> limit) = 2;\n";
+	ResolvedType      wideInteger(KInteger);
+	wideInteger.width = 64;
+	for (const bool narrowFirst : { true, false }) {
+		SCOPED_TRACE(narrowFirst);
+		// The first argument can specialize for either overload. The second rules out int<8>.
+		const CheckedProgram  program  = checkSource((narrowFirst ? narrow + wide : wide + narrow) + R"(
+fn<T?> make<T>(opt<typeinfo> info ?: T::type) = null;
+fn<int> run() = pick(make(), 1000);
+)");
+		const SymbolScope    &globals  = program.units.front()->getGlobals();
+		const Symbol         &winner   = globals.at("pick").at(narrowFirst ? 1 : 0);
+		const auto           &call     = dynamic_cast<const CallExpression &>(bodyExpression(globals.at("run").front()));
+		const ExpressionInfo &selected = program.expressions.at(&call);
+		EXPECT_EQ(selected.symbol, &winner);
+		EXPECT_EQ(selected.argumentContract, &winner);
+
+		const Symbol &make = globals.at("make").front();
+		ASSERT_EQ(program.instances.size(), 1u);
+		const GenericInstance &instance = program.instances.at({ .declaration = &make, .receiver = std::nullopt, .arguments = { wideInteger } });
+		const ExpressionInfo  &nested   = program.expressions.at(call.suppliedArguments.front().expression.get());
+		EXPECT_EQ(nested.instance, &instance);
+		const auto              *signature = std::get<const CallableSignature *>(make.declaration);
+		const ProviderSelection &provider  = instance.body.providers.at(signature->parameters.front().defaultValue.get());
+		EXPECT_EQ(provider.kind, ProviderKind::Type);
+		EXPECT_EQ(provider.receiver, wideInteger);
+	}
 }
 
 TEST (SemanticGenerics, KeepsOrderedArgumentsAndOnlyInstantiatesWinningOverloads) {

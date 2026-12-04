@@ -15,6 +15,7 @@ namespace cloth {
 struct ArrayLiteral;
 struct CallArgument;
 struct IntrinsicTypeDeclaration;
+struct OperatorMember;
 struct StateSelectionDeclaration;
 }
 
@@ -83,6 +84,7 @@ const TypeParameterList         *typeParameters (const Symbol &symbol);
 const IntrinsicTypeDeclaration  *asIntrinsicType (const Symbol *symbol);
 const Symbol                    &objectRoot ();
 const TypeReference             &fieldType (const Symbol &symbol);
+const OperatorMember            &operatorForm (const Symbol &symbol);
 const TypeReference             *widthSelector (const Symbol &symbol);
 
 struct Candidate {

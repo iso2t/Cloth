@@ -34,6 +34,7 @@ obj-y := cloth.o \
          semantic/resolved_type.o \
          semantic/call_expressions.o \
          semantic/calls.o \
+         semantic/overload_resolution.o \
          semantic/constants.o \
          semantic/collections.o \
          semantic/values.o \

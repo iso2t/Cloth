@@ -643,19 +643,11 @@ std::optional<ResolvedType> BodyChecker::rangeEndpointHint (const Expression &st
 	return {};
 }
 
-BodyChecker BodyChecker::comparisonProbe () const {
-	BodyChecker bc_probe       = *this;
-	bc_probe.record            = false;
-	bc_probe.we_capture        = nullptr;
-	bc_probe.ef_probeConstants = nullptr;
-	return bc_probe;
-}
-
 std::optional<ResolvedType> BodyChecker::comparisonHint (const Expression &node, bool defaultLiterals) const {
 	for (const CapturedOperand *co_value = captured; co_value; co_value = co_value->previous)
 		if (co_value->node == &node)
 			return co_value->value.resultKind() == ResultKind::Single ? std::optional{ co_value->value.types.front() } : std::nullopt;
-	BodyChecker bc_probe = comparisonProbe();
+	BodyChecker bc_probe = makeProbe(nullptr);
 	try {
 		if (defaultLiterals) {
 			bc_probe.b_inferenceDefaults = true;
@@ -686,7 +678,7 @@ ExpressionInfo BodyChecker::arrayLiteralComparison (const BinaryExpression &node
 	if (left && !opt_peer && !b_independent &&
 	    (!right || (elementEvidence(*left) == ElementEvidence::None && elementEvidence(*right) != ElementEvidence::None))) {
 		// The peer's actual overload determines its array type, including argument range checks.
-		BodyChecker bc_probe = comparisonProbe();
+		BodyChecker bc_probe = makeProbe(nullptr);
 		try {
 			opt_peer = bc_probe.scalar(*node.right);
 		} catch (const cde::ClothDiagnostic &) {
@@ -718,7 +710,7 @@ std::optional<ExpressionInfo> BodyChecker::contextualRangeComparison (const Bina
 		const auto *be_range = dynamic_cast<const BinaryExpression *>(&source);
 		if (!be_range || (be_range->op.getOperator() != ORange && be_range->op.getOperator() != ORangeInclusive)) return nullptr;
 		if (analyzer.hasOperator(be_range->op.getNameKey())) {
-			BodyChecker bc_probe = comparisonProbe();
+			BodyChecker bc_probe = makeProbe(nullptr);
 			try {
 				if (const std::optional<ExpressionInfo> opt_call = bc_probe.binaryOperator(*be_range, nullptr, true, {})) {
 					if (opt_call->resultKind() == ResultKind::Single) hint = opt_call->types.front();
@@ -744,7 +736,7 @@ std::optional<ExpressionInfo> BodyChecker::contextualRangeComparison (const Bina
 			if (hint && rangeEndpoint(*hint)) return hint;
 			if (!dynamic_cast<const IfExpression *>(&source)) return {};
 			// A conditional can need a nullable range context before its branches have a common type.
-			BodyChecker bc_probe                          = comparisonProbe();
+			BodyChecker bc_probe                          = makeProbe(nullptr);
 			bc_probe.b_inferenceDefaults                  = true;
 			const std::optional<ResolvedType> opt_natural = bc_probe.scalar(source, rt_range.nullable() ? &rt_range : nullptr);
 			return opt_natural && rangeEndpoint(*opt_natural) ? opt_natural : std::nullopt;
@@ -1039,9 +1031,7 @@ ExpressionInfo BodyChecker::builtinBinary (const BinaryExpression &node, const R
 	const bool   compare = isComparison(o_operation);
 	NumericPeers np_peers;
 	if (takesNumericContext(*node.left) || takesNumericContext(*node.right)) {
-		BodyChecker bc_probe = *this;
-		bc_probe.record      = false;
-		bc_probe.we_capture  = nullptr;
+		BodyChecker bc_probe = makeProbe(ef_probeConstants);
 		for (const ExpressionPtr &ep_operand : { node.left, node.right }) {
 			try {
 				bc_probe.numericPeers(*ep_operand, np_peers, floats.contextual);
@@ -1254,9 +1244,9 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 		if (!ei_operand.fallsThrough) return ExpressionInfo::never();
 		const ResolvedType    &operand = ei_operand.types.front();
 		std::vector<Candidate> group   = analyzer.members(operand, n->op.getNameKey(), SymbolKind::Operator);
-		std::erase_if(group, [&] (const Candidate &candidate) {
-			const auto &md_method = dynamic_cast<const MethodDeclaration &>(*callable(*candidate.symbol));
-			return md_method.operatorMember->selector || md_method.operatorMember->provider || !md_method.parameters.empty();
+		std::erase_if(group, [] (const Candidate &candidate) {
+			const OperatorMember &form = operatorForm(*candidate.symbol);
+			return form.selector || form.provider || !callable(*candidate.symbol)->parameters.empty();
 		});
 		if (!group.empty()) {
 			return callOperator(group.front(), *n->operand, operand, n->op, node.getSpan());

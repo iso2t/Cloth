@@ -38,6 +38,9 @@ struct NumericPeers {
 
 ElementEvidence elementEvidence (const Expression &operand);
 class Analyzer;
+struct ArgumentProbe;
+struct CallMatch;
+struct CallSelection;
 
 class BodyChecker {
     public:
@@ -216,12 +219,6 @@ class BodyChecker {
 	void                         resolveNames (const Statement &node);
 	void                         leaveScope ();
 
-	struct ArgumentProbe {
-		std::optional<ExpressionInfo> result;
-		FlowState                     before, after;
-	};
-	struct Match;
-
 	FlowState fs_flow;
 	bool      record                = true;
 	bool      b_inferenceDefaults   = false;
@@ -252,13 +249,14 @@ class BodyChecker {
 	bool                         loop (const LoopStatement &node);
 	ExpressionInfo expression (const Expression &node, const ResultTypes *expected = nullptr, bool discard = false, std::optional<FloatContext> floats = {},
 	                           const ResolvedType *broadcast = nullptr, bool allowPointer = false);
+	[[nodiscard]] BodyChecker    makeProbe (ExpressionFacts *constants) const;
 	BodyChecker   &onPath (bool reachable, std::optional<BodyChecker> &unreachable);
 	const AddressableStorage &requireReference (const ExpressionInfo &value, const ResolvedType &target, bool writable, const TokenSpan &span);
 	void                      recordBorrow (const AddressableStorage &storage, bool writable);
 	void                      fieldStorage (ExpressionInfo &field, const AddressableStorage *base, bool implicit = false) const;
 	ExpressionInfo            checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual, bool writable = true);
-	bool        checkArguments (const std::vector<CallArgument> &arguments, const Match &match, const std::vector<ArgumentProbe> &probes, bool contextual,
-	                            std::vector<PointerBorrow> *borrows = nullptr);
+	bool checkArguments (const std::vector<CallArgument> &arguments, const CallMatch &match, const std::vector<ArgumentProbe> &probes, bool contextual,
+	                     std::vector<PointerBorrow> *borrows = nullptr);
 	static void mergeElementHint (std::optional<ResolvedType> &common, const std::optional<ResolvedType> &next, const TokenSpan &use, Code code);
 	ExpressionInfo                arrayLiteral (const ArrayLiteral &literal, const ResolvedType *hint, FloatContext floats);
 	ExpressionInfo                structLiteral (const StructLiteral &literal, const ResolvedType *hint);
@@ -270,7 +268,6 @@ class BodyChecker {
 	                                          bool allowPointer = false);
 	void                          numericPeers (const Expression &node, NumericPeers &peers, bool contextualFloat);
 	std::optional<ResolvedType>   elementHint (const Expression &node, FloatContext floats);
-	BodyChecker                   comparisonProbe () const;
 	std::optional<ResolvedType>   comparisonHint (const Expression &node, bool defaultLiterals = false) const;
 	ExpressionInfo                arrayLiteralComparison (const BinaryExpression &node, const ArrayLiteral *left, const ArrayLiteral *right);
 	std::optional<ExpressionInfo> contextualRangeComparison (const BinaryExpression &node);
@@ -308,6 +305,9 @@ class BodyChecker {
 	std::optional<Candidate>      selectContext (const Token &op, const ResolvedType &receiver, const ResolvedType &peer, bool typeTarget = false) const;
 	ExpressionInfo callOperator (const Candidate &candidate, const Expression &receiver, const ResolvedType &type, const Token &op, const TokenSpan &span,
 	                             const ExpressionPtr &peer = {}, const ResolvedType *peerType = nullptr);
+	[[nodiscard]] CallSelection   selectCall (const Token &name, const TokenSpan &span, const std::vector<CallArgument> &arguments,
+	                                          const std::vector<Candidate> &group, const TypeArgumentList *typeArguments, const ResultTypes *knownArguments,
+	                                          const ResultTypes *expected) const;
 	ExpressionInfo bindCall (const Token &name, const TokenSpan &span, const std::vector<CallArgument> &arguments, const std::vector<Candidate> &group,
 	                         const TypeArgumentList *typeArguments = nullptr, const ResultTypes *knownArguments = nullptr,
 	                         const ReceiverProofs &proofs = {}, const ResultTypes *expected = nullptr);

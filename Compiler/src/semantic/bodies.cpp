@@ -604,6 +604,15 @@ void BodyChecker::typeBody () {
 	}
 }
 
+BodyChecker BodyChecker::makeProbe (ExpressionFacts *constants) const {
+	// A probe has its own flow. Callers can supply scratch expression facts for constant evaluation.
+	BodyChecker probe       = *this;
+	probe.record            = false;
+	probe.we_capture        = nullptr;
+	probe.ef_probeConstants = constants;
+	return probe;
+}
+
 BodyChecker &BodyChecker::onPath (const bool reachable, std::optional<BodyChecker> &unreachable) {
 	if (reachable) return *this;
 	// Keep checking later source without letting its writes or jumps escape an exited path.
@@ -937,8 +946,7 @@ void BodyChecker::writable (const Expression &target) {
 	if (const auto *field = dynamic_cast<const FieldAccessExpression *>(&target)) {
 		std::optional<ExpressionInfo> opt_probe;
 		if (!record) {
-			BodyChecker bc_probe = *this;
-			bc_probe.we_capture  = nullptr;
+			BodyChecker bc_probe = makeProbe(ef_probeConstants);
 			opt_probe            = bc_probe.field(*field);
 		}
 		const ExpressionInfo &selected = record ? bf_facts.expressions.at(field) : *opt_probe;

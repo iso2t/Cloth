@@ -40,9 +40,7 @@ ExpressionInfo BodyChecker::arrayLiteral (const ArrayLiteral &literal, const Res
 		elem = hint->element();
 	}
 	if (!elem) {
-		BodyChecker bc_probe = *this;
-		bc_probe.record      = false;
-		bc_probe.we_capture  = nullptr;
+		BodyChecker bc_probe = makeProbe(ef_probeConstants);
 		for (const ExpressionPtr &ep_part : literal.elements)
 			mergeElementHint(elem, bc_probe.elementHint(*ep_part, floats), ep_part->getSpan(), Code::InvalidArray);
 		if (elem) checkInferredBinding(*elem, literal.getSpan());

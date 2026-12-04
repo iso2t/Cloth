@@ -20,10 +20,6 @@
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
 
-namespace cloth {
-struct MethodDeclaration;
-}
-
 namespace cloth::semantic {
 
 inline constexpr std::string_view NUMERIC_MODULE     = "cloth/lang/num/Number.co";
@@ -66,7 +62,7 @@ class Analyzer {
 	[[nodiscard]] bool      consoleOverload (const Symbol &symbol) const;
 
 	[[nodiscard]] const Symbol            *indexValidator (const Symbol &operation) const;
-	void                                   resolveOperator (const Symbol &operation, const MethodDeclaration &method);
+	void                                   resolveOperator (const Symbol &operation);
 	[[nodiscard]] bool                     hasOperator (std::string_view name) const;
 	void                                   checkCollectionOperator (const Symbol &operation) const;
 	[[nodiscard]] std::optional<Iteration> snapshotLayout (const ResolvedType &type) const;

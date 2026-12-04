@@ -116,9 +116,7 @@ bool checksNumericMethod (std::string_view name) {
 
 ResolvedType BodyChecker::nonReturningNumericReceiver (const CallSite &call) const {
 	// A typed bound supplies its identity even when an earlier bound is an untyped literal.
-	BodyChecker bc_probe = *this;
-	bc_probe.record      = false;
-	bc_probe.we_capture  = nullptr;
+	BodyChecker bc_probe = makeProbe(ef_probeConstants);
 	for (const ElementEvidence ee_tier : { ElementEvidence::Typed, ElementEvidence::Literal }) {
 		for (const CallArgument &ca_argument : call.suppliedArguments) {
 			if (elementEvidence(*ca_argument.expression) != ee_tier) continue;

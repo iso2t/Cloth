@@ -66,8 +66,8 @@ void Analyzer::checkCollectionOperator (const Symbol &operation) const {
 	const Operator op = operation.name.getOperator();
 	if (op != OIndexRead && op != OIndexWrite && op != OIndexValidate && op != OForeach) return;
 	const DeclarationInfo &di_operator              = declarations.at(&operation);
-	const auto            &md_operator              = dynamic_cast<const MethodDeclaration &>(*callable(operation));
-	const auto &[selector, rightReceiver, provider] = *md_operator.operatorMember;
+	const auto &[selector, rightReceiver, provider]               = operatorForm(operation);
+	const CallableSignature &md_operator                          = *callable(operation);
 	const bool b_invalidForm                        = provider || selector || rightReceiver || typeParameters(operation) ||
 	                           std::ranges::any_of(md_operator.parameters, &ParameterDeclaration::isOptional);
 	if (op == OForeach) {
