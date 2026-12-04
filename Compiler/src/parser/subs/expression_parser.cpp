@@ -310,7 +310,7 @@ ExpressionPtr ExpressionParser::parsePrimary (const bool allowWhileTrailer) {
 		const int     start = p_parser.i_currentIndex;
 		TypeReference type  = p_parser.p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true);
 		if (type.getApplication() || type.hasNullability() ||
-		    std::ranges::any_of(type.getArraySizes(), [] (const std::optional<Token> &size) { return !size; }))
+		    std::ranges::any_of(type.getArraySuffixes(), [] (const ParsedArraySuffix &suffix) { return !suffix.extent; }))
 			return std::make_shared<TypeReceiverExpression>(std::move(type));
 
 		// Keep the ordinary index expression as well. Only name lookup can tell what Row[2] denotes.

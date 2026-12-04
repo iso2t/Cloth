@@ -41,6 +41,26 @@ ResolvedType parameterType (const TypeParameterDeclaration &parameter) {
 	return type;
 }
 
+void appendArraySuffixes (ResolvedType &type, const std::vector<ParsedArraySuffix> &written, unsigned sizeBits) {
+	// Build from the element outward. Extents are written outermost first, while '?' markers stay in source order.
+	// For int[3]?[2], wrap int in [2], then '?', then [3].
+	for (std::size_t layer = 0; layer < written.size(); ++layer) {
+		const auto &extent = written[written.size() - 1 - layer].extent;
+		ArraySuffix dimension;
+		if (extent) {
+			const IntegerValue words = integerLiteralValue(*extent);
+			if (words.size() > sizeBits / 32)
+				fail(Code::InvalidArray, extent->getSpan(),
+				     std::format("Array extent exceeds {} on a {}-bit target", toString(KUsize), sizeBits));
+			std::uint64_t value = words.front();
+			if (words.size() == 2) value |= static_cast<std::uint64_t>(words[1]) << 32;
+			dimension.extent = value;
+		}
+		type.suffixes.emplace_back(dimension);
+		if (written[layer].nullable) type.suffixes.emplace_back(NullableSuffix{});
+	}
+}
+
 template <typename Matches> bool hasTypeView (const Analyzer &analyzer, const ResolvedType &actual, Matches matches) {
 	std::set<ResolvedType> s_seen;
 	ResultTypes            v_pending{ actual };
@@ -407,26 +427,7 @@ ResolvedType Analyzer::resolveType (const TypeReference &reference, const Symbol
 	if (reference.getNullable()) {
 		rt_type.suffixes.emplace_back(NullableSuffix{});
 	}
-	for (std::size_t i = 0; i < reference.getArraySuffixes().size(); ++i) {
-		ArraySuffix       dimension;
-		const std::size_t index = reference.getArraySuffixes().size() - 1 - i;
-		if (index < reference.getArraySizes().size() && reference.getArraySizes()[index]) {
-			const IntegerValue v_size = integerLiteralValue(*reference.getArraySizes()[index]);
-			if (v_size.size() > program.layout.sizeBits / 32) {
-				fail(Code::InvalidArray, reference.getArraySizes()[index]->getSpan(),
-				     std::format("Array extent exceeds {} on a {}-bit target", toString(KUsize), program.layout.sizeBits));
-			}
-			std::uint64_t value = v_size.front();
-			if (v_size.size() == 2) {
-				value |= static_cast<std::uint64_t>(v_size[1]) << 32;
-			}
-			dimension.extent = value;
-		}
-		rt_type.suffixes.emplace_back(dimension);
-		if (i < reference.getArrayNullability().size() && reference.getArrayNullability()[i]) {
-			rt_type.suffixes.emplace_back(NullableSuffix{});
-		}
-	}
+	appendArraySuffixes(rt_type, reference.getArraySuffixes(), program.layout.sizeBits);
 	if (reference.getPointerDepth() || reference.isReference()) {
 		if (!rt_type.addressableScalar())
 			fail(Code::InvalidStorageReference, ts_span, "A storage address requires a scalar, class handle, or pointer slot");

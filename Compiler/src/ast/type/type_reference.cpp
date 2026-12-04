@@ -17,21 +17,18 @@ bool TypeArgumentList::hasPlaceholders () const {
 }
 
 TypeReference::TypeReference (const Token &name, bool isUnsigned, std::optional<Token> width, const std::optional<TokenSpan> &span,
-                              std::vector<TokenSpan> arraySuffixes, std::vector<std::optional<Token>> arraySizes, std::optional<TokenSpan> nullable,
-                              std::vector<std::optional<TokenSpan>> arrayNullability, std::optional<TypeArgumentList> application) :
+                              std::vector<ParsedArraySuffix> arraySuffixes, std::optional<TokenSpan> nullable, std::optional<TypeArgumentList> application) :
         t_name(name),
         b_unsigned(isUnsigned),
         opt_width(std::move(width)),
         t_span(span.value_or(name.getSpan())),
         v_arraySuffixes(std::move(arraySuffixes)),
-        vopt_arraySizes(std::move(arraySizes)),
         opt_nullable(std::move(nullable)),
-        vopt_arrayNullability(std::move(arrayNullability)),
         opt_application(std::move(application)) {
 }
 
 bool TypeReference::hasNullability () const {
-	return opt_nullable || std::ranges::any_of(vopt_arrayNullability, &std::optional<TokenSpan>::has_value) ||
+	return opt_nullable || std::ranges::any_of(v_arraySuffixes, &std::optional<TokenSpan>::has_value, &ParsedArraySuffix::nullable) ||
 	       std::ranges::any_of(v_pointerLayers, &std::optional<TokenSpan>::has_value, &PointerLayer::nullable);
 }
 
@@ -97,15 +94,11 @@ std::string TypeReference::getSpelling () const {
 		s_spelling += toString(OQuestion);
 	}
 
-	for (std::size_t st_index = 0; st_index < v_arraySuffixes.size(); ++st_index) {
+	for (const ParsedArraySuffix &suffix : v_arraySuffixes) {
 		s_spelling += toString(OBracketOpen);
-		if (st_index < vopt_arraySizes.size() && vopt_arraySizes[st_index]) {
-			s_spelling += vopt_arraySizes[st_index]->getLexeme();
-		}
+		if (suffix.extent) s_spelling += suffix.extent->getLexeme();
 		s_spelling += toString(OBracketClose);
-		if (st_index < vopt_arrayNullability.size() && vopt_arrayNullability[st_index]) {
-			s_spelling += toString(OQuestion);
-		}
+		if (suffix.nullable) s_spelling += toString(OQuestion);
 	}
 
 	for (const PointerLayer &layer : v_pointerLayers) {

@@ -329,20 +329,17 @@ TypeReference TypeParser::parse (bool inCast, bool allowArrays) {
 		}
 	}
 
-	const std::optional<TokenSpan>        opt_nullable = nullableMarker();
-	std::vector<TokenSpan>                v_arraySuffixes;
-	std::vector<std::optional<Token>>     vopt_arraySizes;
-	std::vector<std::optional<TokenSpan>> vopt_arrayNullability;
+	const std::optional<TokenSpan> opt_nullable = nullableMarker();
+	std::vector<ParsedArraySuffix> arraySuffixes;
 	while (allowArrays && at(OBracketOpen)) {
-		const Token t_opening = p_parser.advance();
-		vopt_arraySizes.push_back(p_parser.peek().getType() == TokenType::IntegerLiteral ? std::make_optional(p_parser.advance()) : std::nullopt);
-		const Token t_closing = p_parser.expect(OBracketClose);
-		v_arraySuffixes.push_back(TokenSpan::spanThrough(t_opening.getSpan(), t_closing.getSpan()));
-		vopt_arrayNullability.push_back(nullableMarker());
+		const TokenSpan      opening = p_parser.advance().getSpan();
+		std::optional<Token> extent;
+		if (p_parser.peek().getType() == TokenType::IntegerLiteral) extent = p_parser.advance();
+		const TokenSpan closing = p_parser.expect(OBracketClose).getSpan();
+		arraySuffixes.push_back({ .brackets = TokenSpan::spanThrough(opening, closing), .extent = std::move(extent), .nullable = nullableMarker() });
 	}
 	const TokenSpan ts_span = TokenSpan::spanThrough(ts_start, p_parser.previous().getSpan());
-	return TypeReference(t_name, b_unsigned, std::move(opt_width), ts_span, std::move(v_arraySuffixes), std::move(vopt_arraySizes), opt_nullable,
-	                     std::move(vopt_arrayNullability), std::move(opt_application));
+	return TypeReference(t_name, b_unsigned, std::move(opt_width), ts_span, std::move(arraySuffixes), opt_nullable, std::move(opt_application));
 }
 
 Token TypeParser::parseName () const {

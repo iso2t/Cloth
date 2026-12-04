@@ -14,6 +14,7 @@
 #include <ast/decl/enum_declaration.hpp>
 #include <ast/stmt/for_statement.hpp>
 #include <ast/stmt/statements.hpp>
+#include <ast/type/type_reference.hpp>
 
 #include "ast/decl/declarations.hpp"
 #include "ast/expr/expression.hpp"
@@ -511,6 +512,50 @@ TEST (SemanticValues, KeepsCheckedArrayExtentsAndTheirTypeOrdering) {
 	EXPECT_EQ(types[4].arrayExtent(), UINT64_MAX);
 	EXPECT_TRUE(types.back().array());
 	EXPECT_FALSE(types.back().arrayExtent());
+}
+
+TEST (SemanticValues, PreservesWrittenArraySuffixesAndResolvesNullableRows) {
+	const CheckedProgram program    = checkSource("fn f(int[0x3]?[2] grid, int[] open) {}");
+	const Symbol        &symbol     = program.units.front()->getGlobals().at("f").front();
+	const auto          &parameters = std::get<const CallableSignature *>(symbol.declaration)->parameters;
+	const TypeReference &written    = parameters.at(0).type;
+	EXPECT_EQ(written.getSpelling(), "int[0x3]?[2]");
+	const auto &suffixes = written.getArraySuffixes();
+	ASSERT_EQ(suffixes.size(), 2u);
+	const ParsedArraySuffix &first = suffixes.front();
+	if (!first.extent || !first.nullable) FAIL() << "Expected [0x3] followed by '?'";
+	EXPECT_EQ(first.brackets.toString(), "1:9-1:14");
+	EXPECT_EQ(first.extent->getSpan().toString(), "1:10-1:13");
+	EXPECT_EQ(first.nullable->toString(), "1:14-1:15");
+	EXPECT_EQ(suffixes[1].brackets.toString(), "1:15-1:18");
+	EXPECT_FALSE(suffixes[1].nullable);
+	const auto &open = parameters.at(1).type.getArraySuffixes();
+	ASSERT_EQ(open.size(), 1u);
+	EXPECT_FALSE(open.front().extent);
+	EXPECT_EQ(open.front().brackets.toString(), "1:28-1:30");
+
+	const ResolvedType &matrix = program.declarations.at(&symbol).parameters.at(0);
+	EXPECT_EQ(matrix.spelling(), "int[3]?[2]");
+	ASSERT_EQ(matrix.arrayExtent(), 3u);
+	const ResolvedType row = matrix.element();
+	ASSERT_TRUE(row.nullable());
+	EXPECT_EQ(row.element().arrayExtent(), 2u);
+}
+
+TEST (SemanticValues, LabelsTheOversizedExtentInANestedArray) {
+	const auto check = [] (const std::string &source, unsigned bits, const char *span) {
+		SCOPED_TRACE(source);
+		try {
+			checkSource(source, { .sizeBits = bits });
+			FAIL() << "Expected an oversized array extent";
+		} catch (const cde::ClothDiagnostic &error) {
+			EXPECT_EQ(error.getCode(), Code::InvalidArray);
+			ASSERT_EQ(error.getSourceLabels().size(), 1u);
+			EXPECT_EQ(error.getSourceLabels().front().span.toString(), span);
+		}
+	};
+	check("fn read(int[3]?[4294967296] matrix) {}", 32, "1:17-1:27");
+	check("fn read(int[18446744073709551616]?[2] matrix) {}", 64, "1:13-1:33");
 }
 
 TEST (SemanticValues, ArrayBindingsKeepInnerExtentsAndSeparateCountsFromDeclaredTypes) {
