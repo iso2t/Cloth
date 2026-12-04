@@ -526,7 +526,7 @@ after the guards as the predecessor for the phi node's next value. A step
 that returns from the function contributes no back edge. The
 `assignment driver test <../../../Tests/Compiler/Driver/assignment-integer-range-loop.test>`_
 exercises the side effects, and the `lowering tests
-<../../../Tests/Backend/Unit/lowering_test.cpp>`_ check the phi input.
+<../../../Tests/Backend/Unit/control_flow_lowering_test.cpp>`_ check the phi input.
 
 For ``IterationKind::Array``, ``lowerFor`` captures the source with
 ``lowerArrayBuffer`` before entering the body. A mutable source needs a

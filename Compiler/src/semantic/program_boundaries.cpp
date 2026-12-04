@@ -18,9 +18,11 @@
 #include <ast/decl/struct_declaration.hpp>
 #include <ast/type/type_parameters.hpp>
 #include <diagnostics.hpp>
+#include <semantic/analyzer.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
 #include <semantic/program_kind.hpp>
+#include <semantic/resolved_type.hpp>
 #include <semantic/symbol_table.hpp>
 #include <token/token.hpp>
 

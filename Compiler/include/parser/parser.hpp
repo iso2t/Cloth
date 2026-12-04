@@ -46,6 +46,12 @@ class Parser {
 	explicit Parser (Lexer &&lexer) : Parser(std::move(lexer).scanTokens()) {
 	}
 
+	// Each subparser holds a reference to this parser's cursor.
+	Parser (const Parser &)           = delete;
+	Parser (Parser &&)                = delete;
+	Parser &operator=(const Parser &) = delete;
+	Parser &operator=(Parser &&)      = delete;
+
 	SourceUnit parse ();
 	SourceUnit parseDeclarations ();
 
@@ -91,8 +97,8 @@ class Parser {
 	InterfaceParser   p_interfaceParser{ *this };
 	ImportParser      p_importParser{ *this };
 
-	Token                        peek (int offset = 0);
-	Token                        previous ();
+	const Token                 &peek (int offset = 0) const;
+	const Token                 &previous () const;
 	Token                        advance ();
 	Token                        requireSemicolon (std::string_view after);
 	void                         parseCInteropTag ();

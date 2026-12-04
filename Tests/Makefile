@@ -14,9 +14,14 @@ gtest_dir := $(gtest_deps)/googletest-$(gtest_version)/googletest
 gtest_source := $(gtest_dir)/src/gtest-all.cc
 
 unit_sources := Backend/Unit/array_descriptor_test.cpp \
+                Backend/Unit/array_lowering_test.cpp \
+                Backend/Unit/call_lowering_test.cpp \
+                Backend/Unit/control_flow_lowering_test.cpp \
                 Backend/Unit/llvm_link_test.cpp \
-                Backend/Unit/lowering_test.cpp \
+                Backend/Unit/lowering_diagnostics_test.cpp \
                 Backend/Unit/object_emission_test.cpp \
+                Backend/Unit/scalar_lowering_test.cpp \
+                Backend/Unit/storage_lowering_test.cpp \
                 Compiler/Lexer/Unit/token_test.cpp \
                 Compiler/Parser/Unit/binding_options_test.cpp \
                 Compiler/Parser/Unit/precedence_test.cpp \
@@ -28,9 +33,11 @@ unit_sources := Backend/Unit/array_descriptor_test.cpp \
                 Compiler/Semantic/Unit/generic_instances_test.cpp \
                 Compiler/Semantic/Unit/dispatch_test.cpp \
                 Compiler/Semantic/Unit/flow_test.cpp \
+                Compiler/Semantic/Unit/lifetime_path_test.cpp \
                 Compiler/Semantic/Unit/ownership_test.cpp \
                 Compiler/Semantic/Unit/operator_test.cpp \
                 Compiler/Semantic/Unit/storage_layout_test.cpp \
+                Compiler/Semantic/Unit/storage_path_test.cpp \
                 Compiler/Semantic/Unit/storage_reference_test.cpp \
                 Compiler/Semantic/Unit/value_semantics_test.cpp \
                 Compiler/Semantic/Unit/program_boundaries_test.cpp \

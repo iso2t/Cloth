@@ -13,8 +13,13 @@
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
 #include <ast/expr/member_call_expression.hpp>
+#include <semantic/analyzer.hpp>
+#include <semantic/body_checker.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/flow_facts.hpp>
+#include <semantic/resolved_type.hpp>
+#include <semantic/storage_path.hpp>
 #include <token/token.hpp>
 
 namespace cloth::semantic {

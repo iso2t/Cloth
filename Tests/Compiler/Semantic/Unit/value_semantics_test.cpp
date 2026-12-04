@@ -8,6 +8,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -15,6 +16,7 @@
 #include <ast/stmt/for_statement.hpp>
 #include <ast/stmt/statements.hpp>
 #include <ast/type/type_reference.hpp>
+#include <semantic/resolved_type.hpp>
 
 #include "ast/decl/declarations.hpp"
 #include "ast/expr/expression.hpp"
@@ -33,8 +35,12 @@ namespace cloth::test {
 namespace {
 using Code = cde::DiagnosticCode;
 
-const ExpressionInfo &returned (const CheckedProgram &program, const std::string &name = "value") {
-	return program.expressions.at(&bodyExpression(program.units.front()->getGlobals().at(name).front()));
+const Expression &returnedExpression (const CheckedProgram &program, std::string_view name) {
+	return bodyExpression(program.units.front()->getGlobals().at(std::string(name)).front());
+}
+
+const ExpressionInfo &returned (const CheckedProgram &program, std::string_view name = "value") {
+	return program.expressions.at(&returnedExpression(program, name));
 }
 
 TEST (SemanticValues, NormalizesIntegerBooleanValuesOnBothTargets) {
@@ -604,7 +610,7 @@ fn<bool> member(int<8> n) = (1 .. 3) == n;
 fn<typeinfo> element() = int[2]::type::element;
 fn run() { for (float n <- 0.0 .. 1.0) {} }
 )");
-	EXPECT_EQ(returned(program).provider->kind, ProviderKind::ArraySize);
+	EXPECT_EQ(program.providers.at(&returnedExpression(program, "value")).kind, ProviderKind::ArraySize);
 	EXPECT_EQ(std::get<IntegerConstant>(returned(program).numericConstant), (IntegerConstant{ { 2 } }));
 	EXPECT_EQ(std::get<double>(returned(program, "high").numericConstant), 65504.);
 	EXPECT_EQ(returned(program, "limits").range, RangeOperation::Construct);
@@ -632,9 +638,9 @@ fn<typeinfo> earlier(int Point, opt<typeinfo> d ?: Point::type) = d;
 	for (const std::string s_name : { "current", "later", "earlier" }) {
 		SCOPED_TRACE(s_name);
 		const CallableSignature &cs_function = *std::get<const CallableSignature *>(ss_globals.at(s_name).front().declaration);
-		const ExpressionInfo    &ei_info     = cp_program.expressions.at(cs_function.parameters.at(s_name == "earlier" ? 1 : 0).defaultValue.get());
-		ASSERT_TRUE(ei_info.provider);
-		EXPECT_EQ(ei_info.provider->typeReceiver, s_name != "earlier");
+		const Expression        *source      = cs_function.parameters.at(s_name == "earlier" ? 1 : 0).defaultValue.get();
+		const ExpressionInfo    &ei_info     = cp_program.expressions.at(source);
+		EXPECT_EQ(cp_program.providers.at(source).typeReceiver, s_name != "earlier");
 		ASSERT_TRUE(ei_info.representedType);
 		if (s_name == "earlier")
 			EXPECT_EQ(ei_info.representedType, ResolvedType(KInteger));
@@ -654,13 +660,11 @@ fn<typeinfo> shadow(Fields Outer) = Outer.Leaf::type;
 	const ExpressionInfo &ei_nested  = returned(cp_program, "nested");
 	const ExpressionInfo &ei_shadow  = returned(cp_program, "shadow");
 	ASSERT_TRUE(ei_nested.representedType);
-	ASSERT_TRUE(ei_nested.provider);
-	ASSERT_TRUE(ei_shadow.provider);
 	const Symbol &sym_outer = cp_program.units.front()->getGlobals().at("Outer").front();
 	EXPECT_EQ(ei_nested.representedType->declaration, &sym_outer.members.at("Leaf").front());
 	EXPECT_EQ(ei_shadow.representedType, ResolvedType(KInteger));
-	EXPECT_TRUE(ei_nested.provider->typeReceiver);
-	EXPECT_FALSE(ei_shadow.provider->typeReceiver);
+	EXPECT_TRUE(cp_program.providers.at(&returnedExpression(cp_program, "nested")).typeReceiver);
+	EXPECT_FALSE(cp_program.providers.at(&returnedExpression(cp_program, "shadow")).typeReceiver);
 	expectError("typedef<class> Outer { pub typedef<class> Leaf {} }\nfn f(int Outer) { Outer.Leaf::type; }", Code::InvalidStructField);
 	expectError("typedef<class> Outer {}\nfn f(Outer value) { value.missing::type; }", Code::InvalidClassMember);
 	expectError("typedef<enum> E { A; }\nfn f() { E.missing::type; }", Code::InvalidEnumMember);
@@ -705,12 +709,10 @@ typedef<struct> Fields { pub Choice Data; })");
 	const ExpressionInfo &ei_metadata = returned(cp_program, "metadata"), &ei_shadow = returned(cp_program, "shadow");
 	EXPECT_EQ(ei_metadata.representedType, di_echo.parameters.front());
 	EXPECT_EQ(returned(cp_program, "matches").testedType, di_echo.parameters.front());
-	ASSERT_TRUE(ei_metadata.provider);
-	EXPECT_TRUE(ei_metadata.provider->typeReceiver);
+	EXPECT_TRUE(cp_program.providers.at(&returnedExpression(cp_program, "metadata")).typeReceiver);
 	ASSERT_TRUE(ei_shadow.representedType);
 	EXPECT_EQ(ei_shadow.representedType->declaration, &ss_globals.at("Choice").front());
-	ASSERT_TRUE(ei_shadow.provider);
-	EXPECT_FALSE(ei_shadow.provider->typeReceiver);
+	EXPECT_FALSE(cp_program.providers.at(&returnedExpression(cp_program, "shadow")).typeReceiver);
 	EXPECT_EQ(returned(cp_program, "compare").argumentContract, &ss_globals.at("Choice").front().members.at(std::string(toString(KIs))).front());
 }
 
@@ -777,11 +779,10 @@ TEST (SemanticValues, MetadataFlowsThroughBindingsAndContinuingBranches) {
 	            Code::InvalidMetadataAccess);
 	const CheckedProgram program   = checkSource("fn<typeinfo> value(bool flag) { def d = int::type; if (flag) { d = int[1]::type; } return d::element; }");
 	bool                 b_runtime = false;
-	for (const decltype(program.expressions)::value_type &entry : program.expressions) {
-		const ExpressionInfo &ei_value = entry.second;
-		if (ei_value.provider && ei_value.provider->metadata == MetadataQuery::Element) {
+	for (const auto &[node, selection] : program.providers) {
+		if (selection.metadata == MetadataQuery::Element) {
 			b_runtime = true;
-			EXPECT_FALSE(ei_value.representedType);
+			EXPECT_FALSE(program.expressions.at(node).representedType);
 		}
 	}
 	EXPECT_TRUE(b_runtime);
@@ -833,10 +834,9 @@ fn format(View<int> item, opt<string> direct ?: item::str, opt<string> interpola
 )";
 	const CheckedProgram     cp_program = checkSource(s_program + "fn other(Text<bool> text) {}");
 	const CallableSignature &cs_format  = *std::get<const CallableSignature *>(cp_program.units.front()->getGlobals().at("format").front().declaration);
-	const ExpressionInfo    &ei_direct  = cp_program.expressions.at(cs_format.parameters[1].defaultValue.get());
-	ASSERT_TRUE(ei_direct.provider);
-	EXPECT_EQ(ei_direct.provider->kind, ProviderKind::Format);
-	EXPECT_FALSE(ei_direct.provider->callsFormatter);
+	const ProviderSelection &direct     = cp_program.providers.at(cs_format.parameters[1].defaultValue.get());
+	EXPECT_EQ(direct.kind, ProviderKind::Format);
+	EXPECT_FALSE(direct.callsFormatter);
 	ASSERT_EQ(cp_program.textConversions.size(), 1u);
 	EXPECT_FALSE(cp_program.textConversions.begin()->second.callsFormatter);
 	EXPECT_FALSE(cp_program.defaultEffects.at(&cs_format.parameters[1]).mayCallOrMutate);

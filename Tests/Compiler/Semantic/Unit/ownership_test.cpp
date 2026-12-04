@@ -78,9 +78,7 @@ TEST (SemanticOwnership, StdlibIndexReadUsesThePrivateBoundsCheck) {
 	const BodyFacts         &bf_validator = ia_index.validatorInstance->body;
 	const CallableSignature &cs_validator = *std::get<const CallableSignature *>(ia_index.validator->declaration);
 	EXPECT_EQ(bf_validator.expressions.at(be_bounds.left.get()).binding, &cs_validator.parameters.front().name);
-	const ExpressionInfo &ei_limit = bf_validator.expressions.at(be_bounds.right.get());
-	ASSERT_TRUE(ei_limit.provider);
-	EXPECT_EQ(ei_limit.provider->kind, ProviderKind::ArraySize);
+	EXPECT_EQ(bf_validator.providers.at(be_bounds.right.get()).kind, ProviderKind::ArraySize);
 }
 
 TEST (SemanticOwnership, DiagnosesProvenOwnersAndCycles) {

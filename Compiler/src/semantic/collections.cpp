@@ -16,8 +16,11 @@
 #include <ast/stmt/statement.hpp>
 #include <diagnostics.hpp>
 #include <file/source_file.hpp>
+#include <semantic/analyzer.hpp>
+#include <semantic/body_checker.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/resolved_type.hpp>
 #include <semantic/symbol_table.hpp>
 #include <token/token.hpp>
 

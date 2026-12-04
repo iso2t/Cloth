@@ -2,13 +2,22 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <format>
+#include <optional>
+#include <string_view>
 #include <utility>
 
+#include <ast/decl/declarations.hpp>
+#include <ast/expr/expression.hpp>
 #include <ast/expr/member_call_expression.hpp>
-#include <diagnostics.hpp>
+#include <semantic/analyzer.hpp>
+#include <semantic/body_checker.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/resolved_type.hpp>
+#include <semantic/symbol_table.hpp>
+#include <token/token.hpp>
 
 namespace cloth::semantic {
 namespace {

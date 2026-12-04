@@ -25,10 +25,14 @@
 #include <ast/stmt/statement.hpp>
 #include <ast/stmt/while_statement.hpp>
 #include <diagnostics.hpp>
+#include <semantic/analyzer.hpp>
+#include <semantic/body_checker.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/flow_facts.hpp>
+#include <semantic/resolved_type.hpp>
+#include <semantic/storage_path.hpp>
 #include <semantic/symbol_table.hpp>
-#include <token/numeric_literals.hpp>
 #include <token/token.hpp>
 
 namespace cloth::semantic {
@@ -45,29 +49,7 @@ unsigned classDepth (const Analyzer &analyzer, const Symbol *type) {
 }
 }
 
-bool StoragePlace::stable () const {
-	if (path.empty()) return true;
-	return std::holds_alternative<const Symbol *>(path.back()) && std::ranges::none_of(path, [] (const PlaceSegment &segment) {
-		       const IntegerValue *iv_index = std::get_if<IntegerValue>(&segment);
-		       return iv_index && iv_index->empty();
-	       });
-}
-
-bool StoragePlace::indexed () const {
-	return std::ranges::any_of(path, [] (const PlaceSegment &segment) { return std::holds_alternative<IntegerValue>(segment); });
-}
-
-bool StoragePlace::covers (const StoragePlace &proof, bool descendantsOnly) const {
-	if (root != proof.root || dereferences > proof.dereferences || path.size() > proof.path.size() ||
-	    (descendantsOnly && dereferences == proof.dereferences && path.size() == proof.path.size()))
-		return false;
-	return std::equal(path.begin(), path.end(), proof.path.begin(), [] (const PlaceSegment &write, const PlaceSegment &read) {
-		const IntegerValue *iv_index = std::get_if<IntegerValue>(&write);
-		return write == read || (iv_index && iv_index->empty() && std::holds_alternative<IntegerValue>(read));
-	});
-}
-
-bool BodyChecker::FlowFact::operator==(const FlowFact &other) const {
+bool FlowFact::operator==(const FlowFact &other) const {
 	if (type != other.type || nominalTests != other.nominalTests || pointerTarget != other.pointerTarget || pointerRegion != other.pointerRegion)
 		return false;
 	const double *left = std::get_if<double>(&number), *right = std::get_if<double>(&other.number);
@@ -196,8 +178,7 @@ std::optional<BodyChecker::TypedPlace> BodyChecker::locate (const Expression &ex
 	if (ie_index) {
 		// An overloaded getter produces a value rather than an address into array storage.
 		if (!rt_receiver.array()) return std::nullopt;
-		const auto *il_index = dynamic_cast<const IntegerLiteral *>(ie_index->index.get());
-		tp_receiver->place.path.emplace_back(il_index ? il_index->value : IntegerValue{});
+		tp_receiver->place.path.push_back(indexSegment(*ie_index->index));
 		tp_receiver->type = rt_receiver.element();
 		return tp_receiver;
 	}

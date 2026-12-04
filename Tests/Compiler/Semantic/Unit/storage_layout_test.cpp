@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-#include "cde/cloth_diagnostic.hpp"
-#include "cde/diagnostic_code.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <utility>
 #include <variant>
+
+#include <ast/expr/expression.hpp>
+#include <semantic/resolved_type.hpp>
+
+#include "cde/cloth_diagnostic.hpp"
+#include "cde/diagnostic_code.hpp"
 #include "checked_program_test.hpp"
 #include "gtest/gtest.h"
 #include "semantic/checked_program.hpp"
@@ -55,8 +59,9 @@ fn<usize> length(int<12>[] samples) = samples::size;)",
 			const ExpressionInfo &ei_size = cp_program.expressions.at(&bodyExpression(ss_globals.at(entry.first).front()));
 			EXPECT_EQ(ei_size.numericConstant, NumericConstant(IntegerConstant{ { entry.second } })) << entry.first;
 		}
-		const ExpressionInfo &ei_length = cp_program.expressions.at(&bodyExpression(ss_globals.at("length").front()));
-		EXPECT_EQ(ei_length.provider->kind, ProviderKind::ArraySize);
+		const Expression &length    = bodyExpression(ss_globals.at("length").front());
+		const auto       &ei_length = cp_program.expressions.at(&length);
+		EXPECT_EQ(cp_program.providers.at(&length).kind, ProviderKind::ArraySize);
 		EXPECT_TRUE(std::holds_alternative<std::monostate>(ei_length.numericConstant));
 	}
 }

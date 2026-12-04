@@ -19,8 +19,13 @@
 #include <ast/stmt/statement.hpp>
 #include <ast/stmt/statements.hpp>
 #include <ast/stmt/while_statement.hpp>
+#include <semantic/analyzer.hpp>
+#include <semantic/body_checker.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/flow_facts.hpp>
+#include <semantic/resolved_type.hpp>
+#include <semantic/storage_path.hpp>
 #include <semantic/symbol_table.hpp>
 #include <token/token.hpp>
 
@@ -221,7 +226,7 @@ std::shared_ptr<const WriteEffects> BodyChecker::deferredPresenceWrites (const F
 	return we_writes;
 }
 
-BodyChecker::Narrowing BodyChecker::loopPresence (const LoopStatement &node, bool &canRepeat) {
+Narrowing BodyChecker::loopPresence (const LoopStatement &node, bool &canRepeat) {
 	Narrowing  n_entry       = fs_flow.narrowed;
 	const auto forgetOnWrite = [] (const StoragePlace &place) {
 		return place.fact == PlaceFact::Presence || place.fact == PlaceFact::ConstrainedValue || place.fact == PlaceFact::PointerTarget ||

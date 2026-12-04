@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <gtest/gtest.h>
 #include <string>
+#include <type_traits>
 #include <variant>
 
 #include <ast/decl/class_declaration.hpp>
@@ -18,10 +19,14 @@
 #include <parser/parser.hpp>
 #include <token/numeric_literals.hpp>
 #include <token/token.hpp>
+
 #include "ast/decl/struct_declaration.hpp"
 
 namespace cloth {
 namespace {
+
+static_assert(!std::is_copy_constructible_v<Parser> && !std::is_copy_assignable_v<Parser>);
+static_assert(!std::is_move_constructible_v<Parser> && !std::is_move_assignable_v<Parser>);
 
 TEST (ParserPrecedence, PowerBindsBeforeUnaryMinus) {
 	Lexer            l_lexer("fn<int> value() = -2 ** 2;");

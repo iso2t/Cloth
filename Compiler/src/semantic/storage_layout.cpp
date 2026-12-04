@@ -14,8 +14,10 @@
 #include <vector>
 
 #include <ast/expr/expressions.hpp>
+#include <semantic/analyzer.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/resolved_type.hpp>
 #include <semantic/struct_storage.hpp>
 #include <semantic/symbol_table.hpp>
 #include <semantic/target_layout.hpp>

@@ -29,8 +29,12 @@
 #include <ast/stmt/while_statement.hpp>
 #include <ast/type/type_parameters.hpp>
 #include <ast/type/type_reference.hpp>
+#include <semantic/analyzer.hpp>
+#include <semantic/body_checker.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/flow_facts.hpp>
+#include <semantic/resolved_type.hpp>
 #include <semantic/symbol_table.hpp>
 #include <token/token.hpp>
 

@@ -33,93 +33,17 @@
 #include <ast/stmt/statements.hpp>
 #include <ast/stmt/while_statement.hpp>
 #include <diagnostics.hpp>
+#include <semantic/analyzer.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/lifetime_path.hpp>
+#include <semantic/resolved_type.hpp>
 #include <semantic/symbol_table.hpp>
 #include <token/token.hpp>
 
 namespace cloth::semantic {
+namespace lifetime {
 namespace {
-
-using Identity = std::size_t;
-
-// Identity zero denotes a value without a tracked object.
-enum class Presence { Unknown, Present, Absent };
-
-struct FieldOwner {
-	Identity identity                             = 0;
-	bool     directSelf                           = false;
-	bool     operator==(const FieldOwner &) const = default;
-};
-
-struct Handle {
-	Identity identity                         = 0;
-	Presence presence                         = Presence::Unknown;
-	// The owner of a field place, or the owner designated by a pointer to that field.
-	FieldOwner field                            = {};
-	bool     operator==(const Handle &) const = default;
-};
-
-using Values = std::vector<Handle>;
-enum class Lifetime { Unknown, Live, Dead, Destroying };
-
-struct Inactive {
-	bool operator==(const Inactive &) const = default;
-};
-
-struct Activation {
-	const Symbol *selection;
-	ResolvedType  host;
-	bool          directOnly                           = false;
-	bool          operator==(const Activation &) const = default;
-};
-
-using Membership = std::variant<std::monostate, Inactive, Activation>;
-
-struct ActiveStates {
-	// Fresh objects have a closed set. On an incoming parameter, unlisted states are unknown.
-	bool                                 closed = false;
-	std::map<const Symbol *, Membership> members;
-	bool                                 operator==(const ActiveStates &) const = default;
-
-	Membership membership (const Symbol *state) const {
-		const auto found = members.find(state);
-		return found != members.end() ? found->second : closed ? Membership{ Inactive{} } : Membership{};
-	}
-
-	void set (const Symbol *state, Membership fact) {
-		if (closed ? std::holds_alternative<Inactive>(fact) : std::holds_alternative<std::monostate>(fact))
-			members.erase(state);
-		else
-			members.insert_or_assign(state, std::move(fact));
-	}
-};
-
-struct Ownership {
-	Identity          list;
-	const Expression *acquiredAt;
-	bool              operator==(const Ownership &) const = default;
-};
-
-struct ObjectFacts {
-	Lifetime                 lifetime = Lifetime::Unknown;
-	std::set<const Token *>  deletions;
-	ActiveStates             active;
-	std::optional<Ownership> ownership;
-	const Symbol            *allocation                            = nullptr;
-	bool                     operator==(const ObjectFacts &) const = default;
-};
-
-struct Path {
-	std::map<const Token *, Handle> bindings;
-	std::map<Identity, ObjectFacts> objects;
-	// An absent order means the entries are unknown. An empty order proves the list is empty.
-	std::map<Identity, std::vector<Identity>> entries;
-	Values                                    values;
-	bool                                      reachable = true;
-};
-
-using OptionalPath = std::optional<Path>;
 
 struct Branches {
 	OptionalPath yes, no;
@@ -133,52 +57,6 @@ struct StorageOwner {
 	const Expression *receiver = nullptr;
 	bool              implicit = false;
 };
-
-const ObjectFacts &object (const Identity identity, const Path &path) {
-	static const ObjectFacts OF_UNKNOWN;
-	const auto               it_entry = path.objects.find(identity);
-	return it_entry == path.objects.end() ? OF_UNKNOWN : it_entry->second;
-}
-
-ObjectFacts common (const ObjectFacts &left, const ObjectFacts &right) {
-	ObjectFacts of_result;
-	if (left.lifetime == right.lifetime) of_result.lifetime = left.lifetime;
-	if (of_result.lifetime == Lifetime::Dead) {
-		of_result.deletions = left.deletions;
-		of_result.deletions.insert(right.deletions.begin(), right.deletions.end());
-	}
-	of_result.active.closed = left.active.closed && right.active.closed;
-	for (const ActiveStates *side : { &left.active, &right.active }) {
-		for (const Symbol *state : side->members | std::views::keys) {
-			if (side == &right.active && left.active.members.contains(state)) continue;
-			const Membership a = left.active.membership(state), b = right.active.membership(state);
-			Membership       joined;
-			if (a == b)
-				joined = a;
-			else if (const auto *first = std::get_if<Activation>(&a), *second = std::get_if<Activation>(&b);
-			         first && second && first->selection == second->selection && first->host == second->host)
-				joined =
-				        Activation{ .selection = first->selection, .host = first->host, .directOnly = first->directOnly || second->directOnly };
-			of_result.active.set(state, std::move(joined));
-		}
-	}
-	if (left.ownership && right.ownership) {
-		of_result.ownership =
-		        Ownership{ .list       = left.ownership->list == right.ownership->list ? left.ownership->list : 0,
-			           .acquiredAt = left.ownership->acquiredAt == right.ownership->acquiredAt ? left.ownership->acquiredAt : nullptr };
-	}
-	if (left.allocation == right.allocation) of_result.allocation = left.allocation;
-	return of_result;
-}
-
-void unknownEffect (Path &path, bool mayChangeOwnership = true) {
-	if (mayChangeOwnership) path.entries.clear();
-	for (ObjectFacts &of_object : path.objects | std::views::values) {
-		if (mayChangeOwnership) of_object.ownership.reset();
-		of_object.active = {};
-		if (of_object.lifetime == Lifetime::Live) of_object.lifetime = Lifetime::Unknown;
-	}
-}
 
 enum class ListOperation { Append, Get, Remove, Clear, Size, Foreach };
 
@@ -229,15 +107,6 @@ OwningListMethods owningListMethods (const Analyzer &analyzer, const Symbol *own
 	return olm_list;
 }
 
-bool distinctAllocations (const Identity left, const Identity right, const Path &path) {
-	return left != right && object(left, path).allocation && object(right, path).allocation;
-}
-
-void forgetOtherOrders (const Identity list, Path &path) {
-	std::erase_if(path.entries,
-	              [&] (const decltype(path.entries)::value_type &entry) { return entry.first != list && !distinctAllocations(entry.first, list, path); });
-}
-
 void ownershipError (const std::string &message, const Expression &operation, const Expression *acquiredAt) {
 	std::vector<cde::SourceLabel> v_labels{ { .span = operation.getSpan(), .text = "invalid ownership operation" } };
 	if (acquiredAt) v_labels.push_back({ .span = acquiredAt->getSpan(), .text = "ownership acquired here" });
@@ -270,8 +139,10 @@ class LifetimeChecker {
 
 	Handle                            fresh (const ResolvedType &type);
 	Values                            typedValues (const ExpressionInfo &info);
-	void                              join (OptionalPath &paths, const Path &other);
-	static bool                       equivalent (const Path &left, const Path &right, const Path &entry);
+
+	void join (OptionalPath &paths, const Path &other) {
+		joinPaths(paths, other, id_next);
+	}
 	void                              access (const Handle &handle, const Path &path, const TokenSpan &span, bool permit, bool &runtime) const;
 	[[nodiscard]] const TypeDispatch *table (const ResolvedType &type) const;
 	void                              changeState (Path &path, Handle handle, const Symbol &selection, const ResolvedType &host, bool leave = false) const;
@@ -316,73 +187,6 @@ Values LifetimeChecker::typedValues (const ExpressionInfo &info) {
 	Values v_result;
 	for (const ResolvedType &rt_type : info.types) v_result.push_back(fresh(rt_type));
 	return v_result;
-}
-
-void LifetimeChecker::join (OptionalPath &paths, const Path &other) {
-	if (!other.reachable) return;
-	if (!paths) {
-		paths = other;
-		return;
-	}
-	const Path &left = *paths;
-	Path        p_joined;
-	for (const std::map<Identity, ObjectFacts>::value_type &entry : left.objects) {
-		if (other.objects.contains(entry.first)) p_joined.objects.emplace(entry.first, common(entry.second, object(entry.first, other)));
-	}
-	for (const decltype(left.entries)::value_type &entry : left.entries) {
-		const auto it_order = other.entries.find(entry.first);
-		if (it_order != other.entries.end() && it_order->second == entry.second) p_joined.entries.insert(entry);
-	}
-	// Bindings that select the same pair on both edges still alias one another after the join.
-	std::map<std::pair<Identity, Identity>, Identity> m_pairs;
-	const std::function                               merge = [&] (const Handle a, Handle b) {
-                Identity id_object = a.identity;
-                if (id_object != b.identity) {
-                        const std::pair<std::map<std::pair<Identity, Identity>, Identity>::iterator, bool> it_entry =
-                                m_pairs.try_emplace({ id_object, b.identity }, id_next);
-                        if (it_entry.second) ++id_next;
-                        id_object                   = it_entry.first->second;
-                        p_joined.objects[id_object] = common(object(a.identity, left), object(b.identity, other));
-                        // This identity selects between objects. It cannot prove distinct allocations.
-                        p_joined.objects[id_object].allocation = nullptr;
-                }
-		return Handle{ .identity = id_object,
-			       .presence = a.presence == b.presence ? a.presence : Presence::Unknown,
-			       .field    = a.field == b.field ? a.field : FieldOwner{} };
-	};
-	for (const std::map<const Token *, Handle>::value_type &entry : left.bindings) {
-		const auto it_entry = other.bindings.find(entry.first);
-		if (it_entry != other.bindings.end()) p_joined.bindings.emplace(entry.first, merge(entry.second, it_entry->second));
-	}
-	if (left.values.size() == other.values.size()) {
-		for (std::size_t st_index = 0; st_index < left.values.size(); ++st_index)
-			p_joined.values.push_back(merge(left.values[st_index], other.values[st_index]));
-	}
-	paths = std::move(p_joined);
-}
-
-bool LifetimeChecker::equivalent (const Path &left, const Path &right, const Path &entry) {
-	if (left.entries != right.entries) return false;
-	// Compare alias partitions independently of the fresh numbers allocated for joins.
-	std::map<Identity, Identity> forward, reverse;
-	for (const Handle &handle : entry.bindings | std::views::values) {
-		forward[handle.identity] = reverse[handle.identity] = handle.identity;
-	}
-	for (const auto &key : entry.objects | std::views::keys) {
-		if (object(key, left) != object(key, right)) return false;
-		forward[key] = reverse[key] = key;
-	}
-	if (left.bindings.size() != right.bindings.size()) return false;
-	for (const auto &[token, handle] : left.bindings) {
-		const auto it_entry = right.bindings.find(token);
-		if (it_entry == right.bindings.end()) return false;
-		const Handle a = handle, b = it_entry->second;
-		if (a.presence != b.presence || a.field != b.field || object(a.identity, left) != object(b.identity, right)) return false;
-		if (forward.try_emplace(a.identity, b.identity).first->second != b.identity ||
-		    reverse.try_emplace(b.identity, a.identity).first->second != a.identity)
-			return false;
-	}
-	return true;
 }
 
 void LifetimeChecker::access (const Handle &handle, const Path &path, const TokenSpan &span, bool permit, bool &runtime) const {
@@ -1108,7 +912,8 @@ Values LifetimeChecker::expression (const Expression &node, Path &path) {
 		const Handle h_value = scalar(*pa_provider->receiver, path);
 		if (ei_info.argumentContract || pa_provider->name.getNameKey() == provider::S_STRING) {
 			access(h_value, path, pa_provider->receiver->getSpan(), bf_facts.isDirectReceiver(*pa_provider->receiver), rc_checks.atAccess);
-			if (ei_info.argumentContract || (ei_info.provider && ei_info.provider->callsFormatter)) unknownEffect(path);
+			const auto *selection = bf_facts.providerFor(*pa_provider);
+			if (ei_info.argumentContract || (selection && selection->callsFormatter)) unknownEffect(path);
 		}
 	} else if (const auto *rl_results = dynamic_cast<const ResultListExpression *>(&node)) {
 		for (const ExpressionPtr &ep_value : rl_results->values) v_result.push_back(scalar(*ep_value, path));
@@ -1427,7 +1232,7 @@ void LifetimeChecker::loop (const LoopStatement &node, Path &path) {
 		id_next              = trial.id_next;
 		OptionalPath widened = header;
 		if (edges.yes) join(widened, *edges.yes);
-		if (!edges.yes || equivalent(header, *widened, entry)) {
+		if (!edges.yes || equivalentAtLoopHeader(header, *widened, entry)) {
 			if (!b_emit) {
 				m_jumps = std::move(trial.m_jumps);
 				if (returned) join(*p_returns, *returned);
@@ -1512,6 +1317,8 @@ void LifetimeChecker::check () {
 
 }
 
+}
+
 void Analyzer::recordLifetimeBody (LifetimeBody body, bool initializationMayCall) {
 	if (initializationMayCall && body.host) m_initializationEffects[*body.host].insert(body.context);
 	v_lifetimeBodies.push_back(std::move(body));
@@ -1534,10 +1341,10 @@ bool Analyzer::preservesNewReceiver (const ResolvedType &host, const Symbol &con
 
 void Analyzer::checkLifetimes () {
 	// Overloads, generic bodies, state tables, and declaration-site defaults are all available here.
-	const OwningListMethods olm_list = owningListMethods(*this, sym_owningList);
+	const lifetime::OwningListMethods olm_list = lifetime::owningListMethods(*this, sym_owningList);
 	for (const LifetimeBody &lb_body : v_lifetimeBodies) {
 		rt_activeAttachment = lb_body.state && !declarations.at(lb_body.state).owner && lb_body.host ? &*lb_body.host : nullptr;
-		LifetimeChecker(*this, lb_body, olm_list).check();
+		lifetime::LifetimeChecker(*this, lb_body, olm_list).check();
 	}
 	rt_activeAttachment = nullptr;
 }

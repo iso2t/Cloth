@@ -13,10 +13,14 @@
 #include <ast/decl/struct_declaration.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
+#include <semantic/analyzer.hpp>
+#include <semantic/body_checker.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/flow_facts.hpp>
+#include <semantic/resolved_type.hpp>
+#include <semantic/storage_path.hpp>
 #include <semantic/symbol_table.hpp>
-#include <token/numeric_literals.hpp>
 #include <token/token.hpp>
 
 namespace cloth::semantic {
@@ -28,16 +32,6 @@ bool inlineAggregatePath (std::span<const PlaceSegment> path) {
 	});
 }
 
-// The shorter path can name a containing row or struct, and a computed index can alias a literal index on either side.
-bool overlappingPaths (std::span<const PlaceSegment> left, std::span<const PlaceSegment> right) {
-	const std::size_t count = std::min(left.size(), right.size());
-	for (std::size_t i = 0; i < count; ++i) {
-		if (left[i] == right[i]) continue;
-		const auto *a = std::get_if<IntegerValue>(&left[i]), *b = std::get_if<IntegerValue>(&right[i]);
-		if (!a || !b || (!a->empty() && !b->empty())) return false;
-	}
-	return true;
-}
 }
 
 void WriteEffects::include (const WriteEffects &other) {
@@ -77,8 +71,7 @@ void BodyChecker::fieldStorage (ExpressionInfo &field, const AddressableStorage 
 	const bool  localField = parent && parent->backingLocal && !parent->objectField && !parent->growableElement;
 	if (!type.addressableScalar() && !(type.suffixes.empty() && asStruct(type.declaration))) {
 		const bool fixedCells = localField && type.arrayExtent() && type.element().addressableScalar();
-		const bool indexedParent = parent && std::ranges::any_of(parent->target.path,
-		                                                         [] (const PlaceSegment &step) { return std::holds_alternative<IntegerValue>(step); });
+		const bool indexedParent = parent && std::ranges::any_of(parent->target.path, isIndexSegment);
 		if (!fixedCells && (!type.borrowableGrowableArray() || indexedParent)) return;
 	}
 	const bool protectedSelf =

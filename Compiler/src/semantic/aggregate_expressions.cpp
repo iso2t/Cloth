@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+#include <cstddef>
+#include <format>
+#include <optional>
+#include <stdexcept>
+#include <vector>
+
+#include <ast/decl/struct_declaration.hpp>
+#include <ast/expr/expression.hpp>
+#include <ast/expr/expressions.hpp>
+#include <ast/expr/struct_expressions.hpp>
+#include <semantic/analyzer.hpp>
+#include <semantic/body_checker.hpp>
+#include <semantic/checked_program.hpp>
+#include <semantic/checker.hpp>
+#include <semantic/resolved_type.hpp>
+#include <semantic/storage_path.hpp>
+#include <semantic/symbol_table.hpp>
+#include <token/token.hpp>
+
+namespace cloth::semantic {
+
+void BodyChecker::mergeElementHint (std::optional<ResolvedType> &common, const std::optional<ResolvedType> &next, const TokenSpan &use, const Code code) {
+	if (!next) return;
+	if (common && *common != *next) {
+		const ResolvedType rt_merged = refineShape(*common, *next);
+		if (rt_merged != refineShape(*next, *common))
+			fail(code, use, std::format("Incompatible element types {} and {}", common->spelling(), next->spelling()));
+		common = rt_merged;
+	} else
+		common = next;
+}
+
+ExpressionInfo BodyChecker::arrayLiteral (const ArrayLiteral &literal, const ResolvedType *hint, FloatContext floats) {
+	std::optional<ResolvedType> elem;
+	if (hint && hint->array()) {
+		if (const auto extent = hint->arrayExtent(); extent && *extent != literal.elements.size())
+			fail(Code::InvalidArray, literal.getSpan(), "Array literal length does not match " + hint->spelling());
+		elem = hint->element();
+	}
+	if (!elem) {
+		BodyChecker bc_probe = *this;
+		bc_probe.record      = false;
+		bc_probe.we_capture  = nullptr;
+		for (const ExpressionPtr &ep_part : literal.elements)
+			mergeElementHint(elem, bc_probe.elementHint(*ep_part, floats), ep_part->getSpan(), Code::InvalidArray);
+		if (elem) checkInferredBinding(*elem, literal.getSpan());
+	}
+	if ((literal.elements.empty() && !elem) || (elem && elem->name == toString(KNull))) {
+		fail(Code::InvalidArray, literal.getSpan(), "Array literal needs an element type");
+	}
+	bool                        b_continues = true;
+	std::optional<ResolvedType> shape       = elem;
+	std::optional<BodyChecker>  opt_unreachable;
+	for (const ExpressionPtr &part : literal.elements) {
+		BodyChecker                      &bc_part = onPath(b_continues, opt_unreachable);
+		const std::optional<ResolvedType> actual  = bc_part.scalar(*part, elem ? &*elem : nullptr, floats);
+		b_continues &= actual.has_value();
+		if (!actual) continue;
+		if (!elem) elem = *actual;
+		const TokenSpan span = part->getSpan();
+		requireStoredValue(*elem, *actual, span, Code::InvalidArray);
+		*elem                        = refineShape(*elem, *actual, &span);
+		const ResolvedType partShape = bc_part.shapeOf(*part, *actual);
+		shape                        = shape ? refineShape(*shape, partShape, &span) : partShape;
+	}
+	if (!b_continues || !elem || !shape) return ExpressionInfo::never();
+	const ArraySuffix outer{ .extent = literal.elements.size() };
+	elem->suffixes.emplace_back(outer);
+	shape->suffixes.emplace_back(outer);
+	if (record && !elem->dependent()) analyzer.useArrayLiteral(*elem, literal);
+	return { .types = { *elem }, .arrayShapes = { *shape } };
+}
+
+ExpressionInfo BodyChecker::structLiteral (const StructLiteral &literal, const ResolvedType *hint) {
+	const StructDeclaration *td = hint && hint->suffixes.empty() ? asStruct(hint->declaration) : nullptr;
+	if (!td || td->fields.size() != literal.fields.size()) {
+		fail(Code::InvalidStructLiteral, literal.getSpan(), "Struct literal needs a matching struct type and field count");
+	}
+	bool                       b_continues = true;
+	std::optional<BodyChecker> opt_unreachable;
+	for (std::size_t i = 0; i < literal.fields.size(); ++i) {
+		const Candidate member = analyzer.members(*hint, td->fields[i].name.getNameKey(), SymbolKind::Field).front();
+		analyzer.requireAccess(*member.symbol, context, literal.fields[i]->getSpan());
+		const std::optional<ResolvedType> &fieldType = analyzer.declarations.at(member.symbol).value;
+		if (!fieldType) throw std::logic_error("Missing resolved struct field type");
+		const ResolvedType                required = analyzer.substitute(*fieldType, member.arguments);
+		const std::optional<ResolvedType> actual   = onPath(b_continues, opt_unreachable).scalar(*literal.fields[i], &required);
+		if (actual) require({ *actual }, { required }, literal.fields[i]->getSpan(), Code::InvalidStructField);
+		b_continues &= actual.has_value();
+	}
+	return b_continues ? ExpressionInfo{ .types = { *hint } } : ExpressionInfo::never();
+}
+
+ExpressionInfo BodyChecker::indexExpression (const IndexExpression &subscript) {
+	const ExpressionInfo ei_array = scalarInfo(*subscript.array);
+	if (ei_array.types.size() != 1) {
+		std::optional<BodyChecker> opt_unreachable;
+		onPath(false, opt_unreachable).scalar(*subscript.index);
+		return ExpressionInfo::never();
+	}
+	const ResolvedType &array = ei_array.types.front();
+	if (array.declaration && !array.array()) {
+		const std::vector<Candidate> v_getters = analyzer.members(array, toString(OIndexRead), SymbolKind::Operator);
+		if (v_getters.empty()) fail(Code::InvalidIndex, subscript.getSpan(), "This type has no index getter");
+		std::optional<BodyChecker> opt_unreachable;
+		BodyChecker               &bc_index = onPath(ei_array.fallsThrough, opt_unreachable);
+		ExpressionInfo             ei_element =
+		        bc_index.invoke(v_getters.front().symbol->name, subscript.getSpan(), { { .expression = subscript.index } }, v_getters);
+		ei_element.indexed = bc_index.indexAccess(ei_element, subscript.getSpan());
+		ei_element.storage.reset();
+		if (ei_element.fallsThrough) bc_index.mutatingReceiver(*subscript.array, array);
+		if (ei_array.receiverFieldPath != ReceiverFieldPath::None) {
+			ei_element.receiverFieldPath = ReceiverFieldPath::Indirect;
+		}
+		ei_element.fallsThrough &= ei_array.fallsThrough;
+		return ei_element;
+	}
+	std::optional<BodyChecker>        opt_unreachable;
+	const std::optional<ResolvedType> opt_index = onPath(ei_array.fallsThrough, opt_unreachable).scalar(*subscript.index);
+	if ((opt_index && !opt_index->integer()) || !array.array()) {
+		fail(Code::InvalidIndex, subscript.getSpan(), "Indexing requires an array and an integer index");
+	}
+	ExpressionInfo ei_element = { .types = { array.element() }, .receiverFieldPath = ei_array.receiverFieldPath };
+	const bool     fixedLocal = ei_array.storage && ei_array.storage->backingLocal && ei_array.storage->type.borrowableFixedArray();
+	if (ei_array.storage && (fixedLocal || array.borrowableGrowableArray())) {
+		const AddressableStorage &base = *ei_array.storage;
+		ei_element.storage             = AddressableStorage{ .type            = array.element(),
+			                                             .region          = fixedLocal ? base.region : StorageRegion{ .depth = scopes.size() },
+			                                             .writable        = base.writable,
+			                                             .backingLocal    = base.backingLocal,
+			                                             .objectField     = base.objectField,
+			                                             .growableElement = !fixedLocal };
+		if (fixedLocal) {
+			BorrowTarget &target = ei_element.storage->target;
+			target               = { .aggregateRoot = base.backingLocal, .path = base.target.path };
+			target.path.push_back(indexSegment(*subscript.index));
+		}
+	}
+	if (!ei_array.arrayShapes.empty() && hasArrayShape(array.element())) ei_element.arrayShapes = { ei_array.arrayShapes.front().element() };
+	ei_element.fallsThrough = ei_array.fallsThrough && opt_index.has_value();
+	return ei_element;
+}
+
+}

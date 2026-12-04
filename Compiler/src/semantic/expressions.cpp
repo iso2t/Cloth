@@ -31,8 +31,13 @@
 #include <ast/type/type_parameters.hpp>
 #include <ast/type/type_reference.hpp>
 #include <diagnostics.hpp>
+#include <semantic/analyzer.hpp>
+#include <semantic/body_checker.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/flow_facts.hpp>
+#include <semantic/resolved_type.hpp>
+#include <semantic/storage_path.hpp>
 #include <semantic/symbol_table.hpp>
 #include <semantic/target_layout.hpp>
 #include <token/numeric_literals.hpp>
@@ -94,16 +99,6 @@ bool takesNumericContext (const Expression &operand) {
 	return dynamic_cast<const NumberLiteral *>(&operand) || dynamic_cast<const IfExpression *>(&operand) || dynamic_cast<const ElvisExpression *>(&operand);
 }
 
-void mergeElementHint (std::optional<ResolvedType> &common, const std::optional<ResolvedType> &next, const TokenSpan &use, const Code code) {
-	if (!next) return;
-	if (common && *common != *next) {
-		const ResolvedType rt_merged = refineShape(*common, *next);
-		if (rt_merged != refineShape(*next, *common))
-			fail(code, use, std::format("Incompatible element types {} and {}", common->spelling(), next->spelling()));
-		common = rt_merged;
-	} else
-		common = next;
-}
 }
 
 ResolvedType numericOperationType (const ResolvedType &left, const ResolvedType &right) {
@@ -1214,117 +1209,9 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 		if (std::ranges::none_of(v_metadata, &std::optional<ResolvedType>::has_value)) v_metadata.clear();
 		return { .types = std::move(v_values), .arrayShapes = std::move(shapes), .representedResults = std::move(v_metadata) };
 	}
-	if (const auto *n = dynamic_cast<const ArrayLiteral *>(&node)) {
-		std::optional<ResolvedType> elem;
-		if (hint && hint->array()) {
-			if (const auto extent = hint->arrayExtent(); extent && *extent != n->elements.size())
-				fail(Code::InvalidArray, node.getSpan(), "Array literal length does not match " + hint->spelling());
-			elem = hint->element();
-		}
-		if (!elem) {
-			BodyChecker bc_probe = *this;
-			bc_probe.record      = false;
-			bc_probe.we_capture  = nullptr;
-			for (const ExpressionPtr &ep_part : n->elements)
-				mergeElementHint(elem, bc_probe.elementHint(*ep_part, floats), ep_part->getSpan(), Code::InvalidArray);
-			if (elem) checkInferredBinding(*elem, node.getSpan());
-		}
-		if ((n->elements.empty() && !elem) || (elem && elem->name == toString(KNull))) {
-			fail(Code::InvalidArray, node.getSpan(), "Array literal needs an element type");
-		}
-		bool                        b_continues = true;
-		std::optional<ResolvedType> shape       = elem;
-		std::optional<BodyChecker>  opt_unreachable;
-		for (const ExpressionPtr &part : n->elements) {
-			BodyChecker                      &bc_part = onPath(b_continues, opt_unreachable);
-			const std::optional<ResolvedType> actual  = bc_part.scalar(*part, elem ? &*elem : nullptr, floats);
-			b_continues &= actual.has_value();
-			if (!actual) continue;
-			if (!elem) {
-				elem  = *actual;
-				shape = bc_part.shapeOf(*part, *actual);
-			}
-			const TokenSpan span = part->getSpan();
-			requireStoredValue(*elem, *actual, span, Code::InvalidArray);
-			*elem  = refineShape(*elem, *actual, &span);
-			*shape = refineShape(*shape, bc_part.shapeOf(*part, *actual), &span);
-		}
-		if (!b_continues || !elem) return ExpressionInfo::never();
-		const ArraySuffix outer{ .extent = n->elements.size() };
-		elem->suffixes.emplace_back(outer);
-		shape->suffixes.emplace_back(outer);
-		if (record && !elem->dependent()) analyzer.useArrayLiteral(*elem, *n);
-		return { .types = { *elem }, .arrayShapes = { *shape } };
-	}
-	if (const auto *n = dynamic_cast<const StructLiteral *>(&node)) {
-		const StructDeclaration *td =
-		        hint && hint->declaration && hint->declaration->kind == SymbolKind::Type && hint->suffixes.empty() ?
-		                dynamic_cast<const StructDeclaration *>(std::get<const TypeDeclaration *>(hint->declaration->declaration)) :
-		                nullptr;
-		if (!td || td->fields.size() != n->fields.size()) {
-			fail(Code::InvalidStructLiteral, node.getSpan(), "Struct literal needs a matching struct type and field count");
-		}
-		bool                       b_continues = true;
-		std::optional<BodyChecker> opt_unreachable;
-		for (std::size_t i = 0; i < n->fields.size(); ++i) {
-			const Candidate member = analyzer.members(*hint, td->fields[i].name.getNameKey(), SymbolKind::Field).front();
-			analyzer.requireAccess(*member.symbol, context, n->fields[i]->getSpan());
-			const ResolvedType                required = analyzer.substitute(*analyzer.declarations.at(member.symbol).value, member.arguments);
-			const std::optional<ResolvedType> actual   = onPath(b_continues, opt_unreachable).scalar(*n->fields[i], &required);
-			if (actual) require({ *actual }, { required }, n->fields[i]->getSpan(), Code::InvalidStructField);
-			b_continues &= actual.has_value();
-		}
-		return b_continues ? value(*hint) : ExpressionInfo::never();
-	}
-	if (const auto *n = dynamic_cast<const IndexExpression *>(&node)) {
-		const ExpressionInfo ei_array = scalarInfo(*n->array);
-		if (ei_array.types.size() != 1) {
-			std::optional<BodyChecker> opt_unreachable;
-			onPath(false, opt_unreachable).scalar(*n->index);
-			return ExpressionInfo::never();
-		}
-		const ResolvedType &array = ei_array.types.front();
-		if (array.declaration && !array.array()) {
-			const std::vector<Candidate> v_getters = analyzer.members(array, toString(OIndexRead), SymbolKind::Operator);
-			if (v_getters.empty()) fail(Code::InvalidIndex, node.getSpan(), "This type has no index getter");
-			std::optional<BodyChecker> opt_unreachable;
-			BodyChecker               &bc_index = onPath(ei_array.fallsThrough, opt_unreachable);
-			ExpressionInfo ei_element = bc_index.invoke(v_getters.front().symbol->name, node.getSpan(), { { .expression = n->index } }, v_getters);
-			ei_element.indexed        = bc_index.indexAccess(ei_element, node.getSpan());
-			ei_element.storage.reset();
-			if (ei_element.fallsThrough) bc_index.mutatingReceiver(*n->array, array);
-			if (ei_array.receiverFieldPath != ReceiverFieldPath::None) {
-				ei_element.receiverFieldPath = ReceiverFieldPath::Indirect;
-			}
-			ei_element.fallsThrough &= ei_array.fallsThrough;
-			return ei_element;
-		}
-		std::optional<BodyChecker>        opt_unreachable;
-		const std::optional<ResolvedType> opt_index = onPath(ei_array.fallsThrough, opt_unreachable).scalar(*n->index);
-		if ((opt_index && !opt_index->integer()) || !array.array()) {
-			fail(Code::InvalidIndex, node.getSpan(), "Indexing requires an array and an integer index");
-		}
-		ExpressionInfo ei_element = value(array.element(), nullptr, ei_array.receiverFieldPath);
-		const bool     fixedLocal = ei_array.storage && ei_array.storage->backingLocal && ei_array.storage->type.borrowableFixedArray();
-		if (ei_array.storage && (fixedLocal || array.borrowableGrowableArray())) {
-			const AddressableStorage &base = *ei_array.storage;
-			ei_element.storage             = AddressableStorage{ .type            = array.element(),
-				                                             .region          = fixedLocal ? base.region : StorageRegion{ .depth = scopes.size() },
-				                                             .writable        = base.writable,
-				                                             .backingLocal    = base.backingLocal,
-				                                             .objectField     = base.objectField,
-				                                             .growableElement = !fixedLocal };
-			if (fixedLocal) {
-				const auto *index = dynamic_cast<const IntegerLiteral *>(n->index.get());
-				BorrowTarget &target = ei_element.storage->target;
-				target               = { .aggregateRoot = base.backingLocal, .path = base.target.path };
-				target.path.emplace_back(index ? index->value : IntegerValue{});
-			}
-		}
-		if (!ei_array.arrayShapes.empty() && hasArrayShape(array.element())) ei_element.arrayShapes = { ei_array.arrayShapes.front().element() };
-		ei_element.fallsThrough = ei_array.fallsThrough && opt_index.has_value();
-		return ei_element;
-	}
+	if (const auto *literal = dynamic_cast<const ArrayLiteral *>(&node)) return arrayLiteral(*literal, hint, floats);
+	if (const auto *literal = dynamic_cast<const StructLiteral *>(&node)) return structLiteral(*literal, hint);
+	if (const auto *subscript = dynamic_cast<const IndexExpression *>(&node)) return indexExpression(*subscript);
 	if (const auto *n = dynamic_cast<const UnaryExpression *>(&node)) {
 		const Operator o_operation = n->op.getOperator();
 		if (o_operation == OAmpersand || o_operation == OMul) {

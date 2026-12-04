@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <ast/stmt/statements.hpp>
+#include <semantic/resolved_type.hpp>
 
 #include "ast/decl/declarations.hpp"
 #include "ast/expr/expression.hpp"
@@ -56,6 +57,20 @@ fn<bool> another() = identity(true);
 	EXPECT_EQ(gi_bool->body.references.at(&dynamic_cast<const NameExpression &>(e_read).name), &t_item);
 	EXPECT_EQ(cp_program.expressions.at(&e_read).types.front().parameter, cp_program.declarations.at(&sym_identity).parameters.front().parameter);
 	EXPECT_NE(cp_program.localTypes.at(&t_item).parameter, nullptr);
+}
+
+TEST (SemanticGenerics, KeepsProviderReceiversInTheSelectedBody) {
+	const CheckedProgram   program  = checkSource(R"(fn<typeinfo> describe<T>(T value) = value::type;
+fn<typeinfo> integer() = describe(42);
+fn<typeinfo> boolean() = describe(true);)");
+	const Symbol          &function = program.units.front()->getGlobals().at("describe").front();
+	const Expression      &provider = bodyExpression(function);
+	const GenericInstance *integer = callIn(program, "integer").instance, *boolean = callIn(program, "boolean").instance;
+	ASSERT_NE(integer, nullptr);
+	ASSERT_NE(boolean, nullptr);
+	EXPECT_EQ(integer->body.providers.at(&provider).receiver, ResolvedType(KInteger));
+	EXPECT_EQ(boolean->body.providers.at(&provider).receiver, ResolvedType(KBoolean));
+	EXPECT_NE(program.providers.at(&provider).receiver.parameter, nullptr);
 }
 
 TEST (SemanticGenerics, KeepsOrderedArgumentsAndOnlyInstantiatesWinningOverloads) {

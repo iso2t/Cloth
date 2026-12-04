@@ -25,8 +25,10 @@
 #include <ast/type/type_parameters.hpp>
 #include <ast/type/type_reference.hpp>
 #include <diagnostics.hpp>
+#include <semantic/analyzer.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/resolved_type.hpp>
 #include <semantic/symbol_table.hpp>
 #include <token/numeric_literals.hpp>
 #include <token/token.hpp>
@@ -128,34 +130,9 @@ const Symbol &objectRoot () {
 	return SYM_ROOT;
 }
 
-const StructDeclaration *asStruct (const Symbol *symbol) {
-	if (!symbol || symbol->kind != SymbolKind::Type) return nullptr;
-	return dynamic_cast<const StructDeclaration *>(std::get<const TypeDeclaration *>(symbol->declaration));
-}
-
 const IntrinsicTypeDeclaration *asIntrinsicType (const Symbol *symbol) {
 	if (!symbol || symbol->kind != SymbolKind::Type) return nullptr;
 	return dynamic_cast<const IntrinsicTypeDeclaration *>(std::get<const TypeDeclaration *>(symbol->declaration));
-}
-
-const EnumDeclaration *enumeration (const ResolvedType &type) {
-	return type.declaration && type.suffixes.empty() ?
-	               dynamic_cast<const EnumDeclaration *>(std::get<const TypeDeclaration *>(type.declaration->declaration)) :
-	               nullptr;
-}
-
-const InterfaceDeclaration *asInterface (const Symbol *symbol) {
-	if (!symbol || symbol->kind != SymbolKind::Type) {
-		return nullptr;
-	}
-	return dynamic_cast<const InterfaceDeclaration *>(std::get<const TypeDeclaration *>(symbol->declaration));
-}
-
-const ClassDeclaration *asClass (const Symbol *symbol) {
-	if (!symbol || symbol->kind != SymbolKind::Type) {
-		return nullptr;
-	}
-	return dynamic_cast<const ClassDeclaration *>(std::get<const TypeDeclaration *>(symbol->declaration));
 }
 
 const TypeReference &fieldType (const Symbol &symbol) {

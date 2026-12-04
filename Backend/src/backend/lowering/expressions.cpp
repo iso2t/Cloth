@@ -37,6 +37,7 @@
 #include <llvm-c/Core.h>
 #include <llvm-c/Types.h>
 #include <semantic/checked_program.hpp>
+#include <semantic/resolved_type.hpp>
 #include <semantic/symbol_table.hpp>
 #include <token/token.hpp>
 
@@ -306,7 +307,7 @@ LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &express
 	if (const auto *pa_provider = dynamic_cast<const cloth::ProviderAccessExpression *>(&expression)) {
 		if (!ei_value.fallsThrough && isBuiltinOperation(ei_value)) return lowerExpression(*pa_provider->receiver);
 		if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Operator) return lowerUnaryOperator(*pa_provider->receiver, ei_value);
-		if (ei_value.provider) return lowerProvider(*pa_provider, ei_value, *ei_value.provider);
+		if (const auto *provider = bf_body.providerFor(*pa_provider)) return lowerProvider(*pa_provider, ei_value, *provider);
 	}
 	if (const auto *tc_test = dynamic_cast<const cloth::TypeCheckExpression *>(&expression)) {
 		if (const auto it_test = bf_body.valueTests.find(tc_test); it_test != bf_body.valueTests.end()) return lowerBinary(*it_test->second);

@@ -14,6 +14,8 @@
 #include <ast/expr/member_call_expression.hpp>
 #include <ast/type/type_reference.hpp>
 #include <diagnostics.hpp>
+#include <semantic/analyzer.hpp>
+#include <semantic/body_checker.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
 #include <token/token.hpp>

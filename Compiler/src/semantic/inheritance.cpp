@@ -14,10 +14,12 @@
 #include <vector>
 
 #include <ast/decl/class_declaration.hpp>
+#include <ast/decl/interface_declaration.hpp>
 #include <ast/type/type_reference.hpp>
 #include <diagnostics.hpp>
-#include <semantic/checked_program.hpp>
+#include <semantic/analyzer.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/resolved_type.hpp>
 #include <semantic/symbol_table.hpp>
 #include <token/token.hpp>
 

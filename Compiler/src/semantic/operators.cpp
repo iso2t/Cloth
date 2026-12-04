@@ -19,12 +19,17 @@
 #include <ast/decl/struct_declaration.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
+#include <ast/expr/struct_expressions.hpp>
 #include <ast/stmt/statements.hpp>
+#include <ast/type/type_parameters.hpp>
 #include <ast/type/type_reference.hpp>
 #include <diagnostics.hpp>
 #include <parser/subs/expression_parser.hpp>
+#include <semantic/analyzer.hpp>
+#include <semantic/body_checker.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/resolved_type.hpp>
 #include <semantic/symbol_table.hpp>
 #include <token/token.hpp>
 

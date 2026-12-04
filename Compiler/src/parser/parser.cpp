@@ -103,7 +103,7 @@ bool Parser::consumeEmptyTypeHeader (const std::string_view after) {
 	return true;
 }
 
-Token Parser::peek (const int offset) {
+const Token &Parser::peek (const int offset) const {
 	if (v_tokens.empty()) {
 		throw std::out_of_range("Token stream is empty.");
 	}
@@ -115,7 +115,7 @@ Token Parser::peek (const int offset) {
 	return v_tokens[static_cast<std::size_t>(i64_target)];
 }
 
-Token Parser::previous () {
+const Token &Parser::previous () const {
 	return v_tokens.at(static_cast<std::size_t>(i_currentIndex - 1));
 }
 
@@ -259,7 +259,7 @@ std::shared_ptr<Declaration> Parser::parseTypeDeclaration (bool nested) {
 }
 
 bool Parser::atKeyword (const Keyword keyword, const int offset) {
-	const Token t_offset = peek(offset);
+	const Token &t_offset = peek(offset);
 	return t_offset.getType() == TokenType::Keyword && t_offset.getLexeme() == toString(keyword);
 }
 
@@ -567,14 +567,14 @@ std::vector<TypeReference> Parser::parseTypeList (bool storageTypes) {
 }
 
 Token Parser::expect (const TokenType type, const std::string &description) {
-	if (const Token t_token = peek(); t_token.getType() != type) {
+	if (const Token &t_token = peek(); t_token.getType() != type) {
 		throw cde::SyntaxErrors::expected(std::move(description), t_token);
 	}
 	return advance();
 }
 
 Token Parser::expect (const Operator op) {
-	if (const Token t_token = peek(); t_token.getType() != TokenType::Operator || t_token.getLexeme() != toString(op)) {
+	if (const Token &t_token = peek(); t_token.getType() != TokenType::Operator || t_token.getLexeme() != toString(op)) {
 		throw cde::SyntaxErrors::expected(std::format("'{}'", toString(op)), t_token);
 	}
 	return advance();

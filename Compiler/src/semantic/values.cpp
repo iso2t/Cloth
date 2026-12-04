@@ -20,8 +20,11 @@
 #include <ast/expr/provider_expressions.hpp>
 #include <ast/expr/struct_expressions.hpp>
 #include <diagnostics.hpp>
+#include <semantic/analyzer.hpp>
+#include <semantic/body_checker.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/resolved_type.hpp>
 #include <semantic/symbol_table.hpp>
 #include <token/token.hpp>
 
@@ -209,6 +212,18 @@ void BodyChecker::enumValue (const EnumFieldDeclaration &field, const Expression
 }
 
 ExpressionInfo BodyChecker::providerAccess (const ProviderAccessExpression &node) {
+	std::optional<ProviderSelection> selected;
+	ExpressionInfo                   result = resolveProvider(node, selected);
+	if (record) {
+		if (selected)
+			bf_facts.providers.insert_or_assign(&node, std::move(*selected));
+		else
+			bf_facts.providers.erase(&node);
+	}
+	return result;
+}
+
+ExpressionInfo BodyChecker::resolveProvider (const ProviderAccessExpression &node, std::optional<ProviderSelection> &selected) {
 	std::optional<Receiver> opt_receiver = receiver(*node.receiver);
 	if (!opt_receiver || !opt_receiver->fallsThrough) return ExpressionInfo::never();
 	const std::string  &s_name = node.name.getNameKey();
@@ -223,9 +238,9 @@ ExpressionInfo BodyChecker::providerAccess (const ProviderAccessExpression &node
 		if (type.nullable() && !opt_receiver->isType)
 			fail(Code::NullablePayloadAccess, node.name.getSpan(), "Provider '" + node.name.getLexeme() + "' requires a present value");
 	};
-	const std::function selection = [&] (ProviderKind kind, ResolvedType result) {
-		return ExpressionInfo{ .types    = { std::move(result) },
-			               .provider = ProviderSelection{ .kind = kind, .receiver = type, .typeReceiver = opt_receiver->isType } };
+	const auto selection = [&] (ProviderKind kind, ResolvedType result, std::optional<MetadataQuery> metadata = {}) {
+		if (record) selected = ProviderSelection{ .kind = kind, .receiver = type, .typeReceiver = opt_receiver->isType, .metadata = metadata };
+		return ExpressionInfo{ .types = { std::move(result) } };
 	};
 	const std::vector<Candidate> v_candidates = dataProviders(analyzer, type, s_name);
 	if (!v_candidates.empty()) {
@@ -287,7 +302,8 @@ ExpressionInfo BodyChecker::providerAccess (const ProviderAccessExpression &node
 			if (opt_receiver->isType) rejectForm();
 			requirePresent();
 			applyTextConversion(*node.receiver, *opt_format);
-			return { .types = { ResolvedType(KString) }, .provider = opt_format };
+			selected = std::move(opt_format);
+			return { .types = { ResolvedType(KString) } };
 		}
 	}
 	if (const EnumDeclaration *ed_enum = enumeration(payload); ed_enum && (s_name == provider::S_NAME || s_name == provider::S_VALUES)) {
@@ -316,8 +332,11 @@ ExpressionInfo BodyChecker::providerAccess (const ProviderAccessExpression &node
 			const MetadataQuery mq_query  = mq_entry.second;
 			const bool          b_element = mq_query == MetadataQuery::Element;
 			const bool          b_count = mq_query == MetadataQuery::Extent || mq_query == MetadataQuery::Width || mq_query == MetadataQuery::Rank;
-			ExpressionInfo      ei_result = selection(ProviderKind::Metadata, ResolvedType(b_element ? KTypeinfo : b_count ? KUsize : KBoolean));
-			ei_result.provider->metadata  = mq_query;
+			ExpressionInfo      ei_result = selection(ProviderKind::Metadata,
+			                                          ResolvedType(b_element ? KTypeinfo :
+			                                                       b_count   ? KUsize :
+			                                                                   KBoolean),
+			                                          mq_query);
 			if (opt_receiver->represented) {
 				const ResolvedType rt_subject = opt_receiver->represented->nullable() ? opt_receiver->represented->element() :
 				                                                                        *opt_receiver->represented;

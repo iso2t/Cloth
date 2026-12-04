@@ -27,9 +27,11 @@ obj-y := cloth.o \
          parser/subs/loops/while_loop_parser.o \
          parser/subs/struct_parser.o \
          parser/subs/type_parser.o \
+         semantic/aggregate_expressions.o \
          semantic/bodies.o \
          semantic/builtins.o \
          semantic/program_boundaries.o \
+         semantic/resolved_type.o \
          semantic/call_expressions.o \
          semantic/calls.o \
          semantic/constants.o \
@@ -40,8 +42,10 @@ obj-y := cloth.o \
          semantic/expressions.o \
          semantic/flow.o \
          semantic/inheritance.o \
+         semantic/imports.o \
          semantic/instances.o \
          semantic/lifetime.o \
+         semantic/lifetime_path.o \
          semantic/loop_writes.o \
          semantic/names.o \
          semantic/numeric_methods.o \
@@ -51,6 +55,7 @@ obj-y := cloth.o \
          semantic/shapes.o \
          semantic/storage_borrows.o \
          semantic/storage_layout.o \
+         semantic/storage_path.o \
          semantic/symbol_table.o \
          semantic/types.o \
          system/compiler_options.o \

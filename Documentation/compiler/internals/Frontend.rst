@@ -24,15 +24,18 @@ and `diagnostic label conventions <../../../Diagnostics/README.rst>`_.
 
 Declaration collection builds a ``SymbolTable`` for each file, including
 the scopes of types and states. Overloads share a name and retain their
-own signatures. The checker follows imports from the entry file and
-indexes each source once. After resolving each file's declarations and
-explicit imports, the checker adds each public name from the selected library's
-``cloth/lang/Prelude.co`` wherever the file has no binding for it. See the
+own signatures. The checker follows imports from the entry file. It reuses
+a source by canonical path and, when a native module supplies generated
+imports, by owning module. This lets two libraries share a source file
+and resolve its generated imports independently. After resolving each
+file's declarations and explicit imports, the checker adds each public
+name from the selected library's ``cloth/lang/Prelude.co`` wherever the
+file has no binding for it. See the
 `prelude lookup rules <../../language/source/Visibility.rst#standard-library-prelude>`_.
 Resolving signatures across these scopes before checking bodies
 allows a call to a later declaration and mutually recursive functions.
 See `symbol collection <../../../Compiler/src/semantic/symbol_table.cpp>`_
-and `import resolution <../../../Compiler/src/semantic/checked_program.cpp>`_.
+and `import resolution <../../../Compiler/src/semantic/imports.cpp>`_.
 
 Bodies, defaults, and instances
 -------------------------------
@@ -49,8 +52,13 @@ instance carries its substituted signature and body facts. The same
 syntax node can have different types or call targets in different
 instances. A separately declared state can likewise have different
 member selections for each class that attaches it. Use the facts for the
-instance or attachment being examined. See `generic instance checking
-<../../../Compiler/src/semantic/instances.cpp>`_.
+instance or attachment being examined. For example, ``value::type``
+in a generic function has one syntax node. Each instance records its
+receiver type in its own ``BodyFacts::providers`` table. Lifetime analysis
+and lowering read the selection from the body they are processing.
+See `generic instance checking <../../../Compiler/src/semantic/instances.cpp>`_
+and the `provider specialization test
+<../../../Tests/Compiler/Semantic/Unit/generic_instances_test.cpp>`_.
 
 The checked program
 -------------------
