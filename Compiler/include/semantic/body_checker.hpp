@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <ast/decl/class_declaration.hpp>
+#include <ast/expr/class_expression.hpp>
 #include <ast/expr/member_call_expression.hpp>
 #include <ast/expr/provider_expressions.hpp>
 #include <ast/expr/struct_expressions.hpp>
@@ -214,7 +215,6 @@ class BodyChecker {
 	void                         resolveNames (const Expression &node);
 	void                         resolveNames (const FunctionBody &body);
 	void                         assignmentTarget (const Token &target);
-	std::optional<Candidate>     initialStateTest (const TypeCheckExpression &test, const Token *state) const;
 	void                         resolveNames (const std::vector<StatementPtr> &statements);
 	void                         resolveNames (const Statement &node);
 	void                         leaveScope ();
@@ -268,11 +268,16 @@ class BodyChecker {
 	                                          bool allowPointer = false);
 	void                          numericPeers (const Expression &node, NumericPeers &peers, bool contextualFloat);
 	std::optional<ResolvedType>   elementHint (const Expression &node, FloatContext floats);
+	static bool                   hasEqualityHint (const Expression &node);
 	std::optional<ResolvedType>   comparisonHint (const Expression &node, bool defaultLiterals = false) const;
 	ExpressionInfo                arrayLiteralComparison (const BinaryExpression &node, const ArrayLiteral *left, const ArrayLiteral *right);
-	std::optional<ExpressionInfo> contextualRangeComparison (const BinaryExpression &node);
+	ResolvedType                  rangeType (const ResolvedType &endpoint) const;
+	std::optional<ResolvedType>   rangeEndpointHint (const BinaryExpression &range) const;
 	ExpressionInfo                rangeValue (const BinaryExpression &node, const ResolvedType *endpoint, Code code);
-	std::optional<ResolvedType>   rangeEndpointHint (const Expression &start, const Expression &end) const;
+	const BinaryExpression       *rangeLiteral (const Expression &source, std::optional<ResolvedType> &hint) const;
+	ExpressionInfo                literalRangeMembership (const BinaryExpression &node, const BinaryExpression &bounds, const Expression &member,
+	                                                      std::optional<ResolvedType> hint);
+	std::optional<ExpressionInfo> contextualRangeComparison (const BinaryExpression &node);
 	void require (const ResultTypes &actual, const ResultTypes &expected, const TokenSpan &span, Code code = Code::TypeMismatch) const;
 	void requireStoredValue (const ResolvedType &expected, const ResolvedType &actual, const TokenSpan &span, Code code) const;
 	bool expect (const Expression &node, const ResolvedType &type);
@@ -286,9 +291,12 @@ class BodyChecker {
 	ExpressionInfo              field (const FieldAccessExpression &node);
 	std::optional<Candidate>    stateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand, bool allowType = false) const;
 	std::optional<Candidate>    findStateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand) const;
+	std::optional<Candidate>    initialStateTest (const TypeCheckExpression &test, const Token *state) const;
 	std::optional<ResolvedType> stateCallReceiver (const StateCallExpression &call, const Symbol *&qualifier);
+	ExpressionInfo              stateCall (const StateCallExpression &call, const ResultTypes *expected);
 	bool                        statePayload (const ExpressionPtr &payload, const ResolvedType &required, const TokenSpan &span, const Token &state);
-	ExpressionInfo              transition (const Candidate &state, const ExpressionPtr &payload, const TokenSpan &span);
+	ExpressionInfo              enterState (const Candidate &state, const ExpressionPtr &payload, const TokenSpan &span);
+	ExpressionInfo              stateTransition (const StateTransitionExpression &node);
 	ExpressionInfo              typeCheck (const TypeCheckExpression &node);
 	ExpressionInfo              binary (const BinaryExpression &node, const ResolvedType *expected, const FloatContext &floats, bool allowContexts = true);
 	ExpressionInfo              builtinBinary (const BinaryExpression &node, const ResolvedType *expected, FloatContext floats);

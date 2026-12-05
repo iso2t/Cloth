@@ -55,7 +55,9 @@ obj-y := cloth.o \
          semantic/text_methods.o \
          semantic/console.o \
          semantic/operators.o \
+         semantic/range_expressions.o \
          semantic/shapes.o \
+         semantic/state_expressions.o \
          semantic/storage_borrows.o \
          semantic/storage_layout.o \
          semantic/storage_path.o \

@@ -568,37 +568,14 @@ std::optional<ExpressionInfo> BodyChecker::applyBinaryOperator (const BinaryExpr
 	return ei_result;
 }
 
-void requireRangeMember (const Expression &member, const ResolvedType &actual, const ResolvedType &endpoint) {
-	if (actual != endpoint)
-		fail(Code::InvalidRangeMembership, member.getSpan(),
-		     std::format("Range membership requires {}, got {}", endpoint.spelling(), actual.spelling()));
+void incomparableTypes (const Token &operation, const ResolvedType &left, const ResolvedType &right) {
+	fail(Code::IncomparableTypes, operation.getSpan(), "Cannot compare " + left.spelling() + " with " + right.spelling());
 }
 
 ExpressionInfo BodyChecker::equality (const BinaryExpression &node, const ResolvedType &left, const ResolvedType &right) {
-	const Operator      o_op = node.op.getOperator();
-	ExpressionInfo      ei_result{ .types = { ResolvedType(KBoolean) } };
-	const std::function incomparable = [&] {
-		fail(Code::IncomparableTypes, node.op.getSpan(), "Cannot compare " + left.spelling() + " with " + right.spelling());
-	};
-	const ResolvedType *rt_leftEndpoint = rangeEndpoint(left), *rt_rightEndpoint = rangeEndpoint(right);
-	if (o_op == OColon && (rt_leftEndpoint || !rt_rightEndpoint || left == ResolvedType(KNull)))
-		fail(Code::InvalidRangeMembership, node.op.getSpan(),
-		     std::format("Operator '{}' requires a numeric value on the left and a range on the right", toString(o_op)));
-	if (o_op != OIdentity && (rt_leftEndpoint || rt_rightEndpoint) && left != ResolvedType(KNull) && right != ResolvedType(KNull)) {
-		if (rt_leftEndpoint && rt_rightEndpoint) {
-			if (*rt_leftEndpoint != *rt_rightEndpoint) incomparable();
-			ei_result.range = RangeOperation::Equal;
-		} else {
-			const Expression   &e_range = rt_leftEndpoint ? *node.left : *node.right, &e_member = rt_leftEndpoint ? *node.right : *node.left;
-			const ResolvedType &rt_endpoint = rt_leftEndpoint ? *rt_leftEndpoint : *rt_rightEndpoint, &rt_member = rt_leftEndpoint ? right : left;
-			if ((rt_leftEndpoint ? left : right).nullable())
-				fail(Code::NullablePayloadAccess, e_range.getSpan(), "Range membership requires a present range");
-			requireRangeMember(e_member, rt_member, rt_endpoint);
-			ei_result.range = RangeOperation::Membership;
-		}
-		return ei_result;
-	}
-	if (node.op.getLexeme() == toString(KIs)) fail(Code::InvalidRangeMembership, node.getSpan(), "Membership requires a range with compatible endpoints");
+	const Operator o_op = node.op.getOperator();
+	ExpressionInfo ei_result{ .types = { ResolvedType(KBoolean) }, .range = rangeComparison(node, left, right) };
+	if (ei_result.range) return ei_result;
 	receiverClassBound(*node.left, left);
 	receiverClassBound(*node.right, right);
 	if (left == ResolvedType(KNull) || right == ResolvedType(KNull)) {
@@ -609,14 +586,14 @@ ExpressionInfo BodyChecker::equality (const BinaryExpression &node, const Resolv
 		if (!rt_declared.nullable())
 			fail(Code::InvalidNullComparison, node.op.getSpan(),
 			     std::format("Comparison with {} requires a typed nullable operand", toString(KNull)));
-		if (o_op == OIdentity && !analyzer.referenceType(payload(rt_declared))) incomparable();
+		if (o_op == OIdentity && !analyzer.referenceType(payload(rt_declared))) incomparableTypes(node.op, left, right);
 		if (o_op != OIdentity) ei_result.comparisonType = rt_declared;
 		return ei_result;
 	}
 	const ResolvedType rt_left = payload(left), rt_right = payload(right);
 	const bool         b_references = analyzer.referenceType(rt_left) && analyzer.referenceType(rt_right);
 	if (o_op == OIdentity) {
-		if (!b_references) incomparable();
+		if (!b_references) incomparableTypes(node.op, left, right);
 		ei_result.checkedIdentity = analyzer.hasMultipleTypeBounds(rt_left) || analyzer.hasMultipleTypeBounds(rt_right);
 		if (!m_arguments.empty()) {
 			const BodyFacts &bf_open = openFacts();
@@ -652,13 +629,13 @@ ExpressionInfo BodyChecker::equality (const BinaryExpression &node, const Resolv
 		return ei_result;
 	}
 	if (rt_left.array() || rt_right.array()) {
-		if (comparisonShape(rt_left) != comparisonShape(rt_right)) incomparable();
+		if (comparisonShape(rt_left) != comparisonShape(rt_right)) incomparableTypes(node.op, left, right);
 		ResolvedType rt_leaf = rt_left;
 		rt_leaf.suffixes.clear();
 		const Token                    t_equal(std::string(toString(OEqual)), OEqual, node.op.getSpan());
 		bool                           b_right   = false;
 		const std::optional<Candidate> opt_equal = selectOperator(node, t_equal, rt_leaf, rt_leaf, b_right);
-		if (rt_leaf.function()) incomparable();
+		if (rt_leaf.function()) incomparableTypes(node.op, left, right);
 		if (!opt_equal && asStruct(rt_leaf.declaration)) {
 			ei_result.elementEquality = derive(rt_leaf);
 			return ei_result;
@@ -688,7 +665,7 @@ ExpressionInfo BodyChecker::equality (const BinaryExpression &node, const Resolv
 		return ei_result;
 	}
 	if (asStruct(rt_left.declaration)) {
-		if (rt_left != rt_right) incomparable();
+		if (rt_left != rt_right) incomparableTypes(node.op, left, right);
 		ei_result.structEquality = derive(rt_left);
 		return ei_result;
 	}
@@ -696,7 +673,7 @@ ExpressionInfo BodyChecker::equality (const BinaryExpression &node, const Resolv
 	    (!analyzer.accepts(left, right) && !analyzer.accepts(right, left) &&
 	     !(!left.nullable() && !right.nullable() && (left.integer() || left.floating()) && (right.integer() || right.floating()) &&
 	       (left.floating() || right.floating()))))
-		incomparable();
+		incomparableTypes(node.op, left, right);
 	if ((rt_left.integer() || rt_left.floating()) && (rt_right.integer() || rt_right.floating())) {
 		if (left.nullable() || right.nullable())
 			ei_result.comparisonType = left.nullable() ? left : right;

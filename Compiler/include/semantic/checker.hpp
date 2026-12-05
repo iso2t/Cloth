@@ -46,10 +46,11 @@ bool                         isBuiltinExitName (std::string_view name);
 bool                         textMethodNamed (std::string_view name, const ResolvedType &receiver);
 bool                         checksNumericMethod (std::string_view name);
 bool                         usesBooleanArgumentConversion (const ResolvedType &parameter, const ResolvedType &argument);
-void                         requireRangeMember (const Expression &member, const ResolvedType &actual, const ResolvedType &endpoint);
 ResolvedType                 comparisonShape (ResolvedType type, const ArrayLiteral *literal = nullptr);
 ResolvedType                 refineShape (ResolvedType target, const ResolvedType &source, const TokenSpan *use = nullptr);
 ResolvedType                 commonShape (ResolvedType left, const ResolvedType &right);
+
+std::optional<RangeOperation> rangeComparison (const BinaryExpression &node, const ResolvedType &left, const ResolvedType &right);
 
 using Code       = cde::DiagnosticCode;
 using Candidates = std::vector<const Symbol *>;
@@ -74,6 +75,7 @@ bool contextualFailure (const cde::ClothDiagnostic &error);
 bool validateArgumentLabels (const std::vector<CallArgument> &arguments);
 
 [[noreturn]] void                fail (Code code, const TokenSpan &span, std::string message, const Token *related = nullptr);
+[[noreturn]] void                incomparableTypes (const Token &operation, const ResolvedType &left, const ResolvedType &right);
 [[noreturn]] void                unknownName (const Token &name);
 [[noreturn]] void                duplicateBinding (const Token &name, const Token &previous);
 const StateSelectionDeclaration *stateSelection (const Symbol &symbol);

@@ -21,6 +21,16 @@ typedef<class> Player(int id) {
     }
 }
 
+typedef<class> Holder(def<Player> selected, pub def<int> reads) {
+    pub Holder(Player value) : (value, 0) {}
+    pub def<int> touches = 0;
+    pub operator ::current() -> Player {
+        self.reads += 1;
+        return self.selected;
+    }
+}
+
+fn<Holder> touch(Holder holder) { holder.touches += 1; return holder; }
 fn<int> status(Player p) = p::status();
 fn<int> mutedStatus(Player p) = p::Muted::status();
 fn<int> unmute(Player p) { p <- Muted; return 1; }
@@ -34,6 +44,9 @@ pub fn<int> main(string[] args) {
     def other = Player::new();
     if (interrupted(other) != 42) return 10;
     alias -> Playing(41);
+    def holder = Holder::new(p);
+    if (touch(holder)::current::status() != 41 || holder.touches != 1 || holder.reads != 1) return 12;
+    holder::delete;
     p -> Muted(null);
     if (!(p is Playing && alias is Muted) || other is Playing || p::track() != 41) return 2;
     if (args::size != 0 && args[0] == "ambiguous") return status(p);

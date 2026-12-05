@@ -420,10 +420,9 @@ bool BodyChecker::loop (const LoopStatement &node) {
 		const Expression           &source   = fs_for->source.getExpression();
 		std::optional<ResolvedType> opt_hint = annotation;
 		const bool                  b_range  = std::holds_alternative<ForSource::Range>(fs_for->source.value);
-		if (annotation && b_range) {
-			opt_hint = ResolvedType(KRange);
-			analyzer.applyArguments(*opt_hint, { *annotation });
-		} else if (opt_hint)
+		if (annotation && b_range)
+			opt_hint = rangeType(*annotation);
+		else if (opt_hint)
 			opt_hint->suffixes.emplace_back(ArraySuffix{});
 		std::optional<ResolvedType> opt_source;
 		try {

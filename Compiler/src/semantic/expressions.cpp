@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <format>
 #include <functional>
 #include <memory>
@@ -84,13 +83,6 @@ bool suppliesFloatingContext (const ResolvedType &type) {
 	                             (type.name == toString(KRange) && !type.arguments().empty() && suppliesFloatingContext(type.arguments().front())));
 }
 
-bool hasEqualityHint (const Expression &node) {
-	return isDereference(node) || dynamic_cast<const NameExpression *>(&node) || dynamic_cast<const CallSite *>(&node) ||
-	       dynamic_cast<const CastExpression *>(&node) || dynamic_cast<const IndexExpression *>(&node) ||
-	       dynamic_cast<const FieldAccessExpression *>(&node) || dynamic_cast<const ProviderAccessExpression *>(&node) ||
-	       dynamic_cast<const ElvisExpression *>(&node) || dynamic_cast<const GuardedAccessExpression *>(&node);
-}
-
 bool takesNumericContext (const Expression &operand) {
 	if (const auto *ue_value = dynamic_cast<const UnaryExpression *>(&operand))
 		return isNumericPrefix(ue_value->op.getOperator()) && takesNumericContext(*ue_value->operand);
@@ -106,12 +98,6 @@ ResolvedType numericOperationType (const ResolvedType &left, const ResolvedType 
 	ResolvedType rt_result(KFloat);
 	rt_result.width = std::max(left.floating() ? left.width : rt_result.width, right.floating() ? right.width : rt_result.width);
 	return rt_result;
-}
-
-const ResolvedType *rangeEndpoint (const ResolvedType &type) {
-	if (type.name != toString(KRange) || type.declaration || type.arguments().size() != 1) return nullptr;
-	if (!type.suffixes.empty() && !(type.suffixes.size() == 1 && type.nullable())) return nullptr;
-	return &type.arguments().front();
 }
 
 ElementEvidence elementEvidence (const Expression &operand) {
@@ -447,94 +433,6 @@ ExpressionInfo BodyChecker::field (const FieldAccessExpression &node) {
 	return ei_field;
 }
 
-std::optional<Candidate> BodyChecker::stateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand, bool allowType) const {
-	const auto selection    = findStateTarget(receiver, name, operand);
-	const bool attachedSelf = rt_attachment && isSelfReference(operand);
-	if (!selection && (!allowType || !analyzer.hasTypeName(context, name)) && (attachedSelf || analyzer.hasStateName(context, name.getNameKey()))) {
-		const auto &host = attachedSelf ? *rt_attachment : receiver;
-		fail(Code::InvalidStateTarget, name.getSpan(), host.spelling() + " does not support state '" + name.getLexeme() + "'");
-	}
-	return selection;
-}
-
-std::optional<Candidate> BodyChecker::findStateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand) const {
-	const bool               b_attachedSelf = rt_attachment && isSelfReference(operand);
-	const ResolvedType       host           = b_attachedSelf ? *rt_attachment : receiver.nullable() ? receiver.element() : receiver;
-	std::optional<Candidate> opt_state;
-	if (analyzer.program.numberConstraintState && (analyzer.numeric(host) || analyzer.program.isNumber(host)) &&
-	    analyzer.lookupFileState(context, name.getNameKey()) == analyzer.program.numberConstraintState) {
-		opt_state = Candidate{ .symbol = analyzer.program.numberConstraintState };
-	} else if (host.suffixes.empty() && asClass(host.declaration)) {
-		const TypeDispatch &td_table = analyzer.dispatchFor(host);
-		const auto          it_state = td_table.states.find(name.getNameKey());
-		if (it_state != td_table.states.end())
-			opt_state = Candidate{ .symbol = it_state->second.selection, .arguments = analyzer.argumentsOf(it_state->second.owner) };
-	} else if (host.parameter) {
-		for (SymbolKind const kind : { SymbolKind::State, SymbolKind::StateAttachment }) {
-			const std::vector<Candidate> v_states = analyzer.members(host, name.getNameKey(), kind);
-			if (!v_states.empty()) {
-				opt_state = v_states.front();
-				break;
-			}
-		}
-	}
-	if (opt_state) {
-		if (receiver.nullable()) fail(Code::NullablePayloadAccess, name.getSpan(), "A state operation requires a non-null receiver");
-		if (!b_attachedSelf || analyzer.declarations.at(opt_state->symbol).attachedState != owner)
-			analyzer.requireAccess(*opt_state->symbol, context, name.getSpan());
-		remember(name, opt_state->symbol->name);
-	}
-	return opt_state;
-}
-
-std::optional<ResolvedType> BodyChecker::stateCallReceiver (const StateCallExpression &call, const Symbol *&qualifier) {
-	const auto *scope = dynamic_cast<const ProviderAccessExpression *>(call.receiver.get());
-	if (!scope || receiverType(*scope->receiver)) return scalar(*call.receiver);
-	const CapturedOperand base{ .node = scope->receiver.get(), .value = scalarInfo(*scope->receiver), .previous = captured };
-	if (base.value.fallsThrough) {
-		const auto &type = base.value.types.front();
-		if (const auto target = findStateTarget(type, scope->name, *scope->receiver)) {
-			qualifier = target->symbol;
-			return type;
-		}
-	}
-	// An ordinary provider can itself return the object for a state call.
-	BodyChecker provider = *this;
-	provider.captured    = &base;
-	auto result          = provider.scalar(*call.receiver);
-	fs_flow              = std::move(provider.fs_flow);
-	return result;
-}
-
-bool BodyChecker::statePayload (const ExpressionPtr &payload, const ResolvedType &required, const TokenSpan &span, const Token &state) {
-	if (required == ResolvedType(KVoid)) {
-		if (payload) fail(Code::InvalidStatePayload, payload->getSpan(), "This state takes no payload", &state);
-		return true;
-	}
-	if (!payload) fail(Code::InvalidStatePayload, span, "Missing state payload of type " + required.spelling(), &state);
-	const std::optional<ResolvedType> opt_actual = scalar(*payload, &required);
-	if (opt_actual && !analyzer.accepts(required, *opt_actual)) {
-		fail(Code::InvalidStatePayload, payload->getSpan(),
-		     std::format("State '{}' expects payload {}, received {}", state.getLexeme(), required.spelling(), opt_actual->spelling()), &state);
-	}
-	return opt_actual.has_value();
-}
-
-ExpressionInfo BodyChecker::transition (const Candidate &state, const ExpressionPtr &payload, const TokenSpan &span) {
-	if (state.symbol == analyzer.program.numberConstraintState)
-		fail(Code::InvalidStateTarget, span, "Declare .constraint on the numeric binding to activate this state");
-	const ResolvedType required = analyzer.substitute(*analyzer.declarations.at(state.symbol).value, state.arguments);
-	const bool         b_normal = statePayload(payload, required, span, state.symbol->name);
-	invalidateShared();
-	return { .types = {}, .symbol = state.symbol, .fallsThrough = b_normal };
-}
-
-std::optional<Candidate> BodyChecker::initialStateTest (const TypeCheckExpression &test, const Token *state) const {
-	if (state && rp_receiverPhase == ReceiverPhase::FieldInitializer && isSelfReference(*test.operand))
-		return stateTarget(selfType(), *state, *test.operand, /*allowType=*/true);
-	return {};
-}
-
 ExpressionInfo BodyChecker::typeCheck (const TypeCheckExpression &node) {
 	const Token                *identifier    = node.target.getBareIdentifier();
 	const bool                  b_unboundName = identifier && !analyzer.hasExplicitTypeName(context, *identifier);
@@ -619,10 +517,9 @@ std::optional<ResolvedType> BodyChecker::elementHint (const Expression &node, Fl
 	    be_range && (be_range->op.getOperator() == ORange || be_range->op.getOperator() == ORangeInclusive)) {
 		if (const std::optional<ExpressionInfo> opt_call = binaryOperator(*be_range, nullptr, true, {}))
 			return opt_call->fallsThrough ? std::optional{ opt_call->types.front() } : std::nullopt;
-		const std::optional<ResolvedType> opt_endpoint = rangeEndpointHint(*be_range->left, *be_range->right);
+		const std::optional<ResolvedType> opt_endpoint = rangeEndpointHint(*be_range);
 		if (!opt_endpoint) return {};
-		ResolvedType rt_range(KRange);
-		analyzer.applyArguments(rt_range, { *opt_endpoint });
+		const ResolvedType rt_range = rangeType(*opt_endpoint);
 		return scalar(node, &rt_range, floats);
 	}
 	if (const auto *ue_op = dynamic_cast<const UnaryExpression *>(&node); ue_op && isNumericPrefix(ue_op->op.getOperator())) {
@@ -636,11 +533,11 @@ std::optional<ResolvedType> BodyChecker::elementHint (const Expression &node, Fl
 	return scalar(node, opt_hint ? &*opt_hint : nullptr, floats);
 }
 
-std::optional<ResolvedType> BodyChecker::rangeEndpointHint (const Expression &start, const Expression &end) const {
-	for (const Expression *ep_endpoint : { &start, &end }) {
-		if (const std::optional<ResolvedType> opt_hint = comparisonHint(*ep_endpoint); opt_hint && analyzer.numeric(*opt_hint)) return opt_hint;
-	}
-	return {};
+bool BodyChecker::hasEqualityHint (const Expression &node) {
+	return isDereference(node) || dynamic_cast<const NameExpression *>(&node) || dynamic_cast<const CallSite *>(&node) ||
+	       dynamic_cast<const CastExpression *>(&node) || dynamic_cast<const IndexExpression *>(&node) ||
+	       dynamic_cast<const FieldAccessExpression *>(&node) || dynamic_cast<const ProviderAccessExpression *>(&node) ||
+	       dynamic_cast<const ElvisExpression *>(&node) || dynamic_cast<const GuardedAccessExpression *>(&node);
 }
 
 std::optional<ResolvedType> BodyChecker::comparisonHint (const Expression &node, bool defaultLiterals) const {
@@ -698,140 +595,6 @@ ExpressionInfo BodyChecker::arrayLiteralComparison (const BinaryExpression &node
 	        operand(onPath(opt_left.has_value(), opt_unreachable), *node.right, right, opt_peer || b_independent ? opt_peer : opt_left);
 	if (!opt_left || !opt_right) return ExpressionInfo::never();
 	return equality(node, *opt_left, *opt_right);
-}
-
-std::optional<ExpressionInfo> BodyChecker::contextualRangeComparison (const BinaryExpression &node) {
-	const std::function literal = [&] (const Expression &source, std::optional<ResolvedType> &hint) -> const BinaryExpression * {
-		for (const CapturedOperand *co_value = captured; co_value; co_value = co_value->previous)
-			if (co_value->node == &source) {
-				if (co_value->value.resultKind() == ResultKind::Single) hint = co_value->value.types.front();
-				return nullptr;
-			}
-		const auto *be_range = dynamic_cast<const BinaryExpression *>(&source);
-		if (!be_range || (be_range->op.getOperator() != ORange && be_range->op.getOperator() != ORangeInclusive)) return nullptr;
-		if (analyzer.hasOperator(be_range->op.getNameKey())) {
-			BodyChecker bc_probe = makeProbe(nullptr);
-			try {
-				if (const std::optional<ExpressionInfo> opt_call = bc_probe.binaryOperator(*be_range, nullptr, true, {})) {
-					if (opt_call->resultKind() == ResultKind::Single) hint = opt_call->types.front();
-					return nullptr;
-				}
-			} catch (const cde::ClothDiagnostic &) {
-				// Resolve the operator with the effects of preceding operands in scope.
-				return nullptr;
-			}
-		}
-		return be_range;
-	};
-	std::optional<ResolvedType> opt_leftHint, opt_rightHint;
-	const BinaryExpression     *be_left = literal(*node.left, opt_leftHint), *be_right = literal(*node.right, opt_rightHint);
-	const Expression           *e_member = nullptr;
-	std::optional<ResolvedType> opt_endpoint;
-	ResolvedType                rt_range(KRange);
-	if (be_left && be_right) {
-		opt_endpoint = rangeEndpointHint(*be_left->left, *be_left->right);
-		if (!opt_endpoint) opt_endpoint = rangeEndpointHint(*be_right->left, *be_right->right);
-	} else {
-		const std::function rangeHint = [&] (const Expression &source, const std::optional<ResolvedType> &hint) -> std::optional<ResolvedType> {
-			if (hint && rangeEndpoint(*hint)) return hint;
-			if (!dynamic_cast<const IfExpression *>(&source)) return {};
-			// A conditional can need a nullable range context before its branches have a common type.
-			BodyChecker bc_probe                          = makeProbe(nullptr);
-			bc_probe.b_inferenceDefaults                  = true;
-			const std::optional<ResolvedType> opt_natural = bc_probe.scalar(source, rt_range.nullable() ? &rt_range : nullptr);
-			return opt_natural && rangeEndpoint(*opt_natural) ? opt_natural : std::nullopt;
-		};
-		if (const BinaryExpression *be_literal = be_left ? be_left : be_right) {
-			const Expression                 &e_peer   = be_left ? *node.right : *node.left;
-			const std::optional<ResolvedType> opt_peer = comparisonHint(e_peer);
-			if (const std::optional<ResolvedType> opt_range = rangeHint(e_peer, opt_peer)) {
-				rt_range     = *opt_range;
-				opt_endpoint = rt_range.arguments().front();
-			} else {
-				e_member = &e_peer;
-				// The member's fixed type takes precedence over typed bounds and then literal defaults.
-				opt_endpoint = opt_peer;
-				for (const ExpressionPtr &ep_bound : { be_literal->left, be_literal->right })
-					if (!opt_endpoint) opt_endpoint = comparisonHint(*ep_bound);
-				for (const Expression *e_value : { &e_peer, be_literal->left.get(), be_literal->right.get() })
-					if (!opt_endpoint) opt_endpoint = comparisonHint(*e_value, true);
-				if (!opt_endpoint) opt_endpoint = ResolvedType(KInteger);
-				if (!analyzer.numeric(*opt_endpoint))
-					fail(Code::InvalidRangeMembership, e_peer.getSpan(), "Range membership requires a non-nullable numeric value");
-			}
-		} else {
-			if (dynamic_cast<const NullLiteral *>(node.left.get()) || dynamic_cast<const NullLiteral *>(node.right.get())) return {};
-			if (!opt_leftHint && (hasEqualityHint(*node.left) || dynamic_cast<const IfExpression *>(node.left.get())))
-				opt_leftHint = comparisonHint(*node.left);
-			if (!opt_rightHint && (hasEqualityHint(*node.right) || dynamic_cast<const IfExpression *>(node.right.get())))
-				opt_rightHint = comparisonHint(*node.right);
-			const ResolvedType *rt_left  = opt_leftHint ? rangeEndpoint(*opt_leftHint) : nullptr,
-			                   *rt_right = opt_rightHint ? rangeEndpoint(*opt_rightHint) : nullptr;
-			if (!rt_left && !rt_right) return {};
-			rt_range                                    = rt_left ? *opt_leftHint : *opt_rightHint;
-			opt_endpoint                                = rt_range.arguments().front();
-			const Expression                  &e_peer   = rt_left ? *node.right : *node.left;
-			const std::optional<ResolvedType> &opt_hint = rt_left ? opt_rightHint : opt_leftHint;
-			if (const std::optional<ResolvedType> opt_range = rangeHint(e_peer, opt_hint ? opt_hint : comparisonHint(e_peer))) {
-				if (opt_range->nullable()) rt_range = *opt_range;
-			} else
-				e_member = &e_peer;
-		}
-	}
-
-	if (opt_endpoint) analyzer.applyArguments(rt_range, { *opt_endpoint });
-	std::exception_ptr  ex_bound;
-	const std::function operand = [&] (BodyChecker &checker, const Expression &source, const BinaryExpression *range) -> std::optional<ResolvedType> {
-		if (range && e_member) {
-			ExpressionInfo ei_range;
-			try {
-				ei_range = checker.rangeValue(*range, &*opt_endpoint, Code::InvalidRangeMembership);
-			} catch (const cde::ClothDiagnostic &error) {
-				if (!contextualFailure(error)) throw;
-				// Check in source order, but diagnose the membership value before a mistyped bound.
-				ex_bound = std::current_exception();
-				return {};
-			}
-			if (ExpressionFacts *ef_body = checker.record ? &checker.bf_facts.expressions : checker.ef_probeConstants)
-				ef_body->insert_or_assign(range, ei_range);
-			return ei_range.fallsThrough ? std::optional{ ei_range.types.front() } : std::nullopt;
-		}
-		const ResolvedType *rt_hint = opt_endpoint ? (&source == e_member ? &*opt_endpoint : &rt_range) : nullptr;
-		return checker.scalar(source, rt_hint, FloatContext{ .contextual = true });
-	};
-	const std::optional<ResolvedType> opt_left = operand(*this, *node.left, be_left);
-	if (!opt_endpoint && opt_left && rangeEndpoint(*opt_left)) {
-		opt_endpoint = *rangeEndpoint(*opt_left);
-		analyzer.applyArguments(rt_range, { *opt_endpoint });
-	}
-	std::optional<BodyChecker>        opt_unreachable;
-	const std::optional<ResolvedType> opt_right = operand(onPath(opt_left.has_value(), opt_unreachable), *node.right, be_right);
-	if (ex_bound) {
-		if (const std::optional<ResolvedType> &opt_member = be_left ? opt_right : opt_left) requireRangeMember(*e_member, *opt_member, *opt_endpoint);
-		std::rethrow_exception(ex_bound);
-	}
-	if (!opt_left || !opt_right) return ExpressionInfo::never();
-	return equality(node, *opt_left, *opt_right);
-}
-
-ExpressionInfo BodyChecker::rangeValue (const BinaryExpression &node, const ResolvedType *endpoint, const Code code) {
-	std::optional<ResolvedType> required      = endpoint ? std::optional{ *endpoint } : rangeEndpointHint(*node.left, *node.right);
-	const std::function         checkEndpoint = [&] (BodyChecker &checker, const Expression &operand) {
-                const std::optional<ResolvedType> type = checker.scalar(operand, required ? &*required : nullptr, FloatContext{ .contextual = true });
-                if (!required) required = type;
-                if (type && (!analyzer.numeric(*type) || *type != required)) fail(code, operand.getSpan(), "Range endpoints require one exact numeric type");
-                if (const ExpressionFacts *ef_numeric = checker.record ? &checker.bf_facts.expressions : checker.ef_probeConstants;
-                    !b_inferenceDefaults && ef_numeric && type && type->floating())
-                        requireFinite(operand, *ef_numeric, code);
-                return type.has_value();
-	};
-	const bool                 b_start = checkEndpoint(*this, *node.left);
-	std::optional<BodyChecker> unreachable;
-	const bool                 b_end = checkEndpoint(onPath(b_start, unreachable), *node.right);
-	if (!b_start || !b_end) return ExpressionInfo::never();
-	ResolvedType rt_range(KRange);
-	analyzer.applyArguments(rt_range, { *required });
-	return { .types = { std::move(rt_range) }, .range = RangeOperation::Construct };
 }
 
 ExpressionInfo BodyChecker::elvis (const ElvisExpression &node, const ResultTypes *expected, FloatContext floats) {
@@ -1100,7 +863,7 @@ ExpressionInfo BodyChecker::cast (const CastExpression &node) {
 			if (readOnlyDefaultRoot(*node.operand))
 				fail(Code::InvalidParameterDefault, node.getSpan(), "A default cannot change the state of a read-only receiver",
 				     &pd_default->name);
-			return transition(*state, nullptr, node.getSpan());
+			return enterState(*state, nullptr, node.getSpan());
 		}
 	}
 	const ResolvedType to = bodyType(node.target);
@@ -1376,68 +1139,8 @@ ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *ex
 		return { .types = inner.returns };
 	}
 	if (const auto *n = dynamic_cast<const ProviderAccessExpression *>(&node)) return providerAccess(*n);
-	if (const auto *n = dynamic_cast<const StateCallExpression *>(&node)) {
-		const Symbol                     *qualifier    = nullptr;
-		const std::optional<ResolvedType> opt_receiver = stateCallReceiver(*n, qualifier);
-		const Expression                 &object       = n->objectReceiver(qualifier != nullptr);
-		if (!opt_receiver) {
-			std::optional<BodyChecker> opt_unreachable;
-			for (const CallArgument &ca_argument : n->suppliedArguments) onPath(false, opt_unreachable).scalar(*ca_argument.expression);
-			return ExpressionInfo::never();
-		}
-		if (readOnlyDefaultRoot(object))
-			fail(Code::InvalidParameterDefault, n->name.getSpan(), "A default cannot call a state method on a read-only receiver",
-			     &pd_default->name);
-		if (opt_receiver->nullable()) fail(Code::NullablePayloadAccess, n->name.getSpan(), "A state call requires a non-null receiver");
-		const ResolvedType    &rt_host     = rt_attachment && isSelfReference(object) ? *rt_attachment : *opt_receiver;
-		const bool             scalarState = analyzer.program.numberConstraintState && analyzer.numeric(rt_host);
-		std::vector<Candidate> v_methods   = analyzer.members(scalarState ? analyzer.ownerType(*analyzer.program.numberInterface) : rt_host,
-		                                                    n->name.getNameKey(), SymbolKind::StateMethodContract);
-		if (v_methods.empty()) fail(Code::InvalidStateTarget, n->name.getSpan(), "Unknown state method '" + n->name.getLexeme() + "'");
-		if (qualifier) {
-			std::erase_if(v_methods, [&] (const Candidate &candidate) {
-				if (!candidate.dispatch) return true;
-				const auto        &dispatch = *candidate.dispatch;
-				const StateMethod *method   = analyzer.dispatchFor(dispatch.receiver).stateTarget(dispatch.contract);
-				return !method || !method->implementations.contains(qualifier);
-			});
-			if (v_methods.empty())
-				fail(Code::InvalidStateDispatch, n->name.getSpan(),
-				     "State '" + qualifier->name.getLexeme() + "' does not implement '" + n->name.getLexeme() + "'", &qualifier->name);
-			for (auto &method : v_methods) method.dispatch->qualifier = qualifier;
-		}
-		if (scalarState) {
-			const auto    *name    = dynamic_cast<const NameExpression *>(&object);
-			const Binding *binding = name ? local(name->name.getNameKey()) : nullptr;
-			if (!rt_host.dependent() && (!binding || !binding->constrained))
-				fail(Code::InvalidStateDispatch, n->name.getSpan(), "This numeric binding has no active Constrained state");
-			if (!rt_host.dependent())
-				for (Candidate &method : v_methods) method.numericLiteralContext = rt_host;
-		}
-		return invoke(n->name, node.getSpan(), n->suppliedArguments, v_methods, n->typeArguments ? &*n->typeArguments : nullptr, nullptr, nullptr,
-		              expected);
-	}
-	if (const auto *n = dynamic_cast<const StateTransitionExpression *>(&node)) {
-		const std::optional<ResolvedType> opt_receiver = scalar(*n->receiver);
-		if (!opt_receiver) {
-			std::optional<BodyChecker> opt_unreachable;
-			if (n->payload) onPath(false, opt_unreachable).scalar(*n->payload);
-			return ExpressionInfo::never();
-		}
-		if (readOnlyDefaultRoot(*n->receiver))
-			fail(Code::InvalidParameterDefault, n->getSpan(), "A default cannot change the state of a read-only receiver", &pd_default->name);
-		const std::optional<Candidate> state = stateTarget(*opt_receiver, n->target, *n->receiver);
-		if (!state) {
-			fail(Code::InvalidStateTarget, n->target.getSpan(), "Unknown state '" + n->target.getLexeme() + "'");
-		}
-		if (n->leavesState()) {
-			if (state->symbol == analyzer.program.numberConstraintState)
-				fail(Code::InvalidStateTarget, n->target.getSpan(), "The Constrained state belongs to the numeric binding");
-			invalidateShared();
-			return { .types = {}, .symbol = state->symbol };
-		}
-		return transition(*state, n->payload, node.getSpan());
-	}
+	if (const auto *n = dynamic_cast<const StateCallExpression *>(&node)) return stateCall(*n, expected);
+	if (const auto *n = dynamic_cast<const StateTransitionExpression *>(&node)) return stateTransition(*n);
 	fail(Code::TypeReceiverValue, node.getSpan(), "Expected a value expression");
 }
 }
