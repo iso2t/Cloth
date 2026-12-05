@@ -28,6 +28,7 @@ obj-y := cloth.o \
          parser/subs/struct_parser.o \
          parser/subs/type_parser.o \
          semantic/aggregate_expressions.o \
+         semantic/assignments.o \
          semantic/bodies.o \
          semantic/builtins.o \
          semantic/program_boundaries.o \

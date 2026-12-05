@@ -214,7 +214,6 @@ namespace cloth::semantic {
 				void                         resolveCallName (const CallExpression &call);
 				void                         resolveNames (const Expression &node);
 				void                         resolveNames (const FunctionBody &body);
-				void                         assignmentTarget (const Token &target);
 				void                         resolveNames (const std::vector<StatementPtr> &statements);
 				void                         resolveNames (const Statement &node);
 				void                         leaveScope ();
@@ -225,7 +224,6 @@ namespace cloth::semantic {
 				bool      b_constraintCandidate = false;
 
 				[[nodiscard]] const Binding *local (const std::string &name) const;
-				[[nodiscard]] const Binding *assignmentBinding (const Token &target) const;
 				Binding                     &bind (const Token &name, std::optional<ResolvedType> type, bool mutableBinding, bool deferred = false);
 				void                         bindDeferred (const Token &name, std::optional<ResolvedType> type, bool mutableBinding, DeferredBinding result,
 				                                           const std::shared_ptr<const WriteEffects> &presenceWrites);
@@ -328,15 +326,22 @@ namespace cloth::semantic {
 				ExpressionInfo block (const std::vector<StatementPtr> &statements, const ResultTypes *expected = nullptr, bool value = false,
 				                      const std::optional<FloatContext> &floats = {}, const ResolvedType *broadcast = nullptr, bool allowPointer = false);
 				bool           statement (const Statement &node);
-				void           assign (const Token &name, const std::optional<ResolvedType> &value, const Expression *source = nullptr, std::size_t slot = 0,
-				                       const std::optional<ResolvedType> &represented = {});
-				bool           receive (const std::vector<ReceivingTarget> &targets, const Expression &producer, const std::vector<TypeReference> *annotations,
-				                        bool mutableBinding = false);
-				void           writable (const Expression &target);
+
+				bool                         checkAssignment (const AssignmentStatement &assignment);
+				bool                         checkUpdate (const UpdateStatement &update);
+				[[nodiscard]] const Binding *assignmentBinding (const Token &target) const;
+				void                         assignmentTarget (const Token &target);
+				void assign (const Token &name, const std::optional<ResolvedType> &value, const Expression *source = nullptr, std::size_t slot = 0,
+				             const std::optional<ResolvedType> &represented = {});
+				bool receive (const std::vector<ReceivingTarget> &targets, const Expression &producer, const std::vector<TypeReference> *annotations,
+				              bool mutableBinding = false);
+				void writable (const Expression &target);
 				std::optional<ExpressionInfo> updateOperator (const Statement &statement, const ResolvedType &receiver, const Token &op, const ExpressionPtr &rhs);
 				bool writeStorage (const Statement &statement, const ExpressionPtr &target, const ExpressionInfo &selected, const Token &op, const ExpressionPtr &rhs,
 				                   const ExpressionPtr &compound);
 				bool writeMember (const Statement &statement, const ExpressionPtr &target, const Token &op, const ExpressionPtr &rhs, const ExpressionPtr &compound);
+				static void checkPointerStore (const std::vector<StorageRegion> &destination, const std::vector<StorageRegion> &source, const Expression &value);
+
 				void checkBody (const FunctionBody &body);
 				void remember (const Token &use, const Token &declaration) const;
 		};
