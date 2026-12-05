@@ -8,8 +8,8 @@
 
 namespace cde {
 
-std::string toString (DiagnosticCode code) {
-	return std::format("C{:04}", static_cast<std::uint16_t>(code));
-}
+		std::string toString (DiagnosticCode code) {
+				return std::format("C{:04}", static_cast<std::uint16_t>(code));
+		}
 
 }

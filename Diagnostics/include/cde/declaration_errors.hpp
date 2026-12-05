@@ -7,6 +7,6 @@
 
 namespace cde::DeclarationErrors {
 
-ClothDiagnostic duplicate (const cloth::Token &first, const cloth::Token &repeated);
+		ClothDiagnostic duplicate (const cloth::Token &first, const cloth::Token &repeated);
 
 }
