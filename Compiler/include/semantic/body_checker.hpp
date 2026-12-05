@@ -225,7 +225,7 @@ namespace cloth::semantic {
 				bool containsNullability (const ResolvedType &type) const;
 				void checkInferredBinding (const ResolvedType &type, const TokenSpan &span) const;
 				void collectConstraintOperands (const Expression &operand, std::vector<const Expression *> &constants, bool &dependent) const;
-				void checkBindingConstraint (const BindingDeclaration &declaration, const std::optional<ResolvedType> &type);
+				void checkBindingConstraint (const BindingDeclaration &declaration, const std::optional<ResolvedType> &type) const;
 				void checkConstraintWrite (const Token &write, const Token &declaration, const NumericConstant &value, const TokenSpan &span);
 
 				[[nodiscard]] const Binding *local (const std::string &name) const;

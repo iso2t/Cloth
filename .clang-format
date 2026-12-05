@@ -102,5 +102,5 @@ SpacesInCStyleCastParentheses: false
 SpacesInParentheses: false
 SpacesInSquareBrackets: false
 Standard: Latest
-TabWidth: 2
+TabWidth: 4
 UseTab: ForIndentation

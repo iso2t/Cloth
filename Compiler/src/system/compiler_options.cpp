@@ -28,7 +28,6 @@
 #		include <system_error>
 #elif defined(__APPLE__)
 #		include <cstdint>
-
 #		include <mach-o/dyld.h>
 #endif
 

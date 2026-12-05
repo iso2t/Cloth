@@ -9,51 +9,51 @@
 
 namespace backend::detail {
 
-		// Returns null for types whose representation belongs to another lowering path.
-		LLVMTypeRef  scalarType (LLVMContextRef context, cloth::TargetLayout layout, const cloth::ResolvedType &type);
-		LLVMValueRef scalarConstant (LLVMTypeRef type, const cloth::NumericConstant &value);
+	// Returns null for types whose representation belongs to another lowering path.
+	LLVMTypeRef  scalarType (LLVMContextRef context, cloth::TargetLayout layout, const cloth::ResolvedType &type);
+	LLVMValueRef scalarConstant (LLVMTypeRef type, const cloth::NumericConstant &value);
 
-		struct IntegerRangeStep {
-				LLVMValueRef value;
-				LLVMValueRef representable;
-		};
+	struct IntegerRangeStep {
+		LLVMValueRef value;
+		LLVMValueRef representable;
+	};
 
-		class ScalarLowering {
-		public:
-				ScalarLowering (LLVMModuleRef module, LLVMBuilderRef builder, cloth::TargetLayout layout);
-				[[nodiscard]] LLVMTypeRef type (const cloth::ResolvedType &resolved) const;
-				LLVMValueRef              convert (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::ResolvedType &destination) const;
-				LLVMValueRef              checkedCast (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::ResolvedType &destination,
-				                                       const cloth::ExpressionInfo &cast) const;
-				LLVMValueRef              predicate (LLVMValueRef integer) const;
-				LLVMValueRef              boolean (LLVMValueRef predicate) const;
-				LLVMValueRef              checkedArrayIndex (LLVMValueRef index, bool isUnsigned, std::uint64_t length) const;
-				LLVMValueRef              checkedArrayIndex (LLVMValueRef index, bool isUnsigned, LLVMValueRef length) const;
-				void                      checkArrayLength (LLVMValueRef length, std::uint64_t expected) const;
-				// Returns an LLVM i1. Nullable scalars support equality and inequality.
-				LLVMValueRef compare (cloth::Operator op, LLVMValueRef left, LLVMValueRef right, const cloth::ResolvedType &operandType) const;
-				LLVMValueRef binary (cloth::Operator op, LLVMValueRef left, LLVMValueRef right, const cloth::ResolvedType &operandType) const;
+	class ScalarLowering {
+	public:
+		ScalarLowering (LLVMModuleRef module, LLVMBuilderRef builder, cloth::TargetLayout layout);
+		[[nodiscard]] LLVMTypeRef type (const cloth::ResolvedType &resolved) const;
+		LLVMValueRef              convert (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::ResolvedType &destination) const;
+		LLVMValueRef              checkedCast (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::ResolvedType &destination,
+		                                       const cloth::ExpressionInfo &cast) const;
+		LLVMValueRef              predicate (LLVMValueRef integer) const;
+		LLVMValueRef              boolean (LLVMValueRef predicate) const;
+		LLVMValueRef              checkedArrayIndex (LLVMValueRef index, bool isUnsigned, std::uint64_t length) const;
+		LLVMValueRef              checkedArrayIndex (LLVMValueRef index, bool isUnsigned, LLVMValueRef length) const;
+		void                      checkArrayLength (LLVMValueRef length, std::uint64_t expected) const;
+		// Returns an LLVM i1. Nullable scalars support equality and inequality.
+		LLVMValueRef compare (cloth::Operator op, LLVMValueRef left, LLVMValueRef right, const cloth::ResolvedType &operandType) const;
+		LLVMValueRef binary (cloth::Operator op, LLVMValueRef left, LLVMValueRef right, const cloth::ResolvedType &operandType) const;
 
-				void             checkFiniteRangeBounds (LLVMValueRef start, LLVMValueRef end, unsigned width) const;
-				LLVMValueRef     withinRangeEnd (LLVMValueRef value, LLVMValueRef end, LLVMValueRef inclusive, const cloth::ResolvedType &type) const;
-				IntegerRangeStep integerRangeStep (cloth::Operator op, LLVMValueRef current, LLVMValueRef amount, const cloth::ResolvedType &type) const;
-				void             guardRangeProgress (LLVMValueRef unchanged, LLVMValueRef canContinue) const;
-				void             requireValidIndex (LLVMValueRef valid) const;
+		void             checkFiniteRangeBounds (LLVMValueRef start, LLVMValueRef end, unsigned width) const;
+		LLVMValueRef     withinRangeEnd (LLVMValueRef value, LLVMValueRef end, LLVMValueRef inclusive, const cloth::ResolvedType &type) const;
+		IntegerRangeStep integerRangeStep (cloth::Operator op, LLVMValueRef current, LLVMValueRef amount, const cloth::ResolvedType &type) const;
+		void             guardRangeProgress (LLVMValueRef unchanged, LLVMValueRef canContinue) const;
+		void             requireValidIndex (LLVMValueRef valid) const;
 
-		private:
-				using FailureDeclaration = LLVMValueRef (*)(LLVMModuleRef module);
-				void             failIf (LLVMValueRef condition, FailureDeclaration declareFailure) const;
-				void             guardDivisor (LLVMValueRef dividend, LLVMValueRef divisor, bool isUnsigned) const;
-				IntegerRangeStep wideRangeProduct (LLVMValueRef left, LLVMValueRef right, bool isUnsigned) const;
-				LLVMValueRef     rangeDivision (cloth::Operator op, LLVMValueRef dividend, LLVMValueRef divisor, const cloth::ResolvedType &type) const;
-				LLVMValueRef     integerPower (LLVMValueRef base, LLVMValueRef exponent, bool isUnsigned) const;
-				LLVMValueRef     floatToInteger (LLVMValueRef value, LLVMTypeRef target, bool isUnsigned) const;
-				LLVMValueRef     convertHalf (LLVMValueRef value) const;
-				LLVMValueRef     extendHalf (LLVMValueRef value) const;
-				LLVMValueRef     roundHalf (LLVMValueRef value) const;
+	private:
+		using FailureDeclaration = LLVMValueRef (*)(LLVMModuleRef module);
+		void             failIf (LLVMValueRef condition, FailureDeclaration declareFailure) const;
+		void             guardDivisor (LLVMValueRef dividend, LLVMValueRef divisor, bool isUnsigned) const;
+		IntegerRangeStep wideRangeProduct (LLVMValueRef left, LLVMValueRef right, bool isUnsigned) const;
+		LLVMValueRef     rangeDivision (cloth::Operator op, LLVMValueRef dividend, LLVMValueRef divisor, const cloth::ResolvedType &type) const;
+		LLVMValueRef     integerPower (LLVMValueRef base, LLVMValueRef exponent, bool isUnsigned) const;
+		LLVMValueRef     floatToInteger (LLVMValueRef value, LLVMTypeRef target, bool isUnsigned) const;
+		LLVMValueRef     convertHalf (LLVMValueRef value) const;
+		LLVMValueRef     extendHalf (LLVMValueRef value) const;
+		LLVMValueRef     roundHalf (LLVMValueRef value) const;
 
-				LLVMModuleRef       mod_module;
-				LLVMBuilderRef      ir_builder;
-				cloth::TargetLayout tl_layout;
-		};
+		LLVMModuleRef       mod_module;
+		LLVMBuilderRef      ir_builder;
+		cloth::TargetLayout tl_layout;
+	};
 }
