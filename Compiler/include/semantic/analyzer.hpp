@@ -252,6 +252,14 @@ namespace cloth::semantic {
 				mutable std::map<ResolvedType, TypeDispatch> m_dispatch;
 				using MethodGroup  = std::vector<MethodRef>;
 				using MethodGroups = std::map<std::string, std::vector<MethodGroup>, std::less<>>;
+
+				struct ClassMethodMatch {
+						MethodSlot      &slot;
+						const MethodRef &implementation;
+				};
+
+				[[nodiscard]] std::optional<ClassMethodMatch> findClassMethod (const MethodRef &contract, TypeDispatch &table) const;
+
 				void          buildMethods (const ResolvedType &receiver, TypeDispatch &table) const;
 				void          addClassMethod (const MethodRef &method, const MethodGroups &requirements, TypeDispatch &table) const;
 				void          mergeRequirements (const ResolvedType &receiver, const MethodGroup &group, TypeDispatch &table) const;

@@ -12,6 +12,7 @@
 #include <optional>
 #include <ranges>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -361,15 +362,22 @@ namespace cloth::semantic {
 				implementRequirements(receiver, group, mr_contract, v_defaults, table);
 		}
 
+		std::optional<Analyzer::ClassMethodMatch> Analyzer::findClassMethod (const MethodRef &contract, TypeDispatch &table) const {
+				for (MethodSlot &slot : table.methods) {
+						if (slot.kind == DispatchKind::Interface || !sameMethod(slot.contract, contract)) continue;
+						if (!slot.implementation) throw std::logic_error("Class method '" + slot.contract.symbol->name.getLexeme() + "' has no implementation");
+						return ClassMethodMatch{ .slot = slot, .implementation = *slot.implementation };
+				}
+				return std::nullopt;
+		}
+
 		void Analyzer::implementRequirements (const ResolvedType &receiver, const MethodGroup &group, const MethodRef &contract, const MethodGroup &defaults,
 		                                      TypeDispatch &table) const {
-				const Symbol            &sym_owner = *receiver.declaration;
-				const auto               it_class  = std::ranges::find_if(table.methods, [&] (const MethodSlot &slot) {
-            return slot.kind != DispatchKind::Interface && sameMethod(slot.contract, contract);
-        });
-				std::optional<MethodRef> opt_target;
-				if (it_class != table.methods.end()) {
-						if (const MethodRef &mr_body = *it_class->implementation;
+				const Symbol                         &sym_owner  = *receiver.declaration;
+				const std::optional<ClassMethodMatch> classMatch = findClassMethod(contract, table);
+				std::optional<MethodRef>              opt_target;
+				if (classMatch) {
+						if (const MethodRef &mr_body = classMatch->implementation;
 						    !sameMethod(mr_body, contract, true) || mr_body.symbol->visibility != Visibility::Public) {
 								if (mr_body.owner == receiver || mr_body.symbol->visibility == Visibility::Public)
 										fail(classMethod(mr_body).overridePrefix ? Code::InvalidInterfaceOverride : Code::IncompatibleInterfaceRequirement,
@@ -377,7 +385,7 @@ namespace cloth::semantic {
 										     std::format("Interface implementation requires {} and matching ordered result types", toString(KPublic)), &contract.symbol->name);
 						} else {
 								opt_target = mr_body;
-								if (mr_body.owner == receiver && it_class->kind != DispatchKind::Virtual && classMethod(mr_body).overridePrefix) {
+								if (mr_body.owner == receiver && classMatch->slot.kind != DispatchKind::Virtual && classMethod(mr_body).overridePrefix) {
 										for (const MethodRef &mr_other : group) {
 												if (!sameMethodBounds(contract, mr_other, true))
 														conflict(Code::IncompatibleInterfaceRequirement, sym_owner, *contract.symbol, *mr_other.symbol,
@@ -401,10 +409,10 @@ namespace cloth::semantic {
 								     &contract.symbol->name);
 						opt_target = defaults.front();
 						const MethodSlot ms_fallback{ .contract = *opt_target, .implementation = opt_target, .kind = DispatchKind::Interface };
-						if (it_class == table.methods.end())
-								table.methods.push_back(ms_fallback);
+						if (classMatch)
+								classMatch->slot = ms_fallback;
 						else
-								*it_class = ms_fallback;
+								table.methods.push_back(ms_fallback);
 				}
 				for (const ResolvedType &rt_view : table.interfaces) {
 						for (const MethodSlot &ms_requirement : dispatchFor(rt_view).methods) {

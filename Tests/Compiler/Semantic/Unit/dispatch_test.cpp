@@ -52,7 +52,7 @@ fn<int> holder(Holder item) = item.pick(3);
 						}
 						for (const char *s_name : { "root", "diamond", "holder" }) {
 								const ExpressionInfo &ei_call = callIn(cp_program, s_name);
-								ASSERT_TRUE(ei_call.dispatch);
+								if (!ei_call.dispatch) FAIL() << "Expected interface dispatch in " << s_name;
 								EXPECT_EQ(ei_call.dispatch->kind, DispatchKind::Interface);
 								EXPECT_EQ(ei_call.dispatch->receiver, cp_program.declarations.at(&global(cp_program, s_name)).parameters.front());
 								EXPECT_EQ(ei_call.argumentContract, &sym_pick);
@@ -101,7 +101,7 @@ fn<int> reader(Reader item) = item.read();
 fn<int> use(Reader item) = through(item);
 )");
 								const ExpressionInfo &ei_call    = callIn(cp_program, "through");
-								ASSERT_TRUE(ei_call.dispatch);
+								if (!ei_call.dispatch) FAIL() << "Expected interface dispatch for Readable.read";
 								EXPECT_EQ(ei_call.dispatch->kind, DispatchKind::Interface);
 
 								const TypeDispatch &td_reader = tableFor(cp_program, "use");
@@ -166,7 +166,7 @@ typedef<class> Base(int n) {
     pub Base() : (0) {}
     mt<int> read() = 1;
 }
-typedef<class> Child : Base(), Readable {}
+typedef<class> Child : Base(), Readable { pub mt<int> size() = 2; }
 fn<int> readChild(Child item) = item.read();
 )");
 						const TypeDispatch  &td_child    = tableFor(cp_fallback, "readChild");
@@ -174,6 +174,12 @@ fn<int> readChild(Child item) = item.read();
 						const InterfaceTarget &it_read = td_child.interfaceTargets.front();
 						EXPECT_EQ(it_read.contract.symbol, &global(cp_fallback, "Readable").members.at("read").front());
 						EXPECT_EQ(it_read.implementation, it_read.contract);
+						ASSERT_EQ(td_child.methods.size(), 2u);
+						const MethodSlot &fallback = td_child.methods.front();
+						EXPECT_EQ(fallback.kind, DispatchKind::Interface);
+						EXPECT_EQ(fallback.contract, it_read.contract);
+						EXPECT_EQ(fallback.implementation, it_read.implementation);
+						EXPECT_EQ(td_child.methods.back().contract.symbol, &global(cp_fallback, "Child").members.at("size").front());
 				}
 
 				TEST (SemanticDispatch, PreservesPrivateHelpersAndChecksSharedConstructorContracts) {
@@ -210,16 +216,17 @@ fn<int, bool> leaf(Leaf item) = item.read(count=3);
 						const Symbol &sym_base = global(cp_program, "Base").members.at("read").front(), &sym_mid = global(cp_program, "Mid").members.at("read").front();
 						EXPECT_EQ(callIn(cp_program, "base").argumentContract, &sym_base);
 						const ExpressionInfo &ei_leaf = callIn(cp_program, "leaf");
-						ASSERT_TRUE(ei_leaf.dispatch);
+						if (!ei_leaf.dispatch) FAIL() << "Expected virtual dispatch for Leaf.read";
 						EXPECT_EQ(ei_leaf.dispatch->kind, DispatchKind::Virtual);
 						EXPECT_EQ(ei_leaf.argumentContract, &sym_base);
 						EXPECT_EQ(ei_leaf.symbol, &sym_mid);
 						EXPECT_EQ(ei_leaf.types, (ResultTypes{ ResolvedType(KInteger), ResolvedType(KBoolean) }));
 						const TypeDispatch &td_leaf = tableFor(cp_program, "leaf");
 						ASSERT_EQ(td_leaf.methods.size(), 1u);
-						ASSERT_TRUE(td_leaf.methods.front().implementation);
-						EXPECT_EQ(td_leaf.methods.front().implementation->owner.declaration, &global(cp_program, "Mid"));
-						EXPECT_EQ(td_leaf.methods.front().contract.owner.declaration, &global(cp_program, "Base"));
+						const MethodSlot &slot = td_leaf.methods.front();
+						if (!slot.implementation) FAIL() << "Expected an implementation for Leaf.read";
+						EXPECT_EQ(slot.implementation->owner.declaration, &global(cp_program, "Mid"));
+						EXPECT_EQ(slot.contract.owner.declaration, &global(cp_program, "Base"));
 						const std::string s_base = "typedef<class> A { pub virtual mt<int, bool> go(int n) = n, true; }\ntypedef<class> B : A { ";
 						for (const char *s_bad : { "pub mt<int, bool> go(int n) = n, true", "override mt<int, bool> go(int n) = n, true",
 						                           "pub override mt<bool, int> go(int n) = true, n", "pub override mt<int, bool> go(opt<int> n ?: 7) = n, true" }) {
@@ -256,7 +263,7 @@ fn<bool> ready(Leaf item) = item is Ready;
 						const Symbol        &sym_host = global(cp_program, "Host"), &sym_ready = sym_host.members.at("Ready").front(),
 						             &sym_busy        = global(cp_program, "Child").members.at("Busy").front();
 						const ExpressionInfo &ei_call = callIn(cp_program, "omitted");
-						ASSERT_TRUE(ei_call.dispatch);
+						if (!ei_call.dispatch) FAIL() << "Expected state dispatch for item::score()";
 						EXPECT_EQ(ei_call.dispatch->kind, DispatchKind::State);
 						EXPECT_EQ(ei_call.argumentContract->kind, SymbolKind::StateMethodContract);
 						EXPECT_EQ(ei_call.omittedParameters, (std::vector<std::size_t>{ 0, 1 }));
