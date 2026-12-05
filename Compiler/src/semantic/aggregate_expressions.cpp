@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <format>
 #include <optional>
-#include <stdexcept>
 #include <vector>
 
 #include <ast/decl/struct_declaration.hpp>
@@ -81,9 +80,7 @@ ExpressionInfo BodyChecker::structLiteral (const StructLiteral &literal, const R
 	for (std::size_t i = 0; i < literal.fields.size(); ++i) {
 		const Candidate member = analyzer.members(*hint, td->fields[i].name.getNameKey(), SymbolKind::Field).front();
 		analyzer.requireAccess(*member.symbol, context, literal.fields[i]->getSpan());
-		const std::optional<ResolvedType> &fieldType = analyzer.declarations.at(member.symbol).value;
-		if (!fieldType) throw std::logic_error("Missing resolved struct field type");
-		const ResolvedType                required = analyzer.substitute(*fieldType, member.arguments);
+		const ResolvedType                required = analyzer.substitute(analyzer.declarations.at(member.symbol).requireValueType(), member.arguments);
 		const std::optional<ResolvedType> actual   = onPath(b_continues, opt_unreachable).scalar(*literal.fields[i], &required);
 		if (actual) require({ *actual }, { required }, literal.fields[i]->getSpan(), Code::InvalidStructField);
 		b_continues &= actual.has_value();

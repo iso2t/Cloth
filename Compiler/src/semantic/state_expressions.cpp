@@ -4,7 +4,6 @@
 
 #include <format>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -146,9 +145,7 @@ bool BodyChecker::statePayload (const ExpressionPtr &payload, const ResolvedType
 ExpressionInfo BodyChecker::enterState (const Candidate &state, const ExpressionPtr &payload, const TokenSpan &span) {
 	if (state.symbol == analyzer.program.numberConstraintState)
 		fail(Code::InvalidStateTarget, span, "Declare .constraint on the numeric binding to activate this state");
-	const std::optional<ResolvedType> &payloadType = analyzer.declarations.at(state.symbol).value;
-	if (!payloadType) throw std::logic_error("Missing resolved state payload type");
-	const ResolvedType required = analyzer.substitute(*payloadType, state.arguments);
+	const ResolvedType required = analyzer.substitute(analyzer.declarations.at(state.symbol).requireValueType(), state.arguments);
 	const bool         b_normal = statePayload(payload, required, span, state.symbol->name);
 	invalidateShared();
 	return { .types = {}, .symbol = state.symbol, .fallsThrough = b_normal };

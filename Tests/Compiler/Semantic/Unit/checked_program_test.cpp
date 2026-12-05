@@ -3,6 +3,7 @@
 #include "checked_program_test.hpp"
 #include <cstddef>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -16,6 +17,7 @@
 #include "cde/diagnostic_code.hpp"
 #include "gtest/gtest.h"
 #include "semantic/checked_program.hpp"
+#include "semantic/resolved_type.hpp"
 #include "semantic/symbol_table.hpp"
 #include "token/token.hpp"
 
@@ -38,6 +40,15 @@ void expectDiagnosticLabels (const std::string &source, cde::DiagnosticCode code
 			EXPECT_EQ(sl_label.text, labels[st_index].second);
 		}
 	}
+}
+
+TEST (SemanticChecking, DistinguishesVoidStatePayloadFromMissingDeclarationValueType) {
+	const CheckedProgram program  = checkSource("typedef<class> Host { state<void> Ready {} }\nfn run() {}");
+	const auto          &globals  = program.units.front()->getGlobals();
+	const Symbol        &state    = globals.at("Host").front().members.at("Ready").front();
+	const auto          &function = program.declarations.at(&globals.at("run").front());
+	EXPECT_EQ(program.declarations.at(&state).requireValueType(), ResolvedType(KVoid));
+	EXPECT_THROW(static_cast<void>(function.requireValueType()), std::logic_error);
 }
 
 TEST (SemanticChecking, ResolvesCanonicalNamesInOverloadsTypesAndBindings) {

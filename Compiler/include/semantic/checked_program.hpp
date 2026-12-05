@@ -127,6 +127,9 @@ struct DeclarationInfo {
 	// Omitted pointer arguments can borrow from an earlier parameter, including through another default.
 	std::map<std::size_t, std::size_t>       pointerDefaultSources = {};
 	[[nodiscard]] std::optional<std::size_t> borrowResultArgument (std::span<const std::size_t> parameterForArgument) const;
+
+	// Fields, state payloads (including void), enum cases and operator selectors have a type after resolution.
+	[[nodiscard]] const ResolvedType &requireValueType () const;
 };
 
 // Stored paths select storage in the enclosing instance. Indirect paths continue

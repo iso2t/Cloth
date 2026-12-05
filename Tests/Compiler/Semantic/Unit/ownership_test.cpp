@@ -121,6 +121,15 @@ TEST (SemanticOwnership, ReleasesOnlyProvenEntriesAndForgetsOpaqueEffects) {
 	        "typedef<class> OwningList { pub mt append(Object item) {} }\nfn f(OwningList list, Object item) { list.append(item); list.append(item); item::delete; }"));
 }
 
+TEST (SemanticOwnership, EmptyListCleanupPreservesUnrelatedOwners) {
+	const std::string owned = "def owner = OwningList<Object>::new; owner.append(item); ";
+	for (const char *cleanup : { ".clear();", "::delete;" }) {
+		SCOPED_TRACE(cleanup);
+		expectOwnershipError(owned + "def empty = OwningList<Object>::new; empty" + cleanup + " item::delete;", "Only the owning list", true);
+		EXPECT_NO_THROW(checkOwnership(owned + "other" + cleanup + " item::delete;"));
+	}
+}
+
 TEST (SemanticOwnership, CleanupDeletesDirectAndNestedEntriesInOrder) {
 	for (const char *s_cleanup : { "outer.clear()", "outer::delete" }) {
 		const std::string s_body = std::string("def inner = OwningList<Object>::new; def outer = OwningList<Object>::new; ") +

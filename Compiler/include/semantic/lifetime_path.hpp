@@ -96,13 +96,14 @@ struct Path {
 	std::map<Identity, std::vector<Identity>> entries;
 	Values                                    values;
 	bool                                      reachable = true;
+
+	[[nodiscard]] std::optional<std::size_t> knownListSize (Identity list) const;
 };
 
 using OptionalPath = std::optional<Path>;
 
 const ObjectFacts &object (Identity identity, const Path &path);
 bool               distinctAllocations (Identity left, Identity right, const Path &path);
-void               forgetOtherOrders (Identity list, Path &path);
 void               unknownEffect (Path &path, bool mayChangeOwnership = true);
 void               joinPaths (OptionalPath &paths, const Path &other, Identity &nextIdentity);
 bool               equivalentAtLoopHeader (const Path &left, const Path &right, const Path &entry);

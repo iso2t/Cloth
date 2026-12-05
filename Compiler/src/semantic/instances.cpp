@@ -296,7 +296,7 @@ void Analyzer::visitTypeMembers (const ResolvedType &type, const Substitutions &
 			if (iw_active && !typeParameters(sym_member)) checkOverload(sym_member, arguments, &iw_active->where);
 			if (sym_member.kind == SymbolKind::Field) {
 				DeclarationInfo di_field = specialize(declarations.at(&sym_member), arguments);
-				ResolvedType    rt_field = *di_field.value;
+				ResolvedType    rt_field = di_field.requireValueType();
 				if (iw_active) useType(rt_field, sym_member, sym_member.name.getSpan());
 				if (instance) {
 					instance->fields.emplace(&sym_member, rt_field);

@@ -67,9 +67,10 @@ bool distinctAllocations (const Identity left, const Identity right, const Path 
 	return left != right && object(left, path).allocation && object(right, path).allocation;
 }
 
-void forgetOtherOrders (const Identity list, Path &path) {
-	std::erase_if(path.entries,
-	              [&] (const decltype(path.entries)::value_type &entry) { return entry.first != list && !distinctAllocations(entry.first, list, path); });
+std::optional<std::size_t> Path::knownListSize (Identity list) const {
+	const auto order = entries.find(list);
+	if (order == entries.end()) return {};
+	return order->second.size();
 }
 
 void joinPaths (OptionalPath &paths, const Path &other, Identity &nextIdentity) {

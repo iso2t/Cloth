@@ -7,10 +7,10 @@
 #include <cstddef>
 #include <format>
 #include <functional>
-#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -20,8 +20,6 @@
 #include <ast/decl/struct_declaration.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
-#include <ast/expr/struct_expressions.hpp>
-#include <ast/stmt/statements.hpp>
 #include <ast/type/type_parameters.hpp>
 #include <ast/type/type_reference.hpp>
 #include <diagnostics.hpp>
@@ -107,7 +105,7 @@ DeclarationInfo Analyzer::widthSignature (const Symbol &symbol, const Substituti
 	if (!cs_method.returnTypes.empty()) {
 		di_signature.returns = { checkedType(cs_method.returnTypes.front(), symbol, arguments, false, width) };
 	} else if (symbol.name.getOperator() == OPointerRight) {
-		di_signature.returns = { *di_signature.value };
+		di_signature.returns = { di_signature.requireValueType() };
 	} else if (di_signature.inferResult) {
 		const InstanceKey ik_key{
 			.declaration = &symbol, .receiver = substitute(ownerType(*di_signature.owner), arguments), .arguments = {}, .operatorWidth = width
@@ -182,7 +180,7 @@ void Analyzer::resolveOperator (const Symbol &operation) {
 			     (tr_selector.getName().getLexeme() != toString(KInteger) && tr_selector.getName().getLexeme() != toString(KFloat))))
 				invalid("requires a scalar signed integer or floating-point type for a captured width");
 			di_signature.value = type(tr_selector, operation);
-			if (*di_signature.value == ResolvedType(KVoid)) invalid("requires a value type as its selector");
+			if (di_signature.requireValueType() == ResolvedType(KVoid)) invalid("requires a value type as its selector");
 		}
 	} else if (b_update || b_index || o_op == OForeach) {
 		const std::size_t st_required = o_op == OIndexWrite ? 2 : (o_op == OPlusPlus || o_op == OMinusMinus || o_op == OForeach) ? 0 : 1;
@@ -273,7 +271,7 @@ bool Analyzer::fieldEqualityMayCall (const ResolvedType &type, const Token &oper
 		for (const StructFieldDeclaration &field : asStruct(owner.declaration)->fields) {
 			const auto         &members  = owner.declaration->members.at(field.name.getNameKey());
 			const Symbol       &symbol   = *std::ranges::find(members, SymbolKind::Field, &Symbol::kind);
-			const ResolvedType &declared = *declarations.at(&symbol).value;
+			const ResolvedType &declared = declarations.at(&symbol).requireValueType();
 			ResolvedType        leaf     = substitute(declared, arguments);
 			leaf.suffixes.clear();
 			if (leaf.functionArity)
@@ -290,60 +288,6 @@ bool Analyzer::fieldEqualityMayCall (const ResolvedType &type, const Token &oper
 		}
 	}
 	return mayCall;
-}
-
-namespace {
-std::shared_ptr<const MethodDeclaration> makeStructEquality (const StructDeclaration &structure) {
-	const TokenSpan span = structure.name.getSpan();
-	const Token     peer("$peer", TokenType::Identifier, span), equal("==", OEqual, span), keyword("operator", TokenType::Keyword, span);
-	BlockBody       body{ .span = structure.span };
-	for (const StructFieldDeclaration &field : structure.fields) {
-		const TokenSpan at = field.name.getSpan();
-		auto left       = std::make_shared<FieldAccessExpression>(std::make_shared<NameExpression>(Token("self", TokenType::Keyword, at)), field.name);
-		auto right      = std::make_shared<FieldAccessExpression>(std::make_shared<NameExpression>(peer), field.name);
-		auto comparison = std::make_shared<BinaryExpression>(std::move(left), Token("==", OEqual, at), std::move(right));
-		auto mismatch   = std::make_shared<UnaryExpression>(Token("!", ONot, at), std::move(comparison));
-		auto stop       = std::make_shared<ReturnStatement>(Token("return", TokenType::Keyword, at), std::make_shared<BooleanLiteral>(false, at));
-		std::vector<ConditionalBranch> branches{ { std::move(mismatch), { std::move(stop) }, at } };
-		body.statements.push_back(std::make_shared<ExpressionStatement>(
-		        std::make_shared<IfExpression>(Token("if", TokenType::Keyword, at), std::move(branches), std::nullopt, at, std::nullopt)));
-	}
-	body.statements.push_back(std::make_shared<ReturnStatement>(Token("return", TokenType::Keyword, span), std::make_shared<BooleanLiteral>(true, span)));
-	return std::make_shared<MethodDeclaration>(keyword, equal, std::vector<TypeReference>{},
-	                                           std::vector<ParameterDeclaration>{ { TypeReference(structure.name), peer, span } },
-	                                           FunctionBody{ std::move(body) }, Token("pub", TokenType::Keyword, span),
-	                                           OperatorMember{ .selector = {}, .rightReceiver = false, .provider = false });
-}
-}
-
-OperatorSelection Analyzer::derivedEquality (const ResolvedType &type, const Symbol &context, const TokenSpan &where) {
-	const Symbol &owner = *type.declaration;
-	auto          found = program.structEqualities.find(&owner);
-	if (found == program.structEqualities.end()) {
-		auto   method = makeStructEquality(*asStruct(&owner));
-		Symbol symbol{ SymbolKind::Operator, Visibility::Public, method->name, static_cast<const CallableSignature *>(method.get()), {} };
-		found                    = program.structEqualities.emplace(&owner, DerivedStructEquality{ std::move(method), std::move(symbol) }).first;
-		const Symbol &comparison = found->second.symbol;
-		auto         &signature  = declarations
-		                          .emplace(&comparison, DeclarationInfo{ .file       = declarations.at(&owner).file,
-		                                                                 .owner      = &owner,
-		                                                                 .parameters = { ownerType(owner) },
-		                                                                 .returns    = { ResolvedType(KBoolean) } })
-		                          .first->second;
-		// Bind the open body even when the first use is in a closed specialization.
-		const InstanceWork *previous = std::exchange(iw_active, nullptr);
-		try {
-			BodyChecker checker(*this, comparison, program, {}, signature);
-			checker.resolveDeclarationNames();
-			BodyChecker(*this, comparison, program, {}, signature).check();
-		} catch (...) {
-			iw_active = previous;
-			throw;
-		}
-		iw_active = previous;
-	}
-	const Symbol &comparison = found->second.symbol;
-	return { &comparison, useCallable(comparison, argumentsOf(type), context, where) };
 }
 
 bool Analyzer::satisfiesEqualityBound (ResolvedType type, const Token &operation, const Symbol &context) const {
@@ -392,7 +336,7 @@ std::optional<Candidate> BodyChecker::selectContext (const Token &op, const Reso
 		const OperatorMember &om_form = operatorForm(*c_context.symbol);
 		if (!om_form.selector) continue;
 		const DeclarationInfo &di_signature = analyzer.declarations.at(c_context.symbol);
-		ResolvedType           rt_selector  = analyzer.substitute(*di_signature.value, c_context.arguments);
+		ResolvedType           rt_selector  = analyzer.substitute(di_signature.requireValueType(), c_context.arguments);
 		const bool             b_width      = om_form.selector->capturesWidth();
 		if (b_width) rt_selector.width = peer.width;
 		if (typeTarget ? rt_selector != peer : !analyzer.accepts(rt_selector, peer)) continue;
@@ -609,7 +553,7 @@ ExpressionInfo BodyChecker::equality (const BinaryExpression &node, const Resolv
 		invalidateShared();
 	};
 	const auto derive = [&] (const ResolvedType &type) -> std::optional<OperatorSelection> {
-		const Token equal("==", OEqual, node.op.getSpan());
+		const Token equal(std::string(toString(OEqual)), OEqual, node.op.getSpan());
 		if (analyzer.fieldEqualityMayCall(type, equal)) markNestedCall();
 		if (record) return analyzer.derivedEquality(type, context, node.getSpan());
 		return {};

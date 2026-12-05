@@ -767,7 +767,7 @@ void Analyzer::checkPublicSurface (const Symbol &symbol, const Symbol *exporting
 		written(sd_state.payloadType);
 		if (const auto *ts_state = dynamic_cast<const TopLevelStateDeclaration *>(&sd_state)) written(ts_state->host);
 	} else if (symbol.kind == SymbolKind::StateAttachment) {
-		expose(*di_info.value, nullptr, symbol.name.getSpan());
+		expose(di_info.requireValueType(), nullptr, symbol.name.getSpan());
 	}
 	if (const TypeParameterList *tpl_parameters = typeParameters(symbol)) {
 		for (const TypeParameterDeclaration &tp_param : tpl_parameters->parameters) {
@@ -789,7 +789,7 @@ void Analyzer::checkDeclarations () {
 		if (state && declarations.at(state).file == declarations.at(program.numberInterface).file &&
 		    declarations.at(state).parents == ResultTypes{ ownerType(*program.numberInterface) }) {
 			// Numeric boxes provide this payload using the native NumberBounds layout.
-			const ResolvedType      &payload = *declarations.at(state).value;
+			const ResolvedType      &payload = declarations.at(state).requireValueType();
 			const StructDeclaration *bounds  = asStruct(payload.declaration);
 			ResultTypes              fields;
 			if (bounds && payload.suffixes.empty() && !bounds->typeParameters)
@@ -813,7 +813,7 @@ void Analyzer::checkDeclarations () {
 			if (!accepts(state.parents.front(), ownerType(*info.owner))) {
 				fail(Code::InvalidStateAttachment, sym->name.getSpan(), "State is declared for a different host", &info.attachedState->name);
 			}
-			info.value = state.value;
+			info.value = state.requireValueType();
 			m_stateHosts[info.attachedState].push_back(ownerType(*info.owner));
 		}
 	}

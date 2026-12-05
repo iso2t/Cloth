@@ -5,12 +5,10 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
 #include <ranges>
-#include <set>
 #include <string>
 #include <utility>
 #include <variant>
@@ -36,6 +34,7 @@
 #include <semantic/analyzer.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
+#include <semantic/lifetime_checker.hpp>
 #include <semantic/lifetime_path.hpp>
 #include <semantic/resolved_type.hpp>
 #include <semantic/symbol_table.hpp>
@@ -43,140 +42,6 @@
 
 namespace cloth::semantic {
 namespace lifetime {
-namespace {
-
-struct Branches {
-	OptionalPath yes, no;
-};
-
-struct LoopPaths {
-	OptionalPath breaks, continues;
-};
-
-struct StorageOwner {
-	const Expression *receiver = nullptr;
-	bool              implicit = false;
-};
-
-enum class ListOperation { Append, Get, Remove, Clear, Size, Foreach };
-
-struct OwningListMethods {
-	const Symbol                           *owner;
-	std::map<const Symbol *, ListOperation> operations;
-
-	std::optional<ListOperation> lookup (const Symbol *method) const {
-		const auto it_method = operations.find(method);
-		return it_method == operations.end() ? std::nullopt : std::optional{ it_method->second };
-	}
-};
-
-OwningListMethods owningListMethods (const Analyzer &analyzer, const Symbol *owner) {
-	OwningListMethods olm_list{ .owner = owner, .operations = {} };
-	if (!owner) return olm_list;
-	const ResultTypes v_element = analyzer.ownerType(*owner).arguments();
-	const ResultTypes v_index{ ResolvedType(KUsize) };
-	if (v_element.size() != 1) return olm_list;
-	for (const std::vector<Symbol> &v_group : owner->members | std::views::values) {
-		for (const Symbol &sym_member : v_group) {
-			if ((sym_member.kind != SymbolKind::Method && sym_member.kind != SymbolKind::Operator) || typeParameters(sym_member) ||
-			    std::ranges::any_of(callable(sym_member)->parameters, &ParameterDeclaration::isOptional))
-				continue;
-			const DeclarationInfo &di_member = analyzer.declarations.at(&sym_member);
-			const bool             b_read    = di_member.parameters == v_index && di_member.returns == v_element;
-			if (sym_member.kind == SymbolKind::Operator) {
-				if (sym_member.name.getOperator() == OIndexRead && b_read) olm_list.operations.emplace(&sym_member, ListOperation::Get);
-				if (sym_member.name.getOperator() == OForeach && di_member.parameters.empty() && di_member.returns.size() == 1 &&
-				    di_member.returns.front().arguments() == v_element)
-					olm_list.operations.emplace(&sym_member, ListOperation::Foreach);
-				continue;
-			}
-			const std::string                 &s_name       = sym_member.name.getNameKey();
-			const std::optional<ArrayMutation> opt_mutation = arrayMutationNamed(s_name);
-			if (s_name == "get" && b_read)
-				olm_list.operations.emplace(&sym_member, ListOperation::Get);
-			else if (s_name == provider::S_SIZE && di_member.parameters.empty() && di_member.returns == v_index)
-				olm_list.operations.emplace(&sym_member, ListOperation::Size);
-			else if (opt_mutation == ArrayMutation::Append && di_member.parameters == v_element && di_member.returns.empty())
-				olm_list.operations.emplace(&sym_member, ListOperation::Append);
-			else if (opt_mutation == ArrayMutation::RemoveAt && b_read)
-				olm_list.operations.emplace(&sym_member, ListOperation::Remove);
-			else if (opt_mutation == ArrayMutation::Clear && di_member.parameters.empty() && di_member.returns.empty())
-				olm_list.operations.emplace(&sym_member, ListOperation::Clear);
-		}
-	}
-	return olm_list;
-}
-
-void ownershipError (const std::string &message, const Expression &operation, const Expression *acquiredAt) {
-	std::vector<cde::SourceLabel> v_labels{ { .span = operation.getSpan(), .text = "invalid ownership operation" } };
-	if (acquiredAt) v_labels.push_back({ .span = acquiredAt->getSpan(), .text = "ownership acquired here" });
-	throw cde::ClothDiagnostic(Code::InvalidCollectionOwnership, message, std::move(v_labels));
-}
-
-class LifetimeChecker {
-    public:
-	LifetimeChecker (Analyzer &analyzer, const Analyzer::LifetimeBody &body, const OwningListMethods &owningList) :
-	        a_analyzer(analyzer),
-	        lb_job(body),
-	        bf_facts(*body.facts),
-	        olm_list(owningList) {
-	}
-
-	void check ();
-
-    private:
-	Analyzer                                 &a_analyzer;
-	const Analyzer::LifetimeBody             &lb_job;
-	BodyFacts                                &bf_facts;
-	const OwningListMethods                  &olm_list;
-	std::map<const LoopTarget *, LoopPaths>   m_jumps;
-	std::map<const GuardedReceiver *, Handle> m_guarded;
-	// Only enclosing writes observe projected class receivers. Capture them before evaluating the RHS.
-	std::map<const Expression *, Handle> m_observed;
-	Identity                             id_next   = 1;
-	bool                                 b_emit    = true;
-	OptionalPath                        *p_returns = nullptr;
-
-	Handle fresh (const ResolvedType &type);
-	Values typedValues (const ExpressionInfo &info);
-
-	void join (OptionalPath &paths, const Path &other) {
-		joinPaths(paths, other, id_next);
-	}
-
-	void                              access (const Handle &handle, const Path &path, const TokenSpan &span, bool permit, bool &runtime) const;
-	[[nodiscard]] const TypeDispatch *table (const ResolvedType &type) const;
-	void                              changeState (Path &path, Handle handle, const Symbol &selection, const ResolvedType &host, bool leave = false) const;
-	void       selectState (const ExpressionInfo &call, Handle receiver, bool self, const Token &name, Path &path, ReceiverChecks &checks);
-	void       defaults (const ExpressionInfo &call, Path &path) const;
-	Handle     scalar (const Expression &node, Path &path);
-	Handle     projectedOperand (const Expression &source, const std::optional<OperatorSelection> &projection, Path &path, bool &runtime);
-	Values     expression (const Expression &node, Path &path);
-	Values     conditional (const IfExpression &node, Path &path);
-	Values     guardedAccess (const GuardedAccessExpression &node, Path &path);
-	void       binary (const BinaryExpression &node, const ExpressionInfo &info, Path &path, ReceiverChecks &checks);
-	Branches   condition (const Expression &node, Path &path);
-	void       statements (const std::vector<StatementPtr> &body, Path &path);
-	void       statement (const Statement &node, Path &path);
-	void       loop (const LoopStatement &node, Path &path);
-	FieldOwner arguments (const CallSite &call, Path &path, bool *formatCheck = nullptr, const ExpressionInfo *contract = nullptr);
-	void       formatText (const Expression &operand, Path &path, bool &runtime);
-	std::optional<std::uint64_t> constantIndex (const Expression &index) const;
-	void                         append (Identity list, Handle item, const CallSite &call, Path &path) const;
-	Handle                       readOwned (Identity list, std::optional<std::uint64_t> index, const ResolvedType &type, Path &path);
-	Handle                       remove (Identity list, std::optional<std::uint64_t> index, Path &path) const;
-	bool                         mayRunDestructor (const Symbol *allocation) const;
-	void                         destroyOwned (Identity list, const Token &site, Path &path) const;
-	void                         store (const Token &name, Handle handle, Path &path, bool bindReference = false);
-	void                         accessField (FieldOwner field, const Path &path, const TokenSpan &span) const;
-	Values                       runDeferred (const FunctionBlockExpression &block, Path &path);
-	void                         checkDeferred (const FunctionBlockExpression &block, Path path);
-	[[nodiscard]] const Token   *binding (const Token &name) const;
-	[[nodiscard]] StorageOwner   storageOwner (const Expression &target) const;
-	void   write (const Statement &node, const Expression &target, const ExpressionPtr &value, const ExpressionPtr &compound, Path &path);
-	Values call (const CallSite &node, const ExpressionInfo &info, Path &path, ReceiverChecks &checks, FieldOwner &resultOwner);
-};
-
 Handle LifetimeChecker::fresh (const ResolvedType &type) {
 	const bool b_optional  = type.nullable();
 	const bool b_reference = a_analyzer.referenceType(b_optional ? type.element() : type);
@@ -379,119 +244,6 @@ void LifetimeChecker::formatText (const Expression &operand, Path &path, bool &r
 		unknownEffect(path);
 }
 
-std::optional<std::uint64_t> LifetimeChecker::constantIndex (const Expression &index) const {
-	const IntegerConstant *ic_value = std::get_if<IntegerConstant>(&bf_facts.expressions.at(&index).numericConstant);
-	if (!ic_value || ic_value->negative || ic_value->magnitude.empty() || ic_value->magnitude.size() > 2) return {};
-	std::uint64_t u64_index = ic_value->magnitude.front();
-	if (ic_value->magnitude.size() == 2) u64_index |= static_cast<std::uint64_t>(ic_value->magnitude[1]) << 32;
-	return u64_index;
-}
-
-void LifetimeChecker::append (Identity list, Handle item, const CallSite &call, Path &path) const {
-	// The acquire intrinsic checks the argument at runtime when its liveness is unknown.
-	bool b_runtime = false;
-	access(item, path, call.suppliedArguments.front().getSpan(), false, b_runtime);
-	if (item.identity) {
-		const std::optional<Ownership> &owner = object(item.identity, path).ownership;
-		if (owner) {
-			if (b_emit) ownershipError("This object already belongs to an owning list", call, owner->acquiredAt);
-			return;
-		}
-		for (Identity ancestor = list; ancestor;) {
-			if (ancestor == item.identity) {
-				const std::optional<Ownership> &parent = object(list, path).ownership;
-				if (b_emit) ownershipError("This insertion would create an ownership cycle", call, parent ? parent->acquiredAt : nullptr);
-				return;
-			}
-			const std::optional<Ownership> &parent = object(ancestor, path).ownership;
-			ancestor                               = parent ? parent->list : 0;
-		}
-		path.objects[item.identity].ownership = Ownership{ .list = list, .acquiredAt = &call };
-	}
-	forgetOtherOrders(list, path);
-	const auto it_order = path.entries.find(list);
-	if (it_order == path.entries.end()) return;
-	if (item.identity)
-		it_order->second.push_back(item.identity);
-	else
-		path.entries.erase(it_order);
-}
-
-Handle LifetimeChecker::readOwned (Identity list, std::optional<std::uint64_t> index, const ResolvedType &type, Path &path) {
-	const auto it_order = path.entries.find(list);
-	if (it_order != path.entries.end()) {
-		const std::vector<Identity> &order = it_order->second;
-		if (order.empty() || (index && *index >= order.size())) return {};
-		if (index) return { .identity = order[*index], .presence = Presence::Present };
-	}
-	const Handle h_read = fresh(type);
-	if (h_read.identity) path.objects[h_read.identity].ownership = Ownership{ .list = list, .acquiredAt = nullptr };
-	return h_read;
-}
-
-Handle LifetimeChecker::remove (Identity list, std::optional<std::uint64_t> index, Path &path) const {
-	forgetOtherOrders(list, path);
-	const auto         it_order   = path.entries.find(list);
-	Identity           id_removed = 0;
-	std::set<Identity> s_remaining;
-	if (it_order != path.entries.end() && index && *index < it_order->second.size()) {
-		id_removed = it_order->second[*index];
-		it_order->second.erase(it_order->second.begin() + *index);
-		s_remaining.insert(it_order->second.begin(), it_order->second.end());
-	}
-	// A read through a dynamic index or a joined alias may name the released entry.
-	for (std::map<Identity, ObjectFacts>::value_type &entry : path.objects) {
-		std::optional<Ownership> &owner = entry.second.ownership;
-		if (!owner || distinctAllocations(owner->list, list, path)) continue;
-		if (id_removed && (distinctAllocations(entry.first, id_removed, path) || s_remaining.contains(entry.first))) continue;
-		owner.reset();
-	}
-	if (!id_removed) path.entries.erase(list);
-	return id_removed ? Handle{ .identity = id_removed, .presence = Presence::Present } : Handle{};
-}
-
-bool LifetimeChecker::mayRunDestructor (const Symbol *allocation) const {
-	if (!allocation) return true;
-	while (allocation && allocation != &objectRoot()) {
-		for (const std::vector<Symbol> &group : allocation->members | std::views::values)
-			if (std::ranges::any_of(group, [] (const Symbol &symbol) { return symbol.kind == SymbolKind::Destructor; })) return true;
-		const ResultTypes &parents = a_analyzer.declarations.at(allocation).parents;
-		const auto         it_base = std::ranges::find_if(parents, [] (const ResolvedType &parent) { return asClass(parent.declaration); });
-		allocation                 = it_base == parents.end() ? nullptr : it_base->declaration;
-	}
-	return false;
-}
-
-void LifetimeChecker::destroyOwned (Identity list, const Token &site, Path &path) const {
-	if (!list || !olm_list.owner) return;
-	std::map<Identity, std::vector<Identity>> m_children;
-	for (const std::map<Identity, ObjectFacts>::value_type &entry : path.objects)
-		if (entry.second.ownership) m_children[entry.second.ownership->list].push_back(entry.first);
-	if (!m_children.contains(list)) return;
-	std::vector<Identity> v_pending{ list };
-	while (!v_pending.empty()) {
-		const Identity id_nextChild = v_pending.back();
-		v_pending.pop_back();
-		const auto    it_children   = m_children.find(id_nextChild);
-		const auto    it_order      = path.entries.find(id_nextChild);
-		const Symbol *sym_allocated = object(id_nextChild, path).allocation;
-		if (it_children == m_children.end() && it_order == path.entries.end() && sym_allocated != olm_list.owner) {
-			if (mayRunDestructor(sym_allocated)) break;
-			continue;
-		}
-		// Cleanup detaches all direct children before the first user destructor can run.
-		if (it_children != m_children.end()) {
-			for (Identity const child : it_children->second) {
-				ObjectFacts &of_child = path.objects[child];
-				of_child.lifetime     = Lifetime::Dead;
-				of_child.deletions.insert(&site);
-			}
-		}
-		if (it_order == path.entries.end()) break;
-		v_pending.insert(v_pending.end(), it_order->second.rbegin(), it_order->second.rend());
-	}
-}
-
 Values LifetimeChecker::call (const CallSite &node, const ExpressionInfo &info, Path &path, ReceiverChecks &checks, FieldOwner &resultOwner) {
 	const auto        *mc_method  = dynamic_cast<const MemberCallExpression *>(&node);
 	const auto        *sc_state   = dynamic_cast<const StateCallExpression *>(&node);
@@ -523,37 +275,12 @@ Values LifetimeChecker::call (const CallSite &node, const ExpressionInfo &info, 
 		access(storedOwner, path, ts_receiver, arrayOwner.implicit || (arrayOwner.receiver && bf_facts.isDirectReceiver(*arrayOwner.receiver)),
 		       checks.atAccess);
 	if (sc_state) selectState(info, h_receiver, b_self, node.name, path, checks);
+	if (opt_operation) return listCall(*opt_operation, h_receiver.identity, h_argument, node, info, path);
 	const bool b_preservesNew = cc_new && info.symbol && !info.types.empty() && a_analyzer.preservesNewReceiver(info.types.front(), *info.symbol);
 	const bool b_simpleNew    = b_preservesNew && info.omittedParameters.empty() &&
 	                         (a_analyzer.declarations.at(info.types.front().declaration).primaryConstructor == info.symbol ||
 	                          (info.instance ? info.instance->signature : a_analyzer.declarations.at(info.symbol)).delegationPreservesOwnership);
-	if (opt_operation) {
-		const Identity list = h_receiver.identity;
-		switch (*opt_operation) {
-		case ListOperation::Append:
-			append(list, h_argument, node, path);
-			break;
-		case ListOperation::Get:
-			return { readOwned(list, constantIndex(*node.suppliedArguments.front().expression), info.types.front(), path) };
-		case ListOperation::Remove: {
-			const Handle h_removed = remove(list, constantIndex(*node.suppliedArguments.front().expression), path);
-			if (h_removed.identity) return { h_removed };
-			break;
-		}
-		case ListOperation::Clear:
-			if (!path.entries.contains(list) || !path.entries.at(list).empty()) {
-				destroyOwned(list, node.name, path);
-				unknownEffect(path);
-			}
-			if (list) path.entries[list].clear();
-			break;
-		case ListOperation::Size:
-		case ListOperation::Foreach:
-			break;
-		}
-	} else if (!b_simpleNew && (info.argumentContract || info.callsLocal)) {
-		unknownEffect(path);
-	}
+	if (!b_simpleNew && (info.argumentContract || info.callsLocal)) unknownEffect(path);
 	Values v_result = typedValues(info);
 	if (cc_new && !v_result.empty() && v_result.front().identity) {
 		const ResolvedType &rt_host                        = info.types.front();
@@ -572,7 +299,7 @@ Values LifetimeChecker::call (const CallSite &node, const ExpressionInfo &info, 
 	return v_result;
 }
 
-Branches LifetimeChecker::condition (const Expression &node, Path &path) {
+LifetimeChecker::Branches LifetimeChecker::condition (const Expression &node, Path &path) {
 	if (!path.reachable) return {};
 	const auto it_info = bf_facts.expressions.find(&node);
 	if (const auto *ue_not = dynamic_cast<const UnaryExpression *>(&node);
@@ -798,23 +525,7 @@ Values LifetimeChecker::expression (const Expression &node, Path &path) {
 	} else if (const auto *cd_delete = dynamic_cast<const ClassDeletionExpression *>(&node)) {
 		const Handle h_value = scalar(*cd_delete->receiver, path);
 		access(h_value, path, node.getSpan(), false, rc_checks.atAccess);
-		if (path.reachable && h_value.presence != Presence::Absent) {
-			const ObjectFacts &of_value             = object(h_value.identity, path);
-			const bool         b_list               = olm_list.owner && of_value.allocation == olm_list.owner;
-			const bool         b_mayChangeOwnership = olm_list.owner &&
-			                                  (b_list ? !path.entries.contains(h_value.identity) || !path.entries.at(h_value.identity).empty() :
-			                                            mayRunDestructor(of_value.allocation));
-			if (h_value.identity && h_value.presence == Presence::Present) {
-				if (b_emit && of_value.ownership)
-					ownershipError("Only the owning list can delete this object", node, of_value.ownership->acquiredAt);
-				destroyOwned(h_value.identity, cd_delete->keyword, path);
-				ObjectFacts &of_deleted = path.objects[h_value.identity];
-				of_deleted.lifetime     = Lifetime::Dead;
-				of_deleted.deletions.insert(&cd_delete->keyword);
-			}
-			unknownEffect(path, b_mayChangeOwnership);
-			path.entries.erase(h_value.identity);
-		}
+		deleteObject(h_value, *cd_delete, path);
 	} else if (const auto *cs_call = dynamic_cast<const CallSite *>(&node)) {
 		v_result = call(*cs_call, ei_info, path, rc_checks, field);
 	} else if (const auto *gr_value = dynamic_cast<const GuardedReceiver *>(&node)) {
@@ -944,7 +655,7 @@ Values LifetimeChecker::expression (const Expression &node, Path &path) {
 	return v_result;
 }
 
-StorageOwner LifetimeChecker::storageOwner (const Expression &target) const {
+LifetimeChecker::StorageOwner LifetimeChecker::storageOwner (const Expression &target) const {
 	const auto    it_target    = bf_facts.expressions.find(&target);
 	const Symbol *sym_field    = it_target == bf_facts.expressions.end() ? nullptr : it_target->second.symbol;
 	const bool    b_classField = sym_field && sym_field->kind == SymbolKind::Field && asClass(a_analyzer.declarations.at(sym_field).owner);
@@ -1167,18 +878,17 @@ void LifetimeChecker::loop (const LoopStatement &node, Path &path) {
 	if (fs_for) {
 		const Expression &source = fs_for->source.getExpression();
 		const Handle      handle = scalar(source, path);
-		const auto        plan   = bf_facts.iterations.find(fs_for);
-		if (plan != bf_facts.iterations.end() && plan->second.snapshot) {
-			bool runtime = false;
+		const auto        found  = bf_facts.iterations.find(fs_for);
+		Iteration        *plan   = found == bf_facts.iterations.end() ? nullptr : &found->second;
+		if (plan && plan->snapshot) {
+			ExpressionInfo &snapshot = *plan->snapshot;
+			bool            runtime  = false;
 			access(handle, path, source.getSpan(), bf_facts.isDirectReceiver(source), runtime);
-			if (b_emit) plan->second.snapshot->receiverChecks.atAccess |= runtime;
-			if (path.reachable && olm_list.lookup(plan->second.snapshot->symbol) == ListOperation::Foreach) {
-				const auto it_order = path.entries.find(handle.identity);
-				if (it_order != path.entries.end()) {
-					opt_count = it_order->second.size();
-					if (!*opt_count) return;
-				}
-				opt_first = readOwned(handle.identity, 0, plan->second.element, path);
+			if (b_emit) snapshot.receiverChecks.atAccess |= runtime;
+			if (path.reachable && olm_list.lookup(snapshot.symbol) == ListOperation::Foreach) {
+				opt_count = path.knownListSize(handle.identity);
+				if (opt_count == 0) return;
+				opt_first = readOwned(handle.identity, 0, plan->element, path);
 			} else
 				unknownEffect(path);
 		}
@@ -1318,8 +1028,6 @@ void LifetimeChecker::check () {
 
 }
 
-}
-
 void Analyzer::recordLifetimeBody (LifetimeBody body, bool initializationMayCall) {
 	if (initializationMayCall && body.host) m_initializationEffects[*body.host].insert(body.context);
 	v_lifetimeBodies.push_back(std::move(body));
@@ -1342,7 +1050,7 @@ bool Analyzer::preservesNewReceiver (const ResolvedType &host, const Symbol &con
 
 void Analyzer::checkLifetimes () {
 	// Overloads, generic bodies, state tables, and declaration-site defaults are all available here.
-	const lifetime::OwningListMethods olm_list = lifetime::owningListMethods(*this, sym_owningList);
+	const lifetime::OwningListMethods olm_list(*this, sym_owningList);
 	for (const LifetimeBody &lb_body : v_lifetimeBodies) {
 		rt_activeAttachment = lb_body.state && !declarations.at(lb_body.state).owner && lb_body.host ? &*lb_body.host : nullptr;
 		lifetime::LifetimeChecker(*this, lb_body, olm_list).check();

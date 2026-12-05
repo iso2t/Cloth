@@ -278,7 +278,7 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 		return self;
 	}
 	if (spelling == toString(KState) && owner && owner->kind == SymbolKind::State) {
-		const ResolvedType rt_payload = analyzer.substitute(*analyzer.declarations.at(owner).value, m_arguments);
+		const ResolvedType rt_payload = analyzer.substitute(analyzer.declarations.at(owner).requireValueType(), m_arguments);
 		if (rt_payload == ResolvedType(KVoid)) fail(Code::UnknownName, token.getSpan(), "This state has no payload to read", &owner->name);
 		remember(token, owner->name);
 		return value(readType({ .root = &owner->name }, rt_payload), owner);
@@ -291,8 +291,8 @@ ExpressionInfo BodyChecker::name (const Token &token, NameUse use) {
 			analyzer.requireAccess(*field.symbol, context, token.getSpan());
 			checkFieldRead(*field.symbol, token);
 			remember(token, field.symbol->name);
-			ExpressionInfo ei_field = value(analyzer.substitute(*analyzer.declarations.at(field.symbol).value, field.arguments), field.symbol,
-			                                ReceiverFieldPath::Stored);
+			ExpressionInfo ei_field = value(analyzer.substitute(analyzer.declarations.at(field.symbol).requireValueType(), field.arguments),
+			                                field.symbol, ReceiverFieldPath::Stored);
 			fieldStorage(ei_field, nullptr, true);
 			narrowRead(ei_field, { .root = &context.name, .path = { field.symbol } });
 			return ei_field;
@@ -426,7 +426,8 @@ ExpressionInfo BodyChecker::field (const FieldAccessExpression &node) {
 		rfp_path = ReceiverFieldPath::Indirect;
 	}
 	remember(node.name, member.symbol->name);
-	ExpressionInfo ei_field = value(analyzer.substitute(*analyzer.declarations.at(member.symbol).value, member.arguments), member.symbol, rfp_path);
+	ExpressionInfo ei_field =
+	        value(analyzer.substitute(analyzer.declarations.at(member.symbol).requireValueType(), member.arguments), member.symbol, rfp_path);
 	ei_field.fallsThrough   = r_receiver.fallsThrough;
 	fieldStorage(ei_field, r_receiver.storage ? &*r_receiver.storage : nullptr);
 	if (const std::optional<TypedPlace> tp_place = locate(node)) narrowRead(ei_field, tp_place->place);

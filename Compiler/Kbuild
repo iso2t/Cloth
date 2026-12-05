@@ -39,6 +39,7 @@ obj-y := cloth.o \
          semantic/collections.o \
          semantic/values.o \
          semantic/checked_program.o \
+         semantic/derived_equality.o \
          semantic/dispatch.o \
          semantic/expressions.o \
          semantic/flow.o \
@@ -47,6 +48,7 @@ obj-y := cloth.o \
          semantic/imports.o \
          semantic/instances.o \
          semantic/lifetime.o \
+         semantic/lifetime_ownership.o \
          semantic/lifetime_path.o \
          semantic/loop_writes.o \
          semantic/member_lookup.o \

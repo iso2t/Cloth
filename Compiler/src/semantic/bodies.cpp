@@ -580,7 +580,7 @@ void BodyChecker::typeBody () {
 	} else if (context.kind == SymbolKind::Field) {
 		if (const auto *const field = std::get_if<const ClassFieldDeclaration *>(&context.declaration)) {
 			rp_receiverPhase = ReceiverPhase::FieldInitializer;
-			expect(*(*field)->initializer, *info.value);
+			expect(*(*field)->initializer, info.requireValueType());
 		} else if (const auto *const fieldDecl = std::get_if<const EnumFieldDeclaration *>(&context.declaration);
 		           fieldDecl && (*fieldDecl)->defaultValue) {
 			enumValue(**fieldDecl, *(*fieldDecl)->defaultValue, nullptr);
@@ -600,7 +600,7 @@ void BodyChecker::typeBody () {
 			if (record) bf_facts.enumPayloads[&context].push_back((i < ec.values.size() ? ec.values[i] : ed->fields[i].defaultValue).get());
 		}
 	} else if (const StateSelectionDeclaration *ss_state = stateSelection(context); ss_state && ss_state->initial) {
-		statePayload(ss_state->initial->payload, *info.value, ss_state->initial->span, context.name);
+		statePayload(ss_state->initial->payload, info.requireValueType(), ss_state->initial->span, context.name);
 	}
 }
 

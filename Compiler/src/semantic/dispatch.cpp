@@ -214,7 +214,9 @@ const TypeDispatch &Analyzer::dispatchFor (const ResolvedType &receiver) const {
 	if (asClass(receiver.declaration)) buildStates(receiver, td_table);
 	if (program.isNumber(receiver) && program.numberConstraintState) {
 		const Symbol &state = *program.numberConstraintState;
-		td_table.states.emplace(state.name.getNameKey(), StateSelection{ &state, &state, receiver, *declarations.at(&state).value });
+		td_table.states.emplace(
+		        state.name.getNameKey(),
+		        StateSelection{ .selection = &state, .definition = &state, .owner = receiver, .payload = declarations.at(&state).requireValueType() });
 		for (const auto &group : state.members | std::views::values)
 			for (const Symbol &member : group)
 				if (member.kind == SymbolKind::Method) {
@@ -439,7 +441,7 @@ void Analyzer::buildStates (const ResolvedType &receiver, TypeDispatch &table) c
 		const Symbol          &sym_selection = *std::ranges::find(sym_host.members.at(ss_state->getName().getNameKey()), sk_kind, &Symbol::kind);
 		const DeclarationInfo &di_info       = declarations.at(&sym_selection);
 		const Symbol          &sym_definition                     = di_info.attachedState ? *di_info.attachedState : sym_selection;
-		const ResolvedType     rt_payload                         = substitute(*di_info.value, argumentsOf(receiver));
+		const ResolvedType     rt_payload                         = substitute(di_info.requireValueType(), argumentsOf(receiver));
 		const std::pair<StateSelections::iterator, bool> it_state = table.states.emplace(
 		        sym_selection.name.getNameKey(),
 		        StateSelection{ .selection = &sym_selection, .definition = &sym_definition, .owner = receiver, .payload = rt_payload });

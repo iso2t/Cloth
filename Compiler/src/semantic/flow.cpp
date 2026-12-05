@@ -163,7 +163,7 @@ std::optional<BodyChecker::TypedPlace> BodyChecker::locate (const Expression &ex
 		if (!hasInstance()) return std::nullopt;
 		if (ne_name->name.getLexeme() == toString(KState) && owner && owner->kind == SymbolKind::State)
 			return TypedPlace{ .place = { .root = &owner->name },
-				           .type  = analyzer.substitute(*analyzer.declarations.at(owner).value, m_arguments) };
+				           .type  = analyzer.substitute(analyzer.declarations.at(owner).requireValueType(), m_arguments) };
 		tp_receiver = TypedPlace{ .place = { .root = &context.name }, .type = selfType() };
 		if (ne_name->name.getLexeme() == toString(KSelf)) return tp_receiver;
 		t_field = &ne_name->name;
@@ -186,7 +186,7 @@ std::optional<BodyChecker::TypedPlace> BodyChecker::locate (const Expression &ex
 	if (v_fields.empty()) return std::nullopt;
 	const Candidate &c_field = v_fields.front();
 	tp_receiver->place.path.emplace_back(c_field.symbol);
-	tp_receiver->type = analyzer.substitute(*analyzer.declarations.at(c_field.symbol).value, c_field.arguments);
+	tp_receiver->type = analyzer.substitute(analyzer.declarations.at(c_field.symbol).requireValueType(), c_field.arguments);
 	return tp_receiver;
 }
 

@@ -61,6 +61,11 @@ PointerBorrow AddressableStorage::addressBorrow (std::vector<StorageRegion> slot
 	return { .regions = std::move(slotRegions), .target = target };
 }
 
+const ResolvedType &DeclarationInfo::requireValueType () const {
+	if (!value) throw std::logic_error("Declaration has no resolved value type");
+	return *value;
+}
+
 std::optional<std::size_t> DeclarationInfo::borrowResultArgument (std::span<const std::size_t> parameterForArgument) const {
 	auto source = borrowResultSource;
 	while (source) {

@@ -50,13 +50,13 @@ std::optional<Iteration> Analyzer::snapshotLayout (const ResolvedType &type) con
 	const StructDeclaration *sd_snapshot = asStruct(owner);
 	if (!sd_snapshot || sd_snapshot->fields.size() != 1 || sd_snapshot->fields.front().name.getNameKey() != "slots") return {};
 	const Candidate    c_slots = members(type, sd_snapshot->fields.front().name.getNameKey(), SymbolKind::Field).front();
-	const ResolvedType array   = substitute(*declarations.at(c_slots.symbol).value, c_slots.arguments);
+	const ResolvedType array   = substitute(declarations.at(c_slots.symbol).requireValueType(), c_slots.arguments);
 	if (c_slots.symbol->visibility != Visibility::Private || !array.array() || array.arrayExtent()) return {};
 	const ResolvedType       rt_slot = array.element();
 	const StructDeclaration *sd_slot = rt_slot.suffixes.empty() ? asStruct(rt_slot.declaration) : nullptr;
 	if (!sd_slot || sd_slot->fields.size() != 1) return {};
 	const Candidate element = members(rt_slot, sd_slot->fields.front().name.getNameKey(), SymbolKind::Field).front();
-	if (substitute(*declarations.at(element.symbol).value, element.arguments) != type.arguments().front()) return {};
+	if (substitute(declarations.at(element.symbol).requireValueType(), element.arguments) != type.arguments().front()) return {};
 	return Iteration{
 		.kind = IterationKind::Snapshot, .element = type.arguments().front(), .snapshot = {}, .slots = c_slots.symbol, .slotValue = element.symbol
 	};
