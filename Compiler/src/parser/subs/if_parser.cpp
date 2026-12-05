@@ -20,41 +20,41 @@
 
 namespace cloth {
 
-		IfExpression IfParser::parseIf (bool allowWhileTrailer, bool statement) const {
-				const Token                    t_keyword = p_parser.advance();
-				std::vector<ConditionalBranch> v_branches;
-				std::optional<BlockBody>       opt_otherwise;
-				while (true) {
-						ExpressionPtr ep_condition =
-						    p_parser.p_delimitedParser.parentheses([this] () -> ExpressionPtr { return p_parser.p_expressionParser.parseExpression(); });
-						BlockBody       bb_branch = parseBranchBody(allowWhileTrailer, statement);
-						const TokenSpan ts_branch = TokenSpan::spanThrough(ep_condition->getSpan(), bb_branch.span);
-						v_branches.push_back({ .condition = std::move(ep_condition), .statements = std::move(bb_branch.statements), .span = ts_branch });
+	IfExpression IfParser::parseIf (bool allowWhileTrailer, bool statement) const {
+		const Token                    t_keyword = p_parser.advance();
+		std::vector<ConditionalBranch> v_branches;
+		std::optional<BlockBody>       opt_otherwise;
+		while (true) {
+			ExpressionPtr ep_condition =
+			    p_parser.p_delimitedParser.parentheses([this] () -> ExpressionPtr { return p_parser.p_expressionParser.parseExpression(); });
+			BlockBody       bb_branch = parseBranchBody(allowWhileTrailer, statement);
+			const TokenSpan ts_branch = TokenSpan::spanThrough(ep_condition->getSpan(), bb_branch.span);
+			v_branches.push_back({ .condition = std::move(ep_condition), .statements = std::move(bb_branch.statements), .span = ts_branch });
 
-						if (!p_parser.atKeyword(KElse)) {
-								break;
-						}
-						p_parser.advance();
-						if (!p_parser.atKeyword(KIf)) {
-								opt_otherwise = parseBranchBody(allowWhileTrailer, statement);
-								break;
-						}
-						p_parser.advance();
-				}
-
-				const TokenSpan ts_span = TokenSpan::spanThrough(t_keyword.getSpan(), p_parser.previousStatementEnd());
-				return { t_keyword, std::move(v_branches), std::move(opt_otherwise), ts_span };
+			if (!p_parser.atKeyword(KElse)) {
+				break;
+			}
+			p_parser.advance();
+			if (!p_parser.atKeyword(KIf)) {
+				opt_otherwise = parseBranchBody(allowWhileTrailer, statement);
+				break;
+			}
+			p_parser.advance();
 		}
 
-		BlockBody IfParser::parseBranchBody (const bool allowWhileTrailer, const bool statement) const {
-				const Token        t_start  = p_parser.peek();
-				const std::string &s_lexeme = t_start.getLexeme();
-				if (s_lexeme == toString(OBraceOpen)) {
-						return p_parser.parseBlock();
-				}
-				if (t_start.getType() == TokenType::EndOfFile || p_parser.atKeyword(KElse) || s_lexeme == toString(OBraceClose) || s_lexeme == toString(OSemicolon)) {
-						throw cde::SyntaxErrors::expected(std::format("a conditional body ('{}' or a statement)", toString(OBraceOpen)), t_start);
-				}
-				return p_parser.parseUnbracedBody(allowWhileTrailer, /*valueArm=*/!statement);
+		const TokenSpan ts_span = TokenSpan::spanThrough(t_keyword.getSpan(), p_parser.previousStatementEnd());
+		return { t_keyword, std::move(v_branches), std::move(opt_otherwise), ts_span };
+	}
+
+	BlockBody IfParser::parseBranchBody (const bool allowWhileTrailer, const bool statement) const {
+		const Token        t_start  = p_parser.peek();
+		const std::string &s_lexeme = t_start.getLexeme();
+		if (s_lexeme == toString(OBraceOpen)) {
+			return p_parser.parseBlock();
 		}
+		if (t_start.getType() == TokenType::EndOfFile || p_parser.atKeyword(KElse) || s_lexeme == toString(OBraceClose) || s_lexeme == toString(OSemicolon)) {
+			throw cde::SyntaxErrors::expected(std::format("a conditional body ('{}' or a statement)", toString(OBraceOpen)), t_start);
+		}
+		return p_parser.parseUnbracedBody(allowWhileTrailer, /*valueArm=*/!statement);
+	}
 }

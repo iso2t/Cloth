@@ -13,23 +13,23 @@
 
 namespace cloth {
 
-		class Parser;
+	class Parser;
 
-		class EnumParser {
-		public:
-				explicit EnumParser (Parser &parser) : p_parser(parser) {
-				}
+	class EnumParser {
+	public:
+		explicit EnumParser (Parser &parser) : p_parser(parser) {
+		}
 
-				EnumDeclaration parse (const Token &keyword, std::optional<Token> visibility) const;
+		EnumDeclaration parse (const Token &keyword, std::optional<Token> visibility) const;
 
-		private:
-				Parser &p_parser;
+	private:
+		Parser &p_parser;
 
-				EnumFieldDeclaration           parseField () const;
-				EnumCaseDeclaration            parseCase () const;
-				std::vector<MethodDeclaration> parseMembers (std::vector<TypeDeclarationPtr> &nestedTypes) const;
-				ExpressionPtr                  value () const;
-				bool                           at (Operator op) const;
-		};
+		EnumFieldDeclaration           parseField () const;
+		EnumCaseDeclaration            parseCase () const;
+		std::vector<MethodDeclaration> parseMembers (std::vector<TypeDeclarationPtr> &nestedTypes) const;
+		ExpressionPtr                  value () const;
+		bool                           at (Operator op) const;
+	};
 
 }

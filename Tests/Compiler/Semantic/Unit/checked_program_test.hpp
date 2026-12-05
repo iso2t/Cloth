@@ -11,26 +11,26 @@
 
 namespace cloth::test {
 
-		inline CheckedProgram checkSource (const std::string &source, TargetLayout layout = {}) {
-				Lexer lexer(source);
-				return CheckedProgram(SymbolTable(Parser(lexer).parse()), layout);
-		}
+	inline CheckedProgram checkSource (const std::string &source, TargetLayout layout = {}) {
+		Lexer lexer(source);
+		return CheckedProgram(SymbolTable(Parser(lexer).parse()), layout);
+	}
 
-		inline void expectError (const std::string &source, cde::DiagnosticCode code) {
-				SCOPED_TRACE(source);
-				try {
-						checkSource(source);
-						FAIL() << "Expected a semantic diagnostic";
-				} catch (const cde::ClothDiagnostic &error) {
-						EXPECT_EQ(error.getCode(), code) << error.what();
-						ASSERT_FALSE(error.getSourceLabels().empty());
-						EXPECT_NE(error.getSourceLabels().front().span.source, nullptr);
-				}
+	inline void expectError (const std::string &source, cde::DiagnosticCode code) {
+		SCOPED_TRACE(source);
+		try {
+			checkSource(source);
+			FAIL() << "Expected a semantic diagnostic";
+		} catch (const cde::ClothDiagnostic &error) {
+			EXPECT_EQ(error.getCode(), code) << error.what();
+			ASSERT_FALSE(error.getSourceLabels().empty());
+			EXPECT_NE(error.getSourceLabels().front().span.source, nullptr);
 		}
+	}
 
-		inline const Expression &bodyExpression (const Symbol &symbol) {
-				const CallableSignature &cs_function = *std::get<const CallableSignature *>(symbol.declaration);
-				return *std::get<ExpressionBody>(cs_function.executableBody()->value).expression;
-		}
+	inline const Expression &bodyExpression (const Symbol &symbol) {
+		const CallableSignature &cs_function = *std::get<const CallableSignature *>(symbol.declaration);
+		return *std::get<ExpressionBody>(cs_function.executableBody()->value).expression;
+	}
 
 }

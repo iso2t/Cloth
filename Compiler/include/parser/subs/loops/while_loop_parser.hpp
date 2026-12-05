@@ -7,11 +7,11 @@
 
 namespace cloth {
 
-		class WhileLoopParser : public LoopParser {
-		public:
-				using LoopParser::LoopParser;
+	class WhileLoopParser : public LoopParser {
+	public:
+		using LoopParser::LoopParser;
 
-				WhileStatement parseWhile (bool allowWhileTrailer = false) const;
-		};
+		WhileStatement parseWhile (bool allowWhileTrailer = false) const;
+	};
 
 }

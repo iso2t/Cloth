@@ -7,11 +7,11 @@
 
 namespace cloth {
 
-		class DoWhileLoopParser : public LoopParser {
-		public:
-				using LoopParser::LoopParser;
+	class DoWhileLoopParser : public LoopParser {
+	public:
+		using LoopParser::LoopParser;
 
-				DoWhileStatement parseDoWhile () const;
-		};
+		DoWhileStatement parseDoWhile () const;
+	};
 
 }

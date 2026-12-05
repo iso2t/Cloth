@@ -7,7 +7,7 @@
 
 namespace cde::ImportErrors {
 
-		SyntaxException outsideHeader (const cloth::Token &keyword);
-		SyntaxException duplicateSelection (const cloth::Token &first, const cloth::Token &repeated);
+	SyntaxException outsideHeader (const cloth::Token &keyword);
+	SyntaxException duplicateSelection (const cloth::Token &first, const cloth::Token &repeated);
 
 }

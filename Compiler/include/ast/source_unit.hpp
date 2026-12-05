@@ -12,15 +12,15 @@
 
 namespace cloth {
 
-		struct SourceUnit {
-				std::vector<DeclarationPtr>    declarations;
-				std::optional<TokenSpan>       end       = std::nullopt;
-				std::vector<ImportDeclaration> imports   = {};
-				std::optional<Token>           cPreamble = std::nullopt;
+	struct SourceUnit {
+		std::vector<DeclarationPtr>    declarations;
+		std::optional<TokenSpan>       end       = std::nullopt;
+		std::vector<ImportDeclaration> imports   = {};
+		std::optional<Token>           cPreamble = std::nullopt;
 
-				[[nodiscard]] const SourceFile *getSource () const {
-						return end ? end->source.get() : nullptr;
-				}
-		};
+		[[nodiscard]] const SourceFile *getSource () const {
+			return end ? end->source.get() : nullptr;
+		}
+	};
 
 } // namespace cloth

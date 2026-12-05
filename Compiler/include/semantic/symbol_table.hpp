@@ -17,73 +17,73 @@
 
 namespace cloth {
 
-		struct ClassFieldDeclaration;
-		struct ClassParameterDeclaration;
-		struct EnumCaseDeclaration;
-		struct EnumFieldDeclaration;
-		struct PrimaryConstructorDeclaration;
-		struct StateAttachmentDeclaration;
-		struct StateBodyDeclaration;
-		struct StateInitializerDeclaration;
-		struct StructFieldDeclaration;
+	struct ClassFieldDeclaration;
+	struct ClassParameterDeclaration;
+	struct EnumCaseDeclaration;
+	struct EnumFieldDeclaration;
+	struct PrimaryConstructorDeclaration;
+	struct StateAttachmentDeclaration;
+	struct StateBodyDeclaration;
+	struct StateInitializerDeclaration;
+	struct StructFieldDeclaration;
 
-		enum class SymbolKind {
-				Function,
-				Type,
-				Field,
-				Method,
-				Operator,
-				Constructor,
-				Destructor,
-				EnumCase,
-				State,
-				StateAttachment,
-				StateMethodContract,
-				StateInitializer,
-		};
+	enum class SymbolKind {
+		Function,
+		Type,
+		Field,
+		Method,
+		Operator,
+		Constructor,
+		Destructor,
+		EnumCase,
+		State,
+		StateAttachment,
+		StateMethodContract,
+		StateInitializer,
+	};
 
-		enum class Visibility { Private, Public };
+	enum class Visibility { Private, Public };
 
-		using SymbolDeclaration = std::variant<const CallableSignature *, const TypeDeclaration *, const StructFieldDeclaration *, const ClassFieldDeclaration *,
-		                                       const ClassParameterDeclaration *, const EnumFieldDeclaration *, const EnumCaseDeclaration *,
-		                                       const StateBodyDeclaration *, const StateAttachmentDeclaration *, const StateInitializerDeclaration *>;
+	using SymbolDeclaration = std::variant<const CallableSignature *, const TypeDeclaration *, const StructFieldDeclaration *, const ClassFieldDeclaration *,
+	                                       const ClassParameterDeclaration *, const EnumFieldDeclaration *, const EnumCaseDeclaration *,
+	                                       const StateBodyDeclaration *, const StateAttachmentDeclaration *, const StateInitializerDeclaration *>;
 
-		struct Symbol;
-		// Keys are NFC identifier spellings. A lookup returns every candidate for that name.
-		using SymbolScope = std::map<std::string, std::vector<Symbol>, std::less<>>;
+	struct Symbol;
+	// Keys are NFC identifier spellings. A lookup returns every candidate for that name.
+	using SymbolScope = std::map<std::string, std::vector<Symbol>, std::less<>>;
 
-		struct Symbol {
-				SymbolKind        kind;
-				Visibility        visibility;
-				Token             name;
-				SymbolDeclaration declaration;
-				SymbolScope       members;
-				// Initialization order within the declaring class, starting with parameter fields.
-				std::optional<std::size_t> classFieldIndex = std::nullopt;
-				// For EnumCase, the zero-based position among all cases of its declaring enum.
-				std::size_t       enumCaseOrdinal = 0;
-				PublicBlockOrigin publicBlock     = nullptr;
-		};
+	struct Symbol {
+		SymbolKind        kind;
+		Visibility        visibility;
+		Token             name;
+		SymbolDeclaration declaration;
+		SymbolScope       members;
+		// Initialization order within the declaring class, starting with parameter fields.
+		std::optional<std::size_t> classFieldIndex = std::nullopt;
+		// For EnumCase, the zero-based position among all cases of its declaring enum.
+		std::size_t       enumCaseOrdinal = 0;
+		PublicBlockOrigin publicBlock     = nullptr;
+	};
 
-		// Owns the syntax backing every declaration reference, including synthesized primary constructors.
-		class SymbolTable {
-		public:
-				explicit SymbolTable (SourceUnit source);
+	// Owns the syntax backing every declaration reference, including synthesized primary constructors.
+	class SymbolTable {
+	public:
+		explicit SymbolTable (SourceUnit source);
 
-				[[nodiscard]] const SourceUnit &getSourceUnit () const {
-						return su_source;
-				}
+		[[nodiscard]] const SourceUnit &getSourceUnit () const {
+			return su_source;
+		}
 
-				[[nodiscard]] const SymbolScope &getGlobals () const {
-						return ss_globals;
-				}
+		[[nodiscard]] const SymbolScope &getGlobals () const {
+			return ss_globals;
+		}
 
-		private:
-				SourceUnit                                                        su_source;
-				std::vector<std::shared_ptr<const PrimaryConstructorDeclaration>> v_primaryConstructors;
-				SymbolScope                                                       ss_globals;
+	private:
+		SourceUnit                                                        su_source;
+		std::vector<std::shared_ptr<const PrimaryConstructorDeclaration>> v_primaryConstructors;
+		SymbolScope                                                       ss_globals;
 
-				void collectType (SymbolScope &scope, const TypeDeclarationPtr &type);
-		};
+		void collectType (SymbolScope &scope, const TypeDeclarationPtr &type);
+	};
 
 }

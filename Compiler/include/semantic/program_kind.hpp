@@ -4,6 +4,6 @@
 
 namespace cloth {
 
-		enum class ProgramKind { Library, Executable };
+	enum class ProgramKind { Library, Executable };
 
 }

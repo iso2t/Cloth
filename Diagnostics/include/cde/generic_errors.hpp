@@ -12,8 +12,8 @@
 
 namespace cde::GenericErrors {
 
-		SyntaxException syntax (std::string_view feature, const cloth::Token &token);
-		SyntaxException nesting (const cloth::TokenSpan &span, std::size_t limit);
-		ClothDiagnostic argument (std::string message, const cloth::TokenSpan &span);
+	SyntaxException syntax (std::string_view feature, const cloth::Token &token);
+	SyntaxException nesting (const cloth::TokenSpan &span, std::size_t limit);
+	ClothDiagnostic argument (std::string message, const cloth::TokenSpan &span);
 
 }

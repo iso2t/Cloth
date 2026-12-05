@@ -7,8 +7,8 @@
 #include <filesystem>
 
 namespace cloth {
-		struct CheckedProgram;
+	struct CheckedProgram;
 
-		// Replaces the destination after the executable's native output has been emitted and written successfully.
-		void emitFile (const CheckedProgram &program, backend::EmitKind kind, const std::filesystem::path &output, const backend::CInputs &inputs = {});
+	// Replaces the destination after the executable's native output has been emitted and written successfully.
+	void emitFile (const CheckedProgram &program, backend::EmitKind kind, const std::filesystem::path &output, const backend::CInputs &inputs = {});
 }

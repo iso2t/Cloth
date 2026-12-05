@@ -2,5 +2,5 @@
 #include "sizes.h"
 
 meter_count meter_advance_count (meter_count start, unsigned int step) {
-		return start + step;
+	return start + step;
 }

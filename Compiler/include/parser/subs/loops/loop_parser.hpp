@@ -7,17 +7,17 @@
 
 namespace cloth {
 
-		class Parser;
+	class Parser;
 
-		class LoopParser {
-		public:
-				explicit LoopParser (Parser &parser) : p_parser(parser) {
-				}
+	class LoopParser {
+	public:
+		explicit LoopParser (Parser &parser) : p_parser(parser) {
+		}
 
-				LoopBody parseLoopBody (const Token &keyword, bool allowWhileTrailer = false) const;
+		LoopBody parseLoopBody (const Token &keyword, bool allowWhileTrailer = false) const;
 
-		protected:
-				Parser &p_parser;
-		};
+	protected:
+		Parser &p_parser;
+	};
 
 }

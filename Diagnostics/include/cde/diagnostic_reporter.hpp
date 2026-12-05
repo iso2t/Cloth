@@ -11,17 +11,17 @@
 
 namespace cde {
 
-		class ClothDiagnostic;
+	class ClothDiagnostic;
 
-		class DiagnosticReporter {
-		public:
-				explicit DiagnosticReporter (std::ostream &output) : os_output(output) {
-				}
+	class DiagnosticReporter {
+	public:
+		explicit DiagnosticReporter (std::ostream &output) : os_output(output) {
+		}
 
-				void report (const ClothDiagnostic &diagnostic) const;
+		void report (const ClothDiagnostic &diagnostic) const;
 
-		private:
-				std::ostream &os_output;
-		};
+	private:
+		std::ostream &os_output;
+	};
 
 }

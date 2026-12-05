@@ -11,22 +11,22 @@
 
 namespace cloth {
 
-		class Parser;
+	class Parser;
 
-		class StructParser {
-		public:
-				explicit StructParser (Parser &parser) : p_parser(parser) {
-				}
+	class StructParser {
+	public:
+		explicit StructParser (Parser &parser) : p_parser(parser) {
+		}
 
-				StructDeclaration        parse (const Token &keyword, std::optional<Token> visibility) const;
-				IntrinsicTypeDeclaration parseIntrinsic (const Token &keyword, std::optional<Token> visibility, IntrinsicBinding binding) const;
+		StructDeclaration        parse (const Token &keyword, std::optional<Token> visibility) const;
+		IntrinsicTypeDeclaration parseIntrinsic (const Token &keyword, std::optional<Token> visibility, IntrinsicBinding binding) const;
 
-		private:
-				Parser &p_parser;
+	private:
+		Parser &p_parser;
 
-				std::optional<Token> parseMemberVisibility () const;
-				void parseFields (std::vector<StructFieldDeclaration> &fields, std::optional<Token> visibility, const PublicBlockOrigin &publicBlock) const;
-				MethodDeclaration parseMethod (std::optional<Token> visibility, bool allowIntrinsic) const;
-		};
+		std::optional<Token> parseMemberVisibility () const;
+		void parseFields (std::vector<StructFieldDeclaration> &fields, std::optional<Token> visibility, const PublicBlockOrigin &publicBlock) const;
+		MethodDeclaration parseMethod (std::optional<Token> visibility, bool allowIntrinsic) const;
+	};
 
 }

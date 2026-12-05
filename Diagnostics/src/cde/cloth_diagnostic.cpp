@@ -9,13 +9,13 @@
 
 namespace cde {
 
-		ClothDiagnostic::ClothDiagnostic (DiagnosticCode code, std::string message, std::vector<SourceLabel> labels, std::optional<std::string> guidance,
-		                                  Severity severity) :
-		    d_code(code),
-		    e_severity(severity),
-		    s_message(std::move(message)),
-		    v_labels(std::move(labels)),
-		    opt_guidance(std::move(guidance)) {
-		}
+	ClothDiagnostic::ClothDiagnostic (DiagnosticCode code, std::string message, std::vector<SourceLabel> labels, std::optional<std::string> guidance,
+	                                  Severity severity) :
+	    d_code(code),
+	    e_severity(severity),
+	    s_message(std::move(message)),
+	    v_labels(std::move(labels)),
+	    opt_guidance(std::move(guidance)) {
+	}
 
 }

@@ -10,22 +10,22 @@
 
 namespace cloth {
 
-		struct BindingOption;
-		class Parser;
+	struct BindingOption;
+	class Parser;
 
-		class BindingsParser {
-		public:
-				explicit BindingsParser (Parser &parser) : p_parser(parser) {
-				}
+	class BindingsParser {
+	public:
+		explicit BindingsParser (Parser &parser) : p_parser(parser) {
+		}
 
-				bool                         startsBinding () const;
-				std::optional<TypeReference> parseBindingType () const;
-				std::vector<StatementPtr>    parseBindings (bool allowWhileTrailer = false) const;
+		bool                         startsBinding () const;
+		std::optional<TypeReference> parseBindingType () const;
+		std::vector<StatementPtr>    parseBindings (bool allowWhileTrailer = false) const;
 
-		private:
-				Parser &p_parser;
+	private:
+		Parser &p_parser;
 
-				std::vector<BindingOption> parseOptions () const;
-		};
+		std::vector<BindingOption> parseOptions () const;
+	};
 
 }

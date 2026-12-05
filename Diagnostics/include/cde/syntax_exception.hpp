@@ -11,10 +11,10 @@
 
 namespace cde {
 
-		class SyntaxException final : public ClothDiagnostic {
-		public:
-				SyntaxException (DiagnosticCode code, std::string message, cloth::TokenSpan span, std::optional<std::string> guidance = std::nullopt,
-				                 std::vector<SourceLabel> related = {});
-		};
+	class SyntaxException final : public ClothDiagnostic {
+	public:
+		SyntaxException (DiagnosticCode code, std::string message, cloth::TokenSpan span, std::optional<std::string> guidance = std::nullopt,
+		                 std::vector<SourceLabel> related = {});
+	};
 
 }

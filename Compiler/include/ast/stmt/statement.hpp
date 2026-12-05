@@ -8,11 +8,11 @@
 
 namespace cloth {
 
-		struct Statement {
-				virtual ~Statement ()                            = default;
-				[[nodiscard]] virtual TokenSpan getSpan () const = 0;
-		};
+	struct Statement {
+		virtual ~Statement ()                            = default;
+		[[nodiscard]] virtual TokenSpan getSpan () const = 0;
+	};
 
-		using StatementPtr = std::shared_ptr<const Statement>;
+	using StatementPtr = std::shared_ptr<const Statement>;
 
 }

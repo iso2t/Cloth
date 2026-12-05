@@ -7,19 +7,19 @@
 
 namespace cloth {
 
-		class Parser;
+	class Parser;
 
-		class IfParser {
-		public:
-				explicit IfParser (Parser &parser) : p_parser(parser) {
-				}
+	class IfParser {
+	public:
+		explicit IfParser (Parser &parser) : p_parser(parser) {
+		}
 
-				IfExpression parseIf (bool allowWhileTrailer = false, bool statement = false) const;
+		IfExpression parseIf (bool allowWhileTrailer = false, bool statement = false) const;
 
-		private:
-				Parser &p_parser;
+	private:
+		Parser &p_parser;
 
-				BlockBody parseBranchBody (bool allowWhileTrailer, bool statement) const;
-		};
+		BlockBody parseBranchBody (bool allowWhileTrailer, bool statement) const;
+	};
 
 }

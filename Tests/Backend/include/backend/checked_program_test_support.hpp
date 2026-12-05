@@ -19,15 +19,15 @@ namespace backend::test {
 
 // The native backend can switch pointer widths only on x86.
 #if defined(__i386__) || defined(__x86_64__)
-		inline constexpr std::array nativeTargetWidths{ 32u, 64u };
+	inline constexpr std::array nativeTargetWidths{ 32u, 64u };
 #else
-		inline constexpr std::array nativeTargetWidths{ cloth::TargetLayout{}.sizeBits };
+	inline constexpr std::array nativeTargetWidths{ cloth::TargetLayout{}.sizeBits };
 #endif
 
-		inline cloth::CheckedProgram checkProgram (std::string source, cloth::TargetLayout layout = {}, cloth::ProgramKind kind = cloth::ProgramKind::Executable,
-		                                           const std::filesystem::path &library = {}) {
-				cloth::Lexer l_lexer{ cloth::SourceFile("entry.co", std::move(source)) };
-				return cloth::CheckedProgram(cloth::SymbolTable(cloth::Parser(l_lexer).parse()), layout, library, kind);
-		}
+	inline cloth::CheckedProgram checkProgram (std::string source, cloth::TargetLayout layout = {}, cloth::ProgramKind kind = cloth::ProgramKind::Executable,
+	                                           const std::filesystem::path &library = {}) {
+		cloth::Lexer l_lexer{ cloth::SourceFile("entry.co", std::move(source)) };
+		return cloth::CheckedProgram(cloth::SymbolTable(cloth::Parser(l_lexer).parse()), layout, library, kind);
+	}
 
 }
