@@ -185,14 +185,11 @@ namespace cloth::semantic {
 				SourceFlow                          collectRepeatedWrites (const LoopStatement &node, WriteEffects &writes, bool *canRepeat = nullptr);
 				std::shared_ptr<const WriteEffects> deferredPresenceWrites (const FunctionBlockExpression &node);
 				Narrowing                           loopPresence (const LoopStatement &node, bool &canRepeat);
-				bool                                containsNullability (const ResolvedType &type) const;
-				void                                checkInferredBinding (const ResolvedType &type, const TokenSpan &span) const;
-				void                                checkBindingConstraint (const BindingDeclaration &declaration, const std::optional<ResolvedType> &type);
-				void        checkConstraintWrite (const Token &write, const Token &declaration, const NumericConstant &value, const TokenSpan &span);
-				void        collectConstraintOperands (const Expression &operand, std::vector<const Expression *> &constants, bool &dependent) const;
+
 				void        setPresence (const StoragePlace &place, const ResolvedType &declared, const std::optional<ResolvedType> &value);
 				void        assumePresent (const Expression &source);
 				static void forgetPresence (Narrowing &facts, const StoragePlace &place);
+
 				[[nodiscard]] std::optional<TypedPlace> locate (const Expression &expression) const;
 				[[nodiscard]] ResolvedType              readType (const StoragePlace &place, const ResolvedType &declared) const;
 
@@ -222,6 +219,14 @@ namespace cloth::semantic {
 				bool      record                = true;
 				bool      b_inferenceDefaults   = false;
 				bool      b_constraintCandidate = false;
+
+				bool checkBinding (const BindingDeclaration &declaration);
+				bool checkBindingGroup (const BindingGroupDeclaration &group);
+				bool containsNullability (const ResolvedType &type) const;
+				void checkInferredBinding (const ResolvedType &type, const TokenSpan &span) const;
+				void collectConstraintOperands (const Expression &operand, std::vector<const Expression *> &constants, bool &dependent) const;
+				void checkBindingConstraint (const BindingDeclaration &declaration, const std::optional<ResolvedType> &type);
+				void checkConstraintWrite (const Token &write, const Token &declaration, const NumericConstant &value, const TokenSpan &span);
 
 				[[nodiscard]] const Binding *local (const std::string &name) const;
 				Binding                     &bind (const Token &name, std::optional<ResolvedType> type, bool mutableBinding, bool deferred = false);

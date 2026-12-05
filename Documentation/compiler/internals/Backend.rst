@@ -157,7 +157,7 @@ out-of-range write produces ``C3144``. For a write that still needs a
 runtime check, ``constraintChecks`` maps the individual destination token
 back to its declaration. See the `checked facts
 <../../../Compiler/include/semantic/checked_program.hpp>`_ and the
-`binding checker <../../../Compiler/src/semantic/bodies.cpp>`_.
+`binding checker <../../../Compiler/src/semantic/bindings.cpp>`_.
 
 ``FunctionLowering::guardBindingConstraint`` uses those facts after
 converting the initializer and before binding the local. On reassignment

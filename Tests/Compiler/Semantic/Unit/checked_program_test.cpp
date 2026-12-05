@@ -387,6 +387,18 @@ fn<int> run(int n) {
 						expectError("fn<Missing> run() = 1;", Code::UnsupportedType);
 				}
 
+				TEST (SemanticChecking, ReadsOuterBindingsInShadowingInitializers) {
+						EXPECT_NO_THROW(checkSource(R"(fn<int> read(int[] cells, bool grouped) {
+    if (grouped) {
+        int cells, int next = cells[0], cells[1];
+        return cells + next;
+    } else {
+        int cells = cells[0];
+        return cells;
+    }
+})"));
+				}
+
 				TEST (SemanticChecking, ChecksInferredFunctionLocalSignatures) {
 						using Code               = cde::DiagnosticCode;
 						const std::string source = "fn<int> addOne(int n) = n + 1;\n";
