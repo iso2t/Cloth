@@ -10,6 +10,7 @@
 #include <variant>
 #include <vector>
 
+#include <ast/decl/declarations.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
 #include <ast/expr/member_call_expression.hpp>
@@ -60,7 +61,7 @@ namespace cloth::semantic {
 								if (sf_condition.truth != false) sf_result = sf_result.either(sf_remaining.then(sf_body));
 								if (sf_condition.truth == true) sf_remaining = { .fallsThrough = false };
 						}
-						if (ie_test->otherwise) sf_remaining = sf_remaining.then(collectWrites(*ie_test->otherwise, writes));
+						if (ie_test->otherwise) sf_remaining = sf_remaining.then(collectWrites(ie_test->otherwise->statements, writes));
 						return sf_result.either(sf_remaining);
 				}
 				if (const auto *be_test = dynamic_cast<const BinaryExpression *>(&node);

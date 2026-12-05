@@ -48,7 +48,9 @@ namespace cloth {
 						ASSERT_EQ(call.suppliedArguments.size(), 2u);
 						const auto &conditional = dynamic_cast<const IfExpression &>(*call.suppliedArguments.front().expression);
 						if (conditional.otherwise) {
-								const auto &arm = dynamic_cast<const ExpressionStatement &>(*conditional.otherwise->at(0));
+								const BlockBody &otherwise = *conditional.otherwise;
+								EXPECT_EQ(otherwise.span.toString(), "1:51-1:52");
+								const auto &arm = dynamic_cast<const ExpressionStatement &>(*otherwise.statements.at(0));
 								EXPECT_EQ(dynamic_cast<const IntegerLiteral &>(*arm.expression).value, IntegerValue{ 2 });
 						} else {
 								FAIL() << "Expected an else arm on the first argument";

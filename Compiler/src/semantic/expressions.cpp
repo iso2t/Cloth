@@ -121,7 +121,7 @@ namespace cloth::semantic {
 								const ExpressionStatement *es_last = body.empty() ? nullptr : dynamic_cast<const ExpressionStatement *>(body.back().get());
 								return es_last ? elementEvidence(*es_last->expression) : ElementEvidence::None;
 						};
-						ElementEvidence ee_result = ie_conditional->otherwise ? tail(*ie_conditional->otherwise) : ElementEvidence::None;
+						ElementEvidence ee_result = ie_conditional->otherwise ? tail(ie_conditional->otherwise->statements) : ElementEvidence::None;
 						for (const ConditionalBranch &cb_branch : ie_conditional->branches) ee_result = std::max(ee_result, tail(cb_branch.statements));
 						return ee_result;
 				}
@@ -506,7 +506,7 @@ namespace cloth::semantic {
 								branch(cb_branch.statements, tp_paths.yes.facts);
 								bc_test.fs_flow.narrowed = tp_paths.no.facts;
 						}
-						if (ie_conditional->otherwise) branch(*ie_conditional->otherwise, bc_test.fs_flow.narrowed);
+						if (ie_conditional->otherwise) branch(ie_conditional->otherwise->statements, bc_test.fs_flow.narrowed);
 						return opt_common;
 				}
 				std::optional<ResolvedType> opt_hint;

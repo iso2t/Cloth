@@ -36,13 +36,13 @@ namespace backend::detail::array_descriptor {
 		}
 
 		LLVMTypeRef type (LLVMModuleRef module, const cloth::CheckedProgram &program, const cloth::ResolvedType &array) {
-				const LLVMContextRef     ctx_context = LLVMGetModuleContext(module);
-				const LLVMTargetDataRef  td_target   = LLVMGetModuleDataLayout(module);
-				const LLVMTypeRef        ty_pointer  = LLVMPointerTypeInContext(ctx_context, 0);
-				const LLVMTypeRef        ty_word     = LLVMIntPtrTypeInContext(ctx_context, td_target);
-				const LLVMTypeRef        ty_extent   = extentType(ty_word);
-				std::vector<LLVMTypeRef> v_fields{ ty_pointer, ty_word };
-				bool                     b_sharedShape = false;
+				const LLVMContextRef    ctx_context = LLVMGetModuleContext(module);
+				const LLVMTargetDataRef td_target   = LLVMGetModuleDataLayout(module);
+				const LLVMTypeRef       ty_pointer  = LLVMPointerTypeInContext(ctx_context, 0);
+				const LLVMTypeRef       ty_word     = LLVMIntPtrTypeInContext(ctx_context, td_target);
+				const LLVMTypeRef       ty_extent   = extentType(ty_word);
+				std::vector             v_fields{ ty_pointer, ty_word };
+				bool                    b_sharedShape = false;
 				for (cloth::ResolvedType rt_row = array.element(); cloth::semantic::hasArrayShape(rt_row); rt_row = rt_row.element()) {
 						if (rt_row.nullable()) {
 								b_sharedShape = true;
@@ -63,10 +63,10 @@ namespace backend::detail::array_descriptor {
 		}
 
 		LLVMValueRef fixedWitness (LLVMTypeRef descriptorType, std::uint64_t count, LLVMValueRef rowWitness) {
-				const LLVMTypeRef         ty_word   = LLVMStructGetTypeAtIndex(descriptorType, 1);
-				const LLVMValueRef        ir_null   = LLVMConstNull(LLVMStructGetTypeAtIndex(descriptorType, 0));
-				const LLVMValueRef        ir_length = LLVMConstInt(ty_word, count, false);
-				std::vector<LLVMValueRef> v_fields{ ir_null, ir_length };
+				const LLVMTypeRef  ty_word   = LLVMStructGetTypeAtIndex(descriptorType, 1);
+				const LLVMValueRef ir_null   = LLVMConstNull(LLVMStructGetTypeAtIndex(descriptorType, 0));
+				const LLVMValueRef ir_length = LLVMConstInt(ty_word, count, false);
+				std::vector        v_fields{ ir_null, ir_length };
 				if (rowWitness) {
 						const LLVMTypeRef ty_row      = LLVMTypeOf(rowWitness);
 						const unsigned    u_extentEnd = LLVMCountStructElementTypes(ty_row) - (hasSharedShape(ty_row) ? 3u : 2u);
@@ -93,9 +93,9 @@ namespace backend::detail::array_descriptor {
 		LLVMValueRef sharedShape (LLVMModuleRef module, LLVMValueRef fixedWitness) {
 				const LLVMTypeRef ty_descriptor = LLVMTypeOf(fixedWitness);
 				if (!hasSharedShape(ty_descriptor)) return nullptr;
-				const LLVMTypeRef         ty_extent = LLVMStructGetTypeAtIndex(ty_descriptor, 2);
-				const unsigned            u_shared  = LLVMCountStructElementTypes(ty_descriptor) - 3;
-				std::vector<LLVMValueRef> v_bounds{ knownExtent(ty_extent, LLVMGetAggregateElement(fixedWitness, 1)) };
+				const LLVMTypeRef ty_extent = LLVMStructGetTypeAtIndex(ty_descriptor, 2);
+				const unsigned    u_shared  = LLVMCountStructElementTypes(ty_descriptor) - 3;
+				std::vector       v_bounds{ knownExtent(ty_extent, LLVMGetAggregateElement(fixedWitness, 1)) };
 				for (unsigned u_index = 2; u_index < u_shared; ++u_index) v_bounds.push_back(LLVMGetAggregateElement(fixedWitness, u_index));
 				std::string s_name = "cloth.array.shape";
 				for (const LLVMValueRef ir_bound : v_bounds) s_name += "." + std::to_string(LLVMConstIntGetZExtValue(LLVMGetAggregateElement(ir_bound, 0)));

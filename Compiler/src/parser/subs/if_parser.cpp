@@ -11,7 +11,6 @@
 #include <ast/decl/declarations.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
-#include <ast/stmt/statement.hpp>
 #include <diagnostics.hpp>
 #include <parser/parser.hpp>
 #include <parser/subs/delimited_parser.hpp>
@@ -22,10 +21,9 @@
 namespace cloth {
 
 		IfExpression IfParser::parseIf (bool allowWhileTrailer, bool statement) const {
-				const Token                              t_keyword = p_parser.advance();
-				std::vector<ConditionalBranch>           v_branches;
-				std::optional<std::vector<StatementPtr>> opt_otherwise;
-				std::optional<TokenSpan>                 opt_otherwiseSpan;
+				const Token                    t_keyword = p_parser.advance();
+				std::vector<ConditionalBranch> v_branches;
+				std::optional<BlockBody>       opt_otherwise;
 				while (true) {
 						ExpressionPtr ep_condition =
 						    p_parser.p_delimitedParser.parentheses([this] () -> ExpressionPtr { return p_parser.p_expressionParser.parseExpression(); });
@@ -38,16 +36,14 @@ namespace cloth {
 						}
 						p_parser.advance();
 						if (!p_parser.atKeyword(KIf)) {
-								BlockBody bb_otherwise = parseBranchBody(allowWhileTrailer, statement);
-								opt_otherwise          = std::move(bb_otherwise.statements);
-								opt_otherwiseSpan      = bb_otherwise.span;
+								opt_otherwise = parseBranchBody(allowWhileTrailer, statement);
 								break;
 						}
 						p_parser.advance();
 				}
 
 				const TokenSpan ts_span = TokenSpan::spanThrough(t_keyword.getSpan(), p_parser.previousStatementEnd());
-				return { t_keyword, std::move(v_branches), std::move(opt_otherwise), ts_span, opt_otherwiseSpan };
+				return { t_keyword, std::move(v_branches), std::move(opt_otherwise), ts_span };
 		}
 
 		BlockBody IfParser::parseBranchBody (const bool allowWhileTrailer, const bool statement) const {

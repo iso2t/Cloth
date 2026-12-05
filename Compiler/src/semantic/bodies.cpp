@@ -754,7 +754,7 @@ namespace cloth::semantic {
 						b_remaining &= no.reachable;
 				}
 				if (node.otherwise) {
-						branch(*node.otherwise, *node.otherwiseSpan, b_remaining);
+						branch(node.otherwise->statements, node.otherwise->span, b_remaining);
 				} else if (!discard && (b_remaining || opt_joined)) {
 						fail(Code::MissingElse, node.getSpan(), std::format("A conditional value requires {}", toString(KElse)));
 				} else if (b_remaining) {

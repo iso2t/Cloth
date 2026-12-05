@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include <ast/decl/declarations.hpp>
 #include <ast/decl/function_declaration.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/struct_expressions.hpp>
@@ -220,14 +221,12 @@ namespace cloth {
 		};
 
 		struct IfExpression : Expression {
-				Token                                    keyword;
-				std::vector<ConditionalBranch>           branches;
-				std::optional<std::vector<StatementPtr>> otherwise;
-				TokenSpan                                span;
-				std::optional<TokenSpan>                 otherwiseSpan;
+				Token                          keyword;
+				std::vector<ConditionalBranch> branches;
+				std::optional<BlockBody>       otherwise;
+				TokenSpan                      span;
 
-				IfExpression (const Token &keyword, std::vector<ConditionalBranch> branches, std::optional<std::vector<StatementPtr>> otherwise, TokenSpan span,
-				              std::optional<TokenSpan> otherwiseSpan);
+				IfExpression (const Token &keyword, std::vector<ConditionalBranch> branches, std::optional<BlockBody> otherwise, TokenSpan span);
 
 				[[nodiscard]] TokenSpan getSpan () const override {
 						return span;

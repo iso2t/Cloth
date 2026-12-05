@@ -43,8 +43,8 @@ namespace cloth::semantic {
 								auto            mismatch   = std::make_shared<UnaryExpression>(operatorToken(ONot, at), std::move(comparison));
 								auto            stop       = std::make_shared<ReturnStatement>(keywordToken(KReturn, at), std::make_shared<BooleanLiteral>(false, at));
 								std::vector<ConditionalBranch> branches{ { .condition = std::move(mismatch), .statements = { std::move(stop) }, .span = at } };
-								body.statements.push_back(std::make_shared<ExpressionStatement>(
-								    std::make_shared<IfExpression>(keywordToken(KIf, at), std::move(branches), std::nullopt, at, std::nullopt)));
+								body.statements.push_back(
+								    std::make_shared<ExpressionStatement>(std::make_shared<IfExpression>(keywordToken(KIf, at), std::move(branches), std::nullopt, at)));
 						}
 						body.statements.push_back(std::make_shared<ReturnStatement>(keywordToken(KReturn, span), std::make_shared<BooleanLiteral>(true, span)));
 						std::vector<ParameterDeclaration> parameters{ { .type = TypeReference(structure.name), .name = peer, .span = span } };

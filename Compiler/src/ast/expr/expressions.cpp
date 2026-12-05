@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include <ast/decl/declarations.hpp>
 #include <ast/decl/function_declaration.hpp>
 #include <ast/expr/class_expression.hpp>
 #include <ast/expr/expression.hpp>
@@ -66,7 +67,7 @@ namespace cloth {
 								visit(*cb_branch.condition);
 								visitBlock(cb_branch.statements);
 						}
-						if (ie_conditional->otherwise) visitBlock(*ie_conditional->otherwise);
+						if (ie_conditional->otherwise) visitBlock(ie_conditional->otherwise->statements);
 				} else if (const auto *cd_delete = dynamic_cast<const ClassDeletionExpression *>(&node))
 						visit(*cd_delete->receiver);
 				else if (const auto *st_transition = dynamic_cast<const StateTransitionExpression *>(&node)) {
@@ -174,13 +175,11 @@ namespace cloth {
 		    valueCandidate(std::move(valueCandidate)) {
 		}
 
-		IfExpression::IfExpression (const Token &keyword, std::vector<ConditionalBranch> branches, std::optional<std::vector<StatementPtr>> otherwise,
-		                            TokenSpan span, std::optional<TokenSpan> otherwiseSpan) :
+		IfExpression::IfExpression (const Token &keyword, std::vector<ConditionalBranch> branches, std::optional<BlockBody> otherwise, TokenSpan span) :
 		    keyword(keyword),
 		    branches(std::move(branches)),
 		    otherwise(std::move(otherwise)),
-		    span(std::move(span)),
-		    otherwiseSpan(std::move(otherwiseSpan)) {
+		    span(std::move(span)) {
 		}
 
 		IntegerLiteral::IntegerLiteral (IntegerValue value, const Token &token) : value(std::move(value)), token(token) {

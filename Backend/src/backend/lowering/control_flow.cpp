@@ -265,7 +265,7 @@ namespace backend::detail {
 				}
 				if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(ir_builder))) {
 						if (conditional.otherwise)
-								lowerArm(*conditional.otherwise);
+								lowerArm(conditional.otherwise->statements);
 						else
 								branchOrUnreachable(bb_end);
 				}

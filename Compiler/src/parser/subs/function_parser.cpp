@@ -42,7 +42,7 @@ namespace cloth {
 								return true;
 						}
 						return std::ranges::any_of(expression.branches, [] (const ConditionalBranch &branch) -> bool { return endsInStatement(branch.statements); }) ||
-						       endsInStatement(*expression.otherwise);
+						       endsInStatement(expression.otherwise->statements);
 				}
 
 				bool endsInStatement (const std::vector<StatementPtr> &statements) {

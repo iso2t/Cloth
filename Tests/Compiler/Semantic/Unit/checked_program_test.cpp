@@ -44,6 +44,17 @@ namespace cloth::test {
 						}
 				}
 
+				TEST (SemanticChecking, DistinguishesMissingElseFromAnEmptyElseBlock) {
+						using Code                     = cde::DiagnosticCode;
+						const std::string missingElse  = "A conditional value requires else";
+						const std::string missingValue = "Conditional branch needs a value";
+						expectDiagnosticLabels("fn<int> choose(bool flag) {\n    return if (flag) { 1; };\n}", Code::MissingElse, missingElse,
+						                       { { "2:12-2:28", missingElse } });
+						expectDiagnosticLabels("fn<int> choose(bool flag) {\n    return if (flag) { 1; } else {};\n}", Code::MissingBranchValue, missingValue,
+						                       { { "2:34-2:36", missingValue } });
+						EXPECT_NO_THROW(checkSource("fn choose(bool flag) { if (flag) {} else {} }"));
+				}
+
 				TEST (SemanticChecking, DistinguishesVoidStatePayloadFromMissingDeclarationValueType) {
 						const CheckedProgram program  = checkSource("typedef<class> Host { state<void> Ready {} }\nfn run() {}");
 						const auto          &globals  = program.units.front()->getGlobals();

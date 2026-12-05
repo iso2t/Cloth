@@ -402,7 +402,7 @@ namespace cloth::semantic {
 						}
 						if (remaining) {
 								if (node.otherwise)
-										statements(*node.otherwise, *remaining);
+										statements(node.otherwise->statements, *remaining);
 								else
 										remaining->values.clear();
 								join(after, *remaining);
