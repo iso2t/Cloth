@@ -13,63 +13,63 @@
 
 namespace cloth::semantic {
 
-struct FlowFact {
-	ResolvedType    type;
-	ResultTypes     nominalTests  = {};
-	NumericConstant number        = {};
-	BorrowTarget    pointerTarget = {};
-	StorageRegion   pointerRegion = {};
-	bool            operator==(const FlowFact &other) const;
-};
+		struct FlowFact {
+				ResolvedType    type;
+				ResultTypes     nominalTests  = {};
+				NumericConstant number        = {};
+				BorrowTarget    pointerTarget = {};
+				StorageRegion   pointerRegion = {};
+				bool            operator==(const FlowFact &other) const;
+		};
 
-using Narrowing = std::map<StoragePlace, FlowFact>;
-using JumpPaths = std::map<const LoopTarget *, Narrowing>;
+		using Narrowing = std::map<StoragePlace, FlowFact>;
+		using JumpPaths = std::map<const LoopTarget *, Narrowing>;
 
-struct Exits {
-	bool      returned = false;
-	JumpPaths breaks, continues;
-	bool      operator==(const Exits &) const = default;
-};
+		struct Exits {
+				bool      returned = false;
+				JumpPaths breaks, continues;
+				bool      operator==(const Exits &) const = default;
+		};
 
-struct FlowState {
-	Narrowing narrowed;
-	Exits     exits;
-	bool      operator==(const FlowState &) const = default;
-};
+		struct FlowState {
+				Narrowing narrowed;
+				Exits     exits;
+				bool      operator==(const FlowState &) const = default;
+		};
 
-struct BorrowWrite {
-	ResolvedType type;
-	BorrowTarget target;
-	auto         operator<=>(const BorrowWrite &) const = default;
-};
+		struct BorrowWrite {
+				ResolvedType type;
+				BorrowTarget target;
+				auto         operator<=>(const BorrowWrite &) const = default;
+		};
 
-struct WriteEffects {
-	std::set<StoragePlace> places, receivers;
-	bool                   sharedFields         = false;
-	bool                   writesBorrowedFields = false;
-	std::set<BorrowWrite>  borrows              = {};
+		struct WriteEffects {
+				std::set<StoragePlace> places, receivers;
+				bool                   sharedFields         = false;
+				bool                   writesBorrowedFields = false;
+				std::set<BorrowWrite>  borrows              = {};
 
-	void include (const WriteEffects &other);
-};
+				void include (const WriteEffects &other);
+		};
 
-struct Binding {
-	// An unannotated binding after a noncontinuing initializer has no stored value.
-	std::optional<ResolvedType>         type;
-	const Token                        *name;
-	bool                                mutableBinding;
-	bool                                deferred       = false;
-	bool                                constrained    = false;
-	StorageRegion                       storageRegion  = {};
-	std::vector<StorageRegion>          pointerRegions = {};
-	BorrowTarget                        alias          = {};
-	bool                                unknownStorage = false;
-	std::shared_ptr<const WriteEffects> effects        = {};
-	// A deferred read inside a loop also accounts for writes in unreachable source in the deferred body.
-	std::shared_ptr<const WriteEffects> presenceWrites = {};
+		struct Binding {
+				// An unannotated binding after a noncontinuing initializer has no stored value.
+				std::optional<ResolvedType>         type;
+				const Token                        *name;
+				bool                                mutableBinding;
+				bool                                deferred       = false;
+				bool                                constrained    = false;
+				StorageRegion                       storageRegion  = {};
+				std::vector<StorageRegion>          pointerRegions = {};
+				BorrowTarget                        alias          = {};
+				bool                                unknownStorage = false;
+				std::shared_ptr<const WriteEffects> effects        = {};
+				// A deferred read inside a loop also accounts for writes in unreachable source in the deferred body.
+				std::shared_ptr<const WriteEffects> presenceWrites = {};
 
-	[[nodiscard]] const Token *storageRoot () const {
-		return alias.slot ? alias.slot : name;
-	}
-};
+				[[nodiscard]] const Token *storageRoot () const {
+						return alias.slot ? alias.slot : name;
+				}
+		};
 
 }

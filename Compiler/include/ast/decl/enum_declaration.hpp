@@ -14,34 +14,34 @@
 
 namespace cloth {
 
-struct EnumFieldDeclaration {
-	Token                name;
-	TypeReference        type;
-	std::optional<Token> visibility;
-	ExpressionPtr        defaultValue;
-};
+		struct EnumFieldDeclaration {
+				Token                name;
+				TypeReference        type;
+				std::optional<Token> visibility;
+				ExpressionPtr        defaultValue;
+		};
 
-struct EnumCaseDeclaration {
-	Token                      name;
-	std::vector<ExpressionPtr> values;
-	std::optional<Token>       visibility = std::nullopt;
-};
+		struct EnumCaseDeclaration {
+				Token                      name;
+				std::vector<ExpressionPtr> values;
+				std::optional<Token>       visibility = std::nullopt;
+		};
 
-struct EnumDeclaration : TypeDeclaration {
-	Token                             keyword;
-	std::vector<EnumFieldDeclaration> fields;
-	std::vector<EnumCaseDeclaration>  cases;
-	std::vector<MethodDeclaration>    operators;
+		struct EnumDeclaration : TypeDeclaration {
+				Token                             keyword;
+				std::vector<EnumFieldDeclaration> fields;
+				std::vector<EnumCaseDeclaration>  cases;
+				std::vector<MethodDeclaration>    operators;
 
-	EnumDeclaration (const Token &keyword, const Token &name, std::optional<Token> visibility, std::vector<EnumFieldDeclaration> fields,
-	                 std::vector<EnumCaseDeclaration> cases, std::vector<MethodDeclaration> operators, const TokenSpan &span,
-	                 std::vector<TypeDeclarationPtr> nestedTypes = {}) :
-	        TypeDeclaration(name, std::move(visibility), span, std::move(nestedTypes)),
-	        keyword(keyword),
-	        fields(std::move(fields)),
-	        cases(std::move(cases)),
-	        operators(std::move(operators)) {
-	}
-};
+				EnumDeclaration (const Token &keyword, const Token &name, std::optional<Token> visibility, std::vector<EnumFieldDeclaration> fields,
+				                 std::vector<EnumCaseDeclaration> cases, std::vector<MethodDeclaration> operators, const TokenSpan &span,
+				                 std::vector<TypeDeclarationPtr> nestedTypes = {}) :
+				    TypeDeclaration(name, std::move(visibility), span, std::move(nestedTypes)),
+				    keyword(keyword),
+				    fields(std::move(fields)),
+				    cases(std::move(cases)),
+				    operators(std::move(operators)) {
+				}
+		};
 
 }

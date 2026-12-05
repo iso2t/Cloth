@@ -16,49 +16,48 @@
 
 namespace cloth {
 
-ImportDeclaration ImportParser::parse () const {
-	const Token        t_keyword = p_parser.advance();
-	std::vector        v_components{ p_parser.expect(TokenType::Identifier, "an import path identifier") };
-	std::vector<Token> v_dots;
-	while (at(ODot)) {
-		v_dots.push_back(p_parser.advance());
-		v_components.push_back(p_parser.expect(TokenType::Identifier, "an import path identifier"));
-	}
-	const Token     t_colon      = p_parser.expect(OColon);
-	ImportSelection is_selection = at(OMul) ? ImportSelection{ ImportSelection::Wildcard{ p_parser.advance() } } : ImportSelection{ names() };
+		ImportDeclaration ImportParser::parse () const {
+				const Token        t_keyword = p_parser.advance();
+				std::vector        v_components{ p_parser.expect(TokenType::Identifier, "an import path identifier") };
+				std::vector<Token> v_dots;
+				while (at(ODot)) {
+						v_dots.push_back(p_parser.advance());
+						v_components.push_back(p_parser.expect(TokenType::Identifier, "an import path identifier"));
+				}
+				const Token     t_colon      = p_parser.expect(OColon);
+				ImportSelection is_selection = at(OMul) ? ImportSelection{ ImportSelection::Wildcard{ p_parser.advance() } } : ImportSelection{ names() };
 
-	return { .keyword    = t_keyword,
-		 .path       = { .components = std::move(v_components), .dots = std::move(v_dots) },
-		 .colon      = t_colon,
-		 .selection  = std::move(is_selection),
-		 .terminator = p_parser.requireSemicolon("import") };
-}
-
-ImportSelection::Names ImportParser::names () const {
-	using SeenNames = std::unordered_map<std::string, Token>;
-	std::vector<Token> v_names;
-	std::vector<Token> v_commas;
-	SeenNames          m_seen;
-	while (true) {
-		const std::string s_description = v_names.empty() ?
-		                                          std::format("an imported declaration name or '{}' as the entire selection", toString(OMul)) :
-		                                          std::format("an imported declaration name after '{}'", toString(OComma));
-		const Token       t_name        = p_parser.expect(TokenType::Identifier, s_description);
-		if (const auto [fst, snd] = m_seen.try_emplace(t_name.getNameKey(), t_name); !snd) {
-			throw cde::ImportErrors::duplicateSelection(fst->second, t_name);
+				return { .keyword    = t_keyword,
+						     .path       = { .components = std::move(v_components), .dots = std::move(v_dots) },
+						     .colon      = t_colon,
+						     .selection  = std::move(is_selection),
+						     .terminator = p_parser.requireSemicolon("import") };
 		}
-		v_names.push_back(t_name);
-		if (!at(OComma)) {
-			break;
-		}
-		v_commas.push_back(p_parser.advance());
-	}
-	return { .names = std::move(v_names), .commas = std::move(v_commas) };
-}
 
-bool ImportParser::at (const Operator op) const {
-	const Token t_next = p_parser.peek();
-	return t_next.getType() == TokenType::Operator && t_next.getLexeme() == toString(op);
-}
+		ImportSelection::Names ImportParser::names () const {
+				using SeenNames = std::unordered_map<std::string, Token>;
+				std::vector<Token> v_names;
+				std::vector<Token> v_commas;
+				SeenNames          m_seen;
+				while (true) {
+						const std::string s_description = v_names.empty() ? std::format("an imported declaration name or '{}' as the entire selection", toString(OMul)) :
+						                                                    std::format("an imported declaration name after '{}'", toString(OComma));
+						const Token       t_name        = p_parser.expect(TokenType::Identifier, s_description);
+						if (const auto [fst, snd] = m_seen.try_emplace(t_name.getNameKey(), t_name); !snd) {
+								throw cde::ImportErrors::duplicateSelection(fst->second, t_name);
+						}
+						v_names.push_back(t_name);
+						if (!at(OComma)) {
+								break;
+						}
+						v_commas.push_back(p_parser.advance());
+				}
+				return { .names = std::move(v_names), .commas = std::move(v_commas) };
+		}
+
+		bool ImportParser::at (const Operator op) const {
+				const Token t_next = p_parser.peek();
+				return t_next.getType() == TokenType::Operator && t_next.getLexeme() == toString(op);
+		}
 
 }

@@ -10,34 +10,34 @@
 
 namespace cloth {
 
-/** Loop targets are compared by object identity. */
-struct LoopTarget {};
+		/** Loop targets are compared by object identity. */
+		struct LoopTarget {};
 
-using LoopTargetPtr = std::shared_ptr<const LoopTarget>;
+		using LoopTargetPtr = std::shared_ptr<const LoopTarget>;
 
-struct LoopBody {
-	std::vector<StatementPtr> statements;
-	bool                      braced;
-	TokenSpan                 span;
-};
+		struct LoopBody {
+				std::vector<StatementPtr> statements;
+				bool                      braced;
+				TokenSpan                 span;
+		};
 
-struct LoopStatement : Statement {
-	[[nodiscard]] virtual const LoopTargetPtr &getLoopTarget () const = 0;
-};
+		struct LoopStatement : Statement {
+				[[nodiscard]] virtual const LoopTargetPtr &getLoopTarget () const = 0;
+		};
 
-struct LoopJumpStatement : Statement {
-	Token keyword;
+		struct LoopJumpStatement : Statement {
+				Token keyword;
 
-	explicit LoopJumpStatement (const Token &keyword) : keyword(keyword) {
-	}
+				explicit LoopJumpStatement (const Token &keyword) : keyword(keyword) {
+				}
 
-	[[nodiscard]] bool isContinue () const {
-		return keyword.getLexeme() == toString(KContinue);
-	}
+				[[nodiscard]] bool isContinue () const {
+						return keyword.getLexeme() == toString(KContinue);
+				}
 
-	[[nodiscard]] TokenSpan getSpan () const override {
-		return keyword.getSpan();
-	}
-};
+				[[nodiscard]] TokenSpan getSpan () const override {
+						return keyword.getSpan();
+				}
+		};
 
 }

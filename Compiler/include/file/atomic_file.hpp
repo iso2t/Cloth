@@ -8,6 +8,6 @@
 
 namespace cloth {
 
-// Publish a fully written sibling in one rename.
-void publishFile (const std::filesystem::path &output, std::span<const std::byte> bytes);
+		// Publish a fully written sibling in one rename.
+		void publishFile (const std::filesystem::path &output, std::span<const std::byte> bytes);
 }

@@ -14,39 +14,37 @@
 #include <token/token.hpp>
 
 namespace cloth::semantic {
-bool Analyzer::consoleOverload (const Symbol &symbol) const {
-	const auto &name       = symbol.name.getNameKey();
-	const bool  printValue = name == "print" || name == "eprint";
-	if (symbol.kind != SymbolKind::Function || symbol.visibility != Visibility::Public ||
-	    (!printValue && name != "println" && name != "eprintln" && name != "input"))
-		return false;
-	const auto &decl  = declarations.at(&symbol);
-	const auto  paths = m_libraryPaths.find(decl.file);
-	if (paths == m_libraryPaths.end() || !paths->second.contains(CONSOLE_MODULE)) return false;
-	if (name == "input") {
-		if (decl.returns.size() != 1 || !decl.returns.front().nullable() || decl.returns.front().element() != ResolvedType(KString)) return false;
-	} else if (!decl.returns.empty())
-		return false;
-	std::span<const ResolvedType> values = decl.parameters;
-	if ((name == "print" || name == "println") && !values.empty()) {
-		if (const auto &stream = values.back(); stream.name == "ConsoleStream" && stream.enumeration() &&
-		                                        declarations.at(stream.declaration).file == decl.file &&
-		                                        !callable(symbol)->parameters.back().isOptional())
-			values = values.first(values.size() - 1);
-	}
-	const auto *typeParams = typeParameters(symbol);
-	if (values.empty()) return !typeParams && !printValue;
-	if (!typeParams || typeParams->parameters.size() != 1 || values.size() != 1) return false;
-	const auto &parameter = values.front();
-	return parameter.nullable() && parameter.suffixes.size() == 1 && parameter.parameter == &typeParams->parameters.front() &&
-	       !callable(symbol)->parameters.front().isOptional();
-}
+		bool Analyzer::consoleOverload (const Symbol &symbol) const {
+				const auto &name       = symbol.name.getNameKey();
+				const bool  printValue = name == "print" || name == "eprint";
+				if (symbol.kind != SymbolKind::Function || symbol.visibility != Visibility::Public ||
+				    (!printValue && name != "println" && name != "eprintln" && name != "input"))
+						return false;
+				const auto &decl  = declarations.at(&symbol);
+				const auto  paths = m_libraryPaths.find(decl.file);
+				if (paths == m_libraryPaths.end() || !paths->second.contains(CONSOLE_MODULE)) return false;
+				if (name == "input") {
+						if (decl.returns.size() != 1 || !decl.returns.front().nullable() || decl.returns.front().element() != ResolvedType(KString)) return false;
+				} else if (!decl.returns.empty())
+						return false;
+				std::span<const ResolvedType> values = decl.parameters;
+				if ((name == "print" || name == "println") && !values.empty()) {
+						if (const auto &stream = values.back(); stream.name == "ConsoleStream" && stream.enumeration() &&
+						                                        declarations.at(stream.declaration).file == decl.file && !callable(symbol)->parameters.back().isOptional())
+								values = values.first(values.size() - 1);
+				}
+				const auto *typeParams = typeParameters(symbol);
+				if (values.empty()) return !typeParams && !printValue;
+				if (!typeParams || typeParams->parameters.size() != 1 || values.size() != 1) return false;
+				const auto &parameter = values.front();
+				return parameter.nullable() && parameter.suffixes.size() == 1 && parameter.parameter == &typeParams->parameters.front() &&
+				       !callable(symbol)->parameters.front().isOptional();
+		}
 
-void BodyChecker::checkConsoleText (const Token &name, const Expression &argument, const ResolvedType &type) {
-	// Record the access at the caller for lifetime and default-argument diagnostics.
-	if (!bindText(argument, type))
-		fail(Code::InvalidBuiltinArgument, argument.getSpan(),
-		     std::format("'{}' requires a printable value, got {}", name.getLexeme(), type.spelling()));
-}
+		void BodyChecker::checkConsoleText (const Token &name, const Expression &argument, const ResolvedType &type) {
+				// Record the access at the caller for lifetime and default-argument diagnostics.
+				if (!bindText(argument, type))
+						fail(Code::InvalidBuiltinArgument, argument.getSpan(), std::format("'{}' requires a printable value, got {}", name.getLexeme(), type.spelling()));
+		}
 
 }

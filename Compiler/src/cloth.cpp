@@ -21,64 +21,64 @@
 #include <util/pstream.hpp>
 
 namespace {
-constexpr std::string_view COMPILER_VERSION = "0.1.0-dev";
+		constexpr std::string_view COMPILER_VERSION = "0.1.0-dev";
 }
 
 #ifdef _WIN32
 int wmain (const int argc, wchar_t *wideArgv[]) try {
-	// The Windows narrow entry point loses characters outside the active code page.
-	std::vector<std::string>  v_utf8;
-	std::vector<const char *> v_arguments;
-	v_utf8.reserve(argc);
-	v_arguments.reserve(argc);
-	for (int i_index = 0; i_index < argc; ++i_index) {
-		v_arguments.push_back(v_utf8.emplace_back(cloth::pathUtf8(wideArgv[i_index])).c_str());
-	}
-	const char *const *argv = v_arguments.data();
+		// The Windows narrow entry point loses characters outside the active code page.
+		std::vector<std::string>  v_utf8;
+		std::vector<const char *> v_arguments;
+		v_utf8.reserve(argc);
+		v_arguments.reserve(argc);
+		for (int i_index = 0; i_index < argc; ++i_index) {
+				v_arguments.push_back(v_utf8.emplace_back(cloth::pathUtf8(wideArgv[i_index])).c_str());
+		}
+		const char *const *argv = v_arguments.data();
 #else
 int main (const int argc, char *argv[]) try {
 #endif
-	const cloth::sys::CompilerOptions co_options{ argc, argv };
+		const cloth::sys::CompilerOptions co_options{ argc, argv };
 
-	switch (co_options.action) {
-	case cloth::sys::DriverAction::Help:
-		co_options.printHelp(std::cout);
+		switch (co_options.action) {
+				case cloth::sys::DriverAction::Help:
+						co_options.printHelp(std::cout);
+						return SUCCESS;
+				case cloth::sys::DriverAction::Version:
+						std::cout << "cloth " << COMPILER_VERSION << '\n';
+						return SUCCESS;
+				case cloth::sys::DriverAction::PrintTarget:
+						std::cout << backend::toolchainTriple(co_options.targetLayout.sizeBits) << '\n';
+						return SUCCESS;
+				case cloth::sys::DriverAction::Compile:
+						break;
+		}
+
+		auto l_lexer = cloth::Lexer{ cloth::SourceFile{ *co_options.p_sourcePath } };
+		if (co_options.getLexerFlag() == 1) {
+				l_lexer.scan();
+				return LEXED_ONLY;
+		}
+
+		if (co_options.getLexerFlag() == 2) {
+				cloth::printLexer(l_lexer, std::cout);
+				return PRINT_LEXED_ONLY;
+		}
+
+		cloth::Parser               p_parser{ std::move(l_lexer) };
+		cloth::SymbolTable          st_symbols{ p_parser.parse() };
+		const cloth::CheckedProgram cp_program{ std::move(st_symbols), co_options.targetLayout, co_options.standardLibraryRoot, co_options.kind,
+				                                    co_options.modules };
+		if (co_options.p_outputPath)
+				cloth::emitFile(cp_program, co_options.emitKind, *co_options.p_outputPath, co_options.cInputs);
+		else
+				backend::checkCInterop(cp_program, co_options.cInputs);
+
 		return SUCCESS;
-	case cloth::sys::DriverAction::Version:
-		std::cout << "cloth " << COMPILER_VERSION << '\n';
-		return SUCCESS;
-	case cloth::sys::DriverAction::PrintTarget:
-		std::cout << backend::toolchainTriple(co_options.targetLayout.sizeBits) << '\n';
-		return SUCCESS;
-	case cloth::sys::DriverAction::Compile:
-		break;
-	}
-
-	auto l_lexer = cloth::Lexer{ cloth::SourceFile{ *co_options.p_sourcePath } };
-	if (co_options.getLexerFlag() == 1) {
-		l_lexer.scan();
-		return LEXED_ONLY;
-	}
-
-	if (co_options.getLexerFlag() == 2) {
-		cloth::printLexer(l_lexer, std::cout);
-		return PRINT_LEXED_ONLY;
-	}
-
-	cloth::Parser               p_parser{ std::move(l_lexer) };
-	cloth::SymbolTable          st_symbols{ p_parser.parse() };
-	const cloth::CheckedProgram cp_program{ std::move(st_symbols), co_options.targetLayout, co_options.standardLibraryRoot, co_options.kind,
-		                                co_options.modules };
-	if (co_options.p_outputPath)
-		cloth::emitFile(cp_program, co_options.emitKind, *co_options.p_outputPath, co_options.cInputs);
-	else
-		backend::checkCInterop(cp_program, co_options.cInputs);
-
-	return SUCCESS;
 } catch (const cde::ClothDiagnostic &error) {
-	cde::DiagnosticReporter{ std::cerr }.report(error);
-	return FAILED;
+		cde::DiagnosticReporter{ std::cerr }.report(error);
+		return FAILED;
 } catch (const std::exception &error) {
-	std::cerr << error.what() << '\n';
-	return FAILED;
+		std::cerr << error.what() << '\n';
+		return FAILED;
 }

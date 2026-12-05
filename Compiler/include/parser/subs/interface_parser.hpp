@@ -11,19 +11,19 @@
 
 namespace cloth {
 
-class Parser;
+		class Parser;
 
-class InterfaceParser {
-    public:
-	explicit InterfaceParser (Parser &parser) : p_parser(parser) {
-	}
+		class InterfaceParser {
+		public:
+				explicit InterfaceParser (Parser &parser) : p_parser(parser) {
+				}
 
-	InterfaceDeclaration parse (const Token &keyword, const Token &kind, std::optional<Token> visibility) const;
+				InterfaceDeclaration parse (const Token &keyword, const Token &kind, std::optional<Token> visibility) const;
 
-    private:
-	Parser &p_parser;
+		private:
+				Parser &p_parser;
 
-	std::vector<InterfaceMethodDeclaration> parseMembers (std::vector<TypeDeclarationPtr> &nestedTypes) const;
-};
+				std::vector<InterfaceMethodDeclaration> parseMembers (std::vector<TypeDeclarationPtr> &nestedTypes) const;
+		};
 
 }

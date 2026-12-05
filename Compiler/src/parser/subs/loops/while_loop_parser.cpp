@@ -13,12 +13,12 @@
 
 namespace cloth {
 
-WhileStatement WhileLoopParser::parseWhile (const bool allowWhileTrailer) const {
-	const Token   t_keyword    = p_parser.advance();
-	const Token   t_opening    = p_parser.expect(OParenOpen);
-	ExpressionPtr ep_condition = p_parser.p_expressionParser.parseExpression();
-	const Token   t_closing    = p_parser.expect(OParenClose);
-	return { t_keyword, t_opening, std::move(ep_condition), t_closing, parseLoopBody(t_keyword, allowWhileTrailer) };
-}
+		WhileStatement WhileLoopParser::parseWhile (const bool allowWhileTrailer) const {
+				const Token   t_keyword    = p_parser.advance();
+				const Token   t_opening    = p_parser.expect(OParenOpen);
+				ExpressionPtr ep_condition = p_parser.p_expressionParser.parseExpression();
+				const Token   t_closing    = p_parser.expect(OParenClose);
+				return { t_keyword, t_opening, std::move(ep_condition), t_closing, parseLoopBody(t_keyword, allowWhileTrailer) };
+		}
 
 }

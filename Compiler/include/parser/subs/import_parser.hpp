@@ -7,20 +7,20 @@
 
 namespace cloth {
 
-class Parser;
+		class Parser;
 
-class ImportParser {
-    public:
-	explicit ImportParser (Parser &parser) : p_parser(parser) {
-	}
+		class ImportParser {
+		public:
+				explicit ImportParser (Parser &parser) : p_parser(parser) {
+				}
 
-	ImportDeclaration parse () const;
+				ImportDeclaration parse () const;
 
-    private:
-	Parser &p_parser;
+		private:
+				Parser &p_parser;
 
-	ImportSelection::Names names () const;
-	bool                   at (Operator op) const;
-};
+				ImportSelection::Names names () const;
+				bool                   at (Operator op) const;
+		};
 
 }

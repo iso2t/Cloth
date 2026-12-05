@@ -11,97 +11,97 @@
 
 namespace cloth {
 
-class TypeReference;
+		class TypeReference;
 
-struct TypeArgumentList {
-	Token                      opening;
-	std::vector<TypeReference> arguments;
-	Token                      closing;
+		struct TypeArgumentList {
+				Token                      opening;
+				std::vector<TypeReference> arguments;
+				Token                      closing;
 
-	[[nodiscard]] TokenSpan getSpan () const {
-		return TokenSpan::spanThrough(opening.getSpan(), closing.getSpan());
-	}
+				[[nodiscard]] TokenSpan getSpan () const {
+						return TokenSpan::spanThrough(opening.getSpan(), closing.getSpan());
+				}
 
-	[[nodiscard]] bool hasPlaceholders () const;
-};
+				[[nodiscard]] bool hasPlaceholders () const;
+		};
 
-struct PointerLayer {
-	bool                     readOnlyTarget = false;
-	std::optional<TokenSpan> nullable       = {};
-};
+		struct PointerLayer {
+				bool                     readOnlyTarget = false;
+				std::optional<TokenSpan> nullable       = {};
+		};
 
-// One written bracket pair and the optional '?' immediately following it.
-struct ParsedArraySuffix {
-	TokenSpan                brackets;
-	std::optional<Token>     extent;
-	std::optional<TokenSpan> nullable;
-};
+		// One written bracket pair and the optional '?' immediately following it.
+		struct ParsedArraySuffix {
+				TokenSpan                brackets;
+				std::optional<Token>     extent;
+				std::optional<TokenSpan> nullable;
+		};
 
-class TypeReference {
-    public:
-	explicit TypeReference (const Token &name, bool isUnsigned = false, std::optional<Token> width = std::nullopt,
-	                        const std::optional<TokenSpan> &span = std::nullopt, std::vector<ParsedArraySuffix> arraySuffixes = {},
-	                        std::optional<TokenSpan> nullable = std::nullopt, std::optional<TypeArgumentList> application = std::nullopt);
+		class TypeReference {
+		public:
+				explicit TypeReference (const Token &name, bool isUnsigned = false, std::optional<Token> width = std::nullopt,
+				                        const std::optional<TokenSpan> &span = std::nullopt, std::vector<ParsedArraySuffix> arraySuffixes = {},
+				                        std::optional<TokenSpan> nullable = std::nullopt, std::optional<TypeArgumentList> application = std::nullopt);
 
-	[[nodiscard]] const Token &getName () const {
-		return t_name;
-	}
+				[[nodiscard]] const Token &getName () const {
+						return t_name;
+				}
 
-	[[nodiscard]] bool isUnsigned () const {
-		return b_unsigned;
-	}
+				[[nodiscard]] bool isUnsigned () const {
+						return b_unsigned;
+				}
 
-	[[nodiscard]] const std::optional<Token> &getWidth () const {
-		return opt_width;
-	}
+				[[nodiscard]] const std::optional<Token> &getWidth () const {
+						return opt_width;
+				}
 
-	[[nodiscard]] TokenSpan getSpan () const {
-		return t_span;
-	}
+				[[nodiscard]] TokenSpan getSpan () const {
+						return t_span;
+				}
 
-	[[nodiscard]] const std::vector<ParsedArraySuffix> &getArraySuffixes () const {
-		return v_arraySuffixes;
-	}
+				[[nodiscard]] const std::vector<ParsedArraySuffix> &getArraySuffixes () const {
+						return v_arraySuffixes;
+				}
 
-	[[nodiscard]] const std::optional<TokenSpan> &getNullable () const {
-		return opt_nullable;
-	}
+				[[nodiscard]] const std::optional<TokenSpan> &getNullable () const {
+						return opt_nullable;
+				}
 
-	[[nodiscard]] const std::optional<TypeArgumentList> &getApplication () const {
-		return opt_application;
-	}
+				[[nodiscard]] const std::optional<TypeArgumentList> &getApplication () const {
+						return opt_application;
+				}
 
-	[[nodiscard]] bool                              hasNullability () const;
-	[[nodiscard]] bool                              isPlaceholder () const;
-	[[nodiscard]] bool                              capturesWidth () const;
-	[[nodiscard]] const std::vector<TypeReference> &getTypeArguments () const;
-	[[nodiscard]] const Token                      *getBareIdentifier () const;
-	[[nodiscard]] std::string                       getSpelling () const;
+				[[nodiscard]] bool                              hasNullability () const;
+				[[nodiscard]] bool                              isPlaceholder () const;
+				[[nodiscard]] bool                              capturesWidth () const;
+				[[nodiscard]] const std::vector<TypeReference> &getTypeArguments () const;
+				[[nodiscard]] const Token                      *getBareIdentifier () const;
+				[[nodiscard]] std::string                       getSpelling () const;
 
-	[[nodiscard]] const std::vector<PointerLayer> &getPointerLayers () const {
-		return v_pointerLayers;
-	}
+				[[nodiscard]] const std::vector<PointerLayer> &getPointerLayers () const {
+						return v_pointerLayers;
+				}
 
-	[[nodiscard]] std::size_t getPointerDepth () const {
-		return v_pointerLayers.size();
-	}
+				[[nodiscard]] std::size_t getPointerDepth () const {
+						return v_pointerLayers.size();
+				}
 
-	[[nodiscard]] bool isReference () const {
-		return b_reference;
-	}
+				[[nodiscard]] bool isReference () const {
+						return b_reference;
+				}
 
-	void finishStorageType (std::vector<PointerLayer> pointers, bool byReference, const TokenSpan &span);
+				void finishStorageType (std::vector<PointerLayer> pointers, bool byReference, const TokenSpan &span);
 
-    private:
-	Token                           t_name;
-	bool                            b_unsigned;
-	std::optional<Token>            opt_width;
-	TokenSpan                       t_span;
-	std::vector<ParsedArraySuffix>  v_arraySuffixes;
-	std::optional<TokenSpan>        opt_nullable;
-	std::optional<TypeArgumentList> opt_application;
-	std::vector<PointerLayer>       v_pointerLayers;
-	bool                            b_reference = false;
-};
+		private:
+				Token                           t_name;
+				bool                            b_unsigned;
+				std::optional<Token>            opt_width;
+				TokenSpan                       t_span;
+				std::vector<ParsedArraySuffix>  v_arraySuffixes;
+				std::optional<TokenSpan>        opt_nullable;
+				std::optional<TypeArgumentList> opt_application;
+				std::vector<PointerLayer>       v_pointerLayers;
+				bool                            b_reference = false;
+		};
 
 }

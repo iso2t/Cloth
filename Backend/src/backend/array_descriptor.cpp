@@ -5,7 +5,6 @@
 #include <backend/array_descriptor.hpp>
 #include <backend/nullable_value.hpp>
 
-#include <cstdint>
 #include <format>
 #include <string>
 #include <vector>

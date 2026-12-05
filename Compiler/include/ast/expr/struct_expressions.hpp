@@ -12,31 +12,31 @@
 
 namespace cloth {
 
-struct StructLiteral : Expression {
-	std::vector<ExpressionPtr> fields;
-	TokenSpan                  span;
+		struct StructLiteral : Expression {
+				std::vector<ExpressionPtr> fields;
+				TokenSpan                  span;
 
-	StructLiteral (std::vector<ExpressionPtr> fields, TokenSpan span) : fields(std::move(fields)), span(std::move(span)) {
-	}
+				StructLiteral (std::vector<ExpressionPtr> fields, TokenSpan span) : fields(std::move(fields)), span(std::move(span)) {
+				}
 
-	[[nodiscard]] TokenSpan getSpan () const override {
-		return span;
-	}
-};
+				[[nodiscard]] TokenSpan getSpan () const override {
+						return span;
+				}
+		};
 
-struct FieldAccessExpression : Expression {
-	ExpressionPtr receiver;
-	Token         name;
+		struct FieldAccessExpression : Expression {
+				ExpressionPtr receiver;
+				Token         name;
 
-	FieldAccessExpression (ExpressionPtr receiver, const Token &name) : receiver(std::move(receiver)), name(name) {
-	}
+				FieldAccessExpression (ExpressionPtr receiver, const Token &name) : receiver(std::move(receiver)), name(name) {
+				}
 
-	[[nodiscard]] TokenSpan getSpan () const override {
-		return TokenSpan::spanThrough(receiver->getSpan(), name.getSpan());
-	}
-};
+				[[nodiscard]] TokenSpan getSpan () const override {
+						return TokenSpan::spanThrough(receiver->getSpan(), name.getSpan());
+				}
+		};
 
-std::optional<Token> typeNameCandidate (const Expression &expression, const std::function<bool(const Token &)> &acceptRoot);
-bool                 hasFieldTarget (const Expression &expression);
+		std::optional<Token> typeNameCandidate (const Expression &expression, const std::function<bool(const Token &)> &acceptRoot);
+		bool                 hasFieldTarget (const Expression &expression);
 
 }
