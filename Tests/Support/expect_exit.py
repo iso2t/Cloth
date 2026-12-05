@@ -2,10 +2,10 @@
 
 import argparse
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
+from pathlib import Path
 
 
 def illegal_instruction_status():
@@ -37,8 +37,10 @@ def main():
     for stream in ("stdout", "stderr"):
         group = parser.add_mutually_exclusive_group()
         group.add_argument(f"--empty-{stream}", action="store_true")
-        group.add_argument(f"--{stream}-line", action="append", metavar="TEXT", help=f"Expect one complete {stream} line per occurrence, in order.")
-        group.add_argument(f"--{stream}-file", type=Path, metavar="PATH", help=f"Compare {stream} with the exact bytes of this file.")
+        group.add_argument(f"--{stream}-line", action="append", metavar="TEXT",
+                           help=f"Expect one complete {stream} line per occurrence, in order.")
+        group.add_argument(f"--{stream}-file", type=Path, metavar="PATH",
+                           help=f"Compare {stream} with the exact bytes of this file.")
     parser.add_argument(
         "status", type=lambda value: value if value == "SIGILL" else int(value, 0),
         help="Integer exit status or SIGILL for an illegal instruction",

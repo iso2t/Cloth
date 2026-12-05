@@ -3,10 +3,10 @@
 import hashlib
 import io
 import os
-from pathlib import Path
 import sys
 import tarfile
 import tempfile
+from pathlib import Path
 from urllib.request import urlopen
 
 
@@ -43,4 +43,5 @@ if __name__ == "__main__":
     try:
         fetch(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
     except (OSError, tarfile.TarError) as error:
-        sys.exit(f"Could not prepare GoogleTest: {error}\nSet GTEST_ARCHIVE to a local copy of the release tarball for an offline build.")
+        sys.exit(
+            f"Could not prepare GoogleTest: {error}\nSet GTEST_ARCHIVE to a local copy of the release tarball for an offline build.")

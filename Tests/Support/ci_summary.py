@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-from collections import Counter
-from html import escape
 import json
 import os
-from pathlib import Path
 import sys
+from collections import Counter
+from html import escape
+from pathlib import Path
 from xml.etree import ElementTree
 
 

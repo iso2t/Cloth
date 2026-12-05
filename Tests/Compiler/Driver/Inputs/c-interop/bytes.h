@@ -4,6 +4,6 @@
 #include <stddef.h>
 
 typedef unsigned char meter_byte;
-typedef size_t meter_count;
-unsigned int meter_checksum(const meter_byte *data, meter_count length, unsigned int seed);
+typedef size_t        meter_count;
+unsigned int          meter_checksum (const meter_byte *data, meter_count length, unsigned int seed);
 #endif

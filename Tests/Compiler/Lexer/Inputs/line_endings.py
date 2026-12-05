@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-from pathlib import Path
 import subprocess
 import sys
-
+from pathlib import Path
 
 compiler, directory = sys.argv[1:]
 for name, ending in (("lf", b"\n"), ("crlf", b"\r\n"), ("cr", b"\r")):

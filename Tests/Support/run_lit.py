@@ -2,12 +2,12 @@
 
 import argparse
 import os
-from pathlib import Path
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 
 def find_tool(variable, *names):

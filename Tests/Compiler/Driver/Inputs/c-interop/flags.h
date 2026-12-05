@@ -4,5 +4,5 @@
 #define METER_ACTIVE 0x100
 typedef bool meter_flag;
 
-meter_flag meter_invert(meter_flag value);
-int meter_score(bool first, int base, _Bool last);
+meter_flag meter_invert (meter_flag value);
+int        meter_score (bool first, int base, _Bool last);

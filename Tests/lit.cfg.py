@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-from pathlib import Path
 import os
 import shlex
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import lit.formats
 
@@ -66,7 +66,8 @@ config.substitutions.extend([
     ("%llc", tool_path(params.get("llc", "llc"))),
     ("%cc", params.get("cc", "gcc" if sys.platform == "win32" else "cc")),
     ("%stdlib", tool_path(suite.parent / "Stdlib/StandardLibrary/src")),
-    ("%runtime", "-I " + tool_path(suite.parent / "Runtime/include") + " " + tool_path(params["runtime"]) + (" -lshell32" if sys.platform == "win32" else "")),
+    ("%runtime", "-I " + tool_path(suite.parent / "Runtime/include") + " " + tool_path(params["runtime"]) + (
+        " -lshell32" if sys.platform == "win32" else "")),
     ("%host_os", sys.platform),
     ("%native_bits", str(native_bits)),
     ("%expect_exit", tool_path(sys.executable) + " " + tool_path(suite / "Support" / "expect_exit.py")),

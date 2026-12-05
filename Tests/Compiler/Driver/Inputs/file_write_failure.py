@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-from concurrent.futures import ThreadPoolExecutor
-from multiprocessing.connection import Listener
 import os
-from pathlib import Path
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from multiprocessing.connection import Listener
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fail_object_write import limit_file_size

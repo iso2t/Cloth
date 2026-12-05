@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-from pathlib import Path
 import sys
-
+from pathlib import Path
 
 WIDTHS = (1, 7, 8, 9, 12, 15, 16, 17, 24, 31, 32, 33, 63, 64, 65, 97,
           127, 128, 129, 257, 1025, 4097, 65535, 65536)

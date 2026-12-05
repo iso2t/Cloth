@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 
 def exact(*literals):
@@ -18,13 +18,14 @@ def boundaries(bits):
     yield "wideLowWord", "int<96>", wide, exact("18446744073709551617"), "1"
 
     # Leave one representable value above the upper bound on both targets.
-    for kind, upper in (("isize", 2**31 - 2), ("usize", 2**32 - 2)):
+    for kind, upper in (("isize", 2 ** 31 - 2), ("usize", 2 ** 32 - 2)):
         if bits == 64:
-            upper = 2**32
+            upper = 2 ** 32
         yield kind, kind, f"0..={upper}", exact(str(upper)), str(upper + 1)
 
     yield "half", "float<16>", "1.0..=1.0001", {"1.0": "1.0", "1.0001": "1.0"}, "1.0009765625"
-    yield "single", "float<32>", "16777216.0..=16777217.0", {"16777216.0": "16777216.0", "16777217.0": "16777216.0"}, "16777218.0"
+    yield "single", "float<32>", "16777216.0..=16777217.0", {"16777216.0": "16777216.0",
+                                                             "16777217.0": "16777216.0"}, "16777218.0"
     yield "doubleEdge", "float<64>", "16777216.0..16777217.0", exact("16777216.0", "16777216.5"), "16777217.0"
     for width in (16, 32, 64):
         for name, numerator in (("nan", "0.0"), ("positiveInfinity", "1.0"), ("negativeInfinity", "-1.0")):
@@ -82,7 +83,8 @@ def write_program(compiler, directory, bits):
                 accepted.append(f"    if (1.0 / {check}({literal}, borrowed) {sign} 0.0) return {status};")
         rejected.append(f'    if (mode == "{name}") {{ {check}({outside}, borrowed); return {status}; }}')
 
-    entry = ["pub fn<int> main(string[] args) {", "    string mode := args[0];", "    bool borrowed := args::size > 1;", *rejected,
+    entry = ["pub fn<int> main(string[] args) {", "    string mode := args[0];", "    bool borrowed := args::size > 1;",
+             *rejected,
              '    if (mode != "valid") return 1;', *accepted, "    return 42;", "}"]
     return "\n".join([*functions, *entry, ""])
 

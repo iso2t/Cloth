@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-from multiprocessing.connection import Listener
 import os
 import subprocess
 import sys
+from multiprocessing.connection import Listener
 
 
 def main():
