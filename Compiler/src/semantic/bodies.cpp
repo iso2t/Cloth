@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -317,8 +318,9 @@ namespace cloth::semantic {
 		}
 
 		void BodyChecker::checkFieldRead (const Symbol &field, const Token &use) const {
-				if (rp_receiverPhase == ReceiverPhase::FieldInitializer && field.classFieldIndex && analyzer.declarations.at(&field).owner == owner &&
-				    *field.classFieldIndex >= context.classFieldIndex.value()) {
+				if (rp_receiverPhase != ReceiverPhase::FieldInitializer || !field.classFieldIndex || analyzer.declarations.at(&field).owner != owner) return;
+				if (!context.classFieldIndex) throw std::logic_error("Class field initializer has no field index");
+				if (*field.classFieldIndex >= *context.classFieldIndex) {
 						fail(Code::PartialClassInstance, use.getSpan(), std::format("Field '{}' has not been initialized", use.getLexeme()), &field.name);
 				}
 		}
@@ -459,14 +461,12 @@ namespace cloth::semantic {
 				    context.kind == SymbolKind::StateAttachment)
 						we_capture = &we_initialization;
 				typeBody();
-				const Symbol *sym_state = owner && owner->kind == SymbolKind::State ? owner : nullptr;
-				analyzer.recordLifetimeBody({ .context = &context,
-				                              .facts   = &bf_facts,
-				                              .host    = rt_attachment ? std::optional{ *rt_attachment } :
-				                                         owner         ? std::optional{ selfType() } :
-				                                                         std::nullopt,
-				                              .state   = sym_state },
-				                            we_initialization.sharedFields);
+				Analyzer::LifetimeBody body{ .context = &context, .facts = &bf_facts, .receiver = std::nullopt };
+				if (owner) {
+						body.receiver = Analyzer::LifetimeBody::Receiver{ .type  = rt_attachment ? *rt_attachment : selfType(),
+								                                              .state = owner->kind == SymbolKind::State ? owner : nullptr };
+				}
+				analyzer.recordLifetimeBody(std::move(body), we_initialization.sharedFields);
 		}
 
 		void BodyChecker::inferOperatorResult () {
@@ -1123,7 +1123,7 @@ namespace cloth::semantic {
 								bindDeferred(s->name, annotation, s->isMutable, { .block = fb_block, .resultIndex = 0 }, deferredPresenceWrites(*fb_block));
 								return true;
 						}
-						if (annotation == ResolvedType(KVoid)) fail(Code::VoidType, s->type->getSpan(), "A binding requires a value type");
+						if (s->type && annotation == ResolvedType(KVoid)) fail(Code::VoidType, s->type->getSpan(), "A binding requires a value type");
 						b_constraintCandidate = !s->options.empty();
 						const bool alias      = annotation && annotation->reference();
 						if (alias) annotation = annotation->element();
@@ -1176,9 +1176,10 @@ namespace cloth::semantic {
 						b_constraintCandidate                      = binding && bf_facts.bindingConstraints.contains(binding->name);
 						const std::optional<TypedPlace>   tp_field = binding ? std::nullopt : locate(NameExpression(s->name));
 						const std::optional<ResolvedType> opt_type = binding ? binding->type : tp_field ? tp_field->type : name(s->name, NameUse::Assignment).types.front();
-						if (const BinaryExpression *compound = s->getCompound()) {
-								if (const std::optional<ResolvedType> opt_left = scalar(*compound->left)) {
-										if (const std::optional<ExpressionInfo> opt_update = updateOperator(node, *opt_left, *s->compoundOperator, compound->right)) {
+						if (s->compoundOperator) {
+								const auto [target, right] = updateOperands(*s);
+								if (const std::optional<ResolvedType> opt_left = scalar(*target)) {
+										if (const std::optional<ExpressionInfo> opt_update = updateOperator(node, *opt_left, *s->compoundOperator, right)) {
 												assign(s->name, opt_left);
 												if (binding && opt_update->fallsThrough) checkConstraintWrite(s->name, *binding->name, {}, s->getSpan());
 												return opt_update->fallsThrough;

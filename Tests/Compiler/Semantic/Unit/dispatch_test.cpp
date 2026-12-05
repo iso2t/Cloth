@@ -436,6 +436,22 @@ fn<bool> b(B<int> item) = item::ready();
 						    Code::PrivateClassMember);
 				}
 
+				TEST (SemanticDispatch, TracksStateMembershipOnSelfAndPeersInAnAttachedBody) {
+						const std::string source = R"(typedef<interface> Host {}
+typedef<class> Player : Host {
+    pub state Shared;
+    pub state<void> Ready { pub mt<int> read() = 1; }
+    pub state<int> Busy { pub mt<int> read() = state; }
+}
+typedef<class> Peer { pub state<void> Ready { pub mt<int> read() = 2; } }
+typedef<state<void>> Shared for Host { pub mt<int> probe(Peer peer) {
+)";
+						for (const char *body : { "self -> Ready; self -> Busy(2); return self::read();",
+						                          "if (self is Ready) { self -> Busy(2); return self::read(); } return 0;", "peer <- Ready; return peer::Ready::read();" })
+								expectError(source + body + " } }", Code::InvalidStateDispatch);
+						EXPECT_NO_THROW(checkSource(source + "self -> Busy(2); peer -> Ready; return peer::Ready::read(); } }"));
+				}
+
 				TEST (SemanticDispatch, ChecksEveryPublicSignatureIncludingBoundsAndInferredStateMethods) {
 						const std::string s_types = "typedef<class> Secret {}\npub typedef<class> Box<T> {}\n";
 						for (const char *s_decl :

@@ -74,6 +74,7 @@ namespace cloth::semantic::lifetime {
 
 				void                              access (const Handle &handle, const Path &path, const TokenSpan &span, bool permit, bool &runtime) const;
 				[[nodiscard]] const TypeDispatch *table (const ResolvedType &type) const;
+				[[nodiscard]] const ResolvedType &stateHost (const Expression &receiver) const;
 				void                              changeState (Path &path, Handle handle, const Symbol &selection, const ResolvedType &host, bool leave = false) const;
 				void                       selectState (const ExpressionInfo &call, Handle receiver, bool self, const Token &name, Path &path, ReceiverChecks &checks);
 				void                       defaults (const ExpressionInfo &call, Path &path) const;

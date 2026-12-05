@@ -116,10 +116,15 @@ namespace cloth::semantic {
 				void checkBounds (const TypeParameterDeclaration &parameter, const Substitutions &arguments, const Symbol &use, const TokenSpan &where) const;
 
 				struct LifetimeBody {
-						const Symbol               *context;
-						BodyFacts                  *facts;
-						std::optional<ResolvedType> host;
-						const Symbol               *state;
+						struct Receiver {
+								// Attached state bodies use the attaching type for state operations on self.
+								ResolvedType  type;
+								const Symbol *state = nullptr;
+						};
+
+						const Symbol           *context;
+						BodyFacts              *facts;
+						std::optional<Receiver> receiver;
 				};
 
 				void                   recordLifetimeBody (LifetimeBody body, bool initializationMayCall);

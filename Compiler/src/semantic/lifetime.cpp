@@ -75,6 +75,11 @@ namespace cloth::semantic {
 						return it_entry == a_analyzer.program.dispatchTables.end() ? nullptr : &it_entry->second;
 				}
 
+				const ResolvedType &LifetimeChecker::stateHost (const Expression &receiver) const {
+						if (lb_job.receiver && lb_job.receiver->state && bf_facts.isDirectReceiver(receiver)) return lb_job.receiver->type;
+						return bf_facts.expressions.at(&receiver).types.front();
+				}
+
 				void LifetimeChecker::changeState (Path &path, Handle handle, const Symbol &selection, const ResolvedType &host, bool leave) const {
 						const TypeDispatch *td_host = table(host);
 						if (!td_host) {
@@ -371,11 +376,9 @@ namespace cloth::semantic {
 										br_paths.no.reset();
 								else if (std::holds_alternative<Inactive>(fact))
 										br_paths.yes.reset();
-								if (h_receiver.identity && br_paths.yes) {
-										const ResolvedType &rt_host = lb_job.state && b_self && lb_job.host ? *lb_job.host :
-										                                                                      bf_facts.expressions.at(tc_test->operand.get()).types.front();
-										br_paths.yes->objects[h_receiver.identity].active.set(identity, Activation{ .selection = sym_target, .host = rt_host });
-								}
+								if (h_receiver.identity && br_paths.yes)
+										br_paths.yes->objects[h_receiver.identity].active.set(identity,
+										                                                      Activation{ .selection = sym_target, .host = stateHost(*tc_test->operand) });
 								if (h_receiver.identity && br_paths.no) br_paths.no->objects[h_receiver.identity].active.set(identity, Inactive{});
 								return br_paths;
 						}
@@ -570,23 +573,14 @@ namespace cloth::semantic {
 										unknownEffect(path);
 								} else if (ei_info.symbol && (ei_info.symbol->kind == SymbolKind::State || ei_info.symbol->kind == SymbolKind::StateAttachment)) {
 										access(h_value, path, ce_cast->operand->getSpan(), false, rc_checks.atAccess);
-										if (path.reachable)
-												changeState(path, h_value, *ei_info.symbol,
-												            lb_job.state && bf_facts.isDirectReceiver(*ce_cast->operand) ?
-												                *lb_job.host :
-												                bf_facts.expressions.at(ce_cast->operand.get()).types.front());
+										if (path.reachable) changeState(path, h_value, *ei_info.symbol, stateHost(*ce_cast->operand));
 								} else if (!ei_info.types.empty())
 										v_result.push_back(h_value);
 						} else if (const auto *st_enter = dynamic_cast<const StateTransitionExpression *>(&node)) {
 								const Handle h_value = scalar(*st_enter->receiver, path);
 								if (st_enter->payload) expression(*st_enter->payload, path);
 								access(h_value, path, st_enter->receiver->getSpan(), false, rc_checks.atAccess);
-								if (path.reachable && ei_info.symbol)
-										changeState(path, h_value, *ei_info.symbol,
-										            lb_job.state && bf_facts.isDirectReceiver(*st_enter->receiver) ?
-										                *lb_job.host :
-										                bf_facts.expressions.at(st_enter->receiver.get()).types.front(),
-										            st_enter->leavesState());
+								if (path.reachable && ei_info.symbol) changeState(path, h_value, *ei_info.symbol, stateHost(*st_enter->receiver), st_enter->leavesState());
 						} else if (const auto *be_op = dynamic_cast<const BinaryExpression *>(&node)) {
 								binary(*be_op, ei_info, path, rc_checks);
 						} else if (const auto *ue_op = dynamic_cast<const UnaryExpression *>(&node)) {
@@ -965,19 +959,20 @@ namespace cloth::semantic {
 				void LifetimeChecker::check () {
 						const Symbol &sym_context = *lb_job.context;
 						Path          p_entry;
-						if (lb_job.host) {
-								const Handle h_self = fresh(*lb_job.host);
+						if (lb_job.receiver) {
+								const auto &[host, state] = *lb_job.receiver;
+								const Handle h_self       = fresh(host);
 								if (h_self.identity) {
 										p_entry.bindings[&sym_context.name] = h_self;
 										ObjectFacts &of_self                = p_entry.objects[h_self.identity];
 										of_self.lifetime                    = sym_context.kind == SymbolKind::Destructor ? Lifetime::Destroying : Lifetime::Unknown;
-										if (lb_job.state) {
-												if (const TypeDispatch *td_host = table(*lb_job.host)) {
-														const auto it_entry = td_host->states.find(lb_job.state->name.getNameKey());
-														if (it_entry != td_host->states.end() && it_entry->second.definition == lb_job.state)
+										if (state) {
+												if (const TypeDispatch *td_host = table(host)) {
+														const auto it_entry = td_host->states.find(state->name.getNameKey());
+														if (it_entry != td_host->states.end() && it_entry->second.definition == state)
 																of_self.active.set(a_analyzer.program.stateIdentity(it_entry->second.selection),
 																                   Activation{ .selection  = it_entry->second.selection,
-																                               .host       = *lb_job.host,
+																                               .host       = host,
 																                               .directOnly = sym_context.kind != SymbolKind::StateInitializer });
 												}
 										}
@@ -1029,7 +1024,7 @@ namespace cloth::semantic {
 		}
 
 		void Analyzer::recordLifetimeBody (LifetimeBody body, bool initializationMayCall) {
-				if (initializationMayCall && body.host) m_initializationEffects[*body.host].insert(body.context);
+				if (initializationMayCall && body.receiver) m_initializationEffects[body.receiver->type].insert(body.context);
 				v_lifetimeBodies.push_back(std::move(body));
 		}
 
@@ -1052,7 +1047,8 @@ namespace cloth::semantic {
 				// Overloads, generic bodies, state tables, and declaration-site defaults are all available here.
 				const lifetime::OwningListMethods olm_list(*this, sym_owningList);
 				for (const LifetimeBody &lb_body : v_lifetimeBodies) {
-						rt_activeAttachment = lb_body.state && !declarations.at(lb_body.state).owner && lb_body.host ? &*lb_body.host : nullptr;
+						const auto &receiver = lb_body.receiver;
+						rt_activeAttachment  = receiver && receiver->state && !declarations.at(receiver->state).owner ? &receiver->type : nullptr;
 						lifetime::LifetimeChecker(*this, lb_body, olm_list).check();
 				}
 				rt_activeAttachment = nullptr;
