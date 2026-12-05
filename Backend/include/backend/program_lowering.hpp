@@ -8,6 +8,6 @@
 
 namespace backend::detail {
 
-void lowerProgram (const cloth::CheckedProgram &program, LLVMModuleRef module, const CInputs &inputs);
+		void lowerProgram (const cloth::CheckedProgram &program, LLVMModuleRef module, const CInputs &inputs);
 
 }

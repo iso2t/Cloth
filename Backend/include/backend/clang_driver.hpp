@@ -6,6 +6,6 @@
 #include <vector>
 
 namespace backend::detail {
-// Arguments are passed directly to the driver. It inherits stderr for C diagnostics.
-void runClang (const std::vector<std::filesystem::path> &arguments);
+		// Arguments are passed directly to the driver. It inherits stderr for C diagnostics.
+		void runClang (const std::vector<std::filesystem::path> &arguments);
 }
