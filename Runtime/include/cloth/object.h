@@ -18,16 +18,16 @@ typedef void (*ClothMethod)(void);
 typedef void (*ClothResourceOperation)(void **resource, void *argument);
 
 typedef struct {
-	const void *views[3]; // Concrete numeric type, standard Number interface, terminator.
-	size_t      bytes;
-	uint8_t (*equal)(const void *, const void *);
+		const void *views[3]; // Concrete numeric type, standard Number interface, terminator.
+		size_t      bytes;
+		uint8_t (*equal)(const void *, const void *);
 } ClothNumberType;
 
 typedef uint8_t (*ClothNumberLess)(const void *, const void *);
 
 typedef struct {
-	ClothNumberType type;
-	ClothNumberLess less;
+		ClothNumberType type;
+		ClothNumberLess less;
 } ClothOrderedNumberType;
 
 // Keep the C names used by existing clients of this header.
@@ -37,14 +37,14 @@ typedef ClothMethod            CLOTH_C_NAME(method);
 typedef ClothResourceOperation CLOTH_C_NAME(resource_operation);
 
 typedef struct CLOTH_C_NAME(state) {
-	const void        *tag;
-	const ClothMethod *methods;
+		const void        *tag;
+		const ClothMethod *methods;
 } ClothState;
 
 typedef struct CLOTH_C_NAME(dispatch) {
-	const ClothMethod *methods;
-	const ClothState  *states;
-	const ClothState  *initial;
+		const ClothMethod *methods;
+		const ClothState  *states;
+		const ClothState  *initial;
 } ClothDispatch;
 
 CLOTH_RT_API(void, clothRtObjectResource, object_resource, const uint64_t handle, const ClothResourceOperation operation, void *argument,

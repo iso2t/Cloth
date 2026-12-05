@@ -9,10 +9,10 @@
 // C clients and generated objects use cloth_rt_* symbols. Both C spellings below name
 // the same function. An explicit assembler label includes the target's C symbol prefix.
 #if defined(__GNUC__) || defined(__clang__)
-#define CLOTH_RT_API(result, name, symbol, ...) \
-	result cloth_rt_##symbol(__VA_ARGS__);  \
-	result name(__VA_ARGS__) __asm__(CLOTH_ABI_STRINGIFY(__USER_LABEL_PREFIX__) "cloth_rt_" #symbol)
+#		define CLOTH_RT_API(result, name, symbol, ...) \
+				result cloth_rt_##symbol(__VA_ARGS__);      \
+				result name(__VA_ARGS__) __asm__(CLOTH_ABI_STRINGIFY(__USER_LABEL_PREFIX__) "cloth_rt_" #symbol)
 #else
 // Other C toolchains can consume the packaged runtime through its original public names.
-#define CLOTH_RT_API(result, name, symbol, ...) result cloth_rt_##symbol(__VA_ARGS__)
+#		define CLOTH_RT_API(result, name, symbol, ...) result cloth_rt_##symbol(__VA_ARGS__)
 #endif

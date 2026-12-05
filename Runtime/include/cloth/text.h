@@ -13,8 +13,8 @@ extern "C" {
 #endif
 
 typedef struct CLOTH_C_NAME(text) {
-	const unsigned char *data;
-	size_t               length;
+		const unsigned char *data;
+		size_t               length;
 } ClothText;
 
 typedef enum CLOTH_C_NAME(character_test) { ClothWhitespace, ClothLetter, ClothDigit, ClothLetterOrDigit, ClothUpper, ClothLower } ClothCharacterTest;

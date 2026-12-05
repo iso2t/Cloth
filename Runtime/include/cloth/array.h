@@ -12,10 +12,10 @@ extern "C" {
 #endif
 
 typedef struct CLOTH_C_NAME(array) {
-	unsigned char *data;
-	size_t         length;
-	size_t         capacity;
-	void          *owner;
+		unsigned char *data;
+		size_t         length;
+		size_t         capacity;
+		void          *owner;
 } ClothArray;
 
 CLOTH_RT_API(void, clothRtArrayClear, array_clear, ClothArray *array);
@@ -29,10 +29,10 @@ CLOTH_RT_API(uint64_t, clothRtArrayBorrow, array_borrow, uintptr_t buffer);
 CLOTH_RT_API(void, clothRtArrayCheckBorrow, array_check_borrow, uintptr_t buffer, uint64_t generation);
 
 typedef struct {
-	size_t stride;
-	size_t alignment;
-	void (*copy)(void *destination, const void *source);
-	void (*dispose)(void *cell);
+		size_t stride;
+		size_t alignment;
+		void (*copy)(void *destination, const void *source);
+		void (*dispose)(void *cell);
 } ClothCellOperations;
 
 CLOTH_RT_API(void, clothRtCellsAssign, cells_assign, ClothArray *array, const void *data, size_t count, const ClothCellOperations *cells);
