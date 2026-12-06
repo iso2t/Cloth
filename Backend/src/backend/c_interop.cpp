@@ -2,6 +2,7 @@
 
 // See Documentation/compiler/driver/Objects.rst
 
+#include <backend/backend.hpp>
 #include <backend/c_interop.hpp>
 #include <backend/clang_driver.hpp>
 #include <backend/function_abi.hpp>
@@ -9,13 +10,21 @@
 #include <backend/scalar_lowering.hpp>
 
 #include <algorithm>
+#include <cstddef>
+#include <filesystem>
 #include <format>
 #include <fstream>
+#include <initializer_list>
+#include <ios>
 #include <memory>
+#include <ostream>
 #include <span>
+#include <stdexcept>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 #ifdef _WIN32
 #	include <random>
 #else
@@ -24,17 +33,27 @@
 #	include <unistd.h> // mkdtemp on macOS
 #endif
 
+#include <ast/decl/declarations.hpp>
 #include <cde/cloth_diagnostic.hpp>
+#include <cde/diagnostic_code.hpp>
+#include <file/source_file.hpp>
 #include <llvm-c/BitReader.h>
+#include <llvm-c/Core.h>
 #include <llvm-c/Linker.h>
+#include <llvm-c/Types.h>
+#include <semantic/c_interop.hpp>
 #include <semantic/checked_program.hpp>
+#include <semantic/symbol_table.hpp>
+#include <token/token.hpp>
 
 namespace backend::detail {
 	namespace fs = std::filesystem;
 	using Code   = cde::DiagnosticCode;
 
 	namespace {
-		constexpr std::string_view bytePointer = "const __UINT8_TYPE__ *";
+		using cloth::CInteropType;
+
+		constexpr std::string_view BYTE_POINTER = "const __UINT8_TYPE__ *";
 
 		std::string cAdapterName (std::size_t file, const cloth::Token &name) {
 			const auto span = name.getSpan();
@@ -72,11 +91,36 @@ namespace backend::detail {
 			}
 		};
 
-		std::string cType (const cloth::ResolvedType &type) {
-			if (type == cloth::ResolvedType(cloth::KBoolean)) return "_Bool";
-			if (type == cloth::ResolvedType(cloth::KUsize)) return "__SIZE_TYPE__";
-			if (type.floating()) return type.width == 32 ? "float" : "double";
-			return std::format("__{}INT{}_TYPE__", type.unsignedInteger() ? "U" : "", type.width);
+		std::string_view cScalarSpelling (const CInteropType type) {
+			switch (type) {
+				case CInteropType::Bool:
+					return "_Bool";
+				case CInteropType::Usize:
+					return "__SIZE_TYPE__";
+				case CInteropType::Int8:
+					return "__INT8_TYPE__";
+				case CInteropType::Uint8:
+					return "__UINT8_TYPE__";
+				case CInteropType::Int16:
+					return "__INT16_TYPE__";
+				case CInteropType::Uint16:
+					return "__UINT16_TYPE__";
+				case CInteropType::Int32:
+					return "__INT32_TYPE__";
+				case CInteropType::Uint32:
+					return "__UINT32_TYPE__";
+				case CInteropType::Int64:
+					return "__INT64_TYPE__";
+				case CInteropType::Uint64:
+					return "__UINT64_TYPE__";
+				case CInteropType::Float32:
+					return "float";
+				case CInteropType::Float64:
+					return "double";
+				case CInteropType::ByteBuffer:
+					break;
+			}
+			throw std::logic_error("Expected a C interop scalar type");
 		}
 
 		void lineDirective (std::ostream &out, const cloth::Token &token) {
@@ -107,29 +151,27 @@ namespace backend::detail {
 		}
 
 		void writeTargetTypeChecks (std::ostream &out, const cloth::CheckedProgram &program, std::span<const cloth::Symbol *const> bindings) {
-			const auto writeIfUsed = [&] (const auto &matches, std::string_view assertion) {
+			const auto writeIfUsed = [&] (std::initializer_list<CInteropType> types, std::string_view assertion) {
 				const auto first = std::ranges::find_if(bindings, [&] (const cloth::Symbol *symbol) {
-					const auto &info = program.declarations.at(symbol);
-					return std::ranges::any_of(info.parameters, matches) || std::ranges::any_of(info.returns, matches);
+					const auto &signature = program.cInteropSignatures.at(symbol);
+					return std::ranges::any_of(types, [&] (CInteropType type) { return signature.uses(type); });
 				});
 				if (first != bindings.end()) writeMappedSource(out, (*first)->name, assertion);
 			};
-			writeIfUsed([] (const cloth::ResolvedType &type) { return type.floating() && type.width == 32; },
-			            "_Static_assert(sizeof(float) * __CHAR_BIT__ == 32 && __FLT_RADIX__ == 2 && __FLT_MANT_DIG__ == 24 && "
-			            "__FLT_MIN_EXP__ == -125 && __FLT_MAX_EXP__ == 128 && __FLT_HAS_DENORM__ == 1 && __FLT_HAS_INFINITY__ && "
-			            "__FLT_HAS_QUIET_NAN__, \"Cloth float<32> requires a binary32 C float\");");
-			writeIfUsed([] (const cloth::ResolvedType &type) { return type.floating() && type.width == 64; },
-			            "_Static_assert(sizeof(double) * __CHAR_BIT__ == 64 && __FLT_RADIX__ == 2 && __DBL_MANT_DIG__ == 53 && "
-			            "__DBL_MIN_EXP__ == -1021 && __DBL_MAX_EXP__ == 1024 && __DBL_HAS_DENORM__ == 1 && __DBL_HAS_INFINITY__ && "
-			            "__DBL_HAS_QUIET_NAN__, \"Cloth float<64> requires a binary64 C double\");");
-			writeIfUsed([] (const cloth::ResolvedType &type) { return type == cloth::ResolvedType(cloth::KUsize) || type.byteBuffer(); },
+			writeIfUsed({ CInteropType::Float32 }, "_Static_assert(sizeof(float) * __CHAR_BIT__ == 32 && __FLT_RADIX__ == 2 && __FLT_MANT_DIG__ == 24 && "
+			                                       "__FLT_MIN_EXP__ == -125 && __FLT_MAX_EXP__ == 128 && __FLT_HAS_DENORM__ == 1 && __FLT_HAS_INFINITY__ && "
+			                                       "__FLT_HAS_QUIET_NAN__, \"Cloth float<32> requires a binary32 C float\");");
+			writeIfUsed({ CInteropType::Float64 }, "_Static_assert(sizeof(double) * __CHAR_BIT__ == 64 && __FLT_RADIX__ == 2 && __DBL_MANT_DIG__ == 53 && "
+			                                       "__DBL_MIN_EXP__ == -1021 && __DBL_MAX_EXP__ == 1024 && __DBL_HAS_DENORM__ == 1 && __DBL_HAS_INFINITY__ && "
+			                                       "__DBL_HAS_QUIET_NAN__, \"Cloth float<64> requires a binary64 C double\");");
+			writeIfUsed({ CInteropType::Usize, CInteropType::ByteBuffer },
 			            std::format("_Static_assert(sizeof(__SIZE_TYPE__) * __CHAR_BIT__ == {0}, \"Cloth usize requires a {0}-bit C size_t\");",
 			                        program.layout.sizeBits));
-			writeIfUsed([] (const cloth::ResolvedType &type) { return type.byteBuffer(); },
+			writeIfUsed({ CInteropType::ByteBuffer },
 			            "_Static_assert(__CHAR_BIT__ == 8 && sizeof(__UINT8_TYPE__) == 1, \"Cloth byte buffers require 8-bit C bytes\");");
 		}
 
-		void writeInlineBody (std::ostream &out, const cloth::CallableSignature &signature, const cloth::DeclarationInfo &info, const cloth::Token &block,
+		void writeInlineBody (std::ostream &out, const cloth::CallableSignature &signature, const cloth::CInteropSignature &info, const cloth::Token &block,
 		                      const std::string &adapter, std::string_view result, bool emit) {
 			for (const auto &param : signature.parameters) {
 				const auto &name = param.name.getLexeme();
@@ -145,16 +187,16 @@ namespace backend::detail {
 				const auto &param = signature.parameters[i];
 				const auto &name  = param.name.getLexeme();
 				if (i) out << ", ";
-				if (info.parameters[i].byteBuffer()) {
+				if (info.parameters[i] == CInteropType::ByteBuffer) {
 					std::string arg = "__cloth_bytes_" + std::to_string(i);
 					while (std::ranges::any_of(signature.parameters,
 					                           [&] (const auto &p) { return p.name.getLexeme() == arg || p.name.getLexeme() == arg + "_size"; }))
 						arg += '_';
-					out << bytePointer << arg << ", __SIZE_TYPE__ " << arg << "_size\n";
+					out << BYTE_POINTER << arg << ", __SIZE_TYPE__ " << arg << "_size\n";
 					buffers.emplace_back(&param.name, std::move(arg));
 					continue;
 				}
-				out << (param.isMutable() ? "" : "const ") << cType(info.parameters[i]) << '\n';
+				out << (param.isMutable() ? "" : "const ") << cScalarSpelling(info.parameters[i]) << '\n';
 				writeMappedSource(out, param.name, name);
 			}
 			if (buffers.empty()) {
@@ -169,26 +211,26 @@ namespace backend::detail {
 			out << "#pragma clang diagnostic pop\n";
 		}
 
-		void writeBinding (std::ostream &out, const cloth::Symbol &symbol, const cloth::DeclarationInfo &info, const std::string &adapter, bool emit) {
+		void writeBinding (std::ostream &out, const cloth::Symbol &symbol, const cloth::CInteropSignature &info, const std::string &adapter, bool emit) {
 			const auto *signature  = std::get<const cloth::CallableSignature *>(symbol.declaration);
 			const auto &binding    = std::get<cloth::CInteropBody>(signature->executableBody()->value);
 			const auto  symbolName = binding.symbolName();
-			const auto  result     = info.returns.empty() ? "void" : cType(info.returns.front());
+			const auto  result     = info.result ? cScalarSpelling(*info.result) : "void";
 			if (!symbolName) return writeInlineBody(out, *signature, info, binding.implementation, adapter, result, emit);
 			const auto  name = *symbolName;
 			std::string types, parameters, arguments, emptyArguments, scalarParameters;
-			const bool  hasBuffer = std::ranges::any_of(info.parameters, &cloth::ResolvedType::byteBuffer);
+			const bool  hasBuffer = info.uses(CInteropType::ByteBuffer);
 			for (std::size_t i = 0; i < info.parameters.size(); ++i) {
 				std::string arg = "__cloth_arg_" + std::to_string(i);
 				if (arg == name || arg + "_size" == name) arg += '_';
 				const char *sep = i ? ", " : "";
-				if (info.parameters[i].byteBuffer()) {
-					types += std::format("{}{}, __SIZE_TYPE__", sep, bytePointer);
-					parameters += std::format("{}{}{}, __SIZE_TYPE__ {}_size", sep, bytePointer, arg, arg);
+				if (info.parameters[i] == CInteropType::ByteBuffer) {
+					types += std::format("{}{}, __SIZE_TYPE__", sep, BYTE_POINTER);
+					parameters += std::format("{}{}{}, __SIZE_TYPE__ {}_size", sep, BYTE_POINTER, arg, arg);
 					arguments += std::format("{}{}, {}_size", sep, arg, arg);
 					emptyArguments += std::format("{}0, 0", sep);
 				} else {
-					const std::string type = cType(info.parameters[i]);
+					const std::string type(cScalarSpelling(info.parameters[i]));
 					types += sep + type;
 					parameters += sep + type + " " + arg;
 					arguments += sep + arg;
@@ -217,7 +259,7 @@ namespace backend::detail {
 			}
 			if (emit) {
 				lineDirective(out, binding.implementation);
-				out << result << " " << adapter << "(" << parameters << ") { " << (info.returns.empty() ? "" : "return ") << "(" << name << ")(" << arguments
+				out << result << " " << adapter << "(" << parameters << ") { " << (info.result ? "return " : "") << "(" << name << ")(" << arguments
 				    << "); }\n";
 			}
 		}
@@ -228,9 +270,8 @@ namespace backend::detail {
 			LLVMContextRef        context;
 			LLVMDiagnosticHandler previous;
 			void                 *previousData;
-			std::string           message;
 
-			explicit LinkDiagnostics (LLVMContextRef ctx) :
+			LinkDiagnostics (LLVMContextRef ctx, std::string &message) :
 			    context(ctx),
 			    previous(LLVMContextGetDiagnosticHandler(ctx)),
 			    previousData(LLVMContextGetDiagnosticContext(ctx)) {
@@ -238,9 +279,9 @@ namespace backend::detail {
 				    ctx,
 				    [] (LLVMDiagnosticInfoRef info, void *data) {
 					    const std::unique_ptr<char, decltype(&LLVMDisposeMessage)> text(LLVMGetDiagInfoDescription(info), LLVMDisposeMessage);
-					    if (text) static_cast<LinkDiagnostics *>(data)->message += '\n' + std::string(text.get());
+					    if (text) *static_cast<std::string *>(data) += '\n' + std::string(text.get());
 				    },
-				    this);
+				    &message);
 			}
 
 			~LinkDiagnostics () {
@@ -256,11 +297,12 @@ namespace backend::detail {
 				throw cde::ClothDiagnostic(Code::CInteropToolchain, std::string("Cannot read Clang bitcode: ") + message.get());
 			}
 			const std::unique_ptr<LLVMOpaqueMemoryBuffer, decltype(&LLVMDisposeMemoryBuffer)> ownedBuffer(buffer, LLVMDisposeMemoryBuffer);
-			const auto                                                                        context = LLVMGetModuleContext(destination);
-			LinkDiagnostics                                                                   diagnostics(context);
+			const LLVMContextRef                                                              context = LLVMGetModuleContext(destination);
+			std::string                                                                       message;
+			const LinkDiagnostics                                                             diagnostics(context, message);
 			LLVMModuleRef                                                                     source = nullptr;
 			if (LLVMParseBitcodeInContext2(context, buffer, &source))
-				throw cde::ClothDiagnostic(Code::CInteropToolchain, "Cannot decode Clang bitcode" + diagnostics.message, {},
+				throw cde::ClothDiagnostic(Code::CInteropToolchain, "Cannot decode Clang bitcode" + message, {},
 				                           "Use CLOTH_CLANG to select Clang from the same LLVM release as Cloth");
 			std::unique_ptr<LLVMOpaqueModule, decltype(&LLVMDisposeModule)> owned(source, LLVMDisposeModule);
 			if (std::string_view(LLVMGetTarget(source)) != LLVMGetTarget(destination) ||
@@ -269,57 +311,56 @@ namespace backend::detail {
 				                           std::format("Clang target '{}' ({}) differs from Cloth target '{}' ({})", LLVMGetTarget(source),
 				                                       LLVMGetDataLayoutStr(source), LLVMGetTarget(destination), LLVMGetDataLayoutStr(destination)));
 			if (LLVMLinkModules2(destination, owned.release()))
-				throw cde::ClothDiagnostic(Code::CInteropToolchain, "Could not link C bitcode into the Cloth module" + diagnostics.message);
+				throw cde::ClothDiagnostic(Code::CInteropToolchain, "Could not link C bitcode into the Cloth module" + message);
 		}
 
 		void emitAdapterCall (const ModuleFunctions &functions, const cloth::Symbol &symbol, LLVMValueRef wrapper, LLVMValueRef adapter) {
-			const auto &info        = functions.program.declarations.at(&symbol);
-			const auto  abiType     = LLVMGlobalGetValueType(adapter);
-			const auto  clothResult = LLVMGetReturnType(LLVMGlobalGetValueType(wrapper));
-			const auto  unsupported = [&] {
-                return cde::ClothDiagnostic(Code::CInteropToolchain,
-				                             "Unsupported C ABI for '" + symbol.name.getLexeme() + "' on " + LLVMGetTarget(functions.module),
-				                             { { .span = symbol.name.getSpan(), .text = "C interop signature" } });
+			const auto       &info        = functions.program.cInteropSignatures.at(&symbol);
+			const LLVMTypeRef abiType     = LLVMGlobalGetValueType(adapter);
+			const LLVMTypeRef clothResult = LLVMGetReturnType(LLVMGlobalGetValueType(wrapper));
+			const auto        unsupported = [&] {
+				return cde::ClothDiagnostic(Code::CInteropToolchain,
+				                            "Unsupported C ABI for '" + symbol.name.getLexeme() + "' on " + LLVMGetTarget(functions.module),
+				                            { { .span = symbol.name.getSpan(), .text = "C interop signature" } });
 			};
-			const auto bufferCount = std::ranges::count_if(info.parameters, &cloth::ResolvedType::byteBuffer);
-			if (LLVMIsFunctionVarArg(abiType) || LLVMCountParams(adapter) != info.parameters.size() + bufferCount ||
-			    (LLVMGetTypeKind(LLVMGetReturnType(abiType)) == LLVMVoidTypeKind) != info.returns.empty())
+			const auto bufferCount = std::ranges::count(info.parameters, CInteropType::ByteBuffer);
+			const bool hasResult   = LLVMGetTypeKind(LLVMGetReturnType(abiType)) != LLVMVoidTypeKind;
+			if (LLVMIsFunctionVarArg(abiType) || LLVMCountParams(adapter) != info.parameters.size() + bufferCount || hasResult != info.result.has_value())
 				throw unsupported();
 
 			const std::unique_ptr<LLVMOpaqueBuilder, decltype(&LLVMDisposeBuilder)> builder(LLVMCreateBuilderInContext(LLVMGetModuleContext(functions.module)),
 			                                                                                LLVMDisposeBuilder);
-			const auto                                                              block = LLVMGetEntryBasicBlock(wrapper);
+			const LLVMBasicBlockRef                                                 block = LLVMGetEntryBasicBlock(wrapper);
 			LLVMInstructionEraseFromParent(LLVMGetBasicBlockTerminator(block));
 			LLVMPositionBuilderAtEnd(builder.get(), block);
 			ScalarLowering scalars(functions.module, builder.get(), functions.program.layout);
-			const auto     convert = [&] (LLVMValueRef value, const cloth::ResolvedType &type, LLVMTypeRef destination) {
-                const auto source = LLVMTypeOf(value);
-                if (type == cloth::ResolvedType(cloth::KBoolean) && LLVMGetTypeKind(source) == LLVMIntegerTypeKind &&
-                    LLVMGetTypeKind(destination) == LLVMIntegerTypeKind) {
-                    const auto bit = LLVMGetIntTypeWidth(source) == 1 ? value : scalars.predicate(value);
-                    return LLVMBuildZExtOrBitCast(builder.get(), bit, destination, "");
-                }
-                if (source != destination) throw unsupported();
-                return value;
+			const auto     convert = [&] (LLVMValueRef value, CInteropType type, LLVMTypeRef destination) {
+				const LLVMTypeRef source = LLVMTypeOf(value);
+				if (type == CInteropType::Bool && LLVMGetTypeKind(source) == LLVMIntegerTypeKind && LLVMGetTypeKind(destination) == LLVMIntegerTypeKind) {
+					const LLVMValueRef bit = LLVMGetIntTypeWidth(source) == 1 ? value : scalars.predicate(value);
+					return LLVMBuildZExtOrBitCast(builder.get(), bit, destination, "");
+				}
+				if (source != destination) throw unsupported();
+				return value;
 			};
 			std::vector<LLVMValueRef> arguments;
-			const auto                append = [&] (LLVMValueRef value, const cloth::ResolvedType &type) {
-                arguments.push_back(convert(value, type, LLVMTypeOf(LLVMGetParam(adapter, static_cast<unsigned>(arguments.size())))));
+			const auto                append = [&] (LLVMValueRef value, CInteropType type) {
+				arguments.push_back(convert(value, type, LLVMTypeOf(LLVMGetParam(adapter, static_cast<unsigned>(arguments.size())))));
 			};
 			for (unsigned i = 0; i < info.parameters.size(); ++i) {
-				const auto &type  = info.parameters[i];
-				const auto  value = LLVMGetParam(wrapper, i);
-				if (type.byteBuffer()) {
+				const auto         type  = info.parameters[i];
+				const LLVMValueRef value = LLVMGetParam(wrapper, i);
+				if (type == CInteropType::ByteBuffer) {
 					// The caller owns the argument snapshot. Export only its initialized bytes.
 					const auto cells = growable_array::elements(builder.get(), value);
 					append(LLVMBuildSelect(builder.get(), LLVMBuildIsNull(builder.get(), cells.length, ""), LLVMConstNull(LLVMTypeOf(cells.data)), cells.data,
 					                       ""),
 					       type);
-					append(cells.length, cloth::ResolvedType(cloth::KUsize));
+					append(cells.length, CInteropType::Usize);
 				} else
 					append(value, type);
 			}
-			const auto call = LLVMBuildCall2(builder.get(), abiType, adapter, arguments.data(), static_cast<unsigned>(arguments.size()), "");
+			const LLVMValueRef call = LLVMBuildCall2(builder.get(), abiType, adapter, arguments.data(), static_cast<unsigned>(arguments.size()), "");
 			LLVMSetInstructionCallConv(call, LLVMGetFunctionCallConv(adapter));
 			// The target C ABI can require attributes such as zeroext on both sides of the call.
 			// Index zero describes the result and parameter indices start at one.
@@ -327,18 +368,18 @@ namespace backend::detail {
 				std::vector<LLVMAttributeRef> attributes(LLVMGetAttributeCountAtIndex(adapter, index));
 				if (attributes.empty()) continue;
 				LLVMGetAttributesAtIndex(adapter, index, attributes.data());
-				for (const auto attribute : attributes) LLVMAddCallSiteAttribute(call, index, attribute);
+				for (const LLVMAttributeRef attribute : attributes) LLVMAddCallSiteAttribute(call, index, attribute);
 			}
-			if (info.returns.empty())
-				LLVMBuildRetVoid(builder.get());
+			if (info.result)
+				LLVMBuildRet(builder.get(), convert(call, *info.result, clothResult));
 			else
-				LLVMBuildRet(builder.get(), convert(call, info.returns.front(), clothResult));
+				LLVMBuildRetVoid(builder.get());
 		}
 	}
 
 	void compileCInterop (const cloth::CheckedProgram &program, const CInputs &inputs, const std::string &triple, const ModuleFunctions *functions) {
 		if (program.cInteropUnits.empty() && inputs.sources.empty()) return;
-		const auto            module = functions ? functions->module : nullptr;
+		const LLVMModuleRef   module = functions ? functions->module : nullptr;
 		Scratch               scratch;
 		std::vector<fs::path> options{ "--target=" + triple, "-x", "c", "-std=gnu11" };
 		if (triple.find("windows") == std::string::npos) options.emplace_back("-fPIC");
@@ -363,9 +404,7 @@ namespace backend::detail {
 			out.exceptions(std::ios::failbit | std::ios::badbit);
 			out.open(scratch.adapter, std::ios::binary);
 			// Define the view before a vendor header can introduce macros named data or size.
-			if (std::ranges::any_of(symbols, [&] (const auto *symbol) {
-				    return std::ranges::any_of(program.declarations.at(symbol).parameters, &cloth::ResolvedType::byteBuffer);
-			    }))
+			if (std::ranges::any_of(symbols, [&] (const auto *symbol) { return program.cInteropSignatures.at(symbol).uses(CInteropType::ByteBuffer); }))
 				out << "struct __cloth_c_bytes { const __UINT8_TYPE__ *data; __SIZE_TYPE__ size; };\n";
 			// Compare the written and preprocessed parameter name. A function-like macro such as min can still be used as a bare name.
 			out << "#define __cloth_c_spelling(...) #__VA_ARGS__\n"
@@ -378,15 +417,15 @@ namespace backend::detail {
 			writeTargetTypeChecks(out, program, symbols);
 			std::vector<std::pair<const cloth::Symbol *, LLVMValueRef>> adapters;
 			for (const auto *symbol : symbols) {
-				const auto wrapper = functions ? functions->findDefinedFunction(*symbol) : nullptr;
-				writeBinding(out, *symbol, program.declarations.at(symbol), cAdapterName(file, symbol->name), wrapper != nullptr);
+				const LLVMValueRef wrapper = functions ? functions->findDefinedFunction(*symbol) : nullptr;
+				writeBinding(out, *symbol, program.cInteropSignatures.at(symbol), cAdapterName(file, symbol->name), wrapper != nullptr);
 				if (wrapper) adapters.emplace_back(symbol, wrapper);
 			}
 			out.close();
 			compile(scratch.adapter, fs::absolute(unit.getSource()->getPath()).parent_path());
 			for (const auto &[symbol, wrapper] : adapters) {
-				const auto name     = cAdapterName(file, symbol->name);
-				const auto function = LLVMGetNamedFunction(module, name.c_str());
+				const auto         name     = cAdapterName(file, symbol->name);
+				const LLVMValueRef function = LLVMGetNamedFunction(module, name.c_str());
 				if (!function || LLVMIsDeclaration(function)) throw cde::ClothDiagnostic(Code::CInteropToolchain, "Missing generated C adapter '" + name + "'");
 				emitAdapterCall(*functions, *symbol, wrapper, function);
 				LLVMSetLinkage(function, LLVMInternalLinkage);

@@ -20,6 +20,16 @@
 # RUN: %if target-64 %{ %filecheck %s --check-prefix=ABI -DCOUNT=i64 < "%t/64.ll" %}
 # ABI: call i32 @meter_checksum(ptr {{[^,]*}}, [[COUNT]] {{[^,]*}}, i32 {{[^)]*}})
 
+# The implicit length needs a target-sized C size_t even when no scalar uses usize.
+# RUN: echo 'interop<C> {' > "%t/length-width.co"
+# RUN: echo '#undef __SIZE_TYPE__' >> "%t/length-width.co"
+# RUN: echo '#define __SIZE_TYPE__ __UINT16_TYPE__' >> "%t/length-width.co"
+# RUN: echo '}' >> "%t/length-width.co"
+# RUN: echo 'fn<void> read(final unsigned int<8>[] bytes) = interop<C> {};' >> "%t/length-width.co"
+# RUN: not %cloth --src "%t/length-width.co" 2>&1 | %filecheck %s --check-prefix=LENGTH
+# LENGTH: length-width.co:5:{{[0-9]+}}: error: {{.*}}Cloth usize requires a {{32|64}}-bit C size_t
+# LENGTH: [C4041]
+
 # RUN: echo 'fn<void> change(unsigned int<8>[] bytes) = interop<C> {};' > "%t/mutable.co"
 # RUN: not %cloth --src "%t/mutable.co" 2>&1 | %filecheck %s --check-prefix=MUTABLE
 # MUTABLE: [C3145] Error: {{.*}}read-only byte buffer declared 'final unsigned int<8>[]'

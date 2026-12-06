@@ -11,7 +11,6 @@
 #include <ranges>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -31,6 +30,7 @@
 #include <cde/cloth_diagnostic.hpp>
 #include <semantic/analyzer.hpp>
 #include <semantic/body_checker.hpp>
+#include <semantic/c_interop.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
 #include <semantic/flow_facts.hpp>
@@ -40,21 +40,6 @@
 #include <token/token.hpp>
 
 namespace cloth::semantic {
-	namespace {
-		void joinBranchBorrow (PointerBorrow &joined, const PointerBorrow &incoming, StorageRegion scope, const TokenSpan &span) {
-			if (incoming.absent()) return;
-			if (joined.absent()) {
-				joined = incoming;
-				return;
-			}
-			if (joined.regions.size() != incoming.regions.size() || !std::equal(joined.regions.begin(), joined.regions.end() - 1, incoming.regions.begin()))
-				fail(Code::PointerLifetime, span, "The branches borrow pointer slots with different lifetimes");
-			// Both addresses survive the branch. Distinct outer targets can still be used within their common scope.
-			if (joined.regions.back() != incoming.regions.back()) joined.regions.back() = scope;
-			joined.target = joined.target.commonWith(incoming.target);
-		}
-	}
-
 	BodyChecker::BodyChecker (Analyzer &analyzer, const Symbol &context, BodyFacts &facts, const Substitutions &arguments, DeclarationInfo &signature,
 	                          const ResolvedType *attachment, const unsigned operatorWidth) :
 	    analyzer(analyzer),
@@ -251,30 +236,8 @@ namespace cloth::semantic {
 		} else if (const ExpressionBody *bodyExpr = std::get_if<ExpressionBody>(&body.value)) {
 			checkReturn(*bodyExpr->expression);
 		} else if (const auto *binding = std::get_if<CInteropBody>(&body.value)) {
-			if (const auto name = binding->symbolName()) {
-				constexpr std::string_view letters = "_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-				if (name->empty() || letters.find(name->front()) == letters.npos ||
-				    name->find_first_not_of("_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != name->npos)
-					fail(Code::InvalidCBinding, binding->implementation.getSpan(), "Expected a C function identifier");
-			}
-			const auto &parameters = callable(context)->parameters;
-			if (typeParameters(context) || std::ranges::any_of(parameters, [] (const auto &p) { return p.defaultValue != nullptr; }))
-				fail(Code::InvalidCBinding, context.name.getSpan(), "A C binding requires a concrete function with required parameters");
-			const auto supported = [] (const ResolvedType &type) {
-				if (type.parameter) return false;
-				if (type.floating()) return type.width == 32 || type.width == 64;
-				const bool fixedWidth = type.width == 8 || type.width == 16 || type.width == 32 || type.width == 64;
-				return type == ResolvedType(KBoolean) || type == ResolvedType(KUsize) || (fixedWidth && type.integer());
-			};
-			for (std::size_t i = 0; i < parameters.size(); ++i) {
-				const auto &type = di_signature.parameters[i];
-				if (supported(type)) continue;
-				if (!type.byteBuffer() || parameters[i].isMutable())
-					fail(Code::InvalidCBinding, parameters[i].span,
-					     "C parameters require a supported scalar or a read-only byte buffer declared 'final unsigned int<8>[]'");
-			}
-			if (returns.size() > 1 || !std::ranges::all_of(returns, supported))
-				fail(Code::InvalidCBinding, context.name.getSpan(), "A C binding returns one supported scalar or void");
+			CInteropSignature signature = checkCInteropBinding(context, *binding, di_signature.parameters, returns);
+			if (record) analyzer.program.cInteropSignatures.insert_or_assign(&context, std::move(signature));
 		}
 	}
 
@@ -496,120 +459,6 @@ namespace cloth::semantic {
 			result.fallsThrough &= next;
 		}
 		return result;
-	}
-
-	ExpressionInfo BodyChecker::condition (const IfExpression &node, const ResultTypes *expected, const bool discard, FloatContext floats,
-	                                       const ResolvedType *broadcast, bool allowPointer) {
-		std::optional<ResultTypes>                              opt_common, shapes;
-		std::optional<std::vector<std::optional<ResolvedType>>> opt_metadata;
-		std::optional<Narrowing>                                opt_joined;
-		Exits                                                   exits;
-		PointerBorrow                                           borrow;
-		const std::function branch = [&] (const std::vector<StatementPtr> &statements, const TokenSpan &span, const bool reachable) {
-			BodyChecker bc_branch   = *this;
-			bc_branch.fs_flow.exits = {};
-			if (!reachable) bc_branch.we_capture = nullptr;
-			const ExpressionInfo ei_result = bc_branch.block(statements, expected, !discard, floats, broadcast, allowPointer);
-			if (reachable) {
-				mergeExits(exits, bc_branch.fs_flow.exits);
-				if (ei_result.fallsThrough) {
-					join(opt_joined, bc_branch.fs_flow.narrowed);
-					joinBranchBorrow(borrow, ei_result.borrow, { .depth = scopes.size() }, span);
-					if (!opt_metadata) {
-						opt_metadata.emplace();
-						for (std::size_t i = 0; i < ei_result.types.size(); ++i) opt_metadata->push_back(ei_result.representedAt(i));
-					} else if (opt_metadata->size() == ei_result.types.size()) {
-						for (std::size_t i = 0; i < opt_metadata->size(); ++i)
-							if ((*opt_metadata)[i] != ei_result.representedAt(i)) (*opt_metadata)[i].reset();
-					}
-					const ResultTypes &next = ei_result.arrayShapes.empty() ? ei_result.types : ei_result.arrayShapes;
-					if (!shapes)
-						shapes = next;
-					else if (shapes->size() == next.size())
-						for (std::size_t i = 0; i < next.size(); ++i) (*shapes)[i] = commonShape((*shapes)[i], next[i]);
-				}
-			}
-			if (!ei_result.fallsThrough || discard) return;
-			if (statements.empty() || !dynamic_cast<const ExpressionStatement *>(statements.back().get())) {
-				fail(Code::MissingBranchValue, span, "Conditional branch needs a value");
-			}
-			for (std::size_t st_slot = 0; st_slot < ei_result.types.size(); ++st_slot) {
-				const ResolvedType *rt_slot = expected && st_slot < expected->size() && !(*expected)[st_slot].name.empty() ? &(*expected)[st_slot] : broadcast;
-				if (!rt_slot || !containsNullability(*rt_slot)) checkInferredBinding(ei_result.types[st_slot], statements.back()->getSpan());
-			}
-			if (!opt_common) {
-				opt_common = ei_result.types;
-				return;
-			}
-			const ResultTypes &v_next  = ei_result.types;
-			const TokenSpan    ts_tail = statements.back()->getSpan();
-			if (v_next.size() != opt_common->size()) {
-				const Code dc_code = v_next.size() > 1 || opt_common->size() > 1 ? Code::BranchResultArity : Code::BranchTypeMismatch;
-				fail(dc_code, ts_tail, std::format("Conditional branches produce {} and {} results", opt_common->size(), v_next.size()));
-			}
-			for (std::size_t st_slot = 0; st_slot < v_next.size(); ++st_slot) {
-				ResolvedType &rt_common = (*opt_common)[st_slot];
-				if (v_next[st_slot] == rt_common) continue;
-				const ResolvedType *rt_slot = broadcast && v_next.size() == 1        ? broadcast :
-				                              expected && st_slot < expected->size() ? &(*expected)[st_slot] :
-				                                                                       nullptr;
-				if (rt_slot &&
-				    (rt_slot->nullable() || rt_slot->pointerDepth() || rt_slot->array() || *rt_slot == ResolvedType(KBoolean) ||
-				     asClass(rt_slot->declaration) || asInterface(rt_slot->declaration)) &&
-				    analyzer.accepts(*rt_slot, rt_common) && analyzer.accepts(*rt_slot, v_next[st_slot])) {
-					rt_common = *rt_slot;
-				} else {
-					fail(Code::BranchTypeMismatch, ts_tail,
-					     std::format("Conditional result {} has types {} and {}", st_slot + 1, rt_common.spelling(), v_next[st_slot].spelling()));
-				}
-			}
-		};
-		bool b_remaining = true;
-		for (const auto &[condition, statements, span] : node.branches) {
-			BodyChecker bc_test   = *this;
-			bc_test.fs_flow.exits = {};
-			if (!b_remaining) bc_test.we_capture = nullptr;
-			const auto [yes, no] = bc_test.test(*condition);
-			if (b_remaining) mergeExits(exits, bc_test.fs_flow.exits);
-			fs_flow.narrowed = yes.facts;
-			branch(statements, span, b_remaining && yes.reachable);
-			fs_flow.narrowed = no.facts;
-			b_remaining &= no.reachable;
-		}
-		if (node.otherwise) {
-			branch(node.otherwise->statements, node.otherwise->span, b_remaining);
-		} else if (!discard && (b_remaining || opt_joined)) {
-			fail(Code::MissingElse, node.getSpan(), std::format("A conditional value requires {}", toString(KElse)));
-		} else if (b_remaining) {
-			join(opt_joined, fs_flow.narrowed);
-		}
-		mergeExits(fs_flow.exits, exits);
-		if (!opt_joined) return ExpressionInfo::never();
-		fs_flow.narrowed = std::move(*opt_joined);
-		if (shapes && !std::ranges::any_of(*shapes, hasArrayShape)) shapes.reset();
-		ExpressionInfo ei_joined{ .types = opt_common.value_or(ResultTypes{}), .arrayShapes = shapes.value_or(ResultTypes{}) };
-		if (ei_joined.types.size() == 1 && ei_joined.types.front().borrowDepth()) {
-			// A branch-local alias may name a cell that outlives the branch. Only the enclosing storage remains visible here.
-			if (borrow.target.slot && !storageBinding(borrow.target.slot)) borrow.target.slot = nullptr;
-			borrow.regions.resize(ei_joined.types.front().borrowDepth());
-			ei_joined.borrow = std::move(borrow);
-		}
-		// Box on the selected arm while its binding and constraint are still known.
-		for (std::size_t i = 0; i < ei_joined.types.size(); ++i) {
-			const ResolvedType *target = broadcast && ei_joined.types.size() == 1 ? broadcast : expected && i < expected->size() ? &(*expected)[i] : nullptr;
-			ResolvedType       &common = ei_joined.types[i];
-			const auto          scalar = common.nullable() ? common.element() : common;
-			if ((scalar.integer() || scalar.floating()) && target && analyzer.program.isNumber(target->nullable() ? target->element() : *target) &&
-			    analyzer.accepts(*target, common))
-				common = *target;
-		}
-		if (record && opt_metadata && std::ranges::any_of(*opt_metadata, &std::optional<ResolvedType>::has_value)) {
-			if (opt_metadata->size() == 1)
-				ei_joined.representedType = opt_metadata->front();
-			else
-				ei_joined.representedResults = std::move(*opt_metadata);
-		}
-		return ei_joined;
 	}
 
 	void BodyChecker::checkReturnContext (const ReturnStatement &statement) const {

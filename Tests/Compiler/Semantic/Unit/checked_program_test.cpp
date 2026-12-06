@@ -55,6 +55,19 @@ namespace cloth::test {
 			EXPECT_NO_THROW(checkSource("fn choose(bool flag) { if (flag) {} else {} }"));
 		}
 
+		TEST (SemanticChecking, JoinsRepresentedTypesPerResultAcrossContinuingArms) {
+			const CheckedProgram  program = checkSource(R"(fn<typeinfo, typeinfo> choose(bool stop, bool left) =
+    if (false) { bool::type, bool::type; }
+    else if (stop) { return string::type, string::type; }
+    else if (left) { int::type, bool::type; }
+    else { int::type, float::type; };)");
+			const Symbol         &choose  = program.units.front()->getGlobals().at("choose").front();
+			const ExpressionInfo &result  = program.expressions.at(&bodyExpression(choose));
+			ASSERT_EQ(result.types.size(), 2u);
+			EXPECT_EQ(result.representedAt(0), ResolvedType(KInteger));
+			EXPECT_FALSE(result.representedAt(1));
+		}
+
 		TEST (SemanticChecking, DistinguishesVoidStatePayloadFromMissingDeclarationValueType) {
 			const CheckedProgram program  = checkSource("typedef<class> Host { state<void> Ready {} }\nfn run() {}");
 			const auto          &globals  = program.units.front()->getGlobals();

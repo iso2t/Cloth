@@ -21,6 +21,7 @@
 
 #include <ast/expr/expression.hpp>
 #include <ast/type/type_parameters.hpp>
+#include <semantic/c_interop.hpp>
 #include <semantic/native_module.hpp>
 #include <semantic/program_kind.hpp>
 #include <semantic/resolved_type.hpp>
@@ -485,6 +486,7 @@ namespace cloth {
 		std::map<std::size_t, std::string> nativeModules;
 		// C declarations owned by this compilation, including files with just a preamble.
 		std::map<std::size_t, std::vector<const Symbol *>> cInteropUnits;
+		std::map<const Symbol *, CInteropSignature>        cInteropSignatures;
 
 		// Own the declarations and stable instances referenced by the body facts.
 		std::vector<std::unique_ptr<const SymbolTable>> units;

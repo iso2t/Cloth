@@ -34,11 +34,13 @@ obj-y := cloth.o \
          semantic/builtins.o \
          semantic/program_boundaries.o \
          semantic/resolved_type.o \
+         semantic/c_interop.o \
          semantic/call_expressions.o \
          semantic/calls.o \
          semantic/overload_resolution.o \
          semantic/constants.o \
          semantic/collections.o \
+         semantic/conditional_expressions.o \
          semantic/values.o \
          semantic/checked_program.o \
          semantic/derived_equality.o \

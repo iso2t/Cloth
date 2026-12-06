@@ -326,6 +326,8 @@ namespace cloth::semantic {
 		                       const TypeArgumentList *typeArguments = nullptr, const ResultTypes *knownArguments = nullptr,
 		                       const Expression *storedReceiver = nullptr, const ResultTypes *expected = nullptr);
 		[[nodiscard]] std::vector<Candidate> methodCandidates (const MemberCallExpression &site, const ResolvedType &receiver) const;
+
+		struct ConditionalResult;
 		ExpressionInfo condition (const IfExpression &node, const ResultTypes *expected, bool discard, FloatContext floats, const ResolvedType *broadcast,
 		                          bool allowPointer);
 		ExpressionInfo block (const std::vector<StatementPtr> &statements, const ResultTypes *expected = nullptr, bool value = false,
