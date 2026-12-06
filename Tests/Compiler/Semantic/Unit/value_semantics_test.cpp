@@ -59,7 +59,7 @@ fn<bool> wrapped() = ((255 -> unsigned int<8>) + 1) == false;
 fn<bool> dynamic(bool flag, int n) = n == flag;
 fn<bool> lifted(bool? flag, int? n) = flag != n;
 fn<bool?> nullable(int? n) = n;
-fn<bool> defaulted(opt<bool> value ?: -3) = value;
+fn<bool> defaulted(bool value ?: -3) = value;
 fn<bool> inputs(int n, unsigned int<12> u, isize s, usize z) {
     bool x = 0;
     x = n;
@@ -265,7 +265,7 @@ fn<int> nan() = (0.0 / 0.0) -> int;
 		TEST (SemanticValues, OverloadTrialsCheckConstantArithmeticAtEachParameterWidth) {
 			for (unsigned const u_bits : { 32u, 64u }) {
 				const CheckedProgram cp_program = checkSource(R"(fn<bool> pick(int<8> n) = false;
-fn<string> pick(opt<bool> flag ?: false, int<16> n) = "wide";
+fn<string> pick(bool flag ?: false, int<16> n) = "wide";
 fn<string> quotient() = pick(n = -128 / -1);
 fn<string> remainder() = pick(n = -128 % -1);
 typedef<class> Offset {
@@ -631,9 +631,9 @@ fn run() { for (float n <- 0.0 .. 1.0) {} }
 
 		TEST (SemanticValues, ProviderDefaultsUseOnlyValuesAlreadyInScope) {
 			const CheckedProgram cp_program = checkSource(R"(typedef<struct> Point { int x; }
-fn<typeinfo> current(opt<typeinfo> Point ?: Point::type) = Point;
-fn<typeinfo> later(opt<typeinfo> d ?: Point::type, int Point) = d;
-fn<typeinfo> earlier(int Point, opt<typeinfo> d ?: Point::type) = d;
+fn<typeinfo> current(typeinfo Point ?: Point::type) = Point;
+fn<typeinfo> later(typeinfo d ?: Point::type, int Point) = d;
+fn<typeinfo> earlier(int Point, typeinfo d ?: Point::type) = d;
 )");
 			const SymbolScope   &ss_globals = cp_program.units.front()->getGlobals();
 			for (const std::string s_name : { "current", "later", "earlier" }) {
@@ -648,8 +648,8 @@ fn<typeinfo> earlier(int Point, opt<typeinfo> d ?: Point::type) = d;
 				else
 					EXPECT_EQ(ei_info.representedType->declaration, &ss_globals.at("Point").front());
 			}
-			expectError("typedef<class> Point {}\nfn f(opt<int> Point ?: Point) {}", Code::InvalidParameterDefault);
-			expectError("typedef<class> Point {}\nfn f(opt<int> d ?: Point, int Point) {}", Code::InvalidParameterDefault);
+			expectError("typedef<class> Point {}\nfn f(int Point ?: Point) {}", Code::InvalidParameterDefault);
+			expectError("typedef<class> Point {}\nfn f(int d ?: Point, int Point) {}", Code::InvalidParameterDefault);
 		}
 
 		TEST (SemanticValues, QualifiedMetadataUsesAnAvailableValueBeforeANestedType) {
@@ -810,30 +810,30 @@ fn<string> value(S s) = #"{s}";)",
 typedef<class> Holder(pub def<Item> item) {}
 )";
 			try {
-				checkSource(s_types + "fn format(Holder h,\n    opt<string> label ?: h.item::str) {}");
+				checkSource(s_types + "fn format(Holder h,\n    string label ?: h.item::str) {}");
 				FAIL() << "Expected a read-only formatter diagnostic";
 			} catch (const cde::ClothDiagnostic &error) {
 				EXPECT_EQ(error.getCode(), Code::InvalidParameterDefault) << error.what();
 				const std::vector<cde::SourceLabel> &v_labels = error.getSourceLabels();
 				ASSERT_EQ(v_labels.size(), 2u);
-				EXPECT_EQ(v_labels[0].span.toString(), "4:26-4:32");
-				EXPECT_EQ(v_labels[1].span.toString(), "4:17-4:22");
+				EXPECT_EQ(v_labels[0].span.toString(), "4:21-4:27");
+				EXPECT_EQ(v_labels[1].span.toString(), "4:12-4:17");
 			}
-			expectError(s_types + "fn format(Item?[] items, opt<string> s ?: items::str) {}", Code::InvalidParameterDefault);
-			expectError(s_types + "fn format(Holder? h, opt<string?> s ?: h?.item::str) {}", Code::InvalidParameterDefault);
-			expectError(s_types + "fn format(Item? item, opt<string> s ?: item::str) {}", Code::NullablePayloadAccess);
+			expectError(s_types + "fn format(Item?[] items, string s ?: items::str) {}", Code::InvalidParameterDefault);
+			expectError(s_types + "fn format(Holder? h, string? s ?: h?.item::str) {}", Code::InvalidParameterDefault);
+			expectError(s_types + "fn format(Item? item, string s ?: item::str) {}", Code::NullablePayloadAccess);
 			expectError(R"(typedef<struct> Item { pub operator ::str() = "item"; }
-fn format(Item item, opt<string> s ?: item::str) {})",
+fn format(Item item, string s ?: item::str) {})",
 			            Code::InvalidParameterDefault);
-			EXPECT_NO_THROW(checkSource(s_types + R"(fn format(Item item, opt<string> s ?: item::type::str) {}
+			EXPECT_NO_THROW(checkSource(s_types + R"(fn format(Item item, string s ?: item::type::str) {}
 fn<Item> copy(Item item) = item;
-fn temporary(Item item, opt<string> s ?: copy(item)::str) {})"));
+fn temporary(Item item, string s ?: copy(item)::str) {})"));
 		}
 
 		TEST (SemanticValues, ReadOnlyFormattingUsesKnownClassApplications) {
 			const std::string        s_program  = R"(typedef<interface> View<T> {}
 typedef<class> Text<T> : View<T> { pub operator ::str() = "text"; }
-fn format(View<int> item, opt<string> direct ?: item::str, opt<string> interpolated ?: #"{item}") {}
+fn format(View<int> item, string direct ?: item::str, string interpolated ?: #"{item}") {}
 )";
 			const CheckedProgram     cp_program = checkSource(s_program + "fn other(Text<bool> text) {}");
 			const CallableSignature &cs_format  = *std::get<const CallableSignature *>(cp_program.units.front()->getGlobals().at("format").front().declaration);
@@ -851,7 +851,7 @@ fn format(View<int> item, opt<string> direct ?: item::str, opt<string> interpola
 			const std::string s_program = R"(typedef<interface> Tagged {}
 typedef<class> Base(int id) { pub Base() : (0) {}
     pub operator ::str() = "base"; }
-fn format<T: Base & Tagged>(T item, opt<string> s ?: item::str) {}
+fn format<T: Base & Tagged>(T item, string s ?: item::str) {}
 )";
 			EXPECT_NO_THROW(checkSource(s_program + "typedef<class> Other : Tagged {}"));
 			expectError(s_program + "typedef<class> Both : Base, Tagged {}", Code::InvalidParameterDefault);
@@ -860,7 +860,7 @@ fn format<T: Base & Tagged>(T item, opt<string> s ?: item::str) {}
 		TEST (SemanticValues, ReportsAnEarlierFormatterBeforeAnotherErrorInTheSameDefault) {
 			const std::string s_program = R"(typedef<interface> View<T> {}
 typedef<class> Text<T> : View<T> { pub operator ::str() = "text"; }
-fn format(View<int> item, opt<int> n ?: if (true) { item::str; false + 1; } else { 0; }) {}
+fn format(View<int> item, int n ?: if (true) { item::str; false + 1; } else { 0; }) {}
 )";
 			expectError(s_program, Code::BinaryOperands);
 			expectError(s_program + "fn later<T>() { Text<int>? text = null; }", Code::InvalidParameterDefault);

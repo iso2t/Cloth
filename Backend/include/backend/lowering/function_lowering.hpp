@@ -168,12 +168,12 @@ namespace backend::detail {
 		void lowerStatementBody (const cloth::Statement &statement);
 		void lowerLibraryIntrinsic (cloth::LibraryIntrinsic intrinsic, LLVMValueRef function);
 
-		void              lowerStatements (const std::vector<cloth::StatementPtr> &statements, const ResultExit *tail = nullptr);
+		void              lowerStatements (const std::vector<cloth::StatementPtr> &statements, const ResultExit *tail = nullptr, bool returnTail = false);
 		ResultExit        makeResultExit (ResultView types, LLVMBasicBlockRef block);
 		void              yieldResults (const ResultExit &exit, std::span<LLVMValueRef> values) const;
 		LLVMValueRef      lowerDeferred (const cloth::DeferredBinding &binding, const cloth::ResolvedType *view);
 		void              lowerReturn (const cloth::Expression *expression);
-		LLVMValueRef      lowerIf (const cloth::IfExpression &conditional, bool fallsThrough, ResultView types);
+		LLVMValueRef      lowerIf (const cloth::IfExpression &conditional, bool fallsThrough, ResultView types, bool returnTail = false);
 		void              lowerWhile (const cloth::WhileStatement &loop);
 		void              lowerDoWhile (const cloth::DoWhileStatement &loop);
 		void              lowerFor (const cloth::ForStatement &loop);
@@ -196,14 +196,14 @@ namespace backend::detail {
 		LLVMValueRef packStructReceiver (LLVMValueRef address, const ObjectAccess &owner) const;
 		void         checkMemberReceiver (LLVMValueRef self, const cloth::ResolvedType &type, bool directSelf, bool check) const;
 		LLVMValueRef callMember (const cloth::Symbol &symbol, const cloth::GenericInstance *instance, LLVMValueRef self, std::vector<LLVMValueRef> arguments);
-		LLVMValueRef lowerCall (const cloth::CallExpression &call);
+		LLVMValueRef lowerCall (const cloth::CallExpression &call, bool takeHeapResult = false);
 		LLVMValueRef lowerArgument (const cloth::Expression &argument, const cloth::ResolvedType &type, bool heapArguments = false);
 		std::vector<LLVMValueRef> lowerArguments (const std::vector<cloth::CallArgument> &supplied, const cloth::ExpressionInfo &info,
 		                                          LLVMValueRef self = nullptr, bool heapArguments = false);
 		LLVMValueRef              lowerObjectCall (const cloth::CallSite &call, const cloth::ExpressionInfo &info, const cloth::Expression *receiver);
 		void                      invokeConstructor (const cloth::ExpressionInfo &info, std::vector<LLVMValueRef> arguments, LLVMValueRef self) const;
 		bool                      hasTerminatingDefault (const cloth::ExpressionInfo &info) const;
-		LLVMValueRef              afterTerminatingDefault (ResultView results) const;
+		LLVMValueRef              afterTerminatingDefault (ResultView results, bool heapResult = false) const;
 		LLVMValueRef              lowerConstruction (const cloth::ClassCreationExpression &creation, const cloth::ExpressionInfo &info);
 		LLVMValueRef              lowerExit (const cloth::CallExpression &call, const cloth::BuiltinCall &builtin);
 
@@ -314,6 +314,7 @@ namespace backend::detail {
 		cloth::ResolvedType                                              rt_self;
 		const cloth::BodyFacts                                          &bf_body;
 		ResultView                                                       rv_returns;
+		bool                                                             b_heapReturn;
 		ResultExit                                                      *re_deferred     = nullptr;
 		LLVMValueRef                                                     ir_self         = nullptr;
 		LLVMValueRef                                                     ir_statePayload = nullptr;

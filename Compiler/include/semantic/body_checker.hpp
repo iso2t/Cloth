@@ -108,6 +108,7 @@ namespace cloth::semantic {
 		const ParameterDeclaration                 *pd_default        = nullptr;
 		const Token                                *t_deferredBinding = nullptr;
 		const Expression                           *heapDestination   = nullptr;
+		const Expression                           *heapReturnExpression = nullptr;
 		Analyzer                                   &analyzer;
 		const Symbol                               &context;
 		BodyFacts                                  &bf_facts;
@@ -155,6 +156,7 @@ namespace cloth::semantic {
 		[[nodiscard]] bool            sharedPlace (const StoragePlace &place) const;
 		[[nodiscard]] bool            couldBorrowField (const StoragePlace &place) const;
 		[[nodiscard]] bool            replacesBorrowedStorage (const StoragePlace &write, const StoragePlace &proof) const;
+		[[nodiscard]] bool            heapSlotsMayAlias (const Token *left, const Token *right) const;
 		[[nodiscard]] BorrowTarget    aggregateTarget (const StoragePlace &place) const;
 		void                          forgetShared (bool indexedOnly = false, bool writesBorrowedFields = true);
 		void                          mutatingReceiver (const Expression &receiver, const ResolvedType &type);
@@ -286,6 +288,7 @@ namespace cloth::semantic {
 		void requireStoredValue (const ResolvedType &expected, const ResolvedType &actual, const TokenSpan &span, Code code) const;
 		bool expect (const Expression &node, const ResolvedType &type);
 		bool checkReturn (const Expression &node);
+		void                          checkHeapReturn (const Expression &node, const ExpressionInfo &value);
 		void checkReturnContext (const ReturnStatement &statement) const;
 		enum class NameUse { Value, Assignment, Lexical };
 		ExpressionInfo              name (const Token &token, NameUse use = NameUse::Value);

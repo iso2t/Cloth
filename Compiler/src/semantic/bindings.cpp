@@ -220,7 +220,17 @@ namespace cloth::semantic {
 
 		Binding &bound    = bind(declaration.name, annotation ? annotation : actual, declaration.isMutable);
 		bound.constrained = constrained;
-		if (actual && value.suppliesHeapCell(initializer)) {
+		if (actual && value.heapResult) {
+			// A later declaration or specialization can supply this local. Validate uses once every return contract is known.
+			bound.pendingHeapResult = true;
+			for (const Token *source : value.heapSources)
+				if (analyzer.borrowedLocals.contains(source)) bound.heapSources.insert(source);
+			if (!bound.heapSources.empty()) {
+				analyzer.borrowedLocals.insert(&declaration.name);
+				if (record) bf_facts.aliasedAddressSlots.insert(&declaration.name);
+			}
+			if (record) analyzer.recordHeapBinding(bf_facts, declaration, *value.heapResult);
+		} else if (actual && value.suppliesHeapCell(initializer)) {
 			if (value.consumedOwner && *bound.type != *actual)
 				fail(Code::InvalidHeapOwnership, initializer.getSpan(), "Moving storage requires the same source and destination type", value.consumedOwner);
 			if (bound.type->borrowDepth())
@@ -228,7 +238,8 @@ namespace cloth::semantic {
 			bound.heapAllocation = &declaration.name;
 			if (value.consumedOwner) {
 				const Binding &source = *storageBinding(value.consumedOwner);
-				bound.heapAllocation  = source.heapAllocation;
+				bound.heapAllocation  = source.valueRoot();
+				bound.heapSources     = source.heapSources;
 				if (constrained && !source.constrained)
 					fail(Code::InvalidHeapOwnership, declaration.options.front().span, "Declare the constraint when allocating the heap cell", source.name);
 				bound.constrained = source.constrained;

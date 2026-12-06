@@ -72,7 +72,7 @@
 # Reordering overloads and renaming parameters preserve the original consumer's ABI.
 # RUN: echo "pub fn<int> pick(bool value) = 0;" > "%t.dir/reordered.co"
 # RUN: echo "pub fn<int> pick(int input) = input - 33;" >> "%t.dir/reordered.co"
-# RUN: echo "pub fn<int> seed(opt<int> value ?: 40) = value;" >> "%t.dir/reordered.co"
+# RUN: echo "pub fn<int> seed(int value ?: 40) = value;" >> "%t.dir/reordered.co"
 # RUN: %cloth --kind library --module-name Arithmetic --src "%t.dir/reordered.co" --emit-object "%t.dir/lib.o"
 # RUN: %cc "%t.dir/app.o" "%t.dir/lib.o" -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 7 "%t.exe"

@@ -61,6 +61,7 @@ namespace backend::detail {
 	    rt_self(body.host ? *body.host : functions.receiverType(*body.symbol, body.instance)),
 	    bf_body(functions.bodyFacts(body, rt_self)),
 	    rv_returns(di_function.returns),
+	    b_heapReturn(!body.defaultParameter && di_function.heapReturn),
 	    sl_scalars(functions.module, builder, functions.program.layout),
 	    bl_builtins(functions.module, builder, sl_scalars),
 	    al_arrays(functions.module, builder) {

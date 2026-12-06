@@ -31,7 +31,7 @@ namespace cloth::test {
 
 		TEST (SemanticDispatch, SharesOneClosedDefaultAcrossBothRoutesOfADiamond) {
 			const CheckedProgram cp_program = checkSource(R"(typedef<interface> Root<T> {
-    pub mt<T> pick(T first, opt<T> tail ?: first) = default (tail);
+    pub mt<T> pick(T first, T tail ?: first) = default (tail);
 }
 typedef<interface> Left<A> : Root<A> {}
 typedef<interface> Right<B> : Root<B> {}
@@ -63,10 +63,10 @@ fn<int> holder(Holder item) = item.pick(3);
 
 		TEST (SemanticDispatch, UsesEachInterfaceViewsLabelsAndDefaultsWithTheMostSpecificBody) {
 			const CheckedProgram  cp_program = checkSource(R"(typedef<interface> Parent {
-    pub mt<int> read(opt<int> first ?: 1, opt<int> last ?: first) = default (last);
+    pub mt<int> read(int first ?: 1, int last ?: first) = default (last);
 }
 typedef<interface> Child : Parent {
-    pub mt<int> read(opt<int> count ?: 5, opt<int> extra ?: count) = default (count);
+    pub mt<int> read(int count ?: 5, int extra ?: count) = default (count);
 }
 typedef<class> Reader : Child {}
 fn<int> parent(Parent item) = item.read(last=2);
@@ -208,7 +208,7 @@ typedef<class> Mid(int seed) : Base {
 }
 typedef<class> Base(int seed) {
     pub Base() : (0) {}
-    pub virtual mt<int, bool> read(opt<int> count ?: 2) = count, false;
+    pub virtual mt<int, bool> read(int count ?: 2) = count, false;
 }
 fn<int, bool> base(Base item) = item.read();
 fn<int, bool> leaf(Leaf item) = item.read(count=3);
@@ -229,7 +229,7 @@ fn<int, bool> leaf(Leaf item) = item.read(count=3);
 			EXPECT_EQ(slot.contract.owner.declaration, &global(cp_program, "Base"));
 			const std::string s_base = "typedef<class> A { pub virtual mt<int, bool> go(int n) = n, true; }\ntypedef<class> B : A { ";
 			for (const char *s_bad : { "pub mt<int, bool> go(int n) = n, true", "override mt<int, bool> go(int n) = n, true",
-			                           "pub override mt<bool, int> go(int n) = true, n", "pub override mt<int, bool> go(opt<int> n ?: 7) = n, true" }) {
+			                           "pub override mt<bool, int> go(int n) = true, n", "pub override mt<int, bool> go(int n ?: 7) = n, true" }) {
 				expectError(s_base + s_bad + "; }", Code::InvalidVirtualMethod);
 			}
 			expectError(s_base + "pub override mt<int, bool> go(bool n) = 1, n; }", Code::InvalidInterfaceOverride);
@@ -239,7 +239,7 @@ fn<int, bool> leaf(Leaf item) = item.read(count=3);
 		TEST (SemanticDispatch, ResolvesStateContractsSelectionsAndOverloadsOnTheHost) {
 			const CheckedProgram cp_program = checkSource(R"(typedef<class> Host(int seed) {
     pub Host() : (0) {}
-    pub state<int, bool> ::score(opt<int> power ?: 1, opt<int> bonus ?: power);
+    pub state<int, bool> ::score(int power ?: 1, int bonus ?: power);
     pub default state<void> Ready {
         mt<int, bool> score(int first, int second) = first + second, true;
         pub mt<bool> score(bool pass) = pass;
@@ -299,7 +299,7 @@ fn<bool> ready(Leaf item) = item is Ready;
 			expectError("typedef<class> C { default state<void> A { pub mt<int> f(int x) = x; }\n state<void> B { pub mt<int> f(int y) = y; } }",
 			            Code::InvalidStateContract);
 			expectError("typedef<class> C { pub state<int> ::f();\n default state<void> A { mt<bool> f() = true; } }", Code::InvalidStateContract);
-			expectError("typedef<class> C { default state<void> Ready { mt<int> f(opt<int> x ?: 1) = x; } }", Code::InvalidStateContract);
+			expectError("typedef<class> C { default state<void> Ready { mt<int> f(int x ?: 1) = x; } }", Code::InvalidStateContract);
 			expectError("typedef<class> C { default state<void> A {}\n default state<void> B {} }", Code::InvalidStateDeclaration);
 			expectError("typedef<class> Base(int tag) { pub Base() : (0) {} default state<void> Ready; }\ntypedef<class> Child : Base { state<void> Ready; }",
 			            Code::InvalidStateDeclaration);

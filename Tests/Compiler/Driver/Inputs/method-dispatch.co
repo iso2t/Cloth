@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 typedef<interface> Readable {
-    pub mt<int> read(opt<int> offset ?: 2);
+    pub mt<int> read(int offset ?: 2);
     pub mt<int> twice() = default (self.read() + self.read());
     pub mt<T> echo<T>(T value);
 }
 typedef<class> Base(pub def<int> seed, bool checked) : Readable {
     pub Base(int n) : (n, true) {}
-    pub virtual mt<int> read(opt<int> delta ?: 1) = seed + delta;
+    pub virtual mt<int> read(int delta ?: 1) = seed + delta;
     pub mt<X> echo<X>(X item) = item;
 }
 typedef<class> Derived : Base(40) {
     pub Derived(int tag) : () {}
     pub override mt<int> read(int own) = self.seed - own;
 }
-typedef<interface> Parent { pub mt<int> pick(opt<int> n ?: 2) = default (n); }
-typedef<interface> Child : Parent { pub mt<int> pick(opt<int> m ?: 7) = default (m + 35); }
+typedef<interface> Parent { pub mt<int> pick(int n ?: 2) = default (n); }
+typedef<interface> Child : Parent { pub mt<int> pick(int m ?: 7) = default (m + 35); }
 typedef<class> Inherits : Child { pub Inherits(int tag) : () {} }
 typedef<class> CustomPicker : Inherits(0) {
     pub CustomPicker(int tag) : () {}

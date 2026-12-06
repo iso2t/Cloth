@@ -6,9 +6,9 @@ pub typedef<class> Catalog {
     typedef<class> Secret {}
     mt<Secret> keep(Secret item) = item;
 }
-pub typedef<interface> Query { pub mt<int> read(opt<int> n ?: seed()) = default (n); }
+pub typedef<interface> Query { pub mt<int> read(int n ?: seed()) = default (n); }
 pub typedef<class> Reader : Query {
-    pub state<int> ::amount(opt<int> n ?: seed());
+    pub state<int> ::amount(int n ?: seed());
     pub default(seed()) state<int> Loaded { mt<int> amount(int renamed) = state + renamed; }
 }
 pub fn<T> keep<T>(T value) = value;

@@ -4,7 +4,7 @@ using Console : checkpoint;
 using HeapApi : finish, observe, consume;
 using Memory : move, free;
 
-fn<int> add(int first, int second, opt<int> sum ?: first + second) = sum;
+fn<int> add(int first, int second, int sum ?: first + second) = sum;
 fn<int> bump(int& value) { value += 1; return value; }
 fn<T> take<T>(T input) {
     T copy := input;

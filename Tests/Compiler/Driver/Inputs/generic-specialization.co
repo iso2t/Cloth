@@ -7,12 +7,12 @@ fn<T> twice<T: Number>(T value) = value + value;
 fn<T> divide<T: Number>(T a, T b) = a / b;
 fn<bool> less<T: Number>(T a, T b) = a < b;
 fn<bool> numeric<T>(T value) = value is Number;
-fn<T, T> pair<T>(T first, opt<T> second ?: identity(first)) = first, second;
+fn<T, T> pair<T>(T first, T second ?: identity(first)) = first, second;
 fn<T> first<T>(T[] items) = items[0];
 
 typedef<struct> Pair<T> {
     pub T left, pub T right;
-    pub mt<T> replace(opt<T> next ?: right) {
+    pub mt<T> replace(T next ?: right) {
         T old := left;
         self.left = next;
         return old;
@@ -24,7 +24,7 @@ typedef<struct> Cursor<T: Number> { pub T at; pub operator +(T step) -> Cursor<T
 typedef<class> Box<T>(pub def<T> value) {
     pub def<T> initial = identity(value);
     pub Box(T item, int tag) : (item) {}
-    pub mt<T> get(opt<T> item ?: self.value) = item;
+    pub mt<T> get(T item ?: self.value) = item;
     pub mt<U> keep<U>(U value) = identity(value);
     pub ~Box { println(7); }
 }
@@ -32,9 +32,9 @@ typedef<class> Child<T>(T item) : Box<T>(item, 0) {
     pub Child(T item, int tag) : (item) {}
 }
 typedef<class> Defaulted(pub def<int> value) {
-    pub Defaulted(opt<int> renamed ?: 99, opt<int> other ?: 10) : (renamed + other) {}
+    pub Defaulted(int renamed ?: 99, int other ?: 10) : (renamed + other) {}
 }
-fn<T> build<T: new(opt<int> first ?: 7, opt<int> second ?: first)>() = T::new();
+fn<T> build<T: new(int first ?: 7, int second ?: first)>() = T::new();
 
 typedef<class> Amount<T: Number>(pub def<T> value) : Number {
     pub Amount(T n, int tag) : (n) {}

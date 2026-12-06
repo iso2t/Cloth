@@ -115,9 +115,9 @@ namespace cloth::test {
 		TEST (SemanticChecking, RetainsWrittenArgumentsAndDeclarationSiteDefaults) {
 			const CheckedProgram     cp_program = checkSource(R"(fn<int, bool> use(int helper) = pick(ok = true, n = helper);
 fn<int> helper(int n) = n;
-fn<int, bool> pick(opt<int> start ?: 2, int n, opt<int> extra ?: helper(n), bool ok) = extra, ok;
+fn<int, bool> pick(int start ?: 2, int n, int extra ?: helper(n), bool ok) = extra, ok;
 fn<int, bool> positional() = pick(4, false);
-fn<int?> maybe(opt<int?> n ?: 7) = n;
+fn<int?> maybe(int? n ?: 7) = n;
 fn<int?> supplied() = maybe(null);
 fn<int?> omitted() = maybe();
 )");
@@ -145,8 +145,8 @@ fn<int?> omitted() = maybe();
 
 		TEST (SemanticChecking, UsesTheStaticParameterContractForMethodsAndConstruction) {
 			const CheckedProgram  cp_program = checkSource(R"(typedef<class> Base {
-    pub Base(opt<int> n ?: 1) : () {}
-    pub virtual mt<int> read(opt<int> count ?: 2) = count;
+    pub Base(int n ?: 1) : () {}
+    pub virtual mt<int> read(int count ?: 2) = count;
 }
 typedef<class> Child : Base() {
     pub override mt<int> read(int renamed) = renamed;
@@ -177,20 +177,20 @@ fn<int> base(Base item) = item.read();
 
 		TEST (SemanticChecking, ChecksDefaultsEvenWhenEveryCallSuppliesTheArgument) {
 			using Code = cde::DiagnosticCode;
-			expectError("fn f(opt<int> n ?: n) {}\nfn test() = f(2);", Code::InvalidParameterDefault);
-			expectError("fn f(opt<int> n ?: later, int later) {}", Code::InvalidParameterDefault);
-			expectError("fn f(opt<int> n ?: caller) {}\nfn test(int caller) = f();", Code::UnknownName);
-			expectError("fn f(opt<int> n ?: if (true) { return 1; } else { 2; }) {}", Code::InvalidParameterDefault);
-			expectError("fn f(int[] n, opt<int> x ?: if (true) { n[0] = 1;\n n[0]; } else { 0; }) {}", Code::InvalidParameterDefault);
-			expectError("fn f(int n, opt<int> x ?: if (true) { int edit = { n++;\n return n; };\n edit; } else { 0; }) {}", Code::InvalidParameterDefault);
-			EXPECT_NO_THROW(checkSource("fn f(int n, opt<int> x ?: if (true) { int read = { return n; };\n read; } else { 0; }) { n++; }"));
-			expectError("fn f(opt<int> n ?: 1, int required) {}\nfn use() = f();", Code::InvalidArgumentBinding);
-			expectError("fn<int> f(int<8> x) = 1;\nfn<int, bool> f(int<64> x, opt<bool> flag ?: true) = 2, flag;\nfn<int> use() = f(1);", Code::AmbiguousCall);
+			expectError("fn f(int n ?: n) {}\nfn test() = f(2);", Code::InvalidParameterDefault);
+			expectError("fn f(int n ?: later, int later) {}", Code::InvalidParameterDefault);
+			expectError("fn f(int n ?: caller) {}\nfn test(int caller) = f();", Code::UnknownName);
+			expectError("fn f(int n ?: if (true) { return 1; } else { 2; }) {}", Code::InvalidParameterDefault);
+			expectError("fn f(int[] n, int x ?: if (true) { n[0] = 1;\n n[0]; } else { 0; }) {}", Code::InvalidParameterDefault);
+			expectError("fn f(int n, int x ?: if (true) { int edit = { n++;\n return n; };\n edit; } else { 0; }) {}", Code::InvalidParameterDefault);
+			EXPECT_NO_THROW(checkSource("fn f(int n, int x ?: if (true) { int read = { return n; };\n read; } else { 0; }) { n++; }"));
+			expectError("fn f(int n ?: 1, int required) {}\nfn use() = f();", Code::InvalidArgumentBinding);
+			expectError("fn<int> f(int<8> x) = 1;\nfn<int, bool> f(int<64> x, bool flag ?: true) = 2, flag;\nfn<int> use() = f(1);", Code::AmbiguousCall);
 		}
 
 		TEST (SemanticChecking, BindsOmittedBaseArgumentsInOpenAndClosedClasses) {
 			const CheckedProgram     cp_program = checkSource(R"(typedef<interface> View {}
-typedef<class> Base<T> { pub Base(opt<int> tag ?: 1) : () {} }
+typedef<class> Base<T> { pub Base(int tag ?: 1) : () {} }
 typedef<class> Child<T> : View, Base<T> {}
 typedef<class> Explicit : Base<int>() {}
 fn use(Child<int> child) {}
@@ -218,7 +218,7 @@ fn use(Child<int> child) {}
 			for (const std::string s_base : { "Base", "Base()" }) {
 				expectError("typedef<class> Base(int required);\ntypedef<class> Child : " + s_base + ";", Code::CallArity);
 				expectError("typedef<class> Base {}\ntypedef<class> Child : " + s_base + ";", Code::PrivateClassMember);
-				expectError("typedef<class> Base { pub Base(opt<int> x ?: 1) : () {}\n pub Base(opt<bool> x ?: true) : () {} }\n"
+				expectError("typedef<class> Base { pub Base(int x ?: 1) : () {}\n pub Base(bool x ?: true) : () {} }\n"
 				            "typedef<class> Child : " +
 				                s_base + ";",
 				            Code::AmbiguousCall);
@@ -366,7 +366,7 @@ fn<unsigned int<8>> use() = first([42 -> unsigned int<8>, null]);
 		TEST (SemanticChecking, MatchesExactContextualOptionalAndGenericArguments) {
 			EXPECT_NO_THROW(checkSource(R"(fn<int> take(int x) = x;
 fn<bool> take(int<8> x) = true;
-fn<int> withDefault(opt<int> step ?: 1, int x) = step + x;
+fn<int> withDefault(int step ?: 1, int x) = step + x;
 fn<T> first<T>(T[] values) = values[0];
 fn<int> entry() = withDefault(take(first([42])));
 fn<bool> narrow() = take(1 -> int<8>);

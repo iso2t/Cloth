@@ -8,7 +8,7 @@
 
 # A default can exit after explicit arguments and earlier defaults have run.
 # RUN: echo "using Console : println; fn<int> mark(int n) { println(n); return n; }" > "%t.co"
-# RUN: echo "fn<int> stop(opt<int> a ?: mark(2), opt<int> b ?: exit(7), opt<int> c ?: mark(3), opt<int> d ?: 0) = 99;" >> "%t.co"
+# RUN: echo "fn<int> stop(int a ?: mark(2), int b ?: exit(7), int c ?: mark(3), int d ?: 0) = 99;" >> "%t.co"
 # RUN: echo "pub fn<int> main() = stop(d = mark(1));" >> "%t.co"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit object -o "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
@@ -24,7 +24,7 @@
 
 # A terminating supplied argument skips remaining explicit arguments and every default.
 # RUN: echo "using Console : println; fn<int> mark(int n) { println(n); return n; }" > "%t.co"
-# RUN: echo "fn<int> pick(int a, int b, int c, opt<int> d ?: mark(4)) = 0;" >> "%t.co"
+# RUN: echo "fn<int> pick(int a, int b, int c, int d ?: mark(4)) = 0;" >> "%t.co"
 # RUN: echo "pub fn<int> main() = pick(c = mark(1), a = exit(7), b = mark(3));" >> "%t.co"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit object -o "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"

@@ -29,7 +29,7 @@ namespace cloth::test {
 		const std::string S_ITEM   = "pub typedef<class> Item (pub def<int> value) { pub Item() : (1) {} }\n";
 		const std::string S_PLAYER = R"(typedef<class> Player(int id) {
     pub Player() : (0) {}
-    pub state<int> ::run(opt<int> n ?: 1);
+    pub state<int> ::run(int n ?: 1);
     pub default state<void> Ready { mt<int> run(int n) = n; }
     pub state<void> Stopped {}
 }
@@ -39,8 +39,8 @@ fn<int> restore(Player p) { p -> Ready; return 4; }
 		const std::string S_EMPTY_PLAYER = R"(typedef<class> Player(pub def<int> id) {
     pub Player() : (0) {}
     pub Player(bool playing) : (1) { if (playing) self -> Playing(null); }
-    pub state<int> ::read(opt<int> n ?: 1);
-    pub state<int> ::withDefault(Player other, opt<int> n ?: start(other));
+    pub state<int> ::read(int n ?: 1);
+    pub state<int> ::withDefault(Player other, int n ?: start(other));
     pub state<int?> Playing {
         mt<int> read(int n) = state ?: n;
         mt<int> withDefault(Player other, int n) = n;
@@ -367,7 +367,7 @@ fn<int> unknown(Player p) {
 			EXPECT_TRUE(ei_unknown.receiverChecks.activeState);
 			EXPECT_TRUE(ei_unknown.receiverChecks.atAccess);
 			EXPECT_NO_THROW(checkSource(R"(typedef<class> C {
-    pub state<int> ::run(C item, opt<int> n ?: restore(item));
+    pub state<int> ::run(C item, int n ?: restore(item));
     pub default state<void> Ready { mt<int> run(C item, int n) = n; }
     pub state<void> Other {}
 }
@@ -590,7 +590,7 @@ typedef<class> Plain {}
 					expectError(s_box + "fn<usize> f(Box box, " + s_array + " a) { if (box.name != null && a" + s_op + "a) return box.name::size; return 0; }",
 					            Code::NullablePayloadAccess);
 			}
-			expectError(s_box + "fn f(Wrapped a, Wrapped b, opt<bool> value ?: a == b) {}", Code::InvalidParameterDefault);
+			expectError(s_box + "fn f(Wrapped a, Wrapped b, bool value ?: a == b) {}", Code::InvalidParameterDefault);
 			const CheckedProgram cp_program = checkSource(s_box + R"(fn<bool> compared(Probe[] values) = values == values;
 fn<bool> primitive(int[][] values) = values != values;
 fn<usize> use(Box box, int[][] values) { if (box.name != null && values == values) return box.name::size; return 0; }

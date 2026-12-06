@@ -25,8 +25,14 @@
 # RUN: %cloth --kind library --module-name HeapApi --stdlib "%t.stdlib" --src "%S/Inputs/heap-ownership-api.co" --emit llvm-ir -o "%t.api.ll"
 # RUN: %filecheck "%s" --check-prefix=CONTRACT --input-file "%t.api.ll"
 # CONTRACT: @cloth.interfaces = {{.*}}cloth_heap_v1_{{[0-9a-f]+}}_636f6e73756d65_696e74_w32_take_r
+# CONTRACT-SAME: _r_cell_696e74_w32
+# RUN: %cloth --kind executable %{api} --src "%S/Inputs/heap-ownership-returns.co" --emit-object "%t.returns.o"
+# RUN: %cc "%t.returns.o" "%t.api.o" "%t.registry.o" %runtime -o "%t.returns.exe"
+# RUN: %expect_exit --empty-stderr --stdout-line "forwarded 1/0" --stdout-line "released 1/1" --stdout-line "recursive and generic 2/1" \
+# RUN:   --stdout-line "temporary results 4/4" --stdout-line "consumed and copied 6/6" --stdout-line "interrupted 7/7" --stdout-line "conditional results 10/10" 7 "%t.returns.exe"
 # RUN: %if target-32 %{ %cloth --kind library --target-bits 32 --module-name HeapApi --stdlib "%t.stdlib" --src "%S/Inputs/heap-ownership-api.co" --emit-object "%t.api32.o" %}
 # RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 %{api} --src "%S/Inputs/heap-ownership-calls.co" --emit-object "%t.calls32.o" %}
+# RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 %{api} --src "%S/Inputs/heap-ownership-returns.co" --emit-object "%t.returns32.o" %}
 
 # Count the payload's growable buffers separately from the owner cell.
 # RUN: %cloth --kind executable --stdlib "%t.stdlib" --src "%S/Inputs/heap-ownership-buffers.co" --emit-object "%t.buffers.o"
@@ -34,8 +40,8 @@
 # RUN: %cc "%t.buffers.o" "%t.array.o" -I "%S/Inputs" -I "%S/../../../Runtime/include" "%S/Inputs/growable-array-allocator.c" %runtime -o "%t.buffers.exe"
 # RUN: %expect_exit --empty-stderr --stdout-line "Growable array allocations balanced" 42 "%t.buffers.exe"
 
-# RUN: %cloth --kind executable --stdlib %stdlib --src "%S/Inputs/heap-ownership-borrows.co" --emit-object "%t.borrows.o"
-# RUN: %cc "%t.borrows.o" %runtime -o "%t.borrows.exe"
+# RUN: %cloth --kind executable --stdlib %stdlib --extern "HeapApi=%S/Inputs/heap-ownership-api.co" --src "%S/Inputs/heap-ownership-borrows.co" --emit-object "%t.borrows.o"
+# RUN: %cc "%t.borrows.o" "%t.api.o" %runtime -o "%t.borrows.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.borrows.exe"
 # DEFINE: %{released} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a released heap allocation" 1 "%t.borrows.exe"
 # RUN: %{released} scalar
@@ -45,11 +51,14 @@
 # RUN: %{released} freed-write
 # RUN: %{released} after-call
 # RUN: %{released} in-callee
+# RUN: %{released} released-result
 # DEFINE: %{constraint} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: binding constraint violated" 1 "%t.borrows.exe"
 # RUN: %{constraint} old
 # RUN: %{constraint} new
 # RUN: %{constraint} forward
 # RUN: %{constraint} inner-borrow
+# RUN: %{constraint} result-bounds
+# RUN: %{constraint} result-borrow-bounds
 
 # Check the target byte size and alignment passed to the native allocator.
 # RUN: echo 'pub fn<int> main() { usize x = new(42); return 0; }' > "%t.co"
@@ -107,13 +116,13 @@
 
 # RUN: echo 'using Memory : free; fn caller() { f(42); } fn f(int arg) { free(arg); }' > "%t.co"
 # RUN: %{reject} --check-prefix=OWNER-CALL
-# RUN: echo 'using Memory : free; fn f(opt<int> arg ?: 42) { free(arg); } fn caller() { f(); }' > "%t.co"
+# RUN: echo 'using Memory : free; fn f(int arg ?: 42) { free(arg); } fn caller() { f(); }' > "%t.co"
 # RUN: %{reject} --check-prefix=OWNER-CALL
 # RUN: echo 'using HeapApi : consume; fn caller() { int x = new(41); consume(x); }' > "%t.co"
 # RUN: %expect_exit 1 %cloth %{api} --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=OWNER-CALL
 # OWNER-CALL: C3148
 # OWNER-CALL-SAME: requires a heap owner
-# OWNER-CALL-DAG: supply new(value) or move(owner) here
+# OWNER-CALL-DAG: supply new(value), move(owner), or an owning call result here
 # OWNER-CALL-DAG: parameter consumed here
 # RUN: echo 'using Memory : free; fn caller() { def callback = f; callback(1); } fn f(int arg) { free(arg); }' > "%t.co"
 # RUN: %{reject} --check-prefix=CALLBACK
@@ -129,8 +138,15 @@
 # CALL-TYPE-SAME: direct Cloth value parameter with the same payload type
 # RUN: echo 'fn bad(int? value, int?& alias) { if (value == null) return; alias = null; int result = value + 1; }' > "%t.co"
 # RUN: %{reject} --check-prefix=ALIAS
+# RUN: echo 'using Memory : move; fn<int?> pass(int? v) = move(v); fn bad() { int? x = new(1); int?& r = x; int? y = pass(move(x)); if (r != null) { y = null; int n = r + 1; } }' > "%t.co"
+# RUN: %{reject} --check-prefix=ALIAS
+# RUN: echo 'using Memory : move; fn<int?> pass(int? v) = move(v); fn bad() { int? x = new(1); int?& r = x; int? y = pass(move(x)); if (y != null) { r = null; int n = y + 1; } }' > "%t.co"
+# RUN: %{reject} --check-prefix=ALIAS
 # ALIAS: C3062
 # ALIAS-SAME: requires a present value
+# An ordinary immutable result stays present across a write through an unrelated reference.
+# RUN: echo 'fn<int?> plain() = 42; fn<int> read(int?& slot) { int? saved := plain(); int?& view := saved; if (view != null) { slot = null; return view + 1; } return 0; }' > "%t.co"
+# RUN: %cloth --src "%t.co"
 # RUN: echo 'using Memory : move; fn<int> pick(int& x) = 0; fn<int> pick(int x) = x; pub fn<int> main() { int x = new(21); return pick(move(x)) + pick(new(21)); }' > "%t.co"
 # RUN: %cloth --kind executable --stdlib %stdlib --src "%t.co" --emit-object "%t.overload.o"
 # RUN: %cc "%t.overload.o" %runtime -o "%t.overload.exe"
@@ -172,10 +188,30 @@
 # RUN: %{reject} --check-prefix=DESTINATION
 # DESTINATION: C3148
 # DESTINATION-SAME: same source and destination type
-# RUN: echo 'using Memory : move; fn<int> f() { int x = new(42); return move(x); }' > "%t.co"
+# RUN: echo 'using Memory : move; fn<int> f() { int x = new(42); int deferred = { return move(x); }; return deferred; }' > "%t.co"
 # RUN: %{reject} --check-prefix=RECEIVER
 # RECEIVER: C3148
 # RECEIVER-SAME: receiving local
+# RUN: echo 'using Memory : move; fn<int> f(bool choose) { int x = new(42); if (choose) return x; return move(x); }' > "%t.co"
+# RUN: %{reject} --check-prefix=MIXED-RETURNS
+# RUN: echo 'fn<int> f(bool choose) = if (choose) later() else 42; fn<int> later() = new(42);' > "%t.co"
+# RUN: %{reject} --check-prefix=MIXED-RETURNS
+# MIXED-RETURNS: C3148
+# MIXED-RETURNS-SAME: Every returning path must agree on heap ownership
+# MIXED-RETURNS-DAG: this return copies a value
+# MIXED-RETURNS-DAG: this return transfers a heap cell
+# RUN: echo 'using Memory : free; fn<int> value() = 42; fn f() { int x = value(); free(x); }' > "%t.co"
+# RUN: %{reject} --check-prefix=NONOWNER-FREE
+# RUN: echo 'fn<int> fresh() = new(42); fn f() { def callback = fresh; }' > "%t.co"
+# RUN: %{reject} --check-prefix=OWNING-CALLBACK
+# OWNING-CALLBACK: C3148
+# OWNING-CALLBACK-SAME: Call a function that returns a heap owner directly
+# RUN: echo 'using Memory : move; fn<int?> wrong() { int x = new(42); return move(x); }' > "%t.co"
+# RUN: %{reject} --check-prefix=DESTINATION
+# RUN: echo 'pub fn<int> main() = fresh(); fn<int> fresh() = new(42);' > "%t.co"
+# RUN: %cloth --kind executable --src "%t.co" --emit-object "%t.entry.o"
+# RUN: %cc "%t.entry.o" %runtime -o "%t.entry.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.entry.exe"
 # RUN: echo 'fn f() { new(42); }' > "%t.co"
 # RUN: %{reject} --check-prefix=UNBOUND
 # UNBOUND: C3148

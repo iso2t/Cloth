@@ -448,7 +448,7 @@ fn<int> main() = (step(narrow(), 2) -> int) + (again() -> int) - wide();)";
 	TEST (BackendLowering, ReusesTheDeclaredDefaultAndPacksOrderedResults) {
 		for (const unsigned u_bits : nativeTargetWidths) {
 			const cloth::CheckedProgram  program = checkProgram(R"(
-fn<int<12>, bool> pair(opt<int<12>> n ?: 42) = n, true;
+fn<int<12>, bool> pair(int<12> n ?: 42) = n, true;
 fn<int> main() { def a, ok := pair(); def b, _ := pair(); return if (ok) (a + b -> int) else 0; }
 )",
 			                                                    { .sizeBits = u_bits });

@@ -6,7 +6,7 @@ pub fn<int&> counted(int& n, int& calls) {
     calls++;
     return slot(n);
 }
-pub fn<int&> throughDefault(int* p, opt<int*> q ?: p) = *q;
+pub fn<int&> throughDefault(int* p, int* q ?: p) = *q;
 pub fn<int?&> whole(int?& n) = if (n != null) n else n;
-pub fn<int&> stop(int& n, opt<int> unused ?: exit(23)) = n;
+pub fn<int&> stop(int& n, int unused ?: exit(23)) = n;
 pub fn bump(int& n) { n++; }

@@ -382,8 +382,8 @@ fn<char?> at(string? s) = s?.charAt(1);
 			    "fn f() { string? text = \"abc\"; string clear = { text = null; return \"b\"; }; if (text != null) { text.contains(clear); ";
 			EXPECT_NO_THROW(checkPrimitiveSource(s_capture + "} }"));
 			expectPrimitiveError(s_capture + "text.trim(); } }", Code::UnknownMember);
-			EXPECT_NO_THROW(checkPrimitiveSource("fn f(int n, opt<int> magnitude ?: n.abs()) {}"));
-			const std::string s_default = "\nfn f(C c, opt<int> n ?: if (true) { println(c); 0; } else { 1; }) {}";
+			EXPECT_NO_THROW(checkPrimitiveSource("fn f(int n, int magnitude ?: n.abs()) {}"));
+			const std::string s_default = "\nfn f(C c, int n ?: if (true) { println(c); 0; } else { 1; }) {}";
 			EXPECT_NO_THROW(checkConsoleSource("typedef<class> C {}" + s_default));
 			expectConsoleError("typedef<class> C { operator ::str() -> string = \"c\"; }" + s_default, Code::InvalidParameterDefault);
 			expectConsoleError("typedef<class> C { pub typedef<class> Child : C() { operator ::str() -> string = \"child\"; } }" + s_default,

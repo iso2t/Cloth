@@ -7,7 +7,7 @@ fn<int> advance(int* p) { *p += 1; return *p; }
 fn<int> order(int first, final int* p, int last) = 100 * first + 10 * last + *p;
 fn<int> pick(int value) = value + 10;
 fn<int> pick(int* p) = *p;
-fn update(int* p, opt<int*> q ?: p, opt<int> old ?: *q) { *q = old + 2; }
+fn update(int* p, int* q ?: p, int old ?: *q) { *q = old + 2; }
 
 pub fn<int> main() {
     int count = 8;

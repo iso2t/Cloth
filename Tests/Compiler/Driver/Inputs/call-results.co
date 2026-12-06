@@ -5,10 +5,11 @@ using Console : println;
 using call_defaults: imported;
 
 fn<int> mark(int n) { println(n); return n; }
-fn<int> ordered(int first, opt<int> second ?: mark(first + 1), opt<int> third ?: mark(second + 1), opt<int> last ?: 99) {
+fn<int> amount(final int? opt ?: 7, int value ?: opt ?: 0) = value;
+fn<int> ordered(int first, int second ?: mark(first + 1), int third ?: mark(second + 1), int last ?: 99) {
     return first + second + third + last;
 }
-fn<int> recurse(int n, opt<int> answer ?: if (n == 0) 42 else recurse(n - 1)) = answer;
+fn<int> recurse(int n, int answer ?: if (n == 0) 42 else recurse(n - 1)) = answer;
 fn<int, int> pair(int base) = mark(base), mark(base + 1);
 fn<int, int> choose(bool flag) = if (flag) pair(8) else pair(10);
 fn<int, int> forward(bool flag) { return choose(flag); }
@@ -18,12 +19,12 @@ fn<int[], int[]> buffers(int[] values) {
     values.append(7);
     return original, values;
 }
-fn<int[]> echoed(int[] values, opt<int[]> other ?: values) = other;
+fn<int[]> echoed(int[] values, int[] other ?: values) = other;
 fn<int> firstCell(int[] values, int ignored) = values[0];
 typedef<class> Ticket {
-    pub Ticket(int n, opt<int> checked ?: if (n == 42) 0 else exit(17)) : () {}
+    pub Ticket(int n, int checked ?: if (n == 42) 0 else exit(17)) : () {}
 }
-fn<int> defaultArray(int[1]? item, opt<int[]?> copy ?: item) {
+fn<int> defaultArray(int[1]? item, int[]? copy ?: item) {
     if (copy == null) return 7;
     return copy[0];
 }
@@ -82,5 +83,6 @@ pub fn<int> main() {
     if (saved[0] != 42 || tag != 7 || live::size != 0) return 18;
     Ticket ticket := Ticket::new(42);
     if (ticket === Ticket::new(0, checked = 1)) return 19;
+    if (amount() != 7 || amount(null) != 0 || amount(opt = 3) != 3) return 20;
     return 42;
 }

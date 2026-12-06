@@ -12,7 +12,7 @@ typedef<class> Base(pub def<int> initial, bool checked) : Tagged {
 typedef<class> Sample(pub def<int> value) : Base(mark(value + 1)) {
     pub def<int> next = mark(self.first + 1);
     pub Sample() : (mark(7)) { value = 42; }
-    pub mt<int> read(opt<int> amount ?: self.next) = self.value + amount;
+    pub mt<int> read(int amount ?: self.next) = self.value + amount;
     pub ~Sample { println(self.value); }
 }
 

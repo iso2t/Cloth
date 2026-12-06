@@ -6,12 +6,14 @@
 #include <cstddef>
 #include <format>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include <ast/decl/declarations.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
+#include <ast/stmt/statements.hpp>
 #include <ast/type/type_parameters.hpp>
 #include <ast/type/type_reference.hpp>
 #include <semantic/analyzer.hpp>
@@ -71,6 +73,9 @@ namespace cloth::semantic {
 			const auto          *outer       = std::exchange(bc_operand.heapDestination, acceptsCell ? &e_argument : nullptr);
 			const ExpressionInfo actual = bc_operand.checkArgument(e_argument, rt_parameter, contextual, match.parameterForArgument(st_source).isMutable());
 			bc_operand.heapDestination       = outer;
+			// A conversion reads the returned payload. Only an exact parameter can take over its storage.
+			if (record && actual.heapResult && actual.fallsThrough && actual.types.front() != rt_parameter)
+				bf_facts.expressions.at(&e_argument).heapResult = nullptr;
 			if (actual.consumedOwner && actual.fallsThrough) {
 				if (actual.types.front() != rt_parameter)
 					fail(Code::InvalidHeapOwnership, e_argument.getSpan(), "Moving storage requires the same source and destination type",
@@ -169,6 +174,25 @@ namespace cloth::semantic {
 			checkConsoleText(name, *arguments.front().expression, actual ? actual->types.front() : best.parameters.front());
 		}
 		ResultTypes                       results = analyzer.callResults(contract, best.substitutions, candidate.operatorWidth);
+		std::set<const Token *>           heapSources;
+		if (b_continues && analyzer.declarations.at(&contract).acceptsHeapArguments && !knownArguments) {
+			for (std::size_t i = 0; i < arguments.size(); ++i) {
+				const auto *actual = record                     ? &bf_facts.expressions.at(arguments[i].expression.get()) :
+				                     selection.probes[i].result ? &*selection.probes[i].result :
+				                                                  nullptr;
+				if (!actual || (!actual->consumedOwner && !actual->heapResult) || actual->heapSources.empty() || actual->types.size() != 1 ||
+				    actual->types.front() != best.parameters[i])
+					continue;
+				// Ownership enters the callee after evaluation of all arguments, including later reads through a borrow.
+				for (const auto *source : actual->heapSources) invalidate({ .root = source });
+				if (results == actual->types) heapSources.insert(actual->heapSources.begin(), actual->heapSources.end());
+			}
+		}
+		if (best.consumedOwner && !results.empty()) {
+			const auto &source = *storageBinding(best.consumedOwner);
+			heapSources        = source.heapSources;
+			heapSources.insert(source.valueRoot());
+		}
 		PointerBorrow                     resultBorrow;
 		std::optional<AddressableStorage> storage;
 		if (std::ranges::any_of(results, &ResolvedType::borrowDepth)) {
@@ -204,6 +228,7 @@ namespace cloth::semantic {
 			     .symbol                = &target,
 			     .binding               = nullptr,
 			     .consumedOwner         = best.consumedOwner,
+			     .heapSources           = std::move(heapSources),
 			     .argumentContract      = &contract,
 			     .resultUsesTypeDefault = best.resultUsesDefault,
 			     .parameterForArgument  = std::move(best.placement.destinations),
@@ -217,15 +242,65 @@ namespace cloth::semantic {
 			     .storage               = std::move(storage) };
 	}
 
+	void Analyzer::recordHeapReturn (DeclarationInfo &signature, const Expression &site, const ExpressionInfo &value) {
+		v_heapReturns.push_back({ &signature, &site, value.heapResult, value.suppliesHeapCell(site) });
+	}
+
+	void Analyzer::recordHeapBinding (BodyFacts &facts, const BindingDeclaration &binding, const DeclarationInfo &producer) {
+		v_heapBindings.push_back({ &facts, &binding, &producer });
+	}
+
+	void Analyzer::resolveHeapReturns () {
+		// Propagate from actual allocations and moves through resolved calls, including recursive forwarding cycles.
+		std::unordered_map<const DeclarationInfo *, std::vector<const HeapReturn *>> callers;
+		std::vector<DeclarationInfo *>                                               pending;
+		const auto                                                                   mark = [&] (const HeapReturn &site) {
+			if (site.signature->heapReturn) return;
+			site.signature->heapReturn = site.site;
+			pending.push_back(site.signature);
+		};
+		for (const auto &site : v_heapReturns) {
+			if (site.explicitCell) mark(site);
+			if (site.producer) callers[site.producer].push_back(&site);
+		}
+		while (!pending.empty()) {
+			const auto *producer = pending.back();
+			pending.pop_back();
+			if (const auto found = callers.find(producer); found != callers.end())
+				for (const auto *site : found->second) mark(*site);
+		}
+		for (const auto &site : v_heapReturns) {
+			if (site.signature->heapReturn && !site.explicitCell && !(site.producer && site.producer->heapReturn))
+				throw cde::ClothDiagnostic(Code::InvalidHeapOwnership, "Every returning path must agree on heap ownership",
+				                           { { .span = site.site->getSpan(), .text = "this return copies a value" },
+				                             { .span = site.signature->heapReturn->getSpan(), .text = "this return transfers a heap cell" } });
+		}
+		for (const auto &[facts, binding, producer] : v_heapBindings) {
+			if (!producer->heapReturn) continue;
+			if (!binding->options.empty())
+				fail(Code::InvalidHeapOwnership, binding->options.front().span, "Declare the constraint when allocating the heap cell", &binding->name);
+			facts->heapOwners.emplace(&binding->name, &binding->name);
+			program.borrowsObjectFields |= facts->referencedLocals.contains(&binding->name);
+			const auto &type = facts->localTypes.at(&binding->name);
+			// A later move or borrow can expose bounds declared in the producer.
+			program.borrowsConstrainedLocals |= type.integer() || type.floating();
+		}
+	}
+
 	// Bodies and generic instances can be checked after their callers. Validate the resolved calls once their contracts are complete.
 	void Analyzer::checkHeapCalls (const BodyFacts &facts) const {
 		for (const auto &[node, info] : facts.expressions) {
 			if (!info.symbol || info.symbol->kind != SymbolKind::Function) continue;
 			const auto &signature = info.instance ? info.instance->signature : declarations.at(info.symbol);
-			if (signature.requiredHeapParameters.empty()) continue;
+			if (info.consumedOwner && !facts.heapOwners.contains(info.consumedOwner))
+				fail(Code::InvalidHeapOwnership, node->getSpan(), info.symbol->name.getLexeme() + " requires a local that owns a heap allocation",
+				     info.consumedOwner);
 			const auto *call = dynamic_cast<const CallExpression *>(node);
 			if (!call) {
-				if (dynamic_cast<const NameExpression *>(node))
+				if (!dynamic_cast<const NameExpression *>(node)) continue;
+				if (signature.heapReturn)
+					fail(Code::InvalidHeapOwnership, node->getSpan(), "Call a function that returns a heap owner directly", &info.symbol->name);
+				if (!signature.requiredHeapParameters.empty())
 					fail(Code::InvalidHeapOwnership, node->getSpan(), "Call a function that consumes a heap parameter directly",
 					     signature.requiredHeapParameters.begin()->second);
 				continue;
@@ -240,10 +315,10 @@ namespace cloth::semantic {
 					if (!actual.fallsThrough || actual.suppliesHeapCell(*argument)) continue;
 				}
 				const Token &parameter = callable(*info.symbol)->parameters[index].name;
-				throw cde::ClothDiagnostic(Code::InvalidHeapOwnership,
-				                           std::format("Parameter '{}' of '{}' requires a heap owner", parameter.getLexeme(), call->name.getLexeme()),
-				                           { { .span = argument ? argument->getSpan() : call->getSpan(), .text = "supply new(value) or move(owner) here" },
-				                             { .span = use->getSpan(), .text = "parameter consumed here" } });
+				throw cde::ClothDiagnostic(
+				    Code::InvalidHeapOwnership, std::format("Parameter '{}' of '{}' requires a heap owner", parameter.getLexeme(), call->name.getLexeme()),
+				    { { .span = argument ? argument->getSpan() : call->getSpan(), .text = "supply new(value), move(owner), or an owning call result here" },
+				      { .span = use->getSpan(), .text = "parameter consumed here" } });
 			}
 		}
 	}

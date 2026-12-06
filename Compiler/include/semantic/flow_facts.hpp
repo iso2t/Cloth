@@ -57,12 +57,14 @@ namespace cloth::semantic {
 		std::optional<ResolvedType>         type;
 		const Token                        *name;
 		bool                                mutableBinding;
-		bool                                deferred       = false;
-		bool                                constrained    = false;
-		const Token                        *heapAllocation = nullptr;
-		StorageRegion                       storageRegion  = {};
-		std::vector<StorageRegion>          pointerRegions = {};
-		BorrowTarget                        alias          = {};
+		bool                                deferred          = false;
+		bool                                constrained       = false;
+		const Token                        *heapAllocation    = nullptr;
+		bool                                pendingHeapResult = false;
+		std::set<const Token *>             heapSources       = {};
+		StorageRegion                       storageRegion     = {};
+		std::vector<StorageRegion>          pointerRegions    = {};
+		BorrowTarget                        alias             = {};
 		bool                                unknownStorage = false;
 		std::shared_ptr<const WriteEffects> effects        = {};
 		// A deferred read inside a loop also accounts for writes in unreachable source in the deferred body.

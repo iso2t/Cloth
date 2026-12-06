@@ -220,6 +220,19 @@ namespace backend::detail {
 
 	void FunctionLowering::lowerReturn (const cloth::Expression *expression) {
 		const ResultView          types = re_deferred ? re_deferred->types : rv_returns;
+		if (!re_deferred && b_heapReturn && expression) {
+			if (const auto *conditional = dynamic_cast<const cloth::IfExpression *>(expression)) {
+				lowerIf(*conditional, false, {}, true);
+				return;
+			}
+			if (bf_body.expressions.at(expression).suppliesHeapCell(*expression)) {
+				const auto cell = lowerHeapCell(*expression, types.front());
+				if (!cell.address) return;
+				al_arrays.releaseSince({});
+				LLVMBuildRet(ir_builder, cell.pack(ir_builder));
+				return;
+			}
+		}
 		std::vector<LLVMValueRef> v_results;
 		if (expression) {
 			v_results = lowerValues(*expression, types);
@@ -241,14 +254,14 @@ namespace backend::detail {
 			LLVMBuildRetVoid(ir_builder);
 	}
 
-	LLVMValueRef FunctionLowering::lowerIf (const cloth::IfExpression &conditional, bool fallsThrough, ResultView types) {
+	LLVMValueRef FunctionLowering::lowerIf (const cloth::IfExpression &conditional, bool fallsThrough, ResultView types, bool returnTail) {
 		const LLVMBasicBlockRef bb_end = fallsThrough ? appendBlock("if.end") : nullptr;
 		if (!types.empty() && !mf_functions.resultType(types))
 			throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM lowering requires representable conditional results",
 			                           { { .span = conditional.getSpan(), .text = "unsupported conditional result" } });
 		ResultExit exit     = makeResultExit(types, bb_end);
 		const auto lowerArm = [&] (const std::vector<cloth::StatementPtr> &statements) {
-			lowerStatements(statements, types.empty() ? nullptr : &exit);
+			lowerStatements(statements, types.empty() ? nullptr : &exit, returnTail);
 			if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(ir_builder))) branchOrUnreachable(bb_end);
 		};
 		for (const cloth::ConditionalBranch &cb_branch : conditional.branches) {
@@ -517,7 +530,7 @@ namespace backend::detail {
 		if (lb_blocks.exit) LLVMPositionBuilderAtEnd(ir_builder, lb_blocks.exit);
 	}
 
-	void FunctionLowering::lowerStatements (const std::vector<cloth::StatementPtr> &statements, const ResultExit *tail) {
+	void FunctionLowering::lowerStatements (const std::vector<cloth::StatementPtr> &statements, const ResultExit *tail, bool returnTail) {
 		const ArrayLifetimes::Mark scope          = al_arrays.mark();
 		bool                       b_fallsThrough = true;
 		for (const cloth::StatementPtr &sp_statement : statements) {
@@ -527,11 +540,15 @@ namespace backend::detail {
 			}
 			b_fallsThrough                       = bf_body.controlFlow.at(sp_statement.get()).fallsThrough;
 			const ArrayLifetimes::Mark statement = al_arrays.mark();
-			if (tail && b_fallsThrough && &sp_statement == &statements.back()) {
+			if ((returnTail || tail) && b_fallsThrough && &sp_statement == &statements.back()) {
 				// The checker requires a trailing expression in each continuing value arm.
 				const auto               &es_tail   = static_cast<const cloth::ExpressionStatement &>(*sp_statement);
-				std::vector<LLVMValueRef> v_results = lowerValues(*es_tail.expression, tail->types);
-				yieldResults(*tail, v_results);
+				if (returnTail)
+					lowerReturn(es_tail.expression.get());
+				else {
+					std::vector<LLVMValueRef> v_results = lowerValues(*es_tail.expression, tail->types);
+					yieldResults(*tail, v_results);
+				}
 			} else {
 				lowerStatement(*sp_statement);
 			}
@@ -539,5 +556,4 @@ namespace backend::detail {
 		}
 		al_arrays.endScope(scope);
 	}
-
 }

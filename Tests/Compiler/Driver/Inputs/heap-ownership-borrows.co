@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using Memory : move, free;
+using HeapApi : bounded;
 using cloth.lang.num.Number : NumberBounds;
 
 typedef<struct> Sample { pub int[2] fixed, pub int[] values; }
@@ -75,7 +76,7 @@ fn<int> releaseParameter(int value) {
     int replacement = new(1);
     return view;
 }
-fn<bool> inspect(int value, opt<bool> bounded ?: value is Constrained) {
+fn<bool> inspect(int value, bool bounded ?: value is Constrained) {
     Number boxed := value;
     return bounded && value is Constrained && boxed is Constrained && boxed::accepts(42) && !boxed::accepts(43);
 }
@@ -94,12 +95,26 @@ fn<int> callBounds(string mode) {
     return 42;
 }
 
+fn<int> relay(int value) = move(value);
+
+fn<int> returnedBorrow(string mode) {
+    int x = bounded();
+    int& view = x;
+    int y = relay(move(x));
+    if (mode == "result-bounds") y = 43;
+    if (mode == "result-borrow-bounds") view = 43;
+    free(y);
+    int replacement = new(7);
+    return view;
+}
+
 pub fn<int> main(string[] args) {
     if (args::size == 0) {
         if (cells("live") != 42 || constrained(42, true) != 42 || !snapshotBeforeMove(true) || callBounds("inspect") != 42) return 1;
         return scalar(false);
     }
     if (args[0] == "scalar") return scalar(true);
+    if (args[0] == "result-bounds" || args[0] == "result-borrow-bounds" || args[0] == "released-result") return returnedBorrow(args[0]);
     if (args[0] == "freed-read" || args[0] == "freed-write") return freedBorrow(args[0] == "freed-write");
     if (args[0] == "old" || args[0] == "new") return constrained(43, args[0] == "old");
     if (args[0] == "forward" || args[0] == "inner-borrow" || args[0] == "in-callee" || args[0] == "after-call") return callBounds(args[0]);

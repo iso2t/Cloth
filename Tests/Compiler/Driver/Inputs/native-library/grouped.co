@@ -6,5 +6,5 @@ fn<int> adjust(int value) = value + offset();
 pub {
     fn<int> pick(int value) = adjust(value);
     fn<int> pick(bool value) = 0;
-    fn<int> seed(opt<int> value ?: 40) = value;
+    fn<int> seed(int value ?: 40) = value;
 }

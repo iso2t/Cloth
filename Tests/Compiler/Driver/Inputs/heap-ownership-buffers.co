@@ -29,9 +29,27 @@ fn<int> transfer() {
     return result.values[0];
 }
 
+fn<Buffer> makeBuffer() = new({[41]});
+fn<Buffer> passBuffer(Buffer value) = move(value);
+
+fn<int> returnedBuffer() {
+    Buffer owner = makeBuffer();
+    int& item = owner.values[0];
+    Buffer result = passBuffer(move(owner));
+    checkpoint("1");
+    result.values[0]++;
+    Buffer saved := result;
+    if (item != 42) return 2;
+    free(result);
+    checkpoint("1");
+    makeBuffer();
+    checkpoint("1");
+    return saved.values[0];
+}
+
 pub fn<int> main() {
     int saved := first();
-    if (transfer() != 42) return 1;
+    if (transfer() != 42 || returnedBuffer() != 42) return 1;
     checkpoint("0");
     return saved;
 }

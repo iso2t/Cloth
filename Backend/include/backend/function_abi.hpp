@@ -69,7 +69,7 @@ namespace backend::detail {
 		LLVMTypeRef          functionType (const cloth::Symbol &symbol, const cloth::GenericInstance *instance, std::optional<std::size_t> index = {},
 		                                   bool heapArguments = false);
 		LLVMTypeRef          functionType (ResultView parameters, ResultView results, const cloth::TokenSpan &use, std::optional<LLVMTypeRef> receiver = {},
-		                                   bool heapArguments = false);
+		                                   bool heapArguments = false, bool heapResult = false);
 		const cloth::ResultTypes     &arguments (const cloth::GenericInstance *instance) const;
 		LLVMValueRef                  declareMember (const cloth::MethodRef &body, const cloth::ResultTypes &arguments = {});
 		const cloth::DeclarationInfo &signature (const cloth::Symbol &symbol, const cloth::GenericInstance *instance) const;

@@ -185,12 +185,17 @@ namespace cloth::semantic {
 	bool BodyChecker::checkReturn (const Expression &node) {
 		const Token   *t_contract     = t_deferredBinding ? t_deferredBinding : &context.name;
 		const bool     borrowedResult = !t_deferredBinding && returns.size() == 1 && returns.front().borrowDepth();
+		const bool     heapReturn     = !t_deferredBinding && di_signature.acceptsHeapArguments && returns.size() == 1 && !borrowedResult;
+		const auto    *outer          = std::exchange(heapDestination, heapReturn ? &node : nullptr);
+		const auto    *outerReturn    = std::exchange(heapReturnExpression, heapDestination);
 		ExpressionInfo ei_result;
 		try {
 			ei_result = expression(node, &returns, false, {}, nullptr, borrowedResult);
 		} catch (const cde::ClothDiagnostic &error) {
 			throw IntrinsicDiagnostic(error);
 		}
+		heapDestination      = outer;
+		heapReturnExpression = outerReturn;
 		if (!ei_result.fallsThrough) return false;
 		if (returns.empty() && !ei_result.types.empty()) {
 			fail(Code::ValueInVoid, node.getSpan(), "This callable declares no results", t_contract);
@@ -219,7 +224,16 @@ namespace cloth::semantic {
 				di_signature.borrowResultSource = source;
 			}
 		}
+		if (heapReturn) checkHeapReturn(node, ei_result);
 		return true;
+	}
+
+	void BodyChecker::checkHeapReturn (const Expression &node, const ExpressionInfo &value) {
+		// A returned conditional records each arm at its trailing expression.
+		if (dynamic_cast<const IfExpression *>(&node)) return;
+		if (value.consumedOwner && value.types != returns)
+			fail(Code::InvalidHeapOwnership, node.getSpan(), "Moving storage requires the same source and destination type", value.consumedOwner);
+		if (record) analyzer.recordHeapReturn(di_signature, node, value);
 	}
 
 	void BodyChecker::checkBody (const FunctionBody &body) {

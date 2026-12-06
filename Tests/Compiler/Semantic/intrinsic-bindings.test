@@ -115,7 +115,7 @@
 # RUN: echo 'pub fn<string?> decode<T>(unsigned int<8>[] bytes) = intrinsic "text.utf8.decode";' > "%t/library/Strings.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CONCRETE --input-file "%t.err"
-# RUN: echo 'pub fn<string?> decode(opt<unsigned int<8>[]> bytes ?: []) = intrinsic "text.utf8.decode";' > "%t/library/Strings.co"
+# RUN: echo 'pub fn<string?> decode(unsigned int<8>[] bytes ?: []) = intrinsic "text.utf8.decode";' > "%t/library/Strings.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CONCRETE --input-file "%t.err"
 # CONCRETE: [C3136] Error:

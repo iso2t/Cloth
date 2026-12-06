@@ -3,7 +3,7 @@
 using Console : println;
 
 fn<string?> trimMaybe(string? text) = text?.trim();
-fn<string> trimmed(string value, opt<string> result ?: value.trim()) = result;
+fn<string> trimmed(string value, string result ?: value.trim()) = result;
 
 pub fn<int> main(string[] args) {
     string text = "é\0😀é";

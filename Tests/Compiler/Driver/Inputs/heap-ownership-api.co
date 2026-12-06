@@ -7,7 +7,7 @@ pub fn<int> finish(int value) {
     return value;
 }
 
-pub fn<int> observe(final int& earlier, int value, opt<int> step ?: if (earlier == value) 1 else 0) {
+pub fn<int> observe(final int& earlier, int value, int step ?: if (earlier == value) 1 else 0) {
     value += step;
     return earlier;
 }
@@ -18,4 +18,12 @@ pub fn<int> consume(int value) {
     int saved := owner;
     free(owner);
     return saved;
+}
+
+pub fn<int> fresh(int value ?: 42) = new(value);
+pub fn<int> forward(int value) = move(value);
+
+pub fn<int> bounded() {
+    int value { .constraint = 0..=42 } = new(7);
+    return move(value);
 }

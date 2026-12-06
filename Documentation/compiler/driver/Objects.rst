@@ -287,11 +287,14 @@ checks these records when linking a prebuilt, including calls made
 inside that object to another library.
 
 For an ordinary Cloth function, the interface also records which value
-parameters consume a heap owner. A transferring call uses a separate
+parameters consume a heap owner and whether the function returns one.
+A transferring argument uses a separate
 native entry point that carries the cell's address, handle, and numeric
 bounds. Rebuild the provider with heap-argument support before passing it
-a cell. See `Passing heap ownership
-<../../language/expressions/Calls.rst#passing-heap-ownership>`_.
+a cell. An ownership-returning function returns the same cell record to
+its caller. Changing an exported result between a value and an owned
+cell changes its link name and requires rebuilding its callers. See
+`Returning heap ownership <../../language/expressions/Calls.rst#returning-heap-ownership>`_.
 
 Rebuild prebuilt libraries that export or import a Cloth reference or
 pointer from a compiler predating writable constrained borrows. The

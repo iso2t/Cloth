@@ -167,18 +167,22 @@ namespace cloth::semantic {
 			return false;
 		if (write.target.aggregateRoot) {
 			const BorrowTarget target = aggregateTarget(proof);
-			if (target.aggregateRoot) return target.aggregateRoot == write.target.aggregateRoot && overlappingPaths(write.target.path, target.path);
+			if (target.aggregateRoot)
+				return heapSlotsMayAlias(target.aggregateRoot, write.target.aggregateRoot) && overlappingPaths(write.target.path, target.path);
 		}
 		const Token   *root    = write.target.slot;
 		const Binding *binding = storageBinding(proof.root);
-		if (!proof.path.empty()) return !root || root == proof.root || proof.dereferences || (binding && binding->unknownStorage);
+		if (!proof.path.empty()) return !root || heapSlotsMayAlias(root, proof.root) || proof.dereferences || (binding && binding->unknownStorage);
 		if (!binding || !binding->type) return false;
 		// A proof about **p also depends on the pointer slots used to reach it.
 		ResolvedType type = *binding->type;
 		for (std::size_t depth = 0;; ++depth) {
 			if (type == write.type) {
 				if (depth || binding->unknownStorage) return !root || analyzer.borrowedLocals.contains(root);
-				return root ? root == proof.root : (binding->mutableBinding || binding->heapAllocation) && analyzer.borrowedLocals.contains(proof.root);
+				if (root) return heapSlotsMayAlias(root, proof.root);
+				const bool writable = binding->mutableBinding || binding->heapAllocation || !binding->heapSources.empty() ||
+				                      bf_facts.aliasedAddressSlots.contains(proof.root);
+				return writable && analyzer.borrowedLocals.contains(proof.root);
 			}
 			if (depth == proof.dereferences) return false;
 			if (type.nullable()) type = type.element();
@@ -208,10 +212,24 @@ namespace cloth::semantic {
 		return {};
 	}
 
+	bool BodyChecker::heapSlotsMayAlias (const Token *left, const Token *right) const {
+		if (left == right) return true;
+		const auto *a = storageBinding(left), *b = storageBinding(right);
+		if (!a || !b) return false;
+		return a->heapSources.contains(right) || b->heapSources.contains(left) ||
+		       std::ranges::any_of(a->heapSources, [&] (const Token *source) { return b->heapSources.contains(source); });
+	}
+
 	bool BodyChecker::replacesBorrowedStorage (const StoragePlace &write, const StoragePlace &proof) const {
+		if (write.root != proof.root && heapSlotsMayAlias(write.root, proof.root)) {
+			StoragePlace alias = write;
+			alias.root         = proof.root;
+			if (alias.covers(proof)) return true;
+		}
 		if (proof.path.empty()) {
 			const BorrowTarget target = aggregateTarget(proof);
-			if (target.aggregateRoot) return write.root == target.aggregateRoot && inlineAggregatePath(write.path) && overlappingPaths(write.path, target.path);
+			if (target.aggregateRoot)
+				return heapSlotsMayAlias(write.root, target.aggregateRoot) && inlineAggregatePath(write.path) && overlappingPaths(write.path, target.path);
 		}
 		if (!couldBorrowField(proof)) return false;
 		const Binding *root = storageBinding(write.root);

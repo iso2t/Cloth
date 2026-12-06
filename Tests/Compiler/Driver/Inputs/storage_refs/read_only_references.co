@@ -8,11 +8,11 @@ fn<int> observe(final int& view, int& writer) {
 }
 
 fn<int> first(final int& view, int ignored) = view;
-fn<int> withDefault(final int value, opt<int> result ?: read(value)) = result;
+fn<int> withDefault(final int value, int result ?: read(value)) = result;
 fn<int> advance(final int*& slot) { *slot += 1; return *slot; }
 fn<bool> check(final int<12>& small, final bool& flag, final char& letter) = small == 7 && flag && letter == 'R';
 
-typedef<class> Sample(final int seed, final int step, opt<int> copy ?: read(step)) {
+typedef<class> Sample(final int seed, final int step, int copy ?: read(step)) {
     pub Sample() : (40, 2) {}
     pub def<int> value = read(seed) + copy;
 }

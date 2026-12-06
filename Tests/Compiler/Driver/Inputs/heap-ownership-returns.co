@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Console : checkpoint;
+using HeapApi : fresh, forward, consume;
+using Memory : move, free;
+
+fn<int> roundTrip() {
+    int x = fresh();
+    int& view = x;
+    int y = forward(move(x));
+    checkpoint("forwarded");
+    y = 7;
+    int saved := view;
+    free(y);
+    return saved;
+}
+
+fn<int> forwarded(int depth) = recurse(depth);
+fn<int> recurse(int depth) {
+    if (depth == 0) return fresh();
+    return forwarded(depth - 1);
+}
+
+fn<T> relay<T>(T value) = move(value);
+fn<int> copy(int value) = value;
+fn<int> sum(int first, int second) = first + second;
+fn<int> interrupted(bool stop) = sum(fresh(), if (stop) { return 42; } else 0);
+fn<int> choose(bool keep, int value) = if (keep) move(value) else {
+    int other = new(42);
+    move(other);
+};
+
+pub fn<int> main() {
+    if (roundTrip() != 7) return 1;
+    checkpoint("released");
+    int answer := relay(forwarded(3));
+    if (answer != 42) return 2;
+    checkpoint("recursive and generic");
+    free(answer);
+    fresh();
+    if (fresh(41) + 1 != 42) return 3;
+    checkpoint("temporary results");
+    if (consume(fresh(41)) != 42 || copy(fresh()) != 42) return 4;
+    checkpoint("consumed and copied");
+    if (interrupted(true) != 42) return 5;
+    checkpoint("interrupted");
+    int original = fresh(1);
+    int& earlier = original;
+    int chosen = choose(true, move(original));
+    chosen = 42;
+    if (earlier != 42 || choose(false, fresh(1)) + 0 != 42) return 6;
+    free(chosen);
+    checkpoint("conditional results");
+    return 7;
+}

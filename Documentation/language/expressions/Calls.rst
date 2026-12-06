@@ -27,7 +27,7 @@ length are captured together in argument evaluation order. See
 
 .. code-block:: text
 
-   fn<int> shift(int value, opt<int> amount ?: 1) = value + amount;
+   fn<int> shift(int value, int amount ?: 1) = value + amount;
 
    typedef<struct> Offset {
        pub int delta;
@@ -37,7 +37,9 @@ length are captured together in argument evaluation order. See
    }
 
 ``shift(4)`` yields 5. ``shift(amount = 3, value = 4)`` yields 7.
-``opt<int> amount ?: 1`` provides a default when the caller omits ``amount``.
+Write ``?:`` after the parameter name to supply a default when the caller
+omits the argument. With ``int? amount ?: 1``, omission supplies ``1``
+and passing ``null`` supplies ``null``.
 Write ``final int value`` to prevent reassignment of that parameter.
 For a type parameter or an explicit type argument, see `Generic types
 and functions <../types/Generics.rst>`_.
@@ -72,13 +74,54 @@ the write while the cell is live. A moved cell keeps its declared payload
 type and numeric bounds.
 
 If the function calls the standard ``free(value)`` or ``move(value)``,
-every call must supply that parameter with ``new(...)`` or ``move(...)``.
+every call must supply that parameter with ``new(...)``, ``move(...)``,
+or a direct call that returns a heap cell of the parameter's type.
 A plain argument produces ``C3148`` at the call and points to the
 consuming operation inside the function. Call such a function directly
 by name. Arguments evaluate in written order. If a later argument
 returns or jumps out of the call, Cloth releases each pending cell.
 See the `separately compiled call examples
 <../../../Tests/Compiler/Driver/Inputs/heap-ownership-calls.co>`_.
+
+Returning heap ownership
+------------------------
+
+An ordinary function with one value result can return a fresh allocation
+with ``new(value)`` or transfer an existing cell with ``move(owner)``.
+The compiler infers ownership from the return expressions.
+
+.. code-block:: text
+
+   using Memory : move, free;
+
+   fn<int> fresh() = new(42);
+   fn<int> forward(int value) = move(value);
+
+   pub fn<int> main() {
+       int x = fresh();
+       int& view = x;
+       int y = forward(move(x));
+       y = 7;
+       int saved := view;
+       free(y);
+       return saved;
+   }
+
+This program returns 7 with one allocation and one release. The reference
+``view`` still designates the same cell when ``y`` writes to it. Numeric
+bounds and any buffers owned by the payload also travel with the cell.
+
+``return fresh();`` forwards ownership. A single eager binding or a
+direct value argument of the same payload type receives the cell.
+``return x;`` reads the value of the local and lets scope cleanup release
+its cell. All returning paths, including the arms of a returned ``if``
+expression, must agree on ownership. Mixing the two produces ``C3148``.
+
+In a value expression such as ``fresh() + 1``, Cloth reads the payload and
+releases the temporary cell at the end of the statement. A standalone
+``fresh();`` also releases its result. Call functions that return ownership
+directly by name. See the `separately compiled return examples
+<../../../Tests/Compiler/Driver/Inputs/heap-ownership-returns.co>`_.
 
 Reference parameters
 --------------------
@@ -467,7 +510,7 @@ explicitly skips its default expression.
 
 .. code-block:: text
 
-   fn<int> span(int first, opt<int> last ?: first + 2) = last - first;
+   fn<int> span(int first, int last ?: first + 2) = last - first;
 
 A base class declares a virtual method with ``pub virtual mt``. A derived
 class can supply a different body with ``pub override mt``. Calls use the

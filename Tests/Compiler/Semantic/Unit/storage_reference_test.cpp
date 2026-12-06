@@ -63,14 +63,14 @@ namespace cloth::test {
 		TEST (SemanticStorageReferences, ReadOnlyReferencesRequireExactEagerStorage) {
 			const std::string read = "fn<int> read(final int& n) = n; ";
 			EXPECT_NO_THROW(checkSource(read + "fn<int> relay(final int& n) { int& view := n; return read(view); } "
-			                                   "fn<int> run(final int n, opt<int> v ?: read(n)) = v;"));
+			                                   "fn<int> run(final int n, int v ?: read(n)) = v;"));
 			for (const char *body :
 			     { "read(1 + 2);", "int<12> n := 2; read(n);", "int n = { return 2; }; read(n);", "int? n = 2; if (n != null) read(n);", "int& r := 3;" }) {
 				SCOPED_TRACE(body);
 				expectError(read + "fn run() { " + body + " }", Code::InvalidStorageReference);
 			}
 			expectError(read + "fn run() { def f = read; }", Code::FunctionValue);
-			expectError("fn f(int x, final opt<int&> v ?: x) {}", Code::InvalidStorageReference);
+			expectError("fn f(int x, final int& v ?: x) {}", Code::InvalidStorageReference);
 		}
 
 		TEST (SemanticStorageReferences, ReadOnlyAliasesCannotGrantWriteAccess) {
@@ -161,7 +161,7 @@ namespace cloth::test {
 			const auto       &relay   = program.declarations.at(&program.units.front()->getGlobals().at("relay").front());
 			ASSERT_TRUE(relay.returns.front().reference());
 			EXPECT_EQ(relay.borrowResultSource, 1u);
-			EXPECT_NO_THROW(checkSource("fn<int&> cell(int** pp) = **pp; fn<int&> outer(int* p, opt<int*> q ?: p) = *q; "
+			EXPECT_NO_THROW(checkSource("fn<int&> cell(int** pp) = **pp; fn<int&> outer(int* p, int* q ?: p) = *q; "
 			                            "fn<int&> saved(int* p) { int& n = outer(p); int local = 0; p = &local; return n; }"));
 			EXPECT_NO_THROW(checkSource("fn<int?&> whole(int?& x) { if (x != null) return x; return x; } "
 			                            "fn<int&> early(int& n, bool b) = if (b) { return n; } else if (b) exit(1) else n;"));
@@ -223,7 +223,7 @@ namespace cloth::test {
 
 		TEST (SemanticStorageReferences, CallWritesCheckTheOriginalFieldOwnerAfterTheRightOperand) {
 			const std::string functions = "typedef<class> Box(pub def<int> n); fn<int&> pick(int& left, int& right) = right; "
-			                              "fn<int&> cell(int* p, opt<int*> q ?: p) = *q; fn test(Box a, Box b) { ";
+			                              "fn<int&> cell(int* p, int* q ?: p) = *q; fn test(Box a, Box b) { ";
 			for (const char *target : { "pick(right = a.n, left = b.n)", "cell(&a.n)", "pick(b.n, cell(&a.n))" }) {
 				SCOPED_TRACE(target);
 				expectError(functions + target + " += if (true) { a::delete; 1; } else 0; }", Code::DeletedClassAccess);
@@ -232,7 +232,7 @@ namespace cloth::test {
 		}
 
 		TEST (SemanticStorageReferences, MapsReturnedPointerLayersAndOmittedArguments) {
-			const std::string forward = "fn<int*> last(int* p, opt<int*> q ?: p, opt<int*> r ?: q) = r; ";
+			const std::string forward = "fn<int*> last(int* p, int* q ?: p, int* r ?: q) = r; ";
 			EXPECT_NO_THROW(checkSource(forward + "fn<int*> use(int* p) = last(p);"));
 			expectError(forward + "fn<int*> bad(int* p) { int n = 0; return last(p, q = &n); }", Code::PointerLifetime);
 			const std::string pick = "fn<int*> take(int* p, int n) = p; ";
@@ -264,11 +264,11 @@ namespace cloth::test {
 		}
 
 		TEST (SemanticStorageReferences, DefaultsCanReadBorrowedPointers) {
-			EXPECT_NO_THROW(checkSource("fn<int> read(int* p, opt<int*> q ?: p, opt<int> n ?: *q) = n;"));
-			expectError("fn clear(int* p) { *p = 0; } fn bad(int* p, opt<int> n ?: if (true) { clear(p); 1; } else 0) {}", Code::InvalidParameterDefault);
-			expectError("fn bad(int* p, opt<int> n ?: if (true) { def q = p; *q = 0; 1; } else 0) {}", Code::InvalidParameterDefault);
-			expectError("fn bad(int value, opt<int*> p ?: &value) {}", Code::TypeMismatch);
-			expectError("fn bump(int& n) { n++; } fn bad(int* p, opt<int> n ?: if (true) { bump(*p); 1; } else 0) {}", Code::InvalidStorageReference);
+			EXPECT_NO_THROW(checkSource("fn<int> read(int* p, int* q ?: p, int n ?: *q) = n;"));
+			expectError("fn clear(int* p) { *p = 0; } fn bad(int* p, int n ?: if (true) { clear(p); 1; } else 0) {}", Code::InvalidParameterDefault);
+			expectError("fn bad(int* p, int n ?: if (true) { def q = p; *q = 0; 1; } else 0) {}", Code::InvalidParameterDefault);
+			expectError("fn bad(int value, int* p ?: &value) {}", Code::TypeMismatch);
+			expectError("fn bump(int& n) { n++; } fn bad(int* p, int n ?: if (true) { bump(*p); 1; } else 0) {}", Code::InvalidStorageReference);
 		}
 
 		TEST (SemanticStorageReferences, DereferenceRequiresPresenceAtThePointOfUse) {
@@ -354,11 +354,11 @@ namespace cloth::test {
 
 		TEST (SemanticStorageReferences, NullableParametersAcceptOnlyMatchingBorrowsOrNull) {
 			const std::string read = "fn<int> read(int*? p) { if (p != null) return *p; return 0; } ";
-			EXPECT_NO_THROW(checkSource(read + "fn<int> relay(int*? p, opt<int*?> q ?: p) = read(q); "
+			EXPECT_NO_THROW(checkSource(read + "fn<int> relay(int*? p, int*? q ?: p) = read(q); "
 			                                   "fn<int> run() { int n = 42; return relay(&n) + relay(null); }"));
 			expectError(read + "fn bad() { int<8> n = 1; read(&n); }", Code::NoMatchingCall);
 			expectError(read + "fn bad() { def callback = read; }", Code::FunctionValue);
-			expectError(read + "fn bad(int*? p, opt<int> n ?: read(p)) {}", Code::InvalidParameterDefault);
+			expectError(read + "fn bad(int*? p, int n ?: read(p)) {}", Code::InvalidParameterDefault);
 			expectError("fn need(int* p) {} fn bad(int*? p) { need(p); }", Code::NoMatchingCall);
 			expectError("fn<T> keep<T>(T x) = x; fn bad(int*? p) { int*? copy = keep(p); }", Code::NoMatchingCall);
 			expectError("fn bad(int*? p) { int*? saved = { return p; }; }", Code::PointerLifetime);
@@ -426,13 +426,12 @@ namespace cloth::test {
 
 		TEST (SemanticStorageReferences, PointerDefaultsBorrowCallerStorage) {
 			const std::string read = "fn<int> read(const int* p) = *p; ";
-			EXPECT_NO_THROW(checkSource(read + "fn<int> earlier(int n, opt<int> v ?: read(&n)) = v; "
-			                                   "fn<int> copy(int* p, opt<const int*> q ?: p) = *q; "
-			                                   "fn<int> borrow(final int& n, opt<const int*> q ?: &n) = *q;"));
-			expectError("fn bad(int n, opt<const int*> p ?: &n) {}", Code::PointerLifetime);
-			expectError("fn bad(int* p, opt<int* const*> pp ?: &p) {}", Code::PointerLifetime);
-			expectError("fn<int> edit(int* const* pp) { **pp = 2; return 0; } fn bad(int* const* pp, opt<int> n ?: edit(pp)) {}",
-			            Code::InvalidParameterDefault);
+			EXPECT_NO_THROW(checkSource(read + "fn<int> earlier(int n, int v ?: read(&n)) = v; "
+			                                   "fn<int> copy(int* p, const int* q ?: p) = *q; "
+			                                   "fn<int> borrow(final int& n, const int* q ?: &n) = *q;"));
+			expectError("fn bad(int n, const int* p ?: &n) {}", Code::PointerLifetime);
+			expectError("fn bad(int* p, int* const* pp ?: &p) {}", Code::PointerLifetime);
+			expectError("fn<int> edit(int* const* pp) { **pp = 2; return 0; } fn bad(int* const* pp, int n ?: edit(pp)) {}", Code::InvalidParameterDefault);
 		}
 
 		TEST (SemanticStorageReferences, QualifiersSurviveResolutionAndSpelling) {

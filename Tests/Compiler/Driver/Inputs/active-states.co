@@ -4,8 +4,8 @@ typedef<class> Player(int id) {
     pub Player() : (0) {}
     pub def<int> entries = 0;
     pub state<int> ::track();
-    pub state<int> ::status(opt<int> offset ?: 0);
-    pub state<int> ::afterUnmute(Player controls, opt<int> offset ?: unmute(controls));
+    pub state<int> ::status(int offset ?: 0);
+    pub state<int> ::afterUnmute(Player controls, int offset ?: unmute(controls));
     pub state<int> Playing {
         init { self.entries += 1; }
         mt<int> track() = state;

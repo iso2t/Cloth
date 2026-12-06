@@ -143,7 +143,11 @@ namespace cloth::semantic {
 			BodyChecker arm   = *this;
 			arm.fs_flow.exits = {};
 			if (!reachable) arm.we_capture = nullptr;
+			const auto *tail = heapReturnExpression == &node && !statements.empty() ? dynamic_cast<const ExpressionStatement *>(statements.back().get()) :
+			                                                                          nullptr;
+			if (tail) arm.heapReturnExpression = arm.heapDestination = tail->expression.get();
 			const ExpressionInfo value = arm.block(statements, expected, !discard, floats, broadcast, allowPointer);
+			if (tail && value.fallsThrough) arm.checkHeapReturn(*tail->expression, value);
 			if (reachable) {
 				mergeExits(exits, arm.fs_flow.exits);
 				if (value.fallsThrough) result.mergeContinuation(arm.fs_flow.narrowed, value, span);

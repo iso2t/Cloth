@@ -83,36 +83,24 @@ namespace cloth {
 	}
 
 	ParameterDeclaration FunctionParser::parseParameter () {
-		std::optional<Token> opt_finalKeyword    = p_parser.atKeyword(KFinal) ? std::make_optional(p_parser.advance()) : std::nullopt;
-		std::optional<Token> opt_optionalKeyword = p_parser.atKeyword(KOpt) ? std::make_optional(p_parser.advance()) : std::nullopt;
-		std::optional<Token> opt_opening;
-		if (opt_optionalKeyword) {
-			opt_opening = p_parser.expect(OLess);
-		}
-		TypeReference        tr_type = p_parser.p_typeParser.parseStorageType();
-		std::optional<Token> opt_closing;
-		if (opt_optionalKeyword) {
-			opt_closing = p_parser.expect(OGreater);
-		}
-		const Token          t_name = p_parser.expect(TokenType::Identifier, "a parameter name");
+		std::optional<Token> opt_finalKeyword = p_parser.atKeyword(KFinal) ? std::make_optional(p_parser.advance()) : std::nullopt;
+		TypeReference        tr_type          = p_parser.p_typeParser.parseStorageType();
+		const Token          t_name           = p_parser.expect(TokenType::Identifier, "a parameter name");
 		std::optional<Token> opt_delimiter;
 		ExpressionPtr        ep_fallback;
-		if (opt_optionalKeyword) {
-			opt_delimiter = p_parser.expect(OElvis);
+		if (at(OElvis)) {
+			opt_delimiter = p_parser.advance();
 			ep_fallback   = inBody([this] () -> ExpressionPtr { return p_parser.p_expressionParser.parseExpression(); });
 		}
-		const TokenSpan ts_start = opt_finalKeyword ? opt_finalKeyword->getSpan() : opt_optionalKeyword ? opt_optionalKeyword->getSpan() : tr_type.getSpan();
+		const TokenSpan ts_start = opt_finalKeyword ? opt_finalKeyword->getSpan() : tr_type.getSpan();
 		const TokenSpan ts_span  = TokenSpan::spanThrough(ts_start, p_parser.previous().getSpan());
 		return {
 			.type             = std::move(tr_type),
 			.name             = t_name,
 			.span             = ts_span,
 			.finalKeyword     = std::move(opt_finalKeyword),
-			.optKeyword       = std::move(opt_optionalKeyword),
 			.defaultDelimiter = std::move(opt_delimiter),
 			.defaultValue     = std::move(ep_fallback),
-			.optOpening       = std::move(opt_opening),
-			.optClosing       = std::move(opt_closing),
 		};
 	}
 

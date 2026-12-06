@@ -113,7 +113,7 @@ namespace backend::detail {
 		return adoptResults(result, mf_functions.signature(symbol, instance).returns);
 	}
 
-	LLVMValueRef FunctionLowering::lowerCall (const cloth::CallExpression &call) {
+	LLVMValueRef FunctionLowering::lowerCall (const cloth::CallExpression &call, bool takeHeapResult) {
 		const cloth::ExpressionInfo &ei_call = bf_body.expressions.at(&call);
 		if (ei_call.consumedOwner && ei_call.types.empty()) {
 			LLVMValueRef       slot    = m_locals.at(ei_call.consumedOwner).heapOwnerSlot;
@@ -153,11 +153,18 @@ namespace backend::detail {
 		    ei_call.fallsThrough && !hasTerminatingDefault(ei_call) ? mf_functions.declareFunction(*sym_callee, ei_call.instance, heapArguments) : nullptr;
 		std::vector<LLVMValueRef> v_arguments = lowerArguments(call.suppliedArguments, ei_call, nullptr, heapArguments);
 		if (!ei_call.fallsThrough) return nullptr;
-		const auto &results = mf_functions.signature(*sym_callee, ei_call.instance).returns;
-		if (!fn_callee) return afterTerminatingDefault(results);
+		const auto &signature = mf_functions.signature(*sym_callee, ei_call.instance);
+		if (!fn_callee) return afterTerminatingDefault(signature.returns, takeHeapResult);
 		const LLVMValueRef ir_result =
 		    LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(fn_callee), fn_callee, v_arguments.data(), static_cast<unsigned>(v_arguments.size()), "");
-		return adoptResults(ir_result, results);
+		if (!signature.heapReturn) return adoptResults(ir_result, signature.returns);
+		if (takeHeapResult) return ir_result;
+		// A value use keeps even an aggregate payload alive through the enclosing statement.
+		const auto cell = HeapCell::unpack(ir_builder, ir_result);
+		const auto slot = al_arrays.own(LLVMTypeOf(cell.handle), ArrayLifetimes::Kind::Temporary, false, declareHeapRelease(mf_functions.module));
+		LLVMBuildStore(ir_builder, cell.handle, slot);
+		const auto &type = signature.returns.front();
+		return readValue({ .operand = cell.address, .type = type, .storage = ValueStorage::ReadOnlySlot }, type);
 	}
 
 	bool FunctionLowering::hasTerminatingDefault (const cloth::ExpressionInfo &info) const {
@@ -168,11 +175,11 @@ namespace backend::detail {
 		                           [&] (std::size_t index) { return !facts.defaultEffects.at(&contract.parameters.at(index)).fallsThrough; });
 	}
 
-	LLVMValueRef FunctionLowering::afterTerminatingDefault (ResultView results) const {
+	LLVMValueRef FunctionLowering::afterTerminatingDefault (ResultView results, bool heapResult) const {
 		// The default exits before the call. Its nominal continuation still needs the native result type, including an address for a reference.
 		LLVMPositionBuilderAtEnd(ir_builder, appendBlock("default.unreachable"));
 		if (results.empty()) return nullptr;
-		const LLVMTypeRef ty_result = mf_functions.resultType(results);
+		const LLVMTypeRef ty_result = heapResult ? HeapCell::type(LLVMGetModuleContext(mf_functions.module)) : mf_functions.resultType(results);
 		if (!ty_result) throw cde::ClothDiagnostic(Code::UnsupportedFunctionAbi, "LLVM lowering requires representable call results");
 		return LLVMGetUndef(ty_result);
 	}

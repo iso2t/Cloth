@@ -130,10 +130,6 @@ namespace cloth {
 		}
 		std::vector<TypeReference> v_arguments;
 		while (true) {
-			if (p_parser.atKeyword(KOpt)) {
-				throw cde::GenericErrors::argument(std::format("Omission-only '{}' wrappers are not value type arguments", toString(KOpt)),
-				                                   p_parser.peek().getSpan());
-			}
 			if (at(OUnderscore)) {
 				v_arguments.emplace_back(p_parser.advance());
 			} else {

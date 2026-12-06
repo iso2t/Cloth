@@ -1629,7 +1629,7 @@ fn prebuilt_library_must_match_the_named_argument_interface() {
     let previous = fs::read(&executable).unwrap();
 
     // The caller supplies both arguments, so the native linker alone would accept either object.
-    let default_added = signature.replace("int right)", "opt<int> right ?: 1)");
+    let default_added = signature.replace("int right)", "int right ?: 1)");
     write(&api, "src/api.co", &format!("{overload}{default_added}"));
     failure(
         build(&app).output().unwrap(),
@@ -1706,7 +1706,7 @@ fn prebuilt_library_must_match_the_returned_borrow() {
             &format!(
                 "pub fn<int*> pick(int* first, int* second) = {result};\n\
                  pub fn<int&> slot(int& first, int& second) = {reference};\n\
-                 pub fn<int*> fallback(int* first, int* second, opt<int*> p ?: {default}) = p;\n\
+                 pub fn<int*> fallback(int* first, int* second, int* p ?: {default}) = p;\n\
                  pub fn<int> read({qualifier}int& n) = n;\n"
             ),
         );

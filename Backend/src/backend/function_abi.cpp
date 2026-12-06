@@ -156,6 +156,7 @@ namespace backend::detail {
 				if (signature.requiredHeapParameters.contains(i)) s_name += "_take";
 			}
 			s_name += "_r";
+			if (signature.heapReturn) s_name += "_cell";
 			for (const auto &type : signature.returns) {
 				if (appendExportBorrow(s_name, type))
 					s_name += signature.borrowResultSource ? "_from" + std::to_string(*signature.borrowResultSource) : "_absent";
@@ -166,7 +167,8 @@ namespace backend::detail {
 		}
 
 		bool nativeSignature (const cloth::DeclarationInfo &signature) {
-			return signature.parameters.empty() && signature.returns.size() == 1 && signature.returns.front() == cloth::ResolvedType(cloth::KInteger);
+			return !signature.heapReturn && signature.parameters.empty() && signature.returns.size() == 1 &&
+			       signature.returns.front() == cloth::ResolvedType(cloth::KInteger);
 		}
 	}
 
@@ -325,15 +327,16 @@ namespace backend::detail {
 			                                receiver.enumeration() || receiver.primitiveFamily() ? valueTypes.localType(receiver) :
 			                                                                                       LLVMInt64TypeInContext(context);
 		}
-		return functionType(parameters.first(index.value_or(parameters.size())), results, symbol.name.getSpan(), ty_receiver, heapArguments);
+		return functionType(parameters.first(index.value_or(parameters.size())), results, symbol.name.getSpan(), ty_receiver, heapArguments,
+		                    !index && signature.heapReturn);
 	}
 
 	LLVMTypeRef ModuleFunctions::functionType (ResultView parameters, ResultView results, const cloth::TokenSpan &use, std::optional<LLVMTypeRef> receiver,
-	                                           bool heapArguments) {
+	                                           bool heapArguments, bool heapResult) {
 		std::vector<LLVMTypeRef> v_parameters;
 		if (receiver) v_parameters.push_back(*receiver);
 		for (const cloth::ResolvedType &type : parameters) v_parameters.push_back(valueTypes.localType(type));
-		const LLVMTypeRef ty_result = resultType(results);
+		const LLVMTypeRef ty_result = heapResult ? HeapCell::type(LLVMGetModuleContext(module)) : resultType(results);
 		if (!ty_result || std::ranges::find(v_parameters, nullptr) != v_parameters.end())
 			throw cde::ClothDiagnostic(cde::DiagnosticCode::UnsupportedFunctionAbi, "LLVM lowering requires representable parameter and result types",
 			                           { { .span = use, .text = "unsupported function signature" } });
@@ -521,7 +524,15 @@ namespace backend::detail {
 				ir_arguments                  = nullable::pack(builder, ir_arguments, ir_present);
 			}
 		}
-		const LLVMValueRef ir_result = LLVMBuildCall2(builder, LLVMGlobalGetValueType(function), function, &ir_arguments, b_arguments ? 1 : 0, "");
+		LLVMValueRef ir_result = LLVMBuildCall2(builder, LLVMGlobalGetValueType(function), function, &ir_arguments, b_arguments ? 1 : 0, "");
+		if (signature.heapReturn) {
+			const auto cell    = HeapCell::unpack(builder, ir_result);
+			ir_result          = valueTypes.loadLocal(builder, signature.returns.front(), cell.address, StoragePlace::Slot);
+			const auto release = declareHeapRelease(module);
+			auto       slot    = LLVMBuildAlloca(builder, LLVMTypeOf(cell.handle), "");
+			LLVMBuildStore(builder, cell.handle, slot);
+			LLVMBuildCall2(builder, LLVMGlobalGetValueType(release), release, &slot, 1, "");
+		}
 		if (b_arguments) {
 			const LLVMValueRef fn_release = declareReleaseArguments(module);
 			LLVMValueRef       v_inputs[] = { ir_cells, ir_count };

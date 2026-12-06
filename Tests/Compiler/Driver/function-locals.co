@@ -13,7 +13,7 @@ fn visit() {}
 fn<int> answer() = 42;
 fn<T> identity<T>(T value) = value;
 fn<int?> maybe(int? value) = value;
-fn<int<8>> narrow(int<8> n, opt<int<8>> step ?: 1) = n + step;
+fn<int<8>> narrow(int<8> n, int<8> step ?: 1) = n + step;
 fn<int[]> changed(int[] row) {
     row[0] = 42;
     return row;

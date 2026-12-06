@@ -14,7 +14,7 @@ pub fn<int> switchBox(Box& slot, Box other) { slot = other; return 23; }
 pub fn set(int& field, int value) { field = value; }
 pub fn<int> read(final int& field) = field;
 pub fn<int> readPointer(const int* field) = *field;
-pub fn<int> forward(final int& field, opt<const int*> address ?: &field) = readPointer(address);
+pub fn<int> forward(final int& field, const int* address ?: &field) = readPointer(address);
 pub fn<int> recycle(Box box) {
     box::delete;
     Box replacement := Box::new(99);

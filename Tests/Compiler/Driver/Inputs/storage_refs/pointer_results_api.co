@@ -3,7 +3,7 @@
 pub fn<int*> same(int* p) = p;
 pub fn<int*> fromRef(int& cell) = &cell;
 pub fn<int*> inner(int** pp) = *pp;
-pub fn<int*> throughDefault(int* p, opt<int*> q ?: p, opt<int*> r ?: q) = r;
+pub fn<int*> throughDefault(int* p, int* q ?: p, int* r ?: q) = r;
 pub fn<const int*> view(const int* p) = &*p;
 pub fn<int> read(const int* p) = *p;
 pub fn<int*?> maybe(int*? p, bool keep) {

@@ -70,7 +70,6 @@ namespace cloth {
 		KNew,
 		KDelete,
 		KFinal,
-		KOpt,
 
 		KClass,
 		KStruct,

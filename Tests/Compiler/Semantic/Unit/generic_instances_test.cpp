@@ -60,6 +60,11 @@ fn<bool> another() = identity(true);
 			EXPECT_NE(cp_program.localTypes.at(&t_item).parameter, nullptr);
 		}
 
+		TEST (SemanticGenerics, ResolvesOptAsAnOrdinaryTypeName) {
+			EXPECT_NO_THROW(checkSource("typedef<struct> opt<T> { T value; }\nfn use(opt<opt<int>> value) {}"));
+			expectError("fn use(opt<int> value ?: 7) {}", cde::DiagnosticCode::UnsupportedType);
+		}
+
 		TEST (SemanticGenerics, KeepsProviderReceiversInTheSelectedBody) {
 			const CheckedProgram   program  = checkSource(R"(fn<typeinfo> describe<T>(T value) = value::type;
 fn<typeinfo> integer() = describe(42);
@@ -83,7 +88,7 @@ fn<typeinfo> boolean() = describe(true);)");
 				SCOPED_TRACE(narrowFirst);
 				// The first argument can specialize for either overload. The second rules out int<8>.
 				const CheckedProgram  program  = checkSource((narrowFirst ? narrow + wide : wide + narrow) + R"(
-fn<T?> make<T>(opt<typeinfo> info ?: T::type) = null;
+fn<T?> make<T>(typeinfo info ?: T::type) = null;
 fn<int> run() = pick(make(), 1000);
 )");
 				const SymbolScope    &globals  = program.units.front()->getGlobals();
@@ -354,7 +359,7 @@ fn<Pair<bool,int<8>>> construct(Pair<bool,int> pair, int<8> n) = pair.narrow(n);
 			const std::string s_source = "typedef<interface> I<N> {}\ntypedef<class> P : I<int> {}\nfn f<A,B,T: I<A> & I<B>>(T item) {}\n";
 			EXPECT_NO_THROW(checkSource(s_source + "fn use(P item) { f<int,int,_>(item); }"));
 			expectError(s_source + "fn use(P item) { f<int,bool,_>(item); }", Code::ConflictingInterfaceApplication);
-			expectError("typedef<interface> I {}\nfn f<T:I>(T a) {}\nfn f<U:I>(U a,opt<int> b ?: 0) {}\nfn use() { f(1); }", Code::UnsatisfiedGenericBound);
+			expectError("typedef<interface> I {}\nfn f<T:I>(T a) {}\nfn f<U:I>(U a,int b ?: 0) {}\nfn use() { f(1); }", Code::UnsatisfiedGenericBound);
 		}
 
 		TEST (SemanticGenerics, EqualityBoundChecksTypeArgumentsAndForwardsTheRequirement) {
@@ -551,7 +556,7 @@ fn<bool> use() = read(1);)",
 		TEST (SemanticGenerics, BoundedCallKeepsBaseLabelsAndDefaultsWhenSelectingAChildOverride) {
 			const CheckedProgram program      = checkSource(R"(typedef<class> Base(int seed) {
     pub Base() : (0) {}
-    pub virtual mt<int> pick(opt<int> count ?: 7, Base item) = count;
+    pub virtual mt<int> pick(int count ?: 7, Base item) = count;
 }
 typedef<class> Child<U> : Base {
     pub override mt<int> pick(int renamedCount, Base renamedItem) = renamedCount;
@@ -584,7 +589,7 @@ fn<bool> direct(Child<string> child) = child.pick(item=child);
 
 		TEST (SemanticGenerics, ClassBoundKeepsTheInterfaceContractAndSelectsTheChildOverride) {
 			const CheckedProgram   program        = checkSource(R"(typedef<interface> Reader {
-    pub mt<int> read(opt<int> amount ?: 2) = default (amount);
+    pub mt<int> read(int amount ?: 2) = default (amount);
 }
 typedef<class> Base : Reader { pub Base(int tag) : () {} }
 typedef<class> Child : Base(0) {
@@ -667,7 +672,7 @@ fn<Object> constructed<T: new()>() = T::new();
     pub Item(int renamed) : () {}
     pub Item(bool flag) : () {}
 }
-fn<T> build<T: new(opt<int> count ?: 4)>() = T::new();
+fn<T> build<T: new(int count ?: 4)>() = T::new();
 fn<T> named<T: new(int count)>() = T::new(count=3);
 fn<Item> byDefault() = build<Item>();
 fn<Item> byName() = named<Item>();

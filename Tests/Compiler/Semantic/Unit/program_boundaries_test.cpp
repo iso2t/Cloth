@@ -84,7 +84,7 @@ namespace cloth::test {
 		}
 
 		TEST (SemanticProgram, StartupArgumentsAndSignedExitTypes) {
-			for (const char *s_params : { "", "string[] args", "final string[] values", "string[]? args", "final opt<string[]?> args ?: null" }) {
+			for (const char *s_params : { "", "string[] args", "final string[] values", "string[]? args", "final string[]? args ?: null" }) {
 				const CheckedProgram cp_program = checkEntry(std::string("pub fn main(") + s_params + ") {}");
 				ASSERT_NE(cp_program.entryPoint, nullptr);
 			}

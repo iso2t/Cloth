@@ -103,7 +103,12 @@ namespace cloth::semantic {
 		ExpressionInfo ei_call = invoke(node.name, node.getSpan(), node.suppliedArguments, group, typeArguments, nullptr, nullptr, expected);
 		if (ei_call.consumedOwner && !ei_call.types.empty() && heapDestination != &node)
 			fail(Code::InvalidHeapOwnership, node.getSpan(),
-			     std::format("Initialize a receiving local or pass {}(owner) directly to a value parameter", node.name.getLexeme()), ei_call.consumedOwner);
+			     std::format("Initialize a receiving local, return {}(owner), or pass it directly to a value parameter", node.name.getLexeme()),
+			     ei_call.consumedOwner);
+		const auto &signature = analyzer.declarations.at(ei_call.symbol);
+		if (heapDestination == &node && signature.acceptsHeapArguments && signature.returns.size() == 1 && !signature.returns.front().borrowDepth() &&
+		    (!expected || *expected == ei_call.types))
+			ei_call.heapResult = ei_call.instance ? &ei_call.instance->signature : &signature;
 		if (!consoleOnly && analyzer.consoleOverload(*ei_call.symbol)) checkConsole();
 		if (ei_call.fallsThrough && ei_call.symbol->kind == SymbolKind::Method && asStruct(owner)) invalidate({ .root = &context.name }, true);
 		return ei_call;

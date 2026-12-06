@@ -20,6 +20,10 @@
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
 
+namespace cloth {
+	struct BindingDeclaration;
+}
+
 namespace cloth::semantic {
 
 	inline constexpr std::string_view NUMERIC_MODULE     = "cloth/lang/num/Number.co";
@@ -131,6 +135,8 @@ namespace cloth::semantic {
 		[[nodiscard]] bool     preservesNewReceiver (const ResolvedType &host, const Symbol &constructor) const;
 		const ResultTypes     &resultsOf (const Symbol &symbol);
 		const DeclarationInfo &borrowResultContract (const Symbol &symbol, const TokenSpan &span);
+		void                   recordHeapReturn (DeclarationInfo &signature, const Expression &site, const ExpressionInfo &value);
+		void                   recordHeapBinding (BodyFacts &facts, const BindingDeclaration &binding, const DeclarationInfo &producer);
 		ResultTypes            callResults (const Symbol &symbol, const Substitutions &arguments, unsigned operatorWidth);
 		DeclarationInfo        widthSignature (const Symbol &symbol, const Substitutions &arguments, unsigned width);
 		const BodyFacts       &widthTemplate (const Symbol &symbol, unsigned width);
@@ -151,6 +157,23 @@ namespace cloth::semantic {
 		void                                             resolveSignatures ();
 		void                                             checkBodies ();
 		void                                             checkHeapCalls (const BodyFacts &facts) const;
+		void                                             resolveHeapReturns ();
+
+		struct HeapReturn {
+			DeclarationInfo       *signature;
+			const Expression      *site;
+			const DeclarationInfo *producer;
+			bool                   explicitCell;
+		};
+
+		struct HeapResultBinding {
+			BodyFacts                *facts;
+			const BindingDeclaration *binding;
+			const DeclarationInfo    *producer;
+		};
+
+		std::vector<HeapReturn>                          v_heapReturns;
+		std::vector<HeapResultBinding>                   v_heapBindings;
 		void                                             checkInstantiatedBounds ();
 		[[nodiscard]] const Symbol                      *entryPoint () const;
 		bool                                             b_hasReferenceDeclarations = false;

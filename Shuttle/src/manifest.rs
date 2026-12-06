@@ -367,7 +367,6 @@ const RESERVED: &[&str] = &[
     "new",
     "null",
     "operator",
-    "opt",
     "override",
     "pub",
     "return",

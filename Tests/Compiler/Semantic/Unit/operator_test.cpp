@@ -20,7 +20,7 @@ namespace cloth::test {
 
 		TEST (SemanticOperators, ChecksContractsBeforeUse) {
 			for (const char *s_member :
-			     { "operator *(int a, int b) = a;", "operator -(opt<int> x ?: 1) = x;", "operator !(int x) = true;", "operator +(self) = 1;",
+			     { "operator *(int a, int b) = a;", "operator -(int x ?: 1) = x;", "operator !(int x) = true;", "operator +(self) = 1;",
 			       "operator<int> +(int x) = x;", "operator<unsigned int<auto>> +() = 1;", "operator ++(int x) {}", "operator +=(int x, self) {}",
 			       "operator +=(int x) -> int = x;", "operator <(int x) -> int = x;", "operator +(int x) -> void {}", "operator +(int x) = null;",
 			       "operator ::label(int x) = x;", "operator ,(int x) = x;" }) {
@@ -219,7 +219,7 @@ pub operator ||(bool flag, self) = flag; }
 			for (const char *s_expr : { "false && p", "true || p" })
 				expectError(s_ops + "fn<bool> f(P p) { p::delete; return " + s_expr + "; }", Code::DeletedClassAccess);
 			EXPECT_NO_THROW(checkSource(s_ops + "fn<bool> use(P p) { p::delete; return true || (true && p); }"));
-			expectError("typedef<class> P { pub operator &&(bool b) = b; }\nfn f(P p, opt<bool> x ?: p && true) {}", Code::InvalidParameterDefault);
+			expectError("typedef<class> P { pub operator &&(bool b) = b; }\nfn f(P p, bool x ?: p && true) {}", Code::InvalidParameterDefault);
 		}
 
 		TEST (SemanticOperators, LogicalOperandContextsFollowTheEvaluatedPath) {

@@ -46,7 +46,7 @@
 namespace cloth {
 
 	bool ExpressionInfo::suppliesHeapCell (const Expression &expression) const {
-		return (consumedOwner && !types.empty()) || dynamic_cast<const HeapAllocationExpression *>(&expression);
+		return (consumedOwner && !types.empty()) || (heapResult && heapResult->heapReturn) || dynamic_cast<const HeapAllocationExpression *>(&expression);
 	}
 
 	const AddressableStorage *ExpressionInfo::referenceStorage (const ResolvedType &target, const bool writable) const {
@@ -237,6 +237,7 @@ namespace cloth::semantic {
 		checkFormatterDefaults();
 		checkInstantiatedBounds();
 		publishDispatch();
+		resolveHeapReturns();
 		checkHeapCalls(program);
 		for (const auto &[key, instance] : program.instances) checkHeapCalls(instance.body);
 		for (const auto &[host, facts] : program.attachmentBodies) checkHeapCalls(facts);

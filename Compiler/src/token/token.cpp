@@ -89,8 +89,6 @@ namespace cloth {
 				return "delete";
 			case KFinal:
 				return "final";
-			case KOpt:
-				return "opt";
 			case KClass:
 				return "class";
 			case KStruct:

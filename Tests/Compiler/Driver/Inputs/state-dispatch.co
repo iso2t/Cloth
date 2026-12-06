@@ -13,7 +13,7 @@ typedef<class> Meter(pub def<int> offset, bool checked) : Identified {
     pub Meter(int offset) : (offset, true) {}
     pub mt<int> id() = offset;
     pub state<int> ::reading();
-    pub state<int> ::adjusted(opt<int> amount ?: self.offset);
+    pub state<int> ::adjusted(int amount ?: self.offset);
     pub default state<void> Idle {
         mt<int> reading() = 7;
         mt<int> adjusted(int n) = 6 + n;

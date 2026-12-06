@@ -61,8 +61,9 @@ holds a class handle, another copy of that handle can still access the
 instance and destroy it with ``::delete``. See `Object ownership
 <../objects/Ownership.rst>`_.
 
-Use ``new(value)`` or ``move(owner)`` in a single eager local initializer or
-as a value argument to a direct Cloth function call. A move preserves the
+Use ``new(value)`` or ``move(owner)`` in a single eager local initializer,
+as a value argument to a direct Cloth call, or as the return value of an
+ordinary function. A move preserves the
 cell's declared type, address, and numeric constraint. Both ``move`` and
 ``free`` require a binding that owns a live heap
 cell. Using that binding again produces ``C3148``, including when the move
@@ -70,7 +71,8 @@ or release happened on just one path leading to the use. The diagnostic
 points to the operation that consumed the owner. For a copy, write
 ``int y = x;``. Passing ``x`` to a value parameter or returning ``x``
 also copies the payload. See `Passing heap ownership
-<../expressions/Calls.rst#passing-heap-ownership>`_, the
+<../expressions/Calls.rst#passing-heap-ownership>`_, `Returning heap ownership
+<../expressions/Calls.rst#returning-heap-ownership>`_, the
 `Memory example <../../../Tests/Compiler/Driver/stdlib-memory.co>`_
 and the `scope-exit tests <../../../Tests/Compiler/Driver/Inputs/heap-ownership-scopes.co>`_.
 

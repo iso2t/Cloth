@@ -30,7 +30,7 @@ typedef<class> ReleasingConstructor(int tag) {
     pub ReleasingConstructor(OwningList<Object> list) : (releaseOne(list)) {}
     pub ReleasingConstructor(OwningList<Object> list, int tag) : (tag) { opaque(list); }
 }
-typedef<class> DelegatedDefault(OwningList<Object> list, opt<int> tag ?: releaseOne(list)) {
+typedef<class> DelegatedDefault(OwningList<Object> list, int tag ?: releaseOne(list)) {
     pub DelegatedDefault(OwningList<Object> list, bool useDefault) : (list) {}
 }
 typedef<struct> Releaser {

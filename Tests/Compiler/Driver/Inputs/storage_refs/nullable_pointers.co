@@ -5,7 +5,7 @@ using nullable_pointer_helpers: readOrZero, set;
 fn<int> pick(int* p) = 1;
 fn<int> pick(int*? p) = 2;
 fn<int> forward(int*? p) = pick(p);
-fn<int> readDefault(opt<int*?> p ?: null, opt<int*?> copy ?: p) = readOrZero(copy);
+fn<int> readDefault(int*? p ?: null, int*? copy ?: p) = readOrZero(copy);
 
 fn<int> clearCopy(int*? p) {
     int*? copy := p;

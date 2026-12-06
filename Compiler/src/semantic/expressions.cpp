@@ -891,7 +891,7 @@ namespace cloth::semantic {
 		const ResolvedType         *hint = expected && expected->size() == 1 ? &expected->front() : nullptr;
 		if (const auto *heap = dynamic_cast<const HeapAllocationExpression *>(&node)) {
 			if (heapDestination != heap)
-				fail(Code::InvalidHeapOwnership, node.getSpan(), "Initialize a local binding or pass the allocation directly to a value parameter");
+				fail(Code::InvalidHeapOwnership, node.getSpan(), "Initialize a local binding, return the allocation, or pass it directly to a value parameter");
 			const ExpressionInfo initializer = scalarInfo(*heap->initializer, hint, floats);
 			if (!initializer.fallsThrough) return ExpressionInfo::never();
 			ExpressionInfo result  = value(initializer.types.front());

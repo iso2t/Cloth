@@ -532,7 +532,7 @@ namespace cloth::semantic {
 				if (consumesHeapOwner(info.intrinsic)) {
 					const auto *operand = dynamic_cast<const NameExpression *>(arguments.front().expression.get());
 					heapOwner           = operand ? local(operand->name.getNameKey()) : nullptr;
-					if (!heapOwner || !heapOwner->heapAllocation) {
+					if (!heapOwner || (!heapOwner->heapAllocation && !heapOwner->pendingHeapResult)) {
 						rejectedHeapOwner = true;
 						continue;
 					}

@@ -130,6 +130,7 @@ namespace cloth {
 		// Ordinary Cloth functions can receive a caller's heap cell in a value parameter.
 		bool                                 acceptsHeapArguments   = false;
 		std::map<std::size_t, const Token *> requiredHeapParameters = {};
+		const Expression                    *heapReturn             = nullptr;
 		// A secondary constructor can bind its primary call without changing an existing object's ownership.
 		bool delegationPreservesOwnership = false;
 		// A single borrowed result keeps the innermost layers of this parameter. No source means null or no returning path.
@@ -322,6 +323,10 @@ namespace cloth {
 		const Token  *binding = nullptr;
 		// The owning local consumed by a direct Memory.move or Memory.free call.
 		const Token *consumedOwner = nullptr;
+		// A direct call in a receiving position adopts the cell if its resolved body returns ownership.
+		const DeclarationInfo *heapResult = nullptr;
+		// Earlier owner slots that a call can return to this caller.
+		std::set<const Token *> heapSources = {};
 		// Owns the labels, default expressions and generic parameters used to bind this call.
 		const Symbol *argumentContract = nullptr;
 		// A typed argument position can refine a generic result that fell back to a type default.

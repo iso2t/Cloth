@@ -46,7 +46,7 @@ The following call supplies ``start`` both by position and by name.
 
 .. code-block:: text
 
-   fn take(opt<int> start ?: 0, int count) {}
+   fn take(int start ?: 0, int count) {}
    fn run() = take(1, 2, start = 3);
 
 To see the report from the repository root, run this command with your
@@ -64,7 +64,7 @@ For example, this version passes 3 for ``start`` and 2 for ``count``.
 
 .. code-block:: text
 
-   fn take(opt<int> start ?: 0, int count) {}
+   fn take(int start ?: 0, int count) {}
    fn run() = take(count = 2, start = 3);
 
 With a repeated import such as ``using shapes: Point, Point;``, ``C2010``

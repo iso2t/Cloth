@@ -4,9 +4,9 @@ using read_only_pointer_helpers: read, redirect, put, readSlot, readNullable;
 
 fn<int> pick(int* p) = 1;
 fn<int> pick(const int* p) = 2;
-fn<int> readDefault(final int& n, opt<const int*> p ?: &n) = *p;
-fn<int> readCopy(int n, opt<int> result ?: read(&n)) = result;
-fn<int> forward(int* p, opt<const int*> view ?: p) = *view;
+fn<int> readDefault(final int& n, const int* p ?: &n) = *p;
+fn<int> readCopy(int n, int result ?: read(&n)) = result;
+fn<int> forward(int* p, const int* view ?: p) = *view;
 
 fn<int> maybeRead(int*? source) {
     const int*? p = source;

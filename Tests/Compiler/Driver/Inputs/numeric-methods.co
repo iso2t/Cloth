@@ -6,7 +6,7 @@ fn<float<16>> half(float<16> value) = value.abs();
 fn<float<64>> clamp(float<64> value, float<64> low, float<64> high) = value.clamp(low, high);
 fn<float<64>> nan(float<64> zero) = zero / zero;
 fn<int?> sign(float<16>? value) = value?.signum();
-fn<float> magnitude(float value, opt<float> result ?: value.abs()) = result;
+fn<float> magnitude(float value, float result ?: value.abs()) = result;
 
 pub fn<int> main(string[] args) {
     float<64> unordered = nan(0.0);

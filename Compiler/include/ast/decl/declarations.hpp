@@ -55,11 +55,8 @@ namespace cloth {
 		Token                name;
 		TokenSpan            span;
 		std::optional<Token> finalKeyword     = std::nullopt;
-		std::optional<Token> optKeyword       = std::nullopt;
 		std::optional<Token> defaultDelimiter = std::nullopt;
 		ExpressionPtr        defaultValue     = nullptr;
-		std::optional<Token> optOpening       = std::nullopt;
-		std::optional<Token> optClosing       = std::nullopt;
 
 		[[nodiscard]] bool isMutable () const {
 			return !finalKeyword.has_value();
@@ -67,13 +64,6 @@ namespace cloth {
 
 		[[nodiscard]] bool isOptional () const {
 			return defaultDelimiter.has_value();
-		}
-
-		[[nodiscard]] std::optional<TokenSpan> getOptionalTypeSpan () const {
-			if (!optKeyword) {
-				return std::nullopt;
-			}
-			return TokenSpan::spanThrough(optKeyword->getSpan(), optClosing ? optClosing->getSpan() : type.getSpan());
 		}
 	};
 

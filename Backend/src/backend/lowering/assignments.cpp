@@ -105,6 +105,10 @@ namespace backend::detail {
 			LLVMBuildStore(ir_builder, LLVMConstNull(LLVMTypeOf(prior.owner.handle)), prior.heapOwnerSlot);
 			return { .address = prior.operand, .handle = prior.owner.handle, .bounds = prior.constraint };
 		}
+		if (const auto *call = dynamic_cast<const cloth::CallExpression *>(&initializer)) {
+			const auto record = lowerCall(*call, true);
+			return record ? HeapCell::unpack(ir_builder, record) : HeapCell{};
+		}
 		const auto        &allocation = static_cast<const cloth::HeapAllocationExpression &>(initializer);
 		const LLVMValueRef value      = lowerAs(*allocation.initializer, type);
 		if (!value) return {};
