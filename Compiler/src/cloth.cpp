@@ -3,6 +3,7 @@
 #include <backend/backend.hpp>
 
 #include <exception>
+#include <format>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -22,6 +23,7 @@
 
 namespace {
 	constexpr std::string_view COMPILER_VERSION = "0.1.0-dev";
+	constexpr std::string_view COMPILER_NAME    = "cloth";
 }
 
 #ifdef _WIN32
@@ -45,7 +47,7 @@ int main (const int argc, char *argv[]) try {
 			co_options.printHelp(std::cout);
 			return SUCCESS;
 		case cloth::sys::DriverAction::Version:
-			std::cout << "cloth " << COMPILER_VERSION << '\n';
+			std::cout << std::format("{} ", COMPILER_NAME) << COMPILER_VERSION << '\n';
 			return SUCCESS;
 		case cloth::sys::DriverAction::PrintTarget:
 			std::cout << backend::toolchainTriple(co_options.targetLayout.sizeBits) << '\n';

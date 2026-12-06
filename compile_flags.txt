@@ -1,4 +1,4 @@
--std=c++20
+-std=c++26
 -ICompiler/include
 -IDiagnostics/include
 -IBackend/include
