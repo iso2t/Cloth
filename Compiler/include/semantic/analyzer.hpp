@@ -150,6 +150,7 @@ namespace cloth::semantic {
 	private:
 		void                                             resolveSignatures ();
 		void                                             checkBodies ();
+		void                                             checkHeapCalls (const BodyFacts &facts) const;
 		void                                             checkInstantiatedBounds ();
 		[[nodiscard]] const Symbol                      *entryPoint () const;
 		bool                                             b_hasReferenceDeclarations = false;

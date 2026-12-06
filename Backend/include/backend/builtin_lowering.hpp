@@ -29,7 +29,7 @@ namespace backend::detail {
 		LLVMValueRef address (LLVMValueRef value);
 		LLVMValueRef call (const char *name, LLVMTypeRef result, std::initializer_list<LLVMValueRef> arguments);
 		LLVMValueRef number (unsigned bits, std::uint64_t value) const;
-		void         guard (LLVMValueRef failure, const char *message);
+		void         guard (LLVMValueRef failure, const char *message, LLVMValueRef reporter = nullptr);
 
 	private:
 		LLVMValueRef output (const char *name, LLVMTypeRef result, std::initializer_list<LLVMValueRef> arguments);

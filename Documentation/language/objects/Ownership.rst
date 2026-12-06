@@ -7,6 +7,10 @@ Use ``Type::new(...)`` to construct a class instance. Copying its
 reference into another binding makes the two names aliases. Deleting the
 instance through either alias ends its lifetime for both. For constructor
 arguments and visibility, see `Constructors <../expressions/Calls.rst#constructors>`_.
+When a local declared with ``new(value)`` holds a class handle,
+``free(local)`` from ``Memory`` releases the cell holding the handle.
+Copies of the handle can still access the instance. See
+`Heap-backed locals <../statements/Bindings.rst#heap-backed-locals>`_.
 
 Aliases and deletion
 --------------------

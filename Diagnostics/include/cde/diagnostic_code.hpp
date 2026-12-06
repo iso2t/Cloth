@@ -203,6 +203,7 @@ namespace cde {
 		InvalidCBinding                  = 3145,
 		InvalidStorageReference          = 3146,
 		PointerLifetime                  = 3147,
+		InvalidHeapOwnership             = 3148,
 
 		UnsupportedTarget      = 4000,
 		ToolchainOptions       = 4001,

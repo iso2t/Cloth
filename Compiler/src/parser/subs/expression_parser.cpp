@@ -321,6 +321,12 @@ namespace cloth {
 		const std::string &s_lexeme = t_token.getLexeme();
 		switch (t_token.getType()) {
 			case TokenType::Keyword: {
+				if (p_parser.atKeyword(KNew)) {
+					p_parser.advance();
+					ExpressionPtr initializer = p_parser.p_delimitedParser.parentheses([this] { return parseExpression(); });
+					return std::make_shared<HeapAllocationExpression>(std::move(initializer),
+					                                                  TokenSpan::spanThrough(t_token.getSpan(), p_parser.previous().getSpan()));
+				}
 				if (TypeParser::startsTypeReceiver(t_token)) {
 					return std::make_shared<TypeReceiverExpression>(TypeParser(p_parser).parse(/*inCast=*/false, /*allowArrays=*/true));
 				}

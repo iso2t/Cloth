@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// Transfers ownership
-pub fn<T> move<T>(T type) {
-    return type;
-}
+// Transfer the owner's heap cell to a local binding or a direct function parameter.
+pub fn<T> move<T>(T type) = intrinsic "memory.move";
 
-// Allocates memory of specific size
-pub fn<T> make<T>(T type, usize size) {
-    return type;
-}
-
+// Release the owner's heap cell at this call site.
+pub fn free<T>(T owner) = intrinsic "memory.free";

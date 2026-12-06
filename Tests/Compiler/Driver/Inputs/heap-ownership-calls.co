@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Console : checkpoint;
+using HeapApi : finish, observe, consume;
+using Memory : move, free;
+
+fn<int> add(int first, int second, opt<int> sum ?: first + second) = sum;
+fn<int> bump(int& value) { value += 1; return value; }
+fn<T> take<T>(T input) {
+    T copy := input;
+    free(input);
+    return copy;
+}
+
+fn<int> interrupted(bool stop) {
+    int x = new(41);
+    return add(move(x), if (stop) { return 42; } else 1);
+}
+
+fn jumps() {
+    for (int i <- 0..2) {
+        add(new(41), if (i == 0) { continue; } else { break; });
+    }
+}
+
+pub fn<int> main() {
+    int x = new(40);
+    if (bump(x) != 41) return 1;
+    if (finish(x) != 42 || x != 41) return 1;
+    checkpoint("copy");
+    if (finish(move(x)) != 42) return 2;
+    checkpoint("transfer");
+    if (finish(new(41)) != 42) return 3;
+    checkpoint("fresh");
+
+    int watched = new(41);
+    int& view = watched;
+    if (observe(value = move(watched), earlier = view) != 42) return 4;
+    int pending = new(19);
+    int& alias = pending;
+    if (add(second = move(pending), first = bump(alias)) != 40) return 5;
+    checkpoint("named and default");
+
+    if (consume(new(41)) != 42 || take(new(42)) != 42) return 6;
+    checkpoint("explicit cleanup");
+    if (interrupted(true) != 42 || interrupted(false) != 42) return 7;
+    checkpoint("return during call");
+    jumps();
+    checkpoint("loop jumps");
+    return 42;
+}

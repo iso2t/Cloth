@@ -91,6 +91,7 @@ namespace cloth::semantic::lifetime {
 		FieldOwner                 arguments (const CallSite &call, Path &path, bool *formatCheck = nullptr, const ExpressionInfo *contract = nullptr);
 		void                       formatText (const Expression &operand, Path &path, bool &runtime);
 		void                       store (const Token &name, Handle handle, Path &path, bool bindReference = false);
+		void                              checkOwnerUse (const Token *declaration, const Token &use, const Path &path) const;
 		void                       accessField (FieldOwner field, const Path &path, const TokenSpan &span) const;
 		Values                     runDeferred (const FunctionBlockExpression &block, Path &path);
 		void                       checkDeferred (const FunctionBlockExpression &block, Path path);

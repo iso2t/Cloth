@@ -80,6 +80,8 @@ namespace cloth::semantic::lifetime {
 		}
 		const Path &left = *paths;
 		Path        p_joined;
+		p_joined.consumedOwners = left.consumedOwners;
+		for (const auto &[owner, sites] : other.consumedOwners) p_joined.consumedOwners[owner].insert(sites.begin(), sites.end());
 		for (const std::map<Identity, ObjectFacts>::value_type &entry : left.objects) {
 			if (other.objects.contains(entry.first)) p_joined.objects.emplace(entry.first, common(entry.second, object(entry.first, other)));
 		}
@@ -116,7 +118,7 @@ namespace cloth::semantic::lifetime {
 	}
 
 	bool equivalentAtLoopHeader (const Path &left, const Path &right, const Path &entry) {
-		if (left.entries != right.entries) return false;
+		if (left.entries != right.entries || left.consumedOwners != right.consumedOwners) return false;
 		// Compare alias partitions independently of the fresh numbers allocated for joins.
 		std::map<Identity, Identity> forward, reverse;
 		for (const Handle &handle : entry.bindings | std::views::values) {

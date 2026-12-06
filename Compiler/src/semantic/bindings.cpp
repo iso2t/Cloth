@@ -181,7 +181,8 @@ namespace cloth::semantic {
 			                           { { .span = span, .text = "this value is outside the interval" },
 			                             { .span = constraint.span, .text = "constraint declared here" } });
 		bf_facts.constraintChecks.erase(&write);
-		fs_flow.narrowed.insert_or_assign({ .root = &declaration, .fact = PlaceFact::ConstrainedValue },
+		const Binding *binding = storageBinding(&declaration);
+		fs_flow.narrowed.insert_or_assign({ .root = binding ? binding->valueRoot() : &declaration, .fact = PlaceFact::ConstrainedValue },
 		                                  FlowFact{ .type = bf_facts.localTypes.at(&declaration), .number = value });
 	}
 
@@ -205,7 +206,9 @@ namespace cloth::semantic {
 		if (alias) annotation = annotation->element();
 		// A shadowing initializer can read the outer binding with the same name.
 		const Expression                 &initializer = *declaration.initializer;
+		const Expression                 *outerInitializer = std::exchange(heapDestination, alias ? nullptr : &initializer);
 		const ExpressionInfo              value       = scalarInfo(initializer, annotation ? &*annotation : nullptr, {}, true);
+		heapDestination                                    = outerInitializer;
 		const std::optional<ResolvedType> actual      = value.fallsThrough ? std::optional{ value.types.front() } : std::nullopt;
 		if (annotation && actual) {
 			if (alias)
@@ -217,11 +220,35 @@ namespace cloth::semantic {
 
 		Binding &bound    = bind(declaration.name, annotation ? annotation : actual, declaration.isMutable);
 		bound.constrained = constrained;
+		if (actual && value.suppliesHeapCell(initializer)) {
+			if (value.consumedOwner && *bound.type != *actual)
+				fail(Code::InvalidHeapOwnership, initializer.getSpan(), "Moving storage requires the same source and destination type", value.consumedOwner);
+			if (bound.type->borrowDepth())
+				fail(Code::InvalidHeapOwnership, initializer.getSpan(), "A heap cell requires a value payload with an independent storage lifetime");
+			bound.heapAllocation = &declaration.name;
+			if (value.consumedOwner) {
+				const Binding &source = *storageBinding(value.consumedOwner);
+				bound.heapAllocation  = source.heapAllocation;
+				if (constrained && !source.constrained)
+					fail(Code::InvalidHeapOwnership, declaration.options.front().span, "Declare the constraint when allocating the heap cell", source.name);
+				bound.constrained = source.constrained;
+				if (record && bf_facts.bindingConstraints.contains(source.name)) {
+					const BindingConstraint &original = bf_facts.bindingConstraints.at(source.name);
+					if (const auto written = bf_facts.bindingConstraints.find(&declaration.name);
+					    written != bf_facts.bindingConstraints.end() &&
+					    (compareNumbers(original.lower, written->second.lower) != 0 || compareNumbers(original.upper, written->second.upper) != 0 ||
+					     original.upperInclusive != written->second.upperInclusive))
+						fail(Code::InvalidHeapOwnership, written->second.span, "A moved heap cell keeps its original constraint", source.name);
+					bf_facts.bindingConstraints.insert_or_assign(&declaration.name, original);
+				}
+			}
+			if (record) bf_facts.heapOwners[&declaration.name] = bound.heapAllocation;
+		}
 		if (alias && value.storage) {
 			bound.storageRegion  = value.storage->region;
 			bound.alias          = value.storage->target;
 			bound.unknownStorage = !bound.alias.slot;
-			if (record && annotation && ((annotation->nullable() ? annotation->element() : *annotation).classReference() || annotation->pointerDepth()))
+			if (record && annotation && (annotation->nullable() || annotation->classReference() || annotation->pointerDepth()))
 				bf_facts.aliasedAddressSlots.insert(&declaration.name);
 		}
 		if (bound.type && bound.type->pointerDepth()) {
@@ -238,8 +265,10 @@ namespace cloth::semantic {
 			}
 		}
 
-		if (actual && constrained) checkConstraintWrite(declaration.name, declaration.name, value.numericConstant, initializer.getSpan());
-		if (actual) receiveShape(declaration.name, annotation ? *annotation : *actual, shapeOf(initializer, *actual), initializer.getSpan());
+		if (actual && constrained && !value.consumedOwner)
+			checkConstraintWrite(declaration.name, declaration.name, value.numericConstant, initializer.getSpan());
+		if (actual && !value.consumedOwner)
+			receiveShape(declaration.name, annotation ? *annotation : *actual, shapeOf(initializer, *actual), initializer.getSpan());
 		if (value.representedType)
 			fs_flow.narrowed.insert_or_assign({ .root = &declaration.name, .path = {}, .fact = PlaceFact::RepresentedType },
 			                                  FlowFact{ .type = *value.representedType });

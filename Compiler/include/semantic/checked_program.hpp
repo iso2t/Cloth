@@ -87,8 +87,14 @@ namespace cloth {
 		OwnershipRelease,
 		OwnershipDelete,
 		OwnershipCheckMutation,
-		OwnershipSetCleanup
+		OwnershipSetCleanup,
+		MemoryMove,
+		MemoryFree
 	};
+
+	inline bool consumesHeapOwner (std::optional<LibraryIntrinsic> operation) {
+		return operation == LibraryIntrinsic::MemoryMove || operation == LibraryIntrinsic::MemoryFree;
+	}
 
 	inline std::span<const std::string_view> fileErrorCases (LibraryIntrinsic operation) {
 		static constexpr std::string_view cases[] = { "InvalidPath", "NotFound",   "PermissionDenied", "OpenFailed", "AlreadyOpen",
@@ -121,6 +127,9 @@ namespace cloth {
 		bool                            inferResult        = false;
 		const Symbol                   *primaryConstructor = nullptr;
 		std::optional<LibraryIntrinsic> intrinsic          = {};
+		// Ordinary Cloth functions can receive a caller's heap cell in a value parameter.
+		bool                                 acceptsHeapArguments   = false;
+		std::map<std::size_t, const Token *> requiredHeapParameters = {};
 		// A secondary constructor can bind its primary call without changing an existing object's ownership.
 		bool delegationPreservesOwnership = false;
 		// A single borrowed result keeps the innermost layers of this parameter. No source means null or no returning path.
@@ -311,6 +320,8 @@ namespace cloth {
 		ResultTypes   types;
 		const Symbol *symbol  = nullptr;
 		const Token  *binding = nullptr;
+		// The owning local consumed by a direct Memory.move or Memory.free call.
+		const Token *consumedOwner = nullptr;
 		// Owns the labels, default expressions and generic parameters used to bind this call.
 		const Symbol *argumentContract = nullptr;
 		// A typed argument position can refine a generic result that fell back to a type default.
@@ -370,6 +381,7 @@ namespace cloth {
 
 		[[nodiscard]] std::optional<bool> integerTruth () const;
 		[[nodiscard]] ResultKind          resultKind () const;
+		[[nodiscard]] bool                suppliesHeapCell (const Expression &expression) const;
 		static ExpressionInfo             never ();
 	};
 
@@ -416,9 +428,11 @@ namespace cloth {
 		ExpressionFacts                                                     expressions;
 		std::unordered_map<const ClassParentClause *, ExpressionInfo>       parentConstructors;
 		std::unordered_map<const Token *, ResolvedType>                     localTypes;
+		// All owners of the same cell refer back to the binding that allocated it.
+		std::unordered_map<const Token *, const Token *> heapOwners;
 		// A named value borrowed by reference needs one stable slot even when the binding is immutable.
 		std::set<const Token *> referencedLocals;
-		// Another spelling can replace the handle or pointer held in these slots.
+		// Another spelling can change the presence, object identity, or pointer target held in these slots.
 		std::set<const Token *>                              aliasedAddressSlots;
 		std::unordered_map<const Token *, BindingConstraint> bindingConstraints;
 		// Writes needing a runtime membership check, keyed by the individual destination token.

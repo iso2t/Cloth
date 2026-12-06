@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Memory : move, free;
+
+pub fn<int> finish(int value) {
+    value += 1;
+    return value;
+}
+
+pub fn<int> observe(final int& earlier, int value, opt<int> step ?: if (earlier == value) 1 else 0) {
+    value += step;
+    return earlier;
+}
+
+pub fn<int> consume(int value) {
+    int owner = move(value);
+    owner += 1;
+    int saved := owner;
+    free(owner);
+    return saved;
+}

@@ -13,6 +13,7 @@
 #include <semantic/resolved_type.hpp>
 
 namespace cloth {
+	struct CallExpression;
 	struct Expression;
 	struct Symbol;
 	class Token;
@@ -91,7 +92,9 @@ namespace cloth::semantic::lifetime {
 
 	struct Path {
 		std::map<const Token *, Handle> bindings;
-		std::map<Identity, ObjectFacts> objects;
+		// A move or free on any incoming path prevents another use of that binding.
+		std::map<const Token *, std::set<const CallExpression *>> consumedOwners;
+		std::map<Identity, ObjectFacts>                           objects;
 		// An absent order means the entries are unknown. An empty order proves the list is empty.
 		std::map<Identity, std::vector<Identity>> entries;
 		Values                                    values;

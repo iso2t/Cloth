@@ -266,6 +266,12 @@ namespace cloth::semantic {
 			if (context.kind == SymbolKind::Constructor) {
 				rp_receiverPhase = ReceiverPhase::ConstructorDefault;
 			}
+			const bool   canAliasArgument = info.acceptsHeapArguments && std::ranges::any_of(info.parameters, &ResolvedType::borrowDepth);
+			WriteEffects parameterWrites;
+			if (canAliasArgument) {
+				for (std::size_t i = 0; i < info.parameters.size(); ++i)
+					collectArgumentWrites(parameterWrites, info.parameters[i], signature->parameters[i].isMutable(), {});
+			}
 			for (std::size_t i = 0; i < signature->parameters.size(); ++i) {
 				const ParameterDeclaration &param = signature->parameters[i];
 				if (param.defaultValue) {
@@ -281,11 +287,20 @@ namespace cloth::semantic {
 				const ResolvedType &parameter = info.parameters[i];
 				const ResolvedType  type      = parameter.reference() ? parameter.element() : parameter;
 				Binding            &binding   = bind(param.name, type, param.isMutable());
+				if (info.acceptsHeapArguments && !parameter.borrowDepth()) {
+					binding.heapAllocation = &param.name;
+					// Another argument may already borrow the storage transferred into this parameter.
+					if (canAliasArgument) {
+						analyzer.borrowedLocals.insert(&param.name);
+						if (record && (type.nullable() || type.classReference()) &&
+						    std::ranges::any_of(parameterWrites.borrows, [&] (const BorrowWrite &write) { return write.type == type; }))
+							bf_facts.aliasedAddressSlots.insert(&param.name);
+					}
+				}
 				if (parameter.reference()) {
 					binding.unknownStorage = true;
 					binding.storageRegion  = { .depth = type.pointerDepth(), .parameter = &param.name };
-					if (record && ((type.nullable() ? type.element() : type).classReference() || type.pointerDepth()))
-						bf_facts.aliasedAddressSlots.insert(&param.name);
+					if (record && (type.nullable() || type.classReference() || type.pointerDepth())) bf_facts.aliasedAddressSlots.insert(&param.name);
 				}
 				if (const std::size_t depth = type.pointerDepth()) {
 					for (std::size_t layer = 0; layer < depth; ++layer) binding.pointerRegions.push_back({ .depth = layer, .parameter = &param.name });

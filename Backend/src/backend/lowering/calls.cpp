@@ -115,6 +115,12 @@ namespace backend::detail {
 
 	LLVMValueRef FunctionLowering::lowerCall (const cloth::CallExpression &call) {
 		const cloth::ExpressionInfo &ei_call = bf_body.expressions.at(&call);
+		if (ei_call.consumedOwner && ei_call.types.empty()) {
+			LLVMValueRef       slot    = m_locals.at(ei_call.consumedOwner).heapOwnerSlot;
+			const LLVMValueRef release = declareHeapRelease(mf_functions.module);
+			LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(release), release, &slot, 1, "");
+			return nullptr;
+		}
 		if (ei_call.builtin && ei_call.builtin->operation == cloth::BuiltinOperation::Exit) return lowerExit(call, *ei_call.builtin);
 		if (ei_call.callsLocal) {
 			const LoweredValue &local      = m_locals.at(bf_body.references.at(&call.name));
@@ -140,9 +146,12 @@ namespace backend::detail {
 			                           { { .span = call.getSpan(), .text = "unsupported call" } });
 		}
 		// Validate the callee's ABI before its arguments when evaluation can reach the call.
-		const LLVMValueRef fn_callee = ei_call.fallsThrough && !hasTerminatingDefault(ei_call) ? mf_functions.declareFunction(*sym_callee, ei_call.instance) :
-		                                                                                         nullptr;
-		std::vector<LLVMValueRef> v_arguments = lowerArguments(call.suppliedArguments, ei_call);
+		const bool         heapArguments = std::ranges::any_of(call.suppliedArguments, [&] (const auto &arg) {
+			return bf_body.expressions.at(arg.expression.get()).suppliesHeapCell(*arg.expression);
+		});
+		const LLVMValueRef fn_callee =
+		    ei_call.fallsThrough && !hasTerminatingDefault(ei_call) ? mf_functions.declareFunction(*sym_callee, ei_call.instance, heapArguments) : nullptr;
+		std::vector<LLVMValueRef> v_arguments = lowerArguments(call.suppliedArguments, ei_call, nullptr, heapArguments);
 		if (!ei_call.fallsThrough) return nullptr;
 		const auto &results = mf_functions.signature(*sym_callee, ei_call.instance).returns;
 		if (!fn_callee) return afterTerminatingDefault(results);
@@ -168,41 +177,66 @@ namespace backend::detail {
 		return LLVMGetUndef(ty_result);
 	}
 
-	LLVMValueRef FunctionLowering::lowerArgument (const cloth::Expression &argument, const cloth::ResolvedType &type) {
+	LLVMValueRef FunctionLowering::lowerArgument (const cloth::Expression &argument, const cloth::ResolvedType &type, bool heapArguments) {
 		if (type.reference()) return storageAddress(argument);
 		if (bf_body.expressions.at(&argument).fallsThrough && !mf_functions.valueTypes.localType(type))
 			throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM lowering requires a supported argument type",
 			                           { { .span = argument.getSpan(), .text = "unsupported argument type" } });
 		const LLVMValueRef value = lowerAs(argument, type);
-		return value ? snapshot(type, value) : nullptr;
+		if (!value) return nullptr;
+		if (heapArguments && !type.borrowDepth()) return HeapCell{ .address = localSlot(type, value) }.pack(ir_builder);
+		return snapshot(type, value);
 	}
 
 	std::vector<LLVMValueRef> FunctionLowering::lowerArguments (const std::vector<cloth::CallArgument> &supplied, const cloth::ExpressionInfo &info,
-	                                                            LLVMValueRef self) {
+	                                                            LLVMValueRef self, bool heapArguments) {
 		const cloth::Symbol          &contract  = *(info.argumentContract ? info.argumentContract : info.symbol);
 		const cloth::DeclarationInfo &signature = mf_functions.signature(contract, info.contractInstance);
 		std::vector<LLVMValueRef>     v_arguments(signature.parameters.size());
+		std::vector<LLVMValueRef>     pending;
+		const auto                    release = heapArguments ? declareHeapRelease(mf_functions.module) : nullptr;
+		const auto                    report  = heapArguments ? declareRuntimeError(mf_functions.module) : nullptr;
 		// Evaluate in source order, then pass each value in its checked parameter position.
 		for (std::size_t st_index = 0; st_index < supplied.size(); ++st_index) {
 			const std::size_t          st_parameter = info.parameterForArgument.at(st_index);
 			const cloth::ResolvedType &type         = signature.parameters.at(st_parameter);
 			const cloth::Expression   &argument     = *supplied[st_index].expression;
-			const LLVMValueRef         ir_argument  = lowerArgument(argument, type);
+			if (heapArguments && bf_body.expressions.at(&argument).suppliesHeapCell(argument)) {
+				const auto cell = lowerHeapCell(argument, type);
+				if (!cell.address) return v_arguments;
+				// A later written argument can return, break, or continue before the callee owns this cell.
+				const auto slot = al_arrays.own(LLVMTypeOf(cell.handle), ArrayLifetimes::Kind::Temporary, false, release);
+				LLVMBuildStore(ir_builder, cell.handle, slot);
+				pending.push_back(slot);
+				v_arguments.at(st_parameter) = cell.pack(ir_builder);
+				continue;
+			}
+			const LLVMValueRef ir_argument = lowerArgument(argument, type, heapArguments);
 			if (!ir_argument) return v_arguments;
 			v_arguments.at(st_parameter) = ir_argument;
 		}
 		const auto &cs_contract = *std::get<const cloth::CallableSignature *>(contract.declaration);
 		for (const std::size_t st_index : info.omittedParameters) {
-			const LLVMValueRef        fn_default = mf_functions.declareDefault(contract, st_index, info.contractInstance);
+			const bool                heapPrefix = heapArguments && st_index != 0;
+			const LLVMValueRef        fn_default = mf_functions.declareDefault(contract, st_index, info.contractInstance, heapPrefix);
 			std::vector<LLVMValueRef> prefix(v_arguments.begin(), v_arguments.begin() + static_cast<std::ptrdiff_t>(st_index));
+			if (heapPrefix) prefix.insert(prefix.end(), { release, report });
 			if (hasObjectReceiver(contract, true)) prefix.insert(prefix.begin(), self);
 			const LLVMValueRef ir_default =
 			    LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(fn_default), fn_default, prefix.data(), static_cast<unsigned>(prefix.size()), "");
 			if (!mf_functions.facts(info.contractInstance).defaultEffects.at(&cs_contract.parameters.at(st_index)).fallsThrough) {
 				LLVMBuildUnreachable(ir_builder);
-				break;
+				return v_arguments;
 			}
-			v_arguments.at(st_index) = adoptResults(ir_default, ResultView(signature.parameters).subspan(st_index, 1));
+			const auto  value        = adoptResults(ir_default, ResultView(signature.parameters).subspan(st_index, 1));
+			const auto &type         = signature.parameters[st_index];
+			v_arguments.at(st_index) = heapArguments && !type.borrowDepth() ? HeapCell{ .address = localSlot(type, value) }.pack(ir_builder) : value;
+		}
+		if (heapArguments) {
+			const auto context = LLVMGetModuleContext(mf_functions.module);
+			const auto zero    = LLVMConstNull(LLVMInt64TypeInContext(context));
+			v_arguments.insert(v_arguments.end(), { release, report });
+			for (const auto slot : pending) LLVMBuildStore(ir_builder, zero, slot);
 		}
 		return v_arguments;
 	}
@@ -224,5 +258,4 @@ namespace backend::detail {
 		LLVMBuildUnreachable(ir_builder);
 		return nullptr;
 	}
-
 }

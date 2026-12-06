@@ -48,6 +48,10 @@ namespace backend::detail {
 			return exportScalar(leaf) || leaf == cloth::ResolvedType(cloth::KString);
 		}
 
+		bool exportsHeapEntry (const cloth::DeclarationInfo &signature) {
+			return signature.acceptsHeapArguments && std::ranges::any_of(signature.parameters, [] (const auto &type) { return !type.borrowDepth(); });
+		}
+
 		// Hex-encoded UTF-8 identifiers keep the separator unambiguous across source locations and overload orderings.
 		void appendComponent (std::string &name, std::string_view part) {
 			static constexpr char digits[] = "0123456789abcdef";
@@ -132,10 +136,11 @@ namespace backend::detail {
 			return true;
 		}
 
-		std::optional<std::string> exportName (const std::string &module, const cloth::Symbol &symbol, const cloth::CheckedProgram &program) {
+		std::optional<std::string> exportName (const std::string &module, const cloth::Symbol &symbol, const cloth::CheckedProgram &program,
+		                                       bool heapArguments) {
 			const auto &signature = program.declarations.at(&symbol);
 			const auto &params    = std::get<const cloth::CallableSignature *>(symbol.declaration)->parameters;
-			std::string s_name    = "cloth_v1";
+			std::string s_name    = heapArguments ? "cloth_heap_v1" : "cloth_v1";
 			appendComponent(s_name, module);
 			appendComponent(s_name, symbol.name.getNameKey());
 			for (std::size_t i = 0; i < signature.parameters.size(); ++i) {
@@ -148,6 +153,7 @@ namespace backend::detail {
 					s_name += "_bytes";
 				else
 					return std::nullopt;
+				if (signature.requiredHeapParameters.contains(i)) s_name += "_take";
 			}
 			s_name += "_r";
 			for (const auto &type : signature.returns) {
@@ -196,6 +202,25 @@ namespace backend::detail {
 	LLVMTypeRef structReceiverType (LLVMContextRef context) {
 		LLVMTypeRef fields[] = { LLVMPointerTypeInContext(context, 0), LLVMInt64TypeInContext(context), LLVMInt8TypeInContext(context) };
 		return LLVMStructTypeInContext(context, fields, 3, false);
+	}
+
+	LLVMTypeRef HeapCell::type (LLVMContextRef context) {
+		const auto  pointer  = LLVMPointerTypeInContext(context, 0);
+		LLVMTypeRef fields[] = { pointer, LLVMInt64TypeInContext(context), pointer };
+		return LLVMStructTypeInContext(context, fields, 3, false);
+	}
+
+	HeapCell HeapCell::unpack (LLVMBuilderRef builder, LLVMValueRef record) {
+		return { .address = LLVMBuildExtractValue(builder, record, 0, ""),
+			     .handle  = LLVMBuildExtractValue(builder, record, 1, ""),
+			     .bounds  = LLVMBuildExtractValue(builder, record, 2, "") };
+	}
+
+	LLVMValueRef HeapCell::pack (LLVMBuilderRef builder) const {
+		const auto         context  = LLVMGetTypeContext(LLVMTypeOf(address));
+		const LLVMValueRef fields[] = { address, handle ? handle : LLVMConstNull(LLVMInt64TypeInContext(context)),
+			                            bounds ? bounds : LLVMConstNull(LLVMTypeOf(address)) };
+		return packResults(builder, fields);
 	}
 
 	LLVMValueRef packResults (LLVMBuilderRef builder, std::span<LLVMValueRef const> values) {
@@ -250,12 +275,12 @@ namespace backend::detail {
 		return type;
 	}
 
-	LLVMValueRef ModuleFunctions::declareFunction (const cloth::Symbol &symbol, const cloth::GenericInstance *instance) {
-		return declare(symbol, instance, std::nullopt);
+	LLVMValueRef ModuleFunctions::declareFunction (const cloth::Symbol &symbol, const cloth::GenericInstance *instance, bool heapArguments) {
+		return declare(symbol, instance, std::nullopt, nullptr, heapArguments);
 	}
 
 	LLVMValueRef ModuleFunctions::findDefinedFunction (const cloth::Symbol &symbol) const {
-		const auto found = m_functions.find({ &symbol, nullptr, std::nullopt, nullptr });
+		const auto found = m_functions.find({ &symbol, nullptr, std::nullopt, nullptr, false });
 		return found != m_functions.end() && !LLVMIsDeclaration(found->second) ? found->second : nullptr;
 	}
 
@@ -266,8 +291,8 @@ namespace backend::detail {
 		       (symbol.kind == cloth::SymbolKind::Constructor && !isDefault);
 	}
 
-	LLVMValueRef ModuleFunctions::declareDefault (const cloth::Symbol &contract, std::size_t index, const cloth::GenericInstance *instance) {
-		return declare(contract, instance, index);
+	LLVMValueRef ModuleFunctions::declareDefault (const cloth::Symbol &contract, std::size_t index, const cloth::GenericInstance *instance, bool heapArguments) {
+		return declare(contract, instance, index, nullptr, heapArguments);
 	}
 
 	const cloth::ResultTypes &ModuleFunctions::arguments (const cloth::GenericInstance *instance) const {
@@ -287,7 +312,8 @@ namespace backend::detail {
 		return declare(*body.symbol, found == program.instances.end() ? nullptr : &found->second, {}, host);
 	}
 
-	LLVMTypeRef ModuleFunctions::functionType (const cloth::Symbol &symbol, const cloth::GenericInstance *instance, std::optional<std::size_t> index) {
+	LLVMTypeRef ModuleFunctions::functionType (const cloth::Symbol &symbol, const cloth::GenericInstance *instance, std::optional<std::size_t> index,
+	                                           bool heapArguments) {
 		const cloth::DeclarationInfo &signature = this->signature(symbol, instance);
 		const ResultView              parameters(signature.parameters);
 		const ResultView              results = index ? parameters.subspan(*index, 1) : ResultView(signature.returns);
@@ -299,10 +325,11 @@ namespace backend::detail {
 			                                receiver.enumeration() || receiver.primitiveFamily() ? valueTypes.localType(receiver) :
 			                                                                                       LLVMInt64TypeInContext(context);
 		}
-		return functionType(parameters.first(index.value_or(parameters.size())), results, symbol.name.getSpan(), ty_receiver);
+		return functionType(parameters.first(index.value_or(parameters.size())), results, symbol.name.getSpan(), ty_receiver, heapArguments);
 	}
 
-	LLVMTypeRef ModuleFunctions::functionType (ResultView parameters, ResultView results, const cloth::TokenSpan &use, std::optional<LLVMTypeRef> receiver) {
+	LLVMTypeRef ModuleFunctions::functionType (ResultView parameters, ResultView results, const cloth::TokenSpan &use, std::optional<LLVMTypeRef> receiver,
+	                                           bool heapArguments) {
 		std::vector<LLVMTypeRef> v_parameters;
 		if (receiver) v_parameters.push_back(*receiver);
 		for (const cloth::ResolvedType &type : parameters) v_parameters.push_back(valueTypes.localType(type));
@@ -310,12 +337,22 @@ namespace backend::detail {
 		if (!ty_result || std::ranges::find(v_parameters, nullptr) != v_parameters.end())
 			throw cde::ClothDiagnostic(cde::DiagnosticCode::UnsupportedFunctionAbi, "LLVM lowering requires representable parameter and result types",
 			                           { { .span = use, .text = "unsupported function signature" } });
+		if (heapArguments) {
+			const auto context = LLVMGetModuleContext(module);
+			const auto pointer = LLVMPointerTypeInContext(context, 0);
+			const auto cell    = HeapCell::type(context);
+			for (std::size_t i = 0; i < parameters.size(); ++i)
+				if (!parameters[i].borrowDepth()) v_parameters[i] = cell;
+			// Supply the runtime operations at the transfer site. Scalar-only native clients can still link a provider on its own.
+			v_parameters.push_back(pointer);
+			v_parameters.push_back(pointer);
+		}
 		return LLVMFunctionType(ty_result, v_parameters.data(), static_cast<unsigned>(v_parameters.size()), false);
 	}
 
 	LLVMValueRef ModuleFunctions::declare (const cloth::Symbol &symbol, const cloth::GenericInstance *instance, std::optional<std::size_t> index,
-	                                       const cloth::ResolvedType *host) {
-		const FunctionKey key{ &symbol, instance ? m_instanceKeys.at(instance) : nullptr, index, host };
+	                                       const cloth::ResolvedType *host, bool heapArguments) {
+		const FunctionKey key{ &symbol, instance ? m_instanceKeys.at(instance) : nullptr, index, host, heapArguments };
 		if (const auto found = m_functions.find(key); found != m_functions.end()) return found->second;
 		const bool  b_native  = !index && &symbol == program.entryPoint && nativeSignature(signature(symbol, instance));
 		std::string s_name    = b_native ? "main" : "cloth." + symbol.name.getNameKey();
@@ -323,7 +360,7 @@ namespace backend::detail {
 		const auto  it_module = program.nativeModules.find(info.file);
 		const auto *fn_export = !instance && !info.owner && it_module != program.nativeModules.end() ? exportedFunction(symbol) : nullptr;
 		if (fn_export) {
-			auto name = exportName(it_module->second, symbol, program);
+			auto name = exportName(it_module->second, symbol, program, heapArguments);
 			if (!name)
 				throw cde::ClothDiagnostic(cde::DiagnosticCode::UnsupportedFunctionAbi,
 				                           "A native library export requires scalar, string, scalar borrow, or read-only byte buffer parameters "
@@ -332,12 +369,14 @@ namespace backend::detail {
 			s_name = std::move(*name);
 		}
 		if (index) s_name += ".default." + std::to_string(*index);
-		const LLVMTypeRef  ty_function = functionType(symbol, instance, index);
+		if (heapArguments && !fn_export) s_name += ".heap";
+		const LLVMTypeRef  ty_function = functionType(symbol, instance, index, heapArguments);
 		const LLVMValueRef fn_function = LLVMAddFunction(module, s_name.c_str(), ty_function);
 		LLVMSetLinkage(fn_function, b_native || fn_export ? LLVMExternalLinkage : LLVMInternalLinkage);
 		m_functions.emplace(key, fn_function);
 		if (fn_export && info.file != 0) return fn_function;
-		pending.push_back({ .symbol = &symbol, .instance = instance, .function = fn_function, .defaultParameter = index, .host = host });
+		pending.push_back(
+		    { .symbol = &symbol, .instance = instance, .function = fn_function, .defaultParameter = index, .host = host, .heapArguments = heapArguments });
 		return fn_function;
 	}
 
@@ -346,9 +385,14 @@ namespace backend::detail {
 			for (const auto &symbol : symbols) {
 				const auto *fn = exportedFunction(symbol);
 				if (!fn) continue;
-				declareFunction(symbol);
-				for (std::size_t i = 0; i < fn->parameters.size(); ++i)
-					if (fn->parameters[i].defaultValue) declareDefault(symbol, i, nullptr);
+				const auto &info = program.declarations.at(&symbol);
+				if (info.requiredHeapParameters.empty()) declareFunction(symbol);
+				if (exportsHeapEntry(info)) declareFunction(symbol, nullptr, true);
+				for (std::size_t i = 0; i < fn->parameters.size(); ++i) {
+					if (!fn->parameters[i].defaultValue) continue;
+					declareDefault(symbol, i, nullptr);
+					if (i && exportsHeapEntry(info)) declareDefault(symbol, i, nullptr, true);
+				}
 			}
 		}
 	}
@@ -363,8 +407,8 @@ namespace backend::detail {
 					const auto *fn = exportedFunction(symbol);
 					if (!fn) continue;
 					// An unused import may have an unsupported export. Such an API cannot match an emitted provider.
-					std::string signature = exportName(name, symbol, program).value_or("unsupported");
 					const auto &info      = program.declarations.at(&symbol);
+					std::string signature = exportName(name, symbol, program, !info.requiredHeapParameters.empty()).value_or("unsupported");
 					for (std::size_t i = 0; i < fn->parameters.size(); ++i) {
 						const auto &parameter = fn->parameters[i];
 						appendComponent(signature, parameter.name.getNameKey());

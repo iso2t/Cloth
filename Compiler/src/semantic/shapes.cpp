@@ -122,14 +122,14 @@ namespace cloth::semantic {
 		if (!st_depth || !binding || !binding->type || !hasArrayShape(incoming)) return;
 		const std::vector<std::size_t> v_axes = dimensions(*binding->type);
 		if (st_depth >= v_axes.size()) return;
-		const StoragePlace             sp_key     = StoragePlace{ .root = binding->name, .path = {}, .fact = PlaceFact::CurrentShape };
+		const StoragePlace             sp_key     = StoragePlace{ .root = binding->valueRoot(), .path = {}, .fact = PlaceFact::CurrentShape };
 		const auto                     it_current = fs_flow.narrowed.find(sp_key);
 		ResolvedType                   shape      = it_current == fs_flow.narrowed.end() ? *binding->type : it_current->second.type;
 		const std::vector<std::size_t> v_rowAxes  = dimensions(incoming);
 		if (st_depth + v_rowAxes.size() != v_axes.size()) return;
 		for (std::size_t st_dimension = 0; st_dimension < v_rowAxes.size(); ++st_dimension)
 			shape.suffixes[v_axes[st_depth + st_dimension]] = incoming.suffixes[v_rowAxes[st_dimension]];
-		receiveShape(*binding->name, *binding->type, shape, value.getSpan());
+		receiveShape(*binding->valueRoot(), *binding->type, shape, value.getSpan());
 	}
 
 	std::optional<ArrayMutation> arrayMutationNamed (std::string_view name) {

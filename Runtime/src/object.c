@@ -148,12 +148,12 @@ static void shutdownRegistry (void) {
 	freeHead         = 0;
 }
 
-static struct ObjectSlot *lookup (const uint64_t handle, const int directSelf) {
+static struct ObjectSlot *lookup (const uint64_t handle, const int access) {
 	const uint32_t index = (uint32_t)handle;
-	if (!index || index > count) failLocked("access to a deleted class instance");
-	struct ObjectSlot *slot = &slots[index - 1];
-	if (slot->generation != (uint32_t)(handle >> 32) || slot->state == Vacant) failLocked("access to a deleted class instance");
-	if (slot->state == Destroying && !directSelf) failLocked("access to a class instance during destruction");
+	struct ObjectSlot *slot  = index && index <= count ? &slots[index - 1] : NULL;
+	if (!slot || slot->generation != (uint32_t)(handle >> 32) || slot->state == Vacant)
+		failLocked(access == ClothBorrowHeapCell ? "access to a released heap allocation" : "access to a deleted class instance");
+	if (slot->state == Destroying && access != ClothBorrowDirectSelf) failLocked("access to a class instance during destruction");
 	return slot;
 }
 
@@ -216,6 +216,16 @@ uint64_t clothRtNewIdentity (void) {
 	return clothRtObjectCreate(0, 1, NULL, NULL, NULL);
 }
 
+uint64_t clothRtHeapCreate (size_t bytes, size_t alignment, ClothDispose dispose) {
+	return clothRtObjectCreate(bytes, alignment, NULL, NULL, dispose);
+}
+
+void clothRtHeapRelease (uint64_t *owner) {
+	const uint64_t cell = *owner;
+	*owner              = 0;
+	clothRtObjectDelete(cell, 0);
+}
+
 void *clothRtObjectData (const uint64_t handle, const uint8_t directSelf) {
 	lockRegistry();
 	void *storage = lookup(handle, directSelf)->storage;
@@ -223,8 +233,8 @@ void *clothRtObjectData (const uint64_t handle, const uint8_t directSelf) {
 	return storage;
 }
 
-void clothRtObjectCheckBorrow (const uint64_t owner, const uint8_t directSelf) {
-	if (owner) (void)clothRtObjectData(owner, directSelf);
+void clothRtObjectCheckBorrow (const uint64_t owner, const uint8_t access) {
+	if (owner) (void)clothRtObjectData(owner, access);
 }
 
 void *clothRtObjectBacking (const uint64_t handle, const size_t bytes, const size_t alignment) {

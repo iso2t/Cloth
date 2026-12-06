@@ -286,6 +286,13 @@ supplies a returned pointer or reference requires rebuilding the provider. Shutt
 checks these records when linking a prebuilt, including calls made
 inside that object to another library.
 
+For an ordinary Cloth function, the interface also records which value
+parameters consume a heap owner. A transferring call uses a separate
+native entry point that carries the cell's address, handle, and numeric
+bounds. Rebuild the provider with heap-argument support before passing it
+a cell. See `Passing heap ownership
+<../../language/expressions/Calls.rst#passing-heap-ownership>`_.
+
 Rebuild prebuilt libraries that export or import a Cloth reference or
 pointer from a compiler predating writable constrained borrows. The
 current record carries the caller's numeric range across the library

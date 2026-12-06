@@ -116,6 +116,7 @@ namespace backend::detail {
 		LLVMValueRef borrow = nullptr;
 		// Address of the original binding's typed range, or null for an unrestricted slot.
 		LLVMValueRef constraint = nullptr;
+		LLVMValueRef heapOwnerSlot = nullptr;
 
 		SlotAddress address () const {
 			return reload ? reload() : SlotAddress{ .operand = operand, .witness = witness };
@@ -196,9 +197,9 @@ namespace backend::detail {
 		void         checkMemberReceiver (LLVMValueRef self, const cloth::ResolvedType &type, bool directSelf, bool check) const;
 		LLVMValueRef callMember (const cloth::Symbol &symbol, const cloth::GenericInstance *instance, LLVMValueRef self, std::vector<LLVMValueRef> arguments);
 		LLVMValueRef lowerCall (const cloth::CallExpression &call);
-		LLVMValueRef lowerArgument (const cloth::Expression &argument, const cloth::ResolvedType &type);
+		LLVMValueRef lowerArgument (const cloth::Expression &argument, const cloth::ResolvedType &type, bool heapArguments = false);
 		std::vector<LLVMValueRef> lowerArguments (const std::vector<cloth::CallArgument> &supplied, const cloth::ExpressionInfo &info,
-		                                          LLVMValueRef self = nullptr);
+		                                          LLVMValueRef self = nullptr, bool heapArguments = false);
 		LLVMValueRef              lowerObjectCall (const cloth::CallSite &call, const cloth::ExpressionInfo &info, const cloth::Expression *receiver);
 		void                      invokeConstructor (const cloth::ExpressionInfo &info, std::vector<LLVMValueRef> arguments, LLVMValueRef self) const;
 		bool                      hasTerminatingDefault (const cloth::ExpressionInfo &info) const;
@@ -233,6 +234,8 @@ namespace backend::detail {
 		LLVMValueRef equalObjects (const ObjectAccess &left, const ObjectAccess &right, bool nullable, bool check) const;
 		LLVMValueRef equalNumbers (const ObjectAccess &left, const ObjectAccess &right) const;
 		LLVMValueRef numberIs (const ObjectAccess &value, const cloth::ResolvedType &target) const;
+		LLVMValueRef constrainBox (LLVMValueRef boxed, const cloth::Token *binding, const cloth::ResolvedType &primitive,
+		                           const cloth::ResolvedType &destination);
 
 		const LoweredValue          *findLocal (const cloth::Token *declaration) const;
 		const LoweredValue          *namedLocal (const cloth::Expression &expression) const;
@@ -260,6 +263,10 @@ namespace backend::detail {
 		LoweredValue                objectField (const cloth::Symbol &field, const ObjectAccess &access, const cloth::ResolvedType *receiver = nullptr) const;
 		void                        validateWrite (const ObjectAccess &owner) const;
 		void                        lowerBinding (const cloth::BindingDeclaration &binding);
+		HeapCell     lowerHeapCell (const cloth::Expression &initializer, const cloth::ResolvedType &type, const cloth::Token *binding = nullptr);
+		void         bindHeapCell (const cloth::Token &name, const cloth::ResolvedType &type, const HeapCell &cell, bool writable, LLVMValueRef release,
+		                           bool mayConsume);
+		LLVMValueRef bindingBounds (const cloth::Token &name, const cloth::ResolvedType &type) const;
 		void                        guardBindingConstraint (const cloth::Token &write, LLVMValueRef value);
 		void                        guardConstraintRange (const RangeValue &range, LLVMValueRef value, const cloth::ResolvedType &type);
 		void                        lowerAssignment (const cloth::AssignmentStatement &assignment);
@@ -315,6 +322,7 @@ namespace backend::detail {
 		ScalarLowering                                                   sl_scalars;
 		BuiltinLowering                                                  bl_builtins;
 		ArrayLifetimes                                                   al_arrays;
+		LLVMValueRef                                                     ir_heapError = nullptr;
 		std::optional<LoweredValue>                                      lv_self;
 		std::unordered_map<const cloth::GuardedReceiver *, LoweredValue> m_guardedPlaces;
 		std::unordered_map<const cloth::Token *, LoweredValue>           m_locals;

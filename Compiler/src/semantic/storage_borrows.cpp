@@ -44,7 +44,7 @@ namespace cloth::semantic {
 
 	void BodyChecker::noteBorrowedName (const Expression &source) {
 		if (const auto *name = dynamic_cast<const NameExpression *>(&source))
-			if (const Binding *binding = local(name->name.getNameKey())) analyzer.borrowedLocals.insert(binding->name);
+			if (const Binding *binding = local(name->name.getNameKey())) analyzer.borrowedLocals.insert(binding->valueRoot());
 	}
 
 	void BodyChecker::recordBorrow (const AddressableStorage &storage, bool writable) {
@@ -54,10 +54,11 @@ namespace cloth::semantic {
 		analyzer.program.borrowsArrayElements |= storage.growableElement;
 		if (storage.backingLocal) {
 			bf_facts.referencedLocals.insert(storage.backingLocal);
+			analyzer.program.borrowsObjectFields |= bf_facts.heapOwners.contains(storage.backingLocal);
 			if (writable && bf_facts.bindingConstraints.contains(storage.backingLocal)) analyzer.program.borrowsConstrainedLocals = true;
 		}
 		const auto &type = storage.type;
-		if (writable && storage.target.slot && ((type.nullable() ? type.element() : type).classReference() || type.pointerDepth()))
+		if (writable && storage.target.slot && (type.nullable() || type.classReference() || type.pointerDepth()))
 			bf_facts.aliasedAddressSlots.insert(storage.target.slot);
 	}
 
@@ -177,7 +178,7 @@ namespace cloth::semantic {
 		for (std::size_t depth = 0;; ++depth) {
 			if (type == write.type) {
 				if (depth || binding->unknownStorage) return !root || analyzer.borrowedLocals.contains(root);
-				return root ? root == proof.root : binding->mutableBinding && analyzer.borrowedLocals.contains(proof.root);
+				return root ? root == proof.root : (binding->mutableBinding || binding->heapAllocation) && analyzer.borrowedLocals.contains(proof.root);
 			}
 			if (depth == proof.dereferences) return false;
 			if (type.nullable()) type = type.element();

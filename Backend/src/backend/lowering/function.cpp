@@ -439,12 +439,21 @@ namespace backend::detail {
 		}
 		const auto       *primary  = dynamic_cast<const cloth::PrimaryConstructorDeclaration *>(&signature);
 		const std::size_t st_count = body.defaultParameter.value_or(signature.parameters.size());
+		if (body.heapArguments) ir_heapError = LLVMGetParam(function, static_cast<unsigned>(st_count + 1));
 		for (std::size_t st_index = 0; st_index < st_count; ++st_index) {
 			// Field initializers and parent arguments name the class header parameter. Defaults name the callable's parameter.
 			const cloth::ParameterDeclaration &pd_parameter = primary && !body.defaultParameter ? primary->owner->parameters[st_index].parameter :
 			                                                                                      signature.parameters[st_index];
-			bindLocal(pd_parameter.name, di_function.parameters.at(st_index), LLVMGetParam(function, static_cast<unsigned>(st_index) + offset),
-			          !body.defaultParameter && pd_parameter.isMutable());
+			const auto                        &type         = di_function.parameters.at(st_index);
+			const auto                         operand      = LLVMGetParam(function, static_cast<unsigned>(st_index) + offset);
+			const bool                         writable     = !body.defaultParameter && pd_parameter.isMutable();
+			if (body.heapArguments && !type.borrowDepth()) {
+				// Defaults read the pending argument slots. The caller retains their cleanup until the actual call.
+				const auto release = body.defaultParameter ? nullptr : LLVMGetParam(function, static_cast<unsigned>(st_count));
+				bindHeapCell(pd_parameter.name, type, HeapCell::unpack(ir_builder, operand), writable, release,
+				             !body.defaultParameter && di_function.requiredHeapParameters.contains(st_index));
+			} else
+				bindLocal(pd_parameter.name, type, operand, writable);
 		}
 		if (body.defaultParameter) {
 			rv_returns = ResultView(di_function.parameters).subspan(st_count, 1);

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <format>
 #include <functional>
 #include <map>
 #include <optional>
@@ -190,13 +191,31 @@ namespace cloth::semantic {
 			access({ .identity = field.identity }, path, span, field.directSelf, runtime);
 		}
 
+		void LifetimeChecker::checkOwnerUse (const Token *declaration, const Token &use, const Path &path) const {
+			if (!b_emit || !path.reachable) return;
+			const auto consumed = path.consumedOwners.find(declaration);
+			if (consumed == path.consumedOwners.end()) return;
+			bool                          moved = false, freed = false;
+			std::vector<cde::SourceLabel> labels{ { .span = use.getSpan(), .text = "use of consumed owner" } };
+			for (const CallExpression *site : consumed->second) {
+				const bool release = bf_facts.expressions.at(site).types.empty();
+				freed |= release;
+				moved |= !release;
+				labels.push_back({ .span = site->name.getSpan(), .text = release ? "heap cell freed here" : "ownership moved here" });
+			}
+			const char *action = moved && freed ? "moved or freed" : freed ? "freed" : "moved";
+			throw cde::ClothDiagnostic(Code::InvalidHeapOwnership, std::format("Heap owner '{}' may already have been {}", declaration->getLexeme(), action),
+			                           std::move(labels));
+		}
+
 		void LifetimeChecker::store (const Token &name, Handle handle, Path &path, bool bindReference) {
 			const auto it_entry = bf_facts.localTypes.find(&name);
 			if (it_entry == bf_facts.localTypes.end()) return;
 			const auto prior = path.bindings.find(&name);
 			FieldOwner field = handle.field;
 			if (!bindReference && !it_entry->second.pointerDepth()) field = prior == path.bindings.end() ? FieldOwner{} : prior->second.field;
-			if (bf_facts.aliasedAddressSlots.contains(&name)) {
+			const auto owner = bf_facts.heapOwners.find(&name);
+			if (bf_facts.aliasedAddressSlots.contains(owner != bf_facts.heapOwners.end() ? owner->second : &name)) {
 				// A class reference keeps its field place while other writers can replace the handle in it.
 				handle = {};
 				if (it_entry->second.pointerDepth()) field = {};
@@ -250,6 +269,7 @@ namespace cloth::semantic {
 		}
 
 		Values LifetimeChecker::call (const CallSite &node, const ExpressionInfo &info, Path &path, ReceiverChecks &checks, FieldOwner &resultOwner) {
+			if (info.callsLocal) checkOwnerUse(binding(node.name), node.name, path);
 			const auto        *mc_method  = dynamic_cast<const MemberCallExpression *>(&node);
 			const auto        *sc_state   = dynamic_cast<const StateCallExpression *>(&node);
 			const auto        *cc_new     = dynamic_cast<const ClassCreationExpression *>(&node);
@@ -491,6 +511,7 @@ namespace cloth::semantic {
 			Values          v_result;
 			FieldOwner      field;
 			if (const auto *ne_name = dynamic_cast<const NameExpression *>(&node)) {
+				checkOwnerUse(ei_info.binding, ne_name->name, path);
 				const auto it_deferred = bf_facts.deferredBindings.find(ei_info.binding);
 				if (it_deferred != bf_facts.deferredBindings.end()) {
 					const DeferredBinding &db_binding = it_deferred->second;
@@ -512,6 +533,13 @@ namespace cloth::semantic {
 					access(path.bindings[&lb_job.context->name], path, ne_name->getSpan(), true, rc_checks.atAccess);
 					if (ei_info.symbol->classFieldIndex) field = { .identity = path.bindings[&lb_job.context->name].identity, .directSelf = true };
 				}
+			} else if (const auto *heap = dynamic_cast<const HeapAllocationExpression *>(&node)) {
+				v_result = expression(*heap->initializer, path);
+			} else if (ei_info.consumedOwner) {
+				const auto &call = static_cast<const CallExpression &>(node);
+				v_result         = expression(*call.suppliedArguments.front().expression, path);
+				if (path.reachable) path.consumedOwners[ei_info.consumedOwner].insert(&call);
+				if (ei_info.types.empty()) v_result.clear();
 			} else if (dynamic_cast<const NullLiteral *>(&node)) {
 				v_result.push_back({ .identity = 0, .presence = Presence::Absent });
 			} else if (const auto *ie_if = dynamic_cast<const IfExpression *>(&node)) {
@@ -790,10 +818,14 @@ namespace cloth::semantic {
 			} else if (const auto *bd_binding = dynamic_cast<const BindingDeclaration *>(&node)) {
 				if (const auto *fb_body = dynamic_cast<const FunctionBlockExpression *>(bd_binding->initializer.get())) {
 					checkDeferred(*fb_body, path);
-				} else
-					store(bd_binding->name, scalar(*bd_binding->initializer, path), path, bd_binding->type && bd_binding->type->isReference());
+				} else {
+					const Handle value = scalar(*bd_binding->initializer, path);
+					path.consumedOwners.erase(&bd_binding->name);
+					store(bd_binding->name, value, path, bd_binding->type && bd_binding->type->isReference());
+				}
 			} else if (const auto *as_assignment = dynamic_cast<const AssignmentStatement *>(&node)) {
 				const Token   *t_binding = binding(as_assignment->name);
+				checkOwnerUse(t_binding, as_assignment->name, path);
 				const bool     b_field   = !bf_facts.localTypes.contains(t_binding);
 				ReceiverChecks checks;
 				if (b_field) access(path.bindings[&lb_job.context->name], path, as_assignment->name.getSpan(), true, checks.beforeArguments);
@@ -805,6 +837,7 @@ namespace cloth::semantic {
 					unknownEffect(path);
 				} else {
 					const Handle h_value = scalar(*as_assignment->value, path);
+					checkOwnerUse(t_binding, as_assignment->name, path);
 					if (b_field)
 						access(path.bindings[&lb_job.context->name], path, as_assignment->name.getSpan(), true, checks.atAccess);
 					else if (path.reachable) {
@@ -834,6 +867,7 @@ namespace cloth::semantic {
 					if (std::holds_alternative<ReceivingTarget::Discard>(ma_assignment->targets[st_index].value)) continue;
 					const Token &t_name    = ma_assignment->targets[st_index].getToken();
 					const Token *t_binding = binding(t_name);
+					checkOwnerUse(t_binding, t_name, path);
 					if (bf_facts.localTypes.contains(t_binding))
 						store(*t_binding, values.at(values.size() == 1 ? 0 : st_index), path);
 					else {
@@ -929,7 +963,7 @@ namespace cloth::semantic {
 			const Path              entry  = path;
 			Path                    header = entry;
 			std::optional<Branches> stable;
-			while (!header.bindings.empty() || !header.objects.empty()) {
+			while (!header.bindings.empty() || !header.objects.empty() || !bf_facts.heapOwners.empty()) {
 				LifetimeChecker trial = *this;
 				trial.b_emit          = false;
 				OptionalPath returned;

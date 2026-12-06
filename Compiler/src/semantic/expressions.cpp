@@ -102,6 +102,7 @@ namespace cloth::semantic {
 	}
 
 	ElementEvidence elementEvidence (const Expression &operand) {
+		if (const auto *allocation = dynamic_cast<const HeapAllocationExpression *>(&operand)) return elementEvidence(*allocation->initializer);
 		if (const auto *al_literal = dynamic_cast<const ArrayLiteral *>(&operand)) {
 			ElementEvidence ee_best = ElementEvidence::None;
 			for (const ExpressionPtr &ep_element : al_literal->elements) ee_best = std::max(ee_best, elementEvidence(*ep_element));
@@ -237,6 +238,7 @@ namespace cloth::semantic {
 			applyWrites(*binding);
 			if (binding->deferred && *binding->type == ResolvedType(KVoid)) return { .types = {}, .binding = binding->name };
 			ExpressionInfo ei_read{ .types = { *binding->type }, .symbol = nullptr, .binding = binding->name };
+			const Token   *storageName = binding->valueRoot();
 			ei_read.borrow.regions = binding->pointerRegions;
 			if (!binding->deferred && (binding->type->addressableScalar() || binding->type->pointerDepth() || binding->type->borrowableGrowableArray() ||
 			                           binding->type->borrowableFixedArray() || (binding->type->suffixes.empty() && asStruct(binding->type->declaration)))) {
@@ -244,18 +246,18 @@ namespace cloth::semantic {
 					                                               .region       = binding->storageRegion,
 					                                               .writable     = binding->mutableBinding,
 					                                               .target       = binding->alias,
-					                                               .backingLocal = binding->name };
+					                                               .backingLocal = storageName };
 				ei_read.storage->target.slot = binding->storageRoot();
 			}
 			narrowRead(ei_read, { .root = binding->storageRoot() });
 			if (b_constraintCandidate && use == NameUse::Value) {
-				const auto it = fs_flow.narrowed.find({ .root = binding->name, .fact = PlaceFact::ConstrainedValue });
+				const auto it = fs_flow.narrowed.find({ .root = storageName, .fact = PlaceFact::ConstrainedValue });
 				if (it != fs_flow.narrowed.end()) ei_read.numericConstant = it->second.number;
 			}
-			const auto it_metadata = fs_flow.narrowed.find({ .root = binding->name, .path = {}, .fact = PlaceFact::RepresentedType });
+			const auto it_metadata = fs_flow.narrowed.find({ .root = storageName, .path = {}, .fact = PlaceFact::RepresentedType });
 			// Flow-derived metadata is checked on the selected path after overload resolution.
 			if (record && it_metadata != fs_flow.narrowed.end()) ei_read.representedType = it_metadata->second.type;
-			const auto current = fs_flow.narrowed.find({ .root = binding->name, .path = {}, .fact = PlaceFact::CurrentShape });
+			const auto current = fs_flow.narrowed.find({ .root = storageName, .path = {}, .fact = PlaceFact::CurrentShape });
 			if (current != fs_flow.narrowed.end()) ei_read.arrayShapes = { refineShape(ei_read.types.front(), current->second.type) };
 			return ei_read;
 		}
@@ -887,6 +889,17 @@ namespace cloth::semantic {
 
 	ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *expected, bool discard, FloatContext floats) {
 		const ResolvedType         *hint = expected && expected->size() == 1 ? &expected->front() : nullptr;
+		if (const auto *heap = dynamic_cast<const HeapAllocationExpression *>(&node)) {
+			if (heapDestination != heap)
+				fail(Code::InvalidHeapOwnership, node.getSpan(), "Initialize a local binding or pass the allocation directly to a value parameter");
+			const ExpressionInfo initializer = scalarInfo(*heap->initializer, hint, floats);
+			if (!initializer.fallsThrough) return ExpressionInfo::never();
+			ExpressionInfo result  = value(initializer.types.front());
+			result.arrayShapes     = initializer.arrayShapes;
+			result.numericConstant = initializer.numericConstant;
+			result.representedType = initializer.representedType;
+			return result;
+		}
 		std::optional<ResolvedType> payload;
 		if (hint && hint->nullable()) {
 			payload = hint->element();

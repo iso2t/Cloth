@@ -408,6 +408,7 @@ namespace cloth::semantic {
 			if (work.key.operatorWidth && isTemplate(sym_declaration)) widthTemplate(sym_declaration, work.key.operatorWidth);
 			gi_instance.signature = work.key.operatorWidth ? widthSignature(sym_declaration, m_arguments, work.key.operatorWidth) :
 			                                                 specialize(declarations.at(&sym_declaration), m_arguments);
+			gi_instance.signature.requiredHeapParameters.clear();
 			useDeclaredBounds(sym_declaration, m_arguments);
 			for (const ResultTypes *v_types : { &gi_instance.signature.parameters, &gi_instance.signature.returns, &gi_instance.signature.parents }) {
 				for (const ResolvedType &rt_type : *v_types) useType(rt_type, sym_declaration, work.where);

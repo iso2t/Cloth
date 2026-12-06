@@ -31,6 +31,7 @@ namespace cloth::semantic {
 		ArgumentPlacement placement;
 		ResultTypes       parameters;
 		Substitutions     substitutions;
+		const Token      *consumedOwner         = nullptr;
 		CallRank          rank                  = CallRank::Exact;
 		bool              convertsIntegerToBool = false;
 		bool              resultUsesDefault     = false;

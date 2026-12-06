@@ -45,6 +45,7 @@ namespace cloth::semantic {
 		constexpr IntrinsicSite FLOAT{ .path = NUMERIC_MODULE, .owner = "Float", .family = PrimitiveFamily::Float };
 		constexpr IntrinsicSite NUMERIC{ .path = NUMERIC_MODULE, .owner = {} };
 		constexpr IntrinsicSite MATH{ .path = "Math.co", .owner = {} };
+		constexpr IntrinsicSite MEMORY{ .path = "Memory.co", .owner = {} };
 		constexpr IntrinsicSite CHARACTER{ .path = PRIMITIVE_MODULE, .owner = "Char", .family = PrimitiveFamily::Char };
 		constexpr IntrinsicSite STRING{ .path = PRIMITIVE_MODULE, .owner = "String", .family = PrimitiveFamily::String };
 		constexpr IntrinsicSite TEXT{ .path = PRIMITIVE_MODULE, .owner = {} };
@@ -56,6 +57,8 @@ namespace cloth::semantic {
 		};
 
 		constexpr IntrinsicSpec INTRINSICS[] = {
+			{ .id = "memory.move", .operation = LibraryIntrinsic::MemoryMove, .site = MEMORY },
+			{ .id = "memory.free", .operation = LibraryIntrinsic::MemoryFree, .site = MEMORY },
 			{ .id = "console.write", .operation = LibraryIntrinsic::ConsoleWrite, .site = CONSOLE },
 			{ .id = "console.write_error", .operation = LibraryIntrinsic::ConsoleWriteError, .site = CONSOLE },
 			{ .id = "console.read_line", .operation = LibraryIntrinsic::ConsoleReadLine, .site = CONSOLE },
@@ -226,7 +229,8 @@ namespace cloth::semantic {
 			if (is_site.family && (optional || typeParameters(sym)))
 				invalidIntrinsic(ib_body, "requires a primitive member with required parameters and no method type parameters");
 			if ((cd_owner && (!cd_owner->finalKeyword || (cd_owner->typeParameters && !is_site.ownership))) ||
-			    (md_method && (md_method->virtualPrefix || md_method->overridePrefix)) || (!cd_owner && typeParameters(sym)) || optional)
+			    (md_method && (md_method->virtualPrefix || md_method->overridePrefix)) ||
+			    (!cd_owner && typeParameters(sym) && !consumesHeapOwner(is_spec->operation)) || optional)
 				invalidIntrinsic(ib_body,
 				                 std::format("requires a concrete function or ordinary method on a {} class with required parameters", toString(KFinal)));
 			const IntrinsicBinding *&ib_first = m_registered[is_spec->operation];
@@ -245,6 +249,18 @@ namespace cloth::semantic {
 		const auto            &ib_body      = std::get<IntrinsicBody>(callable(symbol)->executableBody()->value);
 		ResultTypes            v_parameters, v_results;
 		switch (operation) {
+			case LibraryIntrinsic::MemoryMove:
+			case LibraryIntrinsic::MemoryFree: {
+				const auto *parameters = typeParameters(symbol);
+				const bool  move       = operation == LibraryIntrinsic::MemoryMove;
+				if (symbol.visibility != Visibility::Public || !parameters || parameters->parameters.size() != 1 ||
+				    !parameters->parameters.front().bounds.empty() || parameters->parameters.front().defaultType || di_signature.parameters.size() != 1 ||
+				    di_signature.parameters.front().parameter != &parameters->parameters.front() || !di_signature.parameters.front().suffixes.empty() ||
+				    (move ? di_signature.returns != di_signature.parameters : !di_signature.returns.empty()))
+					invalidIntrinsic(ib_body, std::format("requires a public function with one unconstrained type parameter T and signature (T) -> {}",
+					                                      move ? "T" : toString(KVoid)));
+				return;
+			}
 			case LibraryIntrinsic::CharCodePoint:
 				v_results = { ResolvedType(KInteger) };
 				break;
@@ -404,6 +420,9 @@ namespace cloth::semantic {
 			                           { { .span = tp_parameters->getSpan(), .text = "entry-point type parameters" } });
 		const CallableSignature &cs_main = *callable(sym_main);
 		const DeclarationInfo   &di_main = declarations.at(&sym_main);
+		if (!di_main.requiredHeapParameters.empty())
+			fail(Code::InvalidHeapOwnership, sym_main.name.getSpan(), "The process entry point receives its arguments by value",
+			     di_main.requiredHeapParameters.begin()->second);
 		if (di_main.returns.size() > 1) invalidMainReturn(cs_main);
 		ResolvedType rt_args(KString);
 		rt_args.suffixes.emplace_back(ArraySuffix{});

@@ -59,6 +59,7 @@ namespace cloth::semantic {
 		bool                                mutableBinding;
 		bool                                deferred       = false;
 		bool                                constrained    = false;
+		const Token                        *heapAllocation = nullptr;
 		StorageRegion                       storageRegion  = {};
 		std::vector<StorageRegion>          pointerRegions = {};
 		BorrowTarget                        alias          = {};
@@ -67,8 +68,13 @@ namespace cloth::semantic {
 		// A deferred read inside a loop also accounts for writes in unreachable source in the deferred body.
 		std::shared_ptr<const WriteEffects> presenceWrites = {};
 
+		// Moves preserve the storage and its flow facts through all owning names.
+		[[nodiscard]] const Token *valueRoot () const {
+			return heapAllocation ? heapAllocation : name;
+		}
+
 		[[nodiscard]] const Token *storageRoot () const {
-			return alias.slot ? alias.slot : name;
+			return alias.slot ? alias.slot : valueRoot();
 		}
 	};
 

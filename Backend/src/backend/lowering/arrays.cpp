@@ -143,8 +143,8 @@ namespace backend::detail {
 		if (growable::ownsBuffer(rt_operand)) {
 			if (!evaluated) evaluated = lowerExpression(operand);
 			const LoweredValue *lv_local = captured ? nullptr : namedLocal(operand);
-			// A mutable receiver can be resized or replaced while its captured elements are still in use.
-			if (needCells && use == AddressUse::ReadOnly && (!lv_local || lv_local->storage == ValueStorage::MutableSlot)) {
+			// Later operands can replace the buffer or end the lifetime of its heap owner.
+			if (needCells && use == AddressUse::ReadOnly && (!lv_local || lv_local->storage == ValueStorage::MutableSlot || lv_local->owner.guarded())) {
 				const LLVMValueRef ir_copy = ownArray(rt_operand, evaluated, ArrayLifetimes::Kind::Temporary);
 				evaluated                  = LLVMBuildLoad2(ir_builder, LLVMTypeOf(evaluated), ir_copy, "");
 			}

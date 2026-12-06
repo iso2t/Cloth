@@ -321,7 +321,7 @@ namespace cloth::semantic {
 		if (facts.empty()) return;
 		for (const std::map<std::string, Binding> &m_locals : scopes)
 			for (const auto &val : m_locals | std::views::values)
-				if (val.mutableBinding) facts.erase({ .root = val.name, .path = {}, .fact = PlaceFact::RepresentedType });
+				if (val.mutableBinding) facts.erase({ .root = val.valueRoot(), .path = {}, .fact = PlaceFact::RepresentedType });
 	}
 
 	void BodyChecker::applyWrites (const Binding &binding) {

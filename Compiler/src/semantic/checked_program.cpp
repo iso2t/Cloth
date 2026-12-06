@@ -45,7 +45,11 @@
 
 namespace cloth {
 
-	const AddressableStorage *ExpressionInfo::referenceStorage (const ResolvedType &target, bool writable) const {
+	bool ExpressionInfo::suppliesHeapCell (const Expression &expression) const {
+		return (consumedOwner && !types.empty()) || dynamic_cast<const HeapAllocationExpression *>(&expression);
+	}
+
+	const AddressableStorage *ExpressionInfo::referenceStorage (const ResolvedType &target, const bool writable) const {
 		if (!storage || (writable && !storage->writable) || resultKind() != ResultKind::Single || storage->type != target) return nullptr;
 		return &*storage;
 	}
@@ -233,6 +237,9 @@ namespace cloth::semantic {
 		checkFormatterDefaults();
 		checkInstantiatedBounds();
 		publishDispatch();
+		checkHeapCalls(program);
+		for (const auto &[key, instance] : program.instances) checkHeapCalls(instance.body);
+		for (const auto &[host, facts] : program.attachmentBodies) checkHeapCalls(facts);
 		checkLifetimes();
 		program.entryPoint = entryPoint();
 	}
@@ -243,6 +250,11 @@ namespace cloth::semantic {
 		for (const Symbol *sym : v_order) checkParameterNames(*sym);
 		for (const Symbol *sym : v_order) {
 			resolveDeclaration(*sym);
+			if (sym->kind == SymbolKind::Function) {
+				const FunctionBody *body = callable(*sym)->executableBody();
+				declarations.at(sym).acceptsHeapArguments =
+				    body && (std::holds_alternative<BlockBody>(body->value) || std::holds_alternative<ExpressionBody>(body->value));
+			}
 			if (const std::optional<LibraryIntrinsic> op = declarations.at(sym).intrinsic) checkIntrinsicSignature(*sym, *op);
 		}
 		checkDeclarations();

@@ -65,6 +65,36 @@ namespace backend::detail {
 		return convertValue(ir_value, ei_source.types.front(), destination, expression);
 	}
 
+	LLVMValueRef FunctionLowering::constrainBox (LLVMValueRef boxed, const cloth::Token *binding, const cloth::ResolvedType &primitive,
+	                                             const cloth::ResolvedType &destination) {
+		if (!binding || !mf_functions.program.numberConstraintState) return boxed;
+		const auto *local  = findLocal(binding);
+		const auto  bounds = local && !local->borrow && local->constraint ? local->constraint : bindingBounds(*binding, primitive);
+		if (!bounds) return boxed;
+		const auto before = LLVMGetInsertBlock(ir_builder);
+		const auto merge  = LLVMIsConstant(bounds) ? nullptr : appendBlock("number.boxed");
+		if (merge) {
+			const auto active = appendBlock("number.constrained");
+			LLVMBuildCondBr(ir_builder, LLVMBuildIsNotNull(ir_builder, bounds, ""), active, merge);
+			LLVMPositionBuilderAtEnd(ir_builder, active);
+		}
+		const auto rangeType = RangeValue::type(mf_functions.valueTypes.localType(primitive));
+		const auto range     = RangeValue::unpack(ir_builder, LLVMBuildLoad2(ir_builder, rangeType, bounds, ""));
+		const auto boxBound  = [&] (LLVMValueRef endpoint) { return mf_functions.objects.boxNumber(ir_builder, primitive, destination, endpoint, nullptr); };
+		const auto constrained =
+		    objectCall(ir_builder, mf_functions.module, ObjectOperation::NumberConstrain,
+		               { boxed, mf_functions.dispatch.stateTag(*mf_functions.program.numberConstraintState), boxBound(range.start), boxBound(range.end),
+		                 LLVMBuildZExt(ir_builder, range.inclusive, LLVMInt8TypeInContext(LLVMGetModuleContext(mf_functions.module)), "") });
+		if (!merge) return constrained;
+		LLVMBasicBlockRef blocks[] = { before, LLVMGetInsertBlock(ir_builder) };
+		LLVMValueRef      values[] = { boxed, constrained };
+		LLVMBuildBr(ir_builder, merge);
+		LLVMPositionBuilderAtEnd(ir_builder, merge);
+		const auto result = LLVMBuildPhi(ir_builder, LLVMTypeOf(boxed), "");
+		LLVMAddIncoming(result, values, blocks, 2);
+		return result;
+	}
+
 	LLVMValueRef FunctionLowering::convertValue (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::ResolvedType &destination,
 	                                             const cloth::Expression &at, const cloth::ExpressionInfo *cast) {
 		if (source == destination) return value;
@@ -79,19 +109,7 @@ namespace backend::detail {
 				const LLVMValueRef payload    = present ? nullable::payload(ir_builder, value) : value;
 				LLVMValueRef       boxed      = mf_functions.objects.boxNumber(ir_builder, primitive, destinationPayload, payload, present);
 				const auto         sourceInfo = bf_body.expressions.find(&at);
-				if (mf_functions.program.numberConstraintState && sourceInfo != bf_body.expressions.end()) {
-					const auto bounds = bf_body.bindingConstraints.find(sourceInfo->second.binding);
-					if (bounds != bf_body.bindingConstraints.end()) {
-						const auto boxBound = [&] (const cloth::NumericConstant &bound) {
-							return mf_functions.objects.boxNumber(ir_builder, primitive, destinationPayload, scalarConstant(LLVMTypeOf(payload), bound),
-							                                      nullptr);
-						};
-						const auto &range = bounds->second;
-						boxed             = objectCall(ir_builder, mf_functions.module, ObjectOperation::NumberConstrain,
-						                               { boxed, mf_functions.dispatch.stateTag(*mf_functions.program.numberConstraintState), boxBound(range.lower),
-						                                 boxBound(range.upper), bl_builtins.number(8, range.upperInclusive) });
-					}
-				}
+				if (sourceInfo != bf_body.expressions.end()) boxed = constrainBox(boxed, sourceInfo->second.binding, primitive, destinationPayload);
 				return destination.nullable() ? nullable::pack(ir_builder, boxed, present) : boxed;
 			}
 		}
@@ -158,6 +176,7 @@ namespace backend::detail {
 	}
 
 	LLVMValueRef FunctionLowering::lowerExpression (const cloth::Expression &expression) {
+		if (const auto *heap = dynamic_cast<const cloth::HeapAllocationExpression *>(&expression)) return lowerExpression(*heap->initializer);
 		const cloth::ExpressionFacts &ef_expressions = bf_body.expressions;
 		const cloth::ExpressionInfo  &ei_value       = ef_expressions.at(&expression);
 		const cloth::ResolvedType    *rt_result      = ei_value.resultKind() == cloth::ResultKind::Single ? &ei_value.types.front() : nullptr;
@@ -244,8 +263,13 @@ namespace backend::detail {
 				const LLVMValueRef self = lowerExpression(*test->operand);
 				if (!self) return nullptr;
 				const auto &source = ef_expressions.at(test->operand.get()).types.front();
-				if (ei_value.symbol == mf_functions.program.numberConstraintState && (source.integer() || source.floating()))
-					return bl_builtins.number(8, bf_body.bindingConstraints.contains(ef_expressions.at(test->operand.get()).binding));
+				if (ei_value.symbol == mf_functions.program.numberConstraintState && (source.integer() || source.floating())) {
+					const auto *binding = ef_expressions.at(test->operand.get()).binding;
+					if (const auto *slot = findLocal(binding); slot && !slot->borrow && slot->constraint)
+						return LLVMBuildZExt(ir_builder, LLVMBuildIsNotNull(ir_builder, slot->constraint, ""),
+						                     LLVMInt8TypeInContext(LLVMGetModuleContext(mf_functions.module)), "");
+					return bl_builtins.number(8, bf_body.bindingConstraints.contains(binding));
+				}
 				return objectCall(ir_builder, mf_functions.module, ObjectOperation::HasState,
 				                  { handleOrZero(self, source), mf_functions.dispatch.stateTag(*ei_value.symbol),
 				                    bl_builtins.number(8, bf_body.isDirectReceiver(*test->operand)) });

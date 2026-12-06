@@ -245,9 +245,9 @@ namespace cloth {
 		}
 
 		TEST (LexerKeywords, JoinsKeywordSpellingsInSourceOrder) {
-			EXPECT_TRUE(toStringmulti({}).empty());
-			EXPECT_EQ(toStringmulti({ KPublic }), "pub");
-			EXPECT_EQ(toStringmulti({ KPublic, KFinal, KTypeDef }), "pub final typedef");
+			EXPECT_TRUE(toStringMulti({}).empty());
+			EXPECT_EQ(toStringMulti({ KPublic }), "pub");
+			EXPECT_EQ(toStringMulti({ KPublic, KFinal, KTypeDef }), "pub final typedef");
 		}
 
 		TEST (LexerKeywords, ContextualWordsRemainIdentifiers) {

@@ -18,9 +18,8 @@
 namespace cloth {
 
 	Token::Token (std::string lexeme, TokenType type, TokenSpan span) : t_span(std::move(span)), t_type(type), s_lexeme(std::move(lexeme)) {
-		if (type == TokenType::Identifier && std::ranges::any_of(s_lexeme, [] (unsigned char byte) { return byte >= 0x80; })) {
-			std::string s_key = normalizeIdentifier(s_lexeme);
-			if (s_key != s_lexeme) p_normalizedName = std::make_shared<const std::string>(std::move(s_key));
+		if (type == TokenType::Identifier && std::ranges::any_of(s_lexeme, [] (const unsigned char byte) { return byte >= 0x80; })) {
+			if (std::string s_key = normalizeIdentifier(s_lexeme); s_key != s_lexeme) p_normalizedName = std::make_shared<const std::string>(std::move(s_key));
 		}
 	}
 
@@ -170,7 +169,7 @@ namespace cloth {
 		return "";
 	}
 
-	std::string toStringmulti (const std::vector<Keyword> &keywords) {
+	std::string toStringMulti (const std::vector<Keyword> &keywords) {
 		if (keywords.empty()) {
 			return {};
 		}
@@ -192,7 +191,7 @@ namespace cloth {
 		return s_result;
 	}
 
-	bool isReserved (Keyword keyword) {
+	bool isReserved (const Keyword keyword) {
 		return keyword != KRange && keyword != KAuto && keyword != KIntrinsic && keyword != KError;
 	}
 
@@ -208,7 +207,7 @@ namespace cloth {
 			{ OPlusEqual, OPlus }, { OMinusEqual, OMinus }, { OMulEqual, OMul }, { ODivEqual, ODiv }, { OModEqual, OMod },
 		};
 
-		OperatorInfo operatorInfo (Operator op) {
+		OperatorInfo operatorInfo (const Operator op) {
 			switch (op) {
 				case OPlus:
 					return { .spelling = "+", .name = "PLUS" };
@@ -361,11 +360,11 @@ namespace cloth {
 		return operatorInfo(op).tokenized;
 	}
 
-	bool isNumericPrefix (Operator op) {
+	bool isNumericPrefix (const Operator op) {
 		return op == OPlus || op == OMinus || op == OTilde;
 	}
 
-	bool isNumericBinary (Operator op) {
+	bool isNumericBinary (const Operator op) {
 		return op == OPlus || op == OMinus || op == OMul || op == ODiv || op == OMod || op == OMulMul || op == OAmpersand;
 	}
 
@@ -374,24 +373,24 @@ namespace cloth {
 		       std::ranges::any_of(COMPOUND_ASSIGNMENTS, [op] (const std::pair<Operator, Operator> &assignment) { return assignment.first == op; });
 	}
 
-	bool isEquality (Operator op) {
+	bool isEquality (const Operator op) {
 		return op == OEqual || op == ONotEqual || op == OIdentity;
 	}
 
-	bool isComparison (Operator op) {
+	bool isComparison (const Operator op) {
 		return isEquality(op) || op == OLess || op == OGreater || op == OLessEqual || op == OGreaterEqual;
 	}
 
-	Operator compoundAssignmentBase (std::string_view spelling) {
-		for (const std::pair<Operator, Operator> &oo_assignment : COMPOUND_ASSIGNMENTS) {
-			if (spelling == toString(oo_assignment.first)) {
-				return oo_assignment.second;
+	Operator compoundAssignmentBase (const std::string_view spelling) {
+		for (const auto &[op1, op2] : COMPOUND_ASSIGNMENTS) {
+			if (spelling == toString(op1)) {
+				return op2;
 			}
 		}
 		throw std::logic_error("Not a compound assignment: " + std::string(spelling));
 	}
 
-	std::string_view operatorName (Operator op) {
+	std::string_view operatorName (const Operator op) {
 		return operatorInfo(op).name;
 	}
 

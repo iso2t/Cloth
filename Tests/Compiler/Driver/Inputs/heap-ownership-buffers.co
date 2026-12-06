@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Console : checkpoint;
+using Memory : move, free;
+
+typedef<struct> Buffer { pub int[] values; }
+
+fn<int> first() {
+    Buffer source = new({[42, 7]});
+    Buffer copy := source;
+    checkpoint("2");
+    Buffer owner := move(source);
+    checkpoint("2");
+    free(owner);
+    checkpoint("1");
+    if (copy.values::size != 2) return 1;
+    return copy.values[0];
+}
+
+fn<Buffer> updated(Buffer value, Buffer copy) {
+    value.values[0] += 1;
+    copy.values[0] = 0;
+    return value;
+}
+
+fn<int> transfer() {
+    Buffer source = new({[41]});
+    Buffer result := updated(copy = source, value = move(source));
+    return result.values[0];
+}
+
+pub fn<int> main() {
+    int saved := first();
+    if (transfer() != 42) return 1;
+    checkpoint("0");
+    return saved;
+}

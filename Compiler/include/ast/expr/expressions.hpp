@@ -84,6 +84,17 @@ namespace cloth {
 		}
 	};
 
+	struct HeapAllocationExpression : Expression {
+		ExpressionPtr initializer;
+		TokenSpan     span;
+
+		HeapAllocationExpression (ExpressionPtr initializer, TokenSpan span);
+
+		[[nodiscard]] TokenSpan getSpan () const override {
+			return span;
+		}
+	};
+
 	struct ResultListExpression : Expression {
 		std::vector<ExpressionPtr> values;
 		TokenSpan                  span;

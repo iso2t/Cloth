@@ -53,14 +53,16 @@ namespace backend::detail {
 		return LLVMBuildLoad2(ir_builder, result, slot, "");
 	}
 
-	void BuiltinLowering::guard (LLVMValueRef failure, const char *message) {
+	void BuiltinLowering::guard (LLVMValueRef failure, const char *message, LLVMValueRef reporter) {
 		const LLVMContextRef    context  = LLVMGetModuleContext(mod_module);
 		const LLVMValueRef      function = LLVMGetBasicBlockParent(LLVMGetInsertBlock(ir_builder));
 		const LLVMBasicBlockRef error    = LLVMAppendBasicBlockInContext(context, function, "invalid");
 		const LLVMBasicBlockRef valid    = LLVMAppendBasicBlockInContext(context, function, "valid");
 		LLVMBuildCondBr(ir_builder, failure, error, valid);
 		LLVMPositionBuilderAtEnd(ir_builder, error);
-		call("cloth_rt_error", LLVMVoidTypeInContext(context), { LLVMBuildGlobalStringPtr(ir_builder, message, "") });
+		const LLVMValueRef errorFunction = declareRuntimeError(mod_module);
+		LLVMValueRef       text          = LLVMBuildGlobalStringPtr(ir_builder, message, "");
+		LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(errorFunction), reporter ? reporter : errorFunction, &text, 1, "");
 		LLVMBuildUnreachable(ir_builder);
 		LLVMPositionBuilderAtEnd(ir_builder, valid);
 	}

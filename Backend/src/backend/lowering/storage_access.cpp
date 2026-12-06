@@ -41,10 +41,11 @@ namespace backend::detail {
 		namespace growable = growable_array;
 		namespace rows     = rectangular_array;
 
-		bool permitsSlot (const ValueStorage storage, const AddressUse use) {
-			if (use == AddressUse::ReadOnly) return storage == ValueStorage::ReadOnlySlot;
-			if (use == AddressUse::Write || use == AddressUse::Borrow) return storage == ValueStorage::MutableSlot;
-			return storage != ValueStorage::Direct;
+		bool permitsSlot (const LoweredValue &slot, const AddressUse use) {
+			// A read-only heap owner's scope can end while a later operand is being evaluated.
+			if (use == AddressUse::ReadOnly) return slot.storage == ValueStorage::ReadOnlySlot && !slot.owner.guarded();
+			if (use == AddressUse::Write || use == AddressUse::Borrow) return slot.storage == ValueStorage::MutableSlot;
+			return slot.storage != ValueStorage::Direct;
 		}
 
 		bool isStorageBorrow (AddressUse use) {
@@ -107,7 +108,7 @@ namespace backend::detail {
 			return ArrayAddress{ .operand = operand, .owner = field.owner };
 		}
 		if (const LoweredValue *local = namedLocal(array)) {
-			if (!permitsSlot(local->storage, use)) return std::nullopt;
+			if (!permitsSlot(*local, use)) return std::nullopt;
 			LLVMValueRef operand = local->operand;
 			if (local->type.nullable() && !info.types.front().nullable()) {
 				const LLVMTypeRef payload = mf_functions.valueTypes.slotType(local->type.element());
@@ -293,7 +294,7 @@ namespace backend::detail {
 		if (const LoweredValue *lv_root = rootField ? &rootField->value : namedLocal(*e_root)) {
 			object = lv_root->owner;
 			if (object.guarded()) checkOwner(object);
-			if (addressUse && !permitsSlot(lv_root->storage, *addressUse)) return std::nullopt;
+			if (addressUse && !permitsSlot(*lv_root, *addressUse)) return std::nullopt;
 			vs_storage = lv_root->storage;
 			ir_operand = lv_root->operand;
 			b_nullable = lv_root->type.nullable();

@@ -4,7 +4,6 @@
 
 #include <memory>
 #include <optional>
-#include <ostream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -189,7 +188,7 @@ namespace cloth {
 	};
 
 	std::string_view        toString (Keyword keyword);
-	std::string             toStringmulti (const std::vector<Keyword> &keywords);
+	std::string             toStringMulti (const std::vector<Keyword> &keywords);
 	bool                    isReserved (Keyword keyword);
 	std::string_view        toString (Operator op);
 	char                    toChar (std::string_view string);

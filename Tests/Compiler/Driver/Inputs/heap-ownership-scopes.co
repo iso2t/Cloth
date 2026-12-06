@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Console : checkpoint;
+using Memory : move, free;
+
+fn<int> initialize(bool early) {
+    int evaluations = 0;
+    int x = new(if (early) { return 7; } else { evaluations++; 42; });
+    checkpoint("allocated");
+    int y = move(x);
+    checkpoint("moved");
+    if (evaluations != 1) return 1;
+    return y;
+}
+
+fn<int> earlyReturn(bool early) {
+    int x = new(42);
+    if (early) {
+        int y = move(x);
+        return y;
+    }
+    return x;
+}
+
+fn<int> optionalFree(bool early) {
+    int x = new(42);
+    int owner := move(x);
+    int saved := owner;
+    if (early) {
+        free(owner);
+        checkpoint("freed");
+        return saved;
+    }
+    checkpoint("still owned");
+    return owner;
+}
+
+pub fn<int> main() {
+    checkpoint("start");
+    if (initialize(true) != 7) return 1;
+    checkpoint("abandoned initializer");
+    if (initialize(false) != 42) return 2;
+    checkpoint("returned");
+    if (earlyReturn(true) != 42 || earlyReturn(false) != 42) return 3;
+    checkpoint("branch returns");
+    for (int i <- 0..3) {
+        checkpoint("iteration");
+        int x = new(i);
+        int y = move(x);
+        if (y == 0) continue;
+        break;
+    }
+    checkpoint("after break");
+    if (optionalFree(false) != 42) return 4;
+    checkpoint("after automatic cleanup");
+    if (optionalFree(true) != 42) return 5;
+    checkpoint("after early cleanup");
+    return 42;
+}

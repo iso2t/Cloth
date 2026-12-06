@@ -107,6 +107,7 @@ namespace cloth::semantic {
 		ReceiverPhase                               rp_receiverPhase  = ReceiverPhase::Ready;
 		const ParameterDeclaration                 *pd_default        = nullptr;
 		const Token                                *t_deferredBinding = nullptr;
+		const Expression                           *heapDestination   = nullptr;
 		Analyzer                                   &analyzer;
 		const Symbol                               &context;
 		BodyFacts                                  &bf_facts;

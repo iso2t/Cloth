@@ -11,6 +11,14 @@
 # RUN: %cc "%t.dir/callback.o" "%t.dir/lib.o" -o "%t.dir/callback.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.dir/callback.exe"
 
+# An ordinary client can link a scalar provider with a mutable parameter on its own.
+# RUN: echo "pub fn<int> increment(int value) { value += 1; return value; }" > "%t.dir/increment.co"
+# RUN: echo "using Counter : increment; pub fn<int> main() = increment(41);" > "%t.dir/copied.co"
+# RUN: %cloth --kind library --module-name Counter --src "%t.dir/increment.co" --emit-object "%t.dir/increment.o"
+# RUN: %cloth --kind executable --extern "Counter=%t.dir/increment.co" --src "%t.dir/copied.co" --emit-object "%t.dir/copied.o"
+# RUN: %cc "%t.dir/copied.o" "%t.dir/increment.o" -o "%t.dir/copied.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.dir/copied.exe"
+
 # RUN: %llvm_readobj --symbols "%t.dir/lib.o" > "%t.lib.txt"
 # RUN: %filecheck "%s" --check-prefixes=HELPER,HELPER-%host_os --input-file "%t.lib.txt"
 # RUN: %filecheck "%s" --check-prefixes=EXPORT,EXPORT-%host_os --input-file "%t.lib.txt"

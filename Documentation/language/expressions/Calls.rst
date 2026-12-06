@@ -42,6 +42,44 @@ Write ``final int value`` to prevent reassignment of that parameter.
 For a type parameter or an explicit type argument, see `Generic types
 and functions <../types/Generics.rst>`_.
 
+Passing heap ownership
+----------------------
+
+A value parameter can receive a copy, a newly allocated cell, or the
+caller's existing heap cell. The argument selects the behavior.
+
+.. code-block:: text
+
+   using Memory : move;
+
+   fn<int> finish(int value) {
+       value += 1;
+       return value;
+   }
+
+   pub fn<int> main() {
+       int x = new(41);
+       if (finish(x) != 42 || x != 41) return 1;
+       if (finish(new(41)) != 42) return 2;
+       return finish(move(x));
+   }
+
+This program returns 42. The first call increments a copy. The second
+allocates a fresh integer. The third gives ``finish`` the original cell
+and consumes ``x``. The callee writes to that cell, copies the return
+value, and releases the cell on return. An earlier reference can observe
+the write while the cell is live. A moved cell keeps its declared payload
+type and numeric bounds.
+
+If the function calls the standard ``free(value)`` or ``move(value)``,
+every call must supply that parameter with ``new(...)`` or ``move(...)``.
+A plain argument produces ``C3148`` at the call and points to the
+consuming operation inside the function. Call such a function directly
+by name. Arguments evaluate in written order. If a later argument
+returns or jumps out of the call, Cloth releases each pending cell.
+See the `separately compiled call examples
+<../../../Tests/Compiler/Driver/Inputs/heap-ownership-calls.co>`_.
+
 Reference parameters
 --------------------
 

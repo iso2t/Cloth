@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <format>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -66,7 +67,16 @@ namespace cloth::semantic {
 				b_continues &= result->fallsThrough;
 				continue;
 			}
+			const bool           acceptsCell = analyzer.declarations.at(match.candidate->symbol).acceptsHeapArguments && !rt_parameter.borrowDepth();
+			const auto          *outer       = std::exchange(bc_operand.heapDestination, acceptsCell ? &e_argument : nullptr);
 			const ExpressionInfo actual = bc_operand.checkArgument(e_argument, rt_parameter, contextual, match.parameterForArgument(st_source).isMutable());
+			bc_operand.heapDestination       = outer;
+			if (actual.consumedOwner && actual.fallsThrough) {
+				if (actual.types.front() != rt_parameter)
+					fail(Code::InvalidHeapOwnership, e_argument.getSpan(), "Moving storage requires the same source and destination type",
+					     actual.consumedOwner);
+				if (record && bc_operand.storageBinding(actual.consumedOwner)->constrained) analyzer.program.borrowsConstrainedLocals = true;
+			}
 			if (borrows) (*borrows)[st_source] = argumentBorrow(actual, rt_parameter);
 			b_continues &= actual.fallsThrough;
 		}
@@ -78,7 +88,7 @@ namespace cloth::semantic {
 	                                    const Expression *storedReceiver, const ResultTypes *expected) {
 		const ReceiverProofs v_proofs = receiverProofs(arguments.empty() ? nullptr : storedReceiver);
 		ExpressionInfo       ei_call  = bindCall(name, span, arguments, group, typeArguments, knownArguments, v_proofs, expected);
-		if (ei_call.fallsThrough) {
+		if (ei_call.fallsThrough && !ei_call.consumedOwner) {
 			const auto &parameters = analyzer.declarations.at(ei_call.argumentContract).parameters;
 			const bool  mayReachObjects =
 			    ei_call.argumentContract->kind != SymbolKind::Function ||
@@ -108,6 +118,20 @@ namespace cloth::semantic {
 		const Candidate &candidate = *best.candidate;
 		const Symbol    &contract  = *candidate.symbol;
 		const Symbol    &target    = best.target();
+		if (best.consumedOwner && best.parameters.front() != *storageBinding(best.consumedOwner)->type)
+			fail(Code::InvalidHeapOwnership, span, std::format("{} requires the declared payload type of its owner", name.getLexeme()), best.consumedOwner);
+		if (best.consumedOwner && di_signature.acceptsHeapArguments) {
+			const auto &parameters = callable(context)->parameters;
+			const auto  parameter  = std::ranges::find_if(parameters, [&] (const ParameterDeclaration &p) { return &p.name == best.consumedOwner; });
+			if (parameter != parameters.end()) {
+				if (pd_default) fail(Code::InvalidParameterDefault, span, "A default can only read an earlier parameter", &parameter->name);
+				if (record) {
+					di_signature.requiredHeapParameters.try_emplace(parameter - parameters.begin(), &name);
+					bf_facts.heapOwners.emplace(&parameter->name, &parameter->name);
+					if (bf_facts.referencedLocals.contains(&parameter->name)) analyzer.program.borrowsObjectFields = true;
+				}
+			}
+		}
 		if (contract.visibility == Visibility::Private && asInterface(analyzer.declarations.at(&contract).owner) && !callable(contract)->executableBody()) {
 			fail(Code::MissingInterfaceImplementation, span, "Private interface method '" + name.getLexeme() + "' has no body", &contract.name);
 		}
@@ -160,7 +184,7 @@ namespace cloth::semantic {
 		}
 		remember(name, target.name);
 		const GenericInstance *gi_contract = nullptr, *gi_target = nullptr;
-		if (record) {
+		if (record && !best.consumedOwner) {
 			const ResolvedType *rt_host = candidate.dispatch && candidate.dispatch->kind == DispatchKind::State ? &candidate.dispatch->contract.owner : nullptr;
 			const TokenSpan     ts_use  = typeArguments ? typeArguments->getSpan() : span;
 			gi_target = gi_contract = analyzer.useCallable(contract, best.substitutions, context, ts_use, rt_host, candidate.operatorWidth);
@@ -179,6 +203,7 @@ namespace cloth::semantic {
 		return { .types                 = std::move(results),
 			     .symbol                = &target,
 			     .binding               = nullptr,
+			     .consumedOwner         = best.consumedOwner,
 			     .argumentContract      = &contract,
 			     .resultUsesTypeDefault = best.resultUsesDefault,
 			     .parameterForArgument  = std::move(best.placement.destinations),
@@ -190,5 +215,36 @@ namespace cloth::semantic {
 			     .dispatch              = candidate.dispatch,
 			     .borrow                = std::move(resultBorrow),
 			     .storage               = std::move(storage) };
+	}
+
+	// Bodies and generic instances can be checked after their callers. Validate the resolved calls once their contracts are complete.
+	void Analyzer::checkHeapCalls (const BodyFacts &facts) const {
+		for (const auto &[node, info] : facts.expressions) {
+			if (!info.symbol || info.symbol->kind != SymbolKind::Function) continue;
+			const auto &signature = info.instance ? info.instance->signature : declarations.at(info.symbol);
+			if (signature.requiredHeapParameters.empty()) continue;
+			const auto *call = dynamic_cast<const CallExpression *>(node);
+			if (!call) {
+				if (dynamic_cast<const NameExpression *>(node))
+					fail(Code::InvalidHeapOwnership, node->getSpan(), "Call a function that consumes a heap parameter directly",
+					     signature.requiredHeapParameters.begin()->second);
+				continue;
+			}
+			for (const auto &[index, use] : signature.requiredHeapParameters) {
+				const auto        source   = std::ranges::find(info.parameterForArgument, index);
+				const Expression *argument = source == info.parameterForArgument.end() ?
+				                                 nullptr :
+				                                 call->suppliedArguments.at(source - info.parameterForArgument.begin()).expression.get();
+				if (argument) {
+					const auto &actual = facts.expressions.at(argument);
+					if (!actual.fallsThrough || actual.suppliesHeapCell(*argument)) continue;
+				}
+				const Token &parameter = callable(*info.symbol)->parameters[index].name;
+				throw cde::ClothDiagnostic(Code::InvalidHeapOwnership,
+				                           std::format("Parameter '{}' of '{}' requires a heap owner", parameter.getLexeme(), call->name.getLexeme()),
+				                           { { .span = argument ? argument->getSpan() : call->getSpan(), .text = "supply new(value) or move(owner) here" },
+				                             { .span = use->getSpan(), .text = "parameter consumed here" } });
+			}
+		}
 	}
 }

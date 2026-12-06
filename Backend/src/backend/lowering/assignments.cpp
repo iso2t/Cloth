@@ -3,15 +3,18 @@
 // See Documentation/compiler/internals/Backend.rst
 
 #include <backend/array_lifetimes.hpp>
+#include <backend/class_objects.hpp>
 #include <backend/function_abi.hpp>
 #include <backend/growable_array.hpp>
 #include <backend/lowering/function_lowering.hpp>
 #include <backend/nullable_value.hpp>
 #include <backend/range_value.hpp>
 #include <backend/rectangular_array.hpp>
+#include <backend/runtime.hpp>
 #include <backend/scalar_lowering.hpp>
 #include <backend/value_types.hpp>
 
+#include <cloth/object.h>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -26,6 +29,7 @@
 #include <ast/type/type_reference.hpp>
 #include <diagnostics.hpp>
 #include <llvm-c/Core.h>
+#include <llvm-c/Target.h>
 #include <llvm-c/Types.h>
 #include <semantic/checked_program.hpp>
 #include <token/token.hpp>
@@ -44,6 +48,18 @@ namespace backend::detail {
 		}
 	}
 
+	LLVMValueRef FunctionLowering::bindingBounds (const cloth::Token &name, const cloth::ResolvedType &type) const {
+		const auto constraint = bf_body.bindingConstraints.find(&name);
+		if (constraint == bf_body.bindingConstraints.end()) return nullptr;
+		const LLVMValueRef range  = constraintRange(constraint->second, mf_functions.valueTypes.localType(type)).pack(ir_builder);
+		const LLVMValueRef bounds = LLVMAddGlobal(mf_functions.module, LLVMTypeOf(range), "cloth.binding.range");
+		LLVMSetInitializer(bounds, range);
+		LLVMSetLinkage(bounds, LLVMPrivateLinkage);
+		LLVMSetGlobalConstant(bounds, true);
+		LLVMSetUnnamedAddress(bounds, LLVMGlobalUnnamedAddr);
+		return bounds;
+	}
+
 	const LoweredValue &FunctionLowering::bindLocal (const cloth::Token &name, const cloth::ResolvedType &type, LLVMValueRef value, bool isMutable) {
 		if (type.reference()) return bindReference(name, value, isMutable);
 		ValueStorage vs_storage = ValueStorage::MutableSlot;
@@ -53,21 +69,63 @@ namespace backend::detail {
 			vs_storage = needsSlot ? ValueStorage::ReadOnlySlot : ValueStorage::Direct;
 		}
 		LLVMValueRef bounds = nullptr;
-		if (isMutable && mf_functions.borrows.constraintField && bf_body.referencedLocals.contains(&name)) {
-			const auto constraint = bf_body.bindingConstraints.find(&name);
-			if (constraint != bf_body.bindingConstraints.end()) {
-				const LLVMValueRef range = constraintRange(constraint->second, LLVMTypeOf(value)).pack(ir_builder);
-				bounds                   = LLVMAddGlobal(mf_functions.module, LLVMTypeOf(range), "cloth.binding.range");
-				LLVMSetInitializer(bounds, range);
-				LLVMSetLinkage(bounds, LLVMPrivateLinkage);
-				LLVMSetGlobalConstant(bounds, true);
-				LLVMSetUnnamedAddress(bounds, LLVMGlobalUnnamedAddr);
-			}
-		}
+		if (isMutable && mf_functions.borrows.constraintField && bf_body.referencedLocals.contains(&name)) bounds = bindingBounds(name, type);
 		if (vs_storage != ValueStorage::Direct) value = localSlot(type, value, ArrayLifetimes::Kind::Local);
 		// A deferred block can bind the same declaration at several read sites.
 		m_locals.erase(&name);
 		return m_locals.emplace(&name, LoweredValue{ .operand = value, .type = type, .storage = vs_storage, .constraint = bounds }).first->second;
+	}
+
+	void FunctionLowering::bindHeapCell (const cloth::Token &name, const cloth::ResolvedType &type, const HeapCell &cell, bool writable, LLVMValueRef release,
+	                                     bool mayConsume) {
+		LLVMValueRef cleanup = nullptr;
+		if (release) {
+			cleanup = al_arrays.own(LLVMTypeOf(cell.handle), ArrayLifetimes::Kind::Local, false, release);
+			LLVMBuildStore(ir_builder, cell.handle, cleanup);
+		}
+		// A parameter that never moves or frees its cell stays live for every borrow inside this invocation.
+		const ObjectAccess owner{ .handle     = mayConsume ? cell.handle : LLVMConstNull(LLVMTypeOf(cell.handle)),
+			                      .permission = LLVMConstInt(LLVMInt8TypeInContext(LLVMGetModuleContext(mf_functions.module)), ClothBorrowHeapCell, false) };
+		m_locals.erase(&name);
+		m_locals.emplace(&name, LoweredValue{ .operand       = cell.address,
+		                                      .type          = type,
+		                                      .storage       = writable ? ValueStorage::MutableSlot : ValueStorage::ReadOnlySlot,
+		                                      .owner         = owner,
+		                                      .constraint    = type.integer() || type.floating() ? cell.bounds : nullptr,
+		                                      .heapOwnerSlot = cleanup });
+	}
+
+	HeapCell FunctionLowering::lowerHeapCell (const cloth::Expression &initializer, const cloth::ResolvedType &type, const cloth::Token *binding) {
+		const auto &info = bf_body.expressions.at(&initializer);
+		if (info.fallsThrough && !mf_functions.valueTypes.slotType(type))
+			throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM lowering requires a supported heap payload type",
+			                           { { .span = initializer.getSpan(), .text = "unsupported heap payload" } });
+		if (const auto *source = info.consumedOwner) {
+			const LoweredValue &prior = m_locals.at(source);
+			LLVMBuildStore(ir_builder, LLVMConstNull(LLVMTypeOf(prior.owner.handle)), prior.heapOwnerSlot);
+			return { .address = prior.operand, .handle = prior.owner.handle, .bounds = prior.constraint };
+		}
+		const auto        &allocation = static_cast<const cloth::HeapAllocationExpression &>(initializer);
+		const LLVMValueRef value      = lowerAs(*allocation.initializer, type);
+		if (!value) return {};
+		if (binding) guardBindingConstraint(*binding, value);
+		auto                   &types   = mf_functions.valueTypes;
+		const LLVMModuleRef     module  = mf_functions.module;
+		const LLVMContextRef    context = LLVMGetModuleContext(module);
+		const LLVMTargetDataRef layout  = LLVMGetModuleDataLayout(module);
+		const LLVMTypeRef       word    = LLVMIntPtrTypeInContext(context, layout);
+		const LLVMTypeRef       stored  = types.slotType(type);
+		const LLVMValueRef      dispose = types.ownsBuffers(type) ? types.bufferDisposer(type, StoragePlace::Slot) :
+		                                                            LLVMConstNull(LLVMPointerTypeInContext(context, 0));
+		const LLVMValueRef      handle  = callRuntime(ir_builder, module, "cloth_rt_heap_create", LLVMInt64TypeInContext(context),
+		                                              { LLVMConstInt(word, LLVMABISizeOfType(layout, stored), false),
+		                                                LLVMConstInt(word, LLVMABIAlignmentOfType(layout, stored), false), dispose });
+		const LLVMValueRef      address = objectData({ .handle = handle });
+		if (growable::ownsBuffer(type))
+			assignArray(address, type, value);
+		else
+			types.initializeSlot(ir_builder, type, address, value, handle);
+		return { .address = address, .handle = handle, .bounds = binding ? bindingBounds(*binding, type) : nullptr };
 	}
 
 	void FunctionLowering::lowerBinding (const cloth::BindingDeclaration &binding) {
@@ -82,6 +140,11 @@ namespace backend::detail {
 			throw cde::ClothDiagnostic(
 			    Code::UnsupportedLowering, "LLVM lowering requires a supported storage type for this local",
 			    { { .span = binding.type ? binding.type->getSpan() : binding.initializer->getSpan(), .text = "unsupported local type" } });
+		}
+		if (bf_body.heapOwners.contains(&binding.name)) {
+			const auto cell = lowerHeapCell(*binding.initializer, it_type->second, &binding.name);
+			if (cell.address) bindHeapCell(binding.name, it_type->second, cell, binding.isMutable, declareHeapRelease(mf_functions.module), true);
+			return;
 		}
 		if (binding.type && binding.type->isReference()) {
 			if (const LLVMValueRef address = storageAddress(*binding.initializer)) bindReference(binding.name, address, binding.isMutable);
@@ -102,7 +165,7 @@ namespace backend::detail {
 	}
 
 	void FunctionLowering::guardConstraintRange (const RangeValue &range, LLVMValueRef value, const cloth::ResolvedType &type) {
-		bl_builtins.guard(LLVMBuildNot(ir_builder, rangeContains(range, value, type), ""), "binding constraint violated");
+		bl_builtins.guard(LLVMBuildNot(ir_builder, rangeContains(range, value, type), ""), "binding constraint violated", ir_heapError);
 	}
 
 	LoweredValue FunctionLowering::mutableTarget (const cloth::Statement &write, const cloth::Token &name) const {
@@ -370,7 +433,7 @@ namespace backend::detail {
 	void FunctionLowering::storeValue (const LoweredValue &target, LLVMValueRef value, const cloth::Token *write) {
 		validateWrite(target.owner);
 		if (write) guardBindingConstraint(*write, value);
-		if (target.borrow && target.constraint) {
+		if (target.constraint && (target.borrow || !LLVMIsConstant(target.constraint))) {
 			const LLVMBasicBlockRef check = appendBlock("constraint.check"), store = appendBlock("constraint.store");
 			LLVMBuildCondBr(ir_builder, LLVMBuildIsNotNull(ir_builder, target.constraint, ""), check, store);
 			LLVMPositionBuilderAtEnd(ir_builder, check);

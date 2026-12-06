@@ -76,6 +76,16 @@ namespace backend::detail {
 		return declareVoidFunction(module, "cloth_rt_exit", v_parameters, /*noReturn=*/true);
 	}
 
+	LLVMValueRef declareHeapRelease (LLVMModuleRef module) {
+		LLVMTypeRef parameters[] = { LLVMPointerTypeInContext(LLVMGetModuleContext(module), 0) };
+		return declareVoidFunction(module, "cloth_rt_heap_release", parameters);
+	}
+
+	LLVMValueRef declareRuntimeError (LLVMModuleRef module) {
+		LLVMTypeRef parameters[] = { LLVMPointerTypeInContext(LLVMGetModuleContext(module), 0) };
+		return declareVoidFunction(module, "cloth_rt_error", parameters, /*noReturn=*/true);
+	}
+
 	LLVMValueRef declareExitMessage (LLVMModuleRef module) {
 		const LLVMContextRef ctx_context    = LLVMGetModuleContext(module);
 		LLVMTypeRef          v_parameters[] = { LLVMInt32TypeInContext(ctx_context), LLVMPointerTypeInContext(ctx_context, 0),

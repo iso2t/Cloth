@@ -6,9 +6,56 @@
 // RUN: %cc "%t.o" %runtime -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
-using Memory : move;
+using Memory : move, free;
+
+typedef<class> Item(pub def<int> value) {
+    pub Item() : (42) {}
+}
+
+fn<int> addOne(int n) = n + 1;
+fn<int> read(int& value) = value;
+
+fn<T> heapCopy<T>(T value) {
+    T original = new(value);
+    T result := move(original);
+    T copy := result;
+    free(result);
+    return copy;
+}
+
+fn<bool> moveNullable() {
+    int? source = new(42);
+    int?& alias = source;
+    int? other = move(source);
+    if (other != 42) return false;
+    alias = null;
+    if (other != null) return false;
+    other = 7;
+    if (alias != 7) return false;
+    free<int?>(owner = other);
+    int? empty := new(null);
+    free(empty);
+    return true;
+}
 
 pub fn<int> main() {
-    if (move<string>("cloth") != "cloth") return 1;
-    return move(42);
+    int x = new(42);
+    int saved := x;
+    int& borrow = x;
+    x = 7;
+    int y = move(x);
+    if (y != 7 || addOne(y) != 8) return 1;
+    borrow += 2;
+    if (y != 9 || read(y) != 9) return 2;
+    def last := move<int>(type = y);
+    if (last != 9) return 3;
+    if (!moveNullable() || heapCopy("cloth") != "cloth") return 4;
+    Item item = heapCopy(Item::new());
+    int result = item.value;
+    item::delete;
+    if (result != 42) return 5;
+    Item cell = new(Item::new());
+    cell::delete;
+    free(cell);
+    return saved;
 }

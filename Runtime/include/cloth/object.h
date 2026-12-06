@@ -17,6 +17,9 @@ typedef void (*ClothDispose)(void *storage);
 typedef void (*ClothMethod)(void);
 typedef void (*ClothResourceOperation)(void **resource, void *argument);
 
+// Access modes carried by a borrowed storage address.
+enum ClothBorrowAccess { ClothBorrowOrdinary = 0, ClothBorrowDirectSelf = 1, ClothBorrowHeapCell = 2 };
+
 typedef struct {
 	const void *views[3]; // Concrete numeric type, standard Number interface, terminator.
 	size_t      bytes;
@@ -52,8 +55,10 @@ CLOTH_RT_API(void, clothRtObjectResource, object_resource, const uint64_t handle
 CLOTH_RT_API(uint64_t, clothRtObjectCreate, object_create, size_t bytes, size_t alignment, const void *const *types, ClothDestructor destroy,
              ClothDispose dispose);
 CLOTH_RT_API(uint64_t, clothRtNewIdentity, new_identity, void);
+CLOTH_RT_API(uint64_t, clothRtHeapCreate, heap_create, size_t bytes, size_t alignment, ClothDispose dispose);
+CLOTH_RT_API(void, clothRtHeapRelease, heap_release, uint64_t *owner);
 CLOTH_RT_API(void *, clothRtObjectData, object_data, uint64_t handle, uint8_t directSelf);
-CLOTH_RT_API(void, clothRtObjectCheckBorrow, object_check_borrow, uint64_t owner, uint8_t directSelf);
+CLOTH_RT_API(void, clothRtObjectCheckBorrow, object_check_borrow, uint64_t owner, uint8_t access);
 CLOTH_RT_API(void *, clothRtObjectBacking, object_backing, uint64_t handle, size_t bytes, size_t alignment);
 CLOTH_RT_API(uint8_t, clothRtObjectIs, object_is, uint64_t handle, const void *type, uint8_t directSelf);
 CLOTH_RT_API(uint64_t, clothRtNumberBox, number_box, const ClothNumberType *type, const void *value, uint8_t present);

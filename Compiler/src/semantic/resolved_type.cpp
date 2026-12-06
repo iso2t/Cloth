@@ -282,7 +282,7 @@ namespace cloth {
 	namespace semantic {
 
 		std::string_view unsignedIntegerSpelling () {
-			static const std::string S_UNSIGNED_INTEGER = toStringmulti({ KUnsigned, KInteger });
+			static const std::string S_UNSIGNED_INTEGER = toStringMulti({ KUnsigned, KInteger });
 			return S_UNSIGNED_INTEGER;
 		}
 

@@ -40,7 +40,9 @@ namespace backend::detail {
 			if (temporariesOnly && owner.kind != Kind::Temporary) continue;
 			if (owner.disposer) {
 				LLVMValueRef slot = owner.slot;
-				LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(owner.disposer), owner.disposer, &slot, 1, "");
+				LLVMTypeRef  parameters[] = { LLVMTypeOf(slot) };
+				const auto   signature    = LLVMFunctionType(LLVMVoidTypeInContext(LLVMGetModuleContext(mod_module)), parameters, 1, false);
+				LLVMBuildCall2(ir_builder, signature, owner.disposer, &slot, 1, "");
 				continue;
 			}
 			const LLVMValueRef ir_descriptor = owner.nullablePayload ? nullable::payloadAddress(ir_builder, owner.nullablePayload, owner.slot) : owner.slot;

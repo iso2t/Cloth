@@ -26,6 +26,54 @@ at ``null``, write ``int? count = null;``. A ``for`` loop also accepts
 a type or ``def`` before its binding name. See `Control flow
 <ControlFlow.rst>`_.
 
+Heap-backed locals
+------------------
+
+Write ``int x = new(42);`` to give ``x`` its own heap cell. Cloth evaluates
+the initializer once and allocates storage sized and aligned for the declared
+type. Reading ``x`` copies its value. Assigning to ``x`` updates the cell.
+
+.. code-block:: text
+
+   using Memory : move, free;
+
+   pub fn<int> main() {
+       int x = new(42);
+       int saved := x;
+       int& view = x;
+       x = 7;
+       int y = move(x);
+       view += 2;
+       if (y != 9) return 1;
+       free(y);
+       return saved;
+   }
+
+This program returns 42. The reference ``view`` still points to the same
+integer after ``y`` takes ownership. The call ``free(y)`` releases the cell
+immediately. The earlier copy ``saved`` keeps its value. Access through
+``view`` after the release produces a runtime error.
+
+A live owner releases its cell automatically when its block ends, including
+on ``return``, ``break``, and ``continue``. Each path releases the cell once.
+An owned array or struct also releases its backing buffers. If the cell
+holds a class handle, another copy of that handle can still access the
+instance and destroy it with ``::delete``. See `Object ownership
+<../objects/Ownership.rst>`_.
+
+Use ``new(value)`` or ``move(owner)`` in a single eager local initializer or
+as a value argument to a direct Cloth function call. A move preserves the
+cell's declared type, address, and numeric constraint. Both ``move`` and
+``free`` require a binding that owns a live heap
+cell. Using that binding again produces ``C3148``, including when the move
+or release happened on just one path leading to the use. The diagnostic
+points to the operation that consumed the owner. For a copy, write
+``int y = x;``. Passing ``x`` to a value parameter or returning ``x``
+also copies the payload. See `Passing heap ownership
+<../expressions/Calls.rst#passing-heap-ownership>`_, the
+`Memory example <../../../Tests/Compiler/Driver/stdlib-memory.co>`_
+and the `scope-exit tests <../../../Tests/Compiler/Driver/Inputs/heap-ownership-scopes.co>`_.
+
 Local references and pointers
 -----------------------------
 

@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Memory : move, free;
+using cloth.lang.num.Number : NumberBounds;
+
+typedef<struct> Sample { pub int[2] fixed, pub int[] values; }
+
+fn<int> scalar(bool drop) {
+    int x = new(42);
+    int& view = x;
+    if (drop) { int y = move(x); }
+    int replacement = new(7);
+    return view;
+}
+
+fn<int> cells(string mode) {
+    Sample x = new({[2, 3], [40]});
+    int* fixed = &x.fixed[0];
+    int& item = x.values[0];
+    if (mode == "fixed" || mode == "growable") {
+        Sample y = move(x);
+    } else {
+        Sample y = move(x);
+        Sample copy := y;
+        *fixed += 1;
+        item -= 1;
+        if (copy.fixed[0] != 2 || copy.values[0] != 40) return 1;
+        return y.fixed[0] + y.values[0];
+    }
+    if (mode == "fixed") return *fixed;
+    return item;
+}
+
+fn<int> constrained(int input, bool throughBorrow) {
+    int x { .constraint = 0..=42 } = new(7);
+    int& previous = x;
+    int y = move(x);
+    int& current = y;
+    if (throughBorrow) previous = input; else current = input;
+    return y;
+}
+
+fn<int> freedBorrow(bool write) {
+    Sample x = new({[2, 3], [40]});
+    int* fixed = &x.fixed[0];
+    int& item = x.values[0];
+    Sample owner := move(x);
+    free(owner);
+    Sample replacement = new({[7, 8], [9]});
+    if (write) item = 42;
+    return *fixed;
+}
+
+fn<bool> snapshotBeforeMove(bool drop) {
+    int[1] fixed := new([42]);
+    int saved := fixed[if (drop) { def y = move(fixed); y[0] = 0; 0; } else 0];
+    int[] values := new([42]);
+    int other := values[if (drop) { def y = move(values); y.clear(); 0; } else 0];
+    return saved == 42 && other == 42;
+}
+
+fn<int> setOwned(int value, int input) { value = input; return value; }
+fn<int> forward(int value, int input) {
+    int next = move(value);
+    return setOwned(move(next), input);
+}
+fn<int> setBorrowed(int value, int input) {
+    int& alias = value;
+    alias = input;
+    return value;
+}
+fn<int> releaseParameter(int value) {
+    int& view = value;
+    free(value);
+    int replacement = new(1);
+    return view;
+}
+fn<bool> inspect(int value, opt<bool> bounded ?: value is Constrained) {
+    Number boxed := value;
+    return bounded && value is Constrained && boxed is Constrained && boxed::accepts(42) && !boxed::accepts(43);
+}
+fn<int> callBounds(string mode) {
+    int x { .constraint = 0..=42 } = new(7);
+    if (mode == "after-call") {
+        int& view = x;
+        setOwned(move(x), 42);
+        int replacement = new(1);
+        return view;
+    }
+    if (mode == "in-callee") return releaseParameter(move(x));
+    if (mode == "forward") return forward(move(x), 43);
+    if (mode == "inner-borrow") return setBorrowed(move(x), 43);
+    if (inspect(x) || inspect(new(7)) || !inspect(move(x))) return 1;
+    return 42;
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size == 0) {
+        if (cells("live") != 42 || constrained(42, true) != 42 || !snapshotBeforeMove(true) || callBounds("inspect") != 42) return 1;
+        return scalar(false);
+    }
+    if (args[0] == "scalar") return scalar(true);
+    if (args[0] == "freed-read" || args[0] == "freed-write") return freedBorrow(args[0] == "freed-write");
+    if (args[0] == "old" || args[0] == "new") return constrained(43, args[0] == "old");
+    if (args[0] == "forward" || args[0] == "inner-borrow" || args[0] == "in-callee" || args[0] == "after-call") return callBounds(args[0]);
+    return cells(args[0]);
+}

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <ranges>
 #include <set>
 #include <string>
 #include <utility>
@@ -142,8 +143,8 @@ namespace cloth::semantic {
 			if (!rtType.declaration && rtType.name == toString(KRange) && !numeric(rtType.arguments().front()))
 				fail(Code::InvalidRangeValue, where, "Range endpoints must be numeric");
 			const Substitutions m_arguments = argumentsOf(rtType);
-			for (const Substitutions::value_type &entry : m_arguments) {
-				checkBounds(*entry.first, m_arguments, use, where);
+			for (const auto &key : m_arguments | std::views::keys) {
+				checkBounds(*key, m_arguments, use, where);
 			}
 		});
 	}

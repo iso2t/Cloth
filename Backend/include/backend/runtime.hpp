@@ -28,6 +28,8 @@ namespace backend::detail {
 	[[nodiscard]] LLVMValueRef declareArrayRemoveAt (LLVMModuleRef module);
 	[[nodiscard]] LLVMValueRef declareArrayClear (LLVMModuleRef module);
 	[[nodiscard]] LLVMValueRef declareArrayRelease (LLVMModuleRef module);
+	[[nodiscard]] LLVMValueRef declareHeapRelease (LLVMModuleRef module);
+	[[nodiscard]] LLVMValueRef declareRuntimeError (LLVMModuleRef module);
 	[[nodiscard]] LLVMValueRef declareStalledRange (LLVMModuleRef module);
 	[[nodiscard]] LLVMValueRef declareMultiplyWords (LLVMModuleRef module);
 	[[nodiscard]] LLVMValueRef declareDivideWords (LLVMModuleRef module);

@@ -413,6 +413,7 @@ namespace cloth::semantic {
 				ap_probe.result = ExpressionInfo{ .types = { knownArguments->at(v_probes.size()) } };
 			} else {
 				BodyChecker bc_operand   = bc_input;
+				bc_operand.heapDestination = arg.expression.get();
 				const bool  consoleValue = consoleOnly && v_probes.empty();
 				try {
 					ap_probe.result              = consoleValue ? bc_operand.scalarInfo(*arg.expression) :
@@ -431,6 +432,7 @@ namespace cloth::semantic {
 					if (!contextualFailure(error)) throw;
 					if (hasGeneric) {
 						BodyChecker bc_default = bc_input;
+						bc_default.heapDestination = arg.expression.get();
 						try {
 							if (error.getCode() == Code::IntegerRange || error.getCode() == Code::FloatRange) {
 								bc_default.b_inferenceDefaults = true;
@@ -451,6 +453,8 @@ namespace cloth::semantic {
 				// An explicit pointer or reference to its slot promises a call-scoped borrow. A generic value parameter can retain its argument.
 				std::erase_if(v_placed, [&] (const PlacedCandidate &placed) {
 					const auto &signature = analyzer.declarations.at(placed.candidate->symbol);
+					// Ownership intrinsics check the named owner before inferring their parameter.
+					if (consumesHeapOwner(signature.intrinsic)) return false;
 					const auto &parameter = signature.parameters[placed.placement.destinations[v_probes.size()]];
 					if (parameter.reference())
 						return parameter.element() != actual && (!ap_probe.result->storage || parameter.element() != ap_probe.result->storage->type);
@@ -474,6 +478,8 @@ namespace cloth::semantic {
 		const bool b_singleTemplate = v_placed.end() - it_firstGeneric == 1;
 		std::vector<CallMatch>      matches, v_booleanConversions;
 		std::optional<std::size_t>  rejectedReference;
+		bool                        rejectedHeapOwner      = false;
+		const Expression           *rejectedTransfer       = nullptr;
 		const ParameterDeclaration *referenceParameter     = nullptr;
 		std::size_t                 st_ordinaryConversions = 0;
 		const Symbol               *inaccessible = nullptr, *sym_privateConversion = nullptr;
@@ -521,16 +527,30 @@ namespace cloth::semantic {
 			const DeclarationInfo &info              = analyzer.declarations.at(&symbol);
 			Substitutions          substitutions     = candidate.arguments;
 			bool                   resultUsesDefault = false;
+			const Binding         *heapOwner         = nullptr;
 			if (pc_placed.parameters) {
+				if (consumesHeapOwner(info.intrinsic)) {
+					const auto *operand = dynamic_cast<const NameExpression *>(arguments.front().expression.get());
+					heapOwner           = operand ? local(operand->name.getNameKey()) : nullptr;
+					if (!heapOwner || !heapOwner->heapAllocation) {
+						rejectedHeapOwner = true;
+						continue;
+					}
+					// A narrowed read still consumes the whole declared slot.
+					substitutions.emplace(&pc_placed.parameters->parameters.front(), *heapOwner->type);
+				}
 				if (!inferCall(analyzer, pc_placed, context, span, typeArguments, explicitTypes, v_evidence, expected, b_singleTemplate, substitutions,
 				               resultUsesDefault, opt_boundFailure, resultFailure))
 					continue;
 				b_inferred = true;
 			}
-			CallMatch match{
-				.candidate = &candidate, .placement = std::move(ap_placement), .parameters = {}, .substitutions = {}, .resultUsesDefault = resultUsesDefault
-			};
-			bool eligible = true;
+			CallMatch match{ .candidate         = &candidate,
+				             .placement         = std::move(ap_placement),
+				             .parameters        = {},
+				             .substitutions     = {},
+				             .consumedOwner     = heapOwner ? heapOwner->name : nullptr,
+				             .resultUsesDefault = resultUsesDefault };
+			bool      eligible = true;
 			for (std::size_t i = 0; i < arguments.size(); ++i) {
 				ResolvedType parameter = analyzer.substitute(info.parameters[match.placement.destinations[i]], substitutions);
 				if (candidate.numericLiteralContext && analyzer.program.isNumber(parameter) &&
@@ -538,6 +558,15 @@ namespace cloth::semantic {
 					parameter = *candidate.numericLiteralContext;
 				match.parameters.push_back(parameter);
 				const std::optional<ExpressionInfo> &opt_result = v_probes[i].result;
+				const Expression                    &argument   = *arguments[i].expression;
+				const bool                           offersCell = opt_result ? opt_result->suppliesHeapCell(argument) :
+				                                                               dynamic_cast<const HeapAllocationExpression *>(&argument) != nullptr;
+				if (offersCell && (!info.acceptsHeapArguments || parameter.borrowDepth() ||
+				                   (opt_result && opt_result->consumedOwner && opt_result->types.front() != parameter))) {
+					rejectedTransfer = &argument;
+					eligible         = false;
+					break;
+				}
 				if (parameter.reference()) {
 					const ParameterDeclaration &declaration = match.parameterForArgument(i);
 					if (opt_result && opt_result->referenceStorage(parameter.element(), declaration.isMutable())) continue;
@@ -582,6 +611,10 @@ namespace cloth::semantic {
 		}
 		if (matches.empty()) {
 			if (sym_privateConversion) analyzer.requireAccess(*sym_privateConversion, context, span);
+			if (rejectedHeapOwner)
+				fail(Code::InvalidHeapOwnership, arguments.front().expression->getSpan(), spelling + " requires a local that owns a heap allocation");
+			if (rejectedTransfer)
+				fail(Code::InvalidHeapOwnership, rejectedTransfer->getSpan(), "A heap cell requires a direct Cloth value parameter with the same payload type");
 			if (rejectedReference) {
 				const char *requirement = referenceParameter->isMutable() ? "A writable reference requires writable storage matching " :
 				                                                            "A read-only reference requires addressable storage matching ";

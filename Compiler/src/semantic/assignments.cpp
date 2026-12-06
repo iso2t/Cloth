@@ -72,12 +72,13 @@ namespace cloth::semantic {
 			const StoragePlace place{ .root = b_local->storageRoot() };
 			invalidate(place);
 			if (represented)
-				fs_flow.narrowed.insert_or_assign({ .root = b_local->name, .path = {}, .fact = PlaceFact::RepresentedType }, FlowFact{ .type = *represented });
+				fs_flow.narrowed.insert_or_assign({ .root = b_local->valueRoot(), .path = {}, .fact = PlaceFact::RepresentedType },
+				                                  FlowFact{ .type = *represented });
 			if (b_local->type) {
 				writeBorrowedSlot(*b_local->type, { .slot = place.root });
 				setPresence(place, *b_local->type, value);
 				if (value && source) {
-					receiveShape(*b_local->name, *b_local->type, shapeOf(*source, *value, slot), source->getSpan());
+					receiveShape(*b_local->valueRoot(), *b_local->type, shapeOf(*source, *value, slot), source->getSpan());
 					if (record && b_constraintCandidate) {
 						const auto       *list      = dynamic_cast<const ResultListExpression *>(source);
 						const Expression &candidate = list ? *list->values.at(slot) : *source;

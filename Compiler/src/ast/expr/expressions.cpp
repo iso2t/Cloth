@@ -32,7 +32,9 @@ namespace cloth {
 			else if (const auto *cc_create = dynamic_cast<const ClassCreationExpression *>(cs_call))
 				visit(*cc_create->receiver);
 			for (const CallArgument &ca_argument : cs_call->suppliedArguments) visit(*ca_argument.expression);
-		} else if (const auto *fa_field = dynamic_cast<const FieldAccessExpression *>(&node))
+		} else if (const auto *heap = dynamic_cast<const HeapAllocationExpression *>(&node))
+			visit(*heap->initializer);
+		else if (const auto *fa_field = dynamic_cast<const FieldAccessExpression *>(&node))
 			visit(*fa_field->receiver);
 		else if (const auto *ce_cast = dynamic_cast<const CastExpression *>(&node))
 			visit(*ce_cast->operand);
@@ -77,6 +79,11 @@ namespace cloth {
 	}
 
 	NameExpression::NameExpression (const Token &name) : name(name) {
+	}
+
+	HeapAllocationExpression::HeapAllocationExpression (ExpressionPtr initializer, TokenSpan span) :
+	    initializer(std::move(initializer)),
+	    span(std::move(span)) {
 	}
 
 	FunctionBlockExpression::FunctionBlockExpression (FunctionDeclaration declaration) : declaration(std::move(declaration)) {
