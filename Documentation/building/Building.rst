@@ -3,11 +3,18 @@
 How To Build
 ============
 
-The native compiler uses GNU Make, a C++20 compiler, a C compiler for its
-bundled libraries, and the LLVM development headers and libraries with
-native target support. Make queries ``llvm-config`` from ``PATH``.
-Set ``LLVM_CONFIG`` to select another installation. On Ubuntu 24.04,
-install ``llvm-18-dev`` and export ``LLVM_CONFIG=llvm-config-18``.
+The native compiler uses GNU Make, a C++ compiler that accepts ``-std=c++26``,
+a C compiler for its bundled libraries, and the LLVM development headers and
+libraries with native target support. Make queries ``llvm-config`` from
+``PATH``. Set ``LLVM_CONFIG`` to select another installation.
+
+On Ubuntu 24.04, install GCC 14 and LLVM 18 and select them before running Make.
+
+.. code-block:: console
+
+   sudo apt install g++-14 llvm-18-dev
+   export CC=gcc-14 CXX=g++-14 LLVM_CONFIG=llvm-config-18
+
 Use a separate ``BUILD_DIR`` for each LLVM installation when switching
 between them.
 
