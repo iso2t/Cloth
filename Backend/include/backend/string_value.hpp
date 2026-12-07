@@ -22,5 +22,6 @@ namespace backend::detail::string_value {
 	LLVMValueRef constant (LLVMModuleRef module, std::string_view text);
 	LLVMValueRef literal (LLVMModuleRef module, const cloth::StringLiteral &value);
 	Bytes        bytes (LLVMBuilderRef builder, LLVMValueRef value);
+	void         reference (LLVMBuilderRef builder, LLVMModuleRef module, LLVMValueRef slot, bool retain, bool optional);
 	LLVMValueRef scalarCount (LLVMBuilderRef builder, LLVMValueRef value);
 }

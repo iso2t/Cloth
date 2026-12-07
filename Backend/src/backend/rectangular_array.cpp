@@ -5,12 +5,14 @@
 #include <backend/growable_array.hpp>
 #include <backend/rectangular_array.hpp>
 #include <backend/runtime.hpp>
+#include <backend/value_types.hpp>
 
 #include <cstddef>
 #include <initializer_list>
+#include <string>
+#include <utility>
 #include <vector>
 
-#include <diagnostics.hpp>
 #include <llvm-c/Core.h>
 #include <llvm-c/Target.h>
 #include <llvm-c/Types.h>
@@ -57,17 +59,24 @@ namespace backend::detail::rectangular_array {
 		return LLVMConstNamedStruct(descriptor, fields.data(), static_cast<unsigned>(fields.size()));
 	}
 
-	Layout layout (LLVMModuleRef module, const cloth::CheckedProgram &program, const cloth::ResolvedType &type) {
+	Layout layout (LLVMModuleRef module, ValueTypes &types, const cloth::ResolvedType &type) {
 		const auto leaf = leafType(type);
-		const auto cell = program.storageLayout(leaf);
-		if (!cell) throw cde::ClothDiagnostic(cde::DiagnosticCode::AbiLayout, "Missing rectangular array cell layout");
+		const auto        cell = types.cellLayout(leaf);
 		const LLVMTypeRef word = LLVMIntPtrTypeInContext(LLVMGetModuleContext(module), LLVMGetModuleDataLayout(module));
 		return { .rank      = LLVMConstInt(word, type.suffixes.size() - leaf.suffixes.size(), false),
-			     .stride    = LLVMConstInt(word, cell->size, false),
-			     .alignment = LLVMConstInt(word, cell->alignment, false) };
+			     .stride    = LLVMConstInt(word, cell.size, false),
+			     .alignment = LLVMConstInt(word, cell.alignment, false),
+			     .cells     = types.cellOperations(leaf) };
 	}
 
-	void call (LLVMBuilderRef builder, LLVMModuleRef module, const char *name, std::initializer_list<LLVMValueRef> arguments) {
-		callRuntime(builder, module, name, LLVMVoidTypeInContext(LLVMGetModuleContext(module)), arguments);
+	void call (LLVMBuilderRef builder, LLVMModuleRef module, const char *name, std::initializer_list<LLVMValueRef> arguments, LLVMValueRef cells) {
+		const LLVMTypeRef result = LLVMVoidTypeInContext(LLVMGetModuleContext(module));
+		if (!cells) {
+			callRuntime(builder, module, name, result, arguments);
+			return;
+		}
+		std::vector<LLVMValueRef> inputs(arguments);
+		inputs.push_back(cells);
+		callRuntime(builder, module, (std::string(name) + "_cells").c_str(), result, std::move(inputs));
 	}
 }

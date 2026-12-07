@@ -1647,6 +1647,22 @@ fn prebuilt_library_must_match_the_named_argument_interface() {
     artifact(&mut build(&api));
     assert_program(shuttle(&app, "run").output().unwrap(), 0, "42\n");
 
+    // An old provider can use the previous string layout behind an entirely scalar public API.
+    let mut old = fs::read(&library).unwrap();
+    let record = b"cloth-interface-v2\n";
+    let start = old
+        .windows(record.len())
+        .position(|bytes| bytes == record)
+        .unwrap();
+    old[start..start + record.len()].copy_from_slice(b"cloth-interface-v1\n");
+    fs::write(&library, old).unwrap();
+    let rejected = build(&app).output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("unsupported Cloth interface record")
+    );
+    failure(rejected, "rebuild prebuilt library 'Arithmetic'");
+    run(&executable, 0, "42\n");
+
     // A native object without an interface record must also fail before linking.
     write(&api, "src/plain.co", "pub fn<int> main() = 0;\n");
     let mut cloth = Command::new(compiler_path());

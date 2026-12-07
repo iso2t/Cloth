@@ -7,7 +7,7 @@
 
 #include "cloth/abi.h"
 
-struct ClothString;
+struct CLOTH_C_NAME(text);
 
 void clothRtInvalidateArrayBorrows (const void *data);
 
@@ -31,8 +31,8 @@ CLOTH_RT_API(void, clothRtMulWords, mul_words, uint32_t *product, const uint32_t
 CLOTH_RT_API(void, clothRtDivmodWords, divmod_words, uint32_t *dividend, uint32_t *divisor, uint32_t *remainder, const uint32_t wordCount,
              const uint32_t signedOperands);
 
-CLOTH_RT_API(struct ClothString *, clothRtProcessArguments, process_arguments, int argc, char **argv, size_t *count);
-CLOTH_RT_API(void, clothRtReleaseArguments, release_arguments, struct ClothString *arguments, size_t count);
+CLOTH_RT_API(struct CLOTH_C_NAME(text) *, clothRtProcessArguments, process_arguments, int argc, char **argv, size_t *count);
+CLOTH_RT_API(void, clothRtReleaseArguments, release_arguments, struct CLOTH_C_NAME(text) * arguments, size_t count);
 
 CLOTH_RT_API(_Noreturn void, clothRtExit, exit, int32_t status);
 CLOTH_RT_API(_Noreturn void, clothRtExitMessage, exit_message, int32_t status, const unsigned char *data, size_t length);

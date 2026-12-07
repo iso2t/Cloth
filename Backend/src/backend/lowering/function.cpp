@@ -12,6 +12,7 @@
 #include <backend/value_types.hpp>
 
 #include <algorithm>
+#include <cloth/abi.h>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -275,7 +276,7 @@ namespace backend::detail {
 				bytes      = storeInEntrySlot(LLVMConstNull(descriptor));
 				status     = bl_builtins.call("cloth_rt_file_read", statusType, { ir_self, operands[1], bytes });
 			} else if (intrinsic == Intrinsic::FileOpen || intrinsic == Intrinsic::FileOpenWrite) {
-				const char *runtime = intrinsic == Intrinsic::FileOpen ? "cloth_rt_file_open" : "cloth_rt_file_open_write";
+				const char *runtime = intrinsic == Intrinsic::FileOpen ? CLOTH_RT_SYMBOL(file_open) : CLOTH_RT_SYMBOL(file_open_write);
 				status              = bl_builtins.call(runtime, statusType, { ir_self, storeInEntrySlot(operands[1]) });
 			} else if (intrinsic == Intrinsic::FileWrite) {
 				status = bl_builtins.call("cloth_rt_file_write", statusType, { ir_self, storeInEntrySlot(operands[1]) });
@@ -317,20 +318,20 @@ namespace backend::detail {
 		};
 		switch (intrinsic) {
 			case Intrinsic::DecodeUtf8:
-				return returnOptional("cloth_rt_decode_utf8");
+				return returnOptional(CLOTH_RT_SYMBOL(decode_utf8));
 			case Intrinsic::ConsoleReadLine:
-				return returnOptional("cloth_rt_text_input");
+				return returnOptional(CLOTH_RT_SYMBOL(text_input));
 			case Intrinsic::PathReadDirectory:
-				return returnOptional("cloth_rt_path_read_directory");
+				return returnOptional(CLOTH_RT_SYMBOL(path_read_directory));
 			case Intrinsic::PathDirectoryStatus:
 				LLVMBuildRet(ir_builder,
-				             bl_builtins.call("cloth_rt_path_directory_status", LLVMInt32TypeInContext(context), { storeInEntrySlot(operands.front()) }));
+				             bl_builtins.call(CLOTH_RT_SYMBOL(path_directory_status), LLVMInt32TypeInContext(context), { storeInEntrySlot(operands.front()) }));
 				return;
 			case Intrinsic::ConsoleWrite:
-				bl_builtins.call("cloth_rt_text_write", LLVMVoidTypeInContext(context), { storeInEntrySlot(operands.front()), bl_builtins.number(8, 0) });
+				bl_builtins.call(CLOTH_RT_SYMBOL(text_write), LLVMVoidTypeInContext(context), { storeInEntrySlot(operands.front()), bl_builtins.number(8, 0) });
 				break;
 			case Intrinsic::ConsoleWriteError:
-				bl_builtins.call("cloth_rt_text_write_error", LLVMVoidTypeInContext(context), { storeInEntrySlot(operands.front()) });
+				bl_builtins.call(CLOTH_RT_SYMBOL(text_write_error), LLVMVoidTypeInContext(context), { storeInEntrySlot(operands.front()) });
 				break;
 			case Intrinsic::IntegerLeadingZeros:
 			case Intrinsic::IntegerTrailingZeros:

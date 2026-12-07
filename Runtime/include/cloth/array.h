@@ -52,6 +52,18 @@ CLOTH_RT_API(void, clothRtRowsReserve, rows_reserve, void *array, size_t minimum
 CLOTH_RT_API(void, clothRtRowsClear, rows_clear, void *array, size_t rank);
 CLOTH_RT_API(void, clothRtRowsRelease, rows_release, void *array, size_t rank);
 
+// These variants copy and dispose owned leaf values using their Cloth type's cell operations.
+CLOTH_RT_API(void, clothRtRowsAssignCells, rows_assign_cells, void *destination, const void *source, size_t rank, size_t stride, size_t alignment,
+             const ClothCellOperations *cells);
+CLOTH_RT_API(void, clothRtRowsFromFlatCells, rows_from_flat_cells, void *destination, const void *source, const void *shape, size_t rank, size_t stride,
+             size_t alignment, const ClothCellOperations *cells);
+CLOTH_RT_API(void, clothRtRowsInsertCells, rows_insert_cells, void *array, size_t index, const void *row, size_t rank, size_t stride, size_t alignment,
+             const ClothCellOperations *cells);
+CLOTH_RT_API(void, clothRtRowsSetCells, rows_set_cells, void *array, size_t index, const void *row, size_t rank, size_t stride, size_t alignment,
+             const ClothCellOperations *cells);
+CLOTH_RT_API(void, clothRtRowsClearCells, rows_clear_cells, void *array, size_t rank, const ClothCellOperations *cells);
+CLOTH_RT_API(void, clothRtRowsReleaseCells, rows_release_cells, void *array, size_t rank, const ClothCellOperations *cells);
+
 #ifdef __cplusplus
 }
 #endif

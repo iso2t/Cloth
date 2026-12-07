@@ -293,15 +293,15 @@ namespace backend::detail {
 			offsets.pop_back();
 			auto parent = type;
 			parent.suffixes.emplace_back(cloth::ArraySuffix{});
-			const auto layout = rows::layout(mf_functions.module, mf_functions.program, parent);
+			const auto layout = rows::layout(mf_functions.module, mf_functions.valueTypes, parent);
 			rows::call(ir_builder, mf_functions.module, "cloth_rt_rows_set",
-			           { rowAddress(*root, offsets), offset, storeInEntrySlot(result), layout.rank, layout.stride, layout.alignment });
+			           { rowAddress(*root, offsets), offset, storeInEntrySlot(result), layout.rank, layout.stride, layout.alignment }, layout.cells);
 			if (root->witness) {
 				const SlotAddress field = root->address();
 				mf_functions.valueTypes.updateGrowableWitness(ir_builder, root->type, field.operand, field.witness);
 			}
 		} else {
-			LLVMBuildStore(ir_builder, result, rowAddress(*root, offsets));
+			mf_functions.valueTypes.storeLocal(ir_builder, type, rowAddress(*root, offsets), result, StoragePlace::Slot);
 		}
 		return true;
 	}

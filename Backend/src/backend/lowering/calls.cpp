@@ -22,6 +22,7 @@
 #include <llvm-c/Core.h>
 #include <llvm-c/Types.h>
 #include <semantic/checked_program.hpp>
+#include <semantic/resolved_type.hpp>
 #include <semantic/symbol_table.hpp>
 #include <token/token.hpp>
 
@@ -41,7 +42,11 @@ namespace backend::detail {
 
 	LLVMValueRef FunctionLowering::memberReceiver (const cloth::Expression &source, LLVMValueRef evaluated) {
 		const auto &info = bf_body.expressions.at(&source);
-		if (info.types.empty() || !mf_functions.program.structLayouts.contains(info.types.front())) return evaluated ? evaluated : lowerExpression(source);
+		if (info.types.empty() || !mf_functions.program.structLayouts.contains(info.types.front())) {
+			const LLVMValueRef value = evaluated ? evaluated : lowerExpression(source);
+			if (value && !info.types.empty() && info.types.front() == cloth::ResolvedType(cloth::KString)) return snapshot(info.types.front(), value);
+			return value;
+		}
 		if (!evaluated) {
 			if (const auto place = structPlace(source)) return packStructReceiver(place->operand, place->owner);
 			evaluated = lowerExpression(source);

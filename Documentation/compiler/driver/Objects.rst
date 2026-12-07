@@ -286,6 +286,14 @@ supplies a returned pointer or reference requires rebuilding the provider. Shutt
 checks these records when linking a prebuilt, including calls made
 inside that object to another library.
 
+Rebuild prebuilt Cloth libraries and the target runtime when upgrading
+from the two-word string layout. The current string descriptor adds an
+owner pointer, including for strings stored in arrays and structs. Shuttle
+checks the interface record version even for libraries that only use
+strings internally. Runtime functions that exchange string descriptors
+use versioned link names so linking against an older archive reports a
+missing symbol.
+
 For an ordinary Cloth function, the interface also records which value
 parameters consume a heap owner and whether the function returns one.
 A transferring argument uses a separate

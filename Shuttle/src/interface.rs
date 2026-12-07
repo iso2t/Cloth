@@ -23,7 +23,7 @@ impl<'a> Interfaces<'a> {
         let mut lines = str::from_utf8(section.data()?)?
             .trim_end_matches('\0')
             .lines();
-        if lines.next() != Some("cloth-interface-v1") {
+        if lines.next() != Some("cloth-interface-v2") {
             return Err("unsupported Cloth interface record".into());
         }
         let target = lines

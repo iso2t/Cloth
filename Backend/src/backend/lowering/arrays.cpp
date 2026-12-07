@@ -41,7 +41,7 @@ namespace backend::detail {
 	LLVMValueRef FunctionLowering::convertRectangular (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::ResolvedType &destination) {
 		auto               &types      = mf_functions.valueTypes;
 		const LLVMModuleRef module     = mf_functions.module;
-		const auto          layout     = rows::layout(module, mf_functions.program, source);
+		const auto          layout     = rows::layout(module, types, source);
 		const LLVMTypeRef   resultType = types.localType(destination);
 		if (!resultType || rows::openType(source) != rows::openType(destination))
 			throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM rectangular array conversion requires matching row and leaf types");
@@ -50,7 +50,8 @@ namespace backend::detail {
 			const LLVMTypeRef  descriptor = types.localType(open);
 			const LLVMValueRef owner      = allocateArrayOwner(open, ArrayLifetimes::Kind::Temporary);
 			rows::call(ir_builder, module, "cloth_rt_rows_from_flat",
-			           { owner, storeInEntrySlot(value), storeInEntrySlot(rows::shape(descriptor, source)), layout.rank, layout.stride, layout.alignment });
+			           { owner, storeInEntrySlot(value), storeInEntrySlot(rows::shape(descriptor, source)), layout.rank, layout.stride, layout.alignment },
+			           layout.cells);
 			value = LLVMBuildLoad2(ir_builder, descriptor, owner, "");
 		}
 		if (!rows::supported(destination)) {
@@ -90,7 +91,7 @@ namespace backend::detail {
 			                           { { .span = literal.getSpan(), .text = "unsupported array literal" } });
 		if (rows::supported(rt_array)) {
 			const LLVMModuleRef module = mf_functions.module;
-			const auto          layout = rows::layout(module, mf_functions.program, rt_array);
+			const auto          layout = rows::layout(module, mf_functions.valueTypes, rt_array);
 			const LLVMValueRef  slot   = allocateArrayOwner(rt_array, ArrayLifetimes::Kind::Temporary);
 			const LLVMTypeRef   word   = LLVMTypeOf(layout.rank);
 			const LLVMValueRef  empty  = LLVMBuildInsertValue(ir_builder, rows::shape(ty_array, rt_array), LLVMConstNull(word), 1, "");
@@ -101,7 +102,7 @@ namespace backend::detail {
 			for (size_t i = 0; i < literal.elements.size(); ++i) {
 				const LLVMValueRef row = lowerAs(*literal.elements[i], rowType);
 				rows::call(ir_builder, module, "cloth_rt_rows_insert",
-				           { slot, LLVMConstInt(word, i, false), storeInEntrySlot(row), layout.rank, layout.stride, layout.alignment });
+				           { slot, LLVMConstInt(word, i, false), storeInEntrySlot(row), layout.rank, layout.stride, layout.alignment }, layout.cells);
 			}
 			return LLVMBuildLoad2(ir_builder, ty_array, slot, "");
 		}
@@ -382,9 +383,9 @@ namespace backend::detail {
 			value = LLVMBuildSelect(ir_builder, sl_scalars.predicate(ir_present), value, LLVMConstNull(LLVMTypeOf(value)), "");
 		}
 		if (rows::supported(rt_array)) {
-			const auto layout = rows::layout(mf_functions.module, mf_functions.program, rt_array);
-			rows::call(ir_builder, mf_functions.module, "cloth_rt_rows_assign",
-			           { slot, storeInEntrySlot(value), layout.rank, layout.stride, layout.alignment });
+			const auto layout = rows::layout(mf_functions.module, mf_functions.valueTypes, rt_array);
+			rows::call(ir_builder, mf_functions.module, "cloth_rt_rows_assign", { slot, storeInEntrySlot(value), layout.rank, layout.stride, layout.alignment },
+			           layout.cells);
 		} else {
 			const growable::Elements elements = growable::elements(ir_builder, value);
 			growable::assign(ir_builder, mf_functions.module, slot, elements.data, elements.length, mf_functions.valueTypes.cellLayout(rt_array.element()),
@@ -440,7 +441,7 @@ namespace backend::detail {
 					if (!count) return nullptr;
 					const LLVMValueRef slot = rowAddress(*root, offsets);
 					if (rows::supported(rt_array)) {
-						const auto layout = rows::layout(mf_functions.module, mf_functions.program, rt_array);
+						const auto layout = rows::layout(mf_functions.module, mf_functions.valueTypes, rt_array);
 						rows::call(ir_builder, mf_functions.module, "cloth_rt_rows_reserve", { slot, count, layout.rank });
 					} else {
 						growable::reserve(ir_builder, mf_functions.module, slot, count, mf_functions.valueTypes.cellLayout(rt_array.element()));
@@ -469,7 +470,7 @@ namespace backend::detail {
 		};
 		LLVMValueRef result = nullptr;
 		if (rows::supported(rt_array)) {
-			const auto layout  = rows::layout(mod_module, mf_functions.program, rt_array);
+			const auto layout  = rows::layout(mod_module, mf_functions.valueTypes, rt_array);
 			const auto rowType = rows::openType(rt_element);
 			switch (operation) {
 				case cloth::ArrayMutation::Append:
@@ -482,7 +483,7 @@ namespace backend::detail {
 					if (!insert)
 						index = growable::elements(ir_builder, LLVMBuildLoad2(ir_builder, mf_functions.valueTypes.localType(rt_array), ir_slot, "")).length;
 					rows::call(ir_builder, mod_module, "cloth_rt_rows_insert",
-					           { ir_slot, index, storeInEntrySlot(row), layout.rank, layout.stride, layout.alignment });
+					           { ir_slot, index, storeInEntrySlot(row), layout.rank, layout.stride, layout.alignment }, layout.cells);
 					break;
 				}
 				case cloth::ArrayMutation::RemoveAt: {
@@ -494,7 +495,7 @@ namespace backend::detail {
 					break;
 				}
 				case cloth::ArrayMutation::Clear:
-					rows::call(ir_builder, mod_module, "cloth_rt_rows_clear", { ir_slot, layout.rank });
+					rows::call(ir_builder, mod_module, "cloth_rt_rows_clear", { ir_slot, layout.rank }, layout.cells);
 					break;
 				case cloth::ArrayMutation::Reserve:
 					if (const LLVMValueRef count = argument(0, rt_word))

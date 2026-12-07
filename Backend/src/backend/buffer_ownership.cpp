@@ -6,6 +6,7 @@
 #include <backend/growable_array.hpp>
 #include <backend/rectangular_array.hpp>
 #include <backend/runtime.hpp>
+#include <backend/string_value.hpp>
 #include <backend/value_types.hpp>
 
 #include <algorithm>
@@ -16,17 +17,24 @@
 #include <llvm-c/Target.h>
 #include <llvm-c/Types.h>
 #include <semantic/checked_program.hpp>
+#include <token/token.hpp>
 
 namespace backend::detail {
 
 	bool ValueTypes::flatCell (const cloth::ResolvedType &type) const {
-		if (type.nullable()) return flatCell(type.element());
+		return inlineCell(type) && !ownsBuffers(type);
+	}
+
+	bool ValueTypes::inlineCell (const cloth::ResolvedType &type) const {
+		if (type.nullable()) return inlineCell(type.element());
 		if (type.array()) return false;
 		const auto layout = cp_program.structLayouts.find(type);
-		return layout == cp_program.structLayouts.end() || std::ranges::all_of(layout->second.fields, [&] (const auto &field) { return flatCell(field.type); });
+		return layout == cp_program.structLayouts.end() ||
+		       std::ranges::all_of(layout->second.fields, [&] (const auto &field) { return inlineCell(field.type); });
 	}
 
 	bool ValueTypes::ownsBuffers (const cloth::ResolvedType &type) const {
+		if (type == cloth::ResolvedType(cloth::KString)) return true;
 		if (type.nullable()) return ownsBuffers(type.element());
 		if (type.array()) return growable_array::ownsBuffer(type) || (type.arrayExtent() && ownsBuffers(type.element()));
 		const auto layout = cp_program.structLayouts.find(type);
@@ -37,12 +45,17 @@ namespace backend::detail {
 	void ValueTypes::visitBuffers (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef target, LLVMValueRef source, StoragePlace place,
 	                               CellCleanup cleanup) {
 		if (cleanup == CellCleanup::Transfer && growable_array::ownsBuffer(type)) return;
+		if ((type.nullable() ? type.element() : type) == cloth::ResolvedType(cloth::KString)) {
+			if (cleanup != CellCleanup::Transfer) string_value::reference(builder, mod_module, target, source != nullptr, type.nullable());
+			return;
+		}
 		const LLVMTypeRef stored = storageType(type, place);
 		if (rectangular_array::supported(type)) {
-			const auto layout = rectangular_array::layout(mod_module, cp_program, type);
-			if (!source) return rectangular_array::call(builder, mod_module, "cloth_rt_rows_release", { target, layout.rank });
+			const auto layout = rectangular_array::layout(mod_module, *this, type);
+			if (!source) return rectangular_array::call(builder, mod_module, "cloth_rt_rows_release", { target, layout.rank }, layout.cells);
 			LLVMBuildStore(builder, LLVMConstNull(stored), target);
-			return rectangular_array::call(builder, mod_module, "cloth_rt_rows_assign", { target, source, layout.rank, layout.stride, layout.alignment });
+			return rectangular_array::call(builder, mod_module, "cloth_rt_rows_assign", { target, source, layout.rank, layout.stride, layout.alignment },
+			                               layout.cells);
 		}
 		if (growable_array::supported(type)) {
 			const LLVMValueRef operations = cellOperations(type.element());

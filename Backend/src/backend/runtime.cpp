@@ -4,6 +4,7 @@
 
 #include <backend/runtime.hpp>
 
+#include <cloth/abi.h>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -57,7 +58,7 @@ namespace backend::detail {
 	}
 
 	LLVMValueRef declareProcessArguments (LLVMModuleRef module) {
-		constexpr char NAME[] = "cloth_rt_process_arguments";
+		constexpr char NAME[] = CLOTH_RT_SYMBOL(process_arguments);
 		if (const LLVMValueRef ir_existing = LLVMGetNamedFunction(module, NAME)) return ir_existing;
 		const LLVMContextRef ctx_context    = LLVMGetModuleContext(module);
 		const LLVMTypeRef    ty_pointer     = LLVMPointerTypeInContext(ctx_context, 0);
@@ -68,7 +69,7 @@ namespace backend::detail {
 	LLVMValueRef declareReleaseArguments (LLVMModuleRef module) {
 		const LLVMContextRef ctx_context = LLVMGetModuleContext(module);
 		LLVMTypeRef v_parameters[]       = { LLVMPointerTypeInContext(ctx_context, 0), LLVMIntPtrTypeInContext(ctx_context, LLVMGetModuleDataLayout(module)) };
-		return declareVoidFunction(module, "cloth_rt_release_arguments", v_parameters);
+		return declareVoidFunction(module, CLOTH_RT_SYMBOL(release_arguments), v_parameters);
 	}
 
 	LLVMValueRef declareExit (LLVMModuleRef module) {

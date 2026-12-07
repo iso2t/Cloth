@@ -17,51 +17,30 @@
 #	include <io.h>
 #endif
 
-struct StringEntry {
-	struct StringEntry *next;
-	size_t              length;
-	unsigned char       data[];
+struct TextStorage {
+	ClothTextOwner owner;
+	_Atomic size_t references;
+	unsigned char  data[];
 };
-static struct StringEntry *strings[1021];
-static atomic_flag         stringsLock = ATOMIC_FLAG_INIT;
-static int                 registered;
 
-static void releaseStrings (void) {
-	for (size_t i = 0; i < sizeof(strings) / sizeof(*strings); ++i) {
-		while (strings[i]) {
-			struct StringEntry *entry = strings[i];
-			strings[i]                = entry->next;
-			free(entry);
-		}
+static void referenceStorage (ClothTextOwner *owner, int32_t change) {
+	struct TextStorage *storage = (struct TextStorage *)owner;
+	if (change > 0) {
+		if (atomic_fetch_add_explicit(&storage->references, 1, memory_order_relaxed) == SIZE_MAX) clothRtError("too many references to text");
+	} else if (atomic_fetch_sub_explicit(&storage->references, 1, memory_order_acq_rel) == 1) {
+		free(storage);
 	}
 }
 
-static ClothText intern (const unsigned char *data, const size_t length) {
+static ClothText copyBytes (const unsigned char *data, const size_t length) {
 	if (!length) return (ClothText){ 0 };
-	if (length > SIZE_MAX - sizeof(struct StringEntry)) clothRtError("text exceeds addressable memory");
-	uint32_t hash = 2166136261u;
-	for (size_t i = 0; i < length; ++i) hash = (hash ^ data[i]) * 16777619u;
-	struct StringEntry **bucket = &strings[hash % (sizeof(strings) / sizeof(*strings))];
-	while (atomic_flag_test_and_set_explicit(&stringsLock, memory_order_acquire)) {
-	}
-	struct StringEntry *entry = *bucket;
-	while (entry && (entry->length != length || memcmp(entry->data, data, length))) entry = entry->next;
-	if (!entry) {
-		entry = malloc(sizeof(*entry) + length);
-		if (entry) {
-			entry->length = length;
-			memcpy(entry->data, data, length);
-			entry->next = *bucket;
-			*bucket     = entry;
-		}
-		if (!registered) {
-			if (atexit(releaseStrings)) clothRtError("unable to register text cleanup");
-			registered = 1;
-		}
-	}
-	atomic_flag_clear_explicit(&stringsLock, memory_order_release);
-	if (!entry) clothRtError("unable to allocate text");
-	return (ClothText){ .data = entry->data, .length = length };
+	if (length > SIZE_MAX - sizeof(struct TextStorage)) clothRtError("text exceeds addressable memory");
+	struct TextStorage *storage = malloc(sizeof(*storage) + length);
+	if (!storage) clothRtError("unable to allocate text");
+	storage->owner.reference = referenceStorage;
+	atomic_init(&storage->references, 1);
+	memcpy(storage->data, data, length);
+	return (ClothText){ .data = storage->data, .length = length, .owner = &storage->owner };
 }
 
 static size_t decode (const ClothText value, const size_t at, int32_t *scalar) {
@@ -87,13 +66,13 @@ static void append (ClothArray *bytes, const unsigned char *data, const size_t l
 }
 
 static ClothText finish (ClothArray *bytes) {
-	const ClothText value = intern(bytes->data, bytes->length);
+	const ClothText value = copyBytes(bytes->data, bytes->length);
 	clothRtArrayRelease(bytes);
 	return value;
 }
 
 static ClothText slice (const ClothText value, const size_t begin, const size_t end) {
-	return begin == end ? (ClothText){ 0 } : (ClothText){ .data = value.data + begin, .length = end - begin };
+	return begin == end ? (ClothText){ 0 } : (ClothText){ .data = value.data + begin, .length = end - begin, .owner = value.owner };
 }
 
 static int matches (const ClothText value, const size_t at, const ClothText search) {
@@ -108,7 +87,7 @@ uint8_t clothRtDecodeUtf8 (ClothText *result, const ClothArray *bytes) {
 		if (!width) return 0;
 		at += width;
 	}
-	*result = intern(value.data, value.length);
+	*result = copyBytes(value.data, value.length);
 	return 1;
 }
 
@@ -160,7 +139,10 @@ uint8_t clothRtTextInput (ClothText *result, const ClothText *prompt) {
 		uint8_t   valid = 0;
 		if (mode != -1) {
 			valid = readLine(result);
-			if (mode != _O_BINARY && _setmode(fd, mode) == -1) valid = 0;
+			if (mode != _O_BINARY && _setmode(fd, mode) == -1 && valid) {
+				clothTextRelease(result);
+				valid = 0;
+			}
 		}
 		_unlock_file(stdin);
 		return valid;
@@ -194,7 +176,7 @@ void clothRtTextInteger (ClothText *out, const unsigned char *bits, const uint32
 		while (used && !magnitude[used - 1]) --used;
 	} while (used);
 	if (negative) digits[--pos] = '-';
-	*out = intern(digits + pos, (size_t)width + 1 - pos);
+	*out = copyBytes(digits + pos, (size_t)width + 1 - pos);
 	free(digits);
 	free(magnitude);
 }
@@ -203,12 +185,12 @@ void clothRtTextFloat (ClothText *out, const double value, const int32_t width) 
 	char      buffer[64];
 	const int size = snprintf(buffer, sizeof(buffer), "%.*g", width == 64 ? 17 : width == 32 ? 9 : 5, value);
 	if (size < 0 || (size_t)size >= sizeof(buffer)) clothRtError("unable to format float");
-	*out = intern((const unsigned char *)buffer, (size_t)size);
+	*out = copyBytes((const unsigned char *)buffer, (size_t)size);
 }
 
 void clothRtTextChar (ClothText *out, const int32_t scalar) {
 	unsigned char bytes[4];
-	*out = intern(bytes, (size_t)utf8proc_encode_char(scalar, bytes));
+	*out = copyBytes(bytes, (size_t)utf8proc_encode_char(scalar, bytes));
 }
 
 uint8_t clothRtCharTest (const int32_t scalar, const int32_t test) {
@@ -275,7 +257,7 @@ static _Thread_local uint8_t           indexingEnabled;
 uint8_t clothRtSetTextIndexing (const uint8_t enabled) {
 	const uint8_t previous = indexingEnabled;
 	indexingEnabled        = enabled;
-	if (!enabled) cursor = (struct TextCursor){ 0 };
+	if (!enabled) clothTextRelease(&cursor.text);
 	return previous;
 }
 
@@ -290,14 +272,21 @@ int32_t clothRtTextAt (const ClothText *value, const size_t index) {
 	int32_t      scalar = 0;
 	const size_t width  = decode(*value, at, &scalar);
 	if (!width) clothRtError("string index out of bounds");
-	if (indexingEnabled) cursor = (struct TextCursor){ .text = *value, .nextIndex = index + 1, .nextByte = at + width };
+	if (indexingEnabled) {
+		// Pin the cached bytes so allocator address reuse cannot turn an old offset into a hit.
+		if (cursor.text.owner != value->owner) {
+			clothTextRetain(*value);
+			clothTextRelease(&cursor.text);
+		}
+		cursor = (struct TextCursor){ .text = *value, .nextIndex = index + 1, .nextByte = at + width };
+	}
 	return scalar;
 }
 
 void clothRtTextSubstring (ClothText *out, const ClothText *value, const size_t start, const size_t end) {
 	if (end < start) clothRtError("invalid substring bounds");
 	const size_t first = byteOffset(*value, start);
-	*out               = slice(*value, first, advanceBy(*value, first, end - start));
+	*out               = clothTextRetain(slice(*value, first, advanceBy(*value, first, end - start)));
 }
 
 size_t clothRtTextFind (const ClothText *value, const ClothText *search, const uint8_t last) {
@@ -319,14 +308,14 @@ uint8_t clothRtTextMatches (const ClothText *value, const ClothText *search, con
 }
 
 void clothRtTextAffix (ClothText *out, const ClothText *value, const ClothText *search, const int32_t end) {
-	*out = !clothRtTextMatches(value, search, end) ? *value :
-	       end == ClothStart                       ? slice(*value, search->length, value->length) :
-	                                                 slice(*value, 0, value->length - search->length);
+	*out = clothTextRetain(!clothRtTextMatches(value, search, end) ? *value :
+	                       end == ClothStart                       ? slice(*value, search->length, value->length) :
+	                                                                 slice(*value, 0, value->length - search->length));
 }
 
 void clothRtTextTrim (ClothText *out, const ClothText *value, const int32_t ends) {
 	if (!ends) {
-		*out = *value;
+		*out = clothTextRetain(*value);
 		return;
 	}
 	size_t first = value->length, last = 0;
@@ -343,7 +332,7 @@ void clothRtTextTrim (ClothText *out, const ClothText *value, const int32_t ends
 		*out = (ClothText){ 0 };
 		return;
 	}
-	*out = slice(*value, ends & ClothStart ? first : 0, ends & ClothEnd ? last : value->length);
+	*out = clothTextRetain(slice(*value, ends & ClothStart ? first : 0, ends & ClothEnd ? last : value->length));
 }
 
 void clothRtTextChars (ClothArray *out, const ClothText *value) {
@@ -358,7 +347,7 @@ void clothRtTextSplit (ClothArray *out, const ClothText *value, const ClothText 
 	size_t start = 0;
 	for (size_t i = 0;;) {
 		if (matches(*value, i, *separator)) {
-			const ClothText part = slice(*value, start, i);
+			const ClothText part = clothTextRetain(slice(*value, start, i));
 			clothRtArrayAppend(out, &part, sizeof(part), _Alignof(ClothText));
 			start = i + separator->length;
 			if (separator->length) {
@@ -369,7 +358,7 @@ void clothRtTextSplit (ClothArray *out, const ClothText *value, const ClothText 
 		if (i == value->length) break;
 		i = advance(*value, i);
 	}
-	const ClothText part = slice(*value, start, value->length);
+	const ClothText part = clothTextRetain(slice(*value, start, value->length));
 	clothRtArrayAppend(out, &part, sizeof(part), _Alignof(ClothText));
 }
 
@@ -394,7 +383,7 @@ void clothRtTextReplace (ClothText *out, const ClothText *value, const ClothText
 		i = advance(*value, i);
 	}
 	if (!matched) {
-		*out = *value;
+		*out = clothTextRetain(*value);
 		return;
 	}
 	const ClothText tail = slice(*value, start, value->length);

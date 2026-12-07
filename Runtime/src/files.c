@@ -203,7 +203,11 @@ uint8_t clothRtPathReadDirectory (ClothArray *out, const ClothText *path) {
 	if (copyNativePath(*path, &name) != Ok) return 0;
 	const bool success = readDirectory(name, out);
 	free(name);
-	if (!success) clothRtArrayRelease(out);
+	if (!success) {
+		ClothText *names = (ClothText *)out->data;
+		for (size_t i = 0; i < out->length; ++i) clothTextRelease(names + i);
+		clothRtArrayRelease(out);
+	}
 	return success;
 }
 

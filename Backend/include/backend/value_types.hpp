@@ -82,6 +82,7 @@ namespace backend::detail {
 	private:
 		std::map<cloth::ResolvedType, LLVMValueRef> m_metadata;
 		bool                                        flatCell (const cloth::ResolvedType &type) const;
+		bool                                        inlineCell (const cloth::ResolvedType &type) const;
 		LLVMTypeRef                                 storageType (const cloth::ResolvedType &type, StoragePlace place);
 		LLVMValueRef                                bufferOperation (const cloth::ResolvedType &type, bool copy, StoragePlace place);
 		void         visitBuffers (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef target, LLVMValueRef source, StoragePlace place,

@@ -22,6 +22,9 @@ pub final typedef<class> File {
     }
 
     pub mt<unsigned int<8>[]?, FileError?> read(usize maxBytes) = intrinsic "io.file.read";
+    pub mt<unsigned int<8>[]?, FileError?> read() {
+        return read(usize::max);
+    }
     pub mt<FileError?> write(unsigned int<8>[] bytes) = intrinsic "io.file.write";
     pub mt<FileError?> seek(int<64> byteOffset) = intrinsic "io.file.seek";
     pub mt<FileError?> close() = intrinsic "io.file.close_checked";

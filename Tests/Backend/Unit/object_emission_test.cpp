@@ -134,7 +134,7 @@ pub fn<int> main() { Sample sample := {true, {true, 42}}; return sample.inner.va
 					const char *name = LLVMGetSectionName(sections.get());
 					if (!name || std::strcmp(name, section) != 0) continue;
 					const std::string_view contents(LLVMGetSectionContents(sections.get()), LLVMGetSectionSize(sections.get()));
-					EXPECT_TRUE(contents.starts_with(std::string("cloth-interface-v1\n") + triple + "\nArithmetic\nArithmetic\tcloth_v1_"));
+					EXPECT_TRUE(contents.starts_with(std::string("cloth-interface-v2\n") + triple + "\nArithmetic\nArithmetic\tcloth_v1_"));
 					return;
 				}
 				FAIL() << "Missing native interface section " << section;

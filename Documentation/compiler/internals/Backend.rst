@@ -65,9 +65,9 @@ at the checked stride. See `LLVM value types
 <../../../Backend/src/backend/value_types.cpp>`_, `integer layout
 <../storage/Integers.rst>`_, and `aggregate layout <../storage/Aggregates.rst>`_.
 
-A string value holds a data pointer and a target-sized UTF-8 byte length.
-A literal's bytes live in a private constant global. Copying the string
-copies the descriptor. For a checked ``ProviderKind::StringSize``, lowering
+A string value holds a data pointer, a target-sized UTF-8 byte length,
+and a storage owner. A literal's bytes live in a private constant global
+and its owner is null. For a checked ``ProviderKind::StringSize``, lowering
 counts UTF-8 leading bytes up to the stored length, so an embedded zero
 counts as a character. See `string lowering
 <../../../Backend/src/backend/string_value.cpp>`_ and its `linked tests
@@ -563,16 +563,18 @@ rank, extent, width and predicates. See `built-in lowering
 <../../../Backend/src/backend/builtin_lowering.cpp>`_ and `type metadata
 <../../../Backend/src/backend/type_metadata.cpp>`_.
 
-A string carries a byte pointer and a target-sized length. The text
-runtime interns dynamically produced UTF-8 and releases the stored bytes
-at process exit. Copies and substrings can share immutable bytes. Programs
-that generate many distinct strings retain that storage for the life of
-the process. Runtime calls receive pointers to aggregates so both x86
-targets use the host C calling convention.
+The text runtime allocates immutable UTF-8 bytes with a reference-counted
+owner. A copy or nonempty substring retains that owner. Replacing a
+stored string or leaving its scope releases its reference. A call borrows
+its arguments and transfers ownership of each string result to its caller.
+Arrays and aggregate fields use the same copy and disposal operations.
+The last release frees the allocation. The `streaming input test
+<../../../Tests/Compiler/Driver/string-lifetime.co>`_ keeps a substring
+from the first line while discarding thousands of subsequent lines.
 
 During a native Cloth call, ``charAt`` remembers the next scalar index and
 byte offset for the most recently indexed string view on each thread.
-Reading consecutive indices in that view decodes each scalar once.
+The cursor retains the indexed view's owner. Reading consecutive indices in that view decodes each scalar once.
 ``substring`` can resume at that offset when locating its start, then scans
 from there to its end. A backward lookup or a different view starts at
 byte zero. The outermost Cloth call clears the cursor when it returns,
@@ -600,8 +602,8 @@ floating-point format in the specialized body. Numeric library intrinsics
 lower to bit counting, radix conversion, floating-point absolute value,
 floating-point formatting, and runtime error reporting. Printing calls the
 selected formatter inside the imported Cloth console function. Its write
-intrinsic passes UTF-8 bytes to ``cloth_rt_text_write`` for standard output
-or ``cloth_rt_text_write_error`` for standard error. An integer division
+intrinsic passes a string descriptor to ``cloth_rt_text_write_v2`` for standard
+output or ``cloth_rt_text_write_error_v2`` for standard error. An integer division
 with a variable divisor needs a failure path for zero. The runtime writes
 the diagnostic and terminates the process. The `runtime dependencies
 <../driver/Objects.rst#runtime-dependencies>`_ identify the C source a

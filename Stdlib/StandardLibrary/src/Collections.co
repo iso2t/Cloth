@@ -232,6 +232,8 @@ pub typedef<class> Map<K, V>(def<MapEntry<K, V>[]> entries) {
     pub mt<bool> isEmpty() = size() == 0;
     pub mt clear() { entries.clear(); }
 
+    pub mt<MapEntry<K, V>[]> getEntries() = entries;
+
     pub operator foreach() -> Snapshot<MapEntry<K, V>> {
         def snapshot = emptySnapshot<MapEntry<K, V>>();
         for (MapEntry<K, V> entry <- entries) snapshot.append(entry);

@@ -4,6 +4,7 @@
 #include <backend/lowered_module.hpp>
 
 #include <algorithm>
+#include <cloth/abi.h>
 #include <cstddef>
 #include <filesystem>
 #include <gtest/gtest.h>
@@ -118,7 +119,7 @@ fn<int> skipped() { println(1); return 0; }
 			                                                        "fn echo(int value) = println(value);",
 			                                                        { .sizeBits = bits }));
 			ASSERT_NO_THROW(module.verify());
-			const LLVMValueRef write = LLVMGetNamedFunction(module.get(), "cloth_rt_text_write");
+			const LLVMValueRef write = LLVMGetNamedFunction(module.get(), CLOTH_RT_SYMBOL(text_write));
 			ASSERT_NE(write, nullptr);
 			EXPECT_TRUE(LLVMIsDeclaration(write));
 			const LLVMTypeRef signature = LLVMGlobalGetValueType(write);
@@ -133,7 +134,7 @@ fn<int> skipped() { println(1); return 0; }
 		const backend::LoweredModule unreached(checkConsoleProgram("fn<int> main() { println(if (true) { return 42; } else 1); }"));
 		for (const auto *module : { &local, &unreached }) {
 			ASSERT_NO_THROW(module->verify());
-			EXPECT_EQ(LLVMGetNamedFunction(module->get(), "cloth_rt_text_write"), nullptr);
+			EXPECT_EQ(LLVMGetNamedFunction(module->get(), CLOTH_RT_SYMBOL(text_write)), nullptr);
 		}
 	}
 
@@ -322,7 +323,7 @@ fn<int> identity(int value) = value;
 		for (const std::string s_call : { "println()", "println(true)", "println(1 -> int<64>)", "println(1 -> unsigned int)", "println(\"1\")" }) {
 			const backend::LoweredModule module(checkConsoleProgram("fn<int> main() { " + s_call + "; return 42; }"));
 			EXPECT_EQ(LLVMVerifyModule(module.get(), LLVMReturnStatusAction, nullptr), 0);
-			EXPECT_NE(LLVMGetNamedFunction(module.get(), "cloth_rt_text_write"), nullptr);
+			EXPECT_NE(LLVMGetNamedFunction(module.get(), CLOTH_RT_SYMBOL(text_write)), nullptr);
 		}
 	}
 

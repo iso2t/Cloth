@@ -575,22 +575,22 @@ fn<int> main() { Pair pair = {42, 0}; pair.left = 7; return pair.right -> int; }
 			std::size_t st_size = 0;
 			const char *c_bytes = LLVMGetAsString(ir_bytes, &st_size);
 			EXPECT_EQ(std::string_view(c_bytes, st_size), std::string_view("A\0\xC3\xA9\xF0\x9F\x98\x80\0", 9));
-			const LLVMValueRef fn_main = LLVMGetNamedFunction(mod_module, "main");
-			const LLVMValueRef ir_slot = LLVMGetFirstInstruction(LLVMGetEntryBasicBlock(fn_main));
-			ASSERT_NE(LLVMIsAAllocaInst(ir_slot), nullptr);
-			const LLVMTypeRef ty_text = LLVMGetAllocatedType(ir_slot);
+			const LLVMUseRef use = LLVMGetFirstUse(ir_data);
+			ASSERT_NE(use, nullptr);
+			const LLVMValueRef ir_text = LLVMGetUser(use);
+			ASSERT_NE(LLVMIsAConstantStruct(ir_text), nullptr);
+			const LLVMTypeRef ty_text = LLVMTypeOf(ir_text);
 			ASSERT_EQ(LLVMGetTypeKind(ty_text), LLVMStructTypeKind);
-			ASSERT_EQ(LLVMCountStructElementTypes(ty_text), 2u);
+			ASSERT_EQ(LLVMCountStructElementTypes(ty_text), 3u);
 			EXPECT_EQ(LLVMGetTypeKind(LLVMStructGetTypeAtIndex(ty_text, 0)), LLVMPointerTypeKind);
 			EXPECT_EQ(LLVMStructGetTypeAtIndex(ty_text, 1), LLVMIntTypeInContext(LLVMGetModuleContext(mod_module), u_bits));
+			EXPECT_EQ(LLVMGetTypeKind(LLVMStructGetTypeAtIndex(ty_text, 2)), LLVMPointerTypeKind);
 			const LLVMTargetDataRef    td_target = LLVMGetModuleDataLayout(mod_module);
 			const cloth::StorageLayout sl_text{ .size = LLVMABISizeOfType(td_target, ty_text), .alignment = LLVMABIAlignmentOfType(td_target, ty_text) };
 			EXPECT_EQ(cp_program.storageLayout(cloth::ResolvedType(cloth::KString)), sl_text);
-			const LLVMValueRef ir_store = LLVMGetNextInstruction(ir_slot);
-			ASSERT_NE(LLVMIsAStoreInst(ir_store), nullptr);
-			const LLVMValueRef ir_text = LLVMGetOperand(ir_store, 0);
 			EXPECT_EQ(LLVMGetAggregateElement(ir_text, 0), ir_data);
 			EXPECT_EQ(LLVMConstIntGetZExtValue(LLVMGetAggregateElement(ir_text, 1)), 8u);
+			EXPECT_TRUE(LLVMIsNull(LLVMGetAggregateElement(ir_text, 2)));
 		}
 	}
 

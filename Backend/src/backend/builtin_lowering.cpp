@@ -10,6 +10,7 @@
 #include <backend/string_value.hpp>
 #include <backend/value_types.hpp>
 
+#include <cloth/abi.h>
 #include <cloth/text.h>
 #include <cstdint>
 #include <initializer_list>
@@ -97,7 +98,7 @@ namespace backend::detail {
 	}
 
 	LLVMValueRef BuiltinLowering::integerText (const cloth::ResolvedType &type, LLVMValueRef value, LLVMValueRef radix) {
-		return output("cloth_rt_text_integer", string_value::type(mod_module),
+		return output(CLOTH_RT_SYMBOL(text_integer), string_value::type(mod_module),
 		              { address(value), number(32, LLVMGetIntTypeWidth(LLVMTypeOf(value))), number(8, !type.unsignedInteger()), radix });
 	}
 
@@ -108,7 +109,7 @@ namespace backend::detail {
 			case Intrinsic::CharCodePoint:
 				return operands[0];
 			case Intrinsic::CharFormat:
-				return output("cloth_rt_text_char", result, { operands[0] });
+				return output(CLOTH_RT_SYMBOL(text_char), result, { operands[0] });
 			case Intrinsic::CharWhitespace:
 				return query(CLOTH_WHITESPACE);
 			case Intrinsic::CharLetter:
@@ -122,26 +123,26 @@ namespace backend::detail {
 			case Intrinsic::CharMapCase:
 				return call("cloth_rt_char_case", result, { operands[0], operands[1] });
 			case Intrinsic::StringFind: {
-				const auto word  = LLVMIntPtrTypeInContext(LLVMGetModuleContext(mod_module), LLVMGetModuleDataLayout(mod_module));
-				const auto index = call("cloth_rt_text_find", word, { address(operands[0]), address(operands[1]), operands[2] });
+				const LLVMTypeRef  word  = LLVMIntPtrTypeInContext(LLVMGetModuleContext(mod_module), LLVMGetModuleDataLayout(mod_module));
+				const LLVMValueRef index = call(CLOTH_RT_SYMBOL(text_find), word, { address(operands[0]), address(operands[1]), operands[2] });
 				return nullable::pack(ir_builder, index, sl_scalars.boolean(LLVMBuildICmp(ir_builder, LLVMIntNE, index, LLVMConstAllOnes(word), "")));
 			}
 			case Intrinsic::StringMatchesAffix: {
 				const auto end = LLVMBuildSelect(ir_builder, sl_scalars.predicate(operands[2]), number(32, CLOTH_END), number(32, CLOTH_START), "");
-				return call("cloth_rt_text_matches", result, { address(operands[0]), address(operands[1]), end });
+				return call(CLOTH_RT_SYMBOL(text_matches), result, { address(operands[0]), address(operands[1]), end });
 			}
 			case Intrinsic::StringCharAt:
-				return call("cloth_rt_text_at", result, { address(operands[0]), operands[1] });
+				return call(CLOTH_RT_SYMBOL(text_at), result, { address(operands[0]), operands[1] });
 			case Intrinsic::StringSubstring:
-				return output("cloth_rt_text_substring", result, { address(operands[0]), operands[1], operands[2] });
+				return output(CLOTH_RT_SYMBOL(text_substring), result, { address(operands[0]), operands[1], operands[2] });
 			case Intrinsic::StringToChars:
-				return output("cloth_rt_text_chars", result, { address(operands[0]) });
+				return output(CLOTH_RT_SYMBOL(text_chars), result, { address(operands[0]) });
 			case Intrinsic::StringSplit:
-				return output("cloth_rt_text_split", result, { address(operands[0]), address(operands[1]) });
+				return output(CLOTH_RT_SYMBOL(text_split), result, { address(operands[0]), address(operands[1]) });
 			case Intrinsic::StringEncodeChars:
 			case Intrinsic::StringConcatParts: {
 				const auto elements = growable_array::elements(ir_builder, operands[0]);
-				return output(operation == Intrinsic::StringEncodeChars ? "cloth_rt_text_from_chars" : "cloth_rt_text_join", result,
+				return output(operation == Intrinsic::StringEncodeChars ? CLOTH_RT_SYMBOL(text_from_chars) : CLOTH_RT_SYMBOL(text_join), result,
 				              { elements.data, elements.length });
 			}
 			default:
@@ -155,7 +156,7 @@ namespace backend::detail {
 			return LLVMBuildSelect(ir_builder, sl_scalars.predicate(nullable::presence(ir_builder, value)), nullable::payload(ir_builder, value),
 			                       LLVMConstNull(string_value::type(mod_module)), "");
 		};
-		const LLVMValueRef same      = call("cloth_rt_text_matches", LLVMInt8TypeInContext(LLVMGetModuleContext(mod_module)),
+		const LLVMValueRef same      = call(CLOTH_RT_SYMBOL(text_matches), LLVMInt8TypeInContext(LLVMGetModuleContext(mod_module)),
 		                                    { address(content(left)), address(content(right)), number(32, CLOTH_BOTH) });
 		const LLVMValueRef predicate = sl_scalars.predicate(same);
 		return optional ? nullable::equal(ir_builder, left, right, predicate) : predicate;
@@ -177,7 +178,7 @@ namespace backend::detail {
 	LLVMValueRef BuiltinLowering::floatText (const cloth::ResolvedType &type, LLVMValueRef value) {
 		auto wide  = type;
 		wide.width = 64;
-		return output("cloth_rt_text_float", string_value::type(mod_module), { sl_scalars.convert(value, type, wide), number(32, type.width) });
+		return output(CLOTH_RT_SYMBOL(text_float), string_value::type(mod_module), { sl_scalars.convert(value, type, wide), number(32, type.width) });
 	}
 
 	LLVMValueRef BuiltinLowering::join (std::span<const LLVMValueRef> parts) {
@@ -187,6 +188,6 @@ namespace backend::detail {
 		LLVMValueRef array = LLVMConstNull(LLVMArrayType2(text, parts.size()));
 		for (unsigned i = 0; i < parts.size(); ++i) array = LLVMBuildInsertValue(ir_builder, array, parts[i], i, "");
 		const LLVMTypeRef word = LLVMIntPtrTypeInContext(LLVMGetModuleContext(mod_module), LLVMGetModuleDataLayout(mod_module));
-		return output("cloth_rt_text_join", text, { address(array), LLVMConstInt(word, parts.size(), false) });
+		return output(CLOTH_RT_SYMBOL(text_join), text, { address(array), LLVMConstInt(word, parts.size(), false) });
 	}
 }

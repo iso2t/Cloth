@@ -2,6 +2,7 @@
 
 // See Documentation/compiler/driver/Objects.rst
 
+#include <cloth/text.h>
 #include <runtime.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,13 +18,8 @@
 #	include <winnls.h>
 #endif
 
-struct ClothString {
-	const char *data;
-	size_t      length;
-};
-
-_Static_assert(offsetof(struct ClothString, length) == sizeof(void *) && sizeof(struct ClothString) == 2 * sizeof(size_t),
-               "Cloth strings contain a pointer and a native byte count");
+_Static_assert(offsetof(ClothText, length) == sizeof(size_t) && offsetof(ClothText, owner) == 2 * sizeof(size_t) && sizeof(ClothText) == 3 * sizeof(size_t),
+               "Cloth string descriptor layout");
 
 static _Noreturn void argumentError (void) {
 	fputs("Cloth runtime error: invalid Unicode in process arguments\n", stderr);
@@ -48,14 +44,14 @@ static void validateUtf8 (const unsigned char *text) {
 }
 #endif
 
-struct ClothString *clothRtProcessArguments (int argc, char **argv, size_t *count) {
+ClothText *clothRtProcessArguments (int argc, char **argv, size_t *count) {
 #ifdef _WIN32
 	(void)argv;
 	wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &argc);
 	if (!wide) clothRtArrayAllocationFailed();
 #endif
 	*count                        = argc > 1 ? (size_t)(argc - 1) : 0;
-	struct ClothString *arguments = *count ? calloc(*count, sizeof(*arguments)) : NULL;
+	ClothText *arguments          = *count ? calloc(*count, sizeof(*arguments)) : NULL;
 	if (*count && !arguments) clothRtArrayAllocationFailed();
 	for (size_t index = 0; index < *count; ++index) {
 #ifdef _WIN32
@@ -65,11 +61,11 @@ struct ClothString *clothRtProcessArguments (int argc, char **argv, size_t *coun
 		char *text = malloc((size_t)bytes);
 		if (!text) clothRtArrayAllocationFailed();
 		if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, source, -1, text, bytes, NULL, NULL)) argumentError();
-		arguments[index] = (struct ClothString){ .data = text, .length = (size_t)(bytes - 1) };
+		arguments[index] = (ClothText){ .data = (const unsigned char *)text, .length = (size_t)(bytes - 1) };
 #else
 		const char *text = argv[index + 1];
 		validateUtf8((const unsigned char *)text);
-		arguments[index] = (struct ClothString){ text, strlen(text) };
+		arguments[index] = (ClothText){ .data = (const unsigned char *)text, .length = strlen(text) };
 #endif
 	}
 #ifdef _WIN32
@@ -78,7 +74,7 @@ struct ClothString *clothRtProcessArguments (int argc, char **argv, size_t *coun
 	return arguments;
 }
 
-void clothRtReleaseArguments (struct ClothString *arguments, const size_t count) {
+void clothRtReleaseArguments (ClothText *arguments, const size_t count) {
 #ifdef _WIN32
 	for (size_t index = 0; index < count; ++index) free((void *)arguments[index].data);
 #else

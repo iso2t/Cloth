@@ -4,6 +4,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "abi.h"
 #include "array.h"
@@ -12,10 +13,28 @@
 extern "C" {
 #endif
 
+// A null owner denotes externally managed immutable bytes, including literals.
+// The allocation supplies the callback so native code can also copy literal-only strings without linking a runtime.
+typedef struct ClothTextOwner {
+	void (*reference)(struct ClothTextOwner *owner, int32_t change);
+} ClothTextOwner;
+
 typedef struct CLOTH_C_NAME(text) {
 	const unsigned char *data;
 	size_t               length;
+	ClothTextOwner      *owner;
 } ClothText;
+
+// Text-producing functions transfer one reference to the caller. Inputs are borrowed.
+static inline ClothText clothTextRetain (ClothText value) {
+	if (value.owner) value.owner->reference(value.owner, 1);
+	return value;
+}
+
+static inline void clothTextRelease (ClothText *value) {
+	if (value->owner) value->owner->reference(value->owner, -1);
+	memset(value, 0, sizeof(*value));
+}
 
 typedef enum CLOTH_C_NAME(character_test) { ClothWhitespace, ClothLetter, ClothDigit, ClothLetterOrDigit, ClothUpper, ClothLower } ClothCharacterTest;
 
@@ -53,7 +72,7 @@ CLOTH_RT_API(void, clothRtTextAffix, text_affix, ClothText *out, const ClothText
 CLOTH_RT_API(void, clothRtTextTrim, text_trim, ClothText *out, const ClothText *value, int32_t ends);
 CLOTH_RT_API(void, clothRtTextChars, text_chars, ClothArray *out, const ClothText *value);
 CLOTH_RT_API(void, clothRtTextSplit, text_split, ClothArray *out, const ClothText *value, const ClothText *separator);
-// When there is no match, the result borrows the input bytes.
+// When there is no match, the result shares the input's storage.
 CLOTH_RT_API(void, clothRtTextReplace, text_replace, ClothText *out, const ClothText *value, const ClothText *search, const ClothText *replacement,
              uint8_t first);
 

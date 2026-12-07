@@ -97,7 +97,7 @@ namespace cloth {
 		if (type == ResolvedType(KBoolean)) return layout.integerStorage(8);
 		if (type == ResolvedType(KCharacter) || semantic::enumeration(type)) return layout.integerStorage(32);
 		if (type == ResolvedType(KTypeinfo) || type.function() || type.pointer() || type.reference()) return sl_word;
-		if (type == ResolvedType(KString)) return StorageLayout{ .size = 2 * sl_word.size, .alignment = sl_word.alignment };
+		if (type == ResolvedType(KString)) return StorageLayout{ .size = 3 * sl_word.size, .alignment = sl_word.alignment };
 		if (type.classReference() || semantic::asInterface(type.declaration)) return layout.integerStorage(64);
 		if (const ResolvedType *rt_endpoint = semantic::rangeEndpoint(type)) {
 			const std::optional<StorageLayout> opt_endpoint = storageLayout(*rt_endpoint);

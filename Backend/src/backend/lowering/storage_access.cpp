@@ -433,6 +433,7 @@ namespace backend::detail {
 
 	LLVMValueRef FunctionLowering::snapshot (const cloth::ResolvedType &type, LLVMValueRef value) {
 		if (!mf_functions.valueTypes.ownsBuffers(type)) return value;
+		if (type == cloth::ResolvedType(cloth::KString) && LLVMIsConstant(value)) return value;
 		const LLVMValueRef ir_slot = ownArray(type, value, ArrayLifetimes::Kind::Temporary);
 		return LLVMBuildLoad2(ir_builder, LLVMTypeOf(value), ir_slot, "");
 	}
@@ -448,4 +449,8 @@ namespace backend::detail {
 		return value;
 	}
 
+	LLVMValueRef FunctionLowering::adoptText (LLVMValueRef value) {
+		const cloth::ResolvedType text(cloth::KString);
+		return adoptResults(value, { &text, 1 });
+	}
 }

@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth --kind library --module-name Views --src "%S/Inputs/text-views.co" --emit-object "%t.views.o"
+// RUN: %cloth --kind executable --extern "Views=%S/Inputs/text-views.co" --src "%s" --emit-object "%t.o"
+// RUN: %cc -std=c11 -I "%S/../../../Runtime/include" -I "%S/../../../ThirdParty/utf8proc" -DUTF8PROC_STATIC -include "%S/Inputs/text-allocator.h" -c "%S/../../../Runtime/src/text.c" -o "%t.text.o"
+// RUN: %cc "%t.o" "%t.views.o" "%t.text.o" %runtime -o "%t.exe"
+// RUN: %python -c "print('xkept!?z'); print('\n'.join('%08d' % i for i in range(1, 4096)))" > "%t.input"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe" < "%t.input"
+
+using Console: input;
+using Views: middle;
+
+fn<string> firstSlice() {
+    string line = input() ?: "";
+    return middle(line);
+}
+
+fn<bool> storedViews(string word) {
+    string wrapped = #"<{word}>";
+    string[] parts = wrapped.split(word);
+    string[][] rows = [[wrapped, word], ["", parts.removeAt(0)]];
+    string[][] copy = rows;
+    rows[0][0] = "";
+    copy[1] = rows[0];
+    string[2][2] fixed = copy;
+    string[][] restored = fixed;
+    string[] removed = restored.removeAt(0);
+    copy.clear();
+    parts.clear();
+    wrapped = "";
+    return removed[0] == "<kept!?>" && removed[1] == word && rows[1][1] == "<";
+}
+
+fn<bool> capturedText(string word) {
+    string text = #"{word}!";
+    string slice = text.substring(0, if (true) { text = ""; 4; } else 0);
+    text = #"{word}!";
+    string joined = #"{text}{if (true) { text = word; 1; } else 0}";
+    if (joined != "kept!?!1") return false;
+    text = #"{word}!";
+    return slice == "kept" && text == (if (true) { text = ""; #"{word}!"; } else "");
+}
+
+pub fn<int> main() {
+    string saved = firstSlice();
+    int count = 1;
+    string? line = input();
+    while (line != null) {
+        if (line::size != 8 || line.charAt(0) != '0') return 1;
+        count++;
+        line = input();
+    }
+    if (count != 4096 || saved != "kept!?") return 2;
+    if (!storedViews(saved)) return 3;
+    if (!capturedText(saved)) return 4;
+    return 42;
+}

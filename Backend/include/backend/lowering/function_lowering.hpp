@@ -256,6 +256,7 @@ namespace backend::detail {
 		LLVMValueRef localSlot (const cloth::ResolvedType &type, LLVMValueRef value, ArrayLifetimes::Kind kind = ArrayLifetimes::Kind::Temporary);
 		LLVMValueRef snapshot (const cloth::ResolvedType &type, LLVMValueRef value);
 		LLVMValueRef adoptResults (LLVMValueRef value, ResultView types);
+		LLVMValueRef                 adoptText (LLVMValueRef value);
 		std::optional<ArrayAddress> tryArrayAddress (const cloth::Expression &array, ArrayAccess access);
 		std::optional<ArrayAddress> tryIndexAddress (const cloth::IndexExpression &index, ArrayAccess access);
 		std::optional<ArrayAddress> fixedElementAddress (ArrayAddress array, LLVMTypeRef type, const cloth::Expression &subscript, ArrayAccess access);

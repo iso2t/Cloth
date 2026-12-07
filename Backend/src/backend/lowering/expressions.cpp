@@ -16,6 +16,7 @@
 #include <backend/string_value.hpp>
 #include <backend/value_types.hpp>
 
+#include <cloth/abi.h>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -231,9 +232,10 @@ namespace backend::detail {
 				const auto         format = bf_body.textConversions.find(part.get());
 				const LLVMValueRef value  = format != bf_body.textConversions.end() ? formatExpression(*part, format->second) : lowerExpression(*part);
 				if (!value) return nullptr;
-				parts.push_back(value);
+				parts.push_back(snapshot(cloth::ResolvedType(cloth::KString), value));
 			}
-			return bl_builtins.join(parts);
+			const LLVMValueRef result = bl_builtins.join(parts);
+			return parts.size() > 1 ? adoptText(result) : result;
 		}
 		if (const auto *cl_literal = dynamic_cast<const cloth::CharacterLiteral *>(&expression)) {
 			return LLVMConstInt(sl_scalars.type(*rt_result), cl_literal->value, false);
@@ -517,7 +519,9 @@ namespace backend::detail {
 
 		// Evaluate each context on its written side. A context result does not inherit self's access during destruction.
 		LLVMValueRef lhs = lowerContextOperand(*binary.left, info.leftContext, left, info.receiverChecks.beforeArguments);
-		if (info.structEquality) lhs = snapshot(leftType, lhs);
+		const cloth::ResolvedType null(cloth::KNull), string(cloth::KString);
+		const auto leftPayload = leftType.nullable() ? leftType.element() : leftType, rightPayload = rightType.nullable() ? rightType.element() : rightType;
+		if (info.structEquality || (leftPayload == string && rightPayload == string)) lhs = snapshot(leftType, lhs);
 		const LLVMValueRef rhs = lowerContextOperand(*binary.right, info.rightContext, nullptr, info.receiverChecks.atAccess);
 		if (info.structEquality)
 			return sl_scalars.boolean(compareValues({ .value = lhs, .type = leftType }, { .value = rhs, .type = rightType }, op, &*info.structEquality,
@@ -528,14 +532,12 @@ namespace backend::detail {
 			return sl_scalars.boolean(
 			    compareValues({ .value = lhs, .type = leftType }, { .value = rhs, .type = rightType }, op, nullptr, false, binary, directLeft, directRight));
 
-		const cloth::ResolvedType null(cloth::KNull), string(cloth::KString);
 		if (leftType == null || rightType == null) {
 			const auto        &peerType = leftType == null ? rightType : leftType;
 			const LLVMValueRef peer     = leftType == null ? rhs : lhs;
 			if (peerType.nullable()) return equalResult(LLVMBuildIsNull(ir_builder, nullable::presence(ir_builder, peer), ""));
 			return equalResult(LLVMConstInt(LLVMInt1TypeInContext(LLVMGetModuleContext(mf_functions.module)), peerType == null, false));
 		}
-		const auto leftPayload = leftType.nullable() ? leftType.element() : leftType, rightPayload = rightType.nullable() ? rightType.element() : rightType;
 		if (leftPayload == string && rightPayload == string) {
 			const auto        &type = rightType.nullable() ? rightType : leftType;
 			const LLVMValueRef a = convertValue(lhs, leftType, type, *binary.left), b = convertValue(rhs, rightType, type, *binary.right);
@@ -612,8 +614,11 @@ namespace backend::detail {
 				}
 				return { .value = value ? value : lowerExpression(source), .type = type };
 			};
-			const auto                     lhs = evaluate(*binary.left, info.leftContext, left, info.receiverChecks.beforeArguments, !info.rightReceiver);
-			const auto                     rhs = evaluate(*binary.right, info.rightContext, nullptr, info.receiverChecks.atAccess, info.rightReceiver);
+			auto lhs = evaluate(*binary.left, info.leftContext, left, info.receiverChecks.beforeArguments, !info.rightReceiver);
+			if (!lhs.value) return nullptr;
+			lhs.value = snapshot(lhs.type, lhs.value);
+			const auto rhs = evaluate(*binary.right, info.rightContext, nullptr, info.receiverChecks.atAccess, info.rightReceiver);
+			if (!rhs.value) return nullptr;
 			const cloth::OperatorSelection selection{ .symbol = info.symbol, .instance = info.instance, .rightReceiver = info.rightReceiver };
 			return sl_scalars.boolean(compareValues(lhs, rhs, binary.op.getOperator(), &selection, info.negateEquality, binary,
 			                                        !info.leftContext && bf_body.isDirectReceiver(*binary.left),
@@ -807,14 +812,17 @@ namespace backend::detail {
 		if (type.array()) {
 			const LLVMTypeRef   word   = sl_scalars.type(cloth::ResolvedType(cloth::KUsize));
 			const auto          extent = type.arrayExtent();
+			value                      = snapshot(type, value);
 			const auto          cells  = extent && !rows::supported(type) ?
 			                                 growable::Elements{ .data = storeInEntrySlot(value), .length = LLVMConstInt(word, *extent, false) } :
-			                                 growable::elements(ir_builder, snapshot(type, value));
+			                                 growable::elements(ir_builder, value);
 			cloth::ResolvedType strings(cloth::KString);
 			strings.suffixes.emplace_back(cloth::ArraySuffix{});
 			const LLVMValueRef slot   = allocateArrayOwner(strings, ArrayLifetimes::Kind::Temporary);
 			const auto         cell   = mf_functions.valueTypes.cellLayout(strings.element());
-			const auto         append = [&] (LLVMValueRef part) { growable::append(ir_builder, module, slot, storeInEntrySlot(part), cell); };
+			const auto         append = [&] (LLVMValueRef part) {
+				growable::append(ir_builder, module, slot, mf_functions.valueTypes.prepareCell(ir_builder, strings.element(), part), cell);
+			};
 			append(string_value::constant(module, cloth::toString(cloth::OBracketOpen)));
 			LLVMBasicBlockRef       start = LLVMGetInsertBlock(ir_builder);
 			const LLVMBasicBlockRef test = appendBlock("format.index"), body = appendBlock("format.element"), done = appendBlock("format.end");
@@ -842,15 +850,16 @@ namespace backend::detail {
 			append(string_value::constant(module, cloth::toString(cloth::OBracketClose)));
 			const auto         parts  = growable::elements(ir_builder, LLVMBuildLoad2(ir_builder, mf_functions.valueTypes.localType(strings), slot, ""));
 			const LLVMValueRef result = storeInEntrySlot(LLVMConstNull(text));
-			bl_builtins.call("cloth_rt_text_join", LLVMVoidTypeInContext(LLVMGetModuleContext(module)), { result, parts.data, parts.length });
-			return LLVMBuildLoad2(ir_builder, text, result, "");
+			bl_builtins.call(CLOTH_RT_SYMBOL(text_join), LLVMVoidTypeInContext(LLVMGetModuleContext(module)), { result, parts.data, parts.length });
+			return adoptText(LLVMBuildLoad2(ir_builder, text, result, ""));
 		}
 		if (format.formatter) {
 			const LLVMValueRef self = mf_functions.program.structLayouts.contains(type) ? packStructReceiver(localSlot(type, value), {}) : value;
 			checkMemberReceiver(self, type, false, true);
 			return callMember(*format.formatter->symbol, format.formatterInstance, self, {});
 		}
-		if (type.objectReference()) return mf_functions.dispatch.format(ir_builder, type, value, bf_body.isDirectReceiver(at), format.callsFormatter);
+		if (type.objectReference())
+			return adoptText(mf_functions.dispatch.format(ir_builder, type, value, bf_body.isDirectReceiver(at), format.callsFormatter));
 		if (type == cloth::ResolvedType(cloth::KTypeinfo)) return LLVMBuildLoad2(ir_builder, text, value, "");
 		if (type.enumeration()) return bl_builtins.enumName(type, value);
 		if (type == cloth::ResolvedType(cloth::KNull)) return string_value::constant(module, cloth::toString(cloth::KNull));

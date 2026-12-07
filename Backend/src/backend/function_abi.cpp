@@ -9,6 +9,7 @@
 #include <backend/string_value.hpp>
 
 #include <algorithm>
+#include <cloth/abi.h>
 #include <cstddef>
 #include <map>
 #include <optional>
@@ -64,6 +65,7 @@ namespace backend::detail {
 
 		void appendExportType (std::string &name, const cloth::ResolvedType &type) {
 			appendComponent(name, type.name);
+			if ((type.nullable() ? type.element() : type) == cloth::ResolvedType(cloth::KString)) name += "_text2";
 			name += "_w" + std::to_string(type.width);
 			if (type.nullable()) name += "_q";
 		}
@@ -435,7 +437,7 @@ namespace backend::detail {
 		std::ranges::sort(modules);
 		// Shuttle reads three header lines followed by one tab-separated module name and export list per line.
 		const auto  producer = program.nativeModules.find(0);
-		std::string data     = "cloth-interface-v1\n";
+		std::string data     = "cloth-interface-v2\n";
 		data += LLVMGetTarget(module);
 		data += '\n';
 		if (producer != program.nativeModules.end()) data += producer->second;
@@ -462,7 +464,7 @@ namespace backend::detail {
 	}
 
 	std::vector<LLVMValueRef> ModuleFunctions::textIndexingEntries () const {
-		if (!LLVMGetNamedFunction(module, "cloth_rt_text_at") &&
+		if (!LLVMGetNamedFunction(module, CLOTH_RT_SYMBOL(text_at)) &&
 		    std::ranges::none_of(m_functions, [] (const auto &entry) { return LLVMIsDeclaration(entry.second); }))
 			return {};
 		std::vector<LLVMValueRef> entries;

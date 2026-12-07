@@ -55,55 +55,66 @@ static void mergeRowShape (void *array, const void *row, size_t rank) {
 	for (size_t i = 1; i < rank - 1; ++i) mergeExtent(shape + i, sourceExtents(row)[i - 1]);
 }
 
-static void releaseChildren (ClothArray array, size_t rank) {
-	if (!array.owner || rank == 1) return;
+static void releaseChildren (ClothArray array, size_t rank, const ClothCellOperations *cells) {
+	if (!array.owner) return;
+	if (rank == 1) {
+		if (cells) clothRtCellsClear(&array, cells);
+		return;
+	}
 	const size_t step = descriptorSize(rank - 1);
-	for (size_t i = 0; i < array.length; ++i) clothRtRowsRelease(array.data + i * step, rank - 1);
+	for (size_t i = 0; i < array.length; ++i) clothRtRowsReleaseCells(array.data + i * step, rank - 1, cells);
 }
 
-void clothRtRowsRelease (void *descriptor, size_t rank) {
+void clothRtRowsReleaseCells (void *descriptor, size_t rank, const ClothCellOperations *cells) {
 	ClothArray array = header(descriptor, rank);
-	releaseChildren(array, rank);
+	releaseChildren(array, rank, cells);
 	clothRtArrayRelease(&array);
 	memset(descriptor, 0, descriptorSize(rank));
 }
 
-static ClothArray copyBuffer (const void *source, size_t rank, size_t stride, size_t alignment) {
+static void assignLeaf (ClothArray *array, const void *source, size_t length, size_t stride, size_t alignment, const ClothCellOperations *cells) {
+	if (cells)
+		clothRtCellsAssign(array, source, length, cells);
+	else
+		clothRtArrayAssign(array, source, length, stride, alignment);
+}
+
+static ClothArray copyBuffer (const void *source, size_t rank, size_t stride, size_t alignment, const ClothCellOperations *cells) {
 	const ClothArray original = header(source, rank);
 	ClothArray       copy     = { 0 };
 	if (rank == 1) {
-		clothRtArrayAssign(&copy, original.data, original.length, stride, alignment);
+		assignLeaf(&copy, original.data, original.length, stride, alignment, cells);
 		return copy;
 	}
 	const size_t step = descriptorSize(rank - 1);
 	clothRtArrayAssign(&copy, original.data, original.length, step, _Alignof(ClothArray));
 	for (size_t i = 0; i < copy.length; ++i) {
 		unsigned char *row = copy.data + i * step;
-		storeHeader(row, rank - 1, copyBuffer(original.data + i * step, rank - 1, stride, alignment));
+		storeHeader(row, rank - 1, copyBuffer(original.data + i * step, rank - 1, stride, alignment, cells));
 	}
 	return copy;
 }
 
-void clothRtRowsAssign (void *destination, const void *source, size_t rank, size_t stride, size_t alignment) {
+void clothRtRowsAssignCells (void *destination, const void *source, size_t rank, size_t stride, size_t alignment, const ClothCellOperations *cells) {
 	if (rank == 1) {
 		const ClothArray row = header(source, rank);
-		clothRtArrayAssign(destination, row.data, row.length, stride, alignment);
+		assignLeaf(destination, row.data, row.length, stride, alignment, cells);
 		return;
 	}
 	for (size_t i = 0; i < rank - 1; ++i) mergeExtent(extents(destination) + i, sourceExtents(source)[i]);
 	// Finish reading the source before freeing any possibly aliased destination rows.
-	const ClothArray copy     = copyBuffer(source, rank, stride, alignment);
+	const ClothArray copy     = copyBuffer(source, rank, stride, alignment, cells);
 	ClothArray       previous = header(destination, rank);
-	releaseChildren(previous, rank);
+	releaseChildren(previous, rank, cells);
 	clothRtArrayRelease(&previous);
 	storeHeader(destination, rank, copy);
 }
 
 static const unsigned char *unpackFlat (void *destination, const unsigned char *source, size_t count, const Extent *shape, size_t rank, size_t stride,
-                                        size_t alignment) {
+                                        size_t alignment, const ClothCellOperations *cells) {
 	ClothArray array = { 0 };
 	if (rank == 1) {
-		clothRtArrayAssign(&array, source, count, stride, alignment);
+		assignLeaf(&array, source, count, stride, alignment, cells);
 		storeHeader(destination, rank, array);
 		return count ? source + count * stride : source;
 	}
@@ -111,14 +122,15 @@ static const unsigned char *unpackFlat (void *destination, const unsigned char *
 	const size_t step = descriptorSize(rank - 1);
 	clothRtArrayReserve(&array, count, step, _Alignof(ClothArray));
 	array.length = count;
-	for (size_t i = 0; i < count; ++i) source = unpackFlat(array.data + i * step, source, shape->count, shape + 1, rank - 1, stride, alignment);
+	for (size_t i = 0; i < count; ++i) source = unpackFlat(array.data + i * step, source, shape->count, shape + 1, rank - 1, stride, alignment, cells);
 	storeHeader(destination, rank, array);
 	return source;
 }
 
-void clothRtRowsFromFlat (void *destination, const void *source, const void *shape, size_t rank, size_t stride, size_t alignment) {
-	clothRtRowsRelease(destination, rank);
-	unpackFlat(destination, source, header(shape, rank).length, sourceExtents(shape), rank, stride, alignment);
+void clothRtRowsFromFlatCells (void *destination, const void *source, const void *shape, size_t rank, size_t stride, size_t alignment,
+                               const ClothCellOperations *cells) {
+	clothRtRowsReleaseCells(destination, rank, cells);
+	unpackFlat(destination, source, header(shape, rank).length, sourceExtents(shape), rank, stride, alignment, cells);
 }
 
 static unsigned char *packFlat (unsigned char *destination, const void *source, size_t count, const Extent *shape, size_t rank, size_t stride) {
@@ -142,22 +154,22 @@ void clothRtRowsToFlat (void *destination, const void *source, const void *shape
 	packFlat(destination, source, header(shape, rank).length, sourceExtents(shape), rank, stride);
 }
 
-void clothRtRowsInsert (void *descriptor, size_t index, const void *row, size_t rank, size_t stride, size_t alignment) {
+void clothRtRowsInsertCells (void *descriptor, size_t index, const void *row, size_t rank, size_t stride, size_t alignment, const ClothCellOperations *cells) {
 	ClothArray array = header(descriptor, rank);
 	if (index > array.length) clothRtArrayIndexOutOfBounds();
 	mergeRowShape(descriptor, row, rank);
-	const ClothArray copy = copyBuffer(row, rank - 1, stride, alignment);
+	const ClothArray copy = copyBuffer(row, rank - 1, stride, alignment, cells);
 	const size_t     step = descriptorSize(rank - 1);
 	clothRtArrayInsert(&array, index, row, step, _Alignof(ClothArray));
 	storeHeader(array.data + index * step, rank - 1, copy);
 	storeHeader(descriptor, rank, array);
 }
 
-void clothRtRowsSet (void *descriptor, size_t index, const void *row, size_t rank, size_t stride, size_t alignment) {
+void clothRtRowsSetCells (void *descriptor, size_t index, const void *row, size_t rank, size_t stride, size_t alignment, const ClothCellOperations *cells) {
 	const ClothArray array = header(descriptor, rank);
 	if (index >= array.length) clothRtArrayIndexOutOfBounds();
 	mergeRowShape(descriptor, row, rank);
-	clothRtRowsAssign(array.data + index * descriptorSize(rank - 1), row, rank - 1, stride, alignment);
+	clothRtRowsAssignCells(array.data + index * descriptorSize(rank - 1), row, rank - 1, stride, alignment, cells);
 }
 
 void clothRtRowsRemove (void *descriptor, size_t index, void *row, size_t rank) {
@@ -172,9 +184,33 @@ void clothRtRowsReserve (void *descriptor, size_t minimum, size_t rank) {
 	storeHeader(descriptor, rank, array);
 }
 
-void clothRtRowsClear (void *descriptor, size_t rank) {
+void clothRtRowsClearCells (void *descriptor, size_t rank, const ClothCellOperations *cells) {
 	ClothArray array = header(descriptor, rank);
-	releaseChildren(array, rank);
+	releaseChildren(array, rank, cells);
 	clothRtArrayClear(&array);
 	storeHeader(descriptor, rank, array);
+}
+
+void clothRtRowsAssign (void *destination, const void *source, size_t rank, size_t stride, size_t alignment) {
+	clothRtRowsAssignCells(destination, source, rank, stride, alignment, NULL);
+}
+
+void clothRtRowsFromFlat (void *destination, const void *source, const void *shape, size_t rank, size_t stride, size_t alignment) {
+	clothRtRowsFromFlatCells(destination, source, shape, rank, stride, alignment, NULL);
+}
+
+void clothRtRowsInsert (void *descriptor, size_t index, const void *row, size_t rank, size_t stride, size_t alignment) {
+	clothRtRowsInsertCells(descriptor, index, row, rank, stride, alignment, NULL);
+}
+
+void clothRtRowsSet (void *descriptor, size_t index, const void *row, size_t rank, size_t stride, size_t alignment) {
+	clothRtRowsSetCells(descriptor, index, row, rank, stride, alignment, NULL);
+}
+
+void clothRtRowsClear (void *descriptor, size_t rank) {
+	clothRtRowsClearCells(descriptor, rank, NULL);
+}
+
+void clothRtRowsRelease (void *descriptor, size_t rank) {
+	clothRtRowsReleaseCells(descriptor, rank, NULL);
 }

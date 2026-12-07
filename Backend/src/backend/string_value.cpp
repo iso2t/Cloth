@@ -3,6 +3,7 @@
 // See Documentation/compiler/internals/Backend.rst
 // See Documentation/language/expressions/Access.rst
 
+#include <backend/nullable_value.hpp>
 #include <backend/string_value.hpp>
 
 #include <climits>
@@ -17,7 +18,7 @@
 
 namespace backend::detail::string_value {
 	namespace {
-		enum Field : unsigned { Data, ByteLength, FieldCount };
+		enum Field : unsigned { Data, ByteLength, Owner, FieldCount };
 	}
 
 	LLVMValueRef literalBytes (LLVMContextRef context, std::string_view bytes) {
@@ -35,7 +36,8 @@ namespace backend::detail::string_value {
 
 	LLVMTypeRef type (LLVMModuleRef module) {
 		const LLVMContextRef ctx_context = LLVMGetModuleContext(module);
-		LLVMTypeRef          v_fields[]  = { LLVMPointerTypeInContext(ctx_context, 0), LLVMIntPtrTypeInContext(ctx_context, LLVMGetModuleDataLayout(module)) };
+		const LLVMTypeRef    pointer     = LLVMPointerTypeInContext(ctx_context, 0);
+		LLVMTypeRef          v_fields[]  = { pointer, LLVMIntPtrTypeInContext(ctx_context, LLVMGetModuleDataLayout(module)), pointer };
 		return LLVMStructTypeInContext(ctx_context, v_fields, FieldCount, false);
 	}
 
@@ -56,12 +58,39 @@ namespace backend::detail::string_value {
 		LLVMSetGlobalConstant(ir_data, true);
 		LLVMSetLinkage(ir_data, LLVMPrivateLinkage);
 		LLVMSetUnnamedAddress(ir_data, LLVMGlobalUnnamedAddr);
-		LLVMValueRef v_fields[] = { ir_data, LLVMConstInt(ty_length, text.size(), false) };
+		LLVMValueRef v_fields[] = { ir_data, LLVMConstInt(ty_length, text.size(), false), LLVMConstNull(LLVMTypeOf(ir_data)) };
 		return LLVMConstStructInContext(ctx_context, v_fields, FieldCount, false);
 	}
 
 	Bytes bytes (LLVMBuilderRef builder, LLVMValueRef value) {
 		return { .data = LLVMBuildExtractValue(builder, value, Data, ""), .length = LLVMBuildExtractValue(builder, value, ByteLength, "") };
+	}
+
+	void reference (LLVMBuilderRef builder, LLVMModuleRef module, LLVMValueRef slot, bool retain, bool optional) {
+		const LLVMContextRef context    = LLVMGetModuleContext(module);
+		const LLVMTypeRef    descriptor = type(module);
+		const LLVMTypeRef    pointer    = LLVMPointerTypeInContext(context, 0);
+		if (optional) {
+			// A native caller may leave the payload of an absent string unspecified.
+			const LLVMValueRef present = LLVMBuildIsNotNull(builder, nullable::loadPresence(builder, slot), "");
+			slot                       = nullable::payloadAddress(builder, descriptor, slot);
+			const LLVMValueRef value   = LLVMBuildLoad2(builder, descriptor, slot, "");
+			LLVMBuildStore(builder, LLVMBuildSelect(builder, present, value, LLVMConstNull(descriptor), ""), slot);
+		}
+		const LLVMValueRef owner = LLVMBuildLoad2(builder, pointer, LLVMBuildStructGEP2(builder, descriptor, slot, Owner, ""), "");
+		if (!retain) LLVMBuildStore(builder, LLVMConstNull(descriptor), slot);
+		const LLVMValueRef      function = LLVMGetBasicBlockParent(LLVMGetInsertBlock(builder));
+		const LLVMBasicBlockRef managed  = LLVMAppendBasicBlockInContext(context, function, "text.owned");
+		const LLVMBasicBlockRef done     = LLVMAppendBasicBlockInContext(context, function, "text.done");
+		LLVMBuildCondBr(builder, LLVMBuildIsNotNull(builder, owner, ""), managed, done);
+		LLVMPositionBuilderAtEnd(builder, managed);
+		// The first field of ClothTextOwner is the allocating runtime's reference callback.
+		LLVMTypeRef       params[]  = { pointer, LLVMInt32TypeInContext(context) };
+		LLVMValueRef      args[]    = { owner, retain ? LLVMConstInt(params[1], 1, false) : LLVMConstAllOnes(params[1]) };
+		const LLVMTypeRef signature = LLVMFunctionType(LLVMVoidTypeInContext(context), params, 2, false);
+		LLVMBuildCall2(builder, signature, LLVMBuildLoad2(builder, pointer, owner, ""), args, 2, "");
+		LLVMBuildBr(builder, done);
+		LLVMPositionBuilderAtEnd(builder, done);
 	}
 
 	LLVMValueRef scalarCount (LLVMBuilderRef builder, LLVMValueRef value) {

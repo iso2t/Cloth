@@ -193,6 +193,12 @@ returning the same type as the receiver.
   test as ``isWhitespace()`` on a ``char``. In native code, a nonempty result
   shares the original string's UTF-8 storage.
 
+Strings share immutable UTF-8 storage. A nonempty substring keeps the
+original bytes alive after the source variable is reassigned or leaves
+scope. The runtime frees dynamically produced bytes when their last
+reference is released. See the `streaming input example
+<../../../Tests/Compiler/Driver/string-lifetime.co>`_.
+
 Indices and substring bounds count Unicode scalar values. The substring
 includes the start and stops before the end. A missing search result is
 ``null``. Case conversion uses Unicode simple case mappings.
