@@ -6,7 +6,15 @@
 // RUN: %cc "%t.o" %runtime -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
-using Hash : fnv1a64, mix64;
+using Hash : fnv1a64, md5, mix64;
+using Strings : encodeUtf8;
+
+// Pack the digest bytes in display order so the vectors can use published hex notation.
+fn<unsigned int<128>> digestValue(unsigned int<8>[16] bytes) {
+    unsigned int<128> value = 0;
+    for (def b <- bytes) value = (value << 8) | (b -> unsigned int<128>);
+    return value;
+}
 
 pub fn<int> main() {
     // RFC 9923 gives these FNV-1a vectors for the empty string and "foobar".
@@ -22,5 +30,35 @@ pub fn<int> main() {
     int<64> mixed := mix64(&seed);
     if ((mixed -> unsigned int<64>) != 0xb4d055fcf2cbbd7b) return 5;
     if ((seed -> unsigned int<64>) != 0xb4d055fd9b6b1680) return 6;
+
+    // RFC 1321, Appendix A.5.
+    string[7] messages := [
+        "", "a", "abc", "message digest", "abcdefghijklmnopqrstuvwxyz",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+        "12345678901234567890123456789012345678901234567890123456789012345678901234567890"
+    ];
+    unsigned int<128>[7] expected := [
+        0xd41d8cd98f00b204e9800998ecf8427e, 0x0cc175b9c0f1b6a831c399e269772661,
+        0x900150983cd24fb0d6963f7d28e17f72, 0xf96b697d7cb7938d525a2f31aaf161d0,
+        0xc3fcd3d76192e4007dfb496cca67e13b, 0xd174ab98d277d9f5a5611c2c9f419d9f,
+        0x57edf4a22be3c955ac49da2e2107b67a
+    ];
+    for (usize i <- 0..messages::size) {
+        if (digestValue(md5(encodeUtf8(messages[i]))) != expected[i]) return 7;
+    }
+    if (digestValue(md5(bytes)) != 0xb1197d192cb7c3b3d928a12b8cc3ee54) return 8;
+
+    // Hash consecutive byte values across padding and block boundaries.
+    usize[6] sizes := [55, 56, 63, 64, 65, 120];
+    unsigned int<128>[6] boundaryDigests := [
+        0x6912ee65fff2d9f9ce2508cddf8bcda0, 0x51fdd1acda72405dfdfa03fcb85896d7,
+        0x48a6295221902e8e0938f773a7185e72, 0xb2d3f56bc197fd985d5965079b5e7148,
+        0x8bd7053801c768420faf816fadba971c, 0xb7ba1efc6022e9ed272f00b8831e26e6
+    ];
+    unsigned int<8>[] prefix = [];
+    for (usize i <- 0..sizes::size) {
+        while (prefix::size < sizes[i]) prefix.append(prefix::size -> unsigned int<8>);
+        if (digestValue(md5(prefix)) != boundaryDigests[i]) return 9;
+    }
     return 42;
 }

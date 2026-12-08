@@ -217,6 +217,17 @@ characters, or a value outside the destination's range. For example,
 `calculator <../examples/calculator/Console/src/main.co>`_ and the
 `parser regression <../Tests/Compiler/Driver/Inputs/stdlib-parse.co>`_.
 
+MD5 checksums
+-------------
+
+Import ``md5`` with ``using Hash : md5;`` to compute a legacy MD5 checksum.
+It takes an ``unsigned int<8>[]`` and returns the 16 digest bytes in an
+``unsigned int<8>[16]``. For text, import ``encodeUtf8`` from ``Strings``
+and call ``md5(encodeUtf8("abc"))``. In hexadecimal, the result is
+``900150983cd24fb0d6963f7d28e17f72``. See the
+`Hash module <StandardLibrary/src/Hash.co>`_ and the
+`native hash tests <../Tests/Compiler/Driver/stdlib-hash.co>`_.
+
 Paths, files, and text
 ----------------------
 
