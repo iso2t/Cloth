@@ -53,11 +53,15 @@ namespace cloth::semantic {
 			fail(Code::InvalidParameterDefault, node.name.getSpan(), "A default cannot call a method on its receiver", &pd_default->name);
 		}
 		if (group.empty()) {
-			const Candidates candidates = !b_builtinName && hasInstance() ? analyzer.lookup(context, node.name.getNameKey()) :
-			                                                                analyzer.lookupFile(context, node.name.getNameKey());
+			Candidates candidates;
+			if (!b_builtinName && hasInstance())
+				candidates = analyzer.lookup(context, node.name.getNameKey());
+			else if (!b_builtinName && (owner || di_signature.owner))
+				candidates = analyzer.lookup(context, node.name.getNameKey(), SymbolKind::Function);
+			if (candidates.empty()) candidates = analyzer.lookupFile(context, node.name.getNameKey());
 			for (const Symbol *sym : candidates) {
 				if (sym->kind == SymbolKind::Function) {
-					group.push_back({ .symbol = sym });
+					group.push_back(lexicalFunction(*sym));
 				}
 			}
 			if (group.empty() && !b_builtinName && !candidates.empty()) {
@@ -92,6 +96,11 @@ namespace cloth::semantic {
 		const auto                  *typeArguments = node.typeArguments ? &*node.typeArguments : nullptr;
 		if (group.empty() && isBuiltinExitName(node.name.getNameKey())) return exitCall(node, typeArguments);
 		if (group.empty() && node.typeArguments) checkTypeArguments(*node.typeArguments);
+		return callOverloads(node, group, expected);
+	}
+
+	ExpressionInfo BodyChecker::callOverloads (const CallExpression &node, const std::vector<Candidate> &group, const ResultTypes *expected) {
+		const auto *typeArguments = node.typeArguments ? &*node.typeArguments : nullptr;
 		const auto console      = [&] (const Candidate &candidate) { return analyzer.consoleOverload(*candidate.symbol); };
 		const bool consoleOnly  = !group.empty() && std::ranges::all_of(group, console);
 		const auto checkConsole = [&] {
@@ -147,6 +156,16 @@ namespace cloth::semantic {
 	}
 
 	ExpressionInfo BodyChecker::resolveMemberCall (const MemberCallExpression &node, const ResultTypes *expected) {
+		if (const auto type = receiverType(*node.receiver)) {
+			const auto functions = analyzer.members(*type, node.name.getNameKey(), SymbolKind::Function);
+			if (functions.empty()) {
+				if (!analyzer.members(*type, node.name.getNameKey(), SymbolKind::Method).empty())
+					fail(Code::UnknownMember, node.name.getSpan(),
+					     std::format("Call method '{}' on an instance of {}", node.name.getLexeme(), type->spelling()));
+				fail(Code::UnknownMember, node.name.getSpan(), std::format("Unknown function '{}' on type {}", node.name.getLexeme(), type->spelling()));
+			}
+			return callOverloads(node, functions, expected);
+		}
 		const ExpressionInfo    ei_receiver = scalarInfo(*node.receiver);
 		const TypeArgumentList *tal_types   = node.typeArguments ? &*node.typeArguments : nullptr;
 		if (auto numeric = numericMethodCall(node, ei_receiver, expected)) return std::move(*numeric);
@@ -173,7 +192,13 @@ namespace cloth::semantic {
 			return mutateArray(node, ei_receiver, *opt_mutation);
 		}
 		const std::vector<Candidate> v_methods = methodCandidates(node, rt_receiver);
-		if (v_methods.empty()) unknownMember(node, rt_receiver.spelling());
+		if (v_methods.empty()) {
+			const auto functions = analyzer.members(rt_receiver, node.name.getNameKey(), SymbolKind::Function);
+			if (std::ranges::any_of(functions, [&] (const Candidate &function) { return analyzer.accessible(function, context); }))
+				fail(Code::UnknownMember, node.name.getSpan(),
+				     std::format("Call the type function as {}.{}(...)", rt_receiver.spelling(), node.name.getLexeme()));
+			unknownMember(node, rt_receiver.spelling());
+		}
 		if (!rt_receiver.primitiveFamily() && readOnlyDefaultRoot(*node.receiver))
 			fail(Code::InvalidParameterDefault, node.name.getSpan(), "A default cannot call a method on a read-only receiver", &pd_default->name);
 		if (rp_receiverPhase == ReceiverPhase::FieldInitializer && ei_receiver.receiverFieldPath == ReceiverFieldPath::Stored &&

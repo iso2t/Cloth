@@ -13,6 +13,7 @@
 #include <ast/decl/declarations.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
+#include <ast/expr/struct_expressions.hpp>
 #include <ast/stmt/statements.hpp>
 #include <ast/type/type_parameters.hpp>
 #include <ast/type/type_reference.hpp>
@@ -297,7 +298,7 @@ namespace cloth::semantic {
 				     info.consumedOwner);
 			const auto *call = dynamic_cast<const CallExpression *>(node);
 			if (!call) {
-				if (!dynamic_cast<const NameExpression *>(node)) continue;
+				if (!dynamic_cast<const NameExpression *>(node) && !dynamic_cast<const FieldAccessExpression *>(node)) continue;
 				if (signature.heapReturn)
 					fail(Code::InvalidHeapOwnership, node->getSpan(), "Call a function that returns a heap owner directly", &info.symbol->name);
 				if (!signature.requiredHeapParameters.empty())

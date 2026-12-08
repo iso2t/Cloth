@@ -627,7 +627,7 @@ namespace cloth::semantic {
 			for (const TypeReference &ref : cs->returnTypes) {
 				if (ref.isReference() || ref.getPointerDepth()) {
 					const FunctionBody *body = cs->executableBody();
-					if (symbol.kind != SymbolKind::Function || typeParameters(symbol) || cs->returnTypes.size() != 1 || !body ||
+					if (symbol.kind != SymbolKind::Function || isTemplate(symbol) || cs->returnTypes.size() != 1 || !body ||
 					    std::holds_alternative<CInteropBody>(body->value) || std::holds_alternative<IntrinsicBody>(body->value))
 						fail(Code::PointerLifetime, ref.getSpan(), "A borrowed result requires a single result on a concrete Cloth function");
 					if (ref.isReference() && ref.getPointerDepth()) fail(Code::PointerLifetime, ref.getSpan(), "A returned reference requires a scalar target");
@@ -699,7 +699,7 @@ namespace cloth::semantic {
 					continue;
 			}
 			const std::string s_message = "Duplicate signature for '" + symbol.name.getLexeme() + "'";
-			const Code        dc_code   = di_info.owner ? Code::DuplicateMethod : Code::DuplicateFunction;
+			const Code        dc_code   = symbol.kind == SymbolKind::Function ? Code::DuplicateFunction : Code::DuplicateMethod;
 			if (application) {
 				throw cde::ClothDiagnostic(symbol.kind == SymbolKind::Constructor ? Code::InvalidClassMember : dc_code, s_message,
 				                           { { .span = *application, .text = "instantiated here" },

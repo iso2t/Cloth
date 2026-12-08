@@ -273,9 +273,10 @@ namespace cloth::semantic {
 			const auto        *mc_method  = dynamic_cast<const MemberCallExpression *>(&node);
 			const auto        *sc_state   = dynamic_cast<const StateCallExpression *>(&node);
 			const auto        *cc_new     = dynamic_cast<const ClassCreationExpression *>(&node);
-			const Expression  *e_receiver = mc_method ? mc_method->receiver.get() :
-			                                sc_state  ? &sc_state->objectReceiver(info.dispatch && info.dispatch->qualifier) :
-			                                            nullptr;
+			const bool         typeFunction = info.symbol && info.symbol->kind == SymbolKind::Function;
+			const Expression  *e_receiver   = mc_method && !typeFunction ? mc_method->receiver.get() :
+			                                  sc_state                   ? &sc_state->objectReceiver(info.dispatch && info.dispatch->qualifier) :
+			                                                               nullptr;
 			const bool         b_method   = info.symbol && info.symbol->kind == SymbolKind::Method;
 			const StorageOwner arrayOwner = info.arrayMutation && e_receiver ? storageOwner(*e_receiver) : StorageOwner{};
 			if (arrayOwner.receiver) m_observed.try_emplace(arrayOwner.receiver);
@@ -545,7 +546,7 @@ namespace cloth::semantic {
 			} else if (const auto *ie_if = dynamic_cast<const IfExpression *>(&node)) {
 				v_result = conditional(*ie_if, path);
 			} else if (const auto *fa_field = dynamic_cast<const FieldAccessExpression *>(&node)) {
-				const Handle h_value = scalar(*fa_field->receiver, path);
+				const Handle h_value = ei_info.symbol && ei_info.symbol->kind == SymbolKind::Function ? Handle{} : scalar(*fa_field->receiver, path);
 				if (ei_info.symbol && ei_info.symbol->kind == SymbolKind::Field) {
 					access(h_value, path, node.getSpan(), bf_facts.isDirectReceiver(*fa_field->receiver), rc_checks.atAccess);
 					field = ei_info.symbol->classFieldIndex ?

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+using Inputs.type_functions: Action;
+
+typedef<struct> Box<T> {
+    T value;
+    fn<Box<T>> wrap(T value) = {value};
+    pub {
+        fn<Box<T>> of(T value) = wrap(value);
+        fn<U> second<U>(T first, U second) = second;
+        mt<T> get() = self.value;
+    }
+}
+
+typedef<struct> Slots {
+    pub fn<int&> slot(int& n) = n;
+    pub fn<int> allocate(int n) = new(n);
+}
+
+fn<int> readLocal(Action Action) = Action.read();
+
+pub fn<int> main() {
+    def action := Action.fromCode();
+    if (!action.matches(7) || readLocal(action) != 7 || Action.read(Action.initial()) != 7) return 1;
+    if (Action.fromCode(enabled = true).read() != 42) return 2;
+    if (Action.Flag.of(false) == Action.Flag.of(true)) return 3;
+    def makeBox := Box<int>.of;
+    def box := makeBox(41);
+    if (!Box<int>.second<bool>(box.get(), true)) return 4;
+    int count = Slots.allocate(box.get());
+    Slots.slot(count) += 1;
+    return count;
+}

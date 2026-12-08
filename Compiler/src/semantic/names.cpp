@@ -244,19 +244,20 @@ namespace cloth::semantic {
 		if (const auto *ne_name = dynamic_cast<const NameExpression *>(&node)) {
 			name(ne_name->name, NameUse::Lexical);
 		} else if (const auto *cs_call = dynamic_cast<const CallSite *>(&node)) {
-			if (const auto *ce_call = dynamic_cast<const CallExpression *>(&node)) {
-				resolveCallName(*ce_call);
-			} else if (const auto *mc_call = dynamic_cast<const MemberCallExpression *>(&node)) {
-				resolveNames(*mc_call->receiver);
+			if (const auto *mc_call = dynamic_cast<const MemberCallExpression *>(&node)) {
+				if (!receiverType(*mc_call->receiver)) resolveNames(*mc_call->receiver);
 				if (mc_call->typeArguments) checkTypeArguments(*mc_call->typeArguments);
 				if (isSelfReference(*mc_call->receiver)) {
 					const ResolvedType self = selfType();
-					if (analyzer.members(self, mc_call->name.getNameKey(), SymbolKind::Method).empty())
+					if (analyzer.members(self, mc_call->name.getNameKey(), SymbolKind::Method).empty() &&
+					    analyzer.members(self, mc_call->name.getNameKey(), SymbolKind::Function).empty())
 						throw cde::ClothDiagnostic(Code::UnknownMember,
 						                           std::format("Type '{}' has no member method '{}'", selfType().spelling(), mc_call->name.getLexeme()),
 						                           { { .span = mc_call->name.getSpan(), .text = "here" } });
 					validateArgumentLabels(cs_call->suppliedArguments);
 				}
+			} else if (const auto *ce_call = dynamic_cast<const CallExpression *>(&node)) {
+				resolveCallName(*ce_call);
 			} else if (const auto *ce_new = dynamic_cast<const ClassCreationExpression *>(&node)) {
 				const std::optional<ResolvedType> opt_type = receiverType(*ce_new->receiver, true);
 				if (!opt_type || (!opt_type->parameter && !asClass(opt_type->declaration)))

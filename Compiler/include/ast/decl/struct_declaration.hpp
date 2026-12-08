@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <ast/decl/declarations.hpp>
+#include <ast/decl/function_declaration.hpp>
 #include <ast/decl/state_declaration.hpp>
 #include <ast/type/type_parameters.hpp>
 #include <ast/type/type_reference.hpp>
@@ -59,15 +60,17 @@ namespace cloth {
 		Token                               keyword;
 		std::vector<StructFieldDeclaration> fields;
 		std::vector<MethodDeclaration>      methods;
+		std::vector<FunctionDeclaration>    functions;
 		std::optional<TypeParameterList>    typeParameters;
 
 		StructDeclaration (const Token &keyword, const Token &name, std::vector<StructFieldDeclaration> fields, std::optional<Token> visibility, TokenSpan span,
 		                   std::vector<MethodDeclaration> methods = {}, std::optional<TypeParameterList> typeParameters = std::nullopt,
-		                   std::vector<TypeDeclarationPtr> nestedTypes = {}) :
+		                   std::vector<TypeDeclarationPtr> nestedTypes = {}, std::vector<FunctionDeclaration> functions = {}) :
 		    TypeDeclaration(name, std::move(visibility), std::move(span), std::move(nestedTypes)),
 		    keyword(keyword),
 		    fields(std::move(fields)),
 		    methods(std::move(methods)),
+		    functions(std::move(functions)),
 		    typeParameters(std::move(typeParameters)) {
 		}
 	};

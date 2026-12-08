@@ -57,8 +57,7 @@ namespace cde::SyntaxErrors {
 	}
 
 	SyntaxException functionInType (const cloth::Token &keyword) {
-		return { DiagnosticCode::FunctionInType,
-			     std::format("A '{}' declaration is not allowed inside '{}'", cloth::toString(cloth::Keyword::KFn), cloth::toString(cloth::Keyword::KTypeDef)),
+		return { DiagnosticCode::FunctionInType, std::format("This type body does not accept a '{}' declaration", cloth::toString(cloth::Keyword::KFn)),
 			     keyword.getSpan(), std::format("Declare a method with '{}' in the type body.", cloth::toString(cloth::Keyword::KMt)) };
 	}
 

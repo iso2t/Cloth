@@ -153,8 +153,8 @@ namespace cloth {
 				throw cde::ImportErrors::outsideHeader(peek());
 			}
 			rejectMethodOutsideType();
-			std::shared_ptr<Declaration> dp_declaration = startsTypeDeclaration() ? parseTypeDeclaration() :
-			                                                                        std::make_shared<FunctionDeclaration>(p_functionParser.parseFunction());
+			std::shared_ptr<Declaration> dp_declaration =
+			    startsTypeDeclaration() ? parseTypeDeclaration() : std::make_shared<FunctionDeclaration>(p_functionParser.parseFunction(parseVisibility()));
 			dp_declaration->publicBlock                 = publicBlock;
 			v_declarations.push_back(std::move(dp_declaration));
 		});

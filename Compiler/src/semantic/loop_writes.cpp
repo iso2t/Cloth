@@ -110,7 +110,7 @@ namespace cloth::semantic {
 		visitOperands(
 		    node, [&] (const Expression &operand) { sf_operands = sf_operands.then(collectWrites(operand, writes)); },
 		    [&] (const std::vector<StatementPtr> &statements) { sf_operands = sf_operands.then(collectWrites(statements, writes)); });
-		if (const auto *ce_call = dynamic_cast<const CallExpression *>(&node)) {
+		if (const auto *ce_call = dynamic_cast<const CallExpression *>(&node); ce_call && !dynamic_cast<const MemberCallExpression *>(&node)) {
 			const std::string &s_name = ce_call->name.getNameKey();
 			if (!local(s_name)) {
 				if (isBuiltinExitName(s_name) && callCandidates(*ce_call).empty()) sf_operands.fallsThrough = false;

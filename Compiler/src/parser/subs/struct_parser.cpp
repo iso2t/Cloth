@@ -27,14 +27,19 @@ namespace cloth {
 		std::vector<TypeDeclarationPtr>     v_nestedTypes;
 		std::vector<StructFieldDeclaration> v_fields;
 		std::vector<MethodDeclaration>      v_methods;
+		std::vector<FunctionDeclaration>    functions;
 		if (!p_parser.consumeEmptyTypeHeader("struct header")) {
 			const auto parseItem = [&] (const PublicBlockOrigin &publicBlock) {
 				if (p_parser.startsTypeDeclaration()) {
 					v_nestedTypes.emplace_back(p_parser.parseNestedTypeDeclaration(publicBlock));
 					return;
 				}
-				std::optional<Token> memberVisibility = parseMemberVisibility();
-				if (v_methods.empty() && !p_parser.atKeyword(KMt) && !p_parser.atKeyword(KOperator)) {
+				std::optional<Token> memberVisibility = p_parser.parseVisibility();
+				if (p_parser.atKeyword(KFn)) {
+					functions.emplace_back(p_parser.p_functionParser.parseFunction(std::move(memberVisibility))).publicBlock = publicBlock;
+					return;
+				}
+				if (v_methods.empty() && functions.empty() && !p_parser.atKeyword(KMt) && !p_parser.atKeyword(KOperator)) {
 					parseFields(v_fields, std::move(memberVisibility), publicBlock);
 					return;
 				}
@@ -43,9 +48,15 @@ namespace cloth {
 			p_parser.p_delimitedParser.braces([&] { p_parser.parseDeclarationItems(/*braced=*/true, parseItem); });
 		}
 		const TokenSpan ts_span = TokenSpan::spanThrough((visibility ? *visibility : keyword).getSpan(), p_parser.previous().getSpan());
-		return {
-			keyword, t_name, std::move(v_fields), std::move(visibility), ts_span, std::move(v_methods), std::move(opt_typeParameters), std::move(v_nestedTypes)
-		};
+		return { keyword,
+			     t_name,
+			     std::move(v_fields),
+			     std::move(visibility),
+			     ts_span,
+			     std::move(v_methods),
+			     std::move(opt_typeParameters),
+			     std::move(v_nestedTypes),
+			     std::move(functions) };
 	}
 
 	void StructParser::parseFields (std::vector<StructFieldDeclaration> &fields, std::optional<Token> visibility, const PublicBlockOrigin &publicBlock) const {

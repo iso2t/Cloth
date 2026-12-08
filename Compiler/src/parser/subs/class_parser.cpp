@@ -149,7 +149,7 @@ namespace cloth {
 			throw cde::SyntaxErrors::expected(std::format("a '{}' declaration after the method modifier", toString(KMt)), p_parser.peek());
 		}
 		if (p_parser.atKeyword(KFn)) {
-			throw cde::SyntaxErrors::functionInType(p_parser.peek());
+			return p_parser.p_functionParser.parseFunction(std::move(opt_visibility));
 		}
 		if (p_parser.atKeyword(KDef)) {
 			return parseField(std::move(opt_visibility));

@@ -303,24 +303,7 @@ namespace cloth::semantic {
 			if (sym->kind == SymbolKind::Function) {
 				if (use == NameUse::Assignment) fail(Code::ExpectedBinding, token.getSpan(), "Expected a writable binding", &sym->name);
 				if (use == NameUse::Lexical) return {};
-				if (candidates.size() != 1)
-					fail(Code::FunctionValue, token.getSpan(), "Cannot infer a function value from overloaded name '" + token.getLexeme() + "'", &sym->name);
-				if (typeParameters(*sym))
-					fail(Code::FunctionValue, token.getSpan(), "Cannot infer a concrete signature for generic function '" + token.getLexeme() + "'",
-					     &sym->name);
-				analyzer.requireAccess(*sym, context, token.getSpan());
-				ResolvedType rt_function(KFn);
-				ResultTypes  types = analyzer.declarations.at(sym).parameters;
-				if (std::ranges::any_of(types, [] (const ResolvedType &type) { return type.pointerDepth() || type.reference(); }))
-					fail(Code::FunctionValue, token.getSpan(), "Call a function with pointer or reference parameters directly", &sym->name);
-				rt_function.functionArity  = types.size();
-				const ResultTypes &results = analyzer.resultsOf(*sym);
-				if (std::ranges::any_of(results, &ResolvedType::borrowDepth))
-					fail(Code::FunctionValue, token.getSpan(), "Call a function with a borrowed result directly", &sym->name);
-				types.insert(types.end(), results.begin(), results.end());
-				analyzer.applyArguments(rt_function, std::move(types));
-				remember(token, sym->name);
-				return value(std::move(rt_function), sym);
+				return functionValue(token, lexicalFunction(*sym), candidates.size());
 			}
 			if (!b_builtinName && sym->kind == SymbolKind::Type) {
 				if (use == NameUse::Lexical) unknownName(token);
@@ -338,6 +321,36 @@ namespace cloth::semantic {
 	bool BodyChecker::isSelfReference (const Expression &node) {
 		const auto *ne_name = dynamic_cast<const NameExpression *>(&node);
 		return ne_name && ne_name->name.getLexeme() == toString(KSelf);
+	}
+
+	Candidate BodyChecker::lexicalFunction (const Symbol &function) const {
+		const Symbol *scope = analyzer.declarations.at(&function).owner;
+		return { .symbol    = &function,
+			     .arguments = scope ? analyzer.argumentsOf(analyzer.substitute(analyzer.ownerType(*scope), m_arguments)) : Substitutions{} };
+	}
+
+	ExpressionInfo BodyChecker::functionValue (const Token &name, const Candidate &function, std::size_t count) {
+		const Symbol &symbol = *function.symbol;
+		if (count != 1)
+			fail(Code::FunctionValue, name.getSpan(), "Cannot infer a function value from overloaded name '" + name.getLexeme() + "'", &symbol.name);
+		if (typeParameters(symbol))
+			fail(Code::FunctionValue, name.getSpan(), "Cannot infer a concrete signature for generic function '" + name.getLexeme() + "'", &symbol.name);
+		analyzer.requireAccess(symbol, context, name.getSpan());
+		ResolvedType type(KFn);
+		ResultTypes  parameters;
+		for (const auto &parameter : analyzer.declarations.at(&symbol).parameters) parameters.push_back(analyzer.substitute(parameter, function.arguments));
+		if (std::ranges::any_of(parameters, &ResolvedType::borrowDepth))
+			fail(Code::FunctionValue, name.getSpan(), "Call a function with pointer or reference parameters directly", &symbol.name);
+		type.functionArity = parameters.size();
+		const auto results = analyzer.callResults(symbol, function.arguments, 0);
+		if (std::ranges::any_of(results, &ResolvedType::borrowDepth))
+			fail(Code::FunctionValue, name.getSpan(), "Call a function with a borrowed result directly", &symbol.name);
+		parameters.insert(parameters.end(), results.begin(), results.end());
+		analyzer.applyArguments(type, std::move(parameters));
+		remember(name, symbol.name);
+		ExpressionInfo info = value(std::move(type), &symbol);
+		if (record) info.instance = analyzer.useCallable(symbol, function.arguments, context, name.getSpan());
+		return info;
 	}
 
 	bool BodyChecker::hasValueName (const Token &name) const {
@@ -394,6 +407,10 @@ namespace cloth::semantic {
 		if (!opt_receiver) return ExpressionInfo::never();
 		const Receiver     &r_receiver = *opt_receiver;
 		const ResolvedType &rt         = r_receiver.type;
+		if (r_receiver.isType && analyzer.members(rt, node.name.getNameKey(), SymbolKind::EnumCase).empty()) {
+			const auto functions = analyzer.members(rt, node.name.getNameKey(), SymbolKind::Function);
+			if (!functions.empty()) return functionValue(node.name, functions.front(), functions.size());
+		}
 		if (r_receiver.isType && !enumeration(rt)) {
 			if (dynamic_cast<const TypeReceiverExpression *>(node.receiver.get()))
 				fail(Code::TypeReceiverValue, node.receiver->getSpan(), "'" + rt.spelling() + "' is a type");
@@ -1040,11 +1057,11 @@ namespace cloth::semantic {
 		if (const auto *n = dynamic_cast<const FieldAccessExpression *>(&node)) {
 			return field(*n);
 		}
-		if (const auto *n = dynamic_cast<const CallExpression *>(&node)) {
-			return call(*n, expected);
-		}
 		if (const auto *mc_method = dynamic_cast<const MemberCallExpression *>(&node)) {
 			return memberCall(*mc_method, expected);
+		}
+		if (const auto *n = dynamic_cast<const CallExpression *>(&node)) {
+			return call(*n, expected);
 		}
 		if (const auto *n = dynamic_cast<const ClassCreationExpression *>(&node)) {
 			return create(*n);

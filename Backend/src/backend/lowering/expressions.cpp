@@ -210,6 +210,8 @@ namespace backend::detail {
 			if (isBuiltinOperation(ei_value)) return lowerIndex(*index, ei_value);
 		}
 		if (const auto *fa_read = dynamic_cast<const cloth::FieldAccessExpression *>(&expression)) {
+			if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Function)
+				return mf_functions.declareFunction(*ei_value.symbol, ei_value.instance);
 			if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::EnumCase)
 				return LLVMConstInt(sl_scalars.type(*rt_result), ei_value.symbol->enumCaseOrdinal, false);
 			if (ei_value.symbol && std::holds_alternative<const cloth::EnumFieldDeclaration *>(ei_value.symbol->declaration)) {
@@ -245,7 +247,8 @@ namespace backend::detail {
 			if (const auto it_deferred = bf_body.deferredBindings.find(ei_value.binding); it_deferred != bf_body.deferredBindings.end())
 				return lowerDeferred(it_deferred->second, rt_result);
 			if (const LoweredValue *lv_local = namedLocal(expression)) return readValue(*lv_local, *rt_result);
-			if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Function) return mf_functions.declareFunction(*ei_value.symbol);
+			if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Function)
+				return mf_functions.declareFunction(*ei_value.symbol, ei_value.instance);
 			if (ir_self && bf_body.isDirectReceiver(expression)) return ir_self;
 			if (ir_self && ei_value.symbol && std::holds_alternative<const cloth::EnumFieldDeclaration *>(ei_value.symbol->declaration))
 				return readEnumField(*ei_value.symbol, ir_self, *rt_result, expression.getSpan());
@@ -300,7 +303,12 @@ namespace backend::detail {
 			if (const auto *cast = dynamic_cast<const cloth::CastExpression *>(&expression)) return lowerUnaryOperator(*cast->operand, ei_value);
 			if (const auto *test = dynamic_cast<const cloth::TypeCheckExpression *>(&expression)) return lowerUnaryOperator(*test->operand, ei_value);
 		}
-		if (const auto *ce_call = dynamic_cast<const cloth::CallExpression *>(&expression)) {
+		if (const auto *mc_call = dynamic_cast<const cloth::MemberCallExpression *>(&expression);
+		    mc_call && !(ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Function)) {
+			if (!ef_expressions.at(mc_call->receiver.get()).fallsThrough) return lowerExpression(*mc_call->receiver);
+			if (ei_value.arrayMutation) return lowerArrayMutation(*mc_call, *ei_value.arrayMutation);
+			if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Method) return lowerObjectCall(*mc_call, ei_value, mc_call->receiver.get());
+		} else if (const auto *ce_call = dynamic_cast<const cloth::CallExpression *>(&expression)) {
 			if (!ei_value.storage) return lowerCall(*ce_call);
 			const auto slot = indirectSlot(expression);
 			return slot ? readValue(*slot, *rt_result) : nullptr;
@@ -322,11 +330,6 @@ namespace backend::detail {
 		}
 		if (const auto *call = dynamic_cast<const cloth::StateCallExpression *>(&expression))
 			return lowerObjectCall(*call, ei_value, &call->objectReceiver(ei_value.dispatch && ei_value.dispatch->qualifier));
-		if (const auto *mc_call = dynamic_cast<const cloth::MemberCallExpression *>(&expression)) {
-			if (!ef_expressions.at(mc_call->receiver.get()).fallsThrough) return lowerExpression(*mc_call->receiver);
-			if (ei_value.arrayMutation) return lowerArrayMutation(*mc_call, *ei_value.arrayMutation);
-			if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Method) return lowerObjectCall(*mc_call, ei_value, mc_call->receiver.get());
-		}
 		if (const auto *pa_provider = dynamic_cast<const cloth::ProviderAccessExpression *>(&expression)) {
 			if (!ei_value.fallsThrough && isBuiltinOperation(ei_value)) return lowerExpression(*pa_provider->receiver);
 			if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Operator) return lowerUnaryOperator(*pa_provider->receiver, ei_value);

@@ -623,6 +623,25 @@ fn<int> sum(Point? point, int[] items) {
 			expectError("typedef<class> C {pub mt f(){self.absent(x=other,x=2);}}", Code::UnknownMember);
 		}
 
+		TEST (SemanticChecking, EnforcesReceiversAndVisibilityForTypeFunctions) {
+			using Code               = cde::DiagnosticCode;
+			const std::string action = "typedef<class> Action { pub fn make() {} pub mt run() {} fn hidden() {} } ";
+			const std::string hint   = "Call the type function as Action.make(...)";
+			expectDiagnosticLabels(action + "\nfn f(Action a) { a.make(); }", Code::UnknownMember, hint, { { "2:20-2:24", hint } });
+			expectError(action + "fn f() { Action.run(); }", Code::UnknownMember);
+			expectError(action + "fn f() { Action.hidden(); }", Code::PrivateClassMember);
+			expectError(action + "typedef<class> Child : Action {} fn f() { Child.make(); }", Code::UnknownMember);
+			expectError(action + "fn f() { make(); }", Code::UnknownName);
+			expectError("typedef<class> A { fn<A> bad() = self; }", Code::ReceiverOutsideMethod);
+			expectError("typedef<class> A(def<int> n) { fn<int> bad() = n; }", Code::UnknownName);
+			expectError("typedef<interface> I { fn f() {} }", Code::FunctionInType);
+			expectError("typedef<class> A { state<void> On { fn f() {} } }", Code::FunctionInType);
+			expectError("typedef<class> A { pub virtual fn f() {} }", Code::ExpectedToken);
+			expectError("typedef<class> A { fn f() {} fn f() {} }", Code::DuplicateFunction);
+			expectError("typedef<struct> A { fn f() = interop<C>(\"f\"); }", Code::InvalidCBinding);
+			expectError("typedef<struct> A { pub fn<int> fresh() = new(7); } fn f() { def callback = A.fresh; }", Code::InvalidHeapOwnership);
+		}
+
 		TEST (SemanticChecking, ReportsTheBaseClauseOfTheRepeatedClassApplication) {
 			using Code = cde::DiagnosticCode;
 			expectDiagnosticLabels("typedef<class> Z : I, X() {}\ntypedef<class> X : Z() {}\ntypedef<interface> I {}", Code::InvalidClassMember,

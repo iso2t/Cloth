@@ -6,10 +6,10 @@ Calls and results
 Declaring a callable
 --------------------
 
-Use ``fn`` at file scope and ``mt`` for a method. List result types in angle
-brackets and write each parameter as its type followed by its name. An
-expression body starts with ``=`` and ends with a semicolon. A braced
-function ends at ``}``. Inside it, a single ``return`` can deliver several
+Use ``fn`` for a function and ``mt`` for an instance method. List result
+types in angle brackets and write each parameter as its type followed by
+its name. An expression body starts with ``=`` and ends with a semicolon.
+A braced function ends at ``}``. Inside it, a single ``return`` can deliver several
 comma-separated results with one terminator, as in ``return low, high;``.
 
 A top-level function can bind a C symbol with ``= interop<C>("symbol");``
@@ -43,6 +43,31 @@ and passing ``null`` supplies ``null``.
 Write ``final int value`` to prevent reassignment of that parameter.
 For a type parameter or an explicit type argument, see `Generic types
 and functions <../types/Generics.rst>`_.
+
+Functions on a type
+-------------------
+
+A class, struct, or enum can declare a function in its body. Call it
+through its declaring type, as in ``Action.fromCode(7)``. The function
+receives its declared arguments and can use the type's private members.
+An ``mt`` receives an instance as ``self``.
+
+.. code-block:: text
+
+   pub typedef<class> Action(def<int> code) {
+       pub fn<Action> fromCode(int code) = Action::new(code);
+       pub mt<bool> matches(int code) = self.code == code;
+   }
+
+   fn<bool> example() {
+       def action := Action.fromCode(7);
+       return action.matches(7);
+   }
+
+Here the factory calls the private primary constructor. A caller imports
+``Action`` to use its public factory. A function on a generic type uses
+the owner's type arguments, as in ``Box<int>.of(41)``. See the
+`runnable type function example <../../../Tests/Compiler/Driver/type-functions.co>`_.
 
 Passing heap ownership
 ----------------------
@@ -126,7 +151,7 @@ directly by name. See the `separately compiled return examples
 Reference parameters
 --------------------
 
-A top-level Cloth function can take a writable scalar reference.
+A Cloth function can take a writable scalar reference.
 Pass the variable directly. This program returns 3.
 
 .. code-block:: text
@@ -346,7 +371,7 @@ to a ``const int**`` parameter is an error. See the
 Returning a borrowed pointer
 ----------------------------
 
-A concrete top-level Cloth function can return one pointer into its
+A concrete Cloth function can return one pointer into its
 caller's storage. Write the pointer type in the usual result brackets.
 This program returns 42.
 
@@ -404,7 +429,7 @@ and ``saved`` still holds 1. Changing the write to ``alias = 3;`` stops
 the program with ``binding constraint violated``. The upper endpoint of
 ``0..3`` is exclusive.
 
-A concrete top-level Cloth function can return one reference to scalar
+A concrete Cloth function can return one reference to scalar
 storage. Every returning path must select writable storage of exactly
 the declared target type from the same caller parameter. A reference
 parameter can supply the slot directly. A pointer parameter can supply
@@ -473,11 +498,11 @@ returns 42.
        return callback(41);
    }
 
-The name must identify one non-generic free function in the current
-module or an imported module. A mutable local can take another function
-with the same parameter and result types. Copying the local saves its
-current target. Calling it selects that target before evaluating the
-arguments.
+The name must identify one non-generic function. A qualified name such
+as ``Box<int>.of`` selects a function on a type. A mutable local can take
+another function with the same parameter and result types. Copying the
+local saves its current target. Calling it selects that target before
+evaluating the arguments.
 
 Calls through a function value take all arguments positionally, including
 parameters that have defaults on the original declaration. Zero, one, and

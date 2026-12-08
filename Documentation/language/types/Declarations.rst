@@ -15,7 +15,7 @@ Structs
 A positional literal such as ``{true, {true, 42}}`` initializes fields
 in declaration order. Each initializer is evaluated once. If one returns
 from the function, later fields are skipped. Copying a struct copies
-its nested struct fields as well. Declare fields before methods and operators.
+its nested struct fields as well. Declare fields before functions, methods, and operators.
 Each field list ends with a semicolon and can contain several fields
 separated by commas. Wrap a list in ``pub { ... }`` to make every field
 in it public.
@@ -159,6 +159,8 @@ paths to the same default can share it. If two independent interfaces
 supply competing defaults for the same method, the class must choose a
 body with ``pub override mt``.
 
+For a named factory or another function called through a class, struct,
+or enum name, see `Functions on a type <../expressions/Calls.rst#functions-on-a-type>`_.
 For creating an instance and initializing its fields, see `Constructors
 <../expressions/Calls.rst#constructors>`_. For access to fields, cases,
 and methods, see `Names and visibility <../source/Visibility.rst>`_.

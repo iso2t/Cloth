@@ -247,6 +247,7 @@ namespace cloth::semantic {
 		void                         checkFieldWrite (const ExpressionInfo &target, const TokenSpan &span) const;
 		ResolvedType                 recordSelf (const Expression &node) const;
 		ExpressionInfo               call (const CallExpression &node, const ResultTypes *expected);
+		ExpressionInfo               callOverloads (const CallExpression &node, const std::vector<Candidate> &group, const ResultTypes *expected);
 		ExpressionInfo               callLocal (const CallExpression &node, const Binding &binding);
 		std::vector<Candidate>       callCandidates (const CallExpression &node) const;
 		static bool                  isSelfReference (const Expression &node);
@@ -292,6 +293,8 @@ namespace cloth::semantic {
 		void checkReturnContext (const ReturnStatement &statement) const;
 		enum class NameUse { Value, Assignment, Lexical };
 		ExpressionInfo              name (const Token &token, NameUse use = NameUse::Value);
+		Candidate                     lexicalFunction (const Symbol &function) const;
+		ExpressionInfo                functionValue (const Token &name, const Candidate &function, std::size_t count);
 		bool                        hasValueName (const Token &name) const;
 		std::optional<ResolvedType> receiverType (const Expression &node, bool forConstruction = false) const;
 		std::optional<Receiver>     receiver (const Expression &node);

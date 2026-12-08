@@ -22,7 +22,7 @@ namespace cloth::semantic {
 			return false;
 		const auto &decl  = declarations.at(&symbol);
 		const auto  paths = m_libraryPaths.find(decl.file);
-		if (paths == m_libraryPaths.end() || !paths->second.contains(CONSOLE_MODULE)) return false;
+		if (decl.owner || paths == m_libraryPaths.end() || !paths->second.contains(CONSOLE_MODULE)) return false;
 		if (name == "input") {
 			if (decl.returns.size() != 1 || !decl.returns.front().nullable() || decl.returns.front().element() != ResolvedType(KString)) return false;
 		} else if (!decl.returns.empty())

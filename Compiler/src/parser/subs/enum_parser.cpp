@@ -38,10 +38,11 @@ namespace cloth {
 		std::vector<TypeDeclarationPtr>  v_nestedTypes;
 		std::vector<EnumCaseDeclaration> v_cases;
 		std::vector<MethodDeclaration>   v_operators;
+		std::vector<FunctionDeclaration> functions;
 		if (!at(OBraceOpen)) {
 			throw cde::SyntaxException{ cde::DiagnosticCode::ExpectedToken, "An enum requires a body with at least one case", p_parser.peek().getSpan() };
 		}
-		p_parser.p_delimitedParser.braces([this, &v_nestedTypes, &v_cases, &v_operators] () -> void {
+		p_parser.p_delimitedParser.braces([&] {
 			while (p_parser.startsTypeDeclaration()) {
 				v_nestedTypes.emplace_back(p_parser.parseNestedTypeDeclaration());
 			}
@@ -49,7 +50,7 @@ namespace cloth {
 			    OBraceClose,
 			    [this] () -> bool {
 				    const int offset = p_parser.atKeyword(KPublic) ? 1 : 0;
-				    return at(OSemicolon) || p_parser.startsTypeDeclaration() || p_parser.atKeyword(KOperator, offset) ||
+				    return at(OSemicolon) || p_parser.startsTypeDeclaration() || p_parser.atKeyword(KOperator, offset) || p_parser.atKeyword(KFn, offset) ||
 				           p_parser.peek().getType() == TokenType::EndOfFile;
 			    },
 			    [this] () -> EnumCaseDeclaration { return parseCase(); });
@@ -57,10 +58,18 @@ namespace cloth {
 				throw cde::SyntaxErrors::expected("at least one enum case", p_parser.peek());
 			}
 			p_parser.requireSemicolon("enum case list");
-			v_operators = parseMembers(v_nestedTypes);
+			v_operators = parseMembers(v_nestedTypes, functions);
 		});
 		const TokenSpan ts_span = TokenSpan::spanThrough((visibility ? *visibility : keyword).getSpan(), p_parser.previous().getSpan());
-		return { keyword, t_name, std::move(visibility), std::move(v_fields), std::move(v_cases), std::move(v_operators), ts_span, std::move(v_nestedTypes) };
+		return { keyword,
+			     t_name,
+			     std::move(visibility),
+			     std::move(v_fields),
+			     std::move(v_cases),
+			     std::move(v_operators),
+			     ts_span,
+			     std::move(v_nestedTypes),
+			     std::move(functions) };
 	}
 
 	EnumFieldDeclaration EnumParser::parseField () const {
@@ -92,7 +101,7 @@ namespace cloth {
 		return { .name = t_name, .values = std::move(v_values), .visibility = std::move(opt_visibility) };
 	}
 
-	std::vector<MethodDeclaration> EnumParser::parseMembers (std::vector<TypeDeclarationPtr> &nestedTypes) const {
+	std::vector<MethodDeclaration> EnumParser::parseMembers (std::vector<TypeDeclarationPtr> &nestedTypes, std::vector<FunctionDeclaration> &functions) const {
 		std::vector<MethodDeclaration> v_operators;
 		while (!at(OBraceClose)) {
 			if (p_parser.startsTypeDeclaration()) {
@@ -100,8 +109,12 @@ namespace cloth {
 				continue;
 			}
 			std::optional<Token> opt_visibility = p_parser.parseVisibility();
+			if (p_parser.atKeyword(KFn)) {
+				functions.emplace_back(p_parser.p_functionParser.parseFunction(std::move(opt_visibility)));
+				continue;
+			}
 			if (!p_parser.atKeyword(KOperator)) {
-				throw cde::SyntaxErrors::expected(std::format("an '{}' declaration", toString(KOperator)), p_parser.peek());
+				throw cde::SyntaxErrors::expected(std::format("a '{}' or '{}' declaration", toString(KFn), toString(KOperator)), p_parser.peek());
 			}
 			v_operators.push_back(p_parser.p_functionParser.parseOperator(std::move(opt_visibility)));
 		}

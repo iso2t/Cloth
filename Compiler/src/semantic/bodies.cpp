@@ -47,7 +47,8 @@ namespace cloth::semantic {
 	    bf_facts(facts),
 	    m_arguments(arguments),
 	    di_signature(signature),
-	    owner(analyzer.declarations.at(&context).owner),
+	    // Only instance bodies use the enclosing type as an implicit receiver.
+	    owner(context.kind == SymbolKind::Function ? nullptr : analyzer.declarations.at(&context).owner),
 	    rt_attachment(attachment),
 	    u_operatorWidth(operatorWidth),
 	    returns(signature.returns) {
@@ -250,6 +251,7 @@ namespace cloth::semantic {
 		} else if (const ExpressionBody *bodyExpr = std::get_if<ExpressionBody>(&body.value)) {
 			checkReturn(*bodyExpr->expression);
 		} else if (const auto *binding = std::get_if<CInteropBody>(&body.value)) {
+			if (di_signature.owner) fail(Code::InvalidCBinding, binding->equals.getSpan(), "Declare a C binding at file scope");
 			CInteropSignature signature = checkCInteropBinding(context, *binding, di_signature.parameters, returns);
 			if (record) analyzer.program.cInteropSignatures.insert_or_assign(&context, std::move(signature));
 		}

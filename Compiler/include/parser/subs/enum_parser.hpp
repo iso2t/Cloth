@@ -27,7 +27,7 @@ namespace cloth {
 
 		EnumFieldDeclaration           parseField () const;
 		EnumCaseDeclaration            parseCase () const;
-		std::vector<MethodDeclaration> parseMembers (std::vector<TypeDeclarationPtr> &nestedTypes) const;
+		std::vector<MethodDeclaration> parseMembers (std::vector<TypeDeclarationPtr> &nestedTypes, std::vector<FunctionDeclaration> &functions) const;
 		ExpressionPtr                  value () const;
 		bool                           at (Operator op) const;
 	};

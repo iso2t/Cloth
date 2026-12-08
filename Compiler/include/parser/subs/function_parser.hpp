@@ -25,7 +25,7 @@ namespace cloth {
 		explicit FunctionParser (Parser &parser) : p_parser(parser) {
 		}
 
-		FunctionDeclaration               parseFunction ();
+		FunctionDeclaration               parseFunction (std::optional<Token> visibility);
 		std::vector<ParameterDeclaration> parseParameters ();
 		ParameterDeclaration              parseParameter ();
 		MethodDeclaration          parseMethod (std::optional<Token> visibility = std::nullopt, const std::optional<TokenSpan> &overridePrefix = std::nullopt,

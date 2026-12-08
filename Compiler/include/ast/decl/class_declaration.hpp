@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <ast/decl/declarations.hpp>
+#include <ast/decl/function_declaration.hpp>
 #include <ast/decl/state_declaration.hpp>
 #include <ast/decl/struct_declaration.hpp>
 #include <ast/expr/class_expression.hpp>
@@ -71,7 +72,8 @@ namespace cloth {
 	};
 
 	struct ClassMember {
-		using Value = std::variant<ClassFieldDeclaration, ConstructorDeclaration, DestructorDeclaration, StateClassMemberPtr, MethodDeclaration>;
+		using Value =
+		    std::variant<ClassFieldDeclaration, ConstructorDeclaration, DestructorDeclaration, StateClassMemberPtr, MethodDeclaration, FunctionDeclaration>;
 		Value             value;
 		PublicBlockOrigin publicBlock = nullptr;
 

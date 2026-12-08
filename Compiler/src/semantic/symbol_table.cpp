@@ -87,6 +87,8 @@ namespace cloth {
 					sym_field.classFieldIndex = st_fieldIndex++;
 				} else if (const MethodDeclaration *md_method = std::get_if<MethodDeclaration>(&cm_member.value)) {
 					collectMethod(scope, *md_method, cm_member.publicBlock);
+				} else if (const auto *function = std::get_if<FunctionDeclaration>(&cm_member.value)) {
+					collectCallable(scope, SymbolKind::Function, *function, cm_member.publicBlock);
 				} else if (const ConstructorDeclaration *cd_constructor = std::get_if<ConstructorDeclaration>(&cm_member.value)) {
 					collectCallable(scope, SymbolKind::Constructor, *cd_constructor, cm_member.publicBlock);
 				} else if (const DestructorDeclaration *dd_destructor = std::get_if<DestructorDeclaration>(&cm_member.value)) {
@@ -133,6 +135,7 @@ namespace cloth {
 			for (const MethodDeclaration &md_method : sd_struct->methods) {
 				collectMethod(ss_members, md_method, md_method.publicBlock);
 			}
+			for (const FunctionDeclaration &function : sd_struct->functions) collectCallable(ss_members, SymbolKind::Function, function, function.publicBlock);
 		} else if (const auto *intrinsic = dynamic_cast<const IntrinsicTypeDeclaration *>(type.get())) {
 			for (const MethodDeclaration &method : intrinsic->methods) collectMethod(ss_members, method);
 		} else if (const auto *ed_enum = dynamic_cast<const EnumDeclaration *>(type.get())) {
@@ -147,6 +150,7 @@ namespace cloth {
 			for (const MethodDeclaration &md_operator : ed_enum->operators) {
 				collectMethod(ss_members, md_operator);
 			}
+			for (const FunctionDeclaration &function : ed_enum->functions) collectCallable(ss_members, SymbolKind::Function, function);
 		} else {
 			const auto &id_interface = dynamic_cast<const InterfaceDeclaration &>(*type);
 			for (const InterfaceMethodDeclaration &imd_method : id_interface.methods) {

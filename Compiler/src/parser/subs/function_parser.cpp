@@ -60,8 +60,7 @@ namespace cloth {
 
 	}
 
-	FunctionDeclaration FunctionParser::parseFunction () {
-		std::optional<Token> opt_visibility = p_parser.parseVisibility();
+	FunctionDeclaration FunctionParser::parseFunction (std::optional<Token> visibility) {
 		if (!p_parser.atKeyword(KFn)) {
 			throw cde::SyntaxErrors::expected(std::format("a '{}' declaration", toString(KFn)), p_parser.peek());
 		}
@@ -72,7 +71,7 @@ namespace cloth {
 		std::vector<ParameterDeclaration> v_parameters       = parseParameters();
 		FunctionBody                      fb_body            = parseBody("function", isVoidReturn(v_returnTypes), /*allowIntrinsic=*/true);
 		return {
-			t_keyword, t_name, std::move(v_returnTypes), std::move(v_parameters), std::move(fb_body), std::move(opt_visibility), std::move(opt_typeParameters)
+			t_keyword, t_name, std::move(v_returnTypes), std::move(v_parameters), std::move(fb_body), std::move(visibility), std::move(opt_typeParameters)
 		};
 	}
 

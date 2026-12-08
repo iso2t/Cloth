@@ -224,7 +224,7 @@ namespace cloth {
 		} else if (at(OQuestion, i_offset) || at(OBracketOpen, i_offset)) {
 			opt_end = suffixEnd(i_offset);
 		}
-		return opt_end && at(OColonColon, *opt_end);
+		return opt_end && (at(OColonColon, *opt_end) || (at(OLess, i_offset) && at(ODot, *opt_end)));
 	}
 
 	bool TypeParser::startsQualifiedTypeCheck () const {

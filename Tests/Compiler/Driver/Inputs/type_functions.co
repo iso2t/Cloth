@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+pub typedef<class> Action(def<int> code ?: initialCode()) {
+    fn<int> initialCode() = 7;
+    fn<Action> build(int code) = Action::new(code);
+
+    pub {
+        fn<Action> fromCode(int code ?: initialCode()) = build(code);
+        fn<Action> initial() = Action::new();
+        fn<Action> fromCode(bool enabled) = build(if (enabled) 42 else 0);
+        fn<int> read(Action action) = action.code;
+        mt<int> read() = self.code;
+        mt<bool> matches(int code) = self.code == code;
+    }
+
+    pub typedef<enum> Flag {
+        Off, On;
+        pub fn<Flag> of(bool enabled) = if (enabled) Flag.On else Flag.Off;
+    }
+}
