@@ -38,6 +38,7 @@ namespace cloth::semantic {
 			case Code::IntegerRange:
 			case Code::FloatRange:
 			case Code::IntegerDivisionOverflow:
+			case Code::ShiftCountOutOfRange:
 			case Code::NegativeExponent:
 			case Code::InvalidCast:
 			case Code::UnaryOperand:

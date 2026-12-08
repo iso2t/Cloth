@@ -37,7 +37,7 @@ namespace cloth {
 		std::vector<CallArgument> parseArgumentList ();
 
 	private:
-		static constexpr int CAST_PRECEDENCE       = 9;
+		static constexpr int CAST_PRECEDENCE       = 10;
 		static constexpr int TYPE_CHECK_PRECEDENCE = 7;
 		static constexpr int POWER_PRECEDENCE      = 30;
 

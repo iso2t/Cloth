@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: shift count out of range" 1 "%t.exe" wide
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: shift count out of range" 1 "%t.exe" negative count
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: shift count out of range" 1 "%t.exe" at the width
+// RUN: echo "fn<int<12>> f(int<12> x) = x >> (4 + 8);" > "%t.co"
+// RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+// RUN: %filecheck "%/s" --check-prefix=COUNT --input-file "%t.err"
+// COUNT: [C3149] Error: Shift count must be between 0 and 11 for int<12>
+
+fn<unsigned int<12>> toggle(unsigned int<12> flags, usize bit) {
+    unsigned int<12> mask = 1 << bit;
+    return flags ^ mask;
+}
+fn<int<8>> half(int<8> n) = n >> 1;
+fn<T> signedRight<T: int<_>>(T n, int bit) = n >> bit;
+fn<unsigned int<97>> wide(unsigned int<97> n, unsigned int<2> shortCount, usize bit) = (n << bit | 7) >> shortCount;
+
+typedef<struct> Count {
+    pub usize value;
+    pub operator<unsigned int<12>> >>() -> usize = value;
+}
+fn<unsigned int<12>> projected(unsigned int<12> n, Count count) = n >> count;
+fn<unsigned int<12>> projectedLiteral(Count count) = 0x800 >> count;
+
+typedef<struct> Flags {
+    pub int bits;
+    pub operator <<(int n) -> Flags = {bits << n};
+    pub operator ^=(int mask) { bits |= mask; }
+}
+typedef<class> Trace(pub def<int> order) {
+    pub Trace() : (0) {}
+    pub mt<int> mark(int digit, int result) {
+        order = order * 10 + digit;
+        return result;
+    }
+}
+
+pub fn<int> main(string[] args) {
+    Count count = {1};
+    if (args::size == 1) { count.value = 4096; return projected(1, count) -> int; }
+    if (args::size == 2) return signedRight<int<8>>(1, -1) -> int;
+    if (args::size == 3) return toggle(1, 12) -> int;
+
+    if (toggle(0x800, 3) != 0x808 || half(-3) != -2 || projected(0x800, count) != 0x400 || projectedLiteral(count) != 0x400) return 1;
+    if (wide(1, 2, 96) != (1 << 94 | 1)) return 2;
+    if (signedRight<int<1>>(-1, 0) != -1 || signedRight<int<97>>(int<97>::min, 96) != -1) return 3;
+
+    unsigned int<12> bits = 0x801;
+    bits <<= 1;
+    bits |= 0x20;
+    bits ^= 0x12;
+    bits &= 0x30;
+    bits>>=1;
+    if (bits != 0x18) return 4;
+    Flags flags = {1};
+    flags ^= 1;
+    flags = flags << 3;
+    if (flags.bits != 8) return 5;
+
+    def trace = Trace::new;
+    int[1] items = [40];
+    items[trace.mark(1, 0)] ^= trace.mark(2, 2);
+    int order = trace.order;
+    trace::delete;
+    if (order != 12 || items[0] != 42) return 6;
+
+    int sum = 0;
+    usize step = 1;
+    for (int<12> n <- 8..1; n>>=step) { sum += n -> int; }
+    if (sum != 14) return 7;
+    items[0]>>=step;
+    if (items[0] != 21) return 8;
+    return items[0] << step;
+}

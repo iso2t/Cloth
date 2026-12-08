@@ -16,6 +16,7 @@ namespace backend::detail {
 	[[nodiscard]] LLVMValueRef declareDivideByZero (LLVMModuleRef module);
 	[[nodiscard]] LLVMValueRef declareSignedDivisionOverflow (LLVMModuleRef module);
 	[[nodiscard]] LLVMValueRef declareNegativeIntegerExponent (LLVMModuleRef module);
+	[[nodiscard]] LLVMValueRef declareShiftCountOutOfRange (LLVMModuleRef module);
 	[[nodiscard]] LLVMValueRef declareInvalidFloatToInteger (LLVMModuleRef module);
 	[[nodiscard]] LLVMValueRef declareNonFiniteRangeEndpoint (LLVMModuleRef module);
 	[[nodiscard]] LLVMValueRef declareAmbiguousEquality (LLVMModuleRef module);

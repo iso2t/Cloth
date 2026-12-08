@@ -204,6 +204,7 @@ namespace cde {
 		InvalidStorageReference          = 3146,
 		PointerLifetime                  = 3147,
 		InvalidHeapOwnership             = 3148,
+		ShiftCountOutOfRange             = 3149,
 
 		UnsupportedTarget      = 4000,
 		ToolchainOptions       = 4001,

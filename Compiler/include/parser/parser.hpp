@@ -98,6 +98,8 @@ namespace cloth {
 		ImportParser      p_importParser{ *this };
 
 		const Token                 &peek (int offset = 0) const;
+		Token                        peekOperator (int offset = 0) const;
+		void                         consumeOperator (const Token &token);
 		const Token                 &previous () const;
 		Token                        advance ();
 		Token                        requireSemicolon (std::string_view after);

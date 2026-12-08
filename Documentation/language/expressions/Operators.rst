@@ -16,10 +16,13 @@ From weakest to strongest, the binary operators group as follows.
 #. ``?:`` (nullable fallback)
 #. ``||``
 #. ``&&``
+#. ``|`` (integer bitwise OR)
+#. ``^`` (integer bitwise XOR)
 #. ``&`` (integer bitwise AND)
 #. ``==``, ``!=``, and ``===``
 #. ``<``, ``<=``, ``>``, ``>=``, ``:``, and ``is``
 #. ``..`` and ``..=``
+#. ``<<`` and ``>>`` (integer shifts)
 #. ``->`` (conversion)
 #. ``+`` and ``-``
 #. ``*``, ``/``, and ``%``
@@ -93,8 +96,10 @@ Integer comparisons use the signedness and width of the checked operand
 type. See the `integer examples
 <../../../Tests/Compiler/Driver/Inputs/primitive-integers.co>`_.
 
-Bitwise AND (``&``) keeps the bits set in both operands. For example,
-``46 & 43`` gives 42. Both operands must have the same integer type.
+Bitwise AND (``&``) keeps bits set in both operands, OR (``|``) keeps bits
+set in either operand, and XOR (``^``) keeps bits set in exactly one.
+For example, ``46 & 43`` gives 42, ``46 | 43`` gives 47, and ``46 ^ 43``
+gives 5. Both operands must have the same integer type.
 A literal can take its type from the other operand. The result keeps
 that type, including its width and signedness. Both operands are
 evaluated once, from left to right, even when the first is zero.
@@ -104,21 +109,47 @@ are set. A cast binds more tightly than ``&``, so ``n -> int & mask``
 means ``(n -> int) & mask``. See the
 `runnable bitwise AND example <../../../Tests/Compiler/Driver/integer-bitwise-and.co>`_.
 
+A left shift (``<<``) fills the low bits with zeros and discards bits past
+the declared width. A right shift (``>>``) copies the sign bit for signed
+integers and fills the high bits with zeros for unsigned integers.
+For example, shifting an ``int<8>`` holding -3 right by one gives -2.
+Shifting an ``unsigned int<8>`` holding 253 right by one gives 126.
+
+The result has the left operand's integer type. A literal on the left
+can take its type from the result context. The count can have any
+integer type, including ``usize``. For a 12-bit value the valid counts
+are 0 through 11. A count of zero returns the original value. Cloth
+diagnoses an invalid count at compile time when it knows the count and
+width, and checks a computed count at runtime before narrowing it.
+
+.. code-block:: text
+
+   fn<unsigned int<12>> toggle(unsigned int<12> flags, usize bit) {
+       unsigned int<12> mask = 1 << bit;
+       return flags ^ mask;
+   }
+
+``toggle(0x800, 3)`` returns ``0x808``. On a mutable integer, use
+``flags |= mask`` to set the selected bits, ``flags &= ~mask`` to clear
+them, or ``flags ^= mask`` to toggle them. Use ``<<=`` and ``>>=`` to
+shift in place. See the
+`runnable bitwise examples <../../../Tests/Compiler/Driver/integer-bitwise.co>`_.
+
 Signed division truncates toward zero. A nonzero remainder has the
 sign of the dividend, so ``-7 / 3`` gives -2 and ``-7 % 3`` gives -1.
 The operators ``/``, ``%``, ``/=``, and ``%=`` evaluate both operands
 once in source order.
 
-The compiler diagnoses these integer errors when it recognizes them in
-literal operands. An arithmetic or conversion error at runtime flushes
-standard output, writes one diagnostic to standard error, and ends the
-program with status 1.
+The compiler diagnoses division and power errors in literal operands
+and checks known shift counts. An arithmetic or conversion error at runtime
+flushes standard output, writes one diagnostic to standard error, and ends
+the program with status 1.
 
 .. list-table::
    :header-rows: 1
 
    * - Operation
-     - Literal diagnostic
+     - Compile-time diagnostic
      - Runtime message
    * - Integer division or remainder by zero
      - ``C3050``
@@ -129,12 +160,16 @@ program with status 1.
    * - Integer power with a negative exponent
      - ``C3018``
      - ``Cloth runtime error: negative integer exponent``
+   * - Negative shift count or count at least as large as the left operand's bit width
+     - ``C3149``
+     - ``Cloth runtime error: shift count out of range``
 
 Numeric conversions
 -------------------
 
-Integer arithmetic on two typed values requires matching operand types.
-Choose the conversion explicitly when the widths or signedness differ.
+Arithmetic and bitwise masks on two typed integers require matching
+operand types. Choose the conversion explicitly when the widths or signedness
+differ. A shift count has its own integer type.
 Narrowing an integer keeps the low bits. Widening a signed integer
 extends its sign, and widening an unsigned integer fills with zeros.
 For example, casting an ``int`` variable holding 255 to ``int<8>`` gives -1.

@@ -247,13 +247,18 @@ namespace backend::detail {
 	}
 
 	LLVMValueRef ScalarLowering::checkedArrayIndex (LLVMValueRef index, bool isUnsigned, LLVMValueRef length) const {
-		// Keep all index bits and leave a sign bit above the length so negative indices compare out of range.
-		const unsigned     u_bits    = std::max(LLVMGetIntTypeWidth(LLVMTypeOf(index)), LLVMGetIntTypeWidth(LLVMTypeOf(length)) + !isUnsigned);
+		const LLVMValueRef checked = checkedBelow(index, isUnsigned, length, declareArrayIndexOutOfBounds);
+		return LLVMBuildIntCast2(ir_builder, checked, type(cloth::ResolvedType(cloth::KUsize)), false, "");
+	}
+
+	LLVMValueRef ScalarLowering::checkedBelow (LLVMValueRef value, bool isUnsigned, LLVMValueRef limit, FailureDeclaration failure) const {
+		// Preserve every value bit and leave a sign bit above the limit so negative values compare out of range.
+		const unsigned     u_bits    = std::max(LLVMGetIntTypeWidth(LLVMTypeOf(value)), LLVMGetIntTypeWidth(LLVMTypeOf(limit)) + !isUnsigned);
 		const LLVMTypeRef  ty_check  = LLVMIntTypeInContext(LLVMGetModuleContext(mod_module), u_bits);
-		const LLVMValueRef ir_index  = LLVMBuildIntCast2(ir_builder, index, ty_check, !isUnsigned, "");
-		const LLVMValueRef ir_length = LLVMBuildIntCast2(ir_builder, length, ty_check, false, "");
-		failIf(LLVMBuildICmp(ir_builder, LLVMIntUGE, ir_index, ir_length, ""), declareArrayIndexOutOfBounds);
-		return LLVMBuildIntCast2(ir_builder, ir_index, type(cloth::ResolvedType(cloth::KUsize)), false, "");
+		const LLVMValueRef checked   = LLVMBuildIntCast2(ir_builder, value, ty_check, !isUnsigned, "");
+		const LLVMValueRef upper     = LLVMBuildIntCast2(ir_builder, limit, ty_check, false, "");
+		failIf(LLVMBuildICmp(ir_builder, LLVMIntUGE, checked, upper, ""), failure);
+		return checked;
 	}
 
 	void ScalarLowering::checkArrayLength (LLVMValueRef length, std::uint64_t expected) const {
@@ -519,6 +524,10 @@ namespace backend::detail {
 		switch (op) {
 			case cloth::OAmpersand:
 				return LLVMBuildAnd(ir_builder, left, right, "");
+			case cloth::OPipe:
+				return LLVMBuildOr(ir_builder, left, right, "");
+			case cloth::OCaret:
+				return LLVMBuildXor(ir_builder, left, right, "");
 			case cloth::OPlus:
 				return LLVMBuildAdd(ir_builder, left, right, "");
 			case cloth::OMinus:
@@ -536,5 +545,16 @@ namespace backend::detail {
 			default:
 				throw std::logic_error("Invalid primitive integer operation");
 		}
+	}
+
+	LLVMValueRef ScalarLowering::shift (cloth::Operator op, LLVMValueRef left, LLVMValueRef count, const cloth::ResolvedType &leftType,
+	                                    bool unsignedCount) const {
+		const LLVMTypeRef  target    = LLVMTypeOf(left);
+		const unsigned     width     = LLVMGetIntTypeWidth(target);
+		const LLVMTypeRef  limitType = LLVMIntTypeInContext(LLVMGetModuleContext(mod_module), std::bit_width(width));
+		const LLVMValueRef checked   = checkedBelow(count, unsignedCount, integerConstant(limitType, width), declareShiftCountOutOfRange);
+		const LLVMValueRef amount    = LLVMBuildIntCast2(ir_builder, checked, target, false, "");
+		if (op == cloth::OShiftLeft) return LLVMBuildShl(ir_builder, left, amount, "");
+		return leftType.unsignedInteger() ? LLVMBuildLShr(ir_builder, left, amount, "") : LLVMBuildAShr(ir_builder, left, amount, "");
 	}
 }

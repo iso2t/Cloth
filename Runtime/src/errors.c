@@ -31,6 +31,10 @@ _Noreturn void clothRtNegativeIntegerExponent (void) {
 	clothRtError("negative integer exponent");
 }
 
+_Noreturn void clothRtShiftCountOutOfRange (void) {
+	clothRtError("shift count out of range");
+}
+
 _Noreturn void clothRtInvalidFloatToInteger (void) {
 	clothRtError("invalid float-to-integer cast (NaN or out of range)");
 }

@@ -213,6 +213,51 @@ fn<usize> sized() = usize::max & ~0;
 			expectError("fn<int> f(int? x) = x & 1;", Code::NullablePayloadAccess);
 		}
 
+		TEST (SemanticValues, FoldsMasksAndCheckedShiftsAtTheLeftWidth) {
+			for (const unsigned bits : { 32u, 64u }) {
+				SCOPED_TRACE(bits);
+				const auto program = checkSource(R"(fn<unsigned int<97>> high() = 1 | (1 << 96);
+fn<unsigned int<97>> toggle() = (1 << 96 | 3) ^ 1;
+fn<int<12>> negative() = -3 >> 1;
+fn<int<12>> flip() = -1 ^ 0xff;
+fn<unsigned int<12>> wrap() = 0x801 << 2 + 1;
+fn<int<97>> sign() = int<97>::min >> 96;
+fn<unsigned int<65536>> top() = unsigned int<65536>::max >> 65535;
+fn<usize> sized() = usize::max >> 1;
+fn<unsigned int<1>> one() = 1 << 0;
+fn<int<8>> pick(int<8> n) = n;
+fn<int<16>> pick(int<16> n) = n;
+fn<int<16>> chosen() = pick(1 << 8);)",
+				                                 { .sizeBits = bits });
+				const auto folded  = [&] (const char *name) { return std::get<IntegerConstant>(returned(program, name).numericConstant); };
+				EXPECT_EQ(folded("high"), (IntegerConstant{ { 1, 0, 0, 1 } }));
+				EXPECT_EQ(folded("toggle"), (IntegerConstant{ { 2, 0, 0, 1 } }));
+				EXPECT_EQ(folded("negative"), (IntegerConstant{ { 2 }, true }));
+				EXPECT_EQ(folded("flip"), (IntegerConstant{ { 256 }, true }));
+				EXPECT_EQ(folded("wrap"), (IntegerConstant{ { 8 } }));
+				EXPECT_EQ(folded("sign"), (IntegerConstant{ { 1 }, true }));
+				EXPECT_EQ(folded("top"), (IntegerConstant{ { 1 } }));
+				EXPECT_EQ(folded("one"), (IntegerConstant{ { 1 } }));
+				IntegerValue maximum(bits / 32, UINT32_MAX);
+				maximum.back() >>= 1;
+				EXPECT_EQ(folded("sized").magnitude, maximum);
+				EXPECT_EQ(returned(program, "chosen").argumentContract, &program.units.front()->getGlobals().at("pick")[1]);
+			}
+		}
+
+		TEST (SemanticValues, DiagnosesInvalidShiftCountsAndBitwiseOperandTypes) {
+			expectError("fn<int<12>> f(int<12> x) = x << (5 + 7);", Code::ShiftCountOutOfRange);
+			expectError("fn<int<8>> f(int<8> x) = x>>-1;", Code::ShiftCountOutOfRange);
+			expectError("fn<int<1>> f(int<1> x) = x << 1;", Code::ShiftCountOutOfRange);
+			expectError("fn<int> f(int x) = x >> unsigned int<97>::max;", Code::ShiftCountOutOfRange);
+			expectError("fn<int> f(int x, float n) = x >> n;", Code::BinaryOperands);
+			expectError("fn<int> f(int x, int? n) = x << n;", Code::NullablePayloadAccess);
+			expectError("fn<int> f(int? x, int n) = x << n;", Code::NullablePayloadAccess);
+			expectError("fn<int> f(int<8> x, int<16> y) = x ^ y;", Code::MixedIntegers);
+			expectError("fn<int> f(int<8> x, unsigned int<8> y) = x | y;", Code::MixedIntegers);
+			expectError("fn<bool> f(bool x) = x ^ true;", Code::BinaryOperands);
+		}
+
 		TEST (SemanticValues, NumericConstantsPreserveWidthRoundingAndInvalidCasts) {
 			const CheckedProgram program = checkSource(R"(fn<int<16>> value() = -1 -> unsigned int<8> -> int<16>;
 fn<unsigned int<65>> wide() = -1 -> unsigned int<64> -> float<64> -> unsigned int<65>;

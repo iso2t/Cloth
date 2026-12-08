@@ -144,6 +144,15 @@ namespace cloth {
 		OAnd,
 		OAmpersand,
 		OOr,
+		OPipe,
+		OCaret,
+		OShiftLeft,
+		OShiftRight,
+		OAmpersandEqual,
+		OPipeEqual,
+		OCaretEqual,
+		OShiftLeftEqual,
+		OShiftRightEqual,
 
 		OGreater,
 		OLess,
@@ -197,6 +206,8 @@ namespace cloth {
 	bool                    isTokenized (Operator op);
 	bool                    isNumericPrefix (Operator op);
 	bool                    isNumericBinary (Operator op);
+	bool                    isBitwiseMask (Operator op);
+	bool                    isShift (Operator op);
 	bool                    isUpdate (Operator op);
 	bool                    isEquality (Operator op);
 	bool                    isComparison (Operator op);
@@ -235,6 +246,10 @@ namespace cloth {
 
 		[[nodiscard]] TokenSpan getSpan () const {
 			return t_span;
+		}
+
+		[[nodiscard]] bool touches (const Token &next) const {
+			return t_span.source == next.t_span.source && t_span.endLine == next.t_span.startLine && t_span.endCol == next.t_span.startCol;
 		}
 
 		[[nodiscard]] TokenType getType () const {

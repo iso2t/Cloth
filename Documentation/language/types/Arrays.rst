@@ -411,6 +411,10 @@ checks its bounds before evaluating the right-hand side. A compound
 assignment also reads the old element before evaluating the right-hand
 side, then writes the result to the same slot. Numeric elements support
 ``+=``, ``-=``, ``*=``, ``/=``, ``%=``, and standalone ``++`` and ``--``.
+Integer elements also support bitwise updates. For example,
+``items[next()] ^= mask`` toggles the selected bits at the index returned
+by the single call to ``next()``. See the
+`runnable indexed update <../../../Tests/Compiler/Driver/integer-bitwise.co>`_.
 
 For a growable array, the selected index survives a change in storage
 during the right-hand side. If ``values[i] += expression`` reserves more

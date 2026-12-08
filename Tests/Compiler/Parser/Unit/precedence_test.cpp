@@ -91,6 +91,34 @@ namespace cloth {
 			EXPECT_EQ(dynamic_cast<const NameExpression &>(*be_mask.right).name.getLexeme(), "mask");
 		}
 
+		TEST (ParserPrecedence, DistinguishesShiftOperatorsFromClosingTypeArguments) {
+			Parser           parser(Lexer("fn<int<8>> half(int<8> x) = f<int<8>>(x)>>1; "
+			                              "fn mask() = a | b ^ c & d == e << f + g; "
+			                              "fn cast(int n) = n -> int<8>>>1;"));
+			const SourceUnit unit       = parser.parse();
+			const auto       expression = [&] (std::size_t index) -> const BinaryExpression       &{
+				const auto &function = dynamic_cast<const FunctionDeclaration &>(*unit.declarations.at(index));
+				return dynamic_cast<const BinaryExpression &>(*std::get<ExpressionBody>(function.body.value).expression);
+			};
+			const auto &shift = expression(0);
+			EXPECT_EQ(shift.op.getOperator(), OShiftRight);
+			EXPECT_EQ(shift.op.getSpan().endCol - shift.op.getSpan().startCol, 2u);
+			EXPECT_NE(dynamic_cast<const CallExpression *>(shift.left.get()), nullptr);
+			const BinaryExpression *level = &expression(1);
+			for (const auto expected : { OPipe, OCaret, OAmpersand, OEqual, OShiftLeft }) {
+				EXPECT_EQ(level->op.getOperator(), expected);
+				level = dynamic_cast<const BinaryExpression *>(level->right.get());
+				ASSERT_NE(level, nullptr);
+			}
+			EXPECT_EQ(level->op.getOperator(), OPlus);
+			EXPECT_EQ(expression(2).op.getOperator(), OShiftRight);
+			EXPECT_NE(dynamic_cast<const CastExpression *>(expression(2).left.get()), nullptr);
+			for (const char *source : { "fn f() = x > > y;", "fn f() = x >\n> y;", "fn f() = x > /* gap */ > y;" }) {
+				Parser separated{ Lexer(source) };
+				EXPECT_THROW(separated.parse(), cde::SyntaxException);
+			}
+		}
+
 		TEST (ParserDeclarations, RejectsBracketedLocalTypesAndMisplacedOverrideModifiers) {
 			for (const char *s_source :
 			     { "fn f() { def<int> x = 1; }", "fn f() { for (def<int> i <- 0..2) {} }", "typedef<class> C { override: pub mt f() {} }",

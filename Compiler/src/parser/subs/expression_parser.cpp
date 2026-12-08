@@ -88,17 +88,21 @@ namespace cloth {
 		{ OElvis, { .precedence = 0, .associativity = RIGHT } },
 		{ OOr, { .precedence = 1 } },
 		{ OAnd, { .precedence = 2 } },
-		{ OAmpersand, { .precedence = 4 } },
-		{ OEqual, { .precedence = 5 } },
-		{ ONotEqual, { .precedence = 5 } },
-		{ OIdentity, { .precedence = 5 } },
+		{ OPipe, { .precedence = 3 } },
+		{ OCaret, { .precedence = 4 } },
+		{ OAmpersand, { .precedence = 5 } },
+		{ OEqual, { .precedence = 6 } },
+		{ ONotEqual, { .precedence = 6 } },
+		{ OIdentity, { .precedence = 6 } },
 		{ OColon, { .precedence = TYPE_CHECK_PRECEDENCE } },
 		{ OLess, { .precedence = 7 } },
 		{ OGreater, { .precedence = 7 } },
 		{ OLessEqual, { .precedence = 7 } },
 		{ OGreaterEqual, { .precedence = 7 } },
-		{ OPlus, { .precedence = 10 } },
-		{ OMinus, { .precedence = 10 } },
+		{ OShiftLeft, { .precedence = 9 } },
+		{ OShiftRight, { .precedence = 9 } },
+		{ OPlus, { .precedence = 11 } },
+		{ OMinus, { .precedence = 11 } },
 		{ OMul, { .precedence = 20 } },
 		{ ODiv, { .precedence = 20 } },
 		{ OMod, { .precedence = 20 } },
@@ -118,7 +122,7 @@ namespace cloth {
 	                                            const bool allowWhileTrailer) {
 		ExpressionPtr ep_left = std::move(initial);
 		while (true) {
-			const Token        t_operator = p_parser.peek();
+			const Token        t_operator = p_parser.peekOperator();
 			const std::string &s_operator = t_operator.getLexeme();
 			if (stopAtAssignment && Parser::ASSIGNMENT_OPERATORS.contains(s_operator)) {
 				break;
@@ -160,7 +164,7 @@ namespace cloth {
 				break;
 			}
 
-			p_parser.advance();
+			p_parser.consumeOperator(t_operator);
 			const int     i_rightPrecedence = associativity == LEFT ? precedence + 1 : precedence;
 			ExpressionPtr ep_right          = parseExpression(i_rightPrecedence, /*stopAtAssignment=*/false, stopAtRange, allowWhileTrailer);
 			if (o_kind == OElvis) {

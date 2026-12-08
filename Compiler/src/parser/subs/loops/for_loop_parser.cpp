@@ -69,15 +69,12 @@ namespace cloth {
 			throw cde::SyntaxErrors::expected(s_description, t_target);
 		}
 
-		const Token        t_operator = p_parser.peek();
+		const Token        t_operator = p_parser.peekOperator();
 		const std::string &s_operator = t_operator.getLexeme();
 		if (t_operator.getType() != TokenType::Operator || !Parser::ASSIGNMENT_OPERATORS.contains(s_operator) || s_operator == toString(OFinalAssign)) {
-			throw cde::SyntaxErrors::expected(std::format("a counter assignment/update operator ({}, {}, {}, {}, {}, {}, {} or {})", toString(OAssign),
-			                                              toString(OPlusEqual), toString(OMinusEqual), toString(OMulEqual), toString(ODivEqual),
-			                                              toString(OModEqual), toString(OPlusPlus), toString(OMinusMinus)),
-			                                  t_operator);
+			throw cde::SyntaxErrors::expected("a counter assignment/update operator", t_operator);
 		}
-		p_parser.advance();
+		p_parser.consumeOperator(t_operator);
 		const bool    b_postfix = s_operator == toString(OPlusPlus) || s_operator == toString(OMinusMinus);
 		ExpressionPtr ep_value;
 		if (!b_postfix) {

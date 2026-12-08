@@ -502,6 +502,8 @@ namespace backend::detail {
 			    sl_scalars.type(ei_left.types.front()) && sl_scalars.type(ei_right.types.front())) {
 				const cloth::ResolvedType &rt_operand = ei_binary.comparisonType ? *ei_binary.comparisonType : ei_binary.types.front();
 				const LLVMValueRef         ir_left    = lowerAs(*binary.left, rt_operand, left);
+				if (cloth::isShift(o_op))
+					return sl_scalars.shift(o_op, ir_left, lowerExpression(*binary.right), rt_operand, ei_right.types.front().unsignedInteger());
 				const LLVMValueRef         ir_right   = lowerAs(*binary.right, rt_operand);
 				return sl_scalars.binary(o_op, ir_left, ir_right, rt_operand);
 			}
@@ -667,6 +669,7 @@ namespace backend::detail {
 		if (info.types.empty()) throw unsupported();
 		const cloth::ResolvedType &type = info.comparisonType ? *info.comparisonType : info.types.front();
 		if (!sl_scalars.type(type) || (!cloth::isComparison(op) && !cloth::isNumericBinary(op))) throw unsupported();
+		if (cloth::isShift(op)) return sl_scalars.shift(op, lhs.value, rhs.value, type, rhs.type.unsignedInteger());
 		const LLVMValueRef a = convertValue(lhs.value, lhs.type, type, *binary.left), b = convertValue(rhs.value, rhs.type, type, *binary.right);
 		return sl_scalars.binary(op, a, b, type);
 	}

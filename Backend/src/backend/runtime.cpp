@@ -106,6 +106,10 @@ namespace backend::detail {
 		return declareVoidFunction(module, "cloth_rt_negative_integer_exponent", {}, /*noReturn=*/true);
 	}
 
+	LLVMValueRef declareShiftCountOutOfRange (LLVMModuleRef module) {
+		return declareVoidFunction(module, "cloth_rt_shift_count_out_of_range", {}, /*noReturn=*/true);
+	}
+
 	LLVMValueRef declareInvalidFloatToInteger (LLVMModuleRef module) {
 		return declareVoidFunction(module, "cloth_rt_invalid_float_to_integer", {}, /*noReturn=*/true);
 	}

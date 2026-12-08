@@ -46,8 +46,9 @@
 namespace cloth {
 
 	const std::unordered_set<std::string_view> Parser::ASSIGNMENT_OPERATORS{
-		toString(OAssign),   toString(OFinalAssign), toString(OPlusEqual), toString(OMinusEqual), toString(OMulEqual),
-		toString(ODivEqual), toString(OModEqual),    toString(OPlusPlus),  toString(OMinusMinus),
+		toString(OAssign),    toString(OFinalAssign), toString(OPlusEqual),      toString(OMinusEqual),      toString(OMulEqual),
+		toString(ODivEqual),  toString(OModEqual),    toString(OPlusPlus),       toString(OMinusMinus),      toString(OAmpersandEqual),
+		toString(OPipeEqual), toString(OCaretEqual),  toString(OShiftLeftEqual), toString(OShiftRightEqual),
 	};
 
 	namespace {
@@ -117,6 +118,22 @@ namespace cloth {
 
 	const Token &Parser::previous () const {
 		return v_tokens.at(static_cast<std::size_t>(i_currentIndex - 1));
+	}
+
+	Token Parser::peekOperator (const int offset) const {
+		const Token &first = peek(offset);
+		if (first.getOperator() != OGreater) return first;
+		// Keep closing angles separate until the grammar expects an infix operator or an update.
+		const Token   &next = peek(offset + 1);
+		const Operator tail = next.getOperator();
+		if ((tail != OGreater && tail != OGreaterEqual) || !first.touches(next)) return first;
+		const Operator op = tail == OGreater ? OShiftRight : OShiftRightEqual;
+		return { std::string(toString(op)), op, TokenSpan::spanThrough(first.getSpan(), next.getSpan()) };
+	}
+
+	void Parser::consumeOperator (const Token &token) {
+		if (peek().getOperator() == OGreater && token.getOperator() != OGreater) advance();
+		advance();
 	}
 
 	Token Parser::advance () {
@@ -404,13 +421,13 @@ namespace cloth {
 		}
 
 		const Token t_start = peek();
-		if (const Token t_following = peek(1); (t_start.getType() == TokenType::Identifier || atKeyword(KSelf)) &&
-		                                       t_following.getType() == TokenType::Operator && ASSIGNMENT_OPERATORS.contains(t_following.getLexeme())) {
+		if (const Token t_operator = peekOperator(1); (t_start.getType() == TokenType::Identifier || atKeyword(KSelf)) &&
+		                                              t_operator.getType() == TokenType::Operator && ASSIGNMENT_OPERATORS.contains(t_operator.getLexeme())) {
 			const Token t_name = advance();
 			if (at(OFinalAssign)) {
 				throw cde::SyntaxErrors::reassignment(peek());
 			}
-			const Token t_operator = advance();
+			consumeOperator(t_operator);
 			if (UPDATE_OPERATORS.contains(t_operator.getLexeme())) {
 				return std::make_shared<UpdateStatement>(t_name, t_operator);
 			}
@@ -423,7 +440,7 @@ namespace cloth {
 		}
 
 		ExpressionPtr      ep_expression = p_expressionParser.parseExpression(0, /*stopAtAssignment=*/true, /*stopAtRange=*/false, allowWhileTrailer);
-		const Token        t_operator    = peek();
+		const Token        t_operator    = peekOperator();
 		const std::string &s_operator    = t_operator.getLexeme();
 		if (ASSIGNMENT_OPERATORS.contains(s_operator)) {
 			if (const auto *pae_provider = dynamic_cast<const ProviderAccessExpression *>(ep_expression.get())) {
@@ -438,7 +455,7 @@ namespace cloth {
 			if (!b_fieldTarget && !iep_index && !indirect) {
 				throw cde::SyntaxErrors::expected("a writable assignment target", t_operator);
 			}
-			advance();
+			consumeOperator(t_operator);
 			ExpressionPtr ep_value;
 			if (s_operator == toString(OAssign)) {
 				ep_value = parseResults(nullptr, std::nullopt, allowWhileTrailer);

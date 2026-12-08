@@ -137,8 +137,10 @@ explicit step can also point away from the written end. If the body
 leaves the counter alone, ``3..=1; n++`` visits 3 once and
 ``1..=3; n--`` visits 1 once.
 
-For ``+=``, ``-=``, ``*=``, ``/=``, and ``%=``, the loop reads the counter,
-evaluates the right operand once, and then applies the operation. For
+For a compound step, the loop reads the counter, evaluates the right
+operand once, and then applies the operation. Bitwise steps accept
+``&=``, ``|=``, ``^=``, ``<<=``, and ``>>=``. For example,
+``8..1; n >>= 1`` visits 8, 4, and 2. For
 addition and subtraction, a signed step can change direction between
 iterations. Subtracting a negative step moves the counter upward.
 Division truncates toward zero. A nonzero remainder has the sign of the

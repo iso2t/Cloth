@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+using Hash : fnv1a64, mix64;
+
+pub fn<int> main() {
+    // RFC 9923 gives these FNV-1a vectors for the empty string and "foobar".
+    if ((fnv1a64("") -> unsigned int<64>) != 0xcbf29ce484222325) return 1;
+    if ((fnv1a64("foobar") -> unsigned int<64>) != 0x85944171f73967e8) return 2;
+
+    unsigned int<8>[] bytes := [0x41, 0, 0xc3, 0xa9];
+    int<64> digest := fnv1a64(bytes);
+    if ((digest -> unsigned int<64>) != 0xae6ce58cd73b32e4) return 3;
+    if (fnv1a64("A\0é") != digest) return 4;
+
+    int<64> seed = -1;
+    int<64> mixed := mix64(&seed);
+    if ((mixed -> unsigned int<64>) != 0xb4d055fcf2cbbd7b) return 5;
+    if ((seed -> unsigned int<64>) != 0xb4d055fd9b6b1680) return 6;
+    return 42;
+}

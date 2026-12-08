@@ -640,7 +640,7 @@ C compiler's link command. For the effects of printing and exiting, see
   <../../language/expressions/Builtins.rst#ending-the-process>`_ for the byte
   and newline behavior.
 * Numeric binding constraints, integer division and remainder checks, negative
-  integer exponent checks, float-to-integer conversion checks, floating-point
+  integer exponent checks, shift count checks, float-to-integer conversion checks, floating-point
   range endpoint checks, array bounds checks, range steps that can stall,
   and ambiguous reference equality use
   `Runtime/src/errors.c <../../../Runtime/src/errors.c>`_.

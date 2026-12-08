@@ -154,6 +154,32 @@ namespace cloth::semantic {
 			return value;
 		}
 
+		IntegerConstant shiftInteger (IntegerConstant value, const Operator op, const unsigned count) {
+			const std::size_t offset = count / 32;
+			const unsigned    shift  = count % 32;
+			Words            &words  = value.magnitude;
+			if (op == OShiftLeft) {
+				Words result(offset + words.size() + 1);
+				for (std::size_t i = 0; i < words.size(); ++i) {
+					const std::uint64_t moved = static_cast<std::uint64_t>(words[i]) << shift;
+					result[offset + i] |= static_cast<std::uint32_t>(moved);
+					result[offset + i + 1] = static_cast<std::uint32_t>(moved >> 32);
+				}
+				words = std::move(result);
+			} else {
+				// For negative -m, arithmetic right shift gives -(((m - 1) >> count) + 1).
+				if (value.negative) subtract(words, { 1 });
+				Words result(words.size() > offset ? words.size() - offset : 1);
+				for (std::size_t i = offset; i < words.size(); ++i) {
+					const std::uint64_t high = i + 1 < words.size() ? words[i + 1] : 0;
+					result[i - offset]       = static_cast<std::uint32_t>(((high << 32) | words[i]) >> shift);
+				}
+				words = value.negative ? add(result, { 1 }) : std::move(result);
+			}
+			trim(words);
+			return value;
+		}
+
 		double roundedFloat (const double value, const unsigned width) {
 			if (width == 64) return value;
 			if (width == 32) return static_cast<float>(value);
@@ -340,7 +366,7 @@ namespace cloth::semantic {
 			}
 		} else if (const auto *be_binary = dynamic_cast<const BinaryExpression *>(&node)) {
 			const Operator op = be_binary->op.getOperator();
-			if (op != OPlus && op != OMinus && op != OMul && op != ODiv && op != OMod && op != OAmpersand) return;
+			if (!isNumericBinary(op) || op == OMulMul) return;
 			const NumericConstant &left = facts.at(be_binary->left.get()).numericConstant, &right = facts.at(be_binary->right.get()).numericConstant;
 			const IntegerConstant *a = std::get_if<IntegerConstant>(&left), *b = std::get_if<IntegerConstant>(&right);
 			if (type.integer() && b && (op == ODiv || op == OMod)) {
@@ -365,13 +391,23 @@ namespace cloth::semantic {
 					ic_computed = plus(*a, { .magnitude = b->magnitude, .negative = b->negative != (op == OMinus) });
 				else if (op == OMul)
 					ic_computed = { .magnitude = multiply(a->magnitude, b->magnitude), .negative = a->negative != b->negative };
-				else if (op == OAmpersand) {
-					// Mask the width-limited bit patterns, then restore signedness with the common wrap below.
+				else if (isShift(op))
+					ic_computed = shiftInteger(*a, op, b->magnitude.front());
+				else if (isBitwiseMask(op)) {
+					// Combine the width-limited bit patterns, then restore signedness below.
 					ic_computed        = wrap(*a, width, true);
-					const Words v_mask = wrap(*b, width, true).magnitude;
+					Words       v_mask = wrap(*b, width, true).magnitude;
 					Words      &v_bits = ic_computed.magnitude;
-					v_bits.resize(std::min(v_bits.size(), v_mask.size()));
-					for (std::size_t i = 0; i < v_bits.size(); ++i) v_bits[i] &= v_mask[i];
+					v_bits.resize(std::max(v_bits.size(), v_mask.size()));
+					v_mask.resize(v_bits.size());
+					for (std::size_t i = 0; i < v_bits.size(); ++i) {
+						if (op == OAmpersand)
+							v_bits[i] &= v_mask[i];
+						else if (op == OPipe)
+							v_bits[i] |= v_mask[i];
+						else
+							v_bits[i] ^= v_mask[i];
+					}
 					trim(v_bits);
 				} else
 					ic_computed = { .magnitude = divide(a->magnitude, b->magnitude, op == OMod),

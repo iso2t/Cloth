@@ -218,7 +218,7 @@ namespace cloth {
 	}
 
 	Token FunctionParser::parseOperatorName () const {
-		const Token t_token = p_parser.peek();
+		const Token t_token = p_parser.peekOperator();
 		if (t_token.getType() == TokenType::Identifier && t_token.getLexeme() == toString(OForeach)) {
 			p_parser.advance();
 			return { t_token.getLexeme(), OForeach, t_token.getSpan() };
@@ -226,7 +226,7 @@ namespace cloth {
 		if (t_token.getType() != TokenType::Operator && !p_parser.atKeyword(KIs)) {
 			throw cde::SyntaxErrors::expected("an operator", t_token);
 		}
-		p_parser.advance();
+		p_parser.consumeOperator(t_token);
 		if (t_token.getLexeme() != toString(OBracketOpen)) {
 			return t_token;
 		}

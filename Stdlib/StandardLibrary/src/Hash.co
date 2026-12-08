@@ -1,0 +1,27 @@
+using Strings : encodeUtf8;
+
+pub fn<int<64>> fnv1a64 (unsigned int<8>[] data) {
+    unsigned int<64> hash = 0xcbf29ce484222325;
+    unsigned int<64> prime := 0x100000001b3;
+
+    for (def b <- data) {
+        hash ^= b -> unsigned int<64>;
+        hash *= prime;
+    }
+
+    return hash -> int<64>;
+}
+
+pub fn<int<64>> fnv1a64 (string text) {
+    return fnv1a64(encodeUtf8(text));
+}
+
+// Store the two multiplication rounds through z. The return value includes the final XOR.
+pub fn<int<64>> mix64 (int<64>* z) {
+    unsigned int<64> bits = (*z) -> unsigned int<64>;
+    bits = (bits ^ (bits >> 30)) * 0xbf58476d1ce4e5b9;
+    *z = bits -> int<64>;
+    bits = (bits ^ (bits >> 27)) * 0x94d049bb133111eb;
+    *z = bits -> int<64>;
+    return (bits ^ (bits >> 31)) -> int<64>;
+}

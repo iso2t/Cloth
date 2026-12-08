@@ -21,7 +21,10 @@ it had when it was bound. See the `local assignment examples
    }
 
 A mutable numeric local also accepts ``+=``, ``-=``, ``*=``, ``/=``,
-``%=``, and standalone ``++`` or ``--``. To start a nullable integer
+``%=``, and standalone ``++`` or ``--``. Integers also accept ``&=``,
+``|=``, ``^=``, ``<<=``, and ``>>=`` for
+`bitwise operations <../expressions/Operators.rst#integer-arithmetic>`_.
+To start a nullable integer
 at ``null``, write ``int? count = null;``. A ``for`` loop also accepts
 a type or ``def`` before its binding name. See `Control flow
 <ControlFlow.rst>`_.

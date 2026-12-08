@@ -86,8 +86,10 @@ namespace cloth::semantic {
 		bool takesNumericContext (const Expression &operand) {
 			if (const auto *ue_value = dynamic_cast<const UnaryExpression *>(&operand))
 				return isNumericPrefix(ue_value->op.getOperator()) && takesNumericContext(*ue_value->operand);
-			if (const auto *be_value = dynamic_cast<const BinaryExpression *>(&operand))
+			if (const auto *be_value = dynamic_cast<const BinaryExpression *>(&operand)) {
+				if (isShift(be_value->op.getOperator())) return takesNumericContext(*be_value->left);
 				return isNumericBinary(be_value->op.getOperator()) && (takesNumericContext(*be_value->left) || takesNumericContext(*be_value->right));
+			}
 			return dynamic_cast<const NumberLiteral *>(&operand) || dynamic_cast<const IfExpression *>(&operand) ||
 			       dynamic_cast<const ElvisExpression *>(&operand);
 		}
@@ -114,6 +116,7 @@ namespace cloth::semantic {
 		}
 		if (const auto *be_binary = dynamic_cast<const BinaryExpression *>(&operand)) {
 			const Operator o_operation = be_binary->op.getOperator();
+			if (isShift(o_operation)) return elementEvidence(*be_binary->left);
 			if (isNumericBinary(o_operation) || o_operation == ORange || o_operation == ORangeInclusive)
 				return std::max(elementEvidence(*be_binary->left), elementEvidence(*be_binary->right));
 		}
@@ -543,7 +546,7 @@ namespace cloth::semantic {
 			if (!opt_hint) return {};
 		} else if (const auto *be_op = dynamic_cast<const BinaryExpression *>(&node); be_op && isNumericBinary(be_op->op.getOperator())) {
 			opt_hint = elementHint(*be_op->left, floats);
-			if (!opt_hint) opt_hint = elementHint(*be_op->right, floats);
+			if (!opt_hint && !isShift(be_op->op.getOperator())) opt_hint = elementHint(*be_op->right, floats);
 			if (!opt_hint) return {};
 		}
 		return scalar(node, opt_hint ? &*opt_hint : nullptr, floats);
@@ -694,7 +697,7 @@ namespace cloth::semantic {
 				}
 				if (!opt_type) {
 					numericPeers(*be_op->left, peers, contextualFloat);
-					numericPeers(*be_op->right, peers, contextualFloat);
+					if (!isShift(be_op->op.getOperator())) numericPeers(*be_op->right, peers, contextualFloat);
 					return;
 				}
 			} else if (const auto *ue_op = dynamic_cast<const UnaryExpression *>(&node); ue_op && isNumericPrefix(ue_op->op.getOperator())) {
@@ -792,6 +795,23 @@ namespace cloth::semantic {
 			return elvis({ node.left, node.op, node.right }, expected ? &v_hint : nullptr, floats);
 		}
 		if (o_operation == OAnd || o_operation == OOr) return logical(node);
+		if (isShift(o_operation)) {
+			const auto                 left = scalar(*node.left, expected && expected->integer() ? expected : nullptr);
+			std::optional<BodyChecker> unreachable;
+			const ExpressionInfo       count = onPath(left.has_value(), unreachable).scalarInfo(*node.right);
+			if (!left || !count.fallsThrough) return ExpressionInfo::never();
+			requirePresentOperand(*left, node.left->getSpan());
+			requirePresentOperand(count.types.front(), node.right->getSpan());
+			if (!left->integer() || !count.types.front().integer())
+				fail(Code::BinaryOperands, node.op.getSpan(), std::format("Operator '{}' requires integer operands", node.op.getLexeme()));
+			if (const auto *known = std::get_if<IntegerConstant>(&count.numericConstant); known && !left->dependent()) {
+				const unsigned width = left->width ? left->width : analyzer.program.layout.sizeBits;
+				if (known->negative || known->magnitude.size() > 1 || known->magnitude.front() >= width)
+					fail(Code::ShiftCountOutOfRange, node.right->getSpan(),
+					     std::format("Shift count must be between 0 and {} for {}", width - 1, left->spelling()));
+			}
+			return value(*left);
+		}
 		if (o_operation == ORange || o_operation == ORangeInclusive)
 			return rangeValue(node, expected ? rangeEndpoint(*expected) : nullptr, Code::InvalidRangeValue);
 		const bool equality = o_operation == OEqual || o_operation == ONotEqual || o_operation == OColon || node.op.getLexeme() == toString(KIs);
@@ -845,7 +865,7 @@ namespace cloth::semantic {
 			return value(left);
 		}
 		if (left.nullable() || right.nullable()) fail(Code::NullablePayloadAccess, node.op.getSpan(), "This operation requires a present value");
-		const bool b_integerOnly = o_operation == OAmpersand;
+		const bool b_integerOnly = isBitwiseMask(o_operation);
 		const bool b_numeric     = b_integerOnly ? left.integer() && right.integer() : analyzer.numeric(left) && analyzer.numeric(right);
 		if (!b_numeric || ((left.parameter || right.parameter) && left != right)) {
 			if (!analyzer.members(left, node.op.getNameKey(), SymbolKind::Operator).empty() ||

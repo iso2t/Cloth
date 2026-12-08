@@ -470,9 +470,15 @@ namespace cloth::semantic {
 		}
 		if (sym_unmatched)
 			fail(Code::OperatorMatch, node.op.getSpan(), "No matching overload for operator '" + node.op.getLexeme() + "'", &sym_unmatched->name);
-		const bool logicalOp = node.op.getOperator() == OAnd || node.op.getOperator() == OOr;
-		if (!allowContexts || node.op.getLexeme() == toString(KIs) || (!logicalOp && (rtLeft.name.empty() || rtRight.name.empty())) || rtLeft.nullable() ||
-		    rtRight.nullable() || rtLeft == ResolvedType(KNull) || rtRight == ResolvedType(KNull) ||
+		if (!allowContexts || node.op.getLexeme() == toString(KIs)) return {};
+		const bool          logicalOp = node.op.getOperator() == OAnd || node.op.getOperator() == OOr;
+		const ResolvedType *leftHint  = isShift(node.op.getOperator()) && expected && expected->integer() ? expected : nullptr;
+		// A count context selects on the type of the value being shifted, including a contextually typed literal.
+		ResolvedType leftPeer = rtLeft;
+		if (leftHint && rtLeft != *leftHint && (rtRight.declaration || rtRight.parameter))
+			leftPeer = makeProbe(nullptr).scalar(*node.left, leftHint).value_or(rtLeft);
+		if ((!logicalOp && (leftPeer.name.empty() || rtRight.name.empty())) || leftPeer.nullable() || rtRight.nullable() || rtLeft == ResolvedType(KNull) ||
+		    rtRight == ResolvedType(KNull) ||
 		    (isEquality(node.op.getOperator()) && (rtLeft == rtRight || (analyzer.referenceType(rtLeft) && analyzer.referenceType(rtRight)))))
 			return {};
 		const ResolvedType  boolean(KBoolean);
@@ -483,7 +489,7 @@ namespace cloth::semantic {
 			if (!opt_context && b_inequality) opt_context = selectContext(t_equal, receiver, peer);
 			return opt_context;
 		};
-		const std::optional<Candidate> opt_left = contextFor(rtLeft, rtRight), opt_right = contextFor(rtRight, rtLeft);
+		const std::optional<Candidate> opt_left = contextFor(rtLeft, rtRight), opt_right = contextFor(rtRight, leftPeer);
 		if (!opt_left && !opt_right) return {};
 		if (logicalOp) {
 			const auto suppliesBool = [&] (const ResolvedType &type, const std::optional<Candidate> &context) {
@@ -494,12 +500,12 @@ namespace cloth::semantic {
 			if (suppliesBool(rtLeft, opt_left) && suppliesBool(rtRight, opt_right)) return logical(node, opt_left, opt_right);
 			if (rtLeft.name.empty() || rtRight.name.empty()) return {};
 		}
-		const std::function project = [&] (const Expression &operand, const std::optional<Candidate> &candidate) {
-			ExpressionInfo ei_operand = scalarInfo(operand);
+		const auto project = [&] (const Expression &operand, const std::optional<Candidate> &candidate, const ResolvedType *hint = nullptr) {
+			ExpressionInfo ei_operand = scalarInfo(operand, hint);
 			if (!candidate || !ei_operand.fallsThrough) return ei_operand;
 			return callOperator(*candidate, operand, ei_operand.types.front(), node.op, node.getSpan());
 		};
-		const ExpressionInfo  ei_left = project(*node.left, opt_left), ei_right = project(*node.right, opt_right);
+		const ExpressionInfo  ei_left = project(*node.left, opt_left, leftHint), ei_right = project(*node.right, opt_right);
 		const CapturedOperand co_left{ .node = node.left.get(), .value = ei_left, .previous = captured },
 		    co_right{ .node = node.right.get(), .value = ei_right, .previous = &co_left };
 		BodyChecker bc_application = *this;

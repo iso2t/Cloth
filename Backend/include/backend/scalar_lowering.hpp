@@ -33,6 +33,7 @@ namespace backend::detail {
 		// Returns an LLVM i1. Nullable scalars support equality and inequality.
 		LLVMValueRef compare (cloth::Operator op, LLVMValueRef left, LLVMValueRef right, const cloth::ResolvedType &operandType) const;
 		LLVMValueRef binary (cloth::Operator op, LLVMValueRef left, LLVMValueRef right, const cloth::ResolvedType &operandType) const;
+		LLVMValueRef shift (cloth::Operator op, LLVMValueRef left, LLVMValueRef count, const cloth::ResolvedType &leftType, bool unsignedCount) const;
 
 		void             checkFiniteRangeBounds (LLVMValueRef start, LLVMValueRef end, unsigned width) const;
 		LLVMValueRef     withinRangeEnd (LLVMValueRef value, LLVMValueRef end, LLVMValueRef inclusive, const cloth::ResolvedType &type) const;
@@ -43,6 +44,7 @@ namespace backend::detail {
 	private:
 		using FailureDeclaration = LLVMValueRef (*)(LLVMModuleRef module);
 		void             failIf (LLVMValueRef condition, FailureDeclaration declareFailure) const;
+		LLVMValueRef     checkedBelow (LLVMValueRef value, bool isUnsigned, LLVMValueRef limit, FailureDeclaration failure) const;
 		void             guardDivisor (LLVMValueRef dividend, LLVMValueRef divisor, bool isUnsigned) const;
 		IntegerRangeStep wideRangeProduct (LLVMValueRef left, LLVMValueRef right, bool isUnsigned) const;
 		LLVMValueRef     rangeDivision (cloth::Operator op, LLVMValueRef dividend, LLVMValueRef divisor, const cloth::ResolvedType &type) const;

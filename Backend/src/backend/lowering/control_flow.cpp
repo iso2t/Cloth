@@ -463,11 +463,13 @@ namespace backend::detail {
 	void FunctionLowering::lowerIntegerRange (const cloth::ForStatement &loop, RangeValue range, const cloth::ResolvedType &type) {
 		const cloth::Operator          o_step    = loop.stepper ? loop.stepper->op.getOperator() : cloth::OPlusPlus;
 		const cloth::BinaryExpression *be_update = loop.stepper ? loop.stepper->compound.get() : nullptr;
+		const cloth::Operator          operation = be_update ? be_update->op.getOperator() : o_step;
+		const bool                     bitwise   = cloth::isBitwiseMask(operation) || cloth::isShift(operation);
 		if (loop.stepper) {
 			bool b_supported = o_step == cloth::OAssign || o_step == cloth::OPlusPlus || o_step == cloth::OMinusMinus;
 			if (be_update) {
 				const cloth::ExpressionInfo &ei_update = bf_body.expressions.at(be_update);
-				b_supported                            = isBuiltinOperation(ei_update) &&
+				b_supported = (bitwise || isBuiltinOperation(ei_update)) &&
 				              (!ei_update.fallsThrough || (ei_update.resultKind() == cloth::ResultKind::Single && ei_update.types.front() == type));
 			}
 			if (!b_supported || bf_body.references.at(&loop.stepper->target) != &loop.binding.name)
@@ -502,11 +504,13 @@ namespace backend::detail {
 			const LLVMValueRef         ir_current = readValue(lv_counter, type);
 			const cloth::Expression   *e_value    = loop.stepper ? loop.stepper->value.get() : nullptr;
 			const ArrayLifetimes::Mark step       = al_arrays.mark();
-			const LLVMValueRef         ir_amount  = e_value ? lowerAs(*e_value, type) : LLVMConstInt(LLVMTypeOf(ir_current), 1, false);
+			// Bitwise updates produce a width-limited next value. A shift count keeps its own type until checked.
+			const LLVMValueRef ir_amount = bitwise ? lowerBinary(*be_update, ir_current) :
+			                               e_value ? lowerAs(*e_value, type) :
+			                                         LLVMConstInt(LLVMTypeOf(ir_current), 1, false);
 			al_arrays.endStatement(step);
 			if (ir_amount) {
-				const cloth::Operator o_operation = be_update ? be_update->op.getOperator() : o_step;
-				auto [ir_next, ir_fits]           = sl_scalars.integerRangeStep(o_operation, ir_current, ir_amount, type);
+				auto [ir_next, ir_fits]           = sl_scalars.integerRangeStep(bitwise ? cloth::OAssign : operation, ir_current, ir_amount, type);
 				const LLVMValueRef ir_lowerTest   = sl_scalars.compare(cloth::OLessEqual, ir_lower, ir_next, type);
 				const LLVMValueRef ir_upperTest   = loop.stepper ? sl_scalars.compare(cloth::OLessEqual, ir_next, ir_upper, type) :
 				                                                   sl_scalars.withinRangeEnd(ir_next, ir_upper, range.inclusive, type);
@@ -517,7 +521,7 @@ namespace backend::detail {
 				}
 				const LLVMValueRef ir_repeat = LLVMBuildAnd(ir_builder, ir_fits, ir_inRange, "");
 				if (e_value) {
-					const bool         b_additive   = o_operation == cloth::OPlus || o_operation == cloth::OMinus;
+					const bool         b_additive   = operation == cloth::OPlus || operation == cloth::OMinus;
 					const LLVMValueRef ir_unchanged = b_additive ? LLVMBuildIsNull(ir_builder, ir_amount, "") :
 					                                               sl_scalars.compare(cloth::OEqual, ir_current, ir_next, type);
 					sl_scalars.guardRangeProgress(ir_unchanged, ir_repeat);

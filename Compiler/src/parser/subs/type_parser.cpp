@@ -36,12 +36,6 @@ namespace cloth {
 			return token.getType() == TokenType::Identifier || (token.getType() == TokenType::Keyword && isPrimitiveType(token.getLexeme()));
 		}
 
-		bool touches (const Token &token, const Token &next) {
-			const TokenSpan ts_token = token.getSpan();
-			const TokenSpan ts_next  = next.getSpan();
-			return ts_token.endLine == ts_next.startLine && ts_token.endCol == ts_next.startCol;
-		}
-
 	}
 
 	TypeParser::ParentType TypeParser::parseParent (const std::string_view description) {
@@ -181,7 +175,7 @@ namespace cloth {
 
 	bool TypeParser::startsCallTypeArguments (const int nameOffset) const {
 		const Token t_name = p_parser.peek(nameOffset);
-		if (const Token t_opening = p_parser.peek(nameOffset + 1); t_name.getType() != TokenType::Identifier || !touches(t_name, t_opening)) {
+		if (const Token t_opening = p_parser.peek(nameOffset + 1); t_name.getType() != TokenType::Identifier || !t_name.touches(t_opening)) {
 			return false;
 		}
 		const std::optional<int> opt_end = angleListEnd(nameOffset + 1);
@@ -189,7 +183,7 @@ namespace cloth {
 			return false;
 		}
 		const Token t_arguments = p_parser.peek(*opt_end);
-		return t_arguments.getLexeme() == toString(OParenOpen) && touches(p_parser.peek(*opt_end - 1), t_arguments);
+		return t_arguments.getLexeme() == toString(OParenOpen) && p_parser.peek(*opt_end - 1).touches(t_arguments);
 	}
 
 	std::optional<int> TypeParser::suffixEnd (const int start) const {

@@ -202,7 +202,16 @@ namespace cloth {
 		};
 
 		constexpr std::pair<Operator, Operator> COMPOUND_ASSIGNMENTS[] = {
-			{ OPlusEqual, OPlus }, { OMinusEqual, OMinus }, { OMulEqual, OMul }, { ODivEqual, ODiv }, { OModEqual, OMod },
+			{ OPlusEqual, OPlus },
+			{ OMinusEqual, OMinus },
+			{ OMulEqual, OMul },
+			{ ODivEqual, ODiv },
+			{ OModEqual, OMod },
+			{ OAmpersandEqual, OAmpersand },
+			{ OPipeEqual, OPipe },
+			{ OCaretEqual, OCaret },
+			{ OShiftLeftEqual, OShiftLeft },
+			{ OShiftRightEqual, OShiftRight },
 		};
 
 		OperatorInfo operatorInfo (const Operator op) {
@@ -251,6 +260,24 @@ namespace cloth {
 					return { .spelling = "&", .name = "AMPERSAND" };
 				case OOr:
 					return { .spelling = "||", .name = "OR" };
+				case OPipe:
+					return { .spelling = "|", .name = "PIPE" };
+				case OCaret:
+					return { .spelling = "^", .name = "CARET" };
+				case OShiftLeft:
+					return { .spelling = "<<", .name = "SHIFT_LEFT" };
+				case OShiftRight:
+					return { .spelling = ">>", .name = "SHIFT_RIGHT", .tokenized = false };
+				case OAmpersandEqual:
+					return { .spelling = "&=", .name = "AMPERSAND_EQUAL" };
+				case OPipeEqual:
+					return { .spelling = "|=", .name = "PIPE_EQUAL" };
+				case OCaretEqual:
+					return { .spelling = "^=", .name = "CARET_EQUAL" };
+				case OShiftLeftEqual:
+					return { .spelling = "<<=", .name = "SHIFT_LEFT_EQUAL" };
+				case OShiftRightEqual:
+					return { .spelling = ">>=", .name = "SHIFT_RIGHT_EQUAL", .tokenized = false };
 				case OGreater:
 					return { .spelling = ">", .name = "GREATER" };
 				case OLess:
@@ -363,7 +390,15 @@ namespace cloth {
 	}
 
 	bool isNumericBinary (const Operator op) {
-		return op == OPlus || op == OMinus || op == OMul || op == ODiv || op == OMod || op == OMulMul || op == OAmpersand;
+		return op == OPlus || op == OMinus || op == OMul || op == ODiv || op == OMod || op == OMulMul || isBitwiseMask(op) || isShift(op);
+	}
+
+	bool isBitwiseMask (const Operator op) {
+		return op == OAmpersand || op == OPipe || op == OCaret;
+	}
+
+	bool isShift (const Operator op) {
+		return op == OShiftLeft || op == OShiftRight;
 	}
 
 	bool isUpdate (Operator op) {
