@@ -11,6 +11,9 @@ struct CLOTH_C_NAME(text);
 
 void clothRtInvalidateArrayBorrows (const void *data);
 
+// Writes at most 32 bytes, without a terminator. The value is widened from the supplied IEEE width.
+size_t clothRtFormatFloat (char *buffer, double value, int32_t width);
+
 CLOTH_RT_API(_Noreturn void, clothRtError, error, const char *message);
 CLOTH_RT_API(_Noreturn void, clothRtErrorBytes, error_bytes, const unsigned char *message, size_t length);
 CLOTH_RT_API(_Noreturn void, clothRtDivideByZero, divide_by_zero, void);

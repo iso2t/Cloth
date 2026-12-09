@@ -5,6 +5,7 @@ runtime-obj-y := arguments.o \
                array_borrows.o \
                array_rows.o \
                files.o \
+               float_format.o \
                text.o \
                errors.o \
                integer.o \

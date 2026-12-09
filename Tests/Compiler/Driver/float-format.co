@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --stdout-line "1.543" --stdout-line "[0.1, 1.0000001]" --empty-stderr 0 "%t.exe"
+
+using Console: println;
+
+pub fn<int> main() {
+    println((-1.543).abs());
+    float<32>[2] singles := [0.1, 1.00000011920928955078125];
+    println(singles);
+
+    // The predecessor of this power of two is closer. Only the upper decimal rounds back.
+    float<16> asymmetric := 0.015625;
+    // Both decimals are equally near this half. Select the even final digit.
+    float<16> tie := 0.0078125;
+    if (asymmetric::str != "0.01563" || tie::str != "0.007812") return 1;
+    float<16> tinyHalf := 0.000000059604644775390625;
+    float<16> maxHalf := float<16>::max;
+    if (#"{tinyHalf} {maxHalf}" != "6e-08 65500") return 2;
+
+    float<64> tenth := 0.1;
+    float<64> next := 1.0000000000000002;
+    if (#"{tenth} {next}" != "0.1 1.0000000000000002") return 3;
+    float<64> small := 0.5 ** 537.0;
+    float<64> tinyDouble := small * small;
+    float<64> maxDouble := float<64>::max;
+    if (#"{tinyDouble} {maxDouble}" != "5e-324 1.7976931348623157e+308") return 4;
+
+    float<64> zero := 0.0;
+    float<64> infinity := 1.0 / zero;
+    if (#"{zero} {-zero} {infinity} {-infinity}" != "0 -0 inf -inf") return 5;
+    string nan := #"{zero / zero}";
+    if (nan != "nan" && nan != "-nan") return 6;
+    return 0;
+}

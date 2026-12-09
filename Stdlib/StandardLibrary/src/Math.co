@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 pub const float<64> E = 2.718281828459045;
+
 pub const float<64> PI = 3.141592653589793;
+
 pub const float<64> TAU = 2.0f * PI;
 
 pub fn<float<64>> toRadians(float<64> degrees) = degrees * (PI / 180.0);
+
 pub fn<float<64>> toDegrees(float<64> radians) = radians * (180.0 / PI);
 
 pub fn<float<64>> sqrt(float<64> value) {
@@ -15,15 +18,25 @@ pub fn<float<64>> sqrt(float<64> value) {
 }
 
 pub fn<float<64>> sin(float<64> radians) = intrinsic "math.sin";
+
 pub fn<float<64>> cos(float<64> radians) = intrinsic "math.cos";
+
 pub fn<float<64>> tan(float<64> radians) = intrinsic "math.tan";
+
 pub fn<float<64>> atan2(float<64> y, float<64> x) = intrinsic "math.atan2";
 
 // Factoring 1 - x*x retains precision near either end of the unit interval.
 fn<float<64>> unitCircleHeight(float<64> x) = sqrt((1.0 - x) * (1.0 + x));
 
 pub fn<float<64>> asin(float<64> x) = atan2(x, unitCircleHeight(x));
+
 pub fn<float<64>> acos(float<64> x) = atan2(unitCircleHeight(x), x);
+
 pub fn<float<64>> atan(float<64> x) = atan2(x, 1.0);
 
 pub fn<T> pow<T: Number>(T base, int exponent) = ((base -> float<64>) ** (exponent -> float<64>)) -> T;
+
+pub fn<T> abs<T: Number>(T base) {
+    if (base < (0 -> T)) return -base;
+    return base;
+}

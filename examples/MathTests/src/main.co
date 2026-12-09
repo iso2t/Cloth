@@ -1,0 +1,6 @@
+using Console : println;
+using Math : *;
+
+pub fn main() {
+    println(abs(-pow(12, 6)));
+}

@@ -626,7 +626,8 @@ C compiler's link command. For the effects of printing and exiting, see
 
 * The standard-library console functions, formatting, string comparison and methods, Unicode
   character methods, and UTF-8 decoding use `Runtime/src/text.c
-  <../../../Runtime/src/text.c>`_, the array and error runtimes, and the
+  <../../../Runtime/src/text.c>`_, the `float formatter
+  <../../../Runtime/src/float_format.c>`_, the array and error runtimes, and the
   bundled `utf8proc source <../../../ThirdParty/utf8proc/utf8proc.c>`_.
   Compile these sources with ``-IRuntime/include``, ``-IThirdParty/utf8proc``
   and ``-DUTF8PROC_STATIC``. The numeric and metadata runtime checks also use

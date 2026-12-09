@@ -182,10 +182,9 @@ void clothRtTextInteger (ClothText *out, const unsigned char *bits, const uint32
 }
 
 void clothRtTextFloat (ClothText *out, const double value, const int32_t width) {
-	char      buffer[64];
-	const int size = snprintf(buffer, sizeof(buffer), "%.*g", width == 64 ? 17 : width == 32 ? 9 : 5, value);
-	if (size < 0 || (size_t)size >= sizeof(buffer)) clothRtError("unable to format float");
-	*out = copyBytes((const unsigned char *)buffer, (size_t)size);
+	char         buffer[32];
+	const size_t size = clothRtFormatFloat(buffer, value, width);
+	*out = copyBytes((const unsigned char *)buffer, size);
 }
 
 void clothRtTextChar (ClothText *out, const int32_t scalar) {

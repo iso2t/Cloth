@@ -162,6 +162,15 @@ interpolation use the family's formatter. See the `numeric declarations
 <../../../Stdlib/StandardLibrary/src/cloth/lang/num/Number.co>`_ and the
 `native examples <../../../Tests/Compiler/Driver/Inputs/numeric-methods.co>`_.
 
+The default float formatter writes the fewest significant decimal digits
+that round back to the stored value at its original width. For example,
+``println(1.543)`` prints ``1.543``, while a ``float<64>`` holding
+``1.0000000000000002`` keeps its final digit. Negative zero prints as ``-0``.
+All widths use scientific notation for decimal exponents below -4. At the
+upper end, scientific notation starts at exponent 5 for ``float<16>``, 9
+for ``float<32>``, and 17 for ``float<64>``. See the
+`float formatting examples <../../../Tests/Compiler/Driver/float-format.co>`_.
+
 Character and string methods
 ----------------------------
 
