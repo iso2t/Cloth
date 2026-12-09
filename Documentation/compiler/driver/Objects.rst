@@ -450,8 +450,8 @@ array preserves each object's identity. The `class array example
 two instances at one call site and uses ``===`` to check which one each
 array holds after replacement.
 
-Native code can construct classes with stored fields, an
-inherited class, and public secondary constructors. Class and interface
+Native code can call primary and secondary constructors for classes with
+stored fields and inherited classes. Class and interface
 references share the same eight-byte handle on both target widths.
 You can call directly selected class methods, test a reference with
 ``is``, and delete through a class or interface alias. The `linked

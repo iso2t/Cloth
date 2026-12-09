@@ -93,6 +93,8 @@ typedef<class> Internal { pub { mt visible() {} } }
 			expectSymbol(door, "count", SymbolKind::Field, Visibility::Public);
 			expectSymbol(door, "after", SymbolKind::Method);
 			ASSERT_EQ(door.at("Door").size(), 2u);
+			EXPECT_EQ(door.at("Door")[0].visibility, Visibility::Public);
+			EXPECT_EQ(door.at("Door")[0].publicBlock, globals.at("Door").front().publicBlock);
 			EXPECT_EQ(door.at("Door")[1].visibility, Visibility::Public);
 			expectSymbol(door, "~Door", SymbolKind::Destructor, Visibility::Public);
 			expectSymbol(door, "+", SymbolKind::Operator, Visibility::Public);
@@ -158,7 +160,7 @@ pub typedef<state<void>> Off for Lamp {
 			const std::vector<Symbol> &v_constructors = ss_lamp.at("Lamp");
 			ASSERT_EQ(v_constructors.size(), 2u);
 			EXPECT_EQ(v_constructors[0].kind, SymbolKind::Constructor);
-			EXPECT_EQ(v_constructors[0].visibility, Visibility::Private);
+			EXPECT_EQ(v_constructors[0].visibility, Visibility::Public);
 			EXPECT_EQ(std::get<const CallableSignature *>(v_constructors[0].declaration)->parameters.size(), 2u);
 			EXPECT_EQ(v_constructors[1].kind, SymbolKind::Constructor);
 			EXPECT_EQ(v_constructors[1].visibility, Visibility::Public);
@@ -193,7 +195,16 @@ pub typedef<state<void>> Off for Lamp {
 }
 pub typedef<enum> Mode(pub def<int> code) {
     pub On(1), Off(0);
-    pub operator +(int delta) -> int = delta;
+    pub {
+        Warm(2), pub Hot(3);
+        pub { typedef<enum> Inner { Hidden; } }
+    }
+    Paused(4);
+    pub {
+        mt<int> read() = code;
+        fn<Mode> first() = Mode.On;
+        operator +(int delta) -> int = delta;
+    }
 }
 typedef<interface> Sized {
     pub mt<int> size();
@@ -216,6 +227,16 @@ typedef<interface> Sized {
 			expectSymbol(ss_mode, "code", SymbolKind::Field, Visibility::Public);
 			expectSymbol(ss_mode, "On", SymbolKind::EnumCase, Visibility::Public);
 			expectSymbol(ss_mode, "Off", SymbolKind::EnumCase);
+			expectSymbol(ss_mode, "Warm", SymbolKind::EnumCase, Visibility::Public);
+			expectSymbol(ss_mode, "Hot", SymbolKind::EnumCase, Visibility::Public);
+			EXPECT_TRUE(ss_mode.at("Warm").front().publicBlock);
+			EXPECT_FALSE(ss_mode.at("Hot").front().publicBlock);
+			expectSymbol(ss_mode, "Paused", SymbolKind::EnumCase);
+			EXPECT_EQ(ss_mode.at("Paused").front().enumCaseOrdinal, 4u);
+			expectSymbol(ss_mode, "Inner", SymbolKind::Type, Visibility::Public);
+			expectSymbol(ss_mode.at("Inner").front().members, "Hidden", SymbolKind::EnumCase);
+			expectSymbol(ss_mode, "read", SymbolKind::Method, Visibility::Public);
+			expectSymbol(ss_mode, "first", SymbolKind::Function, Visibility::Public);
 			expectSymbol(ss_mode, toString(OPlus), SymbolKind::Operator, Visibility::Public);
 			const SymbolScope &ss_sized = ss_globals.at("Sized").front().members;
 			expectSymbol(ss_sized, "size", SymbolKind::Method, Visibility::Public);

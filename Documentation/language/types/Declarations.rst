@@ -61,8 +61,9 @@ reference can link a struct back to an object that holds it. See the
 Enums
 -----
 
-An enum requires at least one case. Separate its cases with commas and
-end the list with one semicolon. Cases have integer tags starting at zero
+An enum requires at least one case. Separate cases in each list with commas
+and end the list with a semicolon. Wrap a list in ``pub { ... }`` to make
+all its cases public. Cases have integer tags starting at zero
 in declaration order, including private cases. A case can also supply
 values for named, read-only payload fields. A field read selects the
 value for that case, using the declared
@@ -84,6 +85,24 @@ payloads can compare unequal. Casting a case or stored enum to ``int``
 gives its tag. Casting a nullable enum to ``int?`` preserves absence.
 See the `enum example <../../../Tests/Compiler/Driver/Inputs/enum-payload.co>`_
 and its `payload reads <../../../Tests/Compiler/Driver/Inputs/enum-payload-reads.co>`_.
+
+Declare an instance method with ``mt`` after the cases. Here the block
+makes both cases and ``getName()`` public. Inside the method, ``name`` and
+``self.name`` both read the current case's private payload field.
+
+.. code-block:: text
+
+   pub typedef<enum> TokenType(def<string> name) {
+       pub {
+           EndOfFile("EOF"), Identifier("Identifier");
+           mt<string> getName() = name;
+       }
+   }
+
+   fn<string> tokenName(TokenType type) = type.getName();
+
+Calling ``tokenName(TokenType.EndOfFile)`` returns ``"EOF"``. See the
+`runnable enum method example <../../../Tests/Compiler/Driver/enum-methods.co>`_.
 
 When ``code`` names an ``int?`` payload field inside an enum operator,
 ``if (code == null) return false;`` narrows subsequent reads of both

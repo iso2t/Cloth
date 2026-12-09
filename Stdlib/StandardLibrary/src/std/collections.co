@@ -4,9 +4,9 @@ namespace std {
     typedef<struct> DequeSlot<T> { pub T value; }
     typedef<struct> DequeSide<T> { pub DequeSlot<T>[] items; }
 
-    pub typedef<class> Deque<T>(def<DequeSide<T>[2]> sides) {
+    pub typedef<class> Deque<T> {
         // The front side is reversed. Both ends grow and shrink at an array tail.
-        pub Deque() : ([{ [] }, { [] }]) {}
+        def<DequeSide<T>[2]> sides = [{ [] }, { [] }];
 
         pub mt pushFront(T value) { sides[0].items.append({ value }); }
 
@@ -95,8 +95,8 @@ namespace std {
     // Each slot owns an independent value, including its array shape witnesses.
     typedef<struct> ListSlot<T> { pub T value; }
 
-    pub typedef<class> List<T>(def<ListSlot<T>[]> items) {
-        pub List() : ([]) {}
+    pub typedef<class> List<T> {
+        def<ListSlot<T>[]> items = [];
 
         pub mt append(T value) { items.append({ value }); }
 
@@ -145,8 +145,8 @@ namespace std {
         }
     }
 
-    pub final typedef<class> OwningList<T: Object>(def<T[]> items) {
-        pub OwningList() : ([]) {}
+    pub final typedef<class> OwningList<T: Object> {
+        def<T[]> items = [];
 
         mt acquire(Object item) = intrinsic "collections.ownership.acquire";
         mt release(Object item) = intrinsic "collections.ownership.release";
@@ -195,8 +195,8 @@ namespace std {
 
     pub typedef<struct> MapEntry<K, V> { pub K key, pub V value; }
 
-    pub typedef<class> Map<K, V>(def<MapEntry<K, V>[]> entries) {
-        pub Map() : ([]) {}
+    pub typedef<class> Map<K, V> {
+        def<MapEntry<K, V>[]> entries = [];
 
         mt<usize?> indexOf(K key) {
             for (def index <- 0..entries::size) {
@@ -242,8 +242,8 @@ namespace std {
         }
     }
 
-    pub typedef<class> Queue<T>(def<Deque<T>> items) {
-        pub Queue() : (Deque<T>::new) {}
+    pub typedef<class> Queue<T> {
+        def<Deque<T>> items = Deque<T>::new;
 
         pub mt enqueue(T value) = items.pushBack(value);
 
@@ -264,8 +264,8 @@ namespace std {
         pub ~Queue { items::delete; }
     }
 
-    pub typedef<class> Set<T>(def<ListSlot<T>[]> items) {
-        pub Set() : ([]) {}
+    pub typedef<class> Set<T> {
+        def<ListSlot<T>[]> items = [];
 
         mt<usize?> indexOf(T value) {
             for (def index <- 0..items::size) {
@@ -320,8 +320,8 @@ namespace std {
 
     typedef<struct> StackSlot<T> { pub T value; }
 
-    pub typedef<class> Stack<T>(def<StackSlot<T>[]> items) {
-        pub Stack() : ([]) {}
+    pub typedef<class> Stack<T> {
+        def<StackSlot<T>[]> items = [];
 
         pub mt push(T value) = items.append({ value });
 

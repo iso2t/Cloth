@@ -131,7 +131,8 @@ namespace cloth {
 			}
 			for (const char *input : { "fn f() { pub {} }", "typedef<class> C { mt f() { pub {} } }", "pub {};", "typedef<struct> S { pub { int x } }",
 			                           "typedef<struct> S { pub { int x, } }", "typedef<struct> S { pub { mt f() {} } int x; }",
-			                           "typedef<enum> E { pub { One; } }", "typedef<state<void>> S for C { pub {} }" }) {
+			                           "typedef<enum> E { pub { One } }", "typedef<enum> E { pub { One, } }", "typedef<enum> E { pub {} }",
+			                           "typedef<enum> E { pub { One; mt read() {} Two; } }", "typedef<state<void>> S for C { pub {} }" }) {
 				SCOPED_TRACE(input);
 				EXPECT_THROW(parseSource(input), cde::SyntaxException);
 			}

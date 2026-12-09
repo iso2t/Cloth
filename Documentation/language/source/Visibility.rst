@@ -14,6 +14,8 @@ See `Unicode Standard Annex #31 <https://www.unicode.org/reports/tr31/tr31-45.ht
 By default, top-level declarations are private to their file and members
 are private to their declaring type, even when the type is public.
 Use ``pub`` on an individual declaration or a group of declarations.
+A class's primary constructor is accessible wherever the class is visible.
+See `Constructors <../expressions/Calls.rst#constructors>`_.
 
 Inside a function or method, parameters and local bindings take precedence
 over members and file-level names.
@@ -63,10 +65,11 @@ immutable local. See the `runnable constant example
 Public declaration blocks
 -------------------------
 
-At file scope or inside a namespace, struct, class, or interface, write ``pub { ... }``
+At file scope or inside a namespace, struct, enum, class, or interface, write ``pub { ... }``
 to make each direct declaration public. You can mix blocks with individual
-modifiers in the same file. For grouped fields, see the
-`struct example <../types/Declarations.rst#structs>`_.
+modifiers in the same file. See the examples of
+`grouped struct fields <../types/Declarations.rst#structs>`_ and
+`grouped enum cases <../types/Declarations.rst#enums>`_.
 
 .. code-block:: text
 

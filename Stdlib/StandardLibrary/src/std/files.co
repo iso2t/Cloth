@@ -10,11 +10,8 @@ namespace std {
         pub AlreadyOpen, pub NotOpen, pub ReadFailed, pub SeekFailed, pub WriteFailed;
     }
 
-    pub final typedef<class> File {
-        def<std::Path> path = std::pathOf("");
-
-        pub File(std::Path path) : () { self.path = path; }
-        pub File(string path) : () { self.path = std::pathOf(path); }
+    pub final typedef<class> File(def<std::Path> path) {
+        pub File(string path) : (std::pathOf(path)) {}
 
         pub mt<FileError?> open() = self.openNative(self.path.spelling);
         pub mt<FileError?> open(FileMode mode) {

@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+
+pub typedef<enum> TokenType(def<string> name) {
+    pub {
+        EndOfFile("EOF"), Identifier("Identifier");
+
+        mt<string> getName() = name;
+    }
+}
+
+fn<string> tokenName(TokenType type) = type.getName();
+
+pub fn<int> main() {
+    if (tokenName(TokenType.EndOfFile) != "EOF") return 1;
+    if (TokenType.Identifier.getName() != "Identifier") return 2;
+    return 0;
+}

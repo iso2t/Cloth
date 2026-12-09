@@ -51,8 +51,9 @@ namespace cloth {
 
 	PrimaryConstructorDeclaration::PrimaryConstructorDeclaration (std::shared_ptr<const ClassDeclaration> owner) :
 	    CallableDeclaration(owner->keyword, owner->name, collectPrimaryParameters(*owner), FunctionBody{ BlockBody{ .span = owner->name.getSpan() } },
-	                        owner->name.getSpan()),
+	                        owner->name.getSpan(), {}, owner->visibility),
 	    owner(std::move(owner)) {
+		publicBlock = this->owner->publicBlock;
 	}
 
 }

@@ -176,8 +176,7 @@ fn<int?> omitted() = maybe();
 		}
 
 		TEST (SemanticChecking, UsesTheStaticParameterContractForMethodsAndConstruction) {
-			const CheckedProgram  cp_program = checkSource(R"(typedef<class> Base {
-    pub Base(int n ?: 1) : () {}
+			const CheckedProgram  cp_program = checkSource(R"(typedef<class> Base(int n ?: 1) {
     pub virtual mt<int> read(int count ?: 2) = count;
 }
 typedef<class> Child : Base() {
@@ -222,7 +221,7 @@ fn<int> base(Base item) = item.read();
 
 		TEST (SemanticChecking, BindsOmittedBaseArgumentsInOpenAndClosedClasses) {
 			const CheckedProgram     cp_program = checkSource(R"(typedef<interface> View {}
-typedef<class> Base<T> { pub Base(int tag ?: 1) : () {} }
+typedef<class> Base<T>(bool enabled) { pub Base(int tag ?: 1) : (tag != 0) {} }
 typedef<class> Child<T> : View, Base<T> {}
 typedef<class> Explicit : Base<int>() {}
 fn use(Child<int> child) {}
@@ -249,8 +248,8 @@ fn use(Child<int> child) {}
 			using Code = cde::DiagnosticCode;
 			for (const std::string s_base : { "Base", "Base()" }) {
 				expectError("typedef<class> Base(int required);\ntypedef<class> Child : " + s_base + ";", Code::CallArity);
-				expectError("typedef<class> Base {}\ntypedef<class> Child : " + s_base + ";", Code::PrivateClassMember);
-				expectError("typedef<class> Base { pub Base(int x ?: 1) : () {}\n pub Base(bool x ?: true) : () {} }\n"
+				EXPECT_NO_THROW(checkSource("typedef<class> Base {}\ntypedef<class> Child : " + s_base + ";"));
+				expectError("typedef<class> Base(char tag) { pub Base(int x ?: 1) : ('i') {}\n pub Base(bool x ?: true) : ('b') {} }\n"
 				            "typedef<class> Child : " +
 				                s_base + ";",
 				            Code::AmbiguousCall);
@@ -771,7 +770,14 @@ fn<int> work() {
 }
 )"));
 			using Code = cde::DiagnosticCode;
-			expectError("typedef<class> Box(int x);\nfn<Box> leak() = Box::new(1);", Code::PrivateClassMember);
+			EXPECT_NO_THROW(checkSource("typedef<class> Box(int x);\nfn<Box> make() = Box::new(1);"));
+			const std::string nested = "pub typedef<class> Outer { typedef<class> Inner(pub def<int> n); pub fn<int> read() = Inner::new(7).n; }";
+			EXPECT_NO_THROW(checkSource(nested));
+			expectError(nested + "\nfn<int> leak() = Outer.Inner::new(1).n;", Code::PrivateNestedType);
+			expectError("typedef<class> Hidden;\npub { typedef<class> Box(Hidden value); }", Code::PrivateGenericSignature);
+			expectDiagnosticLabels("pub typedef<class> Box(int x, int y) {\n    Box(bool enabled) : (0, 0) {}\n}\nfn<Box> make() = Box::new(1);",
+			                       Code::PrivateClassMember, "Constructor of 'Box' is private",
+			                       { { "4:23-4:26", "private constructor used here" }, { "2:5-2:8", "private constructor declared here" } });
 			expectError("typedef<class> Lamp { state Missing; }", Code::InvalidStateAttachment);
 			expectError("typedef<class> C { pub default(0) state<int> On {} }\nfn bad(C c) { c -> On(); }", Code::InvalidStatePayload);
 		}
@@ -886,7 +892,7 @@ fn<T> construct<T: new(int value)>(int value) = T::new(value);
 fn<Cell<int>> inferred() = Cell::new(5);
 fn<Cell<int>> factory() = construct<Cell<int>>(5);
 )"));
-			expectError("typedef<class> Hidden(int value);\nfn<T> make<T: new(int value)>() = T::new(1);\nfn<Hidden> run() = make<Hidden>();",
+			expectError("typedef<class> Hidden { Hidden(int value) : () {} }\nfn<T> make<T: new(int value)>() = T::new(1);\nfn<Hidden> run() = make<Hidden>();",
 			            cde::DiagnosticCode::UnsatisfiedGenericBound);
 		}
 

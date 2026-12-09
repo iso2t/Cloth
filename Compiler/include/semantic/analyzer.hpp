@@ -170,6 +170,7 @@ namespace cloth::semantic {
 		const GenericInstance *guaranteeOwner (const Symbol &guarantee, const Substitutions &arguments, const Symbol &context, const TokenSpan &where);
 
 	private:
+		[[nodiscard]] const Symbol                      *inaccessibleDeclaration (const Symbol &symbol, const Symbol &context) const;
 		void                                             resolveSignatures ();
 		void                                             checkBodies ();
 		void                                             checkHeapCalls (const BodyFacts &facts) const;

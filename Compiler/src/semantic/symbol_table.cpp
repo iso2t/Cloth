@@ -165,7 +165,7 @@ namespace cloth {
 		SymbolScope &ss_members = declare(scope, SymbolKind::Type, type->name, type->visibility, type.get(), type->publicBlock).members;
 		if (const std::shared_ptr<const ClassDeclaration> cdp_class = std::dynamic_pointer_cast<const ClassDeclaration>(type)) {
 			const PrimaryConstructorDeclaration &pcd_primary = *v_primaryConstructors.emplace_back(std::make_shared<PrimaryConstructorDeclaration>(cdp_class));
-			collectCallable(ss_members, SymbolKind::Constructor, pcd_primary);
+			collectCallable(ss_members, SymbolKind::Constructor, pcd_primary, pcd_primary.publicBlock);
 			collectClassMembers(ss_members, *cdp_class);
 		} else if (const auto *sd_struct = dynamic_cast<const StructDeclaration *>(type.get())) {
 			for (const StructFieldDeclaration &sfd_field : sd_struct->fields) {
@@ -184,13 +184,13 @@ namespace cloth {
 			}
 			for (std::size_t st_index = 0; st_index < ed_enum->cases.size(); ++st_index) {
 				const EnumCaseDeclaration &ecd_case = ed_enum->cases[st_index];
-				Symbol                    &sym_case = declare(ss_members, SymbolKind::EnumCase, ecd_case.name, ecd_case.visibility, &ecd_case);
-				sym_case.enumCaseOrdinal            = st_index;
+				Symbol &sym_case         = declare(ss_members, SymbolKind::EnumCase, ecd_case.name, ecd_case.visibility, &ecd_case, ecd_case.publicBlock);
+				sym_case.enumCaseOrdinal = st_index;
 			}
-			for (const MethodDeclaration &md_operator : ed_enum->operators) {
-				collectMethod(ss_members, md_operator);
+			for (const MethodDeclaration &md_method : ed_enum->methods) {
+				collectMethod(ss_members, md_method, md_method.publicBlock);
 			}
-			for (const FunctionDeclaration &function : ed_enum->functions) collectCallable(ss_members, SymbolKind::Function, function);
+			for (const FunctionDeclaration &function : ed_enum->functions) collectCallable(ss_members, SymbolKind::Function, function, function.publicBlock);
 		} else {
 			const auto &id_interface = dynamic_cast<const InterfaceDeclaration &>(*type);
 			for (const InterfaceMethodDeclaration &imd_method : id_interface.methods) {

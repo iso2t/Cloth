@@ -325,24 +325,30 @@ namespace cloth::semantic {
 		return v_found;
 	}
 
-	bool Analyzer::accessible (const Symbol &symbol, const Symbol &context) const {
+	const Symbol *Analyzer::inaccessibleDeclaration (const Symbol &symbol, const Symbol &context) const {
 		for (const Symbol *item = &symbol; item; item = declarations.at(item).owner) {
-			if (item->visibility == Visibility::Public) {
+			// A primary constructor uses the class's scope, including file-private and private nested classes.
+			if (item->visibility == Visibility::Public ||
+			    (item->kind == SymbolKind::Constructor && dynamic_cast<const PrimaryConstructorDeclaration *>(callable(*item)))) {
 				continue;
 			}
 			const DeclarationInfo &decl = declarations.at(item);
 			if (!decl.owner) {
-				return decl.file == declarations.at(&context).file;
+				return decl.file == declarations.at(&context).file ? nullptr : item;
 			}
 			const Symbol *scope = &context;
 			while (scope && scope != decl.owner) {
 				scope = declarations.at(scope).owner;
 			}
 			if (!scope) {
-				return false;
+				return item;
 			}
 		}
-		return true;
+		return nullptr;
+	}
+
+	bool Analyzer::accessible (const Symbol &symbol, const Symbol &context) const {
+		return !inaccessibleDeclaration(symbol, context);
 	}
 
 	bool Analyzer::accessible (const Candidate &candidate, const Symbol &context) const {
@@ -358,10 +364,16 @@ namespace cloth::semantic {
 	}
 
 	void Analyzer::requireAccess (const Symbol &symbol, const Symbol &context, const TokenSpan &use) const {
-		if (!accessible(symbol, context)) {
-			fail(symbol.kind == SymbolKind::Type ? Code::PrivateNestedType : Code::PrivateClassMember, use, "'" + symbol.name.getLexeme() + "' is private",
-			     &symbol.name);
+		const Symbol *hidden = inaccessibleDeclaration(symbol, context);
+		if (!hidden) return;
+		if (hidden->kind == SymbolKind::Constructor) {
+			throw cde::ClothDiagnostic(Code::PrivateClassMember, "Constructor of '" + hidden->name.getLexeme() + "' is private",
+			                           { { .span = use, .text = "private constructor used here" },
+			                             { .span = hidden->name.getSpan(), .text = "private constructor declared here" } },
+			                           "Mark this constructor 'pub' to allow construction from outside the class.");
 		}
+		fail(hidden->kind == SymbolKind::Type ? Code::PrivateNestedType : Code::PrivateClassMember, use, "'" + hidden->name.getLexeme() + "' is private",
+		     &hidden->name);
 	}
 
 	void Analyzer::checkBodies () {

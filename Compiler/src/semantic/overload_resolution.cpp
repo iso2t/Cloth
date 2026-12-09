@@ -606,12 +606,13 @@ namespace cloth::semantic {
 		tryContextual();
 		if (matches.empty()) {
 			// Conversion is a fallback after ordinary and generic matches, including their visibility checks.
-			if (inaccessible) analyzer.requireAccess(*inaccessible, context, span);
+			const TokenSpan accessSpan = spelling == toString(KNew) ? name.getSpan() : span;
+			if (inaccessible) analyzer.requireAccess(*inaccessible, context, accessSpan);
 			if (st_ordinaryConversions) v_booleanConversions.erase(v_booleanConversions.begin() + st_ordinaryConversions, v_booleanConversions.end());
 			matches = std::move(v_booleanConversions);
+			if (matches.empty() && sym_privateConversion) analyzer.requireAccess(*sym_privateConversion, context, accessSpan);
 		}
 		if (matches.empty()) {
-			if (sym_privateConversion) analyzer.requireAccess(*sym_privateConversion, context, span);
 			if (rejectedHeapOwner)
 				fail(Code::InvalidHeapOwnership, arguments.front().expression->getSpan(), spelling + " requires a local that owns a heap allocation");
 			if (rejectedTransfer)

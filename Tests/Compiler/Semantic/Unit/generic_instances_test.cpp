@@ -650,7 +650,7 @@ typedef<class> Holder(def<int> Item) { pub mt<Item> copy(Item item) = item; }
 			ASSERT_NE(gi_check, nullptr);
 			EXPECT_EQ(gi_check->body.expressions.at(&e_test).testedType, ei_concrete.types.front());
 			expectError("fn f(int n) { n::new(); }", Code::InvalidClassLifecycle);
-			expectError("typedef<class> Item(int seed) {}\nfn<Item> f(int Item) = Item::new(1);", Code::PrivateClassMember);
+			EXPECT_NO_THROW(checkSource("typedef<class> Item(int seed) {}\nfn<Item> f(int Item) = Item::new(1);"));
 		}
 
 		TEST (SemanticGenerics, ConstructorOnlyBoundsSupplyTheObjectView) {
@@ -702,8 +702,9 @@ fn<Item> byName() = named<Item>();
 }
 fn<T> outer<T: new(int value)>() = inner<T>();
 fn<T> inner<T: new(int count)>() = T::new(count=1);)"));
-			expectError("typedef<class> Hidden(int n);\nfn<T> make<T: new(int count)>() = T::new(1);\nfn<Hidden> use() = make<Hidden>();",
-			            cde::DiagnosticCode::UnsatisfiedGenericBound);
+			const std::string factory = "\nfn<T> make<T: new(int count)>() = T::new(1);\nfn<Hidden> use() = make<Hidden>();";
+			EXPECT_NO_THROW(checkSource("typedef<class> Hidden(int n);" + factory));
+			expectError("typedef<class> Hidden { Hidden(int n) : () {} }" + factory, cde::DiagnosticCode::UnsatisfiedGenericBound);
 		}
 
 		TEST (SemanticGenerics, ChecksUnusedDeclarationsAndReusesRecursiveInstances) {

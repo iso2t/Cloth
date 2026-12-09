@@ -25,6 +25,7 @@ fn<int> readLocal(Action Action) = Action.read();
 
 pub fn<int> main() {
     def action := Action.fromCode();
+    if (!Action::new().matches(7) || Action::new(41).read() != 41) return 5;
     if (!action.matches(7) || readLocal(action) != 7 || Action.read(Action.initial()) != 7) return 1;
     if (Action.fromCode(enabled = true).read() != 42) return 2;
     if (Action.Flag.of(false) == Action.Flag.of(true)) return 3;

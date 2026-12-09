@@ -64,8 +64,8 @@ An ``mt`` receives an instance as ``self``.
        return action.matches(7);
    }
 
-Here the factory calls the private primary constructor. A caller imports
-``Action`` to use its public factory. A function on a generic type uses
+The factory calls the primary constructor. A caller that imports ``Action``
+can write ``Action.fromCode(7)`` or ``Action::new(7)``. A function on a generic type uses
 the owner's type arguments, as in ``Box<int>.of(41)``. See the
 `runnable type function example <../../../Tests/Compiler/Driver/type-functions.co>`_.
 
@@ -576,11 +576,11 @@ Constructors
 An ordinary ``::new`` expression selects an accessible constructor overload.
 A class header takes ``Type name`` for a constructor parameter and
 ``def<Type> name`` for a parameter stored as a field.
-The primary constructor is private. A public secondary constructor gives
-outside callers a way to create the class. For example, an empty
-``List<int>::new`` calls the public zero-argument constructor, which supplies
-an empty array to the private primary constructor. See the `List declaration
-<../../../Stdlib/StandardLibrary/src/std/collections.co>`_.
+The class header declares the primary constructor. Any code that can access
+the class can call its primary constructor with matching arguments. A public
+class can be constructed from an importing file, a file-private class from
+anywhere in its file, and a private nested class from within its enclosing
+type. Each stored field and each secondary constructor has its own visibility.
 
 A secondary constructor delegates to the primary constructor of its own class.
 Both operate on the same instance. The primary constructor runs the

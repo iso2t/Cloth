@@ -7,7 +7,6 @@
 
 #include <ast/decl/declarations.hpp>
 #include <ast/decl/enum_declaration.hpp>
-#include <ast/decl/struct_declaration.hpp>
 #include <ast/expr/expression.hpp>
 #include <token/token.hpp>
 
@@ -25,11 +24,10 @@ namespace cloth {
 	private:
 		Parser &p_parser;
 
-		EnumFieldDeclaration           parseField () const;
-		EnumCaseDeclaration            parseCase () const;
-		std::vector<MethodDeclaration> parseMembers (std::vector<TypeDeclarationPtr> &nestedTypes, std::vector<FunctionDeclaration> &functions) const;
-		ExpressionPtr                  value () const;
-		bool                           at (Operator op) const;
+		EnumFieldDeclaration parseField () const;
+		void                 parseCases (std::vector<EnumCaseDeclaration> &cases, std::optional<Token> visibility, const PublicBlockOrigin &publicBlock) const;
+		ExpressionPtr        value () const;
+		bool                 at (Operator op) const;
 	};
 
 }
