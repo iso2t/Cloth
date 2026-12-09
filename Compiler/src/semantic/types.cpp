@@ -644,6 +644,12 @@ namespace cloth::semantic {
 			}
 		} else if (symbol.kind == SymbolKind::Field) {
 			info.value = valueType(fieldType(symbol));
+		} else if (symbol.kind == SymbolKind::Constant) {
+			const auto        &reference = std::get<const ConstantDeclaration *>(symbol.declaration)->type;
+			const ResolvedType type      = valueType(reference);
+			if (type.dependent() || !type.primitiveFamily())
+				fail(Code::InvalidConstant, reference.getSpan(), "A constant requires a concrete integer, float, bool, char, or string type");
+			info.value = type;
 		} else if (symbol.kind == SymbolKind::EnumCase) {
 			info.value = ownerType(*info.owner);
 		} else if (symbol.kind == SymbolKind::State) {

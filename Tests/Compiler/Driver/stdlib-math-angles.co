@@ -11,8 +11,8 @@ using Math : PI, toDegrees, toRadians;
 fn<bool> near(float<64> actual, float<64> expected) = (actual - expected).abs() <= 0.000000000001;
 
 pub fn<int> main() {
-    if (!near(toRadians(180.0), PI())) return 1;
-    if (!near(toDegrees(PI() / 2.0), 90.0)) return 2;
+    if (!near(toRadians(180.0), PI)) return 1;
+    if (!near(toDegrees(PI / 2.0), 90.0)) return 2;
     if (toRadians(0.0) != 0.0 || toDegrees(0.0) != 0.0) return 3;
 
     float<64> degrees := -123.456789;

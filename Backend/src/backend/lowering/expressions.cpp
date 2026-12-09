@@ -181,6 +181,9 @@ namespace backend::detail {
 		const cloth::ExpressionFacts &ef_expressions = bf_body.expressions;
 		const cloth::ExpressionInfo  &ei_value       = ef_expressions.at(&expression);
 		const cloth::ResolvedType    *rt_result      = ei_value.resultKind() == cloth::ResultKind::Single ? &ei_value.types.front() : nullptr;
+		if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Constant &&
+		    (dynamic_cast<const cloth::NameExpression *>(&expression) || dynamic_cast<const cloth::FieldAccessExpression *>(&expression)))
+			return namedConstant(mf_functions.module, mf_functions.valueTypes.localType(*rt_result), mf_functions.program.constants.at(ei_value.symbol));
 		if (const auto *ie_conditional = dynamic_cast<const cloth::IfExpression *>(&expression)) {
 			return lowerIf(*ie_conditional, ei_value.fallsThrough, ei_value.types);
 		}

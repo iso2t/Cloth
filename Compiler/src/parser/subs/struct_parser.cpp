@@ -28,6 +28,7 @@ namespace cloth {
 		std::vector<StructFieldDeclaration> v_fields;
 		std::vector<MethodDeclaration>      v_methods;
 		std::vector<FunctionDeclaration>    functions;
+		std::vector<ConstantDeclaration>    constants;
 		if (!p_parser.consumeEmptyTypeHeader("struct header")) {
 			const auto parseItem = [&] (const PublicBlockOrigin &publicBlock) {
 				if (p_parser.startsTypeDeclaration()) {
@@ -35,6 +36,10 @@ namespace cloth {
 					return;
 				}
 				std::optional<Token> memberVisibility = p_parser.parseVisibility();
+				if (p_parser.atKeyword(KConst)) {
+					constants.emplace_back(p_parser.parseConstant(std::move(memberVisibility))).publicBlock = publicBlock;
+					return;
+				}
 				if (p_parser.atKeyword(KFn)) {
 					functions.emplace_back(p_parser.p_functionParser.parseFunction(std::move(memberVisibility))).publicBlock = publicBlock;
 					return;
@@ -56,7 +61,8 @@ namespace cloth {
 			     std::move(v_methods),
 			     std::move(opt_typeParameters),
 			     std::move(v_nestedTypes),
-			     std::move(functions) };
+			     std::move(functions),
+			     std::move(constants) };
 	}
 
 	void StructParser::parseFields (std::vector<StructFieldDeclaration> &fields, std::optional<Token> visibility, const PublicBlockOrigin &publicBlock) const {

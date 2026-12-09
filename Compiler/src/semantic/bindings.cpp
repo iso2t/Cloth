@@ -16,6 +16,7 @@
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
 #include <ast/expr/provider_expressions.hpp>
+#include <ast/expr/struct_expressions.hpp>
 #include <ast/stmt/statements.hpp>
 #include <ast/type/type_reference.hpp>
 #include <cde/cloth_diagnostic.hpp>
@@ -112,8 +113,14 @@ namespace cloth::semantic {
 				}
 			}
 			collectConstraintOperands(*provider->receiver, constants, dependent);
-		} else if (!dynamic_cast<const NumberLiteral *>(&operand) && !dynamic_cast<const BooleanLiteral *>(&operand))
+		} else if (!dynamic_cast<const NumberLiteral *>(&operand) && !dynamic_cast<const BooleanLiteral *>(&operand)) {
+			if (dynamic_cast<const NameExpression *>(&operand) || dynamic_cast<const FieldAccessExpression *>(&operand)) {
+				BodyChecker          probe = makeProbe(nullptr);
+				const ExpressionInfo info  = probe.scalarInfo(operand);
+				if (info.symbol && info.symbol->kind == SymbolKind::Constant) return;
+			}
 			fail(Code::InvalidBindingConstraint, operand.getSpan(), "A constraint endpoint must be a compile-time numeric constant");
+		}
 	}
 
 	void BodyChecker::checkBindingConstraint (const BindingDeclaration &declaration, const std::optional<ResolvedType> &type) const {

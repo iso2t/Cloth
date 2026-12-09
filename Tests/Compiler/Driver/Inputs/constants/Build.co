@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+pub const string VERSION = PREFIX + ".0";
+const string PREFIX = "1.0";
+
+pub typedef<class> Packet {
+    pub const int HEADER_BYTES = WORD_BYTES ** 3;
+    const int WORD_BYTES = 2;
+    pub fn<int> header() = HEADER_BYTES;
+}
+
+pub typedef<struct> Limits {
+    pub int bytes;
+    pub { const int MAX = Packet.HEADER_BYTES * 5 + 2; }
+}
+
+pub { const float<64> TAU = 2.0 * PI; }
+const float<64> PI = 3.141592653589793;
+
+pub typedef<enum> Release(pub def<string> label) { pub Current(VERSION); }

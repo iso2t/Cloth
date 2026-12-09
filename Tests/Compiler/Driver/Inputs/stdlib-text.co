@@ -18,7 +18,7 @@ fn<usize> wideZeros(unsigned int<65536> value) = value.leadingZeros();
 fn<usize> width(typeinfo type) = type::width;
 
 pub fn<int> main() {
-    if (PI() * 2 != TAU() || E() < 2.7) return 1;
+    if (PI * 2 != TAU || E < 2.7) return 1;
     int<12> negative = -42;
     unsigned int<65> high = 18446744073709551616;
     if (negative.abs() != 42 || negative.signum() != -1 || negative.clamp(-10, 10) != -10) return 2;

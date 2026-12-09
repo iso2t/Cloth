@@ -44,6 +44,38 @@ namespace cloth::test {
 			}
 		}
 
+		TEST (SemanticChecking, RejectsInvalidConstantInitializersEvenWhenUnused) {
+			using Code = cde::DiagnosticCode;
+			expectError("fn<int> read() = 1; const int A = read();", Code::InvalidConstant);
+			expectError("fn<int> read() = 1; const int A = read()::max;", Code::InvalidConstant);
+			expectError("const int A = B; const int B = Box.C; typedef<struct> Box { pub const int C = A; }", Code::ConstantCycle);
+			expectError("const int N = N;", Code::ConstantCycle);
+			expectError("const int Z = 0; const int N = 1 / Z;", Code::IntegerZeroDivisor);
+			expectError("const int N = 2 ** (1 - 2);", Code::NegativeExponent);
+			expectError("const int<8> N = 128;", Code::IntegerRange);
+			expectError("const int[] N = [1, 2];", Code::InvalidConstant);
+			expectError("typedef<class> Box(int value) { const int BAD = value; }", Code::UnknownName);
+		}
+
+		TEST (SemanticChecking, EnforcesConstantScopeAndImmutability) {
+			using Code = cde::DiagnosticCode;
+			expectError("const int N = 1; fn update() { N = 2; }", Code::ImmutableBinding);
+			expectError("typedef<struct> Box { pub const int N = 1; } fn update() { Box.N++; }", Code::ImmutableBinding);
+			expectError("typedef<class> Box { const int N = 1; } fn<int> read() = Box.N;", Code::PrivateClassMember);
+			expectError("const int N = 1; fn use() { def p = &N; }", Code::InvalidStorageReference);
+			expectError("const int N = 1; fn<int> N() = 2;", Code::DuplicateDeclaration);
+			expectError("typedef<struct> Box { int N; const int N = 1; }", Code::DuplicateDeclaration);
+		}
+
+		TEST (SemanticChecking, FindsTheNearestTypeOrConstantInLexicalScope) {
+			const auto  program = checkSource("const int Box = 1; typedef<class> Outer {"
+			                                  "  typedef<struct> Box { pub const int N = 42; }"
+			                                  "  pub const int RESULT = Box.N; }");
+			const auto &outer   = program.units.front()->getGlobals().at("Outer").front();
+			const auto &value   = program.constants.at(&outer.members.at("RESULT").front());
+			EXPECT_EQ(std::get<IntegerConstant>(std::get<NumericConstant>(value)).magnitude, IntegerValue{ 42 });
+		}
+
 		TEST (SemanticChecking, DistinguishesMissingElseFromAnEmptyElseBlock) {
 			using Code                     = cde::DiagnosticCode;
 			const std::string missingElse  = "A conditional value requires else";

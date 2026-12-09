@@ -170,12 +170,31 @@ namespace cloth {
 				throw cde::ImportErrors::outsideHeader(peek());
 			}
 			rejectMethodOutsideType();
-			std::shared_ptr<Declaration> dp_declaration =
-			    startsTypeDeclaration() ? parseTypeDeclaration() : std::make_shared<FunctionDeclaration>(p_functionParser.parseFunction(parseVisibility()));
+			std::shared_ptr<Declaration> dp_declaration;
+			if (startsTypeDeclaration()) {
+				dp_declaration = parseTypeDeclaration();
+			} else {
+				auto visibility = parseVisibility();
+				if (atKeyword(KConst))
+					dp_declaration = std::make_shared<ConstantDeclaration>(parseConstant(std::move(visibility)));
+				else
+					dp_declaration = std::make_shared<FunctionDeclaration>(p_functionParser.parseFunction(std::move(visibility)));
+			}
 			dp_declaration->publicBlock                 = publicBlock;
 			v_declarations.push_back(std::move(dp_declaration));
 		});
 		return { .declarations = std::move(v_declarations), .end = peek().getSpan(), .imports = std::move(v_imports), .cPreamble = std::move(preamble) };
+	}
+
+	ConstantDeclaration Parser::parseConstant (std::optional<Token> visibility) {
+		const Token   keyword = advance();
+		TypeReference type    = p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true);
+		const Token   name    = expect(TokenType::Identifier, "a constant name");
+		expect(OAssign);
+		ExpressionPtr   initializer = p_expressionParser.parseExpression();
+		const Token     end         = requireSemicolon("constant declaration");
+		const TokenSpan span        = TokenSpan::spanThrough((visibility ? *visibility : keyword).getSpan(), end.getSpan());
+		return { std::move(type), name, std::move(initializer), std::move(visibility), span };
 	}
 
 	void Parser::parseDeclarationItems (const bool braced, const std::function<void(const PublicBlockOrigin &)> &parseItem) {

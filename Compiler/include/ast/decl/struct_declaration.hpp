@@ -61,16 +61,19 @@ namespace cloth {
 		std::vector<StructFieldDeclaration> fields;
 		std::vector<MethodDeclaration>      methods;
 		std::vector<FunctionDeclaration>    functions;
+		std::vector<ConstantDeclaration>    constants;
 		std::optional<TypeParameterList>    typeParameters;
 
 		StructDeclaration (const Token &keyword, const Token &name, std::vector<StructFieldDeclaration> fields, std::optional<Token> visibility, TokenSpan span,
 		                   std::vector<MethodDeclaration> methods = {}, std::optional<TypeParameterList> typeParameters = std::nullopt,
-		                   std::vector<TypeDeclarationPtr> nestedTypes = {}, std::vector<FunctionDeclaration> functions = {}) :
+		                   std::vector<TypeDeclarationPtr> nestedTypes = {}, std::vector<FunctionDeclaration> functions = {},
+		                   std::vector<ConstantDeclaration> constants = {}) :
 		    TypeDeclaration(name, std::move(visibility), std::move(span), std::move(nestedTypes)),
 		    keyword(keyword),
 		    fields(std::move(fields)),
 		    methods(std::move(methods)),
 		    functions(std::move(functions)),
+		    constants(std::move(constants)),
 		    typeParameters(std::move(typeParameters)) {
 		}
 	};

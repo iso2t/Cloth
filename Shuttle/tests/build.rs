@@ -1593,6 +1593,43 @@ fn c_binding_runs_from_source_and_from_a_prebuilt_provider() {
 }
 
 #[test]
+fn prebuilt_library_checks_folded_public_constants() {
+    let work = Directory::new("prebuilt constants");
+    let api = work.0.join("provider");
+    let app = work.0.join("consumer");
+    write(
+        &api,
+        "build.k",
+        r#"project "limits" { target "library" entry="src/api.co" module="Limits" }"#,
+    );
+    let source = "pub const string VERSION = \"1.0\"; pub typedef<struct> Packet { pub const int SIZE = 6 * 7; }";
+    write(&api, "src/api.co", source);
+    write(
+        &app,
+        "build.k",
+        r#"project "client" {
+        dependency "Limits" path="../provider" prebuilt=#true
+        target "executable" entry="src/main.co" { uses "Limits" }
+    }"#,
+    );
+    write(
+        &app,
+        "src/main.co",
+        "using Limits: Packet; pub fn<int> main() = Packet.SIZE;",
+    );
+    artifact(&mut build(&api));
+    write(&api, "src/api.co", &source.replace("6 * 7", "42"));
+    run(&artifact(&mut build(&app)), 42, "");
+    for changed in [source.replace("1.0", "1.1"), source.replace("6 * 7", "43")] {
+        write(&api, "src/api.co", &changed);
+        failure(
+            build(&app).output().unwrap(),
+            "rebuild prebuilt library 'Limits'",
+        );
+    }
+}
+
+#[test]
 fn prebuilt_library_must_match_the_named_argument_interface() {
     let work = Directory::new("prebuilt API π");
     let api = work.0.join("provider");

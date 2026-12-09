@@ -303,6 +303,12 @@ namespace cloth::semantic {
 		}
 		const Candidates candidates = b_builtinName ? analyzer.lookupFile(context, spelling) : analyzer.lookup(context, spelling);
 		for (const Symbol *sym : candidates) {
+			if (sym->kind == SymbolKind::Constant) {
+				analyzer.requireAccess(*sym, context, token.getSpan());
+				if (use == NameUse::Assignment) fail(Code::ImmutableBinding, token.getSpan(), "Cannot assign to a constant", &sym->name);
+				if (use == NameUse::Lexical) return {};
+				return constant(*sym, token);
+			}
 			if (sym->kind == SymbolKind::Function) {
 				if (use == NameUse::Assignment) fail(Code::ExpectedBinding, token.getSpan(), "Expected a writable binding", &sym->name);
 				if (use == NameUse::Lexical) return {};
@@ -319,6 +325,14 @@ namespace cloth::semantic {
 			fail(Code::FunctionValue, token.getSpan(), "'" + token.getLexeme() + "' is a function");
 		}
 		unknownName(token);
+	}
+
+	ExpressionInfo BodyChecker::constant (const Symbol &symbol, const Token &use) {
+		remember(use, symbol.name);
+		ExpressionInfo       result = value(analyzer.declarations.at(&symbol).requireValueType(), &symbol);
+		const ConstantValue &folded = analyzer.constantValue(symbol, use);
+		if (const auto *number = std::get_if<NumericConstant>(&folded)) result.numericConstant = *number;
+		return result;
 	}
 
 	bool BodyChecker::isSelfReference (const Expression &node) {
@@ -357,7 +371,8 @@ namespace cloth::semantic {
 	}
 
 	bool BodyChecker::hasValueName (const Token &name) const {
-		return local(name.getNameKey()) || (hasInstance() && !analyzer.members(selfType(), name.getNameKey(), SymbolKind::Field).empty());
+		if (local(name.getNameKey()) || (hasInstance() && !analyzer.members(selfType(), name.getNameKey(), SymbolKind::Field).empty())) return true;
+		return std::ranges::any_of(analyzer.lookup(context, name.getNameKey()), [] (const Symbol *symbol) { return symbol->kind == SymbolKind::Constant; });
 	}
 
 	std::optional<ResolvedType> BodyChecker::receiverType (const Expression &node, bool forConstruction) const {
@@ -410,6 +425,14 @@ namespace cloth::semantic {
 		if (!opt_receiver) return ExpressionInfo::never();
 		const Receiver     &r_receiver = *opt_receiver;
 		const ResolvedType &rt         = r_receiver.type;
+		if (r_receiver.isType) {
+			const auto constants = analyzer.members(rt, node.name.getNameKey(), SymbolKind::Constant);
+			if (!constants.empty()) {
+				const Symbol &member = *constants.front().symbol;
+				analyzer.requireAccess(member, context, node.name.getSpan());
+				return constant(member, node.name);
+			}
+		}
 		if (r_receiver.isType && analyzer.members(rt, node.name.getNameKey(), SymbolKind::EnumCase).empty()) {
 			const auto functions = analyzer.members(rt, node.name.getNameKey(), SymbolKind::Function);
 			if (!functions.empty()) return functionValue(node.name, functions.front(), functions.size());

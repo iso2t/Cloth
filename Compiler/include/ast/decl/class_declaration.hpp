@@ -72,8 +72,8 @@ namespace cloth {
 	};
 
 	struct ClassMember {
-		using Value =
-		    std::variant<ClassFieldDeclaration, ConstructorDeclaration, DestructorDeclaration, StateClassMemberPtr, MethodDeclaration, FunctionDeclaration>;
+		using Value = std::variant<ClassFieldDeclaration, ConstructorDeclaration, DestructorDeclaration, StateClassMemberPtr, MethodDeclaration,
+		                           FunctionDeclaration, ConstantDeclaration>;
 		Value             value;
 		PublicBlockOrigin publicBlock = nullptr;
 

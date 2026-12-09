@@ -131,6 +131,7 @@ namespace cloth {
 
 	ClassMember::Value ClassParser::parseMember (const Token &owner) const {
 		std::optional<Token>              opt_visibility = p_parser.parseVisibility();
+		if (p_parser.atKeyword(KConst)) return p_parser.parseConstant(std::move(opt_visibility));
 		std::optional<InitialStatePrefix> opt_initial;
 		if (p_parser.atKeyword(KDefault)) {
 			opt_initial = parseInitialState();

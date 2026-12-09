@@ -48,7 +48,7 @@ namespace cloth::semantic {
 	    m_arguments(arguments),
 	    di_signature(signature),
 	    // Only instance bodies use the enclosing type as an implicit receiver.
-	    owner(context.kind == SymbolKind::Function ? nullptr : analyzer.declarations.at(&context).owner),
+	    owner(context.kind == SymbolKind::Function || context.kind == SymbolKind::Constant ? nullptr : analyzer.declarations.at(&context).owner),
 	    rt_attachment(attachment),
 	    u_operatorWidth(operatorWidth),
 	    returns(signature.returns) {
@@ -278,6 +278,17 @@ namespace cloth::semantic {
 
 	void BodyChecker::typeBody () {
 		const DeclarationInfo &info = di_signature;
+		if (context.kind == SymbolKind::Constant) {
+			const Expression   &initializer = *std::get<const ConstantDeclaration *>(context.declaration)->initializer;
+			const ResolvedType &declared    = info.requireValueType();
+			expect(initializer, declared);
+			ConstantValue         value  = evaluateConstant(initializer, analyzer.program);
+			const ExpressionInfo &result = bf_facts.expressions.at(&initializer);
+			if (declared.convertsIntegerToBool(result.types.front()))
+				value = NumericConstant{ IntegerConstant{ .magnitude = { result.integerTruth().value() } } };
+			analyzer.program.constants.emplace(&context, std::move(value));
+			return;
+		}
 		if (const CallableSignature *signature = callable(context)) {
 			if (context.kind == SymbolKind::Constructor) {
 				rp_receiverPhase = ReceiverPhase::ConstructorDefault;

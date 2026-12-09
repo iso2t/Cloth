@@ -84,6 +84,8 @@ namespace cloth::semantic {
 			}
 			rp_receiverPhase = ReceiverPhase::Ready;
 			if (const FunctionBody *fb_body = cs_callable->executableBody()) resolveNames(*fb_body);
+		} else if (context.kind == SymbolKind::Constant) {
+			resolveNames(*std::get<const ConstantDeclaration *>(context.declaration)->initializer);
 		} else if (const ClassDeclaration *cd_class = asClass(context.kind == SymbolKind::Type ? &context : owner);
 		           cd_class && (context.kind == SymbolKind::Type || context.kind == SymbolKind::Field)) {
 			owner = context.kind == SymbolKind::Type ? &context : owner;

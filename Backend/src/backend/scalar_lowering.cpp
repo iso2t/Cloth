@@ -5,6 +5,7 @@
 #include <backend/nullable_value.hpp>
 #include <backend/runtime.hpp>
 #include <backend/scalar_lowering.hpp>
+#include <backend/string_value.hpp>
 #include <backend/value_types.hpp>
 
 #include <algorithm>
@@ -122,6 +123,11 @@ namespace backend::detail {
 			v_words[st_index / 2] |= static_cast<std::uint64_t>(ic_value.magnitude[st_index]) << (32 * (st_index % 2));
 		const LLVMValueRef ir_value = LLVMConstIntOfArbitraryPrecision(type, static_cast<unsigned>(v_words.size()), v_words.data());
 		return ic_value.negative ? LLVMConstNeg(ir_value) : ir_value;
+	}
+
+	LLVMValueRef namedConstant (LLVMModuleRef module, LLVMTypeRef type, const cloth::ConstantValue &value) {
+		if (const auto *text = std::get_if<std::string>(&value)) return string_value::constant(module, *text);
+		return scalarConstant(type, std::get<cloth::NumericConstant>(value));
 	}
 
 	LLVMValueRef ScalarLowering::predicate (LLVMValueRef integer) const {

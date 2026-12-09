@@ -462,6 +462,13 @@ namespace cloth::semantic {
 		s_checked.insert(&symbol);
 	}
 
+	const ConstantValue &Analyzer::constantValue (const Symbol &symbol, const Token &use) {
+		if (s_checking.contains(&symbol))
+			fail(Code::ConstantCycle, use.getSpan(), "Cyclic initializer for constant '" + symbol.name.getLexeme() + "'", &symbol.name);
+		checkBodyOf(symbol);
+		return program.constants.at(&symbol);
+	}
+
 	const ResultTypes &Analyzer::resultsOf (const Symbol &symbol) {
 		if (declarations.at(&symbol).inferResult) {
 			checkBodyOf(symbol);

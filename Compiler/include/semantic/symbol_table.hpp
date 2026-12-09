@@ -29,6 +29,7 @@ namespace cloth {
 
 	enum class SymbolKind {
 		Function,
+		Constant,
 		Type,
 		Field,
 		Method,
@@ -44,9 +45,10 @@ namespace cloth {
 
 	enum class Visibility { Private, Public };
 
-	using SymbolDeclaration = std::variant<const CallableSignature *, const TypeDeclaration *, const StructFieldDeclaration *, const ClassFieldDeclaration *,
-	                                       const ClassParameterDeclaration *, const EnumFieldDeclaration *, const EnumCaseDeclaration *,
-	                                       const StateBodyDeclaration *, const StateAttachmentDeclaration *, const StateInitializerDeclaration *>;
+	using SymbolDeclaration =
+	    std::variant<const CallableSignature *, const TypeDeclaration *, const StructFieldDeclaration *, const ClassFieldDeclaration *,
+	                 const ClassParameterDeclaration *, const EnumFieldDeclaration *, const EnumCaseDeclaration *, const StateBodyDeclaration *,
+	                 const StateAttachmentDeclaration *, const StateInitializerDeclaration *, const ConstantDeclaration *>;
 
 	struct Symbol;
 	// Keys are NFC identifier spellings. A lookup returns every candidate for that name.

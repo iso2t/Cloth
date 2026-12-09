@@ -21,6 +21,38 @@ entry file's directory first, then the configured standard library.
 Inside a function or method, parameters and local bindings take precedence
 over members and file-level names.
 
+File and type constants
+-----------------------
+
+Write ``const Type NAME = expression;`` at file scope or inside a class
+or struct. The compiler evaluates the initializer when it checks the
+declaration. A constant can refer to one declared later in the file or
+to an imported constant. Each dependency must have a value before the
+constant can be evaluated. A cycle reports ``C3151``.
+
+.. code-block:: text
+
+   pub const string VERSION = "1.0.0";
+
+   pub typedef<class> Packet {
+       pub const int HEADER_BYTES = WORD_BYTES ** 3;
+       const int WORD_BYTES = 2;
+   }
+
+In another file, ``using Build: VERSION, Packet;`` imports the public
+names from ``Build.co``. Read ``VERSION`` directly or use
+``Packet.HEADER_BYTES`` to get 8. A type constant belongs to its
+declaring type and takes no space in an instance. Inside that type,
+its unqualified name is also in scope.
+
+Constants accept concrete integer and floating-point types, ``bool``,
+``char``, and ``string``. Initializers can use literals, other constants,
+built-in arithmetic and comparisons, and string concatenation.
+A call to an ordinary function requires a runtime binding. Inside a
+function, ``string version := readVersion();`` captures its result in an
+immutable local. See the `runnable constant example
+<../../../Tests/Compiler/Driver/Inputs/constants/main.co>`_.
+
 Public declaration blocks
 -------------------------
 
@@ -69,7 +101,7 @@ colon, or use ``*`` to bring in all the file's public declarations.
    using Math: *;
 
    fn<Path> manifest() = pathOf("module.k");
-   fn<float<64>> circleConstant() = TAU();
+   fn<float<64>> circleConstant() = TAU;
 
 The module ``Paths`` maps to ``Paths.co`` under
 the standard library root. If both ``.co`` and ``.clib`` match the same

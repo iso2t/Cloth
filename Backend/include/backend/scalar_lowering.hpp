@@ -12,6 +12,7 @@ namespace backend::detail {
 	// Returns null for types whose representation belongs to another lowering path.
 	LLVMTypeRef  scalarType (LLVMContextRef context, cloth::TargetLayout layout, const cloth::ResolvedType &type);
 	LLVMValueRef scalarConstant (LLVMTypeRef type, const cloth::NumericConstant &value);
+	LLVMValueRef namedConstant (LLVMModuleRef module, LLVMTypeRef type, const cloth::ConstantValue &value);
 
 	struct IntegerRangeStep {
 		LLVMValueRef value;

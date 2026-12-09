@@ -26,6 +26,12 @@ pub fn<int<64>> mix64 (int<64>* z) {
     return (bits ^ (bits >> 31)) -> int<64>;
 }
 
+pub fn<int<64>> mix64 (int<64>& z) = mix64(&z);
+
+fn packByte(unsigned int<32>* word, usize byteInWord, unsigned int<8> value) {
+    *word |= (value -> unsigned int<32>) << (byteInWord * 8);
+}
+
 // RFC 1321 digest in little-endian byte order, for legacy checksum compatibility.
 pub fn<unsigned int<8>[16]> md5 (final unsigned int<8>[] data) {
     unsigned int<32>[64] constants := [
@@ -62,11 +68,11 @@ pub fn<unsigned int<8>[16]> md5 (final unsigned int<8>[] data) {
         unsigned int<32>[16] words = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         usize count := if (block < paddingBlock) 64 else length - offset;
         for (usize i <- 0..count) {
-            words[i / 4] |= (data[offset] -> unsigned int<32>) << ((i % 4) * 8);
+            packByte(&words[i / 4], i % 4, data[offset]);
             offset++;
         }
         if (block == paddingBlock) {
-            words[count / 4] |= (0x80 -> unsigned int<32>) << ((count % 4) * 8);
+            packByte(&words[count / 4], count % 4, 0x80);
         }
         if (block == lastBlock) {
             words[14] = bitLength -> unsigned int<32>;

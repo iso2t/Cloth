@@ -3,8 +3,9 @@
 Source files and literals
 =========================
 
-A Cloth source file contains header imports followed by function and type
-declarations. For example, this file defines a function that formats a count.
+A Cloth source file contains header imports followed by functions, types,
+and `compile-time constants <Visibility.rst#file-and-type-constants>`_.
+For example, this file defines a function that formats a count.
 
 .. code-block:: text
 

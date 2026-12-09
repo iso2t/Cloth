@@ -30,6 +30,8 @@ pub fn<int> main() {
     int<64> mixed := mix64(&seed);
     if ((mixed -> unsigned int<64>) != 0xb4d055fcf2cbbd7b) return 5;
     if ((seed -> unsigned int<64>) != 0xb4d055fd9b6b1680) return 6;
+    int<64> otherSeed = -1;
+    if (mix64(otherSeed) != mixed || otherSeed != seed) return 10;
 
     // RFC 1321, Appendix A.5.
     string[7] messages := [

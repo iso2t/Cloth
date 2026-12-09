@@ -242,8 +242,10 @@ and exits with status 1 before storing 4. Writing ``retries = 4;``
 directly in the function gives the compile-time error ``C3144``, which
 points to both the write and the constraint.
 
-Use an inline range with compile-time constant endpoints. Both endpoints
-take the binding's numeric type. Integer bounds must fit its width and
+Use an inline range with compile-time constant endpoints of the binding's
+numeric type. An endpoint can use a `named constant
+<../source/Visibility.rst#file-and-type-constants>`_, as in
+``.constraint = 0..=Limits.MAX``. Integer bounds must fit the type's width and
 signedness. Floating-point bounds must be finite and round to the
 binding's precision. The lower bound is inclusive. After conversion,
 ``low..high`` requires ``low < high``, while ``low..=high`` also allows

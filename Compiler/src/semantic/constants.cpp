@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/language/source/Visibility.rst
+
 #include <algorithm>
 #include <bit>
 #include <charconv>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -16,6 +19,7 @@
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
 #include <ast/expr/provider_expressions.hpp>
+#include <ast/expr/struct_expressions.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
 #include <semantic/target_layout.hpp>
@@ -250,6 +254,8 @@ namespace cloth::semantic {
 					return left * right;
 				case ODiv:
 					return left / right;
+				case OMulMul:
+					return std::pow(left, right);
 				default:
 					return std::fmod(left, right);
 			}
@@ -311,7 +317,7 @@ namespace cloth::semantic {
 			fail(code, operand.getSpan(), "A floating range requires finite values");
 	}
 
-	void checkNumeric (const Expression &node, ExpressionInfo &result, const ExpressionFacts &facts, TargetLayout layout) {
+	void checkNumeric (const Expression &node, ExpressionInfo &result, const ExpressionFacts &facts, TargetLayout layout, bool required) {
 		if (result.symbol || result.leftContext || result.rightContext || result.types.size() != 1 || !result.fallsThrough) return;
 		const ResolvedType &rt_declared = result.types.front();
 		const ResolvedType  type        = rt_declared.nullable() ? rt_declared.element() : rt_declared;
@@ -366,17 +372,17 @@ namespace cloth::semantic {
 			}
 		} else if (const auto *be_binary = dynamic_cast<const BinaryExpression *>(&node)) {
 			const Operator op = be_binary->op.getOperator();
-			if (!isNumericBinary(op) || op == OMulMul) return;
+			if (!isNumericBinary(op) || (op == OMulMul && !required)) return;
 			const NumericConstant &left = facts.at(be_binary->left.get()).numericConstant, &right = facts.at(be_binary->right.get()).numericConstant;
 			const IntegerConstant *a = std::get_if<IntegerConstant>(&left), *b = std::get_if<IntegerConstant>(&right);
 			if (type.integer() && b && (op == ODiv || op == OMod)) {
 				if (zero(b->magnitude)) {
-					if (literalOperand(*be_binary->right)) fail(Code::IntegerZeroDivisor, be_binary->right->getSpan(), "Integer divisor is zero");
+					if (required || literalOperand(*be_binary->right)) fail(Code::IntegerZeroDivisor, be_binary->right->getSpan(), "Integer divisor is zero");
 					return;
 				}
 				if (a && !b_unsigned && *a == std::get<IntegerConstant>(numericLimit(type, layout, false)) &&
 				    *b == IntegerConstant{ .magnitude = { 1 }, .negative = true }) {
-					if (literalOperand(*be_binary->left) && literalOperand(*be_binary->right))
+					if (required || (literalOperand(*be_binary->left) && literalOperand(*be_binary->right)))
 						fail(Code::IntegerDivisionOverflow, be_binary->op.getSpan(), "Signed division exceeds the result type");
 					return;
 				}
@@ -391,9 +397,23 @@ namespace cloth::semantic {
 					ic_computed = plus(*a, { .magnitude = b->magnitude, .negative = b->negative != (op == OMinus) });
 				else if (op == OMul)
 					ic_computed = { .magnitude = multiply(a->magnitude, b->magnitude), .negative = a->negative != b->negative };
-				else if (isShift(op))
+				else if (op == OMulMul) {
+					if (b->negative) fail(Code::NegativeExponent, be_binary->right->getSpan(), "An integer exponent must be nonnegative");
+					// Work modulo the declared width so intermediate powers never outgrow the type.
+					const auto product = [&] (const IntegerConstant &x, const IntegerConstant &y) {
+						return wrap({ .magnitude = multiply(x.magnitude, y.magnitude), .negative = x.negative != y.negative }, width, b_unsigned);
+					};
+					IntegerConstant base = *a;
+					ic_computed          = { .magnitude = { 1 } };
+					for (unsigned i = 0, count = bits(b->magnitude); i < count; ++i) {
+						if (bit(b->magnitude, i)) ic_computed = product(ic_computed, base);
+						base = product(base, base);
+					}
+				} else if (isShift(op)) {
+					if (required && (b->negative || b->magnitude.size() > 1 || b->magnitude.front() >= width))
+						fail(Code::ShiftCountOutOfRange, be_binary->right->getSpan(), "Shift count is outside the width of " + type.spelling());
 					ic_computed = shiftInteger(*a, op, b->magnitude.front());
-				else if (isBitwiseMask(op)) {
+				} else if (isBitwiseMask(op)) {
 					// Combine the width-limited bit patterns, then restore signedness below.
 					ic_computed        = wrap(*a, width, true);
 					Words       v_mask = wrap(*b, width, true).magnitude;
@@ -415,5 +435,83 @@ namespace cloth::semantic {
 				result.numericConstant = wrap(std::move(ic_computed), width, b_unsigned);
 			}
 		}
+	}
+
+	namespace {
+		bool comparison (const Operator op, std::partial_ordering order) {
+			switch (op) {
+				case OEqual:
+					return order == 0;
+				case ONotEqual:
+					return order != 0;
+				case OLess:
+					return order < 0;
+				case OLessEqual:
+					return order <= 0;
+				case OGreater:
+					return order > 0;
+				case OGreaterEqual:
+					return order >= 0;
+				default:
+					return false;
+			}
+		}
+	}
+
+	ConstantValue evaluateConstant (const Expression &node, CheckedProgram &program) {
+		ExpressionInfo &info   = program.expressions.at(&node);
+		const auto      reject = [&] { fail(Code::InvalidConstant, node.getSpan(), "A constant initializer requires a compile-time value"); };
+		if (info.symbol && info.symbol->kind == SymbolKind::Constant &&
+		    (dynamic_cast<const NameExpression *>(&node) || dynamic_cast<const FieldAccessExpression *>(&node)))
+			return program.constants.at(info.symbol);
+		if (info.symbol || info.leftContext || info.rightContext || info.types.size() != 1 || !info.fallsThrough || !info.types.front().primitiveFamily())
+			reject();
+		if (const auto *literal = dynamic_cast<const StringLiteral *>(&node)) return literal->value;
+		if (const auto *literal = dynamic_cast<const CharacterLiteral *>(&node)) {
+			info.numericConstant = IntegerConstant{ .magnitude = { static_cast<std::uint32_t>(literal->value) } };
+		} else if (const auto *binary = dynamic_cast<const BinaryExpression *>(&node)) {
+			const Operator      op    = binary->op.getOperator();
+			ConstantValue       left  = evaluateConstant(*binary->left, program);
+			const ConstantValue right = evaluateConstant(*binary->right, program);
+			if (auto *text = std::get_if<std::string>(&left)) {
+				const auto *other = std::get_if<std::string>(&right);
+				if (!other) reject();
+				if (op == OPlus) return std::move(*text) + *other;
+				if (op != OEqual && op != ONotEqual) reject();
+				info.numericConstant = IntegerConstant{ .magnitude = { comparison(op, *text <=> *other) } };
+			} else if (op == OAnd || op == OOr) {
+				const auto a = program.expressions.at(binary->left.get()).integerTruth(), b = program.expressions.at(binary->right.get()).integerTruth();
+				if (!a || !b) reject();
+				info.numericConstant = IntegerConstant{ .magnitude = { op == OAnd ? *a && *b : *a || *b } };
+			} else if (isComparison(op) && op != OIdentity && !info.booleanEquality) {
+				const auto &a = std::get<NumericConstant>(left), &b = std::get<NumericConstant>(right);
+				const auto  floatingOperand = [&] (const NumericConstant &value) {
+					const unsigned width = info.comparisonType->width;
+					return roundedFloat(asFloat(value, width), width);
+				};
+				const auto order     = info.comparisonType && info.comparisonType->floating() ?
+				                           floatingOperand(a) <=> floatingOperand(b) :
+				                           compareIntegers(std::get<IntegerConstant>(a), std::get<IntegerConstant>(b)) <=> 0;
+				info.numericConstant = IntegerConstant{ .magnitude = { comparison(op, order) } };
+			} else {
+				checkNumeric(node, info, program.expressions, program.layout, true);
+			}
+		} else if (const auto *unary = dynamic_cast<const UnaryExpression *>(&node)) {
+			evaluateConstant(*unary->operand, program);
+			checkNumeric(node, info, program.expressions, program.layout, true);
+		} else if (const auto *cast = dynamic_cast<const CastExpression *>(&node)) {
+			ConstantValue operand = evaluateConstant(*cast->operand, program);
+			if (info.types == program.expressions.at(cast->operand.get()).types) {
+				if (const auto *number = std::get_if<NumericConstant>(&operand)) info.numericConstant = *number;
+				return operand;
+			}
+			checkNumeric(node, info, program.expressions, program.layout, true);
+			if (info.invalidNumericCast) fail(Code::InvalidCast, node.getSpan(), "Constant conversion is outside the destination type");
+		} else if (!dynamic_cast<const NumberLiteral *>(&node) && !dynamic_cast<const BooleanLiteral *>(&node)) {
+			const ProviderSelection *provider = program.providerFor(node);
+			if (!provider || !provider->typeReceiver) reject();
+		}
+		if (std::holds_alternative<std::monostate>(info.numericConstant)) reject();
+		return info.numericConstant;
 	}
 }

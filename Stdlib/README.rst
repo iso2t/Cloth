@@ -84,6 +84,24 @@ newline. ``eprint`` and ``eprintln`` are shortcuts for standard error.
 `Console.co <StandardLibrary/src/Console.co>`_ and the
 `console I/O guide <../Documentation/language/expressions/Builtins.rst#text-input-and-output>`_.
 
+Pointers and references in library code
+--------------------------------------
+
+Spell out the type of a borrowed local or parameter. For example,
+``char& scalar = scalars[i];`` names an array element so assigning to
+``scalar`` updates that element. Use ``int<64>* p := &seed;`` to keep
+the address of a seed and ``*p`` to access it. For a read-only borrow,
+use ``final T&`` on a reference parameter or ``const T*`` on a pointer.
+Use value parameters for inputs that callers can supply as literals or
+computed expressions. See the `reference parameter rules
+<../Documentation/language/expressions/Calls.rst#reference-parameters>`_.
+
+With ``using Hash : mix64;``, callers can pass a mutable ``int<64>`` seed
+as ``mix64(seed)`` or take its address with ``mix64(&seed)``. Both forms
+store the second multiplication result in the seed and return the value
+after the final XOR. See the `native hash test
+<../Tests/Compiler/Driver/stdlib-hash.co>`_.
+
 Validate the library sources
 ----------------------------
 
@@ -169,10 +187,10 @@ the receiver's exact type. See the `Cloth declarations
 <StandardLibrary/src/cloth/lang/num/Number.co>`_ and the `numeric method reference
 <../Documentation/language/expressions/Builtins.rst#standard-library-integer-methods>`_.
 
-``Math`` exports ``E()``, ``PI()``, and ``TAU()`` as 64-bit floating-point values.
+``Math`` exports the ``float<64>`` constants ``E``, ``PI``, and ``TAU``.
 Its angle conversions, ``toRadians(degrees)`` and ``toDegrees(radians)``,
 each take and return ``float<64>``. For example, ``toRadians(180.0)`` gives
-π radians, and ``toDegrees(PI() / 2.0)`` gives 90 degrees.
+π radians, and ``toDegrees(PI / 2.0)`` gives 90 degrees.
 
 Import ``sqrt`` with ``using Math : sqrt;`` to take the square root of a
 ``float<64>``. For example, ``sqrt(9.0)`` returns ``3.0``. It preserves

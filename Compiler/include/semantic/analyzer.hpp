@@ -59,6 +59,7 @@ namespace cloth::semantic {
 	class Analyzer {
 	public:
 		explicit Analyzer (CheckedProgram &program);
+		const ConstantValue                                 &constantValue (const Symbol &symbol, const Token &use);
 		void                                                 check (const NativeModules &modules);
 		CheckedProgram                                      &program;
 		std::unordered_map<const Symbol *, DeclarationInfo> &declarations;

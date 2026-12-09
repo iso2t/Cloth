@@ -55,7 +55,8 @@ namespace cloth::semantic {
 
 	std::vector<Candidate> Analyzer::members (const ResolvedType &type, std::string_view name, SymbolKind kind, MemberLookup lookup) const {
 		std::vector<Candidate> v_members;
-		if (!type.suffixes.empty() || (kind == SymbolKind::Function && type.parameter)) {
+		const bool             typeMember = kind == SymbolKind::Function || kind == SymbolKind::Constant;
+		if (!type.suffixes.empty() || (typeMember && type.parameter)) {
 			return v_members;
 		}
 		if (const Symbol *owner = primitiveOwner(type)) {
@@ -107,7 +108,7 @@ namespace cloth::semantic {
 					}
 				}
 			}
-			if (kind != SymbolKind::Constructor && kind != SymbolKind::Destructor && kind != SymbolKind::Function) {
+			if (kind != SymbolKind::Constructor && kind != SymbolKind::Destructor && !typeMember) {
 				for (const ResolvedType &parent : declarations.at(receiver.declaration).parents) {
 					visit(substitute(parent, m_args));
 				}

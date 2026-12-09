@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: %cloth --kind executable --src "%S/Inputs/constants/main.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+# RUN: %if target-32 %{ %cloth --kind executable --stdlib "%stdlib" --target-bits 32 --src "%S/Inputs/constants/main.co" --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %cloth --kind executable --stdlib "%stdlib" --target-bits 64 --src "%S/Inputs/constants/main.co" --emit-object "%t.64.o" %}
+
+# Source and separately compiled consumers use the same constant values.
+# RUN: %cloth --kind library --module-name Build --src "%S/Inputs/constants/Build.co" --emit-object "%t.lib.o"
+# RUN: %cloth --kind executable --extern "Build=%S/Inputs/constants/Build.co" --src "%S/Inputs/constants/main.co" --emit-object "%t.client.o"
+# RUN: %cc "%t.client.o" "%t.lib.o" %runtime -o "%t.client.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.client.exe"
+
+# RUN: echo "using Build: *; pub fn<int> main() = Limits.MAX;" > "%t.co"
+# RUN: %cloth --kind executable --extern "Build=%S/Inputs/constants/Build.co" --src "%t.co" --emit llvm-ir -o "%t.ll"
+# RUN: %filecheck "%s" --check-prefix=FOLDED --input-file "%t.ll"
+# FOLDED-LABEL: define i32 @main(
+# FOLDED: ret i32 42
+# RUN: %cloth --kind executable --extern "Build=%S/Inputs/constants/Build.co" --src "%t.co" --emit-object "%t.wildcard.o"
+# RUN: %cc "%t.wildcard.o" -o "%t.wildcard.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.wildcard.exe"
+
+# RUN: echo "using Build: PREFIX;" > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --extern "Build=%S/Inputs/constants/Build.co" --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PRIVATE --input-file "%t.err"
+# PRIVATE: 'PREFIX' is private
+
+# RUN: mkdir -p "%t.cycle"
+# RUN: echo "using Second: B; pub const int A = B;" > "%t.cycle/First.co"
+# RUN: echo "using First: A; pub const int B = A;" > "%t.cycle/Second.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.cycle/First.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CYCLE --input-file "%t.err"
+# CYCLE: [C3151] Error: Cyclic initializer for constant

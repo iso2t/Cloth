@@ -47,6 +47,8 @@ namespace backend::detail {
 				return LLVMConstInt(ty_value, ei_value.integerTruth().value(), false);
 			return scalarConstant(ty_value, ei_value.numericConstant);
 		}
+		if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Constant)
+			return namedConstant(mod_module, ty_value, cp_program.constants.at(ei_value.symbol));
 		if (const auto *cl_literal = dynamic_cast<const cloth::CharacterLiteral *>(&value)) return LLVMConstInt(ty_value, cl_literal->value, false);
 		if (const auto *sl_literal = dynamic_cast<const cloth::StringLiteral *>(&value)) return string_value::literal(mod_module, *sl_literal);
 		if (const auto *al_literal = dynamic_cast<const cloth::ArrayLiteral *>(&value)) {

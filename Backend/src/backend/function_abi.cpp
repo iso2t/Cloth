@@ -9,8 +9,10 @@
 #include <backend/string_value.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cloth/abi.h>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <span>
@@ -68,6 +70,27 @@ namespace backend::detail {
 			if ((type.nullable() ? type.element() : type) == cloth::ResolvedType(cloth::KString)) name += "_text2";
 			name += "_w" + std::to_string(type.width);
 			if (type.nullable()) name += "_q";
+		}
+
+		std::optional<std::string> constantSignature (const cloth::Symbol &symbol, const cloth::ConstantValue &value, const cloth::CheckedProgram &program) {
+			std::string signature = "const";
+			for (const cloth::Symbol *scope = &symbol; scope; scope = program.declarations.at(scope).owner) {
+				if (scope->visibility != cloth::Visibility::Public) return {};
+				appendComponent(signature, scope->name.getNameKey());
+			}
+			appendExportType(signature, program.declarations.at(&symbol).requireValueType());
+			if (const auto *text = std::get_if<std::string>(&value)) {
+				appendComponent(signature, *text);
+			} else {
+				const auto &number = std::get<cloth::NumericConstant>(value);
+				if (const auto *integer = std::get_if<cloth::IntegerConstant>(&number)) {
+					signature += integer->negative ? '-' : '+';
+					for (const auto word : integer->magnitude) signature += "_" + std::to_string(word);
+				} else {
+					signature += "_" + std::to_string(std::bit_cast<std::uint64_t>(std::get<double>(number)));
+				}
+			}
+			return signature;
 		}
 
 		bool appendExportBorrow (std::string &name, const cloth::ResolvedType &type) {
@@ -425,6 +448,10 @@ namespace backend::detail {
 					}
 					exports.push_back(std::move(signature));
 				}
+			}
+			for (const auto &[symbol, value] : program.constants) {
+				if (program.declarations.at(symbol).file == file)
+					if (auto signature = constantSignature(*symbol, value, program)) exports.push_back(std::move(*signature));
 			}
 			std::ranges::sort(exports);
 			std::string line = name + '\t';

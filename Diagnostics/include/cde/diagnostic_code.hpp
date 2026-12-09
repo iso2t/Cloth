@@ -205,6 +205,8 @@ namespace cde {
 		PointerLifetime                  = 3147,
 		InvalidHeapOwnership             = 3148,
 		ShiftCountOutOfRange             = 3149,
+		InvalidConstant                  = 3150,
+		ConstantCycle                    = 3151,
 
 		UnsupportedTarget      = 4000,
 		ToolchainOptions       = 4001,

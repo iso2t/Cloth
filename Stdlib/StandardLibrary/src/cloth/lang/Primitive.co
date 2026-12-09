@@ -77,7 +77,8 @@ pub typedef<intrinsic "primitive.string"> String {
     mt<Self> mapCase(bool upper) {
         char[] scalars = self.toChars();
         for (def i <- 0..scalars::size) {
-            scalars[i] = if (upper) scalars[i].toUpperCase() else scalars[i].toLowerCase();
+            char& scalar = scalars[i];
+            scalar = if (upper) scalar.toUpperCase() else scalar.toLowerCase();
         }
         return encodeChars(scalars);
     }

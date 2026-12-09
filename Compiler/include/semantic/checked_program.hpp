@@ -235,6 +235,7 @@ namespace cloth {
 	};
 
 	using NumericConstant = std::variant<std::monostate, IntegerConstant, double>;
+	using ConstantValue   = std::variant<NumericConstant, std::string>;
 
 	enum class ProviderKind { Type, Format, StorageSize, ArraySize, StringSize, Minimum, Maximum, EnumName, EnumValues, Metadata };
 	enum class MetadataQuery { Element, Rank, Extent, Width, IsArray, HasExtent, IsUnsigned, IsNumeric };
@@ -513,6 +514,7 @@ namespace cloth {
 		// Generated equality bodies have the same lifetime as user-defined operators.
 		std::map<const Symbol *, DerivedStructEquality>     structEqualities;
 		std::unordered_map<const Symbol *, DeclarationInfo> declarations;
+		std::unordered_map<const Symbol *, ConstantValue>   constants;
 		std::map<InstanceKey, GenericInstance>              instances;
 		std::map<ResolvedType, TypeDispatch>                dispatchTables;
 		std::map<ResolvedType, StructLayout>                structLayouts;

@@ -112,6 +112,7 @@ namespace cloth {
 		std::shared_ptr<Declaration> parseTypeDeclaration (bool nested = false);
 		bool                         atKeyword (Keyword keyword, int offset = 0);
 		std::optional<Token>         parseVisibility ();
+		ConstantDeclaration          parseConstant (std::optional<Token> visibility);
 		bool                         at (Operator op, int offset = 0);
 		void                         rejectMethodOutsideType ();
 		BlockBody                    parseBlock ();

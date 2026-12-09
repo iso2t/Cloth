@@ -31,12 +31,10 @@ namespace cloth {
 		Symbol &declare (SymbolScope &scope, SymbolKind kind, const Token &name, const std::optional<Token> &visibility, SymbolDeclaration declaration,
 		                 const PublicBlockOrigin &publicBlock = {}) {
 			std::vector<Symbol> &v_symbols = scope[name.getNameKey()];
-			if (!allowsOverloads(kind)) {
-				const auto it_previous = std::ranges::find(v_symbols, kind, &Symbol::kind);
-				if (it_previous != v_symbols.end()) {
-					throw cde::DeclarationErrors::duplicate(it_previous->name, name);
-				}
-			}
+			const auto           previous  = std::ranges::find_if(v_symbols, [kind] (const Symbol &entry) {
+				return kind == SymbolKind::Constant || entry.kind == SymbolKind::Constant || (entry.kind == kind && !allowsOverloads(kind));
+			});
+			if (previous != v_symbols.end()) throw cde::DeclarationErrors::duplicate(previous->name, name);
 			Symbol &symbol =
 			    v_symbols.emplace_back(kind, visibility || publicBlock ? Visibility::Public : Visibility::Private, name, declaration, SymbolScope{});
 			if (!visibility) symbol.publicBlock = publicBlock;
@@ -45,6 +43,10 @@ namespace cloth {
 
 		void collectCallable (SymbolScope &scope, SymbolKind kind, const CallableSignature &callable, const PublicBlockOrigin &publicBlock = {}) {
 			declare(scope, kind, callable.getName(), callable.visibility, &callable, publicBlock);
+		}
+
+		void collectConstant (SymbolScope &scope, const ConstantDeclaration &constant, const PublicBlockOrigin &publicBlock) {
+			declare(scope, SymbolKind::Constant, constant.name, constant.visibility, &constant, publicBlock);
 		}
 
 		void collectMethod (SymbolScope &scope, const MethodDeclaration &method, const PublicBlockOrigin &publicBlock = {}) {
@@ -87,6 +89,8 @@ namespace cloth {
 					sym_field.classFieldIndex = st_fieldIndex++;
 				} else if (const MethodDeclaration *md_method = std::get_if<MethodDeclaration>(&cm_member.value)) {
 					collectMethod(scope, *md_method, cm_member.publicBlock);
+				} else if (const auto *constant = std::get_if<ConstantDeclaration>(&cm_member.value)) {
+					collectConstant(scope, *constant, cm_member.publicBlock);
 				} else if (const auto *function = std::get_if<FunctionDeclaration>(&cm_member.value)) {
 					collectCallable(scope, SymbolKind::Function, *function, cm_member.publicBlock);
 				} else if (const ConstructorDeclaration *cd_constructor = std::get_if<ConstructorDeclaration>(&cm_member.value)) {
@@ -109,6 +113,8 @@ namespace cloth {
 		for (const DeclarationPtr &dp_declaration : su_source.declarations) {
 			if (const auto *fd_function = dynamic_cast<const FunctionDeclaration *>(dp_declaration.get())) {
 				collectCallable(ss_globals, SymbolKind::Function, *fd_function, fd_function->publicBlock);
+			} else if (const auto *constant = dynamic_cast<const ConstantDeclaration *>(dp_declaration.get())) {
+				collectConstant(ss_globals, *constant, constant->publicBlock);
 			} else if (const TypeDeclarationPtr tdp_type = std::dynamic_pointer_cast<const TypeDeclaration>(dp_declaration)) {
 				collectType(ss_globals, tdp_type);
 			} else {
@@ -136,6 +142,7 @@ namespace cloth {
 				collectMethod(ss_members, md_method, md_method.publicBlock);
 			}
 			for (const FunctionDeclaration &function : sd_struct->functions) collectCallable(ss_members, SymbolKind::Function, function, function.publicBlock);
+			for (const ConstantDeclaration &constant : sd_struct->constants) collectConstant(ss_members, constant, constant.publicBlock);
 		} else if (const auto *intrinsic = dynamic_cast<const IntrinsicTypeDeclaration *>(type.get())) {
 			for (const MethodDeclaration &method : intrinsic->methods) collectMethod(ss_members, method);
 		} else if (const auto *ed_enum = dynamic_cast<const EnumDeclaration *>(type.get())) {

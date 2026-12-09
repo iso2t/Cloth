@@ -237,6 +237,8 @@ namespace cloth::semantic {
 				opt_probe            = bc_probe.field(*field);
 			}
 			const ExpressionInfo &selected = record ? bf_facts.expressions.at(field) : *opt_probe;
+			if (selected.symbol && selected.symbol->kind == SymbolKind::Constant)
+				fail(Code::ImmutableBinding, field->name.getSpan(), "Cannot assign to a constant", &selected.symbol->name);
 			if (!selected.symbol || selected.symbol->kind != SymbolKind::Field ||
 			    std::holds_alternative<const EnumFieldDeclaration *>(selected.symbol->declaration)) {
 				fail(Code::InvalidFieldTarget, field->name.getSpan(), "Enum cases and payload fields are read-only");

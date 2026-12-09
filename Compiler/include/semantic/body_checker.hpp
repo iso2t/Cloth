@@ -292,6 +292,7 @@ namespace cloth::semantic {
 		void                          checkHeapReturn (const Expression &node, const ExpressionInfo &value);
 		void checkReturnContext (const ReturnStatement &statement) const;
 		enum class NameUse { Value, Assignment, Lexical };
+		ExpressionInfo                constant (const Symbol &symbol, const Token &use);
 		ExpressionInfo              name (const Token &token, NameUse use = NameUse::Value);
 		Candidate                     lexicalFunction (const Symbol &function) const;
 		ExpressionInfo                functionValue (const Token &name, const Candidate &function, std::size_t count);

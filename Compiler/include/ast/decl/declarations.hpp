@@ -32,6 +32,21 @@ namespace cloth {
 
 	using DeclarationPtr = std::shared_ptr<const Declaration>;
 
+	struct ConstantDeclaration : Declaration {
+		TypeReference        type;
+		Token                name;
+		ExpressionPtr        initializer;
+		std::optional<Token> visibility;
+
+		ConstantDeclaration (TypeReference type, const Token &name, ExpressionPtr initializer, std::optional<Token> visibility, TokenSpan span) :
+		    Declaration(std::move(span)),
+		    type(std::move(type)),
+		    name(name),
+		    initializer(std::move(initializer)),
+		    visibility(std::move(visibility)) {
+		}
+	};
+
 	struct TypeDeclaration;
 	using TypeDeclarationPtr = std::shared_ptr<const TypeDeclaration>;
 

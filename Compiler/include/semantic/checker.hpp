@@ -38,7 +38,8 @@ namespace cloth::semantic {
 	NumericConstant              numericLimit (const ResolvedType &type, TargetLayout layout, bool maximum);
 	NumericConstant              numericStep (const NumericConstant &value, const ResolvedType &type, Operator op, TargetLayout layout);
 	int                          compareIntegers (const IntegerConstant &left, const IntegerConstant &right);
-	void                         checkNumeric (const Expression &node, ExpressionInfo &result, const ExpressionFacts &facts, TargetLayout layout);
+	void          checkNumeric (const Expression &node, ExpressionInfo &result, const ExpressionFacts &facts, TargetLayout layout, bool required = false);
+	ConstantValue evaluateConstant (const Expression &node, CheckedProgram &program);
 	void                         requireFinite (const Expression &operand, const ExpressionFacts &facts, cde::DiagnosticCode code);
 	void                         requirePresentOperand (const ResolvedType &type, const TokenSpan &use);
 	std::optional<ArrayMutation> arrayMutationNamed (std::string_view name);
