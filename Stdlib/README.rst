@@ -7,7 +7,8 @@ The standard library's `build.k <build.k>`_ declares the
 `StandardLibrary module <StandardLibrary/module.k>`_. Its source root is
 ``StandardLibrary/src/``. Import the components each file uses. For example,
 ``using std::math;`` makes ``std::sqrt`` and ``std::PI`` available.
-Add ``using namespace std;`` to use the imported names directly.
+Add ``using namespace std;`` to use the imported names directly. See
+`Namespaces and imports <../Documentation/language/source/Namespaces.rst#standard-library-components>`_.
 
 .. code-block:: text
 
@@ -27,7 +28,7 @@ The import path selects the file, and the namespace gives callers the names
 
 The shipped components are ``collections``, ``console``, ``files``, ``hash``, ``math``, ``memory``,
 ``numeric``, ``paths``, ``primitive``, and ``strings``.
-To select individual names, write ``using std::math: PI, sqrt;``.
+To select just ``std::PI`` and ``std::sqrt``, write ``using std::math: PI, sqrt;``.
 See the `runnable namespace example
 <../Tests/Compiler/Driver/Inputs/stdlib-namespace.co>`_.
 

@@ -277,7 +277,18 @@ namespace cloth::semantic {
 		const GenericInstance                *enqueue (InstanceKey key, const TokenSpan &where, bool symbolic);
 		std::vector<Names>                    v_names;
 		std::vector<Names>                          v_reexports;
-		std::map<std::size_t, Names>                m_standardNames;
+		struct NamespaceImport;
+		using NamespaceImports = std::map<std::string, NamespaceImport>;
+
+		struct NamespaceImport {
+			const Token     &name;
+			Names            members{};
+			NamespaceImports children{};
+		};
+
+		std::map<std::size_t, NamespaceImports>     m_namespaceImports;
+		std::map<const Symbol *, const Names *>     m_localNamespaceImports;
+		void                                        installNamespaceImports (std::size_t file, Names &scope, NamespaceImports &imports);
 		[[nodiscard]] bool                          inStandardNamespace (const DeclarationInfo &info) const;
 		[[nodiscard]] QualifiedScope                namespaceScope (const Symbol &space, std::size_t file) const;
 		[[nodiscard]] std::optional<QualifiedScope> declaredNamespace (const Candidates &symbols, std::size_t file) const;

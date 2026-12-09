@@ -26,10 +26,12 @@ The compiler follows ``using`` imports from the entry file. The entry and
 all imported modules use the same grammar.
 Terminate each import and simple statement with ``;``. See `Source files
 and literals <../language/source/Source.rst#names-and-statement-boundaries>`_
-for statement boundaries and `Names and visibility
-<../language/source/Visibility.rst>`_ for import selection.
+for statement boundaries and `Namespaces and imports
+<../language/source/Namespaces.rst>`_ for import selection.
 
-Imports search the entry directory first, then the standard library.
+Ordinary file imports search the entry directory first, then the standard
+library. Component imports such as ``using std::math;`` search the selected
+standard library root.
 By default, Cloth finds the library in ``lib/cloth/stdlib`` relative to
 the compiler executable. Use ``--stdlib PATH`` to select the directory
 containing ``std/console.co`` and ``std/collections.co``, such as

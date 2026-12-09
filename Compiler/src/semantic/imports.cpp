@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -86,6 +87,7 @@ namespace cloth::semantic {
 
 		using ModuleDirectory   = std::map<std::string, std::vector<fs::path>>;
 		using ModuleDirectories = std::map<fs::path, ModuleDirectory>;
+		const SymbolScope noDeclarations;
 
 		std::optional<std::string> moduleFileKey (const fs::path &path) {
 			// A directory can also contain native filenames that cannot appear in Cloth source.
@@ -174,14 +176,27 @@ namespace cloth::semantic {
 			return symbols;
 		}
 
-		bool bindModule (Names &scope, QualifiedScope module) {
-			const Token &name            = *module.qualifier;
-			const auto [entry, inserted] = scope.try_emplace(name.getNameKey(), FileNameBinding{ .symbols = {}, .module = module });
-			const auto &slot             = entry->second;
-			if (!inserted && (!slot.module || slot.module->exports != module.exports || slot.module->reexports != module.reexports))
-				fail(Code::ImportNameConflict, name.getSpan(), "Conflicting import of '" + name.getLexeme() + "'",
+		bool bindName (Names &scope, const Token &name, FileNameBinding binding, const Token &use) {
+			const auto [entry, inserted] = scope.try_emplace(name.getNameKey(), std::move(binding));
+			if (inserted) return true;
+			auto &slot = entry->second;
+			if (slot.symbols != binding.symbols ||
+			    (slot.module && binding.module && (slot.module->exports != binding.module->exports || slot.module->reexports != binding.module->reexports)))
+				fail(Code::ImportNameConflict, use.getSpan(), "Conflicting import of '" + name.getLexeme() + "'",
 				     slot.module ? slot.module->qualifier : &slot.symbols.front()->name);
-			return inserted;
+			if (slot.module || !binding.module) return false;
+			slot.module = binding.module;
+			return true;
+		}
+
+		bool bindModule (Names &scope, QualifiedScope module) {
+			return bindName(scope, *module.qualifier, { .symbols = {}, .module = module }, *module.qualifier);
+		}
+
+		bool bindSymbols (Names &scope, Candidates symbols, const Token *selected, const Token &use) {
+			if (symbols.empty()) return false;
+			const Token &name = selected ? *selected : symbols.front()->name;
+			return bindName(scope, name, { .symbols = std::move(symbols) }, use);
 		}
 
 		bool bindImport (Names &scope, QualifiedScope module, const ImportDeclaration &declaration, bool deferMissing = false) {
@@ -193,35 +208,24 @@ namespace cloth::semantic {
 				}
 				module = *child;
 			}
-			if (!declaration.selection && declaration.kind == ImportKind::Module) return bindModule(scope, module);
-			bool       changed  = false;
-			const auto bindName = [&] (Candidates symbols, const Token *selected) {
-				if (symbols.empty()) return;
-				const Token &name            = selected ? *selected : symbols.front()->name;
-				const Token &use             = selected ? *selected : declaration.keyword;
-				const auto [entry, inserted] = scope.try_emplace(name.getNameKey());
-				auto &slot                   = entry->second;
-				if (!inserted && (slot.module || slot.symbols != symbols))
-					fail(Code::ImportNameConflict, use.getSpan(), "Conflicting import of '" + name.getLexeme() + "'",
-					     slot.module ? slot.module->qualifier : &slot.symbols.front()->name);
-				if (inserted) {
-					slot.symbols = std::move(symbols);
-					changed      = true;
-				}
-			};
+			if (declaration.kind == ImportKind::Module && declaration.path.namespaces.empty() && !declaration.selection) return bindModule(scope, module);
+			bool changed = false;
 			if (const auto *names = declaration.selection ? std::get_if<ImportSelection::Names>(&declaration.selection->value) : nullptr) {
 				for (const Token &t_name : names->names) {
 					if (deferMissing && module.find(t_name.getNameKey()).empty()) continue;
-					bindName(module.members(t_name), &t_name);
+					changed |= bindSymbols(scope, module.members(t_name), &t_name, t_name);
 				}
 			} else {
-				for (const auto &[name, group] : *module.exports) bindName(visibleSymbols(module.find(name), module.includePrivate), nullptr);
+				for (const auto &[name, group] : *module.exports)
+					changed |= bindSymbols(scope, visibleSymbols(module.find(name), module.includePrivate), nullptr, declaration.keyword);
 				if (module.reexports)
-					for (const auto &[name, binding] : *module.reexports) bindName(binding.symbols, nullptr);
+					for (const auto &[name, binding] : *module.reexports) {
+						const Token &member = binding.module ? *binding.module->qualifier : binding.symbols.front()->name;
+						changed |= bindName(scope, member, binding, declaration.keyword);
+					}
 			}
 			return changed;
 		}
-
 	}
 
 	Candidates QualifiedScope::find (const std::string &key) const {
@@ -257,19 +261,22 @@ namespace cloth::semantic {
 	}
 
 	std::optional<QualifiedScope> QualifiedScope::nested (const Token &name) const {
+		if (reexports) {
+			const auto child = reexports->find(name.getNameKey());
+			if (child != reexports->end() && child->second.module) return child->second.module;
+		}
 		const auto symbols = find(name.getNameKey());
 		if (symbols.empty() || symbols.front()->kind != SymbolKind::Namespace) return {};
 		const Symbol &space = *symbols.front();
-		// Importing a namespace into a local std block only grants access to its public members.
-		return QualifiedScope{ .qualifier = &space.name, .exports = &space.members,
-		                       .includePrivate = includePrivate && exports->contains(name.getNameKey()) };
+		// Private access descends through this file's declarations.
+		return QualifiedScope{ .qualifier = &space.name, .exports = &space.members, .includePrivate = includePrivate && exports->contains(name.getNameKey()) };
 	}
 
 	QualifiedScope Analyzer::namespaceScope (const Symbol &space, std::size_t file) const {
-		const bool local = declarations.at(&space).file == file;
+		const bool   local   = declarations.at(&space).file == file;
 		const Names *imports = nullptr;
-		if (local && &space == program.units[file]->findNamespace("std")) {
-			if (const auto it = m_standardNames.find(file); it != m_standardNames.end()) imports = &it->second;
+		if (local) {
+			if (const auto it = m_localNamespaceImports.find(&space); it != m_localNamespaceImports.end()) imports = it->second;
 		}
 		return { .qualifier = &space.name, .exports = &space.members, .includePrivate = local, .reexports = imports };
 	}
@@ -284,15 +291,43 @@ namespace cloth::semantic {
 		const auto                   &info = declarations.at(&context);
 		const std::string            &name = path.front().getNameKey();
 		std::optional<QualifiedScope> scope;
-		const Candidates              roots = lookupFile(context, name);
-		if (!roots.empty()) {
-			scope = declaredNamespace(roots, info.file);
-		} else {
-			const Names &names = v_names[info.file];
-			if (const auto it = names.find(name); it != names.end()) scope = it->second.module;
+		for (const Symbol *space = info.enclosingNamespace; space; space = declarations.at(space).enclosingNamespace) {
+			const QualifiedScope lexical = namespaceScope(*space, info.file);
+			scope                        = lexical.nested(path.front());
+			if (scope) break;
+			if (!lexical.find(name).empty()) return {};
+		}
+		if (!scope) {
+			const auto binding = v_names[info.file].find(name);
+			if (binding == v_names[info.file].end()) return {};
+			scope = binding->second.module;
+			if (!scope) scope = declaredNamespace(binding->second.symbols, info.file);
 		}
 		for (std::size_t i = 1; scope && i < path.size(); ++i) scope = scope->nested(path[i]);
 		return scope;
+	}
+
+	void Analyzer::installNamespaceImports (const std::size_t file, Names &scope, NamespaceImports &imports) {
+		for (auto &[name, imported] : imports) {
+			QualifiedScope view{ .qualifier = &imported.name, .exports = &noDeclarations, .reexports = &imported.members };
+			const auto     binding = scope.find(name);
+			if (binding != scope.end() && !binding->second.symbols.empty() && binding->second.symbols.front()->kind == SymbolKind::Namespace) {
+				const Symbol        &space    = *binding->second.symbols.front();
+				const QualifiedScope declared = namespaceScope(space, file);
+				if (declared.includePrivate) {
+					view.exports                    = declared.exports;
+					view.includePrivate             = true;
+					m_localNamespaceImports[&space] = &imported.members;
+				}
+				// A namespace already visible in full keeps its members and checks imported names for conflicts.
+				for (const auto &[member, group] : space.members)
+					bindSymbols(imported.members, visibleSymbols(declared.find(member), declared.includePrivate), nullptr, imported.name);
+				binding->second.module = view;
+			} else {
+				bindModule(scope, view);
+			}
+			installNamespaceImports(file, imported.members, imported.children);
+		}
 	}
 
 	void Analyzer::loadImports (const NativeModules &modules) {
@@ -451,7 +486,6 @@ namespace cloth::semantic {
 			QualifiedScope           source;
 		};
 
-		static const SymbolScope noDeclarations;
 		std::vector<PendingImport> imports;
 		std::vector<PendingImport> publicImports;
 		for (std::size_t file = 0; file < v_edges.size(); ++file) {
@@ -476,24 +510,33 @@ namespace cloth::semantic {
 			for (const auto &entry : publicImports)
 				if (bindImport(v_reexports[entry.file], entry.source, *entry.declaration, true)) changed = true;
 		} while (changed);
+		// A public selection also publishes a file-level name, even when used through a namespace locally.
+		for (std::size_t file = 0; file < v_reexports.size(); ++file) {
+			for (const auto &[name, published] : v_reexports[file]) {
+				const auto local = v_names[file].find(name);
+				if (local != v_names[file].end() && local->second.symbols != published.symbols) {
+					const Token &original = local->second.symbols.front()->name;
+					fail(Code::ImportNameConflict, original.getSpan(), "Conflicting import of '" + original.getLexeme() + "'",
+					     &published.symbols.front()->name);
+				}
+			}
+		}
 		for (const auto &entry : imports) {
 			const ImportDeclaration &declaration = *entry.declaration;
-			if (declaration.kind == ImportKind::StandardComponent) {
-				auto [members, first] = m_standardNames.try_emplace(entry.file);
-				if (first) {
-					if (const auto *local = program.units[entry.file]->findNamespace("std")) {
-						// Seed the file's view with its own declarations so imports check for collisions.
-						for (const auto &[name, group] : local->members)
-							for (const Symbol &symbol : group) members->second[name].symbols.push_back(&symbol);
-					} else {
-						bindModule(v_names[entry.file], { .qualifier = &declaration.path.components.front(), .exports = &noDeclarations, .reexports = &members->second });
-					}
+			Names                   *destination = &v_names[entry.file];
+			std::span<const Token>   path        = declaration.path.namespaces;
+			if (declaration.kind == ImportKind::StandardComponent) path = std::span(declaration.path.components).first(1);
+			if (!path.empty()) {
+				NamespaceImports *level = &m_namespaceImports[entry.file];
+				for (const Token &part : path) {
+					auto &space = level->try_emplace(part.getNameKey(), part).first->second;
+					destination = &space.members;
+					level       = &space.children;
 				}
-				bindImport(members->second, entry.source, declaration);
-				if (!declaration.selection) continue;
 			}
-			bindImport(v_names[entry.file], entry.source, declaration);
+			bindImport(*destination, entry.source, declaration);
 		}
+		for (auto &[file, namespaces] : m_namespaceImports) installNamespaceImports(file, v_names[file], namespaces);
 		// Opening an existing scope changes name lookup without adding an edge to the source graph.
 		for (const auto &[file, opening] : namespaceOpenings) {
 			Names                        &names   = v_names[file];
@@ -513,10 +556,13 @@ namespace cloth::semantic {
 		}
 		if (preludeFile) {
 			// Install defaults after explicit imports have resolved, including their ordinary conflicts.
+			const auto imports = m_namespaceImports.find(*preludeFile);
 			for (const auto &[name, binding] : v_names[*preludeFile]) {
 				// Each file assembles std from its own block and component imports.
-				if (name == "std" && (m_standardNames.contains(*preludeFile) || program.units[*preludeFile]->findNamespace("std"))) continue;
-				FileNameBinding shared{ .symbols = {}, .fromPrelude = true, .module = binding.module };
+				if (name == "std" &&
+				    ((imports != m_namespaceImports.end() && imports->second.contains(name)) || program.units[*preludeFile]->findNamespace(name)))
+					continue;
+				FileNameBinding shared{ .symbols = {}, .fromPrelude = true, .module = binding.symbols.empty() ? binding.module : std::nullopt };
 				for (const Symbol *symbol : binding.symbols)
 					if (symbol->visibility == Visibility::Public) shared.symbols.push_back(symbol);
 				if (shared.symbols.empty() && !shared.module) continue;

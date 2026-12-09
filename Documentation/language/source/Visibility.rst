@@ -15,11 +15,18 @@ By default, top-level declarations are private to their file and members
 are private to their declaring type, even when the type is public.
 Use ``pub`` on an individual declaration or a group of declarations.
 
-A ``using`` declaration imports public names from another file. The dotted
-module path selects a ``.co`` or ``.clib`` file. The compiler searches the
-entry file's directory first, then the configured standard library.
 Inside a function or method, parameters and local bindings take precedence
 over members and file-level names.
+
+.. _namespace-blocks:
+.. _importing-a-module:
+.. _importing-from-a-namespace:
+.. _public-imports:
+.. _standard-library-components:
+.. _standard-library-prelude:
+
+For namespace blocks, imports across files, and the standard library
+prelude, see `Namespaces and imports <Namespaces.rst>`_.
 
 File and type constants
 -----------------------
@@ -88,127 +95,6 @@ Each child takes its usual terminator. The block ends at its closing
 brace. Empty and nested public blocks are valid, and a child can also
 carry its own ``pub``. Put every ``using`` import before the first
 file-level declaration or public block, including an empty block.
-
-Importing a module
-------------------
-
-Put imports before declarations. Write ``using Tools;`` to bind the module
-name and qualify its public functions, constants, and types with ``::``.
-For a dotted path such as ``using geometry.points;``, the last component
-is the qualifier, as in ``points::Point``. Two different modules need
-distinct qualifiers in the same file. Inside an expression, a local
-binding with the same name takes precedence for provider and state-method
-access.
-
-To use names directly, select them after the colon or use ``*`` for all
-public declarations. Both forms can appear in the same file.
-
-.. code-block:: text
-
-   using samples.Tools;
-   using std::math;
-
-   fn<int> increment(int x) = Tools::add(x);
-   fn<float<64>> root() = std::sqrt(9.0);
-
-The `qualified import example
-<../../../Tests/Compiler/Driver/Inputs/qualified-imports/main.co>`_
-calls two modules that both export ``sqrt``.
-
-The module ``samples.Tools`` maps to ``samples/Tools.co``.
-If both ``.co`` and ``.clib`` match the same
-module in the selected directory, the import is ambiguous. Listing a name
-twice in one import reports ``C2010``. An ordinary ``using`` makes its
-selection available within the importing file. Modules loaded from the
-selected standard library resolve their own imports from that library.
-A project's own ``math.co`` can therefore supply ``math::sqrt`` while
-``std::sqrt`` still comes from the shipped math module.
-
-Standard library components
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Write ``using std::math;`` in the file header to call ``std::sqrt(9.0)``.
-The compiler resolves ``std/math.co`` under the selected standard library
-root and makes the public members of its ``namespace std`` block available
-to the caller. For example, the `math component
-<../../../Stdlib/StandardLibrary/src/std/math.co>`_ declares ``std::PI`` this way.
-
-.. code-block:: text
-
-   namespace std {
-       pub const float<64> PI = 3.141592653589793;
-   }
-
-A component can import another component in its header and use those names
-inside its own ``std`` block. Callers import each component they use.
-For example, calling ``std::println`` also requires
-``using std::console;``. The `library guide <../../../Stdlib/README.rst>`_
-lists the available components.
-
-Add ``using namespace std;`` to call ``sqrt(9.0)`` or ``println(3)``
-directly. This directive opens the components imported by the same file.
-It also works for a visible user namespace, as in
-``using namespace geometry::points;``. Two different declarations that
-would acquire the same file-level name report ``C3104``. A selected import
-such as ``using std::math: sqrt;`` makes just ``sqrt`` available both
-directly and through ``std``.
-
-Public imports
-~~~~~~~~~~~~~~
-
-Write ``pub using std::math: PI, sqrt;`` in a file header to make those names
-available to that file's importers. ``pub using std::collections: *;`` exports
-every public name from the module. Both forms refer to the original
-declarations, so type identity, overloads, and parameter defaults carry
-through. To select from a namespace in another file, qualify the module
-name as in ``pub using Geometry::std::math: square;``.
-
-Namespace blocks
-----------------
-
-Group declarations in a named scope with ``namespace``. Use ``::`` between
-path components and before the declaration you want to use.
-
-.. code-block:: text
-
-   namespace std::math {
-       pub fn<int> square(int value) = value * value;
-   }
-
-   pub fn<int> main() = std::math::square(6);
-
-This program returns 36. The same file can reopen ``std::math`` to add
-declarations or overloads. Writing ``namespace std { namespace math { ... } }``
-opens the same scope. Inside a block, an unqualified name resolves in the
-innermost namespace first, followed by its enclosing namespaces and the file.
-
-Namespace members follow file visibility rules. Code in the same file
-can use private members. Mark a member ``pub`` to expose it to importers.
-If ``Geometry.co`` defines the namespace above, ``using Geometry: std;``
-lets another file call ``std::math::square(6)``. With ``using Geometry;``,
-the call is ``Geometry::std::math::square(6)``. Each module owns its own
-namespace declarations. See the `Geometry module
-<../../../Tests/Compiler/Driver/Inputs/namespace-blocks/Geometry.co>`_ and
-its `caller <../../../Tests/Compiler/Driver/Inputs/namespace-blocks/main.co>`_.
-
-A leading ``::`` in a header import selects a namespace declared in the
-same file. Adding ``pub using ::std::math: square;`` to the header of
-``Geometry.co`` also makes ``Geometry::square(6)`` available to its callers.
-
-Standard library prelude
-------------------------
-
-When a build selects a standard library, ``std/prelude.co`` supplies
-default names to every source file. Its header imports select public names
-from other modules. Public declarations in the prelude itself are also visible.
-Local declarations and explicit imports take precedence over prelude names.
-With a library that omits the prelude, a file can still select names with
-ordinary ``using`` imports.
-
-The shipped prelude selects ``Number`` and ``Constrained`` from ``std::numeric``,
-so a bound such as ``T: Number`` works throughout the program. Import
-``std::console`` in each file that calls ``std::println``.
-See the `prelude declaration <../../../Stdlib/StandardLibrary/src/std/prelude.co>`_.
 
 Member visibility
 -----------------

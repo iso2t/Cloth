@@ -110,6 +110,7 @@ fn<string> format(char c) = c::str;
 		TEST (BuiltinCalls, ConsoleCallsBindLibraryOverloadsAndLocalFunctionsStillTakePrecedence) {
 			const CheckedProgram program = checkPrimitiveSource(R"(
 using std::console: ConsoleStream, println, input;
+using namespace std;
 fn<int> print(int n) = n;
 fn<int> local() = print(n = 3);
 fn show(char? value) = println(value);

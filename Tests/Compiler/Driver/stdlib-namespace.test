@@ -12,8 +12,12 @@
 # RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 12 "%t.exe"
 
-# RUN: echo 'using std::math: sqrt; fn<float<64>> root() = sqrt(9.0);' > "%t.co"
+# RUN: echo 'using std::math: sqrt; fn<float<64>> root() = std::sqrt(9.0);' > "%t.co"
 # RUN: %cloth --stdlib "%stdlib" --src "%t.co"
+# RUN: echo 'using std::math: sqrt; fn<float<64>> root() = sqrt(9.0);' > "%t.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%stdlib" --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=BARE --input-file "%t.err"
+# BARE: [C3020] Error: Unknown name 'sqrt'
 # RUN: echo 'using std::console; fn f() = std::writeText("private");' > "%t.co"
 # RUN: %expect_exit 1 %cloth --stdlib "%stdlib" --src "%t.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=HIDDEN --input-file "%t.err"

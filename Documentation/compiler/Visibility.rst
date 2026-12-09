@@ -3,5 +3,7 @@
 Names and visibility
 ====================
 
-For identifier spelling, imports, and access rules, see `Names and
-visibility <../language/source/Visibility.rst>`_ in the language reference.
+For identifier spelling and access rules, see `Names and visibility
+<../language/source/Visibility.rst>`_. For module paths, qualified names,
+and opening namespaces, see `Namespaces and imports
+<../language/source/Namespaces.rst>`_.

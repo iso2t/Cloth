@@ -1,8 +1,9 @@
 using std::console;
 using std::math;
 
-using namespace std;
+using math.math::program: add;
 
 pub fn main() {
-    println(abs(-pow(12, 6)));
+    std::println(std::abs(-std::pow(12, 6)));
+    std::println(program::add(1, 3));
 }

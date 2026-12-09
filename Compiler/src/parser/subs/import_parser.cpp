@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/language/source/Visibility.rst
+// See Documentation/language/source/Namespaces.rst
 
 #include <format>
 #include <optional>
@@ -39,7 +39,7 @@ namespace cloth {
 			path.namespaces.push_back(p_parser.expect(TokenType::Identifier, "a namespace name after '::'"));
 		}
 		std::optional<ImportSelection> selection;
-		if (!opensNamespace && (visibility || !path.namespaces.empty() || at(OColon))) {
+		if (!opensNamespace && (visibility || at(OColon))) {
 			const Token colon = p_parser.expect(OColon);
 			selection         = at(OMul) ? ImportSelection{ colon, ImportSelection::Wildcard{ p_parser.advance() } } : ImportSelection{ colon, names() };
 		}

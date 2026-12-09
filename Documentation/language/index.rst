@@ -13,7 +13,8 @@ Source files and functions
 --------------------------
 
 * `Source files, comments, and literals <source/Source.rst>`_
-* `Names, imports, and visibility <source/Visibility.rst>`_
+* `Namespaces and imports <source/Namespaces.rst>`_
+* `Names and visibility <source/Visibility.rst>`_
 * `Function calls, arguments, and return values <expressions/Calls.rst>`_
 
 Types

@@ -26,3 +26,8 @@
 # RUN: echo 'pub using Facade::own::api: Item;' > "%t.dir/Types.co"
 # RUN: echo 'using Types: Item; using Right: read; fn<int> f(Item x) = read(x);' > "%t.dir/main.co"
 # RUN: %cloth --src "%t.dir/main.co"
+
+# Publishing a selected namespace member checks conflicts with the file's own exports.
+# RUN: echo 'pub using Facade::own::api: Item; pub typedef<struct> Item {}' > "%t.dir/Types.co"
+# RUN: %expect_exit 1 %cloth --src "%t.dir/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CONFLICT --input-file "%t.err"

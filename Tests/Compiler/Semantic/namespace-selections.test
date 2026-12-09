@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: mkdir -p "%t/math"
+# RUN: echo 'namespace program { pub fn<int> add(int x, int y) = x + y; pub fn<int> add(int x) = x; pub fn<int> sub(int x, int y) = x - y; fn secret() {} }' > "%t/math/math.co"
+# DEFINE: %{check} = %cloth --src "%t/main.co"
+
+# A dotted source path and a named selection keep the namespace and overload set.
+# RUN: echo 'using math.math::program: add; pub fn<int> main() = program::add(program::add(1), 3);' > "%t/main.co"
+# RUN: %{check} --kind executable --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 4 "%t.exe"
+# RUN: echo 'using math.math::program: add; fn f() = add(1, 3);' > "%t/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=BARE --input-file "%t.err"
+# BARE: [C3020] Error: Unknown name 'add'
+# RUN: echo 'using math.math::program: add; fn f() = program::sub(3, 1);' > "%t/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=FILTER --input-file "%t.err"
+# FILTER: [C3102] Error: Unknown imported name 'sub'
+
+# An opening sees the union of this file's selections, in either header order.
+# RUN: echo 'using namespace program; using math.math::program: add; using math.math::program: sub, add; fn<int> f() = sub(program::add(1), add(1, 3));' > "%t/main.co"
+# RUN: %{check}
+# RUN: echo 'using math.math::program: add; using namespace program; fn f() = sub(3, 1);' > "%t/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=OPEN --input-file "%t.err"
+# OPEN: [C3020] Error: Unknown name 'sub'
+
+# Omitting the selection and writing a wildcard both qualify all public members.
+# RUN: echo 'using math.math::program; fn<int> f() = program::sub(program::add(1, 3), 1);' > "%t/main.co"
+# RUN: %{check}
+# RUN: echo 'using math.math::program: *; fn<int> f() = program::sub(program::add(1, 3), 1);' > "%t/main.co"
+# RUN: %{check}
+# RUN: echo 'using math.math::program: *; fn f() = add(1);' > "%t/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=BARE --input-file "%t.err"
+# RUN: echo 'using math.math::program: secret;' > "%t/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PRIVATE --input-file "%t.err"
+# PRIVATE: [C3103] Error: 'secret' is private
+
+# Nested selections preserve their full namespace path, including inside a local block.
+# RUN: echo 'namespace outer::inner { pub typedef<struct> Value { pub int n; } pub const int N = 4; pub const int OTHER = 5; const int EXTRA = 0; }' > "%t/Types.co"
+# RUN: echo 'using Types::outer::inner: Value, N; using namespace outer::inner; fn<outer::inner::Value> f() = {N + outer::inner::N};' > "%t/main.co"
+# RUN: %{check}
+# RUN: echo 'using Types::outer::inner: N; namespace outer { pub fn<int> f() = inner::N; } fn<int> g() = outer::inner::N;' > "%t/main.co"
+# RUN: %{check}
+# RUN: echo 'using Types::outer::inner: N; using namespace outer; fn<int> f() = inner::OTHER;' > "%t/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=NESTED --input-file "%t.err"
+# NESTED: [C3102] Error: Unknown imported name 'OTHER'
+
+# Opening a parent preserves the child's full declaration and any additional selected members.
+# RUN: echo 'namespace outer::inner { pub const int EXTRA = 7; }' > "%t/Extra.co"
+# RUN: echo 'using Extra::outer::inner: EXTRA; using Types::outer; using namespace outer; fn<int> f() = inner::N + inner::EXTRA + outer::inner::EXTRA;' > "%t/main.co"
+# RUN: %{check}
+
+# Selections in a dependency stay in that file. A local function can use the same name.
+# RUN: echo 'using math.math::program: sub; pub fn<int> difference() = program::sub(3, 1);' > "%t/Helper.co"
+# RUN: echo 'using Helper; using math.math::program: add; fn<int> add() = 1; fn<int> f() = program::add(add(), Helper::difference());' > "%t/main.co"
+# RUN: %{check}
+# RUN: echo 'using Helper; using math.math::program: add; fn f() = program::sub(3, 1);' > "%t/main.co"
+# RUN: %expect_exit 1 %{check} 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=FILTER --input-file "%t.err"

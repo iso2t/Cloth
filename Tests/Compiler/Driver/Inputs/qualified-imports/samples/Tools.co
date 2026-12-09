@@ -6,7 +6,7 @@ pub const int LIMIT = 7;
 pub fn<float<64>> sqrt(float<64> value) = value;
 pub fn<int> add(int value, int step ?: 1) = value + step;
 fn<int> add(bool value) = 0;
-fn<float<64>> fullTurn() = TAU;
+fn<float<64>> fullTurn() = std::TAU;
 
 pub typedef<struct> Box<T> { pub T value; }
 

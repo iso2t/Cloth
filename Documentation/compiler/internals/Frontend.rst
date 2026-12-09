@@ -31,7 +31,7 @@ and resolve its generated imports independently. After resolving each
 file's declarations and explicit imports, the checker adds each public
 name from the selected library's ``std/prelude.co`` wherever the
 file has no binding for it. See the
-`prelude lookup rules <../../language/source/Visibility.rst#standard-library-prelude>`_.
+`prelude lookup rules <../../language/source/Namespaces.rst#standard-library-prelude>`_.
 Resolving signatures across these scopes before checking bodies
 allows a call to a later declaration and mutually recursive functions.
 See `symbol collection <../../../Compiler/src/semantic/symbol_table.cpp>`_
