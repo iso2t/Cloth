@@ -297,7 +297,8 @@ namespace cloth::semantic {
 			WriteEffects parameterWrites;
 			if (canAliasArgument) {
 				for (std::size_t i = 0; i < info.parameters.size(); ++i)
-					collectArgumentWrites(parameterWrites, info.parameters[i], signature->parameters[i].isMutable(), {});
+					// Call still required, ignoring result | Im too lazy to rewrite this for the compiler to not bitch about it
+					std::ignore = collectArgumentWrites(parameterWrites, info.parameters[i], signature->parameters[i].isMutable(), {});
 			}
 			for (std::size_t i = 0; i < signature->parameters.size(); ++i) {
 				const ParameterDeclaration &param = signature->parameters[i];
