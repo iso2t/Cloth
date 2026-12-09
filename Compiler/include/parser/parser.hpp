@@ -113,6 +113,7 @@ namespace cloth {
 		bool                         atKeyword (Keyword keyword, int offset = 0);
 		std::optional<Token>         parseVisibility ();
 		ConstantDeclaration          parseConstant (std::optional<Token> visibility);
+		std::vector<DeclarationPtr>  parseFileItems (bool braced);
 		bool                         at (Operator op, int offset = 0);
 		void                         rejectMethodOutsideType ();
 		BlockBody                    parseBlock ();

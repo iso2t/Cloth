@@ -6,7 +6,8 @@
 // RUN: %cc "%t.o" %runtime -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
 
-using Collections : Map, MapEntry;
+using std::collections;
+using namespace std;
 
 typedef<struct> Key {
     pub int id, pub int tag;

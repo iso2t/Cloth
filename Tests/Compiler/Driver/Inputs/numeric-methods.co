@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Console : println;
+using std::console;
+using namespace std;
 
 fn<float<16>> half(float<16> value) = value.abs();
 fn<float<64>> clamp(float<64> value, float<64> low, float<64> high) = value.clamp(low, high);

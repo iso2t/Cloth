@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Console : println;
+using std::console;
+using namespace std;
 
 typedef<struct> Row { pub int<12>[2] cells, pub int stamp; }
 typedef<struct> Batch { pub Row[2] rows; }

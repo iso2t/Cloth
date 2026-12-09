@@ -189,16 +189,17 @@ namespace cloth {
 		}
 
 		ExpressionPtr ep_right = parseUnary(stopAtRange, allowWhileTrailer);
-		if (std::shared_ptr<const FieldAccessExpression> fap_candidate = std::dynamic_pointer_cast<const FieldAccessExpression>(ep_right)) {
+		if (dynamic_cast<const FieldAccessExpression *>(ep_right.get()) || dynamic_cast<const ProviderAccessExpression *>(ep_right.get())) {
 			const TokenSpan ts_target = t_target.getSpan();
 			// The parser and AST copy tokens. Match the source occurrence of the root.
-			const std::optional<Token> opt_path = typeNameCandidate(*fap_candidate, [&t_target, ts_target] (const Token &root) -> bool {
+			auto opt_path = typeNameCandidate(*ep_right, [&t_target, ts_target] (const Token &name, const std::vector<Token> &path) -> bool {
+				const Token    &root    = path.empty() ? name : path.front();
 				const TokenSpan ts_root = root.getSpan();
 				return root.getType() == t_target.getType() && root.getNameKey() == t_target.getNameKey() && ts_root.startLine == ts_target.startLine &&
 				       ts_root.startCol == ts_target.startCol && ts_root.endLine == ts_target.endLine && ts_root.endCol == ts_target.endCol;
 			});
 			if (opt_path) {
-				return std::make_shared<TypeCheckExpression>(std::move(operand), op, TypeReference(*opt_path), std::move(fap_candidate));
+				return std::make_shared<TypeCheckExpression>(std::move(operand), op, std::move(*opt_path), std::move(ep_right));
 			}
 		}
 		return std::make_shared<BinaryExpression>(std::move(operand), op, std::move(ep_right));
@@ -298,14 +299,14 @@ namespace cloth {
 			return std::make_shared<ClassDeletionExpression>(std::move(receiver), p_parser.advance());
 		}
 		const bool                      b_genericCall     = p_parser.p_typeParser.startsCallTypeArguments();
-		const Token                     t_name            = p_parser.expect(TokenType::Identifier, "a compiler data or state-method name");
+		const Token                     t_name            = p_parser.expect(TokenType::Identifier, "a provider, state method, or imported declaration name");
 		std::optional<TypeArgumentList> opt_typeArguments = b_genericCall ? std::make_optional(p_parser.p_typeParser.arguments()) : std::nullopt;
 		if (!at(OParenOpen)) {
 			return std::make_shared<ProviderAccessExpression>(std::move(receiver), t_name);
 		}
 		std::vector<CallArgument> v_arguments = parseArgumentList();
 		const TokenSpan           ts_span     = TokenSpan::spanThrough(receiver->getSpan(), p_parser.previous().getSpan());
-		return std::make_shared<StateCallExpression>(std::move(receiver), t_name, std::move(v_arguments), ts_span, std::move(opt_typeArguments));
+		return std::make_shared<ScopedCallExpression>(std::move(receiver), t_name, std::move(v_arguments), ts_span, std::move(opt_typeArguments));
 	}
 
 	ExpressionPtr ExpressionParser::parsePrimary (const bool allowWhileTrailer) {

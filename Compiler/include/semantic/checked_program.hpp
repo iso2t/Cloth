@@ -119,6 +119,8 @@ namespace cloth {
 	struct DeclarationInfo {
 		std::size_t                     file;
 		const Symbol                   *owner;
+		// The lexical namespace is independent of the declaring type or state.
+		const Symbol                   *enclosingNamespace = nullptr;
 		ResultTypes                     parameters         = {};
 		ResultTypes                     returns            = {};
 		ResultTypes                     parents            = {};
@@ -322,7 +324,7 @@ namespace cloth {
 		ResultTypes   types;
 		const Symbol *symbol  = nullptr;
 		const Token  *binding = nullptr;
-		// The owning local consumed by a direct Memory.move or Memory.free call.
+		// The owning local consumed by a direct std::move or std::free call.
 		const Token *consumedOwner = nullptr;
 		// A direct call in a receiving position adopts the cell if its resolved body returns ownership.
 		const DeclarationInfo *heapResult = nullptr;
@@ -334,6 +336,8 @@ namespace cloth {
 		bool resultUsesTypeDefault = false;
 		// The call's name references the local holding the function to invoke.
 		bool callsLocal = false;
+		// The left operand of '::' names a module or namespace and has no runtime value.
+		bool qualifiedName = false;
 		// Supplied expressions stay in source order. Omitted parameters follow in declaration order.
 		std::vector<std::size_t>    parameterForArgument = {};
 		std::vector<std::size_t>    omittedParameters    = {};

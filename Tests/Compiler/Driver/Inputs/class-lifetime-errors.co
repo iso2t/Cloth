@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Console : println;
+using std::console;
+using namespace std;
 
 typedef<class> Item(pub def<int> value, bool checked) {
     pub Item(int n) : (n, true) {}

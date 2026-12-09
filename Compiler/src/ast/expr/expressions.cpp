@@ -21,13 +21,17 @@
 #include <token/token.hpp>
 
 namespace cloth {
+	bool isDeclarationName (const Expression &node) {
+		return dynamic_cast<const NameExpression *>(&node) || dynamic_cast<const FieldAccessExpression *>(&node) ||
+		       dynamic_cast<const ProviderAccessExpression *>(&node);
+	}
 
 	void visitOperands (const Expression &node, const std::function<void(const Expression &)> &visit,
 	                    const std::function<void(const std::vector<StatementPtr> &)> &visitBlock) {
 		if (const auto *cs_call = dynamic_cast<const CallSite *>(&node)) {
 			if (const auto *mc_member = dynamic_cast<const MemberCallExpression *>(cs_call))
 				visit(*mc_member->receiver);
-			else if (const auto *sc_state = dynamic_cast<const StateCallExpression *>(cs_call))
+			else if (const auto *sc_state = dynamic_cast<const ScopedCallExpression *>(cs_call))
 				visit(*sc_state->receiver);
 			else if (const auto *cc_create = dynamic_cast<const ClassCreationExpression *>(cs_call))
 				visit(*cc_create->receiver);
@@ -174,8 +178,7 @@ namespace cloth {
 	    target(std::move(target)) {
 	}
 
-	TypeCheckExpression::TypeCheckExpression (ExpressionPtr operand, const Token &op, TypeReference target,
-	                                          std::shared_ptr<const FieldAccessExpression> valueCandidate) :
+	TypeCheckExpression::TypeCheckExpression (ExpressionPtr operand, const Token &op, TypeReference target, ExpressionPtr valueCandidate) :
 	    operand(std::move(operand)),
 	    op(op),
 	    target(std::move(target)),

@@ -206,7 +206,7 @@ namespace cloth::semantic {
 		for (const TypeParameterDeclaration &tp_parameter : tpl_parameters->parameters) {
 			if (tp_parameter.defaultType) {
 				const std::function<void(const TypeReference &)> check = [&] (const TypeReference &ref) {
-					if (m_names.contains(ref.getName().getNameKey()))
+					if (ref.qualifiers().empty() && m_names.contains(ref.getName().getNameKey()))
 						fail(Code::InvalidGenericArgument, ref.getSpan(), "A default can only use earlier type parameters", &tp_parameter.name);
 					for (const TypeReference &tr_argument : ref.getTypeArguments()) check(tr_argument);
 				};
@@ -239,17 +239,26 @@ namespace cloth::semantic {
 		}
 		const std::string &s_name = t_name.getNameKey();
 		ResolvedType       rt_type(s_name);
-		if (s_name == toString(KRange) && !hasTypeName(context, t_name)) {
+		if (reference.qualifiers().empty() && s_name == toString(KRange) && !hasTypeName(context, t_name)) {
 			if (reference.getTypeArguments().size() != 1) fail(Code::InvalidRangeValue, ts_span, "A range requires one numeric endpoint type");
 			ResolvedType const element = resolveType(reference.getTypeArguments().front(), context, depth + 1, false, activeDefaults, operatorWidth);
 			if (!element.parameter && !numeric(element)) fail(Code::InvalidRangeValue, ts_span, "Range endpoints must be numeric");
 			applyArguments(rt_type, { element });
 		} else if (t_name.getType() == TokenType::Identifier) {
-			rt_type.parameter = genericParameter(context, s_name);
+			if (reference.qualifiers().empty()) rt_type.parameter = genericParameter(context, s_name);
 			if (!rt_type.parameter) {
 				const std::string_view s_separator = toString(ODot);
 				std::size_t            st_end      = s_name.find(s_separator);
-				const Symbol          *sym         = lookupTypeRoot(context, s_name.substr(0, st_end), st_end != std::string::npos);
+				const Symbol          *sym;
+				if (const auto &path = reference.qualifiers(); !path.empty()) {
+					const auto scope = lookupScope(context, path);
+					if (!scope)
+						fail(Code::UnknownName, TokenSpan::spanThrough(path.front().getSpan(), path.back().getSpan()),
+						     "Unknown namespace or module in '" + reference.getSpelling() + "'");
+					sym = scope->typeRoot(t_name, st_end != std::string::npos);
+				} else {
+					sym = lookupTypeRoot(context, s_name.substr(0, st_end), st_end != std::string::npos);
+				}
 				if (!sym) {
 					fail(Code::UnsupportedType, ts_span, "Unknown type '" + t_name.getLexeme() + "'");
 				}
@@ -691,7 +700,8 @@ namespace cloth::semantic {
 	void Analyzer::checkOverload (const Symbol &symbol, const Substitutions &arguments, const TokenSpan *application) const {
 		if (!callable(symbol) || dynamic_cast<const ConstructorGuaranteeDeclaration *>(callable(symbol))) return;
 		const DeclarationInfo &di_info  = declarations.at(&symbol);
-		const SymbolScope     &ss_scope = di_info.owner ? di_info.owner->members : program.units[di_info.file]->getGlobals();
+		const Symbol          *scope    = di_info.owner ? di_info.owner : di_info.enclosingNamespace;
+		const SymbolScope     &ss_scope = scope ? scope->members : program.units[di_info.file]->getGlobals();
 		for (const Symbol &sym_prior : ss_scope.at(symbol.name.getNameKey())) {
 			if (&sym_prior == &symbol) break;
 			if (sym_prior.kind != symbol.kind ||

@@ -9,17 +9,17 @@
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid clamp bounds" 1 "%t.exe" high
 
 # A library can supply the bodies of existing numeric methods and the float formatter.
-# RUN: mkdir -p "%t.lib/cloth/lang/num"
-# RUN: cat "%S/../../../Stdlib/StandardLibrary/src/Console.co" > "%t.lib/Console.co"
-# RUN: cat "%S/../../../Stdlib/StandardLibrary/src/cloth/lang/Primitive.co" > "%t.lib/cloth/lang/Primitive.co"
-# RUN: echo 'pub typedef<interface> Number {}' > "%t.lib/cloth/lang/num/Number.co"
-# RUN: echo 'pub typedef<intrinsic "primitive.integer"> Integer : Number {' >> "%t.lib/cloth/lang/num/Number.co"
-# RUN: echo '    pub mt<Self> abs() = self + 1;' >> "%t.lib/cloth/lang/num/Number.co"
-# RUN: echo '    pub mt<string> toStringRadix(int radix) = intrinsic "integer.to_string_radix";' >> "%t.lib/cloth/lang/num/Number.co"
-# RUN: echo '    pub mt<string> toStringRadix(string text) = text;' >> "%t.lib/cloth/lang/num/Number.co"
-# RUN: echo '}' >> "%t.lib/cloth/lang/num/Number.co"
-# RUN: echo 'pub typedef<intrinsic "primitive.float"> Float : Number { pub mt<Self> abs() = self * 2.0; pub operator ::str() -> string = "float"; }' >> "%t.lib/cloth/lang/num/Number.co"
-# RUN: echo 'using Console : println; pub fn<int> main() { int<12> i = 3; float<16> h = 3.0; if (i.abs() != 4 || h.abs() != 6.0 || i.toStringRadix("ok") != "ok") return 1; println(h); println(#"{h::str} {h}"); println([h]); return 0; }' > "%t.co"
+# RUN: mkdir -p "%t.lib/std"
+# RUN: cat "%S/../../../Stdlib/StandardLibrary/src/std/console.co" > "%t.lib/std/console.co"
+# RUN: cat "%S/../../../Stdlib/StandardLibrary/src/std/primitive.co" > "%t.lib/std/primitive.co"
+# RUN: echo 'namespace std { pub typedef<interface> Number {}' > "%t.lib/std/numeric.co"
+# RUN: echo 'pub typedef<intrinsic "primitive.integer"> Integer : Number {' >> "%t.lib/std/numeric.co"
+# RUN: echo '    pub mt<Self> abs() = self + 1;' >> "%t.lib/std/numeric.co"
+# RUN: echo '    pub mt<string> toStringRadix(int radix) = intrinsic "integer.to_string_radix";' >> "%t.lib/std/numeric.co"
+# RUN: echo '    pub mt<string> toStringRadix(string text) = text;' >> "%t.lib/std/numeric.co"
+# RUN: echo '}' >> "%t.lib/std/numeric.co"
+# RUN: echo 'pub typedef<intrinsic "primitive.float"> Float : Number { pub mt<Self> abs() = self * 2.0; pub operator ::str() -> string = "float"; } }' >> "%t.lib/std/numeric.co"
+# RUN: echo 'using std::console; using namespace std; pub fn<int> main() { int<12> i = 3; float<16> h = 3.0; if (i.abs() != 4 || h.abs() != 6.0 || i.toStringRadix("ok") != "ok") return 1; println(h); println(#"{h::str} {h}"); println([h]); return 0; }' > "%t.co"
 # RUN: %cloth --kind executable --stdlib "%t.lib" --src "%t.co" --emit-object "%t.custom.o"
 # RUN: %cc "%t.custom.o" %runtime -o "%t.custom.exe"
 # RUN: %expect_exit --stdout-line "float" --stdout-line "float float" --stdout-line "[float]" --empty-stderr 0 "%t.custom.exe"
@@ -33,7 +33,7 @@
 # NO-INT-FORMAT: [C3043] Error: Unknown provider 'str' on int
 
 # A float method remains usable when the integer binding is absent.
-# RUN: echo 'pub typedef<interface> Number {} pub typedef<intrinsic "primitive.float"> Float : Number { pub mt<Self> abs() = self; }' > "%t.lib/cloth/lang/num/Number.co"
+# RUN: echo 'namespace std { pub typedef<interface> Number {} pub typedef<intrinsic "primitive.float"> Float : Number { pub mt<Self> abs() = self; } }' > "%t.lib/std/numeric.co"
 # RUN: echo 'fn never() { exit(0).abs(); } fn<float> f(float n) = n.abs();' > "%t.co"
 # RUN: %cloth --stdlib "%t.lib" --src "%t.co"
 # RUN: echo 'fn f(int n) { n.abs(); }' > "%t.co"
@@ -42,7 +42,7 @@
 # NO-INTEGER: [C3071] Error: Unknown method 'abs' on int
 
 # Self already identifies the family while its width is still generic.
-# RUN: echo 'pub typedef<intrinsic "primitive.integer"> Integer : Number { pub mt<string> describe() = self::str; }' >> "%t.lib/cloth/lang/num/Number.co"
+# RUN: echo 'namespace std { pub typedef<intrinsic "primitive.integer"> Integer : Number { pub mt<string> describe() = self::str; } }' >> "%t.lib/std/numeric.co"
 # RUN: echo 'fn f() {}' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.lib" --src "%t.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=NO-SELF-FORMAT --input-file "%t.err"

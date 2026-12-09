@@ -6,7 +6,8 @@
 // RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
 // RUN: %expect_exit --stdout-line "1.543" --stdout-line "[0.1, 1.0000001]" --empty-stderr 0 "%t.exe"
 
-using Console: println;
+using std::console;
+using namespace std;
 
 pub fn<int> main() {
     println((-1.543).abs());

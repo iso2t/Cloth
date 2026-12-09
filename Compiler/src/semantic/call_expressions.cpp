@@ -30,7 +30,16 @@
 #include <token/token.hpp>
 
 namespace cloth::semantic {
-	std::vector<Candidate> BodyChecker::callCandidates (const CallExpression &node) const {
+	std::vector<Candidate> BodyChecker::callCandidates (const CallExpression &node, const QualifiedScope *module) const {
+		const auto functions = [&] (const Candidates &symbols, bool builtin) {
+			std::vector<Candidate> group;
+			for (const Symbol *symbol : symbols)
+				if (symbol->kind == SymbolKind::Function) group.push_back(lexicalFunction(*symbol));
+			if (group.empty() && !builtin && !symbols.empty())
+				fail(Code::NotCallable, node.name.getSpan(), "'" + node.name.getLexeme() + "' is not callable", &symbols.front()->name);
+			return group;
+		};
+		if (module) return functions(module->members(node.name), false);
 		checkDefaultName(node.name);
 		if (const Binding *b_local = local(node.name.getNameKey()))
 			fail(Code::NotCallable, node.name.getSpan(), "Local binding '" + node.name.getLexeme() + "' is not callable", b_local->name);
@@ -52,23 +61,14 @@ namespace cloth::semantic {
 		if (!group.empty() && pd_default) {
 			fail(Code::InvalidParameterDefault, node.name.getSpan(), "A default cannot call a method on its receiver", &pd_default->name);
 		}
-		if (group.empty()) {
-			Candidates candidates;
-			if (!b_builtinName && hasInstance())
-				candidates = analyzer.lookup(context, node.name.getNameKey());
-			else if (!b_builtinName && (owner || di_signature.owner))
-				candidates = analyzer.lookup(context, node.name.getNameKey(), SymbolKind::Function);
-			if (candidates.empty()) candidates = analyzer.lookupFile(context, node.name.getNameKey());
-			for (const Symbol *sym : candidates) {
-				if (sym->kind == SymbolKind::Function) {
-					group.push_back(lexicalFunction(*sym));
-				}
-			}
-			if (group.empty() && !b_builtinName && !candidates.empty()) {
-				fail(Code::NotCallable, node.name.getSpan(), "'" + node.name.getLexeme() + "' is not callable", &candidates.front()->name);
-			}
-		}
-		return group;
+		if (!group.empty()) return group;
+		Candidates candidates;
+		if (!b_builtinName && hasInstance())
+			candidates = analyzer.lookup(context, node.name.getNameKey());
+		else if (!b_builtinName && (owner || di_signature.owner))
+			candidates = analyzer.lookup(context, node.name.getNameKey(), SymbolKind::Function);
+		if (candidates.empty()) candidates = analyzer.lookupFile(context, node.name.getNameKey());
+		return functions(candidates, b_builtinName);
 	}
 
 	ExpressionInfo BodyChecker::callLocal (const CallExpression &node, const Binding &binding) {

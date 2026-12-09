@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-# RUN: echo 'using Collections: OwningList;' > "%t.co"
+# RUN: echo 'using std::collections; using namespace std;' > "%t.co"
 # RUN: echo 'fn dispose(OwningList<Object> list, Object item) {' >> "%t.co"
 # RUN: echo '    def alias = item;' >> "%t.co"
 # RUN: echo '    list.append(item);' >> "%t.co"

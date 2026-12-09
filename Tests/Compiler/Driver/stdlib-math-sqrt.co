@@ -6,7 +6,8 @@
 // RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
 
-using Math : sqrt;
+using std::math;
+using namespace std;
 
 fn<bool> isNaN(float<64> value) = value != value;
 

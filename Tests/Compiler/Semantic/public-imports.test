@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# Repeated paths to a declaration, including cycles, preserve its identity.
+# RUN: mkdir -p "%t.dir"
+# RUN: echo 'pub using Right: *; pub using ::own::api: *; namespace own::api { pub typedef<struct> Item { pub int n; } fn secret() {} }' > "%t.dir/Left.co"
+# RUN: echo 'pub using Left: Item; pub fn<int> read(Item x) = x.n;' > "%t.dir/Right.co"
+# RUN: echo 'using Left: Item, read; using Right: Item; fn<int> use(Item item) = read(item);' > "%t.dir/main.co"
+# RUN: %cloth --src "%t.dir/main.co"
+# RUN: echo 'using Left: secret;' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %cloth --src "%t.dir/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=HIDDEN --input-file "%t.err"
+# HIDDEN: [C3102] Error: Unknown imported name 'secret'
+
+# RUN: echo 'pub using ::hidden: detail; namespace hidden { fn detail() {} }' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %cloth --src "%t.dir/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PRIVATE --input-file "%t.err"
+# PRIVATE: [C3103] Error: 'detail' is private
+
+# RUN: echo 'pub using Left: Item; typedef<struct> Item {}' > "%t.dir/main.co"
+# RUN: %expect_exit 1 %cloth --src "%t.dir/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CONFLICT --input-file "%t.err"
+# CONFLICT: [C3104] Error: Conflicting import of 'Item'
+
+# A forwarded namespace is available to a later qualified selection.
+# RUN: echo 'pub using Left: own;' > "%t.dir/Facade.co"
+# RUN: echo 'pub using Facade::own::api: Item;' > "%t.dir/Types.co"
+# RUN: echo 'using Types: Item; using Right: read; fn<int> f(Item x) = read(x);' > "%t.dir/main.co"
+# RUN: %cloth --src "%t.dir/main.co"

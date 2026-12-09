@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Memory : move, free;
+using std::memory;
+using namespace std;
 
 pub fn<int> finish(int value) {
     value += 1;

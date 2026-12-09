@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Console : println;
+using std::console;
+using namespace std;
 
 fn<bool> matches(final int<65> start, final int<65> end, final bool inclusive, final bool referenceInclusive, final bool expected) {
     def bounds := if (inclusive) start..=end else start..end;

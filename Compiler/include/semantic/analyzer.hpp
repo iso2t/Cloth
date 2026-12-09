@@ -26,11 +26,11 @@ namespace cloth {
 
 namespace cloth::semantic {
 
-	inline constexpr std::string_view NUMERIC_MODULE     = "cloth/lang/num/Number.co";
-	inline constexpr std::string_view PRIMITIVE_MODULE   = "cloth/lang/Primitive.co";
-	inline constexpr std::string_view PRELUDE_MODULE     = "cloth/lang/Prelude.co";
-	inline constexpr std::string_view CONSOLE_MODULE     = "Console.co";
-	inline constexpr std::string_view COLLECTIONS_MODULE = "Collections.co";
+	inline constexpr std::string_view NUMERIC_MODULE     = "std/numeric.co";
+	inline constexpr std::string_view PRIMITIVE_MODULE   = "std/primitive.co";
+	inline constexpr std::string_view PRELUDE_MODULE     = "std/prelude.co";
+	inline constexpr std::string_view CONSOLE_MODULE     = "std/console.co";
+	inline constexpr std::string_view COLLECTIONS_MODULE = "std/collections.co";
 
 	struct GenericLimit {
 		Code        code;
@@ -47,12 +47,26 @@ namespace cloth::semantic {
 
 	std::optional<GenericLimit> genericLimit (unsigned nesting, std::size_t depth, std::size_t count, bool symbolic);
 
-	struct FileNameBinding {
-		Candidates symbols;
-		bool       fromPrelude = false;
+	struct FileNameBinding;
+	using Names = std::map<std::string, FileNameBinding, std::less<>>;
+
+	struct QualifiedScope {
+		const Token       *qualifier;
+		const SymbolScope *exports;
+		bool               includePrivate = false;
+		const Names       *reexports      = nullptr;
+
+		[[nodiscard]] Candidates                    find (const std::string &key) const;
+		[[nodiscard]] Candidates                    members (const Token &name) const;
+		[[nodiscard]] const Symbol                 *typeRoot (const Token &name, bool nested) const;
+		[[nodiscard]] std::optional<QualifiedScope> nested (const Token &name) const;
 	};
 
-	using Names = std::map<std::string, FileNameBinding, std::less<>>;
+	struct FileNameBinding {
+		Candidates                    symbols;
+		bool                          fromPrelude = false;
+		std::optional<QualifiedScope> module      = {};
+	};
 
 	enum class MemberLookup { Declaration, CallContract };
 
@@ -88,6 +102,7 @@ namespace cloth::semantic {
 		[[nodiscard]] const Symbol          *lookupTypeRoot (const Symbol &context, const std::string &name, bool qualified) const;
 		[[nodiscard]] const Symbol          *lookupFileState (const Symbol &context, const std::string &name) const;
 		[[nodiscard]] Candidates             lookupFile (const Symbol &context, const std::string &name, bool includePrelude = true) const;
+		[[nodiscard]] std::optional<QualifiedScope> lookupScope (const Symbol &context, const std::vector<Token> &path) const;
 		[[nodiscard]] std::vector<Candidate> members (const ResolvedType &type, std::string_view name, SymbolKind kind,
 		                                              MemberLookup lookup = MemberLookup::Declaration) const;
 		[[nodiscard]] const Symbol          *primitiveOwner (const ResolvedType &type) const;
@@ -261,6 +276,11 @@ namespace cloth::semantic {
 		const GenericInstance                *useInstance (InstanceKey key, const Symbol &context, const TokenSpan &where);
 		const GenericInstance                *enqueue (InstanceKey key, const TokenSpan &where, bool symbolic);
 		std::vector<Names>                    v_names;
+		std::vector<Names>                          v_reexports;
+		std::map<std::size_t, Names>                m_standardNames;
+		[[nodiscard]] bool                          inStandardNamespace (const DeclarationInfo &info) const;
+		[[nodiscard]] QualifiedScope                namespaceScope (const Symbol &space, std::size_t file) const;
+		[[nodiscard]] std::optional<QualifiedScope> declaredNamespace (const Candidates &symbols, std::size_t file) const;
 		Candidates                            v_order;
 		// A unit can be reached through several imports. Only selections from the standard library confer a library path.
 		using LibraryPaths = std::map<std::size_t, std::set<std::string, std::less<>>>;
@@ -268,7 +288,7 @@ namespace cloth::semantic {
 		void         loadImports (const NativeModules &modules);
 		void         registerIntrinsics ();
 		void         checkIntrinsicSignature (const Symbol &symbol, LibraryIntrinsic operation) const;
-		void         registerScope (const SymbolScope &scope, std::size_t file, const Symbol *owner);
+		void         registerScope (const SymbolScope &scope, std::size_t file, const Symbol *owner, const Symbol *enclosingNamespace = nullptr);
 		void         resolveDeclaration (const Symbol &symbol);
 		ResolvedType resolveType (const TypeReference &reference, const Symbol &context, unsigned depth, bool allowOpen,
 		                          std::set<const TypeParameterDeclaration *> &activeDefaults, unsigned operatorWidth = 0) const;

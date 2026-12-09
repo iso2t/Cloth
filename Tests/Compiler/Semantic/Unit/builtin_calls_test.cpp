@@ -41,7 +41,7 @@ namespace cloth::test {
 		}
 
 		CheckedProgram checkConsoleSource (const std::string &source) {
-			return checkPrimitiveSource("using Console : ConsoleStream, print, println, eprint, eprintln, input;\n" + source);
+			return checkPrimitiveSource("using std::console; using namespace std;\n" + source);
 		}
 
 		void expectConsoleError (const std::string &source, Code code, std::string_view message = {}, std::string_view operand = {}) {
@@ -109,7 +109,7 @@ fn<string> format(char c) = c::str;
 
 		TEST (BuiltinCalls, ConsoleCallsBindLibraryOverloadsAndLocalFunctionsStillTakePrecedence) {
 			const CheckedProgram program = checkPrimitiveSource(R"(
-using Console : ConsoleStream, println, input;
+using std::console: ConsoleStream, println, input;
 fn<int> print(int n) = n;
 fn<int> local() = print(n = 3);
 fn show(char? value) = println(value);
@@ -129,7 +129,10 @@ fn<string?> silent() = input(null);
 				ASSERT_NE(call.symbol, nullptr);
 				const auto &decl = program.declarations.at(call.symbol);
 				EXPECT_FALSE(decl.intrinsic);
-				EXPECT_EQ(program.units.at(decl.file)->getSourceUnit().getSource()->getPath().filename(), "Console.co");
+				const auto &unit = *program.units.at(decl.file);
+				EXPECT_TRUE(std::filesystem::equivalent(unit.getSourceUnit().getSource()->getPath(), STANDARD_LIBRARY / "std/console.co"));
+				ASSERT_NE(decl.enclosingNamespace, nullptr);
+				EXPECT_EQ(decl.enclosingNamespace, unit.findNamespace("std"));
 				EXPECT_EQ(call.instance != nullptr, name != "blank" && name != "blankTo");
 			}
 		}
@@ -154,7 +157,7 @@ fn<string?> silent() = input(null);
 				unknown("fn f() { eprintln(); }", library, "eprintln");
 				unknown("fn f() { input(); }", library, "input");
 			}
-			unknown("using Console : print; fn f() { println(); }", STANDARD_LIBRARY, "println");
+			unknown("using std::console: print; fn f() { println(); }", STANDARD_LIBRARY, "println");
 		}
 
 		TEST (BuiltinCalls, PrimitiveMethodsRequireTheirLibraryDeclarations) {

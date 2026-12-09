@@ -27,7 +27,7 @@ namespace {
 
 	cloth::CheckedProgram checkConsoleProgram (const std::string &source, cloth::TargetLayout layout = {}) {
 		const auto library = std::filesystem::path(__FILE__).parent_path() / "../../../Stdlib/StandardLibrary/src";
-		return checkProgram("using Console : print, println;\n" + source, layout, cloth::ProgramKind::Executable, library);
+		return checkProgram("using std::console;\nusing namespace std;\n" + source, layout, cloth::ProgramKind::Executable, library);
 	}
 
 	TEST (BackendLowering, CallsALaterPrivateFunctionOnBothTargetWidths) {

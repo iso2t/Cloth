@@ -61,6 +61,7 @@ namespace cloth {
 		KDef,
 		KTypeDef,
 		KUsing,
+		KNamespace,
 		KSelf,
 		KReturn,
 		KConst,

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <token/token.hpp>
@@ -45,6 +46,15 @@ namespace cloth {
 
 		[[nodiscard]] const Token &getName () const {
 			return t_name;
+		}
+
+		[[nodiscard]] const std::vector<Token> &qualifiers () const {
+			return v_qualifiers;
+		}
+
+		void qualifyWith (std::vector<Token> qualifiers) {
+			if (!qualifiers.empty()) t_span = TokenSpan::spanThrough(qualifiers.front().getSpan(), t_span);
+			v_qualifiers = std::move(qualifiers);
 		}
 
 		[[nodiscard]] bool isUnsigned () const {
@@ -94,6 +104,7 @@ namespace cloth {
 
 	private:
 		Token                           t_name;
+		std::vector<Token>              v_qualifiers;
 		bool                            b_unsigned;
 		std::optional<Token>            opt_width;
 		TokenSpan                       t_span;

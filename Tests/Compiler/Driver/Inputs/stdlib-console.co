@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Console : ConsoleStream, print, println, eprint, eprintln, input;
+using std::console;
+using namespace std;
 
 typedef<struct> Prompt {
     pub int id;

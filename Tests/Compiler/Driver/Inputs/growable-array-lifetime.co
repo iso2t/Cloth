@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Console : checkLive;
+using std::console;
+using namespace std;
 
 // The test writer checks the number of live array allocations at each checkpoint.
 fn<int> scopes(final int mode) {

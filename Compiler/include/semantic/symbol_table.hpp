@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -41,6 +42,7 @@ namespace cloth {
 		StateAttachment,
 		StateMethodContract,
 		StateInitializer,
+		Namespace,
 	};
 
 	enum class Visibility { Private, Public };
@@ -48,7 +50,7 @@ namespace cloth {
 	using SymbolDeclaration =
 	    std::variant<const CallableSignature *, const TypeDeclaration *, const StructFieldDeclaration *, const ClassFieldDeclaration *,
 	                 const ClassParameterDeclaration *, const EnumFieldDeclaration *, const EnumCaseDeclaration *, const StateBodyDeclaration *,
-	                 const StateAttachmentDeclaration *, const StateInitializerDeclaration *, const ConstantDeclaration *>;
+	                 const StateAttachmentDeclaration *, const StateInitializerDeclaration *, const ConstantDeclaration *, const NamespaceDeclaration *>;
 
 	struct Symbol;
 	// Keys are NFC identifier spellings. A lookup returns every candidate for that name.
@@ -80,12 +82,16 @@ namespace cloth {
 			return ss_globals;
 		}
 
+		[[nodiscard]] const Symbol *findNamespace (std::string_view name) const;
+		void visitFileDeclarations (const std::function<void(const Symbol &)> &visit) const;
+
 	private:
 		SourceUnit                                                        su_source;
 		std::vector<std::shared_ptr<const PrimaryConstructorDeclaration>> v_primaryConstructors;
 		SymbolScope                                                       ss_globals;
 
 		void collectType (SymbolScope &scope, const TypeDeclarationPtr &type);
+		void collectDeclarations (SymbolScope &scope, const std::vector<DeclarationPtr> &declarations);
 	};
 
 }

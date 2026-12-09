@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Console : eprintln, println;
+using std::console;
+using namespace std;
 
 interop<C> {
     #include <time.h>

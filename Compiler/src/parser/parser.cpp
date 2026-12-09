@@ -155,9 +155,8 @@ namespace cloth {
 	}
 
 	SourceUnit Parser::parseDeclarations () {
-		std::vector<DeclarationPtr>    v_declarations;
 		std::vector<ImportDeclaration> v_imports;
-		while (atKeyword(KUsing)) {
+		while (atKeyword(KUsing) || (atKeyword(KPublic) && atKeyword(KUsing, 1))) {
 			v_imports.push_back(p_importParser.parse());
 		}
 		std::optional<Token> preamble;
@@ -165,9 +164,15 @@ namespace cloth {
 			parseCInteropTag();
 			preamble = expect(TokenType::CBlock, "a braced C preamble");
 		}
-		parseDeclarationItems(/*braced=*/false, [&] (const PublicBlockOrigin &publicBlock) {
-			if (atKeyword(KUsing)) {
-				throw cde::ImportErrors::outsideHeader(peek());
+		auto declarations = parseFileItems(false);
+		return { .declarations = std::move(declarations), .end = peek().getSpan(), .imports = std::move(v_imports), .cPreamble = std::move(preamble) };
+	}
+
+	std::vector<DeclarationPtr> Parser::parseFileItems (bool braced) {
+		std::vector<DeclarationPtr> declarations;
+		parseDeclarationItems(braced, [&] (const PublicBlockOrigin &publicBlock) {
+			if (const int offset = atKeyword(KPublic) ? 1 : 0; atKeyword(KUsing, offset)) {
+				throw cde::ImportErrors::outsideHeader(peek(offset));
 			}
 			rejectMethodOutsideType();
 			std::shared_ptr<Declaration> dp_declaration;
@@ -175,15 +180,27 @@ namespace cloth {
 				dp_declaration = parseTypeDeclaration();
 			} else {
 				auto visibility = parseVisibility();
-				if (atKeyword(KConst))
+				if (peek().getLexeme() == toString(KNamespace)) {
+					const Token        keyword = advance();
+					std::vector<Token> path{ expect(TokenType::Identifier, "a namespace name") };
+					while (at(OColonColon)) {
+						advance();
+						path.push_back(expect(TokenType::Identifier, "a namespace name after '::'"));
+					}
+					expect(OBraceOpen);
+					auto        children = parseFileItems(true);
+					const Token close    = expect(OBraceClose);
+					dp_declaration       = std::make_shared<NamespaceDeclaration>(
+					    std::move(path), std::move(children), TokenSpan::spanThrough(visibility ? visibility->getSpan() : keyword.getSpan(), close.getSpan()));
+				} else if (atKeyword(KConst))
 					dp_declaration = std::make_shared<ConstantDeclaration>(parseConstant(std::move(visibility)));
 				else
 					dp_declaration = std::make_shared<FunctionDeclaration>(p_functionParser.parseFunction(std::move(visibility)));
 			}
-			dp_declaration->publicBlock                 = publicBlock;
-			v_declarations.push_back(std::move(dp_declaration));
+			dp_declaration->publicBlock = publicBlock;
+			declarations.push_back(std::move(dp_declaration));
 		});
-		return { .declarations = std::move(v_declarations), .end = peek().getSpan(), .imports = std::move(v_imports), .cPreamble = std::move(preamble) };
+		return declarations;
 	}
 
 	ConstantDeclaration Parser::parseConstant (std::optional<Token> visibility) {
@@ -198,7 +215,7 @@ namespace cloth {
 	}
 
 	void Parser::parseDeclarationItems (const bool braced, const std::function<void(const PublicBlockOrigin &)> &parseItem) {
-		// Each file or type starts a fresh list. Only braces opened here supply visibility.
+		// Each file, namespace or type starts a fresh list. Only braces opened here supply visibility.
 		std::vector<PublicBlockOrigin> groups{ nullptr };
 		while (peek().getType() != TokenType::EndOfFile) {
 			if (atKeyword(KPublic) && at(OBraceOpen, 1)) {
@@ -462,13 +479,12 @@ namespace cloth {
 		const Token        t_operator    = peekOperator();
 		const std::string &s_operator    = t_operator.getLexeme();
 		if (ASSIGNMENT_OPERATORS.contains(s_operator)) {
-			if (const auto *pae_provider = dynamic_cast<const ProviderAccessExpression *>(ep_expression.get())) {
-				throw cde::SyntaxErrors::readOnlyProvider(pae_provider->name);
-			}
+			const auto *scoped = dynamic_cast<const ProviderAccessExpression *>(ep_expression.get());
+			if (scoped && !dynamic_cast<const NameExpression *>(scoped->receiver.get())) throw cde::SyntaxErrors::readOnlyProvider(scoped->name);
 			if (s_operator == toString(OFinalAssign)) {
 				throw cde::SyntaxErrors::reassignment(t_operator);
 			}
-			const bool                             b_fieldTarget = hasFieldTarget(*ep_expression);
+			const bool                             b_fieldTarget = scoped || hasFieldTarget(*ep_expression);
 			std::shared_ptr<const IndexExpression> iep_index     = std::dynamic_pointer_cast<const IndexExpression>(ep_expression);
 			const bool                             indirect      = isDereference(*ep_expression) || dynamic_cast<const CallExpression *>(ep_expression.get());
 			if (!b_fieldTarget && !iep_index && !indirect) {

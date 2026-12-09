@@ -302,6 +302,10 @@ namespace cloth::semantic {
 			}
 		}
 		const Candidates candidates = b_builtinName ? analyzer.lookupFile(context, spelling) : analyzer.lookup(context, spelling);
+		return declaredValue(token, use, candidates, b_builtinName);
+	}
+
+	ExpressionInfo BodyChecker::declaredValue (const Token &token, NameUse use, const Candidates &candidates, bool b_builtinName) {
 		for (const Symbol *sym : candidates) {
 			if (sym->kind == SymbolKind::Constant) {
 				analyzer.requireAccess(*sym, context, token.getSpan());
@@ -318,6 +322,8 @@ namespace cloth::semantic {
 				if (use == NameUse::Lexical) unknownName(token);
 				fail(Code::TypeReceiverValue, token.getSpan(), "'" + token.getLexeme() + "' is a type", &sym->name);
 			}
+			if (sym->kind == SymbolKind::Namespace)
+				fail(Code::ExpectedBinding, token.getSpan(), "Select a declaration from namespace '" + token.getLexeme() + "' with '::'", &sym->name);
 		}
 		if (b_builtinName) {
 			if (use == NameUse::Assignment) fail(Code::ExpectedBinding, token.getSpan(), "Expected a writable binding");
@@ -375,6 +381,16 @@ namespace cloth::semantic {
 		return std::ranges::any_of(analyzer.lookup(context, name.getNameKey()), [] (const Symbol *symbol) { return symbol->kind == SymbolKind::Constant; });
 	}
 
+	std::optional<QualifiedScope> BodyChecker::scopeNamed (const std::vector<Token> &path) const {
+		auto scope = analyzer.lookupScope(context, path);
+		if (scope && (hasValueName(path.front()) || analyzer.hasTypeName(context, path.front(), true))) return {};
+		return scope;
+	}
+
+	std::optional<QualifiedScope> BodyChecker::scopeReceiver (const Expression &node) const {
+		return scopeNamed(scopePath(node));
+	}
+
 	std::optional<ResolvedType> BodyChecker::receiverType (const Expression &node, bool forConstruction) const {
 		std::optional<ResolvedType> opt_type;
 		if (const auto *tr_receiver = dynamic_cast<const TypeReceiverExpression *>(&node)) {
@@ -386,13 +402,17 @@ namespace cloth::semantic {
 		} else {
 			const auto                *indexed  = dynamic_cast<const IndexedTypeReceiverExpression *>(&node);
 			const Expression          &path     = indexed ? indexed->namePath() : node;
-			const std::optional<Token> opt_path = typeNameCandidate(path, [&] (const Token &root) {
+			const auto                 opt_path = typeNameCandidate(path, [&] (const Token &root, const std::vector<Token> &qualifiers) {
 				const bool qualified = dynamic_cast<const FieldAccessExpression *>(&path) != nullptr;
+				if (!qualifiers.empty()) {
+					const auto scope = scopeNamed(qualifiers);
+					return scope && scope->typeRoot(root, qualified);
+				}
 				return (forConstruction || !hasValueName(root)) && analyzer.hasTypeName(context, root, qualified);
 			});
 			if (!opt_path) return {};
 			try {
-				opt_type = indexed ? bodyType(indexed->annotation, forConstruction) : bodyType(TypeReference(*opt_path), forConstruction);
+				opt_type = bodyType(indexed ? indexed->annotation : *opt_path, forConstruction);
 			} catch (const cde::ClothDiagnostic &error) {
 				if (error.getCode() != Code::UnsupportedType) {
 					throw;
@@ -479,9 +499,11 @@ namespace cloth::semantic {
 	ExpressionInfo BodyChecker::typeCheck (const TypeCheckExpression &node) {
 		const Token                *identifier    = node.target.getBareIdentifier();
 		const bool                  b_unboundName = identifier && !analyzer.hasExplicitTypeName(context, *identifier);
+		const Symbol               *definition    = qualifiedTestState(node);
+		const Token                *stateName     = definition ? &node.target.getName() : b_unboundName ? identifier : nullptr;
 		ExpressionPtr               valueTarget;
 		std::optional<ResolvedType> opt_type;
-		if (node.valueCandidate) {
+		if (node.valueCandidate && !definition) {
 			opt_type = receiverType(*node.valueCandidate);
 			if (!opt_type) valueTarget = node.valueCandidate;
 		} else if (b_unboundName && hasValueName(*identifier)) {
@@ -494,13 +516,13 @@ namespace cloth::semantic {
 			}
 			return expression(*test);
 		}
-		if (const std::optional<Candidate> opt_state = initialStateTest(node, b_unboundName ? identifier : nullptr)) {
+		if (const std::optional<Candidate> opt_state = initialStateTest(node, stateName, definition)) {
 			recordSelf(*node.operand);
 			return value(ResolvedType(KBoolean), opt_state->symbol);
 		}
 		const std::optional<ResolvedType> opt_source = scalar(*node.operand);
-		if (b_unboundName && opt_source) {
-			if (const std::optional<Candidate> state = stateTarget(*opt_source, *identifier, *node.operand, /*allowType=*/true)) {
+		if (stateName && opt_source) {
+			if (const std::optional<Candidate> state = stateTarget(*opt_source, *stateName, *node.operand, /*allowType=*/true, definition)) {
 				return value(ResolvedType(KBoolean), state->symbol);
 			}
 		}
@@ -1103,6 +1125,14 @@ namespace cloth::semantic {
 		if (const auto *mc_method = dynamic_cast<const MemberCallExpression *>(&node)) {
 			return memberCall(*mc_method, expected);
 		}
+		if (const auto *scoped = dynamic_cast<const ScopedCallExpression *>(&node)) {
+			if (const auto scope = scopeReceiver(*scoped->receiver)) {
+				ExpressionInfo result = callOverloads(*scoped, callCandidates(*scoped, &*scope), expected);
+				result.qualifiedName  = true;
+				return result;
+			}
+			return stateCall(*scoped, expected);
+		}
 		if (const auto *n = dynamic_cast<const CallExpression *>(&node)) {
 			return call(*n, expected);
 		}
@@ -1206,7 +1236,6 @@ namespace cloth::semantic {
 			return { .types = inner.returns };
 		}
 		if (const auto *n = dynamic_cast<const ProviderAccessExpression *>(&node)) return providerAccess(*n);
-		if (const auto *n = dynamic_cast<const StateCallExpression *>(&node)) return stateCall(*n, expected);
 		if (const auto *n = dynamic_cast<const StateTransitionExpression *>(&node)) return stateTransition(*n);
 		fail(Code::TypeReceiverValue, node.getSpan(), "Expected a value expression");
 	}

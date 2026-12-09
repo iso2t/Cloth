@@ -52,27 +52,19 @@ namespace cloth {
 		}
 	};
 
-	struct StateCallExpression : CallSite {
-		ExpressionPtr                   receiver;
-		TokenSpan                       span;
-		std::optional<TypeArgumentList> typeArguments;
+	// Name lookup distinguishes Module::function() from a state method on a value.
+	struct ScopedCallExpression : CallExpression {
+		ExpressionPtr receiver;
 
-		StateCallExpression (ExpressionPtr receiver, const Token &name, std::vector<CallArgument> suppliedArguments, TokenSpan span,
-		                     std::optional<TypeArgumentList> typeArguments = std::nullopt) :
-		    CallSite(name, std::move(suppliedArguments)),
-		    receiver(std::move(receiver)),
-		    span(std::move(span)),
-		    typeArguments(std::move(typeArguments)) {
+		ScopedCallExpression (ExpressionPtr receiver, const Token &name, std::vector<CallArgument> suppliedArguments, TokenSpan span,
+		                      std::optional<TypeArgumentList> typeArguments = std::nullopt) :
+		    CallExpression(name, std::move(suppliedArguments), std::move(span), std::move(typeArguments)),
+		    receiver(std::move(receiver)) {
 		}
 
 		// A resolved State::method qualifier shares its syntax with a chained provider.
 		[[nodiscard]] const Expression &objectReceiver (bool qualified) const {
 			return qualified ? *static_cast<const ProviderAccessExpression &>(*receiver).receiver : *receiver;
 		}
-
-		[[nodiscard]] TokenSpan getSpan () const override {
-			return span;
-		}
 	};
-
 }

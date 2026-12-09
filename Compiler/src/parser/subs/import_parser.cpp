@@ -3,6 +3,7 @@
 // See Documentation/language/source/Visibility.rst
 
 #include <format>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -17,21 +18,38 @@
 namespace cloth {
 
 	ImportDeclaration ImportParser::parse () const {
+		auto               visibility = p_parser.parseVisibility();
 		const Token        t_keyword = p_parser.advance();
-		std::vector        v_components{ p_parser.expect(TokenType::Identifier, "an import path identifier") };
-		std::vector<Token> v_dots;
-		while (at(ODot)) {
-			v_dots.push_back(p_parser.advance());
-			v_components.push_back(p_parser.expect(TokenType::Identifier, "an import path identifier"));
+		const bool opensNamespace = !visibility && p_parser.peek().getLexeme() == toString(KNamespace) && p_parser.peek(1).getType() == TokenType::Identifier;
+		if (opensNamespace) p_parser.advance();
+		ImportKind kind = opensNamespace ? ImportKind::NamespaceOpening : ImportKind::Module;
+		ImportPath path;
+		if (!at(OColonColon)) {
+			path.components.push_back(p_parser.expect(TokenType::Identifier, "an import path identifier"));
+			if (!opensNamespace && path.components.front().getNameKey() == "std" && at(OColonColon)) kind = ImportKind::StandardComponent;
+			while (!opensNamespace && at(kind == ImportKind::StandardComponent ? OColonColon : ODot)) {
+				path.separators.push_back(p_parser.advance());
+				path.components.push_back(p_parser.expect(TokenType::Identifier, "an import path identifier"));
+			}
+		} else {
+			path.root = p_parser.peek();
 		}
-		const Token     t_colon      = p_parser.expect(OColon);
-		ImportSelection is_selection = at(OMul) ? ImportSelection{ ImportSelection::Wildcard{ p_parser.advance() } } : ImportSelection{ names() };
+		while (at(OColonColon)) {
+			p_parser.advance();
+			path.namespaces.push_back(p_parser.expect(TokenType::Identifier, "a namespace name after '::'"));
+		}
+		std::optional<ImportSelection> selection;
+		if (!opensNamespace && (visibility || !path.namespaces.empty() || at(OColon))) {
+			const Token colon = p_parser.expect(OColon);
+			selection         = at(OMul) ? ImportSelection{ colon, ImportSelection::Wildcard{ p_parser.advance() } } : ImportSelection{ colon, names() };
+		}
 
-		return { .keyword    = t_keyword,
-			     .path       = { .components = std::move(v_components), .dots = std::move(v_dots) },
-			     .colon      = t_colon,
-			     .selection  = std::move(is_selection),
-			     .terminator = p_parser.requireSemicolon("import") };
+		return { .visibility = std::move(visibility),
+			     .keyword    = t_keyword,
+			     .path       = std::move(path),
+			     .selection  = std::move(selection),
+			     .terminator = p_parser.requireSemicolon(opensNamespace ? "using namespace" : "import"),
+			     .kind       = kind };
 	}
 
 	ImportSelection::Names ImportParser::names () const {

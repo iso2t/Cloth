@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Paths : Path, pathOf;
-using Files : File, FileError;
-using Strings : decodeUtf8;
+using std::paths;
+using std::files;
+using std::strings;
+using namespace std;
 
 pub fn<int> main(string[] args) {
     def file = File::new(pathOf(args[0]));

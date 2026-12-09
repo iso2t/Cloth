@@ -461,9 +461,7 @@ namespace cloth::semantic {
 	ConstantValue evaluateConstant (const Expression &node, CheckedProgram &program) {
 		ExpressionInfo &info   = program.expressions.at(&node);
 		const auto      reject = [&] { fail(Code::InvalidConstant, node.getSpan(), "A constant initializer requires a compile-time value"); };
-		if (info.symbol && info.symbol->kind == SymbolKind::Constant &&
-		    (dynamic_cast<const NameExpression *>(&node) || dynamic_cast<const FieldAccessExpression *>(&node)))
-			return program.constants.at(info.symbol);
+		if (info.symbol && info.symbol->kind == SymbolKind::Constant && isDeclarationName(node)) return program.constants.at(info.symbol);
 		if (info.symbol || info.leftContext || info.rightContext || info.types.size() != 1 || !info.fallsThrough || !info.types.front().primitiveFamily())
 			reject();
 		if (const auto *literal = dynamic_cast<const StringLiteral *>(&node)) return literal->value;

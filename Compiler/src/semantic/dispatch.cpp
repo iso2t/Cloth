@@ -492,13 +492,24 @@ namespace cloth::semantic {
 	}
 
 	bool Analyzer::hasStateName (const Symbol &context, const std::string_view name) const {
-		for (const auto &val : v_names[declarations.at(&context).file] | std::views::values) {
-			for (const Symbol *sym : val.symbols) {
-				if (sym->kind == SymbolKind::State && sym->name.getNameKey() == name) return true;
-				if (asClass(sym) && dispatchFor(ownerType(*sym)).states.contains(name)) return true;
-			}
+		const auto declaresState = [&] (const Symbol &symbol) {
+			return (symbol.kind == SymbolKind::State && symbol.name.getNameKey() == name) ||
+			       (asClass(&symbol) && dispatchFor(ownerType(symbol)).states.contains(name));
+		};
+		const auto containsState = [&] (const Names &names) {
+			for (const auto &binding : names | std::views::values)
+				for (const Symbol *symbol : binding.symbols)
+					if (declaresState(*symbol)) return true;
+			return false;
+		};
+		const auto &info = declarations.at(&context);
+		for (const Symbol *space = info.enclosingNamespace; space; space = declarations.at(space).enclosingNamespace) {
+			for (const auto &[key, symbols] : space->members)
+				if (std::ranges::any_of(symbols, declaresState)) return true;
+			const auto scope = namespaceScope(*space, info.file);
+			if (scope.reexports && containsState(*scope.reexports)) return true;
 		}
-		return false;
+		return containsState(v_names[info.file]);
 	}
 
 	void Analyzer::publishDispatch () const {

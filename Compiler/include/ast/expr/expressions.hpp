@@ -23,6 +23,8 @@ namespace cloth {
 	void visitOperands (const Expression &node, const std::function<void(const Expression &)> &visit,
 	                    const std::function<void(const std::vector<StatementPtr> &)> &visitBlock);
 
+	bool isDeclarationName (const Expression &node);
+
 	struct NameExpression : Expression {
 		Token name;
 
@@ -215,10 +217,9 @@ namespace cloth {
 		ExpressionPtr                                operand;
 		Token                                        op;
 		TypeReference                                target;
-		std::shared_ptr<const FieldAccessExpression> valueCandidate;
+		ExpressionPtr                                valueCandidate;
 
-		TypeCheckExpression (ExpressionPtr operand, const Token &op, TypeReference target,
-		                     std::shared_ptr<const FieldAccessExpression> valueCandidate = nullptr);
+		TypeCheckExpression (ExpressionPtr operand, const Token &op, TypeReference target, ExpressionPtr valueCandidate = nullptr);
 
 		[[nodiscard]] TokenSpan getSpan () const override {
 			return TokenSpan::spanThrough(operand->getSpan(), target.getSpan());

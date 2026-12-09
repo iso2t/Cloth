@@ -29,17 +29,16 @@ Open ``hello/src/main.co`` to see the program Shuttle created.
 
 .. code-block:: text
 
-   using Console : println;
+   using std::console;
 
    pub fn main() {
-       println("Hello, world!");
+       std::println("Hello, world!");
    }
 
-``using Console : println;``
-   ``using`` imports names into this file. Write the module path
-   (``Console``) before ``:`` and the public names you need
-   (``println``) after it. Put imports before declarations and end each
-   one with a semicolon.
+``using std::console;``
+   This file imports the console component of the standard library.
+   Its public functions are available through ``std::``. Put imports before
+   declarations and end each one with a semicolon.
 
 ``pub fn main() {``
    ``fn`` declares a function, and ``pub`` makes it visible to other
@@ -47,7 +46,7 @@ Open ``hello/src/main.co`` to see the program Shuttle created.
    parentheses declare that it takes no parameters. The opening brace
    begins its body.
 
-``println("Hello, world!");``
+``std::println("Hello, world!");``
    Double quotes enclose a string literal. The parentheses pass that
    string to ``println``, which writes the text followed by a newline.
    The semicolon ends the call statement.
@@ -56,7 +55,7 @@ Open ``hello/src/main.co`` to see the program Shuttle created.
    The closing brace ends the function body. This ``main`` has no declared
    result, so reaching the closing brace finishes the program successfully.
 
-Try adding ``println("Goodbye!");`` just below the first call, inside the
+Try adding ``std::println("Goodbye!");`` just below the first call, inside the
 braces. Predict where the second message will appear, then run
 ``shuttle run hello`` to check. Remove the extra call before continuing.
 
@@ -66,14 +65,10 @@ braces. Predict where the second message will appear, then run
 Read a name and use it in the greeting
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Make three edits in ``hello/src/main.co``. Keep the original ``main``
-declaration for this first run.
+The console component also provides ``std::input``. Make two edits inside
+the original ``main`` function.
 
-``using Console : println, input;``
-   Add ``input`` after ``println``. A comma separates names imported from
-   the same module. Both functions are now available inside ``main``.
-
-``string name = input("What is your name? ") ?: "";``
+``string name = std::input("What is your name? ") ?: "";``
    Insert this line above the greeting. A local variable declaration puts
    the type (``string``) before the name (``name``). The ``=`` initializes
    this variable with the value of the expression on its right.
@@ -84,7 +79,7 @@ declaration for this first run.
    Pressing Enter on a blank line gives an empty string directly. If
    input ends before a line is read, the fallback supplies ``""``.
 
-``println(#"Hello {name}!");``
+``std::println(#"Hello {name}!");``
    Replace the original ``println`` call. The ``#"`` opens an interpolated
    string. The braces enclose an expression, here the variable ``name``.
    Cloth inserts its value between the space and the exclamation mark.
@@ -132,13 +127,13 @@ Compare your edits with the finished file.
 
 .. code-block:: text
 
-   using Console : println, input;
+   using std::console;
 
    pub fn<isize> main() {
-       string name = input("What is your name? ") ?: "";
+       string name = std::input("What is your name? ") ?: "";
        if (name.isEmpty()) return -1;
 
-       println(#"Hello {name}!");
+       std::println(#"Hello {name}!");
 
        return 0;
    }

@@ -6,12 +6,12 @@
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
 
-# RUN: echo 'using Strings : parse; fn f(string text) { parse(text); }' > "%t.co"
+# RUN: echo 'using std::strings; using namespace std; fn f(string text) { parse(text); }' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=INFER --input-file "%t.err"
 # INFER: [C3137] Error: Cannot infer type argument 'T'
 
-# RUN: echo 'using Strings : parse; fn<bool?> f(string text) = parse(text);' > "%t.co"
+# RUN: echo 'using std::strings; using namespace std; fn<bool?> f(string text) = parse(text);' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=BOUND --input-file "%t.err"
 # BOUND: [C3135] Error: bool does not satisfy the bounds of 'T'

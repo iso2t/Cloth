@@ -313,7 +313,11 @@ namespace cloth::semantic {
 	}
 
 	Candidates Analyzer::lookupFile (const Symbol &context, const std::string &name, bool includePrelude) const {
-		const Names &names = v_names[declarations.at(&context).file];
+		const auto &info = declarations.at(&context);
+		for (const Symbol *space = info.enclosingNamespace; space; space = declarations.at(space).enclosingNamespace) {
+			if (auto found = namespaceScope(*space, info.file).find(name); !found.empty()) return found;
+		}
+		const Names &names = v_names[info.file];
 		const auto   it    = names.find(name);
 		Candidates   v_found;
 		if (it != names.end() && (includePrelude || !it->second.fromPrelude)) v_found = it->second.symbols;

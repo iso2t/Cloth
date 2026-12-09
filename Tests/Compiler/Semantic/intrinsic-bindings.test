@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-# RUN: mkdir -p "%t.integer/cloth/lang/num"
-# RUN: echo 'pub typedef<interface> Number {}' > "%t.integer/cloth/lang/num/Number.co"
-# RUN: echo 'pub typedef<intrinsic "primitive.decimal"> Decimal : Number {}' >> "%t.integer/cloth/lang/num/Number.co"
+# RUN: mkdir -p "%t.integer/std"
+# RUN: echo 'namespace std { pub typedef<interface> Number {}' > "%t.integer/std/numeric.co"
+# RUN: echo 'pub typedef<intrinsic "primitive.decimal"> Decimal : Number {} }' >> "%t.integer/std/numeric.co"
 # RUN: echo 'fn main() {}' > "%t.integer/client.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.integer" --src "%t.integer/client.co" 2> "%t.integer/error"
 # RUN: %filecheck "%s" --check-prefix=FAMILY --input-file "%t.integer/error"
@@ -11,45 +11,45 @@
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.integer/client.co" 2> "%t.integer/error"
 # RUN: %filecheck "%s" --check-prefix=LOCAL-FAMILY --input-file "%t.integer/error"
 # LOCAL-FAMILY: [C3136] Error: Invalid compiler binding 'primitive.integer': requires a declaration imported from the selected standard library
-# RUN: echo 'pub typedef<interface> Number {}' > "%t.integer/cloth/lang/num/Number.co"
-# RUN: echo 'pub typedef<intrinsic "primitive.integer"> A : Number {}' >> "%t.integer/cloth/lang/num/Number.co"
-# RUN: echo 'pub typedef<intrinsic "primitive.integer"> B : Number {}' >> "%t.integer/cloth/lang/num/Number.co"
+# RUN: echo 'namespace std { pub typedef<interface> Number {}' > "%t.integer/std/numeric.co"
+# RUN: echo 'pub typedef<intrinsic "primitive.integer"> A : Number {}' >> "%t.integer/std/numeric.co"
+# RUN: echo 'pub typedef<intrinsic "primitive.integer"> B : Number {} }' >> "%t.integer/std/numeric.co"
 # RUN: echo 'fn main() {}' > "%t.integer/client.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.integer" --src "%t.integer/client.co" 2> "%t.integer/error"
 # RUN: %filecheck "%s" --check-prefix=DUPLICATE-FAMILY --input-file "%t.integer/error"
 # DUPLICATE-FAMILY: [C3136] Error: Invalid compiler binding 'primitive.integer': the integer family already has a declaration
 
-# RUN: echo 'pub typedef<interface> Number {}' > "%t.integer/cloth/lang/num/Number.co"
-# RUN: echo 'pub typedef<intrinsic "primitive.float"> Float : Number { pub mt<usize> bits() = intrinsic "integer.leading_zeros"; }' >> "%t.integer/cloth/lang/num/Number.co"
+# RUN: echo 'namespace std { pub typedef<interface> Number {}' > "%t.integer/std/numeric.co"
+# RUN: echo 'pub typedef<intrinsic "primitive.float"> Float : Number { pub mt<usize> bits() = intrinsic "integer.leading_zeros"; } }' >> "%t.integer/std/numeric.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.integer" --src "%t.integer/client.co" 2> "%t.integer/error"
 # RUN: %filecheck "%s" --check-prefix=WRONG-RECEIVER --input-file "%t.integer/error"
 # WRONG-RECEIVER: [C3136] Error: Invalid compiler binding 'integer.leading_zeros': requires a method on the Integer primitive family
-# RUN: echo 'pub typedef<interface> Number {}' > "%t.integer/cloth/lang/num/Number.co"
-# RUN: echo 'pub typedef<intrinsic "primitive.float"> Float : Number { pub mt<float> abs() = intrinsic "float.abs"; }' >> "%t.integer/cloth/lang/num/Number.co"
+# RUN: echo 'namespace std { pub typedef<interface> Number {}' > "%t.integer/std/numeric.co"
+# RUN: echo 'pub typedef<intrinsic "primitive.float"> Float : Number { pub mt<float> abs() = intrinsic "float.abs"; } }' >> "%t.integer/std/numeric.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.integer" --src "%t.integer/client.co" 2> "%t.integer/error"
 # RUN: %filecheck "%s" --check-prefix=EXACT-SELF --input-file "%t.integer/error"
 # EXACT-SELF: [C3136] Error: Invalid compiler binding 'float.abs': expected parameters () and results (Self)
 
-# RUN: mkdir -p "%t.text/cloth/lang/num"
+# RUN: mkdir -p "%t.text/std"
 # RUN: echo 'fn main() {}' > "%t.text/client.co"
-# RUN: echo 'pub typedef<intrinsic "primitive.string"> String {}' > "%t.text/cloth/lang/num/Number.co"
+# RUN: echo 'namespace std { pub typedef<intrinsic "primitive.string"> String {} }' > "%t.text/std/numeric.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.text" --src "%t.text/client.co" 2> "%t.text/error"
 # RUN: %filecheck "%s" --check-prefix=TEXT-MODULE --input-file "%t.text/error"
-# TEXT-MODULE: [C3136] Error: Invalid compiler binding 'primitive.string': requires a public top-level declaration in cloth/lang/Primitive.co
-# RUN: echo 'pub typedef<interface> Number {}' > "%t.text/cloth/lang/num/Number.co"
-# RUN: echo 'pub typedef<intrinsic "primitive.bool"> Bool { mt<int> value() = intrinsic "char.code_point"; }' > "%t.text/cloth/lang/Primitive.co"
+# TEXT-MODULE: [C3136] Error: Invalid compiler binding 'primitive.string': requires a public declaration in namespace std in std/primitive.co
+# RUN: echo 'namespace std { pub typedef<interface> Number {} }' > "%t.text/std/numeric.co"
+# RUN: echo 'namespace std { pub typedef<intrinsic "primitive.bool"> Bool { mt<int> value() = intrinsic "char.code_point"; } }' > "%t.text/std/primitive.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.text" --src "%t.text/client.co" 2> "%t.text/error"
 # RUN: %filecheck "%s" --check-prefix=CHAR-RECEIVER --input-file "%t.text/error"
-# CHAR-RECEIVER: [C3136] Error: Invalid compiler binding 'char.code_point': requires a method on the Char primitive family in cloth/lang/Primitive.co
-# RUN: echo 'pub typedef<intrinsic "primitive.string"> String { mt<char> charAt(int index) = intrinsic "string.char_at"; }' > "%t.text/cloth/lang/Primitive.co"
+# CHAR-RECEIVER: [C3136] Error: Invalid compiler binding 'char.code_point': requires a method on the Char primitive family in std/primitive.co
+# RUN: echo 'namespace std { pub typedef<intrinsic "primitive.string"> String { mt<char> charAt(int index) = intrinsic "string.char_at"; } }' > "%t.text/std/primitive.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.text" --src "%t.text/client.co" 2> "%t.text/error"
 # RUN: %filecheck "%s" --check-prefix=INDEX-TYPE --input-file "%t.text/error"
 # INDEX-TYPE: [C3136] Error: Invalid compiler binding 'string.char_at': expected parameters (usize) and results (char)
 
-# RUN: mkdir -p "%t/regular" "%t/library/cloth/lang"
-# RUN: cat "%/S/../../../Stdlib/StandardLibrary/src/cloth/lang/Primitive.co" > "%t/library/cloth/lang/Primitive.co"
-# RUN: cat "%/S/../../../Stdlib/StandardLibrary/src/Strings.co" > "%t/library/Strings.co"
-# RUN: echo "using Strings: decodeUtf8;" > "%t/regular/user.co"
+# RUN: mkdir -p "%t/regular" "%t/library/std"
+# RUN: cat "%/S/../../../Stdlib/StandardLibrary/src/std/primitive.co" > "%t/library/std/primitive.co"
+# RUN: cat "%/S/../../../Stdlib/StandardLibrary/src/std/strings.co" > "%t/library/std/strings.co"
+# RUN: echo "using std::strings; using namespace std;" > "%t/regular/user.co"
 # RUN: echo "fn<string?> decode(unsigned int<8>[] bytes) = decodeUtf8(bytes);" >> "%t/regular/user.co"
 # RUN: cat "%t/regular/user.co" > "%t/library/user.co"
 
@@ -60,177 +60,182 @@
 # RUN: cd "%t/library" && %expect_exit --empty-stdout --empty-stderr 0 %cloth --target-bits 32 --stdlib . --src user.co
 # RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --target-bits 64 --stdlib . --src user.co
 
-# RUN: cat "%t/library/Strings.co" > "%t/regular/Strings.co"
+# RUN: cat "%t/library/std/strings.co" > "%t/regular/strings.co"
+# RUN: echo "using strings::std: decodeUtf8;" > "%t/regular/user.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --target-bits 32 --stdlib "%t/library" --src "%t/regular/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=ORIGIN --input-file "%t.err"
 # RUN: %expect_exit --empty-stdout 1 %cloth --target-bits 64 --stdlib "%t/library" --src "%t/regular/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=ORIGIN --input-file "%t.err"
-# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/library/Strings.co" 2> "%t.err"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/library/std/strings.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=ORIGIN --input-file "%t.err"
 # ORIGIN: [C3136] Error: Invalid compiler binding 'text.utf8.decode': requires a declaration imported from the selected standard library
-# ORIGIN: Strings.co:{{[0-9]+}}:
+# ORIGIN: strings.co:{{[0-9]+}}:
 # ORIGIN: binding declared here
 
-# RUN: echo "using Other: decode;" > "%t/library/user.co"
-# RUN: cat "%/S/Inputs/boundaries/library/Strings.co" > "%t/library/Other.co"
+# RUN: echo "using Other::std: decode;" > "%t/library/user.co"
+# RUN: cat "%/S/Inputs/boundaries/library/std/strings.co" > "%t/library/Other.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/library/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=SITE --input-file "%t.err"
-# SITE: [C3136] Error: Invalid compiler binding 'text.utf8.decode': requires the registered declaration in Strings.co
-# SITE: Other.co:3:
+# SITE: [C3136] Error: Invalid compiler binding 'text.utf8.decode': requires the registered declaration in std/strings.co
+# SITE: Other.co:4:
 
-# RUN: echo "using Math: sin;" > "%t/user.co"
-# RUN: echo 'pub fn<float<64>> sin(float<32> x) = intrinsic "math.sin";' > "%t/library/Math.co"
+# RUN: echo "using std::math;" > "%t/user.co"
+# RUN: echo 'namespace std { pub fn<float<64>> sin(float<32> x) = intrinsic "math.sin"; }' > "%t/library/std/math.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=MATH-WIDTH --input-file "%t.err"
 # MATH-WIDTH: [C3136] Error: Invalid compiler binding 'math.sin': expected parameters (float<64>) and results (float<64>)
-# RUN: echo "using Math: atan2;" > "%t/user.co"
-# RUN: echo 'pub fn<float<64>> atan2(float<64> y) = intrinsic "math.atan2";' > "%t/library/Math.co"
+# RUN: echo "using std::math;" > "%t/user.co"
+# RUN: echo 'namespace std { pub fn<float<64>> atan2(float<64> y) = intrinsic "math.atan2"; }' > "%t/library/std/math.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=MATH-ARITY --input-file "%t.err"
 # MATH-ARITY: [C3136] Error: Invalid compiler binding 'math.atan2': expected parameters (float<64>, float<64>) and results (float<64>)
+# RUN: echo 'namespace other::std { pub fn<float<64>> sin(float<64> x) = intrinsic "math.sin"; }' > "%t/library/std/math.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=MATH-NAMESPACE --input-file "%t.err"
+# MATH-NAMESPACE: [C3136] Error: Invalid compiler binding 'math.sin': requires the registered declaration in std/math.co within namespace std
 
-# RUN: echo "using Strings: decode;" > "%t/user.co"
-# RUN: echo 'pub fn decode() = intrinsic "unknown.operation";' > "%t/library/Strings.co"
+# RUN: echo "using std::strings;" > "%t/user.co"
+# RUN: echo 'namespace std { pub fn decode() = intrinsic "unknown.operation"; }' > "%t/library/std/strings.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=UNKNOWN --input-file "%t.err"
 # UNKNOWN: [C3136] Error: Invalid compiler binding 'unknown.operation': unknown operation
-# UNKNOWN: Strings.co:1:
+# UNKNOWN: strings.co:1:
 # UNKNOWN: binding declared here
 
-# RUN: cat "%/S/Inputs/boundaries/library/Strings.co" > "%t/library/Strings.co"
-# RUN: echo 'fn<string?> another(unsigned int<8>[] bytes) = intrinsic "text.utf8.decode";' >> "%t/library/Strings.co"
+# RUN: cat "%/S/Inputs/boundaries/library/std/strings.co" > "%t/library/std/strings.co"
+# RUN: echo 'namespace std { fn<string?> another(unsigned int<8>[] bytes) = intrinsic "text.utf8.decode"; }' >> "%t/library/std/strings.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=DUPLICATE --input-file "%t.err"
 # DUPLICATE: [C3136] Error: Compiler binding 'text.utf8.decode' is already declared
-# DUPLICATE: Strings.co:5:
+# DUPLICATE: strings.co:7:
 # DUPLICATE-DAG: first declared here
 # DUPLICATE-DAG: duplicate binding
 
-# RUN: echo 'pub fn<string?> decode(unsigned int<16>[] bytes) = intrinsic "text.utf8.decode";' > "%t/library/Strings.co"
+# RUN: echo 'namespace std { pub fn<string?> decode(unsigned int<16>[] bytes) = intrinsic "text.utf8.decode"; }' > "%t/library/std/strings.co"
 # RUN: cat "%t/user.co" > "%t/library/user.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/library/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=UTF8 --input-file "%t.err"
 # UTF8: [C3136] Error: Invalid compiler binding 'text.utf8.decode': expected parameters (unsigned int<8>[]) and results (string?)
 
-# RUN: echo 'pub fn<string?> decode<T>(unsigned int<8>[] bytes) = intrinsic "text.utf8.decode";' > "%t/library/Strings.co"
+# RUN: echo 'namespace std { pub fn<string?> decode<T>(unsigned int<8>[] bytes) = intrinsic "text.utf8.decode"; }' > "%t/library/std/strings.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CONCRETE --input-file "%t.err"
-# RUN: echo 'pub fn<string?> decode(unsigned int<8>[] bytes ?: []) = intrinsic "text.utf8.decode";' > "%t/library/Strings.co"
+# RUN: echo 'namespace std { pub fn<string?> decode(unsigned int<8>[] bytes ?: []) = intrinsic "text.utf8.decode"; }' > "%t/library/std/strings.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CONCRETE --input-file "%t.err"
 # CONCRETE: [C3136] Error:
 # CONCRETE-SAME: required parameters
 
-# RUN: echo "using Collections: OwningList;" > "%t/user.co"
+# RUN: echo "using std::collections; using namespace std;" > "%t/user.co"
 # RUN: echo "fn use(OwningList<Object> list, Object item) = list.acquire(item);" >> "%t/user.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%/S/Inputs/boundaries/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CALL-ACCESS --input-file "%t.err"
 # CALL-ACCESS: [C3089] Error: 'acquire' is private
 
-# RUN: echo "using Collections: OwningList;" > "%t/user.co"
-# RUN: echo 'pub final typedef<class> OwningList<T: Object> { pub mt acquire(Object v) = intrinsic "collections.ownership.acquire"; }' > "%t/library/Collections.co"
+# RUN: echo "using std::collections; using namespace std;" > "%t/user.co"
+# RUN: echo 'namespace std { pub final typedef<class> OwningList<T: Object> { pub mt acquire(Object v) = intrinsic "collections.ownership.acquire"; } }' > "%t/library/std/collections.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=PRIVATE --input-file "%t.err"
-# RUN: echo 'pub final typedef<class> OwningList<T: Object> { mt acquire<U>(Object v) = intrinsic "collections.ownership.acquire"; }' > "%t/library/Collections.co"
+# RUN: echo 'namespace std { pub final typedef<class> OwningList<T: Object> { mt acquire<U>(Object v) = intrinsic "collections.ownership.acquire"; } }' > "%t/library/std/collections.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=PRIVATE --input-file "%t.err"
 # PRIVATE: [C3136] Error:
 # PRIVATE-SAME: requires a private method with no method type parameters
 
-# RUN: echo 'pub final typedef<class> OwningList<T: Object> { mt acquire(T v) = intrinsic "collections.ownership.acquire"; }' > "%t/library/Collections.co"
+# RUN: echo 'namespace std { pub final typedef<class> OwningList<T: Object> { mt acquire(T v) = intrinsic "collections.ownership.acquire"; } }' > "%t/library/std/collections.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=ROOT --input-file "%t.err"
 # ROOT: [C3136] Error:
 # ROOT-SAME: expected parameters (Object) and results ()
 
-# RUN: echo 'pub typedef<class> OwningList { mt check() = intrinsic "collections.ownership.check_mutation"; }' > "%t/library/Collections.co"
+# RUN: echo 'namespace std { pub typedef<class> OwningList { mt check() = intrinsic "collections.ownership.check_mutation"; } }' > "%t/library/std/collections.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CONCRETE --input-file "%t.err"
-# RUN: echo 'pub final typedef<class> OwningList { virtual mt check() = intrinsic "collections.ownership.check_mutation"; }' > "%t/library/Collections.co"
+# RUN: echo 'namespace std { pub final typedef<class> OwningList { virtual mt check() = intrinsic "collections.ownership.check_mutation"; } }' > "%t/library/std/collections.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CONCRETE --input-file "%t.err"
 
-# RUN: echo 'pub fn<bool?> directory(string spelling) = intrinsic "io.path.directory_status";' > "%t/library/Paths.co"
-# RUN: echo "using Paths: directory;" > "%t/user.co"
+# RUN: echo 'namespace std { pub fn<bool?> directory(string spelling) = intrinsic "io.path.directory_status"; }' > "%t/library/std/paths.co"
+# RUN: echo "using std::paths;" > "%t/user.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=PATH-STATUS --input-file "%t.err"
 # PATH-STATUS: [C3136] Error: Invalid compiler binding 'io.path.directory_status': expected parameters (string) and results (int)
 
-# RUN: echo 'pub fn<string[]> directory(string spelling) = intrinsic "io.path.read_directory";' > "%t/library/Paths.co"
+# RUN: echo 'namespace std { pub fn<string[]> directory(string spelling) = intrinsic "io.path.read_directory"; }' > "%t/library/std/paths.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=PATH-ENTRIES --input-file "%t.err"
 # PATH-ENTRIES: [C3136] Error: Invalid compiler binding 'io.path.read_directory': expected parameters (string) and results (string[]?)
 
-# RUN: echo "using Files: File;" > "%t/user.co"
-# RUN: echo 'pub typedef<enum> FileError { NotFound; }' > "%t/library/Files.co"
-# RUN: echo 'pub final typedef<class> File { mt<FileError?> open(string path) = intrinsic "io.file.open"; }' >> "%t/library/Files.co"
+# RUN: echo "using std::files;" > "%t/user.co"
+# RUN: echo 'namespace std { pub typedef<enum> FileError { NotFound; }' > "%t/library/std/files.co"
+# RUN: echo 'pub final typedef<class> File { mt<FileError?> open(string path) = intrinsic "io.file.open"; } }' >> "%t/library/std/files.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CASES --input-file "%t.err"
-# RUN: echo 'pub typedef<enum> FileError { InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed; }' > "%t/library/Errors.co"
-# RUN: echo 'using Errors: FileError;' > "%t/library/Files.co"
-# RUN: echo 'pub final typedef<class> File { mt<FileError?> open(string path) = intrinsic "io.file.open"; }' >> "%t/library/Files.co"
+# RUN: echo 'namespace std { pub typedef<enum> FileError { InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed; } }' > "%t/library/Errors.co"
+# RUN: echo 'using Errors::std: FileError;' > "%t/library/std/files.co"
+# RUN: echo 'namespace std { pub final typedef<class> File { mt<FileError?> open(string path) = intrinsic "io.file.open"; } }' >> "%t/library/std/files.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CASES --input-file "%t.err"
 # CASES: [C3136] Error:
 # CASES-SAME: requires the library FileError enum with its registered cases
 
-# RUN: cat "%t/library/Errors.co" > "%t/library/Files.co"
-# RUN: echo 'pub final typedef<class> File { mt<FileError?, unsigned int<8>[]?> read(usize limit) = intrinsic "io.file.read"; }' >> "%t/library/Files.co"
+# RUN: cat "%t/library/Errors.co" > "%t/library/std/files.co"
+# RUN: echo 'namespace std { pub final typedef<class> File { mt<FileError?, unsigned int<8>[]?> read(usize limit) = intrinsic "io.file.read"; } }' >> "%t/library/std/files.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=READ --input-file "%t.err"
 # READ: [C3136] Error:
 # READ-SAME: expected parameters (usize) and results (unsigned int<8>[]?, FileError?)
 
-# RUN: cat "%t/library/Errors.co" > "%t/library/Files.co"
-# RUN: echo 'pub final typedef<class> File { mt<FileError?> close(usize limit) = intrinsic "io.file.close"; }' >> "%t/library/Files.co"
+# RUN: cat "%t/library/Errors.co" > "%t/library/std/files.co"
+# RUN: echo 'namespace std { pub final typedef<class> File { mt<FileError?> close(usize limit) = intrinsic "io.file.close"; } }' >> "%t/library/std/files.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CLOSE --input-file "%t.err"
 # CLOSE: [C3136] Error: Invalid compiler binding 'io.file.close': expected parameters () and results (FileError?)
 
-# RUN: cat "%t/library/Errors.co" > "%t/library/Files.co"
-# RUN: echo 'pub final typedef<class> File { mt<FileError?> seek(int<64> offset) = intrinsic "io.file.seek"; }' >> "%t/library/Files.co"
+# RUN: cat "%t/library/Errors.co" > "%t/library/std/files.co"
+# RUN: echo 'namespace std { pub final typedef<class> File { mt<FileError?> seek(int<64> offset) = intrinsic "io.file.seek"; } }' >> "%t/library/std/files.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CASES --input-file "%t.err"
-# RUN: echo 'pub typedef<enum> FileError { InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed, SeekFailed; }' > "%t/library/Files.co"
-# RUN: echo 'pub final typedef<class> File { mt<FileError?> seek(usize offset) = intrinsic "io.file.seek"; }' >> "%t/library/Files.co"
+# RUN: echo 'namespace std { pub typedef<enum> FileError { InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed, SeekFailed; }' > "%t/library/std/files.co"
+# RUN: echo 'pub final typedef<class> File { mt<FileError?> seek(usize offset) = intrinsic "io.file.seek"; } }' >> "%t/library/std/files.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=SEEK --input-file "%t.err"
 # SEEK: [C3136] Error: Invalid compiler binding 'io.file.seek': expected parameters (int<64>) and results (FileError?)
 
-# RUN: echo 'pub typedef<enum> FileError { InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed, SeekFailed; }' > "%t/library/Files.co"
-# RUN: echo 'pub final typedef<class> File { mt<FileError?> write(unsigned int<8>[] bytes) = intrinsic "io.file.write"; }' >> "%t/library/Files.co"
+# RUN: echo 'namespace std { pub typedef<enum> FileError { InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed, SeekFailed; }' > "%t/library/std/files.co"
+# RUN: echo 'pub final typedef<class> File { mt<FileError?> write(unsigned int<8>[] bytes) = intrinsic "io.file.write"; } }' >> "%t/library/std/files.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CASES --input-file "%t.err"
-# RUN: echo 'pub typedef<enum> FileError { InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed, SeekFailed, WriteFailed; }' > "%t/library/Files.co"
-# RUN: echo 'pub final typedef<class> File { mt<FileError?> write(int[] bytes) = intrinsic "io.file.write"; }' >> "%t/library/Files.co"
+# RUN: echo 'namespace std { pub typedef<enum> FileError { InvalidPath, NotFound, PermissionDenied, OpenFailed, AlreadyOpen, NotOpen, ReadFailed, SeekFailed, WriteFailed; }' > "%t/library/std/files.co"
+# RUN: echo 'pub final typedef<class> File { mt<FileError?> write(int[] bytes) = intrinsic "io.file.write"; } }' >> "%t/library/std/files.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=FILE-WRITE --input-file "%t.err"
 # FILE-WRITE: [C3136] Error: Invalid compiler binding 'io.file.write': expected parameters (unsigned int<8>[]) and results (FileError?)
 
-# RUN: echo "using Files: Container;" > "%t/user.co"
-# RUN: echo 'pub typedef<class> Container { final typedef<class> File { mt<FileError?> open(string path) = intrinsic "io.file.open"; } }' > "%t/library/Files.co"
+# RUN: echo "using std::files;" > "%t/user.co"
+# RUN: echo 'namespace std { pub typedef<class> Container { final typedef<class> File { mt<FileError?> open(string path) = intrinsic "io.file.open"; } } }' > "%t/library/std/files.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=NESTED --input-file "%t.err"
 # NESTED: [C3136] Error:
-# NESTED-SAME: requires the registered declaration in Files.co on class 'File'
+# NESTED-SAME: requires the registered declaration in std/files.co on class 'File'
 
-# RUN: mkdir -p "%t.console"
+# RUN: mkdir -p "%t.console/std"
 # RUN: echo 'fn<string?> read(string prompt) = intrinsic "console.read_line";' > "%t.console/client.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.console" --src "%t.console/client.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=CONSOLE-SITE --input-file "%t.err"
 # CONSOLE-SITE: [C3136] Error: Invalid compiler binding 'console.read_line': requires a declaration imported from the selected standard library
 # RUN: echo 'fn use() {}' > "%t.console/client.co"
-# RUN: echo 'fn<string> read(string prompt) = intrinsic "console.read_line";' > "%t.console/Console.co"
+# RUN: echo 'namespace std { fn<string> read(string prompt) = intrinsic "console.read_line"; }' > "%t.console/std/console.co"
 # RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --stdlib "%t.console" --src "%t.console/client.co"
-# RUN: echo 'using Console : *; fn use() {}' > "%t.console/client.co"
+# RUN: echo 'using std::console; fn use() {}' > "%t.console/client.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.console" --src "%t.console/client.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=READ-LINE --input-file "%t.err"
 # READ-LINE: [C3136] Error: Invalid compiler binding 'console.read_line': expected parameters (string) and results (string?)
-# RUN: echo 'fn write(string? text) = intrinsic "console.write";' > "%t.console/Console.co"
+# RUN: echo 'namespace std { fn write(string? text) = intrinsic "console.write"; }' > "%t.console/std/console.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.console" --src "%t.console/client.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=WRITE-TEXT --input-file "%t.err"
 # WRITE-TEXT: [C3136] Error: Invalid compiler binding 'console.write': expected parameters (string) and results ()
-# RUN: echo 'fn write(string? text) = intrinsic "console.write_error";' > "%t.console/Console.co"
+# RUN: echo 'namespace std { fn write(string? text) = intrinsic "console.write_error"; }' > "%t.console/std/console.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.console" --src "%t.console/client.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=WRITE-ERROR --input-file "%t.err"
 # WRITE-ERROR: [C3136] Error: Invalid compiler binding 'console.write_error': expected parameters (string) and results ()

@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::collections;
+using std::console;
+using std::files;
+using std::hash;
+using std::math;
+using std::memory;
+using std::numeric;
+using std::paths;
+using std::strings;
+
+typedef<struct> Constrained {}
+
+fn<std::Path> manifest() = std::pathOf("module.k");
+fn<T> magnitude<T: std::Number>(T value) = std::abs(value);
+
+pub fn<int> main() {
+    std::Path path := manifest();
+    std::File file := std::File::new(path);
+    if (file.close() != std::FileError.NotOpen) return 1;
+    file::delete;
+
+    def values = std::List<int>::new;
+    values.append(magnitude(-3));
+    int n = values[0];
+    values::delete;
+    if (std::parse<int>("3") != n || std::md5(std::encodeUtf8("abc"))[0] != 0x90) return 2;
+
+    int source = new(n);
+    int owner = std::move(source);
+    int saved := owner;
+    std::free(owner);
+    if (saved != 3 || std::TAU != 2.0 * std::PI || std::sqrt(9.0) != 3.0) return 3;
+    int bounded { .constraint = 1..=5 } = 3;
+    if (!(bounded is std::Constrained) || saved is std::Constrained) return 4;
+    std::println(std::sqrt(9.0) -> int);
+    return 0;
+}

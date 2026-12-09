@@ -236,9 +236,9 @@ snapshot. See the `Map iteration example <../../../Tests/Compiler/Driver/stdlib-
 
 .. code-block:: text
 
-   using Collections : List;
+   using std::collections;
 
-   fn<int> sumPresent(List<int?> values) {
+   fn<int> sumPresent(std::List<int?> values) {
        int total = 0;
        for (int? value <- values) total += value ?: 0;
        return total;
@@ -255,7 +255,7 @@ references, the copies refer to the same objects.
 
 To allow iteration outside the declaring type, give the collection a
 ``pub operator foreach() -> Snapshot<T>``. The operator takes no
-parameters. Import ``Snapshot`` from ``Collections`` in
+parameters. Import ``Snapshot`` from ``std::collections`` in
 the configured standard library. To build a snapshot in traversal order,
 see the `custom collection example <../../../Tests/Compiler/Driver/Inputs/stdlib-collections.co>`_.
 

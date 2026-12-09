@@ -7,8 +7,9 @@
 // RUN: %python -c "print('xkept!?z'); print('\n'.join('%08d' % i for i in range(1, 4096)))" > "%t.input"
 // RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe" < "%t.input"
 
-using Console: input;
+using std::console;
 using Views: middle;
+using namespace std;
 
 fn<string> firstSlice() {
     string line = input() ?: "";

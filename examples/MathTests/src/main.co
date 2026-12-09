@@ -1,5 +1,7 @@
-using Console : println;
-using Math : *;
+using std::console;
+using std::math;
+
+using namespace std;
 
 pub fn main() {
     println(abs(-pow(12, 6)));

@@ -65,6 +65,13 @@ namespace backend::detail {
 			}
 		}
 
+		void appendNamespace (std::string &name, const cloth::DeclarationInfo &info, const cloth::CheckedProgram &program) {
+			for (const auto *space = info.enclosingNamespace; space; space = program.declarations.at(space).enclosingNamespace) {
+				name += "_ns";
+				appendComponent(name, space->name.getNameKey());
+			}
+		}
+
 		void appendExportType (std::string &name, const cloth::ResolvedType &type) {
 			appendComponent(name, type.name);
 			if ((type.nullable() ? type.element() : type) == cloth::ResolvedType(cloth::KString)) name += "_text2";
@@ -74,6 +81,7 @@ namespace backend::detail {
 
 		std::optional<std::string> constantSignature (const cloth::Symbol &symbol, const cloth::ConstantValue &value, const cloth::CheckedProgram &program) {
 			std::string signature = "const";
+			appendNamespace(signature, program.declarations.at(&symbol), program);
 			for (const cloth::Symbol *scope = &symbol; scope; scope = program.declarations.at(scope).owner) {
 				if (scope->visibility != cloth::Visibility::Public) return {};
 				appendComponent(signature, scope->name.getNameKey());
@@ -118,6 +126,7 @@ namespace backend::detail {
 			// The implicit Object root has no declaring source module.
 			if (type.declaration && type.declaration->name.getSpan().source) {
 				const auto &info = program.declarations.at(type.declaration);
+				appendNamespace(name, info, program);
 				if (const auto module = program.nativeModules.find(info.file); module != program.nativeModules.end()) {
 					name += "_module";
 					appendComponent(name, module->second);
@@ -167,6 +176,7 @@ namespace backend::detail {
 			const auto &params    = std::get<const cloth::CallableSignature *>(symbol.declaration)->parameters;
 			std::string s_name    = heapArguments ? "cloth_heap_v1" : "cloth_v1";
 			appendComponent(s_name, module);
+			appendNamespace(s_name, signature, program);
 			appendComponent(s_name, symbol.name.getNameKey());
 			for (std::size_t i = 0; i < signature.parameters.size(); ++i) {
 				const auto &type = signature.parameters[i];
@@ -409,20 +419,18 @@ namespace backend::detail {
 	}
 
 	void ModuleFunctions::declareExports () {
-		for (const auto &[name, symbols] : program.units.front()->getGlobals()) {
-			for (const auto &symbol : symbols) {
-				const auto *fn = exportedFunction(symbol);
-				if (!fn) continue;
-				const auto &info = program.declarations.at(&symbol);
-				if (info.requiredHeapParameters.empty()) declareFunction(symbol);
-				if (exportsHeapEntry(info)) declareFunction(symbol, nullptr, true);
-				for (std::size_t i = 0; i < fn->parameters.size(); ++i) {
-					if (!fn->parameters[i].defaultValue) continue;
-					declareDefault(symbol, i, nullptr);
-					if (i && exportsHeapEntry(info)) declareDefault(symbol, i, nullptr, true);
-				}
+		program.units.front()->visitFileDeclarations([&] (const cloth::Symbol &symbol) {
+			const auto *fn = exportedFunction(symbol);
+			if (!fn) return;
+			const auto &info = program.declarations.at(&symbol);
+			if (info.requiredHeapParameters.empty()) declareFunction(symbol);
+			if (exportsHeapEntry(info)) declareFunction(symbol, nullptr, true);
+			for (std::size_t i = 0; i < fn->parameters.size(); ++i) {
+				if (!fn->parameters[i].defaultValue) continue;
+				declareDefault(symbol, i, nullptr);
+				if (i && exportsHeapEntry(info)) declareDefault(symbol, i, nullptr, true);
 			}
-		}
+		});
 	}
 
 	void ModuleFunctions::recordInterfaces () {
@@ -430,25 +438,23 @@ namespace backend::detail {
 		std::vector<std::string> modules;
 		for (const auto &[file, name] : program.nativeModules) {
 			std::vector<std::string> exports;
-			for (const auto &[key, symbols] : program.units[file]->getGlobals()) {
-				for (const auto &symbol : symbols) {
-					const auto *fn = exportedFunction(symbol);
-					if (!fn) continue;
-					// An unused import may have an unsupported export. Such an API cannot match an emitted provider.
-					const auto &info      = program.declarations.at(&symbol);
-					std::string signature = exportName(name, symbol, program, !info.requiredHeapParameters.empty()).value_or("unsupported");
-					for (std::size_t i = 0; i < fn->parameters.size(); ++i) {
-						const auto &parameter = fn->parameters[i];
-						appendComponent(signature, parameter.name.getNameKey());
-						if (parameter.defaultValue) signature += '?';
-						if (parameter.defaultValue && info.parameters[i].pointerDepth()) {
-							const auto source = info.pointerDefaultSources.find(i);
-							signature += source == info.pointerDefaultSources.end() ? "_absent" : "_from" + std::to_string(source->second);
-						}
+			program.units[file]->visitFileDeclarations([&] (const cloth::Symbol &symbol) {
+				const auto *fn = exportedFunction(symbol);
+				if (!fn) return;
+				// An unused import may have an unsupported export. Such an API cannot match an emitted provider.
+				const auto &info      = program.declarations.at(&symbol);
+				std::string signature = exportName(name, symbol, program, !info.requiredHeapParameters.empty()).value_or("unsupported");
+				for (std::size_t i = 0; i < fn->parameters.size(); ++i) {
+					const auto &parameter = fn->parameters[i];
+					appendComponent(signature, parameter.name.getNameKey());
+					if (parameter.defaultValue) signature += '?';
+					if (parameter.defaultValue && info.parameters[i].pointerDepth()) {
+						const auto source = info.pointerDefaultSources.find(i);
+						signature += source == info.pointerDefaultSources.end() ? "_absent" : "_from" + std::to_string(source->second);
 					}
-					exports.push_back(std::move(signature));
 				}
-			}
+				exports.push_back(std::move(signature));
+			});
 			for (const auto &[symbol, value] : program.constants) {
 				if (program.declarations.at(symbol).file == file)
 					if (auto signature = constantSignature(*symbol, value, program)) exports.push_back(std::move(*signature));

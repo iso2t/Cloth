@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Collections : Snapshot;
+using std::collections;
+using namespace std;
 typedef<class> Items<T>(def<Snapshot<T>> snapshot) {
     pub operator foreach() -> Snapshot<T> = snapshot;
 }

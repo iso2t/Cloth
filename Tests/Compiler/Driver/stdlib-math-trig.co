@@ -6,7 +6,8 @@
 // RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
 
-using Math : PI, sin, cos, tan, asin, acos, atan, atan2;
+using std::math;
+using namespace std;
 
 fn<bool> near(float<64> actual, float<64> expected) = (actual - expected).abs() <= 0.000000000000001;
 fn<bool> isNaN(float<64> value) = value != value;

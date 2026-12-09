@@ -36,16 +36,16 @@ namespace cloth::semantic {
 			std::optional<PrimitiveFamily> family    = {};
 		};
 
-		constexpr IntrinsicSite UTF8{ .path = "Strings.co", .owner = {} };
+		constexpr IntrinsicSite UTF8{ .path = "std/strings.co", .owner = {} };
 		constexpr IntrinsicSite CONSOLE{ .path = CONSOLE_MODULE, .owner = {} };
-		constexpr IntrinsicSite PATH_IO{ .path = "Paths.co", .owner = {} };
-		constexpr IntrinsicSite FILE_IO{ .path = "Files.co", .owner = "File" };
+		constexpr IntrinsicSite PATH_IO{ .path = "std/paths.co", .owner = {} };
+		constexpr IntrinsicSite FILE_IO{ .path = "std/files.co", .owner = "File" };
 		constexpr IntrinsicSite OWNERSHIP{ .path = COLLECTIONS_MODULE, .owner = "OwningList", .ownership = true };
 		constexpr IntrinsicSite INTEGER{ .path = NUMERIC_MODULE, .owner = "Integer", .family = PrimitiveFamily::Integer };
 		constexpr IntrinsicSite FLOAT{ .path = NUMERIC_MODULE, .owner = "Float", .family = PrimitiveFamily::Float };
 		constexpr IntrinsicSite NUMERIC{ .path = NUMERIC_MODULE, .owner = {} };
-		constexpr IntrinsicSite MATH{ .path = "Math.co", .owner = {} };
-		constexpr IntrinsicSite MEMORY{ .path = "Memory.co", .owner = {} };
+		constexpr IntrinsicSite MATH{ .path = "std/math.co", .owner = {} };
+		constexpr IntrinsicSite MEMORY{ .path = "std/memory.co", .owner = {} };
 		constexpr IntrinsicSite CHARACTER{ .path = PRIMITIVE_MODULE, .owner = "Char", .family = PrimitiveFamily::Char };
 		constexpr IntrinsicSite STRING{ .path = PRIMITIVE_MODULE, .owner = "String", .family = PrimitiveFamily::String };
 		constexpr IntrinsicSite TEXT{ .path = PRIMITIVE_MODULE, .owner = {} };
@@ -111,10 +111,9 @@ namespace cloth::semantic {
 			                           { { .span = body.operation.getSpan(), .text = "binding declared here" } });
 		}
 
-		const Symbol &fileError (const SymbolTable &unit, LibraryIntrinsic operation, const IntrinsicBody &body) {
-			const SymbolScope &ss_globals = unit.getGlobals();
-			const auto         it_enum    = ss_globals.find("FileError");
-			if (it_enum != ss_globals.end()) {
+		const Symbol &fileError (const SymbolScope &scope, LibraryIntrinsic operation, const IntrinsicBody &body) {
+			const auto it_enum = scope.find("FileError");
+			if (it_enum != scope.end()) {
 				for (const Symbol &sym : it_enum->second) {
 					const TypeDeclaration *const *td_type   = std::get_if<const TypeDeclaration *>(&sym.declaration);
 					const EnumDeclaration        *ed_errors = td_type ? dynamic_cast<const EnumDeclaration *>(*td_type) : nullptr;
@@ -197,8 +196,8 @@ namespace cloth::semantic {
 			if (const auto *type = asIntrinsicType(&sym)) {
 				if (!type->self.primitiveSelf) invalidIntrinsic(ib_body, "unknown primitive family");
 				const auto module = numericFamily(*type->self.primitiveSelf) ? NUMERIC_MODULE : PRIMITIVE_MODULE;
-				if (!it_paths->second.contains(module) || di_signature.owner || sym.visibility != Visibility::Public)
-					invalidIntrinsic(ib_body, "requires a public top-level declaration in " + std::string(module));
+				if (!it_paths->second.contains(module) || di_signature.owner || !inStandardNamespace(di_signature) || sym.visibility != Visibility::Public)
+					invalidIntrinsic(ib_body, "requires a public declaration in namespace std in " + std::string(module));
 				if (!m_primitiveFamilies.emplace(*type->self.primitiveSelf, &sym).second)
 					invalidIntrinsic(ib_body, std::format("the {} family already has a declaration", primitiveFamilyName(*type->self.primitiveSelf)));
 				continue;
@@ -218,8 +217,8 @@ namespace cloth::semantic {
 				if (!member || !owner || owner->self.primitiveSelf != is_site.family || !it_paths->second.contains(is_site.path))
 					invalidIntrinsic(ib_body, std::format("requires {} on the {} primitive family in {}", formatter ? "operator ::str" : "a method",
 					                                      is_site.owner, is_site.path));
-			} else if (!(is_site.owner.empty() ? b_function : b_method) || !it_paths->second.contains(is_site.path))
-				invalidIntrinsic(ib_body, std::format("requires the registered declaration in {}{}", is_site.path,
+			} else if (!(is_site.owner.empty() ? b_function : b_method) || !it_paths->second.contains(is_site.path) || !inStandardNamespace(di_signature))
+				invalidIntrinsic(ib_body, std::format("requires the registered declaration in {}{} within namespace std", is_site.path,
 				                                      is_site.owner.empty() ? std::string{} : std::format(" on class '{}'", is_site.owner)));
 			const CallableSignature &cs_signature = *callable(sym);
 			const auto              *md_method    = dynamic_cast<const MethodDeclaration *>(&cs_signature);
@@ -374,7 +373,7 @@ namespace cloth::semantic {
 				} else if (operation == LibraryIntrinsic::FileWrite) {
 					v_parameters = { bytes() };
 				}
-				v_results.push_back(nullable(ownerType(fileError(*program.units[di_signature.file], operation, ib_body))));
+				v_results.push_back(nullable(ownerType(fileError(di_signature.enclosingNamespace->members, operation, ib_body))));
 				break;
 			case LibraryIntrinsic::OwnershipAcquire:
 			case LibraryIntrinsic::OwnershipRelease:

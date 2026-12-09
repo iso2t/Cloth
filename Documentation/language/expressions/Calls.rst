@@ -77,7 +77,7 @@ caller's existing heap cell. The argument selects the behavior.
 
 .. code-block:: text
 
-   using Memory : move;
+   using std::memory;
 
    fn<int> finish(int value) {
        value += 1;
@@ -88,7 +88,7 @@ caller's existing heap cell. The argument selects the behavior.
        int x = new(41);
        if (finish(x) != 42 || x != 41) return 1;
        if (finish(new(41)) != 42) return 2;
-       return finish(move(x));
+       return finish(std::move(x));
    }
 
 This program returns 42. The first call increments a copy. The second
@@ -117,18 +117,18 @@ The compiler infers ownership from the return expressions.
 
 .. code-block:: text
 
-   using Memory : move, free;
+   using std::memory;
 
    fn<int> fresh() = new(42);
-   fn<int> forward(int value) = move(value);
+   fn<int> forward(int value) = std::move(value);
 
    pub fn<int> main() {
        int x = fresh();
        int& view = x;
-       int y = forward(move(x));
+       int y = forward(std::move(x));
        y = 7;
        int saved := view;
-       free(y);
+       std::free(y);
        return saved;
    }
 
@@ -580,7 +580,7 @@ The primary constructor is private. A public secondary constructor gives
 outside callers a way to create the class. For example, an empty
 ``List<int>::new`` calls the public zero-argument constructor, which supplies
 an empty array to the private primary constructor. See the `List declaration
-<../../../Stdlib/StandardLibrary/src/Collections.co>`_.
+<../../../Stdlib/StandardLibrary/src/std/collections.co>`_.
 
 A secondary constructor delegates to the primary constructor of its own class.
 Both operate on the same instance. The primary constructor runs the

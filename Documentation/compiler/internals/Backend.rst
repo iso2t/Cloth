@@ -185,7 +185,7 @@ converts to ``Number``, ``convertValue`` boxes its current value and both
 endpoints. ``cloth_rt_number_constrain`` packages them with the state tag
 and inclusion flag in an immutable snapshot. The ``Constrained`` state
 method reads that payload. See the `state definition
-<../../../Stdlib/StandardLibrary/src/cloth/lang/num/Number.co>`_ and the
+<../../../Stdlib/StandardLibrary/src/std/numeric.co>`_ and the
 `numeric box implementation <../../../Runtime/src/object.c>`_.
 
 .. _growable-integer-locals:
@@ -581,7 +581,7 @@ byte zero. The outermost Cloth call clears the cursor when it returns,
 so a native caller can reuse borrowed storage. See the
 `linked traversal test <../../../Tests/Compiler/Driver/char-at-traversal.co>`_.
 
-The `Cloth string methods <../../../Stdlib/StandardLibrary/src/cloth/lang/Primitive.co>`_
+The `Cloth string methods <../../../Stdlib/StandardLibrary/src/std/primitive.co>`_
 implement trimming and replacement. Trimming finds the scalar bounds of a
 view. Replacement chooses non-overlapping matches and encodes the resulting
 scalars as UTF-8.

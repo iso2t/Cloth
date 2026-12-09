@@ -370,7 +370,7 @@ Check the shipped standard library
 
 Building the shipped `standard library project <../Stdlib/build.k>`_ is a
 smoke check. Its `entry file <../Stdlib/StandardLibrary/src/Library.co>`_
-imports ``List``, ``OwningList``, ``Deque``, ``Queue``, and ``Stack`` from ``Collections``.
+imports every shipped `standard library component <../Stdlib/README.rst>`_.
 The resulting ``Cloth-Standard-Library.o`` exports no public symbols.
 Run the check from the repository root.
 
@@ -378,8 +378,9 @@ Run the check from the repository root.
 
    cargo run --locked --manifest-path Shuttle/Cargo.toml -- build --manifest-path Stdlib/build.k --compiler build/cloth --stdlib Stdlib/StandardLibrary/src
 
-Applications import the names they use from their defining Cloth modules,
-as in ``using Console : println;``. Shuttle links each executable
+Applications can write ``using std::console;`` and call ``std::println("ready")``,
+or select individual names with imports such as ``using std::console: println;``.
+Shuttle links each executable
 with the selected target's ``libcloth_runtime.a``, which supplies native
 helpers such as the console writer. See the
 `console example <../Tests/Compiler/Driver/Inputs/println.co>`_.

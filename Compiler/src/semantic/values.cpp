@@ -39,14 +39,13 @@ namespace cloth::semantic {
 			} else if (const auto *structure = dynamic_cast<const StructLiteral *>(&expression)) {
 				for (const ExpressionPtr &ep_item : structure->fields) enumConstant(*ep_item, visit);
 			} else if (const auto *unary = dynamic_cast<const UnaryExpression *>(&expression)) {
-				if (dynamic_cast<const NameExpression *>(unary->operand.get()) || dynamic_cast<const FieldAccessExpression *>(unary->operand.get()))
+				if (isDeclarationName(*unary->operand))
 					enumConstant(*unary->operand, visit);
 				else if (!dynamic_cast<const NumberLiteral *>(unary->operand.get()) && !dynamic_cast<const BooleanLiteral *>(unary->operand.get()))
 					visit(expression, false);
 			} else if (!dynamic_cast<const NumberLiteral *>(&expression) && !dynamic_cast<const BooleanLiteral *>(&expression) &&
 			           !dynamic_cast<const CharacterLiteral *>(&expression) && !dynamic_cast<const StringLiteral *>(&expression) &&
-			           !dynamic_cast<const NameExpression *>(&expression) && !dynamic_cast<const FieldAccessExpression *>(&expression) &&
-			           !dynamic_cast<const NullLiteral *>(&expression)) {
+			           !isDeclarationName(expression) && !dynamic_cast<const NullLiteral *>(&expression)) {
 				visit(expression, false);
 			}
 			visit(expression, true);
@@ -208,14 +207,18 @@ namespace cloth::semantic {
 		if (record)
 			enumConstant(value, [&] (const Expression &expression, bool) {
 				const ExpressionInfo &info = bf_facts.expressions.at(&expression);
-				if ((dynamic_cast<const NameExpression *>(&expression) || dynamic_cast<const FieldAccessExpression *>(&expression)) &&
-				    (!info.symbol || info.symbol->kind != SymbolKind::Constant))
+				if (isDeclarationName(expression) && (!info.symbol || info.symbol->kind != SymbolKind::Constant))
 					error(expression, "requires a named constant", Code::InvalidEnumMember);
 				if (info.invalidNumericCast) error(expression, "contains a numeric conversion outside the destination type", Code::InvalidCast);
 			});
 	}
 
 	ExpressionInfo BodyChecker::providerAccess (const ProviderAccessExpression &node) {
+		if (const auto scope = scopeReceiver(*node.receiver)) {
+			ExpressionInfo result = declaredValue(node.name, NameUse::Value, scope->members(node.name));
+			result.qualifiedName  = true;
+			return result;
+		}
 		std::optional<ProviderSelection> selected;
 		ExpressionInfo                   result = resolveProvider(node, selected);
 		if (record) {

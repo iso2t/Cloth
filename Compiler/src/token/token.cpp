@@ -73,6 +73,8 @@ namespace cloth {
 				return "typedef";
 			case KUsing:
 				return "using";
+			case KNamespace:
+				return "namespace";
 			case KSelf:
 				return "self";
 			case KReturn:
@@ -190,7 +192,7 @@ namespace cloth {
 	}
 
 	bool isReserved (const Keyword keyword) {
-		return keyword != KRange && keyword != KAuto && keyword != KIntrinsic && keyword != KError;
+		return keyword != KRange && keyword != KAuto && keyword != KIntrinsic && keyword != KNamespace && keyword != KError;
 	}
 
 	namespace {

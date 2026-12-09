@@ -22,7 +22,7 @@ namespace cloth::semantic {
 			return false;
 		const auto &decl  = declarations.at(&symbol);
 		const auto  paths = m_libraryPaths.find(decl.file);
-		if (decl.owner || paths == m_libraryPaths.end() || !paths->second.contains(CONSOLE_MODULE)) return false;
+		if (decl.owner || paths == m_libraryPaths.end() || !paths->second.contains(CONSOLE_MODULE) || !inStandardNamespace(decl)) return false;
 		if (name == "input") {
 			if (decl.returns.size() != 1 || !decl.returns.front().nullable() || decl.returns.front().element() != ResolvedType(KString)) return false;
 		} else if (!decl.returns.empty())
@@ -30,7 +30,8 @@ namespace cloth::semantic {
 		std::span<const ResolvedType> values = decl.parameters;
 		if ((name == "print" || name == "println") && !values.empty()) {
 			if (const auto &stream = values.back(); stream.name == "ConsoleStream" && stream.enumeration() &&
-			                                        declarations.at(stream.declaration).file == decl.file && !callable(symbol)->parameters.back().isOptional())
+			                                        declarations.at(stream.declaration).enclosingNamespace == decl.enclosingNamespace &&
+			                                        !callable(symbol)->parameters.back().isOptional())
 				values = values.first(values.size() - 1);
 		}
 		const auto *typeParams = typeParameters(symbol);

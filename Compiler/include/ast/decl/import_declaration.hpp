@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -12,21 +13,27 @@
 namespace cloth {
 
 	struct ImportPath {
+		std::optional<Token> root;
 		std::vector<Token> components;
-		std::vector<Token> dots;
+		std::vector<Token>   separators;
+		std::vector<Token>   namespaces;
 
 		[[nodiscard]] TokenSpan getSpan () const {
-			const TokenSpan ts_first = components.at(0).getSpan();
-			return TokenSpan::spanThrough(ts_first, components.back().getSpan());
+			const TokenSpan ts_first = root ? root->getSpan() : components.at(0).getSpan();
+			return TokenSpan::spanThrough(ts_first, (namespaces.empty() ? components.back() : namespaces.back()).getSpan());
 		}
 
 		[[nodiscard]] std::string getSpelling () const {
 			std::string s_spelling;
 			for (std::size_t st_index = 0; st_index < components.size(); ++st_index) {
 				if (st_index != 0) {
-					s_spelling += toString(ODot);
+					s_spelling += separators[st_index - 1].getLexeme();
 				}
 				s_spelling += components[st_index].getLexeme();
+			}
+			for (const Token &name : namespaces) {
+				s_spelling += toString(OColonColon);
+				s_spelling += name.getLexeme();
 			}
 			return s_spelling;
 		}
@@ -51,6 +58,7 @@ namespace cloth {
 			}
 		};
 
+		Token                         colon;
 		std::variant<Names, Wildcard> value;
 
 		[[nodiscard]] TokenSpan getSpan () const {
@@ -58,15 +66,18 @@ namespace cloth {
 		}
 	};
 
+	enum class ImportKind { Module, StandardComponent, NamespaceOpening };
+
 	struct ImportDeclaration {
-		Token           keyword;
-		ImportPath      path;
-		Token           colon;
-		ImportSelection selection;
-		Token           terminator;
+		std::optional<Token>           visibility;
+		Token                          keyword;
+		ImportPath                     path;
+		std::optional<ImportSelection> selection;
+		Token                          terminator;
+		ImportKind                     kind = ImportKind::Module;
 
 		[[nodiscard]] TokenSpan getSpan () const {
-			return TokenSpan::spanThrough(keyword.getSpan(), selection.getSpan());
+			return TokenSpan::spanThrough(visibility ? visibility->getSpan() : keyword.getSpan(), selection ? selection->getSpan() : path.getSpan());
 		}
 	};
 

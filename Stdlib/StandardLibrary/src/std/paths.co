@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+namespace std {
+    pub typedef<struct> Path {
+        pub string spelling;
+
+        pub mt<Path> join(string child) {
+            if (child == "") return self;
+            if (self.spelling == "" || child.startsWith("/")) return pathOf(child);
+            string separator = if (self.spelling.endsWith("/")) "" else "/";
+            return pathOf(#"{self.spelling}{separator}{child}");
+        }
+
+        pub mt<bool?> isDirectory() {
+            int status := directoryStatus(self.spelling);
+            if (status < 0) return null;
+            return status != 0;
+        }
+
+        pub mt<string[]?> entries() {
+            string[]? names = readDirectory(self.spelling);
+            if (names == null) return null;
+            usize i = names::size;
+            while (i > 0) {
+                i--;
+                string name := names[i];
+                if (name == "." || name == "..") names.removeAt(i);
+            }
+            return names;
+        }
+    }
+
+    pub fn<Path> pathOf(string spelling) = { spelling };
+
+    fn<int> directoryStatus(string spelling) = intrinsic "io.path.directory_status";
+    fn<string[]?> readDirectory(string spelling) = intrinsic "io.path.read_directory";
+}

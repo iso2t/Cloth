@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Paths: pathOf;
-using Console: print;
+using std::paths;
+using std::console;
+using namespace std;
 
 pub fn<int> main(string[] args) {
     string[]? names := pathOf(args[0]).entries();

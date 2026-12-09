@@ -39,6 +39,7 @@ namespace cloth::semantic {
 
 	ElementEvidence elementEvidence (const Expression &operand);
 	class Analyzer;
+	struct QualifiedScope;
 	struct ArgumentProbe;
 	struct CallMatch;
 	struct CallSelection;
@@ -211,7 +212,7 @@ namespace cloth::semantic {
 		bool                         checkStatement (const Statement &node);
 		void                         finishStatement (const Statement &node, bool fallsThrough, const Exits &incoming);
 		void                         typeBody ();
-		void                         resolveCallName (const CallExpression &call);
+		void                         resolveCallName (const CallExpression &call, const QualifiedScope *module = nullptr);
 		void                         resolveNames (const Expression &node);
 		void                         resolveNames (const FunctionBody &body);
 		void                         resolveNames (const std::vector<StatementPtr> &statements);
@@ -249,7 +250,7 @@ namespace cloth::semantic {
 		ExpressionInfo               call (const CallExpression &node, const ResultTypes *expected);
 		ExpressionInfo               callOverloads (const CallExpression &node, const std::vector<Candidate> &group, const ResultTypes *expected);
 		ExpressionInfo               callLocal (const CallExpression &node, const Binding &binding);
-		std::vector<Candidate>       callCandidates (const CallExpression &node) const;
+		std::vector<Candidate>       callCandidates (const CallExpression &node, const QualifiedScope *module = nullptr) const;
 		static bool                  isSelfReference (const Expression &node);
 		ExpressionInfo               create (const ClassCreationExpression &node);
 		ExpressionInfo               cast (const CastExpression &node);
@@ -294,17 +295,23 @@ namespace cloth::semantic {
 		enum class NameUse { Value, Assignment, Lexical };
 		ExpressionInfo                constant (const Symbol &symbol, const Token &use);
 		ExpressionInfo              name (const Token &token, NameUse use = NameUse::Value);
+		ExpressionInfo                declaredValue (const Token &token, NameUse use, const Candidates &candidates, bool builtin = false);
 		Candidate                     lexicalFunction (const Symbol &function) const;
 		ExpressionInfo                functionValue (const Token &name, const Candidate &function, std::size_t count);
 		bool                        hasValueName (const Token &name) const;
+		std::optional<QualifiedScope> scopeNamed (const std::vector<Token> &path) const;
+		std::optional<QualifiedScope> scopeReceiver (const Expression &node) const;
 		std::optional<ResolvedType> receiverType (const Expression &node, bool forConstruction = false) const;
 		std::optional<Receiver>     receiver (const Expression &node);
 		ExpressionInfo              field (const FieldAccessExpression &node);
-		std::optional<Candidate>    stateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand, bool allowType = false) const;
-		std::optional<Candidate>    findStateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand) const;
-		std::optional<Candidate>    initialStateTest (const TypeCheckExpression &test, const Token *state) const;
-		std::optional<ResolvedType> stateCallReceiver (const StateCallExpression &call, const Symbol *&qualifier);
-		ExpressionInfo              stateCall (const StateCallExpression &call, const ResultTypes *expected);
+		const Symbol                 *qualifiedTestState (const TypeCheckExpression &test) const;
+		std::optional<Candidate>      stateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand, bool allowType = false,
+		                                           const Symbol *definition = nullptr) const;
+		std::optional<Candidate>      findStateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand,
+		                                               const Symbol *definition = nullptr) const;
+		std::optional<Candidate>      initialStateTest (const TypeCheckExpression &test, const Token *state, const Symbol *definition = nullptr) const;
+		std::optional<ResolvedType>   stateCallReceiver (const ScopedCallExpression &call, const Symbol *&qualifier);
+		ExpressionInfo                stateCall (const ScopedCallExpression &call, const ResultTypes *expected);
 		bool                        statePayload (const ExpressionPtr &payload, const ResolvedType &required, const TokenSpan &span, const Token &state);
 		ExpressionInfo              enterState (const Candidate &state, const ExpressionPtr &payload, const TokenSpan &span);
 		ExpressionInfo              stateTransition (const StateTransitionExpression &node);

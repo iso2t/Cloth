@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+namespace std {
+    const int STEP = 1;
+
+    namespace math {
+        fn<int> offset(int value) = value + STEP;
+        pub typedef<struct> Box<T> { pub T value; }
+        pub const int SIX = 6;
+    }
+}
+
+namespace std::math {
+    pub fn<int> square(int value) = value * value;
+    pub fn<int> square() = square(SIX);
+    pub fn<int> next(int value ?: SIX) = offset(value);
+}
+
+namespace other::math {
+    pub fn<int> square(int value) = value;
+}
+
+pub fn<int> area() = std::math::square(6);

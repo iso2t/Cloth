@@ -22,7 +22,7 @@
 # HELPER-darwin-NEXT: Type: Section
 # HELPER-darwin-NEXT: Section: __text (
 
-# RUN: echo "using Console : println; pub fn<int> main () { touch(); return 42; }" > "%t.co"
+# RUN: echo "using std::console; using namespace std; pub fn<int> main () { touch(); return 42; }" > "%t.co"
 # RUN: echo "fn<void> touch() {" >> "%t.co"
 # RUN: echo "    println(1);" >> "%t.co"
 # RUN: echo "}" >> "%t.co"

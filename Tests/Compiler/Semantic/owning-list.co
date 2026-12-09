@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Collections: OwningList, Snapshot, emptySnapshot;
+using std::collections;
+using namespace std;
 
 typedef<class> Item(def<int> value) {
     pub Item() : (1) {}

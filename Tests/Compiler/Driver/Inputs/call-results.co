@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Console : println;
+using std::console;
 
 using call_defaults: imported;
+using namespace std;
 
 fn<int> mark(int n) { println(n); return n; }
 fn<int> amount(final int? opt ?: 7, int value ?: opt ?: 0) = value;

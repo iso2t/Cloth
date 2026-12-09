@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Console : print, println;
+using std::console;
+using namespace std;
 
 fn<int<12>?> capped(int<12>? n) = n?.smaller(7);
 fn<usize> capSize(usize size, usize limit) = size.smaller(limit);

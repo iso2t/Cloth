@@ -29,7 +29,7 @@ a source by canonical path and, when a native module supplies generated
 imports, by owning module. This lets two libraries share a source file
 and resolve its generated imports independently. After resolving each
 file's declarations and explicit imports, the checker adds each public
-name from the selected library's ``cloth/lang/Prelude.co`` wherever the
+name from the selected library's ``std/prelude.co`` wherever the
 file has no binding for it. See the
 `prelude lookup rules <../../language/source/Visibility.rst#standard-library-prelude>`_.
 Resolving signatures across these scopes before checking bodies
@@ -83,14 +83,15 @@ Library intrinsics
 ------------------
 
 A library declaration can bind to a compiler operation using a body such
-as ``= intrinsic "text.utf8.decode"``. Registration checks the module under
-the configured standard library root, the declaration and its signature.
+as ``= intrinsic "text.utf8.decode"``. Registration checks the component
+path under the configured standard library root, the enclosing ``std``
+namespace, and the declaration's kind and signature.
 Copying the spelling into an application does not register a new intrinsic.
 The `program boundary checks <../../../Compiler/src/semantic/program_boundaries.cpp>`_
 also select the entry point for executable checking. For what the selected
 program can emit, see `Lowering a checked program <Backend.rst>`_.
 
-The checker loads ``cloth/lang/num/Number.co`` and ``cloth/lang/Primitive.co``
+The checker loads ``std/numeric.co`` and ``std/primitive.co``
 independently when they exist under the selected standard-library root. The
 first module supplies members for integer and floating-point receivers.
 The second binds ``primitive.string``, ``primitive.char``, and ``primitive.bool``.
@@ -100,11 +101,11 @@ through body checking and native code generation. The checker diagnoses
 invalid constant arguments at the call site for matching library overloads.
 A primitive method or formatter is available only when its backing declaration
 supplies that member. See the
-`numeric declarations <../../../Stdlib/StandardLibrary/src/cloth/lang/num/Number.co>`_
-and `text and boolean declarations <../../../Stdlib/StandardLibrary/src/cloth/lang/Primitive.co>`_.
+`numeric declarations <../../../Stdlib/StandardLibrary/src/std/numeric.co>`_
+and `text and boolean declarations <../../../Stdlib/StandardLibrary/src/std/primitive.co>`_.
 
-Importing names from ``Console`` loads
-`Console.co <../../../Stdlib/StandardLibrary/src/Console.co>`_.
+``using std::console;`` loads
+`std/console.co <../../../Stdlib/StandardLibrary/src/std/console.co>`_.
 Calls to the imported functions use ordinary lexical lookup. The checker diagnoses an
 unprintable argument at the call site and specializes the generic body
 with the inferred payload type. The console module binds its two I/O

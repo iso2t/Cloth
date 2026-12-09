@@ -32,6 +32,17 @@ namespace cloth {
 
 	using DeclarationPtr = std::shared_ptr<const Declaration>;
 
+	struct NamespaceDeclaration : Declaration {
+		std::vector<Token>          path;
+		std::vector<DeclarationPtr> declarations;
+
+		NamespaceDeclaration (std::vector<Token> path, std::vector<DeclarationPtr> declarations, TokenSpan span) :
+		    Declaration(std::move(span)),
+		    path(std::move(path)),
+		    declarations(std::move(declarations)) {
+		}
+	};
+
 	struct ConstantDeclaration : Declaration {
 		TypeReference        type;
 		Token                name;

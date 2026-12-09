@@ -6,7 +6,8 @@
 // RUN: %cc "%t.o" %runtime -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
 
-using Collections : Set;
+using std::collections;
+using namespace std;
 
 fn<bool> same<T: operator ==>(T left, T right) = left == right;
 fn<bool> forwarded<U>(U a, U b) = same(a, b);

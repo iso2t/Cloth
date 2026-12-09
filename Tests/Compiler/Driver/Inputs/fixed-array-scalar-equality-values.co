@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Console : println;
+using std::console;
+using namespace std;
 
 typedef<enum> Reading(pub def<int> code = 7) {
     pub Idle, pub First(42), pub Second(42);

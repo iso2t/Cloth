@@ -53,8 +53,8 @@ namespace cloth {
 	}
 
 	const Token *TypeReference::getBareIdentifier () const {
-		if (t_name.getType() == TokenType::Identifier && t_name.getLexeme().find(toString(ODot)) == std::string::npos && !b_unsigned && !opt_width &&
-		    v_arraySuffixes.empty() && !hasNullability() && !opt_application && v_pointerLayers.empty() && !b_reference) {
+		if (v_qualifiers.empty() && t_name.getType() == TokenType::Identifier && t_name.getLexeme().find(toString(ODot)) == std::string::npos && !b_unsigned &&
+		    !opt_width && v_arraySuffixes.empty() && !hasNullability() && !opt_application && v_pointerLayers.empty() && !b_reference) {
 			return &t_name;
 		}
 		return nullptr;
@@ -69,6 +69,10 @@ namespace cloth {
 		if (b_unsigned) {
 			s_spelling += toString(KUnsigned);
 			s_spelling += ' ';
+		}
+		for (const Token &qualifier : v_qualifiers) {
+			s_spelling += qualifier.getLexeme();
+			s_spelling += toString(OColonColon);
 		}
 		s_spelling += t_name.getLexeme();
 

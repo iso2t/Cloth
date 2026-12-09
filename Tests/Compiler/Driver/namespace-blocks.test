@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: %cloth --kind executable --src "%S/Inputs/namespace-blocks/main.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 36 "%t.exe"
+
+# RUN: %cloth --kind library --module-name Geometry --src "%S/Inputs/namespace-blocks/Geometry.co" --emit-object "%t.lib.o"
+# RUN: %cloth --kind executable --extern "Geometry=%S/Inputs/namespace-blocks/Geometry.co" --src "%S/Inputs/namespace-blocks/main.co" --emit-object "%t.client.o"
+# RUN: %cc "%t.client.o" "%t.lib.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 36 "%t.exe"
+
+# RUN: echo "namespace std::math { fn<int> square(int x) = x * x; } fn<int> f() = square(6);" > "%t.co"
+# RUN: %expect_exit 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=BARE --input-file "%t.err"
+# BARE: [C3020] Error: Unknown name 'square'
+
+# RUN: echo "using Geometry: std; fn f() = std::math::offset(1);" > "%t.co"
+# RUN: %expect_exit 1 %cloth --extern "Geometry=%S/Inputs/namespace-blocks/Geometry.co" --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PRIVATE --input-file "%t.err"
+# PRIVATE: [C3103] Error: 'offset' is private
+
+# RUN: echo "namespace std::math {} namespace std { fn math() {} }" > "%t.co"
+# RUN: %expect_exit 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CONFLICT --input-file "%t.err"
+# RUN: echo "namespace std { fn math() {} } namespace std::math {}" > "%t.co"
+# RUN: %expect_exit 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CONFLICT --input-file "%t.err"
+# CONFLICT: 'math' is declared more than once in this scope
+
+# RUN: echo "namespace std::math { fn square() {} } namespace std { namespace math { fn square() {} } }" > "%t.co"
+# RUN: %expect_exit 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=DUPLICATE --input-file "%t.err"
+# DUPLICATE: [C3019] Error: Duplicate signature for 'square'

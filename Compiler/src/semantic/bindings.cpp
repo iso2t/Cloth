@@ -99,7 +99,7 @@ namespace cloth::semantic {
 		} else if (const auto *cast = dynamic_cast<const CastExpression *>(&operand)) {
 			dependent |= bodyType(cast->target).dependent();
 			collectConstraintOperands(*cast->operand, constants, dependent);
-		} else if (const auto *provider = dynamic_cast<const ProviderAccessExpression *>(&operand)) {
+		} else if (const auto *provider = dynamic_cast<const ProviderAccessExpression *>(&operand); provider && !scopeReceiver(*provider->receiver)) {
 			// Built-in metadata can describe a type or stored local without reading a runtime value.
 			if (const std::optional<ResolvedType> type = receiverType(*provider->receiver)) {
 				dependent |= type->dependent();
@@ -114,7 +114,7 @@ namespace cloth::semantic {
 			}
 			collectConstraintOperands(*provider->receiver, constants, dependent);
 		} else if (!dynamic_cast<const NumberLiteral *>(&operand) && !dynamic_cast<const BooleanLiteral *>(&operand)) {
-			if (dynamic_cast<const NameExpression *>(&operand) || dynamic_cast<const FieldAccessExpression *>(&operand)) {
+			if (isDeclarationName(operand)) {
 				BodyChecker          probe = makeProbe(nullptr);
 				const ExpressionInfo info  = probe.scalarInfo(operand);
 				if (info.symbol && info.symbol->kind == SymbolKind::Constant) return;

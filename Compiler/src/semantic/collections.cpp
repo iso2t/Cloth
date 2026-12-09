@@ -42,7 +42,7 @@ namespace cloth::semantic {
 		const Symbol *owner = type.declaration;
 		if (!owner || type.name != "Snapshot" || !type.suffixes.empty() || type.arguments().size() != 1 || program.standardLibraryRoot.empty()) return {};
 		const DeclarationInfo &di_signature = declarations.at(owner);
-		if (di_signature.owner) return {};
+		if (di_signature.owner || !inStandardNamespace(di_signature)) return {};
 		const SourceFile *source = program.units[di_signature.file]->getSourceUnit().getSource();
 		if (std::error_code ec_file;
 		    !source || source->getPath().empty() || !std::filesystem::equivalent(source->getPath(), program.standardLibraryRoot / COLLECTIONS_MODULE, ec_file))

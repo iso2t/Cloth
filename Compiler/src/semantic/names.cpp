@@ -206,15 +206,15 @@ namespace cloth::semantic {
 		}
 	}
 
-	void BodyChecker::resolveCallName (const CallExpression &call) {
+	void BodyChecker::resolveCallName (const CallExpression &call, const QualifiedScope *module) {
 		validateArgumentLabels(call.suppliedArguments);
 		// Local types are inferred during body checking, after this lexical pass.
-		if (const Binding *binding = local(call.name.getNameKey()); binding && !binding->deferred) {
+		if (const Binding *binding = local(call.name.getNameKey()); !module && binding && !binding->deferred) {
 			checkDefaultName(call.name);
 			if (call.typeArguments) checkTypeArguments(*call.typeArguments);
 			return;
 		}
-		const std::vector<Candidate> v_candidates = callCandidates(call);
+		const std::vector<Candidate> v_candidates = callCandidates(call, module);
 		if (v_candidates.empty() && isBuiltinExitName(call.name.getNameKey())) {
 			if (call.typeArguments) checkBuiltinTypeArguments(call, *call.typeArguments);
 			return;
@@ -258,6 +258,14 @@ namespace cloth::semantic {
 						                           { { .span = mc_call->name.getSpan(), .text = "here" } });
 					validateArgumentLabels(cs_call->suppliedArguments);
 				}
+			} else if (const auto *scoped = dynamic_cast<const ScopedCallExpression *>(&node)) {
+				if (const auto scope = scopeReceiver(*scoped->receiver)) {
+					resolveCallName(*scoped, &*scope);
+				} else {
+					validateArgumentLabels(scoped->suppliedArguments);
+					resolveNames(*scoped->receiver);
+					if (scoped->typeArguments) checkTypeArguments(*scoped->typeArguments);
+				}
 			} else if (const auto *ce_call = dynamic_cast<const CallExpression *>(&node)) {
 				resolveCallName(*ce_call);
 			} else if (const auto *ce_new = dynamic_cast<const ClassCreationExpression *>(&node)) {
@@ -265,10 +273,6 @@ namespace cloth::semantic {
 				if (!opt_type || (!opt_type->parameter && !asClass(opt_type->declaration)))
 					fail(Code::InvalidClassLifecycle, ce_new->receiver->getSpan(), "Construction requires a class type");
 				validateArgumentLabels(cs_call->suppliedArguments);
-			} else if (const auto *sc_state = dynamic_cast<const StateCallExpression *>(&node)) {
-				validateArgumentLabels(cs_call->suppliedArguments);
-				resolveNames(*sc_state->receiver);
-				if (sc_state->typeArguments) checkTypeArguments(*sc_state->typeArguments);
 			}
 			for (const CallArgument &ca_argument : cs_call->suppliedArguments) resolveNames(*ca_argument.expression);
 		} else if (const auto *fa_field = dynamic_cast<const FieldAccessExpression *>(&node)) {
@@ -281,6 +285,10 @@ namespace cloth::semantic {
 			const Token *t_name = ce_cast->target.getBareIdentifier();
 			if (!t_name || !analyzer.hasStateName(context, t_name->getNameKey())) analyzer.useWidthAnnotation(ce_cast->target, context);
 		} else if (const auto *tc_test = dynamic_cast<const TypeCheckExpression *>(&node)) {
+			if (const Symbol *definition = qualifiedTestState(*tc_test)) {
+				if (!initialStateTest(*tc_test, &tc_test->target.getName(), definition)) resolveNames(*tc_test->operand);
+				return;
+			}
 			const Token *t_name = tc_test->target.getBareIdentifier();
 			if (t_name && !tc_test->valueCandidate && !hasValueName(*t_name) && !analyzer.hasExplicitTypeName(context, *t_name) &&
 			    initialStateTest(*tc_test, t_name))
@@ -293,7 +301,10 @@ namespace cloth::semantic {
 		} else if (const auto *tr_type = dynamic_cast<const TypeReceiverExpression *>(&node)) {
 			analyzer.useWidthAnnotation(tr_type->annotation, context);
 		} else if (const auto *pa_provider = dynamic_cast<const ProviderAccessExpression *>(&node)) {
-			if (!receiverType(*pa_provider->receiver)) resolveNames(*pa_provider->receiver);
+			if (const auto scope = scopeReceiver(*pa_provider->receiver))
+				declaredValue(pa_provider->name, NameUse::Lexical, scope->members(pa_provider->name));
+			else if (!receiverType(*pa_provider->receiver))
+				resolveNames(*pa_provider->receiver);
 		} else if (const auto *fb_block = dynamic_cast<const FunctionBlockExpression *>(&node)) {
 			if (fb_block->declaration.returnTypes.empty()) fail(Code::BlockReturnTypeRequired, node.getSpan(), "A deferred binding requires a result type");
 			for (const TypeReference &tr_result : fb_block->declaration.returnTypes) analyzer.useWidthAnnotation(tr_result, context);

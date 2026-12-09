@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Geometry: std;
+using Geometry;
+
+namespace local::math {
+    fn<int> square(int value) = value + 1;
+}
+
+namespace local {
+    fn<int> fromChild(int value) = math::square(value);
+}
+
+typedef<class> Counter(int initial) {
+    pub Counter() : (0) {}
+    pub state<int> ::square(int n);
+    pub default state<void> math { mt<int> square(int n) = n + 2; }
+}
+
+fn<int> shadow(Counter std) = std::math::square(6);
+
+pub fn<int> main() {
+    if (std::math::square(6) != 36 || std::math::square() != 36) return 1;
+    if (Geometry::std::math::square(6) != Geometry::area() || Geometry::other::math::square(6) != 6) return 2;
+    std::math::Box<int> box := {std::math::next()};
+    def callback := local::math::square;
+    if (box.value != 7 || callback(6) != 7 || local::fromChild(6) != 7) return 3;
+    if (shadow(Counter::new()) != 8) return 4;
+    return std::math::square(6);
+}

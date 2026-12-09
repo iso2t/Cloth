@@ -10,11 +10,11 @@
 # RUN: %expect_exit --stdout-line default-out --stdout-line selected-out! --stdout-line "" --stdout-line default-again --stderr-line selected-err! --stderr-line "" --stderr-line short-err --stderr-line "" 0 "%t.exe" streams
 
 # Each value uses the selected String formatter once. The newline is literal output.
-# RUN: mkdir -p "%t.lib/cloth/lang"
-# RUN: cat "%S/../../../Stdlib/StandardLibrary/src/Console.co" > "%t.lib/Console.co"
-# RUN: echo 'pub typedef<intrinsic "primitive.string"> String {' > "%t.lib/cloth/lang/Primitive.co"
-# RUN: echo '    pub operator ::str() -> string = if (self == "formatted") "twice" else "formatted"; }' >> "%t.lib/cloth/lang/Primitive.co"
-# RUN: echo 'using Console : ConsoleStream, print, println, eprint, eprintln, input;' > "%t.co"
+# RUN: mkdir -p "%t.lib/std"
+# RUN: cat "%S/../../../Stdlib/StandardLibrary/src/std/console.co" > "%t.lib/std/console.co"
+# RUN: echo 'namespace std { pub typedef<intrinsic "primitive.string"> String {' > "%t.lib/std/primitive.co"
+# RUN: echo '    pub operator ::str() -> string = if (self == "formatted") "twice" else "formatted"; } }' >> "%t.lib/std/primitive.co"
+# RUN: echo 'using std::console; using namespace std;' > "%t.co"
 # RUN: echo 'pub fn<int> main() {' >> "%t.co"
 # RUN: echo '    print("a"); println("b"); if (input("c") != "yes") return 1; println();' >> "%t.co"
 # RUN: echo '    eprint("a"); eprintln("b"); eprint(null); eprintln(null); eprintln();' >> "%t.co"
@@ -25,13 +25,13 @@
 # RUN: %expect_exit --stdout-line formattedformatted --stdout-line formatted --stderr-line formattedformatted --stderr-line "" --stderr-line "" --stderr-line formattedformatted --stderr-line "" 42 "%t.custom.exe" < "%t.in"
 
 # An explicit import resolves the selected library implementation.
-# RUN: echo 'pub fn<string?> input() = "library";' > "%t.lib/Console.co"
-# RUN: echo 'using Console : input; pub fn<int> main() { return if (input() == "library") 42 else 1; }' > "%t.co"
+# RUN: echo 'namespace std { pub fn<string?> input() = "library"; }' > "%t.lib/std/console.co"
+# RUN: echo 'using std::console; using namespace std; pub fn<int> main() { return if (input() == "library") 42 else 1; }' > "%t.co"
 # RUN: %cloth --kind executable --stdlib "%t.lib" --src "%t.co" --emit-object "%t.alternate.o"
 # RUN: %cc "%t.alternate.o" %runtime -o "%t.alternate.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.alternate.exe"
 
-# RUN: echo 'using Console : input; typedef<struct> Silent {} fn<string?> ask(Silent prompt) = input(prompt);' > "%t.co"
+# RUN: echo 'using std::console; using namespace std; typedef<struct> Silent {} fn<string?> ask(Silent prompt) = input(prompt);' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%S/../../../Stdlib/StandardLibrary/src" --src "%t.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=PROMPT --input-file "%t.err"
 # PROMPT: [C3049] Error: 'input' requires a printable value, got Silent

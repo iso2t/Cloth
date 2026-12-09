@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Strings : parse;
+using std::strings;
+using namespace std;
 
 fn<int?> decimal(string text) = parse(text);
 fn<bool> isAnswer(int? value) = value == 42;

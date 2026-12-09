@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: %cloth --stdlib "%stdlib" --kind executable --src "%S/Inputs/qualified-imports/main.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --empty-stderr 0 "%t.exe" | %filecheck "%s" --match-full-lines
+# CHECK: 3
+
+# DEFINE: %{tools} = --stdlib "%stdlib" --extern "Tools=%S/Inputs/qualified-imports/samples/Tools.co"
+# RUN: echo "using Tools; fn f() = sqrt(9.0);" > "%t.co"
+# RUN: %expect_exit 1 %cloth %{tools} --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=BARE --input-file "%t.err"
+# BARE: [C3020] Error: Unknown name 'sqrt'
+
+# RUN: echo "using Tools; fn f() = Tools::fullTurn();" > "%t.co"
+# RUN: %expect_exit 1 %cloth %{tools} --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PRIVATE --input-file "%t.err"
+# PRIVATE: [C3103] Error: 'fullTurn' is private
+
+# RUN: echo "using Tools; fn change() { Tools::LIMIT = 0; }" > "%t.co"
+# RUN: %expect_exit 1 %cloth %{tools} --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CONSTANT --input-file "%t.err"
+# CONSTANT: Cannot assign to a constant
+
+# RUN: echo "using Tools; fn<float<64>> f() = Tools::TAU;" > "%t.co"
+# RUN: %expect_exit 1 %cloth %{tools} --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=REEXPORT --input-file "%t.err"
+# REEXPORT: [C3102] Error: Unknown imported name 'TAU'
+
+# RUN: echo "using Tools; fn Tools() {}" > "%t.co"
+# RUN: %expect_exit 1 %cloth %{tools} --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CONFLICT --input-file "%t.err"
+# CONFLICT: [C3104] Error: Conflicting import of 'Tools'
+
+# RUN: mkdir -p "%t.dir/other"
+# RUN: echo "pub fn first() {}" > "%t.dir/Tools.co"
+# RUN: echo "pub fn second() {}" > "%t.dir/other/Tools.co"
+# RUN: echo "using Tools; using Tools; fn f() = Tools::first();" > "%t.dir/main.co"
+# RUN: %cloth --src "%t.dir/main.co"
+# RUN: echo "using Tools; using other.Tools;" > "%t.dir/main.co"
+# RUN: %expect_exit 1 %cloth --src "%t.dir/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CONFLICT --input-file "%t.err"

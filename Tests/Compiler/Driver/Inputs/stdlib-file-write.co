@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Console: input;
-using Files: File, FileError, FileMode;
+using std::console;
+using std::files;
+using namespace std;
 
 pub fn<int> main(string[] args) {
     if (args::size == 2 && args[0] == "fail") return checkWriteFailure(args[1]);

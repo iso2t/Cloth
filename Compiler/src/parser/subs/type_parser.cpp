@@ -160,8 +160,9 @@ namespace cloth {
 			}
 			const TokenType tt_type       = t_token.getType();
 			const bool      b_typeToken   = tt_type == TokenType::Identifier || tt_type == TokenType::Keyword || tt_type == TokenType::IntegerLiteral;
-			const bool      b_punctuation = s_lexeme == toString(OComma) || s_lexeme == toString(ODot) || s_lexeme == toString(OQuestion) ||
-			                           s_lexeme == toString(OBracketOpen) || s_lexeme == toString(OBracketClose) || s_lexeme == toString(OUnderscore);
+			const bool      b_punctuation = s_lexeme == toString(OComma) || s_lexeme == toString(ODot) || s_lexeme == toString(OColonColon) ||
+			                           s_lexeme == toString(OQuestion) || s_lexeme == toString(OBracketOpen) || s_lexeme == toString(OBracketClose) ||
+			                           s_lexeme == toString(OUnderscore);
 			if (!b_typeToken && !b_punctuation) {
 				return std::nullopt;
 			}
@@ -262,6 +263,7 @@ namespace cloth {
 
 	int TypeParser::nameEnd (const int start) const {
 		int i_offset = start + 1;
+		while (at(OColonColon, i_offset) && p_parser.peek(i_offset + 1).getType() == TokenType::Identifier) i_offset += 2;
 		while (at(ODot, i_offset) && p_parser.peek(i_offset + 1).getType() == TokenType::Identifier) {
 			i_offset += 2;
 		}
@@ -302,6 +304,11 @@ namespace cloth {
 		if (b_unsigned) {
 			p_parser.advance();
 		}
+		std::vector<Token> qualifiers;
+		while (p_parser.peek().getType() == TokenType::Identifier && at(OColonColon, 1) && p_parser.peek(2).getType() == TokenType::Identifier) {
+			qualifiers.push_back(p_parser.advance());
+			p_parser.advance();
+		}
 		const Token t_name = parseName();
 
 		std::optional<TypeArgumentList> opt_application;
@@ -329,7 +336,9 @@ namespace cloth {
 			arraySuffixes.push_back({ .brackets = TokenSpan::spanThrough(opening, closing), .extent = std::move(extent), .nullable = nullableMarker() });
 		}
 		const TokenSpan ts_span = TokenSpan::spanThrough(ts_start, p_parser.previous().getSpan());
-		return TypeReference(t_name, b_unsigned, std::move(opt_width), ts_span, std::move(arraySuffixes), opt_nullable, std::move(opt_application));
+		TypeReference   result(t_name, b_unsigned, std::move(opt_width), ts_span, std::move(arraySuffixes), opt_nullable, std::move(opt_application));
+		result.qualifyWith(std::move(qualifiers));
+		return result;
 	}
 
 	Token TypeParser::parseName () const {

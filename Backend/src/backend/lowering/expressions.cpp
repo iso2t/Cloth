@@ -181,8 +181,7 @@ namespace backend::detail {
 		const cloth::ExpressionFacts &ef_expressions = bf_body.expressions;
 		const cloth::ExpressionInfo  &ei_value       = ef_expressions.at(&expression);
 		const cloth::ResolvedType    *rt_result      = ei_value.resultKind() == cloth::ResultKind::Single ? &ei_value.types.front() : nullptr;
-		if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Constant &&
-		    (dynamic_cast<const cloth::NameExpression *>(&expression) || dynamic_cast<const cloth::FieldAccessExpression *>(&expression)))
+		if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Constant && cloth::isDeclarationName(expression))
 			return namedConstant(mf_functions.module, mf_functions.valueTypes.localType(*rt_result), mf_functions.program.constants.at(ei_value.symbol));
 		if (const auto *ie_conditional = dynamic_cast<const cloth::IfExpression *>(&expression)) {
 			return lowerIf(*ie_conditional, ei_value.fallsThrough, ei_value.types);
@@ -306,6 +305,8 @@ namespace backend::detail {
 			if (const auto *cast = dynamic_cast<const cloth::CastExpression *>(&expression)) return lowerUnaryOperator(*cast->operand, ei_value);
 			if (const auto *test = dynamic_cast<const cloth::TypeCheckExpression *>(&expression)) return lowerUnaryOperator(*test->operand, ei_value);
 		}
+		if (const auto *call = dynamic_cast<const cloth::ScopedCallExpression *>(&expression); call && !ei_value.qualifiedName)
+			return lowerObjectCall(*call, ei_value, &call->objectReceiver(ei_value.dispatch && ei_value.dispatch->qualifier));
 		if (const auto *mc_call = dynamic_cast<const cloth::MemberCallExpression *>(&expression);
 		    mc_call && !(ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Function)) {
 			if (!ef_expressions.at(mc_call->receiver.get()).fallsThrough) return lowerExpression(*mc_call->receiver);
@@ -331,9 +332,9 @@ namespace backend::detail {
 				return convertValue(value, v_source.front(), *rt_result, *ce_cast->operand, &ei_value);
 			}
 		}
-		if (const auto *call = dynamic_cast<const cloth::StateCallExpression *>(&expression))
-			return lowerObjectCall(*call, ei_value, &call->objectReceiver(ei_value.dispatch && ei_value.dispatch->qualifier));
 		if (const auto *pa_provider = dynamic_cast<const cloth::ProviderAccessExpression *>(&expression)) {
+			if (ei_value.qualifiedName && ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Function)
+				return mf_functions.declareFunction(*ei_value.symbol, ei_value.instance);
 			if (!ei_value.fallsThrough && isBuiltinOperation(ei_value)) return lowerExpression(*pa_provider->receiver);
 			if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Operator) return lowerUnaryOperator(*pa_provider->receiver, ei_value);
 			if (const auto *provider = bf_body.providerFor(*pa_provider)) return lowerProvider(*pa_provider, ei_value, *provider);

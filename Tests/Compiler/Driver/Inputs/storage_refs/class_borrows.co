@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using class_borrow_helpers: Box, Cell, replace, replaceCopy, replacePointer, switchBox, set, read, readPointer, forward, recycle;
-using Collections: OwningList;
+using std::collections;
+using namespace std;
 
 typedef<class> Holder(pub def<Box> item, bool checked) {
     pub Holder(Box item) : (item, true) {}

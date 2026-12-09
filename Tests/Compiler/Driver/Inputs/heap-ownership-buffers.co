@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Console : checkpoint;
-using Memory : move, free;
+using std::console;
+using std::memory;
+using namespace std;
 
 typedef<struct> Buffer { pub int[] values; }
 

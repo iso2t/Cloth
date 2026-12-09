@@ -32,7 +32,8 @@ namespace cloth {
 		                 const PublicBlockOrigin &publicBlock = {}) {
 			std::vector<Symbol> &v_symbols = scope[name.getNameKey()];
 			const auto           previous  = std::ranges::find_if(v_symbols, [kind] (const Symbol &entry) {
-				return kind == SymbolKind::Constant || entry.kind == SymbolKind::Constant || (entry.kind == kind && !allowsOverloads(kind));
+				return entry.kind == SymbolKind::Namespace || kind == SymbolKind::Constant || entry.kind == SymbolKind::Constant ||
+				       (entry.kind == kind && !allowsOverloads(kind));
 			});
 			if (previous != v_symbols.end()) throw cde::DeclarationErrors::duplicate(previous->name, name);
 			Symbol &symbol =
@@ -110,22 +111,54 @@ namespace cloth {
 	}
 
 	SymbolTable::SymbolTable (SourceUnit source) : su_source(std::move(source)) {
-		for (const DeclarationPtr &dp_declaration : su_source.declarations) {
-			if (const auto *fd_function = dynamic_cast<const FunctionDeclaration *>(dp_declaration.get())) {
-				collectCallable(ss_globals, SymbolKind::Function, *fd_function, fd_function->publicBlock);
+		collectDeclarations(ss_globals, su_source.declarations);
+	}
+
+	const Symbol *SymbolTable::findNamespace (std::string_view name) const {
+		const auto it = ss_globals.find(name);
+		if (it == ss_globals.end() || it->second.front().kind != SymbolKind::Namespace) return nullptr;
+		return &it->second.front();
+	}
+
+	void SymbolTable::collectDeclarations (SymbolScope &scope, const std::vector<DeclarationPtr> &declarations) {
+		for (const DeclarationPtr &dp_declaration : declarations) {
+			if (const auto *block = dynamic_cast<const NamespaceDeclaration *>(dp_declaration.get())) {
+				SymbolScope *members = &scope;
+				for (const Token &name : block->path) {
+					auto &group = (*members)[name.getNameKey()];
+					if (group.empty()) group.emplace_back(SymbolKind::Namespace, Visibility::Public, name, block, SymbolScope{});
+					if (group.front().kind != SymbolKind::Namespace) throw cde::DeclarationErrors::duplicate(group.front().name, name);
+					members = &group.front().members;
+				}
+				collectDeclarations(*members, block->declarations);
+			} else if (const auto *fd_function = dynamic_cast<const FunctionDeclaration *>(dp_declaration.get())) {
+				collectCallable(scope, SymbolKind::Function, *fd_function, fd_function->publicBlock);
 			} else if (const auto *constant = dynamic_cast<const ConstantDeclaration *>(dp_declaration.get())) {
-				collectConstant(ss_globals, *constant, constant->publicBlock);
+				collectConstant(scope, *constant, constant->publicBlock);
 			} else if (const TypeDeclarationPtr tdp_type = std::dynamic_pointer_cast<const TypeDeclaration>(dp_declaration)) {
-				collectType(ss_globals, tdp_type);
+				collectType(scope, tdp_type);
 			} else {
 				const auto &tsd_state = dynamic_cast<const TopLevelStateDeclaration &>(*dp_declaration);
-				Symbol     &sym_state = declare(ss_globals, SymbolKind::State, tsd_state.name, tsd_state.visibility, &tsd_state, tsd_state.publicBlock);
+				Symbol     &sym_state = declare(scope, SymbolKind::State, tsd_state.name, tsd_state.visibility, &tsd_state, tsd_state.publicBlock);
 				collectStateMembers(sym_state.members, tsd_state);
 				for (const TypeDeclarationPtr &tdp_nested : tsd_state.nestedTypes) {
 					collectType(sym_state.members, tdp_nested);
 				}
 			}
 		}
+	}
+
+	void SymbolTable::visitFileDeclarations (const std::function<void(const Symbol &)> &visit) const {
+		const auto walk = [&] (auto &self, const SymbolScope &scope) -> void {
+			for (const auto &[name, symbols] : scope)
+				for (const auto &symbol : symbols) {
+					if (symbol.kind == SymbolKind::Namespace)
+						self(self, symbol.members);
+					else
+						visit(symbol);
+				}
+		};
+		walk(walk, ss_globals);
 	}
 
 	void SymbolTable::collectType (SymbolScope &scope, const TypeDeclarationPtr &type) {

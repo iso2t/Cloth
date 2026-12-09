@@ -38,22 +38,22 @@ type. Reading ``x`` copies its value. Assigning to ``x`` updates the cell.
 
 .. code-block:: text
 
-   using Memory : move, free;
+   using std::memory;
 
    pub fn<int> main() {
        int x = new(42);
        int saved := x;
        int& view = x;
        x = 7;
-       int y = move(x);
+       int y = std::move(x);
        view += 2;
        if (y != 9) return 1;
-       free(y);
+       std::free(y);
        return saved;
    }
 
 This program returns 42. The reference ``view`` still points to the same
-integer after ``y`` takes ownership. The call ``free(y)`` releases the cell
+integer after ``y`` takes ownership. The call ``std::free(y)`` releases the cell
 immediately. The earlier copy ``saved`` keeps its value. Access through
 ``view`` after the release produces a runtime error.
 

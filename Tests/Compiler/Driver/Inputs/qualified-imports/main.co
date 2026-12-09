@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::math;
+using std::console;
+using samples.Tools;
+using std::math: PI;
+
+const float<64> circle = std::PI;
+
+fn<int> read(Tools::Counter Tools) = Tools::reading();
+
+pub fn<int> main() {
+    if (std::sqrt(9.0) != 3.0 || Tools::sqrt(9.0) != 9.0) return 1;
+    if (circle != PI || std::abs<int>(-6) != 6) return 2;
+    def root := std::sqrt;
+    if (root(16.0) != 4.0) return 3;
+    int count { .constraint = 0..=Tools::LIMIT } = 5;
+    Tools::Box<int> boxed := {count};
+    if (Tools::add(value = boxed.value) != 6) return 4;
+    Tools::Counter counter := Tools::Counter::new();
+    if (!(counter is Tools::Counter) || read(counter) != 7) return 5;
+    std::println(std::sqrt(9.0) -> int);
+    return 0;
+}

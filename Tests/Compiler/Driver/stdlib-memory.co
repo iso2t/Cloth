@@ -6,7 +6,8 @@
 // RUN: %cc "%t.o" %runtime -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
-using Memory : move, free;
+using std::memory;
+using namespace std;
 
 typedef<class> Item(pub def<int> value) {
     pub Item() : (42) {}

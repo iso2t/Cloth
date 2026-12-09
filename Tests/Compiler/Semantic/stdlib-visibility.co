@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Collections: List, Deque, Queue, Stack;
-using Paths: Path, pathOf;
-using Files: File, FileError;
+using std::collections;
+using std::paths;
+using std::files;
+using namespace std;
 
 fn<int> throughCollections() {
     def list = List<int>::new;

@@ -271,7 +271,7 @@ namespace cloth::semantic {
 		Values LifetimeChecker::call (const CallSite &node, const ExpressionInfo &info, Path &path, ReceiverChecks &checks, FieldOwner &resultOwner) {
 			if (info.callsLocal) checkOwnerUse(binding(node.name), node.name, path);
 			const auto        *mc_method  = dynamic_cast<const MemberCallExpression *>(&node);
-			const auto        *sc_state   = dynamic_cast<const StateCallExpression *>(&node);
+			const auto        *sc_state     = info.qualifiedName ? nullptr : dynamic_cast<const ScopedCallExpression *>(&node);
 			const auto        *cc_new     = dynamic_cast<const ClassCreationExpression *>(&node);
 			const bool         typeFunction = info.symbol && info.symbol->kind == SymbolKind::Function;
 			const Expression  *e_receiver   = mc_method && !typeFunction ? mc_method->receiver.get() :
@@ -642,7 +642,7 @@ namespace cloth::semantic {
 						unknownEffect(path);
 					}
 				}
-			} else if (const auto *pa_provider = dynamic_cast<const ProviderAccessExpression *>(&node)) {
+			} else if (const auto *pa_provider = dynamic_cast<const ProviderAccessExpression *>(&node); pa_provider && !ei_info.qualifiedName) {
 				const Handle h_value = scalar(*pa_provider->receiver, path);
 				if (ei_info.argumentContract || pa_provider->name.getNameKey() == provider::S_STRING) {
 					access(h_value, path, pa_provider->receiver->getSpan(), bf_facts.isDirectReceiver(*pa_provider->receiver), rc_checks.atAccess);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using cloth.lang.num.Number : NumberBounds;
+using std::numeric;
 
 fn<bool> bounded(Number value) = value is Constrained;
 fn<bool> accepts(Number value, Number candidate) = value::accepts(candidate);
@@ -65,7 +65,7 @@ pub fn<int> main(string[] args) {
 
     Counter counter := Counter::new(0);
     if (bounded(counter)) return 14;
-    NumberBounds bounds := {2, 8, false};
+    std::NumberBounds bounds := {2, 8, false};
     counter -> Constrained(bounds);
     if (!bounded(counter) || !counter::accepts(7) || !accepts(counter, 2) || accepts(counter, 8)) return 15;
     counter -> Rejecting;

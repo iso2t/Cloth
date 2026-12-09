@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Memory : move, free;
+using std::memory;
 using HeapApi : bounded;
-using cloth.lang.num.Number : NumberBounds;
+using namespace std;
 
 typedef<struct> Sample { pub int[2] fixed, pub int[] values; }
 

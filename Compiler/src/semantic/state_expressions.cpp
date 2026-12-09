@@ -2,6 +2,7 @@
 
 // See Documentation/language/objects/States.rst
 
+#include <algorithm>
 #include <format>
 #include <optional>
 #include <string>
@@ -23,22 +24,37 @@
 #include <token/token.hpp>
 
 namespace cloth::semantic {
-	std::optional<Candidate> BodyChecker::stateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand, bool allowType) const {
-		const auto selection    = findStateTarget(receiver, name, operand);
+	const Symbol *BodyChecker::qualifiedTestState (const TypeCheckExpression &test) const {
+		const auto *access = dynamic_cast<const ProviderAccessExpression *>(test.valueCandidate.get());
+		if (!access) return nullptr;
+		const auto scope = scopeReceiver(*access->receiver);
+		if (!scope) return nullptr;
+		const Candidates symbols = scope->members(access->name);
+		if (std::ranges::any_of(symbols, [] (const Symbol *s) { return s->kind == SymbolKind::Type; })) return nullptr;
+		for (const Symbol *symbol : symbols)
+			if (symbol->kind == SymbolKind::State) return symbol;
+		return nullptr;
+	}
+
+	std::optional<Candidate> BodyChecker::stateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand, bool allowType,
+	                                                   const Symbol *definition) const {
+		const auto selection = findStateTarget(receiver, name, operand, definition);
+		if (selection) return selection;
 		const bool attachedSelf = rt_attachment && isSelfReference(operand);
-		if (!selection && (!allowType || !analyzer.hasTypeName(context, name)) && (attachedSelf || analyzer.hasStateName(context, name.getNameKey()))) {
+		if (definition || ((!allowType || !analyzer.hasTypeName(context, name)) && (attachedSelf || analyzer.hasStateName(context, name.getNameKey())))) {
 			const auto &host = attachedSelf ? *rt_attachment : receiver;
 			fail(Code::InvalidStateTarget, name.getSpan(), host.spelling() + " does not support state '" + name.getLexeme() + "'");
 		}
-		return selection;
+		return {};
 	}
 
-	std::optional<Candidate> BodyChecker::findStateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand) const {
+	std::optional<Candidate> BodyChecker::findStateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand,
+	                                                       const Symbol *definition) const {
 		const bool               b_attachedSelf = rt_attachment && isSelfReference(operand);
 		const ResolvedType       host           = b_attachedSelf ? *rt_attachment : receiver.nullable() ? receiver.element() : receiver;
 		std::optional<Candidate> opt_state;
 		if (analyzer.program.numberConstraintState && (analyzer.numeric(host) || analyzer.program.isNumber(host)) &&
-		    analyzer.lookupFileState(context, name.getNameKey()) == analyzer.program.numberConstraintState) {
+		    (definition ? definition : analyzer.lookupFileState(context, name.getNameKey())) == analyzer.program.numberConstraintState) {
 			opt_state = Candidate{ .symbol = analyzer.program.numberConstraintState };
 		} else if (host.suffixes.empty() && asClass(host.declaration)) {
 			const TypeDispatch &td_table = analyzer.dispatchFor(host);
@@ -55,6 +71,7 @@ namespace cloth::semantic {
 			}
 		}
 		if (opt_state) {
+			if (definition && opt_state->symbol != definition && analyzer.declarations.at(opt_state->symbol).attachedState != definition) return {};
 			if (receiver.nullable()) fail(Code::NullablePayloadAccess, name.getSpan(), "A state operation requires a non-null receiver");
 			if (!b_attachedSelf || analyzer.declarations.at(opt_state->symbol).attachedState != owner)
 				analyzer.requireAccess(*opt_state->symbol, context, name.getSpan());
@@ -63,15 +80,15 @@ namespace cloth::semantic {
 		return opt_state;
 	}
 
-	std::optional<Candidate> BodyChecker::initialStateTest (const TypeCheckExpression &test, const Token *state) const {
+	std::optional<Candidate> BodyChecker::initialStateTest (const TypeCheckExpression &test, const Token *state, const Symbol *definition) const {
 		if (state && rp_receiverPhase == ReceiverPhase::FieldInitializer && isSelfReference(*test.operand))
-			return stateTarget(selfType(), *state, *test.operand, /*allowType=*/true);
+			return stateTarget(selfType(), *state, *test.operand, /*allowType=*/true, definition);
 		return {};
 	}
 
-	std::optional<ResolvedType> BodyChecker::stateCallReceiver (const StateCallExpression &call, const Symbol *&qualifier) {
+	std::optional<ResolvedType> BodyChecker::stateCallReceiver (const ScopedCallExpression &call, const Symbol *&qualifier) {
 		const auto *scope = dynamic_cast<const ProviderAccessExpression *>(call.receiver.get());
-		if (!scope || receiverType(*scope->receiver)) return scalar(*call.receiver);
+		if (!scope || scopeReceiver(*scope->receiver) || receiverType(*scope->receiver)) return scalar(*call.receiver);
 		const CapturedOperand base{ .node = scope->receiver.get(), .value = scalarInfo(*scope->receiver), .previous = captured };
 		if (base.value.fallsThrough) {
 			const auto &type = base.value.types.front();
@@ -88,7 +105,7 @@ namespace cloth::semantic {
 		return result;
 	}
 
-	ExpressionInfo BodyChecker::stateCall (const StateCallExpression &call, const ResultTypes *expected) {
+	ExpressionInfo BodyChecker::stateCall (const ScopedCallExpression &call, const ResultTypes *expected) {
 		const Symbol                     *qualifier    = nullptr;
 		const std::optional<ResolvedType> opt_receiver = stateCallReceiver(call, qualifier);
 		const Expression                 &object       = call.objectReceiver(qualifier != nullptr);

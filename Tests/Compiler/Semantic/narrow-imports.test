@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# Only the imported component and its dependencies enter the source graph.
+# RUN: mkdir -p "%t/lib/std" "%t/app/std"
+# RUN: echo 'pub fn outside() {} namespace std { pub fn<int> root() = 3; fn privateRoot() {} namespace detail { fn hidden() {} } }' > "%t/lib/std/math.co"
+# RUN: echo 'invalid source' > "%t/lib/std/console.co"
+# RUN: echo 'invalid project shadow' > "%t/app/std/math.co"
+# RUN: echo 'using namespace std; using std::math; fn<int> f() = root() + std::root();' > "%t/app/main.co"
+# RUN: %cloth --stdlib "%t/lib" --src "%t/app/main.co"
+
+# Only declarations inside the component's std block contribute to the namespace.
+# RUN: echo 'using std::math: outside;' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=OUTSIDE --input-file "%t.err"
+# OUTSIDE: [C3102] Error: Unknown imported name 'outside'
+# RUN: echo 'using std::math: privateRoot;' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PRIVATE-MEMBER --input-file "%t.err"
+# PRIVATE-MEMBER: [C3103] Error: 'privateRoot' is private
+
+# A component can use its imported siblings inside its own std block.
+# RUN: echo 'using std::math; namespace std { fn<int> own() = 1; pub fn<int> derived() = root() + std::root() + std::own(); }' > "%t/lib/std/extra.co"
+# RUN: echo 'using std::extra; using namespace std; fn<int> f() = derived() + std::derived();' > "%t/app/main.co"
+# RUN: %cloth --stdlib "%t/lib" --src "%t/app/main.co"
+# RUN: echo 'using std::extra; fn f() = std::root();' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=TRANSITIVE --input-file "%t.err"
+# TRANSITIVE: [C3102] Error: Unknown imported name 'root'
+# RUN: echo 'using std::math; namespace std { fn f() = std::detail::hidden(); }' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PRIVATE-NESTED --input-file "%t.err"
+# PRIVATE-NESTED: [C3103] Error: 'hidden' is private
+# RUN: echo 'pub using std::math: root;' > "%t/app/Facade.co"
+# RUN: echo 'using Facade; fn<int> f() = Facade::root();' > "%t/app/main.co"
+# RUN: %cloth --stdlib "%t/lib" --src "%t/app/main.co"
+
+# RUN: echo 'using std;' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=COMPONENT --input-file "%t.err"
+# RUN: echo 'using std: *;' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=COMPONENT --input-file "%t.err"
+# COMPONENT: Import a standard library component
+
+# RUN: echo 'using namespace std;' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=UNOPENED --input-file "%t.err"
+# UNOPENED: Opening 'std' requires a component import
+
+# RUN: echo 'using std::math; fn<int> f() = root();' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=BARE --input-file "%t.err"
+# BARE: [C3020] Error: Unknown name 'root'
+
+# Dependencies and opened names stay in the importing file.
+# RUN: echo 'using std::console; using namespace std; pub fn greeting() = println("hi");' > "%t/app/helper.co"
+# RUN: echo 'using helper; using std::math; using namespace std; fn f() = std::println(1);' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%stdlib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=MISSING --input-file "%t.err"
+# MISSING: [C3102] Error: Unknown imported name 'println'
+# RUN: echo 'using helper; using std::math; using namespace std; fn f() = println(1);' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%stdlib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=MISSING-BARE --input-file "%t.err"
+# MISSING-BARE: [C3020] Error: Unknown name 'println'
+
+# Opening a local namespace can use private members from its own file.
+# RUN: echo 'using namespace local::inner; namespace local::inner { fn<int> value() = 7; } fn<int> f() = value();' > "%t/app/main.co"
+# RUN: %cloth --stdlib "%t/lib" --src "%t/app/main.co"
+# RUN: echo 'namespace api { pub fn visible() {} fn hidden() {} }' > "%t/app/Tools.co"
+# RUN: echo 'using Tools; using namespace Tools::api; fn f() = visible();' > "%t/app/main.co"
+# RUN: %cloth --stdlib "%t/lib" --src "%t/app/main.co"
+# RUN: echo 'using Tools; using namespace Tools::api; fn f() = hidden();' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=HIDDEN --input-file "%t.err"
+# HIDDEN: [C3020] Error: Unknown name 'hidden'
+# RUN: echo 'using std::math; using namespace std; fn root() {}' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=COLLISION --input-file "%t.err"
+# COLLISION: [C3104] Error: Conflicting import of 'root'
+
+# The component path is case-sensitive, including on Windows.
+# RUN: echo 'using std::Math;' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CASE --input-file "%t.err"
+# CASE: [C3098] Error: Cannot find source for 'std::Math'
+
+# A prelude's own component import also stays in its file.
+# RUN: echo 'using std::math; pub fn<int> defaultValue() = std::root();' > "%t/lib/std/prelude.co"
+# RUN: echo 'fn<int> f() = defaultValue();' > "%t/app/main.co"
+# RUN: %cloth --stdlib "%t/lib" --src "%t/app/main.co"
+# RUN: echo 'fn<int> f() = std::root();' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PRIVATE-STD --input-file "%t.err"
+# PRIVATE-STD: Unknown name 'std'
+
+# Declaring std in the prelude also keeps the namespace local until a component imports it.
+# RUN: echo 'namespace std { pub fn<int> onlyHere() = 1; }' > "%t/lib/std/prelude.co"
+# RUN: echo 'fn<int> f() = std::onlyHere();' > "%t/app/main.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%t/lib" --src "%t/app/main.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PRIVATE-STD --input-file "%t.err"
+# RUN: echo 'using std::prelude; fn<int> f() = std::onlyHere();' > "%t/app/main.co"
+# RUN: %cloth --stdlib "%t/lib" --src "%t/app/main.co"

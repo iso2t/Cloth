@@ -3,8 +3,9 @@
 Source files and literals
 =========================
 
-A Cloth source file contains header imports followed by functions, types,
-and `compile-time constants <Visibility.rst#file-and-type-constants>`_.
+A Cloth source file contains header imports followed by declarations.
+Functions, types, and `compile-time constants <Visibility.rst#file-and-type-constants>`_
+can appear at file scope or inside `namespace blocks <Visibility.rst#namespace-blocks>`_.
 For example, this file defines a function that formats a count.
 
 .. code-block:: text
@@ -23,7 +24,7 @@ Source text is UTF-8. Names are case-sensitive and can contain Unicode
 letters, combining marks and digits according to the `identifier rules
 <Visibility.rst>`_. A lone ``_`` discards a result or stands for a type argument
 to infer. Words such as ``fn``, ``pub`` and ``return`` are reserved. ``range``,
-``auto`` and ``intrinsic`` have special meanings in particular declarations or
+``auto``, ``intrinsic`` and ``namespace`` have special meanings in particular declarations or
 expressions and can also be ordinary identifiers.
 
 End each binding, assignment, update, expression statement, or jump with

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Collections : List;
+using std::collections;
+using namespace std;
 
 fn<int> sumPresent(List<int?> values) {
     int total = 0;

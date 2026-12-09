@@ -67,10 +67,11 @@ namespace cloth::semantic {
 			found = program.structEqualities.emplace(&owner, DerivedStructEquality{ .declaration = std::move(method), .symbol = std::move(symbol) }).first;
 			const Symbol &comparison = found->second.symbol;
 			auto         &signature  = declarations
-			                      .emplace(&comparison, DeclarationInfo{ .file       = declarations.at(&owner).file,
-			                                                             .owner      = &owner,
-			                                                             .parameters = { ownerType(owner) },
-			                                                             .returns    = { ResolvedType(KBoolean) } })
+			                      .emplace(&comparison, DeclarationInfo{ .file               = declarations.at(&owner).file,
+			                                                             .owner              = &owner,
+			                                                             .enclosingNamespace = declarations.at(&owner).enclosingNamespace,
+			                                                             .parameters         = { ownerType(owner) },
+			                                                             .returns            = { ResolvedType(KBoolean) } })
 			                      .first->second;
 			// Bind the open body even when the first use is in a closed specialization.
 			const InstanceWork *previous = std::exchange(iw_active, nullptr);

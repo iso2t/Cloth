@@ -6,8 +6,21 @@ stdlib_manifest := $(BUILD_DIR)/obj/stdlib-modules.mk
 -include $(stdlib_manifest)
 
 # List directories after their contents so obsolete modules can be pruned first.
+ifeq ($(OS),Windows_NT)
+# MinGW Make's wildcard can reuse the casing of a basename from another directory.
+# The compiler matches module names against the spelling stored on disk.
+stdlib_entries := $(shell powershell.exe -NoProfile -Command \
+	"$$ErrorActionPreference = 'Stop'; $$root = (Get-Item -LiteralPath '$(stdlib_source)').FullName; \
+	Get-ChildItem -LiteralPath $$root -Recurse | Sort-Object FullName -Descending | ForEach-Object { \
+		$$name = $$_.FullName.Substring($$root.Length + 1).Replace('\', '/'); \
+		if ($$_.PSIsContainer) { $$name + '/' } elseif ($$_.Extension -in '.co', '.clib') { $$name } }")
+ifneq ($(filter-out 0,$(.SHELLSTATUS)),)
+$(error Could not enumerate standard library sources in $(stdlib_source))
+endif
+else
 stdlib_tree = $(wildcard $(1)*.co $(1)*.clib) $(foreach dir,$(filter %/,$(wildcard $(1)*/)),$(call stdlib_tree,$(dir)) $(dir))
 stdlib_entries := $(patsubst $(stdlib_source)/%,%,$(call stdlib_tree,$(stdlib_source)/))
+endif
 stdlib_files := $(addprefix $(stdlib_package)/,$(filter-out %/,$(stdlib_entries)))
 stdlib_stale := $(addprefix $(stdlib_package)/,$(filter-out $(stdlib_entries),$(packaged_stdlib_entries)))
 

@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+namespace std {
+    // Transfer the owner's heap cell to a local binding or a direct function parameter.
+    pub fn<T> move<T>(T type) = intrinsic "memory.move";
+
+    // Release the owner's heap cell at this call site.
+    pub fn free<T>(T owner) = intrinsic "memory.free";
+}

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: %cloth --kind executable --src "%S/Inputs/stdlib-namespace.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --stdout-line 3 --empty-stderr 0 "%t.exe"
+
+# A local math module and the standard library component can share a basename.
+# RUN: mkdir -p "%t.dir"
+# RUN: echo 'pub fn<int> sqrt(int x) = x;' > "%t.dir/math.co"
+# RUN: echo 'using math; using std::math; pub fn<int> main() = (std::sqrt(9.0) -> int) + math::sqrt(9);' > "%t.dir/main.co"
+# RUN: %cloth --stdlib "%stdlib" --kind executable --src "%t.dir/main.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 12 "%t.exe"
+
+# RUN: echo 'using std::math: sqrt; fn<float<64>> root() = sqrt(9.0);' > "%t.co"
+# RUN: %cloth --stdlib "%stdlib" --src "%t.co"
+# RUN: echo 'using std::console; fn f() = std::writeText("private");' > "%t.co"
+# RUN: %expect_exit 1 %cloth --stdlib "%stdlib" --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=HIDDEN --input-file "%t.err"
+# HIDDEN: [C3102] Error: Unknown imported name 'writeText'
+
+# RUN: echo 'using std::console; using std::math; using std::math; using namespace std; pub fn main() { println(sqrt(9.0) -> int); }' > "%t.co"
+# RUN: %cloth --stdlib "%stdlib" --kind executable --src "%t.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --stdout-line 3 --empty-stderr 0 "%t.exe"

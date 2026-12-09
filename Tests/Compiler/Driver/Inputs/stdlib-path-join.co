@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Paths: Path, pathOf;
-using Files: File, FileMode, FileError;
+using std::paths;
+using std::files;
+using namespace std;
 
 pub fn<int> main(string[] args) {
     Path base = pathOf("assets");

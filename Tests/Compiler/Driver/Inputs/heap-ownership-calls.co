@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Console : checkpoint;
+using std::console;
 using HeapApi : finish, observe, consume;
-using Memory : move, free;
+using std::memory;
+using namespace std;
 
 fn<int> add(int first, int second, int sum ?: first + second) = sum;
 fn<int> bump(int& value) { value += 1; return value; }

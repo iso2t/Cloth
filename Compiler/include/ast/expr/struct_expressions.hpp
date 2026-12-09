@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <ast/expr/expression.hpp>
+#include <ast/type/type_reference.hpp>
 #include <token/token.hpp>
 
 namespace cloth {
@@ -36,7 +37,9 @@ namespace cloth {
 		}
 	};
 
-	std::optional<Token> typeNameCandidate (const Expression &expression, const std::function<bool(const Token &)> &acceptRoot);
+	std::vector<Token>           scopePath (const Expression &expression);
+	std::optional<TypeReference> typeNameCandidate (const Expression                                                     &expression,
+	                                                const std::function<bool(const Token &, const std::vector<Token> &)> &acceptRoot);
 	bool                 hasFieldTarget (const Expression &expression);
 
 }

@@ -17,11 +17,13 @@
 #include <ast/decl/struct_declaration.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
+#include <ast/expr/provider_expressions.hpp>
 #include <ast/expr/struct_expressions.hpp>
 #include <ast/stmt/statement.hpp>
 #include <ast/stmt/statements.hpp>
 #include <ast/type/type_reference.hpp>
 #include <cde/cloth_diagnostic.hpp>
+#include <cde/syntax_errors.hpp>
 #include <semantic/analyzer.hpp>
 #include <semantic/body_checker.hpp>
 #include <semantic/checked_program.hpp>
@@ -302,6 +304,10 @@ namespace cloth::semantic {
 
 	bool BodyChecker::writeMember (const Statement &statement, const ExpressionPtr &target, const Token &op, const ExpressionPtr &rhs,
 	                               const ExpressionPtr &compound) {
+		if (const auto *scoped = dynamic_cast<const ProviderAccessExpression *>(target.get())) {
+			if (const auto scope = scopeReceiver(*scoped->receiver)) declaredValue(scoped->name, NameUse::Assignment, scope->members(scoped->name));
+			throw cde::SyntaxErrors::readOnlyProvider(scoped->name);
+		}
 		if (readOnlyDefaultRoot(*target)) {
 			fail(Code::InvalidParameterDefault, target->getSpan(), "Parameter defaults can only read the receiver and earlier parameters", &pd_default->name);
 		}

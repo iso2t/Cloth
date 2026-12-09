@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Console : checkpoint;
+using std::console;
 using HeapApi : fresh, forward, consume;
-using Memory : move, free;
+using std::memory;
+using namespace std;
 
 fn<int> roundTrip() {
     int x = fresh();

@@ -6,7 +6,8 @@
 // RUN: %cc "%t.o" %runtime -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
-using Strings : encodeUtf8, decodeUtf8;
+using std::strings;
+using namespace std;
 
 fn<bool> matches(string text, unsigned int<8>[] expected) {
     unsigned int<8>[] bytes := encodeUtf8(text);

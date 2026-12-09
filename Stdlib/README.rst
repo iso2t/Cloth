@@ -5,9 +5,35 @@ Cloth Standard Library
 
 The standard library's `build.k <build.k>`_ declares the
 `StandardLibrary module <StandardLibrary/module.k>`_. Its source root is
-``StandardLibrary/src/``. Import public names from their defining module.
-For example, ``using Collections : List;`` selects ``List`` from
-`Collections.co <StandardLibrary/src/Collections.co>`_.
+``StandardLibrary/src/``. Import the components each file uses. For example,
+``using std::math;`` makes ``std::sqrt`` and ``std::PI`` available.
+Add ``using namespace std;`` to use the imported names directly.
+
+.. code-block:: text
+
+   using std::console;
+   using std::math;
+   using namespace std;
+
+   pub fn main() {
+       println(sqrt(9.0) -> int);
+   }
+
+This prints ``3``. Each component defines its functions, types, and constants
+inside a ``namespace std { ... }`` block. For example, `std/math.co
+<StandardLibrary/src/std/math.co>`_ declares ``sqrt`` and ``PI`` in that block.
+The import path selects the file, and the namespace gives callers the names
+``std::sqrt`` and ``std::PI``.
+
+The shipped components are ``collections``, ``console``, ``files``, ``hash``, ``math``, ``memory``,
+``numeric``, ``paths``, ``primitive``, and ``strings``.
+To select individual names, write ``using std::math: PI, sqrt;``.
+See the `runnable namespace example
+<../Tests/Compiler/Driver/Inputs/stdlib-namespace.co>`_.
+
+The frontend checks each imported component and its dependencies. Opening
+``std`` changes name lookup in the current file. Runtime heap use depends
+on executed code, such as allocating a collection or growing its storage.
 
 ``List<T>`` stores independent values and supports iteration through
 ``Snapshot<T>``. The same module supplies ``OwningList<T>``, which takes
@@ -17,7 +43,7 @@ snapshot iteration, and ordered cleanup. It also exports ``Deque``,
 <../Documentation/language/statements/ControlFlow.rst#collection-iteration>`_
 and the `ownership rules <../Documentation/language/objects/Ownership.rst#owning-lists>`_.
 
-Import ``Set`` with ``using Collections : Set;``. A new set is empty.
+Import ``std::collections`` to use ``std::Set``. A new set is empty.
 ``add(value)`` returns ``true`` when it inserts a value and ``false`` when an
 equal value is already present. ``contains(value)`` tests membership, and
 ``remove(value)`` returns whether it removed an entry. Each lookup scans in
@@ -27,10 +53,10 @@ field values finds the existing element under the
 
 .. code-block:: text
 
-   using Collections : Set;
+   using std::collections;
 
    fn<bool> acceptsOnce() {
-       def names = Set<string>::new;
+       def names = std::Set<string>::new;
        bool first = names.add("Ada");
        bool again = names.add("Ada");
        names::delete;
@@ -42,7 +68,7 @@ field values finds the existing element under the
 order. Removing and re-adding a value places it last in the next snapshot.
 See the `native Set regression <../Tests/Compiler/Driver/stdlib-set.co>`_.
 
-Import ``Map`` with ``using Collections : Map;``. A new ``Map<K, V>`` is empty.
+The same component provides ``std::Map``. A new ``Map<K, V>`` is empty.
 ``set(key, value)`` scans the entries using the key's ``==``. It appends a
 new key or replaces the value of an equal key, keeping the original key
 and its position. Only the key type needs to support equality.
@@ -59,10 +85,10 @@ distinguish a stored ``null`` from a missing entry.
 
 .. code-block:: text
 
-   using Collections : Map;
+   using std::collections;
 
    fn<bool> pendingScore() {
-       def scores = Map<string, int?>::new;
+       def scores = std::Map<string, int?>::new;
        scores.set("Ada", null);
        bool pending = scores.containsKey("Ada") && scores.get("Ada") == null;
        scores::delete;
@@ -75,13 +101,12 @@ removes them all. Iteration yields ``MapEntry<K, V>`` values with public
 ``key`` and ``value`` fields in insertion order. See the
 `native Map regression <../Tests/Compiler/Driver/stdlib-map.co>`_.
 
-Import the console functions a source file uses. With
-``using Console : ConsoleStream, println;``, ``println("ready")`` writes to
-standard output and ``println("warning", ConsoleStream.Stderr)`` writes to
+With ``using std::console;``, ``std::println("ready")`` writes to
+standard output and ``std::println("warning", std::ConsoleStream.Stderr)`` writes to
 standard error. ``print`` accepts the same stream choices and omits the
 newline. ``eprint`` and ``eprintln`` are shortcuts for standard error.
 ``input`` reads a line from standard input. See
-`Console.co <StandardLibrary/src/Console.co>`_ and the
+`std/console.co <StandardLibrary/src/std/console.co>`_ and the
 `console I/O guide <../Documentation/language/expressions/Builtins.rst#text-input-and-output>`_.
 
 Pointers and references in library code
@@ -96,8 +121,8 @@ Use value parameters for inputs that callers can supply as literals or
 computed expressions. See the `reference parameter rules
 <../Documentation/language/expressions/Calls.rst#reference-parameters>`_.
 
-With ``using Hash : mix64;``, callers can pass a mutable ``int<64>`` seed
-as ``mix64(seed)`` or take its address with ``mix64(&seed)``. Both forms
+With ``using std::hash;``, callers can pass a mutable ``int<64>`` seed
+as ``std::mix64(seed)`` or take its address with ``std::mix64(&seed)``. Both forms
 store the second multiplication result in the seed and return the value
 after the final XOR. See the `native hash test
 <../Tests/Compiler/Driver/stdlib-hash.co>`_.
@@ -115,7 +140,7 @@ in place of ``make`` on Windows with MinGW.
    make -C .. test-file CASE=Tests/Compiler/Driver/stdlib-native.test
 
 The first command checks the `library entry <StandardLibrary/src/Library.co>`_
-and its collection imports. The second checks the entry and imports every
+and all its component imports. The second checks the entry and imports every
 other shipped module from a separate consumer at both 32 and 64 bits. The
 third links and runs consumers of the collection, math, text, path, and
 file modules. See the `full-library fixture
@@ -139,12 +164,12 @@ see the `runtime dependencies <../Documentation/compiler/driver/Objects.rst#runt
 Check a single module
 ~~~~~~~~~~~~~~~~~~~~~
 
-To check edits to ``Strings``, save this one-line consumer as
+To check edits to ``std::strings``, save this one-line consumer as
 ``build/check.co`` in the repository checkout.
 
 .. code-block:: text
 
-   using Strings : *;
+   using std::strings;
 
 From the repository root, run the checks against the working copy of the
 standard library. On Windows use ``build/cloth.exe``.
@@ -155,10 +180,10 @@ standard library. On Windows use ``build/cloth.exe``.
    build/cloth --kind library --stdlib Stdlib/StandardLibrary/src --target-bits 64 --src build/check.co
 
 A successful check prints nothing and exits with status 0. Passing
-``Strings.co`` directly to ``--src`` reports ``C3136`` because the decoder's
+``std/strings.co`` directly to ``--src`` reports ``C3136`` because the decoder's
 ``text.utf8.decode`` intrinsic requires an import from the selected standard
 library. To check another module, change the import in ``check.co`` to
-``using Files : *;``, ``using Collections : *;``, or ``using Math : *;``.
+``using std::files;``, ``using std::collections;``, or ``using std::math;``.
 
 Strings, characters, and booleans
 ---------------------------------
@@ -167,7 +192,7 @@ Strings, characters, and booleans
 ``string``, ``char``, and ``bool``. With the standard library selected, a call
 such as ``text.trim()`` needs no import. String indices count Unicode scalar
 values, and ``split`` accepts either a character or a string separator.
-See the `primitive declarations <StandardLibrary/src/cloth/lang/Primitive.co>`_
+See the `primitive declarations <StandardLibrary/src/std/primitive.co>`_
 and the `method reference <../Documentation/language/expressions/Builtins.rst#character-and-string-methods>`_.
 
 Numbers and math
@@ -178,27 +203,27 @@ Use it in a bound such as ``fn<T> twice<T: Number>(T value) = value + value;``.
 Signed and unsigned integers, target-sized integers, and floating-point
 types satisfy this interface. A numeric type parameter retains its caller's
 exact type. Classes can implement ``Number`` explicitly and provide the
-operators their callers use. See the `prelude <StandardLibrary/src/cloth/lang/Prelude.co>`_.
+operators their callers use. See the `prelude <StandardLibrary/src/std/prelude.co>`_.
 
 The library declares ``abs``, ``clamp``, ``signum``, and ``::str`` on both
 ``Integer`` and ``Float``. Integers also provide ``smaller``, ``leadingZeros``,
 ``trailingZeros``, and ``toStringRadix``. Within each family, ``Self`` preserves
 the receiver's exact type. See the `Cloth declarations
-<StandardLibrary/src/cloth/lang/num/Number.co>`_ and the `numeric method reference
+<StandardLibrary/src/std/numeric.co>`_ and the `numeric method reference
 <../Documentation/language/expressions/Builtins.rst#standard-library-integer-methods>`_.
 
-``Math`` exports the ``float<64>`` constants ``E``, ``PI``, and ``TAU``.
+``std::math`` exports the ``float<64>`` constants ``E``, ``PI``, and ``TAU``.
 Its angle conversions, ``toRadians(degrees)`` and ``toDegrees(radians)``,
 each take and return ``float<64>``. For example, ``toRadians(180.0)`` gives
 π radians, and ``toDegrees(PI / 2.0)`` gives 90 degrees.
 
-Import ``sqrt`` with ``using Math : sqrt;`` to take the square root of a
-``float<64>``. For example, ``sqrt(9.0)`` returns ``3.0``. It preserves
+With ``using std::math;``, ``std::sqrt(9.0)`` returns ``3.0``. It takes
+and returns a ``float<64>`` and preserves
 signed zero, positive infinity, and NaN. Negative inputs, including
 negative infinity, yield NaN.
 
 ``sin(radians)``, ``cos(radians)``, and ``tan(radians)`` take angles in radians.
-For example, with ``using Math : sin, toRadians;``, ``sin(toRadians(30.0))``
+For example, ``std::sin(std::toRadians(30.0))``
 is approximately ``0.5``. An infinite angle yields NaN.
 
 ``asin(x)`` and ``acos(x)`` accept values from −1 to 1 inclusive and yield
@@ -212,20 +237,20 @@ zero selects the endpoint. For example, ``atan2(+0.0, -1.0)`` returns π
 and ``atan2(-0.0, -1.0)`` returns −π. All seven trigonometric functions
 take and return ``float<64>`` and propagate NaN. When linking math code by
 hand on Unix, put ``-lm`` after the object file. See the
-`math functions <StandardLibrary/src/Math.co>`_.
+`math functions <StandardLibrary/src/std/math.co>`_.
 
 Parsing signed decimal integers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Import ``parse`` from ``Strings``. The destination chooses the signed
+Import ``std::strings`` to use ``std::parse``. The destination chooses the signed
 integer type, or you can write it explicitly.
 
 .. code-block:: text
 
-   using Strings : parse;
+   using std::strings;
 
-   fn<int?> count(string text) = parse(text);
-   fn<bool> fitsByte(string text) = parse<int<8>>(text) != null;
+   fn<int?> count(string text) = std::parse(text);
+   fn<bool> fitsByte(string text) = std::parse<int<8>>(text) != null;
 
 ``parse`` accepts ASCII decimal digits with an optional leading ``+`` or
 ``-``. It returns ``null`` for empty input, a sign alone, whitespace, other
@@ -238,12 +263,12 @@ characters, or a value outside the destination's range. For example,
 MD5 checksums
 -------------
 
-Import ``md5`` with ``using Hash : md5;`` to compute a legacy MD5 checksum.
+Import ``std::hash`` to compute a legacy MD5 checksum with ``std::md5``.
 It takes an ``unsigned int<8>[]`` and returns the 16 digest bytes in an
-``unsigned int<8>[16]``. For text, import ``encodeUtf8`` from ``Strings``
-and call ``md5(encodeUtf8("abc"))``. In hexadecimal, the result is
+``unsigned int<8>[16]``. For text, also import ``std::strings``
+and call ``std::md5(std::encodeUtf8("abc"))``. In hexadecimal, the result is
 ``900150983cd24fb0d6963f7d28e17f72``. See the
-`Hash module <StandardLibrary/src/Hash.co>`_ and the
+`Hash module <StandardLibrary/src/std/hash.co>`_ and the
 `native hash tests <../Tests/Compiler/Driver/stdlib-hash.co>`_.
 
 Paths, files, and text
@@ -275,9 +300,10 @@ name cannot be represented as a Cloth string. See the
 
 .. code-block:: text
 
-   using Paths : Path, pathOf;
-   using Files : File, FileError, FileMode;
-   using Strings : encodeUtf8, decodeUtf8;
+   using std::paths;
+   using std::files;
+   using std::strings;
+   using namespace std;
 
    fn<Path> manifest() = pathOf("module.k");
    fn<File> reader(Path path) = File::new(path);
@@ -323,13 +349,13 @@ On a closed ``File``, ``close()``, ``seek(byteOffset)``, and ``write(bytes)``
 return ``FileError.NotOpen``. A read returns
 ``(null, FileError.NotOpen)``. Reopening the same ``File`` starts at the
 first byte. Deleting a ``File`` also closes any open stream. See the
-`file declarations <StandardLibrary/src/Files.co>`_,
-`path type <StandardLibrary/src/Paths.co>`_, and
+`file declarations <StandardLibrary/src/std/files.co>`_,
+`path type <StandardLibrary/src/std/paths.co>`_, and
 `file I/O test <../Tests/Compiler/Driver/Inputs/stdlib-io.co>`_.
 
 UTF-8 decoding returns an independent string on success or ``null`` on
 malformed input. Encoding preserves embedded zero bytes. See the
-`UTF-8 module <StandardLibrary/src/Strings.co>`_.
+`UTF-8 module <StandardLibrary/src/std/strings.co>`_.
 
 Use library sources
 -------------------
