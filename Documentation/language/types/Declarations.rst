@@ -118,7 +118,7 @@ instances can enter and leave additional states independently.
 
 .. code-block:: text
 
-   typedef<class> Player(pub def<int> id) {
+   typedef<class> Player(pub int id) {
        pub Player() : (1) {}
        pub state<int> ::track();
        pub state<int> Playing { mt<int> track() = state; }

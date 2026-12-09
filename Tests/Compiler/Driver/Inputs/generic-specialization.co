@@ -32,12 +32,12 @@ typedef<class> Box<T>(pub def<T> value) {
 typedef<class> Child<T>(T item) : Box<T>(item, 0) {
     pub Child(T item, int tag) : (item) {}
 }
-typedef<class> Defaulted(pub def<int> value) {
+typedef<class> Defaulted(pub int value) {
     pub Defaulted(int renamed ?: 99, int other ?: 10) : (renamed + other) {}
 }
 fn<T> build<T: new(int first ?: 7, int second ?: first)>() = T::new();
 
-typedef<class> Amount<T: Number>(pub def<T> value) : Number {
+typedef<class> Amount<T: Number>(pub T value) : Number {
     pub Amount(T n, int tag) : (n) {}
     pub operator +(Amount<T> other) -> Amount<T> = Amount<T>::new(self.value + other.value, 0);
 }

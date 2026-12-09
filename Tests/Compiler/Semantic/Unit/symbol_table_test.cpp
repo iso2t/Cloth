@@ -148,7 +148,7 @@ pub typedef<state<void>> Off for Lamp {
 			expectSymbol(ss_globals, "Lamp", SymbolKind::Type, Visibility::Public);
 			const SymbolScope &ss_lamp = ss_globals.at("Lamp").front().members;
 			expectSymbol(ss_lamp, "light", SymbolKind::Field, Visibility::Public);
-			EXPECT_FALSE(ss_lamp.contains("setting"));
+			expectSymbol(ss_lamp, "setting", SymbolKind::Field);
 			const std::vector<Symbol> &v_power = ss_lamp.at("power");
 			ASSERT_EQ(v_power.size(), 2u);
 			EXPECT_EQ(v_power[0].kind, SymbolKind::Field);

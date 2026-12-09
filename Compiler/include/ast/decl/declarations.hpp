@@ -83,9 +83,10 @@ namespace cloth {
 		std::optional<Token> finalKeyword     = std::nullopt;
 		std::optional<Token> defaultDelimiter = std::nullopt;
 		ExpressionPtr        defaultValue     = nullptr;
+		bool                 finalByDefault   = false;
 
 		[[nodiscard]] bool isMutable () const {
-			return !finalKeyword.has_value();
+			return !finalByDefault && !finalKeyword;
 		}
 
 		[[nodiscard]] bool isOptional () const {

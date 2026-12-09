@@ -30,7 +30,7 @@ typedef<interface> Sized {
     mt<bool> empty() = default (self.length() == 0);
 }
 
-pub final typedef<class> Counter(pub def<int> value) : Sized {
+pub final typedef<class> Counter(pub int value) : Sized {
     Counter() : (0) {}
     pub mt<int> length() = self.value;
     operator +(int delta) -> int = self.value + delta;
@@ -43,7 +43,8 @@ pub final typedef<class> Counter(pub def<int> value) : Sized {
 - Use `mt` for a method. An interface accepts a signature ending in `;`, `= default (expression);`, or `= default { ... }`. A class or
   interface parent list starts with `:`. Class parents may also take constructor
   arguments. [Interface parser](../../../../Compiler/src/parser/subs/interface_parser.cpp) · [Method bodies](../../../../Compiler/src/parser/subs/function_parser.cpp) · [Parent clauses](../../../../Compiler/include/parser/subs/type_parser.hpp)
-- A class header can hold ordinary parameters and `def<Type>` field parameters. A class-body field uses
+- Each class header parameter declares an instance field. `Type name` is final and private by default.
+  Use `pub Type name` or `pub { Type first, Type second }` for public fields and `def<Type> name` for a mutable field. A class-body field uses
   `def<Type> name = expression;`. A secondary constructor repeats the class name and delegates with `: (arguments)`. The
   destructor is `~Name` followed directly by a block. A virtual class method uses `pub virtual mt`. An override uses `pub override mt`. [Class parser](../../../../Compiler/src/parser/subs/class_parser.cpp)
 - `operator` takes the operator spelling, parameters, an optional `->` result type, and a body. Nested type declarations

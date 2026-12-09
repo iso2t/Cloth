@@ -10,7 +10,7 @@ pub typedef<state<int>> Loaded for Identified {
     pub mt<int> adjusted(int delta) = state + delta;
     pub mt<int> leave() { self <- Loaded; self -> Idle; return state; }
 }
-typedef<class> Meter(pub def<int> offset, bool checked) : Identified {
+typedef<class> Meter(pub int offset, bool checked) : Identified {
     pub Meter(int offset) : (offset, true) {}
     pub mt<int> id() = offset;
     pub state<int> ::reading();

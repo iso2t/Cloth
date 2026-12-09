@@ -32,6 +32,7 @@ namespace cloth {
 		ParameterDeclaration parameter;
 		std::optional<Token> fieldKeyword = std::nullopt;
 		std::optional<Token> visibility   = std::nullopt;
+		PublicBlockOrigin    publicBlock  = nullptr;
 
 		[[nodiscard]] TokenSpan getSpan () const {
 			const std::optional<Token> &opt_modifier = visibility ? visibility : fieldKeyword;

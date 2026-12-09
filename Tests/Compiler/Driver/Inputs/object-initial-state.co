@@ -3,7 +3,7 @@
 using std::console;
 using namespace std;
 
-typedef<class> Player(pub def<int> id) {
+typedef<class> Player(pub int id) {
     pub Player() : (1) {}
     pub def<int> playEntries = 0;
     pub state<int> ::track();
@@ -16,7 +16,7 @@ typedef<class> Player(pub def<int> id) {
 fn<int> readTrack(Player player) = player::track();
 fn<int> initialStation(int station) { println("select station"); return station; }
 
-typedef<class> Radio(pub def<int> station, bool checked) : Player {
+typedef<class> Radio(pub int station, bool checked) : Player {
     pub Radio(int station) : (station, true) { self -> Receiving; }
     pub def<bool> startedTuned = self is Tuned;
     pub state<void> Receiving;

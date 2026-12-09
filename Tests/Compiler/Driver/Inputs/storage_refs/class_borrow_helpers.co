@@ -2,7 +2,7 @@
 
 pub typedef<struct> Cell { pub int value; }
 
-pub typedef<class> Box(pub def<int> value, pub def<Cell> cell) {
+pub typedef<class> Box(pub { def<int> value, def<Cell> cell }) {
     pub Box(int n) : (n, {n}) {}
     pub mt increment() { int& n = value; n++; }
 }

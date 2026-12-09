@@ -222,11 +222,15 @@ namespace cloth::semantic {
 		return true;
 	}
 
-	void BodyChecker::checkFieldWrite (const ExpressionInfo &target, const TokenSpan &span) const {
+	void BodyChecker::checkFieldWrite (const ExpressionInfo &target, const TokenSpan &span, bool writesStorage) const {
 		if (context.kind == SymbolKind::Operator && context.name.getOperator() == OIndexValidate && target.receiverFieldPath == ReceiverFieldPath::Stored)
 			fail(Code::InvalidOperatorDeclaration, span, "An index validator can only read its receiver", &context.name);
 		if (rp_receiverPhase == ReceiverPhase::FieldInitializer && target.receiverFieldPath != ReceiverFieldPath::None) {
 			fail(Code::PartialClassInstance, span, "Instance fields are read-only during field initialization");
+		}
+		if (writesStorage && target.finalField) {
+			const Token &name = target.finalField->name;
+			fail(Code::ImmutableBinding, span, std::format("Cannot modify {} field '{}'", toString(KFinal), name.getLexeme()), &name);
 		}
 	}
 

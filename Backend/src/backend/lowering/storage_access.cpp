@@ -392,6 +392,7 @@ namespace backend::detail {
 
 	std::optional<LoweredValue> FunctionLowering::structPlace (const cloth::Expression &source) {
 		const auto &info = bf_body.expressions.at(&source);
+		if (info.finalField) return std::nullopt;
 		const auto &view = info.types.front();
 		// A presence proof can narrow the expression while the place still contains its tag.
 		const auto borrow = [&] (LLVMValueRef address, bool nullable, const ObjectAccess &owner) -> LoweredValue {

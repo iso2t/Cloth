@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%/s" --emit object -o "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%/s" --emit object -o "%t.64.o" %}
+// RUN: %cloth --kind executable --src "%/s" --emit object -o "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<class> Point(pub { int x, int y });
+
+typedef<class> Offset(int delta, pub int origin, pub int step ?: delta) : Point(origin + delta, origin + step) {
+    pub Offset(int seed) : (2, seed) {}
+    pub mt<int> shift(int value) = value + self.delta;
+}
+
+typedef<struct> Count {
+    pub int value;
+    pub mt increment() { value++; }
+}
+
+typedef<class> Sample<T>(pub T item, pub { Count count, def<int> calls });
+
+fn<int> read(final int& n) = n;
+
+pub fn<int> main() {
+    Point point := Point::new(y = 7, x = 3);
+    Offset offset := Offset::new(20);
+    if (point.x != 3 || point.y != 7) return 1;
+    if (offset.x != 22 || offset.y != 22 || offset.origin != 20 || offset.step != 2) return 2;
+    Sample<Point> sample := Sample<Point>::new(point, {5}, 0);
+    sample.calls++;
+    sample.count.increment();
+    if (sample.calls != 1 || read(sample.count.value) != 5 || sample.item.y != 7) return 3;
+    int result := offset.shift(40);
+    sample::delete;
+    offset::delete;
+    point::delete;
+    return result;
+}

@@ -22,7 +22,7 @@ typedef<struct> OtherLabel {
 typedef<struct> MaybeLabel { pub string? text; pub operator<string> ==() = text; }
 
 typedef<interface> View {}
-typedef<class> Key(pub def<int> code) : View {
+typedef<class> Key(pub int code) : View {
     pub Key(int value, int tag) : (value) {}
     pub operator ==(Key other) = code == other.code;
 }

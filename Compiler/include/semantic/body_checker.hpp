@@ -59,6 +59,7 @@ namespace cloth::semantic {
 			ResolvedType                      type;
 			bool                              isType       = false;
 			ReceiverFieldPath                 fieldPath    = ReceiverFieldPath::None;
+			const Symbol                     *finalField   = nullptr;
 			bool                              fallsThrough = true;
 			std::optional<ResolvedType>       represented  = {};
 			std::optional<AddressableStorage> storage      = {};
@@ -245,7 +246,7 @@ namespace cloth::semantic {
 		std::optional<ResolvedType>  receiverClassBound (const Expression &receiver, const ResolvedType &actual) const;
 		[[nodiscard]] bool           hasInstance () const;
 		void                         checkFieldRead (const Symbol &field, const Token &use) const;
-		void                         checkFieldWrite (const ExpressionInfo &target, const TokenSpan &span) const;
+		void                         checkFieldWrite (const ExpressionInfo &target, const TokenSpan &span, bool writesStorage = true) const;
 		ResolvedType                 recordSelf (const Expression &node) const;
 		ExpressionInfo               call (const CallExpression &node, const ResultTypes *expected);
 		ExpressionInfo               callOverloads (const CallExpression &node, const std::vector<Candidate> &group, const ResultTypes *expected);
@@ -261,7 +262,7 @@ namespace cloth::semantic {
 		BodyChecker              &onPath (bool reachable, std::optional<BodyChecker> &unreachable);
 		const AddressableStorage &requireReference (const ExpressionInfo &value, const ResolvedType &target, bool writable, const TokenSpan &span);
 		void                      recordBorrow (const AddressableStorage &storage, bool writable);
-		void                      fieldStorage (ExpressionInfo &field, const AddressableStorage *base, bool implicit = false) const;
+		void                      fieldStorage (ExpressionInfo &field, const Receiver *receiver = nullptr) const;
 		ExpressionInfo            checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual, bool writable = true);
 		bool checkArguments (const std::vector<CallArgument> &arguments, const CallMatch &match, const std::vector<ArgumentProbe> &probes, bool contextual,
 		                     std::vector<PointerBorrow> *borrows = nullptr);

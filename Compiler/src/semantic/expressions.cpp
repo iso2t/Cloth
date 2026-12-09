@@ -183,8 +183,10 @@ namespace cloth::semantic {
 		if (info.resultKind() == ResultKind::Single && info.types.front().borrowDepth() != info.borrow.regions.size())
 			fail(Code::PointerLifetime, node.getSpan(), "This borrow has no checked storage lifetime");
 		if (!dynamic_cast<const NameExpression *>(&node) && !dynamic_cast<const FieldAccessExpression *>(&node) &&
-		    !dynamic_cast<const IndexExpression *>(&node) && !dynamic_cast<const CallExpression *>(&node) && !isDereference(node))
+		    !dynamic_cast<const IndexExpression *>(&node) && !dynamic_cast<const CallExpression *>(&node) && !isDereference(node)) {
 			info.storage.reset();
+			if (!dynamic_cast<const GuardedReceiver *>(&node)) info.finalField = nullptr;
+		}
 		if (pd_default && info.storage) info.storage->writable = false;
 		if (validateAfter == &node && info.fallsThrough) invalidateShared();
 		if (ExpressionFacts const *ef_numeric = record ? &bf_facts.expressions : ef_probeConstants)
@@ -296,7 +298,7 @@ namespace cloth::semantic {
 				remember(token, field.symbol->name);
 				ExpressionInfo ei_field = value(analyzer.substitute(analyzer.declarations.at(field.symbol).requireValueType(), field.arguments), field.symbol,
 				                                ReceiverFieldPath::Stored);
-				fieldStorage(ei_field, nullptr, true);
+				fieldStorage(ei_field);
 				narrowRead(ei_field, { .root = &context.name, .path = { field.symbol } });
 				return ei_field;
 			}
@@ -305,7 +307,7 @@ namespace cloth::semantic {
 		return declaredValue(token, use, candidates, b_builtinName);
 	}
 
-	ExpressionInfo BodyChecker::declaredValue (const Token &token, NameUse use, const Candidates &candidates, bool b_builtinName) {
+	ExpressionInfo BodyChecker::declaredValue (const Token &token, NameUse use, const Candidates &candidates, bool builtin) {
 		for (const Symbol *sym : candidates) {
 			if (sym->kind == SymbolKind::Constant) {
 				analyzer.requireAccess(*sym, context, token.getSpan());
@@ -318,14 +320,14 @@ namespace cloth::semantic {
 				if (use == NameUse::Lexical) return {};
 				return functionValue(token, lexicalFunction(*sym), candidates.size());
 			}
-			if (!b_builtinName && sym->kind == SymbolKind::Type) {
+			if (!builtin && sym->kind == SymbolKind::Type) {
 				if (use == NameUse::Lexical) unknownName(token);
 				fail(Code::TypeReceiverValue, token.getSpan(), "'" + token.getLexeme() + "' is a type", &sym->name);
 			}
 			if (sym->kind == SymbolKind::Namespace)
 				fail(Code::ExpectedBinding, token.getSpan(), "Select a declaration from namespace '" + token.getLexeme() + "' with '::'", &sym->name);
 		}
-		if (b_builtinName) {
+		if (builtin) {
 			if (use == NameUse::Assignment) fail(Code::ExpectedBinding, token.getSpan(), "Expected a writable binding");
 			if (use == NameUse::Lexical) return {};
 			fail(Code::FunctionValue, token.getSpan(), "'" + token.getLexeme() + "' is a function");
@@ -433,6 +435,7 @@ namespace cloth::semantic {
 		if (ei_value.types.size() != 1) return std::nullopt;
 		return Receiver{ .type         = std::move(ei_value.types.front()),
 			             .fieldPath    = ei_value.receiverFieldPath,
+			             .finalField   = ei_value.finalField,
 			             .fallsThrough = ei_value.fallsThrough,
 			             .represented  = ei_value.representedType,
 			             .storage      = std::move(ei_value.storage) };
@@ -491,7 +494,7 @@ namespace cloth::semantic {
 		ExpressionInfo ei_field =
 		    value(analyzer.substitute(analyzer.declarations.at(member.symbol).requireValueType(), member.arguments), member.symbol, rfp_path);
 		ei_field.fallsThrough = r_receiver.fallsThrough;
-		fieldStorage(ei_field, r_receiver.storage ? &*r_receiver.storage : nullptr);
+		fieldStorage(ei_field, &r_receiver);
 		if (const std::optional<TypedPlace> tp_place = locate(node)) narrowRead(ei_field, tp_place->place);
 		return ei_field;
 	}
@@ -1181,6 +1184,7 @@ namespace cloth::semantic {
 				if (!rt_source.nullable()) fail(Code::InvalidGuardedReceiver, n->op.getSpan(), "Guarded access requires a nullable receiver");
 				gp_present.value                 = value(ei_source.types.front().nullable() ? rt_source.element() : ei_source.types.front());
 				gp_present.value.representedType = ei_source.representedType;
+				gp_present.value.finalField      = ei_source.finalField;
 			}
 			const bool  b_present    = ei_source.fallsThrough && !ei_source.types.front().nullable();
 			BodyChecker bc_present   = *this;

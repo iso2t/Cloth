@@ -19,7 +19,7 @@ fn<int> stale(Item item) {
     Item replacement := Item::new(7);
     return replacement.value;
 }
-typedef<class> During(pub def<int> value, bool checked) {
+typedef<class> During(pub int value, bool checked) {
     pub During(int n) : (n, true) {}
     pub ~During { println(self.value); inspect(self); }
 }

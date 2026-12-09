@@ -5,7 +5,7 @@ typedef<interface> Readable {
     pub mt<int> twice() = default (self.read() + self.read());
     pub mt<T> echo<T>(T value);
 }
-typedef<class> Base(pub def<int> seed, bool checked) : Readable {
+typedef<class> Base(pub int seed, bool checked) : Readable {
     pub Base(int n) : (n, true) {}
     pub virtual mt<int> read(int delta ?: 1) = seed + delta;
     pub mt<X> echo<X>(X item) = item;

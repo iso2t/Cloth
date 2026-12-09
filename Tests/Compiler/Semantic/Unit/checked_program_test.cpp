@@ -812,6 +812,30 @@ fn<Counter> make() = Counter::new(true);
 			EXPECT_EQ(std::get<const CallableSignature *>(ei_creation.symbol->declaration), &cd_secondary);
 		}
 
+		TEST (SemanticChecking, ClassHeaderFieldsAreFinalAndPrivateByDefault) {
+			using Code            = cde::DiagnosticCode;
+			const std::string box = "typedef<class> Box(pub int first, pub { int second, int third }, int secret) { "
+			                        "pub mt<int> total() = secret + self.secret; } ";
+			expectError(box + "fn<int> read(Box box) = box.secret;", Code::PrivateClassMember);
+			expectError(box + "typedef<class> Child : Box(1, 2, 3, 4) { mt<int> read() = secret; }", Code::PrivateClassMember);
+			expectError(box + "fn update(Box box) { box.first = 1; }", Code::ImmutableBinding);
+			expectError(box + "fn update(Box box) { box.third++; }", Code::ImmutableBinding);
+			expectError("typedef<class> Box(int value) { mt change() { value += 1; } }", Code::ImmutableBinding);
+			expectError("typedef<class> Box(int value) { Box() : (0) { self.value = 1; } }", Code::ImmutableBinding);
+			expectError("typedef<class> Box(int value) { def<int> value = 1; }", Code::DuplicateDeclaration);
+			expectError("typedef<class> Box(int value, pub { int value });", Code::DuplicateDeclaration);
+		}
+
+		TEST (SemanticChecking, FinalHeaderFieldsProtectInlineStorageAndBorrows) {
+			using Code            = cde::DiagnosticCode;
+			const std::string box = "typedef<struct> Row { pub int n; } typedef<class> Box(pub { Row row, int[] cells }); ";
+			expectError(box + "fn update(Box box) { box.row.n = 1; }", Code::ImmutableBinding);
+			expectError(box + "fn update(Box box) { box.cells[0]++; }", Code::ImmutableBinding);
+			expectError(box + "fn update() { Box::new({1}, [2]).cells.append(3); }", Code::ImmutableBinding);
+			expectError(box + "fn set(int& n) { n = 1; } fn update(Box box) { set(box.row.n); }", Code::InvalidStorageReference);
+			expectError(box + "fn update(Box box) { def p = &box.cells[0]; *p = 0; }", Code::ImmutableBinding);
+		}
+
 		TEST (SemanticChecking, ReadsFieldsInDeclarationOrderAndKeepsOtherInstancesIndependent) {
 			const CheckedProgram         cp_program = checkSource(R"(typedef<class> Base(pub def<int> inherited) { pub Base() : (1) {} }
 typedef<class> Sample(int seed, def<int> offset ?: seed, def<Sample> other) : Base {

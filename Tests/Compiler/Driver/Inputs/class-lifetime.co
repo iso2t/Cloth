@@ -18,7 +18,7 @@ typedef<class> Sample(pub def<int> value) : Base(mark(value + 1)) {
 }
 
 typedef<struct> Row { pub int[2] cells; }
-typedef<class> Container(pub def<Row[2]> rows, pub def<int[]> values, bool checked) {
+typedef<class> Container(pub { def<Row[2]> rows, def<int[]> values }, bool checked) {
     pub Container(Row[2] data, int[] items) : (data, items, true) {}
 }
 fn<Container> container() {

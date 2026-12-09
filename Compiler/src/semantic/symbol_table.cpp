@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -79,10 +81,9 @@ namespace cloth {
 		void collectClassMembers (SymbolScope &scope, const ClassDeclaration &type) {
 			std::size_t st_fieldIndex = 0;
 			for (const ClassParameterDeclaration &cpd_parameter : type.parameters) {
-				if (cpd_parameter.fieldKeyword) {
-					Symbol &sym_field         = declare(scope, SymbolKind::Field, cpd_parameter.parameter.name, cpd_parameter.visibility, &cpd_parameter);
-					sym_field.classFieldIndex = st_fieldIndex++;
-				}
+				Symbol &sym_field =
+				    declare(scope, SymbolKind::Field, cpd_parameter.parameter.name, cpd_parameter.visibility, &cpd_parameter, cpd_parameter.publicBlock);
+				sym_field.classFieldIndex = st_fieldIndex++;
 			}
 			for (const ClassMember &cm_member : type.members) {
 				if (const ClassFieldDeclaration *cfd_field = std::get_if<ClassFieldDeclaration>(&cm_member.value)) {

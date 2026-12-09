@@ -282,7 +282,9 @@ separator. A trailing ``/`` on the base supplies the separator, and a child
 starting with ``/`` supplies the whole path. An empty component yields the
 other spelling. Components such as ``.`` and ``..`` keep their spelling.
 
-Pass the result directly to ``File::new``, which also accepts a ``string``.
+Pass the result directly to ``File::new``. Its ``std::Path path`` parameter
+stores the path as a private, final field. The ``string`` overload calls
+``pathOf`` and delegates to the same constructor.
 See the `path join example <../Tests/Compiler/Driver/Inputs/stdlib-path-join.co>`_.
 
 ``path.isDirectory()`` looks up the path and returns a ``bool?``. It returns

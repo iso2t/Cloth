@@ -9,7 +9,7 @@ typedef<struct> Frozen {
     pub operator foreach() -> Snapshot<int> = entries;
 }
 
-typedef<class> Child(def<int> id) {
+typedef<class> Child(int id) {
     pub Child(int value, bool keep) : (value) {}
     pub ~Child { println(id); }
 }

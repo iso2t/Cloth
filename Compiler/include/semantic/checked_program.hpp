@@ -344,6 +344,8 @@ namespace cloth {
 		bool                        fallsThrough         = true;
 		Substitutions               typeArguments        = {};
 		ReceiverFieldPath           receiverFieldPath    = ReceiverFieldPath::None;
+		// The final class field containing this storage, including inline struct fields and array elements.
+		const Symbol               *finalField           = nullptr;
 		const GenericInstance      *instance             = nullptr;
 		const GenericInstance      *contractInstance     = nullptr;
 		std::optional<ResolvedType> representedType      = std::nullopt;

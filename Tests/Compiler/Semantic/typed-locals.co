@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 typedef<interface> Readable { pub mt<int<12>> read() = default (0); }
-typedef<class> Reader(int input, pub def<int<12>> saved) : Readable {
+typedef<class> Reader(int input, pub int<12> saved) : Readable {
     pub override mt<int<12>> read() = saved;
 }
 typedef<struct> Outer {

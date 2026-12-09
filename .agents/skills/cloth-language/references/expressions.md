@@ -21,8 +21,8 @@ fn<string> describe(int? count) {
 ## Calls, access, and casts
 
 ~~~cloth
-typedef<class> Box(pub def<int> value) {
-    mt<int> read() = self.value;
+typedef<class> Box(pub int value) {
+    pub mt<int> read() = self.value;
 }
 
 fn<T> first<T>(T value) = value;

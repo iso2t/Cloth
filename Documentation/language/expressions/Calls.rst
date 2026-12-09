@@ -54,7 +54,7 @@ An ``mt`` receives an instance as ``self``.
 
 .. code-block:: text
 
-   pub typedef<class> Action(def<int> code) {
+   pub typedef<class> Action(int code) {
        pub fn<Action> fromCode(int code) = Action::new(code);
        pub mt<bool> matches(int code) = self.code == code;
    }
@@ -574,13 +574,34 @@ Constructors
 ------------
 
 An ordinary ``::new`` expression selects an accessible constructor overload.
-A class header takes ``Type name`` for a constructor parameter and
-``def<Type> name`` for a parameter stored as a field.
 The class header declares the primary constructor. Any code that can access
 the class can call its primary constructor with matching arguments. A public
 class can be constructed from an importing file, a file-private class from
 anywhere in its file, and a private nested class from within its enclosing
 type. Each stored field and each secondary constructor has its own visibility.
+
+Each ``Type name`` in the class header declares a final instance field
+initialized from that argument. The field is private to the class by
+default. An instance method can read it as ``name`` or ``self.name``.
+Write ``pub Type name`` to allow reads from outside the class, or group
+several public fields inside ``pub { ... }``. For example, these classes
+both expose final ``x`` and ``y`` fields.
+
+.. code-block:: text
+
+   typedef<class> Point(pub int x, pub int y);
+   typedef<class> Size(pub { int x, int y });
+
+   fn<int> width(Size size) = size.x;
+
+A public group occupies its place in the parameter list. Commas separate
+its fields, and parameters after the group have their own visibility.
+Named arguments and ``?:`` defaults work across group boundaries.
+Use ``def<Type> name`` to declare a mutable header field, with the same
+visibility choices. If a body field previously copied a same-named
+parameter, declare that field once in the header. See the
+`runnable constructor example
+<../../../Tests/Compiler/Driver/class-header-fields.co>`_.
 
 A secondary constructor delegates to the primary constructor of its own class.
 Both operate on the same instance. The primary constructor runs the

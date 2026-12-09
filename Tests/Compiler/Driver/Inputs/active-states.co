@@ -21,7 +21,7 @@ typedef<class> Player(int id) {
     }
 }
 
-typedef<class> Holder(def<Player> selected, pub def<int> reads) {
+typedef<class> Holder(Player selected, pub def<int> reads) {
     pub Holder(Player value) : (value, 0) {}
     pub def<int> touches = 0;
     pub operator ::current() -> Player {

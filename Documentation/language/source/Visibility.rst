@@ -15,6 +15,8 @@ By default, top-level declarations are private to their file and members
 are private to their declaring type, even when the type is public.
 Use ``pub`` on an individual declaration or a group of declarations.
 A class's primary constructor is accessible wherever the class is visible.
+Its header fields are private by default. Put ``pub`` before a field or
+wrap a comma-separated group of fields in ``pub { ... }`` to expose them.
 See `Constructors <../expressions/Calls.rst#constructors>`_.
 
 Inside a function or method, parameters and local bindings take precedence

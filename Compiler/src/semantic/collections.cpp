@@ -103,7 +103,7 @@ namespace cloth::semantic {
 	                              const ExpressionPtr &rhs, const ExpressionPtr &compound) {
 		const auto         &index    = static_cast<const IndexExpression &>(*target);
 		const ResolvedType &receiver = array.types.front();
-		checkFieldWrite(array, target->getSpan());
+		checkFieldWrite(array, target->getSpan(), /*writesStorage=*/!analyzer.referenceType(receiver));
 		checkValidatorReceiver(index.array.get(), target->getSpan());
 		const std::vector<Candidate> v_setters = analyzer.members(receiver, toString(OIndexWrite), SymbolKind::Operator);
 		if (v_setters.empty()) fail(Code::InvalidIndex, target->getSpan(), "Indexed assignment requires an index setter");

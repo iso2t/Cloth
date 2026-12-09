@@ -19,7 +19,7 @@ In the following function, the compiler rejects the read through ``alias``.
 
 .. code-block:: text
 
-   pub typedef<class> Item (pub def<int> value);
+   pub typedef<class> Item(pub int value);
    fn<int> read(Item item) {
        def alias = item;
        item::delete;

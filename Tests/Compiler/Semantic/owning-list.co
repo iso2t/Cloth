@@ -3,7 +3,7 @@
 using std::collections;
 using namespace std;
 
-typedef<class> Item(def<int> value) {
+typedef<class> Item(int value) {
     pub Item() : (1) {}
     pub mt<int> read() = value;
 }

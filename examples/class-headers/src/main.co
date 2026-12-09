@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::console;
+using namespace std;
+
+typedef<class> Counter(pub { string unit, int step }, def<int> total ?: 0) {
+    pub mt<int> advance() {
+        total += step;
+        return total;
+    }
+}
+
+pub fn<int> main() {
+    Counter timer := Counter::new(unit = "minutes", step = 5);
+    println(#"{timer.advance()} {timer.unit}");
+    println(#"{timer.advance()} {timer.unit}");
+    timer::delete;
+    return 0;
+}

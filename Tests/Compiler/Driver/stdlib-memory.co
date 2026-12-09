@@ -9,7 +9,7 @@
 using std::memory;
 using namespace std;
 
-typedef<class> Item(pub def<int> value) {
+typedef<class> Item(pub int value) {
     pub Item() : (42) {}
 }
 

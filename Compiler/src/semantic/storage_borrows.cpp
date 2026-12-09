@@ -9,6 +9,7 @@
 #include <span>
 #include <variant>
 
+#include <ast/decl/class_declaration.hpp>
 #include <ast/decl/declarations.hpp>
 #include <ast/decl/struct_declaration.hpp>
 #include <ast/expr/expression.hpp>
@@ -62,14 +63,19 @@ namespace cloth::semantic {
 			bf_facts.aliasedAddressSlots.insert(storage.target.slot);
 	}
 
-	void BodyChecker::fieldStorage (ExpressionInfo &field, const AddressableStorage *base, bool implicit) const {
+	void BodyChecker::fieldStorage (ExpressionInfo &field, const Receiver *receiver) const {
 		const auto &type        = field.types.front();
 		const bool  structField = std::holds_alternative<const StructFieldDeclaration *>(field.symbol->declaration);
 		if (!structField && !field.symbol->classFieldIndex) return;
+		if (const auto *parameter = std::get_if<const ClassParameterDeclaration *>(&field.symbol->declaration);
+		    parameter && !(*parameter)->parameter.isMutable())
+			field.finalField = field.symbol;
+		else if (structField && receiver)
+			field.finalField = receiver->finalField;
+		const auto *parent = structField && receiver && receiver->storage ? &*receiver->storage : nullptr;
 		// A struct projection needs an actual inline slot. A getter result and a narrowed nullable struct have no stable subobject to lend.
-		if (structField && !implicit && (!base || base->type.nullable())) return;
-		const auto *parent     = structField ? base : nullptr;
-		const bool  localField = parent && parent->backingLocal && !parent->objectField && !parent->growableElement;
+		if (structField && receiver && (!parent || parent->type.nullable())) return;
+		const bool localField = parent && parent->backingLocal && !parent->objectField && !parent->growableElement;
 		if (!type.addressableScalar() && !(type.suffixes.empty() && asStruct(type.declaration))) {
 			const bool fixedCells    = localField && type.arrayExtent() && type.element().addressableScalar();
 			const bool indexedParent = parent && std::ranges::any_of(parent->target.path, isIndexSegment);
@@ -80,7 +86,7 @@ namespace cloth::semantic {
 		    (field.receiverFieldPath == ReceiverFieldPath::Stored && context.kind == SymbolKind::Operator && context.name.getOperator() == OIndexValidate);
 		field.storage = AddressableStorage{ .type            = type,
 			                                .region          = parent ? parent->region : StorageRegion{ .depth = scopes.size() },
-			                                .writable        = !protectedSelf && (!parent || parent->writable),
+			                                .writable        = !field.finalField && !protectedSelf && (!parent || parent->writable),
 			                                .backingLocal    = parent ? parent->backingLocal : nullptr,
 			                                .objectField     = !parent || parent->objectField,
 			                                .growableElement = parent && parent->growableElement };

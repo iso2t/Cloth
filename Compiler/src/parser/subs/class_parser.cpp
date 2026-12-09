@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 // See Documentation/language/types/Declarations.rst
+// See Documentation/language/expressions/Calls.rst
 // See Documentation/language/objects/States.rst
 
 #include <format>
@@ -50,9 +51,7 @@ namespace cloth {
 		std::optional<TypeParameterList>       opt_typeParameters = p_parser.p_typeParser.parseTypeParameters();
 		std::vector<ClassParameterDeclaration> v_parameters;
 		if (at(OParenOpen)) {
-			v_parameters = p_parser.p_delimitedParser.parentheses([this] () -> std::vector<ClassParameterDeclaration> {
-				return p_parser.p_delimitedParser.commaSeparated(OParenClose, [this] () -> ClassParameterDeclaration { return parseHeaderParameter(); });
-			});
+			p_parser.p_delimitedParser.parentheses([&] { parseHeaderParameters(v_parameters, OParenClose); });
 		}
 		std::vector<ClassParentClause> v_parents =
 		    p_parser.p_typeParser.parseParents("a class or interface parent name", [this] (TypeReference type, const Token &separator) -> ClassParentClause {
@@ -85,13 +84,26 @@ namespace cloth {
 			     std::move(v_nestedTypes) };
 	}
 
-	ClassParameterDeclaration ClassParser::parseHeaderParameter () const {
-		std::optional<Token> opt_visibility = p_parser.parseVisibility();
-		if (!p_parser.atKeyword(KDef)) {
-			if (opt_visibility) {
-				throw cde::SyntaxErrors::expected(std::format("'{}' after '{}' in a class header", toString(KDef), toString(KPublic)), p_parser.peek());
+	void ClassParser::parseHeaderParameters (std::vector<ClassParameterDeclaration> &parameters, Operator close, const PublicBlockOrigin &publicBlock) const {
+		if (at(close)) return;
+		while (true) {
+			std::optional<Token> visibility = p_parser.parseVisibility();
+			if (visibility && at(OBraceOpen)) {
+				const auto block = std::make_shared<TokenSpan>(visibility->getSpan());
+				p_parser.p_delimitedParser.braces([&] { parseHeaderParameters(parameters, OBraceClose, block); });
+			} else {
+				parameters.emplace_back(parseHeaderParameter(std::move(visibility))).publicBlock = publicBlock;
 			}
-			return { .parameter = p_parser.p_functionParser.parseParameter() };
+			if (at(close)) return;
+			p_parser.expect(OComma);
+		}
+	}
+
+	ClassParameterDeclaration ClassParser::parseHeaderParameter (std::optional<Token> visibility) const {
+		if (!p_parser.atKeyword(KDef)) {
+			ParameterDeclaration parameter = p_parser.p_functionParser.parseParameter();
+			parameter.finalByDefault       = true;
+			return { .parameter = std::move(parameter), .visibility = std::move(visibility) };
 		}
 		const Token          t_keyword = p_parser.advance();
 		TypeReference        tr_type   = parseFieldType();
@@ -109,7 +121,7 @@ namespace cloth {
 			.defaultDelimiter = std::move(opt_delimiter),
 			.defaultValue     = std::move(ep_fallback),
 		};
-		return { .parameter = std::move(pd_parameter), .fieldKeyword = t_keyword, .visibility = std::move(opt_visibility) };
+		return { .parameter = std::move(pd_parameter), .fieldKeyword = t_keyword, .visibility = std::move(visibility) };
 	}
 
 	std::vector<ClassMember> ClassParser::parseMembers (const Token &owner, std::vector<TypeDeclarationPtr> &nestedTypes) const {

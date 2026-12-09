@@ -116,7 +116,7 @@ namespace cloth::semantic {
 		if ((opt_index && !opt_index->integer()) || !array.array()) {
 			fail(Code::InvalidIndex, subscript.getSpan(), "Indexing requires an array and an integer index");
 		}
-		ExpressionInfo ei_element = { .types = { array.element() }, .receiverFieldPath = ei_array.receiverFieldPath };
+		ExpressionInfo ei_element = { .types = { array.element() }, .receiverFieldPath = ei_array.receiverFieldPath, .finalField = ei_array.finalField };
 		const bool     fixedLocal = ei_array.storage && ei_array.storage->backingLocal && ei_array.storage->type.borrowableFixedArray();
 		if (ei_array.storage && (fixedLocal || array.borrowableGrowableArray())) {
 			const AddressableStorage &base = *ei_array.storage;

@@ -15,7 +15,7 @@ namespace std {
         }
     }
 
-    pub final typedef<class> OwningList<T: Object>(def<Snapshot<T>> snapshot, def<T[]> items) {
+    pub final typedef<class> OwningList<T: Object>(Snapshot<T> snapshot, def<T[]> items) {
         mt acquire(Object value) = intrinsic "collections.ownership.acquire";
         mt release(Object value) = intrinsic "collections.ownership.release";
         mt destroy(Object value) = intrinsic "collections.ownership.delete";
