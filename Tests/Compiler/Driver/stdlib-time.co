@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: clang
+// RUN: %cloth --stdlib "%stdlib" --kind executable --c-include "%S/Inputs/stdlib-time" --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: env TZ=MST7 CLOTH_TEST_TIME=1704076215 %expect_exit --empty-stderr --stdout-line "2023-12-31 19:30:15" --stdout-line "2023-12-31 20:30:15" 0 "%t.exe"
+// RUN: env TZ=EST5EDT CLOTH_TEST_TIME=1719801015 %expect_exit --empty-stderr --stdout-line "2024-6-30 22:30:15" --stdout-line "2024-6-30 23:30:15" 0 "%t.exe"
+// RUN: env TZ=UTC0 CLOTH_TEST_TIME=1 %expect_exit --empty-stderr --stdout-line "1970-1-1 0:0:1" --stdout-line "1970-1-1 1:0:1" 0 "%t.exe"
+// RUN: env CLOTH_TEST_TIME=-1 %expect_exit --empty-stdout --stderr-line "Could not read the system clock." 1 "%t.exe"
+// RUN: env CLOTH_TEST_TIME=1 CLOTH_TEST_FAIL_LOCALTIME=1 %expect_exit --empty-stdout --stderr-line "Could not convert the system clock to local time." 1 "%t.exe"
+
+using std::console;
+using std::time;
+
+pub fn main() {
+	std::println(std::localTime()::str);
+	std::println(std::localTime(3600)::str);
+}

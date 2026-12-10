@@ -1,5 +1,12 @@
 using std::math;
 
+interop<C> {
+	#include <stdint.h>
+	#include <stdio.h>
+	#include <stdlib.h>
+	#include <time.h>
+}
+
 namespace std {
 
     pub typedef<enum> Day (pub { int index, string name }) {
@@ -29,8 +36,34 @@ namespace std {
     }
 
     pub fn<int<64>> now () = interop<C> {
-        #include<time.h>
         return time(NULL);
+    };
+
+    // fromUnix decodes these seconds as local calendar fields. now() returns the Unix timestamp.
+    pub fn<int<64>> localNow () = interop<C> {
+		const time_t instant = time(NULL);
+		if (instant == (time_t)-1) {
+			fputs("Could not read the system clock.\n", stderr);
+			exit(EXIT_FAILURE);
+		}
+
+		struct tm local;
+#ifdef _WIN32
+		_tzset();
+		long seconds_west, dst_bias = 0;
+		if (localtime_s(&local, &instant) == 0 && _get_timezone(&seconds_west) == 0 &&
+		    (local.tm_isdst <= 0 || _get_dstbias(&dst_bias) == 0)) {
+			// The CRT adds these biases to local time to obtain UTC.
+			return (int64_t)instant - seconds_west - dst_bias;
+		}
+#else
+		tzset();
+		if (localtime_r(&instant, &local) != NULL) {
+			return (int64_t)instant + local.tm_gmtoff;
+		}
+#endif
+		fputs("Could not convert the system clock to local time.\n", stderr);
+		exit(EXIT_FAILURE);
     };
 
     pub fn<Day> getDay (int day) {
@@ -43,8 +76,16 @@ namespace std {
         return Day.SATURDAY;
     }
 
-    pub fn<DateTime> fromUnix (int<64> offset) {
-        int<64> ts = now() + offset;
+    pub fn<DateTime> localTime(int<64> offset) {
+		return fromUnix(localNow(), offset);
+    }
+
+    pub fn<DateTime> localTime () {
+		return localTime(0);
+    }
+
+    pub fn<DateTime> fromUnix (int<64> current, int<64> offset) {
+        int<64> ts = current + offset;
 
         int<64> days = std::floorDiv(ts, 86_400);
         int rem = (std::floorMod(ts, 86_400)) -> int;
@@ -78,7 +119,7 @@ namespace std {
     }
 
     pub fn<DateTime> fromUnix () {
-        return fromUnix(0);
+        return fromUnix(now(), 0);
     }
 
 }

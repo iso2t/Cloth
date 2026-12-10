@@ -10,6 +10,7 @@ dependencies = [
  "dunce",
  "fs2",
  "kdl",
+ "libc",
  "object",
  "unicode-ident",
  "unicode-normalization",

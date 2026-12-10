@@ -19,11 +19,14 @@ second builds the program and starts it.
    shuttle init hello
    shuttle run hello
 
-The program prints one line.
+The program prints the greeting to standard output. Shuttle prints the
+exit code to standard error when the program finishes.
 
 .. code-block:: text
 
    Hello, world!
+
+   Process finished with exit code: 0
 
 Open ``hello/src/main.co`` to see the program Shuttle created.
 
@@ -96,6 +99,8 @@ Type ``Ada`` and press Enter.
 
    What is your name? Ada
    Hello Ada!
+
+   Process finished with exit code: 0
 
 What will the greeting say if you press Enter without typing a name?
 Run it again to check. The empty string contributes no characters, so

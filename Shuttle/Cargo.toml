@@ -16,3 +16,6 @@ kdl = "6"
 object = { version = "0.37", default-features = false, features = ["read_core", "archive", "coff", "elf", "macho", "unaligned"] }
 unicode-ident = "1"
 unicode-normalization = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

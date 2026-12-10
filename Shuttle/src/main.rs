@@ -13,6 +13,7 @@ use std::{
 	env,
 	error::Error,
 	ffi::OsString,
+	io::{self, IsTerminal, Write},
 	path::PathBuf,
 	process::{Command, ExitCode},
 };
@@ -144,16 +145,34 @@ impl Options {
 }
 
 fn launch(artifact: build::Artifact, args: impl Iterator<Item = OsString>) -> Result<()> {
-    let mut program = Command::new(&artifact.path);
-    program.current_dir(artifact.directory).args(args);
+    let status = Command::new(&artifact.path)
+        .current_dir(artifact.directory)
+        .args(args)
+        .status()
+        .map_err(|error| format!("running {}: {error}", artifact.path.display()))?;
+    if let Some(code) = status.code() {
+        let mut stderr = io::stderr().lock();
+        // The program may leave the terminal cursor in the middle of its last line.
+        if stderr.is_terminal() {
+            let _ = writeln!(stderr);
+        }
+        let _ = writeln!(stderr, "Process finished with exit code: {code}");
+        std::process::exit(code);
+    }
     #[cfg(unix)]
-    let error = std::os::unix::process::CommandExt::exec(&mut program);
-    #[cfg(not(unix))]
-    let error = match program.status() {
-        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
-        Err(error) => error,
-    };
-    Err(format!("running {}: {error}", artifact.path.display()).into())
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        // Preserve signal termination for callers inspecting Shuttle's wait status.
+        unsafe {
+            let mut signals = std::mem::zeroed();
+            libc::sigemptyset(&mut signals);
+            libc::sigaddset(&mut signals, signal);
+            libc::signal(signal, libc::SIG_DFL);
+            libc::pthread_sigmask(libc::SIG_UNBLOCK, &signals, std::ptr::null_mut());
+            libc::raise(signal);
+        }
+        std::process::exit(128 + signal);
+    }
+    std::process::exit(1)
 }
 
 fn run() -> Result<()> {

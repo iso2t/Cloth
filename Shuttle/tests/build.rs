@@ -101,10 +101,19 @@ fn failure(output: Output, expected: &str) {
 }
 
 fn run(path: &Path, code: i32, stdout: &str) {
-    assert_program(Command::new(path).output().unwrap(), code, stdout);
+    assert_output(Command::new(path).output().unwrap(), code, stdout, "");
 }
 
-fn assert_program(output: Output, code: i32, stdout: &str) {
+fn assert_run(output: Output, code: i32, stdout: &str) {
+    assert_output(
+        output,
+        code,
+        stdout,
+        &format!("Process finished with exit code: {code}\n"),
+    );
+}
+
+fn assert_output(output: Output, code: i32, stdout: &str, stderr: &str) {
     assert_eq!(
         output.status.code(),
         Some(code),
@@ -117,7 +126,12 @@ fn assert_program(output: Output, code: i32, stdout: &str) {
             .replace("\r\n", "\n"),
         stdout
     );
-    assert!(output.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .replace("\r\n", "\n"),
+        stderr
+    );
 }
 
 #[test]
@@ -413,11 +427,82 @@ fn build_finds_the_nearest_project_unless_given_a_manifest_path() {
 }
 
 #[test]
+fn run_reports_explicit_exits_after_the_programs_diagnostics() {
+    let work = Directory::new("exit status");
+    let app = &work.0;
+    write(
+        app,
+        "build.k",
+        r#"project status { target executable entry="src/main.co" }"#,
+    );
+    write(
+        app,
+        "src/main.co",
+        r#"using std::system;
+pub fn main(string[] args) {
+    if (args::size == 0) std::exit(0, "done");
+    std::exit(263, "reason");
+}"#,
+    );
+    let program = artifact(&mut build(app));
+    run(&program, 0, "done");
+    assert_run(shuttle(app, "run").output().unwrap(), 0, "done");
+
+    let code = if cfg!(unix) { 7 } else { 263 };
+    let direct = Command::new(program).arg("fail").output().unwrap();
+    let diagnostic = String::from_utf8(direct.stderr)
+        .unwrap()
+        .replace("\r\n", "\n");
+    assert!(diagnostic.starts_with("[C5000] Error: std::exit called with status 263\n"));
+    assert!(!diagnostic.contains("Process finished with exit code:"));
+    let launched = shuttle(app, "run").args(["--", "fail"]).output().unwrap();
+    assert_output(
+        launched,
+        code,
+        "reason",
+        &format!("{diagnostic}Process finished with exit code: {code}\n"),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn run_preserves_signal_termination() {
+    use std::os::unix::process::ExitStatusExt;
+
+    if !has_clang() {
+        return;
+    }
+    let work = Directory::new("signaled");
+    write(
+        &work.0,
+        "build.k",
+        r#"project signaled { target executable entry="src/main.co" }"#,
+    );
+    write(
+        &work.0,
+        "src/main.co",
+        r#"interop<C> {
+    #include <signal.h>
+    static inline void stop(void) { raise(SIGTERM); }
+}
+fn stop() = interop<C>("stop");
+pub fn main() = stop();
+"#,
+    );
+    let output = shuttle(&work.0, "run").output().unwrap();
+    assert_eq!(output.status.signal(), Some(libc::SIGTERM), "{output:?}");
+    assert!(
+        output.stdout.is_empty() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+}
+
+#[test]
 fn run_builds_the_whole_project_and_forwards_arguments_and_exit_status() {
     let work = Directory::new("run");
     let root = work.0.join("hello π");
     success(init(&work.0, &["hello π"]));
-    assert_program(
+    assert_run(
         shuttle(&root, "run").output().unwrap(),
         0,
         "Hello, world!\n",
@@ -463,7 +548,7 @@ pub fn<int> main(string[] args) {
         .args(args)
         .output()
         .unwrap();
-    assert_program(output, 42, "two words π\n--help\n\n");
+    assert_run(output, 42, "two words π\n--help\n\n");
     let triple = fs::read_dir(root.join("out"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -485,6 +570,7 @@ pub fn<int> main(string[] args) {
         .output()
         .unwrap();
     assert!(failed.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&failed.stderr).contains("Process finished with exit code:"));
     failure(failed, "missing");
     run(&inspect, 7, "");
 }
@@ -503,7 +589,7 @@ fn failed_publication_preserves_every_previous_output() {
     write(root, "src/api.co", "pub fn<int> value() = 10;");
     write(root, "src/tool.co", "pub fn<int> main() = 11;");
     let app = artifact(&mut build(root));
-    assert_program(shuttle(root, "run").output().unwrap(), 7, "");
+    assert_run(shuttle(root, "run").output().unwrap(), 7, "");
     let directory = app.parent().unwrap();
     let executable = |name: &str| directory.join(format!("{name}{}", env::consts::EXE_SUFFIX));
     let library = directory.join("api.o");
@@ -563,7 +649,7 @@ fn failed_publication_preserves_every_previous_output() {
         assert_previous();
         assert!(!blocked.exists());
     }
-    assert_program(shuttle(root, "run").output().unwrap(), 42, "");
+    assert_run(shuttle(root, "run").output().unwrap(), 42, "");
     assert!(fs::read(&library).unwrap() != previous[1]);
     run(&executable("new"), 42, "");
     run(&blocked, 21, "");
@@ -614,7 +700,7 @@ fn run_selects_only_executables_and_inherits_standard_input() {
         "unknown executable",
     );
     assert!(!app.join("build").exists());
-    assert_program(
+    assert_run(
         shuttle(&work.0, "run")
             .args(["app/src", "--target", "other"])
             .output()
@@ -641,7 +727,7 @@ fn run_selects_only_executables_and_inherits_standard_input() {
         .unwrap()
         .write_all(b"from stdin\n")
         .unwrap();
-    assert_program(child.wait_with_output().unwrap(), 19, "from stdin\n");
+    assert_run(child.wait_with_output().unwrap(), 19, "from stdin\n");
 }
 
 #[test]
@@ -686,7 +772,7 @@ fn whole_project_runs_keep_each_executables_library_bindings() {
         target executable name="second" entry="src/Right.co" { uses "Right" }
     }"#;
     write(root, "build.k", manifest);
-    assert_program(shuttle(root, "run").output().unwrap(), 10, "");
+    assert_run(shuttle(root, "run").output().unwrap(), 10, "");
     let second = root
         .join("build")
         .join(prebuilt.parent().unwrap().file_name().unwrap())
@@ -701,7 +787,7 @@ fn whole_project_runs_keep_each_executables_library_bindings() {
         "build.k",
         &wrapper("Right", "../v2", false),
     );
-    assert_program(
+    assert_run(
         shuttle(root, "run")
             .args(["--target", "second"])
             .output()
@@ -832,7 +918,7 @@ fn c_archives_follow_source_and_prebuilt_providers_to_both_executables() {
     );
     let executable = artifact(&mut build(&app));
     let other = executable.with_file_name(format!("other{}", env::consts::EXE_SUFFIX));
-    assert_program(shuttle(&app, "run").output().unwrap(), 42, "");
+    assert_run(shuttle(&app, "run").output().unwrap(), 42, "");
     run(&other, 42, "");
 
     artifact(&mut build(&base));
@@ -865,7 +951,7 @@ fn c_archives_follow_source_and_prebuilt_providers_to_both_executables() {
         command.env("CLOTH_CLANG", "cloth-missing-clang");
         command
     };
-    assert_program(prebuilt().output().unwrap(), 42, "");
+    assert_run(prebuilt().output().unwrap(), 42, "");
     run(&other, 42, "");
     let previous = [&executable, &other, &provider].map(|path| fs::read(path).unwrap());
 
@@ -950,7 +1036,7 @@ fn workspace_libraries_can_import_the_same_private_c_helper() {
         "src/main.co",
         "using Left : left;\nusing Right : right;\npub fn<int> main() = left() + right();\n",
     );
-    assert_program(shuttle(root, "run").output().unwrap(), 42, "");
+    assert_run(shuttle(root, "run").output().unwrap(), 42, "");
 }
 
 #[test]
@@ -1035,7 +1121,7 @@ fn c_body_uses_a_header_without_companion_source() {
         "vendor/include/meter.h",
         "#define METER_READY 0x100\n",
     );
-    assert_program(shuttle(&work.0, "run").output().unwrap(), 42, "");
+    assert_run(shuttle(&work.0, "run").output().unwrap(), 42, "");
 }
 
 #[test]
@@ -1077,7 +1163,7 @@ fn generated_byte_borrows_check_the_header_and_survive_prebuilt_distribution() {
         "src/main.co",
         "using MeterRaw: checksum, pair;\npub fn<int> main() {\nunsigned int<8>[] bytes = [0, 255, 7];\nif (checksum(bytes, 2) != 826 || checksum([], 2) != 2) return 1;\nreturn if (pair(bytes, if (true) { bytes = [11]; 2; } else 0, bytes) == 1) 42 else 2;\n}\n",
     );
-    assert_program(shuttle(&app, "run").output().unwrap(), 42, "");
+    assert_run(shuttle(&app, "run").output().unwrap(), 42, "");
     let object = artifact(&mut build(&meter));
     let sidecar = object.with_extension("MeterRaw.co");
     let api = fs::read_to_string(&sidecar).unwrap();
@@ -1154,7 +1240,7 @@ fn generated_byte_borrows_check_the_header_and_survive_prebuilt_distribution() {
             .output()
             .unwrap()
     };
-    assert_program(prebuilt(), 42, "");
+    assert_run(prebuilt(), 42, "");
     write(
         &app,
         "src/main.co",
@@ -1205,7 +1291,7 @@ fn generated_header_api_rebuilds_relocates_and_ships_without_its_headers() {
         "src/main.co",
         "using MeterRaw: meter_status, count;\npub fn<int> main() = meter_status(count()) -> int;\n",
     );
-    assert_program(shuttle(&app, "run").output().unwrap(), 42, "");
+    assert_run(shuttle(&app, "run").output().unwrap(), 42, "");
     let provider = artifact(&mut build(&meter));
     let api = provider.with_extension("MeterRaw.co");
     let source = fs::read_to_string(&api).unwrap();
@@ -1221,7 +1307,7 @@ fn generated_header_api_rebuilds_relocates_and_ships_without_its_headers() {
     let source = fs::read_to_string(&api).unwrap();
     assert!(source.contains("fn<int<16>> meter_status("));
     assert!(source.contains("fn<usize> count() = 3;"));
-    assert_program(shuttle(&app, "run").output().unwrap(), 43, "");
+    assert_run(shuttle(&app, "run").output().unwrap(), 43, "");
     let relocated = work.0.join("second checkout").join("provider");
     package(&relocated, &changed);
     let moved = artifact(&mut build(&relocated)).with_extension("MeterRaw.co");
@@ -1265,7 +1351,7 @@ fn generated_header_api_rebuilds_relocates_and_ships_without_its_headers() {
             .output()
             .unwrap()
     };
-    assert_program(prebuilt(), 43, "");
+    assert_run(prebuilt(), 43, "");
     fs::write(&api, source.replace("usize n)", "usize other)")).unwrap();
     failure(prebuilt(), "rebuild prebuilt library 'MeterRaw'");
     fs::remove_file(&api).unwrap();
@@ -1340,7 +1426,7 @@ fn header_discovery_limits_exports_and_reports_skipped_declarations() {
         "src/main.co",
         "using MeterRaw: answer;\npub fn<int> main() = answer();\n",
     );
-    assert_program(shuttle(root, "run").output().unwrap(), 42, "");
+    assert_run(shuttle(root, "run").output().unwrap(), 42, "");
     write(root, "src/MeterRaw.clib", "pub fn<int> answer() = 7;\n");
     let clash = build(root).output().unwrap();
     assert!(String::from_utf8_lossy(&clash.stderr).contains("build.k:"));
@@ -1393,7 +1479,7 @@ fn included_generated_api_uses_the_target_width_and_the_selected_dependency() {
         "using Meter: reading;\npub fn<int> main() = reading();\n",
     );
     // The direct source dependency wins even before the first provider publication.
-    assert_program(shuttle(&app, "run").output().unwrap(), 42, "");
+    assert_run(shuttle(&app, "run").output().unwrap(), 42, "");
     let widths: &[u32] = if cfg!(any(target_arch = "x86", target_arch = "x86_64")) {
         &[32, 64]
     } else {
@@ -1464,7 +1550,7 @@ fn generated_imports_follow_their_owning_library_through_shared_sources() {
         "src/main.co",
         "using Left: left;\nusing Right: right;\npub fn<int> main() = left() + right();\n",
     );
-    assert_program(shuttle(root, "run").output().unwrap(), 42, "");
+    assert_run(shuttle(root, "run").output().unwrap(), 42, "");
     let client = root.join("client");
     write(
         &client,
@@ -1485,7 +1571,7 @@ fn generated_imports_follow_their_owning_library_through_shared_sources() {
         "src/main.co",
         &fs::read_to_string(root.join("src/main.co")).unwrap(),
     );
-    assert_program(
+    assert_run(
         shuttle(&client, "run")
             .env("CLOTH_CLANG", "missing-clang")
             .output()
@@ -1566,7 +1652,7 @@ fn c_binding_runs_from_source_and_from_a_prebuilt_provider() {
         }\n",
     );
     write(&app, "build.k", &consumer(false));
-    assert_program(shuttle(&app, "run").output().unwrap(), 42, "");
+    assert_run(shuttle(&app, "run").output().unwrap(), 42, "");
     let library = artifact(&mut build(&api));
     let original = fs::read(&library).unwrap();
     write(
@@ -1583,7 +1669,7 @@ fn c_binding_runs_from_source_and_from_a_prebuilt_provider() {
     fs::remove_file(api.join("vendor headers/add.h")).unwrap();
     fs::remove_file(api.join("Meter/vendor/add.c")).unwrap();
     write(&app, "build.k", &consumer(true));
-    assert_program(
+    assert_run(
         shuttle(&app, "run")
             .env("CLOTH_CLANG", "cloth-missing-clang")
             .output()
@@ -1663,7 +1749,7 @@ fn prebuilt_library_must_match_the_named_argument_interface() {
 
     let body_edit = signature.replace("left - right", "left + right");
     write(&api, "src/api.co", &format!("{overload}{body_edit}"));
-    assert_program(shuttle(&app, "run").output().unwrap(), 0, "42\n");
+    assert_run(shuttle(&app, "run").output().unwrap(), 0, "42\n");
     let previous = fs::read(&executable).unwrap();
 
     // The caller supplies both arguments, so the native linker alone would accept either object.
@@ -1683,7 +1769,7 @@ fn prebuilt_library_must_match_the_named_argument_interface() {
     run(&executable, 0, "42\n");
 
     artifact(&mut build(&api));
-    assert_program(shuttle(&app, "run").output().unwrap(), 0, "42\n");
+    assert_run(shuttle(&app, "run").output().unwrap(), 0, "42\n");
 
     // An old provider can use the previous string layout behind an entirely scalar public API.
     let mut old = fs::read(&library).unwrap();

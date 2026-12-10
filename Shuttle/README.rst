@@ -60,8 +60,12 @@ program starts.
 
 Shuttle runs the executable that inherits the project name, or the sole
 executable when there is only one. To choose among several named executables,
-use ``shuttle run --target NAME``. The program starts in the project directory,
-inherits standard input, output, and error, and supplies Shuttle's exit status.
+use ``shuttle run --target NAME``. The program starts in the project directory
+and inherits standard input, output, and error.
+When ``main`` returns or the program calls ``std::exit``, Shuttle writes
+``Process finished with exit code: <code>`` to standard error and returns
+the same code to its caller. On POSIX, the OS exposes the low eight bits,
+so ``std::exit(263)`` gives Shuttle exit code 7.
 ``run`` accepts the same manifest and toolchain options as ``build``.
 
 Add a module to a project
