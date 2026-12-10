@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 namespace std {
+
+    fn<bool> ordered(Number left, Number right, bool inclusive) = intrinsic "numeric.ordered";
+
+    fn numericError(string message) = intrinsic "numeric.error";
+
     pub typedef<interface> Number {}
 
     pub typedef<struct> NumberBounds {
@@ -9,14 +14,10 @@ namespace std {
         pub bool upperInclusive;
     }
 
-    fn<bool> ordered(Number left, Number right, bool inclusive) = intrinsic "numeric.ordered";
-
     pub typedef<state<NumberBounds>> Constrained for Number {
         pub mt<bool> accepts(Number candidate) =
             ordered(state.lower, candidate, true) && ordered(candidate, state.upper, state.upperInclusive);
     }
-
-    fn numericError(string message) = intrinsic "numeric.error";
 
     pub typedef<intrinsic "primitive.integer"> Integer : Number {
         pub mt<Self> smaller(Self other) = if (self < other) self else other;
