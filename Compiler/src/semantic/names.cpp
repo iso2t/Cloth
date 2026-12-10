@@ -215,10 +215,6 @@ namespace cloth::semantic {
 			return;
 		}
 		const std::vector<Candidate> v_candidates = callCandidates(call, module);
-		if (v_candidates.empty() && isBuiltinExitName(call.name.getNameKey())) {
-			if (call.typeArguments) checkBuiltinTypeArguments(call, *call.typeArguments);
-			return;
-		}
 		if (call.typeArguments) checkTypeArguments(*call.typeArguments);
 		if (v_candidates.empty()) unknownName(call.name);
 		if (!call.typeArguments || v_candidates.front().symbol->kind != SymbolKind::Function) return;

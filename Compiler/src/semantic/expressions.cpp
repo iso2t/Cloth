@@ -288,8 +288,7 @@ namespace cloth::semantic {
 			remember(token, owner->name);
 			return value(readType({ .root = &owner->name }, rt_payload), owner);
 		}
-		const bool b_builtinName = isBuiltinExitName(spelling);
-		if (hasInstance() && !b_builtinName) {
+		if (hasInstance()) {
 			const std::vector<Candidate> fields = analyzer.members(selfType(), spelling, SymbolKind::Field);
 			if (!fields.empty()) {
 				const Candidate &field = fields.front();
@@ -303,11 +302,10 @@ namespace cloth::semantic {
 				return ei_field;
 			}
 		}
-		const Candidates candidates = b_builtinName ? analyzer.lookupFile(context, spelling) : analyzer.lookup(context, spelling);
-		return declaredValue(token, use, candidates, b_builtinName);
+		return declaredValue(token, use, analyzer.lookup(context, spelling));
 	}
 
-	ExpressionInfo BodyChecker::declaredValue (const Token &token, NameUse use, const Candidates &candidates, bool builtin) {
+	ExpressionInfo BodyChecker::declaredValue (const Token &token, NameUse use, const Candidates &candidates) {
 		for (const Symbol *sym : candidates) {
 			if (sym->kind == SymbolKind::Constant) {
 				analyzer.requireAccess(*sym, context, token.getSpan());
@@ -320,17 +318,12 @@ namespace cloth::semantic {
 				if (use == NameUse::Lexical) return {};
 				return functionValue(token, lexicalFunction(*sym), candidates.size());
 			}
-			if (!builtin && sym->kind == SymbolKind::Type) {
+			if (sym->kind == SymbolKind::Type) {
 				if (use == NameUse::Lexical) unknownName(token);
 				fail(Code::TypeReceiverValue, token.getSpan(), "'" + token.getLexeme() + "' is a type", &sym->name);
 			}
 			if (sym->kind == SymbolKind::Namespace)
 				fail(Code::ExpectedBinding, token.getSpan(), "Select a declaration from namespace '" + token.getLexeme() + "' with '::'", &sym->name);
-		}
-		if (builtin) {
-			if (use == NameUse::Assignment) fail(Code::ExpectedBinding, token.getSpan(), "Expected a writable binding");
-			if (use == NameUse::Lexical) return {};
-			fail(Code::FunctionValue, token.getSpan(), "'" + token.getLexeme() + "' is a function");
 		}
 		unknownName(token);
 	}

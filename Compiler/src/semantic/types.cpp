@@ -357,6 +357,11 @@ namespace cloth::semantic {
 			rt_type.suffixes.emplace_back(NullableSuffix{});
 		}
 		appendArraySuffixes(rt_type, reference.getArraySuffixes(), program.layout.sizeBits);
+		if (reference.ellipsis()) {
+			if (reference.getPointerDepth() || reference.isReference())
+				fail(Code::InvalidStorageReference, *reference.ellipsis(), "A variadic array cannot store a borrowed address");
+			rt_type.suffixes.emplace_back(ArraySuffix{});
+		}
 		if (reference.getPointerDepth() || reference.isReference()) {
 			if (!rt_type.addressableScalar())
 				fail(Code::InvalidStorageReference, ts_span, "A storage address requires a scalar, class handle, or pointer slot");

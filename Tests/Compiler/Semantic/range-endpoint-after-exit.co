@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-fn<range<usize>> bounds() = exit(0)..4294967296;
+using std::system;
+
+fn<range<usize>> bounds() = std::exit(0)..4294967296;
 
 // RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --target-bits 64 --src "%/s"
 // RUN: %expect_exit --empty-stdout 1 %cloth --target-bits 32 --src "%/s" 2> "%t.err"
 // RUN: %filecheck "%/s" --input-file "%t.err"
 // CHECK: [C3004] Error: Integer literal is outside usize
-// CHECK: range-endpoint-after-exit.co:3:38
+// CHECK: range-endpoint-after-exit.co:5:43

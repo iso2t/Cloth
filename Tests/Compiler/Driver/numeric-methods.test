@@ -34,7 +34,8 @@
 
 # A float method remains usable when the integer binding is absent.
 # RUN: echo 'namespace std { pub typedef<interface> Number {} pub typedef<intrinsic "primitive.float"> Float : Number { pub mt<Self> abs() = self; } }' > "%t.lib/std/numeric.co"
-# RUN: echo 'fn never() { exit(0).abs(); } fn<float> f(float n) = n.abs();' > "%t.co"
+# RUN: cat "%S/../../../Stdlib/StandardLibrary/src/std/system.co" > "%t.lib/std/system.co"
+# RUN: echo 'using std::system; fn never() { std::exit(0).abs(); } fn<float> f(float n) = n.abs();' > "%t.co"
 # RUN: %cloth --stdlib "%t.lib" --src "%t.co"
 # RUN: echo 'fn f(int n) { n.abs(); }' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.lib" --src "%t.co" 2> "%t.err"

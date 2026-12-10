@@ -8,6 +8,7 @@
 #include <backend/growable_array.hpp>
 #include <backend/lowering/function_lowering.hpp>
 #include <backend/nullable_value.hpp>
+#include <backend/runtime.hpp>
 #include <backend/string_value.hpp>
 #include <backend/value_types.hpp>
 
@@ -317,6 +318,22 @@ namespace backend::detail {
 			LLVMBuildRet(ir_builder, result);
 		};
 		switch (intrinsic) {
+			case Intrinsic::SystemExit:
+			case Intrinsic::SystemExitMessage: {
+				operands[0] = sl_scalars.convert(operands[0], di_function.parameters[0], cloth::ResolvedType(cloth::KInteger));
+				if (intrinsic == Intrinsic::SystemExitMessage) {
+					const auto reason  = nullable::payload(ir_builder, operands[1]);
+					const auto present = sl_scalars.predicate(nullable::presence(ir_builder, operands[1]));
+					const auto text    = LLVMBuildSelect(ir_builder, present, reason, LLVMConstNull(LLVMTypeOf(reason)), "");
+					const auto message = string_value::bytes(ir_builder, text);
+					operands[1]        = message.data;
+					operands.push_back(message.length);
+				}
+				const auto callee = intrinsic == Intrinsic::SystemExit ? declareExit(mf_functions.module) : declareExitMessage(mf_functions.module);
+				LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(callee), callee, operands.data(), static_cast<unsigned>(operands.size()), "");
+				LLVMBuildUnreachable(ir_builder);
+				return;
+			}
 			case Intrinsic::DecodeUtf8:
 				return returnOptional(CLOTH_RT_SYMBOL(decode_utf8));
 			case Intrinsic::ConsoleReadLine:

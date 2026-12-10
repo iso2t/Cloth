@@ -147,7 +147,8 @@ fn write(int input) {
     other++;
 })")
 			                .constraintChecks.empty());
-			EXPECT_TRUE(checkSource("fn f() { int n { .constraint = 0..=2 } = 1; n = exit(0); }").constraintChecks.empty());
+			EXPECT_TRUE(checkSource("using std::system; fn f() { int n { .constraint = 0..=2 } = 1; n = std::exit(0); }", {}, STANDARD_LIBRARY)
+			                .constraintChecks.empty());
 			const CheckedProgram zeros = checkSource(R"(fn f(bool flag) {
     float z { .constraint = -1.0..=1.0 } = 0.0;
     float ordinary = z;

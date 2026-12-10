@@ -54,7 +54,7 @@ namespace cloth {
 
 	const Token *TypeReference::getBareIdentifier () const {
 		if (v_qualifiers.empty() && t_name.getType() == TokenType::Identifier && t_name.getLexeme().find(toString(ODot)) == std::string::npos && !b_unsigned &&
-		    !opt_width && v_arraySuffixes.empty() && !hasNullability() && !opt_application && v_pointerLayers.empty() && !b_reference) {
+		    !opt_width && v_arraySuffixes.empty() && !hasNullability() && !opt_application && v_pointerLayers.empty() && !b_reference && !opt_ellipsis) {
 			return &t_name;
 		}
 		return nullptr;
@@ -115,6 +115,7 @@ namespace cloth {
 			if (layer.nullable) s_spelling += toString(OQuestion);
 		}
 		if (b_reference) s_spelling += toString(OAmpersand);
+		if (opt_ellipsis) s_spelling += toString(OEllipsis);
 		return s_spelling;
 	}
 

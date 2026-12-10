@@ -125,7 +125,7 @@ namespace cloth::test {
 			EXPECT_NO_THROW(checkSource("fn store(int** slot) { *slot = &**slot; **slot = 7; } "
 			                            "fn relay(int** slot) { store(slot); } fn run(int* p) { relay(&p); int local = 1; p = &local; }"));
 			EXPECT_NO_THROW(checkSource("fn<int*> same(int* p) = p;"));
-			expectError("fn<T> stop<T>(int* p) = exit(1); fn run(int* p) { int* q = stop(p); }", Code::PointerLifetime);
+			expectError("fn<T> stop<T>(int* p) { while (true) {} } fn run(int* p) { int* q = stop(p); }", Code::PointerLifetime);
 			expectError("fn leak(int* p) { def values = [p]; }", Code::PointerLifetime);
 			expectError("fn save(int** dst) { int n = 1; *dst = &n; }", Code::PointerLifetime);
 			expectError("fn save(int** dst, final int* src) { *dst = src; }", Code::PointerLifetime);
@@ -163,8 +163,9 @@ namespace cloth::test {
 			EXPECT_EQ(relay.borrowResultSource, 1u);
 			EXPECT_NO_THROW(checkSource("fn<int&> cell(int** pp) = **pp; fn<int&> outer(int* p, int* q ?: p) = *q; "
 			                            "fn<int&> saved(int* p) { int& n = outer(p); int local = 0; p = &local; return n; }"));
-			EXPECT_NO_THROW(checkSource("fn<int?&> whole(int?& x) { if (x != null) return x; return x; } "
-			                            "fn<int&> early(int& n, bool b) = if (b) { return n; } else if (b) exit(1) else n;"));
+			EXPECT_NO_THROW(checkSource("using std::system; fn<int?&> whole(int?& x) { if (x != null) return x; return x; } "
+			                            "fn<int&> early(int& n, bool b) = if (b) { return n; } else if (b) std::exit(1) else n;",
+			                            {}, STANDARD_LIBRARY));
 			expectError("fn<int?&> whole(int?& x) = x; fn<int> bad() { int? x = 1; int?& alias = whole(x); alias = null; return x + 1; }",
 			            Code::NullablePayloadAccess);
 			expectError(slot + "fn bad(int*?& dst) { int n = 0; dst = &slot(n); }", Code::PointerLifetime);
@@ -186,11 +187,11 @@ namespace cloth::test {
 			for (const char *source :
 			     { "fn<int&> bad(int& n) = n + 0;", "fn<int&> bad() = 3;", "fn<int&> bad(final int& n) = n;", "fn<int&> bad(const int* p) = *p;",
 			       "fn<int&> bad(int& n) { int& view := n; return view; }", "fn<int&> bad(int<12>& n) = n;",
-			       "fn<int&> bad(int?& n) { if (n != null) return n; exit(1); }", "fn<int&> bad(int& n, bool pick) = if (pick) n else n + 1;" }) {
+			       "fn<int&> bad(int?& n) { if (n != null) return n; while (true) {} }", "fn<int&> bad(int& n, bool pick) = if (pick) n else n + 1;" }) {
 				SCOPED_TRACE(source);
 				expectError(source, Code::InvalidStorageReference);
 			}
-			expectError("fn<int&> stop() = exit(1); fn bad() { def indirect = stop; }", Code::FunctionValue);
+			expectError("fn<int&> stop() { while (true) {} } fn bad() { def indirect = stop; }", Code::FunctionValue);
 		}
 
 		TEST (SemanticStorageReferences, CallWritesRequireAWritableReferenceResult) {
@@ -202,7 +203,7 @@ namespace cloth::test {
 				}
 			}
 			expectError(functions + "fn bad(final int n) { slot(n) = 2; }", Code::InvalidStorageReference);
-			expectError(functions + "fn bad() { copy(exit(7)) = 1; }", Code::InvalidStorageReference);
+			expectError("using std::system; " + functions + "fn bad() { copy(std::exit(7)) = 1; }", Code::InvalidStorageReference, STANDARD_LIBRARY);
 			expectError(functions + "fn bad(int n) { slot(n) = \"wrong\"; }", Code::TypeMismatch);
 			expectError("fn<bool&> flag(bool& b) = b; fn bad(bool b) { flag(b)++; }", Code::UnaryOperand);
 		}
@@ -364,7 +365,7 @@ namespace cloth::test {
 			expectError("fn bad(int*? p) { int*? saved = { return p; }; }", Code::PointerLifetime);
 			expectError("fn bad(int*? p) { def items = [p]; }", Code::PointerLifetime);
 			EXPECT_NO_THROW(checkSource("fn<int*?> same(int*? p) = p;"));
-			expectError("fn<T> stop<T>() = exit(1); fn bad() { int*? p = stop(); }", Code::PointerLifetime);
+			expectError("fn<T> stop<T>() { while (true) {} } fn bad() { int*? p = stop(); }", Code::PointerLifetime);
 			expectError("typedef<class> Box { pub mt read(int*? p) {} }", Code::InvalidStorageReference);
 		}
 

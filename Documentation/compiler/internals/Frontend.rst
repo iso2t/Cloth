@@ -71,7 +71,8 @@ and the entry point when checking an executable.
 
 ``ExpressionInfo`` describes ordered results and whether evaluation
 can fall through. A ``void`` call can continue with no value, while
-``exit(7)`` has no continuing path. Body facts also record the target of
+``std::exit(7)`` has no continuing path. The checker records termination
+from the intrinsic on the selected declaration. Body facts also record the target of
 a loop jump, the operation chosen for a ``for``, and any receiver checks
 needed after evaluating arguments or an assignment's right-hand side.
 These distinctions determine which side effects can reach the next

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::system;
 using reference_results_api: bump, slot;
 
 typedef<struct> Row { pub int[2] cells; }
@@ -8,9 +9,9 @@ typedef<struct> Sample { pub int?[2] cells; }
 typedef<struct> Empty { pub int[0] cells; }
 
 fn<int> read(final int& cell) = cell;
-fn<int> unexpectedIndex() = exit(19);
+fn<int> unexpectedIndex() = std::exit(19);
 fn<int> index(int value, int step, int& calls) {
-    if (calls != step) exit(21);
+    if (calls != step) std::exit(21);
     calls++;
     return value;
 }

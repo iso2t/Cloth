@@ -20,8 +20,6 @@ namespace cloth::test {
 			return program.expressions.at(&bodyExpression(program.units.front()->getGlobals().at(std::string(function)).front()));
 		}
 
-		const std::filesystem::path STANDARD_LIBRARY = std::filesystem::path(__FILE__).parent_path() / "../../../../Stdlib/StandardLibrary/src";
-
 		CheckedProgram checkPrimitiveSource (const std::string &source, const std::filesystem::path &library = STANDARD_LIBRARY, TargetLayout layout = {}) {
 			Lexer lexer{ SourceFile("primitive-client.co", source) };
 			return CheckedProgram(SymbolTable(Parser(lexer).parse()), layout, library);
@@ -74,7 +72,6 @@ fn<string> format(float x) = x::str;
 )");
 			for (const auto name : { "magnitude", "half", "bounded", "count", "format" }) {
 				const auto &call = resultOf(program, name);
-				EXPECT_FALSE(call.builtin) << name;
 				ASSERT_NE(call.symbol, nullptr) << name;
 				ASSERT_NE(call.instance, nullptr) << name;
 			}
@@ -96,7 +93,6 @@ fn<string> format(char c) = c::str;
 )");
 			for (const auto name : { "flag", "scalar", "alnum", "trim", "byChar", "byText", "format" }) {
 				const auto &call = resultOf(program, name);
-				EXPECT_FALSE(call.builtin) << name;
 				ASSERT_NE(call.symbol, nullptr) << name;
 				ASSERT_NE(call.instance, nullptr) << name;
 			}
@@ -126,7 +122,6 @@ fn<string?> silent() = input(null);
 			for (const std::string_view name : { "show", "blank", "showTo", "blankTo", "read", "silent" }) {
 				const auto &call = resultOf(program, name);
 				SCOPED_TRACE(name);
-				EXPECT_FALSE(call.builtin);
 				ASSERT_NE(call.symbol, nullptr);
 				const auto &decl = program.declarations.at(call.symbol);
 				EXPECT_FALSE(decl.intrinsic);
@@ -171,8 +166,8 @@ fn<string?> silent() = input(null);
 			         "fn f(string? s) { s?.trim(); }",
 			         "fn f(char c) { c.isDigit(); }",
 			         "fn f(bool b) { b.toInt(); }",
-			         "fn f() { exit(0).abs(); }",
-			         "fn f() { exit(0).toInt(); }",
+			         "fn f() { (if (true) { return; } else { return; }).abs(); }",
+			         "fn f() { (if (true) { return; } else { return; }).toInt(); }",
 			     })
 				expectPrimitiveError(source, Code::UnknownMember, {});
 			for (const char *type : { "int<65>", "unsigned int<7>", "float<64>", "string", "char", "bool" }) {
@@ -213,7 +208,7 @@ fn<string?> silent() = input(null);
 				{ "fn f(string? s) { s.trim(); }", Code::UnknownMember, "Unknown method 'trim' on string?", "1:21-1:25" },
 				{ "fn f(char? c) { c.isDigit(); }", Code::UnknownMember, "Unknown method 'isDigit' on char?", "1:19-1:26" },
 				{ "fn f(bool b) { b.abs(); }", Code::UnknownMember, "Unknown method 'abs' on bool", "1:18-1:21" },
-				{ "fn f(string s) { s.split(exit(0), unknown); }", Code::UnknownName, "Unknown name 'unknown'", "1:35-1:42" },
+				{ "using std::system;\nfn f(string s) { s.split(std::exit(0), unknown); }", Code::UnknownName, "Unknown name 'unknown'", "2:40-2:47" },
 			};
 
 			for (const auto &[source, code, message, span] : cases) {
@@ -272,27 +267,25 @@ fn<string?> silent() = input(null);
 
 		TEST (BuiltinCalls, RecordsExitAndDeclaredMethodOverloads) {
 			const CheckedProgram  cp_program = checkPrimitiveSource(R"(
-fn<int> stop(unsigned int<129> status) = exit(status, "done");
+using std::system;
+fn<int> stop(unsigned int<129> status) = std::exit(status, "done");
 fn<string[]> parts(string text) = text.split(',');
 fn<string[]> words(string text) = text.split(", ");
 fn<int<129>> magnitude(int<129> n) = n.abs();
 )");
 			const ExpressionInfo &ei_exit    = resultOf(cp_program, "stop");
-			ASSERT_TRUE(ei_exit.builtin);
-			EXPECT_EQ(ei_exit.builtin->operation, BuiltinOperation::Exit);
+			ASSERT_NE(ei_exit.symbol, nullptr);
+			EXPECT_EQ(cp_program.declarations.at(ei_exit.symbol).intrinsic, LibraryIntrinsic::SystemExitMessage);
 			EXPECT_EQ(ei_exit.resultKind(), ResultKind::Never);
-			EXPECT_EQ(ei_exit.builtin->parameters, (ResultTypes{ ResolvedType(KInteger), ResolvedType(KString) }));
 			const CallExpression &ce_exit = dynamic_cast<const CallExpression &>(bodyExpression(cp_program.units.front()->getGlobals().at("stop").front()));
 			EXPECT_EQ(cp_program.expressions.at(ce_exit.suppliedArguments.front().expression.get()).types.front().spelling(), "unsigned int<129>");
 			for (const auto &[name, parameter] : { std::pair{ "parts", KCharacter }, std::pair{ "words", KString } }) {
 				const auto &call = resultOf(cp_program, name);
 				ASSERT_NE(call.symbol, nullptr);
-				EXPECT_FALSE(call.builtin);
 				EXPECT_EQ(cp_program.declarations.at(call.symbol).parameters, ResultTypes{ ResolvedType(parameter) });
 			}
 			const auto &abs = resultOf(cp_program, "magnitude");
 			ASSERT_NE(abs.symbol, nullptr);
-			EXPECT_FALSE(abs.builtin);
 			EXPECT_EQ(abs.types.front().spelling(), "int<129>");
 		}
 
@@ -326,7 +319,6 @@ fn<char?> at(string? s) = s?.charAt(1);
 		TEST (BuiltinCalls, LexicalDeclarationsShadowTheWholeBuiltinGroup) {
 			const CheckedProgram  cp_program = checkSource("fn<int> f() = input(2);\nfn<int> input(int code) = code;");
 			const ExpressionInfo &ei_input   = resultOf(cp_program, "f");
-			EXPECT_FALSE(ei_input.builtin);
 			EXPECT_EQ(ei_input.symbol, &cp_program.units.front()->getGlobals().at("input").front());
 			EXPECT_NO_THROW(checkSource("typedef<class> C { pub mt<string> abs() = \"ok\"; }\nfn<string> f(C item) = item.abs();"));
 			EXPECT_NO_THROW(checkSource("typedef<class> C(pub def<int> print) { pub mt<int> f() = print; }"));
@@ -339,12 +331,14 @@ fn<char?> at(string? s) = s?.charAt(1);
 			expectError("fn f() { print = 1; }", Code::UnknownName);
 			expectError("fn f() { input++; }", Code::UnknownName);
 			expectError("fn exit(int i) {}\nfn<int> f() { exit(1); }", Code::MissingReturn);
+			EXPECT_NO_THROW(checkSource("typedef<class> C { pub mt<int> exit() = 7; pub mt<int> value() = exit(); }"));
+			EXPECT_NO_THROW(checkSource("typedef<class> C(pub def<int> exit) { pub mt<int> value() = exit; }"));
 		}
 
 		TEST (BuiltinCalls, ReportTheInvalidOperandOrCallContract) {
 			expectConsoleError("fn f() { print(); }", Code::CallArity);
 			expectConsoleError("fn f() { println(status = 1); }", Code::InvalidArgumentBinding);
-			expectError("fn f() { exit<void>(2); }", Code::InvalidGenericArgument);
+			expectPrimitiveError("using std::system; fn f() { std::exit<void>(2); }", Code::InvalidGenericArgument);
 			expectPrimitiveError("fn f() { true.toInt<int>(); }", Code::GenericArity);
 			expectPrimitiveError("fn f() { true.toInt<int>(missing); }", Code::UnknownName);
 			expectConsoleError("fn f() { print(println()); }", Code::VoidValue);
@@ -352,8 +346,8 @@ fn<char?> at(string? s) = s?.charAt(1);
 			expectConsoleError("fn f() { println(1, 2); }", Code::NoMatchingCall);
 			expectConsoleError("fn f() { print(1, null); }", Code::NoMatchingCall);
 			expectConsoleError("typedef<struct> S {}\nfn f(S[] s) { print(s); }", Code::InvalidBuiltinArgument);
-			expectError("fn f() { exit(true); }", Code::InvalidBuiltinArgument);
-			expectError("fn f() { exit(1, null); }", Code::InvalidBuiltinArgument);
+			expectPrimitiveError("using std::system; fn f() { std::exit(true); }", Code::NoMatchingCall);
+			EXPECT_NO_THROW(checkPrimitiveSource("using std::system; fn f() { std::exit(1, null); }"));
 			expectConsoleError("fn f() { def line = input(); }", Code::ExplicitNullableType);
 			expectPrimitiveError("fn f() { \"a\".split(4); }", Code::InvalidBuiltinArgument);
 			expectPrimitiveError("fn f(int i) { \"a\".charAt(i); }", Code::InvalidBuiltinArgument);
@@ -377,11 +371,11 @@ fn<char?> at(string? s) = s?.charAt(1);
 		}
 
 		TEST (BuiltinCalls, CheckUnreachableOperandsAndCaptureTheReceiverBeforeArguments) {
-			EXPECT_NO_THROW(checkPrimitiveSource("fn<int> f(int<129> upper) { exit(0).clamp(0, upper); }"));
-			EXPECT_NO_THROW(checkPrimitiveSource("fn<int> f() { \"a\".contains(exit(0)).signum(); }"));
-			expectPrimitiveError("fn f() { exit(0).abs(missing); }", Code::UnknownName);
-			expectPrimitiveError("fn f() { exit(0).unknown(); }", Code::UnknownMember);
-			expectError("fn f() { exit(exit(0), true); }", Code::InvalidBuiltinArgument);
+			EXPECT_NO_THROW(checkPrimitiveSource("using std::system; fn<int> f(int<129> upper) { std::exit(0).clamp(0, upper); }"));
+			EXPECT_NO_THROW(checkPrimitiveSource("using std::system; fn<int> f() { \"a\".contains(std::exit(0)).signum(); }"));
+			expectPrimitiveError("using std::system; fn f() { std::exit(0).abs(missing); }", Code::UnknownName);
+			expectPrimitiveError("using std::system; fn f() { std::exit(0).unknown(); }", Code::UnknownMember);
+			expectPrimitiveError("using std::system; fn f() { std::exit(std::exit(0), true); }", Code::NoMatchingCall);
 			const std::string s_capture =
 			    "fn f() { string? text = \"abc\"; string clear = { text = null; return \"b\"; }; if (text != null) { text.contains(clear); ";
 			EXPECT_NO_THROW(checkPrimitiveSource(s_capture + "} }"));

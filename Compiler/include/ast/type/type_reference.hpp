@@ -102,6 +102,15 @@ namespace cloth {
 
 		void finishStorageType (std::vector<PointerLayer> pointers, bool byReference, const TokenSpan &span);
 
+		void finishVariadicParameter (const TokenSpan &ellipsis) {
+			opt_ellipsis = ellipsis;
+			t_span = TokenSpan::spanThrough(t_span, ellipsis);
+		}
+
+		[[nodiscard]] const std::optional<TokenSpan> &ellipsis () const {
+			return opt_ellipsis;
+		}
+
 	private:
 		Token                           t_name;
 		std::vector<Token>              v_qualifiers;
@@ -113,6 +122,7 @@ namespace cloth {
 		std::optional<TypeArgumentList> opt_application;
 		std::vector<PointerLayer>       v_pointerLayers;
 		bool                            b_reference = false;
+		std::optional<TokenSpan>        opt_ellipsis;
 	};
 
 }

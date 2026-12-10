@@ -43,7 +43,6 @@ namespace cloth::semantic {
 	void                         requireFinite (const Expression &operand, const ExpressionFacts &facts, cde::DiagnosticCode code);
 	void                         requirePresentOperand (const ResolvedType &type, const TokenSpan &use);
 	std::optional<ArrayMutation> arrayMutationNamed (std::string_view name);
-	bool                         isBuiltinExitName (std::string_view name);
 	bool                         textMethodNamed (std::string_view name, const ResolvedType &receiver);
 	bool                         checksNumericMethod (std::string_view name);
 	bool                         usesBooleanArgumentConversion (const ResolvedType &parameter, const ResolvedType &argument);

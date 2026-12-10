@@ -280,7 +280,7 @@ outer loop. See the examples of `jumps in loop conditions
 iteration sources <../../../Tests/Compiler/Driver/Inputs/fixed-array-iteration-values.co>`_.
 
 Scalar operators evaluate their operands in source order. If an operand
-executes ``break``, ``continue``, ``return``, or the built-in ``exit``,
+executes ``break``, ``continue``, ``return``, or a call to ``std::exit``,
 earlier side effects are preserved. Execution skips the remaining operands
 and the enclosing operation. See the `operand examples
 <../../../Tests/Compiler/Driver/Inputs/operand-exits.co>`_.

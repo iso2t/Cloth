@@ -239,3 +239,10 @@
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.console" --src "%t.console/client.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=WRITE-ERROR --input-file "%t.err"
 # WRITE-ERROR: [C3136] Error: Invalid compiler binding 'console.write_error': expected parameters (string) and results ()
+
+# RUN: mkdir -p "%t.system/std"
+# RUN: echo 'namespace std { pub fn exit(isize code, int reason) = intrinsic "system.exit_message"; }' > "%t.system/std/system.co"
+# RUN: echo 'using std::system;' > "%t.system/client.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.system" --src "%t.system/client.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=EXIT-SIGNATURE --input-file "%t.err"
+# EXIT-SIGNATURE: [C3136] Error: Invalid compiler binding 'system.exit_message': expected parameters (isize, string?) and results ()

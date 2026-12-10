@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::system;
+
 pub fn<int&> slot(int& n) = n;
 pub fn<int&> choose(int& n, bool first) = if (first) slot(n) else { int& alias = n; alias; };
 pub fn<int&> counted(int& n, int& calls) {
@@ -8,5 +10,5 @@ pub fn<int&> counted(int& n, int& calls) {
 }
 pub fn<int&> throughDefault(int* p, int* q ?: p) = *q;
 pub fn<int?&> whole(int?& n) = if (n != null) n else n;
-pub fn<int&> stop(int& n, int unused ?: exit(23)) = n;
+pub fn<int&> stop(int& n, int unused ?: std::exit(23)) = n;
 pub fn bump(int& n) { n++; }

@@ -111,15 +111,18 @@ namespace cloth::semantic {
 		visitOperands(
 		    node, [&] (const Expression &operand) { sf_operands = sf_operands.then(collectWrites(operand, writes)); },
 		    [&] (const std::vector<StatementPtr> &statements) { sf_operands = sf_operands.then(collectWrites(statements, writes)); });
-		if (const auto *ce_call = dynamic_cast<const CallExpression *>(&node);
-		    ce_call && !dynamic_cast<const MemberCallExpression *>(&node) && !dynamic_cast<const ScopedCallExpression *>(&node)) {
-			const std::string &s_name = ce_call->name.getNameKey();
-			if (!local(s_name)) {
-				if (isBuiltinExitName(s_name) && callCandidates(*ce_call).empty()) sf_operands.fallsThrough = false;
-				if (hasInstance() && asStruct(owner) && !isBuiltinExitName(s_name) &&
-				    !analyzer.members(selfType(), s_name, SymbolKind::Method, MemberLookup::CallContract).empty())
+		if (const auto *call = dynamic_cast<const CallExpression *>(&node); call && !dynamic_cast<const MemberCallExpression *>(call)) {
+			std::vector<Candidate> candidates;
+			if (const auto *scoped = dynamic_cast<const ScopedCallExpression *>(call)) {
+				if (const auto scope = scopeReceiver(*scoped->receiver)) candidates = callCandidates(*scoped, &*scope);
+			} else if (!local(call->name.getNameKey())) {
+				candidates = callCandidates(*call);
+				if (asStruct(owner) && !candidates.empty() && candidates.front().symbol->kind == SymbolKind::Method)
 					writes.receivers.insert({ .root = &context.name });
 			}
+			if (!candidates.empty() &&
+			    std::ranges::all_of(candidates, [&] (const Candidate &c) { return exitsProcess(analyzer.declarations.at(c.symbol).intrinsic); }))
+				sf_operands.fallsThrough = false;
 		} else if (const auto *tc_test = dynamic_cast<const TypeCheckExpression *>(&node)) {
 			// A dotted value starts at its lexical binding. A bare value can shadow an implicit prelude type.
 			if (tc_test->valueCandidate)

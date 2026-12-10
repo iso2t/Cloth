@@ -9,6 +9,8 @@
 // RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 // RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" delete
 
+using std::system;
+
 typedef<class> Grid(pub def<int[2][3]> rows) {
     pub Grid(int value) : ([[1, 2, 3], [4, 5, value]]) {}
 }
@@ -20,7 +22,7 @@ fn<int> read(Grid grid, int row, int col) = grid.rows[row][col];
 // CHECK: ret i32
 
 fn<int> discard(Grid grid) { grid::delete; return 1; }
-fn<int> laterIndex() = exit(17);
+fn<int> laterIndex() = std::exit(17);
 
 pub fn<int> main(string[] args) {
     Grid grid := Grid::new(42);

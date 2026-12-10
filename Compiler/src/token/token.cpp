@@ -302,6 +302,8 @@ namespace cloth {
 					return { .spelling = "..", .name = "RANGE" };
 				case ORangeInclusive:
 					return { .spelling = "..=", .name = "RANGE_INCLUSIVE" };
+				case OEllipsis:
+					return { .spelling = "...", .name = "ELLIPSIS" };
 				case OParenOpen:
 					return { .spelling = "(", .name = "PAREN_OPEN" };
 				case OParenClose:

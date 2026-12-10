@@ -86,7 +86,7 @@ namespace cloth::semantic {
 
 		using PlacementResult = std::variant<ArgumentPlacement, BindingProblem>;
 
-		PlacementResult placeArguments (const std::vector<CallArgument> &arguments, const Symbol &symbol, const TokenSpan &span) {
+		PlacementResult placeArguments (const std::vector<CallArgument> &arguments, const Symbol &symbol, const TokenSpan &span, bool collect) {
 			const std::vector<ParameterDeclaration> &v_parameters = callable(symbol)->parameters;
 			ArgumentPlacement                        ap_placement{ .destinations = std::vector<std::size_t>(arguments.size()), .omitted = {} };
 			std::vector<const Token *>               v_labels(v_parameters.size());
@@ -111,7 +111,7 @@ namespace cloth::semantic {
 			}
 			std::size_t st_required = 0;
 			for (std::size_t st_slot = 0; st_slot < v_parameters.size(); ++st_slot) {
-				if (!v_labels[st_slot] && !v_parameters[st_slot].isOptional()) {
+				if (!v_labels[st_slot] && !v_parameters[st_slot].isOptional() && !(collect && st_slot + 1 == v_parameters.size())) {
 					++st_required;
 				}
 			}
@@ -119,6 +119,17 @@ namespace cloth::semantic {
 			for (std::size_t st_slot = 0; st_slot < v_parameters.size(); ++st_slot) {
 				const ParameterDeclaration &pd_parameter = v_parameters[st_slot];
 				const Token                *t_label      = v_labels[st_slot];
+				if (collect && st_slot + 1 == v_parameters.size() && !t_label) {
+					const auto count = st_positional - st_next;
+					if (count == 0 && pd_parameter.isOptional()) {
+						ap_placement.omitted.push_back(st_slot);
+					} else {
+						ap_placement.collection = { st_next, count, st_slot };
+						std::fill_n(ap_placement.destinations.begin() + st_next, count, st_slot);
+					}
+					st_next = st_positional;
+					break;
+				}
 				if (!pd_parameter.isOptional() && !t_label) {
 					--st_required;
 				}
@@ -225,7 +236,7 @@ namespace cloth::semantic {
 		}
 
 		std::vector<PlacedCandidate> bindCandidates (const Token &name, const TokenSpan &span, const std::vector<CallArgument> &arguments,
-		                                             const std::vector<Candidate> &group, const bool named, const TypeArgumentList *written) {
+		                                             const std::vector<Candidate> &group, const bool named, const TypeArgumentList *written, bool allowCollection) {
 			std::vector<PlacedCandidate>  v_placed;
 			std::optional<BindingProblem> opt_firstProblem;
 			bool                          b_optional = false;
@@ -234,12 +245,18 @@ namespace cloth::semantic {
 				const TypeParameterList *tpl_parameters = c_candidate.inferOwner ? c_candidate.inferOwner : typeParameters(*c_candidate.symbol);
 				b_generic |= tpl_parameters != nullptr;
 				if (written && !acceptsTypeArgumentCount(tpl_parameters, written->arguments.size())) continue;
-				PlacementResult pr_result = placeArguments(arguments, *c_candidate.symbol, span);
+				const auto &parameters = callable(*c_candidate.symbol)->parameters;
+				PlacementResult pr_result = placeArguments(arguments, *c_candidate.symbol, span, false);
 				if (auto *ap_placement = std::get_if<ArgumentPlacement>(&pr_result)) {
 					v_placed.push_back({ .candidate = &c_candidate, .placement = std::move(*ap_placement), .parameters = tpl_parameters });
 				} else {
 					if (!opt_firstProblem) opt_firstProblem = std::get<BindingProblem>(std::move(pr_result));
-					b_optional |= std::ranges::any_of(callable(*c_candidate.symbol)->parameters, &ParameterDeclaration::isOptional);
+					b_optional |= std::ranges::any_of(parameters, &ParameterDeclaration::isOptional);
+				}
+				if (allowCollection && !parameters.empty() && parameters.back().type.ellipsis()) {
+					auto packed = placeArguments(arguments, *c_candidate.symbol, span, true);
+					if (auto *placement = std::get_if<ArgumentPlacement>(&packed); placement && placement->collection)
+						v_placed.push_back({ .candidate = &c_candidate, .placement = std::move(*placement), .parameters = tpl_parameters });
 				}
 			}
 			if (v_placed.empty()) {
@@ -285,7 +302,7 @@ namespace cloth::semantic {
 					const auto &[use, type, tier] = evidence[st_index];
 					if (!type || tier != it_tier) continue;
 					if (std::set<std::pair<ResolvedType, ResolvedType>> s_seen;
-					    !in_match.collect(v_patterns[placed.placement.destinations[st_index]], *type, s_slots, use, s_seen))
+					    !in_match.collect(placed.placement.argumentType(v_patterns, st_index), *type, s_slots, use, s_seen))
 						return false;
 				}
 				std::erase_if(s_slots, [&] (const TypeParameterDeclaration *parameter) { return arguments.contains(parameter); });
@@ -579,6 +596,12 @@ namespace cloth::semantic {
 				if (opt_result && opt_result->fallsThrough) {
 					const ResolvedType &rt_actual = opt_result->types.front();
 					if (rt_actual == parameter) continue;
+					// Check a process status at its source width before converting it to the library's isize parameter.
+					if (exitsProcess(info.intrinsic) && match.placement.destinations[i] == 0 && rt_actual.integer()) {
+						match.parameters.back() = rt_actual;
+						match.rank              = std::max(match.rank, CallRank::Assignable);
+						continue;
+					}
 					if (opt_result->resultUsesTypeDefault) {
 						match.rank = CallRank::Contextual;
 						continue;

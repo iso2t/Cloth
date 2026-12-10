@@ -25,7 +25,7 @@ namespace {
 
 	void expectUnsupported (const std::string &source, Code code, std::string_view markedText, std::size_t line = 1, cloth::TargetLayout layout = {}) {
 		SCOPED_TRACE(source);
-		const cloth::CheckedProgram cp_program = checkProgram(source, layout);
+		const cloth::CheckedProgram cp_program = checkProgram(source, layout, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY);
 		try {
 			const backend::LoweredModule lm_module(cp_program);
 			FAIL() << "Expected a lowering diagnostic";
@@ -45,20 +45,22 @@ namespace {
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedStatementsInSourceOrder) {
-		expectUnsupported("fn<int> main() { def stop := exit(7); return 42; }", Code::UnsupportedLowering, "return 42");
+		expectUnsupported("using std::system; fn<int> main() { def stop := std::exit(7); return 42; }", Code::UnsupportedLowering, "return 42");
 		expectUnsupported("pub fn<int> main() { 1 is void; return 42; }", Code::UnsupportedLowering, "1 is void");
-		expectUnsupported("pub fn<int> main() { return 42; exit(1); }", Code::UnsupportedLowering, "exit(1)");
+		expectUnsupported("using std::system; pub fn<int> main() { return 42; std::exit(1); }", Code::UnsupportedLowering, "std::exit(1)");
 		expectUnsupported("pub fn<int> main() { return 42; return 7; }", Code::UnsupportedLowering, "return 7");
 		expectUnsupported("fn<int> main() { int a := 42; 1 is void; return a; }", Code::UnsupportedLowering, "1 is void");
 		expectUnsupported("fn<int> main() { return 42; int a := 7; }", Code::UnsupportedLowering, "int a := 7");
 		expectUnsupported("fn<int> main() { int a = 42; return a; a = 7; }", Code::UnsupportedLowering, "a = 7");
 		expectUnsupported("fn<int> main() { touch(); return 42; }\nfn<void> touch() { return; other(); }\nfn other() {}", Code::UnsupportedLowering, "other()",
 		                  2);
-		expectUnsupported("fn<int> main() { if (true) { return 42; exit(1); } else { return 7; } }", Code::UnsupportedLowering, "exit(1)");
-		expectUnsupported("fn<int> main() { if (false) { return 42; } else { return 7; } exit(1); }", Code::UnsupportedLowering, "exit(1)");
+		expectUnsupported("using std::system; fn<int> main() { if (true) { return 42; std::exit(1); } else { return 7; } }", Code::UnsupportedLowering,
+		                  "std::exit(1)");
+		expectUnsupported("using std::system; fn<int> main() { if (false) { return 42; } else { return 7; } std::exit(1); }", Code::UnsupportedLowering,
+		                  "std::exit(1)");
 		expectUnsupported("fn<int> main() { while (true) {} return 7; }", Code::UnsupportedLowering, "return 7");
 		expectUnsupported("fn<int> main() { do {} while (true); return 7; }", Code::UnsupportedLowering, "return 7");
-		expectUnsupported("fn<int> main() { while (true) { break; exit(1); } return 7; }", Code::UnsupportedLowering, "exit(1)");
+		expectUnsupported("using std::system; fn<int> main() { while (true) { break; std::exit(1); } return 7; }", Code::UnsupportedLowering, "std::exit(1)");
 		expectUnsupported("fn<int> main() { do { continue; return 7; } while (false); return 42; }", Code::UnsupportedLowering, "return 7");
 	}
 
@@ -92,7 +94,7 @@ fn<int> main() { Box value = {{[[7]]}}; return 7; })",
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedExpressions) {
-		expectUnsupported(R"(fn<int> main() = exit(7, if (1 is void) "finished" else "");)", Code::UnsupportedLowering, "1 is void");
+		expectUnsupported(R"(using std::system; fn<int> main() = std::exit(7, if (1 is void) "finished" else "");)", Code::UnsupportedLowering, "1 is void");
 		expectUnsupported("pub fn<int> main() = 40 - (if (1 is void) 1 else 0);", Code::UnsupportedLowering, "1 is void");
 		expectUnsupported("pub fn<int> main() = (if (1 is void) 1 else 0) + (if (true) { return 42; } else 0);", Code::UnsupportedLowering, "1 is void");
 		expectUnsupported("pub fn<int> main() = +(if (1 is void) 1 else 0);", Code::UnsupportedLowering, "1 is void");
@@ -114,9 +116,9 @@ fn<int> main() { Box value = {{[[7]]}}; return 7; })",
 			// Each field fits in LLVM's 64-bit bit count, but all sixteen fill the target address space.
 			const std::uint64_t bytes = std::uint64_t{ 1 } << (bits - 4);
 			std::ostringstream  source;
-			source << "typedef<class> Large(int seed) {\n";
+			source << "using std::system; typedef<class> Large(int seed) {\n";
 			for (unsigned i = 0; i < 16; ++i) source << "pub def<int<8>[" << bytes << "]> field" << i << " = unused();\n";
-			source << "pub Large() : (0) {}\n}\nfn<int<8>[" << bytes << "]> unused() = exit(7);\n"
+			source << "pub Large() : (0) {}\n}\nfn<int<8>[" << bytes << "]> unused() = std::exit(7);\n"
 			       << "fn<int> main() { Large::new(); return 42; }";
 			expectUnsupported(source.str(), Code::UnsupportedLowering, "Large", 1, { .sizeBits = bits });
 		}

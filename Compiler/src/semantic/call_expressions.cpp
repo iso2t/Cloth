@@ -31,27 +31,25 @@
 
 namespace cloth::semantic {
 	std::vector<Candidate> BodyChecker::callCandidates (const CallExpression &node, const QualifiedScope *module) const {
-		const auto functions = [&] (const Candidates &symbols, bool builtin) {
+		const auto functions = [&] (const Candidates &symbols) {
 			std::vector<Candidate> group;
 			for (const Symbol *symbol : symbols)
 				if (symbol->kind == SymbolKind::Function) group.push_back(lexicalFunction(*symbol));
-			if (group.empty() && !builtin && !symbols.empty())
+			if (group.empty() && !symbols.empty())
 				fail(Code::NotCallable, node.name.getSpan(), "'" + node.name.getLexeme() + "' is not callable", &symbols.front()->name);
 			return group;
 		};
-		if (module) return functions(module->members(node.name), false);
+		if (module) return functions(module->members(node.name));
 		checkDefaultName(node.name);
 		if (const Binding *b_local = local(node.name.getNameKey()))
 			fail(Code::NotCallable, node.name.getSpan(), "Local binding '" + node.name.getLexeme() + "' is not callable", b_local->name);
 		std::vector<Candidate> group;
-		// The built-in exit occupies the lexical function namespace.
-		const bool b_builtinName = isBuiltinExitName(node.name.getNameKey());
-		if (!b_builtinName && owner && owner->kind == SymbolKind::State) {
+		if (owner && owner->kind == SymbolKind::State) {
 			group = analyzer.members(analyzer.substitute(analyzer.ownerType(*owner), m_arguments), node.name.getNameKey(), SymbolKind::Method,
 			                         MemberLookup::CallContract);
 			for (Candidate &c_method : group) c_method.arguments.insert(m_arguments.begin(), m_arguments.end());
 		}
-		if (!b_builtinName && hasInstance() && group.empty()) {
+		if (hasInstance() && group.empty()) {
 			group = analyzer.members(selfType(), node.name.getNameKey(), SymbolKind::Method, MemberLookup::CallContract);
 		}
 		if (!group.empty()) checkValidatorReceiver(nullptr, node.getSpan());
@@ -63,12 +61,12 @@ namespace cloth::semantic {
 		}
 		if (!group.empty()) return group;
 		Candidates candidates;
-		if (!b_builtinName && hasInstance())
+		if (hasInstance())
 			candidates = analyzer.lookup(context, node.name.getNameKey());
-		else if (!b_builtinName && (owner || di_signature.owner))
+		else if (owner || di_signature.owner)
 			candidates = analyzer.lookup(context, node.name.getNameKey(), SymbolKind::Function);
 		if (candidates.empty()) candidates = analyzer.lookupFile(context, node.name.getNameKey());
-		return functions(candidates, b_builtinName);
+		return functions(candidates);
 	}
 
 	ExpressionInfo BodyChecker::callLocal (const CallExpression &node, const Binding &binding) {
@@ -92,9 +90,7 @@ namespace cloth::semantic {
 
 	ExpressionInfo BodyChecker::call (const CallExpression &node, const ResultTypes *expected) {
 		if (const Binding *binding = local(node.name.getNameKey())) return callLocal(node, *binding);
-		const std::vector<Candidate> group         = callCandidates(node);
-		const auto                  *typeArguments = node.typeArguments ? &*node.typeArguments : nullptr;
-		if (group.empty() && isBuiltinExitName(node.name.getNameKey())) return exitCall(node, typeArguments);
+		const std::vector<Candidate> group = callCandidates(node);
 		if (group.empty() && node.typeArguments) checkTypeArguments(*node.typeArguments);
 		return callOverloads(node, group, expected);
 	}

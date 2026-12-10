@@ -205,7 +205,6 @@ namespace backend::detail {
 		bool                      hasTerminatingDefault (const cloth::ExpressionInfo &info) const;
 		LLVMValueRef              afterTerminatingDefault (ResultView results, bool heapResult = false) const;
 		LLVMValueRef              lowerConstruction (const cloth::ClassCreationExpression &creation, const cloth::ExpressionInfo &info);
-		LLVMValueRef              lowerExit (const cloth::CallExpression &call, const cloth::BuiltinCall &builtin);
 
 		static bool  isBuiltinOperation (const cloth::ExpressionInfo &info);
 		LLVMValueRef formatExpression (const cloth::Expression &expression, const cloth::ProviderSelection &format);

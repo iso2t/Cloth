@@ -6,7 +6,6 @@
 #include <backend/function_abi.hpp>
 #include <backend/lowering/function_lowering.hpp>
 #include <backend/runtime.hpp>
-#include <backend/string_value.hpp>
 #include <backend/value_types.hpp>
 
 #include <algorithm>
@@ -126,7 +125,6 @@ namespace backend::detail {
 			LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(release), release, &slot, 1, "");
 			return nullptr;
 		}
-		if (ei_call.builtin && ei_call.builtin->operation == cloth::BuiltinOperation::Exit) return lowerExit(call, *ei_call.builtin);
 		if (ei_call.callsLocal) {
 			const LoweredValue &local      = m_locals.at(bf_body.references.at(&call.name));
 			const auto          type       = local.type.nullable() ? local.type.element() : local.type;
@@ -151,17 +149,24 @@ namespace backend::detail {
 			                           { { .span = call.getSpan(), .text = "unsupported call" } });
 		}
 		// Validate the callee's ABI before its arguments when evaluation can reach the call.
-		const bool         heapArguments = std::ranges::any_of(call.suppliedArguments, [&] (const auto &arg) {
-			return bf_body.expressions.at(arg.expression.get()).suppliesHeapCell(*arg.expression);
-		});
+		bool heapArguments = false, reachesCall = true;
+		for (const auto &arg : call.suppliedArguments) {
+			const auto &info = bf_body.expressions.at(arg.expression.get());
+			heapArguments |= info.suppliesHeapCell(*arg.expression);
+			reachesCall &= info.fallsThrough;
+		}
 		const LLVMValueRef fn_callee =
-		    ei_call.fallsThrough && !hasTerminatingDefault(ei_call) ? mf_functions.declareFunction(*sym_callee, ei_call.instance, heapArguments) : nullptr;
+		    reachesCall && !hasTerminatingDefault(ei_call) ? mf_functions.declareFunction(*sym_callee, ei_call.instance, heapArguments) : nullptr;
 		std::vector<LLVMValueRef> v_arguments = lowerArguments(call.suppliedArguments, ei_call, nullptr, heapArguments);
-		if (!ei_call.fallsThrough) return nullptr;
+		if (!reachesCall) return nullptr;
 		const auto &signature = mf_functions.signature(*sym_callee, ei_call.instance);
 		if (!fn_callee) return afterTerminatingDefault(signature.returns, takeHeapResult);
 		const LLVMValueRef ir_result =
 		    LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(fn_callee), fn_callee, v_arguments.data(), static_cast<unsigned>(v_arguments.size()), "");
+		if (!ei_call.fallsThrough) {
+			LLVMBuildUnreachable(ir_builder);
+			return nullptr;
+		}
 		if (!signature.heapReturn) return adoptResults(ir_result, signature.returns);
 		if (takeHeapResult) return ir_result;
 		// A value use keeps even an aggregate payload alive through the enclosing statement.
@@ -251,23 +256,5 @@ namespace backend::detail {
 			for (const auto slot : pending) LLVMBuildStore(ir_builder, zero, slot);
 		}
 		return v_arguments;
-	}
-
-	LLVMValueRef FunctionLowering::lowerExit (const cloth::CallExpression &call, const cloth::BuiltinCall &builtin) {
-		LLVMValueRef ir_status = lowerAs(*call.suppliedArguments.front().expression, builtin.parameters.front());
-		if (!ir_status) return nullptr;
-		if (call.suppliedArguments.size() > 1) {
-			const LLVMValueRef ir_message = lowerAs(*call.suppliedArguments[1].expression, builtin.parameters[1]);
-			if (!ir_message) return nullptr;
-			const string_value::Bytes by_text       = string_value::bytes(ir_builder, ir_message);
-			LLVMValueRef              v_arguments[] = { ir_status, by_text.data, by_text.length };
-			const LLVMValueRef        fn_exit       = declareExitMessage(mf_functions.module);
-			LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(fn_exit), fn_exit, v_arguments, 3, "");
-		} else {
-			const LLVMValueRef fn_exit = declareExit(mf_functions.module);
-			LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(fn_exit), fn_exit, &ir_status, 1, "");
-		}
-		LLVMBuildUnreachable(ir_builder);
-		return nullptr;
 	}
 }

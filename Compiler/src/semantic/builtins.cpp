@@ -5,9 +5,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
-#include <optional>
-#include <string_view>
-#include <utility>
 
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
@@ -21,11 +18,6 @@
 #include <token/token.hpp>
 
 namespace cloth::semantic {
-
-	// Pretty overbuilt, but keeping only `exit` as the sole builtin.
-	bool isBuiltinExitName (const std::string_view name) {
-		return name == "exit";
-	}
 
 	void BodyChecker::checkTypeArguments (const TypeArgumentList &arguments) const {
 		for (const TypeReference &tr_type : arguments.arguments)
@@ -64,25 +56,5 @@ namespace cloth::semantic {
 		if (it_label != call.suppliedArguments.end())
 			fail(Code::InvalidArgumentBinding, it_label->label->getSpan(), std::format("'{}' takes positional arguments", call.name.getLexeme()));
 		fail(Code::CallArity, call.name.getSpan(), std::format("No overload of '{}' takes {} arguments", call.name.getLexeme(), st_supplied));
-	}
-
-	ExpressionInfo BodyChecker::exitCall (const CallSite &call, const TypeArgumentList *typeArguments) {
-		checkPositionalArguments(call, typeArguments, 1, 2);
-		BuiltinCall                bound{ .operation = BuiltinOperation::Exit, .parameters = {} };
-		bool                       continues = true;
-		std::optional<BodyChecker> unreachable;
-		for (std::size_t i = 0; i < call.suppliedArguments.size(); ++i) {
-			const Expression  &argument = *call.suppliedArguments[i].expression;
-			const ResolvedType parameter(i == 0 ? KInteger : KString);
-			const auto         actual = onPath(continues, unreachable).scalar(argument, i == 0 ? nullptr : &parameter);
-			if (actual && !(i == 0 ? actual->integer() : analyzer.accepts(parameter, *actual))) {
-				checkArgumentNames(call, i + 1);
-				fail(Code::InvalidBuiltinArgument, argument.getSpan(),
-				     std::format("'exit' requires {}, got {}", i == 0 ? "an integer" : parameter.spelling(), actual->spelling()));
-			}
-			bound.parameters.push_back(parameter);
-			continues &= actual.has_value();
-		}
-		return { .types = {}, .fallsThrough = false, .builtin = std::move(bound) };
 	}
 }

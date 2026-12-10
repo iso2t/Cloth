@@ -17,6 +17,8 @@
 
 namespace backend::test {
 
+	inline const std::filesystem::path STANDARD_LIBRARY = std::filesystem::path(__FILE__).parent_path() / "../../../../Stdlib/StandardLibrary/src";
+
 // The native backend can switch pointer widths only on x86.
 #if defined(__i386__) || defined(__x86_64__)
 	inline constexpr std::array nativeTargetWidths{ 32u, 64u };

@@ -84,6 +84,7 @@ namespace cloth {
 	ParameterDeclaration FunctionParser::parseParameter () {
 		std::optional<Token> opt_finalKeyword = p_parser.atKeyword(KFinal) ? std::make_optional(p_parser.advance()) : std::nullopt;
 		TypeReference        tr_type          = p_parser.p_typeParser.parseStorageType();
+		if (at(OEllipsis)) tr_type.finishVariadicParameter(p_parser.advance().getSpan());
 		const Token          t_name           = p_parser.expect(TokenType::Identifier, "a parameter name");
 		std::optional<Token> opt_delimiter;
 		ExpressionPtr        ep_fallback;

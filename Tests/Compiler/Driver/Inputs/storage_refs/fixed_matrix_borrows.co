@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::system;
 using reference_results_api: bump, slot;
 
 fn<int> read(final int& cell) = cell;
-fn<int> unexpectedIndex() = exit(19);
+fn<int> unexpectedIndex() = std::exit(19);
 fn<int> index(int value, int step, int& calls) {
-    if (calls != step) exit(21);
+    if (calls != step) std::exit(21);
     calls++;
     return value;
 }

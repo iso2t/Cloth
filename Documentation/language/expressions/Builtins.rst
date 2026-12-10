@@ -9,10 +9,11 @@ This program prints ``1`` and exits with status 7.
 .. code-block:: text
 
    using std::console;
+   using std::system;
 
    pub fn<int> main() {
        std::println(1);
-       exit(7);
+       std::exit(7);
    }
 
 Printing a line
@@ -88,23 +89,24 @@ A blank line yields ``""``. End of input and malformed UTF-8 yield ``null``.
 Ending the process
 ------------------
 
-``exit(status)`` evaluates its integer argument once, converts it to a
+Import ``std::system`` to use ``std::exit``. Add ``using namespace std;``
+to call it as ``exit``. The one-argument form evaluates its integer code once, converts it to a
 signed 32-bit ``int`` on either target width, and flushes buffered output.
 Calling it inside a helper ends the whole process. Windows exposes the
 32-bit exit status. Unix exposes its low eight bits.
 
-In ``exit(status, message)``, the status evaluates first, then the
-positional ``string`` message. Each argument runs once. If either
-argument returns from the enclosing function or calls ``exit`` itself,
+In ``std::exit(code, reason)``, both arguments evaluate once in source
+order. The reason is a ``string?``. If either argument returns
+from the enclosing function or calls ``std::exit`` itself,
 execution follows that transfer immediately. After both arguments
 produce values, the call writes the message's UTF-8 bytes to standard
 output and exits. An embedded null byte is part of the output. To end
-the message with a newline, include one in the string. An empty message
-writes zero bytes. If the output stream reports a write or flush error,
+the message with a newline, include one in the string. An empty string
+or ``null`` writes zero bytes. If the output stream reports a write or flush error,
 the runtime reports it on standard error and exits with status 1.
 
-An ordinary function declared with the name ``exit`` takes precedence over
-the built-in and can return to its caller. See the `message example
+See the `system module <../../../Stdlib/StandardLibrary/src/std/system.co>`_,
+`message example
 <../../../Tests/Compiler/Driver/Inputs/process-exit-message.co>`_ and `process exit tests
 <../../../Tests/Compiler/Driver/process-exit.test>`_. The `object-file guide
 <../../compiler/driver/Objects.rst#runtime-dependencies>`_ lists the runtime

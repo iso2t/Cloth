@@ -609,9 +609,10 @@ the diagnostic and terminates the process. The `runtime dependencies
 <../driver/Objects.rst#runtime-dependencies>`_ identify the C source a
 caller needs when linking each operation.
 
-For the checked two-argument ``exit``, lowering evaluates the status and
-message in source order. It passes the converted 32-bit status, data
-pointer and target-sized byte length to ``cloth_rt_exit_message``. The
+For ``std::exit(code, reason)``, the caller evaluates both arguments in
+source order. The library intrinsic passes the converted 32-bit status,
+data pointer and target-sized byte length to ``cloth_rt_exit_message``.
+A null reason supplies a zero-length span. The
 `process runtime <../../../Runtime/src/process.c>`_ writes exactly that
 span, including embedded zeros. Both exit helpers are non-returning.
 The `linked exit tests <../../../Tests/Compiler/Driver/process-exit.test>`_

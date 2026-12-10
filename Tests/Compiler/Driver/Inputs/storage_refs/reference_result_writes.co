@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::system;
 using reference_results_api: slot, counted, choose, throughDefault, whole, stop;
 
 typedef<class> Box(pub def<int> value) {
@@ -40,8 +41,8 @@ pub fn<int> main(string[] args) {
             Box box = Box::new();
             objectSlot(box) += destroy(box);
         }
-        if (mode == "default") stop(count) = exit(99);
-        if (mode == "argument") choose(count, exit(24)) += exit(99);
+        if (mode == "default") stop(count) = std::exit(99);
+        if (mode == "argument") choose(count, std::exit(24)) += std::exit(99);
         return 90;
     }
 

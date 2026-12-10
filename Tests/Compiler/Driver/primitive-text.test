@@ -48,7 +48,8 @@
 # A partial library supplies exactly its declared receiver families and overloads.
 # RUN: echo 'namespace std { pub typedef<intrinsic "primitive.char"> Char { pub mt<int> toInt() = 9; }' > "%t.lib/std/primitive.co"
 # RUN: echo 'pub typedef<intrinsic "primitive.string"> String { pub mt<string[]> split(string separator) = [self]; } }' >> "%t.lib/std/primitive.co"
-# RUN: echo 'fn never(string s) { s.split(exit(0)); } fn stopped() { exit(0).toInt(); }' > "%t.co"
+# RUN: cat "%S/../../../Stdlib/StandardLibrary/src/std/system.co" > "%t.lib/std/system.co"
+# RUN: echo 'using std::system; fn never(string s) { s.split(std::exit(0)); } fn stopped() { std::exit(0).toInt(); }' > "%t.co"
 # RUN: %cloth --stdlib "%t.lib" --src "%t.co"
 # RUN: echo 'fn f(bool b) { b.toInt(); }' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.lib" --src "%t.co" 2> "%t.err"

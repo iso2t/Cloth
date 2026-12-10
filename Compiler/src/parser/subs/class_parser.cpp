@@ -92,6 +92,7 @@ namespace cloth {
 		}
 		const Token          t_keyword = p_parser.advance();
 		TypeReference        tr_type   = parseFieldType();
+		if (at(OEllipsis)) tr_type.finishVariadicParameter(p_parser.advance().getSpan());
 		const Token          t_name    = p_parser.expect(TokenType::Identifier, "a field parameter name");
 		std::optional<Token> opt_delimiter;
 		ExpressionPtr        ep_fallback;

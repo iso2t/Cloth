@@ -617,15 +617,17 @@ fn<int> use(Child value) = invoke(value);
 
 		TEST (SemanticGenerics, ConstructorsAndTypeTestsResolveShadowedTypeNames) {
 			using Code                        = cde::DiagnosticCode;
-			const CheckedProgram  cp_program  = checkSource(R"(typedef<class> Item(int ignored) { pub Item() : (0) {} }
+			const CheckedProgram  cp_program  = checkSource(R"(using std::system;
+typedef<class> Item(int ignored) { pub Item() : (0) {} }
 fn<Item> concrete(int Item) = Item::new();
 fn<T> create<T: new()>(int T) = T::new();
 fn<Item> closed() = create<Item>(4);
 fn<bool> matches<T>(T value, int T) = value is T;
 fn<bool> check(Item value) = matches<Item>(value, 3);
-fn<bool> stopped() = exit(0) is Item;
+fn<bool> stopped() = std::exit(0) is Item;
 typedef<class> Holder(def<int> Item) { pub mt<Item> copy(Item item) = item; }
-)");
+)",
+			                                                {}, STANDARD_LIBRARY);
 			const SymbolScope    &ss_globals  = cp_program.units.front()->getGlobals();
 			const Symbol         &sym_item    = ss_globals.at("Item").front();
 			const ExpressionInfo &ei_concrete = callIn(cp_program, "concrete");

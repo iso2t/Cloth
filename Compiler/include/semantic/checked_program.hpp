@@ -34,6 +34,7 @@
 namespace cloth {
 
 	struct BinaryExpression;
+	struct CallArgument;
 	struct ClassParentClause;
 	struct FunctionBlockExpression;
 	struct GenericInstance;
@@ -46,6 +47,8 @@ namespace cloth {
 		ConsoleWrite,
 		ConsoleWriteError,
 		ConsoleReadLine,
+		SystemExit,
+		SystemExitMessage,
 		CharCodePoint,
 		CharFormat,
 		CharWhitespace,
@@ -94,6 +97,10 @@ namespace cloth {
 
 	inline bool consumesHeapOwner (std::optional<LibraryIntrinsic> operation) {
 		return operation == LibraryIntrinsic::MemoryMove || operation == LibraryIntrinsic::MemoryFree;
+	}
+
+	inline bool exitsProcess (std::optional<LibraryIntrinsic> operation) {
+		return operation == LibraryIntrinsic::SystemExit || operation == LibraryIntrinsic::SystemExitMessage;
 	}
 
 	inline std::span<const std::string_view> fileErrorCases (LibraryIntrinsic operation) {
@@ -243,14 +250,6 @@ namespace cloth {
 	enum class MetadataQuery { Element, Rank, Extent, Width, IsArray, HasExtent, IsUnsigned, IsNumeric };
 	enum class ArrayMutation { Append, Insert, RemoveAt, Clear, Reserve };
 
-	enum class BuiltinOperation { Exit };
-
-	// Operand expressions retain their source types. These are the types after the selected call's adapters.
-	struct BuiltinCall {
-		BuiltinOperation operation;
-		ResultTypes      parameters;
-	};
-
 	struct ProviderSelection {
 		ProviderKind                 kind;
 		ResolvedType                 receiver;
@@ -341,6 +340,12 @@ namespace cloth {
 		// Supplied expressions stay in source order. Omitted parameters follow in declaration order.
 		std::vector<std::size_t>    parameterForArgument = {};
 		std::vector<std::size_t>    omittedParameters    = {};
+		// Owns the array literal formed from trailing positional arguments, including an empty collection.
+		std::shared_ptr<const std::vector<CallArgument>> groupedArguments = {};
+
+		[[nodiscard]] const std::vector<CallArgument> &boundArguments (const std::vector<CallArgument> &written) const {
+			return groupedArguments ? *groupedArguments : written;
+		}
 		bool                        fallsThrough         = true;
 		Substitutions               typeArguments        = {};
 		ReceiverFieldPath           receiverFieldPath    = ReceiverFieldPath::None;
@@ -381,7 +386,6 @@ namespace cloth {
 		std::optional<IndexedAccess>     indexed            = {};
 		std::optional<RangeOperation>    range              = {};
 		std::optional<ArrayMutation>     arrayMutation      = {};
-		std::optional<BuiltinCall>       builtin            = {};
 		// Known extents for each result, independent of the declared or overload-selected type.
 		ResultTypes                               arrayShapes        = {};
 		std::vector<std::optional<ResolvedType>>  representedResults = {};

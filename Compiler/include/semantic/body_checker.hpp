@@ -84,7 +84,6 @@ namespace cloth::semantic {
 		[[nodiscard]] ResolvedType    shapeOf (const Expression &value, const ResolvedType &fallback, std::size_t slot = 0) const;
 		void                          receiveShape (const Token &binding, const ResolvedType &declared, const ResolvedType &shape, const TokenSpan &use);
 		ExpressionInfo                mutateArray (const MemberCallExpression &call, const ExpressionInfo &receiver, ArrayMutation operation);
-		ExpressionInfo                exitCall (const CallSite &call, const TypeArgumentList *typeArguments);
 		void                          checkConsoleText (const Token &name, const Expression &argument, const ResolvedType &type);
 		std::optional<ExpressionInfo> textMethodCall (const MemberCallExpression &call, const ExpressionInfo &receiver, const ResultTypes *expected);
 		std::optional<ExpressionInfo> numericMethodCall (const MemberCallExpression &call, const ExpressionInfo &receiver, const ResultTypes *expected);
@@ -296,7 +295,7 @@ namespace cloth::semantic {
 		enum class NameUse { Value, Assignment, Lexical };
 		ExpressionInfo                constant (const Symbol &symbol, const Token &use);
 		ExpressionInfo              name (const Token &token, NameUse use = NameUse::Value);
-		ExpressionInfo                declaredValue (const Token &token, NameUse use, const Candidates &candidates, bool builtin = false);
+		ExpressionInfo                declaredValue (const Token &token, NameUse use, const Candidates &candidates);
 		Candidate                     lexicalFunction (const Symbol &function) const;
 		ExpressionInfo                functionValue (const Token &name, const Candidate &function, std::size_t count);
 		bool                        hasValueName (const Token &name) const;

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::system;
+
 fn<int<12>> mutableInit(final int<12> input) {
     int<12> value { .constraint = -2..4 } = input;
     return value;
@@ -24,10 +26,10 @@ fn<int> proven() {
 
 fn stopBeforeStore(final bool initializing) {
     if (initializing) {
-        int value { .constraint = 0..4 } := exit(23);
+        int value { .constraint = 0..4 } := std::exit(23);
     }
     int value { .constraint = 0..4 } = 0;
-    value = exit(24);
+    value = std::exit(24);
 }
 
 fn<float<64>> nan(final float<64> zero) = zero / zero;

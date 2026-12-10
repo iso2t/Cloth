@@ -168,6 +168,7 @@ namespace cloth {
 		OElvis,
 		ORange,
 		ORangeInclusive,
+		OEllipsis,
 
 		OParenOpen,
 		OParenClose,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using std::console;
+using std::system;
 
 using call_defaults: imported;
 using namespace std;

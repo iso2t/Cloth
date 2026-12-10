@@ -26,8 +26,8 @@ inside a ``namespace std { ... }`` block. For example, `std/math.co
 The import path selects the file, and the namespace gives callers the names
 ``std::sqrt`` and ``std::PI``.
 
-The shipped components are ``collections``, ``console``, ``files``, ``hash``, ``math``, ``memory``,
-``numeric``, ``paths``, ``primitive``, and ``strings``.
+Shipped components include ``collections``, ``console``, ``files``, ``hash``, ``math``, ``memory``,
+``numeric``, ``paths``, ``primitive``, ``strings``, and ``system``.
 To select just ``std::PI`` and ``std::sqrt``, write ``using std::math: PI, sqrt;``.
 See the `runnable namespace example
 <../Tests/Compiler/Driver/Inputs/stdlib-namespace.co>`_.
@@ -109,6 +109,10 @@ newline. ``eprint`` and ``eprintln`` are shortcuts for standard error.
 ``input`` reads a line from standard input. See
 `std/console.co <StandardLibrary/src/std/console.co>`_ and the
 `console I/O guide <../Documentation/language/expressions/Builtins.rst#text-input-and-output>`_.
+
+With ``using std::system;``, ``std::exit(7)`` ends the process with status 7.
+Pass a second argument to write a reason to standard output before exiting.
+See `Ending the process <../Documentation/language/expressions/Builtins.rst#ending-the-process>`_.
 
 Pointers and references in library code
 --------------------------------------

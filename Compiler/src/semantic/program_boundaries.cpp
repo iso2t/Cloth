@@ -38,6 +38,7 @@ namespace cloth::semantic {
 
 		constexpr IntrinsicSite UTF8{ .path = "std/strings.co", .owner = {} };
 		constexpr IntrinsicSite CONSOLE{ .path = CONSOLE_MODULE, .owner = {} };
+		constexpr IntrinsicSite SYSTEM{ .path = "std/system.co", .owner = {} };
 		constexpr IntrinsicSite PATH_IO{ .path = "std/paths.co", .owner = {} };
 		constexpr IntrinsicSite FILE_IO{ .path = "std/files.co", .owner = "File" };
 		constexpr IntrinsicSite OWNERSHIP{ .path = COLLECTIONS_MODULE, .owner = "OwningList", .ownership = true };
@@ -62,6 +63,8 @@ namespace cloth::semantic {
 			{ .id = "console.write", .operation = LibraryIntrinsic::ConsoleWrite, .site = CONSOLE },
 			{ .id = "console.write_error", .operation = LibraryIntrinsic::ConsoleWriteError, .site = CONSOLE },
 			{ .id = "console.read_line", .operation = LibraryIntrinsic::ConsoleReadLine, .site = CONSOLE },
+			{ .id = "system.exit", .operation = LibraryIntrinsic::SystemExit, .site = SYSTEM },
+			{ .id = "system.exit_message", .operation = LibraryIntrinsic::SystemExitMessage, .site = SYSTEM },
 			{ .id = "char.code_point", .operation = LibraryIntrinsic::CharCodePoint, .site = CHARACTER },
 			{ .id = "char.format", .operation = LibraryIntrinsic::CharFormat, .site = CHARACTER },
 			{ .id = "char.is_whitespace", .operation = LibraryIntrinsic::CharWhitespace, .site = CHARACTER },
@@ -342,6 +345,12 @@ namespace cloth::semantic {
 			case LibraryIntrinsic::ConsoleReadLine:
 				v_parameters = { ResolvedType(KString) };
 				v_results    = { nullable(ResolvedType(KString)) };
+				break;
+			case LibraryIntrinsic::SystemExit:
+				v_parameters = { ResolvedType(KIsize) };
+				break;
+			case LibraryIntrinsic::SystemExitMessage:
+				v_parameters = { ResolvedType(KIsize), nullable(ResolvedType(KString)) };
 				break;
 			case LibraryIntrinsic::DecodeUtf8:
 				v_parameters = { bytes() };

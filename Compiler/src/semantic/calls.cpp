@@ -234,7 +234,7 @@ namespace cloth::semantic {
 			     .resultUsesTypeDefault = best.resultUsesDefault,
 			     .parameterForArgument  = std::move(best.placement.destinations),
 			     .omittedParameters     = std::move(best.placement.omitted),
-			     .fallsThrough          = b_continues,
+			     .fallsThrough          = b_continues && !exitsProcess(analyzer.declarations.at(&target).intrinsic),
 			     .typeArguments         = std::move(best.substitutions),
 			     .instance              = gi_target,
 			     .contractInstance      = gi_contract,

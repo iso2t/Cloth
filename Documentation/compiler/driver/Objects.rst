@@ -635,7 +635,7 @@ C compiler's link command. For the effects of printing and exiting, see
 * File access uses `Runtime/src/files.c <../../../Runtime/src/files.c>`_
   with the object, array, and error runtimes. A file closes when its Cloth
   object is deleted or the process releases its live objects.
-* Both forms of ``exit`` use `Runtime/src/process.c <../../../Runtime/src/process.c>`_.
+* Both forms of ``std::exit`` use `Runtime/src/process.c <../../../Runtime/src/process.c>`_.
   An optional string message is written to standard output before the
   process exits. See `Ending the process
   <../../language/expressions/Builtins.rst#ending-the-process>`_ for the byte

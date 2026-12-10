@@ -649,7 +649,7 @@ fn<int> sum(Point? point, int[] items) {
 			expectDiagnosticLabels("fn f(final int n){n=missing;}", Code::ImmutableBinding, "Cannot reassign final parameter 'n'",
 			                       { { "1:16-1:17", "final parameter declared here" }, { "1:19-1:20", "reassigned here" } });
 			expectError("fn z(){true+false;}\nfn a(){bool x=0;}", Code::BinaryOperands);
-			expectError("fn f(){exit<int>(missing);}", Code::GenericArity);
+			expectError("using std::system; fn f(){std::exit<int>(missing);}", Code::GenericArity, STANDARD_LIBRARY);
 			expectError("fn f(int n){n.absent(x=other,x=2);}", Code::UnknownName);
 			expectError("typedef<class> C {pub mt f(){self.absent(x=other,x=2);}}", Code::UnknownMember);
 		}

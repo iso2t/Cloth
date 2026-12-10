@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cloth/abi.h>
 #include <cstddef>
-#include <filesystem>
 #include <gtest/gtest.h>
 #include <string>
 #include <string_view>
@@ -26,8 +25,7 @@ namespace {
 	using backend::test::nativeTargetWidths;
 
 	cloth::CheckedProgram checkConsoleProgram (const std::string &source, cloth::TargetLayout layout = {}) {
-		const auto library = std::filesystem::path(__FILE__).parent_path() / "../../../Stdlib/StandardLibrary/src";
-		return checkProgram("using std::console;\nusing namespace std;\n" + source, layout, cloth::ProgramKind::Executable, library);
+		return checkProgram("using std::console;\nusing namespace std;\n" + source, layout, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY);
 	}
 
 	TEST (BackendLowering, CallsALaterPrivateFunctionOnBothTargetWidths) {
@@ -141,10 +139,11 @@ fn<int> skipped() { println(1); return 0; }
 	TEST (BackendLowering, PassesTheCheckedInt32StatusToANonReturningExitOnBothTargetWidths) {
 		for (const unsigned u_bits : nativeTargetWidths) {
 			SCOPED_TRACE(u_bits);
-			const backend::LoweredModule lm_module(checkProgram(R"(pub fn<int> main() = stop(7);
-fn<int> stop(final unsigned int<97> status) = exit(status);
+			const backend::LoweredModule lm_module(checkProgram(R"(using std::system;
+pub fn<int> main() = stop(7);
+fn<int> stop(final unsigned int<97> status) = std::exit(status);
 )",
-			                                                    { .sizeBits = u_bits }));
+			                                                    { .sizeBits = u_bits }, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY));
 			ASSERT_NO_THROW(lm_module.verify());
 			const LLVMModuleRef mod_module = lm_module.get();
 			const LLVMValueRef  fn_exit    = LLVMGetNamedFunction(mod_module, "cloth_rt_exit");
@@ -168,21 +167,28 @@ fn<int> stop(final unsigned int<97> status) = exit(status);
 			const LLVMValueRef      ir_status = LLVMGetFirstInstruction(bb_entry);
 			ASSERT_EQ(LLVMGetInstructionOpcode(ir_status), LLVMTrunc);
 			EXPECT_EQ(LLVMGetOperand(ir_status, 0), LLVMGetParam(fn_stop, 0));
-			EXPECT_EQ(LLVMTypeOf(ir_status), ty_status);
+			EXPECT_EQ(LLVMGetIntTypeWidth(LLVMTypeOf(ir_status)), u_bits);
 			const LLVMValueRef ir_call = LLVMGetNextInstruction(ir_status);
 			ASSERT_NE(LLVMIsACallInst(ir_call), nullptr);
-			EXPECT_EQ(LLVMGetCalledValue(ir_call), fn_exit);
+			const LLVMValueRef wrapper = LLVMGetCalledValue(ir_call);
 			EXPECT_EQ(LLVMGetOperand(ir_call, 0), ir_status);
 			const LLVMValueRef ir_end = LLVMGetBasicBlockTerminator(bb_entry);
 			ASSERT_EQ(LLVMGetNextInstruction(ir_call), ir_end);
 			EXPECT_EQ(LLVMGetInstructionOpcode(ir_end), LLVMUnreachable);
+			const auto end = LLVMGetBasicBlockTerminator(LLVMGetEntryBasicBlock(wrapper));
+			EXPECT_EQ(LLVMGetInstructionOpcode(end), LLVMUnreachable);
+			const auto runtimeCall = LLVMGetPreviousInstruction(end);
+			ASSERT_NE(LLVMIsACallInst(runtimeCall), nullptr);
+			EXPECT_EQ(LLVMGetCalledValue(runtimeCall), fn_exit);
+			EXPECT_EQ(LLVMTypeOf(LLVMGetOperand(runtimeCall, 0)), ty_status);
 		}
 	}
 
 	TEST (BackendLowering, PassesTheUtf8ByteSpanToANonReturningExitOnBothTargetWidths) {
 		for (const unsigned u_bits : nativeTargetWidths) {
 			SCOPED_TRACE(u_bits);
-			const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() = exit(7, "é\0😀");)", { .sizeBits = u_bits }));
+			const backend::LoweredModule lm_module(checkProgram(R"(using std::system; fn<int> main() = std::exit(7, "é\0😀");)", { .sizeBits = u_bits },
+			                                                    cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY));
 			ASSERT_NO_THROW(lm_module.verify());
 			const LLVMModuleRef  mod_module  = lm_module.get();
 			const LLVMContextRef ctx_context = LLVMGetModuleContext(mod_module);
@@ -201,15 +207,16 @@ fn<int> stop(final unsigned int<97> status) = exit(status);
 			const unsigned             u_attribute = LLVMGetEnumAttributeKindForName(sv_noReturn.data(), sv_noReturn.size());
 			EXPECT_NE(LLVMGetEnumAttributeAtIndex(fn_exit, LLVMAttributeFunctionIndex, u_attribute), nullptr);
 
-			const LLVMValueRef      fn_main  = LLVMGetNamedFunction(mod_module, "main");
-			const LLVMBasicBlockRef bb_entry = LLVMGetEntryBasicBlock(fn_main);
-			const LLVMValueRef      ir_call  = LLVMGetFirstInstruction(bb_entry);
-			ASSERT_NE(LLVMIsACallInst(ir_call), nullptr);
-			EXPECT_EQ(LLVMGetCalledValue(ir_call), fn_exit);
-			EXPECT_EQ(LLVMConstIntGetZExtValue(LLVMGetOperand(ir_call, 0)), 7u);
-			EXPECT_EQ(LLVMGetOperand(ir_call, 1), LLVMGetNamedGlobal(mod_module, "cloth.string.data"));
-			EXPECT_EQ(LLVMConstIntGetZExtValue(LLVMGetOperand(ir_call, 2)), 7u);
-			EXPECT_EQ(LLVMGetInstructionOpcode(LLVMGetNextInstruction(ir_call)), LLVMUnreachable);
+			const auto mainEnd = LLVMGetBasicBlockTerminator(LLVMGetEntryBasicBlock(LLVMGetNamedFunction(mod_module, "main")));
+			EXPECT_EQ(LLVMGetInstructionOpcode(mainEnd), LLVMUnreachable);
+			const auto call = LLVMGetPreviousInstruction(mainEnd);
+			ASSERT_NE(LLVMIsACallInst(call), nullptr);
+			EXPECT_EQ(LLVMConstIntGetZExtValue(LLVMGetOperand(call, 0)), 7u);
+			const auto end = LLVMGetBasicBlockTerminator(LLVMGetEntryBasicBlock(LLVMGetCalledValue(call)));
+			EXPECT_EQ(LLVMGetInstructionOpcode(end), LLVMUnreachable);
+			const auto runtimeCall = LLVMGetPreviousInstruction(end);
+			ASSERT_NE(LLVMIsACallInst(runtimeCall), nullptr);
+			EXPECT_EQ(LLVMGetCalledValue(runtimeCall), fn_exit);
 		}
 	}
 
@@ -217,7 +224,8 @@ fn<int> stop(final unsigned int<97> status) = exit(status);
 		for (const char *s_source : { R"(fn<int> main() = exit(if (true) { return 42; } else { return 7; }, "unreached");)",
 		                              R"(fn<int> main() = exit(7, if (true) { return 42; } else { return 7; });)" }) {
 			SCOPED_TRACE(s_source);
-			const backend::LoweredModule lm_module(checkProgram(s_source));
+			const backend::LoweredModule lm_module(checkProgram(std::string("using std::system; using namespace std;\n") + s_source, {},
+			                                                    cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY));
 			ASSERT_NO_THROW(lm_module.verify());
 			EXPECT_EQ(LLVMGetNamedFunction(lm_module.get(), "cloth_rt_exit"), nullptr);
 			EXPECT_EQ(LLVMGetNamedFunction(lm_module.get(), "cloth_rt_exit_message"), nullptr);

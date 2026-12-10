@@ -19,8 +19,17 @@ namespace cloth::semantic {
 	};
 
 	struct ArgumentPlacement {
+		struct Collection {
+			std::size_t first, count, parameter;
+		};
 		std::vector<std::size_t> destinations;
 		std::vector<std::size_t> omitted;
+		std::optional<Collection> collection = {};
+
+		[[nodiscard]] ResolvedType argumentType (const ResultTypes &parameters, std::size_t source) const {
+			const auto &type = parameters[destinations[source]];
+			return collection && destinations[source] == collection->parameter ? type.element() : type;
+		}
 	};
 
 	enum class CallRank { Exact, Assignable, Contextual };
@@ -35,6 +44,7 @@ namespace cloth::semantic {
 		CallRank          rank                  = CallRank::Exact;
 		bool              convertsIntegerToBool = false;
 		bool              resultUsesDefault     = false;
+		std::shared_ptr<const std::vector<CallArgument>> groupedArguments = {};
 
 		[[nodiscard]] const Symbol &target () const {
 			return candidate->overridingMethod ? *candidate->overridingMethod->symbol : *candidate->symbol;
