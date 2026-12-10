@@ -181,7 +181,7 @@ namespace cloth {
 			for (const MethodDeclaration &method : intrinsic->methods) collectMethod(ss_members, method);
 		} else if (const auto *ed_enum = dynamic_cast<const EnumDeclaration *>(type.get())) {
 			for (const EnumFieldDeclaration &efd_field : ed_enum->fields) {
-				declare(ss_members, SymbolKind::Field, efd_field.name, efd_field.visibility, &efd_field);
+				declare(ss_members, SymbolKind::Field, efd_field.name, efd_field.visibility, &efd_field, efd_field.publicBlock);
 			}
 			for (std::size_t st_index = 0; st_index < ed_enum->cases.size(); ++st_index) {
 				const EnumCaseDeclaration &ecd_case = ed_enum->cases[st_index];

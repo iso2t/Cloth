@@ -193,7 +193,7 @@ pub typedef<state<void>> Off for Lamp {
     }
     mt<int> second() = right;
 }
-pub typedef<enum> Mode(pub def<int> code) {
+pub typedef<enum> Mode(pub { int code, pub final int weight = 0 }, int phase = 0) {
     pub On(1), Off(0);
     pub {
         Warm(2), pub Hot(3);
@@ -225,6 +225,10 @@ typedef<interface> Sized {
 			expectSymbol(ss_pair, toString(OPlus), SymbolKind::Operator, Visibility::Public);
 			const SymbolScope &ss_mode = ss_globals.at("Mode").front().members;
 			expectSymbol(ss_mode, "code", SymbolKind::Field, Visibility::Public);
+			EXPECT_TRUE(ss_mode.at("code").front().publicBlock);
+			expectSymbol(ss_mode, "weight", SymbolKind::Field, Visibility::Public);
+			EXPECT_FALSE(ss_mode.at("weight").front().publicBlock);
+			expectSymbol(ss_mode, "phase", SymbolKind::Field);
 			expectSymbol(ss_mode, "On", SymbolKind::EnumCase, Visibility::Public);
 			expectSymbol(ss_mode, "Off", SymbolKind::EnumCase);
 			expectSymbol(ss_mode, "Warm", SymbolKind::EnumCase, Visibility::Public);

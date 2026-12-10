@@ -17,4 +17,4 @@ pub typedef<struct> Limits {
 pub { const float<64> TAU = 2.0 * PI; }
 const float<64> PI = 3.141592653589793;
 
-pub typedef<enum> Release(pub def<string> label) { pub Current(VERSION); }
+pub typedef<enum> Release(pub string label) { pub Current(VERSION); }

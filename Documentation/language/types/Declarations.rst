@@ -65,13 +65,16 @@ An enum requires at least one case. Separate cases in each list with commas
 and end the list with a semicolon. Wrap a list in ``pub { ... }`` to make
 all its cases public. Cases have integer tags starting at zero
 in declaration order, including private cases. A case can also supply
-values for named, read-only payload fields. A field read selects the
-value for that case, using the declared
-default when the case omits it.
+values for named, read-only payload fields. In the enum header, ``Type name``
+declares a private field. Use ``pub Type name`` to expose one field or
+``pub { Type first, Type second }`` to expose several. Cases supply values
+in field order, including fields inside a group. Use ``= value`` to supply
+a default when a case omits that field. Older headers can spell a payload
+field ``def<Type> name``. It still holds a read-only case value.
 
 .. code-block:: text
 
-   typedef<enum> Mode(pub def<int> code = 7) { pub Off, pub On(42); }
+   typedef<enum> Mode(pub int code = 7) { pub Off, pub On(42); }
 
    pub fn<int> main() {
        Mode mode = Mode.On;
@@ -92,7 +95,7 @@ makes both cases and ``getName()`` public. Inside the method, ``name`` and
 
 .. code-block:: text
 
-   pub typedef<enum> TokenType(def<string> name) {
+   pub typedef<enum> TokenType(string name) {
        pub {
            EndOfFile("EOF"), Identifier("Identifier");
            mt<string> getName() = name;

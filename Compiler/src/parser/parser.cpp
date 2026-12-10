@@ -233,6 +233,26 @@ namespace cloth {
 		if (groups.back()) expect(OBraceClose);
 	}
 
+	void Parser::parseHeaderFields (const std::function<void(std::optional<Token>, const PublicBlockOrigin &)> &parseField,
+	                                const PublicBlockOrigin                                                    &publicBlock) {
+		const Operator open  = publicBlock ? OBraceOpen : OParenOpen;
+		const Operator close = publicBlock ? OBraceClose : OParenClose;
+		if (!at(open)) return;
+		p_delimitedParser.parse(open, close, [&] {
+			if (at(close)) return;
+			while (true) {
+				std::optional<Token> visibility = parseVisibility();
+				if (visibility && at(OBraceOpen)) {
+					parseHeaderFields(parseField, std::make_shared<TokenSpan>(visibility->getSpan()));
+				} else {
+					parseField(std::move(visibility), publicBlock);
+				}
+				if (at(close)) return;
+				expect(OComma);
+			}
+		});
+	}
+
 	bool Parser::startsTypeDeclaration () {
 		int i_offset = atKeyword(KPublic) ? 1 : 0;
 		if (atKeyword(KFinal, i_offset)) {

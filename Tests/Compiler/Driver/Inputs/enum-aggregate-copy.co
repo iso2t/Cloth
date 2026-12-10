@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 typedef<struct> Batch { pub string name, pub int<12>[2] cells; }
-typedef<enum> Preset(pub def<Batch> batch = {"Cloth", [7, 42]}) { pub Default; }
+typedef<enum> Preset(pub Batch batch = {"Cloth", [7, 42]}) { pub Default; }
 
 typedef<struct> OptionalBatch { pub string name, pub int[2]? cells; }
-typedef<enum> Inventory(pub def<OptionalBatch> batch = {"", null}) { pub Empty, pub Full({"Cloth", [0, 42]}); }
+typedef<enum> Inventory(pub OptionalBatch batch = {"", null}) { pub Empty, pub Full({"Cloth", [0, 42]}); }
 
 fn<bool> optionalCells(final bool present) {
     OptionalBatch? selected := if (present) Inventory.Full.batch else null;

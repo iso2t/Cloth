@@ -18,7 +18,7 @@
 # RUN: %filecheck "%/s" --check-prefix=NOMINAL --input-file "%t.err"
 # NOMINAL: [C3009] Error: Cannot compare Mode? with Power?
 
-# RUN: echo "typedef<enum> Mode(pub def<int> code = 7) { pub Off; }" > "%t.co"
+# RUN: echo "typedef<enum> Mode(pub int code = 7) { pub Off; }" > "%t.co"
 # RUN: echo "fn<int> read(final Mode? mode) = mode.code;" >> "%t.co"
 # RUN: echo "pub fn<int> main() = read(null);" >> "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --kind executable --src "%t.co" --emit-object "%t.o" 2> "%t.err"

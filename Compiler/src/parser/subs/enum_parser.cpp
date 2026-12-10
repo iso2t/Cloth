@@ -9,6 +9,7 @@
 
 #include <ast/decl/declarations.hpp>
 #include <ast/decl/enum_declaration.hpp>
+#include <ast/decl/function_declaration.hpp>
 #include <ast/decl/struct_declaration.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/type/type_reference.hpp>
@@ -29,11 +30,9 @@ namespace cloth {
 			throw cde::GenericErrors::syntax("Enum type parameters", p_parser.peek());
 		}
 		std::vector<EnumFieldDeclaration> v_fields;
-		if (at(OParenOpen)) {
-			v_fields = p_parser.p_delimitedParser.parentheses([this] () -> std::vector<EnumFieldDeclaration> {
-				return p_parser.p_delimitedParser.commaSeparated(OParenClose, [this] () -> EnumFieldDeclaration { return parseField(); });
-			});
-		}
+		p_parser.parseHeaderFields([&] (std::optional<Token> fieldVisibility, const PublicBlockOrigin &publicBlock) {
+			v_fields.emplace_back(parseField(std::move(fieldVisibility))).publicBlock = publicBlock;
+		});
 
 		std::vector<TypeDeclarationPtr>  v_nestedTypes;
 		std::vector<EnumCaseDeclaration> v_cases;
@@ -85,21 +84,18 @@ namespace cloth {
 			     std::move(functions) };
 	}
 
-	EnumFieldDeclaration EnumParser::parseField () const {
-		std::optional<Token> opt_visibility = p_parser.parseVisibility();
-		if (!p_parser.atKeyword(KDef)) {
-			throw cde::SyntaxErrors::expected(std::format("'{}' for an enum payload field", toString(KDef)), p_parser.peek());
-		}
-		p_parser.advance();
-		TypeReference tr_type =
-		    p_parser.p_delimitedParser.angles([this] () -> TypeReference { return p_parser.p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true); });
+	EnumFieldDeclaration EnumParser::parseField (std::optional<Token> visibility) const {
+		const auto parseType = [this] { return p_parser.p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true); };
+		const bool wrapped   = p_parser.atKeyword(KDef);
+		if (wrapped || p_parser.atKeyword(KFinal)) p_parser.advance();
+		TypeReference tr_type = wrapped ? p_parser.p_delimitedParser.angles(parseType) : parseType();
 		const Token   t_name = p_parser.expect(TokenType::Identifier, "an enum payload field name");
 		ExpressionPtr ep_defaultValue;
 		if (at(OAssign)) {
 			p_parser.advance();
 			ep_defaultValue = value();
 		}
-		return { .name = t_name, .type = std::move(tr_type), .visibility = std::move(opt_visibility), .defaultValue = std::move(ep_defaultValue) };
+		return { .name = t_name, .type = std::move(tr_type), .visibility = std::move(visibility), .defaultValue = std::move(ep_defaultValue) };
 	}
 
 	void EnumParser::parseCases (std::vector<EnumCaseDeclaration> &cases, std::optional<Token> visibility, const PublicBlockOrigin &publicBlock) const {

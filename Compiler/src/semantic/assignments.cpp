@@ -61,9 +61,6 @@ namespace cloth::semantic {
 		if (!ei_binding.binding && (!ei_binding.symbol || ei_binding.symbol->kind != SymbolKind::Field)) {
 			fail(Code::ExpectedBinding, target.getSpan(), "Expected a writable binding");
 		}
-		if (ei_binding.symbol && std::holds_alternative<const EnumFieldDeclaration *>(ei_binding.symbol->declaration)) {
-			fail(Code::InvalidFieldTarget, target.getSpan(), "Enum payload fields are read-only", &ei_binding.symbol->name);
-		}
 	}
 
 	void BodyChecker::assign (const Token &name, const std::optional<ResolvedType> &value, const Expression *source, const std::size_t slot,
@@ -230,6 +227,8 @@ namespace cloth::semantic {
 		}
 		if (writesStorage && target.finalField) {
 			const Token &name = target.finalField->name;
+			if (std::holds_alternative<const EnumFieldDeclaration *>(target.finalField->declaration))
+				fail(Code::InvalidFieldTarget, span, "Enum cases and payload fields are read-only", &name);
 			fail(Code::ImmutableBinding, span, std::format("Cannot modify {} field '{}'", toString(KFinal), name.getLexeme()), &name);
 		}
 	}

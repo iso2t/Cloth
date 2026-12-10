@@ -101,9 +101,9 @@ fn<int> main() { Box value = {{[[7]]}}; return 7; })",
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedEnumPayloadFieldTypes) {
-		const std::string source = "typedef<enum> Mode(pub def<int[]> row = [1, 2]) { pub On; }\n";
+		const std::string source = "typedef<enum> Mode(pub int[] row = [1, 2]) { pub On; }\n";
 		expectUnsupported(source + "fn<int> main() { Mode mode = Mode.On; mode.row; return 42; }", Code::UnsupportedLowering, "mode.row", 2);
-		expectUnsupported("typedef<struct> Row { pub int[]? cells; }\ntypedef<enum> Mode(pub def<Row> row = {[1, 2]}) { pub On; }\n"
+		expectUnsupported("typedef<struct> Row { pub int[]? cells; }\ntypedef<enum> Mode(pub Row row = {[1, 2]}) { pub On; }\n"
 		                  "fn<int> main() { Mode mode = Mode.On; mode.row; return 42; }",
 		                  Code::UnsupportedLowering, "[1, 2]", 2);
 	}

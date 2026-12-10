@@ -50,9 +50,9 @@ namespace cloth {
 		const Token                            t_name             = p_parser.expect(TokenType::Identifier, "a class name");
 		std::optional<TypeParameterList>       opt_typeParameters = p_parser.p_typeParser.parseTypeParameters();
 		std::vector<ClassParameterDeclaration> v_parameters;
-		if (at(OParenOpen)) {
-			p_parser.p_delimitedParser.parentheses([&] { parseHeaderParameters(v_parameters, OParenClose); });
-		}
+		p_parser.parseHeaderFields([&] (std::optional<Token> fieldVisibility, const PublicBlockOrigin &publicBlock) {
+			v_parameters.emplace_back(parseHeaderParameter(std::move(fieldVisibility))).publicBlock = publicBlock;
+		});
 		std::vector<ClassParentClause> v_parents =
 		    p_parser.p_typeParser.parseParents("a class or interface parent name", [this] (TypeReference type, const Token &separator) -> ClassParentClause {
 			    std::optional<std::vector<CallArgument>> opt_arguments;
@@ -82,21 +82,6 @@ namespace cloth {
 			     std::move(v_parents),
 			     std::move(opt_typeParameters),
 			     std::move(v_nestedTypes) };
-	}
-
-	void ClassParser::parseHeaderParameters (std::vector<ClassParameterDeclaration> &parameters, Operator close, const PublicBlockOrigin &publicBlock) const {
-		if (at(close)) return;
-		while (true) {
-			std::optional<Token> visibility = p_parser.parseVisibility();
-			if (visibility && at(OBraceOpen)) {
-				const auto block = std::make_shared<TokenSpan>(visibility->getSpan());
-				p_parser.p_delimitedParser.braces([&] { parseHeaderParameters(parameters, OBraceClose, block); });
-			} else {
-				parameters.emplace_back(parseHeaderParameter(std::move(visibility))).publicBlock = publicBlock;
-			}
-			if (at(close)) return;
-			p_parser.expect(OComma);
-		}
 	}
 
 	ClassParameterDeclaration ClassParser::parseHeaderParameter (std::optional<Token> visibility) const {

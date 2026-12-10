@@ -291,7 +291,7 @@ fn<int> nan() = (0.0 / 0.0) -> int;
 		}
 
 		TEST (SemanticValues, EnumConstantsAreCheckedInSourceOrderAndDefaultsAreRetained) {
-			const CheckedProgram                   program = checkSource(R"(typedef<enum> E (pub def<int<8>> code = 7, pub def<int?[2]> row = [null, 1]) {
+			const CheckedProgram                   program = checkSource(R"(typedef<enum> E (pub int<8> code = 7, pub int?[2] row = [null, 1]) {
     ZED(3), ALPHA;
 })");
 			const Symbol                          &owner   = program.units.front()->getGlobals().at("E").front();
@@ -300,11 +300,20 @@ fn<int> nan() = (0.0 / 0.0) -> int;
 			ASSERT_EQ(zed.size(), 2u);
 			EXPECT_EQ(zed[0], decl->cases.front().values.front().get());
 			EXPECT_EQ(zed[1], decl->fields[1].defaultValue.get());
-			expectError("fn<int> other() = 1;\ntypedef<enum> E (def<int> n) { A(other()); }", Code::InvalidEnumMember);
-			expectError("typedef<enum> E (def<int> n) { A(1 + 2); }", Code::InvalidEnumMember);
-			expectError("typedef<enum> E (def<int<8>> n) { A(127.99 -> float<16> -> int<8>); }", Code::InvalidCast);
-			expectError("typedef<enum> E (def<int<8>> n) { A(128); }", Code::IntegerRange);
-			expectError("typedef<enum> E (def<int[2]> n) { A([1]); }", Code::InvalidArray);
+			expectError("fn<int> other() = 1;\ntypedef<enum> E (int n) { A(other()); }", Code::InvalidEnumMember);
+			expectError("typedef<enum> E (int n) { A(1 + 2); }", Code::InvalidEnumMember);
+			expectError("typedef<enum> E (int<8> n) { A(127.99 -> float<16> -> int<8>); }", Code::InvalidCast);
+			expectError("typedef<enum> E (int<8> n) { A(128); }", Code::IntegerRange);
+			expectError("typedef<enum> E (int[2] n) { A([1]); }", Code::InvalidArray);
+		}
+
+		TEST (SemanticValues, EnumHeaderPayloadsRejectWritesThroughInlineFieldsAndElements) {
+			const std::string header = "typedef<struct> Pair { pub int n; } "
+			                           "typedef<enum> E(pub { Pair pair = {1}, int[2] row = [1, 2] }) { pub A; ";
+			expectError(header + "mt change() { row[0]++; } }", Code::InvalidFieldTarget);
+			expectError(header + "mt change() { pair.n = 2; } }", Code::InvalidFieldTarget);
+			expectError(header + "mt change() { self.pair.n = 2; } }", Code::InvalidFieldTarget);
+			expectError("typedef<enum> E(pub def<int> legacy) { A(1); mt change() { legacy++; } }", Code::InvalidFieldTarget);
 		}
 
 		TEST (SemanticValues, OverloadTrialsCheckConstantArithmeticAtEachParameterWidth) {

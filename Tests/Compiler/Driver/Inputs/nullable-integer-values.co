@@ -4,7 +4,7 @@ using std::console;
 using namespace std;
 
 typedef<struct> Slot { pub int<12>? value, pub bool ready; }
-typedef<enum> Reading(pub def<int<12>?> code = null) { pub Missing, pub Zero(0), pub Minimum(-2048); }
+typedef<enum> Reading(pub int<12>? code = null) { pub Missing, pub Zero(0), pub Minimum(-2048); }
 
 pub fn<int> main() {
     int? missing = choose(false, 0);

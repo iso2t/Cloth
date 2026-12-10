@@ -4,11 +4,11 @@ using std::console;
 using namespace std;
 
 typedef<struct> Status { pub int<12> code, pub bool ready; }
-typedef<enum> Mode(pub def<int> code = 7, pub def<Status> status = {-3, 0}, pub def<char> label = 'A' -> char) {
+typedef<enum> Mode(pub { int code = 7, Status status = {-3, 0}, char label = 'A' -> char }) {
     Hidden(90), pub Off, pub On(42, {21, 256}, '*'), pub Alias(42);
 }
 typedef<struct> Setting { pub Mode mode; }
-typedef<enum> Channel(pub def<int> code = 9.75 -> int, pub def<float<16>> ratio = -1.5) { pub On; }
+typedef<enum> Channel(pub { int code = 9.75 -> int, float<16> ratio = -1.5 }) { pub On; }
 
 pub fn<int> main() {
     Mode mode = traced(1, Mode.Off);

@@ -3,6 +3,10 @@
 using std::console;
 using namespace std;
 
+typedef<enum> Interval(pub { string unit, int step }) {
+    pub FiveMinutes("minutes", 5), pub ThirtySeconds("seconds", 30);
+}
+
 typedef<class> Counter(pub { string unit, int step }, def<int> total ?: 0) {
     pub mt<int> advance() {
         total += step;
@@ -11,7 +15,8 @@ typedef<class> Counter(pub { string unit, int step }, def<int> total ?: 0) {
 }
 
 pub fn<int> main() {
-    Counter timer := Counter::new(unit = "minutes", step = 5);
+    Interval interval = Interval.FiveMinutes;
+    Counter timer := Counter::new(unit = interval.unit, step = interval.step);
     println(#"{timer.advance()} {timer.unit}");
     println(#"{timer.advance()} {timer.unit}");
     timer::delete;

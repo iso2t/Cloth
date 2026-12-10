@@ -3,9 +3,9 @@
 using std::console;
 using namespace std;
 
-typedef<enum> Mode(pub def<int> code = 7) { pub Off, Reserved(9), pub On(42), pub Alias(42); }
+typedef<enum> Mode(pub int code = 7) { pub Off, Reserved(9), pub On(42), pub Alias(42); }
 typedef<struct> Setting { pub Mode? mode, pub bool ready; }
-typedef<enum> Preset(pub def<Mode?> initial = null) { pub Empty; }
+typedef<enum> Preset(pub Mode? initial = null) { pub Empty; }
 
 pub fn<int> main() {
     Mode? missing = choose(false, Mode.On);

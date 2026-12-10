@@ -3,7 +3,7 @@
 using std::console;
 using namespace std;
 
-typedef<enum> Mode(pub def<int> code = 0) {
+typedef<enum> Mode(pub int code = 0) {
     pub Off, pub On(42), pub Alias(42);
     pub operator !=(Mode other) -> bool = true;
 }

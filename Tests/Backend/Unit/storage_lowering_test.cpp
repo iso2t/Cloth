@@ -68,7 +68,7 @@ fn<bool> different(final Mode a, final Mode b) = a != b;)",
 	TEST (BackendLowering, IndexesOneReadOnlyTablePerPayloadFieldUsingCheckedCaseValues) {
 		for (const unsigned u_bits : nativeTargetWidths) {
 			SCOPED_TRACE(u_bits);
-			cloth::CheckedProgram     cp_program = checkProgram(R"(typedef<enum> Mode(def<string> label = "mode", pub def<usize> code = 7) {
+			cloth::CheckedProgram     cp_program = checkProgram(R"(typedef<enum> Mode(string label = "mode", pub usize code = 7) {
     Hidden("hidden", 90), pub Off, pub On("on", 42);
 }
 fn<int> main() = (Mode.Off.code + read(Mode.On)) -> int;
@@ -140,7 +140,7 @@ fn<usize> read(final Mode mode) = mode.code;)",
 		for (const unsigned u_bits : nativeTargetWidths) {
 			SCOPED_TRACE(u_bits);
 			const cloth::CheckedProgram cp_program =
-			    checkProgram(R"(typedef<enum> Signal(pub def<bool?> flag = null) { pub Missing, pub Off(0), pub On(256 -> int?); }
+			    checkProgram(R"(typedef<enum> Signal(pub bool? flag = null) { pub Missing, pub Off(0), pub On(256 -> int?); }
 fn<int> main() = if (identity(Signal.On.flag) == true) 42 else 7;
 fn<bool?> identity(final bool? flag) = flag;)",
 			                 { .sizeBits = u_bits });

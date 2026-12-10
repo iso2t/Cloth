@@ -24,7 +24,7 @@ typedef<class> Item(pub int value) : Base(0) {
 fn<bool> equal(Comparable? a, Comparable? b) = a == b;
 fn<bool> different(Base a, Base b) = a != b;
 fn<bool> lifted(Item? a, Item? b) = a == b;
-typedef<enum> Mode(pub def<int> code = 7) {
+typedef<enum> Mode(pub int code = 7) {
     pub Off, pub On;
     pub operator ==(Mode other) -> bool = self.code == other.code;
 }

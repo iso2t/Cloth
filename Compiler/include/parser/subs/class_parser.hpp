@@ -28,7 +28,6 @@ namespace cloth {
 	private:
 		Parser &p_parser;
 
-		void parseHeaderParameters (std::vector<ClassParameterDeclaration> &parameters, Operator close, const PublicBlockOrigin &publicBlock = {}) const;
 		[[nodiscard]] ClassParameterDeclaration parseHeaderParameter (std::optional<Token> visibility) const;
 		std::vector<ClassMember>                parseMembers (const Token &owner, std::vector<TypeDeclarationPtr> &nestedTypes) const;
 		[[nodiscard]] ClassMember::Value        parseMember (const Token &owner) const;

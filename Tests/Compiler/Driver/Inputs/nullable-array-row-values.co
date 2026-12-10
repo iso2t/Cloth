@@ -5,7 +5,7 @@ using namespace std;
 
 typedef<struct> Box { pub int[3]?[2]? rows; }
 typedef<struct> Cell { pub int[1] parts; }
-typedef<enum> Pattern(pub def<Cell[2]?[1]> rows = [null, [{[42]}]]) { pub Default; }
+typedef<enum> Pattern(pub Cell[2]?[1] rows = [null, [{[42]}]]) { pub Default; }
 
 fn<int> trace(final int label, final int value) {
     println(label);

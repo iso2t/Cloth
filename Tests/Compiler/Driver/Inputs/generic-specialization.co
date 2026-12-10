@@ -20,7 +20,7 @@ typedef<struct> Pair<T> {
     }
     pub operator +() -> T = self.left;
 }
-typedef<enum> Preset(pub def<Pair<int>> point = {42, 7}) { pub On; }
+typedef<enum> Preset(pub Pair<int> point = {42, 7}) { pub On; }
 typedef<struct> Cursor<T: Number> { pub T at; pub operator +(T step) -> Cursor<T> = {at + step}; }
 typedef<class> Box<T>(pub def<T> value) {
     pub def<T> initial = identity(value);

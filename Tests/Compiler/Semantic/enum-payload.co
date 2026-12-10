@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 typedef<enum> Status (
-    pub def<int> code
+    pub int code
 ) { ZED("wrong"), ALPHA(false); }
 
 // RUN: %expect_exit --empty-stdout 1 %cloth --src "%/s" 2> "%t.err"

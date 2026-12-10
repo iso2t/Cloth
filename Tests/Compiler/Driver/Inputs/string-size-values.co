@@ -4,7 +4,7 @@ using std::console;
 using namespace std;
 
 typedef<struct> Box { pub string text; }
-typedef<enum> Label(pub def<string?> text = null) { pub None, pub Mixed("é\0😀"); }
+typedef<enum> Label(pub string? text = null) { pub None, pub Mixed("é\0😀"); }
 
 fn<bool> trace(final bool flag) {
     println(1);

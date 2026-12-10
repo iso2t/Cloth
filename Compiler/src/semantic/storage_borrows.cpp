@@ -66,7 +66,10 @@ namespace cloth::semantic {
 	void BodyChecker::fieldStorage (ExpressionInfo &field, const Receiver *receiver) const {
 		const auto &type        = field.types.front();
 		const bool  structField = std::holds_alternative<const StructFieldDeclaration *>(field.symbol->declaration);
-		if (!structField && !field.symbol->classFieldIndex) return;
+		if (!structField && !field.symbol->classFieldIndex) {
+			if (std::holds_alternative<const EnumFieldDeclaration *>(field.symbol->declaration)) field.finalField = field.symbol;
+			return;
+		}
 		if (const auto *parameter = std::get_if<const ClassParameterDeclaration *>(&field.symbol->declaration);
 		    parameter && !(*parameter)->parameter.isMutable())
 			field.finalField = field.symbol;

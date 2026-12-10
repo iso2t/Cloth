@@ -20,6 +20,7 @@ namespace cloth {
 		TypeReference        type;
 		std::optional<Token> visibility;
 		ExpressionPtr        defaultValue;
+		PublicBlockOrigin    publicBlock = nullptr;
 	};
 
 	struct EnumCaseDeclaration {

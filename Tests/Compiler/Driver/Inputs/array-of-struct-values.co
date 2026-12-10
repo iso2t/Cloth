@@ -7,7 +7,7 @@ typedef<struct> Row { pub int<12>[2] cells, pub int stamp; }
 typedef<struct> Batch { pub Row[2] rows; }
 typedef<struct> Pair { pub Row[2] left, pub Row[2] right; }
 typedef<struct> Optional { pub int[2]? cells, pub int[0]? empty; }
-typedef<enum> Preset(pub def<Row[2]> rows = [{[0, 20], 1}, {[0, 22], 2}]) { pub Default; }
+typedef<enum> Preset(pub Row[2] rows = [{[0, 20], 1}, {[0, 22], 2}]) { pub Default; }
 
 fn<int> trace(final int label, final int value) {
     println(label);

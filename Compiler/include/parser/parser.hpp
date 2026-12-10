@@ -106,6 +106,8 @@ namespace cloth {
 		void                         parseCInteropTag ();
 		bool                         consumeEmptyTypeHeader (std::string_view after);
 		void                         parseDeclarationItems (bool braced, const std::function<void(const PublicBlockOrigin &)> &parseItem);
+		void                         parseHeaderFields (const std::function<void(std::optional<Token>, const PublicBlockOrigin &)> &parseField,
+		                                                const PublicBlockOrigin                                                    &publicBlock = {});
 		void                         finishStatement (const Token &first, const Statement &last);
 		bool                         startsTypeDeclaration ();
 		TypeDeclarationPtr           parseNestedTypeDeclaration (const PublicBlockOrigin &publicBlock = {});

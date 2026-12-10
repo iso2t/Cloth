@@ -23,7 +23,7 @@ typedef<struct> Pair<T> {
     mt<T> first() = self.left;
 }
 
-typedef<enum> Mode(pub def<int> code) { Off(0), On(1); }
+typedef<enum> Mode(pub int code) { Off(0), On(1); }
 
 typedef<interface> Sized {
     mt<int> length();
@@ -39,7 +39,8 @@ pub final typedef<class> Counter(pub int value) : Sized {
 ~~~
 
 - In a struct, write comma-separated `Type name` fields. End a nonempty field list with one semicolon, including before `}`.
-  An enum needs at least one case. Separate cases with commas and end the list with `;`. [Struct parser](../../../../Compiler/src/parser/subs/struct_parser.cpp) · [Enum parser](../../../../Compiler/src/parser/subs/enum_parser.cpp)
+  An enum needs at least one case. Separate cases with commas and end the list with `;`.
+  Its header declares read-only payload fields. Write `Type name` for a private field, `pub Type name` for a public field, or `pub { Type first, Type second }` for a public group. Use `= value` for a case default. [Struct parser](../../../../Compiler/src/parser/subs/struct_parser.cpp) · [Enum parser](../../../../Compiler/src/parser/subs/enum_parser.cpp)
 - Use `mt` for a method. An interface accepts a signature ending in `;`, `= default (expression);`, or `= default { ... }`. A class or
   interface parent list starts with `:`. Class parents may also take constructor
   arguments. [Interface parser](../../../../Compiler/src/parser/subs/interface_parser.cpp) · [Method bodies](../../../../Compiler/src/parser/subs/function_parser.cpp) · [Parent clauses](../../../../Compiler/include/parser/subs/type_parser.hpp)

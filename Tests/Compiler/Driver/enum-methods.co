@@ -4,7 +4,7 @@
 // RUN: %cc "%t.o" %runtime -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
 
-pub typedef<enum> TokenType(def<string> name) {
+pub typedef<enum> TokenType(string name) {
     pub {
         EndOfFile("EOF"), Identifier("Identifier");
 

@@ -24,7 +24,7 @@ namespace cloth {
 	private:
 		Parser &p_parser;
 
-		EnumFieldDeclaration parseField () const;
+		EnumFieldDeclaration parseField (std::optional<Token> visibility) const;
 		void                 parseCases (std::vector<EnumCaseDeclaration> &cases, std::optional<Token> visibility, const PublicBlockOrigin &publicBlock) const;
 		ExpressionPtr        value () const;
 		bool                 at (Operator op) const;
