@@ -1,0 +1,34 @@
+namespace std {
+    pub fn<isize> exit (isize code, string? reason) {
+
+    }
+
+    pub fn<isize> exit (isize code) = exit(code, null);
+
+    pub fn<int<_>> exit (isize code, string reason) = exit(code, reason) -> int<auto>;
+
+    pub fn<int<_>> exit (isize code) = exit(code, null) -> int<auto>;
+
+    pub fn<string> getProperty (string property) {
+        return "";
+    }
+
+    pub fn<void> sleep (unsigned int<64> milliseconds) {
+        if (milliseconds == 0) return;
+    }
+
+    pub fn<usize> getPID (string id) {
+        return 0;
+    }
+
+    pub fn<usize> getPPID (string id) {
+        return 0;
+    }
+
+    pub fn<bool> spawn (string id) {
+        return true;
+    }
+
+
+
+}

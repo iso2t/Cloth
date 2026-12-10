@@ -36,6 +36,28 @@ namespace std {
 
         fn<float<64>> atan(float<64> x) = atan2(x, 1.0);
 
+        fn<T> floor<T: int<_>>(T first, T second) {
+            if (first == second || first > second) return first;
+            return second;
+        }
+
+        // Divide two numbers and round the result towards
+        // negative infinity.
+        fn<T> floorDiv<T: int<_>>(T x, T y) {
+            T q = x / y;
+            if ((x < 0) != (y < 0) && x % y != 0) q--;
+            return q;
+        }
+
+        // Returns the remainder of a division operation
+        // where the result always takes the sign of the
+        // divisor.
+        fn<T> floorMod<T: int<_>>(T x, T y) {
+            T r = x % y;
+            if ((x < 0) != (y < 0) && r != 0) r += y;
+            return r;
+        }
+
         fn<T> pow<T: Number>(T base, int exponent) = ((base -> float<64>) ** (exponent -> float<64>)) -> T;
 
         fn<T> abs<T: Number>(T base) {
