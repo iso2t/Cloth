@@ -25,6 +25,18 @@ namespace cloth {
 			return std::get<BlockBody>(function.body.value).statements;
 		}
 
+		TEST (ParserParameters, RecordsVariadicElementTypesAndEllipsisSpans) {
+			const auto  source     = Parser(Lexer("fn f(int... a, int[] b, int[2]... c, final int?... d) {}")).parse();
+			const auto &parameters = dynamic_cast<const FunctionDeclaration &>(*source.declarations.at(0)).parameters;
+			ASSERT_EQ(parameters.size(), 4u);
+			ASSERT_TRUE(parameters[0].type.ellipsis());
+			EXPECT_EQ(parameters[0].type.ellipsis()->toString(), "1:9-1:12");
+			EXPECT_FALSE(parameters[1].type.ellipsis());
+			EXPECT_EQ(parameters[2].type.getSpelling(), "int[2]...");
+			EXPECT_EQ(parameters[3].type.getSpelling(), "int?...");
+			EXPECT_FALSE(parameters[3].isMutable());
+		}
+
 		TEST (ParserBindingOptions, RecordsDottedNamesRangesAndSourceSpans) {
 			const auto statements = parseBody("fn f() {\n"
 			                                  "int retries { .constraint = 0..4 } = 2;\n"

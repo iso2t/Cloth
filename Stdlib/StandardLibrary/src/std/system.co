@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 namespace std {
-    // Accept any integer width. A present reason is written verbatim to standard output.
+    // Accept any integer width. A nonzero exit status reports the call site on standard error.
+    // A present reason is written verbatim to standard output for any status.
     pub fn exit(isize code) = intrinsic "system.exit";
     pub fn exit(isize code, string? reason) = intrinsic "system.exit_message";
 }

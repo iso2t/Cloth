@@ -610,7 +610,12 @@ the diagnostic and terminates the process. The `runtime dependencies
 caller needs when linking each operation.
 
 For ``std::exit(code, reason)``, the caller evaluates both arguments in
-source order. The library intrinsic passes the converted 32-bit status,
+source order. For either exit overload, lowering embeds the file name,
+source line and byte span of the caller's ``exit`` token in the object file.
+A constant zero status skips this step. For a nonzero 32-bit status,
+the process runtime sends the excerpt to the same
+`Diagnostics renderer <../../../Diagnostics/src/cde/render.c>`_ used by the compiler.
+The two-argument intrinsic passes the converted 32-bit status,
 data pointer and target-sized byte length to ``cloth_rt_exit_message``.
 A null reason supplies a zero-length span. The
 `process runtime <../../../Runtime/src/process.c>`_ writes exactly that

@@ -525,8 +525,8 @@ Explicit arguments are evaluated in written order, including named
 arguments. Omitted defaults follow in parameter order and use names from
 their declaring callable. A default can read earlier parameters.
 A named argument uses the parameter name followed by ``=``. Positional
-and named arguments can be mixed, but each parameter takes at most one
-argument. See the `duplicate argument diagnostic
+arguments precede named arguments. Supplying the same parameter both
+positionally and by name produces the `duplicate argument diagnostic
 <../../compiler/driver/Diagnostics.rst>`_.
 
 For example, ``span(first = 40)`` below returns 2. The omitted
@@ -540,6 +540,43 @@ explicitly skips its default expression.
 A base class declares a virtual method with ``pub virtual mt``. A derived
 class can supply a different body with ``pub override mt``. Calls use the
 parameter labels and defaults from the original virtual declaration.
+
+Variadic parameters
+-------------------
+
+Write ``T... name`` to declare a variadic parameter. The function receives
+an ordinary ``T[]`` array. Passing an array literal, a compatible fixed-size
+array, or an existing growable array supplies its elements as one argument.
+When the parameter comes last, the caller can also supply individual
+elements. An empty call to ``sum`` supplies an empty integer array.
+
+.. code-block:: text
+
+   pub fn<int> sum(int... numbers) {
+       int total = 0;
+       for (int num <- numbers) total += num;
+       return total;
+   }
+
+   pub fn<bool> add(int... numbers, int expected) = sum(numbers) == expected;
+
+``sum(1, 2, 3, 4)`` and ``sum([1, 2, 3, 4])`` both return 10.
+``add([10, 11, 12], 33)`` returns true. A variadic parameter followed by
+another parameter takes one array argument, even when the caller names the
+following parameter. For an empty group, write ``add([], 0)``.
+
+A named variadic argument takes the whole array, as in ``sum(numbers = [3, 4])``.
+A declared ``?:`` default takes effect on omission. An explicit ``[]`` passes
+an empty array. A single positional argument that fits the whole array binds
+directly. This allows ``sum(numbers)`` to forward the array inside ``add``.
+With ``f(int prefix ?: 0, int... values)``, ``f(1, 2, prefix = 3)``
+collects ``[1, 2]`` and sets ``prefix`` to 3.
+
+Overloads that bind the written arguments directly take priority over those
+that collect elements. ``T...`` and ``T[]`` denote the same parameter type
+for overload declarations. Calls through a function value take one array
+for that parameter. See the `runnable variadic example
+<../../../Tests/Compiler/Driver/Inputs/variadic_parameters/main.co>`_.
 
 Return values and bindings
 --------------------------

@@ -4,31 +4,14 @@
 // See Diagnostics/README.rst
 
 #include <algorithm>
+#include <cde/render.h>
 #include <cstddef>
-#include <cstdlib>
 #include <iostream>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-
-#ifdef _WIN32
-#	ifndef NOMINMAX
-#		define NOMINMAX
-#	endif
-#	include <windows.h>
-#else
-#	include <langinfo.h>
-#	include <locale.h>
-#	include <unistd.h>
-#	ifdef __APPLE__
-#		include <xlocale.h> // nl_langinfo_l
-#	endif
-#endif
-
-#include <musubi.h>
 
 #include <cde/cloth_diagnostic.hpp>
 #include <cde/diagnostic_code.hpp>
@@ -37,40 +20,6 @@
 
 namespace cde {
 	namespace {
-
-		struct TerminalStyle {
-			bool unicode;
-			bool color;
-		};
-
-		TerminalStyle terminalStyle (const std::ostream &output) {
-			if (const char *s_term = std::getenv("TERM"); &output != &std::cerr || (s_term && std::string_view(s_term) == "dumb")) {
-				return {};
-			}
-
-			const char *s_noColor = std::getenv("NO_COLOR");
-			const bool  b_color   = !s_noColor || !*s_noColor;
-#ifdef _WIN32
-			// MinGW's console headers require the types supplied by <windows.h>.
-			// NOLINTBEGIN(misc-include-cleaner)
-			DWORD mode = 0;
-			if (!GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &mode)) {
-				return {};
-			}
-			return { .unicode = GetConsoleOutputCP() == CP_UTF8, .color = b_color && (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0 };
-			// NOLINTEND(misc-include-cleaner)
-#else
-			if (!isatty(STDERR_FILENO)) {
-				return {};
-			}
-			locale_t   locale    = newlocale(LC_CTYPE_MASK, "", nullptr);
-			const bool b_unicode = locale && std::string_view(nl_langinfo_l(CODESET, locale)) == "UTF-8";
-			if (locale) {
-				freelocale(locale);
-			}
-			return { b_unicode, b_color };
-#endif
-		}
 
 		struct ReportLevel {
 			mu_Level         level;
@@ -147,19 +96,6 @@ namespace cde {
 			return mu_lslice(text.data(), text.size());
 		}
 
-		using SourceCache = std::unique_ptr<mu_Cache, decltype(&mu_delcache)>;
-
-		bool addSource (SourceCache &cache, std::string_view text, std::string_view name) {
-			mu_Cache   *updated = cache.get();
-			const auto *source  = mu_addmemory(&updated, slice(text), slice(name));
-			if (updated && updated != cache.get()) {
-				// A multi-source cache takes ownership of the previous single-source cache.
-				cache.release();
-				cache.reset(updated);
-			}
-			return source != nullptr;
-		}
-
 		int appendOutput (void *output, const char *text, std::size_t length) noexcept {
 			try {
 				static_cast<std::string *>(output)->append(text, length);
@@ -169,26 +105,10 @@ namespace cde {
 			}
 		}
 
-		std::optional<std::string> render (const ClothDiagnostic &diagnostic, const std::string_view code, const ReportLevel &level,
-		                                   const TerminalStyle style) {
+		std::optional<std::string> render (const ClothDiagnostic &diagnostic, const std::string_view code, const ReportLevel &level, bool useStderrStyle) {
 			std::unordered_map<const cloth::SourceFile *, DisplaySource> sources;
-			std::string                                                  output;
-			mu_Config                                                    config;
-			SourceCache                                                  cache(nullptr, mu_delcache);
-			std::unique_ptr<mu_Report, decltype(&mu_delete)> const       report(mu_new(nullptr, nullptr), mu_delete);
-			if (!report) {
-				return std::nullopt;
-			}
-
-			mu_initconfig(&config);
-			config.char_set   = style.unicode ? mu_unicode() : mu_ascii();
-			config.color      = style.color ? mu_default_color : nullptr;
-			config.index_type = MU_INDEX_BYTE;
-			mu_config(report.get(), &config);
-			mu_title(report.get(), level.level, slice(level.name), slice(diagnostic.getMessage()));
-			mu_code(report.get(), slice(code));
-
-			bool first_label = true;
+			std::vector<CdeSource>                                       excerpts;
+			std::vector<CdeLabel>                                        labels;
 			for (const auto &label : diagnostic.getSourceLabels()) {
 				const auto &span = label.span;
 				if (!span.source) {
@@ -197,34 +117,28 @@ namespace cde {
 
 				const auto [entry, inserted] = sources.try_emplace(span.source.get(), *span.source, static_cast<mu_Id>(sources.size()));
 				const auto &source           = entry->second;
-				if (inserted && !addSource(cache, source.text, source.name)) {
-					return std::nullopt;
-				}
+				if (inserted) excerpts.push_back({ slice(source.name), slice(source.text), 0 });
 
 				const auto start = source.byteOffset(span.startLine, span.startCol);
 				const auto end   = source.byteOffset(span.endLine, span.endCol);
 				if (!start || !end || *start > *end) {
 					continue;
 				}
-				mu_label(report.get(), *start, *end, source.id);
-				mu_message(report.get(), slice(label.text), 0);
-				if (first_label) {
-					mu_primary(report.get());
-					first_label = false;
-				}
+				labels.push_back({ source.id, *start, *end, slice(label.text) });
 			}
 
-			// Musubi requires an initialized cache, including for reports without labels.
-			if (!cache && !addSource(cache, "", "")) {
-				return std::nullopt;
-			}
-			if (const auto &guidance = diagnostic.getGuidance()) {
-				mu_help(report.get(), slice(*guidance));
-			}
-			mu_writer(report.get(), appendOutput, &output);
-			if (mu_render(report.get(), cache.get()) != MU_OK) {
-				return std::nullopt;
-			}
+			const auto     &help = diagnostic.getGuidance();
+			const CdeReport report{ .level       = level.level,
+			                        .levelName   = slice(level.name),
+			                        .code        = slice(code),
+			                        .message     = slice(diagnostic.getMessage()),
+			                        .help        = help ? slice(*help) : mu_Slice{},
+			                        .sources     = excerpts.data(),
+			                        .sourceCount = excerpts.size(),
+			                        .labels      = labels.data(),
+			                        .labelCount  = labels.size() };
+			std::string     output;
+			if (!cdeRenderReport(&report, useStderrStyle, appendOutput, &output)) return std::nullopt;
 			return output;
 		}
 
@@ -233,7 +147,7 @@ namespace cde {
 	void DiagnosticReporter::report (const ClothDiagnostic &diagnostic) const {
 		const auto code  = toString(diagnostic.getCode());
 		const auto level = reportLevel(diagnostic.getSeverity());
-		if (const auto output = render(diagnostic, code, level, terminalStyle(os_output))) {
+		if (const auto output = render(diagnostic, code, level, &os_output == &std::cerr)) {
 			os_output << *output;
 			return;
 		}

@@ -89,3 +89,11 @@ A runtime error comes from the linked program. In the `division example
 to standard error and exits with status 1. If the C linker reports an
 undefined ``cloth_rt_`` symbol before an executable exists, match the
 operation to its `runtime source <Objects.rst#runtime-dependencies>`_.
+
+A nonzero ``std::exit`` call reports ``C5000`` on standard error. The
+location points to the call, including when it occurs in an imported
+function or a default argument. The executable carries the source excerpt
+from compilation. The diagnostic heading includes the requested signed
+32-bit status. Compiler and runtime reports use the same terminal settings
+for color and source markers. Redirected standard error uses plain text.
+See `Ending the process <../../language/expressions/Builtins.rst#ending-the-process>`_.

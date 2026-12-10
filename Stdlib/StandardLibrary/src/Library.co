@@ -4,6 +4,7 @@
 using std::collections;
 using std::console;
 using std::files;
+using std::format;
 using std::hash;
 using std::math;
 using std::memory;

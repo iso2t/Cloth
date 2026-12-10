@@ -3,6 +3,10 @@
 # DEFINE: %{caller} = %cloth --kind executable --src "%S/Inputs/storage_refs/reference_result_writes.co"
 # DEFINE: %{api} = %S/Inputs/storage_refs/reference_results_api.co
 # DEFINE: %{run} = %expect_exit --empty-stdout --empty-stderr
+# DEFINE: %{default} = %filecheck "%s" --check-prefix=EXIT -DSITE=reference_results_api.co:13:46
+# DEFINE: %{argument} = %filecheck "%s" --check-prefix=EXIT -DSITE=reference_result_writes.co:45:52
+# EXIT: [C5000] Error:
+# EXIT-NEXT: [[SITE]] ]
 # DEFINE: %{error} = %expect_exit --empty-stdout --stderr-line
 # DEFINE: %{constraint} = %{error} "Cloth runtime error: binding constraint violated" 1
 # DEFINE: %{array} = %{error} "Cloth runtime error: access to an invalidated array element" 1
@@ -11,8 +15,8 @@
 # RUN: %{caller} --emit-object "%t.source.o"
 # RUN: %cc "%t.source.o" %runtime -o "%t.source.exe"
 # RUN: %{run} 12 "%t.source.exe"
-# RUN: %{run} 23 "%t.source.exe" default
-# RUN: %{run} 24 "%t.source.exe" argument
+# RUN: %expect_exit --empty-stdout 23 "%t.source.exe" default 2>&1 | %{default}
+# RUN: %expect_exit --empty-stdout 24 "%t.source.exe" argument 2>&1 | %{argument}
 # RUN: %{constraint} "%t.source.exe" constraint
 # RUN: %{constraint} "%t.source.exe" assign
 # RUN: %{constraint} "%t.source.exe" increment
@@ -26,8 +30,8 @@
 # RUN: %{caller} --extern "reference_results_api=%{api}" --emit-object "%t.caller.o"
 # RUN: %cc "%t.caller.o" "%t.api.o" %runtime -o "%t.native.exe"
 # RUN: %{run} 12 "%t.native.exe"
-# RUN: %{run} 23 "%t.native.exe" default
-# RUN: %{run} 24 "%t.native.exe" argument
+# RUN: %expect_exit --empty-stdout 23 "%t.native.exe" default 2>&1 | %{default}
+# RUN: %expect_exit --empty-stdout 24 "%t.native.exe" argument 2>&1 | %{argument}
 # RUN: %{constraint} "%t.native.exe" constraint
 # RUN: %{constraint} "%t.native.exe" assign
 # RUN: %{constraint} "%t.native.exe" increment

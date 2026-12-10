@@ -221,6 +221,10 @@ the length of that dimension. Empty brackets leave its length unspecified.
 A mutable ``int[]`` can grow. ``values::size`` gives the number of
 elements in the outer dimension.
 
+A ``T... name`` parameter receives a ``T[]`` array. See
+`Variadic parameters <../expressions/Calls.rst#variadic-parameters>`_
+for passing an array or supplying individual elements.
+
 Dimensions are written from the outside in. ``int[2][3]`` holds two rows
 of three integers each. In ``int[][] rows = [[1, 2]]``, the first row
 establishes a length of two for later rows. Assigning

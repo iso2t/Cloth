@@ -110,7 +110,8 @@ newline. ``eprint`` and ``eprintln`` are shortcuts for standard error.
 `std/console.co <StandardLibrary/src/std/console.co>`_ and the
 `console I/O guide <../Documentation/language/expressions/Builtins.rst#text-input-and-output>`_.
 
-With ``using std::system;``, ``std::exit(7)`` ends the process with status 7.
+With ``using std::system;``, ``std::exit(7)`` ends the process with status 7
+and highlights the call on standard error. Status zero skips the diagnostic.
 Pass a second argument to write a reason to standard output before exiting.
 See `Ending the process <../Documentation/language/expressions/Builtins.rst#ending-the-process>`_.
 

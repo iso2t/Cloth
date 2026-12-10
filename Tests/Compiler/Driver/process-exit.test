@@ -1,5 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+# DEFINE: %{report} = %filecheck "%s" --check-prefix=TRACE --implicit-check-not="[C5000] Error"
+# TRACE: [C5000] Error: std::exit called with status [[STATUS]]{{$}}
+# TRACE-NEXT: [[SITE]] ]
+# TRACE: ^^|^
+# TRACE-NEXT: exit called here
+
 # RUN: echo "fn main() { exit(7); }" > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=NO-IMPORT --input-file "%t.err"
@@ -10,13 +16,14 @@
 # RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --src "%t.co" --target-bits 64 --emit-object "%t.64.o" %}
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
-# RUN: %expect_exit --stdout-line 1 --empty-stderr 7 "%t.exe"
+# RUN: %expect_exit --stdout-line 1 7 "%t.exe" 2>&1 | %{report} -DSITE=.co:1:94 -DSTATUS=7
+# RUN: %if linux || darwin %{ %python "%S/Inputs/process_exit_terminal.py" "%t.exe" %cloth "%S/../../Diagnostics/Inputs/repeated-import.co" %}
 
 # RUN: echo "using std::console; using std::system; using namespace std; pub fn<int> main() { println(choose(false)); return choose(true); }" > "%t.co"
 # RUN: echo "fn<int> choose(bool stop) = if (stop) exit(7) else 42;" >> "%t.co"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
-# RUN: %expect_exit --stdout-line 42 --empty-stderr 7 "%t.exe"
+# RUN: %expect_exit --stdout-line 42 7 "%t.exe" 2>&1 | %{report} -DSITE=.co:2:39 -DSTATUS=7
 
 # The status expression runs once. Exiting in a helper also stops its caller.
 # RUN: echo "using std::console; using std::system; using namespace std; pub fn<int> main() { finish(); println(99); return 42; }" > "%t.co"
@@ -24,18 +31,30 @@
 # RUN: echo "fn<unsigned int<97>> status() { println(3); return 18446744073709551879; }" >> "%t.co"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
-# RUN: %expect_exit --stdout-line 3 --empty-stderr 263 "%t.exe"
+# RUN: echo "// source replaced after the executable was built" > "%t.co"
+# RUN: %expect_exit --stdout-line 3 263 "%t.exe" 2> "%t.err"
+# RUN: %{report} -DSITE=.co:2:21 -DSTATUS=263 --input-file "%t.err"
+# RUN: %filecheck "%s" --check-prefix=HELPER --input-file "%t.err"
+# HELPER: 2 | fn<void> finish() = exit(status());
 
 # RUN: echo "using std::system; pub fn<int> main() = std::exit(-1 -> int<8>);" > "%t.co"
 # RUN: %cloth --kind executable --src "%t.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
-# RUN: %expect_exit --empty-stdout --empty-stderr 0xffffffff "%t.exe"
+# RUN: %expect_exit --empty-stdout 0xffffffff "%t.exe" 2>&1 | %{report} -DSITE=.co:1:46 -DSTATUS=-1
 
 # RUN: echo "using std::console; using std::system; using namespace std; pub fn<int> main() = exit(first(), exit(0));" > "%t.co"
 # RUN: echo "fn<int> first() { println(2); return 19; }" >> "%t.co"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --stdout-line 2 --empty-stderr 0 "%t.exe"
+
+# A computed status whose low 32 bits are zero still writes its reason and exits quietly.
+# RUN: echo 'using std::system; pub fn main() = finish(4294967296);' > "%t.co"
+# RUN: echo 'fn finish(int<64> code) = std::exit(code, "done");' >> "%t.co"
+# RUN: %cloth --kind executable --src "%t.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# RUN: %python -c "from pathlib import Path; import sys; Path(sys.argv[1]).write_bytes(b'done')" "%t.stdout"
+# RUN: %expect_exit --stdout-file "%t.stdout" --empty-stderr 0 "%t.exe"
 
 # Evaluate each argument once in source order, then write the complete UTF-8 span.
 # The percent sign is data, the message contains a literal LF, and its last byte is Z.
@@ -44,23 +63,26 @@
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/process-exit-message.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %python -c "import os, sys; from pathlib import Path; Path(sys.argv[1]).write_bytes(('1' + os.linesep + '2' + os.linesep).encode('ascii') + bytes.fromhex('4100c3a9f09f9880250a5a'))" "%t.stdout"
-# RUN: %expect_exit --stdout-file "%t.stdout" --empty-stderr 263 "%t.exe"
+# RUN: %expect_exit --stdout-file "%t.stdout" 263 "%t.exe" 2>&1 | %{report} -DSITE=process-exit-message.co:21:5 -DSTATUS=263
 
 # RUN: echo 'using std::system; pub fn<int> main() = std::exit(-2 -> int<8>, "");' > "%t.co"
 # RUN: %cloth --kind executable --src "%t.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
-# RUN: %expect_exit --empty-stdout --empty-stderr 0xfffffffe "%t.exe"
+# RUN: %expect_exit --empty-stdout 0xfffffffe "%t.exe" 2>&1 | %{report} -DSITE=.co:1:46 -DSTATUS=-2
 
 # RUN: echo 'using std::system; pub fn<int> main() { string? reason = null; std::exit(19, reason); }' > "%t.co"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
-# RUN: %expect_exit --empty-stdout --empty-stderr 19 "%t.exe"
+# RUN: %expect_exit --empty-stdout 19 "%t.exe" 2>&1 | %{report} -DSITE=.co:1:69 -DSTATUS=19
 
 # A read-only file handle makes even a buffered write fail when the message is flushed.
 # RUN: echo 'using std::system; pub fn<int> main() = std::exit(7, "X");' > "%t.co"
 # RUN: %cloth --kind executable --src "%t.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
-# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: standard output write failed" 1 %python -c "import subprocess, sys; sys.exit(subprocess.run([sys.argv[2]], stdout=open(sys.argv[1], 'rb')).returncode)" "%t.co" "%t.exe"
+# RUN: %expect_exit --empty-stdout 1 %python -c "import subprocess, sys; sys.exit(subprocess.run([sys.argv[2]], stdout=open(sys.argv[1], 'rb')).returncode)" "%t.co" "%t.exe" 2> "%t.err"
+# RUN: %{report} -DSITE=.co:1:46 -DSTATUS=7 --input-file "%t.err"
+# RUN: %filecheck "%s" --check-prefix=WRITE --input-file "%t.err"
+# WRITE: Cloth runtime error: standard output write failed
 
 # A user-defined exit is an ordinary call and its result reaches main.
 # RUN: echo "pub fn<int> main() = exit(34);" > "%t.co"

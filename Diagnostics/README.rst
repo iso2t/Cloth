@@ -28,8 +28,10 @@ normalized spelling can differ in byte length from the source token.
 Highlight the token's original span. Put the location the reader should
 act on first, then related sites such as a declaration or earlier use.
 
-The `reporter <src/cde/diagnostic_reporter.cpp>`_ gives Musubi a separate
-source for each file and selects byte indexing. The first valid label
+The `reporter <src/cde/diagnostic_reporter.cpp>`_ gives the
+`shared renderer <src/cde/render.c>`_ a separate source for each file.
+Compiler diagnostics and runtime exit reports use this renderer to select
+terminal styling and give Musubi UTF-8 byte offsets. The first valid label
 becomes primary. If rendering fails, the reporter still writes the code,
 severity, message, and any help. The `import diagnostic unit test
 <../Tests/Diagnostics/Unit/import_test.cpp>`_ checks both label spans,

@@ -636,8 +636,13 @@ C compiler's link command. For the effects of printing and exiting, see
   with the object, array, and error runtimes. A file closes when its Cloth
   object is deleted or the process releases its live objects.
 * Both forms of ``std::exit`` use `Runtime/src/process.c <../../../Runtime/src/process.c>`_.
-  An optional string message is written to standard output before the
-  process exits. See `Ending the process
+  The packaged runtime also includes the
+  `exit diagnostic <../../../Runtime/src/process_diagnostic.c>`_,
+  the `Diagnostics renderer <../../../Diagnostics/src/cde/render.c>`_ and
+  `Musubi <../../../ThirdParty/musubi/src/musubi_impl.c>`_. When compiling
+  those sources directly, add ``-IRuntime/include``, ``-IDiagnostics/include``,
+  ``-IThirdParty/musubi`` and ``-DMU_API=``. An optional string message goes to
+  standard output before the process exits. See `Ending the process
   <../../language/expressions/Builtins.rst#ending-the-process>`_ for the byte
   and newline behavior.
 * Numeric binding constraints, integer division and remainder checks, negative

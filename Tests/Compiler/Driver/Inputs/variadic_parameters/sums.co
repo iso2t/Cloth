@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+pub fn<int> sum(int... numbers) {
+    int total = 0;
+    for (int num <- numbers) total += num;
+    return total;
+}
+
+pub fn<bool> add(int... numbers, int expected) = sum(numbers) == expected;

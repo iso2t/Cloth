@@ -240,6 +240,8 @@ namespace cde {
 		UnsupportedLowering = 4040,
 		CInteropToolchain   = 4041,
 
+		NonzeroExit = 5000,
+
 		INTERNAL  = 9000,
 		InvalidIr = 9001,
 		AbiLayout = 9002,

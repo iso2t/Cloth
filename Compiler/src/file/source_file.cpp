@@ -24,6 +24,16 @@ namespace cloth {
 		return { s_utf8.begin(), s_utf8.end() };
 	}
 
+	std::string_view SourceFile::getLine (std::size_t number) const & noexcept {
+		std::string_view remaining = s_contents;
+		for (std::size_t current = 1; current < number; ++current) {
+			const auto end = remaining.find_first_of("\r\n");
+			if (end == remaining.npos) return {};
+			remaining.remove_prefix(end + (remaining.substr(end).starts_with("\r\n") ? 2 : 1));
+		}
+		return number ? remaining.substr(0, remaining.find_first_of("\r\n")) : std::string_view{};
+	}
+
 	SourceFile::SourceFile (std::filesystem::path path) :
 	    p_path(std::move(path)),
 	    s_name(sourceName(p_path)),

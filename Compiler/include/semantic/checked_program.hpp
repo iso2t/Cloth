@@ -342,10 +342,6 @@ namespace cloth {
 		std::vector<std::size_t>    omittedParameters    = {};
 		// Owns the array literal formed from trailing positional arguments, including an empty collection.
 		std::shared_ptr<const std::vector<CallArgument>> groupedArguments = {};
-
-		[[nodiscard]] const std::vector<CallArgument> &boundArguments (const std::vector<CallArgument> &written) const {
-			return groupedArguments ? *groupedArguments : written;
-		}
 		bool                        fallsThrough         = true;
 		Substitutions               typeArguments        = {};
 		ReceiverFieldPath           receiverFieldPath    = ReceiverFieldPath::None;
@@ -398,6 +394,9 @@ namespace cloth {
 		[[nodiscard]] std::optional<bool> integerTruth () const;
 		[[nodiscard]] ResultKind          resultKind () const;
 		[[nodiscard]] bool                suppliesHeapCell (const Expression &expression) const;
+		[[nodiscard]] const std::vector<CallArgument> &boundArguments (const std::vector<CallArgument> &written) const {
+			return groupedArguments ? *groupedArguments : written;
+		}
 		static ExpressionInfo             never ();
 	};
 

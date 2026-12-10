@@ -4,7 +4,8 @@ Console functions, exit, and primitive methods
 ==============================================
 
 ``println`` writes a line to standard output by default. ``exit`` ends the process.
-This program prints ``1`` and exits with status 7.
+This program prints ``1`` to standard output, highlights the exit call on
+standard error, and exits with status 7.
 
 .. code-block:: text
 
@@ -94,6 +95,11 @@ to call it as ``exit``. The one-argument form evaluates its integer code once, c
 signed 32-bit ``int`` on either target width, and flushes buffered output.
 Calling it inside a helper ends the whole process. Windows exposes the
 32-bit exit status. Unix exposes its low eight bits.
+
+When the converted status is nonzero, the program writes diagnostic
+``C5000`` to standard error. It shows the requested status and highlights
+the ``exit`` token in the source line that ran. Status zero skips the
+diagnostic. Returning an integer from ``main`` also skips it.
 
 In ``std::exit(code, reason)``, both arguments evaluate once in source
 order. The reason is a ``string?``. If either argument returns

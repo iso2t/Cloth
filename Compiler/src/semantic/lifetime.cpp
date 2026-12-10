@@ -242,8 +242,9 @@ namespace cloth::semantic {
 			const DeclarationInfo *signature = contract && contract->argumentContract ? &a_analyzer.declarations.at(contract->argumentContract) : nullptr;
 			const auto             source    = signature && contract->storage ? signature->borrowResultArgument(contract->parameterForArgument) : std::nullopt;
 			FieldOwner             resultOwner;
-			for (std::size_t i = 0; i < call.suppliedArguments.size(); ++i) {
-				const auto &ca_arg = call.suppliedArguments[i];
+			const auto            &arguments = contract ? contract->boundArguments(call.suppliedArguments) : call.suppliedArguments;
+			for (std::size_t i = 0; i < arguments.size(); ++i) {
+				const auto &ca_arg = arguments[i];
 				if (!path.reachable) break;
 				if (formatCheck && bf_facts.textConversions.contains(ca_arg.expression.get()))
 					formatText(*ca_arg.expression, path, *formatCheck);

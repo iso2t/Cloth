@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using sums: add, sum;
+
+fn<int> pick(int a, int b) = 1;
+fn<int> pick(int... values) = 2;
+fn<int> count<T>(T... values) = values::size -> int;
+fn<int> fallback(int?... numbers) {
+    int result = 0;
+    for (int? value <- numbers) result += value ?: 10;
+    return result;
+}
+fn<int> defaults(int... numbers ?: [40, 2]) = sum(numbers);
+fn<int> ordered(int prefix ?: 0, int... numbers) = prefix * 10 + sum(numbers);
+fn<int> middle(int scale, int... numbers, int offset) = scale * sum(numbers) + offset;
+fn<int> pair(int... left, int... right) = sum(left) * 10 + sum(right);
+fn<int> rows(int[2]... pairs) {
+    int total = 0;
+    for (int[2] row <- pairs) total += row[0] + row[1];
+    return total;
+}
+
+fn edit(int... numbers) { numbers[0] = 99; }
+fn<int> next(int& sequence, int digit) {
+    sequence = sequence * 10 + digit;
+    return digit;
+}
+fn<int> early(int& sequence) {
+    return sum(next(sequence, 1), (if (true) { return 7; } else 0), next(sequence, 9));
+}
+
+typedef<class> Counter {
+    pub virtual mt<int> plus(int... extra) = sum(extra);
+}
+
+typedef<class> Batch(pub int... numbers) : Counter {
+    pub override mt<int> plus(int[] extra) = sum(numbers) + sum(extra);
+}
+
+pub fn<int> main() {
+    if (!add([10, 11, 12], 33) || !add([], 0)) return 21;
+    int[] xs = [10, 11, 12];
+    int[3] fixed := [10, 11, 12];
+    if (!add(xs, 33) || !add(expected = 33, numbers = xs) || sum(xs) != 33 || sum(fixed) != 33) return 22;
+    if (sum() != 0 || sum([]) != 0 || sum(7) != 7 || sum(numbers = xs) != 33) return 23;
+    if (pick(1, 2) != 1 || pick(1) != 2 || defaults() != 42 || defaults([]) != 0) return 24;
+    if (middle(2, [3, 4], 1) != 15 || pair([1, 2], 3, 4) != 37 || pair([1]) != 10) return 25;
+    if (count(1, 2, 3) != 3 || count(xs) != 3 || count<int>() != 0 || fallback(null, 7) != 17) return 26;
+    if (rows([1, 2]) != 3 || rows([1, 2], [3, 4]) != 10 || rows([[1, 2], [3, 4]]) != 10) return 27;
+    edit(xs);
+    if (xs[0] != 10) return 28;
+    def callback := sum;
+    if (callback(xs) != 33) return 29;
+    int sequence = 0;
+    if (sum(next(sequence, 1), next(sequence, 2), next(sequence, 3)) != 6 || sequence != 123) return 30;
+    sequence = 0;
+    if (ordered(next(sequence, 1), next(sequence, 2), prefix = next(sequence, 3)) != 33 || sequence != 123) return 33;
+    sequence = 0;
+    if (early(sequence) != 7 || sequence != 1) return 31;
+    Batch batch := Batch::new(1, 2);
+    Counter counter := batch;
+    int result := counter.plus(3, 4);
+    batch::delete;
+    if (result != 10) return 32;
+    return sum(1, 2, 3, 4);
+}

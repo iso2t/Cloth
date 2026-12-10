@@ -10,4 +10,5 @@ runtime-obj-y := arguments.o \
                errors.o \
                integer.o \
                object.o \
-               process.o
+               process.o \
+               process_diagnostic.o

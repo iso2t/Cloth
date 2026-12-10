@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: mkdir -p "%t"
+# RUN: echo 'pub fn add(int... numbers, int expected) {} pub fn sum(int... numbers) {}' > "%t/api.co"
+# DEFINE: %{reject} = %expect_exit 1 %cloth --src "%t/main.co" 2> "%t.err"
+
+# RUN: echo 'using api: add; fn f() = add(10, 11, 12, 33);' > "%t/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=GROUP --input-file "%t.err"
+# RUN: echo 'using api: add; fn f() = add(10, 11, 12, expected = 33);' > "%t/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=GROUP --input-file "%t.err"
+# GROUP: Parameter 'numbers' takes one array argument here
+# GROUP: Group the elements in square brackets
+
+# RUN: echo 'using api: sum; fn f() { int[] xs = [1]; sum(xs, 4); }' > "%t/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=ELEMENT --input-file "%t.err"
+# ELEMENT: Array element requires 'int', got 'int[]'
+# ELEMENT: variadic elements collected here
+
+# RUN: echo 'using api: sum; fn f() = sum(numbers = 7);' > "%t/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=NAMED --input-file "%t.err"
+# NAMED: Expected int[], found int
+
+# RUN: echo 'fn take(int[] numbers) {} fn take(int... numbers) {}' > "%t/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=DUPLICATE --input-file "%t.err"
+# DUPLICATE: Duplicate signature for 'take'
+
+# RUN: echo 'using api: sum; fn f() { def callback := sum; callback(1, 2); }' > "%t/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=INDIRECT --input-file "%t.err"
+# INDIRECT: [C3023]
+
+# RUN: echo 'fn take(int[] values) {} fn f() = take(1, 2);' > "%t/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=ARRAY --input-file "%t.err"
+# ARRAY: [C3023]
+
+# RUN: echo 'fn count<T>(T... values) {} fn f() = count();' > "%t/main.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=GENERIC --input-file "%t.err"
+# GENERIC: Cannot infer type argument 'T'

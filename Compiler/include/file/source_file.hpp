@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -30,6 +31,8 @@ namespace cloth {
 		[[nodiscard]] const std::string &getContents () const & noexcept {
 			return s_contents;
 		}
+
+		[[nodiscard]] std::string_view getLine (std::size_t number) const & noexcept;
 
 		[[nodiscard]] std::string getContents () const && {
 			return s_contents;

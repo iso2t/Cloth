@@ -4,12 +4,15 @@
 # DEFINE: %{api} = %S/Inputs/storage_refs/reference_results_api.co
 # DEFINE: %{provider} = %cloth --kind library --module-name reference_results_api --src "%{api}"
 # DEFINE: %{run} = %expect_exit --empty-stdout --empty-stderr
+# DEFINE: %{default} = %filecheck "%s" --check-prefix=DEFAULT
+# DEFAULT: [C5000] Error:
+# DEFAULT-NEXT: reference_results_api.co:13:46 ]
 # DEFINE: %{error} = %expect_exit --empty-stdout --stderr-line
 # RUN: %{caller} --emit-object "%t.source.o"
 # RUN: %cc "%t.source.o" %runtime -o "%t.source.exe"
 # RUN: %{run} 12 "%t.source.exe"
-# RUN: %{run} 23 "%t.source.exe" default-value
-# RUN: %{run} 23 "%t.source.exe" default-alias
+# RUN: %expect_exit --empty-stdout 23 "%t.source.exe" default-value 2>&1 | %{default}
+# RUN: %expect_exit --empty-stdout 23 "%t.source.exe" default-alias 2>&1 | %{default}
 # RUN: %{error} "Cloth runtime error: binding constraint violated" 1 "%t.source.exe" constraint
 # RUN: %{error} "Cloth runtime error: access to an invalidated array element" 1 "%t.source.exe" array
 # RUN: %{error} "Cloth runtime error: access to a deleted class instance" 1 "%t.source.exe" field
@@ -27,8 +30,8 @@
 # RUN: %{caller} --extern "reference_results_api=%{api}" --emit-object "%t.caller.o"
 # RUN: %cc "%t.caller.o" "%t.api.o" %runtime -o "%t.native.exe"
 # RUN: %{run} 12 "%t.native.exe"
-# RUN: %{run} 23 "%t.native.exe" default-value
-# RUN: %{run} 23 "%t.native.exe" default-alias
+# RUN: %expect_exit --empty-stdout 23 "%t.native.exe" default-value 2>&1 | %{default}
+# RUN: %expect_exit --empty-stdout 23 "%t.native.exe" default-alias 2>&1 | %{default}
 # RUN: %{error} "Cloth runtime error: binding constraint violated" 1 "%t.native.exe" constraint
 # RUN: %{error} "Cloth runtime error: access to an invalidated array element" 1 "%t.native.exe" array
 # RUN: %{error} "Cloth runtime error: access to a deleted class instance" 1 "%t.native.exe" field

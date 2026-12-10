@@ -116,11 +116,12 @@ namespace cloth::semantic {
 		return result;
 	}
 
-	ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, const std::vector<CallArgument> &arguments,
+	ExpressionInfo BodyChecker::bindCall (const Token &name, const TokenSpan &span, const std::vector<CallArgument> &written,
 	                                      const std::vector<Candidate> &group, const TypeArgumentList *typeArguments, const ResultTypes *knownArguments,
 	                                      const ReceiverProofs &proofs, const ResultTypes *expected) {
-		CallSelection    selection = selectCall(name, span, arguments, group, typeArguments, knownArguments, expected);
+		CallSelection    selection = selectCall(name, span, written, group, typeArguments, knownArguments, expected);
 		CallMatch       &best      = selection.match;
+		const auto      &arguments = best.groupedArguments ? *best.groupedArguments : written;
 		const Candidate &candidate = *best.candidate;
 		const Symbol    &contract  = *candidate.symbol;
 		const Symbol    &target    = best.target();
@@ -151,11 +152,12 @@ namespace cloth::semantic {
 		}
 		if (!knownArguments || best.rank == CallRank::Contextual) {
 			// Only the selected contract commits facts. Replay written arguments in source order.
-			if (!record && !we_capture && best.rank != CallRank::Contextual) {
+			if (!record && !we_capture && best.rank != CallRank::Contextual && !best.groupedArguments) {
 				fs_flow     = std::move(selection.naturalFlow);
 				b_continues = selection.naturalContinues;
 			} else {
-				b_continues = checkArguments(arguments, best, selection.probes, best.rank == CallRank::Contextual, borrows.empty() ? nullptr : &borrows);
+				b_continues = checkArguments(arguments, best, selection.probes, best.rank == CallRank::Contextual || best.groupedArguments,
+				                             borrows.empty() ? nullptr : &borrows);
 			}
 		}
 		if (b_continues) requireReceiverProofs(proofs);
@@ -234,6 +236,7 @@ namespace cloth::semantic {
 			     .resultUsesTypeDefault = best.resultUsesDefault,
 			     .parameterForArgument  = std::move(best.placement.destinations),
 			     .omittedParameters     = std::move(best.placement.omitted),
+			     .groupedArguments      = std::move(best.groupedArguments),
 			     .fallsThrough          = b_continues && !exitsProcess(analyzer.declarations.at(&target).intrinsic),
 			     .typeArguments         = std::move(best.substitutions),
 			     .instance              = gi_target,
@@ -310,7 +313,7 @@ namespace cloth::semantic {
 				const auto        source   = std::ranges::find(info.parameterForArgument, index);
 				const Expression *argument = source == info.parameterForArgument.end() ?
 				                                 nullptr :
-				                                 call->suppliedArguments.at(source - info.parameterForArgument.begin()).expression.get();
+				                                 info.boundArguments(call->suppliedArguments).at(source - info.parameterForArgument.begin()).expression.get();
 				if (argument) {
 					const auto &actual = facts.expressions.at(argument);
 					if (!actual.fallsThrough || actual.suppliesHeapCell(*argument)) continue;

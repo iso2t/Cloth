@@ -63,8 +63,10 @@
 # RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.exe" immutable
 # RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.exe" assign
 # RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.exe" nan
-# RUN: %expect_exit --empty-stdout --empty-stderr 23 "%t.exe" stop-init
-# RUN: %expect_exit --empty-stdout --empty-stderr 24 "%t.exe" stop-write
+# RUN: %expect_exit --empty-stdout 23 "%t.exe" stop-init 2>&1 | %filecheck "%s" --check-prefix=STOP -DSITE=29:50
+# RUN: %expect_exit --empty-stdout 24 "%t.exe" stop-write 2>&1 | %filecheck "%s" --check-prefix=STOP -DSITE=32:18
+# STOP: [C5000] Error:
+# STOP-NEXT: binding-constraints.co:[[SITE]] ]
 
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/binding-constraint-writes.co" --emit-object "%t.writes.o"
 # RUN: %cc "%t.writes.o" %runtime -o "%t.writes.exe"

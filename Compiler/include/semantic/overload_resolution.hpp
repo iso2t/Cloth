@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -20,7 +21,9 @@ namespace cloth::semantic {
 
 	struct ArgumentPlacement {
 		struct Collection {
-			std::size_t first, count, parameter;
+			std::size_t first;
+			std::size_t count;
+			std::size_t parameter;
 		};
 		std::vector<std::size_t> destinations;
 		std::vector<std::size_t> omitted;

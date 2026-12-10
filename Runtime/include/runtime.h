@@ -38,5 +38,8 @@ CLOTH_RT_API(void, clothRtDivmodWords, divmod_words, uint32_t *dividend, uint32_
 CLOTH_RT_API(struct CLOTH_C_NAME(text) *, clothRtProcessArguments, process_arguments, int argc, char **argv, size_t *count);
 CLOTH_RT_API(void, clothRtReleaseArguments, release_arguments, struct CLOTH_C_NAME(text) * arguments, size_t count);
 
+CLOTH_RT_API(void, clothRtReportExit, report_exit, int32_t status, const unsigned char *report, size_t length);
+CLOTH_RT_API(void, clothRtReportExitAt, report_exit_at, int32_t status, const char *code, const char *file, const char *text, size_t length, size_t line,
+             size_t start, size_t end);
 CLOTH_RT_API(_Noreturn void, clothRtExit, exit, int32_t status);
 CLOTH_RT_API(_Noreturn void, clothRtExitMessage, exit_message, int32_t status, const unsigned char *data, size_t length);

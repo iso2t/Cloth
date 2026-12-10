@@ -20,7 +20,7 @@ $(error Target width overrides for the packaged runtime require an x86 toolchain
 endif
 
 runtime_dir := $(BUILD_DIR)/obj/runtime-lib/$(runtime_triple)
-runtime_members := $(addprefix $(runtime_dir)/,$(runtime-obj-y)) $(runtime_dir)/utf8proc.o
+runtime_members := $(addprefix $(runtime_dir)/,$(runtime-obj-y) render.o musubi_impl.o utf8proc.o)
 runtime_archive := $(BUILD_DIR)/lib/cloth/$(runtime_triple)/libcloth_runtime.a
 
 # Read the driver's target after it has been built. A second make tracks the
@@ -59,9 +59,19 @@ else
 endif
 	$(RUNTIME_AR) rcs "$@" $(runtime_members)
 
+$(runtime_dir)/process_diagnostic.o: private override CPPFLAGS += $(cde_cppflags)
+
 $(runtime_dir)/%.o: Runtime/src/%.c Runtime/Kbuild Runtime/Makefile
 	@$(make_dir)
 	$(RUNTIME_CC) $(runtime_cflags) -std=c11 -IRuntime/include -IThirdParty/utf8proc -DUTF8PROC_STATIC $(CPPFLAGS) $(CFLAGS) -MMD -MP -c "$<" -o "$@"
+
+$(runtime_dir)/render.o: Diagnostics/src/cde/render.c Diagnostics/Kbuild Runtime/Makefile
+	@$(make_dir)
+	$(RUNTIME_CC) $(runtime_cflags) -std=c11 $(cde_cppflags) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c "$<" -o "$@"
+
+$(runtime_dir)/musubi_impl.o: ThirdParty/musubi/src/musubi_impl.c Runtime/Makefile
+	@$(make_dir)
+	$(RUNTIME_CC) $(runtime_cflags) -std=c11 -DMU_API= $(CPPFLAGS) $(CFLAGS) -MMD -MP -c "$<" -o "$@"
 
 $(runtime_dir)/utf8proc.o: ThirdParty/utf8proc/utf8proc.c Runtime/Makefile
 	@$(make_dir)

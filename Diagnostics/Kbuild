@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+cde_cppflags := -IDiagnostics/include -IThirdParty/musubi -DMU_API=
+
 diagnostics-obj-y := cde/cloth_diagnostic.o \
                      cde/declaration_errors.o \
                      cde/diagnostic_code.o \
                      cde/diagnostic_reporter.o \
                      cde/generic_errors.o \
                      cde/import_errors.o \
+                     cde/render.o \
                      cde/syntax_errors.o \
                      cde/syntax_exception.o

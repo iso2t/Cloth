@@ -6,10 +6,13 @@
 #include <backend/function_abi.hpp>
 #include <backend/lowering/function_lowering.hpp>
 #include <backend/runtime.hpp>
+#include <backend/string_value.hpp>
 #include <backend/value_types.hpp>
 
 #include <algorithm>
+#include <cloth/abi.h>
 #include <cstddef>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -18,6 +21,7 @@
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
 #include <diagnostics.hpp>
+#include <file/source_file.hpp>
 #include <llvm-c/Core.h>
 #include <llvm-c/Types.h>
 #include <semantic/checked_program.hpp>
@@ -30,6 +34,19 @@ namespace backend::detail {
 
 		using Code = cde::DiagnosticCode;
 
+		void reportExit (LLVMBuilderRef builder, LLVMModuleRef module, LLVMValueRef status, const cloth::TokenSpan &site) {
+			if (LLVMIsAConstantInt(status) && LLVMIsNull(status)) return;
+			// Embed the source excerpt so the runtime can render it for its own terminal.
+			const auto path  = site.source ? cloth::pathUtf8(site.source->getPath()) : "";
+			const auto line  = site.source ? site.source->getLine(site.startLine) : std::string_view{};
+			const auto bytes = string_value::bytes(builder, string_value::constant(module, line));
+			const auto word  = LLVMTypeOf(bytes.length);
+			const auto code  = LLVMBuildGlobalStringPtr(builder, cde::toString(Code::NonzeroExit).c_str(), "cloth.exit.code");
+			const auto file  = LLVMBuildGlobalStringPtr(builder, path.c_str(), "cloth.exit.file");
+			callRuntime(builder, module, CLOTH_RT_SYMBOL(report_exit_at), LLVMVoidTypeInContext(LLVMGetModuleContext(module)),
+			            { status, code, file, bytes.data, bytes.length, LLVMConstInt(word, site.startLine, false), LLVMConstInt(word, site.startCol - 1, false),
+			              LLVMConstInt(word, site.endCol - 1, false) });
+		}
 	}
 
 	LLVMValueRef FunctionLowering::packStructReceiver (LLVMValueRef address, const ObjectAccess &owner) const {
@@ -150,7 +167,7 @@ namespace backend::detail {
 		}
 		// Validate the callee's ABI before its arguments when evaluation can reach the call.
 		bool heapArguments = false, reachesCall = true;
-		for (const auto &arg : call.suppliedArguments) {
+		for (const auto &arg : ei_call.boundArguments(call.suppliedArguments)) {
 			const auto &info = bf_body.expressions.at(arg.expression.get());
 			heapArguments |= info.suppliesHeapCell(*arg.expression);
 			reachesCall &= info.fallsThrough;
@@ -161,6 +178,10 @@ namespace backend::detail {
 		if (!reachesCall) return nullptr;
 		const auto &signature = mf_functions.signature(*sym_callee, ei_call.instance);
 		if (!fn_callee) return afterTerminatingDefault(signature.returns, takeHeapResult);
+		if (cloth::exitsProcess(signature.intrinsic)) {
+			const auto status = sl_scalars.convert(v_arguments[0], signature.parameters[0], cloth::ResolvedType(cloth::KInteger));
+			reportExit(ir_builder, mf_functions.module, status, call.name.getSpan());
+		}
 		const LLVMValueRef ir_result =
 		    LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(fn_callee), fn_callee, v_arguments.data(), static_cast<unsigned>(v_arguments.size()), "");
 		if (!ei_call.fallsThrough) {
@@ -205,8 +226,9 @@ namespace backend::detail {
 		return snapshot(type, value);
 	}
 
-	std::vector<LLVMValueRef> FunctionLowering::lowerArguments (const std::vector<cloth::CallArgument> &supplied, const cloth::ExpressionInfo &info,
+	std::vector<LLVMValueRef> FunctionLowering::lowerArguments (const std::vector<cloth::CallArgument> &written, const cloth::ExpressionInfo &info,
 	                                                            LLVMValueRef self, bool heapArguments) {
+		const auto                   &supplied  = info.boundArguments(written);
 		const cloth::Symbol          &contract  = *(info.argumentContract ? info.argumentContract : info.symbol);
 		const cloth::DeclarationInfo &signature = mf_functions.signature(contract, info.contractInstance);
 		std::vector<LLVMValueRef>     v_arguments(signature.parameters.size());

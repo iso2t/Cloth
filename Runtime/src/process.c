@@ -4,6 +4,7 @@
 // See Documentation/language/expressions/Builtins.rst
 
 #include <runtime.h>
+#include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,13 @@
 #	include <fcntl.h>
 #	include <io.h>
 #endif
+
+// Compatibility with objects that carry an already rendered exit diagnostic.
+void clothRtReportExit (int32_t status, const unsigned char *report, size_t length) {
+	if (status == 0) return;
+	fwrite(report, 1, length, stderr);
+	fprintf(stderr, "Requested exit status: %" PRId32 "\n", status);
+}
 
 _Noreturn void clothRtExit (int32_t status) {
 	exit(status);

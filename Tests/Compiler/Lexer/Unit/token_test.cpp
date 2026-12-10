@@ -259,6 +259,15 @@ namespace cloth {
 			expectToken(v_tokens[2], TokenType::Identifier, "private", 16, 23);
 		}
 
+		TEST (LexerOperators, DistinguishesEllipsisFromRangesAndMemberAccess) {
+			const auto tokens = Lexer("int... xs; a.b 1..2 1..=2").scanTokens();
+			expectToken(tokens.at(1), TokenType::Operator, "...", 4, 7);
+			EXPECT_EQ(tokens.at(1).getOperator(), OEllipsis);
+			EXPECT_EQ(tokens.at(5).getOperator(), ODot);
+			EXPECT_EQ(tokens.at(8).getOperator(), ORange);
+			EXPECT_EQ(tokens.at(11).getOperator(), ORangeInclusive);
+		}
+
 		TEST (LexerOperators, ResolvesBothScannedAndSynthesizedOperators) {
 			Lexer                    l_lexer("+");
 			const std::vector<Token> v_tokens = l_lexer.scanTokens();

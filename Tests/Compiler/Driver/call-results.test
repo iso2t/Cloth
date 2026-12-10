@@ -12,7 +12,7 @@
 # RUN: echo "pub fn<int> main() = stop(d = mark(1));" >> "%t.co"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit object -o "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
-# RUN: %expect_exit --stdout-line 1 --stdout-line 2 --empty-stderr 7 "%t.exe"
+# RUN: %expect_exit --stdout-line 1 --stdout-line 2 7 "%t.exe" 2>&1 | %filecheck "%s" -DSITE=.co:2:41
 
 # The first operand of a result list runs even if the next one exits.
 # RUN: echo "using std::console; using std::system; using namespace std; fn<int> mark(int n) { println(n); return n; }" > "%t.co"
@@ -20,7 +20,7 @@
 # RUN: echo "pub fn<int> main() { stop(); return 42; }" >> "%t.co"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit object -o "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
-# RUN: %expect_exit --stdout-line 4 --empty-stderr 7 "%t.exe"
+# RUN: %expect_exit --stdout-line 4 7 "%t.exe" 2>&1 | %filecheck "%s" -DSITE=.co:2:35
 
 # A terminating supplied argument skips remaining explicit arguments and every default.
 # RUN: echo "using std::console; using std::system; using namespace std; fn<int> mark(int n) { println(n); return n; }" > "%t.co"
@@ -28,4 +28,6 @@
 # RUN: echo "pub fn<int> main() = pick(c = mark(1), a = exit(7), b = mark(3));" >> "%t.co"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit object -o "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
-# RUN: %expect_exit --stdout-line 1 --empty-stderr 7 "%t.exe"
+# RUN: %expect_exit --stdout-line 1 7 "%t.exe" 2>&1 | %filecheck "%s" -DSITE=.co:3:44
+# CHECK: [C5000] Error: std::exit called with status 7
+# CHECK-NEXT: [[SITE]] ]

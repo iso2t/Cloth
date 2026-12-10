@@ -256,6 +256,8 @@ namespace cloth {
 
 			// A nullable type followed by provider access begins with the same bytes as the fallback operator.
 			if (op == OElvis && s_remaining.substr(toString(OQuestion).size()).starts_with(toString(OColonColon))) continue;
+			// In T?... the question mark belongs to the element type.
+			if (op == OSafeDot && s_remaining.substr(toString(OQuestion).size()).starts_with(toString(OEllipsis))) continue;
 			if (op == OUnderscore && identifierPartLength(s_remaining, spelling.size()) != 0) {
 				continue;
 			}
