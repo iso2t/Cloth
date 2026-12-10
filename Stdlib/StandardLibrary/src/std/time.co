@@ -2,10 +2,17 @@ using std::math;
 
 namespace std {
 
-    pub fn<int<64>> now () = interop<C> {
-        #include<time.h>
-        return time(NULL);
-    };
+    pub typedef<enum> Day (pub { int index, string name }) {
+        pub {
+            SUNDAY      (0,"Sunday"),
+            MONDAY      (1, "Monday"),
+            TUESDAY     (2, "Tuesday"),
+            WEDNESDAY   (3, "Wednesday"),
+            THURSDAY    (4, "Thursday"),
+            FRIDAY      (5, "Friday"),
+            SATURDAY    (6, "Saturday");
+        }
+    }
 
     pub typedef<struct> DateTime {
         pub {
@@ -18,11 +25,25 @@ namespace std {
             unsigned int<3> weekday;
         }
 
-
         pub operator ::str() = #"{year}-{month}-{day} {hour}:{minute}:{second}";
     }
 
-    pub fn<DateTime> fromUnix(int<64> offset) {
+    pub fn<int<64>> now () = interop<C> {
+        #include<time.h>
+        return time(NULL);
+    };
+
+    pub fn<Day> getDay (int day) {
+        if (day <= 0) return Day.SUNDAY;
+        if (day == 1) return Day.MONDAY;
+        if (day == 2) return Day.TUESDAY;
+        if (day == 3) return Day.WEDNESDAY;
+        if (day == 4) return Day.THURSDAY;
+        if (day == 5) return Day.FRIDAY;
+        return Day.SATURDAY;
+    }
+
+    pub fn<DateTime> fromUnix (int<64> offset) {
         int<64> ts = now() + offset;
 
         int<64> days = std::floorDiv(ts, 86_400);
