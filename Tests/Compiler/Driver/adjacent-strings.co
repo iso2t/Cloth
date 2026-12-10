@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth --kind executable --stdlib %stdlib --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --stdout-line "Hello Ada! It is currently Thursday, 12:34." --empty-stderr 0 "%t.exe"
+
+using std::console;
+
+const string LABEL = "literal " """{text}""";
+
+fn<string> time(int hour, int minute) = #"{hour}"
+                                        ":{minute}";
+
+pub fn<int> main() {
+    string input := "Ada";
+    string day := "Thursday";
+    std::println(#"Hello {input}! It is currently {day}, "
+                 "{time(12, 34)}.");
+    if (LABEL != "literal {text}" || "f" "oo"::size != 3) return 1;
+    if (#"{{" /* join */ "{input}" "}}" != "{Ada}") return 2;
+    if ("{literal}" #"/{input}" != "{literal}/Ada") return 3;
+    if (#"{input}" + "{literal}" != "Ada{literal}") return 4;
+    if (#"{input}" "{time(1, 2) + "!"}" != "Ada1:2!") return 5;
+    return 0;
+}

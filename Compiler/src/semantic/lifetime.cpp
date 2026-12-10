@@ -658,6 +658,8 @@ namespace cloth::semantic {
 				for (const ExpressionPtr &ep_value : sl_value->fields) expression(*ep_value, path);
 			} else if (const auto *is_text = dynamic_cast<const InterpolatedString *>(&node)) {
 				for (const ExpressionPtr &ep_value : is_text->parts) formatText(*ep_value, path, rc_checks.atAccess);
+			} else if (const auto *text = dynamic_cast<const ConsoleTextArgument *>(&node)) {
+				formatText(*text->operand, path, rc_checks.atAccess);
 			}
 			if (b_emit) {
 				ReceiverChecks &rc_out = ei_info.receiverChecks;

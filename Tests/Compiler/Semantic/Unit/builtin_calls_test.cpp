@@ -243,8 +243,8 @@ fn<string?> silent() = input(null);
 				{ "fn f() { input++; }", Code::ExpectedBinding, "Expected a writable binding", "input" },
 				{ "fn f() { print(); }", Code::CallArity, "No overload of 'print' takes 0 arguments", "print" },
 				{ "fn f() { eprint(); }", Code::CallArity, "No overload of 'eprint' takes 0 arguments", "eprint" },
-				{ "fn f() { println(1, 2, 3); }", Code::CallArity, "No overload of 'println' takes 3 arguments", "println" },
-				{ "fn f() { eprintln(1, 2); }", Code::CallArity, "No overload of 'eprintln' takes 2 arguments", "eprintln" },
+				{ "fn f() { input(1, 2); }", Code::CallArity, "No overload of 'input' takes 2 arguments", "input" },
+				{ "typedef<struct> S {} fn f(S item) { eprintln(1, item); }", Code::InvalidBuiltinArgument, "'eprintln' requires a printable value, got S", "item" },
 				{ "fn f() { input(prompt = 1); }", Code::InvalidArgumentBinding, "'input' takes positional arguments", "prompt" },
 				{ "fn f() { print(1, stream = ConsoleStream.Stderr); }", Code::InvalidArgumentBinding, "'print' takes positional arguments", "stream" },
 				{ "fn f() { print(1, missing); }", Code::UnknownName, "Unknown name 'missing'", "missing" },
@@ -343,8 +343,7 @@ fn<char?> at(string? s) = s?.charAt(1);
 			expectPrimitiveError("fn f() { true.toInt<int>(missing); }", Code::UnknownName);
 			expectConsoleError("fn f() { print(println()); }", Code::VoidValue);
 			expectConsoleError("fn f() { print(4294967296); }", Code::IntegerRange);
-			expectConsoleError("fn f() { println(1, 2); }", Code::NoMatchingCall);
-			expectConsoleError("fn f() { print(1, null); }", Code::NoMatchingCall);
+			EXPECT_NO_THROW(checkConsoleSource("fn f() { println(1, 2, 3); print(1, null); }"));
 			expectConsoleError("typedef<struct> S {}\nfn f(S[] s) { print(s); }", Code::InvalidBuiltinArgument);
 			expectPrimitiveError("using std::system; fn f() { std::exit(true); }", Code::NoMatchingCall);
 			EXPECT_NO_THROW(checkPrimitiveSource("using std::system; fn f() { std::exit(1, null); }"));

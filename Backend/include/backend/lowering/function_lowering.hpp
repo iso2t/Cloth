@@ -14,6 +14,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -208,7 +209,8 @@ namespace backend::detail {
 
 		static bool  isBuiltinOperation (const cloth::ExpressionInfo &info);
 		LLVMValueRef formatExpression (const cloth::Expression &expression, const cloth::ProviderSelection &format);
-		LLVMValueRef formatValue (const cloth::ResolvedType &type, LLVMValueRef value, const cloth::ProviderSelection &format, const cloth::Expression &at);
+		LLVMValueRef formatValue (const cloth::ResolvedType &type, LLVMValueRef value, const cloth::ProviderSelection &format, const cloth::Expression &at,
+		                          std::string_view nullText = cloth::toString(cloth::KNull));
 		LLVMValueRef lowerProvider (const cloth::ProviderAccessExpression &expr, const cloth::ExpressionInfo &info, const cloth::ProviderSelection &provider);
 		LLVMValueRef lowerExpression (const cloth::Expression &expression);
 		LLVMValueRef readEnumField (const cloth::Symbol &field, LLVMValueRef tag, const cloth::ResolvedType &view, const cloth::TokenSpan &use) const;

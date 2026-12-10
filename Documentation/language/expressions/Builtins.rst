@@ -35,13 +35,17 @@ The console functions take positional arguments.
 
 ``print(value)`` writes the value's text. ``println(value)`` also writes a
 newline. Both use the same ``::str`` formatter as string interpolation.
-For a null argument, ``print`` writes an empty string and ``println`` writes
-just the newline. Struct arguments follow Cloth's usual value semantics.
+Pass several printable values separated by commas to write their text in
+order. The values can have different types. For example,
+``println("count=", 3, '!')`` writes ``count=3!`` followed by one newline.
+Include any spaces or separators in the arguments. A null value contributes
+empty text. An array counts as one printable value and retains its brackets.
+Struct arguments follow Cloth's usual value semantics.
 A formatter that updates a struct field changes the copy passed to the
 console function.
 
-``print(value, stream)`` and ``println(value, stream)`` take a
-``ConsoleStream`` as their second argument. Omit it to use
+``print`` and ``println`` accept a final ``ConsoleStream`` after the values,
+as in ``println("warning ", 3, ConsoleStream.Stderr)``. Omit it to use
 ``ConsoleStream.Stdout``. Pass ``ConsoleStream.Stderr`` to write to standard
 error for that call. To write just a newline to either stream, use
 ``println(stream)``.
@@ -61,8 +65,8 @@ error for that call. To write just a newline to either stream, use
        return 0;
    }
 
-``eprint(value)`` and ``eprintln(value)`` call ``print`` and ``println`` with
-``ConsoleStream.Stderr``. Likewise, ``eprintln()`` calls
+``eprint`` and ``eprintln`` accept the same printable values and write to
+standard error. Likewise, ``eprintln()`` calls
 ``println(ConsoleStream.Stderr)``. This program writes one ``warning`` line
 to standard error and exits with status 0.
 

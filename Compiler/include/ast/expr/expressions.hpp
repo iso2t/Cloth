@@ -303,6 +303,18 @@ namespace cloth {
 		}
 	};
 
+	// A printable argument collected into the standard console's variadic string array.
+	struct ConsoleTextArgument : Expression {
+		Token         function;
+		ExpressionPtr operand;
+
+		ConsoleTextArgument (const Token &function, ExpressionPtr operand);
+
+		[[nodiscard]] TokenSpan getSpan () const override {
+			return operand->getSpan();
+		}
+	};
+
 	struct InterpolatedString : Expression {
 		// Even positions are literal text segments (possibly empty). Odd positions are expressions in braces.
 		std::vector<ExpressionPtr> parts;

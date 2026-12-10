@@ -36,10 +36,13 @@ namespace cloth::semantic {
 		}
 		const auto *typeParams = typeParameters(symbol);
 		if (values.empty()) return !typeParams && !printValue;
-		if (!typeParams || typeParams->parameters.size() != 1 || values.size() != 1) return false;
+		if (values.size() != 1 || callable(symbol)->parameters.front().isOptional()) return false;
 		const auto &parameter = values.front();
-		return parameter.nullable() && parameter.suffixes.size() == 1 && parameter.parameter == &typeParams->parameters.front() &&
-		       !callable(symbol)->parameters.front().isOptional();
+		if (!typeParams)
+			return name != "input" && callable(symbol)->parameters.front().type.ellipsis() && parameter.array() &&
+			       parameter.element() == ResolvedType(KString);
+		return typeParams->parameters.size() == 1 && parameter.nullable() && parameter.suffixes.size() == 1 &&
+		       parameter.parameter == &typeParams->parameters.front();
 	}
 
 	void BodyChecker::checkConsoleText (const Token &name, const Expression &argument, const ResolvedType &type) {

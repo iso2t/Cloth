@@ -24,6 +24,7 @@ namespace cloth::semantic {
 			std::size_t first;
 			std::size_t count;
 			std::size_t parameter;
+			bool        formatConsoleText = false;
 		};
 		std::vector<std::size_t> destinations;
 		std::vector<std::size_t> omitted;

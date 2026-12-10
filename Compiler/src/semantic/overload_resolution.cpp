@@ -248,7 +248,10 @@ namespace cloth::semantic {
 		void groupCall (CallMatch &match, const std::vector<CallArgument> &written, ResolvedType arrayType, const TokenSpan &callSpan) {
 			const auto                &tail = *match.placement.collection;
 			std::vector<ExpressionPtr> elements;
-			for (std::size_t i = tail.first; i < tail.first + tail.count; ++i) elements.push_back(written[i].expression);
+			for (std::size_t i = tail.first; i < tail.first + tail.count; ++i) {
+				const auto &value = written[i].expression;
+				elements.push_back(tail.formatConsoleText ? std::make_shared<ConsoleTextArgument>(match.candidate->symbol->name, value) : value);
+			}
 			const auto   span = elements.empty() ? callSpan : TokenSpan::spanThrough(elements.front()->getSpan(), elements.back()->getSpan());
 			CallArgument array{ .expression = std::make_shared<ArrayLiteral>(std::move(elements), span) };
 			match.groupedArguments       = std::make_shared<const std::vector<CallArgument>>(groupTail(written, tail, std::move(array)));
@@ -282,8 +285,9 @@ namespace cloth::semantic {
 			       std::ranges::any_of(type.arguments(), [&] (const ResolvedType &argument) { return mentionsParameter(argument, parameter); });
 		}
 
-		std::vector<PlacedCandidate> bindCandidates (const Token &name, const TokenSpan &span, const std::vector<CallArgument> &arguments,
-		                                             const std::vector<Candidate> &group, const bool named, const TypeArgumentList *written, bool allowCollection) {
+		std::vector<PlacedCandidate> bindCandidates (const Analyzer &analyzer, const Token &name, const TokenSpan &span, const std::vector<CallArgument> &arguments,
+		                                             const std::vector<Candidate> &group, const bool named, const TypeArgumentList *written,
+		                                             bool allowCollection) {
 			std::vector<PlacedCandidate>  v_placed;
 			std::optional<BindingProblem> opt_firstProblem;
 			bool                          b_optional = false;
@@ -293,6 +297,20 @@ namespace cloth::semantic {
 				b_generic |= tpl_parameters != nullptr;
 				if (written && !acceptsTypeArgumentCount(tpl_parameters, written->arguments.size())) continue;
 				const auto &parameters = callable(*c_candidate.symbol)->parameters;
+				if (!parameters.empty() && parameters.front().type.ellipsis() && analyzer.consoleOverload(*c_candidate.symbol)) {
+					// Direct scalar overloads take priority, including for a single array. Reserve the last argument for a stream if declared.
+					const bool withStream = parameters.size() == 2;
+					if (allowCollection && !named && (!withStream || !arguments.empty())) {
+						const std::size_t count = withStream ? arguments.size() - 1 : arguments.size();
+						const ArgumentPlacement::Collection parts{ .first = 0, .count = count, .parameter = 0, .formatConsoleText = true };
+						ArgumentPlacement placement{ .destinations = std::vector<std::size_t>(arguments.size()), .omitted = {}, .collection = parts };
+						if (withStream) placement.destinations.back() = 1;
+						v_placed.push_back({ .candidate = &c_candidate, .placement = std::move(placement), .parameters = nullptr });
+					} else if (!opt_firstProblem) {
+						opt_firstProblem = { .span = span, .message = "Expected positional console arguments", .declaration = &c_candidate.symbol->name };
+					}
+					continue;
+				}
 				PlacementResult pr_result = placeArguments(arguments, *c_candidate.symbol, span, false);
 				if (auto *ap_placement = std::get_if<ArgumentPlacement>(&pr_result)) {
 					v_placed.push_back({ .candidate = &c_candidate, .placement = std::move(*ap_placement), .parameters = tpl_parameters });
@@ -458,7 +476,8 @@ namespace cloth::semantic {
 	                                       const ResultTypes *expected) const {
 		const std::string &spelling = name.getLexeme();
 		if (group.empty()) unknownName(name);
-		std::vector<PlacedCandidate> v_placed = bindCandidates(name, span, arguments, group, validateArgumentLabels(arguments), typeArguments, !knownArguments);
+		std::vector<PlacedCandidate> v_placed =
+		    bindCandidates(analyzer, name, span, arguments, group, validateArgumentLabels(arguments), typeArguments, !knownArguments);
 		const bool                   hasGeneric = std::ranges::any_of(v_placed, &PlacedCandidate::parameters);
 		const bool                   consoleOnly =
 		    std::ranges::all_of(v_placed, [&] (const PlacedCandidate &placed) { return analyzer.consoleOverload(*placed.candidate->symbol); });
@@ -485,10 +504,9 @@ namespace cloth::semantic {
 			} else {
 				BodyChecker bc_operand   = bc_input;
 				bc_operand.heapDestination = arg.expression.get();
-				const bool  consoleValue = consoleOnly && v_probes.empty();
 				try {
-					ap_probe.result              = consoleValue ? bc_operand.scalarInfo(*arg.expression) :
-					                                              bc_operand.expression(*arg.expression, nullptr, false, {}, nullptr, /*allowPointer=*/true);
+					ap_probe.result              = consoleOnly ? bc_operand.scalarInfo(*arg.expression) :
+					                                             bc_operand.expression(*arg.expression, nullptr, false, {}, nullptr, /*allowPointer=*/true);
 					const ResultKind rk_argument = ap_probe.result->resultKind();
 					if (rk_argument == ResultKind::Empty)
 						fail(Code::NoMatchingCall, span, "No overload of '" + spelling + "' accepts an argument that produces no value",
@@ -499,7 +517,7 @@ namespace cloth::semantic {
 					b_naturalContinues &= ap_probe.result->fallsThrough;
 				} catch (const cde::ClothDiagnostic &error) {
 					// An inferred console argument has no destination to supply a width or an array element type.
-					if (consoleValue && (!typeArguments || error.getCode() == Code::VoidValue)) throw;
+					if (consoleOnly && (!typeArguments || error.getCode() == Code::VoidValue)) throw;
 					if (!contextualFailure(error)) throw;
 					if (hasGeneric) {
 						BodyChecker bc_default = bc_input;
@@ -549,7 +567,11 @@ namespace cloth::semantic {
 		const auto it_firstPacked  = std::stable_partition(v_placed.begin(), v_placed.end(), [] (const PlacedCandidate &p) { return !p.placement.collection; });
 		const auto concrete        = [] (const PlacedCandidate &p) { return !p.parameters; };
 		const auto it_firstGeneric = std::stable_partition(v_placed.begin(), it_firstPacked, concrete);
-		const auto it_packedGeneric = std::stable_partition(it_firstPacked, v_placed.end(), concrete);
+		// Try ordinary typed collections before converting arbitrary printable values to text.
+		const auto it_consoleParts  = std::stable_partition(it_firstPacked, v_placed.end(), [] (const PlacedCandidate &p) {
+			return !p.placement.collection->formatConsoleText;
+		});
+		const auto it_packedGeneric = std::stable_partition(it_firstPacked, it_consoleParts, concrete);
 		std::vector<CallMatch>      matches, v_booleanConversions;
 		std::optional<std::size_t>  rejectedReference;
 		bool                        rejectedHeapOwner      = false;
@@ -596,7 +618,7 @@ namespace cloth::semantic {
             v_contextual.clear();
 		};
 		for (auto it_placed = v_placed.begin(); it_placed != v_placed.end(); ++it_placed) {
-			if (it_placed == it_firstPacked && it_placed != v_placed.begin()) {
+			if ((it_placed == it_firstPacked || it_placed == it_consoleParts) && it_placed != v_placed.begin()) {
 				tryContextual();
 				if (!matches.empty() || !v_booleanConversions.empty() || inaccessible || sym_privateConversion) break;
 			}
@@ -637,7 +659,10 @@ namespace cloth::semantic {
 				             .substitutions     = {},
 				             .consumedOwner     = heapOwner ? heapOwner->name : nullptr,
 				             .resultUsesDefault = resultUsesDefault };
-			bool      eligible = true;
+			const bool consoleParts = match.placement.collection && match.placement.collection->formatConsoleText;
+			// Prefer a matching stream overload to formatting the stream enum as the last value.
+			if (consoleParts && info.parameters.size() == 1) match.rank = CallRank::Assignable;
+			bool eligible = true;
 			for (std::size_t i = 0; i < arguments.size(); ++i) {
 				ResolvedType parameter = analyzer.substitute(match.placement.argumentType(info.parameters, i), substitutions);
 				if (candidate.numericLiteralContext && analyzer.program.isNumber(parameter) &&
@@ -658,6 +683,7 @@ namespace cloth::semantic {
 					eligible         = false;
 					break;
 				}
+				if (consoleParts && element) continue;
 				if (parameter.reference()) {
 					const ParameterDeclaration &declaration = match.parameterForArgument(i);
 					if (opt_result && opt_result->referenceStorage(parameter.element(), declaration.isMutable())) continue;

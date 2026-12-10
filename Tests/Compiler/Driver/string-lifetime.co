@@ -38,6 +38,10 @@ fn<bool> capturedText(string word) {
     text = #"{word}!";
     string joined = #"{text}{if (true) { text = word; 1; } else 0}";
     if (joined != "kept!?!1") return false;
+    text = word + "!";
+    string captured = text + (if (true) { text = ""; "λ\0"; } else "");
+    captured += "😀";
+    if (captured != "kept!?!λ\0😀" || "foo" + "bar" != "foobar") return false;
     text = #"{word}!";
     return slice == "kept" && text == (if (true) { text = ""; #"{word}!"; } else "");
 }

@@ -230,6 +230,12 @@ namespace backend::detail {
 		if (dynamic_cast<const cloth::NumberLiteral *>(&expression) || dynamic_cast<const cloth::BooleanLiteral *>(&expression)) {
 			return scalarConstant(sl_scalars.type(*rt_result), ei_value.numericConstant);
 		}
+		if (const auto *text = dynamic_cast<const cloth::ConsoleTextArgument *>(&expression)) {
+			const LLVMValueRef value = lowerExpression(*text->operand);
+			if (!ei_value.fallsThrough) return nullptr;
+			const auto &format = bf_body.textConversions.at(text->operand.get());
+			return formatValue(format.receiver, value, format, *text->operand, "");
+		}
 		if (const auto *text = dynamic_cast<const cloth::InterpolatedString *>(&expression)) {
 			std::vector<LLVMValueRef> parts;
 			for (const auto &part : text->parts) {
@@ -501,6 +507,11 @@ namespace backend::detail {
 				return nullptr;
 			}
 			const cloth::ExpressionInfo &ei_right = ef_facts.at(binary.right.get());
+			if (o_op == cloth::OPlus && ei_left.types.front() == cloth::ResolvedType(cloth::KString)) {
+				const LLVMValueRef lhs     = snapshot(ei_left.types.front(), left ? left : lowerExpression(*binary.left));
+				const LLVMValueRef parts[] = { lhs, lowerExpression(*binary.right) };
+				return adoptText(bl_builtins.join(parts));
+			}
 			if ((!cloth::isComparison(o_op) || ei_binary.comparisonType) && ei_binary.resultKind() == cloth::ResultKind::Single &&
 			    ei_left.resultKind() == cloth::ResultKind::Single && ei_right.resultKind() == cloth::ResultKind::Single &&
 			    sl_scalars.type(ei_left.types.front()) && sl_scalars.type(ei_right.types.front())) {
@@ -801,7 +812,7 @@ namespace backend::detail {
 	}
 
 	LLVMValueRef FunctionLowering::formatValue (const cloth::ResolvedType &type, LLVMValueRef value, const cloth::ProviderSelection &format,
-	                                            const cloth::Expression &at) {
+	                                            const cloth::Expression &at, std::string_view nullText) {
 		const LLVMModuleRef module = mf_functions.module;
 		const LLVMTypeRef   text   = string_value::type(module);
 		if (type.nullable()) {
@@ -814,7 +825,7 @@ namespace backend::detail {
 			LLVMBuildBr(ir_builder, done);
 			LLVMPositionBuilderAtEnd(ir_builder, done);
 			LLVMValueRef result = LLVMBuildPhi(ir_builder, text, "");
-			LLVMValueRef nil    = string_value::constant(module, cloth::toString(cloth::KNull));
+			LLVMValueRef nil    = string_value::constant(module, nullText);
 			LLVMAddIncoming(result, &nil, &absent, 1);
 			LLVMAddIncoming(result, &formatted, &end, 1);
 			return result;
@@ -872,7 +883,7 @@ namespace backend::detail {
 			return adoptText(mf_functions.dispatch.format(ir_builder, type, value, bf_body.isDirectReceiver(at), format.callsFormatter));
 		if (type == cloth::ResolvedType(cloth::KTypeinfo)) return LLVMBuildLoad2(ir_builder, text, value, "");
 		if (type.enumeration()) return bl_builtins.enumName(type, value);
-		if (type == cloth::ResolvedType(cloth::KNull)) return string_value::constant(module, cloth::toString(cloth::KNull));
+		if (type == cloth::ResolvedType(cloth::KNull)) return string_value::constant(module, nullText);
 		throw cde::ClothDiagnostic(Code::UnsupportedLowering, "Missing checked text formatter", { { .span = at.getSpan(), .text = type.spelling() } });
 	}
 

@@ -354,7 +354,6 @@ namespace cloth {
 		}
 		if (s_remaining.starts_with(S_INTERPOLATION_PREFIX)) {
 			advanceBytes(S_INTERPOLATION_PREFIX.size());
-			addToken(TokenType::InterpolationStart, span(), sourceText().substr(st_start, st_current - st_start));
 			interpolatedString();
 			return;
 		}
@@ -367,7 +366,12 @@ namespace cloth {
 
 		if (s_remaining.starts_with(S_STRING_QUOTE)) {
 			advanceBytes(S_STRING_QUOTE.size());
-			string();
+			// An adjacent quoted fragment continues the preceding interpolation, including across a newline.
+			const auto previous = std::find_if(v_tokens.rbegin(), v_tokens.rend(), [] (const Token &t) { return t.getType() != TokenType::NewLine; });
+			if (previous != v_tokens.rend() && previous->getType() == TokenType::InterpolationEnd)
+				interpolatedString();
+			else
+				string();
 			return;
 		}
 
@@ -407,10 +411,10 @@ namespace cloth {
 					const char32_t c32_scalar = utf8ScalarValue(s_remaining.substr(0, st_size));
 					advanceBytes(st_size - 1);
 					throw cde::SyntaxException{ DiagnosticCode::UnexpectedCharacter,
-						                        std::format("Unexpected character U+{:04X}", static_cast<unsigned>(c32_scalar)), span() };
+					                            std::format("Unexpected character U+{:04X}", static_cast<unsigned>(c32_scalar)), span() };
 				}
 				throw cde::SyntaxException{ st_size == 0 ? DiagnosticCode::InvalidUnicode : DiagnosticCode::UnexpectedCharacter,
-					                        std::format("Unexpected byte 0x{:02X}", static_cast<unsigned char>(c_character)), span() };
+				                            std::format("Unexpected byte 0x{:02X}", static_cast<unsigned char>(c_character)), span() };
 			}
 		}
 	}
@@ -532,7 +536,7 @@ namespace cloth {
 	void Lexer::invalidNumber (std::string_view reason) {
 		consumeIdentifierParts();
 		throw cde::SyntaxException{ DiagnosticCode::InvalidNumericLiteral,
-			                        std::format("Invalid numeric literal '{}': {}", sourceText().substr(st_start, st_current - st_start), reason), span() };
+		                            std::format("Invalid numeric literal '{}': {}", sourceText().substr(st_start, st_current - st_start), reason), span() };
 	}
 
 	void Lexer::invalidNumericSeparator () const {
@@ -576,11 +580,12 @@ namespace cloth {
 	void Lexer::interpolatedString () {
 		const TokenSpan ts_opening = span();
 		const auto      mark       = [this] {
-            st_start = st_current;
-            p_start  = p_current;
+			st_start = st_current;
+			p_start  = p_current;
 		};
 		const auto emit = [this] (const TokenType type) { addToken(type, span(), sourceText().substr(st_start, st_current - st_start)); };
 
+		emit(TokenType::InterpolationStart);
 		mark();
 		while (!isAtEnd()) {
 			if (startsWith(S_STRING_QUOTE)) {
@@ -601,7 +606,7 @@ namespace cloth {
 					mark();
 					advanceBytes(s_brace.size());
 					throw cde::SyntaxException{ DiagnosticCode::UnmatchedInterpolationBrace,
-						                        std::format("Expected '{0}{0}' for a literal closing brace", s_brace), span() };
+					                            std::format("Expected '{0}{0}' for a literal closing brace", s_brace), span() };
 				}
 
 				emit(TokenType::StringSegment);

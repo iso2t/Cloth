@@ -1014,6 +1014,12 @@ namespace cloth::semantic {
 			result.borrow.regions.resize(result.types.front().pointerDepth());
 			return result;
 		}
+		if (const auto *text = dynamic_cast<const ConsoleTextArgument *>(&node)) {
+			const auto type = scalar(*text->operand);
+			if (!type) return ExpressionInfo::never();
+			checkConsoleText(text->function, *text->operand, *type);
+			return value(ResolvedType(KString));
+		}
 		if (const auto *n = dynamic_cast<const InterpolatedString *>(&node)) {
 			bool                       b_continues = true;
 			std::optional<BodyChecker> opt_unreachable;

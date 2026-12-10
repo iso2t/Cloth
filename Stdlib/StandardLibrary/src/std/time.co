@@ -2,8 +2,6 @@ using std::math;
 
 interop<C> {
 	#include <stdint.h>
-	#include <stdio.h>
-	#include <stdlib.h>
 	#include <time.h>
 }
 
@@ -35,36 +33,37 @@ namespace std {
         pub operator ::str() = #"{year}-{month}-{day} {hour}:{minute}:{second}";
     }
 
+    // Return Unix seconds, or zero if the system clock cannot be read.
     pub fn<int<64>> now () = interop<C> {
-        return time(NULL);
+		const time_t instant = time(NULL);
+		return instant == (time_t)-1 ? 0 : instant;
     };
 
-    // fromUnix decodes these seconds as local calendar fields. now() returns the Unix timestamp.
-    pub fn<int<64>> localNow () = interop<C> {
+    fn<int<64>> readLocalSeconds(int<64> offset) = interop<C> {
 		const time_t instant = time(NULL);
-		if (instant == (time_t)-1) {
-			fputs("Could not read the system clock.\n", stderr);
-			exit(EXIT_FAILURE);
-		}
+		if (instant == (time_t)-1) return 0;
 
 		struct tm local;
 #ifdef _WIN32
 		_tzset();
 		long seconds_west, dst_bias = 0;
-		if (localtime_s(&local, &instant) == 0 && _get_timezone(&seconds_west) == 0 &&
-		    (local.tm_isdst <= 0 || _get_dstbias(&dst_bias) == 0)) {
-			// The CRT adds these biases to local time to obtain UTC.
-			return (int64_t)instant - seconds_west - dst_bias;
+		if (localtime_s(&local, &instant) != 0 || _get_timezone(&seconds_west) != 0 ||
+		    (local.tm_isdst > 0 && _get_dstbias(&dst_bias) != 0)) {
+			return 0;
 		}
+		// The CRT adds these biases to local time to obtain UTC.
+		const int64_t zone_offset = -(int64_t)seconds_west - dst_bias;
 #else
 		tzset();
-		if (localtime_r(&instant, &local) != NULL) {
-			return (int64_t)instant + local.tm_gmtoff;
-		}
+		if (localtime_r(&instant, &local) == NULL) return 0;
+		const int64_t zone_offset = local.tm_gmtoff;
 #endif
-		fputs("Could not convert the system clock to local time.\n", stderr);
-		exit(EXIT_FAILURE);
+		// Use Cloth's wrapping int<64> addition for the caller's offset.
+		return (int64_t)((uint64_t)instant + zone_offset + offset);
     };
+
+    // fromUnix decodes these seconds as local calendar fields. now() returns the Unix timestamp.
+    pub fn<int<64>> localNow () = readLocalSeconds(0);
 
     pub fn<Day> getDay (int day) {
         if (day <= 0) return Day.SUNDAY;
@@ -76,8 +75,9 @@ namespace std {
         return Day.SATURDAY;
     }
 
+    // A clock or timezone conversion failure yields the Unix epoch for any offset.
     pub fn<DateTime> localTime(int<64> offset) {
-		return fromUnix(localNow(), offset);
+		return fromUnix(readLocalSeconds(offset), 0);
     }
 
     pub fn<DateTime> localTime () {

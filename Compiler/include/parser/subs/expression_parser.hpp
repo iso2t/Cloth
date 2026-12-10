@@ -49,7 +49,7 @@ namespace cloth {
 		ExpressionPtr             parsePostfix (ExpressionPtr primary, TypeReference *indexedType = nullptr);
 		ExpressionPtr             parseMember (ExpressionPtr receiver);
 		ExpressionPtr             parseDoubleColon (ExpressionPtr receiver);
-		ExpressionPtr             parseInterpolation ();
+		ExpressionPtr             parseString ();
 		std::vector<CallArgument> parseArguments ();
 		static std::string        decodeString (std::string_view contents);
 		[[nodiscard]] bool        isImplicitBinding (const Token &token) const;

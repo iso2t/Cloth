@@ -20,7 +20,31 @@ fn report(string text, ConsoleStream stream) {
     println(stream);
 }
 
+fn<int> next(int& count) {
+    count++;
+    return count;
+}
+
+fn<int> early(int& count) {
+    std::println(next(count), (if (true) { return 7; } else 0), next(count));
+}
+
 pub fn<int> main(string[] args) {
+    if (args::size == 1 && args[0] == "parts") {
+        int count = 0;
+        int? missing = null;
+        string[] words = ["a", "b"];
+        print("values=", next(count), missing, next(count));
+        std::println(" ", true, '!', null);
+        println(words);
+        println("words=", words);
+        print("selected", '-', ConsoleStream.Stderr);
+        println("err", 1, ConsoleStream.Stderr);
+        eprint("short", '-');
+        eprintln("err", 2);
+        if (count != 2 || early(count) != 7 || count != 3) return 1;
+        return 0;
+    }
     if (args::size == 1 && args[0] == "warning") {
         eprint("warn");
         eprintln("ing");

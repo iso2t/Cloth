@@ -8,10 +8,12 @@
 # RUN: %expect_exit --stdout-line "" --stdout-line 42 --stdout-line "" --stdout-line "[1, null, 3]" --stdout-line "[7]true" --empty-stderr 42 "%t.exe" < "%t.in"
 # RUN: %expect_exit --empty-stdout --stderr-line warning 0 "%t.exe" warning
 # RUN: %expect_exit --stdout-line default-out --stdout-line selected-out! --stdout-line "" --stdout-line default-again --stderr-line selected-err! --stderr-line "" --stderr-line short-err --stderr-line "" 0 "%t.exe" streams
+# RUN: %expect_exit --stdout-line "values=12 true!" --stdout-line "[a, b]" --stdout-line "words=[a, b]" --stderr-line selected-err1 --stderr-line short-err2 0 "%t.exe" parts
 
 # Each value uses the selected String formatter once. The newline is literal output.
 # RUN: mkdir -p "%t.lib/std"
 # RUN: cat "%S/../../../Stdlib/StandardLibrary/src/std/console.co" > "%t.lib/std/console.co"
+# RUN: echo 'namespace std { pub typedef<struct> Silent {} pub fn println(Silent... items) = writeText("custom\n"); }' >> "%t.lib/std/console.co"
 # RUN: echo 'namespace std { pub typedef<intrinsic "primitive.string"> String {' > "%t.lib/std/primitive.co"
 # RUN: echo '    pub operator ::str() -> string = if (self == "formatted") "twice" else "formatted"; } }' >> "%t.lib/std/primitive.co"
 # RUN: echo 'using std::console; using namespace std;' > "%t.co"
@@ -19,10 +21,12 @@
 # RUN: echo '    print("a"); println("b"); if (input("c") != "yes") return 1; println();' >> "%t.co"
 # RUN: echo '    eprint("a"); eprintln("b"); eprint(null); eprintln(null); eprintln();' >> "%t.co"
 # RUN: echo '    print("a", ConsoleStream.Stderr); println("b", ConsoleStream.Stderr); println(ConsoleStream.Stderr);' >> "%t.co"
+# RUN: echo '    println("a", null, "b"); eprintln("a", "b", "c");' >> "%t.co"
+# RUN: echo '    Silent item = {}; println(item, item);' >> "%t.co"
 # RUN: echo '    return 42; }' >> "%t.co"
 # RUN: %cloth --kind executable --stdlib "%t.lib" --src "%t.co" --emit-object "%t.custom.o"
 # RUN: %cc "%t.custom.o" %runtime -o "%t.custom.exe"
-# RUN: %expect_exit --stdout-line formattedformatted --stdout-line formatted --stderr-line formattedformatted --stderr-line "" --stderr-line "" --stderr-line formattedformatted --stderr-line "" 42 "%t.custom.exe" < "%t.in"
+# RUN: %expect_exit --stdout-line formattedformatted --stdout-line formatted --stdout-line formattedformatted --stdout-line custom --stderr-line formattedformatted --stderr-line "" --stderr-line "" --stderr-line formattedformatted --stderr-line "" --stderr-line formattedformattedformatted 42 "%t.custom.exe" < "%t.in"
 
 # An explicit import resolves the selected library implementation.
 # RUN: echo 'namespace std { pub fn<string?> input() = "library"; }' > "%t.lib/std/console.co"

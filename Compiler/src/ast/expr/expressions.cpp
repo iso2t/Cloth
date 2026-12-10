@@ -57,6 +57,8 @@ namespace cloth {
 			for (const ExpressionPtr &ep_item : rl_list->values) visit(*ep_item);
 		} else if (const auto *is_string = dynamic_cast<const InterpolatedString *>(&node)) {
 			for (const ExpressionPtr &ep_item : is_string->parts) visit(*ep_item);
+		} else if (const auto *text = dynamic_cast<const ConsoleTextArgument *>(&node)) {
+			visit(*text->operand);
 		} else if (const auto *be_binary = dynamic_cast<const BinaryExpression *>(&node)) {
 			visit(*be_binary->left);
 			visit(*be_binary->right);
@@ -205,6 +207,9 @@ namespace cloth {
 	}
 
 	StringLiteral::StringLiteral (std::string value, TokenSpan span) : value(std::move(value)), span(std::move(span)) {
+	}
+
+	ConsoleTextArgument::ConsoleTextArgument (const Token &function, ExpressionPtr operand) : function(function), operand(std::move(operand)) {
 	}
 
 	InterpolatedString::InterpolatedString (std::vector<ExpressionPtr> parts, TokenSpan span) : parts(std::move(parts)), span(std::move(span)) {

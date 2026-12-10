@@ -75,6 +75,23 @@ literally. In ``#"{{{count}}}"``, the formatted count has a brace on each
 side. For formatting a user-defined value, see `Data providers
 <../expressions/Access.rst#data-providers>`_.
 
+Adjacent string literals form one string. Spaces, line breaks, and comments
+between the fragments add no text. A double-quoted fragment immediately
+following an interpolated fragment continues the interpolation. For example,
+this function returns ``Hello Ada! It is Thursday.`` for ``"Ada"`` and
+``"Thursday"``.
+
+.. code-block:: text
+
+   fn<string> greeting(string name, string day) =
+       #"Hello {name}! "
+       "It is {day}.";
+
+A raw fragment keeps its braces and backslashes literally. A comma starts
+a new argument with its own quoting rules. To concatenate string expressions,
+use ``+``, as in ``"Hello " + name``. See the
+`runnable string example <../../../Tests/Compiler/Driver/adjacent-strings.co>`_.
+
 The `lexer examples <../../../Tests/Compiler/Lexer/Unit/token_test.cpp>`_
 cover escapes and interpolation delimiters. To inspect a file's tokens
 and source positions, use `lexer mode <../../compiler/Flags.rst#lexer-modes>`_.

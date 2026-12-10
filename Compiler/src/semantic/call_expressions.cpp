@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -102,7 +103,11 @@ namespace cloth::semantic {
 		const auto checkConsole = [&] {
 			const auto arity              = [&] (const Candidate &candidate) { return analyzer.declarations.at(candidate.symbol).parameters.size(); };
 			const auto [minimum, maximum] = std::ranges::minmax(group | std::views::transform(arity));
-			checkPositionalArguments(node, nullptr, minimum, maximum);
+			const bool variadic = std::ranges::any_of(group, [&] (const Candidate &candidate) {
+				const auto &parameters = callable(*candidate.symbol)->parameters;
+				return !parameters.empty() && parameters.front().type.ellipsis() && console(candidate);
+			});
+			checkPositionalArguments(node, nullptr, minimum, variadic ? std::numeric_limits<std::size_t>::max() : maximum);
 		};
 		if (consoleOnly) checkConsole();
 		ExpressionInfo ei_call = invoke(node.name, node.getSpan(), node.suppliedArguments, group, typeArguments, nullptr, nullptr, expected);

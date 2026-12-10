@@ -3,11 +3,18 @@
 // REQUIRES: clang
 // RUN: %cloth --stdlib "%stdlib" --kind executable --c-include "%S/Inputs/stdlib-time" --src "%s" --emit-object "%t.o"
 // RUN: %cc "%t.o" %runtime -o "%t.exe"
-// RUN: env TZ=MST7 CLOTH_TEST_TIME=1704076215 %expect_exit --empty-stderr --stdout-line "2023-12-31 19:30:15" --stdout-line "2023-12-31 20:30:15" 0 "%t.exe"
-// RUN: env TZ=EST5EDT CLOTH_TEST_TIME=1719801015 %expect_exit --empty-stderr --stdout-line "2024-6-30 22:30:15" --stdout-line "2024-6-30 23:30:15" 0 "%t.exe"
-// RUN: env TZ=UTC0 CLOTH_TEST_TIME=1 %expect_exit --empty-stderr --stdout-line "1970-1-1 0:0:1" --stdout-line "1970-1-1 1:0:1" 0 "%t.exe"
-// RUN: env CLOTH_TEST_TIME=-1 %expect_exit --empty-stdout --stderr-line "Could not read the system clock." 1 "%t.exe"
-// RUN: env CLOTH_TEST_TIME=1 CLOTH_TEST_FAIL_LOCALTIME=1 %expect_exit --empty-stdout --stderr-line "Could not convert the system clock to local time." 1 "%t.exe"
+// RUN: env TZ=MST7 CLOTH_TEST_TIME=1704076215 %expect_exit --empty-stderr --stdout-line "2023-12-31 19:30:15" --stdout-line "2023-12-31 20:30:15" --stdout-line 1704051015 \
+// RUN:   --stdout-line 1704076215 --stdout-line "2024-1-1 2:30:15" 0 "%t.exe"
+// RUN: env TZ=EST5EDT CLOTH_TEST_TIME=1719801015 %expect_exit --empty-stderr --stdout-line "2024-6-30 22:30:15" --stdout-line "2024-6-30 23:30:15" --stdout-line 1719786615 \
+// RUN:   --stdout-line 1719801015 --stdout-line "2024-7-1 2:30:15" 0 "%t.exe"
+// RUN: env TZ=UTC0 CLOTH_TEST_TIME=1 %expect_exit --empty-stderr --stdout-line "1970-1-1 0:0:1" --stdout-line "1970-1-1 1:0:1" --stdout-line 1 \
+// RUN:   --stdout-line 1 --stdout-line "1970-1-1 0:0:1" 0 "%t.exe"
+// RUN: env TZ=UTC0 CLOTH_TEST_TIME=0 %expect_exit --empty-stderr --stdout-line "1970-1-1 0:0:0" --stdout-line "1970-1-1 1:0:0" --stdout-line 0 \
+// RUN:   --stdout-line 0 --stdout-line "1970-1-1 0:0:0" 0 "%t.exe"
+// RUN: env TZ=MST7 CLOTH_TEST_TIME=-1 %expect_exit --empty-stderr --stdout-line "1970-1-1 0:0:0" --stdout-line "1970-1-1 0:0:0" --stdout-line 0 \
+// RUN:   --stdout-line 0 --stdout-line "1970-1-1 0:0:0" 0 "%t.exe"
+// RUN: env TZ=MST7 CLOTH_TEST_TIME=1 CLOTH_TEST_FAIL_LOCALTIME=1 %expect_exit --empty-stderr --stdout-line "1970-1-1 0:0:0" --stdout-line "1970-1-1 0:0:0" --stdout-line 0 \
+// RUN:   --stdout-line 1 --stdout-line "1970-1-1 0:0:1" 0 "%t.exe"
 
 using std::console;
 using std::time;
@@ -15,4 +22,7 @@ using std::time;
 pub fn main() {
 	std::println(std::localTime()::str);
 	std::println(std::localTime(3600)::str);
+	std::println(std::localNow());
+	std::println(std::now());
+	std::println(std::fromUnix()::str);
 }

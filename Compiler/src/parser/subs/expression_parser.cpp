@@ -368,8 +368,6 @@ namespace cloth {
 					return p_parser.p_delimitedParser.parentheses([this] () -> ExpressionPtr { return parseExpression(); });
 				}
 				break;
-			case TokenType::InterpolationStart:
-				return parseInterpolation();
 			case TokenType::Identifier: {
 				const bool                      b_genericCall     = p_parser.p_typeParser.startsCallTypeArguments();
 				const Token                     t_name            = p_parser.advance();
@@ -382,13 +380,9 @@ namespace cloth {
 				return std::make_shared<CallExpression>(t_name, std::move(v_arguments), ts_span, std::move(opt_typeArguments));
 			}
 			case TokenType::StringLiteral:
-			case TokenType::RawStringLiteral: {
-				p_parser.advance();
-				const bool             b_raw      = t_token.getType() == TokenType::RawStringLiteral;
-				const std::size_t      st_quotes  = b_raw ? rawStringDelimiter().size() : toString(ODoubleQuotation).size();
-				const std::string_view s_contents = std::string_view(s_lexeme).substr(st_quotes, s_lexeme.size() - 2 * st_quotes);
-				return std::make_shared<StringLiteral>(b_raw ? std::string(s_contents) : decodeString(s_contents), t_token.getSpan());
-			}
+			case TokenType::RawStringLiteral:
+			case TokenType::InterpolationStart:
+				return parseString();
 			case TokenType::CharacterLiteral:
 				p_parser.advance();
 				return std::make_shared<CharacterLiteral>(decodeCharacter(t_token), t_token.getSpan());
@@ -420,20 +414,46 @@ namespace cloth {
 		});
 	}
 
-	ExpressionPtr ExpressionParser::parseInterpolation () {
-		const Token                t_opening = p_parser.advance();
-		std::vector<ExpressionPtr> v_parts;
+	ExpressionPtr ExpressionParser::parseString () {
+		const TokenSpan                opening = p_parser.peek().getSpan();
+		std::vector<ExpressionPtr>     v_parts;
+		std::shared_ptr<StringLiteral> segment;
+		bool                           interpolated = false;
+
+		const auto append = [&] (std::string text, const TokenSpan &span) {
+			if (segment) {
+				segment->value += text;
+				segment->span = TokenSpan::spanThrough(segment->span, span);
+			} else
+				segment = std::make_shared<StringLiteral>(std::move(text), span);
+		};
 		while (true) {
-			const Token t_segment = p_parser.expect(TokenType::StringSegment, "string text");
-			v_parts.push_back(std::make_shared<StringLiteral>(decodeString(collapseInterpolationBraces(t_segment.getLexeme())), t_segment.getSpan()));
-			if (p_parser.peek().getType() == TokenType::InterpolationEnd) {
-				const Token t_closing = p_parser.advance();
-				return std::make_shared<InterpolatedString>(std::move(v_parts), TokenSpan::spanThrough(t_opening.getSpan(), t_closing.getSpan()));
+			const TokenType type = p_parser.peek().getType();
+			if (type == TokenType::StringLiteral || type == TokenType::RawStringLiteral) {
+				const Token            token  = p_parser.advance();
+				const bool             raw    = type == TokenType::RawStringLiteral;
+				const std::size_t      quotes = raw ? rawStringDelimiter().size() : toString(ODoubleQuotation).size();
+				const std::string_view text   = std::string_view(token.getLexeme()).substr(quotes, token.getLexeme().size() - 2 * quotes);
+				append(raw ? std::string(text) : decodeString(text), token.getSpan());
+				continue;
 			}
-			p_parser.expect(TokenType::InterpolationOpen, std::format("'{}' before an interpolated expression", toString(OBraceOpen)));
-			v_parts.push_back(parseExpression());
-			p_parser.expect(TokenType::InterpolationClose, std::format("'{}' after an interpolated expression", toString(OBraceClose)));
+			if (type != TokenType::InterpolationStart) break;
+			interpolated = true;
+			p_parser.advance();
+			while (true) {
+				const Token text = p_parser.expect(TokenType::StringSegment, "string text");
+				append(decodeString(collapseInterpolationBraces(text.getLexeme())), text.getSpan());
+				if (p_parser.peek().getType() == TokenType::InterpolationEnd) break;
+				p_parser.expect(TokenType::InterpolationOpen, std::format("'{}' before an interpolated expression", toString(OBraceOpen)));
+				v_parts.push_back(std::move(segment));
+				v_parts.push_back(parseExpression());
+				p_parser.expect(TokenType::InterpolationClose, std::format("'{}' after an interpolated expression", toString(OBraceClose)));
+			}
+			p_parser.advance();
 		}
+		if (!interpolated) return segment;
+		v_parts.push_back(std::move(segment));
+		return std::make_shared<InterpolatedString>(std::move(v_parts), TokenSpan::spanThrough(opening, p_parser.previous().getSpan()));
 	}
 
 	std::string ExpressionParser::decodeString (const std::string_view contents) {
