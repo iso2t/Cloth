@@ -154,15 +154,15 @@ are available on ``isize`` and ``usize``.
 The compiler loads ``Integer`` and ``Float`` from ``std/numeric.co``
 under the selected standard library root. The methods and formatters
 declared by these bindings are available on numeric receivers without
-an import. Inside either declaration, ``self``
-is the receiver value and ``Self`` is its exact type, including width and
-integer signedness.
+an import. In a type annotation, ``self`` includes the receiver's exact
+width and integer signedness. In the comparison below, ``self`` is the
+value being compared with ``other``.
 For example, these members of ``Integer`` use both forms of method body.
 
 .. code-block:: text
 
    pub typedef<intrinsic "primitive.integer"> Integer : Number {
-       pub mt<Self> smaller(Self other) = if (self < other) self else other;
+       pub mt<self> smaller(self other) = if (self < other) self else other;
        pub mt<string> toStringRadix(int radix) = intrinsic "integer.to_string_radix";
        pub operator ::str() -> string = self.toStringRadix(10);
    }
@@ -189,9 +189,10 @@ Character and string methods
 
 The compiler loads ``std/primitive.co`` from the selected standard
 library. Its ``String``, ``Char``, and ``Bool`` declarations provide methods
-on ``string``, ``char``, and ``bool`` without an import. Each declaration's
-``Self`` denotes its primitive type. Printing, interpolation, and explicit
-``value::str`` require the formatter declared on that type.
+on ``string``, ``char``, and ``bool`` without an import. In their method
+signatures, ``self`` denotes the corresponding primitive type. Printing,
+interpolation, and explicit ``value::str`` require the formatter declared
+on that type.
 
 A ``char`` supplies the boolean tests ``isWhitespace()``, ``isLetter()``,
 ``isDigit()``, ``isLetterOrDigit()``, ``isUpperCase()``, and ``isLowerCase()``.

@@ -33,7 +33,7 @@ namespace cloth {
 		}
 
 		bool isTypeName (const Token &token) {
-			return token.getType() == TokenType::Identifier || (token.getType() == TokenType::Keyword && isPrimitiveType(token.getLexeme()));
+			return TypeParser::isValueOrTypeName(token) || (token.getType() == TokenType::Keyword && isPrimitiveType(token.getLexeme()));
 		}
 
 	}
@@ -209,12 +209,13 @@ namespace cloth {
 	}
 
 	bool TypeParser::startsNamedTypeReceiver () const {
-		if (p_parser.peek().getType() != TokenType::Identifier) {
+		if (!isValueOrTypeName(p_parser.peek())) {
 			return false;
 		}
-		const int          i_offset = nameEnd();
+		const bool         b_self   = p_parser.atKeyword(KSelf);
+		const int          i_offset = b_self ? 1 : nameEnd();
 		std::optional<int> opt_end;
-		if (at(OLess, i_offset)) {
+		if (!b_self && at(OLess, i_offset)) {
 			opt_end = applicationEnd(i_offset);
 		} else if (at(OQuestion, i_offset) || at(OBracketOpen, i_offset)) {
 			opt_end = suffixEnd(i_offset);
@@ -315,7 +316,7 @@ namespace cloth {
 		std::optional<Token>            opt_width;
 		// In a cast, a following '<' may start a comparison.
 		if (at(OLess)) {
-			if (t_name.getType() == TokenType::Identifier) {
+			if (isValueOrTypeName(t_name)) {
 				if (const std::optional<int> opt_end = inCast ? applicationEnd(0) : std::nullopt; !inCast || (opt_end && typeCanEndAt(*opt_end))) {
 					opt_application = arguments();
 				}
@@ -370,6 +371,10 @@ namespace cloth {
 
 	bool TypeParser::isWidthToken (const Token &token) const {
 		return token.getType() == TokenType::IntegerLiteral || (p_parser.b_allowInferredOperatorWidth && token.getLexeme() == toString(KAuto));
+	}
+
+	bool TypeParser::isValueOrTypeName (const Token &token) {
+		return token.getType() == TokenType::Identifier || (token.getType() == TokenType::Keyword && token.getLexeme() == toString(KSelf));
 	}
 
 	bool TypeParser::startsTypeReceiver (const Token &token) {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 interop<C> {
-#include <stdio.h>
+    #include <stdio.h>
 }
 
 namespace std {

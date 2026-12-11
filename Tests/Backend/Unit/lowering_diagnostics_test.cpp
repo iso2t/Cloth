@@ -75,21 +75,22 @@ namespace {
 		expectUnsupported("fn<int> main() = if (true) 42 else (if (1 is void) 1 else 0);", Code::UnsupportedLowering, "1 is void");
 	}
 
+	TEST (BackendLowering, RepresentsGrowableArraysWithNullableRows) {
+		for (const char *source : {
+		         "typedef<struct> S { pub int[]?[] rows; pub int value; } fn<int> main() { S s = {[[7]], 42}; s.value = 7; return s.value; }",
+		         "typedef<struct> Leaf { pub int[]?[] rows; } typedef<struct> Box { pub Leaf item; } fn<int> main() { Box b := {{[[7]]}}; return 42; }",
+		         "typedef<struct> S { pub int[]?[] rows; } fn<int> main() { S? value = null; return 42; }",
+		         "fn<int> main() { pair(); return 42; } fn<int, int[]?[]> pair() = 1, [[7]];",
+		     }) {
+			SCOPED_TRACE(source);
+			const backend::LoweredModule module(checkProgram(source));
+			EXPECT_NO_THROW(module.verify());
+		}
+	}
+
 	TEST (BackendLowering, LabelsUnsupportedLocalBindingsAndInitializers) {
-		expectUnsupported(R"(typedef<struct> S { pub int[]?[] kind, pub int value; }
-fn<int> main() { S s = {[[7]], 42}; s.value = 7; return s.value; })",
-		                  Code::UnsupportedLowering, "S", 2);
-		expectUnsupported(R"(typedef<struct> S { pub int[]?[] kind, pub int value; }
-fn<int> main() { S s := {[[7]], 42}; return s.value; })",
-		                  Code::UnsupportedLowering, "S", 2);
-		expectUnsupported(R"(typedef<struct> Leaf { pub int[]?[] kind; }
-typedef<struct> Box { pub Leaf item; }
-fn<int> main() { Box value = {{[[7]]}}; return 7; })",
-		                  Code::UnsupportedLowering, "Box", 3);
-		expectUnsupported("fn<int> main() { int[]?[]? kind = null; return 42; }", Code::UnsupportedLowering, "int[]?[]?");
-		expectUnsupported("typedef<struct> S { pub int[]?[] kind; }\nfn<int> main() { S? value = null; return 42; }", Code::UnsupportedLowering, "S?", 2);
-		expectUnsupported("fn<int> main() { int[]?[] a := [[7]]; return 42; }", Code::UnsupportedLowering, "int[]?[]");
-		expectUnsupported("fn<int> main() { int[1]?[] rows := [[7, 42]]; return 42; }", Code::UnsupportedLowering, "int[1]?[]");
+		expectUnsupported("typedef<struct> Cell { pub int[1] payload; }\nfn<int> main() { Cell[][] rows = []; return 7; }", Code::UnsupportedLowering,
+		                  "Cell[][]", 2);
 		expectUnsupported("fn<int> main() { int unused := helper(if (1 is void) 1 else 0); return 42; }\nfn<int> helper(int ignored) = 7;",
 		                  Code::UnsupportedLowering, "1 is void");
 	}
@@ -131,8 +132,9 @@ fn<int> main() { Box value = {{[[7]]}}; return 7; })",
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedHelperSignatures) {
-		expectUnsupported("fn<int> main() = helper([[42]]);\nfn<int> helper(int[]?[] values) = 7;", Code::UnsupportedFunctionAbi, "helper", 2);
-		expectUnsupported("fn<int> main() { pair(); return 42; }\nfn<int, int[]?[]> pair() = 1, [[7]];", Code::UnsupportedFunctionAbi, "pair", 2);
+		const std::string cell = "typedef<struct> Cell { pub int[1] payload; }\n";
+		expectUnsupported(cell + "fn<int> main() = helper([]);\nfn<int> helper(Cell[][] values) = 7;", Code::UnsupportedFunctionAbi, "helper", 3);
+		expectUnsupported(cell + "fn<int> main() { pair(); return 42; }\nfn<int, Cell[][]> pair() = 1, [];", Code::UnsupportedFunctionAbi, "pair", 3);
 	}
 
 	TEST (BackendLowering, RequiresAnEntrySelectedByTheFrontend) {

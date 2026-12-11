@@ -29,6 +29,7 @@ namespace cloth {
 		bool                             startsNamedTypeReceiver () const;
 		bool                             startsQualifiedTypeCheck () const;
 		std::optional<int>               typedTargetEnd (int start = 0) const;
+		static bool                      isValueOrTypeName (const Token &token);
 		static bool                      startsTypeReceiver (const Token &token);
 
 		template <typename ParseClause>

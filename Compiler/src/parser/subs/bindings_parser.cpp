@@ -42,7 +42,7 @@ namespace cloth {
 			const int i_end = opt_typedEnd.value_or(i_start + 1);
 			// A named type followed by these operators can also start an expression or result list.
 			const Operator beforeName = p_parser.peek(i_end - 2).getOperator();
-			if (opt_typedEnd && (p_parser.peek(i_start).getType() != TokenType::Identifier ||
+			if (opt_typedEnd && (!TypeParser::isValueOrTypeName(p_parser.peek(i_start)) ||
 			                     (beforeName != OGreater && beforeName != OMul && beforeName != OMulMul && beforeName != OAmpersand))) {
 				return true;
 			}
@@ -118,8 +118,7 @@ namespace cloth {
 
 		const int                    i_initializerStart = p_parser.i_currentIndex;
 		std::optional<TypeReference> opt_type           = v_types.size() == 1 ? std::make_optional(v_types.front()) : std::nullopt;
-		const bool                   b_namedValue       = !v_types.empty() && v_types.front().getName().getType() == TokenType::Identifier &&
-		                                                  v_types.front().getArraySuffixes().empty();
+		const bool b_namedValue = !v_types.empty() && TypeParser::isValueOrTypeName(v_types.front().getName()) && v_types.front().getArraySuffixes().empty();
 		const std::function          fn_braces          = [this, &t_start, &v_types, b_namedValue] (const Token &name) -> ExpressionPtr {
 			return ExpressionPtr(p_parser.parseBindingBrace(
 			    b_namedValue || v_types.empty(), b_namedValue, [&t_start, &v_types, &name] (BlockBody body) -> std::unique_ptr<FunctionBlockExpression> {

@@ -494,7 +494,7 @@ row and returns 42 from the saved array.
 Fixed-size arrays support ``==`` and ``!=`` across one or more dimensions.
 For example, a two-by-three integer array compares unequal to a three-by-two
 array holding the same six values. Supported cell types are integers,
-booleans, characters, floats, integer ranges, enums and structs. Struct
+booleans, characters, floats, numeric ranges, enums and structs. Struct
 cells use an applicable ``==`` or compare their stored fields. Cells can be
 nullable, as in ``int?[2][3]``, ``range<int>?[3]`` and the ``Point?[2]`` rows
 in the `struct equality example <../../../Tests/Compiler/Driver/struct-default-equality.co>`_.
@@ -524,7 +524,7 @@ Growable array locals
 ---------------------
 
 Native code supports one-dimensional growable locals with ``bool``,
-``char``, floating-point, integer, enum, integer range, or class-reference
+``char``, floating-point, integer, enum, numeric range, or class-reference
 elements, including nullable forms. The `nullable cell example
 <../../../Tests/Compiler/Driver/Inputs/growable-nullable-cells.co>`_
 inserts 42 between ``null`` and zero, then removes and returns it.
@@ -544,6 +544,11 @@ own row buffers. You can update one cell with ``rows[r][c] = value``
 or assign a whole row of the established length. The `linked example
 <../../../Tests/Compiler/Driver/Inputs/growable-rectangular-array.co>`_
 also copies a three-dimensional array and grows a matrix from empty rows.
+
+A growable array can hold nullable rows. For example, ``int[]?[]``
+accepts both ``null`` and a present empty row. Copying the array preserves
+each row's presence and gives every present row its own buffer. See the
+`growable nullable row example <../../../Tests/Compiler/Driver/Inputs/growable-nullable-rows.co>`_.
 
 Use ``append``, ``insert``, ``removeAt``, ``clear``, and ``reserve`` on a
 mutable local. Read the length with ``::size`` and read or update
@@ -578,8 +583,10 @@ with ``==`` tests membership in either order. See the
 and `Ranges and membership
 <../../language/expressions/Operators.rst#ranges-and-membership>`_.
 
-Native code also supports comparing two integer ranges with ``==`` and
-``!=``, including when either operand is nullable. Test a nullable
+Native code supports ``==`` and ``!=`` between two ranges with the same
+integer or floating-point endpoint type, including nullable ranges.
+The `float range equality example <../../../Tests/Compiler/Driver/float-range-equality.co>`_
+compares ranges at all three floating-point widths. Test a nullable
 range with ``bounds == null`` or ``bounds != null``, or
 use ``?:`` to select a fallback range. The `nullable range example
 <../../../Tests/Compiler/Driver/Inputs/nullable-integer-range.co>`_ returns 42.
@@ -612,10 +619,6 @@ The native collection example updates ``list[0]``,
 visits its snapshot while clearing the list, and exits with status 42.
 See the `collection consumer <../../../Tests/Compiler/Driver/Inputs/stdlib-collections.co>`_
 and the `standard library guide <../../../Stdlib/README.rst>`_.
-
-The frontend also accepts growable arrays with nullable rows.
-A reachable use of this array type can produce an object emission diagnostic.
-See the `driver tests <../../../Tests/Compiler/Driver/emit-object-errors.test>`_.
 
 Runtime dependencies
 --------------------

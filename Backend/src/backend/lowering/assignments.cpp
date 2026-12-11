@@ -32,6 +32,7 @@
 #include <llvm-c/Target.h>
 #include <llvm-c/Types.h>
 #include <semantic/checked_program.hpp>
+#include <semantic/resolved_type.hpp>
 #include <token/token.hpp>
 
 namespace backend::detail {
@@ -232,6 +233,10 @@ namespace backend::detail {
 		LLVMValueRef slot  = root.address().operand;
 		if (root.type.nullable()) slot = nullable::payloadAddress(ir_builder, types.localType(type), slot);
 		for (LLVMValueRef offset : offsets) {
+			if (type.nullable()) {
+				type = type.element();
+				slot = nullable::payloadAddress(ir_builder, types.localType(type), slot);
+			}
 			const auto cells = growable::elements(ir_builder, LLVMBuildLoad2(ir_builder, types.localType(type), slot, ""));
 			sl_scalars.checkedArrayIndex(offset, true, cells.length);
 			type = type.element();
@@ -249,6 +254,10 @@ namespace backend::detail {
 			const LLVMValueRef raw = lowerExpression(*index->index);
 			if (!raw) return nullptr;
 			if (!slot || arrayReadSlot(*index->index) == AddressUse::ReadOnly) slot = rowAddress(root, offsets);
+			if (type.nullable()) {
+				type = type.element();
+				slot = nullable::payloadAddress(ir_builder, types.localType(type), slot);
+			}
 			const auto   cells     = growable::elements(ir_builder, LLVMBuildLoad2(ir_builder, types.localType(type), slot, ""));
 			const auto  &indexType = bf_body.expressions.at(index->index.get()).types.front();
 			LLVMValueRef offset    = sl_scalars.checkedArrayIndex(raw, indexType.unsignedInteger(), cells.length);
@@ -288,14 +297,13 @@ namespace backend::detail {
 			return true;
 		}
 		if (!result) return true;
-		if (type.array()) {
-			const LLVMValueRef offset = offsets.back();
-			offsets.pop_back();
-			auto parent = type;
-			parent.suffixes.emplace_back(cloth::ArraySuffix{});
-			const auto layout = rows::layout(mf_functions.module, mf_functions.valueTypes, parent);
-			rows::call(ir_builder, mf_functions.module, "cloth_rt_rows_set",
-			           { rowAddress(*root, offsets), offset, storeInEntrySlot(result), layout.rank, layout.stride, layout.alignment }, layout.cells);
+		if (cloth::semantic::hasArrayShape(type)) {
+			const LLVMTypeRef word    = LLVMTypeOf(offsets.front());
+			LLVMValueRef      indices = LLVMGetUndef(LLVMArrayType2(word, offsets.size()));
+			for (unsigned i = 0; i < offsets.size(); ++i) indices = LLVMBuildInsertValue(ir_builder, indices, offsets[i], i, "");
+			rows::call(ir_builder, mf_functions.module, "cloth_rt_rows_set_layout",
+			           { rowAddress(*root, {}), storeInEntrySlot(indices), LLVMConstInt(word, offsets.size(), false), storeInEntrySlot(result) },
+			           mf_functions.valueTypes.rowLayout(baseType));
 			if (root->witness) {
 				const SlotAddress field = root->address();
 				mf_functions.valueTypes.updateGrowableWitness(ir_builder, root->type, field.operand, field.witness);

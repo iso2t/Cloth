@@ -50,12 +50,16 @@ Functions on a type
 A class, struct, or enum can declare a function in its body. Call it
 through its declaring type, as in ``Action.fromCode(7)``. The function
 receives its declared arguments and can use the type's private members.
-An ``mt`` receives an instance as ``self``.
+An ``mt`` receives an instance as ``self``. In a type annotation, the
+same lowercase keyword names the enclosing type with its type arguments.
+In a state method it names the host type. A type function can use this
+spelling in its signature and in ``self::new(...)``. See the
+`receiver type example <../../../Tests/Compiler/Driver/self-type.co>`_.
 
 .. code-block:: text
 
    pub typedef<class> Action(int code) {
-       pub fn<Action> fromCode(int code) = Action::new(code);
+       pub fn<self> fromCode(int code) = self::new(code);
        pub mt<bool> matches(int code) = self.code == code;
    }
 

@@ -4,6 +4,7 @@
 #include <backend/lowered_module.hpp>
 #include <backend/nullable_value.hpp>
 #include <backend/range_value.hpp>
+#include <backend/scalar_lowering.hpp>
 #include <backend/value_types.hpp>
 
 #include <algorithm>
@@ -519,17 +520,25 @@ fn<bool> emptyRows() { int[2][0] a := [[], []]; return a == a; })",
 	}
 
 	TEST (BackendLowering, AbsentRangeElementsIgnoreTheUnusedEndpointsAndInclusionFlag) {
-		const std::unique_ptr<LLVMOpaqueContext, decltype(&LLVMContextDispose)> ctx_context(LLVMContextCreate(), LLVMContextDispose);
-		const std::unique_ptr<LLVMOpaqueBuilder, decltype(&LLVMDisposeBuilder)> ir_builder(LLVMCreateBuilderInContext(ctx_context.get()), LLVMDisposeBuilder);
-		const LLVMTypeRef  ty_range  = backend::detail::RangeValue::type(LLVMIntTypeInContext(ctx_context.get(), 65));
-		const LLVMTypeRef  ty_bool   = LLVMInt1TypeInContext(ctx_context.get());
+		const cloth::CheckedProgram  cp_program = checkProgram("fn<int> main() { int<65> endpoint := 0; return 42; }");
+		const backend::LoweredModule lm_module(cp_program);
+		const LLVMContextRef         ctx_context = LLVMGetModuleContext(lm_module.get());
+		const std::unique_ptr<LLVMOpaqueBuilder, decltype(&LLVMDisposeBuilder)> ir_builder(LLVMCreateBuilderInContext(ctx_context), LLVMDisposeBuilder);
+		const backend::detail::ScalarLowering                                   sl_scalars(lm_module.get(), ir_builder.get(), cp_program.layout);
+		ASSERT_EQ(cp_program.localTypes.size(), 1u);
+		const cloth::ResolvedType &rt_endpoint = cp_program.localTypes.begin()->second;
+		const LLVMTypeRef          ty_range    = backend::detail::RangeValue::type(sl_scalars.type(rt_endpoint));
+		const LLVMTypeRef          ty_bool     = LLVMInt1TypeInContext(ctx_context);
 		const LLVMValueRef ir_absent = LLVMConstNull(backend::detail::nullable::type(ty_range));
-		const LLVMValueRef ir_absentPoison =
-		    backend::detail::nullable::pack(ir_builder.get(), LLVMGetPoison(ty_range), LLVMConstNull(LLVMInt8TypeInContext(ctx_context.get())));
+		const LLVMValueRef         ir_absentPoison =
+		    backend::detail::nullable::pack(ir_builder.get(), LLVMGetPoison(ty_range), LLVMConstNull(LLVMInt8TypeInContext(ctx_context)));
 		const LLVMValueRef ir_presentEmpty = backend::detail::nullable::presentConstant(LLVMConstNull(ty_range));
-		EXPECT_EQ(backend::detail::RangeValue::equalPackedIntegers(ir_builder.get(), ir_absentPoison, ir_absent, true), LLVMConstAllOnes(ty_bool));
-		EXPECT_EQ(backend::detail::RangeValue::equalPackedIntegers(ir_builder.get(), ir_absentPoison, ir_presentEmpty, true), LLVMConstNull(ty_bool));
-		EXPECT_EQ(backend::detail::RangeValue::equalPackedIntegers(ir_builder.get(), ir_presentEmpty, ir_absentPoison, true), LLVMConstNull(ty_bool));
+		const auto         equal           = [&] (LLVMValueRef left, LLVMValueRef right) {
+			return backend::detail::RangeValue::equalPacked(ir_builder.get(), left, right, sl_scalars, rt_endpoint, true);
+		};
+		EXPECT_EQ(equal(ir_absentPoison, ir_absent), LLVMConstAllOnes(ty_bool));
+		EXPECT_EQ(equal(ir_absentPoison, ir_presentEmpty), LLVMConstNull(ty_bool));
+		EXPECT_EQ(equal(ir_presentEmpty, ir_absentPoison), LLVMConstNull(ty_bool));
 	}
 
 	TEST (BackendLowering, FixedArrayLayoutMatchesEverySupportedIntegerWidth) {

@@ -20,15 +20,15 @@ namespace std {
     }
 
     pub typedef<intrinsic "primitive.integer"> Integer : Number {
-        pub mt<Self> smaller(Self other) = if (self < other) self else other;
+        pub mt<self> smaller(self other) = if (self < other) self else other;
 
-        pub mt<Self> abs() {
+        pub mt<self> abs() {
             if (self >= 0) return self;
-            if (self == Self::min) numericError("absolute value exceeds the signed integer width");
+            if (self == self::min) numericError("absolute value exceeds the signed integer width");
             return 0 - self;
         }
 
-        pub mt<Self> clamp(Self low, Self high) {
+        pub mt<self> clamp(self low, self high) {
             if (low > high) numericError("invalid clamp bounds");
             return if (self < low) low else if (high < self) high else self;
         }
@@ -41,9 +41,9 @@ namespace std {
     }
 
     pub typedef<intrinsic "primitive.float"> Float : Number {
-        pub mt<Self> abs() = intrinsic "float.abs";
+        pub mt<self> abs() = intrinsic "float.abs";
 
-        pub mt<Self> clamp(Self low, Self high) {
+        pub mt<self> clamp(self low, self high) {
             if (!(low <= high)) numericError("invalid clamp bounds");
             return if (self < low) low else if (high < self) high else self;
         }

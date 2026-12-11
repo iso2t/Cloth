@@ -8,6 +8,8 @@
 #include <semantic/checked_program.hpp>
 
 namespace backend::detail::array_descriptor {
+	// Index just past the inner extents, before the optional shared shape, capacity and owner.
+	unsigned extentEnd (LLVMTypeRef descriptor);
 
 	LLVMTypeRef type (LLVMModuleRef module, const cloth::CheckedProgram &program, const cloth::ResolvedType &array);
 	// A retained shape records dimensions without keeping a buffer or its capacity alive.

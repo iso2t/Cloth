@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --kind executable --src "%s" --target-bits 32 --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --kind executable --src "%s" --target-bits 64 --emit-object "%t.64.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+fn<bool> sameHalf(range<float<16>> a, range<float<16>> b) = a == b;
+fn<bool> sameDouble(range<float<64>> a, range<float<64>> b) = a == b;
+fn<bool> same(range<float>? a, range<float>? b) = a == b;
+
+pub fn<int> main() {
+    if (!sameHalf(-0.0..1.0, 0.0..1.0) || sameHalf(0.0..1.0, 0.0..=1.0)) return 1;
+    if (sameDouble(1.0000000000000002..2.0, 1.0..2.0)) return 2;
+    range<float> bounds := -0.0..=2.5;
+    if (bounds != 0.0..=2.5 || bounds == 0.0..=2.75) return 3;
+    if (!same(null, null) || same(null, 0.0..0.0) || !same(bounds, 0.0..=2.5)) return 4;
+
+    range<float>?[2] fixed := [null, bounds];
+    range<float>?[] dynamic = fixed;
+    if (dynamic != fixed) return 5;
+    dynamic[0] = 0.0..0.0;
+    if (dynamic == fixed) return 6;
+    dynamic[0] = null;
+    dynamic[1] = 0.0..2.5;
+    if (dynamic == fixed) return 7;
+    return 42;
+}

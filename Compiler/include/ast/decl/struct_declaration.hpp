@@ -3,6 +3,7 @@
 #pragma once
 
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -90,7 +91,8 @@ namespace cloth {
 		    binding(std::move(binding)),
 		    parent(std::move(parent)),
 		    methods(std::move(methods)),
-		    self{ .name = Token("Self", TokenType::Identifier, name.getSpan()), .primitiveSelf = primitiveFamilyForBinding(this->binding.getId()) } {
+		    self{ .name          = Token(std::string(toString(KSelf)), TokenType::Keyword, name.getSpan()),
+			      .primitiveSelf = primitiveFamilyForBinding(this->binding.getId()) } {
 		}
 	};
 }

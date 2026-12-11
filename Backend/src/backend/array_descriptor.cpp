@@ -5,6 +5,7 @@
 #include <backend/array_descriptor.hpp>
 #include <backend/nullable_value.hpp>
 
+#include <cstdint>
 #include <format>
 #include <string>
 #include <vector>
@@ -14,6 +15,7 @@
 #include <llvm-c/Target.h>
 #include <llvm-c/Types.h>
 #include <semantic/checked_program.hpp>
+#include <semantic/resolved_type.hpp>
 #include <semantic/target_layout.hpp>
 
 namespace backend::detail::array_descriptor {
@@ -33,6 +35,10 @@ namespace backend::detail::array_descriptor {
 			// Only a nullable-row tree has a pointer immediately before capacity and owner.
 			return LLVMGetTypeKind(LLVMStructGetTypeAtIndex(descriptor, LLVMCountStructElementTypes(descriptor) - 3)) == LLVMPointerTypeKind;
 		}
+	}
+
+	unsigned extentEnd (LLVMTypeRef descriptor) {
+		return LLVMCountStructElementTypes(descriptor) - (hasSharedShape(descriptor) ? 3u : 2u);
 	}
 
 	LLVMTypeRef type (LLVMModuleRef module, const cloth::CheckedProgram &program, const cloth::ResolvedType &array) {
@@ -69,7 +75,7 @@ namespace backend::detail::array_descriptor {
 		std::vector        v_fields{ ir_null, ir_length };
 		if (rowWitness) {
 			const LLVMTypeRef ty_row      = LLVMTypeOf(rowWitness);
-			const unsigned    u_extentEnd = LLVMCountStructElementTypes(ty_row) - (hasSharedShape(ty_row) ? 3u : 2u);
+			const unsigned    u_extentEnd = extentEnd(ty_row);
 			v_fields.push_back(knownExtent(LLVMStructGetTypeAtIndex(descriptorType, 2), LLVMGetAggregateElement(rowWitness, 1)));
 			for (unsigned u_index = 2; u_index < u_extentEnd; ++u_index) v_fields.push_back(LLVMGetAggregateElement(rowWitness, u_index));
 		}
@@ -82,7 +88,7 @@ namespace backend::detail::array_descriptor {
 	LLVMValueRef growableWitness (LLVMBuilderRef builder, LLVMValueRef nullableArray, LLVMValueRef previous) {
 		const LLVMValueRef descriptor = nullable::payload(builder, nullableArray);
 		const LLVMTypeRef  type       = LLVMTypeOf(descriptor);
-		const unsigned     end        = LLVMCountStructElementTypes(type) - (hasSharedShape(type) ? 3u : 2u);
+		const unsigned     end        = extentEnd(type);
 		LLVMValueRef       shape      = LLVMConstNull(type);
 		// Copy the outer length and inner extents. All allocation and shared-shape pointers stay null.
 		for (unsigned i = 1; i < end; ++i) shape = LLVMBuildInsertValue(builder, shape, LLVMBuildExtractValue(builder, descriptor, i, ""), i, "");

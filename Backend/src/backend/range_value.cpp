@@ -4,9 +4,11 @@
 
 #include <backend/nullable_value.hpp>
 #include <backend/range_value.hpp>
+#include <backend/scalar_lowering.hpp>
 
 #include <llvm-c/Core.h>
 #include <llvm-c/Types.h>
+#include <token/token.hpp>
 
 namespace backend::detail {
 	namespace {
@@ -33,17 +35,18 @@ namespace backend::detail {
 		return LLVMBuildInsertValue(builder, ir_value, ir_flag, Inclusive, "");
 	}
 
-	LLVMValueRef RangeValue::equalIntegers (LLVMBuilderRef builder, const RangeValue &other) const {
-		const LLVMValueRef ir_sameStart     = LLVMBuildICmp(builder, LLVMIntEQ, start, other.start, "");
-		const LLVMValueRef ir_sameEnd       = LLVMBuildICmp(builder, LLVMIntEQ, end, other.end, "");
+	LLVMValueRef RangeValue::equal (LLVMBuilderRef builder, const RangeValue &other, const ScalarLowering &scalars, const cloth::ResolvedType &endpoint) const {
+		const LLVMValueRef ir_sameStart     = scalars.compare(cloth::OEqual, start, other.start, endpoint);
+		const LLVMValueRef ir_sameEnd       = scalars.compare(cloth::OEqual, end, other.end, endpoint);
 		const LLVMValueRef ir_sameInclusion = LLVMBuildICmp(builder, LLVMIntEQ, inclusive, other.inclusive, "");
 		return LLVMBuildAnd(builder, LLVMBuildAnd(builder, ir_sameStart, ir_sameEnd, ""), ir_sameInclusion, "");
 	}
 
-	LLVMValueRef RangeValue::equalPackedIntegers (LLVMBuilderRef builder, LLVMValueRef left, LLVMValueRef right, bool isNullable) {
+	LLVMValueRef RangeValue::equalPacked (LLVMBuilderRef builder, LLVMValueRef left, LLVMValueRef right, const ScalarLowering &scalars,
+	                                      const cloth::ResolvedType &endpoint, bool isNullable) {
 		const RangeValue   range_left  = unpack(builder, isNullable ? nullable::payload(builder, left) : left);
 		const RangeValue   range_right = unpack(builder, isNullable ? nullable::payload(builder, right) : right);
-		const LLVMValueRef ir_equal    = range_left.equalIntegers(builder, range_right);
+		const LLVMValueRef ir_equal    = range_left.equal(builder, range_right, scalars, endpoint);
 		return isNullable ? nullable::equal(builder, left, right, ir_equal) : ir_equal;
 	}
 }

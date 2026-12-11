@@ -41,6 +41,28 @@ CLOTH_RT_API(void, clothRtCellsRelease, cells_release, ClothArray *array, const 
 CLOTH_RT_API(void *, clothRtCellBacking, cell_backing, void **owner, size_t bytes, size_t alignment);
 CLOTH_RT_API(void, clothRtCellFree, cell_free, void *owner);
 
+// One byte per dimension describes the physical row slots. A null dimensions pointer
+// denotes an array with plain rows at every level.
+enum { ClothRowTagged = 1, ClothRowSharedShape = 2 };
+
+typedef struct {
+	size_t                     rank;
+	size_t                     stride;
+	size_t                     alignment;
+	const ClothCellOperations *cells;
+	const uint8_t             *dimensions;
+} ClothRowLayout;
+
+CLOTH_RT_API(void, clothRtRowsAssignLayout, rows_assign_layout, void *destination, const void *source, const ClothRowLayout *layout);
+CLOTH_RT_API(void, clothRtRowsFromFlatLayout, rows_from_flat_layout, void *destination, const void *source, const void *shape, const ClothRowLayout *layout);
+CLOTH_RT_API(void, clothRtRowsToFlatLayout, rows_to_flat_layout, void *destination, const void *source, const void *shape, const ClothRowLayout *layout);
+CLOTH_RT_API(void, clothRtRowsInsertLayout, rows_insert_layout, void *descriptor, size_t index, const void *row, const ClothRowLayout *layout);
+CLOTH_RT_API(void, clothRtRowsSetLayout, rows_set_layout, void *descriptor, const size_t *indices, size_t depth, const void *row, const ClothRowLayout *layout);
+CLOTH_RT_API(void, clothRtRowsRemoveLayout, rows_remove_layout, void *descriptor, size_t index, void *removed, const ClothRowLayout *layout);
+CLOTH_RT_API(void, clothRtRowsReserveLayout, rows_reserve_layout, void *descriptor, size_t minimum, const ClothRowLayout *layout);
+CLOTH_RT_API(void, clothRtRowsClearLayout, rows_clear_layout, void *descriptor, const ClothRowLayout *layout);
+CLOTH_RT_API(void, clothRtRowsReleaseLayout, rows_release_layout, void *descriptor, const ClothRowLayout *layout);
+
 // Rectangular descriptors place the inner extents between length and capacity.
 CLOTH_RT_API(void, clothRtRowsAssign, rows_assign, void *destination, const void *source, size_t rank, size_t stride, size_t alignment);
 CLOTH_RT_API(void, clothRtRowsFromFlat, rows_from_flat, void *destination, const void *source, const void *shape, size_t rank, size_t stride, size_t alignment);

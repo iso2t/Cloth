@@ -97,6 +97,7 @@ namespace cloth::semantic {
 		[[nodiscard]] bool                            hasTypeName (const Symbol &context, const Token &name, bool qualified = false) const;
 		[[nodiscard]] bool                            hasExplicitTypeName (const Symbol &context, const Token &name) const;
 		[[nodiscard]] ResolvedType                    ownerType (const Symbol &symbol) const;
+		[[nodiscard]] ResolvedType                    selfType (const Symbol &context, const TokenSpan &span) const;
 		[[nodiscard]] Substitutions                   argumentsOf (const ResolvedType &type) const;
 		[[nodiscard]] Candidates lookup (const Symbol &context, const std::string &name, std::optional<SymbolKind> kind = {}, bool includePrelude = true) const;
 		[[nodiscard]] const Symbol                 *lookupTypeRoot (const Symbol &context, const std::string &name, bool qualified) const;

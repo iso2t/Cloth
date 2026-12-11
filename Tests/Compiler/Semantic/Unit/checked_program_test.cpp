@@ -668,7 +668,9 @@ fn<int> sum(Point? point, int[] items) {
 			expectError(action + "fn f() { Action.hidden(); }", Code::PrivateClassMember);
 			expectError(action + "typedef<class> Child : Action {} fn f() { Child.make(); }", Code::UnknownMember);
 			expectError(action + "fn f() { make(); }", Code::UnknownName);
-			expectError("typedef<class> A { fn<A> bad() = self; }", Code::ReceiverOutsideMethod);
+			expectError("typedef<class> A { fn<self> bad() = self; }", Code::ReceiverOutsideMethod);
+			expectError("fn<self> bad() = 1;", Code::ReceiverOutsideMethod);
+			expectError("typedef<class> A<T> { mt<self<int>> bad() = self; }", Code::InvalidGenericArgument);
 			expectError("typedef<class> A(def<int> n) { fn<int> bad() = n; }", Code::UnknownName);
 			expectError("typedef<interface> I { fn f() {} }", Code::FunctionInType);
 			expectError("typedef<class> A { state<void> On { fn f() {} } }", Code::FunctionInType);

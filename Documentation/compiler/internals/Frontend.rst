@@ -96,7 +96,7 @@ The checker loads ``std/numeric.co`` and ``std/primitive.co``
 independently when they exist under the selected standard-library root. The
 first module supplies members for integer and floating-point receivers.
 The second binds ``primitive.string``, ``primitive.char``, and ``primitive.bool``.
-Member lookup binds each declaration's implicit ``Self`` parameter
+Member lookup binds each declaration's implicit ``self`` type parameter
 to the receiver's resolved type. The generic instance key carries that type
 through body checking and native code generation. The checker diagnoses
 invalid constant arguments at the call site for matching library overloads.

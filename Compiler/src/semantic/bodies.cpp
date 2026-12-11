@@ -96,11 +96,7 @@ namespace cloth::semantic {
 		if (!owner) {
 			fail(Code::ReceiverOutsideMethod, context.name.getSpan(), "No enclosing receiver");
 		}
-		if (owner->kind == SymbolKind::State) {
-			const DeclarationInfo &state = analyzer.declarations.at(owner);
-			return analyzer.substitute(state.owner ? analyzer.ownerType(*state.owner) : state.parents.front(), m_arguments);
-		}
-		return analyzer.substitute(analyzer.ownerType(*owner), m_arguments);
+		return analyzer.substitute(analyzer.selfType(*owner, context.name.getSpan()), m_arguments);
 	}
 
 	ResolvedType BodyChecker::bodyType (const TypeReference &reference, const bool allowOpen) const {

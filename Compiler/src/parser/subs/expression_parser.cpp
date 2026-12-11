@@ -184,7 +184,7 @@ namespace cloth {
 		                                       s_next == toString(OColonColon) || s_next == toString(OBracketOpen);
 		const bool b_valueTarget = t_target.getLexeme() == toString(OParenOpen) || isImplicitBinding(t_target) ||
 		                           (t_target.getType() == TokenType::Identifier && (b_hasValuePostfix || p_parser.p_typeParser.startsCallTypeArguments()));
-		if (!b_valueTarget || p_parser.p_typeParser.startsQualifiedTypeCheck()) {
+		if (!b_valueTarget || p_parser.p_typeParser.startsQualifiedTypeCheck() || (p_parser.atKeyword(KSelf) && at(OQuestion, 1))) {
 			return std::make_shared<TypeCheckExpression>(std::move(operand), op, p_parser.p_typeParser.parse(/*inCast=*/true));
 		}
 
@@ -290,6 +290,8 @@ namespace cloth {
 
 	ExpressionPtr ExpressionParser::parseDoubleColon (ExpressionPtr receiver) {
 		if (p_parser.atKeyword(KNew)) {
+			if (const auto *name = dynamic_cast<const NameExpression *>(receiver.get()); name && name->name.getLexeme() == toString(KSelf))
+				receiver = std::make_shared<TypeReceiverExpression>(TypeReference(name->name));
 			const Token               t_keyword   = p_parser.advance();
 			std::vector<CallArgument> v_arguments = at(OParenOpen) ? parseArgumentList() : std::vector<CallArgument>{};
 			const TokenSpan           ts_span     = TokenSpan::spanThrough(receiver->getSpan(), p_parser.previous().getSpan());

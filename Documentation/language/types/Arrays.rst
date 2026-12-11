@@ -274,6 +274,13 @@ again. A copy keeps the presence and cells of every row. In the
 the second row in the saved array still holds 42 after the original row
 is cleared.
 
+A growable ``int[]?[]`` can start with ``[null]`` and later accept a
+present row of any length. Appending ``[]`` establishes an inner length
+of zero. Later present rows must have that length, even after ``clear()``.
+``removeAt`` returns the selected row with its presence and cells intact.
+See the `growable nullable row example
+<../../../Tests/Compiler/Driver/Inputs/growable-nullable-rows.co>`_.
+
 Bind a row with ``int[2]? row := rows[i]``, then test ``row != null``
 before indexing it. To visit each row, write ``for (int[2]? row <- rows)``.
 The loop also visits absent rows. A present row of length zero passes

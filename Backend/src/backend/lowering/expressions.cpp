@@ -482,17 +482,17 @@ namespace backend::detail {
 					const cloth::ResolvedType &rt_left     = ef_facts.at(binary.left.get()).types.front();
 					const cloth::ResolvedType &rt_right    = ef_facts.at(binary.right.get()).types.front();
 					const cloth::ResolvedType *rt_endpoint = cloth::semantic::rangeEndpoint(rt_left);
-					if (!rt_endpoint || !rt_endpoint->integer()) break;
+					if (!rt_endpoint) break;
 					LLVMValueRef ir_equal = nullptr;
 					if (rt_left.nullable() || rt_right.nullable()) {
 						const cloth::ResolvedType &rt_nullable = rt_left.nullable() ? rt_left : rt_right;
 						const LLVMValueRef         ir_left     = lowerAs(*binary.left, rt_nullable);
 						const LLVMValueRef         ir_right    = lowerAs(*binary.right, rt_nullable);
-						ir_equal                               = RangeValue::equalPackedIntegers(ir_builder, ir_left, ir_right, true);
+						ir_equal                               = RangeValue::equalPacked(ir_builder, ir_left, ir_right, sl_scalars, *rt_endpoint, true);
 					} else {
 						const RangeValue range_left  = lowerRange(*binary.left, *rt_endpoint);
 						const RangeValue range_right = lowerRange(*binary.right, *rt_endpoint);
-						ir_equal                     = range_left.equalIntegers(ir_builder, range_right);
+						ir_equal                     = range_left.equal(ir_builder, range_right, sl_scalars, *rt_endpoint);
 					}
 					return sl_scalars.boolean(o_op == cloth::ONotEqual ? LLVMBuildNot(ir_builder, ir_equal, "") : ir_equal);
 				}

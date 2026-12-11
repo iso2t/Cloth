@@ -182,14 +182,11 @@ namespace cloth {
 		using OptionalParameters    = std::vector<std::optional<ParameterDeclaration>>;
 		OptionalParameters                v_parsedParameters = p_parser.p_delimitedParser.parentheses([this, &b_rightReceiver] () -> OptionalParameters {
 			return p_parser.p_delimitedParser.commaSeparated(OParenClose, [this, &b_rightReceiver] () -> std::optional<ParameterDeclaration> {
-				if (!p_parser.atKeyword(KSelf)) {
+				if (!p_parser.atKeyword(KSelf) || !at(OParenClose, 1)) {
 					return parseParameter();
 				}
 				p_parser.advance();
 				b_rightReceiver = true;
-				if (!at(OParenClose)) {
-					throw cde::SyntaxErrors::expected(std::format("'{}' after '{}'", toString(OParenClose), toString(KSelf)), p_parser.peek());
-				}
 				return std::nullopt;
 			});
 		});

@@ -36,6 +36,7 @@ void cloth_test_array_free (void *memory) {
 	free(memory);
 }
 
+#ifndef CLOTH_TEST_ALLOCATION_BALANCE_ONLY
 // The fixture writes a single decimal digit at each allocation checkpoint.
 void clothRtTextWrite (const ClothText *text, uint8_t newline) {
 	if (newline || text->length != 1 || text->data[0] < '0' || text->data[0] > '9') abort();
@@ -45,3 +46,4 @@ void clothRtTextWrite (const ClothText *text, uint8_t newline) {
 		_Exit(2);
 	}
 }
+#endif

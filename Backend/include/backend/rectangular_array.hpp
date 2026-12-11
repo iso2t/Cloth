@@ -7,10 +7,6 @@
 #include <llvm-c/Types.h>
 #include <semantic/checked_program.hpp>
 
-namespace backend::detail {
-	class ValueTypes;
-}
-
 namespace backend::detail::rectangular_array {
 
 	bool                supported (const cloth::ResolvedType &type);
@@ -19,13 +15,5 @@ namespace backend::detail::rectangular_array {
 	cloth::ResolvedType openType (cloth::ResolvedType type);
 	LLVMValueRef        shape (LLVMTypeRef descriptor, cloth::ResolvedType array);
 
-	struct Layout {
-		LLVMValueRef rank;
-		LLVMValueRef stride;
-		LLVMValueRef alignment;
-		LLVMValueRef cells;
-	};
-
-	Layout layout (LLVMModuleRef module, ValueTypes &types, const cloth::ResolvedType &type);
-	void   call (LLVMBuilderRef builder, LLVMModuleRef module, const char *name, std::initializer_list<LLVMValueRef> arguments, LLVMValueRef cells = nullptr);
+	void call (LLVMBuilderRef builder, LLVMModuleRef module, const char *name, std::initializer_list<LLVMValueRef> arguments, LLVMValueRef layout);
 }

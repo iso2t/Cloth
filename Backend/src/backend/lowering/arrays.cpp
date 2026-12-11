@@ -2,6 +2,7 @@
 
 // See Documentation/compiler/internals/Backend.rst
 
+#include <backend/array_descriptor.hpp>
 #include <backend/array_lifetimes.hpp>
 #include <backend/function_abi.hpp>
 #include <backend/growable_array.hpp>
@@ -26,6 +27,7 @@
 #include <llvm-c/Core.h>
 #include <llvm-c/Types.h>
 #include <semantic/checked_program.hpp>
+#include <semantic/resolved_type.hpp>
 #include <semantic/target_layout.hpp>
 #include <token/token.hpp>
 
@@ -41,7 +43,7 @@ namespace backend::detail {
 	LLVMValueRef FunctionLowering::convertRectangular (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::ResolvedType &destination) {
 		auto               &types      = mf_functions.valueTypes;
 		const LLVMModuleRef module     = mf_functions.module;
-		const auto          layout     = rows::layout(module, types, source);
+		const LLVMValueRef  layout     = types.rowLayout(source);
 		const LLVMTypeRef   resultType = types.localType(destination);
 		if (!resultType || rows::openType(source) != rows::openType(destination))
 			throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM rectangular array conversion requires matching row and leaf types");
@@ -49,20 +51,20 @@ namespace backend::detail {
 			const auto         open       = rows::openType(source);
 			const LLVMTypeRef  descriptor = types.localType(open);
 			const LLVMValueRef owner      = allocateArrayOwner(open, ArrayLifetimes::Kind::Temporary);
-			rows::call(ir_builder, module, "cloth_rt_rows_from_flat",
-			           { owner, storeInEntrySlot(value), storeInEntrySlot(rows::shape(descriptor, source)), layout.rank, layout.stride, layout.alignment },
-			           layout.cells);
+			rows::call(ir_builder, module, "cloth_rt_rows_from_flat_layout",
+			           { owner, storeInEntrySlot(value), storeInEntrySlot(rows::shape(descriptor, source)) }, layout);
 			value = LLVMBuildLoad2(ir_builder, descriptor, owner, "");
 		}
 		if (!rows::supported(destination)) {
 			const LLVMValueRef slot     = allocateEntrySlot(ir_builder, resultType);
 			const LLVMValueRef expected = rows::shape(LLVMTypeOf(value), destination);
-			rows::call(ir_builder, module, "cloth_rt_rows_to_flat", { slot, storeInEntrySlot(value), storeInEntrySlot(expected), layout.rank, layout.stride });
+			rows::call(ir_builder, module, "cloth_rt_rows_to_flat_layout", { slot, storeInEntrySlot(value), storeInEntrySlot(expected) }, layout);
 			return LLVMBuildLoad2(ir_builder, resultType, slot, "");
 		}
 		if (const auto count = destination.arrayExtent()) sl_scalars.checkArrayLength(LLVMBuildExtractValue(ir_builder, value, 1, ""), *count);
 		auto dimension = destination.element();
-		for (unsigned i = 2; dimension.array(); ++i, dimension = dimension.element()) {
+		for (unsigned i = 2; cloth::semantic::hasArrayShape(dimension); ++i, dimension = dimension.element()) {
+			if (dimension.nullable()) dimension = dimension.element();
 			if (const auto count = dimension.arrayExtent()) {
 				LLVMValueRef       extent   = LLVMBuildExtractValue(ir_builder, value, i, "");
 				const LLVMValueRef length   = LLVMBuildExtractValue(ir_builder, extent, 0, "");
@@ -91,18 +93,17 @@ namespace backend::detail {
 			                           { { .span = literal.getSpan(), .text = "unsupported array literal" } });
 		if (rows::supported(rt_array)) {
 			const LLVMModuleRef module = mf_functions.module;
-			const auto          layout = rows::layout(module, mf_functions.valueTypes, rt_array);
+			const LLVMValueRef  layout = mf_functions.valueTypes.rowLayout(rt_array);
 			const LLVMValueRef  slot   = allocateArrayOwner(rt_array, ArrayLifetimes::Kind::Temporary);
-			const LLVMTypeRef   word   = LLVMTypeOf(layout.rank);
+			const LLVMTypeRef   word   = LLVMStructGetTypeAtIndex(ty_array, 1);
 			const LLVMValueRef  empty  = LLVMBuildInsertValue(ir_builder, rows::shape(ty_array, rt_array), LLVMConstNull(word), 1, "");
 			LLVMBuildStore(ir_builder, empty, slot);
 			const auto rowType = rows::openType(rt_array.element());
 			if (!literal.elements.empty())
-				rows::call(ir_builder, module, "cloth_rt_rows_reserve", { slot, LLVMConstInt(word, literal.elements.size(), false), layout.rank });
+				rows::call(ir_builder, module, "cloth_rt_rows_reserve_layout", { slot, LLVMConstInt(word, literal.elements.size(), false) }, layout);
 			for (size_t i = 0; i < literal.elements.size(); ++i) {
 				const LLVMValueRef row = lowerAs(*literal.elements[i], rowType);
-				rows::call(ir_builder, module, "cloth_rt_rows_insert",
-				           { slot, LLVMConstInt(word, i, false), storeInEntrySlot(row), layout.rank, layout.stride, layout.alignment }, layout.cells);
+				rows::call(ir_builder, module, "cloth_rt_rows_insert_layout", { slot, LLVMConstInt(word, i, false), storeInEntrySlot(row) }, layout);
 			}
 			return LLVMBuildLoad2(ir_builder, ty_array, slot, "");
 		}
@@ -192,8 +193,8 @@ namespace backend::detail {
 		rt_leaf.suffixes.clear();
 		const cloth::ResolvedType *rt_endpoint = cloth::semantic::rangeEndpoint(rt_leaf);
 		const auto                &info        = bf_body.expressions.at(&binary);
-		if (!info.elementEquality && !info.nestedEqualityMayCall && !(rt_endpoint && rt_endpoint->integer()) && !sl_scalars.type(rt_leaf) &&
-		    !rt_leaf.objectReference() && rt_leaf != cloth::ResolvedType(cloth::KString))
+		if (!info.elementEquality && !info.nestedEqualityMayCall && !rt_endpoint && !sl_scalars.type(rt_leaf) && !rt_leaf.objectReference() &&
+		    rt_leaf != cloth::ResolvedType(cloth::KString))
 			return nullptr;
 
 		const LLVMTypeRef ty_left = mf_functions.valueTypes.localType(rt_left), ty_right = mf_functions.valueTypes.localType(rt_right);
@@ -207,8 +208,7 @@ namespace backend::detail {
 		                               LLVMValueRef value, bool check, AddressUse use) {
 			if (context) value = lowerUnaryOperator(source, *context, value, check);
 			if (rectangular) {
-				auto open = rows::openType(type.nullable() ? type.element() : type);
-				if (type.nullable()) open.suffixes.emplace_back(cloth::NullableSuffix{});
+				const auto open = rows::openType(type);
 				if (open != type) {
 					if (!value) value = lowerExpression(source);
 					const OperatorOperand captured{ .value = convertValue(value, type, open, source), .type = open };
@@ -246,7 +246,7 @@ namespace backend::detail {
 		if (growable::ownsBuffer(type)) {
 			LLVMValueRef ir_sameLength = LLVMBuildICmp(ir_builder, LLVMIntEQ, left.length, right.length, "");
 			if (rectangular) {
-				for (unsigned i = 2; i < LLVMCountStructElementTypes(LLVMTypeOf(left.descriptor)) - 2; ++i) {
+				for (unsigned i = 2; i < array_descriptor::extentEnd(LLVMTypeOf(left.descriptor)); ++i) {
 					const auto a = LLVMBuildExtractValue(ir_builder, left.descriptor, i, ""), b = LLVMBuildExtractValue(ir_builder, right.descriptor, i, "");
 					const LLVMValueRef known =
 					    LLVMBuildAnd(ir_builder, LLVMBuildExtractValue(ir_builder, a, 1, ""), LLVMBuildExtractValue(ir_builder, b, 1, ""), "");
@@ -288,11 +288,15 @@ namespace backend::detail {
 		LLVMValueRef       ir_equal     = nullptr;
 		if (rectangular) {
 			const auto rowAt = [&] (LLVMValueRef cell) -> ArrayBuffer {
-				const LLVMValueRef descriptor = LLVMBuildLoad2(ir_builder, ty_element, cell, "");
+				const LLVMValueRef value      = LLVMBuildLoad2(ir_builder, ty_element, cell, "");
+				const LLVMValueRef descriptor = rt_element.nullable() ? nullable::payload(ir_builder, value) : value;
+				const LLVMValueRef present    = rt_element.nullable() ? sl_scalars.predicate(nullable::presence(ir_builder, value)) :
+				                                                        LLVMConstAllOnes(LLVMTypeOf(left.present));
 				const auto         elements   = growable::elements(ir_builder, descriptor);
-				return { .address = elements.data, .present = LLVMConstAllOnes(LLVMTypeOf(left.present)), .length = elements.length, .descriptor = descriptor };
+				return { .address = elements.data, .present = present, .length = elements.length, .descriptor = descriptor };
 			};
-			ir_equal = equalArrayBuffers(rt_element, rowAt(ir_leftCell), rowAt(ir_rightCell), false, info, at);
+			ir_equal = equalArrayBuffers(rt_element.nullable() ? rt_element.element() : rt_element, rowAt(ir_leftCell), rowAt(ir_rightCell),
+			                             rt_element.nullable(), info, at);
 		} else if (cloth::semantic::hasArrayShape(rt_element)) {
 			const cloth::ResolvedType rt_row = rt_element.element();
 			const LLVMTypeRef         ty_row = mf_functions.valueTypes.localType(rt_row);
@@ -319,8 +323,8 @@ namespace backend::detail {
 			else if ((rt_element.nullable() ? rt_element.element() : rt_element).objectReference())
 				ir_equal = equalObjects({ .handle = handleOrZero(ir_left, rt_element), .directSelf = false },
 				                        { .handle = handleOrZero(ir_right, rt_element), .directSelf = false }, rt_element.nullable(), true);
-			else if (cloth::semantic::rangeEndpoint(rt_element))
-				ir_equal = RangeValue::equalPackedIntegers(ir_builder, ir_left, ir_right, rt_element.nullable());
+			else if (const auto *endpoint = cloth::semantic::rangeEndpoint(rt_element))
+				ir_equal = RangeValue::equalPacked(ir_builder, ir_left, ir_right, sl_scalars, *endpoint, rt_element.nullable());
 			else
 				ir_equal = sl_scalars.compare(cloth::OEqual, ir_left, ir_right, rt_element);
 		}
@@ -383,9 +387,8 @@ namespace backend::detail {
 			value = LLVMBuildSelect(ir_builder, sl_scalars.predicate(ir_present), value, LLVMConstNull(LLVMTypeOf(value)), "");
 		}
 		if (rows::supported(rt_array)) {
-			const auto layout = rows::layout(mf_functions.module, mf_functions.valueTypes, rt_array);
-			rows::call(ir_builder, mf_functions.module, "cloth_rt_rows_assign", { slot, storeInEntrySlot(value), layout.rank, layout.stride, layout.alignment },
-			           layout.cells);
+			const LLVMValueRef layout = mf_functions.valueTypes.rowLayout(rt_array);
+			rows::call(ir_builder, mf_functions.module, "cloth_rt_rows_assign_layout", { slot, storeInEntrySlot(value) }, layout);
 		} else {
 			const growable::Elements elements = growable::elements(ir_builder, value);
 			growable::assign(ir_builder, mf_functions.module, slot, elements.data, elements.length, mf_functions.valueTypes.cellLayout(rt_array.element()),
@@ -416,10 +419,13 @@ namespace backend::detail {
 		if (!ir_index) return nullptr;
 		const cloth::ResolvedType &rt_index   = bf_body.expressions.at(index.index.get()).types.front();
 		LLVMValueRef               ir_offset  = sl_scalars.checkedArrayIndex(ir_index, rt_index.unsignedInteger(), elements.length);
-		const auto                 stored     = element.array() ? rows::openType(element) : element;
+		const auto                 stored     = rows::openType(element);
 		const LLVMTypeRef          ty_element = mf_functions.valueTypes.slotType(stored);
 		const LLVMValueRef         ir_cell    = LLVMBuildGEP2(ir_builder, ty_element, elements.address, &ir_offset, 1, "");
-		if (element.array()) return convertValue(LLVMBuildLoad2(ir_builder, ty_element, ir_cell, ""), stored, view, index);
+		if (cloth::semantic::hasArrayShape(element)) {
+			const LLVMValueRef value = readValue({ .operand = ir_cell, .type = stored, .storage = ValueStorage::ReadOnlySlot }, view);
+			return convertValue(value, stored.nullable() && !view.nullable() ? stored.element() : stored, view, index);
+		}
 		return readValue({ .operand = ir_cell, .type = element, .storage = ValueStorage::ReadOnlySlot }, view);
 	}
 
@@ -439,10 +445,13 @@ namespace backend::detail {
 					if (!rowOffsets(*root, path, offsets)) return nullptr;
 					const LLVMValueRef count = lowerAs(*call.suppliedArguments.front().expression, cloth::ResolvedType(cloth::KUsize));
 					if (!count) return nullptr;
-					const LLVMValueRef slot = rowAddress(*root, offsets);
+					LLVMValueRef slot   = rowAddress(*root, offsets);
+					const auto  &parent = bf_body.expressions.at(path.front()->array.get()).types.front();
+					if (parent.element().nullable())
+						slot = nullable::payloadAddress(ir_builder, mf_functions.valueTypes.localType(rows::openType(rt_array)), slot);
 					if (rows::supported(rt_array)) {
-						const auto layout = rows::layout(mf_functions.module, mf_functions.valueTypes, rt_array);
-						rows::call(ir_builder, mf_functions.module, "cloth_rt_rows_reserve", { slot, count, layout.rank });
+						const LLVMValueRef layout = mf_functions.valueTypes.rowLayout(rt_array);
+						rows::call(ir_builder, mf_functions.module, "cloth_rt_rows_reserve_layout", { slot, count }, layout);
 					} else {
 						growable::reserve(ir_builder, mf_functions.module, slot, count, mf_functions.valueTypes.cellLayout(rt_array.element()));
 					}
@@ -470,7 +479,7 @@ namespace backend::detail {
 		};
 		LLVMValueRef result = nullptr;
 		if (rows::supported(rt_array)) {
-			const auto layout  = rows::layout(mod_module, mf_functions.valueTypes, rt_array);
+			const LLVMValueRef layout  = mf_functions.valueTypes.rowLayout(rt_array);
 			const auto rowType = rows::openType(rt_element);
 			switch (operation) {
 				case cloth::ArrayMutation::Append:
@@ -482,24 +491,23 @@ namespace backend::detail {
 					if (!row) return nullptr;
 					if (!insert)
 						index = growable::elements(ir_builder, LLVMBuildLoad2(ir_builder, mf_functions.valueTypes.localType(rt_array), ir_slot, "")).length;
-					rows::call(ir_builder, mod_module, "cloth_rt_rows_insert",
-					           { ir_slot, index, storeInEntrySlot(row), layout.rank, layout.stride, layout.alignment }, layout.cells);
+					rows::call(ir_builder, mod_module, "cloth_rt_rows_insert_layout", { ir_slot, index, storeInEntrySlot(row) }, layout);
 					break;
 				}
 				case cloth::ArrayMutation::RemoveAt: {
 					const LLVMValueRef index = argument(0, rt_word);
 					if (!index) return nullptr;
 					const LLVMValueRef removed = allocateArrayOwner(rowType, ArrayLifetimes::Kind::Temporary);
-					rows::call(ir_builder, mod_module, "cloth_rt_rows_remove", { ir_slot, index, removed, layout.rank });
+					rows::call(ir_builder, mod_module, "cloth_rt_rows_remove_layout", { ir_slot, index, removed }, layout);
 					result = convertValue(LLVMBuildLoad2(ir_builder, mf_functions.valueTypes.localType(rowType), removed, ""), rowType, rt_element, call);
 					break;
 				}
 				case cloth::ArrayMutation::Clear:
-					rows::call(ir_builder, mod_module, "cloth_rt_rows_clear", { ir_slot, layout.rank }, layout.cells);
+					rows::call(ir_builder, mod_module, "cloth_rt_rows_clear_layout", { ir_slot }, layout);
 					break;
 				case cloth::ArrayMutation::Reserve:
 					if (const LLVMValueRef count = argument(0, rt_word))
-						rows::call(ir_builder, mod_module, "cloth_rt_rows_reserve", { ir_slot, count, layout.rank });
+						rows::call(ir_builder, mod_module, "cloth_rt_rows_reserve_layout", { ir_slot, count }, layout);
 					return nullptr;
 			}
 		} else {

@@ -17,9 +17,9 @@ namespace std {
         pub mt<bool> isLetterOrDigit() = self.isLetter() || self.isDigit();
         pub mt<bool> isUpperCase() = intrinsic "char.is_upper";
         pub mt<bool> isLowerCase() = intrinsic "char.is_lower";
-        mt<Self> mapCase(bool upper) = intrinsic "char.map_case";
-        pub mt<Self> toUpperCase() = self.mapCase(true);
-        pub mt<Self> toLowerCase() = self.mapCase(false);
+        mt<self> mapCase(bool upper) = intrinsic "char.map_case";
+        pub mt<self> toUpperCase() = self.mapCase(true);
+        pub mt<self> toLowerCase() = self.mapCase(false);
         pub operator ::str() -> string = intrinsic "char.format";
     }
 
@@ -35,16 +35,16 @@ namespace std {
         mt<bool> matchesAffix(string text, bool suffix) = intrinsic "string.matches_affix";
         pub mt<bool> startsWith(string prefix) = self.matchesAffix(prefix, false);
         pub mt<bool> endsWith(string suffix) = self.matchesAffix(suffix, true);
-        pub mt<Self> removePrefix(string prefix) = if (self.startsWith(prefix)) self.substring(prefix::size, self::size) else self;
-        pub mt<Self> removeSuffix(string suffix) = if (self.endsWith(suffix)) self.substring(0, self::size - suffix::size) else self;
+        pub mt<self> removePrefix(string prefix) = if (self.startsWith(prefix)) self.substring(prefix::size, self::size) else self;
+        pub mt<self> removeSuffix(string suffix) = if (self.endsWith(suffix)) self.substring(0, self::size - suffix::size) else self;
 
         pub mt<char> charAt(usize index) = intrinsic "string.char_at";
-        pub mt<Self> substring(usize start, usize end) = intrinsic "string.substring";
+        pub mt<self> substring(usize start, usize end) = intrinsic "string.substring";
         pub mt<char[]> toChars() = intrinsic "string.to_chars";
         pub mt<string[]> split(string separator) = intrinsic "string.split";
         pub mt<string[]> split(char separator) = self.split(encodeChars([separator]));
 
-        pub mt<Self> replace(string search, string replacement) {
+        pub mt<self> replace(string search, string replacement) {
             if (self == search) return replacement;
             if (search == replacement || self.indexOf(search) == null) return self;
             usize count = self::size;
@@ -69,13 +69,13 @@ namespace std {
             }
             return encodeChars(output);
         }
-        pub mt<Self> replaceFirst(string search, string replacement) {
+        pub mt<self> replaceFirst(string search, string replacement) {
             usize? at = self.indexOf(search);
             if (at == null) return self;
             return concatParts([self.substring(0, at), replacement, self.substring(at + search::size, self::size)]);
         }
 
-        mt<Self> mapCase(bool upper) {
+        mt<self> mapCase(bool upper) {
             char[] scalars = self.toChars();
             for (def i <- 0..scalars::size) {
                 char& scalar = scalars[i];
@@ -84,10 +84,10 @@ namespace std {
             return encodeChars(scalars);
         }
 
-        pub mt<Self> toUpperCase() = self.mapCase(true);
-        pub mt<Self> toLowerCase() = self.mapCase(false);
+        pub mt<self> toUpperCase() = self.mapCase(true);
+        pub mt<self> toLowerCase() = self.mapCase(false);
 
-        mt<Self> trimEdges(bool start, bool end) {
+        mt<self> trimEdges(bool start, bool end) {
             usize count = self::size;
             usize first = 0;
             while (start && first < count && self.charAt(first).isWhitespace()) first++;
@@ -100,9 +100,9 @@ namespace std {
             }
             return if (first == 0 && last == count) self else self.substring(first, last);
         }
-        pub mt<Self> trim() = self.trimEdges(true, true);
-        pub mt<Self> trimStart() = self.trimEdges(true, false);
-        pub mt<Self> trimEnd() = self.trimEdges(false, true);
+        pub mt<self> trim() = self.trimEdges(true, true);
+        pub mt<self> trimStart() = self.trimEdges(true, false);
+        pub mt<self> trimEnd() = self.trimEdges(false, true);
 
         pub mt<bool> isBlank() {
             for (char scalar <- self.toChars()) {

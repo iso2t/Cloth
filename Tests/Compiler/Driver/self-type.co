@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+
+fn<T> identity<T>(T value) = value;
+
+typedef<struct> Box<T> {
+    pub T item;
+    pub fn<usize> pairSize() = self[2][]::size;
+    pub mt<self> choose(bool first, self other) {
+        self selected := identity<self>(if (first) self else other);
+        return selected;
+    }
+    pub operator +(self left, self) -> self = left;
+}
+
+pub typedef<interface> Counted { pub mt<int> count(); }
+pub typedef<state<void>> Ready for Counted {
+    pub mt<self> host() = self;
+}
+typedef<class> Counter(int value) : Counted {
+    pub default state Ready;
+    pub fn<self> make(int value) = self::new(value);
+    pub mt<int> count() = self.value;
+    pub mt<self?> optional(bool present) = if (present) self else null;
+}
+
+pub fn<int> main() {
+    Box<int> one = {1};
+    Box<int> two = {2};
+    if (one.choose(false, two).item != 2 || (one + two).item != 1) return 1;
+    Box<string> text = {"cloth"};
+    if (Box<string>.pairSize() != 2 || text.choose(true, text).item != "cloth") return 2;
+    Counter counter = Counter.make(7);
+    if (counter::host().count() != 7 || !(counter.optional(true) === counter) || counter.optional(false) != null) return 3;
+    counter::delete;
+    return 0;
+}

@@ -26,7 +26,7 @@
 # RUN: cat "%S/../../../Stdlib/StandardLibrary/src/std/console.co" > "%t.lib/std/console.co"
 # RUN: echo 'namespace std { pub typedef<intrinsic "primitive.bool"> Bool { pub mt<int> toInt() = 7; pub operator ::str() -> string = "flag"; }' > "%t.lib/std/primitive.co"
 # RUN: echo 'pub typedef<intrinsic "primitive.char"> Char { pub mt<int> toInt() = 8; pub operator ::str() -> string = "scalar"; }' >> "%t.lib/std/primitive.co"
-# RUN: echo 'pub typedef<intrinsic "primitive.string"> String { pub mt<bool> contains(Self other) = false; pub mt<bool> contains(int i) = true; pub operator ::str() -> string = "text"; } }' >> "%t.lib/std/primitive.co"
+# RUN: echo 'pub typedef<intrinsic "primitive.string"> String { pub mt<bool> contains(self other) = false; pub mt<bool> contains(int i) = true; pub operator ::str() -> string = "text"; } }' >> "%t.lib/std/primitive.co"
 # RUN: echo "using std::console; using namespace std; pub fn<int> main() { if (true.toInt() != 7 || 'x'.toInt() != 8) return 1;" > "%t.co"
 # RUN: echo '    if ("abc".contains("b")) return 2;' >> "%t.co"
 # RUN: echo '    string value = "hi"; if (#"L{value}/{"hi"}/{true}R" != "Ltext/text/flagR") return 3;' >> "%t.co"

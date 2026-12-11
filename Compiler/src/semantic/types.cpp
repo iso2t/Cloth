@@ -149,6 +149,16 @@ namespace cloth::semantic {
 		return rt_type;
 	}
 
+	ResolvedType Analyzer::selfType (const Symbol &context, const TokenSpan &span) const {
+		for (const Symbol *scope = &context; scope;) {
+			if (scope->kind == SymbolKind::Type) return ownerType(*scope);
+			const DeclarationInfo &info = declarations.at(scope);
+			if (scope->kind == SymbolKind::State && !info.owner && !info.parents.empty()) return info.parents.front();
+			scope = info.owner;
+		}
+		fail(Code::ReceiverOutsideMethod, span, "The type 'self' requires an enclosing type or state host");
+	}
+
 	const Symbol *Analyzer::primitiveOwner (const ResolvedType &type) const {
 		if (const auto family = type.primitiveFamily()) {
 			const auto it = m_primitiveFamilies.find(*family);
@@ -172,7 +182,6 @@ namespace cloth::semantic {
 
 	const TypeParameterDeclaration *Analyzer::genericParameter (const Symbol &context, const std::string &name) const {
 		for (const Symbol *sym = &context; sym; sym = declarations.at(sym).owner) {
-			if (const auto *intrinsic = asIntrinsicType(sym); intrinsic && name == intrinsic->self.name.getNameKey()) return &intrinsic->self;
 			if (const TypeParameterList *tp = typeParameters(*sym)) {
 				for (const TypeParameterDeclaration &param : tp->parameters) {
 					if (param.name.getNameKey() == name) {
@@ -244,6 +253,9 @@ namespace cloth::semantic {
 			ResolvedType const element = resolveType(reference.getTypeArguments().front(), context, depth + 1, false, activeDefaults, operatorWidth);
 			if (!element.parameter && !numeric(element)) fail(Code::InvalidRangeValue, ts_span, "Range endpoints must be numeric");
 			applyArguments(rt_type, { element });
+		} else if (s_name == toString(KSelf)) {
+			rt_type = selfType(context, ts_span);
+			if (reference.getApplication()) fail(Code::InvalidGenericArgument, ts_span, "The receiver type already includes its type arguments");
 		} else if (t_name.getType() == TokenType::Identifier) {
 			if (reference.qualifiers().empty()) rt_type.parameter = genericParameter(context, s_name);
 			if (!rt_type.parameter) {
@@ -668,10 +680,10 @@ namespace cloth::semantic {
 			info.value = ownerType(*info.owner);
 		} else if (symbol.kind == SymbolKind::State) {
 			const auto *const state = std::get<const StateBodyDeclaration *>(symbol.declaration);
-			info.value              = type(state->payloadType, symbol);
 			if (const auto *top = dynamic_cast<const TopLevelStateDeclaration *>(state)) {
 				info.parents.push_back(valueType(top->host));
 			}
+			info.value = type(state->payloadType, symbol);
 		} else if (symbol.kind == SymbolKind::Type) {
 			const auto *const td = std::get<const TypeDeclaration *>(symbol.declaration);
 			if (const auto *cd = dynamic_cast<const ClassDeclaration *>(td)) {

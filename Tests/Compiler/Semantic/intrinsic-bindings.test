@@ -28,7 +28,7 @@
 # RUN: echo 'pub typedef<intrinsic "primitive.float"> Float : Number { pub mt<float> abs() = intrinsic "float.abs"; } }' >> "%t.integer/std/numeric.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.integer" --src "%t.integer/client.co" 2> "%t.integer/error"
 # RUN: %filecheck "%s" --check-prefix=EXACT-SELF --input-file "%t.integer/error"
-# EXACT-SELF: [C3136] Error: Invalid compiler binding 'float.abs': expected parameters () and results (Self)
+# EXACT-SELF: [C3136] Error: Invalid compiler binding 'float.abs': expected parameters () and results (self)
 
 # RUN: mkdir -p "%t.text/std"
 # RUN: echo 'fn main() {}' > "%t.text/client.co"

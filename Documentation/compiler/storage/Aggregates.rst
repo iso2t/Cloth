@@ -98,10 +98,11 @@ and 40 bytes apart on a 64-bit target. Each descriptor addresses its
 own two integer cells. Clearing a row changes its presence, and assigning
 a new pair reuses the slot's backing storage.
 
-The outer descriptor's shared shape pointer refers to an immutable
-table with one count and knownness flag per dimension. Every fixed
-extent is known, including zero. Copies can share that table while each
-destination retains its own row slots and cells. See the `nullable row
+In a fixed-size array field, the outer descriptor's shared shape pointer
+refers to an immutable table with one count and knownness flag per
+dimension. Every fixed extent is known, including zero. Copies can share
+that table while each destination retains its own row slots and cells.
+See the `nullable row
 tests <../../../Tests/Compiler/Driver/nullable-array-rows.test>`_.
 
 An addressable struct local has a separate stack buffer for each
@@ -198,6 +199,14 @@ extents for later insertions. Copying the array walks the row descriptors
 and allocates independent buffers down to the leaf cells. See the
 `row runtime <../../../Runtime/src/array_rows.c>`_.
 
+A nullable row slot holds a presence byte followed by its aligned
+descriptor. Only present rows own child buffers or contribute their
+length to the enclosing shape. Growable descriptors store known extents
+inline and leave the shared shape pointer null. When a nested write
+establishes an extent, the enclosing array and its present sibling rows
+inherit it. See the `growable nullable row tests
+<../../../Tests/Compiler/Driver/growable-nullable-rows.test>`_.
+
 The byte stride is the checked allocation size of one element. A boolean
 uses one byte, and a character uses four bytes for its Unicode scalar
 value. The strides of 16-, 32-, and 64-bit floats are two, four, and
@@ -206,7 +215,7 @@ the selected target.
 
 Nullable cells store the presence byte, alignment padding, and payload
 together. The element stride includes all three. Enum cells hold the
-case tag, and integer range cells hold both endpoints and the end
+case tag, and numeric range cells hold both endpoints and the end
 inclusion flag. The `nullable cell tests
 <../../../Tests/Compiler/Driver/Inputs/growable-nullable-cell-values.co>`_
 exercise these layouts across insertion, removal, and copying.

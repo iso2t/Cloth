@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+typedef<struct> Table { pub int[]?[] rows; }
+
+fn<int[]> single(int value) = [value];
+fn<int[]> empty() = [];
+fn<int[]?[]> copied(int[]?[] rows) {
+    rows.insert(0, rows[1]);
+    rows[1] = single(9);
+    return rows;
+}
+fn<int[2]?[1]> fixedCopy(int[]?[] rows) = rows;
+
+fn<bool> fixedNestedRows() {
+    int<8>[3]?[2]?[1] fixed := [null, [[42], null], null];
+    int<8>[]?[]?[] tree = fixed;
+    int<8>[3]?[2]?[1] back := tree;
+    tree[1] = [null, [-1]];
+    return fixed == back && tree != fixed && tree == [null, [null, [-1]], null];
+}
+
+fn<bool> removeText(string prefix) {
+    string[]?[] words = [null, [prefix + "ord"]];
+    string[]?[] saved := words;
+    string[]? removed := words.removeAt(1);
+    words.clear();
+    return removed != null && removed[0] == "word" && saved == [null, ["word"]];
+}
+
+pub fn<int> main(string[] args) {
+    int[]?[] blanks = [null, empty()];
+    if (args::size != 0) {
+        if (args[0] == "zero") { blanks.clear(); blanks.append(single(1)); }
+        if (args[0] == "nested") {
+            int[]?[][] grid = [[null], [null]];
+            grid[0][0] = empty();
+            grid[0][0] = null;
+            grid[1][0] = single(1);
+        }
+        return 99;
+    }
+    if (blanks[0] != null || blanks[1] == null || blanks == [[], null]) return 1;
+    blanks.append(null);
+    blanks.insert(0, []);
+    int[]? missing := blanks.removeAt(1);
+    int[]? present := blanks.removeAt(1);
+    if (missing != null || present == null || present::size != 0) return 2;
+
+    int[2]?[1] fixed := [null, [42]];
+    int[]?[] rows = fixed;
+    Table table = {rows};
+    int[]?[] saved := copied(table.rows);
+    rows.reserve(12);
+    rows[1] = null;
+    if (rows[1] != null || saved != [[42], [9], [42]] || table.rows != fixed) return 3;
+    int[2]?[1] back := fixedCopy(table.rows);
+    if (back != fixed) return 4;
+    rows[0] = single(42);
+    int count = 0;
+    for (int[]? row <- rows) {
+        if (row != null) { if (row[0] != 42) return 5; row[0] = 7; }
+        count++;
+    }
+    if (count != 2 || rows != [[42], null]) return 6;
+    int[]? popped := rows.removeAt(0);
+    rows.clear();
+    if (popped == null || popped[0] != 42) return 7;
+
+    int[1]?[] fixedOuter = [null];
+    fixedOuter[0] = single(42);
+    int[]?[1] fixedInner = fixedOuter;
+    if (fixedInner != [[42]]) return 8;
+    int[]?[]? optional = saved;
+    if (optional == null || optional != saved) return 9;
+    optional = null;
+    if (optional != null) return 10;
+
+    int[]?[][] cube = [[null], [null]];
+    cube[1][0] = single(42);
+    int[]?[][] original := cube;
+    cube[1][0] = null;
+    if (original != [[null], [[42]]] || cube != [[null], [null]]) return 11;
+    int[]?[2] pairs = [null];
+    int[]?[3] triples = [null];
+    if (pairs == triples || !fixedNestedRows()) return 12;
+    if (!removeText("w")) return 13;
+    return 42;
+}

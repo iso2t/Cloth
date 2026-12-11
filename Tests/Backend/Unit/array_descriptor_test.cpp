@@ -21,6 +21,7 @@
 #include <parser/parser.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/program_kind.hpp>
+#include <semantic/resolved_type.hpp>
 #include <semantic/symbol_table.hpp>
 
 namespace {
@@ -72,7 +73,7 @@ pub fn<int> main() { Record value = {false, [[], []], 42}; return value.stamp ->
 			EXPECT_EQ(LLVMGetTypeKind(LLVMStructGetTypeAtIndex(ty_shared, 3)), LLVMPointerTypeKind);
 			EXPECT_EQ(LLVMABISizeOfType(td_target, ty_shared), 7u * u_word);
 			EXPECT_EQ(vt_types.localType(v_types[1]), ty_dynamic);
-			EXPECT_EQ(vt_types.localType(v_types[2]), nullptr);
+			EXPECT_EQ(vt_types.localType(v_types[2]), ty_shared);
 			const LLVMTypeRef ty_records = vt_types.slotType(v_types[3]);
 			ASSERT_NE(ty_records, nullptr);
 			EXPECT_EQ(LLVMGetElementType(ty_records), ty_record);

@@ -213,10 +213,10 @@ operators their callers use. See the `prelude <StandardLibrary/src/std/prelude.c
 
 The library declares ``abs``, ``clamp``, ``signum``, and ``::str`` on both
 ``Integer`` and ``Float``. Integers also provide ``smaller``, ``leadingZeros``,
-``trailingZeros``, and ``toStringRadix``. Within each family, ``Self`` preserves
-the receiver's exact type. See the `Cloth declarations
+``trailingZeros``, and ``toStringRadix``. In a method signature, ``self``
+preserves the receiver's exact type. See the `Cloth declarations
 <StandardLibrary/src/std/numeric.co>`_ and the `numeric method reference
-<../Documentation/language/expressions/Builtins.rst#standard-library-integer-methods>`_.
+<../Documentation/language/expressions/Builtins.rst#standard-library-numeric-methods>`_.
 
 ``std::math`` exports the ``float<64>`` constants ``E``, ``PI``, and ``TAU``.
 Its angle conversions, ``toRadians(degrees)`` and ``toDegrees(radians)``,

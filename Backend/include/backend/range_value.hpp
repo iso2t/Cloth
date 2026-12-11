@@ -4,7 +4,12 @@
 
 #include <llvm-c/Core.h>
 
+namespace cloth {
+	struct ResolvedType;
+}
+
 namespace backend::detail {
+	class ScalarLowering;
 
 	struct RangeValue {
 		LLVMValueRef start;
@@ -13,8 +18,9 @@ namespace backend::detail {
 
 		static LLVMTypeRef  type (LLVMTypeRef endpoint);
 		static RangeValue   unpack (LLVMBuilderRef builder, LLVMValueRef value);
-		static LLVMValueRef equalPackedIntegers (LLVMBuilderRef builder, LLVMValueRef left, LLVMValueRef right, bool isNullable);
+		static LLVMValueRef equalPacked (LLVMBuilderRef builder, LLVMValueRef left, LLVMValueRef right, const ScalarLowering &scalars,
+		                                 const cloth::ResolvedType &endpoint, bool isNullable);
 		LLVMValueRef        pack (LLVMBuilderRef builder) const;
-		LLVMValueRef        equalIntegers (LLVMBuilderRef builder, const RangeValue &other) const;
+		LLVMValueRef        equal (LLVMBuilderRef builder, const RangeValue &other, const ScalarLowering &scalars, const cloth::ResolvedType &endpoint) const;
 	};
 }

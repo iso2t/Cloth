@@ -51,11 +51,10 @@ namespace backend::detail {
 		}
 		const LLVMTypeRef stored = storageType(type, place);
 		if (rectangular_array::supported(type)) {
-			const auto layout = rectangular_array::layout(mod_module, *this, type);
-			if (!source) return rectangular_array::call(builder, mod_module, "cloth_rt_rows_release", { target, layout.rank }, layout.cells);
+			const LLVMValueRef layout = rowLayout(type);
+			if (!source) return rectangular_array::call(builder, mod_module, "cloth_rt_rows_release_layout", { target }, layout);
 			LLVMBuildStore(builder, LLVMConstNull(stored), target);
-			return rectangular_array::call(builder, mod_module, "cloth_rt_rows_assign", { target, source, layout.rank, layout.stride, layout.alignment },
-			                               layout.cells);
+			return rectangular_array::call(builder, mod_module, "cloth_rt_rows_assign_layout", { target, source }, layout);
 		}
 		if (growable_array::supported(type)) {
 			const LLVMValueRef operations = cellOperations(type.element());

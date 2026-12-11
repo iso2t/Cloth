@@ -79,6 +79,11 @@ inclusion flags differ. ``(13..16) != (13..=15)`` is also true because
 the ends differ. See the `runnable range equality example
 <../../../Tests/Compiler/Driver/Inputs/integer-range-equality.co>`_.
 
+Floating-point endpoints use equality at their declared precision.
+For example, ``-0.0..1.0`` equals ``0.0..1.0``. Changing the latter
+to ``0.0..=1.0`` makes the ranges unequal. See the `floating-point
+range comparisons <../../../Tests/Compiler/Driver/float-range-equality.co>`_.
+
 Two absent ranges compare equal. If exactly one range is present, the
 ranges compare unequal. When both are present, compare their endpoints
 and end inclusion as usual. A present ``0..0`` therefore compares equal
@@ -363,7 +368,7 @@ use the element type's equality rule. In the `nullable integer array example
 ``[0, null]`` equals its copy. Swapping the positions of zero and null
 makes the arrays unequal.
 The same rule applies to growable cells, including nullable enums and
-integer ranges. See the `growable nullable comparisons
+numeric ranges. See the `growable nullable comparisons
 <../../../Tests/Compiler/Driver/Inputs/growable-nullable-cell-values.co>`_.
 
 For arrays of nullable rows, comparison tests each row's presence
@@ -374,7 +379,7 @@ count when every row is absent. For example, present ``int[2]?[0]`` and
 ``[null, null]``. See the `nullable row comparisons
 <../../../Tests/Compiler/Driver/Inputs/nullable-array-row-values.co>`_.
 
-Integer range elements compare by start, end, and end inclusion. Changing
+Numeric range elements compare by start, end, and end inclusion. Changing
 one element from ``13..15`` to ``13..=15`` makes the arrays unequal. In an
 array with nullable range elements, ``null`` and the present empty range
 ``0..0`` also compare unequal. The `range array example

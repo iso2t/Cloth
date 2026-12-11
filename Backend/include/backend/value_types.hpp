@@ -62,6 +62,7 @@ namespace backend::detail {
 		// Fixed array values carry cells inline. Growable array values carry a descriptor.
 		[[nodiscard]] LLVMTypeRef localType (const cloth::ResolvedType &type);
 		[[nodiscard]] bool        ownsBuffers (const cloth::ResolvedType &type) const;
+		LLVMValueRef              rowLayout (const cloth::ResolvedType &type);
 		LLVMValueRef              metadata (const cloth::ResolvedType &type);
 		LLVMTypeRef               metadataType () const;
 		LLVMValueRef              bufferDisposer (const cloth::ResolvedType &type, StoragePlace place = StoragePlace::Value);
@@ -92,6 +93,7 @@ namespace backend::detail {
 		void         initializeCell (LLVMBuilderRef builder, const cloth::ResolvedType &element, LLVMValueRef slot, LLVMValueRef value);
 		LLVMValueRef cloneBuffers (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef value);
 		std::map<cloth::ResolvedType, LLVMValueRef> m_cellOperations;
+		std::map<cloth::ResolvedType, LLVMValueRef> m_rowLayouts;
 		LLVMValueRef replaceBuffers (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef slot, LLVMValueRef value, StoragePlace place);
 		std::map<std::tuple<cloth::ResolvedType, bool, StoragePlace>, LLVMValueRef> m_bufferOperations;
 		const StructTypes                                                          *structTypes (const cloth::ResolvedType &type);
