@@ -45,23 +45,29 @@ namespace {
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedStatementsInSourceOrder) {
-		expectUnsupported("using std::system; fn<int> main() { def stop := std::exit(7); return 42; }", Code::UnsupportedLowering, "return 42");
 		expectUnsupported("pub fn<int> main() { 1 is void; return 42; }", Code::UnsupportedLowering, "1 is void");
-		expectUnsupported("using std::system; pub fn<int> main() { return 42; std::exit(1); }", Code::UnsupportedLowering, "std::exit(1)");
-		expectUnsupported("pub fn<int> main() { return 42; return 7; }", Code::UnsupportedLowering, "return 7");
 		expectUnsupported("fn<int> main() { int a := 42; 1 is void; return a; }", Code::UnsupportedLowering, "1 is void");
-		expectUnsupported("fn<int> main() { return 42; int a := 7; }", Code::UnsupportedLowering, "int a := 7");
-		expectUnsupported("fn<int> main() { int a = 42; return a; a = 7; }", Code::UnsupportedLowering, "a = 7");
-		expectUnsupported("fn<int> main() { touch(); return 42; }\nfn<void> touch() { return; other(); }\nfn other() {}", Code::UnsupportedLowering, "other()",
-		                  2);
-		expectUnsupported("using std::system; fn<int> main() { if (true) { return 42; std::exit(1); } else { return 7; } }", Code::UnsupportedLowering,
-		                  "std::exit(1)");
-		expectUnsupported("using std::system; fn<int> main() { if (false) { return 42; } else { return 7; } std::exit(1); }", Code::UnsupportedLowering,
-		                  "std::exit(1)");
-		expectUnsupported("fn<int> main() { while (true) {} return 7; }", Code::UnsupportedLowering, "return 7");
-		expectUnsupported("fn<int> main() { do {} while (true); return 7; }", Code::UnsupportedLowering, "return 7");
-		expectUnsupported("using std::system; fn<int> main() { while (true) { break; std::exit(1); } return 7; }", Code::UnsupportedLowering, "std::exit(1)");
-		expectUnsupported("fn<int> main() { do { continue; return 7; } while (false); return 42; }", Code::UnsupportedLowering, "return 7");
+	}
+
+	TEST (BackendLowering, SkipsStatementsAfterControlTransfers) {
+		for (const char *source : {
+		         "using std::system; fn<int> main() { def stop := std::exit(7); return 42; }",
+		         "using std::system; pub fn<int> main() { return 42; std::exit(1); }",
+		         "pub fn<int> main() { return 42; return 7; }",
+		         "fn<int> main() { return 42; int a := 7; }",
+		         "fn<int> main() { int a = 42; return a; a = 7; }",
+		         "fn<int> main() { touch(); return 42; } fn<void> touch() { return; other(); } fn other() { 1 is void; }",
+		         "using std::system; fn<int> main() { if (true) { return 42; std::exit(1); } else { return 7; } }",
+		         "using std::system; fn<int> main() { if (false) { return 42; } else { return 7; } std::exit(1); }",
+		         "fn<int> main() { while (true) {} return 7; }",
+		         "fn<int> main() { do {} while (true); return 7; }",
+		         "using std::system; fn<int> main() { while (true) { break; std::exit(1); } return 7; }",
+		         "fn<int> main() { do { continue; return 7; } while (false); return 42; }",
+		     }) {
+			SCOPED_TRACE(source);
+			const backend::LoweredModule module(checkProgram(source, {}, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY));
+			EXPECT_NO_THROW(module.verify());
+		}
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedConditionalArmExpressions) {

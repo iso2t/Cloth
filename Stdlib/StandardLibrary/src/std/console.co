@@ -1,45 +1,58 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+interop<C> {
+#include <stdio.h>
+}
+
 namespace std {
-    pub typedef<enum> ConsoleStream { pub Stdout, pub Stderr; }
+	pub typedef<enum> ConsoleStream {
+		pub Stdout, pub Stderr;
+	}
 
-    fn writeText(string text) = intrinsic "console.write";
-    fn writeErrorText(string text) = intrinsic "console.write_error";
-    fn<string?> readLine(string prompt) = intrinsic "console.read_line";
+	fn writeText (string text)              = intrinsic "console.write";
+	fn writeErrorText (string text)         = intrinsic "console.write_error";
+	fn < string ? > readLine(string prompt) = intrinsic "console.read_line";
 
-    fn writeTo(string text, ConsoleStream stream) {
-        if (stream == ConsoleStream.Stderr) writeErrorText(text);
-        else writeText(text);
-    }
+	fn writeTo (string text, ConsoleStream stream) {
+		if (stream == ConsoleStream.Stderr)
+			writeErrorText(text);
+		else
+			writeText(text);
+	}
 
-    fn writeParts(string[] parts, ConsoleStream stream, bool newline) {
-        for (string part <- parts) writeTo(part, stream);
-        if (newline) writeTo("\n", stream);
-    }
+	fn writeParts (string[] parts, ConsoleStream stream, bool newline) {
+		for (string part <- parts) writeTo(part, stream);
+		if (newline) writeTo("\n", stream);
+	}
 
-    // Interpolation can use a type's private ::str provider across module boundaries.
-    fn<string> textOf<T>(T? value) = if (value == null) "" else #"{value}";
+	// Interpolation can use a type's private ::str provider across module boundaries.
+	fn<string> textOf<T>(T? value) = if (value == null) "" else #"{value}";
 
-    pub {
-        fn print<T = string>(T? value) = print<T>(value, ConsoleStream.Stdout);
-        fn print<T = string>(T? value, ConsoleStream stream) = writeTo(textOf<T>(value), stream);
-        fn print(string... parts) = writeParts(parts, ConsoleStream.Stdout, false);
-        fn print(string... parts, ConsoleStream stream) = writeParts(parts, stream, false);
+	pub {
+		fn clear() = interop<C> {
+			printf("\x1b[;1H\x1b[2J");
+			fflush(stdout);
+		};
 
-        fn println() = println(ConsoleStream.Stdout);
-        fn println(ConsoleStream stream) = writeTo("\n", stream);
-        fn println<T = string>(T? value) = println<T>(value, ConsoleStream.Stdout);
-        fn println<T = string>(T? value, ConsoleStream stream) = writeTo(if (value == null) "\n" else #"{value}\n", stream);
-        fn println(string... parts) = writeParts(parts, ConsoleStream.Stdout, true);
-        fn println(string... parts, ConsoleStream stream) = writeParts(parts, stream, true);
+		fn print<T = string>(T? value) = print<T>(value, ConsoleStream.Stdout);
+		fn print<T = string>(T? value, ConsoleStream stream) = writeTo(textOf<T>(value), stream);
+		fn print(string... parts)                       = writeParts(parts, ConsoleStream.Stdout, false);
+		fn print(string... parts, ConsoleStream stream) = writeParts(parts, stream, false);
 
-        fn eprint<T = string>(T? value) = print<T>(value, ConsoleStream.Stderr);
-        fn eprint(string... parts) = writeParts(parts, ConsoleStream.Stderr, false);
-        fn eprintln() = println(ConsoleStream.Stderr);
-        fn eprintln<T = string>(T? value) = println<T>(value, ConsoleStream.Stderr);
-        fn eprintln(string... parts) = writeParts(parts, ConsoleStream.Stderr, true);
+		fn println()                     = println(ConsoleStream.Stdout);
+		fn println(ConsoleStream stream) = writeTo("\n", stream);
+		fn println<T = string>(T? value) = println<T>(value, ConsoleStream.Stdout);
+		fn println<T = string>(T? value, ConsoleStream stream) = writeTo(if (value == null) "\n" else #"{value}\n", stream);
+		fn println(string... parts)                       = writeParts(parts, ConsoleStream.Stdout, true);
+		fn println(string... parts, ConsoleStream stream) = writeParts(parts, stream, true);
 
-        fn<string?> input<T = string>(T? prompt) = readLine(textOf<T>(prompt));
-        fn<string?> input() = readLine("");
-    }
+		fn eprint<T = string>(T? value) = print<T>(value, ConsoleStream.Stderr);
+		fn eprint(string... parts) = writeParts(parts, ConsoleStream.Stderr, false);
+		fn eprintln()              = println(ConsoleStream.Stderr);
+		fn eprintln<T = string>(T? value) = println<T>(value, ConsoleStream.Stderr);
+		fn eprintln(string... parts) = writeParts(parts, ConsoleStream.Stderr, true);
+
+		fn < string ? > input<T = string>(T ? prompt) = readLine(textOf<T>(prompt));
+		fn < string ? > input() = readLine("");
+	}
 }

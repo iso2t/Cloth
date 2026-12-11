@@ -535,15 +535,10 @@ namespace backend::detail {
 	}
 
 	void FunctionLowering::lowerStatements (const std::vector<cloth::StatementPtr> &statements, const ResultExit *tail, bool returnTail) {
-		const ArrayLifetimes::Mark scope          = al_arrays.mark();
-		bool                       b_fallsThrough = true;
+		const ArrayLifetimes::Mark scope = al_arrays.mark();
 		for (const cloth::StatementPtr &sp_statement : statements) {
-			if (!b_fallsThrough) {
-				throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM lowering found an unreachable statement",
-				                           { { .span = sp_statement->getSpan(), .text = "unreachable statement" } });
-			}
-			b_fallsThrough                       = bf_body.controlFlow.at(sp_statement.get()).fallsThrough;
-			const ArrayLifetimes::Mark statement = al_arrays.mark();
+			const bool                 b_fallsThrough = bf_body.controlFlow.at(sp_statement.get()).fallsThrough;
+			const ArrayLifetimes::Mark statement      = al_arrays.mark();
 			if ((returnTail || tail) && b_fallsThrough && &sp_statement == &statements.back()) {
 				// The checker requires a trailing expression in each continuing value arm.
 				const auto &es_tail = static_cast<const cloth::ExpressionStatement &>(*sp_statement);
@@ -557,6 +552,7 @@ namespace backend::detail {
 				lowerStatement(*sp_statement);
 			}
 			al_arrays.endStatement(statement);
+			if (!b_fallsThrough) break;
 		}
 		al_arrays.endScope(scope);
 	}

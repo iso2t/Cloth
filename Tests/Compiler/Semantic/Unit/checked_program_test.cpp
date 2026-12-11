@@ -51,6 +51,10 @@ namespace cloth::test {
 			expectError("const int A = B; const int B = Box.C; typedef<struct> Box { pub const int C = A; }", Code::ConstantCycle);
 			expectError("const int N = N;", Code::ConstantCycle);
 			expectError("const int Z = 0; const int N = 1 / Z;", Code::IntegerZeroDivisor);
+			expectError("const bool A = true && (1 / (2 - 2) == 0);", Code::IntegerZeroDivisor);
+			expectError("const bool A = false || (1 / (2 - 2) == 0);", Code::IntegerZeroDivisor);
+			expectError("const bool A = false && missing;", Code::UnknownName);
+			expectError("const bool A = true || \"wrong\";", Code::BinaryOperands);
 			expectError("const int N = 2 ** (1 - 2);", Code::NegativeExponent);
 			expectError("const int<8> N = 128;", Code::IntegerRange);
 			expectError("const int[] N = [1, 2];", Code::InvalidConstant);
@@ -420,6 +424,7 @@ fn<int> run(int n) {
 }
 )"));
 			expectError("fn<int> run(bool condition) { if (condition) { return 1; } }", Code::MissingReturn);
+			expectError("fn<int> run() { return 42; return missing; }", Code::UnknownName);
 			expectError("fn<int> run() = true;", Code::ReturnType);
 			expectError("fn run() { def local = later;\ndef later = 1; }", Code::UnknownName);
 			expectError("fn run() { if (true) { def x = 1; }\ndef y = x; }", Code::UnknownName);

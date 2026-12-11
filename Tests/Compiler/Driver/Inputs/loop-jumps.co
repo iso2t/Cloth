@@ -30,8 +30,12 @@ fn<int> postTest() {
     int tests = 0;
     do {
         n++;
-        if (n == 3) break;
+        if (n == 3) {
+            break;
+            return 98;
+        }
         continue;
+        return 99;
     } while (if (true) { tests++; n < 6; } else false);
     return n * 10 + tests;
 }

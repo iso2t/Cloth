@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-# RUN: echo "fn<int> choose(bool flag) { if (flag) { return 42; } else { return 7; } }" > "%t.choose"
+# RUN: echo "fn<int> choose(bool flag) { if (flag) { return 42; return 1; } else { return 7; } return 2; }" > "%t.choose"
 # RUN: echo "pub fn<int> main() = choose(true);" > "%t.co"
 # RUN: cat "%t.choose" >> "%t.co"
 # RUN: %if target-32 %{ %cloth --kind executable --src "%t.co" --target-bits 32 --emit-object "%t.32.o" %}

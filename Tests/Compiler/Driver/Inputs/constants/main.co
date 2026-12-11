@@ -4,6 +4,9 @@ using Build: VERSION, Packet, Limits, Release, TAU;
 
 const string LABEL = VERSION;
 const bool READY = Packet.HEADER_BYTES == 8 && LABEL == "1.0.0";
+const int ZERO = 2 - 2;
+const bool DISABLED = !READY && (1 / ZERO == 0);
+const bool ENABLED = READY || (1 / ZERO == 0);
 const char MARK = 'v';
 const char ALIAS = MARK;
 
@@ -13,6 +16,7 @@ pub fn<int> main() {
     if (!READY || Release.Current.label != LABEL || ALIAS != 'v') return 1;
     if (TAU < 6.28 || TAU > 6.29) return 2;
     if (Packet.header() != 8 || shadow(7) != 7) return 3;
+    if (DISABLED || !ENABLED) return 4;
     int length { .constraint = 0..=Limits.MAX } = 42;
     const int* view = &length;
     Limits packet := {*view};

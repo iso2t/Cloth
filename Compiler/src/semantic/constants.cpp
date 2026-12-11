@@ -468,7 +468,19 @@ namespace cloth::semantic {
 		if (const auto *literal = dynamic_cast<const CharacterLiteral *>(&node)) {
 			info.numericConstant = IntegerConstant{ .magnitude = { static_cast<std::uint32_t>(literal->value) } };
 		} else if (const auto *binary = dynamic_cast<const BinaryExpression *>(&node)) {
-			const Operator      op    = binary->op.getOperator();
+			const Operator op = binary->op.getOperator();
+			if (op == OAnd || op == OOr) {
+				const auto truth = [&] (const Expression &operand) {
+					evaluateConstant(operand, program);
+					const std::optional<bool> value = program.expressions.at(&operand).integerTruth();
+					if (!value) reject();
+					return *value;
+				};
+				const bool left      = truth(*binary->left);
+				const bool result    = op == OAnd ? left && truth(*binary->right) : left || truth(*binary->right);
+				info.numericConstant = IntegerConstant{ .magnitude = { result } };
+				return info.numericConstant;
+			}
 			ConstantValue       left  = evaluateConstant(*binary->left, program);
 			const ConstantValue right = evaluateConstant(*binary->right, program);
 			if (auto *text = std::get_if<std::string>(&left)) {
@@ -477,10 +489,6 @@ namespace cloth::semantic {
 				if (op == OPlus) return std::move(*text) + *other;
 				if (op != OEqual && op != ONotEqual) reject();
 				info.numericConstant = IntegerConstant{ .magnitude = { comparison(op, *text <=> *other) } };
-			} else if (op == OAnd || op == OOr) {
-				const auto a = program.expressions.at(binary->left.get()).integerTruth(), b = program.expressions.at(binary->right.get()).integerTruth();
-				if (!a || !b) reject();
-				info.numericConstant = IntegerConstant{ .magnitude = { op == OAnd ? *a && *b : *a || *b } };
 			} else if (isComparison(op) && op != OIdentity && !info.booleanEquality) {
 				const auto &a = std::get<NumericConstant>(left), &b = std::get<NumericConstant>(right);
 				const auto  floatingOperand = [&] (const NumericConstant &value) {
