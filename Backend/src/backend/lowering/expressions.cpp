@@ -348,34 +348,25 @@ namespace backend::detail {
 		if (const auto *tc_test = dynamic_cast<const cloth::TypeCheckExpression *>(&expression)) {
 			if (const auto it_test = bf_body.valueTests.find(tc_test); it_test != bf_body.valueTests.end()) return lowerBinary(*it_test->second);
 			if (!ei_value.fallsThrough) return lowerExpression(*tc_test->operand);
-			if (ei_value.testedType && !ei_value.argumentContract) {
+			if (ei_value.testedType && *ei_value.testedType != cloth::ResolvedType(cloth::KVoid) && !ei_value.argumentContract) {
+				const LLVMValueRef operand = lowerExpression(*tc_test->operand);
+				if (!operand) return nullptr;
 				const auto &target        = *ei_value.testedType;
 				const auto  targetPayload = target.nullable() ? target.element() : target;
 				const auto &source        = ef_expressions.at(tc_test->operand.get()).types.front();
 				const auto  sourcePayload = source.nullable() ? source.element() : source;
-				const bool  boxed         = mf_functions.program.isNumber(sourcePayload);
-				if (target.objectReference() || valueReceiver(targetPayload) || (boxed && targetPayload.objectReference())) {
-					const LLVMValueRef operand = lowerExpression(*tc_test->operand);
-					if (!operand) return nullptr;
-					const LLVMTypeRef boolean = sl_scalars.type(*rt_result);
-					if (boxed) {
-						const LLVMValueRef match =
-						    numberIs({ .handle = handleOrZero(operand, source), .directSelf = bf_body.isDirectReceiver(*tc_test->operand) }, targetPayload);
-						if (source.nullable() && target.nullable())
-							return LLVMBuildSelect(ir_builder, sl_scalars.predicate(nullable::presence(ir_builder, operand)), match,
-							                       LLVMConstInt(boolean, 1, false), "");
-						return match;
-					}
-					if (target.objectReference() && sourcePayload.objectReference())
-						return objectCall(ir_builder, mf_functions.module, ObjectOperation::Is,
-						                  { handleOrZero(operand, source), mf_functions.objects.typeTag(target),
-						                    LLVMConstInt(boolean, bf_body.isDirectReceiver(*tc_test->operand), false) });
-					const bool matchesPresent = target.objectReference() ? ei_value.primitiveMatchesTest : sourcePayload == targetPayload;
-					const bool matchesAbsent  = target.nullable();
-					if (!source.nullable() || matchesPresent == matchesAbsent) return LLVMConstInt(boolean, matchesPresent, false);
-					const LLVMValueRef present = nullable::presence(ir_builder, operand);
-					return matchesPresent ? present : sl_scalars.boolean(LLVMBuildIsNull(ir_builder, present, ""));
-				}
+				const bool   directSelf    = bf_body.isDirectReceiver(*tc_test->operand);
+				LLVMValueRef match;
+				if (mf_functions.program.isNumber(sourcePayload))
+					match = numberIs({ .handle = handleOrZero(operand, source), .directSelf = directSelf }, targetPayload);
+				else if (sourcePayload.objectReference() && targetPayload.objectReference())
+					match = objectCall(ir_builder, mf_functions.module, ObjectOperation::Is,
+					                   { handleOrZero(operand, source), mf_functions.objects.typeTag(targetPayload), bl_builtins.number(8, directSelf) });
+				else
+					match = bl_builtins.number(8, sourcePayload == targetPayload || ei_value.primitiveMatchesTest);
+				if (!source.nullable()) return match;
+				return LLVMBuildSelect(ir_builder, sl_scalars.predicate(nullable::presence(ir_builder, operand)), match,
+				                       bl_builtins.number(8, target.nullable()), "");
 			}
 		}
 		if (const auto *ue_unary = dynamic_cast<const cloth::UnaryExpression *>(&expression); ue_unary && isBuiltinOperation(ei_value)) {

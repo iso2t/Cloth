@@ -46,7 +46,8 @@ namespace cloth {
 		ExpressionPtr             parseInfix (ExpressionPtr initial, int minimumPrecedence, bool stopAtAssignment, bool stopAtRange, bool allowWhileTrailer);
 		ExpressionPtr             parseTypeCheck (ExpressionPtr operand, const Token &op, bool stopAtRange, bool allowWhileTrailer);
 		ExpressionPtr             parseArrowTarget (ExpressionPtr receiver, const Token &op);
-		ExpressionPtr             parsePostfix (ExpressionPtr primary, TypeReference *indexedType = nullptr);
+		ExpressionPtr             indexedTypeCandidate (const TypeReference &type, int start);
+		ExpressionPtr             parsePostfix (ExpressionPtr primary, const TypeReference *indexedType = nullptr);
 		ExpressionPtr             parseMember (ExpressionPtr receiver);
 		ExpressionPtr             parseDoubleColon (ExpressionPtr receiver);
 		ExpressionPtr             parseString ();

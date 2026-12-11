@@ -293,7 +293,7 @@ typedef<interface> Tag { pub mt<int> tag(); }
 				expectError(s_start + s_write + s_read, Code::NullablePayloadAccess);
 			expectError(s_cell + "fn f(Cell[] a, usize i) { if (a[i].rows != null) a[i].rows.append(1); }", Code::NullablePayloadAccess);
 			expectError(s_cell + "fn f(Cell[] a) { a[0].rows = [1]; a[0].rows.append(1); }", Code::NullablePayloadAccess);
-			expectError("fn f(int[]?[] a) { if (a[0] != null) a[0].append(1); }", Code::NullablePayloadAccess);
+			expectError("fn f(int[]?[] a) { if (a[0] != null) a[0].append(1); }", Code::InvalidArrayMutation);
 		}
 
 		TEST (SemanticFlow, RevalidatesIndexedReceiversAcrossCallsAndResizes) {
@@ -314,6 +314,27 @@ typedef<struct> Bag { pub Cell[] cells;
 })";
 			EXPECT_NO_THROW(checkSource(s_struct));
 			expectError(s_struct + "\ntypedef<class> Box {}", Code::NullablePayloadAccess);
+		}
+
+		TEST (SemanticFlow, NarrowsTheCheckedArraySlotUntilItsStorageCanChange) {
+			const std::string start = "const usize SLOT = 1; fn<int> f(int?[] a, usize i) { if (null == a[SLOT]) return 0; ";
+			const std::string read  = " return a[2 - 1] + 1; }";
+			for (const char *write :
+			     { "a[0] = null;", "a[SLOT - 1] = null;", "a[usize::min] = null;", "a.reserve(8);", "while (i > 0) { a[SLOT - 1] = null; i--; }" })
+				EXPECT_NO_THROW(checkSource(start + write + read)) << write;
+			for (const char *write : { "a[1] = null;", "a[SLOT] = null;", "a[i] = null;", "a = [null, null];", "a.clear();", "a.insert(0, null);",
+			                           "a.removeAt(0);", "if (i == 0) a[1] = null;" })
+				expectError(start + write + read, Code::NullablePayloadAccess);
+			expectError("fn<int> f(int?[] a) { if (a[1] != null) return a[0] + 1; return 0; }", Code::NullablePayloadAccess);
+			expectError("fn<int> f(int?[] a, usize i) { if (a[i] != null) return a[i] + 1; return 0; }", Code::NullablePayloadAccess);
+			expectError("fn<int> f(int?[] a) { usize i = { a[0] = null; return 0; }; if (a[i::min] != null) return a[0] + 1; return 0; }",
+			            Code::NullablePayloadAccess);
+			expectError("typedef<class> Box(pub def<int?[]> a); fn<int> f(Box x, Box y) { if (x.a[1] == null) return 0; y.a[1] = null; return x.a[1] + 1; }",
+			            Code::NullablePayloadAccess);
+			expectError("typedef<class> Bag { pub operator [](usize i) -> int? = null; } fn<int> f(Bag b) { if (b[1] != null) return b[1] + 1; return 0; }",
+			            Code::NullablePayloadAccess);
+			expectError("fn f(int[]?[] a) { usize capacity = { a[1] = null; return 8; }; if (a[1] != null) a[1].reserve(capacity); }",
+			            Code::NullablePayloadAccess);
 		}
 
 		TEST (SemanticFlow, CarriesPresenceThroughGuardsAndExitingFallbacks) {

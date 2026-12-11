@@ -184,8 +184,11 @@ namespace cloth {
 		                                       s_next == toString(OColonColon) || s_next == toString(OBracketOpen);
 		const bool b_valueTarget = t_target.getLexeme() == toString(OParenOpen) || isImplicitBinding(t_target) ||
 		                           (t_target.getType() == TokenType::Identifier && (b_hasValuePostfix || p_parser.p_typeParser.startsCallTypeArguments()));
-		if (!b_valueTarget || p_parser.p_typeParser.startsQualifiedTypeCheck() || (p_parser.atKeyword(KSelf) && at(OQuestion, 1))) {
-			return std::make_shared<TypeCheckExpression>(std::move(operand), op, p_parser.p_typeParser.parse(/*inCast=*/true));
+		if (!b_valueTarget || p_parser.p_typeParser.startsNamedTypeCheck() || (p_parser.atKeyword(KSelf) && at(OQuestion, 1))) {
+			const int     start     = p_parser.i_currentIndex;
+			TypeReference type      = p_parser.p_typeParser.parse(/*inCast=*/true, /*allowArrays=*/true);
+			ExpressionPtr candidate = TypeParser::isValueOrTypeName(t_target) ? indexedTypeCandidate(type, start) : nullptr;
+			return std::make_shared<TypeCheckExpression>(std::move(operand), op, std::move(type), std::move(candidate));
 		}
 
 		ExpressionPtr ep_right = parseUnary(stopAtRange, allowWhileTrailer);
@@ -248,15 +251,25 @@ namespace cloth {
 		return parsePostfix(parsePrimary(allowWhileTrailer));
 	}
 
-	ExpressionPtr ExpressionParser::parsePostfix (ExpressionPtr primary, TypeReference *indexedType) {
+	ExpressionPtr ExpressionParser::indexedTypeCandidate (const TypeReference &type, int start) {
+		const auto &suffixes = type.getArraySuffixes();
+		if (suffixes.empty() || type.getApplication() || type.hasNullability() ||
+		    std::ranges::any_of(suffixes, [] (const ParsedArraySuffix &suffix) { return !suffix.extent; }))
+			return {};
+		// Keep the ordinary subscript expression too. Name lookup decides what Row[2] denotes.
+		p_parser.i_currentIndex = start;
+		return parsePostfix(std::make_shared<NameExpression>(p_parser.advance()), &type);
+	}
+
+	ExpressionPtr ExpressionParser::parsePostfix (ExpressionPtr primary, const TypeReference *indexedType) {
 		ExpressionPtr ep_value = std::move(primary);
 		while (true) {
 			const Token        t_next   = p_parser.peek();
 			const std::string &s_lexeme = t_next.getLexeme();
 			if (s_lexeme == toString(OBracketOpen)) {
 				ExpressionPtr ep_index = p_parser.p_delimitedParser.brackets([this] () -> ExpressionPtr { return parseExpression(); });
-				if (indexedType && at(OColonColon))
-					return std::make_shared<IndexedTypeReceiverExpression>(std::move(ep_value), std::move(ep_index), std::move(*indexedType));
+				if (indexedType && !at(OBracketOpen))
+					return std::make_shared<IndexedTypeReceiverExpression>(std::move(ep_value), std::move(ep_index), *indexedType);
 				const TokenSpan ts_span = TokenSpan::spanThrough(ep_value->getSpan(), p_parser.previous().getSpan());
 				ep_value                = std::make_shared<IndexExpression>(std::move(ep_value), std::move(ep_index), ts_span);
 			} else if (s_lexeme == toString(ODot)) {
@@ -316,13 +329,8 @@ namespace cloth {
 		if (p_parser.p_typeParser.startsNamedTypeReceiver()) {
 			const int     start = p_parser.i_currentIndex;
 			TypeReference type  = p_parser.p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true);
-			if (type.getApplication() || type.hasNullability() ||
-			    std::ranges::any_of(type.getArraySuffixes(), [] (const ParsedArraySuffix &suffix) { return !suffix.extent; }))
-				return std::make_shared<TypeReceiverExpression>(std::move(type));
-
-			// Keep the ordinary index expression as well. Only name lookup can tell what Row[2] denotes.
-			p_parser.i_currentIndex = start;
-			return parsePostfix(std::make_shared<NameExpression>(p_parser.advance()), &type);
+			if (auto candidate = indexedTypeCandidate(type, start)) return candidate;
+			return std::make_shared<TypeReceiverExpression>(std::move(type));
 		}
 
 		const std::string &s_lexeme = t_token.getLexeme();

@@ -388,14 +388,15 @@ namespace cloth::semantic {
 
 	std::optional<ResolvedType> BodyChecker::receiverType (const Expression &node, bool forConstruction) const {
 		std::optional<ResolvedType> opt_type;
-		if (const auto *tr_receiver = dynamic_cast<const TypeReceiverExpression *>(&node)) {
+		const auto                 *tr_receiver = dynamic_cast<const TypeReceiverExpression *>(&node);
+		const auto                 *indexed     = dynamic_cast<const IndexedTypeReceiverExpression *>(&node);
+		if (tr_receiver || (indexed && isSelfReference(indexed->namePath()) && !hasInstance())) {
 			try {
-				opt_type = bodyType(tr_receiver->annotation, forConstruction);
+				opt_type = bodyType(tr_receiver ? tr_receiver->annotation : indexed->annotation, forConstruction);
 			} catch (const cde::ClothDiagnostic &error) {
 				throw IntrinsicDiagnostic(error);
 			}
 		} else {
-			const auto       *indexed  = dynamic_cast<const IndexedTypeReceiverExpression *>(&node);
 			const Expression &path     = indexed ? indexed->namePath() : node;
 			const auto        opt_path = typeNameCandidate(path, [&] (const Token &root, const std::vector<Token> &qualifiers) {
 				const bool qualified = dynamic_cast<const FieldAccessExpression *>(&path) != nullptr;
@@ -532,10 +533,11 @@ namespace cloth::semantic {
 		}
 		ExpressionInfo ei_test = opt_source ? value(ResolvedType(KBoolean), target.declaration) : ExpressionInfo::never();
 		ei_test.testedType     = target;
-		if (opt_source && target.objectReference()) {
+		const ResolvedType targetPayload = target.nullable() ? target.element() : target;
+		if (opt_source && targetPayload.objectReference()) {
 			const ResolvedType &source   = *opt_source;
 			const ResolvedType  payload  = source.nullable() ? source.element() : source;
-			ei_test.primitiveMatchesTest = (payload.integer() || payload.floating()) && analyzer.accepts(target, payload);
+			ei_test.primitiveMatchesTest = (payload.integer() || payload.floating()) && analyzer.accepts(targetPayload, payload);
 		}
 		return ei_test;
 	}

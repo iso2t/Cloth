@@ -3,10 +3,17 @@
 using std::console;
 using namespace std;
 
-typedef<struct> Point { pub int x; }
+typedef<struct> Point {
+    pub int x;
+    pub fn<bool> isPair(self[2] points) = points is self[2];
+}
 typedef<struct> Other { pub int x; }
 typedef<struct> Box<T> { pub T value; }
 typedef<struct> Matcher { pub operator<string> is() = true; }
+typedef<interface> Tagged {}
+typedef<class> Item : Tagged {}
+typedef<class> Child : Item {}
+typedef<class> Plain {}
 
 fn<bool> isString(string text) = text is string;
 fn<bool> isPoint(Point point) = point is Point;
@@ -15,6 +22,47 @@ fn<bool> matches<T, U>(T value) = value is U;
 fn<string> readText() { println(1); return ""; }
 fn<Point> readPoint() { println(2); return {0}; }
 fn<int> early(bool stop) = if ((if (stop) { return 42; } else "") is string) 7 else 1;
+
+fn<bool> indexedMembership(range<int>[1] Point) = 42 is Point[0];
+
+fn<bool> arrayTests() {
+    int[2] pair := [0, 0];
+    int[] open := pair;
+    int?[2] nullableCells := [null, 0];
+    Point[1][1] points := [[{0}]];
+    int calls = 0;
+    int[2] read = { calls++; return pair; };
+    return read is int[2] && calls == 1 && !(pair is int[3]) && !(pair is unsigned int[2])
+        && open is int[] && !(open is int[2]) && !(pair is int[])
+        && nullableCells is int?[2] && !(nullableCells is int[2]?)
+        && points is Point[1][1] && !(points is Point[1]) && !(points is Other[1][1])
+        && Point.isPair([{0}, {1}]) && indexedMembership([40..=42])
+        && matches<int[2], int[2]>(pair) && matches<int[2]?, int[2]>(pair)
+        && !matches<int[2]?, int[2]>(null) && matches<int[2]?, int[]?>(null);
+}
+
+fn<bool> rangeTests() {
+    range<int> empty := 0..0;
+    return empty is range<int> && !(empty is range<float>) && matches<range<int>?, range<int>>(empty)
+        && !matches<range<int>?, range<int>>(null) && matches<range<int>?, range<float>?>(null);
+}
+
+fn<bool> nullableItem(Object? value, bool expected) {
+    int calls = 0;
+    Object? read = { calls++; return value; };
+    return (read is Item?) == expected && calls == 1;
+}
+
+fn<bool> objectTests() {
+    Child child := Child::new();
+    Plain plain := Plain::new();
+    bool ok := nullableItem(child, true) && nullableItem(plain, false) && nullableItem(null, true)
+        && matches<Object, Tagged?>(child) && !matches<Object?, Tagged?>(plain)
+        && matches<Object?, Tagged?>(null) && !matches<Object?, Item>(null);
+    child::delete;
+    plain::delete;
+    return ok;
+}
 
 pub fn<int> main() {
     Point point := {0};
@@ -31,5 +79,10 @@ pub fn<int> main() {
     Matcher custom := {};
     if (!(custom is string)) return 9;
     if (early(false) != 7) return 10;
+    if (!arrayTests()) return 11;
+    if (!rangeTests()) return 12;
+    if (!objectTests()) return 13;
+    if (!matches<int?, Number?>(0) || !matches<int?, Number?>(null) || matches<string, Number?>("")) return 14;
+    if (matches<Number?, Item?>(42) || !matches<Number?, Item?>(null)) return 15;
     return early(true);
 }

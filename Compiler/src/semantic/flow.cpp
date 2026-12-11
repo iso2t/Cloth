@@ -18,6 +18,7 @@
 #include <ast/decl/struct_declaration.hpp>
 #include <ast/expr/expression.hpp>
 #include <ast/expr/expressions.hpp>
+#include <ast/expr/provider_expressions.hpp>
 #include <ast/expr/struct_expressions.hpp>
 #include <ast/stmt/do_while_statement.hpp>
 #include <ast/stmt/for_statement.hpp>
@@ -37,6 +38,25 @@
 
 namespace cloth::semantic {
 	namespace {
+		// A deferred binding or a provider on a runtime value can change the array while producing a known number.
+		bool constantIndexOperand (const Expression &node, const ExpressionFacts *facts) {
+			if (dynamic_cast<const NumberLiteral *>(&node) || dynamic_cast<const BooleanLiteral *>(&node)) return true;
+			if (const auto *binary = dynamic_cast<const BinaryExpression *>(&node))
+				return constantIndexOperand(*binary->left, facts) && constantIndexOperand(*binary->right, facts);
+			if (const auto *unary = dynamic_cast<const UnaryExpression *>(&node)) return constantIndexOperand(*unary->operand, facts);
+			if (const auto *cast = dynamic_cast<const CastExpression *>(&node)) return constantIndexOperand(*cast->operand, facts);
+			if (!isDeclarationName(node)) return false;
+			const auto *provider = dynamic_cast<const ProviderAccessExpression *>(&node);
+			if (provider && dynamic_cast<const TypeReceiverExpression *>(provider->receiver.get())) return true;
+			if (facts) {
+				const auto found = facts->find(&node);
+				return found != facts->end() && found->second.symbol && found->second.symbol->kind == SymbolKind::Constant;
+			}
+			if (const auto *field = dynamic_cast<const FieldAccessExpression *>(&node)) return constantIndexOperand(*field->receiver, nullptr);
+			if (provider) return constantIndexOperand(*provider->receiver, nullptr);
+			return true;
+		}
+
 		unsigned classDepth (const Analyzer &analyzer, const Symbol *type) {
 			unsigned u_depth = 0;
 			while (type) {
@@ -133,6 +153,29 @@ namespace cloth::semantic {
 			bf_facts.controlFlow.insert_or_assign(&node, std::move(cf_result));
 		}
 		mergeExits(fs_flow.exits, exIncoming);
+	}
+
+	PlaceSegment BodyChecker::indexSegment (const Expression &index) const {
+		if (const auto *literal = dynamic_cast<const IntegerLiteral *>(&index)) return literal->value;
+		if (const auto *name = dynamic_cast<const NameExpression *>(&index); name && local(name->name.getNameKey())) return UnknownIndex{};
+		const ExpressionFacts *facts = record ? &bf_facts.expressions : ef_probeConstants;
+		ExpressionFacts        scratch;
+		if (!facts || !facts->contains(&index)) {
+			// Loop write collection can visit a subscript before the normal expression check.
+			if (!constantIndexOperand(index, nullptr)) return UnknownIndex{};
+			try {
+				makeProbe(&scratch).scalarInfo(index);
+			} catch (const cde::ClothDiagnostic &) {
+				return UnknownIndex{};
+			}
+			facts = &scratch;
+		}
+		const auto found = facts->find(&index);
+		if (found != facts->end()) {
+			const auto *number = std::get_if<IntegerConstant>(&found->second.numericConstant);
+			if (number && !number->negative && constantIndexOperand(index, facts)) return number->magnitude;
+		}
+		return UnknownIndex{};
 	}
 
 	std::optional<BodyChecker::TypedPlace> BodyChecker::locate (const Expression &expression, bool captured) const {

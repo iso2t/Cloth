@@ -5,7 +5,6 @@
 #include <span>
 #include <variant>
 
-#include <ast/expr/expressions.hpp>
 #include <semantic/storage_path.hpp>
 
 namespace cloth {
@@ -27,19 +26,12 @@ namespace cloth {
 
 	namespace semantic {
 
-		PlaceSegment indexSegment (const Expression &index) {
-			if (const auto *literal = dynamic_cast<const IntegerLiteral *>(&index)) return literal->value;
-			return UnknownIndex{};
-		}
-
 		bool isIndexSegment (const PlaceSegment &segment) {
 			return !std::holds_alternative<const Symbol *>(segment);
 		}
 
 		bool StoragePlace::stable () const {
-			if (path.empty()) return true;
-			return std::holds_alternative<const Symbol *>(path.back()) &&
-			       std::ranges::none_of(path, [] (const PlaceSegment &segment) { return std::holds_alternative<UnknownIndex>(segment); });
+			return std::ranges::none_of(path, [] (const PlaceSegment &segment) { return std::holds_alternative<UnknownIndex>(segment); });
 		}
 
 		bool StoragePlace::indexed () const {

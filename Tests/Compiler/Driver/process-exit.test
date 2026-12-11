@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 # DEFINE: %{report} = %filecheck "%s" --check-prefix=TRACE --implicit-check-not="[C5000] Error"
-# TRACE: [C5000] Error: std::exit called with status [[STATUS]]{{$}}
+# TRACE: [C5000] Error: std::exit requested status [[STATUS]]{{$}}
 # TRACE-NEXT: [[SITE]] ]
 # TRACE: ^^|^
 # TRACE-NEXT: exit called here

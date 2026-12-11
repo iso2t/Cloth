@@ -281,8 +281,12 @@ of zero. Later present rows must have that length, even after ``clear()``.
 See the `growable nullable row example
 <../../../Tests/Compiler/Driver/Inputs/growable-nullable-rows.co>`_.
 
-Bind a row with ``int[2]? row := rows[i]``, then test ``row != null``
-before indexing it. To visit each row, write ``for (int[2]? row <- rows)``.
+After ``if (rows[1] != null)``, the branch can read ``rows[1][0]``
+directly. A named integer constant can identify the same slot. Check it
+again after a write that may replace the row or a change to the array's
+length. For a runtime index, bind ``int[2]? row := rows[i]`` and test
+``row != null`` before indexing it. To visit each row, write
+``for (int[2]? row <- rows)``.
 The loop also visits absent rows. A present row of length zero passes
 the presence test and has no cells to visit.
 

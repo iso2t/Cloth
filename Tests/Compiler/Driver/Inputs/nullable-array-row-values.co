@@ -71,10 +71,8 @@ fn<bool> nestedRows() {
     int[3]?[2]?[1] saved := tree;
     tree[1] = [null, null];
     if (tree == saved) return false;
-    int[2]?[1]? branch := saved[1];
-    if (branch == null) return false;
-    int[1]? row := branch[0];
-    if (row == null || row[0] != 42 || branch[1] != null) return false;
+    if (saved[1] == null || saved[1][0] == null) return false;
+    if (saved[1][0][0] != 42 || saved[1][1] != null) return false;
     int?[2]?[2] missing := [null, [null, 0]];
     int?[2]?[2] zero := [null, [0, null]];
     range<int>[2]?[1] inclusive := [null, [0..=42]];

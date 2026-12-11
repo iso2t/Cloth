@@ -29,5 +29,5 @@
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%t.co" --emit object -o "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --stdout-line 1 7 "%t.exe" 2>&1 | %filecheck "%s" -DSITE=.co:3:44
-# CHECK: [C5000] Error: std::exit called with status 7
+# CHECK: [C5000] Error: std::exit requested status 7
 # CHECK-NEXT: [[SITE]] ]

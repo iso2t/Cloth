@@ -2,6 +2,17 @@
 
 typedef<struct> Table { pub int[]?[] rows; }
 
+const usize SECOND = 1;
+
+fn<int> checkedRow(int[]?[] rows) {
+    if (rows[SECOND] == null) return -1;
+    rows[0] = null;
+    usize capacity = { rows.reserve(32); return 8; };
+    rows[1].reserve(capacity);
+    rows[1][0] += 1;
+    return rows[SECOND][0];
+}
+
 fn<int[]> single(int value) = [value];
 fn<int[]> empty() = [];
 fn<int[]?[]> copied(int[]?[] rows) {
@@ -84,5 +95,6 @@ pub fn<int> main(string[] args) {
     int[]?[3] triples = [null];
     if (pairs == triples || !fixedNestedRows()) return 12;
     if (!removeText("w")) return 13;
+    if (checkedRow([null, [41]]) != 42 || checkedRow([[41], null]) != -1) return 14;
     return 42;
 }

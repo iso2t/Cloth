@@ -453,7 +453,7 @@ pub fn main(string[] args) {
     let diagnostic = String::from_utf8(direct.stderr)
         .unwrap()
         .replace("\r\n", "\n");
-    assert!(diagnostic.starts_with("[C5000] Error: std::exit called with status 263\n"));
+    assert!(diagnostic.starts_with("[C5000] Error: std::exit requested status 263\n"));
     assert!(!diagnostic.contains("Process finished with exit code:"));
     let launched = shuttle(app, "run").args(["--", "fail"]).output().unwrap();
     assert_output(

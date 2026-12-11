@@ -262,13 +262,20 @@ In ``item is Gauge`` the target is a type. For a class's named states the
 same syntax tests whether that named state is active, as in `State tests
 <../objects/States.rst>`_.
 
-For strings and structs, the built-in ``is`` test evaluates the operand
-once and compares its concrete Cloth type with the target. Two structs
-with identical fields still have distinct types, and the type arguments
-of a generic struct must match. For ``Point? p``, ``p is Point`` is true
-when ``p`` holds a point, including one with all-zero fields. An absent
-value matches a nullable string or struct target. See the `native type
-test example <../../../Tests/Compiler/Driver/Inputs/value-type-tests.co>`_.
+The built-in ``is`` test evaluates the operand once. For arrays, ranges,
+strings, and structs, it compares the concrete Cloth type with the target.
+Two structs with identical fields still have distinct types, and the type
+arguments of a generic struct must match. Array tests compare element types and
+declared dimensions. An ``int[]`` with two elements still has type
+``int[]``. A range test compares the endpoint type, so an empty integer
+range satisfies ``bounds is range<int>``.
+
+An absent value matches any nullable target. For ``Point? p``, ``p is Point``
+is true when ``p`` holds a point, including one with all-zero fields.
+For a present class or interface reference, the test uses the instance's
+runtime type. For example, ``value is Item?`` accepts an absent value,
+an ``Item``, or an instance of a subclass of ``Item``. See the `native
+type test example <../../../Tests/Compiler/Driver/Inputs/value-type-tests.co>`_.
 
 Default equality
 ----------------

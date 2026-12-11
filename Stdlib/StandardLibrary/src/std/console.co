@@ -6,12 +6,15 @@ interop<C> {
 
 namespace std {
 	pub typedef<enum> ConsoleStream {
-		pub Stdout, pub Stderr;
+		pub {
+		    Stdout,
+		    Stderr;
+		}
 	}
 
 	fn writeText (string text)              = intrinsic "console.write";
 	fn writeErrorText (string text)         = intrinsic "console.write_error";
-	fn < string ? > readLine(string prompt) = intrinsic "console.read_line";
+	fn <string?> readLine(string prompt)    = intrinsic "console.read_line";
 
 	fn writeTo (string text, ConsoleStream stream) {
 		if (stream == ConsoleStream.Stderr)
@@ -52,7 +55,7 @@ namespace std {
 		fn eprintln<T = string>(T? value) = println<T>(value, ConsoleStream.Stderr);
 		fn eprintln(string... parts) = writeParts(parts, ConsoleStream.Stderr, true);
 
-		fn < string ? > input<T = string>(T ? prompt) = readLine(textOf<T>(prompt));
-		fn < string ? > input() = readLine("");
+		fn <string?> input<T = string>(T ? prompt) = readLine(textOf<T>(prompt));
+		fn <string?> input() = readLine("");
 	}
 }

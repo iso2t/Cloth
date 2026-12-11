@@ -559,7 +559,7 @@ namespace cloth::test {
 
 		TEST (SemanticStorageReferences, TracksNullableBorrowsAcrossFixedDimensions) {
 			const std::string start = "fn clear(int?& n) { n = null; } fn<int> run(int?[2][3] grid, int i, int j, bool again) { int?[2][3] copy = grid; ";
-			for (const char *read : { "cell", "*p" }) {
+			for (const char *read : { "cell", "*p", "grid[1][2]" }) {
 				const std::string check = start + "int?& cell = grid[1][2]; def p := &grid[1][2]; if (" + read + " != null) { ";
 				for (const char *write : { "grid = copy;", "grid[i] = [1, 2, null];", "grid[1][j] = null;", "clear(grid[i][j]);", "*p = null;" }) {
 					SCOPED_TRACE(std::string(read) + " after " + write);

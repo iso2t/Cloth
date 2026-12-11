@@ -223,13 +223,14 @@ namespace cloth {
 		return opt_end && (at(OColonColon, *opt_end) || (at(OLess, i_offset) && at(ODot, *opt_end)));
 	}
 
-	bool TypeParser::startsQualifiedTypeCheck () const {
-		if (p_parser.peek().getType() != TokenType::Identifier) {
-			return false;
-		}
-		const int i_offset = nameEnd();
-		if (i_offset == 1 || startsNamedTypeReceiver() || startsCallTypeArguments(i_offset - 1)) {
-			return false;
+	bool TypeParser::startsNamedTypeCheck () const {
+		if (!isValueOrTypeName(p_parser.peek())) return false;
+		const int i_offset = p_parser.atKeyword(KSelf) ? 1 : nameEnd();
+		if (i_offset == 1 && !at(OBracketOpen, i_offset)) return false;
+		if (startsNamedTypeReceiver() || startsCallTypeArguments(i_offset - 1)) return false;
+		if (at(OBracketOpen, i_offset)) {
+			const auto end = suffixEnd(i_offset);
+			return end && !at(ODot, *end) && !at(OSafeDot, *end);
 		}
 		if (at(OLess, i_offset)) {
 			const std::optional<int> opt_end = applicationEnd(i_offset);

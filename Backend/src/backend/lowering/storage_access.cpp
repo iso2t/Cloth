@@ -191,18 +191,19 @@ namespace backend::detail {
 		if (access.use == AddressUse::Read) access.use = arrayReadSlot(*index.index);
 		auto array = tryArrayAddress(*index.array, access);
 		if (!array) return std::nullopt;
-		return fixedElementAddress(std::move(*array), mf_functions.valueTypes.slotType(type), *index.index, access);
+		return fixedElementAddress(std::move(*array), mf_functions.valueTypes.slotType(type), index, access);
 	}
 
-	std::optional<ArrayAddress> FunctionLowering::fixedElementAddress (ArrayAddress array, LLVMTypeRef type, const cloth::Expression &subscript,
+	std::optional<ArrayAddress> FunctionLowering::fixedElementAddress (ArrayAddress array, LLVMTypeRef type, const cloth::IndexExpression &index,
 	                                                                   ArrayAccess access) {
-		const LLVMValueRef offset = lowerArrayOffset(subscript, type);
+		const LLVMValueRef offset = lowerArrayOffset(*index.index, type);
 		if (!offset) return std::nullopt;
 		if (!access.immediateRead) checkOwner(array.owner);
 		if (access.use == AddressUse::RepeatedFixedBorrow) {
 			const std::uint64_t count = LLVMGetArrayLength2(type);
-			// The checked path identifies literal subscripts. Keep an empty dimension so an unreachable capture never needs a table.
-			if (!count || !dynamic_cast<const cloth::IntegerLiteral *>(&subscript)) array.borrowDimensions.push_back({ .count = count, .index = offset });
+			// The borrow record key already includes constant coordinates. An empty dimension never needs a table.
+			const auto &path = bf_body.expressions.at(&index).storage->target.path;
+			if (!count || std::holds_alternative<cloth::UnknownIndex>(path.back())) array.borrowDimensions.push_back({ .count = count, .index = offset });
 		}
 		// The subscript may have replaced an enclosing growable buffer.
 		if (array.reload) array.operand = array.reload().operand;
@@ -224,24 +225,26 @@ namespace backend::detail {
 		// An embedded row can reserve capacity. Capture its indices once, then find the row again after the arguments.
 		std::vector<const cloth::IndexExpression *> path;
 		const auto                                 &base = indexRoot(source, path);
+		std::optional<ArrayAddress>                 cell;
 		if (!path.empty() && rows::supported(bf_body.expressions.at(&base).types.front())) {
-			if (const auto root = writableAggregate(base)) {
-				std::vector<LLVMValueRef> offsets;
-				if (const auto slot = rowOffsets(*root, path, offsets))
-					return LoweredValue{ .operand = slot,
-					                     .type    = info.types.front(),
-					                     .storage = ValueStorage::MutableSlot,
-					                     .owner   = root->owner,
-					                     .reload  = [this, root = *root, offsets = std::move(offsets)] {
-						                     return SlotAddress{ .operand = rowAddress(root, offsets) };
-						                 } };
-			}
-		} else if (const auto cell = tryIndexAddress(*index, { .use = AddressUse::Write })) {
-			return LoweredValue{
-				.operand = cell->operand, .type = info.types.front(), .storage = ValueStorage::MutableSlot, .owner = cell->owner, .reload = cell->reload
-			};
+			const auto root = writableAggregate(base);
+			if (!root) return std::nullopt;
+			std::vector<LLVMValueRef> offsets;
+			const auto                slot = rowOffsets(*root, path, offsets);
+			if (!slot) return std::nullopt;
+			cell         = ArrayAddress{ .operand = slot, .owner = root->owner };
+			cell->reload = [this, root = *root, offsets = std::move(offsets)] { return SlotAddress{ .operand = rowAddress(root, offsets) }; };
+		} else
+			cell = tryIndexAddress(*index, { .use = AddressUse::Write });
+		if (!cell) return std::nullopt;
+		const auto &view = info.types.front();
+		if (!view.nullable() && bf_body.expressions.at(index->array.get()).types.front().element().nullable()) {
+			const LLVMTypeRef payload = mf_functions.valueTypes.localType(view);
+			projectArrayAddress(*cell, [this, payload] (LLVMValueRef slot) { return nullable::payloadAddress(ir_builder, payload, slot); });
 		}
-		return std::nullopt;
+		return LoweredValue{
+			.operand = cell->operand, .type = view, .storage = ValueStorage::MutableSlot, .owner = cell->owner, .reload = std::move(cell->reload)
+		};
 	}
 
 	const cloth::Expression &FunctionLowering::indexRoot (const cloth::Expression &expression, std::vector<const cloth::IndexExpression *> &path) const {

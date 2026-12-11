@@ -12,7 +12,6 @@
 
 namespace cloth {
 
-	struct Expression;
 	struct Symbol;
 	class Token;
 
@@ -20,7 +19,7 @@ namespace cloth {
 		auto operator<=>(const UnknownIndex &) const = default;
 	};
 
-	// An index is either a normalized literal magnitude or an unknown element of the array.
+	// A known index stores its normalized constant magnitude.
 	using PlaceSegment = std::variant<const Symbol *, UnknownIndex, IntegerValue>;
 
 	struct BorrowTarget {
@@ -49,7 +48,6 @@ namespace cloth {
 			[[nodiscard]] bool covers (const StoragePlace &proof, bool descendantsOnly = false) const;
 		};
 
-		PlaceSegment indexSegment (const Expression &index);
 		bool         isIndexSegment (const PlaceSegment &segment);
 		// Either path may be a containing aggregate or have an unknown index.
 		bool overlappingPaths (std::span<const PlaceSegment> left, std::span<const PlaceSegment> right);

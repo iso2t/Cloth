@@ -5,7 +5,6 @@ pub fn<int> main() {
     int[2]?[2] saved := rows;
     rows[1] = null;
     if (rows[1] != null || saved[0] != null) return 1;
-    int[2]? row := saved[1];
-    if (row == null) return 2;
-    return row[1];
+    if (saved[1] == null) return 2;
+    return saved[1][1];
 }

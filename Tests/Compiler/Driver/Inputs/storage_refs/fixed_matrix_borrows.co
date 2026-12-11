@@ -30,7 +30,7 @@ fn<int> replace() {
 fn<bool> keepColumn(int[2][3] grid) {
     int* first = &grid[0][2];
     for (int i <- 0..2) {
-        int* cell = &grid[i][2];
+        int* cell = &grid[i][1 + 1];
         if (i == 0) first = cell;
         else *cell = 28;
     }

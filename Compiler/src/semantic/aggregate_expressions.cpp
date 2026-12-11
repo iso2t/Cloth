@@ -132,7 +132,11 @@ namespace cloth::semantic {
 				target.path.push_back(indexSegment(*subscript.index));
 			}
 		}
-		if (!ei_array.arrayShapes.empty() && hasArrayShape(array.element())) ei_element.arrayShapes = { ei_array.arrayShapes.front().element() };
+		if (ei_element.types.front().nullable()) {
+			if (const auto place = locate(subscript); place && place->place.stable()) narrowRead(ei_element, place->place);
+		}
+		const ResolvedType &view = ei_element.types.front();
+		if (!ei_array.arrayShapes.empty() && hasArrayShape(view)) ei_element.arrayShapes = { refineShape(view, ei_array.arrayShapes.front().element()) };
 		ei_element.fallsThrough = ei_array.fallsThrough && opt_index.has_value();
 		return ei_element;
 	}

@@ -13,7 +13,7 @@ def check(executable, args, status, stdout=b"", stderr=b"", exit_site=None):
     else:
         lines = result.stderr.splitlines()
         assert len(lines) >= 3, (args, result.stderr)
-        assert lines[0] == f"[C5000] Error: std::exit called with status {status}".encode(), result.stderr
+        assert lines[0] == f"[C5000] Error: std::exit requested status {status}".encode(), result.stderr
         assert exit_site in lines[1], result.stderr
 
 

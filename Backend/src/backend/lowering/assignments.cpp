@@ -212,7 +212,7 @@ namespace backend::detail {
 		if (!buffer)
 			throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM lowering requires a mutable fixed-size array for this assignment",
 			                           { { .span = target.getSpan(), .text = "unsupported array assignment target" } });
-		auto cell = fixedElementAddress(std::move(*buffer), mf_functions.valueTypes.slotType(rt_array), *target.index, write);
+		auto cell = fixedElementAddress(std::move(*buffer), mf_functions.valueTypes.slotType(rt_array), target, write);
 		if (!cell) return;
 		const cloth::ResolvedType rt_element = rt_array.element();
 		const LoweredValue        lv_element{ .operand = cell->operand,

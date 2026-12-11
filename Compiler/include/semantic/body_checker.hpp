@@ -209,6 +209,7 @@ namespace cloth::semantic {
 		void        assumePresent (const Expression &source, bool guarded = false);
 		static void forgetPresence (Narrowing &facts, const StoragePlace &place);
 
+		[[nodiscard]] PlaceSegment              indexSegment (const Expression &index) const;
 		[[nodiscard]] std::optional<TypedPlace> locate (const Expression &expression, bool captured = false) const;
 		[[nodiscard]] ResolvedType              readType (const StoragePlace &place, const ResolvedType &declared) const;
 

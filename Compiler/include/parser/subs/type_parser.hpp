@@ -27,7 +27,7 @@ namespace cloth {
 		TypeArgumentList                 arguments ();
 		bool                             startsCallTypeArguments (int nameOffset = 0) const;
 		bool                             startsNamedTypeReceiver () const;
-		bool                             startsQualifiedTypeCheck () const;
+		bool                             startsNamedTypeCheck () const;
 		std::optional<int>               typedTargetEnd (int start = 0) const;
 		static bool                      isValueOrTypeName (const Token &token);
 		static bool                      startsTypeReceiver (const Token &token);

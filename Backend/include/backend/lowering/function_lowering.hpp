@@ -259,7 +259,7 @@ namespace backend::detail {
 		LLVMValueRef adoptText (LLVMValueRef value);
 		std::optional<ArrayAddress> tryArrayAddress (const cloth::Expression &array, ArrayAccess access);
 		std::optional<ArrayAddress> tryIndexAddress (const cloth::IndexExpression &index, ArrayAccess access);
-		std::optional<ArrayAddress> fixedElementAddress (ArrayAddress array, LLVMTypeRef type, const cloth::Expression &subscript, ArrayAccess access);
+		std::optional<ArrayAddress>  fixedElementAddress (ArrayAddress array, LLVMTypeRef type, const cloth::IndexExpression &index, ArrayAccess access);
 		LLVMValueRef                objectData (ObjectAccess access) const;
 		LoweredValue                objectField (const cloth::Symbol &field, const ObjectAccess &access, const cloth::ResolvedType *receiver = nullptr) const;
 		void                        validateWrite (const ObjectAccess &owner) const;

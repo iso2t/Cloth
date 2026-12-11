@@ -14,7 +14,7 @@ static int writeReport (void *output, const char *text, size_t length) {
 void clothRtReportExitAt (int32_t status, const char *code, const char *file, const char *text, size_t length, size_t line, size_t start, size_t end) {
 	if (status == 0) return;
 	char message[64];
-	snprintf(message, sizeof(message), "std::exit called with status %" PRId32, status);
+	snprintf(message, sizeof(message), "std::exit requested status %" PRId32, status);
 	const bool      hasSource = line && line <= INT_MAX && start < end && end <= length;
 	const CdeSource source    = { .name = mu_slice(file), .text = mu_lslice(text, length), .lineOffset = hasSource ? (int)(line - 1) : 0 };
 	const CdeLabel  label     = { .start = start, .end = end, .text = mu_literal("exit called here") };
