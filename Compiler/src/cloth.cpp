@@ -5,10 +5,8 @@
 #include <exception>
 #include <format>
 #include <iostream>
-#include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 #include <diagnostics.hpp>
 #include <errors/cloth_errors.hpp>
@@ -70,7 +68,7 @@ int main (const int argc, char *argv[]) try {
 	cloth::Parser               p_parser{ std::move(l_lexer) };
 	cloth::SymbolTable          st_symbols{ p_parser.parse() };
 	const cloth::CheckedProgram cp_program{ std::move(st_symbols), co_options.targetLayout, co_options.standardLibraryRoot, co_options.kind,
-		                                    co_options.modules };
+	                                        co_options.modules };
 	if (co_options.p_outputPath)
 		cloth::emitFile(cp_program, co_options.emitKind, *co_options.p_outputPath, co_options.cInputs);
 	else
