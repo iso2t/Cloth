@@ -184,8 +184,8 @@ namespace cloth::sys {
 		                                           .f_func        = [this] (std::string_view name) { modules.name = moduleName(name, "--module-name"); } } });
 		addFlag(
 		    { .s_flag   = "--extern",
-		      .s_help   = "Bind a separately compiled library to its source.",
-		      .v_action = CompilerFlag::Value{ .s_description = "NAME=SOURCE", .f_func = [this] (std::string_view binding) {
+			  .s_help   = "Bind a separately compiled library to its source.",
+			  .v_action = CompilerFlag::Value{ .s_description = "NAME=SOURCE", .f_func = [this] (std::string_view binding) {
 			                                      const auto st_equal = binding.find('=');
 			                                      if (st_equal == binding.npos || st_equal == 0 || st_equal + 1 == binding.size())
 				                                      throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidOptionValue, "--extern requires NAME=SOURCE");
@@ -193,7 +193,7 @@ namespace cloth::sys {
 			                                      const auto path = binding.substr(st_equal + 1);
 			                                      if (!modules.imports.emplace(moduleName(name, "--extern"), std::u8string(path.begin(), path.end())).second)
 				                                      throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidCompilationRequest,
-				                                                                 std::format("Duplicate --extern module name '{}'", name));
+													                             std::format("Duplicate --extern module name '{}'", name));
 		                                      } } });
 		addFlag({ .s_flag   = "--source-module",
 		          .s_help   = "Bind an import to a source compiled with its owner.",
@@ -201,7 +201,7 @@ namespace cloth::sys {
 			                                          const auto equal = binding.find('=');
 			                                          if (equal == binding.npos || !equal || equal + 1 == binding.size())
 				                                          throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidOptionValue,
-				                                                                     "--source-module requires [OWNER.]NAME=SOURCE");
+														                             "--source-module requires [OWNER.]NAME=SOURCE");
 			                                          auto        name = binding.substr(0, equal);
 			                                          std::string owner;
 			                                          if (const auto dot = name.find('.'); dot != name.npos) {
@@ -213,8 +213,8 @@ namespace cloth::sys {
 			                                              moduleName(name, "--source-module"), std::u8string(path.begin(), path.end()));
 			                                          if (!inserted)
 				                                          throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidCompilationRequest,
-				                                                                     std::format("Duplicate source module '{}' at '{}' and '{}'",
-				                                                                                 binding.substr(0, equal), pathUtf8(existing->second), path));
+														                             std::format("Duplicate source module '{}' at '{}' and '{}'",
+														                                         binding.substr(0, equal), pathUtf8(existing->second), path));
 		                                          } } });
 		addFlag({ .s_flag   = "--kind",
 		          .s_help   = "Select the program kind (library by default).",
@@ -225,7 +225,7 @@ namespace cloth::sys {
 				                                          kind = ProgramKind::Executable;
 			                                          else
 				                                          throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidOptionValue,
-				                                                                     "--kind requires library or executable");
+														                             "--kind requires library or executable");
 		                                          } } });
 		addFlag({ .s_flag   = "--target-bits",
 		          .s_help   = "Set the target pointer width.",
@@ -236,7 +236,7 @@ namespace cloth::sys {
 				                                          targetLayout.sizeBits = 64;
 			                                          else
 				                                          throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidOptionValue,
-				                                                                     "--target-bits requires 32 or 64");
+														                             "--target-bits requires 32 or 64");
 		                                          } } });
 		addFlag({ .s_flag   = "--stdlib",
 		          .s_help   = "Set the standard library source directory.",
@@ -266,7 +266,7 @@ namespace cloth::sys {
 			                                          const auto *const format = std::ranges::find(OUTPUT_FORMATS, name, &OutputFormat::name);
 			                                          if (format == std::end(OUTPUT_FORMATS))
 				                                          throw cde::ClothDiagnostic(cde::DiagnosticCode::InvalidOptionValue,
-				                                                                     std::format("--emit requires {}", EMIT_KINDS));
+														                             std::format("--emit requires {}", EMIT_KINDS));
 			                                          emitKind   = format->kind;
 			                                          s_emitFlag = "--emit";
 		                                          } } });

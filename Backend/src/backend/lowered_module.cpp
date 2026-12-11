@@ -92,11 +92,11 @@ namespace backend {
 			for (const unsigned u_width : { 8u, 16u, 32u, 64u, 128u, cloth::MAX_INTEGER_BITS }) {
 				const LLVMTypeRef          ty_int = LLVMIntTypeInContext(LLVMGetModuleContext(module), u_width);
 				const cloth::StorageLayout sl_actual{ .size      = LLVMABISizeOfType(td_layout.get(), ty_int),
-					                                  .alignment = LLVMABIAlignmentOfType(td_layout.get(), ty_int) };
+				                                      .alignment = LLVMABIAlignmentOfType(td_layout.get(), ty_int) };
 				if (const cloth::StorageLayout sl_expected = checkedLayout.integerStorage(u_width); sl_actual != sl_expected) {
 					throw cde::ClothDiagnostic(
 					    Code::AbiLayout, std::format("Target '{}' gives i{} size {} and alignment {}. The checked layout requires size {} and alignment {}",
-					                                 s_triple.get(), u_width, sl_actual.size, sl_actual.alignment, sl_expected.size, sl_expected.alignment));
+						                             s_triple.get(), u_width, sl_actual.size, sl_actual.alignment, sl_expected.size, sl_expected.alignment));
 				}
 			}
 			LLVMSetTarget(module, s_triple.get());

@@ -21,7 +21,7 @@ namespace cloth {
 		                     FunctionBody body, std::optional<Token> visibility = std::nullopt,
 		                     std::optional<TypeParameterList> typeParameters = std::nullopt) :
 		    CallableDeclaration(keyword, name, std::move(parameters), std::move(body), (visibility ? *visibility : keyword).getSpan(), std::move(returnTypes),
-		                        visibility),
+			                    visibility),
 		    typeParameters(std::move(typeParameters)) {
 		}
 

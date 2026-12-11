@@ -50,8 +50,8 @@ ClothText *clothRtProcessArguments (int argc, char **argv, size_t *count) {
 	wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &argc);
 	if (!wide) clothRtArrayAllocationFailed();
 #endif
-	*count                        = argc > 1 ? (size_t)(argc - 1) : 0;
-	ClothText *arguments          = *count ? calloc(*count, sizeof(*arguments)) : NULL;
+	*count               = argc > 1 ? (size_t)(argc - 1) : 0;
+	ClothText *arguments = *count ? calloc(*count, sizeof(*arguments)) : NULL;
 	if (*count && !arguments) clothRtArrayAllocationFailed();
 	for (size_t index = 0; index < *count; ++index) {
 #ifdef _WIN32

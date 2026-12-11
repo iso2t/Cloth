@@ -214,10 +214,10 @@ namespace cloth {
 	};
 
 	struct TypeCheckExpression : Expression {
-		ExpressionPtr                                operand;
-		Token                                        op;
-		TypeReference                                target;
-		ExpressionPtr                                valueCandidate;
+		ExpressionPtr operand;
+		Token         op;
+		TypeReference target;
+		ExpressionPtr valueCandidate;
 
 		TypeCheckExpression (ExpressionPtr operand, const Token &op, TypeReference target, ExpressionPtr valueCandidate = nullptr);
 

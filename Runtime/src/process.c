@@ -3,8 +3,8 @@
 // See Documentation/compiler/driver/Objects.rst
 // See Documentation/language/expressions/Builtins.rst
 
-#include <runtime.h>
 #include <inttypes.h>
+#include <runtime.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

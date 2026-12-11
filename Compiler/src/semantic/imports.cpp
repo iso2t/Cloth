@@ -69,7 +69,7 @@ namespace cloth::semantic {
 							if (const ConstructorBound *ctor = std::get_if<ConstructorBound>(&bound.value)) {
 								const Symbol &requirement =
 								    program.constructorRequirements.emplace_back(SymbolKind::Constructor, Visibility::Public, ctor->declaration.keyword,
-								                                                 static_cast<const CallableSignature *>(&ctor->declaration), SymbolScope{});
+									                                             static_cast<const CallableSignature *>(&ctor->declaration), SymbolScope{});
 								declarations.emplace(&requirement, DeclarationInfo{ .file = file, .owner = &sym, .enclosingNamespace = enclosingNamespace });
 								m_guarantees[&parameter].push_back(&requirement);
 								v_order.push_back(&requirement);
@@ -338,9 +338,9 @@ namespace cloth::semantic {
 			bool            standardLibrary;
 		};
 
-		ImportEdges                v_edges;
+		ImportEdges                                                    v_edges;
 		std::vector<std::pair<std::size_t, const ImportDeclaration *>> namespaceOpenings;
-		std::optional<std::size_t> preludeFile;
+		std::optional<std::size_t>                                     preludeFile;
 		using SourceOwner      = std::optional<std::string>;
 		using SourceKey        = std::pair<fs::path, SourceOwner>;
 		const auto sourceOwner = [&] (const std::string &name) -> SourceOwner {
@@ -492,12 +492,12 @@ namespace cloth::semantic {
 			for (const auto &[declaration, target] : v_edges[file]) {
 				const ImportPath &path = declaration->path;
 				QualifiedScope    source{ .qualifier      = path.root ? &*path.root : &path.components.back(),
-					                      .exports        = &program.units[target]->getGlobals(),
-					                      .includePrivate = path.root && !declaration->visibility,
-					                      .reexports      = path.root ? nullptr : &v_reexports[target] };
+				                          .exports        = &program.units[target]->getGlobals(),
+				                          .includePrivate = path.root && !declaration->visibility,
+				                          .reexports      = path.root ? nullptr : &v_reexports[target] };
 				if (declaration->kind == ImportKind::StandardComponent) {
 					const Symbol *space = program.units[target]->findNamespace("std");
-					source.exports = space ? &space->members : &noDeclarations;
+					source.exports      = space ? &space->members : &noDeclarations;
 				}
 				imports.push_back({ file, declaration, source });
 				if (declaration->visibility) publicImports.push_back(imports.back());

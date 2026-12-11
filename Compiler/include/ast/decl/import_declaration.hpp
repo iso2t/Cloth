@@ -14,7 +14,7 @@ namespace cloth {
 
 	struct ImportPath {
 		std::optional<Token> root;
-		std::vector<Token> components;
+		std::vector<Token>   components;
 		std::vector<Token>   separators;
 		std::vector<Token>   namespaces;
 

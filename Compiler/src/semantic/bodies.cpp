@@ -266,7 +266,7 @@ namespace cloth::semantic {
 		Analyzer::LifetimeBody body{ .context = &context, .facts = &bf_facts, .receiver = std::nullopt };
 		if (owner) {
 			body.receiver = Analyzer::LifetimeBody::Receiver{ .type  = rt_attachment ? *rt_attachment : selfType(),
-				                                              .state = owner->kind == SymbolKind::State ? owner : nullptr };
+			                                                  .state = owner->kind == SymbolKind::State ? owner : nullptr };
 		}
 		analyzer.recordLifetimeBody(std::move(body), we_initialization.sharedFields);
 	}

@@ -61,7 +61,7 @@ namespace cloth {
 		template <typename Value> class ScopedValue {
 		public:
 			template <typename Replacement>
-			ScopedValue(Value &target, Replacement &&current) : val_target(target), val_previous(std::exchange(target, std::forward<Replacement>(current))) {
+			ScopedValue (Value &target, Replacement &&current) : val_target(target), val_previous(std::exchange(target, std::forward<Replacement>(current))) {
 			}
 
 			~ScopedValue () {
@@ -278,35 +278,35 @@ namespace cloth {
 		std::optional<TypeReference>    opt_payload;
 		std::optional<IntrinsicBinding> opt_intrinsic;
 		const Token                     t_kind = p_delimitedParser.angles([&] () -> Token {
-            const Token t_start = peek();
-            if (atKeyword(KClass)) {
-                return advance();
-            }
-            if (opt_finalKeyword) {
-                throw cde::SyntaxErrors::expected(std::format("'{}' as the type declaration kind after '{}'", toString(KClass), toString(KFinal)), t_start);
-            }
-            if (atKeyword(KStruct) || atKeyword(KEnum) || atKeyword(KInterface)) {
-                return advance();
-            }
-            if (!nested && t_start.getLexeme() == toString(KIntrinsic)) {
-                advance();
-                opt_intrinsic = IntrinsicBinding{ expect(TokenType::StringLiteral, "a primitive family ID") };
-                return t_start;
-            }
-            if (!nested && atKeyword(KState)) {
-                const Token t_state = advance();
-                opt_payload = p_delimitedParser.angles([this] () -> TypeReference { return p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true); });
-                return t_state;
-            }
-            if (nested) {
-                throw cde::SyntaxErrors::expected(std::format("'{}', '{}', '{}', or '{}' as the nested type declaration kind", toString(KStruct),
-				                                                                  toString(KClass), toString(KEnum), toString(KInterface)),
-				                                                      t_start);
-            }
-            throw cde::SyntaxErrors::expected(std::format("'{}', '{}', '{}', '{}', '{}', or '{}' as the type declaration kind", toString(KStruct),
-			                                                                  toString(KClass), toString(KEnum), toString(KInterface), toString(KState), toString(KIntrinsic)),
-			                                                      t_start);
-        });
+			const Token t_start = peek();
+			if (atKeyword(KClass)) {
+				return advance();
+			}
+			if (opt_finalKeyword) {
+				throw cde::SyntaxErrors::expected(std::format("'{}' as the type declaration kind after '{}'", toString(KClass), toString(KFinal)), t_start);
+			}
+			if (atKeyword(KStruct) || atKeyword(KEnum) || atKeyword(KInterface)) {
+				return advance();
+			}
+			if (!nested && t_start.getLexeme() == toString(KIntrinsic)) {
+				advance();
+				opt_intrinsic = IntrinsicBinding{ expect(TokenType::StringLiteral, "a primitive family ID") };
+				return t_start;
+			}
+			if (!nested && atKeyword(KState)) {
+				const Token t_state = advance();
+				opt_payload = p_delimitedParser.angles([this] () -> TypeReference { return p_typeParser.parse(/*inCast=*/false, /*allowArrays=*/true); });
+				return t_state;
+			}
+			if (nested) {
+				throw cde::SyntaxErrors::expected(std::format("'{}', '{}', '{}', or '{}' as the nested type declaration kind", toString(KStruct),
+				                                              toString(KClass), toString(KEnum), toString(KInterface)),
+				                                  t_start);
+			}
+			throw cde::SyntaxErrors::expected(std::format("'{}', '{}', '{}', '{}', '{}', or '{}' as the type declaration kind", toString(KStruct),
+			                                              toString(KClass), toString(KEnum), toString(KInterface), toString(KState), toString(KIntrinsic)),
+			                                  t_start);
+		});
 
 		const std::string &s_kind = t_kind.getLexeme();
 		if (opt_intrinsic) {

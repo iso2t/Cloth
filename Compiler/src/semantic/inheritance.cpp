@@ -55,7 +55,7 @@ namespace cloth::semantic {
 					const std::pair<std::map<const Symbol *, std::size_t>::iterator, bool> it_start  = m_active.emplace(sym_parent, v_stack.size());
 					if (!it_start.second) {
 						std::vector<cde::SourceLabel> v_labels{ { .span = tr_parent.getSpan(), .text = "parent closes this cycle" },
-							                                    { .span = sym_parent->name.getSpan(), .text = "interface declared here" } };
+						                                        { .span = sym_parent->name.getSpan(), .text = "interface declared here" } };
 						for (std::size_t st_index = it_start.first->second + 1; st_index < v_stack.size(); ++st_index)
 							v_labels.push_back({ .span = v_stack[st_index].via->getSpan(), .text = "parent on the cycle" });
 						throw cde::ClothDiagnostic(Code::InterfaceInheritanceCycle,
@@ -110,30 +110,30 @@ namespace cloth::semantic {
 			Applications                 m_types;
 			std::size_t                  st_open = 0, st_closed = 0;
 			const Intern                 intern = [&] (ResolvedType type, const TypeReference *clause, const ClassApplication *via) {
-                if (clause) {
-                    // Written argument applications are dependencies of the same owner and are resolved before the enclosing base.
-                    const std::vector<TypeReference> &v_written = clause->getTypeArguments();
-                    for (std::size_t st_arg = 0; st_arg < v_written.size(); ++st_arg) {
-                        if (v_written[st_arg].getApplication() && type.arguments()[st_arg].declaration)
-                            intern(type.arguments()[st_arg], &v_written[st_arg], via);
-                    }
-                    type.suffixes.clear();
-                }
-                const std::pair<Applications::iterator, bool> it_type = m_types.try_emplace(std::move(type));
-                if (it_type.second) {
-                    const ResolvedType &rt_type  = it_type.first->first;
-                    const TokenSpan     ts_use   = clause ? clause->getSpan() : rt_type.declaration->name.getSpan();
-                    std::size_t         st_depth = 0;
-                    if (!rt_type.arguments().empty()) {
-                        st_depth              = (via ? via->depth : 0) + 1;
-                        std::size_t &st_count = rt_type.dependent() ? st_open : st_closed;
-                        if (const std::optional<GenericLimit> opt_limit = genericLimit(rt_type.argumentDepth(), st_depth, st_count, rt_type.dependent()))
-                            classApplicationLimit(*opt_limit, *rt_type.declaration, ts_use, via);
-                        ++st_count;
-                    }
-                    it_type.first->second = &q_applications.emplace_back(rt_type, via, ts_use, st_depth);
-                }
-                return it_type.first->second;
+				if (clause) {
+					// Written argument applications are dependencies of the same owner and are resolved before the enclosing base.
+					const std::vector<TypeReference> &v_written = clause->getTypeArguments();
+					for (std::size_t st_arg = 0; st_arg < v_written.size(); ++st_arg) {
+						if (v_written[st_arg].getApplication() && type.arguments()[st_arg].declaration)
+							intern(type.arguments()[st_arg], &v_written[st_arg], via);
+					}
+					type.suffixes.clear();
+				}
+				const std::pair<Applications::iterator, bool> it_type = m_types.try_emplace(std::move(type));
+				if (it_type.second) {
+					const ResolvedType &rt_type  = it_type.first->first;
+					const TokenSpan     ts_use   = clause ? clause->getSpan() : rt_type.declaration->name.getSpan();
+					std::size_t         st_depth = 0;
+					if (!rt_type.arguments().empty()) {
+						st_depth              = (via ? via->depth : 0) + 1;
+						std::size_t &st_count = rt_type.dependent() ? st_open : st_closed;
+						if (const std::optional<GenericLimit> opt_limit = genericLimit(rt_type.argumentDepth(), st_depth, st_count, rt_type.dependent()))
+							classApplicationLimit(*opt_limit, *rt_type.declaration, ts_use, via);
+						++st_count;
+					}
+					it_type.first->second = &q_applications.emplace_back(rt_type, via, ts_use, st_depth);
+				}
+				return it_type.first->second;
 			};
 			for (const bool b_generic : { false, true }) {
 				for (const Symbol *sym : types) {

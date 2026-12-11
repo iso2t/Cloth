@@ -51,8 +51,8 @@ namespace cloth::semantic {
 		if (const Binding *b_local = assignmentBinding(target); b_local && !b_local->mutableBinding) {
 			const CallableSignature *cs_signature = callable(context);
 			const bool               b_parameter  = cs_signature && std::ranges::any_of(cs_signature->parameters, [&] (const ParameterDeclaration &parameter) {
-                                         return &parameter.name == b_local->name;
-                                     });
+				                         return &parameter.name == b_local->name;
+			                                        });
 			const std::string        s_kind       = b_parameter ? std::format("{} parameter", toString(KFinal)) : "immutable binding";
 			throw cde::ClothDiagnostic(Code::ImmutableBinding, std::format("Cannot reassign {} '{}'", s_kind, target.getLexeme()),
 			                           { { .span = b_local->name->getSpan(), .text = s_kind + " declared here" },
@@ -359,16 +359,16 @@ namespace cloth::semantic {
 		    indirect && indirect->target.slot ? TypedPlace{ .place = { .root = indirect->target.slot }, .type = indirect->type } : locate(*target);
 		const ResolvedType &rt_storage  = indirect ? indirect->type : tp_target ? tp_target->type : rt;
 		const auto          finishWrite = [&] (const std::optional<ResolvedType> &value, const PointerBorrow &borrow, bool stable) {
-            if (tp_target)
-                invalidate(tp_target->place);
-            else if (!indirect)
-                invalidateShared();
-            if (!indirect) return;
-            writeBorrowedSlot(rt_storage, indirect->target);
-            if (tp_target && stable) {
-                setPresence(tp_target->place, rt_storage, value);
-                recordPointerValue(tp_target->place, rt_storage, borrow);
-            }
+			if (tp_target)
+				invalidate(tp_target->place);
+			else if (!indirect)
+				invalidateShared();
+			if (!indirect) return;
+			writeBorrowedSlot(rt_storage, indirect->target);
+			if (tp_target && stable) {
+				setPresence(tp_target->place, rt_storage, value);
+				recordPointerValue(tp_target->place, rt_storage, borrow);
+			}
 		};
 		if (compound || !rhs) {
 			if (const std::optional<ExpressionInfo> opt_call = updateOperator(statement, rt, op, rhs)) {

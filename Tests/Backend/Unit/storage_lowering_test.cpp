@@ -107,7 +107,7 @@ fn<usize> read(final Mode mode) = mode.code;)",
 				SCOPED_TRACE(::testing::Message() << s_payload << " on " << u_bits << "-bit target");
 				const std::string            s_type       = s_payload + "?";
 				const cloth::CheckedProgram  cp_program   = checkProgram("typedef<enum> Mode { pub Off; }\n"
-				                                                            "fn<int> main() = if (identity(null) == null) 42 else 7;\nfn<" +
+				                                                         "fn<int> main() = if (identity(null) == null) 42 else 7;\nfn<" +
 				                                                             s_type + "> identity(final " + s_type + " value) = value;",
 				                                                         { .sizeBits = u_bits });
 				const cloth::Symbol         &sym_identity = cp_program.units.front()->getGlobals().at("identity").front();
@@ -143,7 +143,7 @@ fn<usize> read(final Mode mode) = mode.code;)",
 			    checkProgram(R"(typedef<enum> Signal(pub bool? flag = null) { pub Missing, pub Off(0), pub On(256 -> int?); }
 fn<int> main() = if (identity(Signal.On.flag) == true) 42 else 7;
 fn<bool?> identity(final bool? flag) = flag;)",
-			                 { .sizeBits = u_bits });
+				             { .sizeBits = u_bits });
 			const backend::LoweredModule lm_module(cp_program);
 			ASSERT_NO_THROW(lm_module.verify());
 			const LLVMValueRef fn_identity = LLVMGetNamedFunction(lm_module.get(), "cloth.identity");

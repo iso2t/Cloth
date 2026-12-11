@@ -73,15 +73,15 @@ namespace cloth {
 		const TokenSpan ts_start = (visibility ? *visibility : finalKeyword ? *finalKeyword : keyword).getSpan();
 		const TokenSpan ts_span  = TokenSpan::spanThrough(ts_start, p_parser.previous().getSpan());
 		return { keyword,
-			     t_name,
-			     std::move(visibility),
-			     std::move(finalKeyword),
-			     std::move(v_parameters),
-			     std::move(v_members),
-			     ts_span,
-			     std::move(v_parents),
-			     std::move(opt_typeParameters),
-			     std::move(v_nestedTypes) };
+		         t_name,
+		         std::move(visibility),
+		         std::move(finalKeyword),
+		         std::move(v_parameters),
+		         std::move(v_members),
+		         ts_span,
+		         std::move(v_parents),
+		         std::move(opt_typeParameters),
+		         std::move(v_nestedTypes) };
 	}
 
 	ClassParameterDeclaration ClassParser::parseHeaderParameter (std::optional<Token> visibility) const {
@@ -90,10 +90,10 @@ namespace cloth {
 			parameter.finalByDefault       = true;
 			return { .parameter = std::move(parameter), .visibility = std::move(visibility) };
 		}
-		const Token          t_keyword = p_parser.advance();
-		TypeReference        tr_type   = parseFieldType();
+		const Token   t_keyword = p_parser.advance();
+		TypeReference tr_type   = parseFieldType();
 		if (at(OEllipsis)) tr_type.finishVariadicParameter(p_parser.advance().getSpan());
-		const Token          t_name    = p_parser.expect(TokenType::Identifier, "a field parameter name");
+		const Token          t_name = p_parser.expect(TokenType::Identifier, "a field parameter name");
 		std::optional<Token> opt_delimiter;
 		ExpressionPtr        ep_fallback;
 		if (at(OElvis)) {
@@ -128,7 +128,7 @@ namespace cloth {
 	}
 
 	ClassMember::Value ClassParser::parseMember (const Token &owner) const {
-		std::optional<Token>              opt_visibility = p_parser.parseVisibility();
+		std::optional<Token> opt_visibility = p_parser.parseVisibility();
 		if (p_parser.atKeyword(KConst)) return p_parser.parseConstant(std::move(opt_visibility));
 		std::optional<InitialStatePrefix> opt_initial;
 		if (p_parser.atKeyword(KDefault)) {
@@ -262,11 +262,11 @@ namespace cloth {
 		ExpressionPtr   ep_initializer = p_parser.p_functionParser.inBody([this] () -> ExpressionPtr { return p_parser.p_expressionParser.parseExpression(); });
 		const TokenSpan ts_span        = TokenSpan::spanThrough((visibility ? *visibility : t_keyword).getSpan(), p_parser.previous().getSpan());
 		return { .keyword     = t_keyword,
-			     .type        = std::move(tr_type),
-			     .name        = t_name,
-			     .initializer = std::move(ep_initializer),
-			     .visibility  = std::move(visibility),
-			     .span        = ts_span };
+		         .type        = std::move(tr_type),
+		         .name        = t_name,
+		         .initializer = std::move(ep_initializer),
+		         .visibility  = std::move(visibility),
+		         .span        = ts_span };
 	}
 
 	TypeReference ClassParser::parseFieldType () const {

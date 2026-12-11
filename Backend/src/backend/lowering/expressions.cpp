@@ -84,8 +84,8 @@ namespace backend::detail {
 		const auto boxBound  = [&] (LLVMValueRef endpoint) { return mf_functions.objects.boxNumber(ir_builder, primitive, destination, endpoint, nullptr); };
 		const auto constrained =
 		    objectCall(ir_builder, mf_functions.module, ObjectOperation::NumberConstrain,
-		               { boxed, mf_functions.dispatch.stateTag(*mf_functions.program.numberConstraintState), boxBound(range.start), boxBound(range.end),
-		                 LLVMBuildZExt(ir_builder, range.inclusive, LLVMInt8TypeInContext(LLVMGetModuleContext(mf_functions.module)), "") });
+			           { boxed, mf_functions.dispatch.stateTag(*mf_functions.program.numberConstraintState), boxBound(range.start), boxBound(range.end),
+			             LLVMBuildZExt(ir_builder, range.inclusive, LLVMInt8TypeInContext(LLVMGetModuleContext(mf_functions.module)), "") });
 		if (!merge) return constrained;
 		LLVMBasicBlockRef blocks[] = { before, LLVMGetInsertBlock(ir_builder) };
 		LLVMValueRef      values[] = { boxed, constrained };
@@ -519,7 +519,7 @@ namespace backend::detail {
 				const LLVMValueRef         ir_left    = lowerAs(*binary.left, rt_operand, left);
 				if (cloth::isShift(o_op))
 					return sl_scalars.shift(o_op, ir_left, lowerExpression(*binary.right), rt_operand, ei_right.types.front().unsignedInteger());
-				const LLVMValueRef         ir_right   = lowerAs(*binary.right, rt_operand);
+				const LLVMValueRef ir_right = lowerAs(*binary.right, rt_operand);
 				return sl_scalars.binary(o_op, ir_left, ir_right, rt_operand);
 			}
 		}
@@ -538,7 +538,7 @@ namespace backend::detail {
 		if (const LLVMValueRef same = tryLowerArrayEquality(binary, left, leftType, rightType)) return equalResult(same);
 
 		// Evaluate each context on its written side. A context result does not inherit self's access during destruction.
-		LLVMValueRef lhs = lowerContextOperand(*binary.left, info.leftContext, left, info.receiverChecks.beforeArguments);
+		LLVMValueRef              lhs = lowerContextOperand(*binary.left, info.leftContext, left, info.receiverChecks.beforeArguments);
 		const cloth::ResolvedType null(cloth::KNull), string(cloth::KString);
 		const auto leftPayload = leftType.nullable() ? leftType.element() : leftType, rightPayload = rightType.nullable() ? rightType.element() : rightType;
 		if (info.structEquality || (leftPayload == string && rightPayload == string)) lhs = snapshot(leftType, lhs);
@@ -566,9 +566,9 @@ namespace backend::detail {
 		if (mf_functions.program.isNumber(leftPayload) || mf_functions.program.isNumber(rightPayload)) {
 			const auto &number = mf_functions.program.isNumber(leftPayload) ? leftPayload : rightPayload;
 			const auto  handle = [&] (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::Expression &at) {
-                auto destination = number;
-                if (source.nullable()) destination.suffixes.emplace_back(cloth::NullableSuffix{});
-                return handleOrZero(convertValue(value, source, destination, at), destination);
+				auto destination = number;
+				if (source.nullable()) destination.suffixes.emplace_back(cloth::NullableSuffix{});
+				return handleOrZero(convertValue(value, source, destination, at), destination);
 			};
 			return equalResult(equalNumbers({ .handle = handle(lhs, leftType, *binary.left), .directSelf = directLeft },
 			                                { .handle = handle(rhs, rightType, *binary.right), .directSelf = directRight }));
@@ -621,7 +621,7 @@ namespace backend::detail {
 			                           bool receiver) -> OperatorOperand {
 				if (context)
 					return { .value = lowerUnaryOperator(source, *context, value, check),
-						     .type  = mf_functions.signature(*context->symbol, context->instance).returns.front() };
+					         .type  = mf_functions.signature(*context->symbol, context->instance).returns.front() };
 				const auto &type    = bf_body.expressions.at(&source).types.front();
 				const auto  payload = type.nullable() ? type.element() : type;
 				if (receiver && !value && mf_functions.program.structLayouts.contains(payload)) {
@@ -636,7 +636,7 @@ namespace backend::detail {
 			};
 			auto lhs = evaluate(*binary.left, info.leftContext, left, info.receiverChecks.beforeArguments, !info.rightReceiver);
 			if (!lhs.value) return nullptr;
-			lhs.value = snapshot(lhs.type, lhs.value);
+			lhs.value      = snapshot(lhs.type, lhs.value);
 			const auto rhs = evaluate(*binary.right, info.rightContext, nullptr, info.receiverChecks.atAccess, info.rightReceiver);
 			if (!rhs.value) return nullptr;
 			const cloth::OperatorSelection selection{ .symbol = info.symbol, .instance = info.instance, .rightReceiver = info.rightReceiver };
@@ -648,24 +648,24 @@ namespace backend::detail {
 		const bool selected      = info.symbol && info.symbol->kind == cloth::SymbolKind::Operator;
 		const bool rightReceiver = info.rightReceiver;
 		const auto operand       = [&] (const cloth::Expression &source, const std::optional<cloth::OperatorSelection> &projection, LLVMValueRef evaluated,
-                                  bool check, bool receiver) -> OperatorOperand {
-            LLVMValueRef value = projection           ? lowerUnaryOperator(source, *projection, evaluated, check) :
-			                           selected && receiver ? memberReceiver(source, evaluated) :
-			                           evaluated            ? evaluated :
-			                                                  lowerExpression(source);
-            if (!value) return { .value = nullptr, .type = cloth::ResolvedType{} };
-            cloth::ResolvedType type = projection ? mf_functions.signature(*projection->symbol, projection->instance).returns.front() :
-			                                              bf_body.expressions.at(&source).types.front();
-            if (selected && receiver) {
-                if (!type.classReference() && !valueReceiver(type)) throw unsupported();
-                if (projection && mf_functions.program.structLayouts.contains(type)) value = packStructReceiver(localSlot(type, value), {});
-                if (check) checkMemberReceiver(value, type, !projection && bf_body.isDirectReceiver(source), true);
-            } else if (selected) {
-                const cloth::ResolvedType &parameter = mf_functions.signature(*info.symbol, info.instance).parameters.front();
-                value                                = snapshot(parameter, convertValue(value, type, parameter, source));
-                type                                 = parameter;
-            }
-            return { .value = value, .type = std::move(type) };
+		                                bool check, bool receiver) -> OperatorOperand {
+			LLVMValueRef value = projection           ? lowerUnaryOperator(source, *projection, evaluated, check) :
+			                     selected && receiver ? memberReceiver(source, evaluated) :
+			                     evaluated            ? evaluated :
+			                                            lowerExpression(source);
+			if (!value) return { .value = nullptr, .type = cloth::ResolvedType{} };
+			cloth::ResolvedType type = projection ? mf_functions.signature(*projection->symbol, projection->instance).returns.front() :
+			                                        bf_body.expressions.at(&source).types.front();
+			if (selected && receiver) {
+				if (!type.classReference() && !valueReceiver(type)) throw unsupported();
+				if (projection && mf_functions.program.structLayouts.contains(type)) value = packStructReceiver(localSlot(type, value), {});
+				if (check) checkMemberReceiver(value, type, !projection && bf_body.isDirectReceiver(source), true);
+			} else if (selected) {
+				const cloth::ResolvedType &parameter = mf_functions.signature(*info.symbol, info.instance).parameters.front();
+				value                                = snapshot(parameter, convertValue(value, type, parameter, source));
+				type                                 = parameter;
+			}
+			return { .value = value, .type = std::move(type) };
 		};
 		const OperatorOperand lhs = operand(*binary.left, info.leftContext, left, info.receiverChecks.beforeArguments, !rightReceiver);
 		if (!lhs.value) return nullptr;
@@ -776,7 +776,7 @@ namespace backend::detail {
 		const LLVMTypeRef byte = sl_scalars.type(cloth::ResolvedType(cloth::KBoolean));
 		return sl_scalars.predicate(
 		    objectCall(ir_builder, mf_functions.module, ObjectOperation::NumberEqual,
-		               { left.handle, right.handle, LLVMConstInt(byte, left.directSelf, false), LLVMConstInt(byte, right.directSelf, false) }));
+			           { left.handle, right.handle, LLVMConstInt(byte, left.directSelf, false), LLVMConstInt(byte, right.directSelf, false) }));
 	}
 
 	LLVMValueRef FunctionLowering::equalObjects (const ObjectAccess &left, const ObjectAccess &right, const bool nullable, const bool check) const {
@@ -831,12 +831,12 @@ namespace backend::detail {
 			return result;
 		}
 		if (type.array()) {
-			const LLVMTypeRef   word   = sl_scalars.type(cloth::ResolvedType(cloth::KUsize));
-			const auto          extent = type.arrayExtent();
-			value                      = snapshot(type, value);
-			const auto          cells  = extent && !rows::supported(type) ?
-			                                 growable::Elements{ .data = storeInEntrySlot(value), .length = LLVMConstInt(word, *extent, false) } :
-			                                 growable::elements(ir_builder, value);
+			const LLVMTypeRef word    = sl_scalars.type(cloth::ResolvedType(cloth::KUsize));
+			const auto        extent  = type.arrayExtent();
+			value                     = snapshot(type, value);
+			const auto          cells = extent && !rows::supported(type) ?
+			                                growable::Elements{ .data = storeInEntrySlot(value), .length = LLVMConstInt(word, *extent, false) } :
+			                                growable::elements(ir_builder, value);
 			cloth::ResolvedType strings(cloth::KString);
 			strings.suffixes.emplace_back(cloth::ArraySuffix{});
 			const LLVMValueRef slot   = allocateArrayOwner(strings, ArrayLifetimes::Kind::Temporary);
@@ -921,7 +921,7 @@ namespace backend::detail {
 			case Kind::Metadata: {
 				const LLVMTypeRef record = types.metadataType();
 				const auto        field  = [&] (unsigned index) {
-                    return LLVMBuildLoad2(ir_builder, LLVMStructGetTypeAtIndex(record, index), LLVMBuildStructGEP2(ir_builder, record, value, index, ""), "");
+					return LLVMBuildLoad2(ir_builder, LLVMStructGetTypeAtIndex(record, index), LLVMBuildStructGEP2(ir_builder, record, value, index, ""), "");
 				};
 				if (!provider.metadata) break;
 				const auto query = *provider.metadata;

@@ -168,8 +168,8 @@ namespace backend::detail {
 				const LLVMValueRef ir_slot = address->operand;
 				if (!b_nullable) return { .address = needCells ? ir_slot : nullptr, .present = ir_true, .length = ir_length };
 				return { .address = needCells ? nullable::payloadAddress(ir_builder, ty_buffer, ir_slot) : nullptr,
-					     .present = sl_scalars.predicate(nullable::loadPresence(ir_builder, ir_slot)),
-					     .length  = ir_length };
+				         .present = sl_scalars.predicate(nullable::loadPresence(ir_builder, ir_slot)),
+				         .length  = ir_length };
 			}
 		}
 		if (!evaluated) evaluated = lowerExpression(operand);
@@ -204,20 +204,20 @@ namespace backend::detail {
 		const bool       b_needCells       = !b_differentShapes && opt_left != 0 && opt_right != 0;
 		const AddressUse au_left = !info.nestedEqualityMayCall && !info.rightContext && namedLocal(*binary.right) ? AddressUse::Read : AddressUse::ReadOnly;
 		const auto       buffer = [&] (const cloth::Expression &source, const cloth::ResolvedType &type, const std::optional<cloth::OperatorSelection> &context,
-                                 LLVMValueRef value, bool check, AddressUse use) {
-            if (context) value = lowerUnaryOperator(source, *context, value, check);
-            if (rectangular) {
-                auto open = rows::openType(type.nullable() ? type.element() : type);
-                if (type.nullable()) open.suffixes.emplace_back(cloth::NullableSuffix{});
-                if (open != type) {
-                    if (!value) value = lowerExpression(source);
-                    const OperatorOperand captured{ .value = convertValue(value, type, open, source), .type = open };
-                    return lowerArrayBuffer(source, use, b_needCells, &captured);
-                }
-            }
-            if (!value) return lowerArrayBuffer(source, use, b_needCells);
-            const OperatorOperand captured{ .value = value, .type = type };
-            return lowerArrayBuffer(source, use, b_needCells, &captured);
+		                               LLVMValueRef value, bool check, AddressUse use) {
+			if (context) value = lowerUnaryOperator(source, *context, value, check);
+			if (rectangular) {
+				auto open = rows::openType(type.nullable() ? type.element() : type);
+				if (type.nullable()) open.suffixes.emplace_back(cloth::NullableSuffix{});
+				if (open != type) {
+					if (!value) value = lowerExpression(source);
+					const OperatorOperand captured{ .value = convertValue(value, type, open, source), .type = open };
+					return lowerArrayBuffer(source, use, b_needCells, &captured);
+				}
+			}
+			if (!value) return lowerArrayBuffer(source, use, b_needCells);
+			const OperatorOperand captured{ .value = value, .type = type };
+			return lowerArrayBuffer(source, use, b_needCells, &captured);
 		};
 		const ArrayBuffer ab_left  = buffer(*binary.left, leftType, info.leftContext, left, info.receiverChecks.beforeArguments, au_left);
 		const ArrayBuffer ab_right = buffer(*binary.right, rightType, info.rightContext, nullptr, info.receiverChecks.atAccess,
@@ -280,8 +280,8 @@ namespace backend::detail {
 		LLVMPositionBuilderAtEnd(ir_builder, bb_compare);
 		const LLVMValueRef ir_offset = LLVMBuildPhi(ir_builder, ty_offset, "");
 		const auto         cellAt    = [&] (const ArrayBuffer &buffer) {
-            const LLVMTypeRef array = buffer.descriptor ? LLVMArrayType2(mf_functions.valueTypes.slotType(rt_element), u64_extent) : ty_array;
-            return arrayElementAddress(array, buffer.address, ir_offset);
+			const LLVMTypeRef array = buffer.descriptor ? LLVMArrayType2(mf_functions.valueTypes.slotType(rt_element), u64_extent) : ty_array;
+			return arrayElementAddress(array, buffer.address, ir_offset);
 		};
 		const LLVMValueRef ir_leftCell  = cellAt(left);
 		const LLVMValueRef ir_rightCell = cellAt(right);
@@ -297,9 +297,9 @@ namespace backend::detail {
 			const cloth::ResolvedType rt_row = rt_element.element();
 			const LLVMTypeRef         ty_row = mf_functions.valueTypes.localType(rt_row);
 			const auto                rowAt  = [&] (LLVMValueRef cell) -> ArrayBuffer {
-                return { .address = nullable::payloadAddress(ir_builder, ty_row, cell),
-					                     .present = sl_scalars.predicate(nullable::loadPresence(ir_builder, cell)),
-					                     .length  = LLVMConstInt(ty_offset, LLVMGetArrayLength2(ty_row), false) };
+				return { .address = nullable::payloadAddress(ir_builder, ty_row, cell),
+				         .present = sl_scalars.predicate(nullable::loadPresence(ir_builder, cell)),
+				         .length  = LLVMConstInt(ty_offset, LLVMGetArrayLength2(ty_row), false) };
 			};
 			const ArrayBuffer ab_left = rowAt(ir_leftCell), ab_right = rowAt(ir_rightCell);
 			ir_equal = equalArrayBuffers(rt_row, ab_left, ab_right, true, info, at);
@@ -461,12 +461,12 @@ namespace backend::detail {
 		const cloth::ResolvedType rt_word(cloth::KUsize);
 		const LLVMModuleRef       mod_module = mf_functions.module;
 		const auto                argument   = [&] (std::size_t index, const cloth::ResolvedType &type) {
-            const LLVMValueRef value = lowerAs(*call.suppliedArguments[index].expression, type);
-            if (value && index + 1 == call.suppliedArguments.size() && lv_local) {
-                if (lv_local->owner.guarded() || bf_body.expressions.at(&call).receiverChecks.atAccess) checkOwner(lv_local->owner);
-                if (lv_local->reload) ir_slot = payloadSlot(lv_local->address().operand);
-            }
-            return value;
+			const LLVMValueRef value = lowerAs(*call.suppliedArguments[index].expression, type);
+			if (value && index + 1 == call.suppliedArguments.size() && lv_local) {
+				if (lv_local->owner.guarded() || bf_body.expressions.at(&call).receiverChecks.atAccess) checkOwner(lv_local->owner);
+				if (lv_local->reload) ir_slot = payloadSlot(lv_local->address().operand);
+			}
+			return value;
 		};
 		LLVMValueRef result = nullptr;
 		if (rows::supported(rt_array)) {

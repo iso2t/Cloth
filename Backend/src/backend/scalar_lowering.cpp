@@ -259,10 +259,10 @@ namespace backend::detail {
 
 	LLVMValueRef ScalarLowering::checkedBelow (LLVMValueRef value, bool isUnsigned, LLVMValueRef limit, FailureDeclaration failure) const {
 		// Preserve every value bit and leave a sign bit above the limit so negative values compare out of range.
-		const unsigned     u_bits    = std::max(LLVMGetIntTypeWidth(LLVMTypeOf(value)), LLVMGetIntTypeWidth(LLVMTypeOf(limit)) + !isUnsigned);
-		const LLVMTypeRef  ty_check  = LLVMIntTypeInContext(LLVMGetModuleContext(mod_module), u_bits);
-		const LLVMValueRef checked   = LLVMBuildIntCast2(ir_builder, value, ty_check, !isUnsigned, "");
-		const LLVMValueRef upper     = LLVMBuildIntCast2(ir_builder, limit, ty_check, false, "");
+		const unsigned     u_bits   = std::max(LLVMGetIntTypeWidth(LLVMTypeOf(value)), LLVMGetIntTypeWidth(LLVMTypeOf(limit)) + !isUnsigned);
+		const LLVMTypeRef  ty_check = LLVMIntTypeInContext(LLVMGetModuleContext(mod_module), u_bits);
+		const LLVMValueRef checked  = LLVMBuildIntCast2(ir_builder, value, ty_check, !isUnsigned, "");
+		const LLVMValueRef upper    = LLVMBuildIntCast2(ir_builder, limit, ty_check, false, "");
 		failIf(LLVMBuildICmp(ir_builder, LLVMIntUGE, checked, upper, ""), failure);
 		return checked;
 	}
@@ -276,8 +276,8 @@ namespace backend::detail {
 		// In each IEEE format, positive infinity has just the exponent bits set.
 		const LLVMValueRef ir_exponentMask = LLVMConstBitCast(LLVMConstReal(LLVMTypeOf(start), std::numeric_limits<double>::infinity()), ty_bits);
 		const auto         nonFinite       = [&] (LLVMValueRef endpoint) {
-            const LLVMValueRef ir_bits = LLVMBuildBitCast(ir_builder, endpoint, ty_bits, "");
-            return LLVMBuildICmp(ir_builder, LLVMIntEQ, LLVMBuildAnd(ir_builder, ir_bits, ir_exponentMask, ""), ir_exponentMask, "");
+			const LLVMValueRef ir_bits = LLVMBuildBitCast(ir_builder, endpoint, ty_bits, "");
+			return LLVMBuildICmp(ir_builder, LLVMIntEQ, LLVMBuildAnd(ir_builder, ir_bits, ir_exponentMask, ""), ir_exponentMask, "");
 		};
 		const LLVMValueRef ir_badStart = nonFinite(start);
 		const LLVMValueRef ir_badEnd   = nonFinite(end);
@@ -325,7 +325,7 @@ namespace backend::detail {
 		LLVMValueRef       v_args[]   = { current, amount };
 		const LLVMValueRef ir_update  = LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(fn_update), fn_update, v_args, 2, "");
 		return { .value         = LLVMBuildExtractValue(ir_builder, ir_update, 0, ""),
-			     .representable = LLVMBuildNot(ir_builder, LLVMBuildExtractValue(ir_builder, ir_update, 1, ""), "") };
+		         .representable = LLVMBuildNot(ir_builder, LLVMBuildExtractValue(ir_builder, ir_update, 1, ""), "") };
 	}
 
 	IntegerRangeStep ScalarLowering::wideRangeProduct (LLVMValueRef left, LLVMValueRef right, bool isUnsigned) const {
@@ -447,7 +447,7 @@ namespace backend::detail {
 		LLVMPositionBuilderAtEnd(ir_builder, bb_loop);
 		const LLVMValueRef ir_product = LLVMBuildPhi(ir_builder, ty_integer, ""), ir_factor = LLVMBuildPhi(ir_builder, ty_integer, ""),
 		                   ir_remaining = LLVMBuildPhi(ir_builder, ty_integer, "");
-		LLVMValueRef ir_initial         = ir_one;
+		LLVMValueRef       ir_initial   = ir_one;
 		LLVMAddIncoming(ir_product, &ir_initial, &bb_start, 1);
 		LLVMAddIncoming(ir_factor, &base, &bb_start, 1);
 		LLVMAddIncoming(ir_remaining, &exponent, &bb_start, 1);

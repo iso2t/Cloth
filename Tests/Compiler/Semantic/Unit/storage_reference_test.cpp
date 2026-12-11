@@ -154,11 +154,11 @@ namespace cloth::test {
 		}
 
 		TEST (SemanticStorageReferences, ReturnsWritableScalarStorageFromOneParameter) {
-			const std::string slot    = "fn<int&> slot(int& n) = n; ";
-			const auto        program = checkSource(slot + "fn<int&> relay(bool b, int& n) = if (b) slot(n) else { int& alias = n; alias; }; "
-			                                                      "fn<int*> address(int& n) = &relay(false, n); fn set(int& n) { n = 2; } "
-			                                                      "fn<int> run(int& n) { int& alias = slot(n); def saved = slot(n); set(slot(alias)); return saved; }");
-			const auto       &relay   = program.declarations.at(&program.units.front()->getGlobals().at("relay").front());
+			const std::string slot = "fn<int&> slot(int& n) = n; ";
+			const auto  program    = checkSource(slot + "fn<int&> relay(bool b, int& n) = if (b) slot(n) else { int& alias = n; alias; }; "
+			                                            "fn<int*> address(int& n) = &relay(false, n); fn set(int& n) { n = 2; } "
+			                                            "fn<int> run(int& n) { int& alias = slot(n); def saved = slot(n); set(slot(alias)); return saved; }");
+			const auto &relay      = program.declarations.at(&program.units.front()->getGlobals().at("relay").front());
 			ASSERT_TRUE(relay.returns.front().reference());
 			EXPECT_EQ(relay.borrowResultSource, 1u);
 			EXPECT_NO_THROW(checkSource("fn<int&> cell(int** pp) = **pp; fn<int&> outer(int* p, int* q ?: p) = *q; "

@@ -73,7 +73,7 @@ namespace cloth::semantic {
 			const bool           acceptsCell = analyzer.declarations.at(match.candidate->symbol).acceptsHeapArguments && !rt_parameter.borrowDepth();
 			const auto          *outer       = std::exchange(bc_operand.heapDestination, acceptsCell ? &e_argument : nullptr);
 			const ExpressionInfo actual = bc_operand.checkArgument(e_argument, rt_parameter, contextual, match.parameterForArgument(st_source).isMutable());
-			bc_operand.heapDestination       = outer;
+			bc_operand.heapDestination  = outer;
 			// A conversion reads the returned payload. Only an exact parameter can take over its storage.
 			if (record && actual.heapResult && actual.fallsThrough && actual.types.front() != rt_parameter)
 				bf_facts.expressions.at(&e_argument).heapResult = nullptr;
@@ -176,8 +176,8 @@ namespace cloth::semantic {
 			const auto &actual = selection.probes.front().result;
 			checkConsoleText(name, *arguments.front().expression, actual ? actual->types.front() : best.parameters.front());
 		}
-		ResultTypes                       results = analyzer.callResults(contract, best.substitutions, candidate.operatorWidth);
-		std::set<const Token *>           heapSources;
+		ResultTypes             results = analyzer.callResults(contract, best.substitutions, candidate.operatorWidth);
+		std::set<const Token *> heapSources;
 		if (b_continues && analyzer.declarations.at(&contract).acceptsHeapArguments && !knownArguments) {
 			for (std::size_t i = 0; i < arguments.size(); ++i) {
 				const auto *actual = record                     ? &bf_facts.expressions.at(arguments[i].expression.get()) :
@@ -228,22 +228,22 @@ namespace cloth::semantic {
 			}
 		}
 		return { .types                 = std::move(results),
-			     .symbol                = &target,
-			     .binding               = nullptr,
-			     .consumedOwner         = best.consumedOwner,
-			     .heapSources           = std::move(heapSources),
-			     .argumentContract      = &contract,
-			     .resultUsesTypeDefault = best.resultUsesDefault,
-			     .parameterForArgument  = std::move(best.placement.destinations),
-			     .omittedParameters     = std::move(best.placement.omitted),
-			     .groupedArguments      = std::move(best.groupedArguments),
-			     .fallsThrough          = b_continues && !exitsProcess(analyzer.declarations.at(&target).intrinsic),
-			     .typeArguments         = std::move(best.substitutions),
-			     .instance              = gi_target,
-			     .contractInstance      = gi_contract,
-			     .dispatch              = candidate.dispatch,
-			     .borrow                = std::move(resultBorrow),
-			     .storage               = std::move(storage) };
+		         .symbol                = &target,
+		         .binding               = nullptr,
+		         .consumedOwner         = best.consumedOwner,
+		         .heapSources           = std::move(heapSources),
+		         .argumentContract      = &contract,
+		         .resultUsesTypeDefault = best.resultUsesDefault,
+		         .parameterForArgument  = std::move(best.placement.destinations),
+		         .omittedParameters     = std::move(best.placement.omitted),
+		         .groupedArguments      = std::move(best.groupedArguments),
+		         .fallsThrough          = b_continues && !exitsProcess(analyzer.declarations.at(&target).intrinsic),
+		         .typeArguments         = std::move(best.substitutions),
+		         .instance              = gi_target,
+		         .contractInstance      = gi_contract,
+		         .dispatch              = candidate.dispatch,
+		         .borrow                = std::move(resultBorrow),
+		         .storage               = std::move(storage) };
 	}
 
 	void Analyzer::recordHeapReturn (DeclarationInfo &signature, const Expression &site, const ExpressionInfo &value) {
@@ -322,7 +322,7 @@ namespace cloth::semantic {
 				throw cde::ClothDiagnostic(
 				    Code::InvalidHeapOwnership, std::format("Parameter '{}' of '{}' requires a heap owner", parameter.getLexeme(), call->name.getLexeme()),
 				    { { .span = argument ? argument->getSpan() : call->getSpan(), .text = "supply new(value), move(owner), or an owning call result here" },
-				      { .span = use->getSpan(), .text = "parameter consumed here" } });
+					  { .span = use->getSpan(), .text = "parameter consumed here" } });
 			}
 		}
 	}

@@ -161,8 +161,8 @@ namespace cloth {
 			const TokenType tt_type       = t_token.getType();
 			const bool      b_typeToken   = tt_type == TokenType::Identifier || tt_type == TokenType::Keyword || tt_type == TokenType::IntegerLiteral;
 			const bool      b_punctuation = s_lexeme == toString(OComma) || s_lexeme == toString(ODot) || s_lexeme == toString(OColonColon) ||
-			                           s_lexeme == toString(OQuestion) || s_lexeme == toString(OBracketOpen) || s_lexeme == toString(OBracketClose) ||
-			                           s_lexeme == toString(OUnderscore);
+			                                s_lexeme == toString(OQuestion) || s_lexeme == toString(OBracketOpen) || s_lexeme == toString(OBracketClose) ||
+			                                s_lexeme == toString(OUnderscore);
 			if (!b_typeToken && !b_punctuation) {
 				return std::nullopt;
 			}

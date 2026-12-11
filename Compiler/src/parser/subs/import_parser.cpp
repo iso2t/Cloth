@@ -18,9 +18,9 @@
 namespace cloth {
 
 	ImportDeclaration ImportParser::parse () const {
-		auto               visibility = p_parser.parseVisibility();
-		const Token        t_keyword = p_parser.advance();
-		const bool opensNamespace = !visibility && p_parser.peek().getLexeme() == toString(KNamespace) && p_parser.peek(1).getType() == TokenType::Identifier;
+		auto        visibility     = p_parser.parseVisibility();
+		const Token t_keyword      = p_parser.advance();
+		const bool  opensNamespace = !visibility && p_parser.peek().getLexeme() == toString(KNamespace) && p_parser.peek(1).getType() == TokenType::Identifier;
 		if (opensNamespace) p_parser.advance();
 		ImportKind kind = opensNamespace ? ImportKind::NamespaceOpening : ImportKind::Module;
 		ImportPath path;
@@ -45,11 +45,11 @@ namespace cloth {
 		}
 
 		return { .visibility = std::move(visibility),
-			     .keyword    = t_keyword,
-			     .path       = std::move(path),
-			     .selection  = std::move(selection),
-			     .terminator = p_parser.requireSemicolon(opensNamespace ? "using namespace" : "import"),
-			     .kind       = kind };
+		         .keyword    = t_keyword,
+		         .path       = std::move(path),
+		         .selection  = std::move(selection),
+		         .terminator = p_parser.requireSemicolon(opensNamespace ? "using namespace" : "import"),
+		         .kind       = kind };
 	}
 
 	ImportSelection::Names ImportParser::names () const {

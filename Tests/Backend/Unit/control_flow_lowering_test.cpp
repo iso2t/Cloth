@@ -249,7 +249,7 @@ fn<int> signedRange(final int<65> first, final int<65> last) { for (def n <- fir
 fn<int> unsignedRange(final usize first, final usize last) { for (def n <- first..last) n = last; return 0; }
 fn<int> signedInclusive(final int<65> first, final int<65> last) { for (def n <- first..=last) n = last; return 0; }
 fn<int> unsignedInclusive(final usize first, final usize last) { for (def n <- first..=last) n = last; return 0; })",
-			                 { .sizeBits = u_bits }));
+				             { .sizeBits = u_bits }));
 			ASSERT_NO_THROW(lm_module.verify());
 			for (const auto &[s_name, predicate] : { std::pair{ "cloth.signedRange", LLVMIntSLT }, std::pair{ "cloth.unsignedRange", LLVMIntULT },
 			                                         std::pair{ "cloth.signedInclusive", LLVMIntSLE }, std::pair{ "cloth.unsignedInclusive", LLVMIntULE } }) {

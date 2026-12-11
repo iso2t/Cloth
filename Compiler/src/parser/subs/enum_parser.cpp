@@ -74,14 +74,14 @@ namespace cloth {
 		});
 		const TokenSpan ts_span = TokenSpan::spanThrough((visibility ? *visibility : keyword).getSpan(), p_parser.previous().getSpan());
 		return { keyword,
-			     t_name,
-			     std::move(visibility),
-			     std::move(v_fields),
-			     std::move(v_cases),
-			     std::move(v_methods),
-			     ts_span,
-			     std::move(v_nestedTypes),
-			     std::move(functions) };
+		         t_name,
+		         std::move(visibility),
+		         std::move(v_fields),
+		         std::move(v_cases),
+		         std::move(v_methods),
+		         ts_span,
+		         std::move(v_nestedTypes),
+		         std::move(functions) };
 	}
 
 	EnumFieldDeclaration EnumParser::parseField (std::optional<Token> visibility) const {
@@ -89,7 +89,7 @@ namespace cloth {
 		const bool wrapped   = p_parser.atKeyword(KDef);
 		if (wrapped || p_parser.atKeyword(KFinal)) p_parser.advance();
 		TypeReference tr_type = wrapped ? p_parser.p_delimitedParser.angles(parseType) : parseType();
-		const Token   t_name = p_parser.expect(TokenType::Identifier, "an enum payload field name");
+		const Token   t_name  = p_parser.expect(TokenType::Identifier, "an enum payload field name");
 		ExpressionPtr ep_defaultValue;
 		if (at(OAssign)) {
 			p_parser.advance();

@@ -192,14 +192,14 @@ namespace cloth::semantic {
 	std::optional<GenericLimit> genericLimit (unsigned nesting, std::size_t depth, std::size_t count, bool symbolic) {
 		if (nesting > MAX_TYPE_ARG_NESTING)
 			return GenericLimit{ .code    = Code::GenericSubstitutionNesting,
-				                 .message = std::format("Generic type argument nesting limit exceeded ({})", MAX_TYPE_ARG_NESTING) };
+			                     .message = std::format("Generic type argument nesting limit exceeded ({})", MAX_TYPE_ARG_NESTING) };
 		if (depth > MAX_GENERIC_DEPENDENCIES)
 			return GenericLimit{ .code    = symbolic ? Code::GenericTemplateDependencyLimit : Code::GenericDependencyLimit,
-				                 .message = std::format("Generic {} dependency limit exceeded ({})", symbolic ? "template analysis" : "instantiation",
+			                     .message = std::format("Generic {} dependency limit exceeded ({})", symbolic ? "template analysis" : "instantiation",
 				                                        MAX_GENERIC_DEPENDENCIES) };
 		if (count >= MAX_GENERIC_INSTANCES)
 			return GenericLimit{ .code    = symbolic ? Code::GenericTemplateInstanceLimit : Code::GenericInstanceLimit,
-				                 .message = std::format("Too many {} generic instances ({})", symbolic ? "symbolic" : "distinct", MAX_GENERIC_INSTANCES) };
+			                     .message = std::format("Too many {} generic instances ({})", symbolic ? "symbolic" : "distinct", MAX_GENERIC_INSTANCES) };
 		return {};
 	}
 
@@ -207,8 +207,8 @@ namespace cloth::semantic {
 		std::vector<cde::SourceLabel>                                                                v_labels;
 		std::set<std::tuple<const SourceFile *, std::size_t, std::size_t, std::size_t, std::size_t>> s_labeled;
 		const std::function                                                                          add = [&] (const TokenSpan &span, std::string text) {
-            if (s_labeled.emplace(span.source.get(), span.startLine, span.startCol, span.endLine, span.endCol).second)
-                v_labels.push_back({ .span = span, .text = std::move(text) });
+			if (s_labeled.emplace(span.source.get(), span.startLine, span.startCol, span.endLine, span.endCol).second)
+				v_labels.push_back({ .span = span, .text = std::move(text) });
 		};
 		add(use, "this application exceeds the generic resource limit");
 		add(declaration.getSpan(), "generic template declared here");
@@ -345,14 +345,14 @@ namespace cloth::semantic {
 		const Symbol                             &sym_declaration = *work.key.declaration;
 		const Substitutions                       m_arguments     = instanceArguments(work.key);
 		const std::function<void(const Symbol &)> dependencies    = [&] (const Symbol &owner) {
-            const auto it_uses = m_uses.find(&owner);
-            if (it_uses == m_uses.end()) return;
-            for (const InstanceUse &iu_use : it_uses->second) {
-                InstanceKey ik_next = iu_use.key;
-                if (ik_next.receiver) ik_next.receiver = substitute(std::move(*ik_next.receiver), m_arguments);
-                for (ResolvedType &rt_arg : ik_next.arguments) rt_arg = substitute(std::move(rt_arg), m_arguments);
-                enqueue(std::move(ik_next), iu_use.where, true);
-            }
+			const auto it_uses = m_uses.find(&owner);
+			if (it_uses == m_uses.end()) return;
+			for (const InstanceUse &iu_use : it_uses->second) {
+				InstanceKey ik_next = iu_use.key;
+				if (ik_next.receiver) ik_next.receiver = substitute(std::move(*ik_next.receiver), m_arguments);
+				for (ResolvedType &rt_arg : ik_next.arguments) rt_arg = substitute(std::move(rt_arg), m_arguments);
+				enqueue(std::move(ik_next), iu_use.where, true);
+			}
 		};
 		if (sym_declaration.kind == SymbolKind::Type) {
 			const ResolvedType rt_type = substitute(ownerType(sym_declaration), m_arguments);

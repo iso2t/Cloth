@@ -111,10 +111,10 @@ namespace cloth::test {
 
 		TEST (SemanticChecking, ResolvesCanonicalNamesInOverloadsTypesAndBindings) {
 			const CheckedProgram       cp_program  = checkSource("typedef<struct> Bo\u00eete<\u00c9> { pub E\u0301 co\u00fbt; }\n"
-			                                                            "fn<int> caf\u00e9(Boi\u0302te<int> b) = b.cou\u0302t;\n"
-			                                                            "fn<bool> cafe\u0301(bool pr\u00eat) = pre\u0302t;\n"
-			                                                            "fn<bool> use() = caf\u00e9(pre\u0302t = true);\n"
-			                                                            "fn<int> distinct(int A, int \uff21, int a) = A + \uff21 + a;\n");
+			                                                     "fn<int> caf\u00e9(Boi\u0302te<int> b) = b.cou\u0302t;\n"
+			                                                     "fn<bool> cafe\u0301(bool pr\u00eat) = pre\u0302t;\n"
+			                                                     "fn<bool> use() = caf\u00e9(pre\u0302t = true);\n"
+			                                                     "fn<int> distinct(int A, int \uff21, int a) = A + \uff21 + a;\n");
 			const SymbolScope         &ss_globals  = cp_program.units.front()->getGlobals();
 			const std::vector<Symbol> &v_overloads = ss_globals.at("caf\u00e9");
 			ASSERT_EQ(v_overloads.size(), 2u);

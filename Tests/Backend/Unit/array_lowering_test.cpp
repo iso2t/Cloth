@@ -151,10 +151,10 @@ fn<int> replace(final usize index, final int<12> next) { int<12>[2] values = [7,
 				ASSERT_NO_THROW(lm_module.verify());
 				const LLVMTypeRef                  ty_word   = LLVMIntTypeInContext(LLVMGetModuleContext(lm_module.get()), u_bits);
 				const std::pair<const char *, int> v_calls[] = { { "cloth_rt_array_assign", 2 },
-					                                             { "cloth_rt_array_reserve", 1 },
-					                                             { "cloth_rt_array_append", -1 },
-					                                             { "cloth_rt_array_insert", 1 },
-					                                             { "cloth_rt_array_remove_at", 1 } };
+				                                                 { "cloth_rt_array_reserve", 1 },
+				                                                 { "cloth_rt_array_append", -1 },
+				                                                 { "cloth_rt_array_insert", 1 },
+				                                                 { "cloth_rt_array_remove_at", 1 } };
 				for (const auto &[s_name, i_wordOperand] : v_calls) {
 					SCOPED_TRACE(s_name);
 					const LLVMValueRef fn_runtime = LLVMGetNamedFunction(lm_module.get(), s_name);

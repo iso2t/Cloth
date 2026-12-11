@@ -43,8 +43,8 @@ namespace backend::detail {
 
 		RangeValue constraintRange (const cloth::BindingConstraint &constraint, LLVMTypeRef type) {
 			return { .start     = scalarConstant(type, constraint.lower),
-				     .end       = scalarConstant(type, constraint.upper),
-				     .inclusive = LLVMConstInt(LLVMInt1TypeInContext(LLVMGetTypeContext(type)), constraint.upperInclusive, false) };
+			         .end       = scalarConstant(type, constraint.upper),
+			         .inclusive = LLVMConstInt(LLVMInt1TypeInContext(LLVMGetTypeContext(type)), constraint.upperInclusive, false) };
 		}
 	}
 
@@ -66,7 +66,7 @@ namespace backend::detail {
 		if (!isMutable) {
 			const bool needsSlot = bf_body.referencedLocals.contains(&name) || cloth::semantic::hasArrayShape(type) ||
 			                       mf_functions.valueTypes.ownsBuffers(type);
-			vs_storage = needsSlot ? ValueStorage::ReadOnlySlot : ValueStorage::Direct;
+			vs_storage           = needsSlot ? ValueStorage::ReadOnlySlot : ValueStorage::Direct;
 		}
 		LLVMValueRef bounds = nullptr;
 		if (isMutable && mf_functions.borrows.constraintField && bf_body.referencedLocals.contains(&name)) bounds = bindingBounds(name, type);
@@ -85,7 +85,7 @@ namespace backend::detail {
 		}
 		// A parameter that never moves or frees its cell stays live for every borrow inside this invocation.
 		const ObjectAccess owner{ .handle     = mayConsume ? cell.handle : LLVMConstNull(LLVMTypeOf(cell.handle)),
-			                      .permission = LLVMConstInt(LLVMInt8TypeInContext(LLVMGetModuleContext(mf_functions.module)), ClothBorrowHeapCell, false) };
+		                          .permission = LLVMConstInt(LLVMInt8TypeInContext(LLVMGetModuleContext(mf_functions.module)), ClothBorrowHeapCell, false) };
 		m_locals.erase(&name);
 		m_locals.emplace(&name, LoweredValue{ .operand       = cell.address,
 		                                      .type          = type,
@@ -215,11 +215,11 @@ namespace backend::detail {
 		if (!cell) return;
 		const cloth::ResolvedType rt_element = rt_array.element();
 		const LoweredValue        lv_element{ .operand = cell->operand,
-			                                  .type    = rt_element,
-			                                  .storage = ValueStorage::MutableSlot,
-			                                  .place   = arrayElementPlace(rt_element),
-			                                  .owner   = cell->owner,
-			                                  .reload  = std::move(cell->reload) };
+		                                      .type    = rt_element,
+		                                      .storage = ValueStorage::MutableSlot,
+		                                      .place   = arrayElementPlace(rt_element),
+		                                      .owner   = cell->owner,
+		                                      .reload  = std::move(cell->reload) };
 		if (compound) return storeCompound(lv_element, *compound);
 		if (value) return storeExpression(lv_element, *value);
 		lowerUpdate(lv_element, target, op);

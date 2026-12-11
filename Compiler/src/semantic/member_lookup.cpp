@@ -126,18 +126,18 @@ namespace cloth::semantic {
 		for (const Candidate &candidate : v_members) {
 			const DeclarationInfo &current  = declarations.at(candidate.symbol);
 			const auto             it_prior = std::ranges::find_if(unique, [&] (const Candidate &prior) {
-                if (prior.symbol == candidate.symbol) {
-                    return prior.arguments == candidate.arguments;
-                }
-                const DeclarationInfo &previous = declarations.at(prior.symbol);
-                if (kind != SymbolKind::Method || previous.owner == current.owner || !previous.owner || !current.owner || !sameSignature(prior, candidate)) {
-                    return false;
-                }
-                if (asClass(previous.owner) && asInterface(current.owner)) {
-                    return true;
-                }
-                return accepts(substitute(ownerType(*current.owner), candidate.arguments), substitute(ownerType(*previous.owner), prior.arguments));
-            });
+				if (prior.symbol == candidate.symbol) {
+					return prior.arguments == candidate.arguments;
+				}
+				const DeclarationInfo &previous = declarations.at(prior.symbol);
+				if (kind != SymbolKind::Method || previous.owner == current.owner || !previous.owner || !current.owner || !sameSignature(prior, candidate)) {
+					return false;
+				}
+				if (asClass(previous.owner) && asInterface(current.owner)) {
+					return true;
+				}
+				return accepts(substitute(ownerType(*current.owner), candidate.arguments), substitute(ownerType(*previous.owner), prior.arguments));
+			});
 			if (it_prior == unique.end()) {
 				unique.push_back(candidate);
 			}

@@ -219,7 +219,7 @@ namespace backend::detail {
 	}
 
 	void FunctionLowering::lowerReturn (const cloth::Expression *expression) {
-		const ResultView          types = re_deferred ? re_deferred->types : rv_returns;
+		const ResultView types = re_deferred ? re_deferred->types : rv_returns;
 		if (!re_deferred && b_heapReturn && expression) {
 			if (const auto *conditional = dynamic_cast<const cloth::IfExpression *>(expression)) {
 				lowerIf(*conditional, false, {}, true);
@@ -380,8 +380,8 @@ namespace backend::detail {
 		}
 		const auto &types      = mf_functions.program.structLayouts;
 		const auto  fieldIndex = [&] (const cloth::ResolvedType &owner, const cloth::Symbol *symbol) {
-            const auto &fields = types.at(owner).fields;
-            return static_cast<unsigned>(std::ranges::find(fields, symbol, &cloth::StructLayout::Field::symbol) - fields.begin());
+			const auto &fields = types.at(owner).fields;
+			return static_cast<unsigned>(std::ranges::find(fields, symbol, &cloth::StructLayout::Field::symbol) - fields.begin());
 		};
 		const cloth::ResolvedType &container  = it_loop.snapshot ? it_loop.snapshot->types.front() : ei_source.types.front();
 		const unsigned             slots      = it_loop.snapshot ? fieldIndex(container, it_loop.slots) : 0;
@@ -510,11 +510,11 @@ namespace backend::detail {
 			                                         LLVMConstInt(LLVMTypeOf(ir_current), 1, false);
 			al_arrays.endStatement(step);
 			if (ir_amount) {
-				auto [ir_next, ir_fits]           = sl_scalars.integerRangeStep(bitwise ? cloth::OAssign : operation, ir_current, ir_amount, type);
-				const LLVMValueRef ir_lowerTest   = sl_scalars.compare(cloth::OLessEqual, ir_lower, ir_next, type);
-				const LLVMValueRef ir_upperTest   = loop.stepper ? sl_scalars.compare(cloth::OLessEqual, ir_next, ir_upper, type) :
-				                                                   sl_scalars.withinRangeEnd(ir_next, ir_upper, range.inclusive, type);
-				LLVMValueRef       ir_inRange     = LLVMBuildAnd(ir_builder, ir_lowerTest, ir_upperTest, "");
+				auto [ir_next, ir_fits]         = sl_scalars.integerRangeStep(bitwise ? cloth::OAssign : operation, ir_current, ir_amount, type);
+				const LLVMValueRef ir_lowerTest = sl_scalars.compare(cloth::OLessEqual, ir_lower, ir_next, type);
+				const LLVMValueRef ir_upperTest = loop.stepper ? sl_scalars.compare(cloth::OLessEqual, ir_next, ir_upper, type) :
+				                                                 sl_scalars.withinRangeEnd(ir_next, ir_upper, range.inclusive, type);
+				LLVMValueRef       ir_inRange   = LLVMBuildAnd(ir_builder, ir_lowerTest, ir_upperTest, "");
 				if (loop.stepper) {
 					const LLVMValueRef ir_notEnd = sl_scalars.compare(cloth::ONotEqual, ir_next, range.end, type);
 					ir_inRange                   = LLVMBuildAnd(ir_builder, ir_inRange, LLVMBuildOr(ir_builder, range.inclusive, ir_notEnd, ""), "");
@@ -546,7 +546,7 @@ namespace backend::detail {
 			const ArrayLifetimes::Mark statement = al_arrays.mark();
 			if ((returnTail || tail) && b_fallsThrough && &sp_statement == &statements.back()) {
 				// The checker requires a trailing expression in each continuing value arm.
-				const auto               &es_tail   = static_cast<const cloth::ExpressionStatement &>(*sp_statement);
+				const auto &es_tail = static_cast<const cloth::ExpressionStatement &>(*sp_statement);
 				if (returnTail)
 					lowerReturn(es_tail.expression.get());
 				else {

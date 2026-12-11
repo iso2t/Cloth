@@ -38,7 +38,7 @@ namespace backend::detail {
 		const cloth::GenericInstance *instance;
 		LLVMValueRef                  function;
 		std::optional<std::size_t>    defaultParameter;
-		const cloth::ResolvedType    *host = nullptr;
+		const cloth::ResolvedType    *host          = nullptr;
 		bool                          heapArguments = false;
 	};
 
@@ -78,11 +78,11 @@ namespace backend::detail {
 		cloth::ResolvedType           receiverType (const cloth::Symbol &symbol, const cloth::GenericInstance *instance) const;
 		LLVMValueRef declareFunction (const cloth::Symbol &symbol, const cloth::GenericInstance *instance = nullptr, bool heapArguments = false);
 		// Look up an emitted, nongeneric function without making an unused binding reachable.
-		LLVMValueRef              findDefinedFunction (const cloth::Symbol &symbol) const;
+		LLVMValueRef findDefinedFunction (const cloth::Symbol &symbol) const;
 		LLVMValueRef declareDefault (const cloth::Symbol &contract, std::size_t index, const cloth::GenericInstance *instance, bool heapArguments = false);
 		void         declareExports ();
-		void                      recordInterfaces ();
-		void                      emitNativeEntry (LLVMBuilderRef builder, LLVMValueRef function);
+		void         recordInterfaces ();
+		void         emitNativeEntry (LLVMBuilderRef builder, LLVMValueRef function);
 		std::vector<LLVMValueRef> textIndexingEntries () const;
 		void                      scopeTextIndexing (LLVMBuilderRef builder, std::span<const LLVMValueRef> entries) const;
 

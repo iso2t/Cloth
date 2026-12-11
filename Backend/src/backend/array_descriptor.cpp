@@ -55,7 +55,7 @@ namespace backend::detail::array_descriptor {
 		v_fields.push_back(ty_pointer);
 		const LLVMTypeRef          ty_descriptor = LLVMStructTypeInContext(ctx_context, v_fields.data(), static_cast<unsigned>(v_fields.size()), false);
 		const cloth::StorageLayout sl_actual{ .size      = LLVMABISizeOfType(td_target, ty_descriptor),
-			                                  .alignment = LLVMABIAlignmentOfType(td_target, ty_descriptor) };
+		                                      .alignment = LLVMABIAlignmentOfType(td_target, ty_descriptor) };
 		if (program.storageLayout(array) != sl_actual)
 			throw cde::ClothDiagnostic(cde::DiagnosticCode::AbiLayout,
 			                           std::format("LLVM array descriptor for '{}' differs from its checked storage layout", array.spelling()));

@@ -184,7 +184,7 @@ void clothRtTextInteger (ClothText *out, const unsigned char *bits, const uint32
 void clothRtTextFloat (ClothText *out, const double value, const int32_t width) {
 	char         buffer[32];
 	const size_t size = clothRtFormatFloat(buffer, value, width);
-	*out = copyBytes((const unsigned char *)buffer, size);
+	*out              = copyBytes((const unsigned char *)buffer, size);
 }
 
 void clothRtTextChar (ClothText *out, const int32_t scalar) {

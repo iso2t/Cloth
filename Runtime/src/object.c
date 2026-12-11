@@ -149,7 +149,7 @@ static void shutdownRegistry (void) {
 }
 
 static struct ObjectSlot *lookup (const uint64_t handle, const int access) {
-	const uint32_t index = (uint32_t)handle;
+	const uint32_t     index = (uint32_t)handle;
 	struct ObjectSlot *slot  = index && index <= count ? &slots[index - 1] : NULL;
 	if (!slot || slot->generation != (uint32_t)(handle >> 32) || slot->state == Vacant)
 		failLocked(access == ClothBorrowHeapCell ? "access to a released heap allocation" : "access to a deleted class instance");

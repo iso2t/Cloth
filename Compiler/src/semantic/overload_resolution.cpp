@@ -79,9 +79,9 @@ namespace cloth::semantic {
 
 	namespace {
 		struct BindingProblem {
-			TokenSpan    span;
-			std::string  message;
-			const Token *declaration;
+			TokenSpan                   span;
+			std::string                 message;
+			const Token                *declaration;
 			const ParameterDeclaration *arrayParameter = nullptr;
 		};
 
@@ -103,8 +103,8 @@ namespace cloth::semantic {
 				});
 				if (it_parameter == v_parameters.end()) {
 					return BindingProblem{ .span        = opt_label->getSpan(),
-						                   .message     = "Unknown argument label '" + opt_label->getLexeme() + "'",
-						                   .declaration = &symbol.name };
+					                       .message     = "Unknown argument label '" + opt_label->getLexeme() + "'",
+					                       .declaration = &symbol.name };
 				}
 				const std::size_t st_slot            = static_cast<std::size_t>(it_parameter - v_parameters.begin());
 				ap_placement.destinations[st_source] = st_slot;
@@ -157,8 +157,8 @@ namespace cloth::semantic {
 				} else if (!t_label) {
 					if (!pd_parameter.isOptional()) {
 						return BindingProblem{ .span        = span,
-							                   .message     = "Missing required argument '" + pd_parameter.name.getLexeme() + "'",
-							                   .declaration = &pd_parameter.name };
+						                       .message     = "Missing required argument '" + pd_parameter.name.getLexeme() + "'",
+						                       .declaration = &pd_parameter.name };
 					}
 					ap_placement.omitted.push_back(st_slot);
 				}
@@ -285,9 +285,9 @@ namespace cloth::semantic {
 			       std::ranges::any_of(type.arguments(), [&] (const ResolvedType &argument) { return mentionsParameter(argument, parameter); });
 		}
 
-		std::vector<PlacedCandidate> bindCandidates (const Analyzer &analyzer, const Token &name, const TokenSpan &span, const std::vector<CallArgument> &arguments,
-		                                             const std::vector<Candidate> &group, const bool named, const TypeArgumentList *written,
-		                                             bool allowCollection) {
+		std::vector<PlacedCandidate> bindCandidates (const Analyzer &analyzer, const Token &name, const TokenSpan &span,
+		                                             const std::vector<CallArgument> &arguments, const std::vector<Candidate> &group, const bool named,
+		                                             const TypeArgumentList *written, bool allowCollection) {
 			std::vector<PlacedCandidate>  v_placed;
 			std::optional<BindingProblem> opt_firstProblem;
 			bool                          b_optional = false;
@@ -301,7 +301,7 @@ namespace cloth::semantic {
 					// Direct scalar overloads take priority, including for a single array. Reserve the last argument for a stream if declared.
 					const bool withStream = parameters.size() == 2;
 					if (allowCollection && !named && (!withStream || !arguments.empty())) {
-						const std::size_t count = withStream ? arguments.size() - 1 : arguments.size();
+						const std::size_t                   count = withStream ? arguments.size() - 1 : arguments.size();
 						const ArgumentPlacement::Collection parts{ .first = 0, .count = count, .parameter = 0, .formatConsoleText = true };
 						ArgumentPlacement placement{ .destinations = std::vector<std::size_t>(arguments.size()), .omitted = {}, .collection = parts };
 						if (withStream) placement.destinations.back() = 1;
@@ -348,9 +348,9 @@ namespace cloth::semantic {
 			Inference                                    in_match{ .analyzer = analyzer, .arguments = arguments, .spans = {}, .report = report };
 			InferenceSlots                               s_slots;
 			const auto                                   rejectResult = [&] (ResultInferenceDiagnostic error) {
-                if (report) throw error;
-                if (!firstResultFailure) firstResultFailure = std::move(error);
-                return false;
+				if (report) throw error;
+				if (!firstResultFailure) firstResultFailure = std::move(error);
+				return false;
 			};
 			// With an explicit list, only its placeholders are inferred. Trailing parameters take their defaults.
 			const std::size_t slotCount = written ? explicitTypes.size() : v_parameters.size();
@@ -399,7 +399,7 @@ namespace cloth::semantic {
 				if (inResult)
 					return rejectResult(
 					    ResultInferenceDiagnostic(Code::GenericInferenceFailed, message,
-					                              { { .span = use, .text = message }, { .span = tp_parameter.name.getSpan(), .text = "declared here" } }));
+						                          { { .span = use, .text = message }, { .span = tp_parameter.name.getSpan(), .text = "declared here" } }));
 				if (report) fail(Code::GenericInferenceFailed, use, message, &tp_parameter.name);
 				return false;
 			}
@@ -478,8 +478,8 @@ namespace cloth::semantic {
 		if (group.empty()) unknownName(name);
 		std::vector<PlacedCandidate> v_placed =
 		    bindCandidates(analyzer, name, span, arguments, group, validateArgumentLabels(arguments), typeArguments, !knownArguments);
-		const bool                   hasGeneric = std::ranges::any_of(v_placed, &PlacedCandidate::parameters);
-		const bool                   consoleOnly =
+		const bool hasGeneric = std::ranges::any_of(v_placed, &PlacedCandidate::parameters);
+		const bool consoleOnly =
 		    std::ranges::all_of(v_placed, [&] (const PlacedCandidate &placed) { return analyzer.consoleOverload(*placed.candidate->symbol); });
 		std::vector<std::optional<ResolvedType>> explicitTypes;
 		if (typeArguments) {
@@ -502,7 +502,7 @@ namespace cloth::semantic {
 			if (knownArguments) {
 				ap_probe.result = ExpressionInfo{ .types = { knownArguments->at(v_probes.size()) } };
 			} else {
-				BodyChecker bc_operand   = bc_input;
+				BodyChecker bc_operand     = bc_input;
 				bc_operand.heapDestination = arg.expression.get();
 				try {
 					ap_probe.result              = consoleOnly ? bc_operand.scalarInfo(*arg.expression) :
@@ -520,7 +520,7 @@ namespace cloth::semantic {
 					if (consoleOnly && (!typeArguments || error.getCode() == Code::VoidValue)) throw;
 					if (!contextualFailure(error)) throw;
 					if (hasGeneric) {
-						BodyChecker bc_default = bc_input;
+						BodyChecker bc_default     = bc_input;
 						bc_default.heapDestination = arg.expression.get();
 						try {
 							if (error.getCode() == Code::IntegerRange || error.getCode() == Code::FloatRange) {
@@ -568,10 +568,9 @@ namespace cloth::semantic {
 		const auto concrete        = [] (const PlacedCandidate &p) { return !p.parameters; };
 		const auto it_firstGeneric = std::stable_partition(v_placed.begin(), it_firstPacked, concrete);
 		// Try ordinary typed collections before converting arbitrary printable values to text.
-		const auto it_consoleParts  = std::stable_partition(it_firstPacked, v_placed.end(), [] (const PlacedCandidate &p) {
-			return !p.placement.collection->formatConsoleText;
-		});
-		const auto it_packedGeneric = std::stable_partition(it_firstPacked, it_consoleParts, concrete);
+		const auto it_consoleParts =
+		    std::stable_partition(it_firstPacked, v_placed.end(), [] (const PlacedCandidate &p) { return !p.placement.collection->formatConsoleText; });
+		const auto                  it_packedGeneric = std::stable_partition(it_firstPacked, it_consoleParts, concrete);
 		std::vector<CallMatch>      matches, v_booleanConversions;
 		std::optional<std::size_t>  rejectedReference;
 		bool                        rejectedHeapOwner      = false;
@@ -580,10 +579,10 @@ namespace cloth::semantic {
 		std::size_t                 st_ordinaryConversions = 0;
 		const Symbol               *inaccessible = nullptr, *sym_privateConversion = nullptr;
 		const auto                  fn_addMatch = [&] (CallMatch &match, const Symbol *hidden) {
-            if (hidden)
-                (match.convertsIntegerToBool ? sym_privateConversion : inaccessible) = hidden;
-            else
-                (match.convertsIntegerToBool ? v_booleanConversions : matches).push_back(std::move(match));
+			if (hidden)
+				(match.convertsIntegerToBool ? sym_privateConversion : inaccessible) = hidden;
+			else
+				(match.convertsIntegerToBool ? v_booleanConversions : matches).push_back(std::move(match));
 		};
 		std::optional<cde::ClothDiagnostic>               opt_boundFailure;
 		std::optional<cde::ClothDiagnostic>               variadicFailure;
@@ -591,31 +590,31 @@ namespace cloth::semantic {
 		bool                                              b_inferred = false;
 		std::vector<std::pair<CallMatch, const Symbol *>> v_contextual;
 		const auto                                        tryContextual = [&] {
-            // An exact or assignable ordinary match ends this overload group's search.
-            if (matches.empty()) {
-                for (std::pair<CallMatch, const Symbol *> &entry : v_contextual) {
-                    CallMatch      &match = entry.first;
-                    ExpressionFacts ef_trial;
-                    BodyChecker     trial = makeProbe(&ef_trial);
-                    try {
+			// An exact or assignable ordinary match ends this overload group's search.
+			if (matches.empty()) {
+				for (std::pair<CallMatch, const Symbol *> &entry : v_contextual) {
+					CallMatch      &match = entry.first;
+					ExpressionFacts ef_trial;
+					BodyChecker     trial = makeProbe(&ef_trial);
+					try {
 						if (match.groupedArguments)
 							trial.checkArguments(*match.groupedArguments, match, groupTail(v_probes, *match.placement.collection, ArgumentProbe{}), true);
 						else
 							trial.checkArguments(arguments, match, v_probes, true);
 					} catch (const cde::ClothDiagnostic &error) {
-                        if (const bool b_private = error.getCode() == Code::PrivateClassMember || error.getCode() == Code::PrivateNestedType;
-                            b_private && group.size() > 1 && !dynamic_cast<const IntrinsicDiagnostic *>(&error))
-                            continue;
+						if (const bool b_private = error.getCode() == Code::PrivateClassMember || error.getCode() == Code::PrivateNestedType;
+						    b_private && group.size() > 1 && !dynamic_cast<const IntrinsicDiagnostic *>(&error))
+							continue;
 						if (contextualFailure(error)) {
 							if (group.size() == 1) rememberVariadicFailure(variadicFailure, match, arguments, error);
 							continue;
 						}
 						throw;
-                    }
-                    fn_addMatch(match, entry.second);
-                }
-            }
-            v_contextual.clear();
+					}
+					fn_addMatch(match, entry.second);
+				}
+			}
+			v_contextual.clear();
 		};
 		for (auto it_placed = v_placed.begin(); it_placed != v_placed.end(); ++it_placed) {
 			if ((it_placed == it_firstPacked || it_placed == it_consoleParts) && it_placed != v_placed.begin()) {
@@ -653,12 +652,12 @@ namespace cloth::semantic {
 					continue;
 				b_inferred = true;
 			}
-			CallMatch match{ .candidate         = &candidate,
-				             .placement         = std::move(ap_placement),
-				             .parameters        = {},
-				             .substitutions     = {},
-				             .consumedOwner     = heapOwner ? heapOwner->name : nullptr,
-				             .resultUsesDefault = resultUsesDefault };
+			CallMatch  match{ .candidate         = &candidate,
+			                  .placement         = std::move(ap_placement),
+			                  .parameters        = {},
+			                  .substitutions     = {},
+			                  .consumedOwner     = heapOwner ? heapOwner->name : nullptr,
+			                  .resultUsesDefault = resultUsesDefault };
 			const bool consoleParts = match.placement.collection && match.placement.collection->formatConsoleText;
 			// Prefer a matching stream overload to formatting the stream enum as the last value.
 			if (consoleParts && info.parameters.size() == 1) match.rank = CallRank::Assignable;

@@ -9,7 +9,6 @@
 #include <backend/scalar_lowering.hpp>
 #include <backend/value_types.hpp>
 
-#include <cstddef>
 #include <functional>
 #include <map>
 #include <optional>
@@ -116,7 +115,7 @@ namespace backend::detail {
 		// Retain the original borrow when a caller-owned reference is forwarded.
 		LLVMValueRef borrow = nullptr;
 		// Address of the original binding's typed range, or null for an unrestricted slot.
-		LLVMValueRef constraint = nullptr;
+		LLVMValueRef constraint    = nullptr;
 		LLVMValueRef heapOwnerSlot = nullptr;
 
 		SlotAddress address () const {
@@ -257,7 +256,7 @@ namespace backend::detail {
 		LLVMValueRef localSlot (const cloth::ResolvedType &type, LLVMValueRef value, ArrayLifetimes::Kind kind = ArrayLifetimes::Kind::Temporary);
 		LLVMValueRef snapshot (const cloth::ResolvedType &type, LLVMValueRef value);
 		LLVMValueRef adoptResults (LLVMValueRef value, ResultView types);
-		LLVMValueRef                 adoptText (LLVMValueRef value);
+		LLVMValueRef adoptText (LLVMValueRef value);
 		std::optional<ArrayAddress> tryArrayAddress (const cloth::Expression &array, ArrayAccess access);
 		std::optional<ArrayAddress> tryIndexAddress (const cloth::IndexExpression &index, ArrayAccess access);
 		std::optional<ArrayAddress> fixedElementAddress (ArrayAddress array, LLVMTypeRef type, const cloth::Expression &subscript, ArrayAccess access);
@@ -269,13 +268,13 @@ namespace backend::detail {
 		void         bindHeapCell (const cloth::Token &name, const cloth::ResolvedType &type, const HeapCell &cell, bool writable, LLVMValueRef release,
 		                           bool mayConsume);
 		LLVMValueRef bindingBounds (const cloth::Token &name, const cloth::ResolvedType &type) const;
-		void                        guardBindingConstraint (const cloth::Token &write, LLVMValueRef value);
-		void                        guardConstraintRange (const RangeValue &range, LLVMValueRef value, const cloth::ResolvedType &type);
-		void                        lowerAssignment (const cloth::AssignmentStatement &assignment);
-		bool                        lowerRectangularWrite (const cloth::IndexExpression &target, cloth::Operator op, const cloth::Expression *value,
-		                                                   const cloth::BinaryExpression *compound);
-		LLVMValueRef                rowAddress (const LoweredValue &root, std::span<const LLVMValueRef> offsets);
-		const cloth::Expression    &indexRoot (const cloth::Expression &expression, std::vector<const cloth::IndexExpression *> &path) const;
+		void         guardBindingConstraint (const cloth::Token &write, LLVMValueRef value);
+		void         guardConstraintRange (const RangeValue &range, LLVMValueRef value, const cloth::ResolvedType &type);
+		void         lowerAssignment (const cloth::AssignmentStatement &assignment);
+		bool         lowerRectangularWrite (const cloth::IndexExpression &target, cloth::Operator op, const cloth::Expression *value,
+		                                    const cloth::BinaryExpression *compound);
+		LLVMValueRef rowAddress (const LoweredValue &root, std::span<const LLVMValueRef> offsets);
+		const cloth::Expression &indexRoot (const cloth::Expression &expression, std::vector<const cloth::IndexExpression *> &path) const;
 		LLVMValueRef rowOffsets (const LoweredValue &root, const std::vector<const cloth::IndexExpression *> &path, std::vector<LLVMValueRef> &offsets);
 		void         lowerElementAssignment (const cloth::IndexExpression &target, cloth::Operator op, const cloth::Expression *value,
 		                                     const cloth::BinaryExpression *compound);

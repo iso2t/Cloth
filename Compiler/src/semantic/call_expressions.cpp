@@ -98,12 +98,12 @@ namespace cloth::semantic {
 
 	ExpressionInfo BodyChecker::callOverloads (const CallExpression &node, const std::vector<Candidate> &group, const ResultTypes *expected) {
 		const auto *typeArguments = node.typeArguments ? &*node.typeArguments : nullptr;
-		const auto console      = [&] (const Candidate &candidate) { return analyzer.consoleOverload(*candidate.symbol); };
-		const bool consoleOnly  = !group.empty() && std::ranges::all_of(group, console);
-		const auto checkConsole = [&] {
+		const auto  console       = [&] (const Candidate &candidate) { return analyzer.consoleOverload(*candidate.symbol); };
+		const bool  consoleOnly   = !group.empty() && std::ranges::all_of(group, console);
+		const auto  checkConsole  = [&] {
 			const auto arity              = [&] (const Candidate &candidate) { return analyzer.declarations.at(candidate.symbol).parameters.size(); };
 			const auto [minimum, maximum] = std::ranges::minmax(group | std::views::transform(arity));
-			const bool variadic = std::ranges::any_of(group, [&] (const Candidate &candidate) {
+			const bool variadic           = std::ranges::any_of(group, [&] (const Candidate &candidate) {
 				const auto &parameters = callable(*candidate.symbol)->parameters;
 				return !parameters.empty() && parameters.front().type.ellipsis() && console(candidate);
 			});

@@ -40,6 +40,6 @@ namespace cloth {
 	std::vector<Token>           scopePath (const Expression &expression);
 	std::optional<TypeReference> typeNameCandidate (const Expression                                                     &expression,
 	                                                const std::function<bool(const Token &, const std::vector<Token> &)> &acceptRoot);
-	bool                 hasFieldTarget (const Expression &expression);
+	bool                         hasFieldTarget (const Expression &expression);
 
 }

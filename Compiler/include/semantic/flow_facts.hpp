@@ -65,8 +65,8 @@ namespace cloth::semantic {
 		StorageRegion                       storageRegion     = {};
 		std::vector<StorageRegion>          pointerRegions    = {};
 		BorrowTarget                        alias             = {};
-		bool                                unknownStorage = false;
-		std::shared_ptr<const WriteEffects> effects        = {};
+		bool                                unknownStorage    = false;
+		std::shared_ptr<const WriteEffects> effects           = {};
 		// A deferred read inside a loop also accounts for writes in unreachable source in the deferred body.
 		std::shared_ptr<const WriteEffects> presenceWrites = {};
 

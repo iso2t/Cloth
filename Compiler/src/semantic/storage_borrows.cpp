@@ -88,11 +88,11 @@ namespace cloth::semantic {
 		    (rp_receiverPhase == ReceiverPhase::FieldInitializer && field.receiverFieldPath != ReceiverFieldPath::None) ||
 		    (field.receiverFieldPath == ReceiverFieldPath::Stored && context.kind == SymbolKind::Operator && context.name.getOperator() == OIndexValidate);
 		field.storage = AddressableStorage{ .type            = type,
-			                                .region          = parent ? parent->region : StorageRegion{ .depth = scopes.size() },
-			                                .writable        = !field.finalField && !protectedSelf && (!parent || parent->writable),
-			                                .backingLocal    = parent ? parent->backingLocal : nullptr,
-			                                .objectField     = !parent || parent->objectField,
-			                                .growableElement = parent && parent->growableElement };
+		                                    .region          = parent ? parent->region : StorageRegion{ .depth = scopes.size() },
+		                                    .writable        = !field.finalField && !protectedSelf && (!parent || parent->writable),
+		                                    .backingLocal    = parent ? parent->backingLocal : nullptr,
+		                                    .objectField     = !parent || parent->objectField,
+		                                    .growableElement = parent && parent->growableElement };
 		if (localField) {
 			field.storage->target = { .aggregateRoot = parent->backingLocal, .path = parent->target.path };
 			field.storage->target.path.emplace_back(field.symbol);

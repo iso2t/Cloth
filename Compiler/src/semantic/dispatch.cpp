@@ -105,7 +105,7 @@ namespace cloth::semantic {
 			const auto [parameter, arguments] = parameterContract(typeParameters(*method.symbol)->parameters[index]);
 			const Symbol       &sym_origin    = *m_genericOwners.at(parameter);
 			const std::function resolve       = [&] (const TypeReference &reference) {
-                return substitute(substitute(type(reference, sym_origin), arguments), m_arguments);
+				return substitute(substitute(type(reference, sym_origin), arguments), m_arguments);
 			};
 			for (const auto &[value] : parameter->bounds) {
 				if (const TypeReference *tr_type = std::get_if<TypeReference>(&value)) {
@@ -304,8 +304,8 @@ namespace cloth::semantic {
 			}
 		}
 		const MethodSlot ms_method{ .contract       = method,
-			                        .implementation = method,
-			                        .kind           = md_method.virtualPrefix ? DispatchKind::Virtual : DispatchKind::Direct };
+		                            .implementation = method,
+		                            .kind           = md_method.virtualPrefix ? DispatchKind::Virtual : DispatchKind::Direct };
 		if (it_base == table.methods.end())
 			table.methods.push_back(ms_method);
 		else
@@ -448,7 +448,7 @@ namespace cloth::semantic {
 			const ResolvedType     rt_payload     = substitute(di_info.requireValueType(), argumentsOf(receiver));
 			const std::pair<StateSelections::iterator, bool> it_state =
 			    table.states.emplace(sym_selection.name.getNameKey(),
-			                         StateSelection{ .selection = &sym_selection, .definition = &sym_definition, .owner = receiver, .payload = rt_payload });
+				                     StateSelection{ .selection = &sym_selection, .definition = &sym_definition, .owner = receiver, .payload = rt_payload });
 			if (!it_state.second)
 				fail(Code::InvalidStateDeclaration, sym_selection.name.getSpan(), "State is already supported on this host",
 				     &it_state.first->second.selection->name);

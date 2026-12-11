@@ -105,7 +105,7 @@ namespace cloth {
 
 	inline std::span<const std::string_view> fileErrorCases (LibraryIntrinsic operation) {
 		static constexpr std::string_view cases[] = { "InvalidPath", "NotFound",   "PermissionDenied", "OpenFailed", "AlreadyOpen",
-			                                          "NotOpen",     "ReadFailed", "SeekFailed",       "WriteFailed" };
+		                                              "NotOpen",     "ReadFailed", "SeekFailed",       "WriteFailed" };
 		switch (operation) {
 			case LibraryIntrinsic::FileOpen:
 			case LibraryIntrinsic::FileOpenWrite:
@@ -124,8 +124,8 @@ namespace cloth {
 	}
 
 	struct DeclarationInfo {
-		std::size_t                     file;
-		const Symbol                   *owner;
+		std::size_t   file;
+		const Symbol *owner;
 		// The lexical namespace is independent of the declaring type or state.
 		const Symbol                   *enclosingNamespace = nullptr;
 		ResultTypes                     parameters         = {};
@@ -338,18 +338,18 @@ namespace cloth {
 		// The left operand of '::' names a module or namespace and has no runtime value.
 		bool qualifiedName = false;
 		// Supplied expressions stay in source order. Omitted parameters follow in declaration order.
-		std::vector<std::size_t>    parameterForArgument = {};
-		std::vector<std::size_t>    omittedParameters    = {};
+		std::vector<std::size_t> parameterForArgument = {};
+		std::vector<std::size_t> omittedParameters    = {};
 		// Owns the array literal formed from trailing positional arguments, including an empty collection.
-		std::shared_ptr<const std::vector<CallArgument>> groupedArguments = {};
-		bool                        fallsThrough         = true;
-		Substitutions               typeArguments        = {};
-		ReceiverFieldPath           receiverFieldPath    = ReceiverFieldPath::None;
+		std::shared_ptr<const std::vector<CallArgument>> groupedArguments  = {};
+		bool                                             fallsThrough      = true;
+		Substitutions                                    typeArguments     = {};
+		ReceiverFieldPath                                receiverFieldPath = ReceiverFieldPath::None;
 		// The final header field containing this value, including inline struct fields and array elements.
-		const Symbol               *finalField           = nullptr;
-		const GenericInstance      *instance             = nullptr;
-		const GenericInstance      *contractInstance     = nullptr;
-		std::optional<ResolvedType> representedType      = std::nullopt;
+		const Symbol               *finalField       = nullptr;
+		const GenericInstance      *instance         = nullptr;
+		const GenericInstance      *contractInstance = nullptr;
+		std::optional<ResolvedType> representedType  = std::nullopt;
 		// The resolved right-hand type of a built-in type test, including symbolic generic parameters.
 		std::optional<ResolvedType> testedType = std::nullopt;
 		// The checker resolves primitive conformance to a nominal interface before native type testing.
@@ -394,10 +394,12 @@ namespace cloth {
 		[[nodiscard]] std::optional<bool> integerTruth () const;
 		[[nodiscard]] ResultKind          resultKind () const;
 		[[nodiscard]] bool                suppliesHeapCell (const Expression &expression) const;
+
 		[[nodiscard]] const std::vector<CallArgument> &boundArguments (const std::vector<CallArgument> &written) const {
 			return groupedArguments ? *groupedArguments : written;
 		}
-		static ExpressionInfo             never ();
+
+		static ExpressionInfo never ();
 	};
 
 	struct DefaultEffects {

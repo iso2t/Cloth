@@ -271,15 +271,15 @@ namespace cloth::semantic {
 
 		Values LifetimeChecker::call (const CallSite &node, const ExpressionInfo &info, Path &path, ReceiverChecks &checks, FieldOwner &resultOwner) {
 			if (info.callsLocal) checkOwnerUse(binding(node.name), node.name, path);
-			const auto        *mc_method  = dynamic_cast<const MemberCallExpression *>(&node);
+			const auto        *mc_method    = dynamic_cast<const MemberCallExpression *>(&node);
 			const auto        *sc_state     = info.qualifiedName ? nullptr : dynamic_cast<const ScopedCallExpression *>(&node);
-			const auto        *cc_new     = dynamic_cast<const ClassCreationExpression *>(&node);
+			const auto        *cc_new       = dynamic_cast<const ClassCreationExpression *>(&node);
 			const bool         typeFunction = info.symbol && info.symbol->kind == SymbolKind::Function;
 			const Expression  *e_receiver   = mc_method && !typeFunction ? mc_method->receiver.get() :
 			                                  sc_state                   ? &sc_state->objectReceiver(info.dispatch && info.dispatch->qualifier) :
 			                                                               nullptr;
-			const bool         b_method   = info.symbol && info.symbol->kind == SymbolKind::Method;
-			const StorageOwner arrayOwner = info.arrayMutation && e_receiver ? storageOwner(*e_receiver) : StorageOwner{};
+			const bool         b_method     = info.symbol && info.symbol->kind == SymbolKind::Method;
+			const StorageOwner arrayOwner   = info.arrayMutation && e_receiver ? storageOwner(*e_receiver) : StorageOwner{};
 			if (arrayOwner.receiver) m_observed.try_emplace(arrayOwner.receiver);
 			const Handle h_receiver  = e_receiver ? scalar(*e_receiver, path) : b_method ? path.bindings[&lb_job.context->name] : Handle{};
 			const Handle storedOwner = arrayOwner.receiver ? m_observed.at(arrayOwner.receiver) :
@@ -305,8 +305,8 @@ namespace cloth::semantic {
 			if (opt_operation) return listCall(*opt_operation, h_receiver.identity, h_argument, node, info, path);
 			const bool b_preservesNew = cc_new && info.symbol && !info.types.empty() && a_analyzer.preservesNewReceiver(info.types.front(), *info.symbol);
 			const bool b_simpleNew    = b_preservesNew && info.omittedParameters.empty() &&
-			                         (a_analyzer.declarations.at(info.types.front().declaration).primaryConstructor == info.symbol ||
-			                          (info.instance ? info.instance->signature : a_analyzer.declarations.at(info.symbol)).delegationPreservesOwnership);
+			                            (a_analyzer.declarations.at(info.types.front().declaration).primaryConstructor == info.symbol ||
+			                             (info.instance ? info.instance->signature : a_analyzer.declarations.at(info.symbol)).delegationPreservesOwnership);
 			if (!b_simpleNew && (info.argumentContract || info.callsLocal)) unknownEffect(path);
 			Values v_result = typedValues(info);
 			if (cc_new && !v_result.empty() && v_result.front().identity) {
@@ -364,11 +364,11 @@ namespace cloth::semantic {
 				if (it_info != bf_facts.expressions.end() && it_info->second.shortCircuit) {
 					ExpressionInfo &info    = it_info->second;
 					const auto      operand = [&] (const Expression &source, const std::optional<OperatorSelection> &context, Path &incoming, bool &check) {
-                        if (!context) return condition(source, incoming);
-                        bool runtime = false;
-                        projectedOperand(source, context, incoming, runtime);
-                        if (b_emit) check |= runtime;
-                        return incoming.reachable ? Branches{ .yes = incoming, .no = incoming } : Branches{};
+						if (!context) return condition(source, incoming);
+						bool runtime = false;
+						projectedOperand(source, context, incoming, runtime);
+						if (b_emit) check |= runtime;
+						return incoming.reachable ? Branches{ .yes = incoming, .no = incoming } : Branches{};
 					};
 					Branches      br_left = operand(*be_test->left, info.leftContext, path, info.receiverChecks.beforeArguments);
 					OptionalPath &p_next  = o_operation == OAnd ? br_left.yes : br_left.no;
@@ -697,7 +697,7 @@ namespace cloth::semantic {
 			const bool  indirect      = dynamic_cast<const IndirectWriteStatement *>(&node);
 			const auto  it_write      = bf_facts.writes.find(&node);
 			const bool  b_indexUpdate = ie_index && it_write != bf_facts.writes.end() && it_write->second.indexed &&
-			                           isUpdate(it_write->second.symbol->name.getOperator());
+			                            isUpdate(it_write->second.symbol->name.getOperator());
 			if ((indirect && it_write != bf_facts.writes.end()) ||
 			    (b_indexUpdate && a_analyzer.referenceType(bf_facts.expressions.at(&target).types.front()))) {
 				const Handle   h_item = scalar(target, path);
@@ -828,9 +828,9 @@ namespace cloth::semantic {
 					store(bd_binding->name, value, path, bd_binding->type && bd_binding->type->isReference());
 				}
 			} else if (const auto *as_assignment = dynamic_cast<const AssignmentStatement *>(&node)) {
-				const Token   *t_binding = binding(as_assignment->name);
+				const Token *t_binding = binding(as_assignment->name);
 				checkOwnerUse(t_binding, as_assignment->name, path);
-				const bool     b_field   = !bf_facts.localTypes.contains(t_binding);
+				const bool     b_field = !bf_facts.localTypes.contains(t_binding);
 				ReceiverChecks checks;
 				if (b_field) access(path.bindings[&lb_job.context->name], path, as_assignment->name.getSpan(), true, checks.beforeArguments);
 				if (const BinaryExpression *be_compound = as_assignment->getCompound(); be_compound && bf_facts.writes.contains(&node)) {

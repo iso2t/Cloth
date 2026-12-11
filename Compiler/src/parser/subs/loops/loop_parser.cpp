@@ -24,7 +24,7 @@ namespace cloth {
 		}
 		if (p_parser.isSemiColon(t_bodyStart)) {
 			throw cde::SyntaxException{ cde::DiagnosticCode::ExpectedToken, "Expected a loop body", t_bodyStart.getSpan(),
-				                        std::format("Write '{}{}' for an empty loop body.", toString(OBraceOpen), toString(OBraceClose)) };
+			                            std::format("Write '{}{}' for an empty loop body.", toString(OBraceOpen), toString(OBraceClose)) };
 		}
 		if (t_bodyStart.getType() == TokenType::EndOfFile || s_lexeme == toString(OBraceClose)) {
 			throw cde::SyntaxErrors::expected(std::format("a '{}' loop body ('{}' or a statement)", keyword.getLexeme(), toString(OBraceOpen)), t_bodyStart);

@@ -146,7 +146,7 @@ mt test(OwningList<Object> list, OwningList<Object> other, Object item, bool fla
 			// The first entry is opaque and its destructor can release the nested child.
 			EXPECT_NO_THROW(
 			    checkOwnership("def inner = OwningList<Object>::new; def outer = OwningList<Object>::new; "
-			                   "def child = Item::new; outer.append(item); outer.append(inner); inner.append(child); outer.clear(); child::delete;"));
+				               "def child = Item::new; outer.append(item); outer.append(inner); inner.append(child); outer.clear(); child::delete;"));
 		}
 
 		TEST (SemanticOwnership, TreatsAnUnrelatedAppendOverloadAsAnOrdinaryCall) {

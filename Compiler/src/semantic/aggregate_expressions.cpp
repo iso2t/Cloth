@@ -121,11 +121,11 @@ namespace cloth::semantic {
 		if (ei_array.storage && (fixedLocal || array.borrowableGrowableArray())) {
 			const AddressableStorage &base = *ei_array.storage;
 			ei_element.storage             = AddressableStorage{ .type            = array.element(),
-				                                                 .region          = fixedLocal ? base.region : StorageRegion{ .depth = scopes.size() },
-				                                                 .writable        = base.writable,
-				                                                 .backingLocal    = base.backingLocal,
-				                                                 .objectField     = base.objectField,
-				                                                 .growableElement = !fixedLocal };
+			                                                     .region          = fixedLocal ? base.region : StorageRegion{ .depth = scopes.size() },
+			                                                     .writable        = base.writable,
+			                                                     .backingLocal    = base.backingLocal,
+			                                                     .objectField     = base.objectField,
+			                                                     .growableElement = !fixedLocal };
 			if (fixedLocal) {
 				BorrowTarget &target = ei_element.storage->target;
 				target               = { .aggregateRoot = base.backingLocal, .path = base.target.path };

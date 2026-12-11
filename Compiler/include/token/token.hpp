@@ -27,10 +27,10 @@ namespace cloth {
 
 		static TokenSpan spanThrough (const TokenSpan &start, const TokenSpan &end) {
 			return { .startLine = start.startLine,
-				     .startCol  = start.startCol,
-				     .endLine   = end.endLine,
-				     .endCol    = end.endCol,
-				     .source    = start.source == end.source ? start.source : nullptr };
+			         .startCol  = start.startCol,
+			         .endLine   = end.endLine,
+			         .endCol    = end.endCol,
+			         .source    = start.source == end.source ? start.source : nullptr };
 		}
 	};
 

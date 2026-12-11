@@ -181,7 +181,7 @@ namespace cloth {
 		const Token        t_next            = p_parser.peek(1);
 		const std::string &s_next            = t_next.getLexeme();
 		const bool         b_hasValuePostfix = s_next == toString(OParenOpen) || s_next == toString(ODot) || s_next == toString(OSafeDot) ||
-		                               s_next == toString(OColonColon) || s_next == toString(OBracketOpen);
+		                                       s_next == toString(OColonColon) || s_next == toString(OBracketOpen);
 		const bool b_valueTarget = t_target.getLexeme() == toString(OParenOpen) || isImplicitBinding(t_target) ||
 		                           (t_target.getType() == TokenType::Identifier && (b_hasValuePostfix || p_parser.p_typeParser.startsCallTypeArguments()));
 		if (!b_valueTarget || p_parser.p_typeParser.startsQualifiedTypeCheck()) {
@@ -216,11 +216,11 @@ namespace cloth {
 		}
 		const Token     t_target   = p_parser.advance();
 		ExpressionPtr   ep_payload = p_parser.p_delimitedParser.parentheses([this] () -> ExpressionPtr {
-            if (at(OParenClose)) {
-                return nullptr;
-            }
-            return parseExpression();
-        });
+			if (at(OParenClose)) {
+				return nullptr;
+			}
+			return parseExpression();
+		});
 		const TokenSpan ts_span    = TokenSpan::spanThrough(receiver->getSpan(), p_parser.previous().getSpan());
 		return std::make_shared<StateTransitionExpression>(std::move(receiver), op, t_target, std::move(ep_payload), ts_span);
 	}

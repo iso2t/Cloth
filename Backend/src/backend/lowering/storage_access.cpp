@@ -170,7 +170,7 @@ namespace backend::detail {
 			const bool   unsignedIndex = facts.at(index.index.get()).types.front().unsignedInteger();
 			LLVMValueRef offset        = sl_scalars.checkedArrayIndex(coordinate, unsignedIndex, elements.length);
 			return ArrayAddress{ .operand = LLVMBuildGEP2(ir_builder, mf_functions.valueTypes.slotType(type.element()), elements.data, &offset, 1, ""),
-				                 .owner   = slot->owner };
+			                     .owner   = slot->owner };
 		}
 		if (growable::supported(type) && access.use == AddressUse::Write) {
 			const auto root = writableArray(*index.array);
@@ -180,10 +180,10 @@ namespace backend::detail {
 			const bool        unsignedIndex = facts.at(index.index.get()).types.front().unsignedInteger();
 			const LLVMTypeRef cell          = mf_functions.valueTypes.slotType(type.element());
 			ReloadSlot        reload        = [this, root = *root, type, coordinate, unsignedIndex, cell] {
-                checkOwner(root.owner);
-                const auto   buffer = growable::elements(ir_builder, readValue(root, type));
-                LLVMValueRef offset = sl_scalars.checkedArrayIndex(coordinate, unsignedIndex, buffer.length);
-                return SlotAddress{ .operand = LLVMBuildGEP2(ir_builder, cell, buffer.data, &offset, 1, "") };
+				checkOwner(root.owner);
+				const auto   buffer = growable::elements(ir_builder, readValue(root, type));
+				LLVMValueRef offset = sl_scalars.checkedArrayIndex(coordinate, unsignedIndex, buffer.length);
+				return SlotAddress{ .operand = LLVMBuildGEP2(ir_builder, cell, buffer.data, &offset, 1, "") };
 			};
 			return ArrayAddress{ .operand = reload().operand, .owner = root->owner, .reload = std::move(reload) };
 		}
@@ -247,7 +247,7 @@ namespace backend::detail {
 			const LLVMValueRef handle = lowerExpression(*field.receiver);
 			if (!handle) return std::nullopt;
 			return SelectedField{ .value = objectField(*info.symbol, { .handle = handle, .directSelf = bf_body.isDirectReceiver(*field.receiver) },
-				                                       &bf_body.expressions.at(field.receiver.get()).types.front()) };
+			                                           &bf_body.expressions.at(field.receiver.get()).types.front()) };
 		}
 		const cloth::Expression *e_root = &field;
 		std::vector<FieldStep>   v_path;
@@ -314,28 +314,28 @@ namespace backend::detail {
 		const bool                 b_address = vs_storage != ValueStorage::Direct;
 		const cloth::ResolvedType &rt_field  = v_path.front().type;
 		auto                       project   = [this, path = std::move(v_path), b_address, b_nullable] (LLVMValueRef operand) {
-            LLVMValueRef ir_witness = nullptr;
-            bool         nullable   = b_nullable;
-            for (const FieldStep &fs_step : std::views::reverse(path)) {
-                // A presence proof exposes the payload inside the nullable receiver's storage.
-                if (nullable) operand = b_address ? nullable::payloadAddress(ir_builder, fs_step.storage, operand) : nullable::payload(ir_builder, operand);
-                if (b_address && fs_step.type.nullable() && fs_step.type.element().array())
-                    ir_witness = mf_functions.valueTypes.arrayFieldWitness(ir_builder, fs_step.owner, operand, fs_step.index);
-                operand  = b_address ? LLVMBuildStructGEP2(ir_builder, fs_step.storage, operand, fs_step.index, "") :
-				                                               LLVMBuildExtractValue(ir_builder, operand, fs_step.index, "");
-                nullable = fs_step.type.nullable();
-            }
-            const auto &type = path.front().type;
-            if (b_address && type.arrayExtent() && !rows::supported(type)) operand = mf_functions.valueTypes.arrayData(ir_builder, type, operand);
-            return SlotAddress{ .operand = operand, .witness = ir_witness };
+			LLVMValueRef ir_witness = nullptr;
+			bool         nullable   = b_nullable;
+			for (const FieldStep &fs_step : std::views::reverse(path)) {
+				// A presence proof exposes the payload inside the nullable receiver's storage.
+				if (nullable) operand = b_address ? nullable::payloadAddress(ir_builder, fs_step.storage, operand) : nullable::payload(ir_builder, operand);
+				if (b_address && fs_step.type.nullable() && fs_step.type.element().array())
+					ir_witness = mf_functions.valueTypes.arrayFieldWitness(ir_builder, fs_step.owner, operand, fs_step.index);
+				operand  = b_address ? LLVMBuildStructGEP2(ir_builder, fs_step.storage, operand, fs_step.index, "") :
+				                       LLVMBuildExtractValue(ir_builder, operand, fs_step.index, "");
+				nullable = fs_step.type.nullable();
+			}
+			const auto &type = path.front().type;
+			if (b_address && type.arrayExtent() && !rows::supported(type)) operand = mf_functions.valueTypes.arrayData(ir_builder, type, operand);
+			return SlotAddress{ .operand = operand, .witness = ir_witness };
 		};
 		const SlotAddress first = project(ir_operand);
 		LoweredValue      result{ .operand = first.operand,
-			                      .type    = rt_field,
-			                      .storage = vs_storage,
-			                      .place   = first.witness ? StoragePlace::Embedded : StoragePlace::Slot,
-			                      .witness = first.witness,
-			                      .owner   = object };
+		                          .type    = rt_field,
+		                          .storage = vs_storage,
+		                          .place   = first.witness ? StoragePlace::Embedded : StoragePlace::Slot,
+		                          .witness = first.witness,
+		                          .owner   = object };
 		if (reload) result.reload = [project = std::move(project), reload = std::move(reload)] { return project(reload().operand); };
 		return SelectedField{ .value = std::move(result), .borrowDimensions = std::move(dimensions) };
 	}
@@ -366,9 +366,9 @@ namespace backend::detail {
 		const ClassStorage &owner   = mf_functions.objects.declaringLayout(receiver ? *receiver : rt_self, field);
 		const LLVMValueRef  storage = objectData(access);
 		return { .operand = mf_functions.objects.fieldAddress(ir_builder, storage, owner, field),
-			     .type    = mf_functions.objects.fieldType(owner, field),
-			     .storage = ValueStorage::MutableSlot,
-			     .owner   = access };
+		         .type    = mf_functions.objects.fieldType(owner, field),
+		         .storage = ValueStorage::MutableSlot,
+		         .owner   = access };
 	}
 
 	LoweredValue FunctionLowering::selfField (const cloth::Symbol &field) const {
@@ -383,11 +383,11 @@ namespace backend::detail {
 		    type.nullable() && type.element().array() ? mf_functions.valueTypes.arrayFieldWitness(ir_builder, rt_self, lv_self->operand, index) : nullptr;
 		if (type.arrayExtent() && !rows::supported(type)) address = mf_functions.valueTypes.arrayData(ir_builder, type, address);
 		return { .operand = address,
-			     .type    = type,
-			     .storage = ValueStorage::MutableSlot,
-			     .place   = witness ? StoragePlace::Embedded : StoragePlace::Slot,
-			     .witness = witness,
-			     .owner   = lv_self->owner };
+		         .type    = type,
+		         .storage = ValueStorage::MutableSlot,
+		         .place   = witness ? StoragePlace::Embedded : StoragePlace::Slot,
+		         .witness = witness,
+		         .owner   = lv_self->owner };
 	}
 
 	std::optional<LoweredValue> FunctionLowering::structPlace (const cloth::Expression &source) {

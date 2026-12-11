@@ -52,8 +52,8 @@ namespace backend::detail {
 	LLVMValueRef FunctionLowering::packStructReceiver (LLVMValueRef address, const ObjectAccess &owner) const {
 		const LLVMContextRef context  = LLVMGetModuleContext(mf_functions.module);
 		const LLVMValueRef   fields[] = { address, owner.handle ? owner.handle : LLVMConstNull(LLVMInt64TypeInContext(context)),
-                                        owner.permission ? owner.permission : LLVMConstInt(LLVMInt8TypeInContext(context), owner.directSelf, false) };
-		  return packResults(ir_builder, fields);
+		                                  owner.permission ? owner.permission : LLVMConstInt(LLVMInt8TypeInContext(context), owner.directSelf, false) };
+		return packResults(ir_builder, fields);
 	}
 
 	LLVMValueRef FunctionLowering::memberReceiver (const cloth::Expression &source, LLVMValueRef evaluated) {

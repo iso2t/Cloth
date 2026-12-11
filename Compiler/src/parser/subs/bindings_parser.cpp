@@ -119,8 +119,8 @@ namespace cloth {
 		const int                    i_initializerStart = p_parser.i_currentIndex;
 		std::optional<TypeReference> opt_type           = v_types.size() == 1 ? std::make_optional(v_types.front()) : std::nullopt;
 		const bool                   b_namedValue       = !v_types.empty() && v_types.front().getName().getType() == TokenType::Identifier &&
-		                          v_types.front().getArraySuffixes().empty();
-		const std::function fn_braces = [this, &t_start, &v_types, b_namedValue] (const Token &name) -> ExpressionPtr {
+		                                                  v_types.front().getArraySuffixes().empty();
+		const std::function          fn_braces          = [this, &t_start, &v_types, b_namedValue] (const Token &name) -> ExpressionPtr {
 			return ExpressionPtr(p_parser.parseBindingBrace(
 			    b_namedValue || v_types.empty(), b_namedValue, [&t_start, &v_types, &name] (BlockBody body) -> std::unique_ptr<FunctionBlockExpression> {
 				    return std::make_unique<FunctionBlockExpression>(FunctionDeclaration(t_start, name, v_types, {}, FunctionBody{ std::move(body) }));
@@ -164,7 +164,7 @@ namespace cloth {
 		const TokenSpan ts_span = TokenSpan::spanThrough(t_start.getSpan(), p_parser.previousStatementEnd());
 		if (singleNamed) {
 			return { std::make_shared<BindingDeclaration>(std::move(opt_type), v_targets.front().getToken(), std::move(ep_initializer), b_isMutable, ts_span,
-				                                          std::move(options)) };
+			                                              std::move(options)) };
 		}
 		return { std::make_shared<BindingGroupDeclaration>(std::move(v_types), std::move(v_targets), std::move(ep_initializer), b_isMutable, ts_span) };
 	}

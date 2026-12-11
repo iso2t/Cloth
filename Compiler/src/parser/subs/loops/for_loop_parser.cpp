@@ -43,7 +43,7 @@ namespace cloth {
 			const Token   t_delimiter = p_parser.advance();
 			ExpressionPtr ep_end      = p_parser.p_expressionParser.parseExpression(0, /*stopAtAssignment=*/false, /*stopAtRange=*/true);
 			fs_source.value           = ForSource::Range{ .expression = std::make_shared<BinaryExpression>(std::move(ep_first), t_delimiter, std::move(ep_end)),
-				                                          .span       = TokenSpan::spanThrough(ts_sourceStart, p_parser.previous().getSpan()) };
+			                                              .span       = TokenSpan::spanThrough(ts_sourceStart, p_parser.previous().getSpan()) };
 		}
 
 		std::optional<Token> opt_separator = p_parser.isSemiColon(p_parser.peek()) ? std::make_optional(p_parser.advance()) : std::nullopt;
@@ -59,7 +59,7 @@ namespace cloth {
 		const Token t_closing = p_parser.expect(OParenClose);
 		LoopBody    lb_body   = parseLoopBody(t_keyword, allowWhileTrailer);
 		return { t_keyword, t_opening,         std::move(fb_binding), t_arrow, std::move(fs_source), std::move(opt_separator), std::move(opt_stepper),
-			     t_closing, std::move(lb_body) };
+		         t_closing, std::move(lb_body) };
 	}
 
 	ForStepper ForLoopParser::parseForStepper (const Token &counter) const {
@@ -81,9 +81,9 @@ namespace cloth {
 			ep_value = p_parser.p_expressionParser.parseExpression();
 		}
 		return { .target = t_target,
-			     .op     = t_operator,
-			     .value  = std::move(ep_value),
-			     .span   = TokenSpan::spanThrough(t_target.getSpan(), p_parser.previous().getSpan()) };
+		         .op     = t_operator,
+		         .value  = std::move(ep_value),
+		         .span   = TokenSpan::spanThrough(t_target.getSpan(), p_parser.previous().getSpan()) };
 	}
 
 }

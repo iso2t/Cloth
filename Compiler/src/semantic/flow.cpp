@@ -161,7 +161,7 @@ namespace cloth::semantic {
 			if (!hasInstance()) return std::nullopt;
 			if (ne_name->name.getLexeme() == toString(KState) && owner && owner->kind == SymbolKind::State)
 				return TypedPlace{ .place = { .root = &owner->name },
-					               .type  = analyzer.substitute(analyzer.declarations.at(owner).requireValueType(), m_arguments) };
+				                   .type  = analyzer.substitute(analyzer.declarations.at(owner).requireValueType(), m_arguments) };
 			tp_receiver = TypedPlace{ .place = { .root = &context.name }, .type = selfType() };
 			if (ne_name->name.getLexeme() == toString(KSelf)) return tp_receiver;
 			t_field = &ne_name->name;
@@ -339,7 +339,7 @@ namespace cloth::semantic {
 	BodyChecker::TestPaths BodyChecker::splitTest (const Expression &node, const ExpressionInfo &result) {
 		if (result.fallsThrough && e_test == &node) return tp_test;
 		TestPaths tp_paths{ .yes = { .facts = fs_flow.narrowed, .reachable = result.fallsThrough },
-			                .no  = { .facts = fs_flow.narrowed, .reachable = result.fallsThrough } };
+		                    .no  = { .facts = fs_flow.narrowed, .reachable = result.fallsThrough } };
 		if (!result.fallsThrough) return tp_paths;
 		if (const std::optional<bool> opt_truth = result.integerTruth()) {
 			(*opt_truth ? tp_paths.no : tp_paths.yes).reachable = false;

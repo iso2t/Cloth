@@ -78,7 +78,7 @@ pub fn<int> main() { Record value = {false, [[], []], 42}; return value.stamp ->
 			EXPECT_EQ(LLVMGetElementType(ty_records), ty_record);
 			EXPECT_EQ(LLVMGetElementType(vt_types.localType(v_types[3])), ty_value);
 			const cloth::StorageLayout sl_records{ .size      = LLVMABISizeOfType(td_target, ty_records),
-				                                   .alignment = LLVMABIAlignmentOfType(td_target, ty_records) };
+			                                       .alignment = LLVMABIAlignmentOfType(td_target, ty_records) };
 			EXPECT_EQ(cp_program.arrayDataLayout(v_types[3], 1), sl_records);
 		}
 	}
@@ -253,7 +253,7 @@ pub fn<int> main() = 42;)");
 				EXPECT_EQ(rt_array.arrayExtent(), u64_rows);
 				EXPECT_EQ(rt_array.element().arrayExtent(), u64_cols);
 				const cloth::StorageLayout sl_stored{ .size      = LLVMABISizeOfType(td_target, ty_stored),
-					                                  .alignment = LLVMABIAlignmentOfType(td_target, ty_stored) };
+				                                      .alignment = LLVMABIAlignmentOfType(td_target, ty_stored) };
 				EXPECT_EQ(cp_program.arrayDataLayout(rt_array, u64_rows), sl_stored);
 				const LLVMTypeRef       ty_cells   = LLVMArrayType2(LLVMIntTypeInContext(ctx_context, 12), 2);
 				const LLVMTypeRef       ty_backing = LLVMArrayType2(LLVMArrayType2(ty_cells, u64_cols), u64_rows);
@@ -389,7 +389,7 @@ pub fn<int> main() { Grid grid = {[null, [[], null, []]]}; Grid copy = grid; gri
 			const std::string           s_count   = std::to_string(u64_chunk / (std::uint64_t{ 4 } * (u_bits / 8)));
 			const cloth::CheckedProgram cp_program =
 			    descriptorProgram(u_bits, "typedef<struct> Cell { int<8>[0] cells; }\nfn shapes(Cell[16]?[" + s_count + "] tooLarge, Cell[0]?[" + s_count +
-			                                  "] empty, Cell[16]?[0] emptyRows, Cell[2]?[] growableRow) {}\npub fn<int> main() = 42;");
+				                              "] empty, Cell[16]?[0] emptyRows, Cell[2]?[] growableRow) {}\npub fn<int> main() = 42;");
 			const backend::LoweredModule lm_module(cp_program);
 			backend::detail::ValueTypes  vt_types(lm_module.get(), cp_program);
 			const cloth::ResultTypes    &v_types = cp_program.declarations.at(&cp_program.units.front()->getGlobals().at("shapes").front()).parameters;

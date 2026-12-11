@@ -99,16 +99,16 @@ namespace cloth::semantic {
 		[[nodiscard]] ResolvedType                    ownerType (const Symbol &symbol) const;
 		[[nodiscard]] Substitutions                   argumentsOf (const ResolvedType &type) const;
 		[[nodiscard]] Candidates lookup (const Symbol &context, const std::string &name, std::optional<SymbolKind> kind = {}, bool includePrelude = true) const;
-		[[nodiscard]] const Symbol          *lookupTypeRoot (const Symbol &context, const std::string &name, bool qualified) const;
-		[[nodiscard]] const Symbol          *lookupFileState (const Symbol &context, const std::string &name) const;
-		[[nodiscard]] Candidates             lookupFile (const Symbol &context, const std::string &name, bool includePrelude = true) const;
+		[[nodiscard]] const Symbol                 *lookupTypeRoot (const Symbol &context, const std::string &name, bool qualified) const;
+		[[nodiscard]] const Symbol                 *lookupFileState (const Symbol &context, const std::string &name) const;
+		[[nodiscard]] Candidates                    lookupFile (const Symbol &context, const std::string &name, bool includePrelude = true) const;
 		[[nodiscard]] std::optional<QualifiedScope> lookupScope (const Symbol &context, const std::vector<Token> &path) const;
-		[[nodiscard]] std::vector<Candidate> members (const ResolvedType &type, std::string_view name, SymbolKind kind,
-		                                              MemberLookup lookup = MemberLookup::Declaration) const;
-		[[nodiscard]] const Symbol          *primitiveOwner (const ResolvedType &type) const;
-		[[nodiscard]] bool                   accessible (const Symbol &symbol, const Symbol &context) const;
-		void                                 requireAccess (const Symbol &symbol, const Symbol &context, const TokenSpan &use) const;
-		[[nodiscard]] bool                   accepts (const ResolvedType &expected, const ResolvedType &actual) const;
+		[[nodiscard]] std::vector<Candidate>        members (const ResolvedType &type, std::string_view name, SymbolKind kind,
+		                                                     MemberLookup lookup = MemberLookup::Declaration) const;
+		[[nodiscard]] const Symbol                 *primitiveOwner (const ResolvedType &type) const;
+		[[nodiscard]] bool                          accessible (const Symbol &symbol, const Symbol &context) const;
+		void                                        requireAccess (const Symbol &symbol, const Symbol &context, const TokenSpan &use) const;
+		[[nodiscard]] bool                          accepts (const ResolvedType &expected, const ResolvedType &actual) const;
 
 		[[nodiscard]] bool hasReferenceDeclarations () const {
 			return b_hasReferenceDeclarations;
@@ -170,11 +170,11 @@ namespace cloth::semantic {
 		const GenericInstance *guaranteeOwner (const Symbol &guarantee, const Substitutions &arguments, const Symbol &context, const TokenSpan &where);
 
 	private:
-		[[nodiscard]] const Symbol                      *inaccessibleDeclaration (const Symbol &symbol, const Symbol &context) const;
-		void                                             resolveSignatures ();
-		void                                             checkBodies ();
-		void                                             checkHeapCalls (const BodyFacts &facts) const;
-		void                                             resolveHeapReturns ();
+		[[nodiscard]] const Symbol *inaccessibleDeclaration (const Symbol &symbol, const Symbol &context) const;
+		void                        resolveSignatures ();
+		void                        checkBodies ();
+		void                        checkHeapCalls (const BodyFacts &facts) const;
+		void                        resolveHeapReturns ();
 
 		struct HeapReturn {
 			DeclarationInfo       *signature;
@@ -277,7 +277,7 @@ namespace cloth::semantic {
 		const GenericInstance                *useInstance (InstanceKey key, const Symbol &context, const TokenSpan &where);
 		const GenericInstance                *enqueue (InstanceKey key, const TokenSpan &where, bool symbolic);
 		std::vector<Names>                    v_names;
-		std::vector<Names>                          v_reexports;
+		std::vector<Names>                    v_reexports;
 		struct NamespaceImport;
 		using NamespaceImports = std::map<std::string, NamespaceImport>;
 
@@ -293,7 +293,7 @@ namespace cloth::semantic {
 		[[nodiscard]] bool                          inStandardNamespace (const DeclarationInfo &info) const;
 		[[nodiscard]] QualifiedScope                namespaceScope (const Symbol &space, std::size_t file) const;
 		[[nodiscard]] std::optional<QualifiedScope> declaredNamespace (const Candidates &symbols, std::size_t file) const;
-		Candidates                            v_order;
+		Candidates                                  v_order;
 		// A unit can be reached through several imports. Only selections from the standard library confer a library path.
 		using LibraryPaths = std::map<std::size_t, std::set<std::string, std::less<>>>;
 		LibraryPaths m_libraryPaths;

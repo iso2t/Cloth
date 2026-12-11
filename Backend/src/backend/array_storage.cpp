@@ -36,8 +36,8 @@ namespace backend::detail {
 			// Each field path needs one heap block, including when the cell stores are inside nested loops.
 			if (const LLVMValueRef end = LLVMGetBasicBlockTerminator(path.origin)) LLVMPositionBuilderBefore(builder, end);
 			const LLVMTypeRef word = LLVMIntPtrTypeInContext(LLVMGetModuleContext(mod_module), td_target);
-			ir_block               = objectCall(builder, mod_module, ObjectOperation::Backing,
-			                                    { path.owner, LLVMConstInt(word, u64_bytes, false), LLVMConstInt(word, LLVMABIAlignmentOfType(td_target, ty_block), false) });
+			ir_block = objectCall(builder, mod_module, ObjectOperation::Backing,
+			                      { path.owner, LLVMConstInt(word, u64_bytes, false), LLVMConstInt(word, LLVMABIAlignmentOfType(td_target, ty_block), false) });
 			LLVMPositionBuilderAtEnd(builder, site);
 		} else {
 			ir_block = allocateEntrySlot(builder, ty_block);

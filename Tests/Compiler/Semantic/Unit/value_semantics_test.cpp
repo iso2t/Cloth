@@ -452,7 +452,7 @@ typedef<struct> Cursor { pub operator ..(int last) -> range<int<8>> = 0..1; }
 fn<bool> overloaded(Cursor cur) = (cur .. 2) == 1;)");
 			const SymbolScope   &ss_globals = cp_program.units.front()->getGlobals();
 			const std::function  comparison = [&] (const std::string &name) -> const BinaryExpression  &{
-                return dynamic_cast<const BinaryExpression &>(bodyExpression(ss_globals.at(name).front()));
+				return dynamic_cast<const BinaryExpression &>(bodyExpression(ss_globals.at(name).front()));
 			};
 			const BinaryExpression &be_stored = comparison("stored"), &be_inline = comparison("inlineRange"), &be_conditional = comparison("conditional");
 			const ExpressionInfo   &ei_wide = cp_program.expressions.at(be_stored.left.get()), &ei_zero = cp_program.expressions.at(be_inline.right.get());

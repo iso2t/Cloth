@@ -189,7 +189,7 @@ fn<bool> word(final usize start, final usize end, final usize otherStart, final 
 			SCOPED_TRACE(u_bits);
 			expectWrappingParameterOperation(
 			    checkProgram("pub fn<int> main() = subtract(44, 2);\nfn<int> subtract(final int left, final int right) = left - right;",
-			                 { .sizeBits = u_bits }),
+				             { .sizeBits = u_bits }),
 			    "cloth.subtract", LLVMSub);
 			expectReturn(checkProgram("fn<int> main() = (0 - 2147483647 - 1) - 1;", { .sizeBits = u_bits }), 2147483647u);
 		}

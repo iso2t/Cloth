@@ -69,10 +69,10 @@ namespace backend::detail {
 	LLVMValueRef NativeDispatch::lookup (LLVMBuilderRef builder, const DispatchSlot &request, LLVMValueRef self, bool directSelf, LLVMValueRef boxedMethod) {
 		const auto &call  = request.call;
 		const auto  found = std::ranges::find_if(v_slots, [&] (const DispatchSlot &slot) {
-            return slot.call.kind == call.kind && slot.call.receiver == call.receiver && slot.call.contract == call.contract &&
-                   slot.call.qualifier == call.qualifier && slot.arguments == request.arguments && slot.comparison == request.comparison &&
-                   slot.text == request.text;
-        });
+			return slot.call.kind == call.kind && slot.call.receiver == call.receiver && slot.call.contract == call.contract &&
+			       slot.call.qualifier == call.qualifier && slot.arguments == request.arguments && slot.comparison == request.comparison &&
+			       slot.text == request.text;
+		});
 		const auto  index = static_cast<std::size_t>(found - v_slots.begin());
 		if (found == v_slots.end()) v_slots.push_back(request);
 		const LLVMContextRef context = LLVMGetModuleContext(mod_module);
@@ -88,10 +88,10 @@ namespace backend::detail {
 	                                      bool directSelf) {
 		const LLVMValueRef function =
 		    lookup(builder,
-		           { .call       = { .kind = cloth::DispatchKind::Direct, .receiver = view, .contract = { .symbol = nullptr, .owner = view } },
-		             .arguments  = {},
-		             .comparison = op },
-		           self, directSelf);
+			       { .call       = { .kind = cloth::DispatchKind::Direct, .receiver = view, .contract = { .symbol = nullptr, .owner = view } },
+			         .arguments  = {},
+			         .comparison = op },
+			       self, directSelf);
 		LLVMTypeRef  types[]  = { LLVMTypeOf(self), LLVMTypeOf(peer) };
 		LLVMValueRef inputs[] = { self, peer };
 		return LLVMBuildCall2(builder, LLVMFunctionType(LLVMInt8TypeInContext(LLVMGetModuleContext(mod_module)), types, 2, false), function, inputs, 2, "");
@@ -100,10 +100,10 @@ namespace backend::detail {
 	LLVMValueRef NativeDispatch::format (LLVMBuilderRef builder, const cloth::ResolvedType &view, LLVMValueRef self, bool directSelf, bool callsFormatter) {
 		const LLVMValueRef function =
 		    lookup(builder,
-		           { .call      = { .kind = cloth::DispatchKind::Direct, .receiver = view, .contract = { .symbol = nullptr, .owner = view } },
-		             .arguments = {},
-		             .text      = callsFormatter ? ObjectText::Formatter : ObjectText::TypeName },
-		           self, directSelf);
+			       { .call      = { .kind = cloth::DispatchKind::Direct, .receiver = view, .contract = { .symbol = nullptr, .owner = view } },
+			         .arguments = {},
+			         .text      = callsFormatter ? ObjectText::Formatter : ObjectText::TypeName },
+			       self, directSelf);
 		LLVMTypeRef parameter = LLVMTypeOf(self);
 		return LLVMBuildCall2(builder, LLVMFunctionType(string_value::type(mod_module), &parameter, 1, false), function, &self, 1, "");
 	}
@@ -118,10 +118,10 @@ namespace backend::detail {
 		LLVMPositionBuilderAtEnd(builder.get(), LLVMAppendBasicBlockInContext(context, function, "entry"));
 		const LLVMValueRef self = LLVMGetParam(function, 0), peer = LLVMGetParam(function, 1);
 		const auto         matchesPeer = [&] (const cloth::ResolvedType &parameter) {
-            const auto         type = parameter.nullable() ? parameter.element() : parameter;
-            const LLVMValueRef matches =
-                objectCall(builder.get(), mod_module, ObjectOperation::Is, { peer, functions.objects.typeTag(type), LLVMConstInt(byte, 1, false) });
-            return LLVMBuildIsNotNull(builder.get(), matches, "");
+			const auto         type = parameter.nullable() ? parameter.element() : parameter;
+			const LLVMValueRef matches =
+			    objectCall(builder.get(), mod_module, ObjectOperation::Is, { peer, functions.objects.typeTag(type), LLVMConstInt(byte, 1, false) });
+			return LLVMBuildIsNotNull(builder.get(), matches, "");
 		};
 		for (const auto candidate : { cloth::ONotEqual, cloth::OEqual }) {
 			if (candidate == cloth::ONotEqual && op == cloth::OEqual) continue;
@@ -219,7 +219,7 @@ namespace backend::detail {
 			const LLVMTypeRef  i32       = LLVMInt32TypeInContext(context);
 			LLVMValueRef       path[]    = { LLVMConstNull(i32), LLVMConstInt(i32, initial, false) };
 			LLVMValueRef       fields[]  = { methodArray(mod_module, ptr, table.methods), stateList,
-                                      selected ? LLVMConstInBoundsGEP2(LLVMTypeOf(values), stateList, path, 2) : LLVMConstNull(ptr) };
+			                                 selected ? LLVMConstInBoundsGEP2(LLVMTypeOf(values), stateList, path, 2) : LLVMConstNull(ptr) };
 			LLVMSetInitializer(table.owner.dispatch, LLVMConstStructInContext(context, fields, 3, false));
 		}
 	}

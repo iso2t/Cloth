@@ -134,10 +134,10 @@ namespace cloth::semantic {
 
 	std::optional<ArrayMutation> arrayMutationNamed (std::string_view name) {
 		static constexpr std::pair<std::string_view, ArrayMutation> V_MUTATIONS[] = { { "append", ArrayMutation::Append },
-			                                                                          { "insert", ArrayMutation::Insert },
-			                                                                          { "removeAt", ArrayMutation::RemoveAt },
-			                                                                          { "clear", ArrayMutation::Clear },
-			                                                                          { "reserve", ArrayMutation::Reserve } };
+		                                                                              { "insert", ArrayMutation::Insert },
+		                                                                              { "removeAt", ArrayMutation::RemoveAt },
+		                                                                              { "clear", ArrayMutation::Clear },
+		                                                                              { "reserve", ArrayMutation::Reserve } };
 		for (const std::pair<std::string_view, ArrayMutation> &entry : V_MUTATIONS)
 			if (name == entry.first) return entry.second;
 		return {};
@@ -147,9 +147,9 @@ namespace cloth::semantic {
 		const ResolvedType &rt_array   = receiver.types.front();
 		const ResolvedType  rt_element = rt_array.element();
 		const bool          b_remove = operation == ArrayMutation::RemoveAt, b_clear = operation == ArrayMutation::Clear,
-		           b_reserve       = operation == ArrayMutation::Reserve;
-		const bool        b_insert = operation == ArrayMutation::Insert, b_add = operation == ArrayMutation::Append || b_insert;
-		const std::size_t st_arity = b_clear ? 0u : b_insert ? 2u : 1u;
+		                    b_reserve = operation == ArrayMutation::Reserve;
+		const bool          b_insert = operation == ArrayMutation::Insert, b_add = operation == ArrayMutation::Append || b_insert;
+		const std::size_t   st_arity = b_clear ? 0u : b_insert ? 2u : 1u;
 		checkPositionalArguments(call, call.typeArguments ? &*call.typeArguments : nullptr, st_arity, st_arity);
 		if (rt_array.arrayExtent()) fail(Code::InvalidArrayMutation, call.name.getSpan(), "Changing array storage requires a growable array");
 		if (!b_reserve && dynamic_cast<const IndexExpression *>(call.receiver.get()))

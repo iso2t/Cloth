@@ -21,8 +21,8 @@ namespace backend::detail {
 
 	RangeValue RangeValue::unpack (LLVMBuilderRef builder, LLVMValueRef value) {
 		return { .start     = LLVMBuildExtractValue(builder, value, Start, ""),
-			     .end       = LLVMBuildExtractValue(builder, value, End, ""),
-			     .inclusive = LLVMBuildIsNotNull(builder, LLVMBuildExtractValue(builder, value, Inclusive, ""), "") };
+		         .end       = LLVMBuildExtractValue(builder, value, End, ""),
+		         .inclusive = LLVMBuildIsNotNull(builder, LLVMBuildExtractValue(builder, value, Inclusive, ""), "") };
 	}
 
 	LLVMValueRef RangeValue::pack (LLVMBuilderRef builder) const {

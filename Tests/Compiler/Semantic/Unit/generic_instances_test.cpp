@@ -411,15 +411,15 @@ fn use(Key.Box<Key> value) { accept(value); })",
 			using Code                            = cde::DiagnosticCode;
 			const std::filesystem::path p_library = std::filesystem::path(__FILE__).parent_path() / "../../../../Stdlib/StandardLibrary/src";
 			const std::function         check     = [&] (const std::string &source, Code code) {
-                SCOPED_TRACE(source);
-                Lexer l_lexer(source);
-                try {
-                    CheckedProgram const cp_program(SymbolTable(Parser(l_lexer).parse()), {}, p_library);
-                    FAIL() << "Expected a semantic diagnostic";
-                } catch (const cde::ClothDiagnostic &error) {
-                    EXPECT_EQ(error.getCode(), code) << error.what();
-                    ASSERT_FALSE(error.getSourceLabels().empty());
-                }
+				SCOPED_TRACE(source);
+				Lexer l_lexer(source);
+				try {
+					CheckedProgram const cp_program(SymbolTable(Parser(l_lexer).parse()), {}, p_library);
+					FAIL() << "Expected a semantic diagnostic";
+				} catch (const cde::ClothDiagnostic &error) {
+					EXPECT_EQ(error.getCode(), code) << error.what();
+					ASSERT_FALSE(error.getSourceLabels().empty());
+				}
 			};
 			for (const char *s_argument : { "bool", "char", "string", "float?", "int[]" })
 				check(std::format("fn f<T: Number>() {{}}\nfn use() {{ f<{}>(); }}", s_argument), Code::UnsatisfiedGenericBound);

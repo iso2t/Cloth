@@ -92,19 +92,19 @@ namespace cloth::semantic::lifetime {
 		// Bindings that select the same pair on both edges still alias one another after the join.
 		std::map<std::pair<Identity, Identity>, Identity> m_pairs;
 		const std::function                               merge = [&] (const Handle a, Handle b) {
-            Identity id_object = a.identity;
-            if (id_object != b.identity) {
-                const std::pair<std::map<std::pair<Identity, Identity>, Identity>::iterator, bool> it_entry =
-                    m_pairs.try_emplace({ id_object, b.identity }, nextIdentity);
-                if (it_entry.second) ++nextIdentity;
-                id_object                   = it_entry.first->second;
-                p_joined.objects[id_object] = common(object(a.identity, left), object(b.identity, other));
-                // This identity selects between objects. It cannot prove distinct allocations.
-                p_joined.objects[id_object].allocation = nullptr;
-            }
-            return Handle{ .identity = id_object,
-				                                         .presence = a.presence == b.presence ? a.presence : Presence::Unknown,
-				                                         .field    = a.field == b.field ? a.field : FieldOwner{} };
+			Identity id_object = a.identity;
+			if (id_object != b.identity) {
+				const std::pair<std::map<std::pair<Identity, Identity>, Identity>::iterator, bool> it_entry =
+				    m_pairs.try_emplace({ id_object, b.identity }, nextIdentity);
+				if (it_entry.second) ++nextIdentity;
+				id_object                   = it_entry.first->second;
+				p_joined.objects[id_object] = common(object(a.identity, left), object(b.identity, other));
+				// This identity selects between objects. It cannot prove distinct allocations.
+				p_joined.objects[id_object].allocation = nullptr;
+			}
+			return Handle{ .identity = id_object,
+			               .presence = a.presence == b.presence ? a.presence : Presence::Unknown,
+			               .field    = a.field == b.field ? a.field : FieldOwner{} };
 		};
 		for (const std::map<const Token *, Handle>::value_type &entry : left.bindings) {
 			const auto it_entry = other.bindings.find(entry.first);

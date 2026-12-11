@@ -26,8 +26,9 @@ namespace cloth::semantic {
 			std::size_t parameter;
 			bool        formatConsoleText = false;
 		};
-		std::vector<std::size_t> destinations;
-		std::vector<std::size_t> omitted;
+
+		std::vector<std::size_t>  destinations;
+		std::vector<std::size_t>  omitted;
 		std::optional<Collection> collection = {};
 
 		[[nodiscard]] ResolvedType argumentType (const ResultTypes &parameters, std::size_t source) const {
@@ -40,15 +41,15 @@ namespace cloth::semantic {
 
 	struct CallMatch {
 		// The overload group passed to bindCall owns the candidate through argument replay and instantiation.
-		const Candidate  *candidate;
-		ArgumentPlacement placement;
-		ResultTypes       parameters;
-		Substitutions     substitutions;
-		const Token      *consumedOwner         = nullptr;
-		CallRank          rank                  = CallRank::Exact;
-		bool              convertsIntegerToBool = false;
-		bool              resultUsesDefault     = false;
-		std::shared_ptr<const std::vector<CallArgument>> groupedArguments = {};
+		const Candidate                                 *candidate;
+		ArgumentPlacement                                placement;
+		ResultTypes                                      parameters;
+		Substitutions                                    substitutions;
+		const Token                                     *consumedOwner         = nullptr;
+		CallRank                                         rank                  = CallRank::Exact;
+		bool                                             convertsIntegerToBool = false;
+		bool                                             resultUsesDefault     = false;
+		std::shared_ptr<const std::vector<CallArgument>> groupedArguments      = {};
 
 		[[nodiscard]] const Symbol &target () const {
 			return candidate->overridingMethod ? *candidate->overridingMethod->symbol : *candidate->symbol;

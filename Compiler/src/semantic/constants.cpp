@@ -415,9 +415,9 @@ namespace cloth::semantic {
 					ic_computed = shiftInteger(*a, op, b->magnitude.front());
 				} else if (isBitwiseMask(op)) {
 					// Combine the width-limited bit patterns, then restore signedness below.
-					ic_computed        = wrap(*a, width, true);
-					Words       v_mask = wrap(*b, width, true).magnitude;
-					Words      &v_bits = ic_computed.magnitude;
+					ic_computed   = wrap(*a, width, true);
+					Words  v_mask = wrap(*b, width, true).magnitude;
+					Words &v_bits = ic_computed.magnitude;
 					v_bits.resize(std::max(v_bits.size(), v_mask.size()));
 					v_mask.resize(v_bits.size());
 					for (std::size_t i = 0; i < v_bits.size(); ++i) {
@@ -431,7 +431,7 @@ namespace cloth::semantic {
 					trim(v_bits);
 				} else
 					ic_computed = { .magnitude = divide(a->magnitude, b->magnitude, op == OMod),
-						            .negative  = op == OMod ? a->negative : a->negative != b->negative };
+					                .negative  = op == OMod ? a->negative : a->negative != b->negative };
 				result.numericConstant = wrap(std::move(ic_computed), width, b_unsigned);
 			}
 		}

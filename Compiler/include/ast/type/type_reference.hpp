@@ -104,7 +104,7 @@ namespace cloth {
 
 		void finishVariadicParameter (const TokenSpan &ellipsis) {
 			opt_ellipsis = ellipsis;
-			t_span = TokenSpan::spanThrough(t_span, ellipsis);
+			t_span       = TokenSpan::spanThrough(t_span, ellipsis);
 		}
 
 		[[nodiscard]] const std::optional<TokenSpan> &ellipsis () const {

@@ -60,19 +60,19 @@ namespace cloth::semantic {
 		if (found == program.structEqualities.end()) {
 			auto   method = makeStructEquality(*asStruct(&owner));
 			Symbol symbol{ .kind        = SymbolKind::Operator,
-				           .visibility  = Visibility::Public,
-				           .name        = method->name,
-				           .declaration = static_cast<const CallableSignature *>(method.get()),
-				           .members     = {} };
+			               .visibility  = Visibility::Public,
+			               .name        = method->name,
+			               .declaration = static_cast<const CallableSignature *>(method.get()),
+			               .members     = {} };
 			found = program.structEqualities.emplace(&owner, DerivedStructEquality{ .declaration = std::move(method), .symbol = std::move(symbol) }).first;
 			const Symbol &comparison = found->second.symbol;
 			auto         &signature  = declarations
-			                      .emplace(&comparison, DeclarationInfo{ .file               = declarations.at(&owner).file,
-			                                                             .owner              = &owner,
-			                                                             .enclosingNamespace = declarations.at(&owner).enclosingNamespace,
-			                                                             .parameters         = { ownerType(owner) },
-			                                                             .returns            = { ResolvedType(KBoolean) } })
-			                      .first->second;
+			                               .emplace(&comparison, DeclarationInfo{ .file               = declarations.at(&owner).file,
+			                                                                      .owner              = &owner,
+			                                                                      .enclosingNamespace = declarations.at(&owner).enclosingNamespace,
+			                                                                      .parameters         = { ownerType(owner) },
+			                                                                      .returns            = { ResolvedType(KBoolean) } })
+			                               .first->second;
 			// Bind the open body even when the first use is in a closed specialization.
 			const InstanceWork *previous = std::exchange(iw_active, nullptr);
 			try {

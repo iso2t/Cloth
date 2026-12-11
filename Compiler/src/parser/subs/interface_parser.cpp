@@ -34,14 +34,14 @@ namespace cloth {
 		}
 		const TokenSpan ts_span = TokenSpan::spanThrough((visibility ? *visibility : keyword).getSpan(), p_parser.previous().getSpan());
 		return { keyword,
-			     kind,
-			     t_name,
-			     std::move(visibility),
-			     std::move(opt_parameters),
-			     std::move(v_parents),
-			     std::move(v_methods),
-			     ts_span,
-			     std::move(v_nestedTypes) };
+		         kind,
+		         t_name,
+		         std::move(visibility),
+		         std::move(opt_parameters),
+		         std::move(v_parents),
+		         std::move(v_methods),
+		         ts_span,
+		         std::move(v_nestedTypes) };
 	}
 
 	std::vector<InterfaceMethodDeclaration> InterfaceParser::parseMembers (std::vector<TypeDeclarationPtr> &nestedTypes) const {

@@ -54,15 +54,15 @@ namespace cloth {
 		}
 		const TokenSpan ts_span = TokenSpan::spanThrough((visibility ? *visibility : keyword).getSpan(), p_parser.previous().getSpan());
 		return { keyword,
-			     t_name,
-			     std::move(v_fields),
-			     std::move(visibility),
-			     ts_span,
-			     std::move(v_methods),
-			     std::move(opt_typeParameters),
-			     std::move(v_nestedTypes),
-			     std::move(functions),
-			     std::move(constants) };
+		         t_name,
+		         std::move(v_fields),
+		         std::move(visibility),
+		         ts_span,
+		         std::move(v_methods),
+		         std::move(opt_typeParameters),
+		         std::move(v_nestedTypes),
+		         std::move(functions),
+		         std::move(constants) };
 	}
 
 	void StructParser::parseFields (std::vector<StructFieldDeclaration> &fields, std::optional<Token> visibility, const PublicBlockOrigin &publicBlock) const {

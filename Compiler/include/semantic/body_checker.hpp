@@ -104,11 +104,11 @@ namespace cloth::semantic {
 		bool                                        bindText (const Expression &operand, const ResolvedType &type);
 		ExpressionInfo                              providerAccess (const ProviderAccessExpression &node);
 		ExpressionInfo                              resolveProvider (const ProviderAccessExpression &node, std::optional<ProviderSelection> &selected);
-		const GuardedPayload                       *gp_payload        = nullptr;
-		ReceiverPhase                               rp_receiverPhase  = ReceiverPhase::Ready;
-		const ParameterDeclaration                 *pd_default        = nullptr;
-		const Token                                *t_deferredBinding = nullptr;
-		const Expression                           *heapDestination   = nullptr;
+		const GuardedPayload                       *gp_payload           = nullptr;
+		ReceiverPhase                               rp_receiverPhase     = ReceiverPhase::Ready;
+		const ParameterDeclaration                 *pd_default           = nullptr;
+		const Token                                *t_deferredBinding    = nullptr;
+		const Expression                           *heapDestination      = nullptr;
 		const Expression                           *heapReturnExpression = nullptr;
 		Analyzer                                   &analyzer;
 		const Symbol                               &context;
@@ -290,20 +290,20 @@ namespace cloth::semantic {
 		void requireStoredValue (const ResolvedType &expected, const ResolvedType &actual, const TokenSpan &span, Code code) const;
 		bool expect (const Expression &node, const ResolvedType &type);
 		bool checkReturn (const Expression &node);
-		void                          checkHeapReturn (const Expression &node, const ExpressionInfo &value);
+		void checkHeapReturn (const Expression &node, const ExpressionInfo &value);
 		void checkReturnContext (const ReturnStatement &statement) const;
 		enum class NameUse { Value, Assignment, Lexical };
 		ExpressionInfo                constant (const Symbol &symbol, const Token &use);
-		ExpressionInfo              name (const Token &token, NameUse use = NameUse::Value);
+		ExpressionInfo                name (const Token &token, NameUse use = NameUse::Value);
 		ExpressionInfo                declaredValue (const Token &token, NameUse use, const Candidates &candidates);
 		Candidate                     lexicalFunction (const Symbol &function) const;
 		ExpressionInfo                functionValue (const Token &name, const Candidate &function, std::size_t count);
-		bool                        hasValueName (const Token &name) const;
+		bool                          hasValueName (const Token &name) const;
 		std::optional<QualifiedScope> scopeNamed (const std::vector<Token> &path) const;
 		std::optional<QualifiedScope> scopeReceiver (const Expression &node) const;
-		std::optional<ResolvedType> receiverType (const Expression &node, bool forConstruction = false) const;
-		std::optional<Receiver>     receiver (const Expression &node);
-		ExpressionInfo              field (const FieldAccessExpression &node);
+		std::optional<ResolvedType>   receiverType (const Expression &node, bool forConstruction = false) const;
+		std::optional<Receiver>       receiver (const Expression &node);
+		ExpressionInfo                field (const FieldAccessExpression &node);
 		const Symbol                 *qualifiedTestState (const TypeCheckExpression &test) const;
 		std::optional<Candidate>      stateTarget (const ResolvedType &receiver, const Token &name, const Expression &operand, bool allowType = false,
 		                                           const Symbol *definition = nullptr) const;
@@ -312,15 +312,15 @@ namespace cloth::semantic {
 		std::optional<Candidate>      initialStateTest (const TypeCheckExpression &test, const Token *state, const Symbol *definition = nullptr) const;
 		std::optional<ResolvedType>   stateCallReceiver (const ScopedCallExpression &call, const Symbol *&qualifier);
 		ExpressionInfo                stateCall (const ScopedCallExpression &call, const ResultTypes *expected);
-		bool                        statePayload (const ExpressionPtr &payload, const ResolvedType &required, const TokenSpan &span, const Token &state);
-		ExpressionInfo              enterState (const Candidate &state, const ExpressionPtr &payload, const TokenSpan &span);
-		ExpressionInfo              stateTransition (const StateTransitionExpression &node);
-		ExpressionInfo              typeCheck (const TypeCheckExpression &node);
-		ExpressionInfo              binary (const BinaryExpression &node, const ResolvedType *expected, const FloatContext &floats, bool allowContexts = true);
-		ExpressionInfo              builtinBinary (const BinaryExpression &node, const ResolvedType *expected, FloatContext floats);
-		ExpressionInfo              logical (const BinaryExpression &node, const std::optional<Candidate> &leftContext = {},
-		                                     const std::optional<Candidate> &rightContext = {});
-		ExpressionInfo              elvis (const ElvisExpression &node, const ResultTypes *expected, FloatContext floats);
+		bool                          statePayload (const ExpressionPtr &payload, const ResolvedType &required, const TokenSpan &span, const Token &state);
+		ExpressionInfo                enterState (const Candidate &state, const ExpressionPtr &payload, const TokenSpan &span);
+		ExpressionInfo                stateTransition (const StateTransitionExpression &node);
+		ExpressionInfo                typeCheck (const TypeCheckExpression &node);
+		ExpressionInfo binary (const BinaryExpression &node, const ResolvedType *expected, const FloatContext &floats, bool allowContexts = true);
+		ExpressionInfo builtinBinary (const BinaryExpression &node, const ResolvedType *expected, FloatContext floats);
+		ExpressionInfo logical (const BinaryExpression &node, const std::optional<Candidate> &leftContext = {},
+		                        const std::optional<Candidate> &rightContext = {});
+		ExpressionInfo elvis (const ElvisExpression &node, const ResultTypes *expected, FloatContext floats);
 		std::optional<ExpressionInfo> binaryOperator (const BinaryExpression &node, const ResolvedType *expected, bool allowContexts,
 		                                              const FloatContext &floats);
 		std::optional<ExpressionInfo> applyBinaryOperator (const BinaryExpression &node, const ResolvedType &rtLeft, const ResolvedType &rtRight,

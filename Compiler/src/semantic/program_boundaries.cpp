@@ -211,7 +211,7 @@ namespace cloth::semantic {
 			const ClassDeclaration *cd_owner   = asClass(di_signature.owner);
 			const bool              b_function = sym.kind == SymbolKind::Function && !di_signature.owner;
 			const bool              b_method   = sym.kind == SymbolKind::Method && cd_owner && !declarations.at(di_signature.owner).owner &&
-			                      cd_owner->name.getNameKey() == is_site.owner;
+			                                     cd_owner->name.getNameKey() == is_site.owner;
 			if (is_site.family) {
 				const auto *owner     = asIntrinsicType(di_signature.owner);
 				const bool  formatter = is_spec->operation == LibraryIntrinsic::FloatFormat || is_spec->operation == LibraryIntrinsic::CharFormat;

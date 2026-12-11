@@ -155,7 +155,7 @@ namespace cloth::semantic {
 		const ResolvedType                                       rt_actual  = boundShape(arguments.at(&parameter));
 		const Symbol                                            &sym_origin = *m_genericOwners.at(pc_contract.parameter);
 		const std::function<ResolvedType(const TypeReference &)> resolve    = [&] (const TypeReference &reference) {
-            return substitute(substitute(type(reference, sym_origin), pc_contract.arguments), arguments);
+			return substitute(substitute(type(reference, sym_origin), pc_contract.arguments), arguments);
 		};
 		checkBoundInterfaces(*this, *pc_contract.parameter, resolve, &where);
 		for (const TypeParameterBound &tp_bound : pc_contract.parameter->bounds) {

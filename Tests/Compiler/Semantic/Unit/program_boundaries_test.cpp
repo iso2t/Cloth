@@ -134,10 +134,10 @@ namespace cloth::test {
 			ASSERT_EQ(ei_read.types.size(), 2u);
 			EXPECT_EQ(ei_read.types[1].declaration, di_open.returns.front().declaration);
 			const std::pair<const char *, LibraryIntrinsic> fileMethods[] = { { "openWrite", LibraryIntrinsic::FileOpenWrite },
-				                                                              { "write", LibraryIntrinsic::FileWrite },
-				                                                              { "seek", LibraryIntrinsic::FileSeek },
-				                                                              { "close", LibraryIntrinsic::FileClose },
-				                                                              { "closeChecked", LibraryIntrinsic::FileCloseChecked } };
+			                                                                  { "write", LibraryIntrinsic::FileWrite },
+			                                                                  { "seek", LibraryIntrinsic::FileSeek },
+			                                                                  { "close", LibraryIntrinsic::FileClose },
+			                                                                  { "closeChecked", LibraryIntrinsic::FileCloseChecked } };
 			for (const auto &[name, operation] : fileMethods) {
 				const auto &method = cp_program.declarations.at(bodyCall(cp_program, name).symbol);
 				EXPECT_EQ(method.intrinsic, operation) << name;

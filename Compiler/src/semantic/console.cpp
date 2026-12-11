@@ -39,8 +39,7 @@ namespace cloth::semantic {
 		if (values.size() != 1 || callable(symbol)->parameters.front().isOptional()) return false;
 		const auto &parameter = values.front();
 		if (!typeParams)
-			return name != "input" && callable(symbol)->parameters.front().type.ellipsis() && parameter.array() &&
-			       parameter.element() == ResolvedType(KString);
+			return name != "input" && callable(symbol)->parameters.front().type.ellipsis() && parameter.array() && parameter.element() == ResolvedType(KString);
 		return typeParams->parameters.size() == 1 && parameter.nullable() && parameter.suffixes.size() == 1 &&
 		       parameter.parameter == &typeParams->parameters.front();
 	}

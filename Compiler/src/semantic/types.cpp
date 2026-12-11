@@ -512,7 +512,7 @@ namespace cloth::semantic {
 	std::vector<ReferenceEquality> Analyzer::referenceEquality (const ResolvedType &owner, Operator operation) const {
 		std::vector<ReferenceEquality> result;
 		const auto                     moreSpecific = [&] (const ReferenceEquality &a, const ReferenceEquality &b) {
-            return moreSpecificOperator(a.method.owner, a.parameter, b.method.owner, b.parameter);
+			return moreSpecificOperator(a.method.owner, a.parameter, b.method.owner, b.parameter);
 		};
 		for (const Candidate &candidate : members(owner, toString(operation), SymbolKind::Operator)) {
 			const OperatorMember &form = operatorForm(*candidate.symbol);
@@ -522,7 +522,7 @@ namespace cloth::semantic {
 			const ResolvedType parameter = substitute(decl.parameters.front(), candidate.arguments);
 			if (!accepts(parameter, owner)) continue;
 			ReferenceEquality body{ .method    = { .symbol = candidate.symbol, .owner = substitute(ownerType(*decl.owner), candidate.arguments) },
-				                    .parameter = parameter };
+			                        .parameter = parameter };
 			const auto        before = std::ranges::find_if(result, [&] (const ReferenceEquality &prior) { return moreSpecific(body, prior); });
 			result.insert(before, std::move(body));
 		}
@@ -613,11 +613,11 @@ namespace cloth::semantic {
 	void Analyzer::resolveDeclaration (const Symbol &symbol) {
 		DeclarationInfo &info      = declarations.at(&symbol);
 		const auto       valueType = [&] (const TypeReference &reference) {
-            ResolvedType rt = type(reference, symbol);
-            if (rt.name == toString(KVoid)) {
-                fail(Code::VoidType, reference.getSpan(), std::format("A value needs a non-{} type", toString(KVoid)));
-            }
-            return rt;
+			ResolvedType rt = type(reference, symbol);
+			if (rt.name == toString(KVoid)) {
+				fail(Code::VoidType, reference.getSpan(), std::format("A value needs a non-{} type", toString(KVoid)));
+			}
+			return rt;
 		};
 		if (const CallableSignature *cs = callable(symbol)) {
 			std::set<std::string> s_names;

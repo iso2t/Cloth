@@ -43,8 +43,8 @@ namespace cloth {
 		                   const std::optional<TokenSpan> &overridePrefix = std::nullopt, const std::optional<TokenSpan> &virtualPrefix = std::nullopt,
 		                   std::optional<TypeParameterList> typeParameters = std::nullopt) :
 		    CallableDeclaration(keyword, name, std::move(parameters), std::move(body),
-		                        visibility ? visibility->getSpan() : virtualPrefix.value_or(overridePrefix.value_or(keyword.getSpan())), std::move(returnTypes),
-		                        visibility),
+			                    visibility ? visibility->getSpan() : virtualPrefix.value_or(overridePrefix.value_or(keyword.getSpan())), std::move(returnTypes),
+			                    visibility),
 		    operatorMember(std::move(operatorMember)),
 		    overridePrefix(overridePrefix),
 		    virtualPrefix(virtualPrefix),

@@ -54,12 +54,12 @@ namespace cloth::semantic {
 		const auto          inferred   = endpoint ? std::nullopt : rangeEndpointHint(node);
 		const ResolvedType *hint       = inferred ? &*inferred : endpoint;
 		const auto          checkBound = [&] (BodyChecker &checker, const Expression &bound, const ResolvedType *expected) {
-            const auto type = checker.scalar(bound, expected, FloatContext{ .contextual = true });
-            if (!type) return type;
-            if (!analyzer.numeric(*type) || (expected && *type != *expected)) fail(code, bound.getSpan(), "Range endpoints require one exact numeric type");
-            const ExpressionFacts *facts = checker.record ? &checker.bf_facts.expressions : checker.ef_probeConstants;
-            if (!checker.b_inferenceDefaults && facts && type->floating()) requireFinite(bound, *facts, code);
-            return type;
+			const auto type = checker.scalar(bound, expected, FloatContext{ .contextual = true });
+			if (!type) return type;
+			if (!analyzer.numeric(*type) || (expected && *type != *expected)) fail(code, bound.getSpan(), "Range endpoints require one exact numeric type");
+			const ExpressionFacts *facts = checker.record ? &checker.bf_facts.expressions : checker.ef_probeConstants;
+			if (!checker.b_inferenceDefaults && facts && type->floating()) requireFinite(bound, *facts, code);
+			return type;
 		};
 		const auto lower = checkBound(*this, *node.left, hint);
 		if (!lower) {
@@ -109,18 +109,18 @@ namespace cloth::semantic {
 
 		std::exception_ptr boundError;
 		const auto         operand = [&] (BodyChecker &checker, const Expression &source) -> std::optional<ResolvedType> {
-            if (&source == &member) return checker.scalar(source, &endpoint, FloatContext{ .contextual = true });
-            ExpressionInfo range;
-            try {
-                range = checker.rangeValue(bounds, &endpoint, Code::InvalidRangeMembership);
-            } catch (const cde::ClothDiagnostic &error) {
-                if (!contextualFailure(error)) throw;
-                // Check in source order, but diagnose the membership value before a mistyped bound.
-                boundError = std::current_exception();
-                return {};
-            }
-            if (ExpressionFacts *facts = checker.record ? &checker.bf_facts.expressions : checker.ef_probeConstants) facts->insert_or_assign(&bounds, range);
-            return range.fallsThrough ? std::optional{ range.types.front() } : std::nullopt;
+			if (&source == &member) return checker.scalar(source, &endpoint, FloatContext{ .contextual = true });
+			ExpressionInfo range;
+			try {
+				range = checker.rangeValue(bounds, &endpoint, Code::InvalidRangeMembership);
+			} catch (const cde::ClothDiagnostic &error) {
+				if (!contextualFailure(error)) throw;
+				// Check in source order, but diagnose the membership value before a mistyped bound.
+				boundError = std::current_exception();
+				return {};
+			}
+			if (ExpressionFacts *facts = checker.record ? &checker.bf_facts.expressions : checker.ef_probeConstants) facts->insert_or_assign(&bounds, range);
+			return range.fallsThrough ? std::optional{ range.types.front() } : std::nullopt;
 		};
 		const auto                 left = operand(*this, *node.left);
 		std::optional<BodyChecker> unreachable;
@@ -139,14 +139,14 @@ namespace cloth::semantic {
 		std::optional<ResolvedType> expectedRange;
 		const Expression           *member    = nullptr;
 		const auto                  peerRange = [this] (const Expression &peer, const std::optional<ResolvedType> &hint,
-                                       const ResolvedType *range = nullptr) -> std::optional<ResolvedType> {
-            if (knownRange(hint)) return hint;
-            if (!dynamic_cast<const IfExpression *>(&peer)) return {};
-            // A conditional can need a nullable range context before its branches have a common type.
-            BodyChecker probe         = makeProbe(nullptr);
-            probe.b_inferenceDefaults = true;
-            const auto natural        = probe.scalar(peer, range && range->nullable() ? range : nullptr);
-            return knownRange(natural) ? natural : std::nullopt;
+		                                                const ResolvedType *range = nullptr) -> std::optional<ResolvedType> {
+			if (knownRange(hint)) return hint;
+			if (!dynamic_cast<const IfExpression *>(&peer)) return {};
+			// A conditional can need a nullable range context before its branches have a common type.
+			BodyChecker probe         = makeProbe(nullptr);
+			probe.b_inferenceDefaults = true;
+			const auto natural        = probe.scalar(peer, range && range->nullable() ? range : nullptr);
+			return knownRange(natural) ? natural : std::nullopt;
 		};
 
 		if (leftLiteral && rightLiteral) {

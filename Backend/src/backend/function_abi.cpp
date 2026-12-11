@@ -249,14 +249,14 @@ namespace backend::detail {
 
 	HeapCell HeapCell::unpack (LLVMBuilderRef builder, LLVMValueRef record) {
 		return { .address = LLVMBuildExtractValue(builder, record, 0, ""),
-			     .handle  = LLVMBuildExtractValue(builder, record, 1, ""),
-			     .bounds  = LLVMBuildExtractValue(builder, record, 2, "") };
+		         .handle  = LLVMBuildExtractValue(builder, record, 1, ""),
+		         .bounds  = LLVMBuildExtractValue(builder, record, 2, "") };
 	}
 
 	LLVMValueRef HeapCell::pack (LLVMBuilderRef builder) const {
 		const auto         context  = LLVMGetTypeContext(LLVMTypeOf(address));
 		const LLVMValueRef fields[] = { address, handle ? handle : LLVMConstNull(LLVMInt64TypeInContext(context)),
-			                            bounds ? bounds : LLVMConstNull(LLVMTypeOf(address)) };
+		                                bounds ? bounds : LLVMConstNull(LLVMTypeOf(address)) };
 		return packResults(builder, fields);
 	}
 
@@ -328,7 +328,8 @@ namespace backend::detail {
 		       (symbol.kind == cloth::SymbolKind::Constructor && !isDefault);
 	}
 
-	LLVMValueRef ModuleFunctions::declareDefault (const cloth::Symbol &contract, std::size_t index, const cloth::GenericInstance *instance, bool heapArguments) {
+	LLVMValueRef ModuleFunctions::declareDefault (const cloth::Symbol &contract, std::size_t index, const cloth::GenericInstance *instance,
+	                                              bool heapArguments) {
 		return declare(contract, instance, index, nullptr, heapArguments);
 	}
 
@@ -338,11 +339,11 @@ namespace backend::detail {
 	}
 
 	LLVMValueRef ModuleFunctions::declareMember (const cloth::MethodRef &body, const cloth::ResultTypes &arguments) {
-		const auto  found     = program.instances.find({ .declaration = body.symbol, .receiver = body.owner, .arguments = arguments });
-		const auto *owner     = program.declarations.at(body.symbol).owner;
-		const bool  stateBody = body.symbol->kind == cloth::SymbolKind::State || body.symbol->kind == cloth::SymbolKind::StateAttachment ||
-		                       (owner && owner->kind == cloth::SymbolKind::State);
-		const cloth::ResolvedType *host = stateBody ? &program.dispatchTables.find(body.owner)->first : nullptr;
+		const auto                 found     = program.instances.find({ .declaration = body.symbol, .receiver = body.owner, .arguments = arguments });
+		const auto                *owner     = program.declarations.at(body.symbol).owner;
+		const bool                 stateBody = body.symbol->kind == cloth::SymbolKind::State || body.symbol->kind == cloth::SymbolKind::StateAttachment ||
+		                                       (owner && owner->kind == cloth::SymbolKind::State);
+		const cloth::ResolvedType *host      = stateBody ? &program.dispatchTables.find(body.owner)->first : nullptr;
 		if (found == program.instances.end() && (!arguments.empty() || !body.owner.arguments().empty()))
 			throw cde::ClothDiagnostic(cde::DiagnosticCode::UnsupportedFunctionAbi, "Missing checked instance for a dispatched body",
 			                           { { .span = body.symbol->name.getSpan(), .text = "missing method specialization" } });

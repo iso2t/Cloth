@@ -49,8 +49,8 @@ namespace cloth {
 
 	using SymbolDeclaration =
 	    std::variant<const CallableSignature *, const TypeDeclaration *, const StructFieldDeclaration *, const ClassFieldDeclaration *,
-	                 const ClassParameterDeclaration *, const EnumFieldDeclaration *, const EnumCaseDeclaration *, const StateBodyDeclaration *,
-	                 const StateAttachmentDeclaration *, const StateInitializerDeclaration *, const ConstantDeclaration *, const NamespaceDeclaration *>;
+		             const ClassParameterDeclaration *, const EnumFieldDeclaration *, const EnumCaseDeclaration *, const StateBodyDeclaration *,
+		             const StateAttachmentDeclaration *, const StateInitializerDeclaration *, const ConstantDeclaration *, const NamespaceDeclaration *>;
 
 	struct Symbol;
 	// Keys are NFC identifier spellings. A lookup returns every candidate for that name.
@@ -83,7 +83,7 @@ namespace cloth {
 		}
 
 		[[nodiscard]] const Symbol *findNamespace (std::string_view name) const;
-		void visitFileDeclarations (const std::function<void(const Symbol &)> &visit) const;
+		void                        visitFileDeclarations (const std::function<void(const Symbol &)> &visit) const;
 
 	private:
 		SourceUnit                                                        su_source;

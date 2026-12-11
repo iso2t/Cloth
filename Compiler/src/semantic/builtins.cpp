@@ -24,7 +24,7 @@ namespace cloth::semantic {
 				fail(Code::InvalidGenericArgument, tr_type.getSpan(), "A type argument must be a value type");
 	}
 
-    void BodyChecker::checkArgumentNames (const CallSite &call, const std::size_t start) const {
+	void BodyChecker::checkArgumentNames (const CallSite &call, const std::size_t start) const {
 		// Preserve name diagnostics in the remaining operands when this call already has a binding error.
 		BodyChecker bc_probe = makeProbe(nullptr);
 		for (std::size_t st_index = start; st_index < call.suppliedArguments.size(); ++st_index) {
@@ -39,13 +39,13 @@ namespace cloth::semantic {
 		}
 	}
 
-    void BodyChecker::checkBuiltinTypeArguments (const CallSite &call, const TypeArgumentList &arguments) const {
+	void BodyChecker::checkBuiltinTypeArguments (const CallSite &call, const TypeArgumentList &arguments) const {
 		checkTypeArguments(arguments);
 		if (dynamic_cast<const MemberCallExpression *>(&call)) checkArgumentNames(call, 0);
 		fail(Code::GenericArity, arguments.getSpan(), std::format("'{}' takes no type arguments", call.name.getLexeme()));
 	}
 
-    void BodyChecker::checkPositionalArguments (const CallSite &call, const TypeArgumentList *typeArguments, const std::size_t minimum,
+	void BodyChecker::checkPositionalArguments (const CallSite &call, const TypeArgumentList *typeArguments, const std::size_t minimum,
 	                                            const std::size_t maximum) const {
 		if (typeArguments) checkBuiltinTypeArguments(call, *typeArguments);
 		const auto        it_label    = std::ranges::find_if(call.suppliedArguments, [] (const CallArgument &argument) { return argument.label.has_value(); });

@@ -62,7 +62,7 @@ namespace cloth::semantic {
 			const IntegerValue &words      = literal.value;
 			const std::size_t   bits       = (words.size() - 1) * 32 + std::bit_width(words.back());
 			const bool          minimum    = negative && !isUnsigned && bits == width && std::has_single_bit(words.back()) &&
-			                     std::all_of(words.begin(), words.end() - 1, [] (std::uint32_t word) { return word == 0; });
+			                                 std::all_of(words.begin(), words.end() - 1, [] (std::uint32_t word) { return word == 0; });
 			if ((negative && isUnsigned && bits) || (bits > width - (isUnsigned ? 0 : 1) && !minimum)) {
 				fail(Code::IntegerRange, literal.getSpan(), "Integer literal is outside " + rt.spelling());
 			}
@@ -149,7 +149,7 @@ namespace cloth::semantic {
 			}
 		if (!floats)
 			floats = FloatContext{ .contextual = (expected && std::ranges::any_of(*expected, suppliesFloatingContext)) ||
-				                                 (broadcast && suppliesFloatingContext(*broadcast)) };
+			                                     (broadcast && suppliesFloatingContext(*broadcast)) };
 		ResultTypes v_scalar;
 		if (broadcast && !ie_branch && !dynamic_cast<const ResultListExpression *>(&node) && !(expected && dynamic_cast<const CallSite *>(&node))) {
 			v_scalar.push_back(*broadcast);
@@ -244,14 +244,14 @@ namespace cloth::semantic {
 			if (binding->deferred && *binding->type == ResolvedType(KVoid)) return { .types = {}, .binding = binding->name };
 			ExpressionInfo ei_read{ .types = { *binding->type }, .symbol = nullptr, .binding = binding->name };
 			const Token   *storageName = binding->valueRoot();
-			ei_read.borrow.regions = binding->pointerRegions;
+			ei_read.borrow.regions     = binding->pointerRegions;
 			if (!binding->deferred && (binding->type->addressableScalar() || binding->type->pointerDepth() || binding->type->borrowableGrowableArray() ||
 			                           binding->type->borrowableFixedArray() || (binding->type->suffixes.empty() && asStruct(binding->type->declaration)))) {
 				ei_read.storage              = AddressableStorage{ .type         = *binding->type,
-					                                               .region       = binding->storageRegion,
-					                                               .writable     = binding->mutableBinding,
-					                                               .target       = binding->alias,
-					                                               .backingLocal = storageName };
+				                                                   .region       = binding->storageRegion,
+				                                                   .writable     = binding->mutableBinding,
+				                                                   .target       = binding->alias,
+				                                                   .backingLocal = storageName };
 				ei_read.storage->target.slot = binding->storageRoot();
 			}
 			narrowRead(ei_read, { .root = binding->storageRoot() });
@@ -344,7 +344,7 @@ namespace cloth::semantic {
 	Candidate BodyChecker::lexicalFunction (const Symbol &function) const {
 		const Symbol *scope = analyzer.declarations.at(&function).owner;
 		return { .symbol    = &function,
-			     .arguments = scope ? analyzer.argumentsOf(analyzer.substitute(analyzer.ownerType(*scope), m_arguments)) : Substitutions{} };
+		         .arguments = scope ? analyzer.argumentsOf(analyzer.substitute(analyzer.ownerType(*scope), m_arguments)) : Substitutions{} };
 	}
 
 	ExpressionInfo BodyChecker::functionValue (const Token &name, const Candidate &function, std::size_t count) {
@@ -395,9 +395,9 @@ namespace cloth::semantic {
 				throw IntrinsicDiagnostic(error);
 			}
 		} else {
-			const auto                *indexed  = dynamic_cast<const IndexedTypeReceiverExpression *>(&node);
-			const Expression          &path     = indexed ? indexed->namePath() : node;
-			const auto                 opt_path = typeNameCandidate(path, [&] (const Token &root, const std::vector<Token> &qualifiers) {
+			const auto       *indexed  = dynamic_cast<const IndexedTypeReceiverExpression *>(&node);
+			const Expression &path     = indexed ? indexed->namePath() : node;
+			const auto        opt_path = typeNameCandidate(path, [&] (const Token &root, const std::vector<Token> &qualifiers) {
 				const bool qualified = dynamic_cast<const FieldAccessExpression *>(&path) != nullptr;
 				if (!qualifiers.empty()) {
 					const auto scope = scopeNamed(qualifiers);
@@ -427,11 +427,11 @@ namespace cloth::semantic {
 		ExpressionInfo ei_value = scalarInfo(node);
 		if (ei_value.types.size() != 1) return std::nullopt;
 		return Receiver{ .type         = std::move(ei_value.types.front()),
-			             .fieldPath    = ei_value.receiverFieldPath,
-			             .finalField   = ei_value.finalField,
-			             .fallsThrough = ei_value.fallsThrough,
-			             .represented  = ei_value.representedType,
-			             .storage      = std::move(ei_value.storage) };
+		                 .fieldPath    = ei_value.receiverFieldPath,
+		                 .finalField   = ei_value.finalField,
+		                 .fallsThrough = ei_value.fallsThrough,
+		                 .represented  = ei_value.representedType,
+		                 .storage      = std::move(ei_value.storage) };
 	}
 
 	ExpressionInfo BodyChecker::field (const FieldAccessExpression &node) {
@@ -553,15 +553,15 @@ namespace cloth::semantic {
 		if (const auto *ie_conditional = dynamic_cast<const IfExpression *>(&node)) {
 			std::optional<ResolvedType> opt_common;
 			const std::function         branch = [&] (const std::vector<StatementPtr> &statements, const Narrowing &facts) {
-                BodyChecker bc_branch      = *this;
-                bc_branch.fs_flow.narrowed = facts;
-                bc_branch.scopes.emplace_back();
-                for (const StatementPtr &sp_item : statements) {
-                    if (const auto *es_tail = dynamic_cast<const ExpressionStatement *>(sp_item.get()); &sp_item == &statements.back() && es_tail)
-                        mergeElementHint(opt_common, bc_branch.elementHint(*es_tail->expression, floats), es_tail->getSpan(), Code::BranchTypeMismatch);
-                    else if (!bc_branch.statement(*sp_item))
-                        break;
-                }
+				BodyChecker bc_branch      = *this;
+				bc_branch.fs_flow.narrowed = facts;
+				bc_branch.scopes.emplace_back();
+				for (const StatementPtr &sp_item : statements) {
+					if (const auto *es_tail = dynamic_cast<const ExpressionStatement *>(sp_item.get()); &sp_item == &statements.back() && es_tail)
+						mergeElementHint(opt_common, bc_branch.elementHint(*es_tail->expression, floats), es_tail->getSpan(), Code::BranchTypeMismatch);
+					else if (!bc_branch.statement(*sp_item))
+						break;
+				}
 			};
 			BodyChecker bc_test = *this;
 			for (const ConditionalBranch &cb_branch : ie_conditional->branches) {
@@ -783,19 +783,19 @@ namespace cloth::semantic {
 		const ResolvedType boolean(KBoolean);
 		ExpressionInfo     result{ .types = {}, .shortCircuit = true };
 		const auto         operand = [&] (BodyChecker &checker, const Expression &source, const std::optional<Candidate> &context,
-                                  std::optional<OperatorSelection> &selection) {
-            ExpressionInfo info = checker.testOperand(source);
-            if (info.fallsThrough && context) {
-                info           = checker.callOperator(*context, source, info.types.front(), node.op, node.getSpan());
-                selection      = OperatorSelection{ .symbol = info.symbol, .instance = info.instance };
-                checker.e_test = nullptr;
-            }
-            if (info.fallsThrough) {
-                requirePresentOperand(info.types.front(), source.getSpan());
-                if (info.types.front() != boolean)
-                    fail(Code::BinaryOperands, node.op.getSpan(), std::format("Operator '{}' requires {} operands", node.op.getLexeme(), toString(KBoolean)));
-            }
-            return checker.splitTest(source, info);
+		                                  std::optional<OperatorSelection> &selection) {
+			ExpressionInfo info = checker.testOperand(source);
+			if (info.fallsThrough && context) {
+				info           = checker.callOperator(*context, source, info.types.front(), node.op, node.getSpan());
+				selection      = OperatorSelection{ .symbol = info.symbol, .instance = info.instance };
+				checker.e_test = nullptr;
+			}
+			if (info.fallsThrough) {
+				requirePresentOperand(info.types.front(), source.getSpan());
+				if (info.types.front() != boolean)
+					fail(Code::BinaryOperands, node.op.getSpan(), std::format("Operator '{}' requires {} operands", node.op.getLexeme(), toString(KBoolean)));
+			}
+			return checker.splitTest(source, info);
 		};
 		TestPaths   tp_left     = operand(*this, *node.left, leftContext, result.leftContext);
 		const bool  b_and       = node.op.getOperator() == OAnd;
@@ -966,7 +966,7 @@ namespace cloth::semantic {
 	}
 
 	ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *expected, bool discard, FloatContext floats) {
-		const ResolvedType         *hint = expected && expected->size() == 1 ? &expected->front() : nullptr;
+		const ResolvedType *hint = expected && expected->size() == 1 ? &expected->front() : nullptr;
 		if (const auto *heap = dynamic_cast<const HeapAllocationExpression *>(&node)) {
 			if (heapDestination != heap)
 				fail(Code::InvalidHeapOwnership, node.getSpan(), "Initialize a local binding, return the allocation, or pass it directly to a value parameter");
@@ -1078,8 +1078,8 @@ namespace cloth::semantic {
 				operand.borrow.regions.pop_back();
 				const ResolvedType slot = type.element();
 				ExpressionInfo     result{ .types   = { slot },
-					                       .borrow  = { .regions = std::move(operand.borrow.regions) },
-					                       .storage = AddressableStorage{
+				                           .borrow  = { .regions = std::move(operand.borrow.regions) },
+				                           .storage = AddressableStorage{
 					                           .type = slot, .region = target, .writable = !type.readOnlyPointer(), .target = operand.borrow.target } };
 				if (operand.borrow.target.slot)
 					narrowRead(result, { .root = operand.borrow.target.slot });

@@ -39,7 +39,7 @@ namespace backend::detail {
 		for (const Owner &owner : std::views::reverse(owners)) {
 			if (temporariesOnly && owner.kind != Kind::Temporary) continue;
 			if (owner.disposer) {
-				LLVMValueRef slot = owner.slot;
+				LLVMValueRef slot         = owner.slot;
 				LLVMTypeRef  parameters[] = { LLVMTypeOf(slot) };
 				const auto   signature    = LLVMFunctionType(LLVMVoidTypeInContext(LLVMGetModuleContext(mod_module)), parameters, 1, false);
 				LLVMBuildCall2(ir_builder, signature, owner.disposer, &slot, 1, "");

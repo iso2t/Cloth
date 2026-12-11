@@ -219,8 +219,8 @@ namespace cloth::semantic {
 			const bool       b_tests = sf_body.fallsThrough || sf_body.continues;
 			if (canRepeat) *canRepeat = b_tests && sf_test.fallsThrough && sf_test.truth != false;
 			return { .fallsThrough = sf_body.breaks || (b_tests && sf_test.fallsThrough && sf_test.truth != true),
-				     .breaks       = b_tests && sf_test.breaks,
-				     .continues    = b_tests && sf_test.continues };
+			         .breaks       = b_tests && sf_test.breaks,
+			         .continues    = b_tests && sf_test.continues };
 		}
 	}
 

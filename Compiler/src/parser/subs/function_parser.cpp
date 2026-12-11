@@ -85,7 +85,7 @@ namespace cloth {
 		std::optional<Token> opt_finalKeyword = p_parser.atKeyword(KFinal) ? std::make_optional(p_parser.advance()) : std::nullopt;
 		TypeReference        tr_type          = p_parser.p_typeParser.parseStorageType();
 		if (at(OEllipsis)) tr_type.finishVariadicParameter(p_parser.advance().getSpan());
-		const Token          t_name           = p_parser.expect(TokenType::Identifier, "a parameter name");
+		const Token          t_name = p_parser.expect(TokenType::Identifier, "a parameter name");
 		std::optional<Token> opt_delimiter;
 		ExpressionPtr        ep_fallback;
 		if (at(OElvis)) {
@@ -113,10 +113,10 @@ namespace cloth {
 		}
 		std::optional<TypeParameterList> opt_typeParameters = p_parser.p_typeParser.parseTypeParameters();
 		return { .keyword        = t_keyword,
-			     .name           = t_name,
-			     .returnTypes    = std::move(v_returnTypes),
-			     .parameters     = parseParameters(),
-			     .typeParameters = std::move(opt_typeParameters) };
+		         .name           = t_name,
+		         .returnTypes    = std::move(v_returnTypes),
+		         .parameters     = parseParameters(),
+		         .typeParameters = std::move(opt_typeParameters) };
 	}
 
 	MethodDeclaration FunctionParser::parseMethod (std::optional<Token> visibility, const std::optional<TokenSpan> &overridePrefix,
@@ -124,7 +124,7 @@ namespace cloth {
 		auto [keyword, name, returnTypes, parameters, typeParameters] = methodHeader(allowTypeParameters);
 		FunctionBody fb_body                                          = parseBody("method", isVoidReturn(returnTypes), allowIntrinsic);
 		return { keyword,      name,           std::move(returnTypes), std::move(parameters),    std::move(fb_body), std::move(visibility),
-			     std::nullopt, overridePrefix, virtualPrefix,          std::move(typeParameters) };
+		         std::nullopt, overridePrefix, virtualPrefix,          std::move(typeParameters) };
 	}
 
 	InterfaceMethodDeclaration FunctionParser::parseInterfaceMethod (std::optional<Token> visibility) {
@@ -152,8 +152,8 @@ namespace cloth {
 			    inBody([this] () -> ExpressionPtr { return p_parser.p_delimitedParser.parentheses([this] { return p_parser.parseResults(); }); });
 			const TokenSpan ts_span = TokenSpan::spanThrough(t_equals.getSpan(), p_parser.previous().getSpan());
 			return { .equals  = t_equals,
-				     .keyword = t_keyword,
-				     .body    = { ExpressionBody{ .equals = t_equals, .expression = std::move(ep_expression), .span = ts_span } } };
+			         .keyword = t_keyword,
+			         .body    = { ExpressionBody{ .equals = t_equals, .expression = std::move(ep_expression), .span = ts_span } } };
 		}
 		if (at(OBraceOpen)) {
 			return { .equals = t_equals, .keyword = t_keyword, .body = { parseBlockBody() } };
@@ -181,18 +181,18 @@ namespace cloth {
 		bool        b_rightReceiver = false;
 		using OptionalParameters    = std::vector<std::optional<ParameterDeclaration>>;
 		OptionalParameters                v_parsedParameters = p_parser.p_delimitedParser.parentheses([this, &b_rightReceiver] () -> OptionalParameters {
-            return p_parser.p_delimitedParser.commaSeparated(OParenClose, [this, &b_rightReceiver] () -> std::optional<ParameterDeclaration> {
-                if (!p_parser.atKeyword(KSelf)) {
-                    return parseParameter();
-                }
-                p_parser.advance();
-                b_rightReceiver = true;
-                if (!at(OParenClose)) {
-                    throw cde::SyntaxErrors::expected(std::format("'{}' after '{}'", toString(OParenClose), toString(KSelf)), p_parser.peek());
-                }
-                return std::nullopt;
-            });
-        });
+			return p_parser.p_delimitedParser.commaSeparated(OParenClose, [this, &b_rightReceiver] () -> std::optional<ParameterDeclaration> {
+				if (!p_parser.atKeyword(KSelf)) {
+					return parseParameter();
+				}
+				p_parser.advance();
+				b_rightReceiver = true;
+				if (!at(OParenClose)) {
+					throw cde::SyntaxErrors::expected(std::format("'{}' after '{}'", toString(OParenClose), toString(KSelf)), p_parser.peek());
+				}
+				return std::nullopt;
+			});
+		});
 		std::vector<ParameterDeclaration> v_parameters;
 		v_parameters.reserve(v_parsedParameters.size());
 		for (std::optional<ParameterDeclaration> &opt_parameter : v_parsedParameters) {
@@ -210,12 +210,12 @@ namespace cloth {
 		const bool     b_allowStatement = o_operation == OIndexWrite || isUpdate(o_operation);
 		FunctionBody   fb_body          = parseBody(toString(KOperator), b_allowStatement, allowIntrinsic);
 		return { t_keyword,
-			     t_name,
-			     std::move(v_returnTypes),
-			     std::move(v_parameters),
-			     std::move(fb_body),
-			     std::move(visibility),
-			     OperatorMember{ .selector = std::move(opt_selector), .rightReceiver = b_rightReceiver, .provider = b_provider } };
+		         t_name,
+		         std::move(v_returnTypes),
+		         std::move(v_parameters),
+		         std::move(fb_body),
+		         std::move(visibility),
+		         OperatorMember{ .selector = std::move(opt_selector), .rightReceiver = b_rightReceiver, .provider = b_provider } };
 	}
 
 	Token FunctionParser::parseOperatorName () const {

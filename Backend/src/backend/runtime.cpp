@@ -90,7 +90,7 @@ namespace backend::detail {
 	LLVMValueRef declareExitMessage (LLVMModuleRef module) {
 		const LLVMContextRef ctx_context    = LLVMGetModuleContext(module);
 		LLVMTypeRef          v_parameters[] = { LLVMInt32TypeInContext(ctx_context), LLVMPointerTypeInContext(ctx_context, 0),
-			                                    LLVMIntPtrTypeInContext(ctx_context, LLVMGetModuleDataLayout(module)) };
+		                                        LLVMIntPtrTypeInContext(ctx_context, LLVMGetModuleDataLayout(module)) };
 		return declareVoidFunction(module, "cloth_rt_exit_message", v_parameters, /*noReturn=*/true);
 	}
 

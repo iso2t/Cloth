@@ -144,7 +144,7 @@ namespace backend::detail {
 			throw cde::ClothDiagnostic(
 			    cde::DiagnosticCode::AbiLayout,
 			    std::format("LLVM gives the data buffer for '{}' size {} and alignment {}. The checked layout requires size {} and alignment {}",
-			                type.spelling(), sl_actual.size, sl_actual.alignment, opt_data->size, opt_data->alignment));
+				            type.spelling(), sl_actual.size, sl_actual.alignment, opt_data->size, opt_data->alignment));
 		const LLVMTypeRef ty_value = ty_stored == ty_element ? ty_buffer : LLVMArrayType2(ty_element, *opt_count);
 		if (LLVMABISizeOfType(td_target, ty_value) != u64_valueBytes * *opt_count) return nullptr;
 		const LLVMTypeRef  ty_descriptor = array_descriptor::type(mod_module, cp_program, type);

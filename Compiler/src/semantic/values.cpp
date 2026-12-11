@@ -192,10 +192,10 @@ namespace cloth::semantic {
 		const std::string   subject = std::format("{} for '{}{}{}'", caseName ? "Case '" + caseName->getLexeme() + "'" : "Default", owner->name.getLexeme(),
 		                                          toString(ODot), field.name.getLexeme());
 		const std::function error   = [&] (const Expression &expression, std::string message, Code code) {
-            std::vector<cde::SourceLabel> v_labels{ { .span = expression.getSpan(), .text = message },
-				                                      { .span = field.type.getSpan(), .text = "payload field type declared here" } };
-            if (caseName) v_labels.push_back({ .span = caseName->getSpan(), .text = "enum case declared here" });
-            throw cde::ClothDiagnostic(code, subject + " " + message, std::move(v_labels));
+			std::vector<cde::SourceLabel> v_labels{ { .span = expression.getSpan(), .text = message },
+			                                        { .span = field.type.getSpan(), .text = "payload field type declared here" } };
+			if (caseName) v_labels.push_back({ .span = caseName->getSpan(), .text = "enum case declared here" });
+			throw cde::ClothDiagnostic(code, subject + " " + message, std::move(v_labels));
 		};
 		enumConstant(value, [&] (const Expression &expression, bool valid) {
 			if (!valid) error(expression, "requires a constant literal or explicit cast", Code::InvalidEnumMember);

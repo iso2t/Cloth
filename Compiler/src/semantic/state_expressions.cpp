@@ -120,7 +120,7 @@ namespace cloth::semantic {
 		const ResolvedType    &rt_host     = rt_attachment && isSelfReference(object) ? *rt_attachment : *opt_receiver;
 		const bool             scalarState = analyzer.program.numberConstraintState && analyzer.numeric(rt_host);
 		std::vector<Candidate> v_methods   = analyzer.members(scalarState ? analyzer.ownerType(*analyzer.program.numberInterface) : rt_host,
-		                                                    call.name.getNameKey(), SymbolKind::StateMethodContract);
+		                                                      call.name.getNameKey(), SymbolKind::StateMethodContract);
 		if (v_methods.empty()) fail(Code::InvalidStateTarget, call.name.getSpan(), "Unknown state method '" + call.name.getLexeme() + "'");
 		if (qualifier) {
 			for (Candidate &candidate : v_methods) {

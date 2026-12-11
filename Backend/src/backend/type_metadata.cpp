@@ -32,14 +32,14 @@ namespace backend::detail {
 		const auto         width    = numeric ? (subject.width ? subject.width : cp_program.layout.sizeBits) : 0;
 		const LLVMTypeRef  pointer  = LLVMPointerTypeInContext(context, 0);
 		LLVMValueRef       fields[] = { string_value::constant(mod_module, type.spelling()),
-                                  subject.array() ? metadata(subject.element()) : LLVMConstNull(pointer),
-			                            LLVMConstInt(word, rank, false),
-			                            LLVMConstInt(word, subject.arrayExtent().value_or(0), false),
-			                            LLVMConstInt(word, width, false),
-			                            LLVMConstInt(byte, subject.array(), false),
-			                            LLVMConstInt(byte, subject.arrayExtent().has_value(), false),
-			                            LLVMConstInt(byte, subject.unsignedInteger(), false),
-			                            LLVMConstInt(byte, numeric, false) };
+		                                subject.array() ? metadata(subject.element()) : LLVMConstNull(pointer),
+		                                LLVMConstInt(word, rank, false),
+		                                LLVMConstInt(word, subject.arrayExtent().value_or(0), false),
+		                                LLVMConstInt(word, width, false),
+		                                LLVMConstInt(byte, subject.array(), false),
+		                                LLVMConstInt(byte, subject.arrayExtent().has_value(), false),
+		                                LLVMConstInt(byte, subject.unsignedInteger(), false),
+		                                LLVMConstInt(byte, numeric, false) };
 		const LLVMValueRef value    = LLVMConstStructInContext(context, fields, 9, false);
 		const LLVMValueRef global   = LLVMAddGlobal(mod_module, metadataType(), "cloth.type");
 		LLVMSetInitializer(global, value);

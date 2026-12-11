@@ -60,13 +60,13 @@ namespace backend::detail::rectangular_array {
 	}
 
 	Layout layout (LLVMModuleRef module, ValueTypes &types, const cloth::ResolvedType &type) {
-		const auto leaf = leafType(type);
+		const auto        leaf = leafType(type);
 		const auto        cell = types.cellLayout(leaf);
 		const LLVMTypeRef word = LLVMIntPtrTypeInContext(LLVMGetModuleContext(module), LLVMGetModuleDataLayout(module));
 		return { .rank      = LLVMConstInt(word, type.suffixes.size() - leaf.suffixes.size(), false),
-			     .stride    = LLVMConstInt(word, cell.size, false),
-			     .alignment = LLVMConstInt(word, cell.alignment, false),
-			     .cells     = types.cellOperations(leaf) };
+		         .stride    = LLVMConstInt(word, cell.size, false),
+		         .alignment = LLVMConstInt(word, cell.alignment, false),
+		         .cells     = types.cellOperations(leaf) };
 	}
 
 	void call (LLVMBuilderRef builder, LLVMModuleRef module, const char *name, std::initializer_list<LLVMValueRef> arguments, LLVMValueRef cells) {

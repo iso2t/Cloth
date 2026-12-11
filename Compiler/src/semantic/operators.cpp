@@ -166,7 +166,7 @@ namespace cloth::semantic {
 		const bool               b_update     = isUpdate(o_op) || o_op == OIndexWrite;
 		const std::size_t        st_arity     = method.parameters.size();
 		const std::function      invalid      = [&] (std::string_view message) {
-            fail(Code::InvalidOperatorDeclaration, method.span, std::format("Operator '{}' {}", operation.name.getLexeme(), message));
+			fail(Code::InvalidOperatorDeclaration, method.span, std::format("Operator '{}' {}", operation.name.getLexeme(), message));
 		};
 		s_operatorNames.insert(operation.name.getNameKey());
 		if (std::ranges::any_of(method.parameters, &ParameterDeclaration::isOptional)) invalid("requires explicit operands");
@@ -347,8 +347,8 @@ namespace cloth::semantic {
 			const unsigned u_rank = rt_selector == peer ? (b_width ? 1 : 0) : 2;
 			om_group.candidates.push_back(
 			    { .candidate = c_context,
-			      .operands  = { analyzer.substitute(analyzer.ownerType(*di_signature.owner), c_context.arguments), std::move(rt_selector) },
-			      .rank      = u_rank });
+				  .operands  = { analyzer.substitute(analyzer.ownerType(*di_signature.owner), c_context.arguments), std::move(rt_selector) },
+				  .rank      = u_rank });
 		}
 		std::optional<Candidate> opt_selected = bestOperator(analyzer, op, op.getSpan(), om_ordinary, om_booleanConversions);
 		if (opt_selected && widthSelector(*opt_selected->symbol)) opt_selected->operatorWidth = peer.width;
@@ -381,30 +381,30 @@ namespace cloth::semantic {
 		ExpressionFacts     ef_natural;
 		BodyChecker         bc_probe = makeProbe(&ef_natural);
 		const std::function probe    = [&] (const Expression &operand) {
-            const bool b_cache = operatorProbes && !captured && !b_inferenceDefaults &&
-                                 (dynamic_cast<const BinaryExpression *>(&operand) || dynamic_cast<const ElvisExpression *>(&operand));
-            if (b_cache) {
-                const auto it_probe = operatorProbes->find(&operand);
-                if (it_probe != operatorProbes->end() && it_probe->second.before == bc_probe.fs_flow) {
-                    bc_probe.fs_flow = it_probe->second.after;
-                    return it_probe->second.type;
-                }
-            }
-            try {
-                const FlowState      fs_before  = bc_probe.fs_flow;
-                const ExpressionInfo ei_operand = bc_probe.scalarInfo(operand);
-                ResolvedType         rt_type    = ei_operand.fallsThrough ? ei_operand.types.front() : ResolvedType{};
-                if (b_cache)
-                    operatorProbes->insert_or_assign(&operand, OperandProbe{ .before     = fs_before,
-					                                                            .after      = bc_probe.fs_flow,
-					                                                            .type       = rt_type,
-					                                                            .overloaded = ei_operand.argumentContract || ei_operand.leftContext ||
-                                                                                           ei_operand.rightContext });
-                return rt_type;
-            } catch (const cde::ClothDiagnostic &) {
-                // The committed path supplies context and the short-circuit presence proofs.
-                return ResolvedType{};
-            }
+			const bool b_cache = operatorProbes && !captured && !b_inferenceDefaults &&
+			                     (dynamic_cast<const BinaryExpression *>(&operand) || dynamic_cast<const ElvisExpression *>(&operand));
+			if (b_cache) {
+				const auto it_probe = operatorProbes->find(&operand);
+				if (it_probe != operatorProbes->end() && it_probe->second.before == bc_probe.fs_flow) {
+					bc_probe.fs_flow = it_probe->second.after;
+					return it_probe->second.type;
+				}
+			}
+			try {
+				const FlowState      fs_before  = bc_probe.fs_flow;
+				const ExpressionInfo ei_operand = bc_probe.scalarInfo(operand);
+				ResolvedType         rt_type    = ei_operand.fallsThrough ? ei_operand.types.front() : ResolvedType{};
+				if (b_cache)
+					operatorProbes->insert_or_assign(&operand, OperandProbe{ .before     = fs_before,
+					                                                         .after      = bc_probe.fs_flow,
+					                                                         .type       = rt_type,
+					                                                         .overloaded = ei_operand.argumentContract || ei_operand.leftContext ||
+					                                                                       ei_operand.rightContext });
+				return rt_type;
+			} catch (const cde::ClothDiagnostic &) {
+				// The committed path supplies context and the short-circuit presence proofs.
+				return ResolvedType{};
+			}
 		};
 		const ResolvedType rt_left = probe(*node.left), rt_right = probe(*node.right);
 		if (rt_left.declaration || rt_left.parameter || rt_right.declaration || rt_right.parameter) {

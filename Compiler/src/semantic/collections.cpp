@@ -69,7 +69,7 @@ namespace cloth::semantic {
 		const auto &[selector, rightReceiver, provider] = operatorForm(operation);
 		const CallableSignature &md_operator            = *callable(operation);
 		const bool               b_invalidForm          = provider || selector || rightReceiver || typeParameters(operation) ||
-		                           std::ranges::any_of(md_operator.parameters, &ParameterDeclaration::isOptional);
+		                                                  std::ranges::any_of(md_operator.parameters, &ParameterDeclaration::isOptional);
 		if (op == OForeach) {
 			if (b_invalidForm || !di_operator.parameters.empty() || di_operator.returns.size() != 1 || !snapshotLayout(di_operator.returns.front()))
 				fail(Code::InvalidOperatorDeclaration, md_operator.span,
@@ -93,10 +93,10 @@ namespace cloth::semantic {
 	IndexedAccess BodyChecker::indexAccess (const ExpressionInfo &operation, const TokenSpan &span) const {
 		const Symbol *sym_validator = analyzer.indexValidator(*operation.symbol);
 		return { .operation         = operation.symbol,
-			     .operationInstance = operation.instance,
-			     .validator         = sym_validator,
-			     .validatorInstance = sym_validator && record ? analyzer.useCallable(*sym_validator, operation.typeArguments, context, span) : nullptr,
-			     .arguments         = operation.typeArguments };
+		         .operationInstance = operation.instance,
+		         .validator         = sym_validator,
+		         .validatorInstance = sym_validator && record ? analyzer.useCallable(*sym_validator, operation.typeArguments, context, span) : nullptr,
+		         .arguments         = operation.typeArguments };
 	}
 
 	bool BodyChecker::writeIndex (const Statement &statement, const ExpressionPtr &target, const ExpressionInfo &array, const Token &op,

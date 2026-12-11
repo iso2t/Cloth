@@ -212,11 +212,11 @@ namespace cloth::semantic {
 		const bool alias      = annotation && annotation->reference();
 		if (alias) annotation = annotation->element();
 		// A shadowing initializer can read the outer binding with the same name.
-		const Expression                 &initializer = *declaration.initializer;
-		const Expression                 *outerInitializer = std::exchange(heapDestination, alias ? nullptr : &initializer);
-		const ExpressionInfo              value       = scalarInfo(initializer, annotation ? &*annotation : nullptr, {}, true);
-		heapDestination                                    = outerInitializer;
-		const std::optional<ResolvedType> actual      = value.fallsThrough ? std::optional{ value.types.front() } : std::nullopt;
+		const Expression    &initializer         = *declaration.initializer;
+		const Expression    *outerInitializer    = std::exchange(heapDestination, alias ? nullptr : &initializer);
+		const ExpressionInfo value               = scalarInfo(initializer, annotation ? &*annotation : nullptr, {}, true);
+		heapDestination                          = outerInitializer;
+		const std::optional<ResolvedType> actual = value.fallsThrough ? std::optional{ value.types.front() } : std::nullopt;
 		if (annotation && actual) {
 			if (alias)
 				requireReference(value, *annotation, declaration.isMutable, initializer.getSpan());

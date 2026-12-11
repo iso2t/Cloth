@@ -122,8 +122,8 @@ pub fn<int> main() { Sample sample := {true, {true, 42}}; return sample.inner.va
 		const cloth::CheckedProgram program(cloth::SymbolTable(cloth::Parser(lexer).parse()), { .sizeBits = 64 }, {}, cloth::ProgramKind::Library,
 		                                    { .name = "Arithmetic", .imports = {} });
 		const std::pair<const char *, const char *> targets[] = { { "x86_64-w64-windows-gnu", ".clapi" },
-			                                                      { "x86_64-unknown-linux-gnu", ".clapi" },
-			                                                      { "x86_64-apple-darwin", "__clapi" } };
+		                                                          { "x86_64-unknown-linux-gnu", ".clapi" },
+		                                                          { "x86_64-apple-darwin", "__clapi" } };
 		for (const auto &[triple, section] : targets) {
 			SCOPED_TRACE(triple);
 			inspectObject(backend::emitObject(program, triple), [&] (LLVMBinaryRef object) {
