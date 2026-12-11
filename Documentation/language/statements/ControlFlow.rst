@@ -93,12 +93,6 @@ or a braced block. The step runs after the body or on ``continue``, using
 the counter value the body left behind. An empty range skips the step,
 as does a ``break`` or ``return`` from the body.
 
-The source checker also accepts floating-point ranges, for example
-``for (float n <- 0.0 .. 1.0) {}``. See `native loop sources
-<../../compiler/driver/Objects.rst#loop-sources>`_ for the forms that
-compile to an object. For storing a range or testing membership, see
-`Ranges and membership <../expressions/Operators.rst#ranges-and-membership>`_.
-
 Each example adds the values it visits and returns 42.
 
 .. list-table::
@@ -168,6 +162,31 @@ Multiplication by zero can move a nonzero counter to zero. If zero is
 in range, the body runs there and another multiplication leaves it unchanged.
 For the runtime sources to link with these loops, see `Runtime dependencies
 <../../compiler/driver/Objects.rst#runtime-dependencies>`_.
+
+Floating-point ranges
+---------------------
+
+A floating-point range loop rounds the counter to its endpoint type at
+each step. The default step adds one. An explicit step can be fractional
+and can traverse the bounds in either direction.
+
+.. code-block:: text
+
+   int visits = 0;
+   for (float n <- 0.0..=1.0; n += 0.25) visits++;
+
+This loop visits 0.0, 0.25, 0.5, 0.75, and 1.0. Changing the bounds to
+``0.0..1.0`` gives four visits. With a stored ``range<float>``, the loop
+uses the endpoints and inclusion flag captured when the range was created.
+
+The endpoints and the right operand of an explicit step must be finite.
+The loop exits when the rounded result of the update falls outside the
+bounds, including when arithmetic on finite operands produces infinity
+or NaN. If the result equals the current counter and would start another
+iteration, the runtime reports ``range counter update made no progress``.
+For example, adding one to 16777216.0 rounds back to 16777216.0 in a
+``float<32>`` counter. See the `floating-point loop examples
+<../../../Tests/Compiler/Driver/float-range-loop.co>`_.
 
 .. _fixed-size-array-iteration:
 

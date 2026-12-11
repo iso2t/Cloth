@@ -19,6 +19,7 @@ namespace backend::detail {
 	[[nodiscard]] LLVMValueRef declareShiftCountOutOfRange (LLVMModuleRef module);
 	[[nodiscard]] LLVMValueRef declareInvalidFloatToInteger (LLVMModuleRef module);
 	[[nodiscard]] LLVMValueRef declareNonFiniteRangeEndpoint (LLVMModuleRef module);
+	[[nodiscard]] LLVMValueRef declareNonFiniteRangeStep (LLVMModuleRef module);
 	[[nodiscard]] LLVMValueRef declareAmbiguousEquality (LLVMModuleRef module);
 	[[nodiscard]] LLVMValueRef declareArrayIndexOutOfBounds (LLVMModuleRef module);
 	[[nodiscard]] LLVMValueRef declareArrayLengthMismatch (LLVMModuleRef module);

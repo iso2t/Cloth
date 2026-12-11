@@ -65,7 +65,8 @@ and a range with ``==`` tests membership in either operand order.
 ``!=`` negates the result. Membership evaluates its operands once, from
 left to right. An early return skips the remaining operands.
 For the order in which a loop visits the values, see `Integer ranges
-<../statements/ControlFlow.rst#integer-ranges>`_.
+<../statements/ControlFlow.rst#integer-ranges>`_ and `Floating-point ranges
+<../statements/ControlFlow.rst#floating-point-ranges>`_.
 To enforce membership on every write to a local, see `Numeric binding
 constraints <../statements/Bindings.rst#numeric-binding-constraints>`_.
 

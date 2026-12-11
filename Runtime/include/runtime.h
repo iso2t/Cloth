@@ -22,6 +22,7 @@ CLOTH_RT_API(_Noreturn void, clothRtNegativeIntegerExponent, negative_integer_ex
 CLOTH_RT_API(_Noreturn void, clothRtShiftCountOutOfRange, shift_count_out_of_range, void);
 CLOTH_RT_API(_Noreturn void, clothRtInvalidFloatToInteger, invalid_float_to_integer, void);
 CLOTH_RT_API(_Noreturn void, clothRtNonFiniteRangeEndpoint, non_finite_range_endpoint, void);
+CLOTH_RT_API(_Noreturn void, clothRtNonFiniteRangeStep, non_finite_range_step, void);
 CLOTH_RT_API(_Noreturn void, clothRtAmbiguousEquality, ambiguous_equality, void);
 CLOTH_RT_API(_Noreturn void, clothRtArrayIndexOutOfBounds, array_index_out_of_bounds, void);
 CLOTH_RT_API(_Noreturn void, clothRtArrayLengthMismatch, array_length_mismatch, void);

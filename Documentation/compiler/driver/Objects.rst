@@ -594,8 +594,8 @@ use ``?:`` to select a fallback range. The `nullable range example
 Loop sources
 ------------
 
-Native ``for`` loops accept integer ranges, fixed-size arrays with
-supported element types, and `growable array locals`_.
+Native ``for`` loops accept integer and floating-point ranges, fixed-size
+arrays with supported element types, and `growable array locals`_.
 A rectangular array yields a writable copy of each row. The `growable
 array example <../../../Tests/Compiler/Driver/Inputs/growable-array-traversal.co>`_
 returns 42 while clearing the source inside the loop. See `array iteration
@@ -606,6 +606,9 @@ Write ``for (int n <- 13..16)`` to iterate a range directly, or bind
 ``for (int n <- numbers)`` for each traversal. The `stored range example
 <../../../Tests/Compiler/Driver/Inputs/stored-integer-range-loop.co>`_
 compiles to an object and returns 42 when linked and run.
+Floating-point loops support 16-, 32-, and 64-bit counters. For fractional
+steps and their rounding behavior, see `floating-point ranges
+<../../language/statements/ControlFlow.rst#floating-point-ranges>`_.
 
 Source checks and native code
 -----------------------------
@@ -650,7 +653,7 @@ C compiler's link command. For the effects of printing and exiting, see
   and newline behavior.
 * Numeric binding constraints, integer division and remainder checks, negative
   integer exponent checks, shift count checks, float-to-integer conversion checks, floating-point
-  range endpoint checks, array bounds checks, range steps that can stall,
+  range endpoint and step checks, array bounds checks, range steps that can stall,
   and ambiguous reference equality use
   `Runtime/src/errors.c <../../../Runtime/src/errors.c>`_.
 * Growable arrays use `Runtime/src/array.c <../../../Runtime/src/array.c>`_

@@ -43,6 +43,10 @@ _Noreturn void clothRtNonFiniteRangeEndpoint (void) {
 	clothRtError("floating range endpoints must be finite");
 }
 
+_Noreturn void clothRtNonFiniteRangeStep (void) {
+	clothRtError("floating range step must be finite");
+}
+
 _Noreturn void clothRtAmbiguousEquality (void) {
 	clothRtError("ambiguous reference equality overload");
 }

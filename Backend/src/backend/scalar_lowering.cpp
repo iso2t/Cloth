@@ -138,6 +138,17 @@ namespace backend::detail {
 		return LLVMBuildZExt(ir_builder, predicate, LLVMInt8TypeInContext(LLVMGetModuleContext(mod_module)), "");
 	}
 
+	LLVMValueRef ScalarLowering::roundFloat (LLVMValueRef value) const {
+		const LLVMTypeRef ty_value = LLVMTypeOf(value);
+		if (tl_layout.sizeBits != 32 || LLVMIsConstant(value) || LLVMGetTypeKind(ty_value) == LLVMHalfTypeKind) return value;
+		// x87 can keep binary32 and binary64 values in extended precision across operations and calls.
+		const LLVMValueRef slot = allocateEntrySlot(ir_builder, ty_value);
+		LLVMBuildStore(ir_builder, value, slot);
+		const LLVMValueRef rounded = LLVMBuildLoad2(ir_builder, ty_value, slot, "");
+		LLVMSetVolatile(rounded, true);
+		return rounded;
+	}
+
 	// The x86 toolchains use different calling conventions for half-conversion libcalls.
 	// Encode/decode IEEE binary16 in the module so calls, locals and casts share one representation.
 	LLVMValueRef ScalarLowering::convertHalf (LLVMValueRef value) const {
@@ -271,16 +282,17 @@ namespace backend::detail {
 		failIf(LLVMBuildICmp(ir_builder, LLVMIntNE, length, integerConstant(LLVMTypeOf(length), expected), ""), declareArrayLengthMismatch);
 	}
 
-	void ScalarLowering::checkFiniteRangeBounds (LLVMValueRef start, LLVMValueRef end, unsigned width) const {
+	LLVMValueRef ScalarLowering::nonFinite (LLVMValueRef value, unsigned width) const {
 		const LLVMTypeRef ty_bits = LLVMIntTypeInContext(LLVMGetModuleContext(mod_module), width);
 		// In each IEEE format, positive infinity has just the exponent bits set.
-		const LLVMValueRef ir_exponentMask = LLVMConstBitCast(LLVMConstReal(LLVMTypeOf(start), std::numeric_limits<double>::infinity()), ty_bits);
-		const auto         nonFinite       = [&] (LLVMValueRef endpoint) {
-			const LLVMValueRef ir_bits = LLVMBuildBitCast(ir_builder, endpoint, ty_bits, "");
-			return LLVMBuildICmp(ir_builder, LLVMIntEQ, LLVMBuildAnd(ir_builder, ir_bits, ir_exponentMask, ""), ir_exponentMask, "");
-		};
-		const LLVMValueRef ir_badStart = nonFinite(start);
-		const LLVMValueRef ir_badEnd   = nonFinite(end);
+		const LLVMValueRef ir_exponentMask = LLVMConstBitCast(LLVMConstReal(LLVMTypeOf(value), std::numeric_limits<double>::infinity()), ty_bits);
+		const LLVMValueRef ir_bits         = LLVMBuildBitCast(ir_builder, value, ty_bits, "");
+		return LLVMBuildICmp(ir_builder, LLVMIntEQ, LLVMBuildAnd(ir_builder, ir_bits, ir_exponentMask, ""), ir_exponentMask, "");
+	}
+
+	void ScalarLowering::checkFiniteRangeBounds (LLVMValueRef start, LLVMValueRef end, unsigned width) const {
+		const LLVMValueRef ir_badStart = nonFinite(start, width);
+		const LLVMValueRef ir_badEnd   = nonFinite(end, width);
 		failIf(LLVMBuildOr(ir_builder, ir_badStart, ir_badEnd, ""), declareNonFiniteRangeEndpoint);
 	}
 
@@ -291,8 +303,20 @@ namespace backend::detail {
 		return LLVMBuildOr(ir_builder, ir_before, LLVMBuildAnd(ir_builder, inclusive, ir_atEnd, ""), "");
 	}
 
-	IntegerRangeStep ScalarLowering::integerRangeStep (cloth::Operator op, LLVMValueRef current, LLVMValueRef amount, const cloth::ResolvedType &type) const {
+	RangeStep ScalarLowering::rangeStep (cloth::Operator op, LLVMValueRef current, LLVMValueRef amount, const cloth::ResolvedType &type) const {
 		const LLVMValueRef ir_true = LLVMConstAllOnes(LLVMInt1TypeInContext(LLVMGetModuleContext(mod_module)));
+		const bool         unitStep = op == cloth::OPlusPlus || op == cloth::OMinusMinus;
+		if (unitStep) {
+			const LLVMTypeRef ty_counter = LLVMTypeOf(current);
+			amount                       = type.floating() ? LLVMConstReal(ty_counter, 1.0) : LLVMConstInt(ty_counter, 1, false);
+		}
+		if (type.floating()) {
+			amount = roundFloat(amount);
+			failIf(nonFinite(amount, type.width), declareNonFiniteRangeStep);
+			if (op == cloth::OAssign) return { .value = amount, .representable = ir_true };
+			if (unitStep) op = op == cloth::OPlusPlus ? cloth::OPlus : cloth::OMinus;
+			return { .value = roundFloat(binary(op, current, amount, type)), .representable = ir_true };
+		}
 		std::string_view   sv_intrinsic;
 		switch (op) {
 			case cloth::OAssign:
@@ -328,7 +352,7 @@ namespace backend::detail {
 		         .representable = LLVMBuildNot(ir_builder, LLVMBuildExtractValue(ir_builder, ir_update, 1, ""), "") };
 	}
 
-	IntegerRangeStep ScalarLowering::wideRangeProduct (LLVMValueRef left, LLVMValueRef right, bool isUnsigned) const {
+	RangeStep ScalarLowering::wideRangeProduct (LLVMValueRef left, LLVMValueRef right, bool isUnsigned) const {
 		// Twice the operand width holds the exact product. Multiply in a loop to avoid unrolling every pair of words.
 		const LLVMTypeRef    ty_counter  = LLVMTypeOf(left);
 		const unsigned       u_words     = (2 * LLVMGetIntTypeWidth(ty_counter) + 31) / 32;

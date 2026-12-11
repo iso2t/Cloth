@@ -76,13 +76,8 @@ namespace backend::detail {
 	}
 
 	LLVMValueRef BuiltinLowering::callMath (const char *name, std::initializer_list<LLVMValueRef> arguments) {
-		const LLVMTypeRef  f64    = LLVMDoubleTypeInContext(LLVMGetModuleContext(mod_module));
-		const LLVMValueRef result = call(name, f64, arguments);
-		if (LLVMPointerSize(LLVMGetModuleDataLayout(mod_module)) != 4) return result;
-		// The 32-bit x86 C ABI can return excess precision in ST(0). Materialize the declared binary64 result.
-		const LLVMValueRef rounded = LLVMBuildLoad2(ir_builder, f64, address(result), "");
-		LLVMSetVolatile(rounded, true);
-		return rounded;
+		const LLVMTypeRef f64 = LLVMDoubleTypeInContext(LLVMGetModuleContext(mod_module));
+		return sl_scalars.roundFloat(call(name, f64, arguments));
 	}
 
 	LLVMValueRef BuiltinLowering::integerZeros (LLVMValueRef value, bool leading) {

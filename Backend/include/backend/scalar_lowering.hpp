@@ -14,7 +14,7 @@ namespace backend::detail {
 	LLVMValueRef scalarConstant (LLVMTypeRef type, const cloth::NumericConstant &value);
 	LLVMValueRef namedConstant (LLVMModuleRef module, LLVMTypeRef type, const cloth::ConstantValue &value);
 
-	struct IntegerRangeStep {
+	struct RangeStep {
 		LLVMValueRef value;
 		LLVMValueRef representable;
 	};
@@ -28,6 +28,7 @@ namespace backend::detail {
 		                                       const cloth::ExpressionInfo &cast) const;
 		LLVMValueRef              predicate (LLVMValueRef integer) const;
 		LLVMValueRef              boolean (LLVMValueRef predicate) const;
+		LLVMValueRef              roundFloat (LLVMValueRef value) const;
 		LLVMValueRef              checkedArrayIndex (LLVMValueRef index, bool isUnsigned, std::uint64_t length) const;
 		LLVMValueRef              checkedArrayIndex (LLVMValueRef index, bool isUnsigned, LLVMValueRef length) const;
 		void                      checkArrayLength (LLVMValueRef length, std::uint64_t expected) const;
@@ -38,7 +39,7 @@ namespace backend::detail {
 
 		void             checkFiniteRangeBounds (LLVMValueRef start, LLVMValueRef end, unsigned width) const;
 		LLVMValueRef     withinRangeEnd (LLVMValueRef value, LLVMValueRef end, LLVMValueRef inclusive, const cloth::ResolvedType &type) const;
-		IntegerRangeStep integerRangeStep (cloth::Operator op, LLVMValueRef current, LLVMValueRef amount, const cloth::ResolvedType &type) const;
+		RangeStep        rangeStep (cloth::Operator op, LLVMValueRef current, LLVMValueRef amount, const cloth::ResolvedType &type) const;
 		void             guardRangeProgress (LLVMValueRef unchanged, LLVMValueRef canContinue) const;
 		void             requireValidIndex (LLVMValueRef valid) const;
 
@@ -47,7 +48,8 @@ namespace backend::detail {
 		void             failIf (LLVMValueRef condition, FailureDeclaration declareFailure) const;
 		LLVMValueRef     checkedBelow (LLVMValueRef value, bool isUnsigned, LLVMValueRef limit, FailureDeclaration failure) const;
 		void             guardDivisor (LLVMValueRef dividend, LLVMValueRef divisor, bool isUnsigned) const;
-		IntegerRangeStep wideRangeProduct (LLVMValueRef left, LLVMValueRef right, bool isUnsigned) const;
+		LLVMValueRef     nonFinite (LLVMValueRef value, unsigned width) const;
+		RangeStep        wideRangeProduct (LLVMValueRef left, LLVMValueRef right, bool isUnsigned) const;
 		LLVMValueRef     rangeDivision (cloth::Operator op, LLVMValueRef dividend, LLVMValueRef divisor, const cloth::ResolvedType &type) const;
 		LLVMValueRef     integerPower (LLVMValueRef base, LLVMValueRef exponent, bool isUnsigned) const;
 		LLVMValueRef     floatToInteger (LLVMValueRef value, LLVMTypeRef target, bool isUnsigned) const;

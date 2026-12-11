@@ -369,11 +369,11 @@ namespace backend::detail {
 		}
 		const cloth::Iteration &it_loop = bf_body.iterations.at(&loop);
 		if (it_loop.kind == cloth::IterationKind::Range) {
-			if (!it_loop.element.integer() || bf_body.localTypes.at(&loop.binding.name) != it_loop.element ||
+			if ((!it_loop.element.integer() && !it_loop.element.floating()) || bf_body.localTypes.at(&loop.binding.name) != it_loop.element ||
 			    !mf_functions.valueTypes.localType(ei_source.types.front()))
-				throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM range iteration requires a built-in integer range",
+				throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM range iteration requires a numeric range with a matching counter type",
 				                           { { .span = loop.source.getSpan(), .text = "unsupported range loop" } });
-			return lowerIntegerRange(loop, lowerRange(e_source, it_loop.element), it_loop.element);
+			return lowerRangeLoop(loop, lowerRange(e_source, it_loop.element), it_loop.element);
 		}
 		const auto &types      = mf_functions.program.structLayouts;
 		const auto  fieldIndex = [&] (const cloth::ResolvedType &owner, const cloth::Symbol *symbol) {
@@ -450,18 +450,22 @@ namespace backend::detail {
 	}
 
 	RangeValue FunctionLowering::lowerRangeBounds (const cloth::BinaryExpression &range, const cloth::ResolvedType &type) {
-		const LLVMValueRef ir_start = lowerAs(*range.left, type);
-		const LLVMValueRef ir_end   = lowerAs(*range.right, type);
-		if (type.floating()) sl_scalars.checkFiniteRangeBounds(ir_start, ir_end, type.width);
+		LLVMValueRef ir_start = lowerAs(*range.left, type);
+		LLVMValueRef ir_end   = lowerAs(*range.right, type);
+		if (type.floating()) {
+			ir_start = sl_scalars.roundFloat(ir_start);
+			ir_end   = sl_scalars.roundFloat(ir_end);
+			sl_scalars.checkFiniteRangeBounds(ir_start, ir_end, type.width);
+		}
 		const LLVMTypeRef ty_flag = LLVMInt1TypeInContext(LLVMGetModuleContext(mf_functions.module));
 		return { .start = ir_start, .end = ir_end, .inclusive = LLVMConstInt(ty_flag, range.op.getOperator() == cloth::ORangeInclusive, false) };
 	}
 
-	void FunctionLowering::lowerIntegerRange (const cloth::ForStatement &loop, RangeValue range, const cloth::ResolvedType &type) {
+	void FunctionLowering::lowerRangeLoop (const cloth::ForStatement &loop, RangeValue range, const cloth::ResolvedType &type) {
 		const cloth::Operator          o_step    = loop.stepper ? loop.stepper->op.getOperator() : cloth::OPlusPlus;
 		const cloth::BinaryExpression *be_update = loop.stepper ? loop.stepper->compound.get() : nullptr;
 		const cloth::Operator          operation = be_update ? be_update->op.getOperator() : o_step;
-		const bool                     bitwise   = cloth::isBitwiseMask(operation) || cloth::isShift(operation);
+		const bool                     bitwise   = type.integer() && (cloth::isBitwiseMask(operation) || cloth::isShift(operation));
 		if (loop.stepper) {
 			bool b_supported = o_step == cloth::OAssign || o_step == cloth::OPlusPlus || o_step == cloth::OMinusMinus;
 			if (be_update) {
@@ -470,8 +474,7 @@ namespace backend::detail {
 				              (!ei_update.fallsThrough || (ei_update.resultKind() == cloth::ResultKind::Single && ei_update.types.front() == type));
 			}
 			if (!b_supported || bf_body.references.at(&loop.stepper->target) != &loop.binding.name)
-				throw cde::ClothDiagnostic(Code::UnsupportedLowering,
-				                           "LLVM integer range steps support assignment, postfix updates and built-in compound assignments",
+				throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM range steps support assignment, postfix updates and built-in compound assignments",
 				                           { { .span = loop.stepper->span, .text = "unsupported range step" } });
 		}
 
@@ -502,12 +505,10 @@ namespace backend::detail {
 			const cloth::Expression   *e_value    = loop.stepper ? loop.stepper->value.get() : nullptr;
 			const ArrayLifetimes::Mark step       = al_arrays.mark();
 			// Bitwise updates produce a width-limited next value. A shift count keeps its own type until checked.
-			const LLVMValueRef ir_amount = bitwise ? lowerBinary(*be_update, ir_current) :
-			                               e_value ? lowerAs(*e_value, type) :
-			                                         LLVMConstInt(LLVMTypeOf(ir_current), 1, false);
+			const LLVMValueRef ir_amount = bitwise ? lowerBinary(*be_update, ir_current) : e_value ? lowerAs(*e_value, type) : nullptr;
 			al_arrays.endStatement(step);
-			if (ir_amount) {
-				auto [ir_next, ir_fits]         = sl_scalars.integerRangeStep(bitwise ? cloth::OAssign : operation, ir_current, ir_amount, type);
+			if (!e_value || ir_amount) {
+				auto [ir_next, ir_fits]         = sl_scalars.rangeStep(bitwise ? cloth::OAssign : operation, ir_current, ir_amount, type);
 				const LLVMValueRef ir_lowerTest = sl_scalars.compare(cloth::OLessEqual, ir_lower, ir_next, type);
 				const LLVMValueRef ir_upperTest = loop.stepper ? sl_scalars.compare(cloth::OLessEqual, ir_next, ir_upper, type) :
 				                                                 sl_scalars.withinRangeEnd(ir_next, ir_upper, range.inclusive, type);
@@ -517,10 +518,11 @@ namespace backend::detail {
 					ir_inRange                   = LLVMBuildAnd(ir_builder, ir_inRange, LLVMBuildOr(ir_builder, range.inclusive, ir_notEnd, ""), "");
 				}
 				const LLVMValueRef ir_repeat = LLVMBuildAnd(ir_builder, ir_fits, ir_inRange, "");
-				if (e_value) {
-					const bool         b_additive   = operation == cloth::OPlus || operation == cloth::OMinus;
-					const LLVMValueRef ir_unchanged = b_additive ? LLVMBuildIsNull(ir_builder, ir_amount, "") :
-					                                               sl_scalars.compare(cloth::OEqual, ir_current, ir_next, type);
+				if (e_value || type.floating()) {
+					// A nonzero float step can round back to the saved counter, even for an implicit increment.
+					const bool         integerDelta = type.integer() && (operation == cloth::OPlus || operation == cloth::OMinus);
+					const LLVMValueRef ir_unchanged = integerDelta ? LLVMBuildIsNull(ir_builder, ir_amount, "") :
+					                                                 sl_scalars.compare(cloth::OEqual, ir_current, ir_next, type);
 					sl_scalars.guardRangeProgress(ir_unchanged, ir_repeat);
 				}
 				LLVMBasicBlockRef bb_backedge = LLVMGetInsertBlock(ir_builder);

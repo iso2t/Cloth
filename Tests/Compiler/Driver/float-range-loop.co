@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --kind executable --src "%s" --target-bits 32 --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --kind executable --src "%s" --target-bits 64 --emit-object "%t.64.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// DEFINE: %{stalled} = Cloth runtime error: range counter update made no progress
+// RUN: %expect_exit --empty-stdout --stderr-line "%{stalled}" 1 "%t.exe" half
+// RUN: %expect_exit --empty-stdout --stderr-line "%{stalled}" 1 "%t.exe" single
+// RUN: %expect_exit --empty-stdout --stderr-line "%{stalled}" 1 "%t.exe" double
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: floating range step must be finite" 1 "%t.exe" step
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: floating range endpoints must be finite" 1 "%t.exe" endpoint
+
+fn<bool> quarters() {
+    int visits = 0;
+    float total = 0.0;
+    for (float n <- 0.0..=1.0; n += 0.25) { total += n; visits++; }
+    if (visits != 5 || total != 2.5) return false;
+
+    float<16> descending = 0.0;
+    for (float<16> n <- 1.0..0.0; n -= 0.25) { descending += n; visits++; }
+    if (visits != 9 || descending != 2.5) return false;
+
+    for (float<64> n <- 16777216.0..=16777216.5; n += 0.25) visits++;
+    return visits == 12;
+}
+
+fn<int> unitSteps(range<float> bounds) {
+    int visits = 0;
+    for (def n <- bounds) {
+        if (visits > 4) return -1;
+        visits++;
+    }
+    return visits;
+}
+
+fn<bool> stepEffects() {
+    int visits = 0;
+    int calls = 0;
+    float end = 1.0;
+    float delta = { calls++; return 0.25; };
+    for (float n <- 0.0..=end; n += if (n == 0.25) { n = 8.0; delta; } else delta) {
+        visits++;
+        end = 0.0;
+        if (n == 0.0) { n = 0.25; continue; }
+        if (n == 1.0) break;
+    }
+    return visits == 4 && calls == 3;
+}
+
+fn<float> add(float left, float right) = left + right;
+fn<float> divide(float x, float y) = x / y;
+
+fn<bool> arithmeticSteps() {
+    int visits = 0;
+    for (float n <- 4.0..=1.0; n /= 2.0) visits++;
+    for (float n <- 5.25..=1.25; n %= 2.0) { visits++; if (n == 1.25) break; }
+    for (float n <- 0.5..2.5; n = n + 1.0) visits++;
+    for (float n <- 0.5..2.5; n += 1) visits++;
+    for (float<16> n <- 32000.0..=64000.0; n *= 4.0) visits++;
+    for (float n <- 0.0..1.0; n += 0.25) { n = 16777216.0; visits++; }
+    for (float n <- 16777216.0..add(16777216.0, 1.0)) return false;
+    return visits == 11;
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0) {
+        int visits = 0;
+        if (args[0] == "half") {
+            for (float<16> n <- 2048.0..2052.0; n += 0.25) { if (visits != 0) return 6; visits++; }
+        } else if (args[0] == "single") {
+            return unitSteps(16777216.0..16777220.0);
+        } else if (args[0] == "double") {
+            for (float<64> n <- -9007199254740992.0..=-9007199254740994.0; n--) { if (visits != 0) return 7; visits++; }
+        } else if (args[0] == "step") {
+            for (float n <- 0.0..1.0; n += divide(1.0, 0.0)) visits++;
+        } else if (args[0] == "endpoint") {
+            for (float n <- 0.0..divide(0.0, 0.0)) return 8;
+        }
+        return 9;
+    }
+
+    if (!quarters()) return 1;
+    if (unitSteps(0.25..2.25) != 2 || unitSteps(0.25..=2.25) != 3) return 2;
+    if (unitSteps(2.0..=0.0) != 0 || unitSteps(-0.0..0.0) != 0 || unitSteps(-0.0..=0.0) != 1) return 3;
+    if (!stepEffects()) return 4;
+    if (!arithmeticSteps()) return 5;
+    return 42;
+}

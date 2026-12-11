@@ -179,7 +179,7 @@ namespace backend::detail {
 		void              lowerFor (const cloth::ForStatement &loop);
 		RangeValue        lowerRange (const cloth::Expression &expression, const cloth::ResolvedType &type);
 		RangeValue        lowerRangeBounds (const cloth::BinaryExpression &range, const cloth::ResolvedType &type);
-		void              lowerIntegerRange (const cloth::ForStatement &loop, RangeValue range, const cloth::ResolvedType &type);
+		void              lowerRangeLoop (const cloth::ForStatement &loop, RangeValue range, const cloth::ResolvedType &type);
 		void              lowerLoopBody (const cloth::LoopStatement &loop, const cloth::LoopBody &body, LoopBlocks blocks);
 		LLVMBasicBlockRef appendBlock (const char *name) const;
 		LLVMBasicBlockRef branchToNewBlock (const char *name) const;

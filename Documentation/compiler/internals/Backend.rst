@@ -513,8 +513,9 @@ operand that reassigns the left array.
 ``FunctionLowering::lowerFor`` takes the counter type from
 ``BodyFacts::iterations``. A range written in the header supplies its
 bounds directly. For a stored range, the loop extracts the bounds once
-on entry. Both paths feed the same counter phi and use its checked
-signedness and the inclusion flag for the end comparison. The
+on entry. Both paths feed the same counter phi. The end test uses the
+inclusion flag, with signed or unsigned comparisons for integers and
+ordered comparisons for floats. The
 `stored range test <../../../Tests/Compiler/Driver/stored-integer-range-loop.test>`_
 exercises repeated traversal and conditional bounds.
 
@@ -527,6 +528,12 @@ that returns from the function contributes no back edge. The
 `assignment driver test <../../../Tests/Compiler/Driver/assignment-integer-range-loop.test>`_
 exercises the side effects, and the `lowering tests
 <../../../Tests/Backend/Unit/control_flow_lowering_test.cpp>`_ check the phi input.
+
+Floating-point loops compare the rounded next counter with the saved
+counter for every step, including the default increment. On 32-bit x86
+a store and reload at the declared width keeps excess x87 precision
+out of the bounds and progress comparisons. The `floating-point loop test
+<../../../Tests/Compiler/Driver/float-range-loop.co>`_ covers all three widths.
 
 For ``IterationKind::Array``, ``lowerFor`` captures the source with
 ``lowerArrayBuffer`` before entering the body. A mutable source needs a

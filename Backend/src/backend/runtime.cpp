@@ -118,6 +118,10 @@ namespace backend::detail {
 		return declareVoidFunction(module, "cloth_rt_non_finite_range_endpoint", {}, /*noReturn=*/true);
 	}
 
+	LLVMValueRef declareNonFiniteRangeStep (LLVMModuleRef module) {
+		return declareVoidFunction(module, "cloth_rt_non_finite_range_step", {}, /*noReturn=*/true);
+	}
+
 	LLVMValueRef declareAmbiguousEquality (LLVMModuleRef module) {
 		return declareVoidFunction(module, "cloth_rt_ambiguous_equality", {}, /*noReturn=*/true);
 	}
