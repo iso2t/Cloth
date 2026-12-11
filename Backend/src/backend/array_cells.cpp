@@ -48,6 +48,38 @@ namespace backend::detail {
 		return value;
 	}
 
+	LLVMValueRef ValueTypes::cellValueLayout (const cloth::ResolvedType &element) {
+		const LLVMTypeRef valueType = localType(element);
+		if (valueType == slotType(element)) return nullptr;
+		if (const auto found = m_cellValueLayouts.find(element); found != m_cellValueLayouts.end()) return found->second;
+		const LLVMContextRef    context      = LLVMGetModuleContext(mod_module);
+		const LLVMTargetDataRef target       = LLVMGetModuleDataLayout(mod_module);
+		const LLVMTypeRef       word         = LLVMIntPtrTypeInContext(context, target);
+		const LLVMTypeRef       ptr          = LLVMPointerTypeInContext(context, 0);
+		LLVMTypeRef             parameters[] = { ptr, ptr };
+		const LLVMTypeRef       signature    = LLVMFunctionType(LLVMVoidTypeInContext(context), parameters, 2, false);
+		const LLVMValueRef      store        = LLVMAddFunction(mod_module, "cloth.store.cell.value", signature);
+		const LLVMValueRef      load         = LLVMAddFunction(mod_module, "cloth.load.cell.value", signature);
+		LLVMSetLinkage(store, LLVMInternalLinkage);
+		LLVMSetLinkage(load, LLVMInternalLinkage);
+		const std::unique_ptr<LLVMOpaqueBuilder, decltype(&LLVMDisposeBuilder)> builder(LLVMCreateBuilderInContext(context), LLVMDisposeBuilder);
+		LLVMPositionBuilderAtEnd(builder.get(), LLVMAppendBasicBlockInContext(context, store, "entry"));
+		initializeCell(builder.get(), element, LLVMGetParam(store, 0), LLVMBuildLoad2(builder.get(), valueType, LLVMGetParam(store, 1), ""));
+		LLVMBuildRetVoid(builder.get());
+		LLVMPositionBuilderAtEnd(builder.get(), LLVMAppendBasicBlockInContext(context, load, "entry"));
+		LLVMBuildStore(builder.get(), loadLocal(builder.get(), element, LLVMGetParam(load, 1)), LLVMGetParam(load, 0));
+		LLVMBuildRetVoid(builder.get());
+		LLVMValueRef       fields[] = { LLVMConstInt(word, LLVMABISizeOfType(target, valueType), false),
+		                                LLVMConstInt(word, LLVMABIAlignmentOfType(target, valueType), false), store, load };
+		const LLVMValueRef table    = LLVMConstStructInContext(context, fields, 4, false);
+		const LLVMValueRef layout   = LLVMAddGlobal(mod_module, LLVMTypeOf(table), "cloth.cell.value.layout");
+		LLVMSetInitializer(layout, table);
+		LLVMSetLinkage(layout, LLVMPrivateLinkage);
+		LLVMSetGlobalConstant(layout, true);
+		m_cellValueLayouts.emplace(element, layout);
+		return layout;
+	}
+
 	LLVMValueRef ValueTypes::cellOperations (const cloth::ResolvedType &element) {
 		if (flatCell(element)) return nullptr;
 		if (const auto found = m_cellOperations.find(element); found != m_cellOperations.end()) return found->second;

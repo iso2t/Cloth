@@ -531,12 +531,12 @@ inserts 42 between ``null`` and zero, then removes and returns it.
 Floats may be 16, 32, or 64 bits wide. Signed and unsigned integers may
 have any supported width, including the target-sized ``isize`` and ``usize``.
 
-One-dimensional growable arrays can also hold structs with fixed-size or
-growable array fields, including nullable fields. Copying the array
-copies those fields recursively. The `struct cell example
+One-dimensional and rectangular growable arrays can also hold structs
+with fixed-size or growable array fields, including nullable fields.
+Copying the array copies those fields recursively. The `struct cell example
 <../../../Tests/Compiler/Driver/Inputs/growable-struct-cells.co>`_
-updates a fixed field in a ``Row[]`` and reads a row obtained from a
-``List<int[]>`` after deleting the list.
+converts a ``Row[][]`` to a fixed-size matrix and updates the original.
+The fixed-size copy retains its field values.
 
 Rectangular locals such as ``int[][]`` and ``int[][2]`` can store rows
 with a common inner shape. Copying a matrix gives the destination its

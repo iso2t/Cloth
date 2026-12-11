@@ -196,8 +196,12 @@ of one row. Each row owns its child buffer. Inner extents in the outer
 descriptor distinguish an established length of zero from an unknown
 length. Clearing the outer array releases its rows and retains those
 extents for later insertions. Copying the array walks the row descriptors
-and allocates independent buffers down to the leaf cells. See the
-`row runtime <../../../Runtime/src/array_rows.c>`_.
+and allocates independent buffers down to the leaf cells. In a fixed-size
+matrix value, a struct carries its fixed array fields inline. Conversion
+to a growable matrix allocates backing for those fields in each cell.
+Conversion back reads the fields into the inline value. Each side uses
+its own cell stride and alignment. See the `row runtime
+<../../../Runtime/src/array_rows.c>`_.
 
 A nullable row slot holds a presence byte followed by its aligned
 descriptor. Only present rows own child buffers or contribute their

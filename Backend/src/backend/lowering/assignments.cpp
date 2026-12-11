@@ -240,7 +240,7 @@ namespace backend::detail {
 			const auto cells = growable::elements(ir_builder, LLVMBuildLoad2(ir_builder, types.localType(type), slot, ""));
 			sl_scalars.checkedArrayIndex(offset, true, cells.length);
 			type = type.element();
-			slot = LLVMBuildGEP2(ir_builder, types.localType(type), cells.data, &offset, 1, "");
+			slot = LLVMBuildGEP2(ir_builder, types.slotType(type), cells.data, &offset, 1, "");
 		}
 		return slot;
 	}
@@ -263,7 +263,7 @@ namespace backend::detail {
 			LLVMValueRef offset    = sl_scalars.checkedArrayIndex(raw, indexType.unsignedInteger(), cells.length);
 			offsets.push_back(offset);
 			type = type.element();
-			slot = LLVMBuildGEP2(ir_builder, types.localType(type), cells.data, &offset, 1, "");
+			slot = LLVMBuildGEP2(ir_builder, types.slotType(type), cells.data, &offset, 1, "");
 		}
 		return slot;
 	}

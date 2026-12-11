@@ -89,8 +89,7 @@ namespace {
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedLocalBindingsAndInitializers) {
-		expectUnsupported("typedef<struct> Cell { pub int[1] payload; }\nfn<int> main() { Cell[][] rows = []; return 7; }", Code::UnsupportedLowering,
-		                  "Cell[][]", 2);
+		expectUnsupported("fn<int> main() { typeinfo[] types = []; return 7; }", Code::UnsupportedLowering, "typeinfo[]");
 		expectUnsupported("fn<int> main() { int unused := helper(if (1 is void) 1 else 0); return 42; }\nfn<int> helper(int ignored) = 7;",
 		                  Code::UnsupportedLowering, "1 is void");
 	}
@@ -132,9 +131,8 @@ namespace {
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedHelperSignatures) {
-		const std::string cell = "typedef<struct> Cell { pub int[1] payload; }\n";
-		expectUnsupported(cell + "fn<int> main() = helper([]);\nfn<int> helper(Cell[][] values) = 7;", Code::UnsupportedFunctionAbi, "helper", 3);
-		expectUnsupported(cell + "fn<int> main() { pair(); return 42; }\nfn<int, Cell[][]> pair() = 1, [];", Code::UnsupportedFunctionAbi, "pair", 3);
+		expectUnsupported("fn<int> main() = helper([]);\nfn<int> helper(typeinfo[] values) = 7;", Code::UnsupportedFunctionAbi, "helper", 2);
+		expectUnsupported("fn<int> main() { pair(); return 42; }\nfn<int, typeinfo[]> pair() = 1, [];", Code::UnsupportedFunctionAbi, "pair", 2);
 	}
 
 	TEST (BackendLowering, RequiresAnEntrySelectedByTheFrontend) {

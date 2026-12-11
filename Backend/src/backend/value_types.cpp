@@ -73,7 +73,7 @@ namespace backend::detail {
 	LLVMTypeRef ValueTypes::localType (const cloth::ResolvedType &type) {
 		if (rectangular_array::supported(type)) {
 			const auto        leaf = rectangular_array::leafType(type);
-			const LLVMTypeRef cell = inlineCell(leaf) ? localType(leaf) : nullptr;
+			const LLVMTypeRef cell = slotType(leaf);
 			if (!cell) return nullptr;
 			const LLVMTargetDataRef    target = LLVMGetModuleDataLayout(mod_module);
 			const cloth::StorageLayout actual{ .size = LLVMABISizeOfType(target, cell), .alignment = LLVMABIAlignmentOfType(target, cell) };

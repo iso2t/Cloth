@@ -68,6 +68,7 @@ namespace backend::detail {
 		LLVMValueRef              bufferDisposer (const cloth::ResolvedType &type, StoragePlace place = StoragePlace::Value);
 		cloth::StorageLayout      cellLayout (const cloth::ResolvedType &element);
 		LLVMValueRef              cellOperations (const cloth::ResolvedType &element);
+		LLVMValueRef              cellValueLayout (const cloth::ResolvedType &element);
 		LLVMValueRef              prepareCell (LLVMBuilderRef builder, const cloth::ResolvedType &element, LLVMValueRef value);
 		LLVMValueRef              takeCell (LLVMBuilderRef builder, const cloth::ResolvedType &element, LLVMValueRef slot);
 		LLVMValueRef insertStructField (LLVMBuilderRef builder, const cloth::ResolvedType &owner, LLVMValueRef aggregate, unsigned index, LLVMValueRef value);
@@ -93,6 +94,7 @@ namespace backend::detail {
 		void         initializeCell (LLVMBuilderRef builder, const cloth::ResolvedType &element, LLVMValueRef slot, LLVMValueRef value);
 		LLVMValueRef cloneBuffers (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef value);
 		std::map<cloth::ResolvedType, LLVMValueRef> m_cellOperations;
+		std::map<cloth::ResolvedType, LLVMValueRef> m_cellValueLayouts;
 		std::map<cloth::ResolvedType, LLVMValueRef> m_rowLayouts;
 		LLVMValueRef replaceBuffers (LLVMBuilderRef builder, const cloth::ResolvedType &type, LLVMValueRef slot, LLVMValueRef value, StoragePlace place);
 		std::map<std::tuple<cloth::ResolvedType, bool, StoragePlace>, LLVMValueRef> m_bufferOperations;

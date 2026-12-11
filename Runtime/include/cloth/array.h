@@ -53,9 +53,22 @@ typedef struct {
 	const uint8_t             *dimensions;
 } ClothRowLayout;
 
+// A fixed array carries its leaf values inline. The callbacks translate one
+// value when its layout differs from an owned cell in a row buffer.
+typedef struct {
+	size_t stride;
+	size_t alignment;
+	void (*store)(void *cell, const void *value);
+	void (*load)(void *value, const void *cell);
+} ClothCellValueLayout;
+
 CLOTH_RT_API(void, clothRtRowsAssignLayout, rows_assign_layout, void *destination, const void *source, const ClothRowLayout *layout);
 CLOTH_RT_API(void, clothRtRowsFromFlatLayout, rows_from_flat_layout, void *destination, const void *source, const void *shape, const ClothRowLayout *layout);
 CLOTH_RT_API(void, clothRtRowsToFlatLayout, rows_to_flat_layout, void *destination, const void *source, const void *shape, const ClothRowLayout *layout);
+CLOTH_RT_API(void, clothRtRowsFromValues, rows_from_values, void *destination, const void *source, const void *shape, const ClothCellValueLayout *values,
+             const ClothRowLayout *layout);
+CLOTH_RT_API(void, clothRtRowsToValues, rows_to_values, void *destination, const void *source, const void *shape, const ClothCellValueLayout *values,
+             const ClothRowLayout *layout);
 CLOTH_RT_API(void, clothRtRowsInsertLayout, rows_insert_layout, void *descriptor, size_t index, const void *row, const ClothRowLayout *layout);
 CLOTH_RT_API(void, clothRtRowsSetLayout, rows_set_layout, void *descriptor, const size_t *indices, size_t depth, const void *row, const ClothRowLayout *layout);
 CLOTH_RT_API(void, clothRtRowsRemoveLayout, rows_remove_layout, void *descriptor, size_t index, void *removed, const ClothRowLayout *layout);

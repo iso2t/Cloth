@@ -151,6 +151,20 @@ namespace backend::detail {
 		const auto                   &info  = facts.at(&index);
 		if (!info.fallsThrough || info.indexed || !isBuiltinOperation(info)) return std::nullopt;
 		const auto &type = facts.at(index.array.get()).types.front();
+		if (access.use == AddressUse::Write) {
+			std::vector<const cloth::IndexExpression *> path;
+			const auto                                 &base = indexRoot(index, path);
+			if (!path.empty() && rows::supported(facts.at(&base).types.front())) {
+				const auto root = writableAggregate(base);
+				if (!root) return std::nullopt;
+				// Even a fixed-length row in a growable matrix has a descriptor. Retain the coordinates across writes.
+				std::vector<LLVMValueRef> offsets;
+				const LLVMValueRef        cell = rowOffsets(*root, path, offsets);
+				if (!cell) return std::nullopt;
+				ReloadSlot reload = [this, root = *root, offsets = std::move(offsets)] { return SlotAddress{ .operand = rowAddress(root, offsets) }; };
+				return ArrayAddress{ .operand = cell, .owner = root->owner, .reload = std::move(reload) };
+			}
+		}
 		if (growable::supported(type) && isStorageBorrow(access.use)) {
 			auto slot = tryArrayAddress(*index.array, { .use = AddressUse::StorageBorrow });
 			if (!slot) return std::nullopt;
@@ -222,24 +236,11 @@ namespace backend::detail {
 		if (ir_self && dynamic_cast<const cloth::NameExpression *>(&source) && isStoredField(info.symbol)) return selfField(*info.symbol);
 		const auto *index = dynamic_cast<const cloth::IndexExpression *>(&source);
 		if (!index || info.indexed) return std::nullopt;
-		// An embedded row can reserve capacity. Capture its indices once, then find the row again after the arguments.
-		std::vector<const cloth::IndexExpression *> path;
-		const auto                                 &base = indexRoot(source, path);
-		std::optional<ArrayAddress>                 cell;
-		if (!path.empty() && rows::supported(bf_body.expressions.at(&base).types.front())) {
-			const auto root = writableAggregate(base);
-			if (!root) return std::nullopt;
-			std::vector<LLVMValueRef> offsets;
-			const auto                slot = rowOffsets(*root, path, offsets);
-			if (!slot) return std::nullopt;
-			cell         = ArrayAddress{ .operand = slot, .owner = root->owner };
-			cell->reload = [this, root = *root, offsets = std::move(offsets)] { return SlotAddress{ .operand = rowAddress(root, offsets) }; };
-		} else
-			cell = tryIndexAddress(*index, { .use = AddressUse::Write });
+		auto cell = tryIndexAddress(*index, { .use = AddressUse::Write });
 		if (!cell) return std::nullopt;
 		const auto &view = info.types.front();
 		if (!view.nullable() && bf_body.expressions.at(index->array.get()).types.front().element().nullable()) {
-			const LLVMTypeRef payload = mf_functions.valueTypes.localType(view);
+			const LLVMTypeRef payload = mf_functions.valueTypes.get(view);
 			projectArrayAddress(*cell, [this, payload] (LLVMValueRef slot) { return nullable::payloadAddress(ir_builder, payload, slot); });
 		}
 		return LoweredValue{

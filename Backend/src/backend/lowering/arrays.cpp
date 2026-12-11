@@ -51,15 +51,23 @@ namespace backend::detail {
 			const auto         open       = rows::openType(source);
 			const LLVMTypeRef  descriptor = types.localType(open);
 			const LLVMValueRef owner      = allocateArrayOwner(open, ArrayLifetimes::Kind::Temporary);
-			rows::call(ir_builder, module, "cloth_rt_rows_from_flat_layout",
-			           { owner, storeInEntrySlot(value), storeInEntrySlot(rows::shape(descriptor, source)) }, layout);
+			const LLVMValueRef flat       = storeInEntrySlot(value);
+			const LLVMValueRef shape      = storeInEntrySlot(rows::shape(descriptor, source));
+			if (const auto values = types.cellValueLayout(rows::leafType(source)))
+				rows::call(ir_builder, module, "cloth_rt_rows_from_values", { owner, flat, shape, values }, layout);
+			else
+				rows::call(ir_builder, module, "cloth_rt_rows_from_flat_layout", { owner, flat, shape }, layout);
 			value = LLVMBuildLoad2(ir_builder, descriptor, owner, "");
 		}
 		if (!rows::supported(destination)) {
-			const LLVMValueRef slot     = allocateEntrySlot(ir_builder, resultType);
-			const LLVMValueRef expected = rows::shape(LLVMTypeOf(value), destination);
-			rows::call(ir_builder, module, "cloth_rt_rows_to_flat_layout", { slot, storeInEntrySlot(value), storeInEntrySlot(expected) }, layout);
-			return LLVMBuildLoad2(ir_builder, resultType, slot, "");
+			const LLVMValueRef flat  = allocateEntrySlot(ir_builder, resultType);
+			const LLVMValueRef grid  = storeInEntrySlot(value);
+			const LLVMValueRef shape = storeInEntrySlot(rows::shape(LLVMTypeOf(value), destination));
+			if (const auto values = types.cellValueLayout(rows::leafType(destination)))
+				rows::call(ir_builder, module, "cloth_rt_rows_to_values", { flat, grid, shape, values }, layout);
+			else
+				rows::call(ir_builder, module, "cloth_rt_rows_to_flat_layout", { flat, grid, shape }, layout);
+			return LLVMBuildLoad2(ir_builder, resultType, flat, "");
 		}
 		if (const auto count = destination.arrayExtent()) sl_scalars.checkArrayLength(LLVMBuildExtractValue(ir_builder, value, 1, ""), *count);
 		auto dimension = destination.element();

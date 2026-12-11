@@ -401,7 +401,7 @@ pub fn<int> main() { Grid grid = {[null, [[], null, []]]}; Grid copy = grid; gri
 			EXPECT_EQ(vt_types.localType(v_types[0]), nullptr);
 			EXPECT_NE(vt_types.localType(v_types[1]), nullptr);
 			EXPECT_NE(vt_types.localType(v_types[2]), nullptr);
-			EXPECT_EQ(vt_types.localType(v_types[3]), nullptr);
+			EXPECT_NE(vt_types.localType(v_types[3]), nullptr);
 		}
 	}
 }

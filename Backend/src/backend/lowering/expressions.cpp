@@ -824,10 +824,10 @@ namespace backend::detail {
 		if (type.array()) {
 			const LLVMTypeRef word    = sl_scalars.type(cloth::ResolvedType(cloth::KUsize));
 			const auto        extent  = type.arrayExtent();
+			const bool        fixed   = extent && !rows::supported(type);
 			value                     = snapshot(type, value);
-			const auto          cells = extent && !rows::supported(type) ?
-			                                growable::Elements{ .data = storeInEntrySlot(value), .length = LLVMConstInt(word, *extent, false) } :
-			                                growable::elements(ir_builder, value);
+			const auto          cells = fixed ? growable::Elements{ .data = storeInEntrySlot(value), .length = LLVMConstInt(word, *extent, false) } :
+			                                    growable::elements(ir_builder, value);
 			cloth::ResolvedType strings(cloth::KString);
 			strings.suffixes.emplace_back(cloth::ArraySuffix{});
 			const LLVMValueRef slot   = allocateArrayOwner(strings, ArrayLifetimes::Kind::Temporary);
@@ -849,10 +849,11 @@ namespace backend::detail {
 			const LLVMValueRef separator = string_value::constant(module, std::string(cloth::toString(cloth::OComma)) + " ");
 			append(LLVMBuildSelect(ir_builder, LLVMBuildIsNull(ir_builder, index, ""), LLVMConstNull(text), separator, ""));
 			const auto         elementType = rows::supported(type) ? rows::openType(type.element()) : type.element();
-			const LLVMTypeRef  element     = mf_functions.valueTypes.localType(elementType);
+			auto              &types       = mf_functions.valueTypes;
+			const LLVMTypeRef  element     = fixed ? types.localType(elementType) : types.slotType(elementType);
 			LLVMValueRef       offset      = index;
 			const LLVMValueRef address     = LLVMBuildGEP2(ir_builder, element, cells.data, &offset, 1, "");
-			append(formatValue(elementType, LLVMBuildLoad2(ir_builder, element, address, ""), format, at));
+			append(formatValue(elementType, types.loadLocal(ir_builder, elementType, address, fixed ? StoragePlace::Value : StoragePlace::Slot), format, at));
 			al_arrays.endScope(scope);
 			LLVMValueRef      next = LLVMBuildAdd(ir_builder, index, LLVMConstInt(word, 1, false), "");
 			LLVMBasicBlockRef end  = LLVMGetInsertBlock(ir_builder);

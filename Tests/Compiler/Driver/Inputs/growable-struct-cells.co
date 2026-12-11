@@ -8,6 +8,7 @@ typedef<struct> Batch { pub Row?[2] fixed, pub Row[] others; }
 typedef<struct> Pair {
     pub int[2] values;
     pub operator ==(Pair other) -> bool = values == other.values;
+    pub operator ::str() -> string = values::str;
 }
 
 fn<int> listRow() {
@@ -66,6 +67,50 @@ fn<bool> nested(Row row) {
     return pair.values == [5, 6];
 }
 
+fn<Row[2][2]> fixedGrid(Row[][] grid) = grid;
+fn<Row[][]> openGrid(Row[2][2] grid) = grid;
+
+fn<bool> rectangular(Row row) {
+    Row[][] grid = [[row, {[3, 4], null}], [{[5, 6], []}, row]];
+    Row[2][2] fixed := fixedGrid(grid);
+    Row[][] saved = openGrid(fixed);
+    grid[1][1] = if (true) { grid.reserve(24); grid[1].reserve(16); grid[0][1]; } else row;
+    grid[0][1].pair[1] = 9;
+    if (grid[1][1].pair != [3, 4] || grid[1][1].cells != null) return false;
+    grid[1] = grid[0];
+    grid.insert(1, grid[1]);
+    Row[] removed := grid.removeAt(1);
+    grid.clear();
+    if (removed[1].pair != [3, 9] || fixed[1][0].pair != [5, 6] || saved[1][1].cells != [42]) return false;
+    saved[1][1].pair[0] = 8;
+    saved[1][1].cells = null;
+    return fixed[1][1].pair == [1, 2] && fixed[1][1].cells == [42];
+}
+
+fn<bool> taggedGrid() {
+    Pair[3]?[2] fixed := [null, [{[1, 2]}, {[3, 4]}], [{[5, 6]}, {[7, 8]}]];
+    Pair[]?[2] grid = fixed;
+    Pair[3]?[2] back := grid;
+    if (back != fixed || fixed != grid || grid != back) return false;
+    if (grid::str != "[null, [[1, 2], [3, 4]], [[5, 6], [7, 8]]]") return false;
+    if (grid[2] == null) return false;
+    grid[2][1].values[0] = 42;
+    if (grid == fixed) return false;
+    Pair[]? removed := grid.removeAt(2);
+    grid.clear();
+    return removed != null && removed[1].values == [42, 8] && back[2] != null && back[2][1].values == [7, 8];
+}
+
+fn<bool> optionalCells() {
+    Pair?[1][2][2] fixed := [[[null, {[3, 4]}], [{[5, 6]}, null]]];
+    Pair?[][][] cube = fixed;
+    Pair?[1][2][2] back := cube;
+    if (cube[0][0][1] == null || cube[0][0][1].values != [3, 4]) return false;
+    cube[0][0][1] = null;
+    cube[0][1][1] = {[7, 8]};
+    return back == fixed && cube != fixed && cube[0][1][1] != null && cube[0][1][1].values == [7, 8];
+}
+
 pub fn<int> main(string[] args) {
     Row row = {[1, 2], [42]};
     Row[] items = [row];
@@ -74,6 +119,9 @@ pub fn<int> main(string[] args) {
         return 6;
     }
     if (!nested(row)) return 4;
+    if (!rectangular(row)) return 7;
+    if (!taggedGrid()) return 8;
+    if (!optionalCells()) return 9;
     Row[] saved := detach(items);
     row.cells = null;
     items.append(items[0]);
