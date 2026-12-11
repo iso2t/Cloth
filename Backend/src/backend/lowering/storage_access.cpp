@@ -173,7 +173,7 @@ namespace backend::detail {
 			                     .owner   = slot->owner };
 		}
 		if (growable::supported(type) && access.use == AddressUse::Write) {
-			const auto root = writableArray(*index.array);
+			const auto root = writableAggregate(*index.array);
 			if (!root) return std::nullopt;
 			const LLVMValueRef coordinate = lowerExpression(*index.index);
 			if (!coordinate) return std::nullopt;
@@ -210,14 +210,37 @@ namespace backend::detail {
 		return array;
 	}
 
-	std::optional<LoweredValue> FunctionLowering::writableArray (const cloth::Expression &array) {
-		if (const auto *local = namedLocal(array); local && local->storage == ValueStorage::MutableSlot) return *local;
-		if (const auto *field = dynamic_cast<const cloth::FieldAccessExpression *>(&array)) {
+	std::optional<LoweredValue> FunctionLowering::writableAggregate (const cloth::Expression &source) {
+		const auto &info = bf_body.expressions.at(&source);
+		if (info.finalField) return std::nullopt;
+		if (const auto *local = namedLocal(source); local && local->storage == ValueStorage::MutableSlot) return *local;
+		if (const auto *field = dynamic_cast<const cloth::FieldAccessExpression *>(&source); field && isStoredField(info.symbol)) {
 			if (auto selected = lowerField(*field, AddressUse::Write)) return std::move(selected->value);
 			return std::nullopt;
 		}
-		const auto &info = bf_body.expressions.at(&array);
-		if (ir_self && dynamic_cast<const cloth::NameExpression *>(&array) && isStoredField(info.symbol)) return selfField(*info.symbol);
+		if (ir_self && dynamic_cast<const cloth::NameExpression *>(&source) && isStoredField(info.symbol)) return selfField(*info.symbol);
+		const auto *index = dynamic_cast<const cloth::IndexExpression *>(&source);
+		if (!index || info.indexed) return std::nullopt;
+		// An embedded row can reserve capacity. Capture its indices once, then find the row again after the arguments.
+		std::vector<const cloth::IndexExpression *> path;
+		const auto                                 &base = indexRoot(source, path);
+		if (!path.empty() && rows::supported(bf_body.expressions.at(&base).types.front())) {
+			if (const auto root = writableAggregate(base)) {
+				std::vector<LLVMValueRef> offsets;
+				if (const auto slot = rowOffsets(*root, path, offsets))
+					return LoweredValue{ .operand = slot,
+					                     .type    = info.types.front(),
+					                     .storage = ValueStorage::MutableSlot,
+					                     .owner   = root->owner,
+					                     .reload  = [this, root = *root, offsets = std::move(offsets)] {
+						                     return SlotAddress{ .operand = rowAddress(root, offsets) };
+						                 } };
+			}
+		} else if (const auto cell = tryIndexAddress(*index, { .use = AddressUse::Write })) {
+			return LoweredValue{
+				.operand = cell->operand, .type = info.types.front(), .storage = ValueStorage::MutableSlot, .owner = cell->owner, .reload = cell->reload
+			};
+		}
 		return std::nullopt;
 	}
 

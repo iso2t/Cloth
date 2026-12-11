@@ -35,7 +35,7 @@ namespace cloth {
 
 	namespace semantic {
 
-		enum class PlaceFact { Presence, CurrentShape, RetainedShape, RepresentedType, ConstrainedValue, PointerTarget, PointerRegion };
+		enum class PlaceFact { Presence, GuardedPresence, CurrentShape, RetainedShape, RepresentedType, ConstrainedValue, PointerTarget, PointerRegion };
 
 		struct StoragePlace {
 			const Token              *root;

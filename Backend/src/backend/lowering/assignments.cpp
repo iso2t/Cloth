@@ -201,7 +201,7 @@ namespace backend::detail {
 		const cloth::ResolvedType &rt_array = ei_array.types.front();
 		if (lowerRectangularWrite(target, op, value, compound)) return;
 		if (growable::supported(rt_array)) {
-			const auto lv_array = writableArray(*target.array);
+			const auto lv_array = writableAggregate(*target.array);
 			if (!lv_array || lv_array->storage != ValueStorage::MutableSlot)
 				throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM lowering requires a writable growable array local",
 				                           { { .span = target.getSpan(), .text = "unsupported array assignment target" } });
@@ -275,7 +275,7 @@ namespace backend::detail {
 		if (path.empty()) return false;
 		const auto &baseType = bf_body.expressions.at(&base).types.front();
 		if (!rows::supported(baseType)) return false;
-		const auto root = writableArray(base);
+		const auto root = writableAggregate(base);
 		if (!root || root->storage != ValueStorage::MutableSlot)
 			throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM lowering requires a writable rectangular array",
 			                           { { .span = target.getSpan(), .text = "unsupported array assignment target" } });

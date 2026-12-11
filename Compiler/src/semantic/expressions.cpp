@@ -1172,6 +1172,7 @@ namespace cloth::semantic {
 			return gp_payload->value;
 		}
 		if (const auto *n = dynamic_cast<const GuardedAccessExpression *>(&node)) {
+			const ProbeFacts     facts(*this);
 			const ExpressionInfo ei_source = scalarInfo(*n->getReceiver());
 			GuardedPayload       gp_present{ .node = *n->payload, .value = ExpressionInfo::never() };
 			if (ei_source.types.size() == 1) {
@@ -1181,15 +1182,20 @@ namespace cloth::semantic {
 					if (tp_place && tp_place->type.nullable()) rt_source = tp_place->type;
 				}
 				if (!rt_source.nullable()) fail(Code::InvalidGuardedReceiver, n->op.getSpan(), "Guarded access requires a nullable receiver");
-				gp_present.value                 = value(ei_source.types.front().nullable() ? rt_source.element() : ei_source.types.front());
+				gp_present.value =
+				    value(ei_source.types.front().nullable() ? rt_source.element() : ei_source.types.front(), nullptr, ei_source.receiverFieldPath);
 				gp_present.value.representedType = ei_source.representedType;
 				gp_present.value.finalField      = ei_source.finalField;
+				if (!ei_source.arrayShapes.empty())
+					gp_present.value.arrayShapes = { refineShape(gp_present.value.types.front(), ei_source.arrayShapes.front()) };
 			}
 			const bool  b_present    = ei_source.fallsThrough && !ei_source.types.front().nullable();
 			BodyChecker bc_present   = *this;
 			bc_present.fs_flow.exits = {};
-			bc_present.assumePresent(*n->getReceiver());
-			if (!ei_source.fallsThrough) bc_present.we_capture = nullptr;
+			if (ei_source.fallsThrough)
+				bc_present.assumePresent(*n->getReceiver(), /*guarded=*/true);
+			else
+				bc_present.we_capture = nullptr;
 			bc_present.gp_payload = &gp_present;
 			ExpressionInfo result = bc_present.expression(*n->continuation, expected, discard);
 			if (result.types.size() > 1) fail(Code::MultipleResultsInScalar, n->continuation->getSpan(), "Guarded access requires at most one result");

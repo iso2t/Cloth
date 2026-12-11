@@ -114,6 +114,21 @@ namespace cloth::semantic {
 		const Symbol                               &context;
 		BodyFacts                                  &bf_facts;
 		ExpressionFacts                            *ef_probeConstants = nullptr;
+
+		// Keep the checked operands available during a trial without publishing facts to the program.
+		struct ProbeFacts {
+			ExpressionFacts   local;
+			ExpressionFacts *&active;
+			ExpressionFacts  *previous;
+
+			explicit ProbeFacts (BodyChecker &body) : active(body.ef_probeConstants), previous(active) {
+				if (!body.record && !active) active = &local;
+			}
+
+			~ProbeFacts () {
+				active = previous;
+			}
+		};
 		const Substitutions                        &m_arguments;
 		DeclarationInfo                            &di_signature;
 		const Symbol                               *owner;
@@ -191,10 +206,10 @@ namespace cloth::semantic {
 		Narrowing                           loopPresence (const LoopStatement &node, bool &canRepeat);
 
 		void        setPresence (const StoragePlace &place, const ResolvedType &declared, const std::optional<ResolvedType> &value);
-		void        assumePresent (const Expression &source);
+		void        assumePresent (const Expression &source, bool guarded = false);
 		static void forgetPresence (Narrowing &facts, const StoragePlace &place);
 
-		[[nodiscard]] std::optional<TypedPlace> locate (const Expression &expression) const;
+		[[nodiscard]] std::optional<TypedPlace> locate (const Expression &expression, bool captured = false) const;
 		[[nodiscard]] ResolvedType              readType (const StoragePlace &place, const ResolvedType &declared) const;
 
 		struct ReceiverProof {

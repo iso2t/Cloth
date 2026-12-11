@@ -251,7 +251,7 @@ namespace backend::detail {
 		void                         checkOwner (ObjectAccess owner) const;
 		LLVMValueRef                 storeInEntrySlot (LLVMValueRef value) const;
 		const LoweredValue          &bindLocal (const cloth::Token &name, const cloth::ResolvedType &type, LLVMValueRef value, bool isMutable);
-		std::optional<LoweredValue>  writableArray (const cloth::Expression &array);
+		std::optional<LoweredValue>  writableAggregate (const cloth::Expression &source);
 		std::optional<SelectedField> lowerField (const cloth::FieldAccessExpression &field, std::optional<AddressUse> addressUse = std::nullopt);
 		LLVMValueRef localSlot (const cloth::ResolvedType &type, LLVMValueRef value, ArrayLifetimes::Kind kind = ArrayLifetimes::Kind::Temporary);
 		LLVMValueRef snapshot (const cloth::ResolvedType &type, LLVMValueRef value);

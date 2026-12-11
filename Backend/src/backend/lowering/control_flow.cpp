@@ -102,9 +102,10 @@ namespace backend::detail {
 		const cloth::ExpressionInfo &ei_receiver = bf_body.expressions.at(&e_receiver);
 		if (!ei_receiver.fallsThrough) return lowerExpression(e_receiver);
 		const auto       &sourceType = ei_receiver.types.front();
-		const auto       &layouts    = mf_functions.program.structLayouts;
-		const auto        layout     = layouts.find(sourceType.nullable() ? sourceType.element() : sourceType);
-		const auto        place      = layout == layouts.end() ? std::nullopt : structPlace(e_receiver);
+		const auto        payload    = sourceType.nullable() ? sourceType.element() : sourceType;
+		const auto        place      = bf_body.writableGuards.contains(access.payload.get()) ? writableAggregate(e_receiver) :
+		                               mf_functions.program.structLayouts.contains(payload)  ? structPlace(e_receiver) :
+		                                                                                       std::nullopt;
 		LLVMValueRef      ir_payload = place ? readValue(*place, sourceType) : lowerExpression(e_receiver);
 		const LLVMTypeRef ty_result  = result ? mf_functions.valueTypes.localType(*result) : nullptr;
 		if (result && !ty_result)
@@ -120,12 +121,8 @@ namespace backend::detail {
 			LLVMPositionBuilderAtEnd(ir_builder, bb_present);
 			ir_payload = nullable::payload(ir_builder, ir_payload);
 		}
-		if (place) {
-			LLVMValueRef address = place->operand;
-			if (sourceType.nullable()) address = nullable::payloadAddress(ir_builder, mf_functions.valueTypes.get(layout->first), address);
-			m_guardedPlaces.emplace(access.payload.get(),
-			                        LoweredValue{ .operand = address, .type = layout->first, .storage = ValueStorage::MutableSlot, .owner = place->owner });
-		}
+		// A mutation needs the original slot, including its owner, shape witness and reloadable coordinates.
+		if (place) m_guardedPlaces.emplace(access.payload.get(), *place);
 		// The checked continuation reads this payload, including when it starts another guard.
 		m_guardedPayloads.emplace(access.payload.get(), ir_payload);
 		const LLVMValueRef ir_present = result ? lowerAs(*access.continuation, *result) : lowerExpression(*access.continuation);

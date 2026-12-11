@@ -436,30 +436,7 @@ namespace backend::detail {
 		if (!growable::ownsBuffer(rt_array))
 			throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM lowering does not support this array mutation",
 			                           { { .span = call.getSpan(), .text = "unsupported array mutation" } });
-		if (operation == cloth::ArrayMutation::Reserve) {
-			std::vector<const cloth::IndexExpression *> path;
-			const auto                                 &base = indexRoot(*call.receiver, path);
-			if (!path.empty() && rows::supported(bf_body.expressions.at(&base).types.front())) {
-				if (const auto root = writableArray(base)) {
-					std::vector<LLVMValueRef> offsets;
-					if (!rowOffsets(*root, path, offsets)) return nullptr;
-					const LLVMValueRef count = lowerAs(*call.suppliedArguments.front().expression, cloth::ResolvedType(cloth::KUsize));
-					if (!count) return nullptr;
-					LLVMValueRef slot   = rowAddress(*root, offsets);
-					const auto  &parent = bf_body.expressions.at(path.front()->array.get()).types.front();
-					if (parent.element().nullable())
-						slot = nullable::payloadAddress(ir_builder, mf_functions.valueTypes.localType(rows::openType(rt_array)), slot);
-					if (rows::supported(rt_array)) {
-						const LLVMValueRef layout = mf_functions.valueTypes.rowLayout(rt_array);
-						rows::call(ir_builder, mf_functions.module, "cloth_rt_rows_reserve_layout", { slot, count }, layout);
-					} else {
-						growable::reserve(ir_builder, mf_functions.module, slot, count, mf_functions.valueTypes.cellLayout(rt_array.element()));
-					}
-					return nullptr;
-				}
-			}
-		}
-		const auto lv_local    = writableArray(*call.receiver);
+		const auto lv_local    = writableAggregate(*call.receiver);
 		const auto payloadSlot = [&] (LLVMValueRef slot) {
 			return lv_local->type.nullable() ? nullable::payloadAddress(ir_builder, mf_functions.valueTypes.localType(rt_array), slot) : slot;
 		};

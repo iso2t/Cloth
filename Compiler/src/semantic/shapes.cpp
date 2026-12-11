@@ -152,7 +152,8 @@ namespace cloth::semantic {
 		const std::size_t   st_arity = b_clear ? 0u : b_insert ? 2u : 1u;
 		checkPositionalArguments(call, call.typeArguments ? &*call.typeArguments : nullptr, st_arity, st_arity);
 		if (rt_array.arrayExtent()) fail(Code::InvalidArrayMutation, call.name.getSpan(), "Changing array storage requires a growable array");
-		if (!b_reserve && dynamic_cast<const IndexExpression *>(call.receiver.get()))
+		const auto *guard = dynamic_cast<const GuardedReceiver *>(call.receiver.get());
+		if (!b_reserve && dynamic_cast<const IndexExpression *>(guard ? guard->source.get() : call.receiver.get()))
 			fail(Code::InvalidArrayMutation, call.receiver->getSpan(), "An embedded row must retain its rectangular shape");
 		checkFieldWrite(receiver, call.receiver->getSpan());
 		if (locate(*call.receiver)) writable(*call.receiver);

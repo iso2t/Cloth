@@ -50,6 +50,8 @@ namespace cloth {
 			if (root != proof.root || dereferences > proof.dereferences || path.size() > proof.path.size() ||
 			    (descendantsOnly && dereferences == proof.dereferences && path.size() == proof.path.size()))
 				return false;
+			// The guard captured a particular cell even when its index was computed.
+			if (proof.fact == PlaceFact::GuardedPresence) return overlappingPaths(path, proof.path);
 			return std::equal(path.begin(), path.end(), proof.path.begin(), [] (const PlaceSegment &write, const PlaceSegment &read) {
 				return write == read || (std::holds_alternative<UnknownIndex>(write) && isIndexSegment(read));
 			});

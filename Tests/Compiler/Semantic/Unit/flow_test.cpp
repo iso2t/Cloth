@@ -575,6 +575,23 @@ typedef<class> Box (pub def<Cell> cell);
 			                            "if (cell != null) cell.set(arg); }"));
 		}
 
+		TEST (SemanticFlow, ChecksTheOriginalStorageOfGuardedArrayMutations) {
+			expectError("fn f(final int[]? a) { a?.append(1); }", Code::ImmutableBinding);
+			expectError("fn f() { int[]? a := []; a?.reserve(8); }", Code::ImmutableBinding);
+			expectError("typedef<class> Box(pub final int[]? a);\nfn f(Box b) { b.a?.clear(); }", Code::ImmutableBinding);
+			expectError("typedef<struct> Bag { pub int[]? a; }\nfn f(final Bag? b) { b?.a?.clear(); }", Code::ImmutableBinding);
+			expectError("fn f(int[]?[] rows) { rows[0]?.clear(); }", Code::InvalidArrayMutation);
+			expectError("fn f(int[]? a) { int n = { a = null; return 1; }; a?.append(n); }", Code::NullablePayloadAccess);
+			expectError("typedef<struct> Bag { pub int[]? a; }\nfn f(Bag? b) { int n = { b = null; return 1; }; b?.a?.append(n); }",
+			            Code::NullablePayloadAccess);
+			const std::string rows = "fn f(int[]?[] a, usize i) { usize n = { a[0] = null; return 8; }; ";
+			expectError(rows + "a[i]?.reserve(n); }", Code::NullablePayloadAccess);
+			EXPECT_NO_THROW(checkSource(rows + "a[1]?.reserve(n); }"));
+			const std::string box = "typedef<class> Box(pub def<int[]?> a);\nfn<Box> get(Box b) = b;\n";
+			expectError(box + "fn f(Box b) { int n = { b.a = null; return 1; }; get(b).a?.append(n); }", Code::NullablePayloadAccess);
+			EXPECT_NO_THROW(checkSource(box + "fn<Box?> find(Box? b) = b; fn<int> pick<T>(T x) = 42; fn f(Box? b) { pick(find(b)?.a?.removeAt(0)); }"));
+		}
+
 		TEST (SemanticFlow, InvalidatesSharedPresenceWhenValueEqualityCanCallUserCode) {
 			const std::string s_box = R"(typedef<class> Box { pub def<string?> name = "live"; }
 typedef<struct> Probe { Box box; pub operator ==(Probe other) { self.box.name = null; return true; } }

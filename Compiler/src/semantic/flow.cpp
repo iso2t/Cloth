@@ -135,7 +135,12 @@ namespace cloth::semantic {
 		mergeExits(fs_flow.exits, exIncoming);
 	}
 
-	std::optional<BodyChecker::TypedPlace> BodyChecker::locate (const Expression &expression) const {
+	std::optional<BodyChecker::TypedPlace> BodyChecker::locate (const Expression &expression, bool captured) const {
+		if (const auto *guard = dynamic_cast<const GuardedReceiver *>(&expression)) {
+			auto source = locate(*guard->source, true);
+			if (source && source->type.nullable()) source->type = source->type.element();
+			return source;
+		}
 		if (isDereference(expression)) {
 			const Expression &address = *static_cast<const UnaryExpression &>(expression).operand;
 			if (const auto *take = dynamic_cast<const UnaryExpression *>(&address); take && take->op.getOperator() == OAmpersand) return locate(*take->operand);
@@ -166,10 +171,16 @@ namespace cloth::semantic {
 			if (ne_name->name.getLexeme() == toString(KSelf)) return tp_receiver;
 			t_field = &ne_name->name;
 		} else if (const auto *fa_field = dynamic_cast<const FieldAccessExpression *>(&expression)) {
-			tp_receiver = locate(*fa_field->receiver);
+			tp_receiver = locate(*fa_field->receiver, captured);
+			if (const auto *facts = record ? &bf_facts.expressions : ef_probeConstants; !tp_receiver && captured && facts) {
+				// A call can return the object that owns this field. This occurrence captures its handle once.
+				const auto field = facts->find(fa_field);
+				if (field != facts->end() && field->second.symbol && field->second.symbol->classFieldIndex && field->second.types.size() == 1)
+					return TypedPlace{ .place = { .root = &fa_field->name, .path = { field->second.symbol } }, .type = field->second.types.front() };
+			}
 			t_field     = &fa_field->name;
 		} else if (ie_index) {
-			tp_receiver = locate(*ie_index->array);
+			tp_receiver = locate(*ie_index->array, captured);
 		}
 		if (!tp_receiver) return std::nullopt;
 		const ResolvedType rt_receiver = readType(tp_receiver->place, tp_receiver->type);
@@ -192,7 +203,10 @@ namespace cloth::semantic {
 		ReceiverProofs v_proofs;
 		// Value receivers borrow storage. Remember each nullable projection needed to find it again after the arguments run.
 		while (receiver) {
-			const std::optional<TypedPlace> tp_part = locate(*receiver);
+			const auto *guard = dynamic_cast<const GuardedReceiver *>(receiver);
+			if (guard) receiver = guard->source.get();
+			auto tp_part = locate(*receiver, guard != nullptr);
+			if (guard && tp_part && !tp_part->place.stable()) tp_part->place.fact = PlaceFact::GuardedPresence;
 			if (tp_part && tp_part->type.nullable() && fs_flow.narrowed.contains(tp_part->place))
 				v_proofs.push_back({ .place = tp_part->place, .span = receiver->getSpan() });
 			if (const auto *fa_field = dynamic_cast<const FieldAccessExpression *>(receiver))
@@ -215,9 +229,15 @@ namespace cloth::semantic {
 		if (declared.nullable() && value && !analyzer.mayBeAbsent(*value)) fs_flow.narrowed.insert_or_assign(place, FlowFact{ .type = declared.element() });
 	}
 
-	void BodyChecker::assumePresent (const Expression &source) {
-		const std::optional<TypedPlace> tp_source = locate(source);
-		if (tp_source && tp_source->place.stable() && tp_source->type.nullable()) fs_flow.narrowed.try_emplace(tp_source->place, tp_source->type.element());
+	void BodyChecker::assumePresent (const Expression &source, bool guarded) {
+		auto tp_source = locate(source, guarded);
+		if (!tp_source || !tp_source->type.nullable()) return;
+		if (!tp_source->place.stable()) {
+			if (!guarded) return;
+			// Protect the saved receiver across arguments without narrowing other reads at a computed index.
+			tp_source->place.fact = PlaceFact::GuardedPresence;
+		}
+		fs_flow.narrowed.try_emplace(tp_source->place, tp_source->type.element());
 	}
 
 	ResolvedType BodyChecker::readType (const StoragePlace &place, const ResolvedType &declared) const {
@@ -375,17 +395,7 @@ namespace cloth::semantic {
 	ExpressionInfo BodyChecker::testOperand (const Expression &node) {
 		if (record || ef_probeConstants) return scalarInfo(node);
 		// Loop and overload trials must see the same constant truth values as the committed body.
-		ExpressionFacts ef_constants;
-
-		struct ResetFacts {
-			ExpressionFacts *&facts;
-
-			~ResetFacts () {
-				facts = nullptr;
-			}
-		} const rf_scope{ ef_probeConstants };
-
-		ef_probeConstants = &ef_constants;
+		const ProbeFacts facts(*this);
 		return scalarInfo(node);
 	}
 

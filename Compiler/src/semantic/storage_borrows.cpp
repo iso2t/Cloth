@@ -172,7 +172,8 @@ namespace cloth::semantic {
 	bool BodyChecker::borrowMayChange (const BorrowWrite &write, const StoragePlace &proof) const {
 		if (write.type.integer() || write.type.floating()) {
 			if (proof.fact != PlaceFact::ConstrainedValue) return false;
-		} else if (proof.fact != PlaceFact::Presence && proof.fact != PlaceFact::PointerTarget && proof.fact != PlaceFact::PointerRegion)
+		} else if (proof.fact != PlaceFact::Presence && proof.fact != PlaceFact::GuardedPresence && proof.fact != PlaceFact::PointerTarget &&
+		           proof.fact != PlaceFact::PointerRegion)
 			return false;
 		if (write.target.aggregateRoot) {
 			const BorrowTarget target = aggregateTarget(proof);

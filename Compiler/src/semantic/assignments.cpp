@@ -234,21 +234,20 @@ namespace cloth::semantic {
 	}
 
 	void BodyChecker::writable (const Expression &target) {
+		if (const auto *guard = dynamic_cast<const GuardedReceiver *>(&target)) {
+			if (record) bf_facts.writableGuards.insert(guard);
+			return writable(*guard->source);
+		}
 		if (isDereference(target)) return;
 		if (const auto *field = dynamic_cast<const FieldAccessExpression *>(&target)) {
-			std::optional<ExpressionInfo> opt_probe;
-			if (!record) {
-				BodyChecker bc_probe = makeProbe(ef_probeConstants);
-				opt_probe            = bc_probe.field(*field);
-			}
-			const ExpressionInfo &selected = record ? bf_facts.expressions.at(field) : *opt_probe;
-			if (selected.symbol && selected.symbol->kind == SymbolKind::Constant)
-				fail(Code::ImmutableBinding, field->name.getSpan(), "Cannot assign to a constant", &selected.symbol->name);
-			if (!selected.symbol || selected.symbol->kind != SymbolKind::Field ||
-			    std::holds_alternative<const EnumFieldDeclaration *>(selected.symbol->declaration)) {
+			const auto   *facts  = record ? &bf_facts.expressions : ef_probeConstants;
+			const Symbol *symbol = facts && facts->contains(field) ? facts->at(field).symbol : makeProbe(ef_probeConstants).field(*field).symbol;
+			if (symbol && symbol->kind == SymbolKind::Constant)
+				fail(Code::ImmutableBinding, field->name.getSpan(), "Cannot assign to a constant", &symbol->name);
+			if (!symbol || symbol->kind != SymbolKind::Field || std::holds_alternative<const EnumFieldDeclaration *>(symbol->declaration)) {
 				fail(Code::InvalidFieldTarget, field->name.getSpan(), "Enum cases and payload fields are read-only");
 			}
-			if (!std::holds_alternative<const StructFieldDeclaration *>(selected.symbol->declaration)) {
+			if (!std::holds_alternative<const StructFieldDeclaration *>(symbol->declaration)) {
 				return;
 			}
 			writable(*field->receiver);

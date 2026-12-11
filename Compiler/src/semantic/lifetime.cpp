@@ -280,12 +280,12 @@ namespace cloth::semantic {
 			                                                               nullptr;
 			const bool         b_method     = info.symbol && info.symbol->kind == SymbolKind::Method;
 			const StorageOwner arrayOwner   = info.arrayMutation && e_receiver ? storageOwner(*e_receiver) : StorageOwner{};
-			if (arrayOwner.receiver) m_observed.try_emplace(arrayOwner.receiver);
+			const bool         observeOwner = arrayOwner.receiver && m_observed.try_emplace(arrayOwner.receiver).second;
 			const Handle h_receiver  = e_receiver ? scalar(*e_receiver, path) : b_method ? path.bindings[&lb_job.context->name] : Handle{};
 			const Handle storedOwner = arrayOwner.receiver ? m_observed.at(arrayOwner.receiver) :
 			                           arrayOwner.implicit ? path.bindings[&lb_job.context->name] :
 			                                                 Handle{};
-			if (arrayOwner.receiver) m_observed.erase(arrayOwner.receiver);
+			if (observeOwner) m_observed.erase(arrayOwner.receiver);
 			const bool      b_self      = !e_receiver || bf_facts.isDirectReceiver(*e_receiver);
 			const TokenSpan ts_receiver = e_receiver ? e_receiver->getSpan() : node.name.getSpan();
 			if (path.reachable && !sc_state && b_method) access(h_receiver, path, ts_receiver, b_self, checks.beforeArguments);
@@ -442,6 +442,9 @@ namespace cloth::semantic {
 
 		Values LifetimeChecker::guardedAccess (const GuardedAccessExpression &node, Path &path) {
 			Values v_result;
+			// A guarded mutation can use the field owner after its receiver has already been evaluated.
+			const StorageOwner owner        = bf_facts.writableGuards.contains(node.payload.get()) ? storageOwner(*node.getReceiver()) : StorageOwner{};
+			const bool         observeOwner = owner.receiver && m_observed.try_emplace(owner.receiver).second;
 			Handle h_value = scalar(*node.getReceiver(), path);
 			if (path.reachable && h_value.presence != Presence::Absent) {
 				OptionalPath after;
@@ -460,6 +463,7 @@ namespace cloth::semantic {
 				}
 			} else
 				v_result = { h_value };
+			if (observeOwner) m_observed.erase(owner.receiver);
 			return v_result;
 		}
 
@@ -681,6 +685,7 @@ namespace cloth::semantic {
 		}
 
 		LifetimeChecker::StorageOwner LifetimeChecker::storageOwner (const Expression &target) const {
+			if (const auto *guard = dynamic_cast<const GuardedReceiver *>(&target)) return storageOwner(*guard->source);
 			const auto    it_target    = bf_facts.expressions.find(&target);
 			const Symbol *sym_field    = it_target == bf_facts.expressions.end() ? nullptr : it_target->second.symbol;
 			const bool    b_classField = sym_field && sym_field->kind == SymbolKind::Field && asClass(a_analyzer.declarations.at(sym_field).owner);

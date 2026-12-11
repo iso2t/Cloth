@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: %if target-32 %{ %cloth --kind executable --src "%S/Inputs/guarded-array-mutations.co" --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %cloth --kind executable --src "%S/Inputs/guarded-array-mutations.co" --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %cloth --kind executable --src "%S/Inputs/guarded-array-mutations.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array length does not match fixed extent" 1 "%t.exe" shape

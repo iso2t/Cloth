@@ -38,6 +38,7 @@ namespace cloth {
 	struct ClassParentClause;
 	struct FunctionBlockExpression;
 	struct GenericInstance;
+	struct GuardedReceiver;
 	struct ForStatement;
 	struct LoopTarget;
 	struct LoopJumpStatement;
@@ -449,6 +450,8 @@ namespace cloth {
 		std::unordered_map<const Token *, const Token *> heapOwners;
 		// A named value borrowed by reference needs one stable slot even when the binding is immutable.
 		std::set<const Token *> referencedLocals;
+		// A write through this guard needs the captured storage as well as the value tested for presence.
+		std::set<const GuardedReceiver *> writableGuards;
 		// Another spelling can change the presence, object identity, or pointer target held in these slots.
 		std::set<const Token *>                              aliasedAddressSlots;
 		std::unordered_map<const Token *, BindingConstraint> bindingConstraints;
