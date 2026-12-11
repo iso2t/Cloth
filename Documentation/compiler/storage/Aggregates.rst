@@ -53,6 +53,12 @@ one-byte presence flag at offset zero, followed by padding as needed
 for the payload's normal alignment. In a nullable enum, the presence
 byte distinguishes an absent value from the first case, whose tag is zero.
 
+When a payload field uses a growable array literal, its table holds
+initializers indexed by case tag. Each read calls the selected initializer
+and takes ownership of the returned value, including array buffers nested
+in struct fields. Cases that share a default reuse its initializer. See
+the `enum payload lowering <../../../Backend/src/backend/enum_payloads.cpp>`_.
+
 .. list-table::
    :header-rows: 1
 

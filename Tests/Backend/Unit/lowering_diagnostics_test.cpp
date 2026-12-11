@@ -109,11 +109,8 @@ namespace {
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedEnumPayloadFieldTypes) {
-		const std::string source = "typedef<enum> Mode(pub int[] row = [1, 2]) { pub On; }\n";
-		expectUnsupported(source + "fn<int> main() { Mode mode = Mode.On; mode.row; return 42; }", Code::UnsupportedLowering, "mode.row", 2);
-		expectUnsupported("typedef<struct> Row { pub int[]? cells; }\ntypedef<enum> Mode(pub Row row = {[1, 2]}) { pub On; }\n"
-		                  "fn<int> main() { Mode mode = Mode.On; mode.row; return 42; }",
-		                  Code::UnsupportedLowering, "[1, 2]", 2);
+		const std::string source = "typedef<enum> Mode(pub typeinfo[] types = []) { pub On; }\n";
+		expectUnsupported(source + "fn<int> main() { Mode mode = Mode.On; mode.types; return 42; }", Code::UnsupportedLowering, "mode.types", 2);
 	}
 
 	TEST (BackendLowering, RejectsClassFieldsWhoseCombinedSizeExceedsTheTarget) {

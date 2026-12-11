@@ -406,6 +406,10 @@ namespace backend::detail {
 	}
 
 	void FunctionLowering::lowerFunction (const FunctionBodyToEmit &body) {
+		if (body.enumInitializer) {
+			rv_returns = { &di_function.requireValueType(), 1 };
+			return lowerReturn(body.enumInitializer);
+		}
 		const LLVMValueRef function = body.function;
 		const unsigned     offset   = hasObjectReceiver(*body.symbol, body.defaultParameter.has_value()) ? 1u : 0u;
 		if (offset) {

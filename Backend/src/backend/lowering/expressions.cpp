@@ -166,13 +166,13 @@ namespace backend::detail {
 		return nullable::pack(ir_builder, ir_payload, ir_presence);
 	}
 
-	LLVMValueRef FunctionLowering::readEnumField (const cloth::Symbol &field, LLVMValueRef tag, const cloth::ResolvedType &view,
-	                                              const cloth::TokenSpan &use) const {
+	LLVMValueRef FunctionLowering::readEnumField (const cloth::Symbol &field, LLVMValueRef tag, const cloth::ResolvedType &view, const cloth::TokenSpan &use) {
 		const auto &type = mf_functions.program.declarations.at(&field).value;
 		if (!type)
 			throw cde::ClothDiagnostic(Code::UnsupportedLowering, "Enum payload field has no checked value type",
 			                           { { .span = use, .text = field.name.getLexeme() } });
-		const LLVMValueRef value = mf_functions.enumPayloads.read(ir_builder, field, tag, use);
+		const auto         payload = mf_functions.enumPayloads.read(ir_builder, field, tag, use);
+		const LLVMValueRef value   = payload.owned ? adoptResults(payload.value, { &*type, 1 }) : payload.value;
 		return readValue({ .operand = value, .type = *type, .storage = ValueStorage::Direct }, view);
 	}
 

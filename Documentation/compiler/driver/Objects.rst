@@ -430,9 +430,12 @@ both fixed-size and growable array fields. Copying a struct with an
 ``int[2]`` field and an ``int[]?`` field copies both sets of elements and
 preserves the nullable field's presence. See the `mixed array field example
 <../../../Tests/Compiler/Driver/Inputs/mixed-array-fields.co>`_. Native enum
-payloads can use scalar and string literals, fixed-size array literals,
-and structs built from them.
-A nullable enum field can default to ``null``.
+payloads can use scalar and string literals, fixed-size and growable
+array literals, and structs built from them. A nullable payload field can
+default to ``null``. With ``int[] numbers = [7, 42]`` as a case default,
+changing a local copy leaves the next read of ``numbers`` equal to
+``[7, 42]``. See the `growable enum payload example
+<../../../Tests/Compiler/Driver/Inputs/enum-growable-payload.co>`_.
 For field assignment and copying, see `Structs
 <../../language/types/Declarations.rst#structs>`_. For byte sizes and
 field offsets, see `Aggregate storage layout <../storage/Aggregates.rst>`_.

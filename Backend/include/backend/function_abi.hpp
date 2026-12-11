@@ -40,6 +40,7 @@ namespace backend::detail {
 		std::optional<std::size_t>    defaultParameter;
 		const cloth::ResolvedType    *host          = nullptr;
 		bool                          heapArguments = false;
+		const cloth::Expression      *enumInitializer = nullptr;
 	};
 
 	struct StorageBorrowLayout {
@@ -59,7 +60,7 @@ namespace backend::detail {
 		LLVMModuleRef                   module;
 		const StorageBorrowLayout       borrows{ program, module };
 		ValueTypes                      valueTypes{ module, program };
-		EnumPayloads                    enumPayloads{ module, program, valueTypes };
+		EnumPayloads                    enumPayloads{ *this };
 		ClassObjects                    objects{ module, program, valueTypes };
 		NativeDispatch                  dispatch{ module, program };
 		std::vector<FunctionBodyToEmit> pending = {};

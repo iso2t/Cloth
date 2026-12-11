@@ -2,24 +2,40 @@
 
 #pragma once
 
-#include <backend/value_types.hpp>
-
 #include <unordered_map>
 
+#include <llvm-c/Types.h>
+
+namespace cloth {
+	struct Expression;
+	struct ResolvedType;
+	struct Symbol;
+	struct TokenSpan;
+}
+
 namespace backend::detail {
+	struct ModuleFunctions;
 
 	class EnumPayloads {
 	public:
-		EnumPayloads (LLVMModuleRef module, const cloth::CheckedProgram &program, ValueTypes &types);
-		LLVMValueRef read (LLVMBuilderRef builder, const cloth::Symbol &field, LLVMValueRef tag, const cloth::TokenSpan &use);
+		struct Read {
+			LLVMValueRef value;
+			bool         owned;
+		};
+
+		explicit EnumPayloads (ModuleFunctions &functions);
+		Read read (LLVMBuilderRef builder, const cloth::Symbol &field, LLVMValueRef tag, const cloth::TokenSpan &use);
 
 	private:
-		LLVMValueRef table (const cloth::Symbol &field, const cloth::TokenSpan &use);
+		struct Table {
+			LLVMValueRef data;
+			LLVMTypeRef  initializerType;
+		};
+
+		Table        table (const cloth::Symbol &field, const cloth::TokenSpan &use);
 		LLVMValueRef constant (const cloth::Expression &value, const cloth::ResolvedType &destination);
 
-		LLVMModuleRef                                           mod_module;
-		const cloth::CheckedProgram                            &cp_program;
-		ValueTypes                                             &vt_types;
-		std::unordered_map<const cloth::Symbol *, LLVMValueRef> m_tables;
+		ModuleFunctions                                 &mf_functions;
+		std::unordered_map<const cloth::Symbol *, Table> m_tables;
 	};
 }
