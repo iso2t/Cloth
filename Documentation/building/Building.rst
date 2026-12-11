@@ -58,8 +58,8 @@ With the compiler built, `write and run your first Cloth program
 <../getting-started/FirstProgram.rst>`_.
 
 The `Stdlib guide <../../Stdlib/README.rst#validate-the-library-sources>`_
-also gives the command for checking every shipped module at both target
-widths. The `testing guide <../contributing/Testing.rst>`_ lists the
+also gives the command for checking every shipped module at each supported
+target width. The `testing guide <../contributing/Testing.rst>`_ lists the
 tools required by the test suite.
 
 Use angle brackets for project headers, such as

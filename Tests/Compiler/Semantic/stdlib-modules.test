@@ -1,3 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-# RUN: %python "%/S/Inputs/stdlib_modules.py" %cloth "%/S/../../../Stdlib/StandardLibrary/src" "%t"
+# DEFINE: %{check} = %python "%/S/Inputs/stdlib_modules.py" %cloth %stdlib "%t"
+# RUN: %if target-32 %{ %{check} 32 %}
+# RUN: %if target-64 %{ %{check} 64 %}

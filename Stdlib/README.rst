@@ -147,7 +147,7 @@ in place of ``make`` on Windows with MinGW.
 
 The first command checks the `library entry <StandardLibrary/src/Library.co>`_
 and all its component imports. The second checks the entry and imports every
-other shipped module from a separate consumer at both 32 and 64 bits. The
+other shipped module from a separate consumer at each supported target width. The
 third links and runs consumers of the collection, math, text, path, and
 file modules. See the `full-library fixture
 <../Tests/Compiler/Semantic/stdlib-modules.test>`_ and the

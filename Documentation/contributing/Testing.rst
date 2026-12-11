@@ -58,6 +58,9 @@ Use ``%llvm_as``, ``%llc``, ``%llvm_mc``, ``%llvm_readobj``, and ``%cc``
 in lit directives. The LLVM tools come from the configured LLVM installation.
 Add ``%runtime`` to the link command for programs that call Cloth runtime helpers.
 
+On x86-64 Ubuntu, install ``libc6-dev-i386`` so Clang can compile the C
+headers used by ``std::time`` during the 32-bit standard library check.
+
 The first native test build uses Python to fetch GoogleTest 1.18.0,
 verifies its SHA-256 digest, and caches the source under
 ``BUILD_DIR/Tests/deps/``. For an offline build, set ``GTEST_ARCHIVE`` to
