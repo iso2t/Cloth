@@ -53,6 +53,7 @@ namespace backend::detail {
 		LLVMValueRef     rangeDivision (cloth::Operator op, LLVMValueRef dividend, LLVMValueRef divisor, const cloth::ResolvedType &type) const;
 		LLVMValueRef     integerPower (LLVMValueRef base, LLVMValueRef exponent, bool isUnsigned) const;
 		LLVMValueRef     floatToInteger (LLVMValueRef value, LLVMTypeRef target, bool isUnsigned) const;
+		LLVMValueRef     basicFloat (LLVMOpcode opcode, const char *operation, LLVMValueRef left, LLVMValueRef right) const;
 		LLVMValueRef     convertHalf (LLVMValueRef value) const;
 		LLVMValueRef     extendHalf (LLVMValueRef value) const;
 		LLVMValueRef     roundHalf (LLVMValueRef value) const;

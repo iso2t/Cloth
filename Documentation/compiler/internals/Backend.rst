@@ -532,10 +532,19 @@ exercises the side effects, and the `lowering tests
 <../../../Tests/Backend/Unit/control_flow_lowering_test.cpp>`_ check the phi input.
 
 Floating-point loops compare the rounded next counter with the saved
-counter for every step, including the default increment. On 32-bit x86
-a store and reload at the declared width keeps excess x87 precision
-out of the bounds and progress comparisons. The `floating-point loop test
-<../../../Tests/Compiler/Driver/float-range-loop.co>`_ covers all three widths.
+counter for every step, including the default increment. On 32-bit x86,
+scalar arithmetic stores and reloads its result at the computation width
+so the next operation sees the rounded value. Half arithmetic uses a
+single-precision intermediate before conversion to half. If an x87 sum,
+difference, product, or quotient lands halfway between two binary64
+values, lowering rechecks the operation toward the other neighbor and
+restores the caller's rounding mode before narrowing. This distinguishes
+an exact tie from a value that first rounded to the midpoint in x87.
+See the `arithmetic rounding test
+<../../../Tests/Compiler/Driver/float-arithmetic-rounding.co>`_. The loop
+also rounds its bounds and step amount before comparing them. The
+`floating-point loop test <../../../Tests/Compiler/Driver/float-range-loop.co>`_
+covers all three widths.
 
 For ``IterationKind::Array``, ``lowerFor`` captures the source with
 ``lowerArrayBuffer`` before entering the body. A mutable source needs a

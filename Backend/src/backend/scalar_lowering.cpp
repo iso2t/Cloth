@@ -16,6 +16,7 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -79,6 +80,72 @@ namespace backend::detail {
 		LLVMValueRef intrinsic (LLVMModuleRef module, std::string_view name, LLVMTypeRef *types, unsigned count) {
 			return LLVMGetIntrinsicDeclaration(module, LLVMLookupIntrinsicID(name.data(), name.size()), types, count);
 		}
+
+		bool usesX87 (LLVMModuleRef module) {
+			const std::string_view triple = LLVMGetTarget(module);
+			const auto             arch   = triple.substr(0, triple.find('-'));
+			return arch == "i386" || arch == "i486" || arch == "i586" || arch == "i686";
+		}
+
+		// A midpoint has its least significant set bit at half a binary64 ulp, even for subnormals.
+		LLVMValueRef binary64Midpoint (LLVMModuleRef module, LLVMBuilderRef builder, LLVMValueRef wide) {
+			const auto context = LLVMGetModuleContext(module);
+			const auto i16 = LLVMInt16TypeInContext(context), i80 = LLVMIntTypeInContext(context, 80);
+			auto       i64      = LLVMInt64TypeInContext(context);
+			const auto bits     = LLVMBuildBitCast(builder, wide, i80, "");
+			const auto signExp  = LLVMBuildTrunc(builder, LLVMBuildLShr(builder, bits, integerConstant(i80, 64), ""), i16, "");
+			const auto exponent = LLVMBuildAnd(builder, signExp, integerConstant(i16, 0x7fff), "");
+			// x87 has an explicit 64-bit significand and an exponent bias of 16383.
+			const auto   minNormal     = integerConstant(i16, 16383 - 1022);
+			const auto   lost          = LLVMBuildSub(builder, minNormal, exponent, "");
+			const auto   subnormalBits = LLVMBuildSelect(builder, LLVMBuildICmp(builder, LLVMIntULT, exponent, minNormal, ""), lost, LLVMConstNull(i16), "");
+			const auto   halfBit       = LLVMBuildAdd(builder, integerConstant(i16, 64 - 53 - 1), subnormalBits, "");
+			const auto   cttz          = intrinsic(module, "llvm.cttz", &i64, 1);
+			LLVMValueRef args[]        = { LLVMBuildTrunc(builder, bits, i64, ""), LLVMConstNull(LLVMInt1TypeInContext(context)) };
+			const auto   zeros         = LLVMBuildCall2(builder, LLVMGlobalGetValueType(cttz), cttz, args, 2, "");
+			const auto   midpoint      = LLVMBuildICmp(builder, LLVMIntEQ, LLVMBuildTrunc(builder, zeros, i16, ""), halfBit, "");
+			return LLVMBuildAnd(builder, midpoint, LLVMBuildICmp(builder, LLVMIntULE, exponent, integerConstant(i16, 16383 + 1023), ""), "");
+		}
+
+		void buildX87Arithmetic (LLVMModuleRef module, LLVMValueRef function, LLVMOpcode opcode, const char *operation) {
+			const auto context = LLVMGetModuleContext(module);
+			const auto body    = std::unique_ptr<LLVMOpaqueBuilder, decltype(&LLVMDisposeBuilder)>(LLVMCreateBuilderInContext(context), LLVMDisposeBuilder);
+			const auto builder = body.get();
+			const auto entry   = LLVMAppendBasicBlockInContext(context, function, "entry");
+			const auto tie     = LLVMAppendBasicBlockInContext(context, function, "midpoint");
+			const auto done    = LLVMAppendBasicBlockInContext(context, function, "rounded");
+			LLVMPositionBuilderAtEnd(builder, entry);
+			const auto extended = LLVMX86FP80TypeInContext(context), target = LLVMDoubleTypeInContext(context);
+			const auto left    = LLVMBuildFPExt(builder, LLVMGetParam(function, 0), extended, "");
+			const auto right   = LLVMBuildFPExt(builder, LLVMGetParam(function, 1), extended, "");
+			const auto wide    = LLVMBuildBinOp(builder, opcode, left, right, "");
+			const auto rounded = LLVMBuildFPTrunc(builder, wide, target, "");
+			LLVMBuildCondBr(builder, binary64Midpoint(module, builder, wide), tie, done);
+			LLVMPositionBuilderAtEnd(builder, done);
+			LLVMBuildRet(builder, rounded);
+
+			// Re-evaluate toward the other binary64 neighbor. The result moves off the
+			// midpoint only when the exact answer is on that side. Restore the caller's
+			// rounding mode before narrowing, so an exact tie still rounds to even.
+			LLVMPositionBuilderAtEnd(builder, tie);
+			const auto call = [&] (std::string_view name, std::vector<LLVMTypeRef> types, std::vector<LLVMValueRef> args) {
+				const auto fn = intrinsic(module, name, types.data(), static_cast<unsigned>(types.size()));
+				return LLVMBuildCall2(builder, LLVMGlobalGetValueType(fn), fn, args.data(), static_cast<unsigned>(args.size()), "");
+			};
+			const auto metadata = [&] (std::string_view text) {
+				return LLVMMetadataAsValue(context, LLVMMDStringInContext2(context, text.data(), text.size()));
+			};
+			const auto up   = LLVMBuildFCmp(builder, LLVMRealOLT, LLVMBuildFPExt(builder, rounded, extended, ""), wide, "");
+			const auto mode = LLVMInt32TypeInContext(context);
+			// LLVM uses the FLT_ROUNDS encodings for upward (2) and downward (3).
+			const auto direction = LLVMBuildSelect(builder, up, integerConstant(mode, 2), integerConstant(mode, 3), "");
+			const auto saved     = call("llvm.get.rounding", {}, {});
+			call("llvm.set.rounding", {}, { direction });
+			const auto dynamic = metadata("round.dynamic"), strict = metadata("fpexcept.strict");
+			const auto directed = call(std::string("llvm.experimental.constrained.") + operation, { extended }, { left, right, dynamic, strict });
+			call("llvm.set.rounding", {}, { saved });
+			LLVMBuildRet(builder, call("llvm.experimental.constrained.fptrunc", { target, extended }, { directed, dynamic, strict }));
+		}
 	}
 
 	LLVMTypeRef scalarType (LLVMContextRef context, cloth::TargetLayout layout, const cloth::ResolvedType &type) {
@@ -140,13 +207,32 @@ namespace backend::detail {
 
 	LLVMValueRef ScalarLowering::roundFloat (LLVMValueRef value) const {
 		const LLVMTypeRef ty_value = LLVMTypeOf(value);
-		if (tl_layout.sizeBits != 32 || LLVMIsConstant(value) || LLVMGetTypeKind(ty_value) == LLVMHalfTypeKind) return value;
+		if (tl_layout.sizeBits != 32 || LLVMIsConstant(value) || LLVMGetTypeKind(ty_value) == LLVMHalfTypeKind || !usesX87(mod_module)) return value;
 		// x87 can keep binary32 and binary64 values in extended precision across operations and calls.
 		const LLVMValueRef slot = allocateEntrySlot(ir_builder, ty_value);
 		LLVMBuildStore(ir_builder, value, slot);
 		const LLVMValueRef rounded = LLVMBuildLoad2(ir_builder, ty_value, slot, "");
 		LLVMSetVolatile(rounded, true);
 		return rounded;
+	}
+
+	LLVMValueRef ScalarLowering::basicFloat (LLVMOpcode opcode, const char *operation, LLVMValueRef left, LLVMValueRef right) const {
+		const auto compute = LLVMTypeOf(left);
+		if (tl_layout.sizeBits != 32 || LLVMGetTypeKind(compute) != LLVMDoubleTypeKind || (LLVMIsConstant(left) && LLVMIsConstant(right)) ||
+		    !usesX87(mod_module))
+			return LLVMBuildBinOp(ir_builder, opcode, left, right, "");
+		const auto name = std::string("cloth.fp64.") + operation;
+		auto       fn   = LLVMGetNamedFunction(mod_module, name.c_str());
+		if (!fn) {
+			LLVMTypeRef params[] = { compute, compute };
+			fn                   = LLVMAddFunction(mod_module, name.c_str(), LLVMFunctionType(compute, params, 2, false));
+			LLVMSetLinkage(fn, LLVMInternalLinkage);
+			const auto strict = LLVMGetEnumAttributeKindForName("strictfp", 8);
+			LLVMAddAttributeAtIndex(fn, LLVMAttributeFunctionIndex, LLVMCreateEnumAttribute(LLVMGetModuleContext(mod_module), strict, 0));
+			buildX87Arithmetic(mod_module, fn, opcode, operation);
+		}
+		LLVMValueRef args[] = { left, right };
+		return LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(fn), fn, args, 2, "");
 	}
 
 	// The x86 toolchains use different calling conventions for half-conversion libcalls.
@@ -315,7 +401,7 @@ namespace backend::detail {
 			failIf(nonFinite(amount, type.width), declareNonFiniteRangeStep);
 			if (op == cloth::OAssign) return { .value = amount, .representable = ir_true };
 			if (unitStep) op = op == cloth::OPlusPlus ? cloth::OPlus : cloth::OMinus;
-			return { .value = roundFloat(binary(op, current, amount, type)), .representable = ir_true };
+			return { .value = binary(op, current, amount, type), .representable = ir_true };
 		}
 		std::string_view   sv_intrinsic;
 		switch (op) {
@@ -440,8 +526,11 @@ namespace backend::detail {
 		}
 		if (destination.floating()) {
 			const LLVMTypeRef  ty_compute = destination.width == 16 ? LLVMFloatTypeInContext(LLVMGetModuleContext(mod_module)) : ty_target;
-			const LLVMValueRef ir_float   = source.unsignedInteger() ? LLVMBuildUIToFP(ir_builder, value, ty_compute, "") :
+			LLVMValueRef       ir_float   = source.unsignedInteger() ? LLVMBuildUIToFP(ir_builder, value, ty_compute, "") :
 			                                                           LLVMBuildSIToFP(ir_builder, value, ty_compute, "");
+			// x87 integer loads can retain bits that the declared float cannot represent.
+			const unsigned precision = destination.width == 64 ? 53 : 24;
+			if (LLVMGetIntTypeWidth(LLVMTypeOf(value)) > precision + !source.unsignedInteger()) ir_float = roundFloat(ir_float);
 			return destination.width == 16 ? convertHalf(ir_float) : ir_float;
 		}
 		return LLVMBuildIntCast2(ir_builder, value, ty_target, source.integer() && !source.unsignedInteger(), "");
@@ -525,16 +614,16 @@ namespace backend::detail {
 			LLVMValueRef ir_result  = nullptr;
 			switch (op) {
 				case cloth::OPlus:
-					ir_result = LLVMBuildFAdd(ir_builder, left, right, "");
+					ir_result = basicFloat(LLVMFAdd, "fadd", left, right);
 					break;
 				case cloth::OMinus:
-					ir_result = LLVMBuildFSub(ir_builder, left, right, "");
+					ir_result = basicFloat(LLVMFSub, "fsub", left, right);
 					break;
 				case cloth::OMul:
-					ir_result = LLVMBuildFMul(ir_builder, left, right, "");
+					ir_result = basicFloat(LLVMFMul, "fmul", left, right);
 					break;
 				case cloth::ODiv:
-					ir_result = LLVMBuildFDiv(ir_builder, left, right, "");
+					ir_result = basicFloat(LLVMFDiv, "fdiv", left, right);
 					break;
 				case cloth::OMod:
 					ir_result = LLVMBuildFRem(ir_builder, left, right, "");
@@ -548,6 +637,7 @@ namespace backend::detail {
 				default:
 					throw std::logic_error("Invalid primitive floating operation");
 			}
+			ir_result = roundFloat(ir_result);
 			return operandType.width == 16 ? convertHalf(ir_result) : ir_result;
 		}
 		const bool b_unsigned = operandType.unsignedInteger();

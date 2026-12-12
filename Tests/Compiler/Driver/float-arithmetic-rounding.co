@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if x86 && target-32 %{ %cloth --kind executable --target-bits 32 --src "%s" --emit llvm-ir -o "%t.32.ll" %}
+// RUN: %if x86 && target-32 %{ %filecheck "%/s" --input-file "%t.32.ll" %}
+// RUN: %if x86 && target-32 %{ %filecheck "%/s" --check-prefix=X87 --input-file "%t.32.ll" %}
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+fn<float<32>> difference32(float<32> x, float<32> one) = (x + one) - x;
+fn<float<64>> difference64(float<64> x, float<64> one) = (x + one) - x;
+
+// On a 64-bit test host, also check the data flow between the two operations in 32-bit output.
+// CHECK-LABEL: define internal float @cloth.difference32(
+// CHECK: [[SUM:%[0-9]+]] = fadd float
+// CHECK: store float [[SUM]], ptr [[SLOT:%[0-9]+]]
+// CHECK: [[ROUNDED:%[0-9]+]] = load volatile float, ptr [[SLOT]]
+// CHECK: fsub float [[ROUNDED]],
+// X87-LABEL: define internal double @cloth.fp64.fadd(
+// X87: [[MODE:%[0-9]+]] = call i32 @llvm.get.rounding()
+// X87: call x86_fp80 @llvm.experimental.constrained.fadd.f80
+// X87: call void @llvm.set.rounding(i32 [[MODE]])
+// X87: call double @llvm.experimental.constrained.fptrunc.f64.f80
+
+fn<bool> product(float a, float expected) = a * a == expected;
+fn<bool> quotient(float<64> a, float<64> b, float<64> expected) = a / b == expected;
+fn<bool> overflow(float<64> x, float<64> factor) = (x * factor) / factor > x;
+fn<bool> mixed(int x, float one, float expected) = (x -> float) + one == expected;
+
+fn<bool> add64(float<64> x, float<64> y, float<64> expected) = x + y == expected;
+fn<bool> sub64(float<64> x, float<64> y, float<64> expected) = x - y == expected;
+fn<bool> mul64(float<64> x, float<64> y, float<64> expected) = x * y == expected;
+
+pub fn<int> main() {
+    if (difference32(16777216.0, 1.0) != 0.0) return 1;
+    if (difference64(9007199254740992.0, 1.0) != 0.0) return 2;
+    if (!product(4097.0, 16785408.0)) return 3;
+    if (!quotient(1.0, 3.0, 0.3333333333333333)) return 4;
+    if (!overflow(float<64>::max, 2.0)) return 5;
+    if (!mixed(16777217, 1.0, 16777216.0)) return 6;
+    // Just above and below a binary64 midpoint, x87 can first round to the midpoint itself.
+    if (!add64(9007199254740992.0, 1.000244140625, 9007199254740994.0)) return 7;
+    if (!sub64(-9007199254740994.0, 0.999755859375, -9007199254740994.0)) return 8;
+    if (!mul64(1.0000000000000002, 1.5000000000000002, 1.5000000000000007)) return 9;
+    if (!quotient(9007199254740992.0, 9007199254740991.0, 1.0000000000000002)) return 10;
+    float<64> scale := 0.5 ** 537.0;
+    float<64> first := 1.0000000000000004;
+    float<64> second := 1.4999999999999993;
+    if (!mul64(scale * first, scale * second, scale * scale)) return 11;
+    return 42;
+}

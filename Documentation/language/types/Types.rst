@@ -33,8 +33,11 @@ integer occupies, see `Target width <../../compiler/Flags.rst#target-width>`_
 and `Integer storage layout <../../compiler/storage/Integers.rst>`_.
 
 ``float`` is a 32-bit floating-point type. The explicit widths are
-``float<16>``, ``float<32>``, and ``float<64>``. Arithmetic uses the
-operand type, and a cast names its destination type. See
+``float<16>``, ``float<32>``, and ``float<64>``. Each arithmetic result
+is rounded to the operand type before the next operation uses it. For
+example, when ``x`` is a ``float<32>`` holding 16777216, ``(x + 1.0) - x``
+is zero because the sum rounds back to ``x``. A cast names its destination
+type. See
 `Numeric conversions <../expressions/Operators.rst#numeric-conversions>`_.
 
 Booleans and text
