@@ -464,9 +464,10 @@ invalidate their own receiver, see `Object ownership
 <../../language/objects/Ownership.rst>`_.
 
 Generic class and struct fields use their concrete element types. Calling
-a struct method on a mutable local, a stored field, or a fixed-array cell
-can change that value. An earlier copy keeps its own fields. On a nullable
-struct, a guarded call changes the stored payload only when it is present.
+a struct method on a mutable local, a stored field, or a cell in a fixed
+or growable array can change that value. An earlier copy keeps its own
+fields. On a nullable struct, a guarded call changes the stored payload
+only when it is present.
 See the `generic struct and class example <../../../Tests/Compiler/Driver/Inputs/generic-specialization.co>`_.
 
 Fixed-size arrays

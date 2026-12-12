@@ -78,7 +78,7 @@ namespace backend::detail {
 	struct ObjectAccess {
 		LLVMValueRef handle     = nullptr;
 		bool         directSelf = false;
-		// A borrowed struct carries the owning object's destructor-access permission from its caller.
+		// A borrowed struct forwards its owner's access mode, including any array receiver checks.
 		LLVMValueRef permission = nullptr;
 		// An explicit element borrow carries the buffer key and generation across direct calls.
 		LLVMValueRef arrayBorrow = nullptr;
@@ -259,6 +259,7 @@ namespace backend::detail {
 		LLVMValueRef adoptText (LLVMValueRef value);
 		std::optional<ArrayAddress> tryArrayAddress (const cloth::Expression &array, ArrayAccess access);
 		std::optional<ArrayAddress> tryIndexAddress (const cloth::IndexExpression &index, ArrayAccess access);
+		std::optional<ArrayAddress>  borrowArrayReceiver (const cloth::Expression &base, std::span<const cloth::IndexExpression *const> path);
 		std::optional<ArrayAddress>  fixedElementAddress (ArrayAddress array, LLVMTypeRef type, const cloth::IndexExpression &index, ArrayAccess access);
 		LLVMValueRef                objectData (ObjectAccess access) const;
 		LoweredValue                objectField (const cloth::Symbol &field, const ObjectAccess &access, const cloth::ResolvedType *receiver = nullptr) const;

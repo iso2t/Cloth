@@ -338,12 +338,14 @@ See `call lowering <../../../Backend/src/backend/lowering/calls.cpp>`_ and
 the `function ABI implementation <../../../Backend/src/backend/function_abi.cpp>`_.
 
 A direct struct method receives the physical address of its receiver,
-the handle of any class that owns that storage, and the receiver's
-destructor-access permission. A mutable place lends its address for the
-call. A value expression supplies a temporary copy. The callee validates
-a borrowed owner before accessing storage, including after an argument or
-right-hand side can delete that owner. The same receiver ABI applies to
-defaults and directly selected operators. See the `linked specialization
+an owner, and an access mode. A mutable place lends its address for the
+call. A value expression supplies a temporary copy. For a growable array
+cell, each indexed buffer contributes a caller-local record with its
+generation and its parent owner. Validating the receiver checks these
+generations and the enclosing object, including its destructor-access
+permission. The checks also apply when a method forwards its receiver or
+passes a field by reference. Defaults and directly selected operators use
+the same receiver ABI. See the `linked specialization
 and borrowed-receiver tests <../../../Tests/Compiler/Driver/generic-specialization.test>`_.
 
 Cloth pointers and reference parameters occupy one target word. Standalone

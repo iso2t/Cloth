@@ -13,6 +13,7 @@
 #include <backend/scalar_lowering.hpp>
 #include <backend/value_types.hpp>
 
+#include <cloth/object.h>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -95,11 +96,13 @@ namespace backend::detail {
 	std::optional<ArrayAddress> FunctionLowering::tryArrayAddress (const cloth::Expression &array, ArrayAccess access) {
 		const auto      &info = bf_body.expressions.at(&array);
 		const AddressUse use  = access.use;
+		const bool       descriptor = (use == AddressUse::Borrow && growable::ownsBuffer(info.types.front())) ||
+		                              (isStorageBorrow(use) && growable::supported(info.types.front()));
 		if (ir_self && dynamic_cast<const cloth::NameExpression *>(&array) && isStoredField(info.symbol)) {
 			if (use == AddressUse::ReadOnly) return std::nullopt;
 			const LoweredValue field   = selfField(*info.symbol);
 			LLVMValueRef       operand = field.operand;
-			if (field.place == StoragePlace::Embedded && !(isStorageBorrow(use) && growable::supported(info.types.front()))) {
+			if (field.place == StoragePlace::Embedded && !descriptor) {
 				if (info.types.front().nullable()) return std::nullopt;
 				operand = mf_functions.valueTypes.arrayData(ir_builder, field.type, operand);
 			} else if (field.type.nullable() && !info.types.front().nullable()) {
@@ -125,7 +128,6 @@ namespace backend::detail {
 			ArrayAddress address{
 				.operand = slot.operand, .owner = slot.owner, .reload = std::move(slot.reload), .borrowDimensions = std::move(selected->borrowDimensions)
 			};
-			const bool descriptor = isStorageBorrow(use) && growable::supported(info.types.front());
 			projectArrayAddress(address, [this, type = slot.type, place = slot.place, descriptor] (LLVMValueRef operand) {
 				if (descriptor || place == StoragePlace::Slot)
 					return type.nullable() ? nullable::payloadAddress(ir_builder, mf_functions.valueTypes.slotType(type.element()), operand) : operand;
@@ -151,10 +153,12 @@ namespace backend::detail {
 		const auto                   &info  = facts.at(&index);
 		if (!info.fallsThrough || info.indexed || !isBuiltinOperation(info)) return std::nullopt;
 		const auto &type = facts.at(index.array.get()).types.front();
-		if (access.use == AddressUse::Write) {
+		if (type.array() && (access.use == AddressUse::Write || access.use == AddressUse::Borrow)) {
 			std::vector<const cloth::IndexExpression *> path;
 			const auto                                 &base = indexRoot(index, path);
-			if (!path.empty() && rows::supported(facts.at(&base).types.front())) {
+			const auto                                 &baseType = facts.at(&base).types.front();
+			if (access.use == AddressUse::Borrow && growable::ownsBuffer(baseType)) return borrowArrayReceiver(base, path);
+			if (access.use == AddressUse::Write && rows::supported(baseType)) {
 				const auto root = writableAggregate(base);
 				if (!root) return std::nullopt;
 				// Even a fixed-length row in a growable matrix has a descriptor. Retain the coordinates across writes.
@@ -206,6 +210,42 @@ namespace backend::detail {
 		auto array = tryArrayAddress(*index.array, access);
 		if (!array) return std::nullopt;
 		return fixedElementAddress(std::move(*array), mf_functions.valueTypes.slotType(type), index, access);
+	}
+
+	std::optional<ArrayAddress> FunctionLowering::borrowArrayReceiver (const cloth::Expression &base, std::span<const cloth::IndexExpression *const> path) {
+		auto slot = tryArrayAddress(base, { .use = AddressUse::Borrow });
+		if (!slot) return std::nullopt;
+		const auto module  = mf_functions.module;
+		const auto context = LLVMGetModuleContext(module);
+		const auto word    = LLVMIntPtrTypeInContext(context, LLVMGetModuleDataLayout(module));
+		const auto handle = LLVMInt64TypeInContext(context), byte = LLVMInt8TypeInContext(context);
+		// Match ClothArrayReceiverBorrow. Each enclosing buffer must stay live until the call returns.
+		LLVMTypeRef fields[] = { handle, handle, word, LLVMPointerTypeInContext(context, 0), byte };
+		const auto  record   = LLVMStructTypeInContext(context, fields, 5, false);
+		auto       &types    = mf_functions.valueTypes;
+		auto        type     = rows::openType(bf_body.expressions.at(&base).types.front());
+		checkOwner(slot->owner);
+		for (const auto *index : std::views::reverse(path)) {
+			if (type.nullable()) {
+				type          = type.element();
+				slot->operand = nullable::payloadAddress(ir_builder, types.localType(type), slot->operand);
+			}
+			const auto  cells     = growable::elements(ir_builder, LLVMBuildLoad2(ir_builder, types.localType(type), slot->operand, ""));
+			const auto &parent    = slot->owner;
+			const auto  owner     = callRuntime(ir_builder, module, "cloth_rt_array_borrow_receiver", handle,
+			                                    { allocateEntrySlot(ir_builder, record), parent.handle ? parent.handle : LLVMConstNull(handle),
+			                                      parent.permission ? parent.permission : LLVMConstInt(byte, parent.directSelf, false),
+			                                      LLVMBuildPtrToInt(ir_builder, cells.data, word, "") });
+			slot->owner           = { .handle = owner, .permission = LLVMConstInt(byte, ClothBorrowArrayReceiver, false) };
+			const auto coordinate = lowerExpression(*index->index);
+			if (!coordinate) return std::nullopt;
+			checkOwner(slot->owner);
+			const bool   unsignedIndex = bf_body.expressions.at(index->index.get()).types.front().unsignedInteger();
+			LLVMValueRef offset        = sl_scalars.checkedArrayIndex(coordinate, unsignedIndex, cells.length);
+			type                       = type.element();
+			slot->operand              = LLVMBuildGEP2(ir_builder, types.slotType(type), cells.data, &offset, 1, "");
+		}
+		return slot;
 	}
 
 	std::optional<ArrayAddress> FunctionLowering::fixedElementAddress (ArrayAddress array, LLVMTypeRef type, const cloth::IndexExpression &index,

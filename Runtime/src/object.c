@@ -3,6 +3,7 @@
 // See Documentation/language/objects/Ownership.rst
 // See Documentation/language/objects/States.rst
 
+#include <cloth/array.h>
 #include <cloth/object.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -234,7 +235,14 @@ void *clothRtObjectData (const uint64_t handle, const uint8_t directSelf) {
 }
 
 void clothRtObjectCheckBorrow (const uint64_t owner, const uint8_t access) {
-	if (owner) (void)clothRtObjectData(owner, access);
+	if (access == ClothBorrowArrayReceiver) {
+		const ClothArrayReceiverBorrow *borrow = (const ClothArrayReceiverBorrow *)(uintptr_t)owner;
+		clothRtObjectCheckBorrow(borrow->owner, borrow->access);
+		// The array runtime supplies its validator only for programs that borrow these receivers.
+		borrow->check(borrow->buffer, borrow->generation);
+	} else if (owner) {
+		(void)clothRtObjectData(owner, access);
+	}
 }
 
 void *clothRtObjectBacking (const uint64_t handle, const size_t bytes, const size_t alignment) {

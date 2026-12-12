@@ -102,10 +102,9 @@ namespace backend::detail {
 		const cloth::ExpressionInfo &ei_receiver = bf_body.expressions.at(&e_receiver);
 		if (!ei_receiver.fallsThrough) return lowerExpression(e_receiver);
 		const auto       &sourceType = ei_receiver.types.front();
-		const auto        payload    = sourceType.nullable() ? sourceType.element() : sourceType;
-		const auto        place      = bf_body.writableGuards.contains(access.payload.get()) ? writableAggregate(e_receiver) :
-		                               mf_functions.program.structLayouts.contains(payload)  ? structPlace(e_receiver) :
-		                                                                                       std::nullopt;
+		const auto        place      = bf_body.writableGuards.contains(access.payload.get())       ? writableAggregate(e_receiver) :
+		                               bf_body.structReceiverGuards.contains(access.payload.get()) ? structPlace(e_receiver) :
+		                                                                                             std::nullopt;
 		LLVMValueRef      ir_payload = place ? readValue(*place, sourceType) : lowerExpression(e_receiver);
 		const LLVMTypeRef ty_result  = result ? mf_functions.valueTypes.localType(*result) : nullptr;
 		if (result && !ty_result)

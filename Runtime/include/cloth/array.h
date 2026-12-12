@@ -28,6 +28,18 @@ CLOTH_RT_API(void, clothRtArrayRelease, array_release, ClothArray *array);
 CLOTH_RT_API(uint64_t, clothRtArrayBorrow, array_borrow, uintptr_t buffer);
 CLOTH_RT_API(void, clothRtArrayCheckBorrow, array_check_borrow, uintptr_t buffer, uint64_t generation);
 
+// A receiver can borrow through several array buffers and an owning object.
+// The caller holds each record until the method and its nested calls return.
+typedef struct {
+	uint64_t  owner;
+	uint64_t  generation;
+	uintptr_t buffer;
+	void (*check)(uintptr_t, uint64_t);
+	uint8_t access;
+} ClothArrayReceiverBorrow;
+
+CLOTH_RT_API(uint64_t, clothRtArrayBorrowReceiver, array_borrow_receiver, ClothArrayReceiverBorrow *record, uint64_t owner, uint8_t access, uintptr_t buffer);
+
 typedef struct {
 	size_t stride;
 	size_t alignment;

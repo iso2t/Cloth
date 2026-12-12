@@ -323,6 +323,14 @@ fields in ``saved`` intact. A row returned by ``removeAt`` keeps its field
 values after the original array is cleared. See the `struct cell example
 <../../../Tests/Compiler/Driver/Inputs/growable-struct-cells.co>`_.
 
+A struct method on a mutable cell, such as ``counters[i].add(2)``,
+updates the stored struct. The same applies to an overloaded operator
+and to a guarded call on a present nullable cell. The receiver index is
+evaluated once. If an index, argument, or method invalidates a borrowed
+buffer, the next access through that receiver reports
+``Cloth runtime error: access to an invalidated array element``. See the
+`struct receiver example <../../../Tests/Compiler/Driver/growable-struct-receivers.co>`_.
+
 Assigning one growable array to another copies its elements. Appending
 or changing a cell in either array leaves the other copy intact. A
 fixed-size array can also initialize a growable one with the same

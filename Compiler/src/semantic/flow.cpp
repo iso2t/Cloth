@@ -363,6 +363,23 @@ namespace cloth::semantic {
 		if (!type.declaration || type.declaration->kind != SymbolKind::Type ||
 		    !dynamic_cast<const StructDeclaration *>(std::get<const TypeDeclaration *>(type.declaration->declaration)))
 			return;
+		// Track guards along the receiver's storage path. A plain guarded field read still captures a value.
+		if (record && gp_payload) {
+			const Expression *part = &receiver;
+			while (part) {
+				if (const auto *guard = dynamic_cast<const GuardedReceiver *>(part)) {
+					bf_facts.structReceiverGuards.insert(guard);
+					part = guard->source.get();
+				} else if (const auto *field = dynamic_cast<const FieldAccessExpression *>(part)) {
+					const auto *symbol = bf_facts.expressions.at(part).symbol;
+					if (!symbol || !std::holds_alternative<const StructFieldDeclaration *>(symbol->declaration)) break;
+					part = field->receiver.get();
+				} else if (const auto *index = dynamic_cast<const IndexExpression *>(part); index && !bf_facts.expressions.at(part).indexed) {
+					part = index->array.get();
+				} else
+					break;
+			}
+		}
 		if (const std::optional<TypedPlace> tp_receiver = locate(receiver)) invalidate(tp_receiver->place, true);
 	}
 

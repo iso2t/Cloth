@@ -18,7 +18,7 @@ typedef void (*ClothMethod)(void);
 typedef void (*ClothResourceOperation)(void **resource, void *argument);
 
 // Access modes carried by a borrowed storage address.
-enum ClothBorrowAccess { ClothBorrowOrdinary = 0, ClothBorrowDirectSelf = 1, ClothBorrowHeapCell = 2 };
+enum ClothBorrowAccess { ClothBorrowOrdinary = 0, ClothBorrowDirectSelf = 1, ClothBorrowHeapCell = 2, ClothBorrowArrayReceiver = 3 };
 
 typedef struct {
 	const void *views[3]; // Concrete numeric type, standard Number interface, terminator.

@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// DEFINE: %{invalid} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.exe"
+// RUN: %{invalid} argument
+// RUN: %{invalid} index
+// RUN: %{invalid} remove
+// RUN: %{invalid} body
+// RUN: %{invalid} reference
+// RUN: %{invalid} outer
+// RUN: %{invalid} inner
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" owner
+
+typedef<struct> Counter {
+    pub int value;
+    pub mt<int> add(int n ?: 2) { self.value += n; return value; }
+    pub mt<int> total(int extra, int start ?: value) { value = start + extra; return value; }
+    pub operator +=(int n) { add(n); }
+    pub mt<int> afterGrowth(Store store) { grow(store); return add(); }
+    pub mt<int> throughReference(Store store) = write(value, grow(store));
+}
+typedef<struct> Group { pub Counter[] cells, pub Counter[1] fixed; }
+typedef<class> Store(pub def<Counter[]> cells, pub def<Counter[][]> grid) {}
+
+fn<int> grow(Store store) { store.cells.reserve(32); return 0; }
+fn<int> write(int& cell, int n) { cell += n; return cell; }
+fn<Counter[]> fresh() = [{40}];
+
+pub fn<int> main(string[] args) {
+    Store store := Store::new([{40}], [[{40}]]);
+    if (args::size != 0) {
+        if (args[0] == "argument") return store.cells[0].add(grow(store));
+        if (args[0] == "index") return store.cells[grow(store)].add();
+        if (args[0] == "remove") return store.cells[0].add(if (true) { store.cells.removeAt(0); 2; } else 0);
+        if (args[0] == "owner") return store.cells[0].add(if (true) { store::delete; 2; } else 0);
+        if (args[0] == "body") return store.cells[0].afterGrowth(store);
+        if (args[0] == "reference") return store.cells[0].throughReference(store);
+        if (args[0] == "outer") return store.grid[0][0].add(if (true) { store.grid.reserve(32); 2; } else 0);
+        if (args[0] == "inner") return store.grid[0][0].add(if (true) { store.grid[0].reserve(32); 2; } else 0);
+        return 9;
+    }
+
+    Counter[] cells = fresh();
+    Counter[] saved := cells;
+    cells.reserve(8);
+    int calls = 0;
+    int index = { calls++; return 0; };
+    int sum := cells[index].add(if (true) { cells[0].value = 41; cells.append({7}); 1; } else 0);
+    if (calls != 1 || sum != 42 || cells[0].value != 42) return 1;
+    cells[0] += 3;
+    if (cells[0].value != 45 || saved[0].add() != 42 || saved[0].value != 40 || fresh()[0].add() != 42) return 2;
+
+    Counter[][1] grid = [[{40}]];
+    grid[index][index].add();
+    if (calls != 3 || grid[0][0].value != 42) return 3;
+    Group[] groups = [{[{40}], [{40}]}];
+    groups[0].cells[0].add();
+    groups[0].fixed[0].add();
+    if (groups[0].cells[0].value != 42 || groups[0].fixed[0].value != 42) return 4;
+
+    Counter?[] optional = [null, {40}];
+    optional[0]?.add(index);
+    if (calls != 3 || optional[1]?.add() != 42 || optional[1]?.value != 42) return 5;
+    if (optional[1] == null) return 6;
+    optional[1].add();
+    if (optional[1]?.value != 44) return 7;
+    Counter[]?[] rows = [null, [{40}]];
+    if (rows[1] == null) return 11;
+    rows[1][0].add();
+    if (rows[1] == null || rows[1][0].value != 42) return 12;
+    Group?[] batches = [null, {[{40}], [{40}]}];
+    batches[0]?.cells[index].add();
+    batches[1]?.cells[index].add();
+    if (calls != 4 || batches[1]?.cells[0].value != 42) return 13;
+    if (cells[0].total(if (true) { cells[0].value = 30; 12; } else 0) != 42 || cells[0].value != 42) return 14;
+    store.cells[0].add();
+    int result := store.cells[0].value;
+    store::delete;
+    return result;
+}

@@ -452,6 +452,8 @@ namespace cloth {
 		std::set<const Token *> referencedLocals;
 		// A write through this guard needs the captured storage as well as the value tested for presence.
 		std::set<const GuardedReceiver *> writableGuards;
+		// A struct call through this guard borrows the selected cell for the duration of the call.
+		std::set<const GuardedReceiver *> structReceiverGuards;
 		// Another spelling can change the presence, object identity, or pointer target held in these slots.
 		std::set<const Token *>                              aliasedAddressSlots;
 		std::unordered_map<const Token *, BindingConstraint> bindingConstraints;

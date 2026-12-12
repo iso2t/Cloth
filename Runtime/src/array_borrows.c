@@ -83,6 +83,13 @@ void clothRtArrayCheckBorrow (uintptr_t buffer, uint64_t generation) {
 	if (!valid) clothRtError("access to an invalidated array element");
 }
 
+uint64_t clothRtArrayBorrowReceiver (ClothArrayReceiverBorrow *record, uint64_t owner, uint8_t access, uintptr_t buffer) {
+	*record = (ClothArrayReceiverBorrow){
+		.owner = owner, .generation = clothRtArrayBorrow(buffer), .buffer = buffer, .check = clothRtArrayCheckBorrow, .access = access
+	};
+	return (uint64_t)(uintptr_t)record;
+}
+
 void clothRtInvalidateArrayBorrows (const void *data) {
 	if (!data || !atomic_load_explicit(&count, memory_order_relaxed)) return;
 	lockBorrows();
