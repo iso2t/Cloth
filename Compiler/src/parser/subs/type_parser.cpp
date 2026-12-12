@@ -200,6 +200,8 @@ namespace cloth {
 			++i_offset;
 			if (p_parser.peek(i_offset).getType() == TokenType::IntegerLiteral) {
 				++i_offset;
+			} else if (p_parser.peek(i_offset).getType() == TokenType::Identifier) {
+				i_offset = nameEnd(i_offset);
 			}
 			if (!at(OBracketClose, i_offset)) {
 				return std::nullopt;
@@ -306,11 +308,7 @@ namespace cloth {
 		if (b_unsigned) {
 			p_parser.advance();
 		}
-		std::vector<Token> qualifiers;
-		while (p_parser.peek().getType() == TokenType::Identifier && at(OColonColon, 1) && p_parser.peek(2).getType() == TokenType::Identifier) {
-			qualifiers.push_back(p_parser.advance());
-			p_parser.advance();
-		}
+		std::vector<Token> qualifiers = parseQualifiers();
 		const Token t_name = parseName();
 
 		std::optional<TypeArgumentList> opt_application;
@@ -331,9 +329,9 @@ namespace cloth {
 		const std::optional<TokenSpan> opt_nullable = nullableMarker();
 		std::vector<ParsedArraySuffix> arraySuffixes;
 		while (allowArrays && at(OBracketOpen)) {
-			const TokenSpan      opening = p_parser.advance().getSpan();
-			std::optional<Token> extent;
-			if (p_parser.peek().getType() == TokenType::IntegerLiteral) extent = p_parser.advance();
+			const TokenSpan                  opening = p_parser.advance().getSpan();
+			std::optional<ParsedArrayExtent> extent;
+			if (!at(OBracketClose)) extent = parseArrayExtent();
 			const TokenSpan closing = p_parser.expect(OBracketClose).getSpan();
 			arraySuffixes.push_back({ .brackets = TokenSpan::spanThrough(opening, closing), .extent = std::move(extent), .nullable = nullableMarker() });
 		}
@@ -343,7 +341,27 @@ namespace cloth {
 		return result;
 	}
 
-	Token TypeParser::parseName () const {
+	std::vector<Token> TypeParser::parseQualifiers () const {
+		std::vector<Token> qualifiers;
+		while (p_parser.peek().getType() == TokenType::Identifier && at(OColonColon, 1) && p_parser.peek(2).getType() == TokenType::Identifier) {
+			qualifiers.push_back(p_parser.advance());
+			p_parser.advance();
+		}
+		return qualifiers;
+	}
+
+	ParsedArrayExtent TypeParser::parseArrayExtent () const {
+		if (p_parser.peek().getType() == TokenType::IntegerLiteral) return { .value = p_parser.advance() };
+		if (p_parser.peek().getType() != TokenType::Identifier)
+			throw cde::SyntaxErrors::expected("an integer literal or constant name for the array extent", p_parser.peek());
+		auto  qualifiers = parseQualifiers();
+		Token name       = parseName(/*leaveMember=*/true);
+		if (!at(ODot)) return { .value = std::move(name), .qualifiers = std::move(qualifiers) };
+		p_parser.advance();
+		return { .value = p_parser.expect(TokenType::Identifier, "a constant name"), .qualifiers = std::move(qualifiers), .owner = std::move(name) };
+	}
+
+	Token TypeParser::parseName (bool leaveMember) const {
 		if (const Token t_token = p_parser.peek(); !isTypeName(t_token)) {
 			throw cde::SyntaxErrors::expected("a type name", t_token);
 		}
@@ -352,7 +370,7 @@ namespace cloth {
 			return t_first;
 		}
 		std::string s_spelling = t_first.getLexeme();
-		while (at(ODot)) {
+		while (at(ODot) && (!leaveMember || at(ODot, 2))) {
 			s_spelling += p_parser.advance().getLexeme();
 			s_spelling += p_parser.expect(TokenType::Identifier, "a nested type name").getLexeme();
 		}

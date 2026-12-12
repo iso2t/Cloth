@@ -154,7 +154,7 @@ namespace cloth::semantic {
 	}
 
 	void Analyzer::resolveOperator (const Symbol &operation) {
-		DeclarationInfo         &di_signature = declarations.at(&operation);
+		DeclarationInfo         &di_signature = program.declarations.at(&operation);
 		const OperatorMember    &om_form      = operatorForm(operation);
 		const CallableSignature &method       = *callable(operation);
 		const Operator           o_op         = operation.name.getOperator();
@@ -168,7 +168,6 @@ namespace cloth::semantic {
 		const std::function      invalid      = [&] (std::string_view message) {
 			fail(Code::InvalidOperatorDeclaration, method.span, std::format("Operator '{}' {}", operation.name.getLexeme(), message));
 		};
-		s_operatorNames.insert(operation.name.getNameKey());
 		if (std::ranges::any_of(method.parameters, &ParameterDeclaration::isOptional)) invalid("requires explicit operands");
 		if (om_form.provider || om_form.selector) {
 			if (om_form.rightReceiver || st_arity || (om_form.provider && om_form.selector))

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Build: VERSION, Packet, Limits, Release, TAU;
+using Build;
+using Build: VERSION, Packet, Limits, Release, TAU, PAIR_SIZE;
 
 const string LABEL = VERSION;
 const bool READY = Packet.HEADER_BYTES == 8 && LABEL == "1.0.0";
@@ -11,6 +12,7 @@ const char MARK = 'v';
 const char ALIAS = MARK;
 
 fn<int> shadow(int VERSION) = VERSION;
+fn<int[Build::PAIR_SIZE]> copyPair(int[2] values) = values;
 
 pub fn<int> main() {
     if (!READY || Release.Current.label != LABEL || ALIAS != 'v') return 1;
@@ -20,5 +22,6 @@ pub fn<int> main() {
     int length { .constraint = 0..=Limits.MAX } = 42;
     const int* view = &length;
     Limits packet := {*view};
-    return packet.bytes;
+    int[PAIR_SIZE] pair = copyPair([10, packet.bytes - 10]);
+    return pair[0] + pair[1];
 }

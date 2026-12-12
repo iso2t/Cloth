@@ -46,13 +46,14 @@ namespace cloth::semantic {
 			for (const Symbol &sym : entry.second) {
 				if (sym.kind == SymbolKind::Type && sym.name.getNameKey() == objectRoot().name.getNameKey())
 					fail(Code::InvalidClassMember, sym.name.getSpan(), std::format("{} is the built-in class root", sym.name.getLexeme()));
-				declarations.emplace(&sym, DeclarationInfo{ .file = file, .owner = owner, .enclosingNamespace = enclosingNamespace });
+				program.declarations.emplace(&sym, DeclarationInfo{ .file = file, .owner = owner, .enclosingNamespace = enclosingNamespace });
+				if (sym.kind == SymbolKind::Operator) s_operatorNames.insert(sym.name.getNameKey());
 				if (!owner && !enclosingNamespace) v_names[file][entry.first].symbols.push_back(&sym);
 				if (sym.kind == SymbolKind::Namespace) {
 					registerScope(sym.members, file, nullptr, &sym);
 					continue;
 				}
-				if (!owner && sym.kind == SymbolKind::Type && sym.visibility == Visibility::Public && inStandardNamespace(declarations.at(&sym))) {
+				if (!owner && sym.kind == SymbolKind::Type && sym.visibility == Visibility::Public && inStandardNamespace(program.declarations.at(&sym))) {
 					const auto paths = m_libraryPaths.find(file);
 					if (paths != m_libraryPaths.end()) {
 						if (entry.first == "Number" && paths->second.contains(NUMERIC_MODULE) && asInterface(&sym) && !typeParameters(sym))
@@ -62,7 +63,7 @@ namespace cloth::semantic {
 				}
 				if (const auto *intrinsic = asIntrinsicType(&sym)) m_genericOwners.emplace(&intrinsic->self, &sym);
 				if (sym.kind == SymbolKind::Constructor && dynamic_cast<const PrimaryConstructorDeclaration *>(callable(sym))) {
-					declarations.at(owner).primaryConstructor = &sym;
+					program.declarations.at(owner).primaryConstructor = &sym;
 				}
 				v_order.push_back(&sym);
 				if (const TypeParameterList *parameters = typeParameters(sym)) {
@@ -73,7 +74,8 @@ namespace cloth::semantic {
 								const Symbol &requirement =
 								    program.constructorRequirements.emplace_back(SymbolKind::Constructor, Visibility::Public, ctor->declaration.keyword,
 									                                             static_cast<const CallableSignature *>(&ctor->declaration), SymbolScope{});
-								declarations.emplace(&requirement, DeclarationInfo{ .file = file, .owner = &sym, .enclosingNamespace = enclosingNamespace });
+								program.declarations.emplace(&requirement,
+								                             DeclarationInfo{ .file = file, .owner = &sym, .enclosingNamespace = enclosingNamespace });
 								m_guarantees[&parameter].push_back(&requirement);
 								v_order.push_back(&requirement);
 							}
@@ -276,7 +278,7 @@ namespace cloth::semantic {
 	}
 
 	QualifiedScope Analyzer::namespaceScope (const Symbol &space, std::size_t file) const {
-		const bool   local   = declarations.at(&space).file == file;
+		const bool   local   = program.declarations.at(&space).file == file;
 		const Names *imports = nullptr;
 		if (local) {
 			if (const auto it = m_localNamespaceImports.find(&space); it != m_localNamespaceImports.end()) imports = it->second;
@@ -291,10 +293,10 @@ namespace cloth::semantic {
 
 	std::optional<QualifiedScope> Analyzer::lookupScope (const Symbol &context, const std::vector<Token> &path) const {
 		if (path.empty()) return {};
-		const auto                   &info = declarations.at(&context);
+		const auto                   &info = program.declarations.at(&context);
 		const std::string            &name = path.front().getNameKey();
 		std::optional<QualifiedScope> scope;
-		for (const Symbol *space = info.enclosingNamespace; space; space = declarations.at(space).enclosingNamespace) {
+		for (const Symbol *space = info.enclosingNamespace; space; space = program.declarations.at(space).enclosingNamespace) {
 			const QualifiedScope lexical = namespaceScope(*space, info.file);
 			scope                        = lexical.nested(path.front());
 			if (scope) break;

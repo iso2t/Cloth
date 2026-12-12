@@ -216,8 +216,13 @@ Rank and extents
 ----------------
 
 Write the element type followed by one pair of brackets per dimension.
-The number of dimensions is the array's rank. A number in brackets fixes
-the length of that dimension. Empty brackets leave its length unspecified.
+The number of dimensions is the array's rank. An integer literal or a
+named integer constant in brackets fixes the length of that dimension.
+For example, after ``const usize COLS = 3;``, ``int[COLS]`` and
+``int[3]`` are the same type. The value must fit in ``usize`` on the
+target and may be zero. An extent can use a visible file, namespace, or
+type constant, including one declared later. Empty brackets leave the
+length unspecified.
 A mutable ``int[]`` can grow. ``values::size`` gives the number of
 elements in the outer dimension.
 

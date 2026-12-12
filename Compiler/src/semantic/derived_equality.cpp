@@ -66,7 +66,7 @@ namespace cloth::semantic {
 			               .members     = {} };
 			found = program.structEqualities.emplace(&owner, DerivedStructEquality{ .declaration = std::move(method), .symbol = std::move(symbol) }).first;
 			const Symbol &comparison = found->second.symbol;
-			auto         &signature  = declarations
+			auto         &signature  = program.declarations
 			                               .emplace(&comparison, DeclarationInfo{ .file               = declarations.at(&owner).file,
 			                                                                      .owner              = &owner,
 			                                                                      .enclosingNamespace = declarations.at(&owner).enclosingNamespace,

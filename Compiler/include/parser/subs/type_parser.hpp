@@ -62,7 +62,9 @@ namespace cloth {
 		std::optional<int>              suffixEnd (int start) const;
 		int                             nameEnd (int start = 0) const;
 		bool                            typeCanEndAt (int offset) const;
-		Token                           parseName () const;
+		std::vector<Token>              parseQualifiers () const;
+		Token                           parseName (bool leaveMember = false) const;
+		ParsedArrayExtent               parseArrayExtent () const;
 		std::optional<TokenSpan>        nullableMarker () const;
 		[[nodiscard]] bool              isWidthToken (const Token &token) const;
 		bool                            at (Operator op, int offset = 0) const;

@@ -71,6 +71,7 @@ namespace cloth::semantic {
 		if (const CallableSignature *cs_callable = callable(context)) {
 			if (context.kind == SymbolKind::Constructor) rp_receiverPhase = ReceiverPhase::ConstructorDefault;
 			for (const ParameterDeclaration &pd_parameter : cs_callable->parameters) {
+				checkExtentBindings(pd_parameter.type);
 				if (pd_parameter.defaultValue) {
 					BodyChecker bc_default = *this;
 					bc_default.pd_default  = &pd_parameter;

@@ -3,6 +3,8 @@
 pub const string VERSION = PREFIX + ".0";
 const string PREFIX = "1.0";
 
+pub const usize PAIR_SIZE = 1 + 1;
+
 pub typedef<class> Packet {
     pub const int HEADER_BYTES = WORD_BYTES ** 3;
     const int WORD_BYTES = 2;

@@ -31,11 +31,33 @@ namespace cloth {
 		std::optional<TokenSpan> nullable       = {};
 	};
 
+	struct ParsedArrayExtent {
+		Token                value;
+		std::vector<Token>   qualifiers = {};
+		std::optional<Token> owner      = {};
+
+		[[nodiscard]] const Token &root () const {
+			if (!qualifiers.empty()) return qualifiers.front();
+			return owner ? *owner : value;
+		}
+
+		[[nodiscard]] TokenSpan getSpan () const {
+			return TokenSpan::spanThrough(root().getSpan(), value.getSpan());
+		}
+
+		[[nodiscard]] std::string rootNameKey () const {
+			const auto &key = root().getNameKey();
+			return key.substr(0, key.find(toString(ODot)));
+		}
+
+		[[nodiscard]] std::string getSpelling () const;
+	};
+
 	// One written bracket pair and the optional '?' immediately following it.
 	struct ParsedArraySuffix {
-		TokenSpan                brackets;
-		std::optional<Token>     extent;
-		std::optional<TokenSpan> nullable;
+		TokenSpan                        brackets;
+		std::optional<ParsedArrayExtent> extent;
+		std::optional<TokenSpan>         nullable;
 	};
 
 	class TypeReference {

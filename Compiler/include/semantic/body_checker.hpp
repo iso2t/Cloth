@@ -258,6 +258,7 @@ namespace cloth::semantic {
 		void                         checkDefaultName (const Token &name) const;
 		bool                         readOnlyDefaultRoot (const Expression &node) const;
 		[[nodiscard]] ResolvedType   selfType () const;
+		void                         checkExtentBindings (const TypeReference &reference) const;
 		ResolvedType                 bodyType (const TypeReference &reference, bool allowOpen = false) const;
 		const BodyFacts             &openFacts () const;
 		std::optional<ResolvedType>  receiverClassBound (const Expression &receiver, const ResolvedType &actual) const;

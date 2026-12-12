@@ -84,14 +84,14 @@ namespace cloth::semantic {
 	}
 
 	const Symbol *Analyzer::instanceOwner (const Symbol &symbol) const {
-		for (const Symbol *sym_owner = declarations.at(&symbol).owner; sym_owner; sym_owner = declarations.at(sym_owner).owner) {
+		for (const Symbol *sym_owner = program.declarations.at(&symbol).owner; sym_owner; sym_owner = program.declarations.at(sym_owner).owner) {
 			if (sym_owner->kind == SymbolKind::Type) return sym_owner;
 		}
 		return nullptr;
 	}
 
 	bool Analyzer::isTemplate (const Symbol &symbol) const {
-		for (const Symbol *sym_scope = &symbol; sym_scope; sym_scope = declarations.at(sym_scope).owner) {
+		for (const Symbol *sym_scope = &symbol; sym_scope; sym_scope = program.declarations.at(sym_scope).owner) {
 			if (typeParameters(*sym_scope) || asIntrinsicType(sym_scope)) return true;
 			if (sym_scope->kind == SymbolKind::Type) break;
 		}
@@ -435,7 +435,7 @@ namespace cloth::semantic {
 		std::vector<const Layout *> v_roots, v_postorder;
 		v_roots.reserve(m_storage.size());
 		for (const Layout &layout : m_storage) v_roots.push_back(&layout);
-		const StorageTypeOrder compare{ .declarations = declarations, .parameterOwners = m_genericOwners };
+		const StorageTypeOrder compare{ .declarations = program.declarations, .parameterOwners = m_genericOwners };
 		std::ranges::sort(v_roots, [&] (const Layout *left, const Layout *right) { return compare(left->first, right->first) < 0; });
 
 		// Only a type already on the current field path makes the layout recursive.

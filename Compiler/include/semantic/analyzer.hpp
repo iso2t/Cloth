@@ -22,6 +22,8 @@
 
 namespace cloth {
 	struct BindingDeclaration;
+	struct ParsedArrayExtent;
+	struct ParsedArraySuffix;
 }
 
 namespace cloth::semantic {
@@ -77,7 +79,22 @@ namespace cloth::semantic {
 		const ConstantValue                                 &constantValue (const Symbol &symbol, const Token &use);
 		void                                                 check (const NativeModules &modules);
 		CheckedProgram                                      &program;
-		std::unordered_map<const Symbol *, DeclarationInfo> &declarations;
+
+		// Reading a signature may first require typing a named constant or one of its dependencies.
+		struct DeclarationResolver {
+			struct Pending {
+				bool               resolving = false;
+				std::exception_ptr error     = {};
+			};
+
+			Analyzer                         &analyzer;
+			std::map<const Symbol *, Pending> pending = {};
+
+			DeclarationInfo &at (const Symbol *symbol);
+			IntegerValue     arrayExtentMagnitude (const ParsedArrayExtent &extent, const Symbol &context) const;
+		};
+
+		mutable DeclarationResolver declarations{ *this };
 		// Named storage that can be reached through a local pointer or reference in a body.
 		std::set<const Token *> borrowedLocals;
 		[[nodiscard]] bool      consoleOverload (const Symbol &symbol) const;
@@ -305,6 +322,7 @@ namespace cloth::semantic {
 		void         checkIntrinsicSignature (const Symbol &symbol, LibraryIntrinsic operation) const;
 		void         registerScope (const SymbolScope &scope, std::size_t file, const Symbol *owner, const Symbol *enclosingNamespace = nullptr);
 		void         resolveDeclaration (const Symbol &symbol);
+		void         appendArraySuffixes (ResolvedType &type, const std::vector<ParsedArraySuffix> &written, const Symbol &context) const;
 		ResolvedType resolveType (const TypeReference &reference, const Symbol &context, unsigned depth, bool allowOpen,
 		                          std::set<const TypeParameterDeclaration *> &activeDefaults, unsigned operatorWidth = 0) const;
 		void         checkParameterNames (const Symbol &symbol) const;

@@ -43,24 +43,67 @@ namespace cloth::semantic {
 			type.parameter = &parameter;
 			return type;
 		}
+	}
 
-		void appendArraySuffixes (ResolvedType &type, const std::vector<ParsedArraySuffix> &written, unsigned sizeBits) {
-			// Build from the element outward. Extents are written outermost first, while '?' markers stay in source order.
-			// For int[3]?[2], wrap int in [2], then '?', then [3].
-			for (std::size_t layer = 0; layer < written.size(); ++layer) {
-				const auto &extent = written[written.size() - 1 - layer].extent;
-				ArraySuffix dimension;
-				if (extent) {
-					const IntegerValue words = integerLiteralValue(*extent);
-					if (words.size() > sizeBits / 32)
-						fail(Code::InvalidArray, extent->getSpan(), std::format("Array extent exceeds {} on a {}-bit target", toString(KUsize), sizeBits));
-					std::uint64_t value = words.front();
-					if (words.size() == 2) value |= static_cast<std::uint64_t>(words[1]) << 32;
-					dimension.extent = value;
-				}
-				type.suffixes.emplace_back(dimension);
-				if (written[layer].nullable) type.suffixes.emplace_back(NullableSuffix{});
+	IntegerValue Analyzer::DeclarationResolver::arrayExtentMagnitude (const ParsedArrayExtent &extent, const Symbol &context) const {
+		const Token  &name     = extent.value;
+		const Symbol *constant = nullptr;
+		if (extent.owner || !extent.qualifiers.empty()) {
+			const std::string root  = extent.rootNameKey();
+			const Candidates  names = analyzer.lookup(context, root);
+			for (const Symbol *symbol : names) {
+				if (symbol->kind == SymbolKind::Constant || (!extent.qualifiers.empty() && symbol->kind == SymbolKind::Type))
+					fail(Code::InvalidArray, extent.getSpan(), "Array extent '" + extent.getSpelling() + "' must name an integer constant", &symbol->name);
 			}
+			if (!extent.qualifiers.empty()) {
+				if (const auto *parameter = analyzer.genericParameter(context, root))
+					fail(Code::InvalidArray, extent.getSpan(), "A type parameter cannot qualify an array extent", &parameter->name);
+			}
+		}
+		if (extent.owner) {
+			TypeReference owner(*extent.owner);
+			owner.qualifyWith(extent.qualifiers);
+			const auto members = analyzer.members(analyzer.type(owner, context, 0, /*allowOpen=*/true), name.getNameKey(), SymbolKind::Constant);
+			if (!members.empty()) constant = members.front().symbol;
+		} else {
+			Candidates candidates;
+			if (extent.qualifiers.empty()) {
+				candidates = analyzer.lookup(context, name.getNameKey());
+			} else {
+				const auto scope = analyzer.lookupScope(context, extent.qualifiers);
+				if (!scope) fail(Code::UnknownName, extent.root().getSpan(), "Unknown namespace or module in '" + extent.getSpelling() + "'");
+				candidates = scope->members(name);
+			}
+			const auto found = std::ranges::find(candidates, SymbolKind::Constant, &Symbol::kind);
+			if (found != candidates.end()) constant = *found;
+		}
+		if (!constant) fail(Code::InvalidArray, extent.getSpan(), "Array extent '" + extent.getSpelling() + "' must name an integer constant");
+		analyzer.requireAccess(*constant, context, name.getSpan());
+		if (!analyzer.declarations.at(constant).requireValueType().integer())
+			fail(Code::InvalidArray, extent.getSpan(), "An array extent requires an integer constant", &constant->name);
+		const auto &folded = std::get<NumericConstant>(analyzer.constantValue(*constant, name));
+		const auto &number = std::get<IntegerConstant>(folded);
+		if (number.negative) fail(Code::InvalidArray, extent.getSpan(), "An array extent must be nonnegative", &constant->name);
+		return number.magnitude;
+	}
+
+	void Analyzer::appendArraySuffixes (ResolvedType &type, const std::vector<ParsedArraySuffix> &written, const Symbol &context) const {
+		const unsigned sizeBits = program.layout.sizeBits;
+		// Build from the element outward. Extents are written outermost first, while '?' markers stay in source order.
+		for (std::size_t layer = 0; layer < written.size(); ++layer) {
+			const auto &extent = written[written.size() - 1 - layer].extent;
+			ArraySuffix dimension;
+			if (extent) {
+				const IntegerValue words = extent->value.getType() == TokenType::IntegerLiteral ? integerLiteralValue(extent->value) :
+				                                                                                  declarations.arrayExtentMagnitude(*extent, context);
+				if (words.size() > sizeBits / 32)
+					fail(Code::InvalidArray, extent->getSpan(), std::format("Array extent exceeds {} on a {}-bit target", toString(KUsize), sizeBits));
+				std::uint64_t value = words.front();
+				if (words.size() == 2) value |= static_cast<std::uint64_t>(words[1]) << 32;
+				dimension.extent = value;
+			}
+			type.suffixes.emplace_back(dimension);
+			if (written[layer].nullable) type.suffixes.emplace_back(NullableSuffix{});
 		}
 	}
 
@@ -152,9 +195,12 @@ namespace cloth::semantic {
 	ResolvedType Analyzer::selfType (const Symbol &context, const TokenSpan &span) const {
 		for (const Symbol *scope = &context; scope;) {
 			if (scope->kind == SymbolKind::Type) return ownerType(*scope);
-			const DeclarationInfo &info = declarations.at(scope);
-			if (scope->kind == SymbolKind::State && !info.owner && !info.parents.empty()) return info.parents.front();
-			scope = info.owner;
+			const Symbol *owner = program.declarations.at(scope).owner;
+			if (scope->kind == SymbolKind::State && !owner) {
+				const ResultTypes &parents = declarations.at(scope).parents;
+				if (!parents.empty()) return parents.front();
+			}
+			scope = owner;
 		}
 		fail(Code::ReceiverOutsideMethod, span, "The type 'self' requires an enclosing type or state host");
 	}
@@ -181,7 +227,7 @@ namespace cloth::semantic {
 	}
 
 	const TypeParameterDeclaration *Analyzer::genericParameter (const Symbol &context, const std::string &name) const {
-		for (const Symbol *sym = &context; sym; sym = declarations.at(sym).owner) {
+		for (const Symbol *sym = &context; sym; sym = program.declarations.at(sym).owner) {
 			if (const TypeParameterList *tp = typeParameters(*sym)) {
 				for (const TypeParameterDeclaration &param : tp->parameters) {
 					if (param.name.getNameKey() == name) {
@@ -363,7 +409,7 @@ namespace cloth::semantic {
 		if (reference.getNullable()) {
 			rt_type.suffixes.emplace_back(NullableSuffix{});
 		}
-		appendArraySuffixes(rt_type, reference.getArraySuffixes(), program.layout.sizeBits);
+		appendArraySuffixes(rt_type, reference.getArraySuffixes(), context);
 		if (reference.ellipsis()) {
 			if (reference.getPointerDepth() || reference.isReference())
 				fail(Code::InvalidStorageReference, *reference.ellipsis(), "A variadic array cannot store a borrowed address");
@@ -618,7 +664,7 @@ namespace cloth::semantic {
 	}
 
 	void Analyzer::resolveDeclaration (const Symbol &symbol) {
-		DeclarationInfo &info      = declarations.at(&symbol);
+		DeclarationInfo &info      = program.declarations.at(&symbol);
 		const auto       valueType = [&] (const TypeReference &reference) {
 			ResolvedType rt = type(reference, symbol);
 			if (rt.name == toString(KVoid)) {

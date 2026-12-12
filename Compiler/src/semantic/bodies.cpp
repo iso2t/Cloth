@@ -99,7 +99,24 @@ namespace cloth::semantic {
 		return analyzer.substitute(analyzer.selfType(*owner, context.name.getSpan()), m_arguments);
 	}
 
+	void BodyChecker::checkExtentBindings (const TypeReference &reference) const {
+		for (const auto &suffix : reference.getArraySuffixes()) {
+			if (!suffix.extent || suffix.extent->value.getType() != TokenType::Identifier) continue;
+			const std::string root        = suffix.extent->rootNameKey();
+			const Token      *bindingName = nullptr;
+			if (const Binding *binding = local(root)) {
+				bindingName = binding->name;
+			} else if (hasInstance()) {
+				const auto fields = analyzer.members(selfType(), root, SymbolKind::Field);
+				if (!fields.empty()) bindingName = &fields.front().symbol->name;
+			}
+			if (bindingName) fail(Code::InvalidArray, suffix.extent->getSpan(), "An array extent requires a declared integer constant", bindingName);
+		}
+		for (const auto &argument : reference.getTypeArguments()) checkExtentBindings(argument);
+	}
+
 	ResolvedType BodyChecker::bodyType (const TypeReference &reference, const bool allowOpen) const {
+		checkExtentBindings(reference);
 		ResolvedType rt_type = analyzer.checkedType(reference, context, m_arguments, allowOpen, u_operatorWidth);
 		if (record && !allowOpen) analyzer.useType(rt_type, context, reference.getSpan());
 		if (rt_type.parameter) return analyzer.boundShape(rt_type);

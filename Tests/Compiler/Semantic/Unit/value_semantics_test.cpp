@@ -619,6 +619,66 @@ fn broadcast(bool flag, int? x) { int? a, b = 1; a, b = x ?: if(flag) { null; } 
 			EXPECT_EQ(row.element().arrayExtent(), 2u);
 		}
 
+		TEST (SemanticValues, FoldsNamedArrayExtentsInTheirDeclarationScope) {
+			const CheckedProgram program    = checkSource(R"(fn shape(int[sizes::Grid.ROWS]?[sizes::COLS] matrix, int[ZERO] empty, int[] open) {}
+namespace sizes {
+    pub typedef<struct> Grid {
+        pub int[ROWS] cells;
+        pub const int ROWS = 1 + 1;
+    }
+    pub const usize COLS = int[WIDTH]::size;
+    const usize WIDTH = 3;
+}
+const usize WIDTH = 99;
+const int ZERO = 1 - 1;
+typedef<struct> Row {}
+fn<usize> extent() = Row[sizes::Grid.ROWS]::size;
+fn<usize> indexed(int[1][3] Row, int i) = Row[i]::size;
+)");
+			const auto          &globals    = program.units.front()->getGlobals();
+			const auto          &shape      = globals.at("shape").front();
+			const auto          &parameters = program.declarations.at(&shape).parameters;
+			EXPECT_EQ(std::get<const CallableSignature *>(shape.declaration)->parameters.front().type.getSpelling(), "int[sizes::Grid.ROWS]?[sizes::COLS]");
+			EXPECT_EQ(parameters.at(0).spelling(), "int[2]?[3]");
+			EXPECT_EQ(parameters.at(1).arrayExtent(), 0u);
+			EXPECT_FALSE(parameters.at(2).arrayExtent());
+			const auto &grid = globals.at("sizes").front().members.at("Grid").front();
+			EXPECT_EQ(program.declarations.at(&grid.members.at("cells").front()).requireValueType().arrayExtent(), 2u);
+			EXPECT_EQ(returned(program, "extent").numericConstant, NumericConstant(IntegerConstant{ { 2 } }));
+			EXPECT_FALSE(program.providers.at(&returnedExpression(program, "indexed")).typeReceiver);
+		}
+
+		TEST (SemanticValues, ChecksNamedExtentValuesAgainstTheTarget) {
+			const std::string    wide    = "fn read(int[COUNT] row) {} const unsigned int<65> COUNT = 4294967296;";
+			const CheckedProgram program = checkSource(wide, { .sizeBits = 64 });
+			EXPECT_EQ(program.declarations.at(&program.units.front()->getGlobals().at("read").front()).parameters.front().arrayExtent(), UINT64_C(4294967296));
+			try {
+				checkSource(wide, { .sizeBits = 32 });
+				FAIL() << "Expected an oversized named extent";
+			} catch (const cde::ClothDiagnostic &error) {
+				EXPECT_EQ(error.getCode(), Code::InvalidArray);
+				EXPECT_EQ(error.getSourceLabels().front().span.toString(), "1:13-1:18");
+			}
+			expectError("const unsigned int<65> N = 18446744073709551616; fn f(int[N] a) {}", Code::InvalidArray);
+			expectError("const int N = -1; fn f(int[N] a) {}", Code::InvalidArray);
+			for (const std::string declaration : { "const bool N = true;", "const char N = 'a';", "const float N = 2.0;", "const string N = \"2\";" })
+				expectError(declaration + "fn f(int[N] a) {}", Code::InvalidArray);
+			expectError("fn f(int[MISSING] a) {}", Code::InvalidArray);
+			expectError("const int N = 3; fn f(int N) { int[N] a = [1, 2, 3]; }", Code::InvalidArray);
+			expectError("const int N = 2; fn f(int N, int[N] a) {}", Code::InvalidArray);
+			expectError("namespace S { pub const int N = 2; } typedef<struct> Box { const int S = 1; int[S::N] a; }", Code::InvalidArray);
+			expectError("typedef<struct> Sizes { pub const int N = 2; } typedef<struct> Box { const int Sizes = 1; int[Sizes.N] a; }", Code::InvalidArray);
+			expectError("typedef<struct> Box { const int N = 2; } fn f(int[Box.N] a) {}", Code::PrivateClassMember);
+			expectError("const int N = 2; fn f(int[N] a) {} fn f(int[2] a) {}", Code::DuplicateFunction);
+		}
+
+		TEST (SemanticValues, ResolvesExtentInitializerDependenciesBeforeReadingTheirSignatures) {
+			expectError("fn a(int[N] x) {} const int N = z([2]); fn<int> z(int[SIZE] x) = x[0]; const usize SIZE = 1;", Code::InvalidConstant);
+			expectError("fn a(int[N] x) {} const usize N = int[M]::size; const usize M = N;", Code::ConstantCycle);
+			expectError("fn<int> z(int[N] xs) = xs[0]; const int N = z([2]);", Code::ConstantCycle);
+			expectError("const Box<int[N]> BAD = 0; const int N = 2; typedef<struct> Box<T> { T x; }", Code::InvalidConstant);
+		}
+
 		TEST (SemanticValues, LabelsTheOversizedExtentInANestedArray) {
 			const auto check = [] (const std::string &source, unsigned bits, const char *span) {
 				SCOPED_TRACE(source);

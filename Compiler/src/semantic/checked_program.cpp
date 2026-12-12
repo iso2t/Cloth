@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -229,11 +230,11 @@ namespace cloth::semantic {
 		return opt_parameters && *opt_parameters ? &**opt_parameters : nullptr;
 	}
 
-	Analyzer::Analyzer (CheckedProgram &program) : program(program), declarations(program.declarations) {
+	Analyzer::Analyzer (CheckedProgram &program) : program(program) {
 	}
 
 	void Analyzer::check (const NativeModules &modules) {
-		declarations.emplace(&objectRoot(), DeclarationInfo{ .file = 0, .owner = nullptr });
+		program.declarations.emplace(&objectRoot(), DeclarationInfo{ .file = 0, .owner = nullptr });
 		loadImports(modules);
 		resolveSignatures();
 		checkBodies();
@@ -255,16 +256,36 @@ namespace cloth::semantic {
 		b_hasReferenceDeclarations = std::ranges::any_of(v_order, [] (const Symbol *symbol) { return asClass(symbol) || asInterface(symbol); });
 		registerIntrinsics();
 		for (const Symbol *sym : v_order) checkParameterNames(*sym);
+		for (const Symbol *sym : v_order) declarations.pending.try_emplace(sym);
 		for (const Symbol *sym : v_order) {
-			resolveDeclaration(*sym);
-			if (sym->kind == SymbolKind::Function) {
-				const FunctionBody *body = callable(*sym)->executableBody();
-				declarations.at(sym).acceptsHeapArguments =
-				    body && (std::holds_alternative<BlockBody>(body->value) || std::holds_alternative<ExpressionBody>(body->value));
-			}
-			if (const std::optional<LibraryIntrinsic> op = declarations.at(sym).intrinsic) checkIntrinsicSignature(*sym, *op);
+			const DeclarationInfo &signature = declarations.at(sym);
+			if (signature.intrinsic) checkIntrinsicSignature(*sym, *signature.intrinsic);
 		}
 		checkDeclarations();
+	}
+
+	DeclarationInfo &Analyzer::DeclarationResolver::at (const Symbol *symbol) {
+		DeclarationInfo &info = analyzer.program.declarations.at(symbol);
+		const auto       it   = pending.find(symbol);
+		if (it == pending.end()) return info;
+		if (it->second.error) std::rethrow_exception(it->second.error);
+		if (it->second.resolving)
+			fail(Code::ConstantCycle, symbol->name.getSpan(),
+			     "Cyclic dependency on the signature of '" + symbol->name.getLexeme() + "' in a constant initializer");
+		it->second.resolving = true;
+		try {
+			analyzer.resolveDeclaration(*symbol);
+			if (symbol->kind == SymbolKind::Function) {
+				const FunctionBody *body  = callable(*symbol)->executableBody();
+				info.acceptsHeapArguments = body && (std::holds_alternative<BlockBody>(body->value) || std::holds_alternative<ExpressionBody>(body->value));
+			}
+		} catch (...) {
+			// Overload probes can catch a diagnostic and try another candidate.
+			it->second.error = std::current_exception();
+			throw;
+		}
+		pending.erase(it);
+		return info;
 	}
 
 	void Analyzer::checkInstantiatedBounds () {
@@ -279,7 +300,7 @@ namespace cloth::semantic {
 	}
 
 	Candidates Analyzer::lookup (const Symbol &context, const std::string &name, std::optional<SymbolKind> kind, bool includePrelude) const {
-		for (const Symbol *sym = &context; sym; sym = declarations.at(sym).owner) {
+		for (const Symbol *sym = &context; sym; sym = program.declarations.at(sym).owner) {
 			Candidates v_found;
 			if (sym->kind == SymbolKind::Type && (!kind || *kind == SymbolKind::Type) && sym->name.getNameKey() == name) {
 				v_found.push_back(sym);
@@ -319,8 +340,8 @@ namespace cloth::semantic {
 	}
 
 	Candidates Analyzer::lookupFile (const Symbol &context, const std::string &name, bool includePrelude) const {
-		const auto &info = declarations.at(&context);
-		for (const Symbol *space = info.enclosingNamespace; space; space = declarations.at(space).enclosingNamespace) {
+		const auto &info = program.declarations.at(&context);
+		for (const Symbol *space = info.enclosingNamespace; space; space = program.declarations.at(space).enclosingNamespace) {
 			if (auto found = namespaceScope(*space, info.file).find(name); !found.empty()) return found;
 		}
 		const Names &names = v_names[info.file];
@@ -332,19 +353,19 @@ namespace cloth::semantic {
 	}
 
 	const Symbol *Analyzer::inaccessibleDeclaration (const Symbol &symbol, const Symbol &context) const {
-		for (const Symbol *item = &symbol; item; item = declarations.at(item).owner) {
+		for (const Symbol *item = &symbol; item; item = program.declarations.at(item).owner) {
 			// A primary constructor uses the class's scope, including file-private and private nested classes.
 			if (item->visibility == Visibility::Public ||
 			    (item->kind == SymbolKind::Constructor && dynamic_cast<const PrimaryConstructorDeclaration *>(callable(*item)))) {
 				continue;
 			}
-			const DeclarationInfo &decl = declarations.at(item);
+			const DeclarationInfo &decl = program.declarations.at(item);
 			if (!decl.owner) {
-				return decl.file == declarations.at(&context).file ? nullptr : item;
+				return decl.file == program.declarations.at(&context).file ? nullptr : item;
 			}
 			const Symbol *scope = &context;
 			while (scope && scope != decl.owner) {
-				scope = declarations.at(scope).owner;
+				scope = program.declarations.at(scope).owner;
 			}
 			if (!scope) {
 				return item;
@@ -363,7 +384,7 @@ namespace cloth::semantic {
 		const Symbol &sym_host = *candidate.dispatch->contract.owner.declaration;
 		if (!accessible(sym_host, context)) return false;
 		if (candidate.symbol->visibility == Visibility::Public || accessible(*candidate.symbol, context)) return true;
-		for (const Symbol *sym_scope = &context; sym_scope; sym_scope = declarations.at(sym_scope).owner) {
+		for (const Symbol *sym_scope = &context; sym_scope; sym_scope = program.declarations.at(sym_scope).owner) {
 			if (sym_scope == &sym_host) return true;
 		}
 		return false;

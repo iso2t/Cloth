@@ -16,6 +16,19 @@ namespace cloth {
 		return std::ranges::any_of(arguments, [] (const TypeReference &argument) { return argument.isPlaceholder(); });
 	}
 
+	std::string ParsedArrayExtent::getSpelling () const {
+		std::string spelling;
+		for (const Token &qualifier : qualifiers) {
+			spelling += qualifier.getLexeme();
+			spelling += toString(OColonColon);
+		}
+		if (owner) {
+			spelling += owner->getLexeme();
+			spelling += toString(ODot);
+		}
+		return spelling + value.getLexeme();
+	}
+
 	TypeReference::TypeReference (const Token &name, bool isUnsigned, std::optional<Token> width, const std::optional<TokenSpan> &span,
 	                              std::vector<ParsedArraySuffix> arraySuffixes, std::optional<TokenSpan> nullable,
 	                              std::optional<TypeArgumentList> application) :
@@ -101,7 +114,7 @@ namespace cloth {
 
 		for (const ParsedArraySuffix &suffix : v_arraySuffixes) {
 			s_spelling += toString(OBracketOpen);
-			if (suffix.extent) s_spelling += suffix.extent->getLexeme();
+			if (suffix.extent) s_spelling += suffix.extent->getSpelling();
 			s_spelling += toString(OBracketClose);
 			if (suffix.nullable) s_spelling += toString(OQuestion);
 		}
