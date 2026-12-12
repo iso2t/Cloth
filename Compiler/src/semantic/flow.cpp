@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <map>
 #include <optional>
@@ -483,12 +484,15 @@ namespace cloth::semantic {
 			}
 			std::optional<ResolvedType> opt_element;
 			const Expression           &source        = fs_for->source.getExpression();
-			std::optional<ResolvedType> opt_hint      = annotation;
 			const bool                  b_expectRange = fs_for->stepper || std::holds_alternative<ForSource::Range>(fs_for->source.value);
-			if (annotation && b_expectRange)
-				opt_hint = rangeType(*annotation);
-			else if (opt_hint)
-				opt_hint->suffixes.emplace_back(ArraySuffix{});
+			std::optional<ResolvedType> opt_hint;
+			if (annotation) {
+				if (!b_expectRange) {
+					opt_hint = annotation;
+					opt_hint->suffixes.emplace_back(ArraySuffix{});
+				} else if (analyzer.numeric(*annotation))
+					opt_hint = rangeType(*annotation);
+			}
 			std::optional<ResolvedType> opt_source;
 			try {
 				opt_source = scalar(source, opt_hint ? &*opt_hint : nullptr);
@@ -500,6 +504,9 @@ namespace cloth::semantic {
 				b_source = false;
 			} else if (const ResolvedType *rt_endpoint = rangeEndpoint(*opt_source)) {
 				requirePresentOperand(*opt_source, source.getSpan());
+				if (annotation && *annotation != *rt_endpoint)
+					fail(Code::InvalidForLoop, fs_for->binding.type->getSpan(),
+					     std::format("Range counter must match endpoint type {}, found {}", rt_endpoint->spelling(), annotation->spelling()));
 				opt_element = *rt_endpoint;
 				if (record) bf_facts.iterations[fs_for] = { .kind = IterationKind::Range, .element = *opt_element };
 			} else if (fs_for->stepper) {

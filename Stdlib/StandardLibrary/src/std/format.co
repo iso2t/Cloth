@@ -1,3 +1,22 @@
-namespace std {
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+namespace std {
+    // Even parts hold literal text. Odd parts hold one checked conversion each.
+    fn<string[]> formatParts(string pattern, usize count) = intrinsic "format.parts";
+    fn<string> joinFormatParts(string[] parts) = intrinsic "format.join";
+    fn<string> formatNumber<T>(string spec, usize index, T value) = intrinsic "format.number";
+
+    fn<string> formatValue<T>(string spec, usize index, T value) {
+        if (spec == "%s") return #"{value}";
+        return formatNumber<T>(spec, index, value);
+    }
+
+    pub fn<string> format<T = string>(string pattern, T... values) {
+        string[] parts = formatParts(pattern, values::size);
+        for (def i <- 0..values::size) {
+            usize field = 2 * i + 1;
+            parts[field] = formatValue<T>(parts[field], i + 1, values[i]);
+        }
+        return joinFormatParts(parts);
+    }
 }

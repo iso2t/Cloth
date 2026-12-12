@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+namespace std {
+    
+    pub fn<T> range<T: Number>() {
+
+    }
+
+}

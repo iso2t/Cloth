@@ -615,6 +615,31 @@ fn<int> sum(Point? point, int[] items) {
 			expectError("fn<int,int> pair() = 1, 2;\nfn run() { def a,b,c = pair(); }", Code::ReceptionArity);
 		}
 
+		TEST (SemanticChecking, LabelsRangeCounterAnnotationsThatDifferFromTheEndpoint) {
+			using Code                   = cde::DiagnosticCode;
+			const std::string s_bool     = "Range counter must match endpoint type int, found bool";
+			const std::string s_nullable = "Range counter must match endpoint type int, found int?";
+			const std::string s_width    = "Range counter must match endpoint type float<16>, found float";
+			expectDiagnosticLabels("fn f(range<int> xs) {\n    for (bool n <- xs) {}\n}", Code::InvalidForLoop, s_bool, { { "2:10-2:14", s_bool } });
+			expectDiagnosticLabels("fn f(range<int> xs) {\n    for (int? n <- xs; n++) {}\n}", Code::InvalidForLoop, s_nullable,
+			                       { { "2:10-2:14", s_nullable } });
+			expectDiagnosticLabels("fn f() {\n    for (bool n <- 0..3) {}\n}", Code::InvalidForLoop, s_bool, { { "2:10-2:14", s_bool } });
+			expectDiagnosticLabels("fn<range<float<16>>> bounds() = 0.0..1.0;\nfn f() {\n    for (float n <- bounds()) {}\n}", Code::InvalidForLoop, s_width,
+			                       { { "3:10-3:15", s_width } });
+			expectError("fn f(range<unsigned int<8>> xs) { for (int<8> n <- xs) {} }", Code::InvalidForLoop);
+		}
+
+		TEST (SemanticChecking, AppliesExactCounterTypesOnlyToRangeIteration) {
+			EXPECT_NO_THROW(checkSource(R"(typedef<struct> Cursor { pub operator ..(int last) -> int[] = [0, last]; }
+fn f(range<int<8>> bounds, int[] values, Cursor cursor) {
+    for (int<8> n <- bounds) {}
+    for (def n <- bounds) { int<8> copy = n; }
+    for (bool n <- cursor..2) {}
+    for (int? n <- values) {}
+})"));
+			EXPECT_NO_THROW(checkSource("using std::collections; using namespace std; fn f(List<int> xs) { for (bool n <- xs) {} }", {}, STANDARD_LIBRARY));
+		}
+
 		TEST (SemanticChecking, LabelsTheAssignedValueForArrayAndFieldWrites) {
 			using Code = cde::DiagnosticCode;
 			expectDiagnosticLabels("fn f(int[] items) {\n    items[0] = false;\n}", Code::InvalidArray, "Array element requires 'int', got 'bool'",

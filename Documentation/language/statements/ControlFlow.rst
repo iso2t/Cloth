@@ -62,6 +62,9 @@ Integer ranges
 Constructing a range evaluates its start and end once, from left to
 right. ``start..end`` excludes the end and ``start..=end`` includes it.
 The default loop step adds one. With reversed bounds it skips the body.
+For a ``range<T>``, the counter has type ``T``. Use ``def`` to infer it or
+write the exact endpoint type. For example, a ``range<int<8>>`` takes an
+``int<8>`` counter. This rule also applies to floating-point ranges.
 
 .. code-block:: text
 
