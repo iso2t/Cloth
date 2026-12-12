@@ -356,6 +356,8 @@ namespace cloth::semantic {
 		};
 		if (sym_declaration.kind == SymbolKind::Type) {
 			const ResolvedType rt_type = substitute(ownerType(sym_declaration), m_arguments);
+			// A generic signature can specialize its Number parameter to a user class.
+			if (&sym_declaration == program.rangeStruct) checkBounds(rt_type, work.where, sym_declaration);
 			useFormatterClass(rt_type);
 			visitTypeMembers(rt_type, m_arguments, work.instance);
 			if (asClass(&sym_declaration) || asInterface(&sym_declaration)) dispatchFor(rt_type);

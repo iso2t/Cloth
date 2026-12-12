@@ -2,7 +2,7 @@
 
 fn<T> twice<T: Number>(T value) = value + value;
 fn<T> forward<T: Number>(T value) = twice(value);
-fn<range<T>> interval<T: Number>(T first, T last) = first .. last;
+fn<Range<T>> interval<T: Number>(T first, T last) = first .. last;
 fn<bool> less<T: Number>(T a, T b) = a < b;
 fn<string> describe<T: Number>(T value) = value::str;
 
@@ -25,7 +25,7 @@ fn use(int<8> small, unsigned int<16> word, isize offset, usize count, float<64>
     unsigned int<16> b = forward(word);
     isize c = twice(offset);
     usize d = twice(count);
-    range<float<64>> span = interval(real, real);
+    Range<float<64>> span = interval(real, real);
     bool ordered = less(real, real);
     string text = describe(real);
     int<8>? possible = maybeTwice(maybe);

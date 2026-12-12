@@ -75,8 +75,8 @@ fn<bool> nestedRows() {
     if (saved[1][0][0] != 42 || saved[1][1] != null) return false;
     int?[2]?[2] missing := [null, [null, 0]];
     int?[2]?[2] zero := [null, [0, null]];
-    range<int>[2]?[1] inclusive := [null, [0..=42]];
-    range<int>[2]?[1] exclusive := [null, [0..42]];
+    Range<int>[2]?[1] inclusive := [null, [0..=42]];
+    Range<int>[2]?[1] exclusive := [null, [0..42]];
     return missing != zero && inclusive != exclusive;
 }
 

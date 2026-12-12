@@ -6,7 +6,7 @@ fn<float<64>> negativeInfinity(final float<64> zero) = -1.0 / zero;
 
 pub fn<int> main(string[] args) {
     if (args[0] == "half") {
-        range<float<16>> bounds := 0.0..=square(256.0);
+        Range<float<16>> bounds := 0.0..=square(256.0);
         return 42;
     }
     if (args[0] == "single") return if ((nan(0.0)..1.0) == 0.5) 42 else 1;

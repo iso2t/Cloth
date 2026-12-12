@@ -170,9 +170,9 @@ fn<int> stops(bool again) { do return 3; while (again); }
 			const std::string s_cells = "typedef<struct> Cell { pub bool? flag; }\nfn f(Cell[] cells, usize i) { if (cells[0].flag != null) { ";
 			expectError(s_cells + "while (false) { bool plain = cells[0].flag; cells[i].flag = null; } } }", Code::TypeMismatch);
 			EXPECT_NO_THROW(checkSource(s_cells + "while (false) { bool plain = cells[0].flag; cells[1].flag = null; } } }"));
-			expectError("fn f(bool? flag) { range<int> clear = { flag = null; return 1..3; }; if (flag != null) { "
+			expectError("fn f(bool? flag) { Range<int> clear = { flag = null; return 1..3; }; if (flag != null) { "
 			            "while (false) { bool plain = flag; bool member = 1 is clear; } } }",
-			            Code::TypeMismatch);
+			            Code::TypeMismatch, STANDARD_LIBRARY);
 			const std::string s_do = s_start + "do { " + s_read + " def bad = true + false; flag = null; ";
 			expectError(s_do + "continue; } while (!true); } }", Code::BinaryOperands);
 			expectError(s_do + "break; } while (true); } }", Code::BinaryOperands);

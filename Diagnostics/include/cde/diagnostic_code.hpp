@@ -207,6 +207,7 @@ namespace cde {
 		ShiftCountOutOfRange             = 3149,
 		InvalidConstant                  = 3150,
 		ConstantCycle                    = 3151,
+		InvalidFormat                    = 3152,
 
 		UnsupportedTarget      = 4000,
 		ToolchainOptions       = 4001,

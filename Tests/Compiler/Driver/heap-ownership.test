@@ -2,6 +2,8 @@
 
 # Count real allocations and frees from the registry before process shutdown.
 # RUN: mkdir -p "%t.stdlib/std"
+# RUN: cat %stdlib/std/numeric.co > "%t.stdlib/std/numeric.co"
+# RUN: cat %stdlib/std/range.co > "%t.stdlib/std/range.co"
 # RUN: %python -c "import shutil, sys; shutil.copyfile(sys.argv[1], sys.argv[2])" %stdlib/std/memory.co "%t.stdlib/std/memory.co"
 # RUN: echo 'namespace std { pub fn checkpoint(string label) = intrinsic "console.write"; }' > "%t.stdlib/std/console.co"
 # RUN: %cloth --kind executable --stdlib "%t.stdlib" --src "%S/Inputs/heap-ownership-scopes.co" --emit-object "%t.scopes.o"

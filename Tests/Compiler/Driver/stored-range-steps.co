@@ -6,7 +6,7 @@
 // RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
 // RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
 
-fn<range<int>> descending(int& calls, bool inclusive) {
+fn<Range<int>> descending(int& calls, bool inclusive) {
     calls++;
     return if (inclusive) 16..=12 else 16..12;
 }
@@ -19,7 +19,7 @@ fn<int> sumDescending(bool inclusive) {
     return total;
 }
 
-fn<int> countQuarters(range<float>? bounds) {
+fn<int> countQuarters(Range<float>? bounds) {
     int visits = 0;
     if (bounds != null) {
         for (def n <- bounds; n += 0.25) visits++;
@@ -34,7 +34,7 @@ fn<int> countNarrow(bool inclusive) {
 }
 
 pub fn<int> main() {
-    range<int> bounds = 12..=16;
+    Range<int> bounds = 12..=16;
     int total = 0;
     for (int n <- bounds; n += 2) {
         bounds = 0..0;

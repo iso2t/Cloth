@@ -91,6 +91,52 @@ Ctrl-Z (``U+001A``) is part of the text. A final line without a newline is
 returned before the next call reports end of input.
 A blank line yields ``""``. End of input and malformed UTF-8 yield ``null``.
 
+Formatting a string
+-------------------
+
+Import ``std::format`` to format values with a percent-delimited pattern.
+Each conversion consumes the next argument. ``%%`` writes a literal percent
+and consumes none. The result is a ``string``.
+
+.. code-block:: text
+
+   using std::format;
+
+   fn<string> progress(int<12> count, float fraction) =
+       std::format("%i samples at %.2f%%", [count, fraction * 100.0]);
+
+``progress(7, 0.125)`` returns ``"7 samples at 12.50%"``. The list can
+contain different types. You can also pass individual arguments after
+the pattern, or pass a fixed or growable array to supply its elements.
+Pass ``[items]`` with ``"%s"`` to format an array as a single value.
+
+* ``%i`` and ``%d`` format a decimal integer of any width or signedness.
+  ``%u`` requires an unsigned integer. ``%b``, ``%o``, ``%x`` and ``%X``
+  write binary, octal and hexadecimal digits. Negative integers keep their sign.
+* ``%f`` writes fixed-point, ``%e`` writes scientific notation and ``%g``
+  chooses a compact decimal representation. Uppercase forms are also
+  available. Each accepts any Cloth float width. The default precision is
+  six. In ``%.2f`` precision counts decimal places. In ``%.3g`` it counts
+  significant digits.
+* ``%s`` uses the same ``::str`` conversion as interpolation, including a
+  user-defined formatter. ``%c`` writes one ``char``. A text field's width
+  and string precision count Unicode scalars. For example, ``%-4.2s``
+  formats ``"λ😀z"`` as ``"λ😀  "``.
+
+An optional width sets a minimum field size. The ``-`` flag aligns left.
+For numbers, ``0`` pads with zeros, ``+`` requests a sign and a space
+reserves a sign position. ``#`` requests a base prefix for nondecimal
+integers or the alternate floating-point form. Integer precision gives
+the minimum number of digits. For example, ``%#08x`` formats 42 as
+``0x00002a``.
+
+The compiler checks known patterns for syntax, argument count and type
+compatibility wherever those are known. A dynamic pattern or array length
+is checked at runtime. A mismatch reports the argument position, specifier
+and actual type. See the `format module
+<../../../Stdlib/StandardLibrary/src/std/format.co>`_ and the
+`formatting tests <../../../Tests/Compiler/Driver/stdlib-format.test>`_.
+
 Ending the process
 ------------------
 

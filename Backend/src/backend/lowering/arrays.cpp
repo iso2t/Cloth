@@ -199,9 +199,9 @@ namespace backend::detail {
 		if (rectangular && rows::openType(rt_left) != rows::openType(rt_right)) return nullptr;
 		cloth::ResolvedType rt_leaf = rt_left;
 		rt_leaf.suffixes.clear();
-		const cloth::ResolvedType *rt_endpoint = cloth::semantic::rangeEndpoint(rt_leaf);
-		const auto                &info        = bf_body.expressions.at(&binary);
-		if (!info.elementEquality && !info.nestedEqualityMayCall && !rt_endpoint && !sl_scalars.type(rt_leaf) && !rt_leaf.objectReference() &&
+		const auto *endpoint = mf_functions.program.rangeEndpoint(rt_leaf);
+		const auto &info     = bf_body.expressions.at(&binary);
+		if (!info.elementEquality && !info.nestedEqualityMayCall && !endpoint && !sl_scalars.type(rt_leaf) && !rt_leaf.objectReference() &&
 		    rt_leaf != cloth::ResolvedType(cloth::KString))
 			return nullptr;
 
@@ -331,7 +331,7 @@ namespace backend::detail {
 			else if ((rt_element.nullable() ? rt_element.element() : rt_element).objectReference())
 				ir_equal = equalObjects({ .handle = handleOrZero(ir_left, rt_element), .directSelf = false },
 				                        { .handle = handleOrZero(ir_right, rt_element), .directSelf = false }, rt_element.nullable(), true);
-			else if (const auto *endpoint = cloth::semantic::rangeEndpoint(rt_element))
+			else if (const auto *endpoint = mf_functions.program.rangeEndpoint(rt_element))
 				ir_equal = RangeValue::equalPacked(ir_builder, ir_left, ir_right, sl_scalars, *endpoint, rt_element.nullable());
 			else
 				ir_equal = sl_scalars.compare(cloth::OEqual, ir_left, ir_right, rt_element);

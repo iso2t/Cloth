@@ -43,6 +43,12 @@ namespace cloth::test {
 			return program.expressions.at(&returnedExpression(program, name));
 		}
 
+		const ForStatement &firstLoop (const CheckedProgram &program, std::string_view name) {
+			const Symbol &function = program.units.front()->getGlobals().at(std::string(name)).front();
+			const auto &signature = *std::get<const CallableSignature *>(function.declaration);
+			return dynamic_cast<const ForStatement &>(*std::get<BlockBody>(signature.executableBody()->value).statements.at(0));
+		}
+
 		TEST (SemanticValues, NormalizesIntegerBooleanValuesOnBothTargets) {
 			for (unsigned const u_bits : { 32u, 64u }) {
 				SCOPED_TRACE(u_bits);
@@ -327,10 +333,10 @@ typedef<class> Offset {
     pub operator +(int<16> n) -> string = "wide";
 }
 fn<string> offset(Offset value) = value + (-128 / -1);
-fn<bool> limits(range<float<16>> r) = false;
-fn<string> limits(range<float<64>> r) = "wide";
+fn<bool> limits(Range<float<16>> r) = false;
+fn<string> limits(Range<float<64>> r) = "wide";
 fn<string> finite() = limits(0.0 .. (50000.0 * 2.0));)",
-				                                              { .sizeBits = u_bits });
+				                                              { .sizeBits = u_bits }, STANDARD_LIBRARY);
 				const SymbolScope   &ss_globals = cp_program.units.front()->getGlobals();
 				for (const std::string s_name : { "quotient", "remainder" }) {
 					const auto           &ce_call = dynamic_cast<const CallExpression &>(bodyExpression(ss_globals.at(s_name).front()));
@@ -397,8 +403,8 @@ fn<string> use(int<64>[] row) = "wide";
 fn<string> wide(bool flag) = use([2147483648, if(flag) { int<64> n = 2; n; } else { 1; }]);
 fn<bool> ordinary() = use([1, 2]);
 fn matrix(int<64> n) { def rows = [[1, 2], [3, n]]; }
-fn ranges(range<int<64>> r) { def intervals = [1 .. 2, r]; }
-)");
+fn ranges(Range<int<64>> r) { def intervals = [1 .. 2, r]; }
+)", {}, STANDARD_LIBRARY);
 			const SymbolScope   &ss_globals = cp_program.units.front()->getGlobals();
 			EXPECT_EQ(returned(cp_program, "wide").argumentContract, &ss_globals.at("use")[1]);
 			EXPECT_EQ(returned(cp_program, "ordinary").argumentContract, &ss_globals.at("use").front());
@@ -444,12 +450,12 @@ fn<bool> selected() = [16777217.0] == choose(300);)");
 		}
 
 		TEST (SemanticValues, RangeComparisonsRecordTheSelectedEndpointType) {
-			const CheckedProgram cp_program = checkSource(R"(fn<bool> stored(range<float<64>> r) = 16777217.0 == r;
+			const CheckedProgram cp_program = checkSource(R"(fn<bool> stored(Range<float<64>> r) = 16777217.0 == r;
 fn<bool> inlineRange(float<16> high) = (1.000488281250000001 ..= high) != -0.0;
-fn<bool> conditional(bool flag, range<int<8>> r) = (if(flag) 0..3 else 1..4) == r;
+fn<bool> conditional(bool flag, Range<int<8>> r) = (if(flag) 0..3 else 1..4) == r;
 fn<bool> exiting() = (if(true) { return true; } else { false; }) == 1..2;
-typedef<struct> Cursor { pub operator ..(int last) -> range<int<8>> = 0..1; }
-fn<bool> overloaded(Cursor cur) = (cur .. 2) == 1;)");
+typedef<struct> Cursor { pub operator ..(int last) -> Range<int<8>> = 0..1; }
+fn<bool> overloaded(Cursor cur) = (cur .. 2) == 1;)", {}, STANDARD_LIBRARY);
 			const SymbolScope   &ss_globals = cp_program.units.front()->getGlobals();
 			const std::function  comparison = [&] (const std::string &name) -> const BinaryExpression  &{
 				return dynamic_cast<const BinaryExpression &>(bodyExpression(ss_globals.at(name).front()));
@@ -477,37 +483,37 @@ fn<bool> overloaded(Cursor cur) = (cur .. 2) == 1;)");
 		}
 
 		TEST (SemanticValues, NullableRangeEqualityRequiresMatchingEndpointTypes) {
-			const CheckedProgram cp_program = checkSource(R"(fn<bool> both(range<int<65>>? left, range<int<65>>? right) = left == right;
-fn<bool> mixed(range<int<65>> left, range<int<65>>? right) = left != right;)");
+			const CheckedProgram cp_program = checkSource(R"(fn<bool> both(Range<int<65>>? left, Range<int<65>>? right) = left == right;
+fn<bool> mixed(Range<int<65>> left, Range<int<65>>? right) = left != right;)", {}, STANDARD_LIBRARY);
 			EXPECT_EQ(returned(cp_program, "both").range, RangeOperation::Equal);
 			EXPECT_EQ(returned(cp_program, "mixed").range, RangeOperation::Equal);
-			expectError("fn<bool> f(range<int<65>>? a, range<int<64>>? b) = a == b;", Code::IncomparableTypes);
-			expectError("fn<bool> f(range<int>? a, range<unsigned int>? b) = a != b;", Code::IncomparableTypes);
+			expectError("fn<bool> f(Range<int<65>>? a, Range<int<64>>? b) = a == b;", Code::IncomparableTypes, STANDARD_LIBRARY);
+			expectError("fn<bool> f(Range<int>? a, Range<unsigned int>? b) = a != b;", Code::IncomparableTypes, STANDARD_LIBRARY);
 		}
 
 		TEST (SemanticValues, ColonSelectsValueMembershipOrAnExplicitOperator) {
 			const CheckedProgram cp_program = checkSource(R"(typedef<struct> Bag { pub operator :(int n, self) = true; }
-fn<bool> stored(int<8> n, range<int<8>> bounds) = n : bounds;
+fn<bool> stored(int<8> n, Range<int<8>> bounds) = n : bounds;
 fn<bool> inlineRange(float<16> n) = n : 0.0..1.0;
 fn<bool> custom(int n, Bag bag) = n : bag;
-fn<bool> typeTest(int n) = n is int;)");
+fn<bool> typeTest(int n) = n is int;)", {}, STANDARD_LIBRARY);
 			EXPECT_EQ(returned(cp_program, "stored").range, RangeOperation::Membership);
 			EXPECT_EQ(returned(cp_program, "inlineRange").range, RangeOperation::Membership);
 			EXPECT_EQ(returned(cp_program, "typeTest").testedType, ResolvedType(KInteger));
 			const Symbol &sym_bag = cp_program.units.front()->getGlobals().at("Bag").front();
 			EXPECT_EQ(returned(cp_program, "custom").argumentContract, &sym_bag.members.at(std::string(toString(OColon))).front());
 			EXPECT_FALSE(returned(cp_program, "custom").range);
-			expectError("fn<bool> f(range<int> r) = r : 16;", Code::InvalidRangeMembership);
-			expectError("fn<bool> f(range<int> a, range<int> b) = a : b;", Code::InvalidRangeMembership);
+			expectError("fn<bool> f(Range<int> r) = r : 16;", Code::InvalidRangeMembership, STANDARD_LIBRARY);
+			expectError("fn<bool> f(Range<int> a, Range<int> b) = a : b;", Code::InvalidRangeMembership, STANDARD_LIBRARY);
 			expectError("fn<bool> f(int n) = n : 16;", Code::InvalidRangeMembership);
-			expectError("fn<bool> f(int<8> n, range<int<16>> r) = n : r;", Code::InvalidRangeMembership);
-			expectError("fn<bool> f(range<int>? r) = 16 : r;", Code::NullablePayloadAccess);
+			expectError("fn<bool> f(int<8> n, Range<int<16>> r) = n : r;", Code::InvalidRangeMembership, STANDARD_LIBRARY);
+			expectError("fn<bool> f(Range<int>? r) = 16 : r;", Code::NullablePayloadAccess, STANDARD_LIBRARY);
 		}
 
 		TEST (SemanticValues, RangeMembershipValidatesExactTypesAndTargetLimits) {
 			const std::string s_endpoint = "fn<bool> f(float<16> x, float<64> high) = x == 0.0..high;";
 			try {
-				checkSource(s_endpoint);
+				checkSource(s_endpoint, {}, STANDARD_LIBRARY);
 				FAIL() << "Expected an endpoint type mismatch";
 			} catch (const cde::ClothDiagnostic &error) {
 				EXPECT_EQ(error.getCode(), Code::InvalidRangeMembership);
@@ -516,16 +522,16 @@ fn<bool> typeTest(int n) = n is int;)");
 				EXPECT_EQ(ts_bound.startCol, s_endpoint.rfind("high") + 1);
 				EXPECT_EQ(ts_bound.endCol, s_endpoint.find(';') + 1);
 			}
-			expectError("fn<bool> f(float<16> x, float<64> high) = (x..1.0) == (0.0..high);", Code::InvalidRangeValue);
-			expectError("fn<bool> f(float<16> x) = x == (0.0 .. (50000.0 * 2.0));", Code::InvalidRangeMembership);
-			expectError("fn<bool> f(int<8> low) = (low..true) == 128;", Code::IntegerRange);
-			expectError("fn<bool> f(float<16> x) = (if(true) 1.0 else x) == 0.0..1.5;", Code::BranchTypeMismatch);
-			expectError("fn accept(bool ok) {}\nfn f(range<int<8>> r) { accept(r != 128); }", Code::IntegerRange);
-			expectError("fn<bool> f(range<int<8>>? r) = 1 == r;", Code::NullablePayloadAccess);
-			const std::string s_source = "fn<bool> f(range<usize> r) = 4294967296 == r;";
-			EXPECT_NO_THROW(checkSource(s_source, { 64 }));
+			expectError("fn<bool> f(float<16> x, float<64> high) = (x..1.0) == (0.0..high);", Code::InvalidRangeValue, STANDARD_LIBRARY);
+			expectError("fn<bool> f(float<16> x) = x == (0.0 .. (50000.0 * 2.0));", Code::InvalidRangeMembership, STANDARD_LIBRARY);
+			expectError("fn<bool> f(int<8> low) = (low..true) == 128;", Code::IntegerRange, STANDARD_LIBRARY);
+			expectError("fn<bool> f(float<16> x) = (if(true) 1.0 else x) == 0.0..1.5;", Code::BranchTypeMismatch, STANDARD_LIBRARY);
+			expectError("fn accept(bool ok) {}\nfn f(Range<int<8>> r) { accept(r != 128); }", Code::IntegerRange, STANDARD_LIBRARY);
+			expectError("fn<bool> f(Range<int<8>>? r) = 1 == r;", Code::NullablePayloadAccess, STANDARD_LIBRARY);
+			const std::string s_source = "fn<bool> f(Range<usize> r) = 4294967296 == r;";
+			EXPECT_NO_THROW(checkSource(s_source, { 64 }, STANDARD_LIBRARY));
 			try {
-				checkSource(s_source, { .sizeBits = 32 });
+				checkSource(s_source, { .sizeBits = 32 }, STANDARD_LIBRARY);
 				FAIL() << "Expected the 32-bit endpoint limit";
 			} catch (const cde::ClothDiagnostic &error) {
 				EXPECT_EQ(error.getCode(), Code::IntegerRange);
@@ -547,24 +553,26 @@ fn broadcast(bool flag, int? x) { int? a, b = 1; a, b = x ?: if(flag) { null; } 
 		}
 
 		TEST (SemanticValues, RangeCompoundStepsRetainTheirTypedUpdate) {
-			const CheckedProgram cp_program = checkSource("fn f() { for (float i <- 0.0 .. 4.0; i += 1) {} }");
-			ASSERT_EQ(cp_program.iterations.size(), 1u);
-			const ForStepper &fs_step = *cp_program.iterations.begin()->first->stepper;
+			const CheckedProgram cp_program = checkSource("fn f() { for (float i <- 0.0 .. 4.0; i += 1) {} }", {}, STANDARD_LIBRARY);
+			const ForStatement &loop = firstLoop(cp_program, "f");
+			ASSERT_EQ(cp_program.iterations.at(&loop).kind, IterationKind::Range);
+			ASSERT_TRUE(loop.stepper);
+			const ForStepper &fs_step = *loop.stepper;
 			ASSERT_TRUE(fs_step.compound);
 			EXPECT_EQ(fs_step.compound->op.getOperator(), OPlus);
 			EXPECT_EQ(cp_program.expressions.at(fs_step.update()).types.front(), ResolvedType(KFloat));
 			EXPECT_EQ(cp_program.expressions.at(fs_step.value.get()).types.front(), ResolvedType(KInteger));
-			expectError("fn f() { for (float i <- 0.0 .. 4.0; i = 1) {} }", Code::TypeMismatch);
-			expectError("fn f() { for (float<16> i <- 0.0 .. 4.0; i += 1) {} }", Code::TypeMismatch);
-			expectError("fn f() { for (int i <- 0 .. 4; i /= 0) {} }", Code::IntegerZeroDivisor);
+			expectError("fn f() { for (float i <- 0.0 .. 4.0; i = 1) {} }", Code::TypeMismatch, STANDARD_LIBRARY);
+			expectError("fn f() { for (float<16> i <- 0.0 .. 4.0; i += 1) {} }", Code::TypeMismatch, STANDARD_LIBRARY);
+			expectError("fn f() { for (int i <- 0 .. 4; i /= 0) {} }", Code::IntegerZeroDivisor, STANDARD_LIBRARY);
 		}
 
 		TEST (SemanticValues, ExplicitStepsRequireRangeSources) {
 			expectError("fn f(int[] xs) { for (int x <- xs; x++) {} }", Code::InvalidForLoop);
-			expectError("fn f(range<int>[] xs) { for (def x <- xs; x++) {} }", Code::InvalidForLoop);
+			expectError("fn f(Range<int>[] xs) { for (def x <- xs; x++) {} }", Code::InvalidForLoop, STANDARD_LIBRARY);
 			expectError("using std::collections; using namespace std; fn f(List<int> xs) { for (def x <- xs; x++) {} }", Code::InvalidForLoop,
 			            STANDARD_LIBRARY);
-			expectError("fn f(range<int>? xs) { for (int x <- xs; x++) {} }", Code::NullablePayloadAccess);
+			expectError("fn f(Range<int>? xs) { for (int x <- xs; x++) {} }", Code::NullablePayloadAccess, STANDARD_LIBRARY);
 		}
 
 		TEST (SemanticValues, KeepsCheckedArrayExtentsAndTheirTypeOrdering) {
@@ -668,25 +676,24 @@ fn<int[2][3]> matrix() = [[1, 2, 3], [4, 5, 6]];)");
 		TEST (SemanticValues, ProviderAndRangeSelectionsSurviveChecking) {
 			const CheckedProgram program = checkSource(R"(fn<usize> value() = int[2][3]?::size;
 fn<float<16>> high() = float<16>?::max;
-fn<range<float<16>>> limits(float<16> high) = 1.0 ..= high;
+fn<Range<float<16>>> limits(float<16> high) = 1.0 ..= high;
 fn<bool> member(int<8> n) = (1 .. 3) == n;
 fn<typeinfo> element() = int[2]::type::element;
 fn run() { for (float n <- 0.0 .. 1.0) {} }
-)");
+)", {}, STANDARD_LIBRARY);
 			EXPECT_EQ(program.providers.at(&returnedExpression(program, "value")).kind, ProviderKind::ArraySize);
 			EXPECT_EQ(std::get<IntegerConstant>(returned(program).numericConstant), (IntegerConstant{ { 2 } }));
 			EXPECT_EQ(std::get<double>(returned(program, "high").numericConstant), 65504.);
 			EXPECT_EQ(returned(program, "limits").range, RangeOperation::Construct);
 			EXPECT_EQ(returned(program, "member").range, RangeOperation::Membership);
 			EXPECT_EQ(returned(program, "element").representedType, ResolvedType(KInteger));
-			ASSERT_EQ(program.iterations.size(), 1u);
-			EXPECT_EQ(program.iterations.begin()->second.kind, IterationKind::Range);
+			EXPECT_EQ(program.iterations.at(&firstLoop(program, "run")).kind, IterationKind::Range);
 			expectError("fn<usize> bad() = string::size;", Code::InvalidProviderReceiver);
 			expectError("fn<usize> bad() = int[]::size;", Code::InvalidProviderReceiver);
 			expectError("fn<int> bad(int? n) = n::max;", Code::NullablePayloadAccess);
 			expectError("fn<typeinfo> bad() = int::type::element;", Code::InvalidMetadataAccess);
-			expectError("fn<range<float>> bad() = 1.0 .. (1.0 / 0.0);", Code::InvalidRangeValue);
-			expectError("fn bad() { for (def n <- (0.0/0.0) .. 1.0) {} }", Code::InvalidForLoop);
+			expectError("fn<Range<float>> bad() = 1.0 .. (1.0 / 0.0);", Code::InvalidRangeValue, STANDARD_LIBRARY);
+			expectError("fn bad() { for (def n <- (0.0/0.0) .. 1.0) {} }", Code::InvalidForLoop, STANDARD_LIBRARY);
 			expectError("fn bad(int[] values) { for (float n <- values) {} }", Code::InvalidForLoop);
 			expectError("fn bad(int[] values) { for (void n <- values) {} }", Code::InvalidForLoop);
 		}
@@ -932,11 +939,7 @@ fn format(View<int> item, int n ?: if (true) { item::str; false + 1; } else { 0;
 			const std::filesystem::path p_root = std::filesystem::path(__FILE__).parent_path().parent_path() / "Inputs/collection";
 			Lexer                       l_lexer{ SourceFile(p_root / "main.co") };
 			const CheckedProgram        cp_program(SymbolTable(Parser(l_lexer).parse()), {}, p_root / "standard");
-			const Symbol               &run     = cp_program.units.front()->getGlobals().at("run").front();
-			const CallableSignature    &cs_run  = *std::get<const CallableSignature *>(run.declaration);
-			const BlockBody            &body    = std::get<BlockBody>(cs_run.executableBody()->value);
-			const auto                 &loop    = dynamic_cast<const ForStatement &>(*body.statements.at(0));
-			const Iteration            &it_plan = cp_program.iterations.at(&loop);
+			const Iteration            &it_plan = cp_program.iterations.at(&firstLoop(cp_program, "run"));
 			EXPECT_EQ(it_plan.kind, IterationKind::Snapshot);
 			EXPECT_EQ(it_plan.element, ResolvedType(KInteger));
 			ASSERT_TRUE(it_plan.snapshot);

@@ -5,7 +5,7 @@ using namespace std;
 
 fn<bool> matches(final int<65> start, final int<65> end, final bool inclusive, final bool referenceInclusive, final bool expected) {
     def bounds := if (inclusive) start..=end else start..end;
-    range<int<65>> reference := if (referenceInclusive) 13..=16 else 13..16;
+    Range<int<65>> reference := if (referenceInclusive) 13..=16 else 13..16;
     return (bounds == reference) == expected && (reference != bounds) == !expected;
 }
 
@@ -30,7 +30,7 @@ pub fn<int> main() {
     if ((13..16) == (13..=15) || (16..13) == (17..13) || (16..13) != (16..13)) return 5;
     if ((usize::max..=usize::max) != (usize::max..=usize::max)) return 6;
 
-    range<int> source = 1..2;
+    Range<int> source = 1..2;
     def copy := source;
     if (source == (if (true) { source = 7..8; source; } else copy)) return 7;
     if (copy != (1..2) || source != (7..8)) return 8;

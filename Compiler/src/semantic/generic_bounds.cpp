@@ -140,7 +140,7 @@ namespace cloth::semantic {
 
 	void Analyzer::checkBounds (const ResolvedType &type, const TokenSpan &where, const Symbol &use) const {
 		type.visitApplications([&] (const ResolvedType &rtType) {
-			if (!rtType.declaration && rtType.name == toString(KRange) && !numeric(rtType.arguments().front()))
+			if (rtType.declaration && rtType.declaration == program.rangeStruct && !numeric(rtType.arguments().front()))
 				fail(Code::InvalidRangeValue, where, "Range endpoints must be numeric");
 			const Substitutions m_arguments = argumentsOf(rtType);
 			for (const auto &key : m_arguments | std::views::keys) {

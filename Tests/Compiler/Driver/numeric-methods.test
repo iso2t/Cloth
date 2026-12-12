@@ -10,6 +10,7 @@
 
 # A library can supply the bodies of existing numeric methods and the float formatter.
 # RUN: mkdir -p "%t.lib/std"
+# RUN: cat %stdlib/std/range.co > "%t.lib/std/range.co"
 # RUN: cat "%S/../../../Stdlib/StandardLibrary/src/std/console.co" > "%t.lib/std/console.co"
 # RUN: cat "%S/../../../Stdlib/StandardLibrary/src/std/primitive.co" > "%t.lib/std/primitive.co"
 # RUN: echo 'namespace std { pub typedef<interface> Number {}' > "%t.lib/std/numeric.co"

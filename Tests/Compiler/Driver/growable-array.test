@@ -14,6 +14,8 @@
 
 # Instrument only the runtime allocator and check its live count at Cloth scope boundaries.
 # RUN: mkdir -p "%t.instrument/std"
+# RUN: cat %stdlib/std/numeric.co > "%t.instrument/std/numeric.co"
+# RUN: cat %stdlib/std/range.co > "%t.instrument/std/range.co"
 # RUN: echo 'namespace std { pub fn checkLive(string count) = intrinsic "console.write"; }' > "%t.instrument/std/console.co"
 # RUN: %if target-32 %{ %cloth --kind executable --stdlib "%t.instrument" --src "%S/Inputs/growable-array-lifetime.co" --target-bits 32 --emit object -o "%t.32.o" %}
 # RUN: %if target-64 %{ %cloth --kind executable --stdlib "%t.instrument" --src "%S/Inputs/growable-array-lifetime.co" --target-bits 64 --emit object -o "%t.64.o" %}

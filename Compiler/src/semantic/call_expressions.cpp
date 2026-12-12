@@ -26,6 +26,7 @@
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
 #include <semantic/flow_facts.hpp>
+#include <semantic/overload_resolution.hpp>
 #include <semantic/resolved_type.hpp>
 #include <semantic/symbol_table.hpp>
 #include <token/token.hpp>
@@ -98,6 +99,26 @@ namespace cloth::semantic {
 
 	ExpressionInfo BodyChecker::callOverloads (const CallExpression &node, const std::vector<Candidate> &group, const ResultTypes *expected) {
 		const auto *typeArguments = node.typeArguments ? &*node.typeArguments : nullptr;
+		if (node.name.getNameKey() == "format") {
+			for (const auto &candidate : group) {
+				const auto *renderer = analyzer.formatRenderer(*candidate.symbol);
+				if (!renderer) continue;
+				if (group.size() > 1) {
+					// Prefer any ordinary overload selected for the written arguments.
+					try {
+						const auto choice = selectCall(node.name, node.getSpan(), node.suppliedArguments, group, typeArguments, nullptr, expected);
+						if (choice.match.candidate->symbol != candidate.symbol) break;
+					} catch (const cde::ClothDiagnostic &error) {
+						if (error.getCode() != Code::NoMatchingCall && error.getCode() != Code::GenericInferenceFailed) throw;
+					}
+				}
+				if (auto packed = checkFormatCall(node, candidate, *renderer)) {
+					remember(node.name, candidate.symbol->name);
+					return std::move(*packed);
+				}
+				break;
+			}
+		}
 		const auto  console       = [&] (const Candidate &candidate) { return analyzer.consoleOverload(*candidate.symbol); };
 		const bool  consoleOnly   = !group.empty() && std::ranges::all_of(group, console);
 		const auto  checkConsole  = [&] {

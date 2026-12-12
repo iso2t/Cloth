@@ -47,6 +47,8 @@
 # INDEX-TYPE: [C3136] Error: Invalid compiler binding 'string.char_at': expected parameters (usize) and results (char)
 
 # RUN: mkdir -p "%t/regular" "%t/library/std"
+# RUN: cat %stdlib/std/numeric.co > "%t/library/std/numeric.co"
+# RUN: cat %stdlib/std/range.co > "%t/library/std/range.co"
 # RUN: cat "%/S/../../../Stdlib/StandardLibrary/src/std/primitive.co" > "%t/library/std/primitive.co"
 # RUN: cat "%/S/../../../Stdlib/StandardLibrary/src/std/strings.co" > "%t/library/std/strings.co"
 # RUN: echo "using std::strings; using namespace std;" > "%t/regular/user.co"

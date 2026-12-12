@@ -52,6 +52,13 @@ typedef enum CLOTH_C_NAME(text_end) { ClothStart = 1, ClothEnd = 2, ClothBoth = 
 
 CLOTH_RT_API(uint8_t, clothRtDecodeUtf8, decode_utf8, ClothText *result, const ClothArray *bytes);
 CLOTH_RT_API(void, clothRtTextJoin, text_join, ClothText *result, const ClothText *parts, size_t count);
+CLOTH_RT_API(void, clothRtFormatParts, format_parts, ClothArray *out, const ClothText *pattern, size_t count);
+CLOTH_RT_API(void, clothRtFormatTextField, format_text_field, ClothText *out, const ClothText *spec, const ClothText *value);
+CLOTH_RT_API(void, clothRtFormatCharField, format_char_field, ClothText *out, const ClothText *spec, size_t index, const ClothText *type, int32_t scalar);
+CLOTH_RT_API(void, clothRtFormatIntegerField, format_integer_field, ClothText *out, const ClothText *spec, size_t index, const ClothText *type,
+             const unsigned char *bits, uint32_t width, uint8_t isSigned);
+CLOTH_RT_API(void, clothRtFormatFloatField, format_float_field, ClothText *out, const ClothText *spec, size_t index, const ClothText *type, double value);
+CLOTH_RT_API(void, clothRtFormatTypeError, format_type_error, const ClothText *spec, size_t index, const ClothText *type);
 CLOTH_RT_API(void, clothRtTextWrite, text_write, const ClothText *value, uint8_t newline);
 CLOTH_RT_API(void, clothRtTextWriteError, text_write_error, const ClothText *value);
 CLOTH_RT_API(uint8_t, clothRtTextInput, text_input, ClothText *result, const ClothText *prompt);

@@ -57,9 +57,10 @@ Other built-in types
 
 ``typeinfo`` holds a description such as ``int<12>::type``.
 For querying a width, array rank, or extent, see `Type information
-<../expressions/Access.rst#type-information>`_. The built-in
-``range<T>`` type holds a numeric range. See `Ranges and membership
-<../expressions/Operators.rst#ranges-and-membership>`_.
+<../expressions/Access.rst#type-information>`_. The standard library struct
+``Range<T>`` holds two numeric endpoints and an end-inclusion flag. The
+prelude makes the type available in every source file. See
+`Ranges and membership <../expressions/Operators.rst#ranges-and-membership>`_.
 
 Nullable values
 ---------------
@@ -70,7 +71,7 @@ checks for absence. A present ``false``, ``0.0``, or ``'\0'`` keeps its
 value. The same rule applies to the first enum case and to a struct
 whose fields are all zero.
 
-An empty range is also a present value. With ``range<int>? bounds = 13..13``,
+An empty range is also a present value. With ``Range<int>? bounds = 13..13``,
 ``bounds != null`` is true even though a loop over those bounds visits no
 integers. Assigning ``null`` makes the range absent. See the
 `nullable range example <../../../Tests/Compiler/Driver/Inputs/nullable-integer-range.co>`_.

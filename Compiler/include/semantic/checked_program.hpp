@@ -66,6 +66,10 @@ namespace cloth {
 		StringSplit,
 		StringEncodeChars,
 		StringConcatParts,
+		FormatParts,
+		FormatJoin,
+		FormatScalar,
+		FormatText,
 		IntegerLeadingZeros,
 		IntegerTrailingZeros,
 		IntegerToStringRadix,
@@ -320,6 +324,13 @@ namespace cloth {
 		[[nodiscard]] PointerBorrow  addressBorrow (std::vector<StorageRegion> slotRegions) const;
 	};
 
+	// A heterogeneous formatting call uses the same formatValue<T> as the library's array loop.
+	struct FormatCall {
+		const Symbol                        *renderer;
+		std::size_t                          patternIndex;
+		std::vector<const GenericInstance *> instances;
+	};
+
 	struct ExpressionInfo {
 		ResultTypes   types;
 		const Symbol *symbol  = nullptr;
@@ -343,6 +354,7 @@ namespace cloth {
 		std::vector<std::size_t> omittedParameters    = {};
 		// Owns the array literal formed from trailing positional arguments, including an empty collection.
 		std::shared_ptr<const std::vector<CallArgument>> groupedArguments  = {};
+		std::shared_ptr<const FormatCall>                formatCall        = {};
 		bool                                             fallsThrough      = true;
 		Substitutions                                    typeArguments     = {};
 		ReceiverFieldPath                                receiverFieldPath = ReceiverFieldPath::None;
@@ -514,6 +526,7 @@ namespace cloth {
 		// The numeric interface from the standard library, distinguished from user declarations named Number.
 		const Symbol *numberInterface          = nullptr;
 		const Symbol *numberConstraintState    = nullptr;
+		const Symbol *rangeStruct              = nullptr;
 		const Symbol *entryPoint               = nullptr;
 		bool          borrowsObjectFields      = false;
 		bool          borrowsArrayElements     = false;
@@ -538,6 +551,8 @@ namespace cloth {
 		[[nodiscard]] bool isNumber (const ResolvedType &type) const {
 			return numberInterface && type.declaration == numberInterface && type.suffixes.empty();
 		}
+
+		[[nodiscard]] const ResolvedType *rangeEndpoint (const ResolvedType &type) const;
 
 		// A Number view can observe the standard state through a public class attachment.
 		[[nodiscard]] const Symbol *stateIdentity (const Symbol *selection) const {

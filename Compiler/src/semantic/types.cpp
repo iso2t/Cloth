@@ -248,12 +248,7 @@ namespace cloth::semantic {
 		}
 		const std::string &s_name = t_name.getNameKey();
 		ResolvedType       rt_type(s_name);
-		if (reference.qualifiers().empty() && s_name == toString(KRange) && !hasTypeName(context, t_name)) {
-			if (reference.getTypeArguments().size() != 1) fail(Code::InvalidRangeValue, ts_span, "A range requires one numeric endpoint type");
-			ResolvedType const element = resolveType(reference.getTypeArguments().front(), context, depth + 1, false, activeDefaults, operatorWidth);
-			if (!element.parameter && !numeric(element)) fail(Code::InvalidRangeValue, ts_span, "Range endpoints must be numeric");
-			applyArguments(rt_type, { element });
-		} else if (s_name == toString(KSelf)) {
+		if (s_name == toString(KSelf)) {
 			rt_type = selfType(context, ts_span);
 			if (reference.getApplication()) fail(Code::InvalidGenericArgument, ts_span, "The receiver type already includes its type arguments");
 		} else if (t_name.getType() == TokenType::Identifier) {
@@ -808,6 +803,14 @@ namespace cloth::semantic {
 
 	void Analyzer::checkDeclarations () {
 		checkInheritance();
+		if (const Symbol *range = program.rangeStruct) {
+			const auto        &fields = asStruct(range)->fields;
+			const ResolvedType owner  = ownerType(*range);
+			if (owner.arguments().size() != 1 || fields.size() != 3 || fields[0].name.getNameKey() != "start" || fields[1].name.getNameKey() != "end" ||
+			    fields[2].name.getNameKey() != "inclusive" || type(fields[0].type, *range) != owner.arguments().front() ||
+			    type(fields[1].type, *range) != owner.arguments().front() || type(fields[2].type, *range) != ResolvedType(KBoolean))
+				fail(Code::InvalidRangeValue, range->name.getSpan(), "std::Range<T> requires fields T start, T end, and bool inclusive in that order");
+		}
 		if (program.numberInterface) {
 			const Symbol *state = lookupFileState(*program.numberInterface, "Constrained");
 			if (state && declarations.at(state).file == declarations.at(program.numberInterface).file &&

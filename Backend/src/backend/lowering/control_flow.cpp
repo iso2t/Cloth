@@ -372,7 +372,11 @@ namespace backend::detail {
 			    !mf_functions.valueTypes.localType(ei_source.types.front()))
 				throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM range iteration requires a numeric range with a matching counter type",
 				                           { { .span = loop.source.getSpan(), .text = "unsupported range loop" } });
-			return lowerRangeLoop(loop, lowerRange(e_source, it_loop.element), it_loop.element);
+			const RangeValue range = lowerRange(e_source, it_loop.element);
+			// A stored range's public fields can change after construction.
+			if (it_loop.element.floating() && ei_source.range != cloth::RangeOperation::Construct)
+				sl_scalars.checkFiniteRangeBounds(range.start, range.end, it_loop.element.width);
+			return lowerRangeLoop(loop, range, it_loop.element);
 		}
 		const auto &types      = mf_functions.program.structLayouts;
 		const auto  fieldIndex = [&] (const cloth::ResolvedType &owner, const cloth::Symbol *symbol) {

@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/language/expressions/Builtins.rst
+
 namespace std {
     // Even parts hold literal text. Odd parts hold one checked conversion each.
     fn<string[]> formatParts(string pattern, usize count) = intrinsic "format.parts";
     fn<string> joinFormatParts(string[] parts) = intrinsic "format.join";
-    fn<string> formatNumber<T>(string spec, usize index, T value) = intrinsic "format.number";
+    fn<string> formatScalar<T>(string spec, usize index, T value) = intrinsic "format.scalar";
+    fn<string> formatText(string spec, string value) = intrinsic "format.text";
 
     fn<string> formatValue<T>(string spec, usize index, T value) {
         if (spec == "%s") return #"{value}";
-        return formatNumber<T>(spec, index, value);
+        if (spec.charAt(spec::size - 1) == 's') return formatText(spec, #"{value}");
+        return formatScalar<T>(spec, index, value);
     }
 
     pub fn<string> format<T = string>(string pattern, T... values) {

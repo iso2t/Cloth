@@ -19,17 +19,7 @@
 
 namespace cloth::semantic {
 
-	const ResolvedType *rangeEndpoint (const ResolvedType &type) {
-		if (type.name != toString(KRange) || type.declaration || type.arguments().size() != 1) return nullptr;
-		if (!type.suffixes.empty() && !(type.suffixes.size() == 1 && type.nullable())) return nullptr;
-		return &type.arguments().front();
-	}
-
 	namespace {
-		const ResolvedType *knownRange (const std::optional<ResolvedType> &hint) {
-			return hint && rangeEndpoint(*hint) ? &*hint : nullptr;
-		}
-
 		void requireRangeMember (const Expression &member, const ResolvedType &actual, const ResolvedType &endpoint) {
 			if (actual != endpoint)
 				fail(Code::InvalidRangeMembership, member.getSpan(),
@@ -37,8 +27,9 @@ namespace cloth::semantic {
 		}
 	}
 
-	ResolvedType BodyChecker::rangeType (const ResolvedType &endpoint) const {
-		ResolvedType range(KRange);
+	ResolvedType BodyChecker::rangeType (const ResolvedType &endpoint, const TokenSpan &where) const {
+		if (!analyzer.program.rangeStruct) fail(Code::UnsupportedType, where, "Numeric ranges require std::Range from std/range.co");
+		ResolvedType range = analyzer.ownerType(*analyzer.program.rangeStruct);
 		analyzer.applyArguments(range, { endpoint });
 		return range;
 	}
@@ -50,7 +41,7 @@ namespace cloth::semantic {
 		return {};
 	}
 
-	ExpressionInfo BodyChecker::rangeValue (const BinaryExpression &node, const ResolvedType *endpoint, Code code) {
+	std::optional<ResolvedType> BodyChecker::checkRangeBounds (const BinaryExpression &node, const ResolvedType *endpoint, Code code) {
 		const auto          inferred   = endpoint ? std::nullopt : rangeEndpointHint(node);
 		const ResolvedType *hint       = inferred ? &*inferred : endpoint;
 		const auto          checkBound = [&] (BodyChecker &checker, const Expression &bound, const ResolvedType *expected) {
@@ -65,11 +56,19 @@ namespace cloth::semantic {
 		if (!lower) {
 			std::optional<BodyChecker> unreachable;
 			checkBound(onPath(false, unreachable), *node.right, hint);
-			return ExpressionInfo::never();
+			return {};
 		}
 		const ResolvedType &selected = hint ? *hint : *lower;
-		if (!checkBound(*this, *node.right, &selected)) return ExpressionInfo::never();
-		return { .types = { rangeType(selected) }, .range = RangeOperation::Construct };
+		return checkBound(*this, *node.right, &selected);
+	}
+
+	ExpressionInfo BodyChecker::rangeValue (const BinaryExpression &node, const ResolvedType *endpoint, Code code) {
+		const auto selected = checkRangeBounds(node, endpoint, code);
+		if (!selected) return ExpressionInfo::never();
+		const ResolvedType range = rangeType(*selected, node.op.getSpan());
+		analyzer.checkBounds(range, node.op.getSpan(), context);
+		if (record) analyzer.useType(range, context, node.op.getSpan());
+		return { .types = { range }, .range = RangeOperation::Construct };
 	}
 
 	// Captured operands and overloaded range operators can supply a type hint in place of literal bounds.
@@ -138,7 +137,10 @@ namespace cloth::semantic {
 		const BinaryExpression     *leftLiteral = rangeLiteral(*node.left, leftHint), *rightLiteral = rangeLiteral(*node.right, rightHint);
 		std::optional<ResolvedType> expectedRange;
 		const Expression           *member    = nullptr;
-		const auto                  peerRange = [this] (const Expression &peer, const std::optional<ResolvedType> &hint,
+		const auto knownRange = [this] (const std::optional<ResolvedType> &hint) -> const ResolvedType * {
+			return hint && analyzer.program.rangeEndpoint(*hint) ? &*hint : nullptr;
+		};
+		const auto peerRange = [&] (const Expression &peer, const std::optional<ResolvedType> &hint,
 		                                                const ResolvedType *range = nullptr) -> std::optional<ResolvedType> {
 			if (knownRange(hint)) return hint;
 			if (!dynamic_cast<const IfExpression *>(&peer)) return {};
@@ -152,7 +154,7 @@ namespace cloth::semantic {
 		if (leftLiteral && rightLiteral) {
 			auto endpoint = rangeEndpointHint(*leftLiteral);
 			if (!endpoint) endpoint = rangeEndpointHint(*rightLiteral);
-			if (endpoint) expectedRange = rangeType(*endpoint);
+			if (endpoint) expectedRange = rangeType(*endpoint, node.op.getSpan());
 		} else if (const BinaryExpression *bounds = leftLiteral ? leftLiteral : rightLiteral) {
 			const Expression &peer = leftLiteral ? *node.right : *node.left;
 			auto              hint = comparisonHint(peer);
@@ -177,11 +179,11 @@ namespace cloth::semantic {
 
 		const auto expected = [&] (const Expression &operand) -> const ResolvedType * {
 			if (!expectedRange) return nullptr;
-			return &operand == member ? rangeEndpoint(*expectedRange) : &*expectedRange;
+			return &operand == member ? analyzer.program.rangeEndpoint(*expectedRange) : &*expectedRange;
 		};
 		const auto left = scalar(*node.left, expected(*node.left), FloatContext{ .contextual = true });
 		if (!expectedRange && left) {
-			if (const ResolvedType *endpoint = rangeEndpoint(*left)) expectedRange = rangeType(*endpoint);
+			if (const ResolvedType *endpoint = analyzer.program.rangeEndpoint(*left)) expectedRange = rangeType(*endpoint, node.op.getSpan());
 		}
 		std::optional<BodyChecker> unreachable;
 		const auto                 right = onPath(left.has_value(), unreachable).scalar(*node.right, expected(*node.right), FloatContext{ .contextual = true });
@@ -189,9 +191,9 @@ namespace cloth::semantic {
 		return equality(node, *left, *right);
 	}
 
-	std::optional<RangeOperation> rangeComparison (const BinaryExpression &node, const ResolvedType &left, const ResolvedType &right) {
+	std::optional<RangeOperation> BodyChecker::rangeComparison (const BinaryExpression &node, const ResolvedType &left, const ResolvedType &right) const {
 		const Operator      op           = node.op.getOperator();
-		const ResolvedType *leftEndpoint = rangeEndpoint(left), *rightEndpoint = rangeEndpoint(right);
+		const ResolvedType *leftEndpoint = analyzer.program.rangeEndpoint(left), *rightEndpoint = analyzer.program.rangeEndpoint(right);
 		if (op == OColon && (leftEndpoint || !rightEndpoint || left == ResolvedType(KNull)))
 			fail(Code::InvalidRangeMembership, node.op.getSpan(),
 			     std::format("Operator '{}' requires a numeric value on the left and a range on the right", toString(op)));

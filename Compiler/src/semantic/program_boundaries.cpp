@@ -50,6 +50,7 @@ namespace cloth::semantic {
 		constexpr IntrinsicSite CHARACTER{ .path = PRIMITIVE_MODULE, .owner = "Char", .family = PrimitiveFamily::Char };
 		constexpr IntrinsicSite STRING{ .path = PRIMITIVE_MODULE, .owner = "String", .family = PrimitiveFamily::String };
 		constexpr IntrinsicSite TEXT{ .path = PRIMITIVE_MODULE, .owner = {} };
+		constexpr IntrinsicSite FORMAT{ .path = "std/format.co", .owner = {} };
 
 		struct IntrinsicSpec {
 			std::string_view     id;
@@ -58,6 +59,10 @@ namespace cloth::semantic {
 		};
 
 		constexpr IntrinsicSpec INTRINSICS[] = {
+			{ .id = "format.parts", .operation = LibraryIntrinsic::FormatParts, .site = FORMAT },
+			{ .id = "format.join", .operation = LibraryIntrinsic::FormatJoin, .site = FORMAT },
+			{ .id = "format.scalar", .operation = LibraryIntrinsic::FormatScalar, .site = FORMAT },
+			{ .id = "format.text", .operation = LibraryIntrinsic::FormatText, .site = FORMAT },
 			{ .id = "memory.move", .operation = LibraryIntrinsic::MemoryMove, .site = MEMORY },
 			{ .id = "memory.free", .operation = LibraryIntrinsic::MemoryFree, .site = MEMORY },
 			{ .id = "console.write", .operation = LibraryIntrinsic::ConsoleWrite, .site = CONSOLE },
@@ -232,7 +237,8 @@ namespace cloth::semantic {
 				invalidIntrinsic(ib_body, "requires a primitive member with required parameters and no method type parameters");
 			if ((cd_owner && (!cd_owner->finalKeyword || (cd_owner->typeParameters && !is_site.ownership))) ||
 			    (md_method && (md_method->virtualPrefix || md_method->overridePrefix)) ||
-			    (!cd_owner && typeParameters(sym) && !consumesHeapOwner(is_spec->operation)) || optional)
+			    (!cd_owner && typeParameters(sym) && !consumesHeapOwner(is_spec->operation) && is_spec->operation != LibraryIntrinsic::FormatScalar) ||
+			    optional)
 				invalidIntrinsic(ib_body,
 				                 std::format("requires a concrete function or ordinary method on a {} class with required parameters", toString(KFinal)));
 			const IntrinsicBinding *&ib_first = m_registered[is_spec->operation];
@@ -251,6 +257,23 @@ namespace cloth::semantic {
 		const auto            &ib_body      = std::get<IntrinsicBody>(callable(symbol)->executableBody()->value);
 		ResultTypes            v_parameters, v_results;
 		switch (operation) {
+			case LibraryIntrinsic::FormatParts:
+				v_parameters = { ResolvedType(KString), ResolvedType(KUsize) };
+				v_results    = { arrayOf(KString) };
+				break;
+			case LibraryIntrinsic::FormatText:
+				v_parameters = { ResolvedType(KString), ResolvedType(KString) };
+				v_results    = { ResolvedType(KString) };
+				break;
+			case LibraryIntrinsic::FormatScalar: {
+				const auto *params = typeParameters(symbol);
+				if (!params || params->parameters.size() != 1 || di_signature.parameters.size() != 3 ||
+				    di_signature.parameters[2].parameter != &params->parameters.front() || !di_signature.parameters[2].suffixes.empty())
+					invalidIntrinsic(ib_body, "requires (string, usize, T) -> string");
+				v_parameters = { ResolvedType(KString), ResolvedType(KUsize), di_signature.parameters[2] };
+				v_results    = { ResolvedType(KString) };
+				break;
+			}
 			case LibraryIntrinsic::MemoryMove:
 			case LibraryIntrinsic::MemoryFree: {
 				const auto *parameters = typeParameters(symbol);
@@ -305,6 +328,7 @@ namespace cloth::semantic {
 				v_results    = { ResolvedType(KString) };
 				break;
 			case LibraryIntrinsic::StringConcatParts:
+			case LibraryIntrinsic::FormatJoin:
 				v_parameters = { arrayOf(KString) };
 				v_results    = { ResolvedType(KString) };
 				break;

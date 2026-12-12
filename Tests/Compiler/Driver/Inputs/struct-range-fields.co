@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-typedef<struct> Window { pub range<int> span, pub range<int>? bounds; }
+typedef<struct> Window { pub Range<int> span, pub Range<int>? bounds; }
 
 pub fn<int> main() {
     Window window = {13..16, 13..=15};

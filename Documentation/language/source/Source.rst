@@ -23,7 +23,7 @@ Names and statement boundaries
 Source text is UTF-8. Names are case-sensitive and can contain Unicode
 letters, combining marks and digits according to the `identifier rules
 <Visibility.rst>`_. A lone ``_`` discards a result or stands for a type argument
-to infer. Words such as ``fn``, ``pub`` and ``return`` are reserved. ``range``,
+to infer. Words such as ``fn``, ``pub`` and ``return`` are reserved.
 ``auto``, ``intrinsic`` and ``namespace`` have special meanings in particular declarations or
 expressions and can also be ordinary identifiers.
 
@@ -73,7 +73,8 @@ An interpolated string starts with ``#"``. Each pair of braces encloses a
 Cloth expression. Double a brace in the surrounding text to include it
 literally. In ``#"{{{count}}}"``, the formatted count has a brace on each
 side. For formatting a user-defined value, see `Data providers
-<../expressions/Access.rst#data-providers>`_.
+<../expressions/Access.rst#data-providers>`_. Use `std::format
+<../expressions/Builtins.rst#formatting-a-string>`_ for precision and field widths.
 
 Adjacent string literals form one string. Spaces, line breaks, and comments
 between the fragments add no text. A double-quoted fragment immediately

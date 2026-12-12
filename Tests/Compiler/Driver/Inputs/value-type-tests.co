@@ -23,7 +23,7 @@ fn<string> readText() { println(1); return ""; }
 fn<Point> readPoint() { println(2); return {0}; }
 fn<int> early(bool stop) = if ((if (stop) { return 42; } else "") is string) 7 else 1;
 
-fn<bool> indexedMembership(range<int>[1] Point) = 42 is Point[0];
+fn<bool> indexedMembership(Range<int>[1] Point) = 42 is Point[0];
 
 fn<bool> arrayTests() {
     int[2] pair := [0, 0];
@@ -42,9 +42,9 @@ fn<bool> arrayTests() {
 }
 
 fn<bool> rangeTests() {
-    range<int> empty := 0..0;
-    return empty is range<int> && !(empty is range<float>) && matches<range<int>?, range<int>>(empty)
-        && !matches<range<int>?, range<int>>(null) && matches<range<int>?, range<float>?>(null);
+    Range<int> empty := 0..0;
+    return empty is Range<int> && !(empty is Range<float>) && matches<Range<int>?, Range<int>>(empty)
+        && !matches<Range<int>?, Range<int>>(null) && matches<Range<int>?, Range<float>?>(null);
 }
 
 fn<bool> nullableItem(Object? value, bool expected) {

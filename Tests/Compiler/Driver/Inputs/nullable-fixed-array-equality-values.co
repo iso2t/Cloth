@@ -28,7 +28,7 @@ fn<bool> cells(final bool present, final float zero) {
 
     int?[2]? optional := if (present) [null, 0] else null;
     if ((optional == [null, 0]) != present || optional == [0, null]) return false;
-    range<int>?[1]? spans := if (present) [13..15] else null;
+    Range<int>?[1]? spans := if (present) [13..15] else null;
     if ((spans == [13..15]) != present || spans == [13..=15]) return false;
     float[1]? values := if (present) [zero / zero] else null;
     return (values == values) == !present && (values != values) == present;

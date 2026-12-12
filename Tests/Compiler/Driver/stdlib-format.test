@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%S/Inputs/stdlib-format.co" --emit-object "%t.32.o" %}
+# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/stdlib-format.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: format argument 1 for %.2f has type int" 1 "%t.exe" "%.2f"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: format at byte 0: incomplete format specifier" 1 "%t.exe" "%"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: format requires 1 argument, received 2" 1 "%t.exe" stored
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: format argument 2 for %.2f has type string" 1 "%t.exe" mixed
+
+# RUN: echo 'using std::format; fn<string> bad() = std::format("%%s %.2f", ["ok", 42]);' > "%t.co"
+# RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=TYPE
+# TYPE: [C3152] Error: format argument 2 for %.2f has type int
+# RUN: echo 'using std::format; const string BAD = "%q"; fn<string> bad() = std::format(BAD, 1);' > "%t.co"
+# RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=SYNTAX
+# SYNTAX: [C3152] Error: format at byte 0: unknown format specifier
+# RUN: echo 'using std::format; fn<string> bad(int[2] xs) = std::format("%%%% %i", xs);' > "%t.co"
+# RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=COUNT
+# COUNT: [C3152] Error: format requires 1 argument, received 2
+# RUN: echo 'using std::format; fn<string> bad(string[] xs) { def fmt := "%.2f"; return std::format(values = xs, pattern = fmt); }' > "%t.co"
+# RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=LOCAL
+# LOCAL: [C3152] Error: format argument 1 for %.2f has type string

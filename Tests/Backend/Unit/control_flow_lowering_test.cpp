@@ -249,7 +249,7 @@ fn<int> signedRange(final int<65> first, final int<65> last) { for (def n <- fir
 fn<int> unsignedRange(final usize first, final usize last) { for (def n <- first..last) n = last; return 0; }
 fn<int> signedInclusive(final int<65> first, final int<65> last) { for (def n <- first..=last) n = last; return 0; }
 fn<int> unsignedInclusive(final usize first, final usize last) { for (def n <- first..=last) n = last; return 0; })",
-				             { .sizeBits = u_bits }));
+				             { .sizeBits = u_bits }, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY));
 			ASSERT_NO_THROW(lm_module.verify());
 			for (const auto &[s_name, predicate] : { std::pair{ "cloth.signedRange", LLVMIntSLT }, std::pair{ "cloth.unsignedRange", LLVMIntULT },
 			                                         std::pair{ "cloth.signedInclusive", LLVMIntSLE }, std::pair{ "cloth.unsignedInclusive", LLVMIntULE } }) {
@@ -291,7 +291,7 @@ fn<int> unsignedInclusive(final usize first, final usize last) { for (def n <- f
     for (usize n <- usize::max..=usize::min; n--) n = usize::min;
     return 0;
 })",
-			                                                    { .sizeBits = u_bits }));
+			                                                    { .sizeBits = u_bits }, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY));
 			ASSERT_NO_THROW(lm_module.verify());
 			const LLVMValueRef fn_main = LLVMGetNamedFunction(lm_module.get(), "main");
 			ASSERT_NE(fn_main, nullptr);
@@ -323,7 +323,7 @@ fn<int> walk(final int<65> signedStep, final usize unsignedStep) {
     for (usize n <- usize::max..=0; n -= unsignedStep) n = 0;
     return 0;
 })",
-			                                                    { .sizeBits = u_bits }));
+			                                                    { .sizeBits = u_bits }, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY));
 			ASSERT_NO_THROW(lm_module.verify());
 			const std::string s_unsignedAdd = "llvm.uadd.with.overflow.i" + std::to_string(u_bits);
 			const std::string s_unsignedSub = "llvm.usub.with.overflow.i" + std::to_string(u_bits);
@@ -347,7 +347,7 @@ fn<int> walk(final isize signedFactor, final usize unsignedFactor, final int<129
     for (int<129> n <- int<129>::min..=int<129>::max; n *= wideFactor) n = int<129>::min;
     return 0;
 })",
-			                                                    { .sizeBits = u_bits }));
+			                                                    { .sizeBits = u_bits }, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY));
 			ASSERT_NO_THROW(lm_module.verify());
 			const std::string s_signed   = "llvm.smul.with.overflow.i" + std::to_string(u_bits);
 			const std::string s_unsigned = "llvm.umul.with.overflow.i" + std::to_string(u_bits);
@@ -379,7 +379,7 @@ fn<int> walk(final isize signedNative, final usize unsignedNative, final int<97>
     for (unsigned int<65> n <- 35..=7; n %= unsignedWide) {}
     return 0;
 })",
-			                                                    { .sizeBits = u_bits }));
+			                                                    { .sizeBits = u_bits }, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY));
 			ASSERT_NO_THROW(lm_module.verify());
 			const LLVMValueRef fn_walk   = LLVMGetNamedFunction(lm_module.get(), "cloth.walk");
 			const LLVMValueRef fn_divmod = LLVMGetNamedFunction(lm_module.get(), "cloth_rt_divmod_words");
@@ -420,7 +420,7 @@ fn<int> walk(final isize signedNative, final usize unsignedNative, final int<97>
     return 42;
 }
 fn<isize> replacement() = 19;)",
-			                                                    { .sizeBits = u_bits }));
+			                                                    { .sizeBits = u_bits }, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY));
 			ASSERT_NO_THROW(lm_module.verify());
 			const LLVMValueRef fn_replacement = LLVMGetNamedFunction(lm_module.get(), "cloth.replacement");
 			ASSERT_NE(fn_replacement, nullptr);

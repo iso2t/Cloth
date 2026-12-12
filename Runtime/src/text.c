@@ -3,6 +3,7 @@
 // See Documentation/language/expressions/Builtins.rst
 
 #include <cloth/array.h>
+#include <cloth/format_spec.h>
 #include <cloth/text.h>
 #include <runtime.h>
 #include <stdatomic.h>
@@ -95,6 +96,175 @@ void clothRtTextJoin (ClothText *result, const ClothText *parts, const size_t co
 	ClothArray bytes = { 0 };
 	for (size_t i = 0; i < count; ++i) append(&bytes, parts[i].data, parts[i].length);
 	*result = finish(&bytes);
+}
+
+static void appendFormatPart (ClothArray *parts, ClothText part) {
+	clothRtArrayAppend(parts, &part, sizeof(part), _Alignof(ClothText));
+}
+
+void clothRtFormatParts (ClothArray *out, const ClothText *pattern, size_t count) {
+	ClothArray literal = { 0 };
+	size_t     start = 0, fields = 0;
+	for (size_t i = 0; i < pattern->length;) {
+		if (pattern->data[i++] != '%') continue;
+		const size_t    percent = i - 1;
+		ClothFormatSpec spec;
+		const char     *error = clothReadFormatSpec((const char *)pattern->data, pattern->length, &i, &spec);
+		if (error) {
+			char message[128];
+			snprintf(message, sizeof(message), "format at byte %zu: %s", percent, error);
+			clothRtError(message);
+		}
+		append(&literal, pattern->data + start, percent - start);
+		start = i;
+		if (spec.conversion == '%') {
+			append(&literal, pattern->data + percent, 1);
+			continue;
+		}
+		appendFormatPart(out, finish(&literal));
+		appendFormatPart(out, clothTextRetain(slice(*pattern, percent, i)));
+		++fields;
+	}
+	if (fields != count) {
+		char message[128];
+		snprintf(message, sizeof(message), "format requires %zu argument%s, received %zu", fields, fields == 1 ? "" : "s", count);
+		clothRtError(message);
+	}
+	if (start < pattern->length) append(&literal, pattern->data + start, pattern->length - start);
+	appendFormatPart(out, finish(&literal));
+}
+
+void clothRtFormatTypeError (const ClothText *spec, size_t index, const ClothText *type) {
+	fflush(stdout);
+	fprintf(stderr, "Cloth runtime error: format argument %zu for ", index);
+	fwrite(spec->data, 1, spec->length, stderr);
+	fputs(" has type ", stderr);
+	fwrite(type->data, 1, type->length, stderr);
+	fputc('\n', stderr);
+	exit(1);
+}
+
+static ClothFormatSpec fieldSpec (const ClothText *field) {
+	if (!field->length || field->data[0] != '%') clothRtError("invalid format field");
+	size_t          end = 1;
+	ClothFormatSpec spec;
+	const char     *error = clothReadFormatSpec((const char *)field->data, field->length, &end, &spec);
+	if (error || end != field->length) clothRtError(error ? error : "invalid format field");
+	return spec;
+}
+
+static void appendPadding (ClothArray *bytes, unsigned char fill, size_t count) {
+	if (!count) return;
+	if (count > SIZE_MAX - bytes->length) clothRtError("formatted field exceeds addressable memory");
+	clothRtArrayReserve(bytes, bytes->length + count, 1, 1);
+	memset(bytes->data + bytes->length, fill, count);
+	bytes->length += count;
+}
+
+void clothRtFormatTextField (ClothText *out, const ClothText *field, const ClothText *value) {
+	const ClothFormatSpec spec = fieldSpec(field);
+	size_t                end = 0, scalars = 0;
+	while (end < value->length && (spec.precision < 0 || scalars < (size_t)spec.precision)) {
+		end = advance(*value, end);
+		++scalars;
+	}
+	if (scalars >= (size_t)spec.width) {
+		*out = clothTextRetain(slice(*value, 0, end));
+		return;
+	}
+	const size_t padding = (size_t)spec.width - scalars;
+	ClothArray   bytes   = { 0 };
+	if (!(spec.flags & ClothLeft)) appendPadding(&bytes, ' ', padding);
+	append(&bytes, value->data, end);
+	if (spec.flags & ClothLeft) appendPadding(&bytes, ' ', padding);
+	*out = finish(&bytes);
+}
+
+void clothRtFormatCharField (ClothText *out, const ClothText *field, size_t index, const ClothText *type, int32_t scalar) {
+	if (fieldSpec(field).conversion != 'c') clothRtFormatTypeError(field, index, type);
+	ClothText value;
+	clothRtTextChar(&value, scalar);
+	clothRtFormatTextField(out, field, &value);
+	clothTextRelease(&value);
+}
+
+void clothRtFormatIntegerField (ClothText *out, const ClothText *spec, size_t index, const ClothText *type, const unsigned char *bits, uint32_t width,
+                                uint8_t isSigned) {
+	const ClothFormatSpec field = fieldSpec(spec);
+	const char            c     = field.conversion;
+	if (!clothFormatInteger(c) || (c == 'u' && isSigned)) clothRtFormatTypeError(spec, index, type);
+	const int radix = c == 'b' ? 2 : c == 'o' ? 8 : c == 'x' || c == 'X' ? 16 : 10;
+	clothRtTextInteger(out, bits, width, isSigned, radix);
+	if (c == 'X') {
+		ClothText upper;
+		clothRtTextCase(&upper, out, 1);
+		clothTextRelease(out);
+		*out = upper;
+	}
+	if (!field.flags && !field.width && field.precision < 0) return;
+	const int            negative = out->data[0] == '-';
+	const unsigned char *digits   = out->data + negative;
+	size_t               n        = out->length - negative;
+	const int            zero     = n == 1 && digits[0] == '0';
+	if (field.precision == 0 && zero) n = 0;
+	size_t        zeros = field.precision > 0 && (size_t)field.precision > n ? (size_t)field.precision - n : 0;
+	unsigned char prefix[3];
+	size_t        prefixSize = 0;
+	if (negative)
+		prefix[prefixSize++] = '-';
+	else if (field.flags & ClothPlus)
+		prefix[prefixSize++] = '+';
+	else if (field.flags & ClothSpace)
+		prefix[prefixSize++] = ' ';
+	if (field.flags & ClothAlternate) {
+		if (c == 'o' && !zeros && (!n || digits[0] != '0')) prefix[prefixSize++] = '0';
+		if (!zero && (c == 'b' || c == 'x' || c == 'X')) {
+			prefix[prefixSize++] = '0';
+			prefix[prefixSize++] = (unsigned char)c;
+		}
+	}
+	const size_t used   = prefixSize + zeros + n;
+	size_t       spaces = (size_t)field.width > used ? (size_t)field.width - used : 0;
+	if ((field.flags & ClothZero) && !(field.flags & ClothLeft) && field.precision < 0) {
+		zeros += spaces;
+		spaces = 0;
+	}
+	ClothArray bytes = { 0 };
+	if (!(field.flags & ClothLeft)) appendPadding(&bytes, ' ', spaces);
+	append(&bytes, prefix, prefixSize);
+	appendPadding(&bytes, '0', zeros);
+	append(&bytes, digits, n);
+	if (field.flags & ClothLeft) appendPadding(&bytes, ' ', spaces);
+	clothTextRelease(out);
+	*out = finish(&bytes);
+}
+
+void clothRtFormatFloatField (ClothText *out, const ClothText *field, size_t index, const ClothText *type, double value) {
+	const ClothFormatSpec spec = fieldSpec(field);
+	if (!clothFormatFloat(spec.conversion)) clothRtFormatTypeError(field, index, type);
+	char   format[12] = "%";
+	size_t at         = 1;
+	if (spec.flags & ClothAlternate) format[at++] = '#';
+	if (spec.flags & ClothZero) format[at++] = '0';
+	if (spec.flags & ClothPlus) format[at++] = '+';
+	if (spec.flags & ClothSpace) format[at++] = ' ';
+	format[at++]    = '*';
+	format[at++]    = '.';
+	format[at++]    = '*';
+	format[at]      = spec.conversion;
+	const int width = (spec.flags & ClothLeft) ? -spec.width : spec.width;
+	char      local[128];
+	const int length = snprintf(local, sizeof(local), format, width, spec.precision, value);
+	if (length < 0) clothRtError("formatted float exceeds addressable text");
+	if ((size_t)length < sizeof(local)) {
+		*out = copyBytes((const unsigned char *)local, (size_t)length);
+		return;
+	}
+	char *buffer = malloc((size_t)length + 1);
+	if (!buffer) clothRtError("unable to allocate formatted float");
+	if (snprintf(buffer, (size_t)length + 1, format, width, spec.precision, value) != length) clothRtError("unable to format float");
+	*out = copyBytes((const unsigned char *)buffer, (size_t)length);
+	free(buffer);
 }
 
 static void writeText (FILE *stream, const ClothText *value, const uint8_t newline) {

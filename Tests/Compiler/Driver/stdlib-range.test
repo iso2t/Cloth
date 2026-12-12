@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: %if target-32 %{ %cloth --kind executable --src "%S/Inputs/stdlib-range.co" --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %cloth --kind executable --src "%S/Inputs/stdlib-range.co" --target-bits 64 --emit-object "%t.64.o" %}
+# RUN: %cloth --kind executable --src "%S/Inputs/stdlib-range.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+# RUN: echo 'using std::range; pub fn<Range<int>> interval() = std::range(12, 16, true);' > "%t.api.co"
+# RUN: echo 'using Intervals: interval; pub fn<int> main() { int sum = 0; for (def n <- interval(); n += 2) sum += n; return sum; }' > "%t.co"
+# RUN: %cloth --kind library --module-name Intervals --src "%t.api.co" --emit-object "%t.lib.o"
+# RUN: %cloth --kind executable --extern "Intervals=%t.api.co" --src "%t.co" --emit-object "%t.client.o"
+# RUN: %cc "%t.client.o" "%t.lib.o" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+# RUN: echo 'fn f(range<int> bounds) {}' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=OLD --input-file "%t.err"
+# OLD: Unknown type 'range'
+
+# RUN: echo 'typedef<class> Credit : Number {} fn<Range<T>?> absent<T: Number>(T n) = null; fn f(Credit n) { absent(n); }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=ENDPOINT --input-file "%t.err"
+# ENDPOINT: Range endpoints must be numeric
+
+# RUN: echo 'typedef<struct> Range<T> { pub T start, pub T end, pub bool inclusive; } fn f(Range<int> r) { for (def n <- r; n++) {} }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=SHADOW --input-file "%t.err"
+# SHADOW: An explicit loop step requires a numeric range source
+
+# RUN: mkdir -p "%t.lib/std"
+# RUN: echo 'namespace std { pub typedef<struct> Range<T> { pub T start, pub T end, pub bool inclusive; } } fn f() { def r = 1..2; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.lib" --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=MISSING --input-file "%t.err"
+# MISSING: Numeric ranges require std::Range from std/range.co
+
+# RUN: echo 'namespace std { pub typedef<struct> Range<T> { pub T end, pub T start, pub bool inclusive; } }' > "%t.lib/std/range.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.lib" --src "%t.lib/std/range.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=LAYOUT --input-file "%t.err"
+# LAYOUT: std::Range<T> requires fields T start, T end, and bool inclusive in that order

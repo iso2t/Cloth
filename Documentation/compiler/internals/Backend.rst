@@ -417,15 +417,16 @@ nested guards, fallback side effects, and a receiver that returns early.
 For a built-in ``RangeOperation::Construct``, lower both endpoints in
 source order at the checked numeric width. Floating-point construction
 checks both endpoints for infinity and NaN before producing the range.
-A stored range carries the start, the end, and a one-byte inclusion
-flag, in that order. An immutable local holds this aggregate in SSA.
-A value-producing ``if`` selects the whole
+The `standard range struct <../../../Stdlib/StandardLibrary/src/std/range.co>`_
+supplies the storage layout. Its fields hold the start, the end, and a
+one-byte inclusion flag in that order. An immutable local holds this
+aggregate in SSA. A value-producing ``if`` selects the whole
 aggregate so the endpoints and flag come from the same arm. See the
 `range representation <../../../Backend/src/backend/range_value.cpp>`_ and
 `checked storage layout <../../../Compiler/src/semantic/storage_layout.cpp>`_.
 
 Locals and struct fields use the same range type from
-``ValueTypes::get``. For ``range<T>?``, the standard nullable layout puts a
+``ValueTypes::get``. For ``Range<T>?``, the standard nullable layout puts a
 presence byte before the aligned range payload. Comparisons with ``null``
 read that byte. The inclusion flag stays inside the payload, so even
 the all-zero payload of ``0..0`` can be present. When the frontend
@@ -452,7 +453,7 @@ endpoint effects, early returns, and both operand orders.
 The frontend keeps the nullable range type when checking a conditional
 operand, so a literal range and a ``null`` branch share the peer's type.
 When it selects ``RangeOperation::Equal``, evaluate the left range before
-the right. ``RangeValue::equalIntegers`` compares each pair of
+the right. ``RangeValue::equal`` compares each pair of
 integer endpoints at its checked width and the inclusion flags as LLVM
 predicates. For a comparison with a nullable operand, lift a plain range
 to a present value. ``nullable::equal`` selects the structural result
@@ -498,7 +499,7 @@ Contiguous rows that are always present share a flat cell buffer.
 Dividing its allocation size by the cell's stride gives the cell count, including
 for padded integer types. A single target-sized index visits the cells in
 row order and stops at the first unequal pair. The loop uses scalar
-equality or ``RangeValue::equalPackedIntegers``, preserving the cell type's
+equality or ``RangeValue::equalPacked``, preserving the cell type's
 rules for NaN, null, and range end inclusion. See the `rectangular
 comparison test <../../../Tests/Compiler/Driver/rectangular-array-equality.test>`_
 and the `range array test <../../../Tests/Compiler/Driver/fixed-array-range-equality.test>`_.

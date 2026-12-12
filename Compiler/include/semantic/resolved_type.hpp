@@ -150,8 +150,6 @@ namespace cloth {
 		const EnumDeclaration *enumeration (const ResolvedType &type);
 		// Arrays and nullable arrays both carry a shape.
 		bool hasArrayShape (const ResolvedType &type);
-		// A range or nullable range carries its checked endpoint as its single type argument.
-		const ResolvedType *rangeEndpoint (const ResolvedType &type);
 	}
 
 }

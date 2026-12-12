@@ -77,12 +77,6 @@ namespace cloth::semantic {
 			return u && isNumericPrefix(u->op.getOperator()) && numericLiteral(*u->operand);
 		}
 
-		bool suppliesFloatingContext (const ResolvedType &type) {
-			if (type.parameter) return type.parameter->primitiveSelf == PrimitiveFamily::Float;
-			return !type.declaration && (type.name == toString(KFloat) ||
-			                             (type.name == toString(KRange) && !type.arguments().empty() && suppliesFloatingContext(type.arguments().front())));
-		}
-
 		bool takesNumericContext (const Expression &operand) {
 			if (const auto *ue_value = dynamic_cast<const UnaryExpression *>(&operand))
 				return isNumericPrefix(ue_value->op.getOperator()) && takesNumericContext(*ue_value->operand);
@@ -94,6 +88,12 @@ namespace cloth::semantic {
 			       dynamic_cast<const ElvisExpression *>(&operand);
 		}
 
+	}
+
+	bool BodyChecker::suppliesFloatingContext (const ResolvedType &type) const {
+		if (type.parameter) return type.parameter->primitiveSelf == PrimitiveFamily::Float;
+		if (!type.declaration) return type.name == toString(KFloat);
+		return type.declaration == analyzer.program.rangeStruct && !type.arguments().empty() && suppliesFloatingContext(type.arguments().front());
 	}
 
 	ResolvedType numericOperationType (const ResolvedType &left, const ResolvedType &right) {
@@ -147,9 +147,10 @@ namespace cloth::semantic {
 				if (ef_probeConstants) ef_probeConstants->insert_or_assign(&node, operand->value);
 				return operand->value;
 			}
-		if (!floats)
-			floats = FloatContext{ .contextual = (expected && std::ranges::any_of(*expected, suppliesFloatingContext)) ||
-			                                     (broadcast && suppliesFloatingContext(*broadcast)) };
+		if (!floats) {
+			const auto floating = [this] (const ResolvedType &type) { return suppliesFloatingContext(type); };
+			floats = FloatContext{ .contextual = (expected && std::ranges::any_of(*expected, floating)) || (broadcast && floating(*broadcast)) };
+		}
 		ResultTypes v_scalar;
 		if (broadcast && !ie_branch && !dynamic_cast<const ResultListExpression *>(&node) && !(expected && dynamic_cast<const CallSite *>(&node))) {
 			v_scalar.push_back(*broadcast);
@@ -581,7 +582,7 @@ namespace cloth::semantic {
 				return opt_call->fallsThrough ? std::optional{ opt_call->types.front() } : std::nullopt;
 			const std::optional<ResolvedType> opt_endpoint = rangeEndpointHint(*be_range);
 			if (!opt_endpoint) return {};
-			const ResolvedType rt_range = rangeType(*opt_endpoint);
+			const ResolvedType rt_range = rangeType(*opt_endpoint, be_range->op.getSpan());
 			return scalar(node, &rt_range, floats);
 		}
 		if (const auto *ue_op = dynamic_cast<const UnaryExpression *>(&node); ue_op && isNumericPrefix(ue_op->op.getOperator())) {
@@ -856,7 +857,7 @@ namespace cloth::semantic {
 			return value(*left);
 		}
 		if (o_operation == ORange || o_operation == ORangeInclusive)
-			return rangeValue(node, expected ? rangeEndpoint(*expected) : nullptr, Code::InvalidRangeValue);
+			return rangeValue(node, expected ? analyzer.program.rangeEndpoint(*expected) : nullptr, Code::InvalidRangeValue);
 		const bool equality = o_operation == OEqual || o_operation == ONotEqual || o_operation == OColon || node.op.getLexeme() == toString(KIs);
 		if (equality) {
 			try {
@@ -897,7 +898,7 @@ namespace cloth::semantic {
 		const std::optional<ResolvedType> opt_left = scalar(*node.left, opt_hint ? &*opt_hint : nullptr, floats, nullTest);
 		std::optional<BodyChecker>        opt_unreachable;
 		opt_hint = opt_numeric;
-		if (equality && opt_left && !analyzer.numeric(*opt_left) && !rangeEndpoint(*opt_left) && !dynamic_cast<const NullLiteral *>(node.right.get()))
+		if (equality && opt_left && !analyzer.numeric(*opt_left) && !analyzer.program.rangeEndpoint(*opt_left) && !dynamic_cast<const NullLiteral *>(node.right.get()))
 			opt_hint = hasArrayShape(*opt_left) ? comparisonShape(opt_left->nullable() ? opt_left->element() : *opt_left) : *opt_left;
 		const std::optional<ResolvedType> opt_right =
 		    onPath(opt_left.has_value(), opt_unreachable).scalar(*node.right, opt_hint ? &*opt_hint : nullptr, floats, nullTest);

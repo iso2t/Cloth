@@ -107,8 +107,6 @@ namespace cloth {
 				return "virtual";
 			case KOperator:
 				return "operator";
-			case KRange:
-				return "range";
 			case KAuto:
 				return "auto";
 			case KFn:
@@ -192,7 +190,7 @@ namespace cloth {
 	}
 
 	bool isReserved (const Keyword keyword) {
-		return keyword != KRange && keyword != KAuto && keyword != KIntrinsic && keyword != KNamespace && keyword != KError;
+		return keyword != KAuto && keyword != KIntrinsic && keyword != KNamespace && keyword != KError;
 	}
 
 	namespace {

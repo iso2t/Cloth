@@ -18,6 +18,7 @@ namespace backend::detail {
 	public:
 		BuiltinLowering (LLVMModuleRef module, LLVMBuilderRef builder, ScalarLowering &scalars);
 		LLVMValueRef floatText (const cloth::ResolvedType &type, LLVMValueRef value);
+		LLVMValueRef formatScalar (const cloth::ResolvedType &type, std::span<const LLVMValueRef> operands);
 		LLVMValueRef textIntrinsic (cloth::LibraryIntrinsic operation, LLVMTypeRef result, std::span<const LLVMValueRef> operands);
 		LLVMValueRef floatAbs (LLVMValueRef value);
 		LLVMValueRef callMath (const char *name, std::initializer_list<LLVMValueRef> arguments);

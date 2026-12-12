@@ -57,6 +57,7 @@ namespace cloth::semantic {
 		std::optional<ResolvedType>         type;
 		const Token                        *name;
 		bool                                mutableBinding;
+		const std::string                  *constantText      = nullptr;
 		bool                                deferred          = false;
 		bool                                constrained       = false;
 		const Token                        *heapAllocation    = nullptr;

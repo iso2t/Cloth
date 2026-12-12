@@ -52,7 +52,8 @@ namespace backend::detail {
 	LLVMValueRef FunctionLowering::bindingBounds (const cloth::Token &name, const cloth::ResolvedType &type) const {
 		const auto constraint = bf_body.bindingConstraints.find(&name);
 		if (constraint == bf_body.bindingConstraints.end()) return nullptr;
-		const LLVMValueRef range  = constraintRange(constraint->second, mf_functions.valueTypes.localType(type)).pack(ir_builder);
+		const LLVMTypeRef endpoint = mf_functions.valueTypes.localType(type);
+		const LLVMValueRef range  = constraintRange(constraint->second, endpoint).pack(ir_builder, RangeValue::constraintType(endpoint));
 		const LLVMValueRef bounds = LLVMAddGlobal(mf_functions.module, LLVMTypeOf(range), "cloth.binding.range");
 		LLVMSetInitializer(bounds, range);
 		LLVMSetLinkage(bounds, LLVMPrivateLinkage);
@@ -449,7 +450,7 @@ namespace backend::detail {
 			const LLVMBasicBlockRef check = appendBlock("constraint.check"), store = appendBlock("constraint.store");
 			LLVMBuildCondBr(ir_builder, LLVMBuildIsNotNull(ir_builder, target.constraint, ""), check, store);
 			LLVMPositionBuilderAtEnd(ir_builder, check);
-			const LLVMValueRef range = LLVMBuildLoad2(ir_builder, RangeValue::type(LLVMTypeOf(value)), target.constraint, "");
+			const LLVMValueRef range = LLVMBuildLoad2(ir_builder, RangeValue::constraintType(LLVMTypeOf(value)), target.constraint, "");
 			guardConstraintRange(RangeValue::unpack(ir_builder, range), value, target.type);
 			LLVMBuildBr(ir_builder, store);
 			LLVMPositionBuilderAtEnd(ir_builder, store);

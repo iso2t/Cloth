@@ -105,6 +105,12 @@ supplies that member. See the
 `numeric declarations <../../../Stdlib/StandardLibrary/src/std/numeric.co>`_
 and `text and boolean declarations <../../../Stdlib/StandardLibrary/src/std/primitive.co>`_.
 
+Numeric range expressions use the public ``std::Range<T>`` struct from the
+configured `range module <../../../Stdlib/StandardLibrary/src/std/range.co>`_.
+The checker recognizes that declaration by identity for range membership
+and iteration. It verifies the types and order of the fields that native
+range operations read.
+
 ``using std::console;`` loads
 `std/console.co <../../../Stdlib/StandardLibrary/src/std/console.co>`_.
 Calls to the imported functions use ordinary lexical lookup. The checker diagnoses an

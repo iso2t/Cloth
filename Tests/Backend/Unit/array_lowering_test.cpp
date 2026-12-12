@@ -132,7 +132,7 @@ fn<int> replace(final usize index, final int<12> next) { int<12>[2] values = [7,
 			for (const char *s_declaration :
 			     { "int<65>[] values = [7];", "bool[] values = [false];", "char[] values = ['A'];", "float<16>[] values = [7.0];",
 			       "float<32>[] values = [7.0];", "float<64>[] values = [7.0];", "int<65>?[] values = [null];", "bool?[] values = [false];",
-			       "char?[] values = [null];", "float<16>?[] values = [null];", "float<64>?[] values = [null];", "range<int<12>>?[] values = [null];" }) {
+			       "char?[] values = [null];", "float<16>?[] values = [null];", "float<64>?[] values = [null];", "Range<int<12>>?[] values = [null];" }) {
 				SCOPED_TRACE(s_declaration);
 				const cloth::CheckedProgram cp_program = checkProgram(std::string("fn<int> main() { ") + s_declaration + R"(
     values.reserve(3);
@@ -141,9 +141,10 @@ fn<int> replace(final usize index, final int<12> next) { int<12>[2] values = [7,
     values.clear();
     return 42;
 })",
-				                                                      { .sizeBits = u_bits });
-				ASSERT_EQ(cp_program.localTypes.size(), 1u);
-				const auto opt_cell = cp_program.storageLayout(cp_program.localTypes.begin()->second.element());
+				                                                      { .sizeBits = u_bits }, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY);
+				const auto locals = backend::test::entryLocalTypes(cp_program);
+				ASSERT_EQ(locals.size(), 1u);
+				const auto opt_cell = cp_program.storageLayout(locals.begin()->second.element());
 				if (!opt_cell) {
 					ADD_FAILURE() << "Expected a checked storage layout for the array element";
 					continue;
@@ -520,21 +521,24 @@ fn<bool> emptyRows() { int[2][0] a := [[], []]; return a == a; })",
 	}
 
 	TEST (BackendLowering, AbsentRangeElementsIgnoreTheUnusedEndpointsAndInclusionFlag) {
-		const cloth::CheckedProgram  cp_program = checkProgram("fn<int> main() { int<65> endpoint := 0; return 42; }");
+		const cloth::CheckedProgram  cp_program = checkProgram("fn<int> main() { Range<int<65>> span := 0..0; return 42; }", {}, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY);
 		const backend::LoweredModule lm_module(cp_program);
 		const LLVMContextRef         ctx_context = LLVMGetModuleContext(lm_module.get());
 		const std::unique_ptr<LLVMOpaqueBuilder, decltype(&LLVMDisposeBuilder)> ir_builder(LLVMCreateBuilderInContext(ctx_context), LLVMDisposeBuilder);
 		const backend::detail::ScalarLowering                                   sl_scalars(lm_module.get(), ir_builder.get(), cp_program.layout);
-		ASSERT_EQ(cp_program.localTypes.size(), 1u);
-		const cloth::ResolvedType &rt_endpoint = cp_program.localTypes.begin()->second;
-		const LLVMTypeRef          ty_range    = backend::detail::RangeValue::type(sl_scalars.type(rt_endpoint));
+		const auto locals = backend::test::entryLocalTypes(cp_program);
+		ASSERT_EQ(locals.size(), 1u);
+		const cloth::ResolvedType &range = locals.begin()->second;
+		const auto *endpoint = cp_program.rangeEndpoint(range);
+		ASSERT_NE(endpoint, nullptr);
+		const LLVMTypeRef          ty_range    = backend::detail::ValueTypes(lm_module.get(), cp_program).localType(range);
 		const LLVMTypeRef          ty_bool     = LLVMInt1TypeInContext(ctx_context);
 		const LLVMValueRef ir_absent = LLVMConstNull(backend::detail::nullable::type(ty_range));
 		const LLVMValueRef         ir_absentPoison =
 		    backend::detail::nullable::pack(ir_builder.get(), LLVMGetPoison(ty_range), LLVMConstNull(LLVMInt8TypeInContext(ctx_context)));
 		const LLVMValueRef ir_presentEmpty = backend::detail::nullable::presentConstant(LLVMConstNull(ty_range));
 		const auto         equal           = [&] (LLVMValueRef left, LLVMValueRef right) {
-			return backend::detail::RangeValue::equalPacked(ir_builder.get(), left, right, sl_scalars, rt_endpoint, true);
+			return backend::detail::RangeValue::equalPacked(ir_builder.get(), left, right, sl_scalars, *endpoint, true);
 		};
 		EXPECT_EQ(equal(ir_absentPoison, ir_absent), LLVMConstAllOnes(ty_bool));
 		EXPECT_EQ(equal(ir_absentPoison, ir_presentEmpty), LLVMConstNull(ty_bool));

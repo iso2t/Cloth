@@ -307,7 +307,7 @@ namespace cloth::semantic {
 			const bool b_simpleNew    = b_preservesNew && info.omittedParameters.empty() &&
 			                            (a_analyzer.declarations.at(info.types.front().declaration).primaryConstructor == info.symbol ||
 			                             (info.instance ? info.instance->signature : a_analyzer.declarations.at(info.symbol)).delegationPreservesOwnership);
-			if (!b_simpleNew && (info.argumentContract || info.callsLocal)) unknownEffect(path);
+			if (!b_simpleNew && (info.argumentContract || info.callsLocal || info.formatCall)) unknownEffect(path);
 			Values v_result = typedValues(info);
 			if (cc_new && !v_result.empty() && v_result.front().identity) {
 				const ResolvedType &rt_host                        = info.types.front();

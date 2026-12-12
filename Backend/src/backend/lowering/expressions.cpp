@@ -79,7 +79,7 @@ namespace backend::detail {
 			LLVMBuildCondBr(ir_builder, LLVMBuildIsNotNull(ir_builder, bounds, ""), active, merge);
 			LLVMPositionBuilderAtEnd(ir_builder, active);
 		}
-		const auto rangeType = RangeValue::type(mf_functions.valueTypes.localType(primitive));
+		const auto rangeType = RangeValue::constraintType(mf_functions.valueTypes.localType(primitive));
 		const auto range     = RangeValue::unpack(ir_builder, LLVMBuildLoad2(ir_builder, rangeType, bounds, ""));
 		const auto boxBound  = [&] (LLVMValueRef endpoint) { return mf_functions.objects.boxNumber(ir_builder, primitive, destination, endpoint, nullptr); };
 		const auto constrained =
@@ -441,7 +441,7 @@ namespace backend::detail {
 	LLVMValueRef FunctionLowering::lowerRangeMembership (const cloth::BinaryExpression &binary) {
 		const cloth::ExpressionFacts &ef_facts      = bf_body.expressions;
 		const cloth::ResolvedType    &rt_left       = ef_facts.at(binary.left.get()).types.front();
-		const bool                    b_rangeOnLeft = cloth::semantic::rangeEndpoint(rt_left) != nullptr;
+		const bool                    b_rangeOnLeft = mf_functions.program.rangeEndpoint(rt_left) != nullptr;
 		const cloth::ResolvedType    &rt_member     = b_rangeOnLeft ? ef_facts.at(binary.right.get()).types.front() : rt_left;
 		// Equality permits either order. Evaluate the member on its written side of the range.
 		LLVMValueRef     ir_value = b_rangeOnLeft ? nullptr : lowerExpression(*binary.left);
@@ -463,8 +463,9 @@ namespace backend::detail {
 		if (ei_binary.range && isBuiltinOperation(ei_binary)) {
 			switch (*ei_binary.range) {
 				case cloth::RangeOperation::Construct: {
-					const cloth::ResolvedType *rt_endpoint = cloth::semantic::rangeEndpoint(ei_binary.types.front());
-					if (rt_endpoint) return lowerRangeBounds(binary, *rt_endpoint).pack(ir_builder);
+					const auto &type = ei_binary.types.front();
+					const cloth::ResolvedType *rt_endpoint = mf_functions.program.rangeEndpoint(type);
+					if (rt_endpoint) return lowerRangeBounds(binary, *rt_endpoint).pack(ir_builder, mf_functions.valueTypes.localType(type));
 					break;
 				}
 				case cloth::RangeOperation::Membership:
@@ -472,7 +473,7 @@ namespace backend::detail {
 				case cloth::RangeOperation::Equal: {
 					const cloth::ResolvedType &rt_left     = ef_facts.at(binary.left.get()).types.front();
 					const cloth::ResolvedType &rt_right    = ef_facts.at(binary.right.get()).types.front();
-					const cloth::ResolvedType *rt_endpoint = cloth::semantic::rangeEndpoint(rt_left);
+					const cloth::ResolvedType *rt_endpoint = mf_functions.program.rangeEndpoint(rt_left);
 					if (!rt_endpoint) break;
 					LLVMValueRef ir_equal = nullptr;
 					if (rt_left.nullable() || rt_right.nullable()) {

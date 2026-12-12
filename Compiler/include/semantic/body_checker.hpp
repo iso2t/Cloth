@@ -85,6 +85,8 @@ namespace cloth::semantic {
 		void                          receiveShape (const Token &binding, const ResolvedType &declared, const ResolvedType &shape, const TokenSpan &use);
 		ExpressionInfo                mutateArray (const MemberCallExpression &call, const ExpressionInfo &receiver, ArrayMutation operation);
 		void                          checkConsoleText (const Token &name, const Expression &argument, const ResolvedType &type);
+		std::optional<ExpressionInfo> checkFormatCall (const CallExpression &call, const Candidate &function, const Symbol &renderer);
+		const std::string            *constantText (const Expression &source, const ExpressionInfo &info) const;
 		std::optional<ExpressionInfo> textMethodCall (const MemberCallExpression &call, const ExpressionInfo &receiver, const ResultTypes *expected);
 		std::optional<ExpressionInfo> numericMethodCall (const MemberCallExpression &call, const ExpressionInfo &receiver, const ResultTypes *expected);
 		void checkPositionalArguments (const CallSite &call, const TypeArgumentList *typeArguments, std::size_t minimum, std::size_t maximum) const;
@@ -295,8 +297,11 @@ namespace cloth::semantic {
 		static bool                   hasEqualityHint (const Expression &node);
 		std::optional<ResolvedType>   comparisonHint (const Expression &node, bool defaultLiterals = false) const;
 		ExpressionInfo                arrayLiteralComparison (const BinaryExpression &node, const ArrayLiteral *left, const ArrayLiteral *right);
-		ResolvedType                  rangeType (const ResolvedType &endpoint) const;
+		bool                          suppliesFloatingContext (const ResolvedType &type) const;
+		ResolvedType                  rangeType (const ResolvedType &endpoint, const TokenSpan &where) const;
+		std::optional<RangeOperation> rangeComparison (const BinaryExpression &node, const ResolvedType &left, const ResolvedType &right) const;
 		std::optional<ResolvedType>   rangeEndpointHint (const BinaryExpression &range) const;
+		std::optional<ResolvedType>   checkRangeBounds (const BinaryExpression &node, const ResolvedType *endpoint, Code code);
 		ExpressionInfo                rangeValue (const BinaryExpression &node, const ResolvedType *endpoint, Code code);
 		const BinaryExpression       *rangeLiteral (const Expression &source, std::optional<ResolvedType> &hint) const;
 		ExpressionInfo                literalRangeMembership (const BinaryExpression &node, const BinaryExpression &bounds, const Expression &member,

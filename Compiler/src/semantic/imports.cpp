@@ -52,10 +52,13 @@ namespace cloth::semantic {
 					registerScope(sym.members, file, nullptr, &sym);
 					continue;
 				}
-				if (!owner && entry.first == "Number" && sym.visibility == Visibility::Public && asInterface(&sym) && !typeParameters(sym) &&
-				    inStandardNamespace(declarations.at(&sym))) {
+				if (!owner && sym.kind == SymbolKind::Type && sym.visibility == Visibility::Public && inStandardNamespace(declarations.at(&sym))) {
 					const auto paths = m_libraryPaths.find(file);
-					if (paths != m_libraryPaths.end() && paths->second.contains(NUMERIC_MODULE)) program.numberInterface = &sym;
+					if (paths != m_libraryPaths.end()) {
+						if (entry.first == "Number" && paths->second.contains(NUMERIC_MODULE) && asInterface(&sym) && !typeParameters(sym))
+							program.numberInterface = &sym;
+						if (entry.first == "Range" && paths->second.contains(RANGE_MODULE) && asStruct(&sym)) program.rangeStruct = &sym;
+					}
 				}
 				if (const auto *intrinsic = asIntrinsicType(&sym)) m_genericOwners.emplace(&intrinsic->self, &sym);
 				if (sym.kind == SymbolKind::Constructor && dynamic_cast<const PrimaryConstructorDeclaration *>(callable(sym))) {
@@ -369,7 +372,7 @@ namespace cloth::semantic {
 			if (m_moduleNames.contains(p_entry)) throw cde::ClothDiagnostic(Code::InvalidCompilationRequest, "An external library refers to the entry source");
 		}
 		sourceContexts.emplace_back(p_entryRoot, sourceOwner({}));
-		for (const auto module : { NUMERIC_MODULE, PRIMITIVE_MODULE, PRELUDE_MODULE }) {
+		for (const auto module : { NUMERIC_MODULE, PRIMITIVE_MODULE, RANGE_MODULE, PRELUDE_MODULE }) {
 			if (p_libraryRoot.empty() || !fs::is_regular_file(p_libraryRoot / module)) continue;
 			const fs::path path       = fs::canonical(p_libraryRoot / module);
 			const auto [it, inserted] = m_files.emplace(SourceKey{ path, {} }, program.units.size());

@@ -97,6 +97,23 @@ namespace backend::detail {
 		              { address(value), number(32, LLVMGetIntTypeWidth(LLVMTypeOf(value))), number(8, !type.unsignedInteger()), radix });
 	}
 
+	LLVMValueRef BuiltinLowering::formatScalar (const cloth::ResolvedType &type, std::span<const LLVMValueRef> operands) {
+		const auto text = string_value::type(mod_module);
+		const auto spec = address(operands[0]), index = operands[1], value = operands[2];
+		const auto name = address(string_value::constant(mod_module, type.spelling()));
+		if (type == cloth::ResolvedType(cloth::KCharacter)) return output(CLOTH_RT_SYMBOL(format_char_field), text, { spec, index, name, value });
+		if (type.integer())
+			return output(CLOTH_RT_SYMBOL(format_integer_field), text,
+			              { spec, index, name, address(value), number(32, LLVMGetIntTypeWidth(LLVMTypeOf(value))), number(8, !type.unsignedInteger()) });
+		if (type.floating()) {
+			auto wide  = type;
+			wide.width = 64;
+			return output(CLOTH_RT_SYMBOL(format_float_field), text, { spec, index, name, sl_scalars.convert(value, type, wide) });
+		}
+		call(CLOTH_RT_SYMBOL(format_type_error), LLVMVoidTypeInContext(LLVMGetModuleContext(mod_module)), { spec, index, name });
+		return LLVMConstNull(text);
+	}
+
 	LLVMValueRef BuiltinLowering::textIntrinsic (cloth::LibraryIntrinsic operation, LLVMTypeRef result, std::span<const LLVMValueRef> operands) {
 		using Intrinsic  = cloth::LibraryIntrinsic;
 		const auto query = [&] (int property) { return call("cloth_rt_char_test", result, { operands[0], number(32, property) }); };
@@ -135,11 +152,16 @@ namespace backend::detail {
 			case Intrinsic::StringSplit:
 				return output(CLOTH_RT_SYMBOL(text_split), result, { address(operands[0]), address(operands[1]) });
 			case Intrinsic::StringEncodeChars:
+			case Intrinsic::FormatJoin:
 			case Intrinsic::StringConcatParts: {
 				const auto elements = growable_array::elements(ir_builder, operands[0]);
 				return output(operation == Intrinsic::StringEncodeChars ? CLOTH_RT_SYMBOL(text_from_chars) : CLOTH_RT_SYMBOL(text_join), result,
 				              { elements.data, elements.length });
 			}
+			case Intrinsic::FormatParts:
+				return output(CLOTH_RT_SYMBOL(format_parts), result, { address(operands[0]), operands[1] });
+			case Intrinsic::FormatText:
+				return output(CLOTH_RT_SYMBOL(format_text_field), result, { address(operands[0]), address(operands[1]) });
 			default:
 				return nullptr;
 		}

@@ -156,6 +156,12 @@ namespace cloth {
 		return &instances.at({ .declaration = type.declaration, .receiver = std::nullopt, .arguments = type.arguments() });
 	}
 
+	const ResolvedType *CheckedProgram::rangeEndpoint (const ResolvedType &type) const {
+		if (!rangeStruct || type.declaration != rangeStruct || type.arguments().size() != 1) return nullptr;
+		if (!type.suffixes.empty() && !(type.suffixes.size() == 1 && type.nullable())) return nullptr;
+		return &type.arguments().front();
+	}
+
 	CheckedProgram::CheckedProgram (SymbolTable entry, const TargetLayout layout, std::filesystem::path standardLibraryRoot, const ProgramKind kind,
 	                                const NativeModules &modules) :
 	    layout(layout),

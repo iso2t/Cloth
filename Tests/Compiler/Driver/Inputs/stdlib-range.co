@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::range;
+using namespace std;
+
+fn<Range<T>> interval<T: Number>(T start, T end) = start..end;
+
+fn<Range<int>> descending(int& calls) {
+    calls++;
+    return range(16, 12, inclusive = true);
+}
+
+namespace app {
+    pub typedef<struct> Range<T> { pub T value; }
+
+    pub fn<bool> checkShadow() {
+        Range<int> local = {7};
+        std::Range<int> bounds = 7..=8;
+        return (bounds is std::Range<int>) && !(bounds is Range<int>) && (local.value : bounds);
+    }
+}
+
+pub fn<int> main() {
+    Range<int<8>> narrow = std::range<int<8>>(1, 5);
+    if (narrow.start != 1 || narrow.end != 5 || narrow.inclusive || (5 : narrow)) return 1;
+    if (narrow != interval<int<8>>(1, 5) || !app::checkShadow()) return 2;
+
+    std::Range<int> fromFields = {12, 16, true};
+    if (fromFields != 12..=16 || !(16 : fromFields)) return 3;
+    int calls = 0;
+    int total = 0;
+    for (def n <- descending(calls); n -= 2) total += n;
+    if (calls != 1 || total != 42) return 4;
+    for (def n <- fromFields; n += 2) total -= n;
+    if (total != 0) return 5;
+
+    Range<float<64>>? fractions = std::range<float<64>>(0.0, 1.0, true);
+    int visits = 0;
+    if (fractions != null) {
+        for (def n <- fractions; n += 0.25) visits++;
+    }
+    return if (visits == 5) 42 else 6;
+}

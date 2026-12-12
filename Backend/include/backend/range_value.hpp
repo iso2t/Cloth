@@ -16,11 +16,11 @@ namespace backend::detail {
 		LLVMValueRef end;
 		LLVMValueRef inclusive; // Predicate in SSA, one byte in the aggregate.
 
-		static LLVMTypeRef  type (LLVMTypeRef endpoint);
+		static LLVMTypeRef  constraintType (LLVMTypeRef endpoint);
 		static RangeValue   unpack (LLVMBuilderRef builder, LLVMValueRef value);
 		static LLVMValueRef equalPacked (LLVMBuilderRef builder, LLVMValueRef left, LLVMValueRef right, const ScalarLowering &scalars,
 		                                 const cloth::ResolvedType &endpoint, bool isNullable);
-		LLVMValueRef        pack (LLVMBuilderRef builder) const;
+		LLVMValueRef        pack (LLVMBuilderRef builder, LLVMTypeRef type) const;
 		LLVMValueRef        equal (LLVMBuilderRef builder, const RangeValue &other, const ScalarLowering &scalars, const cloth::ResolvedType &endpoint) const;
 	};
 }

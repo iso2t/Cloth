@@ -115,7 +115,7 @@ namespace {
 			const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() = if (signedMember(0, -1, 1) && unsignedMember(1, 0, 1)) 42 else 0;
 fn<bool> signedMember(final int<65> n, final int<65> low, final int<65> high) = n : low..high;
 fn<bool> unsignedMember(final usize n, final usize low, final usize high) = low..=high == n;)",
-			                                                    { .sizeBits = u_bits }));
+			                                                    { .sizeBits = u_bits }, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY));
 			ASSERT_NO_THROW(lm_module.verify());
 			for (const bool b_signed : { true, false }) {
 				const LLVMValueRef fn_member = LLVMGetNamedFunction(lm_module.get(), b_signed ? "cloth.signedMember" : "cloth.unsignedMember");
@@ -140,7 +140,7 @@ fn<bool> unsignedMember(final usize n, final usize low, final usize high) = low.
 			const backend::LoweredModule lm_module(checkProgram(R"(fn<int> main() = if (wide(0, 1, 0, 1) && word(0, 1, 1, 0)) 42 else 1;
 fn<bool> wide(final int<65> start, final int<65> end, final int<65> otherStart, final int<65> otherEnd) = start..=end == otherStart..=otherEnd;
 fn<bool> word(final usize start, final usize end, final usize otherStart, final usize otherEnd) = start..end != otherStart..otherEnd;)",
-			                                                    { .sizeBits = u_bits }));
+			                                                    { .sizeBits = u_bits }, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY));
 			ASSERT_NO_THROW(lm_module.verify());
 			for (const auto &[s_name, u_width] : { std::pair{ "cloth.wide", 65u }, std::pair{ "cloth.word", u_bits } }) {
 				const LLVMValueRef fn_compare = LLVMGetNamedFunction(lm_module.get(), s_name);

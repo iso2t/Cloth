@@ -211,6 +211,13 @@ types satisfy this interface. A numeric type parameter retains its caller's
 exact type. Classes can implement ``Number`` explicitly and provide the
 operators their callers use. See the `prelude <StandardLibrary/src/std/prelude.co>`_.
 
+The prelude also supplies ``Range<T>``. Import ``std::range`` to construct
+bounds with ``std::range(start, end)`` or include the end with
+``std::range(start, end, inclusive = true)``. Both the factory and the
+``..`` and ``..=`` operators produce the same `range struct
+<StandardLibrary/src/std/range.co>`_. A ``for`` loop reads its bounds once
+and advances the counter at the endpoint's numeric width.
+
 The library declares ``abs``, ``clamp``, ``signum``, and ``::str`` on both
 ``Integer`` and ``Float``. Integers also provide ``smaller``, ``leadingZeros``,
 ``trailingZeros``, and ``toStringRadix``. In a method signature, ``self``

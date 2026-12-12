@@ -3,12 +3,12 @@
 using std::console;
 using namespace std;
 
-typedef<struct> Window { pub range<float> bounds; }
+typedef<struct> Window { pub Range<float> bounds; }
 
-fn<range<float<16>>> halfRange(final float<16> low, final float<16> high, final bool closed) =
+fn<Range<float<16>>> halfRange(final float<16> low, final float<16> high, final bool closed) =
     if (closed) low..=high else low..high;
 
-fn<bool> inHalfRange(final range<float<16>> bounds, final float<16> member) = member is bounds;
+fn<bool> inHalfRange(final Range<float<16>> bounds, final float<16> member) = member is bounds;
 
 fn<bool> inDoubleRange(final float<64> member, final float<64> low, final float<64> high) {
     def bounds := low..high;
@@ -43,7 +43,7 @@ pub fn<int> main() {
     def saved := window.bounds;
     window.bounds = -1.5..0.25;
     if (!(saved == 0.25) || 0.25 != saved || window.bounds == 0.25 || !(0.25 != window.bounds)) return 7;
-    range<float>? present = window.bounds;
+    Range<float>? present = window.bounds;
     if (present == null || !(0.125 : present) || 0.25 : present) return 8;
     def unordered := nan(0.0);
     if (unordered : saved || saved == unordered || !(saved != unordered)) return 9;

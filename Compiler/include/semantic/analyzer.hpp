@@ -27,6 +27,7 @@ namespace cloth {
 namespace cloth::semantic {
 
 	inline constexpr std::string_view NUMERIC_MODULE     = "std/numeric.co";
+	inline constexpr std::string_view RANGE_MODULE       = "std/range.co";
 	inline constexpr std::string_view PRIMITIVE_MODULE   = "std/primitive.co";
 	inline constexpr std::string_view PRELUDE_MODULE     = "std/prelude.co";
 	inline constexpr std::string_view CONSOLE_MODULE     = "std/console.co";
@@ -80,6 +81,7 @@ namespace cloth::semantic {
 		// Named storage that can be reached through a local pointer or reference in a body.
 		std::set<const Token *> borrowedLocals;
 		[[nodiscard]] bool      consoleOverload (const Symbol &symbol) const;
+		[[nodiscard]] const Symbol *formatRenderer (const Symbol &symbol) const;
 
 		[[nodiscard]] const Symbol            *indexValidator (const Symbol &operation) const;
 		void                                   resolveOperator (const Symbol &operation);

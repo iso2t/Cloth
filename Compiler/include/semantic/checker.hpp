@@ -50,8 +50,6 @@ namespace cloth::semantic {
 	ResolvedType                 refineShape (ResolvedType target, const ResolvedType &source, const TokenSpan *use = nullptr);
 	ResolvedType                 commonShape (ResolvedType left, const ResolvedType &right);
 
-	std::optional<RangeOperation> rangeComparison (const BinaryExpression &node, const ResolvedType &left, const ResolvedType &right);
-
 	using Code       = cde::DiagnosticCode;
 	using Candidates = std::vector<const Symbol *>;
 

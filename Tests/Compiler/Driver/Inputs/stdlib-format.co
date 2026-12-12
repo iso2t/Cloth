@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::format;
+using namespace std;
+
+typedef<struct> Sample {
+    pub int id;
+    operator ::str() -> string = #"{id}%%";
+}
+
+const string FLOAT_FIELD = "%.2f";
+
+fn<int> next(int& count) { count++; return count; }
+fn<string> dynamicFormat(string pattern, int n) = format(pattern, n);
+fn<string> formatArray(string pattern, int[] values) = format(pattern, values);
+fn<string> forwardPair<T>(T values) = format("%i/%i", values);
+fn<string> dynamicMixed(string pattern, int n, string label) = format(pattern, [n, label]);
+fn<int> early(int& calls) {
+    format("%i %s %i", next(calls), (if (true) { return 7; } else "x"), next(calls));
+    return 0;
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size == 1) {
+        if (args[0] == "stored") formatArray("%i", [1, 2]);
+        else if (args[0] == "mixed") dynamicMixed("%i/%.2f", 1, "no");
+        else dynamicFormat(args[0], 7);
+        return 1;
+    }
+    int<12> count = -7;
+    unsigned int<97> wide = 0x1000000000000000000000000;
+    float<16> half = 1.5;
+    float<64> pi = 3.1415;
+    Sample sample = {42};
+    if (format("%s %i %.2f%%", [sample, count, pi]) != "42%% -7 3.14%") return 2;
+    if (std::format("%i %s %i", wide, "α\0β", count) != "79228162514264337593543950336 α\0β -7") return 3;
+    if (format("%%%%%s%%", "☃") != "%%☃%") return 4;
+    if (format(FLOAT_FIELD, half) != "1.50" || format("%.0f %.0f", 2.5, 3.5) != "2 4") return 5;
+    if (format("%f", -0.0) != "-0.000000") return 6;
+    if (format("%s", true) != "true" || format("%s", null) != "null") return 7;
+    if (format("100%%", []) != "100%" || format("") != "") return 8;
+    int[2] fixed = [40, 2];
+    if (format("%i/%i", fixed) != "40/2" || formatArray("%i-%i", fixed) != "40-2") return 9;
+    int order = 0;
+    if (format("%i/%i", [next(order), next(order)]) != "1/2" || order != 2) return 10;
+    if (format("%X %b %o", 255, 5, 8) != "FF 101 10") return 11;
+    if (format("%.2e %.3g", 1.5, 12.0) != "1.50e+00 12") return 12;
+    if (format("%+08.2f %-6.2s!", half, "λ😀b") != "+0001.50 λ😀    !") return 13;
+    if (format("%#08x/%+.4i", 42, -7) != "0x00002a/-0007") return 14;
+    if (format("%3c/%u", 'λ', wide) != "  λ/79228162514264337593543950336") return 15;
+    if (format(values = [count, "ok"], pattern = "%i %s") != "-7 ok") return 16;
+    if (dynamicMixed("%04i/%s", 12, "ok") != "0012/ok") return 17;
+    if (format("%s", [fixed]) != "[40, 2]") return 18;
+    if (format("%i", int<65>::min) != "-18446744073709551616") return 19;
+    if (early(order) != 7 || order != 3) return 20;
+    if (forwardPair(fixed) != "40/2" || format<int[2]>("%s", fixed) != "[40, 2]") return 21;
+    return 0;
+}

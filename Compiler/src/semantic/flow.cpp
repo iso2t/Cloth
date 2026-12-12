@@ -490,8 +490,8 @@ namespace cloth::semantic {
 				if (!b_expectRange) {
 					opt_hint = annotation;
 					opt_hint->suffixes.emplace_back(ArraySuffix{});
-				} else if (analyzer.numeric(*annotation))
-					opt_hint = rangeType(*annotation);
+				} else if (analyzer.program.rangeStruct && analyzer.numeric(*annotation))
+					opt_hint = rangeType(*annotation, source.getSpan());
 			}
 			std::optional<ResolvedType> opt_source;
 			try {
@@ -502,7 +502,7 @@ namespace cloth::semantic {
 			}
 			if (!opt_source) {
 				b_source = false;
-			} else if (const ResolvedType *rt_endpoint = rangeEndpoint(*opt_source)) {
+			} else if (const ResolvedType *rt_endpoint = analyzer.program.rangeEndpoint(*opt_source)) {
 				requirePresentOperand(*opt_source, source.getSpan());
 				if (annotation && *annotation != *rt_endpoint)
 					fail(Code::InvalidForLoop, fs_for->binding.type->getSpan(),

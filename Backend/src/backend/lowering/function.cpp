@@ -262,6 +262,12 @@ namespace backend::detail {
 		const LLVMContextRef      context = LLVMGetModuleContext(mf_functions.module);
 		std::vector<LLVMValueRef> operands(LLVMCountParams(function));
 		LLVMGetParams(function, operands.data());
+		if (intrinsic == Intrinsic::FormatScalar) {
+			const auto result = bl_builtins.formatScalar(di_function.parameters[2], operands);
+			al_arrays.releaseSince({});
+			LLVMBuildRet(ir_builder, result);
+			return;
+		}
 		if (auto *const result = bl_builtins.textIntrinsic(intrinsic, LLVMGetReturnType(LLVMGlobalGetValueType(function)), operands)) {
 			al_arrays.releaseSince({});
 			LLVMBuildRet(ir_builder, result);

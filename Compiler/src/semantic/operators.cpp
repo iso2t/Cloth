@@ -584,7 +584,7 @@ namespace cloth::semantic {
 			bool                           b_right   = false;
 			const std::optional<Candidate> opt_equal = selectOperator(node, t_equal, rt_leaf, rt_leaf, b_right);
 			if (rt_leaf.function()) incomparableTypes(node.op, left, right);
-			if (!opt_equal && asStruct(rt_leaf.declaration)) {
+			if (!opt_equal && asStruct(rt_leaf.declaration) && !analyzer.program.rangeEndpoint(rt_leaf)) {
 				ei_result.elementEquality = derive(rt_leaf);
 				return ei_result;
 			}

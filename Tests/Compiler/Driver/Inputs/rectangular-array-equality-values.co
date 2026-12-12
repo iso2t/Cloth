@@ -39,7 +39,7 @@ pub fn<int> main() {
     optional[0][0] = 0;
     if (optional == before || before != [[null], [0]]) return 8;
 
-    range<int>?[1][2] spans := [[null, 13..15]];
+    Range<int>?[1][2] spans := [[null, 13..15]];
     if (spans != [[null, 13..15]] || spans == [[null, 13..=15]] || spans == [[0..0, 13..15]]) return 9;
     float[1][1] zeros := [[0.0]];
     float[1][1] withNaN := [[nan(0.0)]];

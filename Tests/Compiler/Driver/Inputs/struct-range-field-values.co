@@ -7,7 +7,7 @@ fn<bool> copyWide(final bool inclusive) {
     def high := unsigned int<65>::max;
     def low := high -> unsigned int<64> -> unsigned int<65>;
     def expected := if (inclusive) low..=high else low..high;
-    Panel<range<unsigned int<65>>> panel = {usize::max, {expected, expected}};
+    Panel<Range<unsigned int<65>>> panel = {usize::max, {expected, expected}};
     def saved := panel;
     panel.inner.selection = null;
     panel.inner.bounds = high..low;
@@ -20,7 +20,7 @@ fn<bool> copyWide(final bool inclusive) {
 
 pub fn<int> main() {
     if (!copyWide(false) || !copyWide(true)) return 1;
-    Slot<range<isize>> word = {13..16, null};
+    Slot<Range<isize>> word = {13..16, null};
     word.selection = 13..=15;
     if (word.selection == null) return 2;
     int total = 0;

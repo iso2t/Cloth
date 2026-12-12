@@ -82,7 +82,6 @@ namespace cloth {
 		KVirtual,
 		KOperator,
 		KAuto,
-		KRange,
 		KFn,
 		KPublic,
 

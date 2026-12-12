@@ -36,16 +36,24 @@ Ranges and membership
 ---------------------
 
 ``low .. high`` excludes the ending value. ``low ..= high`` includes it.
-A range is a value of type ``range<T>``, with a common non-null numeric
-type for the endpoints. A typed endpoint can supply the width of a
-literal peer. Floating-point endpoints must be finite. A known non-finite
-endpoint is a source error. A computed NaN or infinity raises a runtime
-error when the range is constructed.
+A numeric range literal produces the standard library struct
+``std::Range<T>``. Both endpoints share a non-null numeric type. A typed
+endpoint can supply the width of a literal peer. Floating-point endpoints
+must be finite. A known non-finite endpoint is a source error. A computed
+NaN or infinity raises a runtime error when the range is constructed.
+
+The standard prelude supplies the name ``Range``. Import ``std::range`` to
+call the factory. For example, ``std::range(1, 4)`` gives the same bounds
+as ``1..4``, and ``std::range(1, 4, inclusive = true)`` gives ``1..=4``.
+The factory infers ``T`` from its arguments. With two integer literals,
+write ``std::range<int<8>>(1, 4)`` to request eight-bit endpoints.
+The public fields are ``start``, ``end``, and ``inclusive``. See the
+`range declaration <../../../Stdlib/StandardLibrary/src/std/range.co>`_.
 
 .. code-block:: text
 
    fn<bool> within(int<8> n) {
-       range<int<8>> small := 1..4;
+       Range<int<8>> small := 1..4;
        return n : small;
    }
 
@@ -269,7 +277,7 @@ Two structs with identical fields still have distinct types, and the type
 arguments of a generic struct must match. Array tests compare element types and
 declared dimensions. An ``int[]`` with two elements still has type
 ``int[]``. A range test compares the endpoint type, so an empty integer
-range satisfies ``bounds is range<int>``.
+range satisfies ``bounds is Range<int>``.
 
 An absent value matches any nullable target. For ``Point? p``, ``p is Point``
 is true when ``p`` holds a point, including one with all-zero fields.

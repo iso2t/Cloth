@@ -500,7 +500,7 @@ For example, a two-by-three integer array compares unequal to a three-by-two
 array holding the same six values. Supported cell types are integers,
 booleans, characters, floats, numeric ranges, enums and structs. Struct
 cells use an applicable ``==`` or compare their stored fields. Cells can be
-nullable, as in ``int?[2][3]``, ``range<int>?[3]`` and the ``Point?[2]`` rows
+nullable, as in ``int?[2][3]``, ``Range<int>?[3]`` and the ``Point?[2]`` rows
 in the `struct equality example <../../../Tests/Compiler/Driver/struct-default-equality.co>`_.
 See `array equality
 <../../language/expressions/Operators.rst#array-equality>`_ for comparison

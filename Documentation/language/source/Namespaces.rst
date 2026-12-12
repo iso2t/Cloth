@@ -175,6 +175,7 @@ When the selected standard library provides ``std/prelude.co``, its public
 declarations and the public names it brings into scope supply defaults to every
 file. Local declarations and explicit imports take precedence. The shipped
 prelude selects ``Number`` and ``Constrained`` from ``std::numeric`` and
-opens ``std`` in the prelude itself. This makes bounds such as ``T: Number``
-available throughout a program. See the `prelude source
+``Range`` from ``std::range``. It opens ``std`` in the prelude itself, so
+types such as ``Range<int>`` and bounds such as ``T: Number`` are available
+throughout a program. See the `prelude source
 <../../../Stdlib/StandardLibrary/src/std/prelude.co>`_.

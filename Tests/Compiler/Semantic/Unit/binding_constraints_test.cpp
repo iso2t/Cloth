@@ -227,8 +227,8 @@ fn write(int input) {
 
 		TEST (SemanticBindingConstraints, RejectsRuntimeEndpointsAndRequiresAnInlineNonemptyRange) {
 			for (const char *range : { "span", "1", "limit..4", "0..(limit + 1)", "0..source()", "0..source()::max", "4..1", "4..=1", "4..4" })
-				expectError(std::string("fn<int> source() = 4;\nfn f(int limit, range<int> span) { int n { .constraint = ") + range + " } = 1; }",
-				            Code::InvalidBindingConstraint);
+				expectError(std::string("fn<int> source() = 4;\nfn f(int limit, Range<int> span) { int n { .constraint = ") + range + " } = 1; }",
+				            Code::InvalidBindingConstraint, STANDARD_LIBRARY);
 			expectError("fn f() { int n { .constraint = 0..n } = 1; }", Code::UnknownName);
 			expectError("typedef<class> Source { pub operator ::reading() -> int = 2; }\n"
 			            "fn f(Source input) { int n { .constraint = 0..input::reading::max } = 1; }",

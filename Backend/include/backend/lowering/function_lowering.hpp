@@ -197,6 +197,7 @@ namespace backend::detail {
 		void         checkMemberReceiver (LLVMValueRef self, const cloth::ResolvedType &type, bool directSelf, bool check) const;
 		LLVMValueRef callMember (const cloth::Symbol &symbol, const cloth::GenericInstance *instance, LLVMValueRef self, std::vector<LLVMValueRef> arguments);
 		LLVMValueRef lowerCall (const cloth::CallExpression &call, bool takeHeapResult = false);
+		LLVMValueRef lowerFormatCall (const cloth::CallExpression &call, const cloth::ExpressionInfo &info);
 		LLVMValueRef lowerArgument (const cloth::Expression &argument, const cloth::ResolvedType &type, bool heapArguments = false);
 		std::vector<LLVMValueRef> lowerArguments (const std::vector<cloth::CallArgument> &supplied, const cloth::ExpressionInfo &info,
 		                                          LLVMValueRef self = nullptr, bool heapArguments = false);

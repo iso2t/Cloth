@@ -60,6 +60,7 @@ obj-y := cloth.o \
          semantic/numeric_methods.o \
          semantic/text_methods.o \
          semantic/console.o \
+         semantic/format.o \
          semantic/operators.o \
          semantic/range_expressions.o \
          semantic/shapes.o \

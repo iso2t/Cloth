@@ -15,7 +15,7 @@ namespace backend::detail {
 		enum Field : unsigned { Start, End, Inclusive, FieldCount };
 	}
 
-	LLVMTypeRef RangeValue::type (LLVMTypeRef endpoint) {
+	LLVMTypeRef RangeValue::constraintType (LLVMTypeRef endpoint) {
 		const LLVMContextRef ctx_context = LLVMGetTypeContext(endpoint);
 		LLVMTypeRef          v_fields[]  = { endpoint, endpoint, LLVMInt8TypeInContext(ctx_context) };
 		return LLVMStructTypeInContext(ctx_context, v_fields, FieldCount, false);
@@ -27,11 +27,10 @@ namespace backend::detail {
 		         .inclusive = LLVMBuildIsNotNull(builder, LLVMBuildExtractValue(builder, value, Inclusive, ""), "") };
 	}
 
-	LLVMValueRef RangeValue::pack (LLVMBuilderRef builder) const {
-		const LLVMTypeRef ty_range = type(LLVMTypeOf(start));
-		LLVMValueRef      ir_value = LLVMBuildInsertValue(builder, LLVMGetUndef(ty_range), start, Start, "");
+	LLVMValueRef RangeValue::pack (LLVMBuilderRef builder, LLVMTypeRef type) const {
+		LLVMValueRef       ir_value = LLVMBuildInsertValue(builder, LLVMGetUndef(type), start, Start, "");
 		ir_value                   = LLVMBuildInsertValue(builder, ir_value, end, End, "");
-		const LLVMValueRef ir_flag = LLVMBuildZExt(builder, inclusive, LLVMStructGetTypeAtIndex(ty_range, Inclusive), "");
+		const LLVMValueRef ir_flag = LLVMBuildZExt(builder, inclusive, LLVMStructGetTypeAtIndex(type, Inclusive), "");
 		return LLVMBuildInsertValue(builder, ir_value, ir_flag, Inclusive, "");
 	}
 

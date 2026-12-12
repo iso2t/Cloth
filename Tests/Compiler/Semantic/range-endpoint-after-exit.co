@@ -2,7 +2,7 @@
 
 using std::system;
 
-fn<range<usize>> bounds() = std::exit(0)..4294967296;
+fn<Range<usize>> bounds() = std::exit(0)..4294967296;
 
 // RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --target-bits 64 --src "%/s"
 // RUN: %expect_exit --empty-stdout 1 %cloth --target-bits 32 --src "%/s" 2> "%t.err"

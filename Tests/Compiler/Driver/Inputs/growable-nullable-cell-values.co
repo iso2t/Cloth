@@ -60,11 +60,11 @@ fn<bool> enumsAndRanges() {
     readings.insert(0, Reading.On);
     if (readings == [Reading.Other, null, Reading.Off]) return false;
     if (readings.removeAt(1) != null || readings != [Reading.On, Reading.Off]) return false;
-    range<int<12>>?[] ranges = [null, 0..0, 13..=15];
-    range<int<12>>?[] saved := ranges;
+    Range<int<12>>?[] ranges = [null, 0..0, 13..=15];
+    Range<int<12>>?[] saved := ranges;
     ranges[2] = 13..15;
     if (ranges == saved || saved == [0..0, 0..0, 13..=15]) return false;
-    range<int<12>> closed := saved[2] ?: 0..0;
+    Range<int<12>> closed := saved[2] ?: 0..0;
     int total = 0;
     for (int<12> n <- closed) total += n -> int;
     return total == 42 && ranges.removeAt(0) == null;

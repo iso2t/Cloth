@@ -11,6 +11,7 @@
 // RUN: %expect_exit --empty-stdout --stderr-line "%{stalled}" 1 "%t.exe" double
 // RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: floating range step must be finite" 1 "%t.exe" step
 // RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: floating range endpoints must be finite" 1 "%t.exe" endpoint
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: floating range endpoints must be finite" 1 "%t.exe" field
 
 fn<bool> quarters() {
     int visits = 0;
@@ -26,7 +27,7 @@ fn<bool> quarters() {
     return visits == 12;
 }
 
-fn<int> unitSteps(range<float> bounds) {
+fn<int> unitSteps(Range<float> bounds) {
     int visits = 0;
     for (def n <- bounds) {
         if (visits > 4) return -1;
@@ -77,6 +78,10 @@ pub fn<int> main(string[] args) {
             for (float n <- 0.0..1.0; n += divide(1.0, 0.0)) visits++;
         } else if (args[0] == "endpoint") {
             for (float n <- 0.0..divide(0.0, 0.0)) return 8;
+        } else if (args[0] == "field") {
+            Range<float> bounds = 0.0..1.0;
+            bounds.end = divide(1.0, 0.0);
+            for (def n <- bounds; n += 0.25) return 8;
         }
         return 9;
     }

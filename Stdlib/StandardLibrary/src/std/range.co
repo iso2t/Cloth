@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-namespace std {
-    
-    pub fn<T> range<T: Number>() {
+// See Documentation/language/expressions/Operators.rst
 
+using std::numeric: Number;
+
+namespace std {
+    pub typedef<struct> Range<T: Number> {
+        pub T start, pub T end, pub bool inclusive;
     }
 
+    pub fn<Range<T>> range<T: Number>(T start, T end, bool inclusive ?: false) =
+        if (inclusive) start..=end else start..end;
 }

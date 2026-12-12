@@ -27,10 +27,10 @@ namespace cloth::test {
 	namespace {
 
 		void expectDiagnosticLabels (const std::string &source, cde::DiagnosticCode code, const std::string &message,
-		                             const std::vector<std::pair<std::string, std::string>> &labels) {
+		                             const std::vector<std::pair<std::string, std::string>> &labels, const std::filesystem::path &library = {}) {
 			SCOPED_TRACE(source);
 			try {
-				checkSource(source);
+				checkSource(source, {}, library);
 				FAIL() << "Expected a semantic diagnostic";
 			} catch (const cde::ClothDiagnostic &error) {
 				EXPECT_EQ(error.getCode(), code);
@@ -620,23 +620,23 @@ fn<int> sum(Point? point, int[] items) {
 			const std::string s_bool     = "Range counter must match endpoint type int, found bool";
 			const std::string s_nullable = "Range counter must match endpoint type int, found int?";
 			const std::string s_width    = "Range counter must match endpoint type float<16>, found float";
-			expectDiagnosticLabels("fn f(range<int> xs) {\n    for (bool n <- xs) {}\n}", Code::InvalidForLoop, s_bool, { { "2:10-2:14", s_bool } });
-			expectDiagnosticLabels("fn f(range<int> xs) {\n    for (int? n <- xs; n++) {}\n}", Code::InvalidForLoop, s_nullable,
-			                       { { "2:10-2:14", s_nullable } });
-			expectDiagnosticLabels("fn f() {\n    for (bool n <- 0..3) {}\n}", Code::InvalidForLoop, s_bool, { { "2:10-2:14", s_bool } });
-			expectDiagnosticLabels("fn<range<float<16>>> bounds() = 0.0..1.0;\nfn f() {\n    for (float n <- bounds()) {}\n}", Code::InvalidForLoop, s_width,
-			                       { { "3:10-3:15", s_width } });
-			expectError("fn f(range<unsigned int<8>> xs) { for (int<8> n <- xs) {} }", Code::InvalidForLoop);
+			expectDiagnosticLabels("fn f(Range<int> xs) {\n    for (bool n <- xs) {}\n}", Code::InvalidForLoop, s_bool, { { "2:10-2:14", s_bool } }, STANDARD_LIBRARY);
+			expectDiagnosticLabels("fn f(Range<int> xs) {\n    for (int? n <- xs; n++) {}\n}", Code::InvalidForLoop, s_nullable,
+			                       { { "2:10-2:14", s_nullable } }, STANDARD_LIBRARY);
+			expectDiagnosticLabels("fn f() {\n    for (bool n <- 0..3) {}\n}", Code::InvalidForLoop, s_bool, { { "2:10-2:14", s_bool } }, STANDARD_LIBRARY);
+			expectDiagnosticLabels("fn<Range<float<16>>> bounds() = 0.0..1.0;\nfn f() {\n    for (float n <- bounds()) {}\n}", Code::InvalidForLoop, s_width,
+			                       { { "3:10-3:15", s_width } }, STANDARD_LIBRARY);
+			expectError("fn f(Range<unsigned int<8>> xs) { for (int<8> n <- xs) {} }", Code::InvalidForLoop, STANDARD_LIBRARY);
 		}
 
 		TEST (SemanticChecking, AppliesExactCounterTypesOnlyToRangeIteration) {
 			EXPECT_NO_THROW(checkSource(R"(typedef<struct> Cursor { pub operator ..(int last) -> int[] = [0, last]; }
-fn f(range<int<8>> bounds, int[] values, Cursor cursor) {
+fn f(Range<int<8>> bounds, int[] values, Cursor cursor) {
     for (int<8> n <- bounds) {}
     for (def n <- bounds) { int<8> copy = n; }
     for (bool n <- cursor..2) {}
     for (int? n <- values) {}
-})"));
+})", {}, STANDARD_LIBRARY));
 			EXPECT_NO_THROW(checkSource("using std::collections; using namespace std; fn f(List<int> xs) { for (bool n <- xs) {} }", {}, STANDARD_LIBRARY));
 		}
 
@@ -931,7 +931,7 @@ fn<bool> test(Meter m) {
     def range = 1 .. 3;
     return m is Ready && m is Meter && 2 is range;
 }
-)");
+)", {}, STANDARD_LIBRARY);
 			EXPECT_EQ(checked.writes.size(), 2u);
 			EXPECT_EQ(checked.valueTests.size(), 1u);
 			using Code = cde::DiagnosticCode;

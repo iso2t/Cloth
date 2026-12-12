@@ -5,7 +5,6 @@
 #include <backend/array_descriptor.hpp>
 #include <backend/growable_array.hpp>
 #include <backend/nullable_value.hpp>
-#include <backend/range_value.hpp>
 #include <backend/rectangular_array.hpp>
 #include <backend/scalar_lowering.hpp>
 #include <backend/string_value.hpp>
@@ -169,10 +168,6 @@ namespace backend::detail {
 		if (const LLVMTypeRef ty_scalar = scalarType(ctx_context, cp_program.layout, type)) return ty_scalar;
 		if (type == cloth::ResolvedType(cloth::KString)) return string_value::type(mod_module);
 		if (type.function() || type.pointer() || type.reference()) return LLVMPointerTypeInContext(ctx_context, 0);
-		if (const cloth::ResolvedType *rt_endpoint = cloth::semantic::rangeEndpoint(type)) {
-			const LLVMTypeRef ty_endpoint = scalarType(ctx_context, cp_program.layout, *rt_endpoint);
-			return ty_endpoint ? RangeValue::type(ty_endpoint) : nullptr;
-		}
 		// An untyped null carries no data until a surrounding expression supplies the nullable type.
 		if (type == cloth::ResolvedType(cloth::KNull)) return LLVMStructTypeInContext(ctx_context, nullptr, 0, false);
 		const StructTypes *st_types = structTypes(type);

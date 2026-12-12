@@ -32,4 +32,12 @@ namespace backend::test {
 		return cloth::CheckedProgram(cloth::SymbolTable(cloth::Parser(l_lexer).parse()), layout, library, kind);
 	}
 
+	inline auto entryLocalTypes (const cloth::CheckedProgram &program) {
+		decltype(program.localTypes) locals;
+		const auto *source = program.units.front()->getSourceUnit().getSource();
+		for (const auto &[name, type] : program.localTypes)
+			if (name->getSpan().source.get() == source) locals.emplace(name, type);
+		return locals;
+	}
+
 }

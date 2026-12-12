@@ -9,22 +9,22 @@ fn<int> trace(final int value) {
 }
 
 fn<bool> selectsRange(final bool present) {
-    range<int>? maybe := if (present) 0..0 else null;
-    range<int> selected := maybe ?: (trace(1)..=trace(2));
+    Range<int>? maybe := if (present) 0..0 else null;
+    Range<int> selected := maybe ?: (trace(1)..=trace(2));
     return if (present) selected == (0..0) else selected == (1..=2);
 }
 
 pub fn<int> main() {
     if (!selectsRange(true) || !selectsRange(false)) return 1;
 
-    range<unsigned int<65>>? bounds = 0..0;
-    range<unsigned int<65>>? copy := bounds;
+    Range<unsigned int<65>>? bounds = 0..0;
+    Range<unsigned int<65>>? copy := bounds;
     bounds = null;
     if (null != bounds || null == copy || 0 : copy) return 2;
     bounds = unsigned int<65>::max..=unsigned int<65>::max;
     if (bounds == null || !(unsigned int<65>::max : bounds)) return 3;
 
-    range<isize>? word = null -> range<isize>?;
+    Range<isize>? word = null -> Range<isize>?;
     word = -1..=1;
     int count = 0;
     if (word != null) {

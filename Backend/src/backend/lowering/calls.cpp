@@ -4,6 +4,7 @@
 
 #include <backend/dispatch.hpp>
 #include <backend/function_abi.hpp>
+#include <backend/growable_array.hpp>
 #include <backend/lowering/function_lowering.hpp>
 #include <backend/runtime.hpp>
 #include <backend/string_value.hpp>
@@ -134,8 +135,45 @@ namespace backend::detail {
 		return adoptResults(result, mf_functions.signature(symbol, instance).returns);
 	}
 
+	LLVMValueRef FunctionLowering::lowerFormatCall (const cloth::CallExpression &call, const cloth::ExpressionInfo &info) {
+		const auto               &args = info.boundArguments(call.suppliedArguments);
+		const auto               &pack = *info.formatCall;
+		const cloth::ResolvedType text(cloth::KString);
+		LLVMValueRef              pattern = nullptr;
+		std::vector<LLVMValueRef> values;
+		for (size_t i = 0; i < args.size(); ++i) {
+			const auto &operand = *args[i].expression;
+			if (!bf_body.expressions.at(&operand).fallsThrough) return lowerExpression(operand);
+			if (i == pack.patternIndex)
+				pattern = lowerArgument(operand, text);
+			else
+				values.push_back(lowerArgument(operand, pack.instances.at(values.size())->signature.parameters[2]));
+		}
+		auto strings = text;
+		strings.suffixes.emplace_back(cloth::ArraySuffix{});
+		const auto   word        = sl_scalars.type(cloth::ResolvedType(cloth::KUsize));
+		LLVMValueRef parseArgs[] = { pattern, LLVMConstInt(word, values.size(), false) };
+		const auto   parts       = bl_builtins.textIntrinsic(cloth::LibraryIntrinsic::FormatParts, mf_functions.valueTypes.localType(strings), parseArgs);
+		adoptResults(parts, { &strings, 1 });
+		const auto data     = growable_array::elements(ir_builder, parts).data;
+		const auto textType = string_value::type(mf_functions.module);
+		const auto part     = [&] (size_t index) {
+			auto offset = LLVMConstInt(word, index, false);
+			return LLVMBuildLoad2(ir_builder, textType, LLVMBuildGEP2(ir_builder, textType, data, &offset, 1, ""), "");
+		};
+		std::vector<LLVMValueRef> rendered{ part(0) };
+		for (size_t i = 0; i < values.size(); ++i) {
+			const auto   fn         = mf_functions.declareFunction(*pack.renderer, pack.instances[i]);
+			LLVMValueRef operands[] = { part(2 * i + 1), LLVMConstInt(word, i + 1, false), values[i] };
+			rendered.push_back(adoptText(LLVMBuildCall2(ir_builder, LLVMGlobalGetValueType(fn), fn, operands, 3, "")));
+			rendered.push_back(part(2 * i + 2));
+		}
+		return rendered.size() == 1 ? snapshot(text, rendered.front()) : adoptText(bl_builtins.join(rendered));
+	}
+
 	LLVMValueRef FunctionLowering::lowerCall (const cloth::CallExpression &call, bool takeHeapResult) {
 		const cloth::ExpressionInfo &ei_call = bf_body.expressions.at(&call);
+		if (ei_call.formatCall) return lowerFormatCall(call, ei_call);
 		if (ei_call.consumedOwner && ei_call.types.empty()) {
 			LLVMValueRef       slot    = m_locals.at(ei_call.consumedOwner).heapOwnerSlot;
 			const LLVMValueRef release = declareHeapRelease(mf_functions.module);

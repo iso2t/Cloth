@@ -3,7 +3,6 @@
 #include <backend/checked_program_test_support.hpp>
 #include <backend/lowered_module.hpp>
 #include <backend/nullable_value.hpp>
-#include <backend/range_value.hpp>
 #include <backend/scalar_lowering.hpp>
 #include <backend/value_types.hpp>
 
@@ -222,10 +221,10 @@ fn<int> sized(final bool flag, final usize n) {
 		for (const unsigned u_bits : nativeTargetWidths) {
 			SCOPED_TRACE(u_bits);
 			const backend::LoweredModule lm_module(checkProgram(R"(typedef<struct> Window {
-    pub bool marked, pub range<int<12>> span, pub range<usize>? bounds, pub bool tail;
+    pub bool marked, pub Range<int<12>> span, pub Range<usize>? bounds, pub bool tail;
 }
 fn<int> main() { Window window = {true, -3..=2, null, false}; return if (window.marked) 42 else 1; })",
-			                                                    { .sizeBits = u_bits }));
+			                                                    { .sizeBits = u_bits }, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY));
 			ASSERT_NO_THROW(lm_module.verify());
 			const LLVMModuleRef     mod_module  = lm_module.get();
 			const LLVMContextRef    ctx_context = LLVMGetModuleContext(mod_module);
@@ -237,8 +236,13 @@ fn<int> main() { Window window = {true, -3..=2, null, false}; return if (window.
 			const LLVMTypeRef ty_struct = LLVMGetAllocatedType(ir_slot);
 			ASSERT_EQ(LLVMGetTypeKind(ty_struct), LLVMStructTypeKind);
 			ASSERT_EQ(LLVMCountStructElementTypes(ty_struct), 4u);
-			const LLVMTypeRef ty_span      = backend::detail::RangeValue::type(LLVMIntTypeInContext(ctx_context, 12));
-			const LLVMTypeRef ty_wordRange = backend::detail::RangeValue::type(LLVMIntTypeInContext(ctx_context, u_bits));
+			const auto rangeStorage = [ctx_context] (unsigned width) {
+				const LLVMTypeRef endpoint = LLVMIntTypeInContext(ctx_context, width);
+				LLVMTypeRef fields[] = { endpoint, endpoint, LLVMInt8TypeInContext(ctx_context) };
+				return LLVMStructTypeInContext(ctx_context, fields, 3, false);
+			};
+			const LLVMTypeRef ty_span      = rangeStorage(12);
+			const LLVMTypeRef ty_wordRange = rangeStorage(u_bits);
 			EXPECT_EQ(LLVMStructGetTypeAtIndex(ty_struct, 1), ty_span);
 			EXPECT_EQ(LLVMStructGetTypeAtIndex(ty_struct, 2), backend::detail::nullable::type(ty_wordRange));
 			const unsigned u_word = u_bits / CHAR_BIT;
@@ -496,15 +500,16 @@ fn<int> main() { Pair pair = {42, 0}; pair.left = 7; return pair.right -> int; }
     def word := usize::min..=usize::max;
     return 42;
 })",
-			                                                       { .sizeBits = u_bits });
+			                                                       { .sizeBits = u_bits }, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY);
 			const backend::LoweredModule lm_module(cp_program);
 			ASSERT_NO_THROW(lm_module.verify());
 			backend::detail::ValueTypes vt_types(lm_module.get(), cp_program);
 			const LLVMTargetDataRef     td_target = LLVMGetModuleDataLayout(lm_module.get());
-			ASSERT_EQ(cp_program.localTypes.size(), 5u);
-			for (const auto &[name, range] : cp_program.localTypes) {
+			const auto locals = backend::test::entryLocalTypes(cp_program);
+			ASSERT_EQ(locals.size(), 5u);
+			for (const auto &[name, range] : locals) {
 				SCOPED_TRACE(range.spelling());
-				const cloth::ResolvedType *rt_endpoint = cloth::semantic::rangeEndpoint(range);
+				const cloth::ResolvedType *rt_endpoint = cp_program.rangeEndpoint(range);
 				ASSERT_NE(rt_endpoint, nullptr);
 				const LLVMTypeRef ty_endpoint = vt_types.get(*rt_endpoint);
 				const LLVMTypeRef ty_range    = vt_types.localType(range);
@@ -527,20 +532,21 @@ fn<int> main() { Pair pair = {42, 0}; pair.left = 7; return pair.right -> int; }
 		for (const unsigned u_bits : nativeTargetWidths) {
 			SCOPED_TRACE(u_bits);
 			const cloth::CheckedProgram  cp_program = checkProgram(R"(fn<int> main() {
-    range<int<1>>? bit = null;
-    range<unsigned int<12>>? small = 0..0;
-    range<int<65>>? wide = -1..=0;
-    range<unsigned int<65536>>? largest = null;
-    range<usize>? word = 0..0;
+    Range<int<1>>? bit = null;
+    Range<unsigned int<12>>? small = 0..0;
+    Range<int<65>>? wide = -1..=0;
+    Range<unsigned int<65536>>? largest = null;
+    Range<usize>? word = 0..0;
     return 42;
 })",
-			                                                       { .sizeBits = u_bits });
+			                                                       { .sizeBits = u_bits }, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY);
 			const backend::LoweredModule lm_module(cp_program);
 			ASSERT_NO_THROW(lm_module.verify());
 			backend::detail::ValueTypes vt_types(lm_module.get(), cp_program);
 			const LLVMTargetDataRef     td_target = LLVMGetModuleDataLayout(lm_module.get());
-			ASSERT_EQ(cp_program.localTypes.size(), 5u);
-			for (const auto &[name, range] : cp_program.localTypes) {
+			const auto locals = backend::test::entryLocalTypes(cp_program);
+			ASSERT_EQ(locals.size(), 5u);
+			for (const auto &[name, range] : locals) {
 				SCOPED_TRACE(range.spelling());
 				const LLVMTypeRef ty_nullable = vt_types.localType(range);
 				ASSERT_NE(ty_nullable, nullptr);

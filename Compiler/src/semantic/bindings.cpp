@@ -147,7 +147,7 @@ namespace cloth::semantic {
 		bounds.ef_probeConstants   = &scratch;
 		bounds.b_inferenceDefaults = false;
 		ExpressionFacts &facts     = record ? bf_facts.expressions : scratch;
-		facts.insert_or_assign(range, bounds.rangeValue(*range, &*type, Code::InvalidBindingConstraint));
+		bounds.checkRangeBounds(*range, &*type, Code::InvalidBindingConstraint);
 		for (const Expression *operand : constants) {
 			const auto it = facts.find(operand);
 			if (it == facts.end() || std::holds_alternative<std::monostate>(it->second.numericConstant))
@@ -225,7 +225,9 @@ namespace cloth::semantic {
 		}
 		if (!annotation && actual) checkInferredBinding(*actual, initializer.getSpan());
 
+		const auto *text     = !declaration.isMutable && !alias && actual == ResolvedType(KString) ? constantText(initializer, value) : nullptr;
 		Binding &bound    = bind(declaration.name, annotation ? annotation : actual, declaration.isMutable);
+		bound.constantText   = text;
 		bound.constrained = constrained;
 		if (actual && value.heapResult) {
 			// A later declaration or specialization can supply this local. Validate uses once every return contract is known.

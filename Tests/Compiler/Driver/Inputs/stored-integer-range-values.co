@@ -27,7 +27,7 @@ fn<bool> crossesSignBit(final bool inclusive) {
 }
 
 fn<bool> keepsOriginalBounds() {
-    range<int> source = 13..16;
+    Range<int> source = 13..16;
     def saved := source;
     int total = 0;
     for (def n <- source) {

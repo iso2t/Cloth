@@ -62,8 +62,8 @@ Integer ranges
 Constructing a range evaluates its start and end once, from left to
 right. ``start..end`` excludes the end and ``start..=end`` includes it.
 The default loop step adds one. With reversed bounds it skips the body.
-For a ``range<T>``, the counter has type ``T``. Use ``def`` to infer it or
-write the exact endpoint type. For example, a ``range<int<8>>`` takes an
+For a ``Range<T>``, the counter has type ``T``. Use ``def`` to infer it or
+write the exact endpoint type. For example, a ``Range<int<8>>`` takes an
 ``int<8>`` counter. This rule also applies to floating-point ranges.
 
 .. code-block:: text
@@ -92,8 +92,9 @@ Explicit steps
 
 After a numeric range expression, a semicolon introduces an update of the
 loop counter. For example, if ``bounds`` holds ``12..=16``, then
-``for (int n <- bounds; n += 2)`` visits 12, 14, and 16. A function call
-can also supply the range. The loop evaluates its source once before
+``for (int n <- bounds; n += 2)`` visits 12, 14, and 16. With
+``using std::range;``, the call ``std::range(12, 16, inclusive = true)``
+can supply the same loop bounds. The loop evaluates its source once before
 iteration. See the `stored range step examples
 <../../../Tests/Compiler/Driver/stored-range-steps.co>`_.
 
@@ -184,8 +185,8 @@ and can traverse the bounds in either direction.
    for (float n <- 0.0..=1.0; n += 0.25) visits++;
 
 This loop visits 0.0, 0.25, 0.5, 0.75, and 1.0. Changing the bounds to
-``0.0..1.0`` gives four visits. With a stored ``range<float>``, the loop
-uses the endpoints and inclusion flag captured when the range was created.
+``0.0..1.0`` gives four visits. With a stored ``Range<float>``, the loop
+reads the current endpoints and inclusion flag once, before the first iteration.
 
 The endpoints and the right operand of an explicit step must be finite.
 The loop exits when the rounded result of the update falls outside the
