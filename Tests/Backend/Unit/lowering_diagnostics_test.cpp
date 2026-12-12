@@ -23,6 +23,9 @@ namespace {
 	using backend::test::nativeTargetWidths;
 	using Code = cde::DiagnosticCode;
 
+	// Both extents fit a 32-bit usize. The int elements together exceed a 64-bit address space.
+	const std::string oversizedArray = "int[0xffffffff][0xffffffff]?";
+
 	void expectUnsupported (const std::string &source, Code code, std::string_view markedText, std::size_t line = 1, cloth::TargetLayout layout = {}) {
 		SCOPED_TRACE(source);
 		const cloth::CheckedProgram cp_program = checkProgram(source, layout, cloth::ProgramKind::Executable, backend::test::STANDARD_LIBRARY);
@@ -89,7 +92,7 @@ namespace {
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedLocalBindingsAndInitializers) {
-		expectUnsupported("fn<int> main() { typeinfo[] types = []; return 7; }", Code::UnsupportedLowering, "typeinfo[]");
+		expectUnsupported("fn<int> main() { " + oversizedArray + " values = null; return 7; }", Code::UnsupportedLowering, oversizedArray);
 		expectUnsupported("fn<int> main() { int unused := helper(if (1 is void) 1 else 0); return 42; }\nfn<int> helper(int ignored) = 7;",
 		                  Code::UnsupportedLowering, "1 is void");
 	}
@@ -109,8 +112,8 @@ namespace {
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedEnumPayloadFieldTypes) {
-		const std::string source = "typedef<enum> Mode(pub typeinfo[] types = []) { pub On; }\n";
-		expectUnsupported(source + "fn<int> main() { Mode mode = Mode.On; mode.types; return 42; }", Code::UnsupportedLowering, "mode.types", 2);
+		const std::string source = "typedef<enum> Mode(pub " + oversizedArray + " values = null) { pub On; }\n";
+		expectUnsupported(source + "fn<int> main() { Mode mode = Mode.On; mode.values; return 42; }", Code::UnsupportedLowering, "mode.values", 2);
 	}
 
 	TEST (BackendLowering, RejectsClassFieldsWhoseCombinedSizeExceedsTheTarget) {
@@ -128,8 +131,8 @@ namespace {
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedHelperSignatures) {
-		expectUnsupported("fn<int> main() = helper([]);\nfn<int> helper(typeinfo[] values) = 7;", Code::UnsupportedFunctionAbi, "helper", 2);
-		expectUnsupported("fn<int> main() { pair(); return 42; }\nfn<int, typeinfo[]> pair() = 1, [];", Code::UnsupportedFunctionAbi, "pair", 2);
+		expectUnsupported("fn<int> main() = helper(null);\nfn<int> helper(" + oversizedArray + " values) = 7;", Code::UnsupportedFunctionAbi, "helper", 2);
+		expectUnsupported("fn<int> main() { pair(); return 42; }\nfn<int, " + oversizedArray + "> pair() = 1, null;", Code::UnsupportedFunctionAbi, "pair", 2);
 	}
 
 	TEST (BackendLowering, RequiresAnEntrySelectedByTheFrontend) {

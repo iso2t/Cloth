@@ -32,11 +32,12 @@ namespace backend::detail::growable_array {
 
 	bool supported (const cloth::ResolvedType &type) {
 		if (!type.array() || type.arrayExtent()) return false;
-		const cloth::ResolvedType  rt_cell     = type.element();
-		const cloth::ResolvedType  rt_value    = rt_cell.nullable() ? rt_cell.element() : rt_cell;
+		const cloth::ResolvedType rt_cell  = type.element();
+		const cloth::ResolvedType rt_value = rt_cell.nullable() ? rt_cell.element() : rt_cell;
 		return rt_value.integer() || rt_value.floating() || rt_value.enumeration() || rt_value.objectReference() ||
 		       rt_value == cloth::ResolvedType(cloth::KBoolean) || rt_value == cloth::ResolvedType(cloth::KCharacter) ||
-		       rt_value == cloth::ResolvedType(cloth::KString) || (rt_value.suffixes.empty() && cloth::semantic::asStruct(rt_value.declaration));
+		       rt_value == cloth::ResolvedType(cloth::KString) || rt_value == cloth::ResolvedType(cloth::KTypeinfo) ||
+		       (rt_value.suffixes.empty() && cloth::semantic::asStruct(rt_value.declaration));
 	}
 
 	bool ownsBuffer (const cloth::ResolvedType &type) {

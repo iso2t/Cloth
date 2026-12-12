@@ -528,12 +528,17 @@ Growable array locals
 ---------------------
 
 Native code supports one-dimensional growable locals with ``bool``,
-``char``, floating-point, integer, enum, numeric range, or class-reference
-elements, including nullable forms. The `nullable cell example
+``char``, ``typeinfo``, floating-point, integer, enum, ``std::Range<T>``, or
+class-reference elements, including nullable forms. The `nullable cell example
 <../../../Tests/Compiler/Driver/Inputs/growable-nullable-cells.co>`_
 inserts 42 between ``null`` and zero, then removes and returns it.
 Floats may be 16, 32, or 64 bits wide. Signed and unsigned integers may
 have any supported width, including the target-sized ``isize`` and ``usize``.
+
+The `typeinfo array example
+<../../../Tests/Compiler/Driver/Inputs/growable-scalar-array-values.co>`_
+appends ``int<42>::type`` and copies the array. After the original element
+is replaced, ``saved[1]::width`` still returns 42.
 
 One-dimensional and rectangular growable arrays can also hold structs
 with fixed-size or growable array fields, including nullable fields.

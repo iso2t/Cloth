@@ -79,11 +79,24 @@ fn<bool> double(final float<64> zero) {
     return values != nan && !(nan == values) && values != values;
 }
 
+fn<bool> metadata(typeinfo added) {
+    typeinfo[] values = [bool::type];
+    values.append(added);
+    typeinfo[] saved := values;
+    values[1] = string::type;
+    if (values[1] != string::type || saved[0] != bool::type || saved[1]::width != 42) return false;
+
+    typeinfo?[] optional = [null, saved[1]];
+    typeinfo? removed = optional.removeAt(1);
+    return optional[0] == null && removed != null && removed::width == 42;
+}
+
 pub fn<int> main() {
     if (!flags(18446744073709551616)) return 1;
     if (!characters()) return 2;
     if (!half(0.0)) return 3;
     if (!single(0.0)) return 4;
     if (!double(0.0)) return 5;
+    if (!metadata(int<42>::type)) return 6;
     return 42;
 }
