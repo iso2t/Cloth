@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --kind executable --src "%s" --target-bits 32 --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --kind executable --src "%s" --target-bits 64 --emit-object "%t.64.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+fn<range<int>> descending(int& calls, bool inclusive) {
+    calls++;
+    return if (inclusive) 16..=12 else 16..12;
+}
+
+fn<int> sumDescending(bool inclusive) {
+    int calls = 0;
+    int total = 0;
+    for (def n <- descending(calls, inclusive); n = n - 2) total += n;
+    if (calls != 1) return -1;
+    return total;
+}
+
+fn<int> countQuarters(range<float>? bounds) {
+    int visits = 0;
+    if (bounds != null) {
+        for (def n <- bounds; n += 0.25) visits++;
+    }
+    return visits;
+}
+
+fn<int> countNarrow(bool inclusive) {
+    int visits = 0;
+    for (int<8> n <- (if (inclusive) 125..=127 else 125..127); n++) visits++;
+    return visits;
+}
+
+pub fn<int> main() {
+    range<int> bounds = 12..=16;
+    int total = 0;
+    for (int n <- bounds; n += 2) {
+        bounds = 0..0;
+        total += n;
+    }
+    if (total != 42) return 1;
+    if (sumDescending(true) != 42 || sumDescending(false) != 30) return 2;
+    if (countQuarters(0.0..=1.0) != 5 || countQuarters(null) != 0) return 3;
+    if (countNarrow(true) != 3 || countNarrow(false) != 2) return 4;
+    return 42;
+}

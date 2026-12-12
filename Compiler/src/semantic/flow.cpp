@@ -482,10 +482,10 @@ namespace cloth::semantic {
 				if (*annotation == ResolvedType(KVoid)) fail(Code::InvalidForLoop, fs_for->binding.getSpan(), "An iteration binding requires a value type");
 			}
 			std::optional<ResolvedType> opt_element;
-			const Expression           &source   = fs_for->source.getExpression();
-			std::optional<ResolvedType> opt_hint = annotation;
-			const bool                  b_range  = std::holds_alternative<ForSource::Range>(fs_for->source.value);
-			if (annotation && b_range)
+			const Expression           &source        = fs_for->source.getExpression();
+			std::optional<ResolvedType> opt_hint      = annotation;
+			const bool                  b_expectRange = fs_for->stepper || std::holds_alternative<ForSource::Range>(fs_for->source.value);
+			if (annotation && b_expectRange)
 				opt_hint = rangeType(*annotation);
 			else if (opt_hint)
 				opt_hint->suffixes.emplace_back(ArraySuffix{});
@@ -493,18 +493,20 @@ namespace cloth::semantic {
 			try {
 				opt_source = scalar(source, opt_hint ? &*opt_hint : nullptr);
 			} catch (const cde::ClothDiagnostic &error) {
-				if (!b_range || error.getCode() != Code::InvalidRangeValue) throw;
+				if (!b_expectRange || error.getCode() != Code::InvalidRangeValue) throw;
 				fail(Code::InvalidForLoop, source.getSpan(), "A range loop requires endpoints of one numeric type");
 			}
 			if (!opt_source) {
 				b_source = false;
-			} else if (opt_source->array()) {
-				opt_element = opt_source->element();
-				if (record) bf_facts.iterations[fs_for] = { .kind = IterationKind::Array, .element = *opt_element };
 			} else if (const ResolvedType *rt_endpoint = rangeEndpoint(*opt_source)) {
 				requirePresentOperand(*opt_source, source.getSpan());
 				opt_element = *rt_endpoint;
 				if (record) bf_facts.iterations[fs_for] = { .kind = IterationKind::Range, .element = *opt_element };
+			} else if (fs_for->stepper) {
+				fail(Code::InvalidForLoop, fs_for->stepper->span, "An explicit loop step requires a numeric range source");
+			} else if (opt_source->array()) {
+				opt_element = opt_source->element();
+				if (record) bf_facts.iterations[fs_for] = { .kind = IterationKind::Array, .element = *opt_element };
 			} else {
 				const std::vector<Candidate> group = analyzer.members(*opt_source, toString(OForeach), SymbolKind::Operator);
 				if (group.empty()) fail(Code::InvalidForLoop, source.getSpan(), "Expected a range, array, or collection with an iteration operator");

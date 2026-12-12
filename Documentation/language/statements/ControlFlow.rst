@@ -87,11 +87,16 @@ source, or supply a fallback range with ``?:``. A guarded loop can use
 Explicit steps
 ~~~~~~~~~~~~~~
 
-After the bounds, a semicolon introduces an update of the loop counter,
-as in ``for (int n <- 15..=13; n--)``. The body can be a single statement
-or a braced block. The step runs after the body or on ``continue``, using
-the counter value the body left behind. An empty range skips the step,
-as does a ``break`` or ``return`` from the body.
+After a numeric range expression, a semicolon introduces an update of the
+loop counter. For example, if ``bounds`` holds ``12..=16``, then
+``for (int n <- bounds; n += 2)`` visits 12, 14, and 16. A function call
+can also supply the range. The loop evaluates its source once before
+iteration. See the `stored range step examples
+<../../../Tests/Compiler/Driver/stored-range-steps.co>`_.
+
+The body can be a single statement or a braced block. The step runs after
+the body or on ``continue``, using the counter value the body left behind.
+An empty range skips the step, as does a ``break`` or ``return`` from the body.
 
 Each example adds the values it visits and returns 42.
 

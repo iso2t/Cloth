@@ -559,6 +559,14 @@ fn broadcast(bool flag, int? x) { int? a, b = 1; a, b = x ?: if(flag) { null; } 
 			expectError("fn f() { for (int i <- 0 .. 4; i /= 0) {} }", Code::IntegerZeroDivisor);
 		}
 
+		TEST (SemanticValues, ExplicitStepsRequireRangeSources) {
+			expectError("fn f(int[] xs) { for (int x <- xs; x++) {} }", Code::InvalidForLoop);
+			expectError("fn f(range<int>[] xs) { for (def x <- xs; x++) {} }", Code::InvalidForLoop);
+			expectError("using std::collections; using namespace std; fn f(List<int> xs) { for (def x <- xs; x++) {} }", Code::InvalidForLoop,
+			            STANDARD_LIBRARY);
+			expectError("fn f(range<int>? xs) { for (int x <- xs; x++) {} }", Code::NullablePayloadAccess);
+		}
+
 		TEST (SemanticValues, KeepsCheckedArrayExtentsAndTheirTypeOrdering) {
 			const CheckedProgram program = checkSource(R"(fn sizes(int? n, int[0] zero, int[10] ten, int[2]?[12]? matrix,
     int[18446744073709551615] max, int[1] one, int[2] two, int[] open) {})",

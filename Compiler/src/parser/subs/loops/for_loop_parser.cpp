@@ -46,12 +46,8 @@ namespace cloth {
 			                                              .span       = TokenSpan::spanThrough(ts_sourceStart, p_parser.previous().getSpan()) };
 		}
 
-		std::optional<Token> opt_separator = p_parser.isSemiColon(p_parser.peek()) ? std::make_optional(p_parser.advance()) : std::nullopt;
-		if (opt_separator && !b_isRange) {
-			throw cde::SyntaxErrors::expected(std::format("'{}' after a foreach source; steppers are only allowed on numeric ranges", toString(OParenClose)),
-			                                  *opt_separator);
-		}
-		std::optional<ForStepper> opt_stepper = opt_separator ? std::make_optional(parseForStepper(t_name)) : std::nullopt;
+		std::optional<Token>      opt_separator = p_parser.isSemiColon(p_parser.peek()) ? std::make_optional(p_parser.advance()) : std::nullopt;
+		std::optional<ForStepper> opt_stepper   = opt_separator ? std::make_optional(parseForStepper(t_name)) : std::nullopt;
 		if (b_isRange && !opt_separator && p_parser.peek().getLexeme() != toString(OParenClose)) {
 			throw cde::SyntaxErrors::expected(std::format("'{}' before a range stepper or '{}' after the range", toString(OSemicolon), toString(OParenClose)),
 			                                  p_parser.peek());
