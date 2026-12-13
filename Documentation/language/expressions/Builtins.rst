@@ -130,10 +130,13 @@ integers or the alternate floating-point form. Integer precision gives
 the minimum number of digits. For example, ``%#08x`` formats 42 as
 ``0x00002a``.
 
-The compiler checks known patterns for syntax, argument count and type
-compatibility wherever those are known. A dynamic pattern or array length
-is checked at runtime. A mismatch reports the argument position, specifier
-and actual type. See the `format module
+The compiler checks known patterns, including concatenations of known
+strings, for syntax, argument count and type compatibility. It checks each
+specifier against the type the formatter receives after argument conversion.
+For example, ``std::format<bool>("%s", 2)`` returns ``"true"``, and using
+``"%i"`` here produces a compile-time error. A dynamic pattern or array length
+is checked at runtime. A type mismatch reports the argument position,
+specifier and type. See the `format module
 <../../../Stdlib/StandardLibrary/src/std/format.co>`_ and the
 `formatting tests <../../../Tests/Compiler/Driver/stdlib-format.test>`_.
 

@@ -54,20 +54,36 @@ namespace cloth::semantic {
 		}
 	}
 
-	const std::string *BodyChecker::constantText (const Expression &source, const ExpressionInfo &info) const {
-		if (const auto *literal = dynamic_cast<const StringLiteral *>(&source)) return &literal->value;
-		if (info.symbol && info.symbol->kind == SymbolKind::Constant) return std::get_if<std::string>(&analyzer.constantValue(*info.symbol, info.symbol->name));
-		if (const auto *bound = storageBinding(info.binding); bound && dynamic_cast<const NameExpression *>(&source)) return bound->constantText;
-		return nullptr;
+	std::optional<std::string> BodyChecker::constantText (const Expression &source, const ExpressionFacts &facts) const {
+		if (const auto *literal = dynamic_cast<const StringLiteral *>(&source)) return literal->value;
+		const auto found = facts.find(&source);
+		if (found == facts.end()) return {};
+		const auto &info = found->second;
+		if (info.symbol && info.symbol->kind == SymbolKind::Constant && isDeclarationName(source)) {
+			if (const auto *text = std::get_if<std::string>(&analyzer.constantValue(*info.symbol, info.symbol->name))) return *text;
+		}
+		if (const auto *bound = storageBinding(info.binding); bound && bound->constantText && dynamic_cast<const NameExpression *>(&source))
+			return *bound->constantText;
+		const auto *sum = dynamic_cast<const BinaryExpression *>(&source);
+		if (!sum || sum->op.getOperator() != OPlus || info.symbol || info.leftContext || info.rightContext) return {};
+		auto left = constantText(*sum->left, facts);
+		if (!left) return {};
+		if (auto right = constantText(*sum->right, facts)) return std::move(*left) + *right;
+		return {};
 	}
 
 	std::optional<ExpressionInfo> BodyChecker::checkFormatCall (const CallExpression &call, const Candidate &function, const Symbol &renderer) {
 		const auto &written = call.suppliedArguments;
 		if (written.empty()) return {};
-		// With an explicit array element type, the brackets can describe a single array-valued operand.
-		const bool collectOne =
-		    written.size() == 2 && call.typeArguments &&
-		    selectCall(call.name, call.getSpan(), written, { function }, &*call.typeArguments, nullptr, nullptr).match.placement.collection.has_value();
+		std::optional<ResolvedType> elementType;
+		bool                        collectOne = false;
+		if (call.typeArguments) {
+			const std::vector<Candidate> candidates{ function };
+			const auto                   match = selectCall(call.name, call.getSpan(), written, candidates, &*call.typeArguments, nullptr, nullptr).match;
+			elementType                        = match.substitutions.at(&typeParameters(*function.symbol)->parameters.front());
+			// A single array can itself be the value collected into the variadic parameter.
+			collectOne = written.size() == 2 && match.placement.collection.has_value();
+		}
 		const auto labelIs      = [] (const CallArgument &arg, std::string_view name) { return arg.label && arg.label->getNameKey() == name; };
 		const auto namedPattern = std::ranges::find_if(written, [&] (const auto &arg) { return labelIs(arg, "pattern"); });
 		size_t     patternSlot  = namedPattern == written.end() ? 0 : static_cast<size_t>(namedPattern - written.begin());
@@ -90,12 +106,11 @@ namespace cloth::semantic {
 			}
 			arguments->push_back(written[i]);
 		}
-		const ResolvedType          text(KString);
-		const auto                 &pattern  = *written[patternSlot].expression;
-		const std::string          *constant = nullptr;
-		std::optional<ResolvedType> explicitType;
-		if (call.typeArguments && call.typeArguments->arguments.size() == 1 && !call.typeArguments->arguments.front().isPlaceholder())
-			explicitType = bodyType(call.typeArguments->arguments.front());
+		auto operandContext = elementType;
+		if (canSpread && operandContext) operandContext->suffixes.emplace_back(ArraySuffix{});
+		const ResolvedType                       text(KString);
+		const auto                              &pattern = *written[patternSlot].expression;
+		std::optional<std::string>               constant;
 		ExpressionFacts                          facts;
 		auto                                     probe = makeProbe(&facts);
 		std::vector<std::optional<ResolvedType>> types;
@@ -106,10 +121,10 @@ namespace cloth::semantic {
 			auto       &path   = probe.onPath(reachable, skipped);
 			if (i == patternIndex) {
 				const auto info = path.checkArgument(source, text, true, false);
-				constant        = constantText(source, info);
+				constant        = path.constantText(source, facts);
 				reachable &= info.fallsThrough;
 			} else {
-				types.push_back(path.scalar(source, explicitType ? &*explicitType : nullptr));
+				types.push_back(path.scalar(source, operandContext ? &*operandContext : nullptr));
 				reachable &= types.back().has_value();
 			}
 		}
@@ -117,7 +132,8 @@ namespace cloth::semantic {
 		if (canSpread && !spread && written[1 - patternSlot].label) return {};
 		const auto fields = constant ? formatFields(*constant, pattern.getSpan()) : std::vector<Field>{};
 		// Specialization decides whether a bare type parameter supplies one scalar or a whole array.
-		if (canSpread && types.front() && types.front()->parameter && types.front()->suffixes.empty() && !explicitType) return {};
+		const bool inferElement = !call.typeArguments || (!call.typeArguments->arguments.empty() && call.typeArguments->arguments.front().isPlaceholder());
+		if (inferElement && (canSpread || collectOne) && types.front() && types.front()->parameter && types.front()->suffixes.empty()) return {};
 		if (constant) {
 			const std::optional<uint64_t> count = spread ? types.front()->arrayExtent() : std::optional<uint64_t>(types.size());
 			if (count && *count != fields.size())
@@ -126,21 +142,21 @@ namespace cloth::semantic {
 		}
 		const size_t checked = constant ? fields.size() : pd_default ? types.size() : 0;
 		for (size_t i = 0; i < checked; ++i) {
-			const size_t arg  = spread ? 0 : i;
-			const auto   type = spread ? types.front()->element() : types[arg];
-			if (!type) continue;
+			const size_t arg = spread ? 0 : i;
+			if (!types[arg]) continue;
+			const auto  type       = elementType.value_or(spread ? types[arg]->element() : *types[arg]);
 			const auto &source     = *arguments->at(arg < patternIndex ? arg : arg + 1).expression;
 			const char  conversion = constant ? fields[i].conversion : 's';
-			const auto  provider   = conversion == 's' ? textConversion(*type) : std::nullopt;
-			if (pd_default && provider && provider->callsFormatter) formatterMayRun(source, *type, provider->formatter.has_value());
-			if (!constant || type->dependent()) continue;
+			const auto  provider   = conversion == 's' ? textConversion(type) : std::nullopt;
+			if (pd_default && provider && provider->callsFormatter) formatterMayRun(source, type, provider->formatter.has_value());
+			if (!constant || type.dependent()) continue;
 			const bool fits = conversion == 's'              ? provider.has_value() :
-			                  conversion == 'c'              ? *type == ResolvedType(KCharacter) :
-			                  conversion == 'u'              ? type->unsignedInteger() :
-			                  clothFormatInteger(conversion) ? type->integer() :
-			                                                   type->floating();
+			                  conversion == 'c'              ? type == ResolvedType(KCharacter) :
+			                  conversion == 'u'              ? type.unsignedInteger() :
+			                  clothFormatInteger(conversion) ? type.integer() :
+			                                                   type.floating();
 			if (!fits)
-				fail(Code::InvalidFormat, source.getSpan(), std::format("format argument {} for {} has type {}", i + 1, fields[i].spelling, type->spelling()));
+				fail(Code::InvalidFormat, source.getSpan(), std::format("format argument {} for {} has type {}", i + 1, fields[i].spelling, type.spelling()));
 		}
 		// Homogeneous calls use the source function and the ordinary variadic/array ABI.
 		const bool homogeneous = types.empty() || (types.front() && *types.front() != ResolvedType(KNull) &&

@@ -27,6 +27,12 @@ namespace backend::detail {
 		         .inclusive = LLVMBuildIsNotNull(builder, LLVMBuildExtractValue(builder, value, Inclusive, ""), "") };
 	}
 
+	RangeValue RangeValue::unpackChecked (LLVMBuilderRef builder, LLVMValueRef value, const ScalarLowering &scalars, const cloth::ResolvedType &endpoint) {
+		const RangeValue range = unpack(builder, value);
+		if (endpoint.floating()) scalars.checkFiniteRangeBounds(range.start, range.end, endpoint.width);
+		return range;
+	}
+
 	LLVMValueRef RangeValue::pack (LLVMBuilderRef builder, LLVMTypeRef type) const {
 		LLVMValueRef       ir_value = LLVMBuildInsertValue(builder, LLVMGetUndef(type), start, Start, "");
 		ir_value                   = LLVMBuildInsertValue(builder, ir_value, end, End, "");
@@ -43,8 +49,18 @@ namespace backend::detail {
 
 	LLVMValueRef RangeValue::equalPacked (LLVMBuilderRef builder, LLVMValueRef left, LLVMValueRef right, const ScalarLowering &scalars,
 	                                      const cloth::ResolvedType &endpoint, bool isNullable) {
-		const RangeValue   range_left  = unpack(builder, isNullable ? nullable::payload(builder, left) : left);
-		const RangeValue   range_right = unpack(builder, isNullable ? nullable::payload(builder, right) : right);
+		LLVMValueRef bothPresent = nullptr;
+		if (isNullable && endpoint.floating())
+			bothPresent =
+			    LLVMBuildAnd(builder, scalars.predicate(nullable::presence(builder, left)), scalars.predicate(nullable::presence(builder, right)), "");
+		const auto read = [&] (LLVMValueRef value) {
+			if (isNullable) value = nullable::payload(builder, value);
+			// Presence alone decides equality if either range is absent. Its payload can be poison.
+			if (bothPresent) value = LLVMBuildSelect(builder, bothPresent, value, LLVMConstNull(LLVMTypeOf(value)), "");
+			return unpackChecked(builder, value, scalars, endpoint);
+		};
+		const RangeValue   range_left  = read(left);
+		const RangeValue   range_right = read(right);
 		const LLVMValueRef ir_equal    = range_left.equal(builder, range_right, scalars, endpoint);
 		return isNullable ? nullable::equal(builder, left, right, ir_equal) : ir_equal;
 	}

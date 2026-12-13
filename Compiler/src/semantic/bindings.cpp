@@ -212,8 +212,9 @@ namespace cloth::semantic {
 		const bool alias      = annotation && annotation->reference();
 		if (alias) annotation = annotation->element();
 		// A shadowing initializer can read the outer binding with the same name.
-		const Expression    &initializer         = *declaration.initializer;
-		const Expression    *outerInitializer    = std::exchange(heapDestination, alias ? nullptr : &initializer);
+		const Expression    &initializer      = *declaration.initializer;
+		const Expression    *outerInitializer = std::exchange(heapDestination, alias ? nullptr : &initializer);
+		const ProbeFacts     facts(*this);
 		const ExpressionInfo value               = scalarInfo(initializer, annotation ? &*annotation : nullptr, {}, true);
 		heapDestination                          = outerInitializer;
 		const std::optional<ResolvedType> actual = value.fallsThrough ? std::optional{ value.types.front() } : std::nullopt;
@@ -225,9 +226,10 @@ namespace cloth::semantic {
 		}
 		if (!annotation && actual) checkInferredBinding(*actual, initializer.getSpan());
 
-		const auto *text     = !declaration.isMutable && !alias && actual == ResolvedType(KString) ? constantText(initializer, value) : nullptr;
-		Binding &bound    = bind(declaration.name, annotation ? annotation : actual, declaration.isMutable);
-		bound.constantText   = text;
+		const auto &expressions = record ? bf_facts.expressions : *ef_probeConstants;
+		auto        text        = !declaration.isMutable && !alias && actual == ResolvedType(KString) ? constantText(initializer, expressions) : std::nullopt;
+		Binding    &bound       = bind(declaration.name, annotation ? annotation : actual, declaration.isMutable);
+		if (text) bound.constantText = std::make_shared<const std::string>(std::move(*text));
 		bound.constrained = constrained;
 		if (actual && value.heapResult) {
 			// A later declaration or specialization can supply this local. Validate uses once every return contract is known.

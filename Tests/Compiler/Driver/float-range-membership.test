@@ -13,8 +13,17 @@
 # RUN: %expect_exit --stdout-line 1 --stdout-line 2 --stdout-line 3 --stdout-line 4 --stdout-line 5 --stdout-line 6 --stdout-line 7 --empty-stderr 42 "%t.exe"
 
 # DEFINE: %{endpoint_error} = Cloth runtime error: floating range endpoints must be finite
+# RUN: %if target-32 %{ %cloth --kind executable --src "%S/Inputs/float-range-endpoints.co" --target-bits 32 --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %cloth --kind executable --src "%S/Inputs/float-range-endpoints.co" --target-bits 64 --emit-object "%t.64.o" %}
 # RUN: %cloth --kind executable --src "%S/Inputs/float-range-endpoints.co" --emit-object "%t.o"
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --empty-stdout --stderr-line "%{endpoint_error}" 1 "%t.exe" half
 # RUN: %expect_exit --empty-stdout --stderr-line "%{endpoint_error}" 1 "%t.exe" single
 # RUN: %expect_exit --empty-stdout --stderr-line "%{endpoint_error}" 1 "%t.exe" double
+# RUN: %expect_exit --empty-stdout --stderr-line "%{endpoint_error}" 1 "%t.exe" braces
+# RUN: %expect_exit --empty-stdout --stderr-line "%{endpoint_error}" 1 "%t.exe" member
+# RUN: %expect_exit --empty-stdout --stderr-line "%{endpoint_error}" 1 "%t.exe" reverse
+# RUN: %expect_exit --empty-stdout --stderr-line "%{endpoint_error}" 1 "%t.exe" equal
+# RUN: %expect_exit --empty-stdout --stderr-line "%{endpoint_error}" 1 "%t.exe" nullable
+# RUN: %expect_exit --empty-stdout --stderr-line "%{endpoint_error}" 1 "%t.exe" array
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe" presence

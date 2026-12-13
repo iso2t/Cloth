@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+fn<int> addOne(int value) = value + 1;
+fn<int> twice(int value) = value * 2;
+fn<T[]> singleton<T>(T value) = [value];
+fn<T> last<T>(T... values) = values[values::size - 1];
+
+fn<T> throughNullable<T>(T first, T second) {
+    T?[] callbacks = [null, first];
+    callbacks.insert(1, second);
+    T? empty = callbacks.removeAt(0);
+    if (empty != null) return first;
+    return callbacks[0] ?: first;
+}
+
+pub fn<int> main() {
+    def callbacks = singleton(addOne);
+    callbacks.append(twice);
+    def saved := callbacks;
+    callbacks[1] = addOne;
+    def removed := callbacks.removeAt(1);
+    callbacks.clear();
+    def original := saved[1];
+    if (removed(4) != 5 || original(4) != 8) return 1;
+
+    def fromPack := last(twice, addOne);
+    def fromArray := last(saved);
+    if (fromPack(4) != 5 || fromArray(4) != 8) return 2;
+
+    def present := throughNullable(addOne, twice);
+    return present(21);
+}

@@ -18,6 +18,7 @@ namespace backend::detail {
 
 		static LLVMTypeRef  constraintType (LLVMTypeRef endpoint);
 		static RangeValue   unpack (LLVMBuilderRef builder, LLVMValueRef value);
+		static RangeValue   unpackChecked (LLVMBuilderRef builder, LLVMValueRef value, const ScalarLowering &scalars, const cloth::ResolvedType &endpoint);
 		static LLVMValueRef equalPacked (LLVMBuilderRef builder, LLVMValueRef left, LLVMValueRef right, const ScalarLowering &scalars,
 		                                 const cloth::ResolvedType &endpoint, bool isNullable);
 		LLVMValueRef        pack (LLVMBuilderRef builder, LLVMTypeRef type) const;

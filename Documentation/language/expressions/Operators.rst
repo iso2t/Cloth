@@ -41,6 +41,10 @@ A numeric range literal produces the standard library struct
 endpoint can supply the width of a literal peer. Floating-point endpoints
 must be finite. A known non-finite endpoint is a source error. A computed
 NaN or infinity raises a runtime error when the range is constructed.
+The same checks apply to a brace initializer such as
+``Range<float> bounds = {low, high, true};``. Membership, range equality,
+and iteration check the current endpoints of stored floating-point ranges
+because their public fields can change.
 
 The standard prelude supplies the name ``Range``. Import ``std::range`` to
 call the factory. For example, ``std::range(1, 4)`` gives the same bounds
@@ -94,8 +98,9 @@ to ``0.0..=1.0`` makes the ranges unequal. See the `floating-point
 range comparisons <../../../Tests/Compiler/Driver/float-range-equality.co>`_.
 
 Two absent ranges compare equal. If exactly one range is present, the
-ranges compare unequal. When both are present, compare their endpoints
-and end inclusion as usual. A present ``0..0`` therefore compares equal
+ranges compare unequal. When both are present, Cloth checks the endpoints
+for finiteness if they are floats, then compares the bounds and end inclusion
+flags. A present ``0..0`` therefore compares equal
 to another ``0..0`` and unequal to an absent range. ``!=`` gives the
 opposite result in each case. See the
 `nullable range equality example <../../../Tests/Compiler/Driver/Inputs/nullable-integer-range-equality.co>`_.

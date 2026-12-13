@@ -75,14 +75,19 @@ namespace cloth::semantic {
 		if (!td || td->fields.size() != literal.fields.size()) {
 			fail(Code::InvalidStructLiteral, literal.getSpan(), "Struct literal needs a matching struct type and field count");
 		}
+		const bool                 isRange     = analyzer.program.rangeEndpoint(*hint) != nullptr;
 		bool                       b_continues = true;
 		std::optional<BodyChecker> opt_unreachable;
 		for (std::size_t i = 0; i < literal.fields.size(); ++i) {
 			const Candidate member = analyzer.members(*hint, td->fields[i].name.getNameKey(), SymbolKind::Field).front();
 			analyzer.requireAccess(*member.symbol, context, literal.fields[i]->getSpan());
 			const ResolvedType                required = analyzer.substitute(analyzer.declarations.at(member.symbol).requireValueType(), member.arguments);
-			const std::optional<ResolvedType> actual   = onPath(b_continues, opt_unreachable).scalar(*literal.fields[i], &required);
-			if (actual) require({ *actual }, { required }, literal.fields[i]->getSpan(), Code::InvalidStructField);
+			BodyChecker                      &path     = onPath(b_continues, opt_unreachable);
+			const std::optional<ResolvedType> actual   = path.scalar(*literal.fields[i], &required);
+			if (actual) {
+				require({ *actual }, { required }, literal.fields[i]->getSpan(), Code::InvalidStructField);
+				if (isRange) path.checkFiniteRangeBound(*literal.fields[i], required, Code::InvalidRangeValue);
+			}
 			b_continues &= actual.has_value();
 		}
 		return b_continues ? ExpressionInfo{ .types = { *hint } } : ExpressionInfo::never();

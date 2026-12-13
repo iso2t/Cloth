@@ -41,6 +41,11 @@ namespace cloth::semantic {
 		return {};
 	}
 
+	void BodyChecker::checkFiniteRangeBound (const Expression &bound, const ResolvedType &type, Code code) const {
+		const ExpressionFacts *facts = record ? &bf_facts.expressions : ef_probeConstants;
+		if (!b_inferenceDefaults && facts && type.floating()) requireFinite(bound, *facts, code);
+	}
+
 	std::optional<ResolvedType> BodyChecker::checkRangeBounds (const BinaryExpression &node, const ResolvedType *endpoint, Code code) {
 		const auto          inferred   = endpoint ? std::nullopt : rangeEndpointHint(node);
 		const ResolvedType *hint       = inferred ? &*inferred : endpoint;
@@ -48,8 +53,7 @@ namespace cloth::semantic {
 			const auto type = checker.scalar(bound, expected, FloatContext{ .contextual = true });
 			if (!type) return type;
 			if (!analyzer.numeric(*type) || (expected && *type != *expected)) fail(code, bound.getSpan(), "Range endpoints require one exact numeric type");
-			const ExpressionFacts *facts = checker.record ? &checker.bf_facts.expressions : checker.ef_probeConstants;
-			if (!checker.b_inferenceDefaults && facts && type->floating()) requireFinite(bound, *facts, code);
+			checker.checkFiniteRangeBound(bound, *type, code);
 			return type;
 		};
 		const auto lower = checkBound(*this, *node.left, hint);

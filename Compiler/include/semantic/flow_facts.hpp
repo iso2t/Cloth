@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <string>
 #include <vector>
 
 #include <semantic/checked_program.hpp>
@@ -57,7 +58,7 @@ namespace cloth::semantic {
 		std::optional<ResolvedType>         type;
 		const Token                        *name;
 		bool                                mutableBinding;
-		const std::string                  *constantText      = nullptr;
+		std::shared_ptr<const std::string>  constantText      = {};
 		bool                                deferred          = false;
 		bool                                constrained       = false;
 		const Token                        *heapAllocation    = nullptr;

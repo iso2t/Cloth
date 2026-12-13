@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::system: exit;
 using std::paths;
+using std::strings;
 
 namespace std {
     pub typedef<enum> FileMode { pub Read, pub Write; }
@@ -23,6 +25,19 @@ namespace std {
         pub mt<unsigned int<8>[]?, FileError?> read() {
             return read(usize::max);
         }
+
+        pub mt<string> readString(usize maxBytes) {
+            unsigned int<8>[]? bytes, std::FileError? error = read(maxBytes);
+            if(error != null || bytes == null) std::exit(1, "Could not read file");
+            string? __prog = std::decodeUtf8(bytes);
+            if (__prog == null) std::exit(1, "Could not decode file as UTF-8");
+            return __prog;
+        }
+
+        pub mt<string> readString() {
+            return readString(usize::max);
+        }
+
         pub mt<FileError?> write(unsigned int<8>[] bytes) = intrinsic "io.file.write";
         pub mt<FileError?> seek(int<64> byteOffset) = intrinsic "io.file.seek";
         pub mt<FileError?> close() = intrinsic "io.file.close_checked";

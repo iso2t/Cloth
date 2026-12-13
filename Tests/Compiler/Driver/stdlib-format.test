@@ -21,3 +21,18 @@
 # RUN: echo 'using std::format; fn<string> bad(string[] xs) { def fmt := "%.2f"; return std::format(values = xs, pattern = fmt); }' > "%t.co"
 # RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=LOCAL
 # LOCAL: [C3152] Error: format argument 1 for %.2f has type string
+
+# RUN: echo 'using std::format; fn<string> bad() = std::format<bool>("%i", 2);' > "%t.co"
+# RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=BOOL
+# BOOL: [C3152] Error: format argument 1 for %i has type bool
+# RUN: echo 'using std::format; fn<string> bad(int n) = std::format<bool>(values = [0, n], pattern = "%%s/%i");' > "%t.co"
+# RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=SECOND
+# RUN: echo 'using std::format; fn<string> bad(bool flag) = std::format<_>("%%s/%i", flag, 2);' > "%t.co"
+# RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=SECOND
+# SECOND: [C3152] Error: format argument 2 for %i has type bool
+
+# RUN: echo 'using std::format; fn<string> bad() = std::format("%" + "q", 2);' > "%t.co"
+# RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=SYNTAX
+# RUN: echo 'using std::format; const string P = "%"; fn<string> bad() { def pattern := P + ("i" + P); def alias := pattern + "i"; return std::format(alias, 1); }' > "%t.co"
+# RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=CONCAT-COUNT
+# CONCAT-COUNT: [C3152] Error: format requires 2 arguments, received 1

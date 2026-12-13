@@ -372,11 +372,7 @@ namespace backend::detail {
 			    !mf_functions.valueTypes.localType(ei_source.types.front()))
 				throw cde::ClothDiagnostic(Code::UnsupportedLowering, "LLVM range iteration requires a numeric range with a matching counter type",
 				                           { { .span = loop.source.getSpan(), .text = "unsupported range loop" } });
-			const RangeValue range = lowerRange(e_source, it_loop.element);
-			// A stored range's public fields can change after construction.
-			if (it_loop.element.floating() && ei_source.range != cloth::RangeOperation::Construct)
-				sl_scalars.checkFiniteRangeBounds(range.start, range.end, it_loop.element.width);
-			return lowerRangeLoop(loop, range, it_loop.element);
+			return lowerRangeLoop(loop, lowerRange(e_source, it_loop.element), it_loop.element);
 		}
 		const auto &types      = mf_functions.program.structLayouts;
 		const auto  fieldIndex = [&] (const cloth::ResolvedType &owner, const cloth::Symbol *symbol) {
@@ -449,7 +445,8 @@ namespace backend::detail {
 		if (const auto *be_range = dynamic_cast<const cloth::BinaryExpression *>(&expression);
 		    be_range && ei_range.range == cloth::RangeOperation::Construct && isBuiltinOperation(ei_range))
 			return lowerRangeBounds(*be_range, type);
-		return RangeValue::unpack(ir_builder, lowerExpression(expression));
+		// Public endpoints can change after construction.
+		return RangeValue::unpackChecked(ir_builder, lowerExpression(expression), sl_scalars, type);
 	}
 
 	RangeValue FunctionLowering::lowerRangeBounds (const cloth::BinaryExpression &range, const cloth::ResolvedType &type) {

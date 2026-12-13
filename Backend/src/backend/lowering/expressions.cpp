@@ -423,6 +423,8 @@ namespace backend::detail {
 			const LLVMValueRef ir_field = snapshot(field, lowerAs(*literal.fields[st_index], field));
 			ir_struct = mf_functions.valueTypes.insertStructField(ir_builder, rt_struct, ir_struct, static_cast<unsigned>(st_index), ir_field);
 		}
+		if (const auto *endpoint = cp_program.rangeEndpoint(rt_struct); endpoint && endpoint->floating())
+			RangeValue::unpackChecked(ir_builder, ir_struct, sl_scalars, *endpoint);
 		return ir_struct;
 	}
 

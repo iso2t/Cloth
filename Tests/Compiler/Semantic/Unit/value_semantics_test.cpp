@@ -753,6 +753,8 @@ fn run() { for (float n <- 0.0 .. 1.0) {} }
 			expectError("fn<int> bad(int? n) = n::max;", Code::NullablePayloadAccess);
 			expectError("fn<typeinfo> bad() = int::type::element;", Code::InvalidMetadataAccess);
 			expectError("fn<Range<float>> bad() = 1.0 .. (1.0 / 0.0);", Code::InvalidRangeValue, STANDARD_LIBRARY);
+			expectError("fn<Range<float>> bad() = {0.0 / 0.0, 1.0, false};", Code::InvalidRangeValue, STANDARD_LIBRARY);
+			expectError("fn<Range<float<16>>> bad() = {0.0, 256.0 * 256.0, true};", Code::InvalidRangeValue, STANDARD_LIBRARY);
 			expectError("fn bad() { for (def n <- (0.0/0.0) .. 1.0) {} }", Code::InvalidForLoop, STANDARD_LIBRARY);
 			expectError("fn bad(int[] values) { for (float n <- values) {} }", Code::InvalidForLoop);
 			expectError("fn bad(int[] values) { for (void n <- values) {} }", Code::InvalidForLoop);

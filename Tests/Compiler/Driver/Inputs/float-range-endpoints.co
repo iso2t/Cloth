@@ -3,6 +3,7 @@
 fn<float<16>> square(final float<16> value) = value * value;
 fn<float> nan(final float zero) = zero / zero;
 fn<float<64>> negativeInfinity(final float<64> zero) = -1.0 / zero;
+fn<bool> same(Range<float>? left, Range<float>? right) = left == right;
 
 pub fn<int> main(string[] args) {
     if (args[0] == "half") {
@@ -10,5 +11,30 @@ pub fn<int> main(string[] args) {
         return 42;
     }
     if (args[0] == "single") return if ((nan(0.0)..1.0) == 0.5) 42 else 1;
-    return if (0.5 : negativeInfinity(0.0)..=1.0) 42 else 1;
+    if (args[0] == "double") return if (0.5 : negativeInfinity(0.0)..=1.0) 42 else 1;
+    if (args[0] == "braces") {
+        Range<float<16>> bounds := {0.0, square(256.0), false};
+        return 42;
+    }
+    if (args[0] == "member") {
+        Range<float<64>> bounds = 0.0..=1.0;
+        bounds.start = negativeInfinity(0.0);
+        return if (0.5 : bounds) 42 else 1;
+    }
+
+    Range<float> bounds = 0.0..=1.0;
+    bounds.end = nan(0.0);
+    if (args[0] == "reverse") return if (bounds != 0.5) 42 else 1;
+    if (args[0] == "equal") return if (0.0..=1.0 == bounds) 42 else 1;
+    if (args[0] == "nullable") return if (same(bounds, 0.0..=1.0)) 42 else 1;
+    Range<float>?[2] fixed := [null, bounds];
+    Range<float>?[] rows = fixed;
+    if (args[0] == "array") return if (fixed == rows) 42 else 1;
+
+    // An absent range decides equality before either payload is compared.
+    if (same(null, bounds) || same(bounds, null) || !same(null, null)) return 2;
+    rows[0] = 0.0..=1.0;
+    if (fixed == rows) return 3;
+    bounds.end = 2.0;
+    return if (2.0 : bounds && bounds == 0.0..=2.0) 42 else 4;
 }

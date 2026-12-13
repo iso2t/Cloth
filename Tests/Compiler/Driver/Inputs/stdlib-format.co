@@ -11,9 +11,12 @@ typedef<struct> Sample {
 const string FLOAT_FIELD = "%.2f";
 
 fn<int> next(int& count) { count++; return count; }
+fn<string> specifier(int& calls) { calls++; return "i"; }
 fn<string> dynamicFormat(string pattern, int n) = format(pattern, n);
 fn<string> formatArray(string pattern, int[] values) = format(pattern, values);
 fn<string> forwardPair<T>(T values) = format("%i/%i", values);
+fn<string> forwardInferred<T>(T values) = format<_>("%i/%i", values);
+fn<T[]> empty<T>() = [];
 fn<string> dynamicMixed(string pattern, int n, string label) = format(pattern, [n, label]);
 fn<int> early(int& calls) {
     format("%i %s %i", next(calls), (if (true) { return 7; } else "x"), next(calls));
@@ -54,5 +57,9 @@ pub fn<int> main(string[] args) {
     if (format("%i", int<65>::min) != "-18446744073709551616") return 19;
     if (early(order) != 7 || order != 3) return 20;
     if (forwardPair(fixed) != "40/2" || format<int[2]>("%s", fixed) != "[40, 2]") return 21;
+    if (format<bool>("%" + "s", 2) != "true" || format<bool>(values = [0, 2], pattern = "%s/%s") != "false/true") return 22;
+    int calls = 0;
+    if (format("%" + specifier(calls), 42) != "42" || calls != 1) return 23;
+    if (forwardInferred(fixed) != "40/2" || format<bool>("", empty()) != "") return 24;
     return 0;
 }
