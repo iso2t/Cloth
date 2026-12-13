@@ -207,8 +207,9 @@ namespace cloth::semantic {
 		if (record)
 			enumConstant(value, [&] (const Expression &expression, bool) {
 				const ExpressionInfo &info = bf_facts.expressions.at(&expression);
-				if (isDeclarationName(expression) && (!info.symbol || info.symbol->kind != SymbolKind::Constant))
-					error(expression, "requires a named constant", Code::InvalidEnumMember);
+				if (isDeclarationName(expression) && (!info.symbol || (info.symbol->kind != SymbolKind::Constant && info.symbol->kind != SymbolKind::EnumCase)))
+					error(expression, "requires a named constant or enum case", Code::InvalidEnumMember);
+				if (info.argumentContract) error(expression, "requires a built-in operator in a constant payload", Code::InvalidEnumMember);
 				if (info.invalidNumericCast) error(expression, "contains a numeric conversion outside the destination type", Code::InvalidCast);
 			});
 	}
@@ -351,7 +352,14 @@ namespace cloth::semantic {
 					if (!s_requirement.empty())
 						fail(Code::InvalidMetadataAccess, node.name.getSpan(),
 						     std::format("Type metadata {}{} requires {}, got '{}'", toString(OColonColon), s_name, s_requirement, rt_subject.spelling()));
-					if (b_element) ei_result.representedType = rt_subject.element();
+					if (b_element)
+						ei_result.representedType = rt_subject.element();
+					else if (mq_query == MetadataQuery::Extent)
+						ei_result.numericConstant = countConstant(*rt_subject.arrayExtent());
+					else if (mq_query == MetadataQuery::Rank && !rt_subject.parameter)
+						ei_result.numericConstant = countConstant(rt_subject.arrayRank());
+					else if (mq_query == MetadataQuery::Width && !rt_subject.parameter)
+						ei_result.numericConstant = countConstant(rt_subject.width ? rt_subject.width : analyzer.program.layout.sizeBits);
 				}
 				return ei_result;
 			}

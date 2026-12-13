@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// RUN: %if target-32 %{ %cloth --kind executable --src "%s" --target-bits 32 --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --kind executable --src "%s" --target-bits 64 --emit-object "%t.64.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<enum> Theme(pub palette::Color accent = palette::Color.Blue, pub palette::Color? fallback = null) {
+    pub Light, pub Dark(palette::Color.Red, palette::Color.Red);
+}
+
+namespace palette {
+    pub typedef<enum> Color(pub int code) { pub Red(7), Reserved(1), pub Blue(42); }
+}
+
+typedef<struct> Swatch { pub palette::Color?[2] colors; }
+typedef<enum> Preset(pub Swatch swatch = {[palette::Color.Red, null]},
+                     pub palette::Color[] colors = [palette::Color.Blue, palette::Color.Red],
+                     pub int? ordinal = palette::Color.Blue -> palette::Color? -> int?) { pub Default; }
+
+fn<int> accentCode(Theme theme) = theme.accent.code;
+
+pub fn<int> main() {
+    if (accentCode(Theme.Dark) != 7 || Theme.Light.accent != palette::Color.Blue) return 1;
+    if (Theme.Dark.fallback == null || Theme.Dark.fallback != palette::Color.Red || Theme.Light.fallback != null) return 2;
+    Swatch swatch = Preset.Default.swatch;
+    if (swatch.colors[0] != palette::Color.Red || swatch.colors[1] != null) return 3;
+    palette::Color[] colors = Preset.Default.colors;
+    if (colors[0].code != 42 || colors[1].code != 7 || Preset.Default.ordinal != 2) return 4;
+    return accentCode(Theme.Light);
+}

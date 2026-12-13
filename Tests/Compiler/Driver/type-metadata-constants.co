@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// RUN: %if target-32 %{ %cloth --kind executable --src "%s" --target-bits 32 --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --kind executable --src "%s" --target-bits 64 --emit-object "%t.64.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: type metadata requires a fixed extent" 1 "%t.exe" open
+
+const usize ROWS = int[2]?[3]::type::extent;
+const usize COLS = int[ROWS]?[3]::type::element::extent;
+const usize DIMS = int[ROWS]?[]::type::rank;
+const usize BITS = (int<42>?::type -> typeinfo)::width;
+const usize WORD = usize::type::width;
+
+fn<usize> extent(typeinfo descriptor) = descriptor::extent;
+fn<usize> rank(typeinfo descriptor) = descriptor::rank;
+fn<usize> width(typeinfo descriptor) = descriptor::width;
+fn<usize> genericRank<T>(T value) = T::type::rank;
+fn<usize> genericWidth<T: int<_>>(T value) = T::type::width;
+fn<int[3]> sample(int& calls) { calls++; return [1, 2, 3]; }
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0) return extent(int[]::type) -> int;
+    int[ROWS][COLS] grid = [[1, 2, 3], [4, 5, 6]];
+    int[DIMS] counts = [ROWS -> int, COLS -> int];
+    if (counts[0] != 2 || counts[1] != 3 || grid[1][2] != 6) return 1;
+    if (extent(grid::type::element) != COLS || rank(grid::type) != DIMS) return 2;
+    if (BITS != 42 || width(int<42>::type) != BITS || genericWidth(0 -> int<42>) != BITS) return 3;
+    if (WORD != usize::size * 8 || width(usize::type) != WORD || genericRank(grid) != DIMS) return 4;
+    int calls = 0;
+    if (sample(calls)::type::extent != COLS || calls != 1) return 5;
+    return 0;
+}

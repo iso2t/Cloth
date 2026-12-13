@@ -91,3 +91,12 @@ statically known outer extent. The two queries above give 2 and 3.
 the bit width of an integer or float as a ``usize``. For examples of invalid
 receiver types, see the `provider tests
 <../../../Tests/Compiler/Semantic/Unit/value_semantics_test.cpp>`_.
+
+A constant initializer can use ``::extent``, ``::rank``, or ``::width`` on a
+descriptor of a known type. The width of ``usize`` and ``isize`` follows the
+compilation target. Here the column count sizes a row parameter.
+
+.. code-block:: text
+
+   const usize COLUMNS = int[2][3]::type::element::extent;
+   fn<int> last(int[COLUMNS] row) = row[COLUMNS - 1];

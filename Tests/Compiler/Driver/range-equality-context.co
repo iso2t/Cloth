@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: floating range endpoints must be finite" 1 "%t.exe" invalid
+
+using std::range;
+using namespace std;
+
+typedef<struct> View<T: Number> {
+    pub Range<T> bounds;
+    pub int calls;
+    pub operator<Range<T>> ==() -> Range<T> { calls++; return bounds; }
+    pub operator<T> ==() -> Range<T> = bounds;
+}
+
+typedef<struct> OptionalView {
+    pub Range<float>? bounds;
+    pub operator<Range<float>> ==() -> Range<float>? = bounds;
+    pub operator<OptionalPeer> ==() -> Range<float>? = bounds;
+}
+
+typedef<struct> OptionalPeer {
+    pub Range<float>? bounds;
+    pub operator<OptionalView> ==() -> Range<float>? = bounds;
+}
+
+fn<bool> same(OptionalView view, OptionalPeer peer) = view == peer && !(peer != view);
+
+pub fn<int> main(string[] args) {
+    Range<int> bounds = 1..=4;
+    View<int> view = {bounds, 0};
+    if (view != (view.calls..=4) || view.calls != 1) return 1;
+    if (!(bounds == view) || view.calls != 2) return 2;
+    if (view == (1..4) || view.calls != 3) return 3;
+    if (view != 1 || 4 != view || view == 5 || 0 == view) return 4;
+    if (view != (if (true) { view.bounds = 9..10; bounds; } else bounds) || view.calls != 4) return 5;
+
+    def high := unsigned int<65>::max;
+    View<unsigned int<65>> wide = {0..high, 0};
+    if (wide != (0..high) || (0..(high >> 1)) == wide) return 6;
+
+    Range<float> valid = -0.0..1.0;
+    OptionalView present = {0.0..1.0};
+    if (!same(present, {valid}) || !same({null}, {null}) || same(present, {null}) || same({null}, {valid})) return 7;
+    if (present != valid || valid != present) return 8;
+    Range<float> invalid = valid;
+    invalid.end = 1.0 / 0.0;
+    if (same({invalid}, {null})) return 9;
+    if (args::size == 1) return if (same({invalid}, {valid})) 10 else 11;
+    return 42;
+}

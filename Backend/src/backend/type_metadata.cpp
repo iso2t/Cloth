@@ -26,14 +26,13 @@ namespace backend::detail {
 		const LLVMTypeRef    word    = LLVMIntPtrTypeInContext(context, LLVMGetModuleDataLayout(mod_module));
 		const LLVMTypeRef    byte    = LLVMInt8TypeInContext(context);
 		const auto           subject = type.nullable() ? type.element() : type;
-		unsigned             rank    = 0;
-		for (auto cell = subject; cell.array() || cell.nullable(); cell = cell.element()) rank += cell.array();
+
 		const bool         numeric  = subject.integer() || subject.floating();
 		const auto         width    = numeric ? (subject.width ? subject.width : cp_program.layout.sizeBits) : 0;
 		const LLVMTypeRef  pointer  = LLVMPointerTypeInContext(context, 0);
 		LLVMValueRef       fields[] = { string_value::constant(mod_module, type.spelling()),
 		                                subject.array() ? metadata(subject.element()) : LLVMConstNull(pointer),
-		                                LLVMConstInt(word, rank, false),
+		                                LLVMConstInt(word, subject.arrayRank(), false),
 		                                LLVMConstInt(word, subject.arrayExtent().value_or(0), false),
 		                                LLVMConstInt(word, width, false),
 		                                LLVMConstInt(byte, subject.array(), false),

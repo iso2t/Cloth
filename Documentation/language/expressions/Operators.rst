@@ -231,6 +231,10 @@ type, ``==(Object)`` for a general operand, or both.
 An operand context such as ``operator<string> ==()`` supplies a value for
 comparison with a string. Cloth first looks for a full binary overload.
 Each selected context runs immediately after Cloth evaluates its operand.
+For example, if ``view`` declares ``operator<Range<int>> ==()`` and
+``bounds`` is a ``Range<int>``, both ``view == bounds`` and ``bounds == view``
+call the operator once and compare the two ranges. See the
+`range equality example <../../../Tests/Compiler/Driver/range-equality-context.co>`_.
 
 An integer context can use ``int<auto>`` to take its width from the other
 operand. For example, ``operator<int<auto>> +() -> int<auto>`` can supply

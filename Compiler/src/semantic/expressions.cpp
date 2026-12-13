@@ -17,7 +17,6 @@
 #include <vector>
 
 #include <ast/decl/declarations.hpp>
-#include <ast/decl/enum_declaration.hpp>
 #include <ast/decl/struct_declaration.hpp>
 #include <ast/expr/class_expression.hpp>
 #include <ast/expr/expression.hpp>
@@ -958,12 +957,19 @@ namespace cloth::semantic {
 			fail(Code::NullablePayloadAccess, node.getSpan(), "A nullable value needs a null check before casting");
 		}
 		const ResolvedType source = from.nullable() ? from.element() : from, target = to.nullable() ? to.element() : to;
-		const bool ordinal = source.declaration && dynamic_cast<const EnumDeclaration *>(std::get<const TypeDeclaration *>(source.declaration->declaration)) &&
-		                     target == ResolvedType(KInteger);
-		if (!(analyzer.numeric(source) && analyzer.numeric(target)) && !ordinal && !analyzer.accepts(to, from)) {
+		const bool         tagCast = source.enumeration() && (target == source || target == ResolvedType(KInteger));
+		if (!(analyzer.numeric(source) && analyzer.numeric(target)) && !tagCast && !analyzer.accepts(to, from)) {
 			fail(Code::InvalidCast, node.getSpan(), "Cannot cast " + from.spelling() + " to " + to.spelling());
 		}
 		ExpressionInfo result{ .types = { to }, .representedType = to == ResolvedType(KTypeinfo) ? ei_operand.representedType : std::nullopt };
+		// Fold case tags for payload tables. In function bodies the cast reads the selected case directly.
+		const bool enumPayload = context.kind == SymbolKind::EnumCase || std::holds_alternative<const EnumFieldDeclaration *>(context.declaration);
+		if (tagCast && enumPayload) {
+			if (ei_operand.symbol && ei_operand.symbol->kind == SymbolKind::EnumCase)
+				result.numericConstant = IntegerConstant{ .magnitude = { static_cast<std::uint32_t>(ei_operand.symbol->enumCaseOrdinal) } };
+			else
+				result.numericConstant = ei_operand.numericConstant;
+		}
 		if (from == ResolvedType(KNull)) result.borrow.regions.resize(to.pointerDepth());
 		return result;
 	}

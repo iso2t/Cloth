@@ -177,7 +177,7 @@ namespace backend::detail {
 		void              lowerWhile (const cloth::WhileStatement &loop);
 		void              lowerDoWhile (const cloth::DoWhileStatement &loop);
 		void              lowerFor (const cloth::ForStatement &loop);
-		RangeValue        lowerRange (const cloth::Expression &expression, const cloth::ResolvedType &type);
+		RangeValue        lowerRange (const cloth::Expression &expression, const cloth::ResolvedType &type, LLVMValueRef evaluated = nullptr);
 		RangeValue        lowerRangeBounds (const cloth::BinaryExpression &range, const cloth::ResolvedType &type);
 		void              lowerRangeLoop (const cloth::ForStatement &loop, RangeValue range, const cloth::ResolvedType &type);
 		void              lowerLoopBody (const cloth::LoopStatement &loop, const cloth::LoopBody &body, LoopBlocks blocks);
@@ -227,7 +227,8 @@ namespace backend::detail {
 		LLVMValueRef lowerUnaryOperator (const cloth::Expression &operand, const cloth::ExpressionInfo &info);
 		LLVMValueRef lowerUnaryOperator (const cloth::Expression &source, const cloth::OperatorSelection &selection, LLVMValueRef evaluated, bool check);
 		LLVMValueRef rangeContains (const RangeValue &range, LLVMValueRef value, const cloth::ResolvedType &type) const;
-		LLVMValueRef lowerRangeMembership (const cloth::BinaryExpression &binary);
+		LLVMValueRef lowerRangeComparison (const cloth::BinaryExpression &binary, const cloth::ExpressionInfo &info, LLVMValueRef left);
+		const cloth::ResolvedType &contextOperandType (const cloth::Expression &source, const std::optional<cloth::OperatorSelection> &context) const;
 		LLVMValueRef lowerContextOperand (const cloth::Expression &source, const std::optional<cloth::OperatorSelection> &context, LLVMValueRef evaluated,
 		                                  bool check);
 		LLVMValueRef handleOrZero (LLVMValueRef value, const cloth::ResolvedType &type) const;

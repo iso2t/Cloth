@@ -439,14 +439,17 @@ namespace backend::detail {
 		if (lb_blocks.exit) LLVMPositionBuilderAtEnd(ir_builder, lb_blocks.exit);
 	}
 
-	RangeValue FunctionLowering::lowerRange (const cloth::Expression &expression, const cloth::ResolvedType &type) {
-		const cloth::ExpressionInfo &ei_range = bf_body.expressions.at(&expression);
-		// An inline range supplies the endpoints directly, including for integers wider than a machine word.
-		if (const auto *be_range = dynamic_cast<const cloth::BinaryExpression *>(&expression);
-		    be_range && ei_range.range == cloth::RangeOperation::Construct && isBuiltinOperation(ei_range))
-			return lowerRangeBounds(*be_range, type);
+	RangeValue FunctionLowering::lowerRange (const cloth::Expression &expression, const cloth::ResolvedType &type, LLVMValueRef evaluated) {
+		if (!evaluated) {
+			const cloth::ExpressionInfo &ei_range = bf_body.expressions.at(&expression);
+			// An inline range supplies the endpoints directly, including for integers wider than a machine word.
+			if (const auto *be_range = dynamic_cast<const cloth::BinaryExpression *>(&expression);
+			    be_range && ei_range.range == cloth::RangeOperation::Construct && isBuiltinOperation(ei_range))
+				return lowerRangeBounds(*be_range, type);
+			evaluated = lowerExpression(expression);
+		}
 		// Public endpoints can change after construction.
-		return RangeValue::unpackChecked(ir_builder, lowerExpression(expression), sl_scalars, type);
+		return RangeValue::unpackChecked(ir_builder, evaluated, sl_scalars, type);
 	}
 
 	RangeValue FunctionLowering::lowerRangeBounds (const cloth::BinaryExpression &range, const cloth::ResolvedType &type) {

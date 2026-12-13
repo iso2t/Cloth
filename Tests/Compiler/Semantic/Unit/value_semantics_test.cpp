@@ -313,6 +313,18 @@ fn<int> nan() = (0.0 / 0.0) -> int;
 			expectError("typedef<enum> E (int[2] n) { A([1]); }", Code::InvalidArray);
 		}
 
+		TEST (SemanticValues, EnumCasePayloadsRequireAccessibleCasesOfTheDeclaredType) {
+			const std::string color = "typedef<enum> Color(pub int code = 1) { pub Red, Hidden; } ";
+			expectError(color + "typedef<enum> Other { pub Red; } typedef<enum> E(Color tint) { A(Other.Red); }", Code::InvalidEnumMember);
+			expectError(color + "typedef<enum> E(Color tint = Color.Hidden) { A; }", Code::PrivateClassMember);
+			expectError(color + "typedef<enum> E(int n = Color.Red) { A; }", Code::InvalidEnumMember);
+			expectError(color + "typedef<enum> E(int n = Color.Red.code) { A; }", Code::InvalidEnumMember);
+			expectError(color + "fn<Color> choose() = Color.Red; typedef<enum> E(Color tint) { A(choose()); }", Code::InvalidEnumMember);
+			expectError(color + "typedef<enum> E(int n = [Color.Red] -> int) { A; }", Code::InvalidCast);
+			expectError("typedef<enum> Color { pub Red; pub operator<int> ->() = 7; } typedef<enum> E(int n = Color.Red -> int) { A; }",
+			            Code::InvalidEnumMember);
+		}
+
 		TEST (SemanticValues, EnumHeaderPayloadsRejectWritesThroughInlineFieldsAndElements) {
 			const std::string header = "typedef<struct> Pair { pub int n; } "
 			                           "typedef<enum> E(pub { Pair pair = {1}, int[2] row = [1, 2] }) { pub A; ";
@@ -670,6 +682,32 @@ fn<usize> indexed(int[1][3] Row, int i) = Row[i]::size;
 			expectError("typedef<struct> Sizes { pub const int N = 2; } typedef<struct> Box { const int Sizes = 1; int[Sizes.N] a; }", Code::InvalidArray);
 			expectError("typedef<struct> Box { const int N = 2; } fn f(int[Box.N] a) {}", Code::PrivateClassMember);
 			expectError("const int N = 2; fn f(int[N] a) {} fn f(int[2] a) {}", Code::DuplicateFunction);
+		}
+
+		TEST (SemanticValues, FoldsKnownMetadataInConstantArrayExtents) {
+			for (const unsigned bits : { 32u, 64u }) {
+				SCOPED_TRACE(bits);
+				const CheckedProgram program    = checkSource(R"(fn shape(int[WORD] row, int[ZERO] empty, int[BITS] bits) {}
+const usize WORD = usize?::type::width;
+const usize ZERO = int[0]::type::extent + void::type::rank;
+const float<16> SAMPLE = 1.0;
+const usize BITS = SAMPLE::type::width;
+fn<usize> dynamic(typeinfo descriptor) = descriptor::extent;
+)",
+				                                              { .sizeBits = bits });
+				const auto          &shape      = program.units.front()->getGlobals().at("shape").front();
+				const auto          &parameters = program.declarations.at(&shape).parameters;
+				EXPECT_EQ(parameters.at(0).arrayExtent(), bits);
+				EXPECT_EQ(parameters.at(1).arrayExtent(), 0u);
+				EXPECT_EQ(parameters.at(2).arrayExtent(), 16u);
+				EXPECT_TRUE(std::holds_alternative<std::monostate>(returned(program, "dynamic").numericConstant));
+			}
+			const CheckedProgram wide = checkSource("const usize N = int[4294967296]::type::extent; fn<usize> value() = N;", { .sizeBits = 64 });
+			EXPECT_EQ(returned(wide).numericConstant, NumericConstant(IntegerConstant{ { 0, 1 } }));
+			expectError("const usize N = int[]::type::extent;", Code::InvalidMetadataAccess);
+			expectError("const usize N = bool::type::width;", Code::InvalidMetadataAccess);
+			expectError("fn<typeinfo> read() = int[3]::type; const usize N = read()::extent;", Code::InvalidConstant);
+			expectError("fn<int[3]> read() = [1,2,3]; const usize N = (read()::type -> typeinfo)::element::width;", Code::InvalidConstant);
 		}
 
 		TEST (SemanticValues, ResolvesExtentInitializerDependenciesBeforeReadingTheirSignatures) {

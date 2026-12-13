@@ -117,6 +117,7 @@ namespace cloth {
 		[[nodiscard]] bool                           borrowableFixedArray () const;
 		[[nodiscard]] bool                           byteBuffer () const;
 		[[nodiscard]] std::optional<std::uint64_t>   arrayExtent () const;
+		[[nodiscard]] std::size_t                    arrayRank () const;
 		[[nodiscard]] bool                           integer () const;
 		[[nodiscard]] std::optional<PrimitiveFamily> primitiveFamily () const;
 		[[nodiscard]] bool                           unsignedInteger () const;

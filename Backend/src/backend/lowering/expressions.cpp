@@ -428,6 +428,11 @@ namespace backend::detail {
 		return ir_struct;
 	}
 
+	const cloth::ResolvedType &FunctionLowering::contextOperandType (const cloth::Expression                       &source,
+	                                                                 const std::optional<cloth::OperatorSelection> &context) const {
+		return context ? mf_functions.signature(*context->symbol, context->instance).returns.front() : bf_body.expressions.at(&source).types.front();
+	}
+
 	LLVMValueRef FunctionLowering::lowerContextOperand (const cloth::Expression &source, const std::optional<cloth::OperatorSelection> &context,
 	                                                    LLVMValueRef evaluated, bool check) {
 		if (context) return lowerUnaryOperator(source, *context, evaluated, check);
@@ -440,17 +445,31 @@ namespace backend::detail {
 		return LLVMBuildAnd(ir_builder, ir_lower, ir_upper, "");
 	}
 
-	LLVMValueRef FunctionLowering::lowerRangeMembership (const cloth::BinaryExpression &binary) {
-		const cloth::ExpressionFacts &ef_facts      = bf_body.expressions;
-		const cloth::ResolvedType    &rt_left       = ef_facts.at(binary.left.get()).types.front();
-		const bool                    b_rangeOnLeft = mf_functions.program.rangeEndpoint(rt_left) != nullptr;
-		const cloth::ResolvedType    &rt_member     = b_rangeOnLeft ? ef_facts.at(binary.right.get()).types.front() : rt_left;
-		// Equality permits either order. Evaluate the member on its written side of the range.
-		LLVMValueRef     ir_value = b_rangeOnLeft ? nullptr : lowerExpression(*binary.left);
-		const RangeValue range    = lowerRange(b_rangeOnLeft ? *binary.left : *binary.right, rt_member);
-		if (b_rangeOnLeft) ir_value = lowerExpression(*binary.right);
-		const LLVMValueRef ir_member = rangeContains(range, ir_value, rt_member);
-		return sl_scalars.boolean(binary.op.getOperator() == cloth::ONotEqual ? LLVMBuildNot(ir_builder, ir_member, "") : ir_member);
+	LLVMValueRef FunctionLowering::lowerRangeComparison (const cloth::BinaryExpression &binary, const cloth::ExpressionInfo &info, LLVMValueRef left) {
+		const auto &leftType = contextOperandType(*binary.left, info.leftContext), &rightType = contextOperandType(*binary.right, info.rightContext);
+		const auto *leftEndpoint = mf_functions.program.rangeEndpoint(leftType);
+		// In value : range, the value already has the endpoint type.
+		const auto &endpoint = leftEndpoint ? *leftEndpoint : leftType;
+		const auto  result   = [&] (LLVMValueRef predicate) {
+			return sl_scalars.boolean(binary.op.getOperator() == cloth::ONotEqual ? LLVMBuildNot(ir_builder, predicate, "") : predicate);
+		};
+		const auto leftValue  = [&] { return lowerContextOperand(*binary.left, info.leftContext, left, info.receiverChecks.beforeArguments); };
+		const auto rightValue = [&] { return lowerContextOperand(*binary.right, info.rightContext, nullptr, info.receiverChecks.atAccess); };
+		if (leftType.nullable() || rightType.nullable()) {
+			const auto &nullableType = leftType.nullable() ? leftType : rightType;
+			const auto  lhs          = convertValue(leftValue(), leftType, nullableType, *binary.left);
+			const auto  rhs          = convertValue(rightValue(), rightType, nullableType, *binary.right);
+			return result(RangeValue::equalPacked(ir_builder, lhs, rhs, sl_scalars, endpoint, true));
+		}
+
+		const auto rightRange = [&] { return lowerRange(*binary.right, endpoint, info.rightContext ? rightValue() : nullptr); };
+		if (leftEndpoint) {
+			const auto lhs = lowerRange(*binary.left, endpoint, info.leftContext ? leftValue() : left);
+			if (info.range == cloth::RangeOperation::Equal) return result(lhs.equal(ir_builder, rightRange(), sl_scalars, endpoint));
+			return result(rangeContains(lhs, rightValue(), endpoint));
+		}
+		const auto member = leftValue();
+		return result(rangeContains(rightRange(), member, endpoint));
 	}
 
 	LLVMValueRef FunctionLowering::lowerBinary (const cloth::BinaryExpression &binary, LLVMValueRef left) {
@@ -458,39 +477,16 @@ namespace backend::detail {
 		const cloth::ExpressionInfo  &ei_binary = ef_facts.at(&binary);
 		const cloth::Operator         o_op      = binary.op.getOperator();
 		if (ei_binary.shortCircuit) return lowerLogical(binary, ei_binary, left);
+		if (ei_binary.range == cloth::RangeOperation::Equal || ei_binary.range == cloth::RangeOperation::Membership)
+			return lowerRangeComparison(binary, ei_binary, left);
 		if (cloth::isEquality(o_op) && ei_binary.fallsThrough && !ei_binary.range && !ei_binary.symbol && !ei_binary.argumentContract && !ei_binary.dispatch)
 			return lowerBuiltinEquality(binary, ei_binary, left);
 		if (ei_binary.leftContext || ei_binary.rightContext || (ei_binary.symbol && ei_binary.symbol->kind == cloth::SymbolKind::Operator))
 			return lowerSelectedBinary(binary, ei_binary, left);
-		if (ei_binary.range && isBuiltinOperation(ei_binary)) {
-			switch (*ei_binary.range) {
-				case cloth::RangeOperation::Construct: {
-					const auto &type = ei_binary.types.front();
-					const cloth::ResolvedType *rt_endpoint = mf_functions.program.rangeEndpoint(type);
-					if (rt_endpoint) return lowerRangeBounds(binary, *rt_endpoint).pack(ir_builder, mf_functions.valueTypes.localType(type));
-					break;
-				}
-				case cloth::RangeOperation::Membership:
-					return lowerRangeMembership(binary);
-				case cloth::RangeOperation::Equal: {
-					const cloth::ResolvedType &rt_left     = ef_facts.at(binary.left.get()).types.front();
-					const cloth::ResolvedType &rt_right    = ef_facts.at(binary.right.get()).types.front();
-					const cloth::ResolvedType *rt_endpoint = mf_functions.program.rangeEndpoint(rt_left);
-					if (!rt_endpoint) break;
-					LLVMValueRef ir_equal = nullptr;
-					if (rt_left.nullable() || rt_right.nullable()) {
-						const cloth::ResolvedType &rt_nullable = rt_left.nullable() ? rt_left : rt_right;
-						const LLVMValueRef         ir_left     = lowerAs(*binary.left, rt_nullable);
-						const LLVMValueRef         ir_right    = lowerAs(*binary.right, rt_nullable);
-						ir_equal                               = RangeValue::equalPacked(ir_builder, ir_left, ir_right, sl_scalars, *rt_endpoint, true);
-					} else {
-						const RangeValue range_left  = lowerRange(*binary.left, *rt_endpoint);
-						const RangeValue range_right = lowerRange(*binary.right, *rt_endpoint);
-						ir_equal                     = range_left.equal(ir_builder, range_right, sl_scalars, *rt_endpoint);
-					}
-					return sl_scalars.boolean(o_op == cloth::ONotEqual ? LLVMBuildNot(ir_builder, ir_equal, "") : ir_equal);
-				}
-			}
+		if (ei_binary.range == cloth::RangeOperation::Construct && isBuiltinOperation(ei_binary)) {
+			const auto &type = ei_binary.types.front();
+			if (const auto *endpoint = mf_functions.program.rangeEndpoint(type))
+				return lowerRangeBounds(binary, *endpoint).pack(ir_builder, mf_functions.valueTypes.localType(type));
 		}
 		if (isBuiltinOperation(ei_binary) && !ei_binary.range) {
 			const cloth::ExpressionInfo &ei_left = ef_facts.at(binary.left.get());
@@ -523,10 +519,7 @@ namespace backend::detail {
 	}
 
 	LLVMValueRef FunctionLowering::lowerBuiltinEquality (const cloth::BinaryExpression &binary, const cloth::ExpressionInfo &info, LLVMValueRef left) {
-		const auto typeOf = [&] (const cloth::Expression &source, const std::optional<cloth::OperatorSelection> &context) -> const cloth::ResolvedType & {
-			return context ? mf_functions.signature(*context->symbol, context->instance).returns.front() : bf_body.expressions.at(&source).types.front();
-		};
-		const auto &leftType = typeOf(*binary.left, info.leftContext), &rightType = typeOf(*binary.right, info.rightContext);
+		const auto &leftType = contextOperandType(*binary.left, info.leftContext), &rightType = contextOperandType(*binary.right, info.rightContext);
 		const auto  op          = binary.op.getOperator();
 		const auto  equalResult = [&] (LLVMValueRef same) { return sl_scalars.boolean(op == cloth::ONotEqual ? LLVMBuildNot(ir_builder, same, "") : same); };
 		if (const LLVMValueRef same = tryLowerArrayEquality(binary, left, leftType, rightType)) return equalResult(same);

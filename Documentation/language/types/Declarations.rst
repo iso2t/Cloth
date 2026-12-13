@@ -89,6 +89,16 @@ gives its tag. Casting a nullable enum to ``int?`` preserves absence.
 See the `enum example <../../../Tests/Compiler/Driver/Inputs/enum-payload.co>`_
 and its `payload reads <../../../Tests/Compiler/Driver/Inputs/enum-payload-reads.co>`_.
 
+A field whose type is another enum can use one of that enum's accessible
+cases as its default or as an explicit case argument. Here
+``Theme.Light.accent`` is ``Color.Blue`` and ``Theme.Dark.accent`` is
+``Color.Red``.
+
+.. code-block:: text
+
+   typedef<enum> Color { pub Red, pub Blue; }
+   typedef<enum> Theme(pub Color accent = Color.Blue) { pub Light, pub Dark(Color.Red); }
+
 Declare an instance method with ``mt`` after the cases. Here the block
 makes both cases and ``getName()`` public. Inside the method, ``name`` and
 ``self.name`` both read the current case's private payload field.

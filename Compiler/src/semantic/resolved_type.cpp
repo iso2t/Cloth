@@ -161,6 +161,17 @@ namespace cloth {
 		return std::get<ArraySuffix>(suffixes.back()).extent;
 	}
 
+	std::size_t ResolvedType::arrayRank () const {
+		std::size_t rank = 0;
+		for (auto suffix = suffixes.rbegin(); suffix != suffixes.rend(); ++suffix) {
+			if (std::holds_alternative<ArraySuffix>(*suffix))
+				++rank;
+			else if (!std::holds_alternative<NullableSuffix>(*suffix))
+				break;
+		}
+		return rank;
+	}
+
 	std::optional<PrimitiveFamily> ResolvedType::primitiveFamily () const {
 		if (!suffixes.empty()) return {};
 		if (parameter) return inheritedSignedInteger || parameter->hasSignedIntegerBound() ? PrimitiveFamily::Integer : parameter->primitiveSelf;

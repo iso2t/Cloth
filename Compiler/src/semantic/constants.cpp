@@ -438,6 +438,25 @@ namespace cloth::semantic {
 	}
 
 	namespace {
+		void checkConstantMetadataReceiver (const Expression &node, CheckedProgram &program) {
+			if (const auto *access = dynamic_cast<const ProviderAccessExpression *>(&node)) {
+				const ProviderSelection *provider = program.providerFor(*access);
+				if (provider && (provider->kind == ProviderKind::Type || provider->metadata == MetadataQuery::Element)) {
+					if (!provider->typeReceiver) checkConstantMetadataReceiver(*access->receiver, program);
+					return;
+				}
+			}
+			if (const auto *cast = dynamic_cast<const CastExpression *>(&node)) {
+				const auto &info = program.expressions.at(cast);
+				if (!info.symbol && info.representedType && info.types == program.expressions.at(cast->operand.get()).types) {
+					checkConstantMetadataReceiver(*cast->operand, program);
+					return;
+				}
+			}
+			// A value's type can be known even when computing the value requires a call.
+			evaluateConstant(node, program);
+		}
+
 		bool comparison (const Operator op, std::partial_ordering order) {
 			switch (op) {
 				case OEqual:
@@ -513,10 +532,15 @@ namespace cloth::semantic {
 			}
 			checkNumeric(node, info, program.expressions, program.layout, true);
 			if (info.invalidNumericCast) fail(Code::InvalidCast, node.getSpan(), "Constant conversion is outside the destination type");
-		} else if (!dynamic_cast<const NumberLiteral *>(&node) && !dynamic_cast<const BooleanLiteral *>(&node)) {
-			const ProviderSelection *provider = program.providerFor(node);
-			if (!provider || !provider->typeReceiver) reject();
-		}
+		} else if (const auto *access = dynamic_cast<const ProviderAccessExpression *>(&node)) {
+			const ProviderSelection *provider = program.providerFor(*access);
+			if (!provider) reject();
+			if (!provider->typeReceiver) {
+				if (provider->kind != ProviderKind::Metadata) reject();
+				checkConstantMetadataReceiver(*access->receiver, program);
+			}
+		} else if (!dynamic_cast<const NumberLiteral *>(&node) && !dynamic_cast<const BooleanLiteral *>(&node))
+			reject();
 		if (std::holds_alternative<std::monostate>(info.numericConstant)) reject();
 		return info.numericConstant;
 	}
