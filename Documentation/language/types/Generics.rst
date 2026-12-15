@@ -107,6 +107,18 @@ Use ``T: int<_>`` for arithmetic that requires a signed integer. It accepts
 ``int``, ``int<N>`` at any supported width, and the target-sized ``isize``.
 Within the function, ``T::min`` and ``T::max`` describe the chosen type.
 
+Use ``T: unsigned int<_>`` for ``unsigned int``, ``unsigned int<N>``, or
+``usize``. For example, the following function shifts in zeros and
+keeps the input width.
+
+.. code-block:: text
+
+   fn<T> unsignedRight<T: unsigned int<_>>(T n, int bit) = n >> bit;
+
+In the `bitwise example <../../../Tests/Compiler/Driver/integer-bitwise.co>`_,
+``unsignedRight(unsigned int<97>::max, 96)`` returns 1. Both integer
+bounds allow ``operator ==`` alongside them.
+
 Nullable and array bounds describe the whole type argument. With
 ``T: Number?``, ``int?`` qualifies and ``int`` does not. Inside the body,
 checking a value of ``T`` for ``null`` makes its numeric payload available.

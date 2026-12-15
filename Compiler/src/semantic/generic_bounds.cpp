@@ -89,8 +89,10 @@ namespace cloth::semantic {
 			if (const auto *equality = std::get_if<EqualityBound>(&tp_bound.value)) {
 				if (t_equality) fail(Code::InvalidGenericBound, tp_bound.getSpan(), "Duplicate equality bound", t_equality);
 				t_equality = &equality->operation;
-			} else if (std::holds_alternative<SignedIntegerBound>(tp_bound.value)) {
-				if (typeBoundCount != 1) fail(Code::InvalidGenericBound, tp_bound.getSpan(), "int<_> must be the only type bound", &parameter.name);
+			} else if (const auto *integer = std::get_if<IntegerBound>(&tp_bound.value)) {
+				if (typeBoundCount != 1)
+					fail(Code::InvalidGenericBound, tp_bound.getSpan(),
+					     integer->isUnsigned ? "unsigned int<_> must be the only type bound" : "int<_> must be the only type bound", &parameter.name);
 			} else if (const ConstructorBound *cb_bound = std::get_if<ConstructorBound>(&tp_bound.value)) {
 				ResultTypes v_signature;
 				for (const ParameterDeclaration &pd_argument : cb_bound->declaration.parameters) {
@@ -167,9 +169,9 @@ namespace cloth::semantic {
 				if (constructorFor(rt_actual, v_required, rt_actual.parameter ? nullptr : &use) || hasConstructorProof(rt_actual, v_required)) continue;
 			} else if (const auto *equality = std::get_if<EqualityBound>(&tp_bound.value)) {
 				if (satisfiesEqualityBound(rt_actual, equality->operation, sym_origin)) continue;
-			} else if (rt_actual.integer() &&
-			           (rt_actual.parameter ? parameterContract(*rt_actual.parameter).parameter->hasSignedIntegerBound() : !rt_actual.unsignedInteger())) {
-				continue;
+			} else if (const auto *integer = std::get_if<IntegerBound>(&tp_bound.value)) {
+				// An unspecialized primitive implementation covers both signs and cannot promise either bound.
+				if (rt_actual.integer() && (!rt_actual.parameter || rt_actual.integerBound()) && rt_actual.unsignedInteger() == integer->isUnsigned) continue;
 			}
 			const char *requirement = std::holds_alternative<EqualityBound>(tp_bound.value) ? "requires built-in equality or an unambiguous public ==" :
 			                                                                                  "unsatisfied bound";

@@ -21,6 +21,7 @@ namespace cloth {
 
 	struct ClassDeclaration;
 	struct EnumDeclaration;
+	struct IntegerBound;
 	struct InterfaceDeclaration;
 	struct StructDeclaration;
 	struct Symbol;
@@ -65,7 +66,7 @@ namespace cloth {
 		// A symbolic leaf of a nullable or array bound selects its payload from the eventual argument.
 		std::size_t projectedSuffixes = 0;
 		// An override can inherit this bound while retaining its own parameter identity.
-		bool inheritedSignedInteger = false;
+		const IntegerBound *inheritedIntegerBound = nullptr;
 
 		explicit ResolvedType (std::string name = {});
 		explicit ResolvedType (Keyword keyword);
@@ -120,6 +121,7 @@ namespace cloth {
 		[[nodiscard]] std::size_t                    arrayRank () const;
 		[[nodiscard]] bool                           integer () const;
 		[[nodiscard]] std::optional<PrimitiveFamily> primitiveFamily () const;
+		[[nodiscard]] const IntegerBound            *integerBound () const;
 		[[nodiscard]] bool                           unsignedInteger () const;
 		[[nodiscard]] bool                           floating () const;
 		[[nodiscard]] bool                           enumeration () const;

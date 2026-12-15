@@ -201,13 +201,19 @@ namespace cloth::semantic {
 		}
 	}
 
+	bool BodyChecker::receiverMayChange (const ReceiverWrite &write, const StoragePlace &proof) const {
+		if (replacesBorrowedStorage(write.place, proof)) return true;
+		if (!write.place.covers(proof, true)) return false;
+		if (!write.firstIndex || proof.path.size() == write.place.path.size()) return true;
+		// Only the first index below this receiver moves, even when the proof is for a nested field or row.
+		const auto *index = std::get_if<IntegerValue>(&proof.path[write.place.path.size()]);
+		return !index || compareIntegers({ .magnitude = *index }, { .magnitude = *write.firstIndex }) >= 0;
+	}
+
 	bool BodyChecker::writesPlace (const WriteEffects &writes, const StoragePlace &place) const {
-		const auto overlaps = [&] (const StoragePlace &write, bool descendants) {
-			return write.covers(place, descendants) || replacesBorrowedStorage(write, place);
-		};
 		return (writes.sharedFields && sharedPlace(place)) || (writes.writesBorrowedFields && couldBorrowField(place)) ||
-		       std::ranges::any_of(writes.places, [&] (const StoragePlace &write) { return overlaps(write, false); }) ||
-		       std::ranges::any_of(writes.receivers, [&] (const StoragePlace &write) { return overlaps(write, true); }) ||
+		       std::ranges::any_of(writes.places, [&] (const StoragePlace &write) { return write.covers(place) || replacesBorrowedStorage(write, place); }) ||
+		       std::ranges::any_of(writes.receivers, [&] (const ReceiverWrite &write) { return receiverMayChange(write, place); }) ||
 		       std::ranges::any_of(writes.borrows, [&] (const BorrowWrite &write) { return borrowMayChange(write, place); });
 	}
 

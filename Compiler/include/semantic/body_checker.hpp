@@ -78,6 +78,8 @@ namespace cloth::semantic {
 
 		const CapturedOperand *captured      = nullptr;
 		const Expression      *validateAfter = nullptr;
+		const Expression      *writeTarget   = nullptr;
+		[[nodiscard]] bool     selectsDestination (const IndexExpression &index) const;
 		IndexedAccess          indexAccess (const ExpressionInfo &operation, const TokenSpan &span) const;
 		bool writeIndex (const Statement &statement, const ExpressionPtr &target, const ExpressionInfo &array, const Token &op, const ExpressionPtr &rhs,
 		                 const ExpressionPtr &compound);
@@ -173,7 +175,10 @@ namespace cloth::semantic {
 		static void                   intersect (Narrowing &facts, const Narrowing &other);
 		static void                   join (std::optional<Narrowing> &facts, const Narrowing &other);
 		static void                   mergeExits (Exits &target, const Exits &source);
-		void                          invalidate (const StoragePlace &place, bool descendantsOnly = false);
+		void                                       invalidate (const StoragePlace &place);
+		void                                       invalidateReceiver (const ReceiverWrite &write);
+		[[nodiscard]] bool                         receiverMayChange (const ReceiverWrite &write, const StoragePlace &proof) const;
+		[[nodiscard]] std::optional<ReceiverWrite> arrayWrite (const StoragePlace &place, const MemberCallExpression &call, ArrayMutation operation) const;
 		[[nodiscard]] bool            sharedPlace (const StoragePlace &place) const;
 		[[nodiscard]] bool            couldBorrowField (const StoragePlace &place) const;
 		[[nodiscard]] bool            replacesBorrowedStorage (const StoragePlace &write, const StoragePlace &proof) const;
@@ -225,8 +230,9 @@ namespace cloth::semantic {
 		};
 
 		using ReceiverProofs = std::vector<ReceiverProof>;
-		[[nodiscard]] ReceiverProofs receiverProofs (const Expression *receiver) const;
-		void                         requireReceiverProofs (const ReceiverProofs &proofs) const;
+		[[nodiscard]] ReceiverProofs receiverProofs (const Expression *receiver, bool forWrite = false) const;
+		void                         requireReceiverProofs (const ReceiverProofs &proofs,
+		                                                    const char           *message = "Receiver storage must remain present after evaluating the arguments") const;
 		void                         narrowRead (ExpressionInfo &value, const StoragePlace &place) const;
 		TestPaths                    test (const Expression &node);
 		ExpressionInfo               testOperand (const Expression &node);

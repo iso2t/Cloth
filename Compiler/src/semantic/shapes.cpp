@@ -143,6 +143,17 @@ namespace cloth::semantic {
 		return {};
 	}
 
+	std::optional<ReceiverWrite> BodyChecker::arrayWrite (const StoragePlace &place, const MemberCallExpression &call, ArrayMutation operation) const {
+		if (operation == ArrayMutation::Reserve || operation == ArrayMutation::Append) return {};
+		ReceiverWrite write{ .place = place };
+		// Loop collection can visit the call before its argument count has been checked.
+		if ((operation == ArrayMutation::Insert || operation == ArrayMutation::RemoveAt) && !call.suppliedArguments.empty()) {
+			const PlaceSegment position = indexSegment(*call.suppliedArguments.front().expression);
+			if (const auto *index = std::get_if<IntegerValue>(&position)) write.firstIndex = *index;
+		}
+		return write;
+	}
+
 	ExpressionInfo BodyChecker::mutateArray (const MemberCallExpression &call, const ExpressionInfo &receiver, ArrayMutation operation) {
 		const ResolvedType &rt_array   = receiver.types.front();
 		const ResolvedType  rt_element = rt_array.element();
@@ -188,13 +199,13 @@ namespace cloth::semantic {
 			rt_shape.suffixes.back()                  = b_clear ? ArraySuffix{ .extent = 0 } : ArraySuffix{};
 			const std::optional<TypedPlace> opt_place = locate(*call.receiver);
 			if (opt_place) {
-				invalidate(opt_place->place, true);
+				if (const auto write = arrayWrite(opt_place->place, call, operation)) invalidateReceiver(*write);
 				if (opt_place->place.path.empty()) {
 					if (we_capture) we_capture->places.insert({ .root = opt_place->place.root, .path = {}, .fact = PlaceFact::CurrentShape });
 					receiveShape(*opt_place->place.root, rt_array, rt_shape, call.getSpan());
 				}
 			}
-			if (!opt_place || sharedPlace(opt_place->place)) forgetShared(true);
+			if (operation != ArrayMutation::Append && (!opt_place || sharedPlace(opt_place->place))) forgetShared(true);
 		}
 		return ei_result;
 	}

@@ -193,6 +193,12 @@ Narrowing an integer keeps the low bits. Widening a signed integer
 extends its sign, and widening an unsigned integer fills with zeros.
 For example, casting an ``int`` variable holding 255 to ``int<8>`` gives -1.
 
+Converting a wide integer to a float rounds to the destination precision
+on both target widths. For example, ``int<97>::min`` converts exactly to
+``float<64>`` because its magnitude is a power of two. Adding one to that
+integer before the cast gives the same floating-point result. See the
+`wide conversion examples <../../../Tests/Compiler/Driver/wide-float-conversions.co>`_.
+
 A cast such as ``x -> int<8>`` uses the width of the destination. A
 floating-point operand is truncated toward zero before the integer
 range check. Converting ``-128.75`` to ``int<8>`` gives -128.

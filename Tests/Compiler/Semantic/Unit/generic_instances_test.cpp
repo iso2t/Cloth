@@ -298,6 +298,28 @@ fn<int> use(Child child) = child.twice(21);
 )"));
 		}
 
+		TEST (SemanticGenerics, ChecksUnsignedIntegerWidthBounds) {
+			using Code                   = cde::DiagnosticCode;
+			const std::string definition = "fn<T> half<T: unsigned int<_>>(T n) = n >> 1;\n";
+			for (const char *type : { "unsigned int", "unsigned int<12>", "unsigned int<129>", "usize" }) {
+				SCOPED_TRACE(type);
+				EXPECT_NO_THROW(checkSource(definition + "fn<" + type + "> f(" + type + " n) = half(n);"));
+			}
+			for (const char *type : { "bool", "float", "int", "int<12>", "isize", "usize?", "unsigned int[]" }) {
+				SCOPED_TRACE(type);
+				expectError(definition + "fn f(" + type + " n) { half(n); }", Code::UnsatisfiedGenericBound);
+			}
+			expectError("fn f<T: unsigned int<_> & int<_>>() {}", Code::InvalidGenericBound);
+			expectError(definition + "fn<S> wrong<S: int<_>>(S n) = half(n);", Code::UnsatisfiedGenericBound);
+			expectError("fn<T> keep<T: int<_>>(T n) = n; fn<U> wrong<U: unsigned int<_>>(U n) = keep(n);", Code::UnsatisfiedGenericBound);
+			EXPECT_NO_THROW(checkSource(definition + R"(
+fn<U> forward<U: operator == & unsigned int<_>>(U n) = half(n);
+typedef<class> Base(int seed) { pub Base() : (0) {} pub virtual mt<T> shift<T: unsigned int<_>>(T n) = n >> 1; }
+typedef<class> Child : Base { pub override mt<U> shift<U>(U n) = half(n); }
+fn<usize> use(Child child, usize n) = child.shift(forward(n));
+)"));
+		}
+
 		TEST (SemanticGenerics, ReportsConflictingEvidenceAtBothArgumentsAndTheDeclaration) {
 			using Code = cde::DiagnosticCode;
 			try {

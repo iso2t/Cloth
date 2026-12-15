@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+const usize SLOT = 1;
+
+fn<int> grow(int?[] values) {
+    if (values[SLOT] == null) return 1;
+    usize n = 0;
+    while (n < 10) {
+        values.append(null);
+        values.insert(SLOT + 1, values[1] + 1);
+        if (values.removeAt(2) != 42) return 2;
+        n++;
+    }
+    return values[1] + 1;
+}
+
+typedef<struct> Table { pub int[]?[] rows; }
+
+fn<int> edit(Table table) {
+    if (table.rows[0] == null) return 3;
+    int add = {
+        table.rows.insert(1, null);
+        table.rows.removeAt(1);
+        return 2;
+    };
+    table.rows.append(null);
+    table.rows[0][0] += add;
+    return table.rows[0][0];
+}
+
+pub fn<int> main() {
+    if (grow([null, 41]) != 42) return 4;
+    if (edit({[[40]]}) != 42) return 5;
+
+    int[1]? items = [42];
+    int clear = { items = null; return 0; };
+    if (items == null) return 6;
+    return items[clear];
+}

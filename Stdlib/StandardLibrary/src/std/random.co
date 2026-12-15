@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+namespace std {
+
+    pub fn<T> nextInt<T: int<_>>(T base) {
+        T x = base;
+        x = x ^ (x << 13);
+        x = x ^ (x >> 7);
+        x = x ^ (x << 17);
+        return x;
+    }
+}

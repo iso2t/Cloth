@@ -81,6 +81,36 @@ namespace backend::detail {
 			return LLVMGetIntrinsicDeclaration(module, LLVMLookupIntrinsicID(name.data(), name.size()), types, count);
 		}
 
+		// On 32-bit targets LLVM can request unavailable i128 conversion helpers for widths 65 through 128.
+		LLVMValueRef wideIntegerToFloat (LLVMModuleRef module, LLVMBuilderRef builder, LLVMValueRef value, bool isUnsigned, LLVMTypeRef target) {
+			const auto context   = LLVMGetModuleContext(module);
+			auto       wide      = LLVMTypeOf(value);
+			const auto zero      = LLVMConstNull(wide);
+			const auto negative  = isUnsigned ? nullptr : LLVMBuildICmp(builder, LLVMIntSLT, value, zero, "");
+			const auto magnitude = negative ? LLVMBuildSelect(builder, negative, LLVMBuildNeg(builder, value, ""), value, "") : value;
+
+			// Retain 63 significant bits so a signed i64 conversion has room for the magnitude.
+			// The low bit records any discarded ones, distinguishing an exact midpoint from a value above it.
+			const auto   ctlz    = intrinsic(module, "llvm.ctlz", &wide, 1);
+			LLVMValueRef args[]  = { magnitude, LLVMConstNull(LLVMInt1TypeInContext(context)) };
+			const auto   leading = LLVMBuildCall2(builder, LLVMGlobalGetValueType(ctlz), ctlz, args, 2, "");
+			const auto   excess  = integerConstant(wide, LLVMGetIntTypeWidth(wide) - 63);
+			const auto   shift =
+			    LLVMBuildSelect(builder, LLVMBuildICmp(builder, LLVMIntULT, leading, excess, ""), LLVMBuildSub(builder, excess, leading, ""), zero, "");
+			const auto high      = LLVMBuildLShr(builder, magnitude, shift, "");
+			const auto discarded = LLVMBuildICmp(builder, LLVMIntNE, LLVMBuildShl(builder, high, shift, ""), magnitude, "");
+			const auto i64       = LLVMInt64TypeInContext(context);
+			const auto rounded   = LLVMBuildOr(builder, LLVMBuildTrunc(builder, high, i64, ""), LLVMBuildZExt(builder, discarded, i64, ""), "");
+
+			// Scaling by an exact power of two restores the exponent without rounding the significand again.
+			const bool single   = LLVMGetTypeKind(target) == LLVMFloatTypeKind;
+			const auto bits     = LLVMIntTypeInContext(context, single ? 32 : 64);
+			const auto exponent = LLVMBuildAdd(builder, LLVMBuildTrunc(builder, shift, bits, ""), integerConstant(bits, single ? 127 : 1023), "");
+			const auto scale    = LLVMBuildBitCast(builder, LLVMBuildShl(builder, exponent, integerConstant(bits, single ? 23 : 52), ""), target, "");
+			const auto result   = LLVMBuildFMul(builder, LLVMBuildSIToFP(builder, rounded, target, ""), scale, "");
+			return negative ? LLVMBuildSelect(builder, negative, LLVMBuildFNeg(builder, result, ""), result, "") : result;
+		}
+
 		bool usesX87 (LLVMModuleRef module) {
 			const std::string_view triple = LLVMGetTarget(module);
 			const auto             arch   = triple.substr(0, triple.find('-'));
@@ -495,9 +525,10 @@ namespace backend::detail {
 		const LLVMValueRef      ir_lower = LLVMBuildFCmp(ir_builder, p_lower, ir_wide, LLVMConstReal(ty_double, d_lower), "");
 		const LLVMValueRef      ir_upper = LLVMBuildFCmp(ir_builder, LLVMRealOLT, ir_wide, LLVMConstReal(ty_double, d_upper), "");
 		failIf(LLVMBuildNot(ir_builder, LLVMBuildAnd(ir_builder, ir_lower, ir_upper, ""), ""), declareInvalidFloatToInteger);
-		if (u_width <= 128) return isUnsigned ? LLVMBuildFPToUI(ir_builder, value, target, "") : LLVMBuildFPToSI(ir_builder, value, target, "");
+		if (u_width <= 2 * tl_layout.sizeBits)
+			return isUnsigned ? LLVMBuildFPToUI(ir_builder, value, target, "") : LLVMBuildFPToSI(ir_builder, value, target, "");
 
-		// AArch64 has no conversion libcall above i128. Keep the sign and all 53 significand bits
+		// Beyond the target's conversion helpers, keep the sign and all 53 significand bits
 		// in a binary64 value small enough for fptosi i64, then restore the excess exponent by shifting.
 		const LLVMTypeRef  ty_i64          = LLVMInt64TypeInContext(ctx_context);
 		const LLVMValueRef ir_bits         = LLVMBuildBitCast(ir_builder, ir_wide, ty_i64, "");
@@ -526,11 +557,15 @@ namespace backend::detail {
 		}
 		if (destination.floating()) {
 			const LLVMTypeRef  ty_compute = destination.width == 16 ? LLVMFloatTypeInContext(LLVMGetModuleContext(mod_module)) : ty_target;
-			LLVMValueRef       ir_float   = source.unsignedInteger() ? LLVMBuildUIToFP(ir_builder, value, ty_compute, "") :
-			                                                           LLVMBuildSIToFP(ir_builder, value, ty_compute, "");
+			const unsigned     width      = LLVMGetIntTypeWidth(LLVMTypeOf(value));
+			LLVMValueRef       ir_float;
+			if (tl_layout.sizeBits == 32 && width > 64 && width <= 128)
+				ir_float = wideIntegerToFloat(mod_module, ir_builder, value, source.unsignedInteger(), ty_compute);
+			else
+				ir_float = source.unsignedInteger() ? LLVMBuildUIToFP(ir_builder, value, ty_compute, "") : LLVMBuildSIToFP(ir_builder, value, ty_compute, "");
 			// x87 integer loads can retain bits that the declared float cannot represent.
 			const unsigned precision = destination.width == 64 ? 53 : 24;
-			if (LLVMGetIntTypeWidth(LLVMTypeOf(value)) > precision + !source.unsignedInteger()) ir_float = roundFloat(ir_float);
+			if (width > precision + !source.unsignedInteger()) ir_float = roundFloat(ir_float);
 			return destination.width == 16 ? convertHalf(ir_float) : ir_float;
 		}
 		return LLVMBuildIntCast2(ir_builder, value, ty_target, source.integer() && !source.unsignedInteger(), "");

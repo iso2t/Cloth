@@ -253,13 +253,16 @@ namespace cloth::semantic {
 		return tp_receiver;
 	}
 
-	BodyChecker::ReceiverProofs BodyChecker::receiverProofs (const Expression *receiver) const {
+	BodyChecker::ReceiverProofs BodyChecker::receiverProofs (const Expression *receiver, bool forWrite) const {
 		ReceiverProofs v_proofs;
-		// Value receivers borrow storage. Remember each nullable projection needed to find it again after the arguments run.
+		if (fs_flow.narrowed.empty()) return v_proofs;
+		// Value receivers borrow storage. Remember the nullable projections needed to reach it again.
 		while (receiver) {
 			const auto *guard = dynamic_cast<const GuardedReceiver *>(receiver);
 			if (guard) receiver = guard->source.get();
 			auto tp_part = locate(*receiver, guard != nullptr);
+			// Once a field assignment captures an object handle it no longer needs the original binding.
+			if (forWrite && tp_part && readType(tp_part->place, tp_part->type).objectReference()) break;
 			if (guard && tp_part && !tp_part->place.stable()) tp_part->place.fact = PlaceFact::GuardedPresence;
 			if (tp_part && tp_part->type.nullable() && fs_flow.narrowed.contains(tp_part->place))
 				v_proofs.push_back({ .place = tp_part->place, .span = receiver->getSpan() });
@@ -273,10 +276,9 @@ namespace cloth::semantic {
 		return v_proofs;
 	}
 
-	void BodyChecker::requireReceiverProofs (const ReceiverProofs &proofs) const {
+	void BodyChecker::requireReceiverProofs (const ReceiverProofs &proofs, const char *message) const {
 		for (const ReceiverProof &rp_proof : std::views::reverse(proofs))
-			if (!fs_flow.narrowed.contains(rp_proof.place))
-				fail(Code::NullablePayloadAccess, rp_proof.span, "Receiver storage must remain present after evaluating the arguments");
+			if (!fs_flow.narrowed.contains(rp_proof.place)) fail(Code::NullablePayloadAccess, rp_proof.span, message);
 	}
 
 	void BodyChecker::setPresence (const StoragePlace &place, const ResolvedType &declared, const std::optional<ResolvedType> &value) {
@@ -354,19 +356,26 @@ namespace cloth::semantic {
 		});
 	}
 
-	void BodyChecker::invalidate (const StoragePlace &place, bool descendantsOnly) {
-		if (we_capture) (descendantsOnly ? we_capture->receivers : we_capture->places).insert(place);
+	void BodyChecker::invalidate (const StoragePlace &place) {
+		if (we_capture) we_capture->places.insert(place);
 		if (place.fact != PlaceFact::Presence) {
 			fs_flow.narrowed.erase(place);
 			return;
 		}
-		const bool b_sharedWrite = !descendantsOnly && sharedPlace(place);
+		const bool b_sharedWrite = sharedPlace(place);
 		std::erase_if(fs_flow.narrowed, [&] (const Narrowing::value_type &entry) {
 			const StoragePlace &sp_proof = entry.first;
 			if (sp_proof.fact == PlaceFact::RetainedShape) return false;
-			if (place.covers(sp_proof, descendantsOnly)) return true;
+			if (place.covers(sp_proof)) return true;
 			if (replacesBorrowedStorage(place, sp_proof)) return true;
 			return b_sharedWrite && sharedPlace(sp_proof);
+		});
+	}
+
+	void BodyChecker::invalidateReceiver (const ReceiverWrite &write) {
+		if (we_capture) we_capture->receivers.insert(write);
+		std::erase_if(fs_flow.narrowed, [&] (const Narrowing::value_type &entry) {
+			return entry.first.fact != PlaceFact::RetainedShape && receiverMayChange(write, entry.first);
 		});
 	}
 
@@ -391,7 +400,7 @@ namespace cloth::semantic {
 					break;
 			}
 		}
-		if (const std::optional<TypedPlace> tp_receiver = locate(receiver)) invalidate(tp_receiver->place, true);
+		if (const std::optional<TypedPlace> tp_receiver = locate(receiver)) invalidateReceiver({ .place = tp_receiver->place });
 	}
 
 	void BodyChecker::invalidateShared (bool writesBorrowedFields) {
@@ -418,7 +427,7 @@ namespace cloth::semantic {
 	void BodyChecker::applyWrites (const Binding &binding) {
 		if (!binding.effects) return;
 		for (const StoragePlace &sp_place : binding.effects->places) invalidate(sp_place);
-		for (const StoragePlace &sp_receiver : binding.effects->receivers) invalidate(sp_receiver, true);
+		for (const ReceiverWrite &write : binding.effects->receivers) invalidateReceiver(write);
 		invalidateBorrows(*binding.effects);
 		if (we_capture) {
 			we_capture->sharedFields |= binding.effects->sharedFields;

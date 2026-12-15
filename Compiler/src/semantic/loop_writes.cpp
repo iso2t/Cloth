@@ -103,9 +103,11 @@ namespace cloth::semantic {
 				const ResolvedType rt_type = tp_receiver->type.nullable() ? tp_receiver->type.element() : tp_receiver->type;
 				if (rt_type.array()) {
 					const std::optional<ArrayMutation> am_operation = arrayMutationNamed(mc_call->name.getNameKey());
-					if (!mc_call->typeArguments && am_operation && *am_operation != ArrayMutation::Reserve) writes.receivers.insert(tp_receiver->place);
+					if (!mc_call->typeArguments && am_operation) {
+						if (const auto write = arrayWrite(tp_receiver->place, *mc_call, *am_operation)) writes.receivers.insert(*write);
+					}
 				} else if (asStruct(rt_type.declaration) && !analyzer.members(rt_type, mc_call->name.getNameKey(), SymbolKind::Method).empty())
-					writes.receivers.insert(tp_receiver->place);
+					writes.receivers.insert({ .place = tp_receiver->place });
 			}
 		}
 		visitOperands(
@@ -118,7 +120,7 @@ namespace cloth::semantic {
 			} else if (!local(call->name.getNameKey())) {
 				candidates = callCandidates(*call);
 				if (asStruct(owner) && !candidates.empty() && candidates.front().symbol->kind == SymbolKind::Method)
-					writes.receivers.insert({ .root = &context.name });
+					writes.receivers.insert({ .place = { .root = &context.name } });
 			}
 			if (!candidates.empty() &&
 			    std::ranges::all_of(candidates, [&] (const Candidate &c) { return exitsProcess(analyzer.declarations.at(c.symbol).intrinsic); }))

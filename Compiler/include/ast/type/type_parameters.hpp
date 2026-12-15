@@ -23,8 +23,9 @@ namespace cloth {
 		}
 	};
 
-	struct SignedIntegerBound {
+	struct IntegerBound {
 		TokenSpan span;
+		bool      isUnsigned;
 
 		[[nodiscard]] TokenSpan getSpan () const {
 			return span;
@@ -41,7 +42,7 @@ namespace cloth {
 	};
 
 	struct TypeParameterBound {
-		std::variant<ConstructorBound, TypeReference, SignedIntegerBound, EqualityBound> value;
+		std::variant<ConstructorBound, TypeReference, IntegerBound, EqualityBound> value;
 
 		[[nodiscard]] TokenSpan getSpan () const {
 			return std::visit([]<typename Bound>(const Bound &bound) -> TokenSpan { return bound.getSpan(); }, value);
@@ -85,10 +86,10 @@ namespace cloth {
 		std::optional<TypeReference>    defaultType   = std::nullopt;
 		std::optional<PrimitiveFamily>  primitiveSelf = {};
 
-		[[nodiscard]] bool hasSignedIntegerBound () const {
+		[[nodiscard]] const IntegerBound *integerBound () const {
 			for (const TypeParameterBound &bound : bounds)
-				if (std::holds_alternative<SignedIntegerBound>(bound.value)) return true;
-			return false;
+				if (const auto *integer = std::get_if<IntegerBound>(&bound.value)) return integer;
+			return nullptr;
 		}
 
 		[[nodiscard]] TokenSpan getSpan () const {

@@ -93,6 +93,22 @@ namespace cloth::semantic {
 		return b_continues ? ExpressionInfo{ .types = { *hint } } : ExpressionInfo::never();
 	}
 
+	bool BodyChecker::selectsDestination (const IndexExpression &index) const {
+		// In a[b[i]] only the outer subscript selects storage. In a[i][j] both do.
+		const Expression *part = writeTarget;
+		while (part) {
+			if (part == &index) return true;
+			if (const auto *parent = dynamic_cast<const IndexExpression *>(part))
+				part = parent->array.get();
+			else if (const auto *field = dynamic_cast<const FieldAccessExpression *>(part)) {
+				part = field->receiver.get();
+				if (const auto receiver = locate(*part); receiver && readType(receiver->place, receiver->type).objectReference()) return false;
+			} else
+				break;
+		}
+		return false;
+	}
+
 	ExpressionInfo BodyChecker::indexExpression (const IndexExpression &subscript) {
 		const ExpressionInfo ei_array = scalarInfo(*subscript.array);
 		if (ei_array.types.size() != 1) {
@@ -116,11 +132,14 @@ namespace cloth::semantic {
 			ei_element.fallsThrough &= ei_array.fallsThrough;
 			return ei_element;
 		}
+		// Check each coordinate before a later index or the RHS can change the receiver again.
+		const ReceiverProofs              proofs = selectsDestination(subscript) ? receiverProofs(subscript.array.get(), true) : ReceiverProofs{};
 		std::optional<BodyChecker>        opt_unreachable;
 		const std::optional<ResolvedType> opt_index = onPath(ei_array.fallsThrough, opt_unreachable).scalar(*subscript.index);
 		if ((opt_index && !opt_index->integer()) || !array.array()) {
 			fail(Code::InvalidIndex, subscript.getSpan(), "Indexing requires an array and an integer index");
 		}
+		if (ei_array.fallsThrough && opt_index) requireReceiverProofs(proofs, "Receiver storage must remain present while evaluating the assignment index");
 		ExpressionInfo ei_element = { .types = { array.element() }, .receiverFieldPath = ei_array.receiverFieldPath, .finalField = ei_array.finalField };
 		const bool     fixedLocal = ei_array.storage && ei_array.storage->backingLocal && ei_array.storage->type.borrowableFixedArray();
 		if (ei_array.storage && (fixedLocal || array.borrowableGrowableArray())) {

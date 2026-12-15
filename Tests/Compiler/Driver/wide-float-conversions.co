@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%s" --emit assembly -o "%t.32.s" %}
+// RUN: %if target-32 %{ %filecheck "%s" --check-prefix=ASM32 --input-file "%t.32.s" %}
+// RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// DEFINE: %{invalid} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid float-to-integer cast (NaN or out of range)" 1 "%t.exe"
+// RUN: %{invalid} signed
+// RUN: %{invalid} unsigned
+
+// The 32-bit toolchain has no i128 runtime conversions in either direction.
+// ASM32-NOT: {{__(float(un)?ti[sd]f|fix(uns)?[sd]fti)}}
+
+const int<97> BASE = 1 << 80;
+const int<97> HALF = 1 << 27;
+const float<64> LOWER = BASE -> float<64>;
+const float<64> UPPER = (BASE + 2 * HALF) -> float<64>;
+const float<64> MINIMUM = int<97>::min -> float<64>;
+const unsigned int<128> HIGH = 1 << 127;
+const unsigned int<128> STEP = 1 << 103;
+
+fn<float<64>> asDouble(int<97> n) = n -> float<64>;
+fn<float> asFloat(unsigned int<128> n) = n -> float;
+fn<float<16>> asHalf(int<65> n) = n -> float<16>;
+fn<int<65>> asSigned(float<64> n) = n -> int<65>;
+fn<unsigned int<128>> asUnsigned(float n) = n -> unsigned int<128>;
+fn<int<97>?> fromHalf(float<16>? n) = n -> int<97>?;
+fn<bool> mixed(int<97> n, float<64> expected) = n == expected && n - expected == 0.0;
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0) {
+        if (args[0] == "signed") return asSigned(18446744073709551616.0) -> int;
+        return asUnsigned(-1.0) -> int;
+    }
+
+    // A single low bit distinguishes a midpoint from its neighbors.
+    if (asDouble(BASE + HALF) != LOWER || asDouble(BASE + HALF + 1) != UPPER) return 1;
+    if (asDouble(-BASE - HALF - 1) != -UPPER || asDouble(BASE + 3 * HALF - 1) != UPPER) return 2;
+    if (!mixed(BASE + HALF + 1, UPPER) || asDouble(0) != 0.0) return 3;
+
+    if (asFloat(HIGH + STEP) != (HIGH -> float) || asFloat(HIGH + STEP + 1) != ((HIGH + 2 * STEP) -> float)) return 4;
+    if (!(asFloat(unsigned int<128>::max) > float::max) || asHalf(-42) != -42.0) return 5;
+    if (asSigned(-18446744073709551616.0) != int<65>::min || asSigned(-42.75) != -42) return 6;
+    if (asUnsigned(asFloat(HIGH)) != HIGH || asUnsigned(-0.75) != 0) return 7;
+    if (fromHalf(null) != null || fromHalf(42.75) != 42) return 8;
+    if (asDouble(int<97>::min) != MINIMUM || asDouble(int<97>::min + 1) != MINIMUM) return 9;
+    return 42;
+}

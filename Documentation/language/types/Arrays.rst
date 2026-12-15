@@ -287,9 +287,15 @@ See the `growable nullable row example
 <../../../Tests/Compiler/Driver/Inputs/growable-nullable-rows.co>`_.
 
 After ``if (rows[1] != null)``, the branch can read ``rows[1][0]``
-directly. A named integer constant can identify the same slot. Check it
-again after a write that may replace the row or a change to the array's
-length. For a runtime index, bind ``int[2]? row := rows[i]`` and test
+directly. A named integer constant can identify the same slot. For a
+local array, ``append`` and ``reserve`` preserve the check. Inserting or
+removing a row at a known index greater than 1 also leaves this slot
+in place. Check it again if the operation can replace or shift the row,
+including when the position is unknown. The same rule applies to nullable
+cells. See the `array slot example
+<../../../Tests/Compiler/Driver/array-slot-presence.co>`_.
+
+For a runtime index, bind ``int[2]? row := rows[i]`` and test
 ``row != null`` before indexing it. To visit each row, write
 ``for (int[2]? row <- rows)``.
 The loop also visits absent rows. A present row of length zero passes
@@ -435,7 +441,10 @@ or an index at or beyond ``values::size`` reports
 no valid index.
 
 An indexed assignment to a mutable array local evaluates the index once and
-checks its bounds before evaluating the right-hand side. A compound
+checks its bounds before evaluating the right-hand side. If computing
+an index can clear a nullable array or row needed to reach the destination,
+the compiler rejects the write. Compute the index first and check that
+the array or row is still present before assigning. A compound
 assignment also reads the old element before evaluating the right-hand
 side, then writes the result to the same slot. Numeric elements support
 ``+=``, ``-=``, ``*=``, ``/=``, ``%=``, and standalone ``++`` and ``--``.

@@ -365,6 +365,39 @@ typedef<struct> Bag { pub Cell[] cells;
 			            Code::NullablePayloadAccess);
 		}
 
+		TEST (SemanticFlow, KeepsChecksForArraySlotsBeforeAShift) {
+			const std::string start = "const usize SLOT = 1; fn<int> f(int?[] a, usize i) { if (a[SLOT] == null) return 0; ";
+			const std::string read  = " return a[1] + 1; }";
+			for (const char *write :
+			     { "a.append(null);", "a.insert(2, null);", "a.removeAt(SLOT + 1);", "while (i > 0) { a.append(null); a.removeAt(2); i--; }",
+			       "int change = { a.insert(2, null); return 0; }; int n = change;" })
+				EXPECT_NO_THROW(checkSource(start + write + read)) << write;
+			for (const char *write :
+			     { "a.insert(SLOT, null);", "a.removeAt(1);", "a.insert(i, null);", "a.removeAt(i);", "while (i > 0) { a.removeAt(0); i--; }",
+			       "a.append(if (true) { a[1] = null; 0; } else 1);", "int change = { a.insert(1, null); return 0; }; int n = change;" })
+				expectError(start + write + read, Code::NullablePayloadAccess);
+			expectError("typedef<class> Box(pub def<int?[]> a); fn<int> f(Box x, Box y) { if (x.a[1] == null) return 0; y.a.removeAt(0); return x.a[1] + 1; }",
+			            Code::NullablePayloadAccess);
+		}
+
+		TEST (SemanticFlow, RequiresPresentStorageWhileSelectingAnIndexedWrite) {
+			for (const char *type : { "int[]?", "int[1]?" }) {
+				const std::string start = "fn f(" + std::string(type) + " a) { int clear = { a = null; return 0; }; if (a != null) ";
+				for (const char *write : { "a[clear] = 2;", "a[clear] += 2;", "a[clear]++;" }) expectError(start + write + " }", Code::NullablePayloadAccess);
+				EXPECT_NO_THROW(checkSource(start + "{ int n = a[clear]; } }"));
+			}
+			expectError("fn f(int[][]? a) { int i = { a = null; return 0; }; if (a != null) a[i][0] = 1; }", Code::NullablePayloadAccess);
+			expectError("fn f(int[][]? a) { if (a != null) a[if (true) { a = null; 0; } else 0][if (true) { a = [[1]]; 0; } else 0]++; }",
+			            Code::NullablePayloadAccess);
+			expectError("fn f(int[]?[] a) { int i = { a[0] = null; return 0; }; if (a[0] != null) a[0][i]++; }", Code::NullablePayloadAccess);
+			expectError("typedef<struct> S { pub int n; } fn f(S[1]? a) { int i = { a = null; return 0; }; if (a != null) a[i].n++; }",
+			            Code::NullablePayloadAccess);
+			EXPECT_NO_THROW(checkSource("fn f(int[]?[] a) { int i = { a[1] = null; return 0; }; if (a[0] != null) a[0][i]++; }"));
+			EXPECT_NO_THROW(checkSource("fn f(int[] a, int[]? b) { int i = { b = null; return 0; }; if (b != null) a[b[i]]++; }"));
+			EXPECT_NO_THROW(checkSource("typedef<class> Box(pub def<int[]> a); fn f(Box? b) { int i = { b = null; return 0; }; if (b != null) b.a[i]++; }"));
+			EXPECT_NO_THROW(checkSource("fn f(int[]? a) { if (a != null) a[0] += (if (true) { a = [1]; 2; } else 0); }"));
+		}
+
 		TEST (SemanticFlow, CarriesPresenceThroughGuardsAndExitingFallbacks) {
 			const std::string s_reader = "typedef<class> Reader (pub def<int> n) { pub mt<int> take(int x) = x; }\n";
 			EXPECT_NO_THROW(checkSource(s_reader + "fn<int?> f(Reader? r) = r?.take(r.n);"));

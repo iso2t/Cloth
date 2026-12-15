@@ -316,16 +316,19 @@ namespace cloth::semantic {
 		// The store checker reuses the captured receiver while checking both the target and the write.
 		std::optional<CapturedOperand> opt_array;
 		BodyChecker                    bc_store = *this;
+		bc_store.writeTarget                    = target.get();
 		if (const auto *index = dynamic_cast<const IndexExpression *>(target.get())) {
-			const ExpressionInfo ei_array = scalarInfo(*index->array);
-			if (ei_array.fallsThrough && !ei_array.types.front().array() && ei_array.types.front().declaration)
+			const ExpressionInfo ei_array = bc_store.scalarInfo(*index->array);
+			if (ei_array.fallsThrough && !ei_array.types.front().array() && ei_array.types.front().declaration) {
+				fs_flow = std::move(bc_store.fs_flow);
 				return writeIndex(statement, target, ei_array, op, rhs, compound);
+			}
 			opt_array.emplace(CapturedOperand{ .node = index->array.get(), .value = ei_array, .previous = captured });
 			bc_store.captured = &*opt_array;
-			bc_store.fs_flow  = fs_flow;
 		}
 		const bool            indirect  = dynamic_cast<const IndirectWriteStatement *>(&statement);
 		const ExpressionInfo  ei_target = bc_store.scalarInfo(*target, nullptr, {}, indirect);
+		bc_store.writeTarget            = nullptr;
 		const CapturedOperand co_target{ .node = target.get(), .value = ei_target, .previous = bc_store.captured };
 		bc_store.captured      = &co_target;
 		const bool b_continues = bc_store.writeStorage(statement, target, ei_target, op, rhs, compound);

@@ -141,7 +141,7 @@ namespace cloth::semantic {
 		    (!expected || *expected == ei_call.types))
 			ei_call.heapResult = ei_call.instance ? &ei_call.instance->signature : &signature;
 		if (!consoleOnly && analyzer.consoleOverload(*ei_call.symbol)) checkConsole();
-		if (ei_call.fallsThrough && ei_call.symbol->kind == SymbolKind::Method && asStruct(owner)) invalidate({ .root = &context.name }, true);
+		if (ei_call.fallsThrough && ei_call.symbol->kind == SymbolKind::Method && asStruct(owner)) invalidateReceiver({ .place = { .root = &context.name } });
 		return ei_call;
 	}
 

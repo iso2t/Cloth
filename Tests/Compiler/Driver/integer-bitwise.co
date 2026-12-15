@@ -19,6 +19,7 @@ fn<unsigned int<12>> toggle(unsigned int<12> flags, usize bit) {
 }
 fn<int<8>> half(int<8> n) = n >> 1;
 fn<T> signedRight<T: int<_>>(T n, int bit) = n >> bit;
+fn<T> unsignedRight<T: unsigned int<_>>(T n, int bit) = n >> bit;
 fn<unsigned int<97>> wide(unsigned int<97> n, unsigned int<2> shortCount, usize bit) = (n << bit | 7) >> shortCount;
 
 typedef<struct> Count {
@@ -50,6 +51,8 @@ pub fn<int> main(string[] args) {
     if (toggle(0x800, 3) != 0x808 || half(-3) != -2 || projected(0x800, count) != 0x400 || projectedLiteral(count) != 0x400) return 1;
     if (wide(1, 2, 96) != (1 << 94 | 1)) return 2;
     if (signedRight<int<1>>(-1, 0) != -1 || signedRight<int<97>>(int<97>::min, 96) != -1) return 3;
+    if (unsignedRight<unsigned int<1>>(1, 0) != 1 || unsignedRight(unsigned int<97>::max, 96) != 1) return 9;
+    if (unsignedRight(usize::max, 1) != (usize::max >> 1)) return 10;
 
     unsigned int<12> bits = 0x801;
     bits <<= 1;

@@ -44,8 +44,16 @@ namespace cloth::semantic {
 		auto         operator<=>(const BorrowWrite &) const = default;
 	};
 
+	struct ReceiverWrite {
+		StoragePlace place;
+		// A known insert/remove position limits the change to the suffix starting there.
+		std::optional<IntegerValue> firstIndex                               = {};
+		auto                        operator<=>(const ReceiverWrite &) const = default;
+	};
+
 	struct WriteEffects {
-		std::set<StoragePlace> places, receivers;
+		std::set<StoragePlace>  places;
+		std::set<ReceiverWrite> receivers;
 		bool                   sharedFields         = false;
 		bool                   writesBorrowedFields = false;
 		std::set<BorrowWrite>  borrows              = {};
