@@ -483,7 +483,7 @@ namespace cloth::semantic {
 		std::set<const TypeParameterDeclaration *> s_active;
 		while (rt_result.parameter && !rt_result.projectedSuffixes) {
 			const ParameterContract pc_contract = parameterContract(*rt_result.parameter);
-			if (pc_contract.parameter != rt_result.parameter) rt_result.inheritedIntegerBound = pc_contract.parameter->integerBound();
+			if (pc_contract.parameter != rt_result.parameter) rt_result.inheritedWidthBound = pc_contract.parameter->widthBound();
 			const TypeReference *tr_shape = nullptr;
 			for (const TypeParameterBound &tp_bound : pc_contract.parameter->bounds) {
 				const TypeReference *tr_bound = std::get_if<TypeReference>(&tp_bound.value);

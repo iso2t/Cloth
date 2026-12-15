@@ -132,10 +132,18 @@ namespace cloth {
 		if (s_spelling.ends_with('f') || s_spelling.ends_with('F')) {
 			s_spelling.remove_suffix(1);
 		}
-		std::string s_text     = normalizedNumber(s_spelling, /*decimal=*/true);
+		std::string       s_text = normalizedNumber(s_spelling, /*decimal=*/true);
+		const std::size_t marker = s_text.find_first_of("eE");
+		const std::size_t end    = marker == std::string::npos ? s_text.size() : marker;
+		if (marker != std::string::npos) {
+			auto exponent = std::string_view(s_text).substr(marker + 1);
+			if (exponent.starts_with('+') || exponent.starts_with('-')) exponent.remove_prefix(1);
+			if (exponent.empty() || exponent.find_first_not_of("0123456789") != std::string_view::npos)
+				throw cde::SyntaxErrors::number(token, /*floating=*/true);
+		}
 		bool        b_hasPoint = false;
 		bool        b_hasDigit = false;
-		for (const char c_character : s_text) {
+		for (const char c_character : std::string_view(s_text).substr(0, end)) {
 			if (c_character >= '0' && c_character <= '9') {
 				b_hasDigit = true;
 			} else if (c_character == '.' && !b_hasPoint) {
@@ -148,9 +156,9 @@ namespace cloth {
 			throw cde::SyntaxErrors::number(token, /*floating=*/true);
 		}
 		if (!b_hasPoint) {
-			s_text += ".0";
-		} else if (s_text.back() == '.') {
-			s_text.push_back('0');
+			s_text.insert(end, ".0");
+		} else if (s_text[end - 1] == '.') {
+			s_text.insert(end, "0");
 		}
 		return s_text;
 	}

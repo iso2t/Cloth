@@ -432,6 +432,35 @@ fn<string> ordinary(float<16> h) = accept(h + 0.5, 2);)");
 			expectError(s_group + "fn f() { take((if(1) { 2; } else { 3; }).abs()); }", Code::NonBooleanCondition);
 		}
 
+		TEST (SemanticValues, DecimalExponentsRoundAtTheDestinationWidth) {
+			const CheckedProgram program = checkSource(R"(
+fn<float<16>> tie() = 100048828125e-11;
+fn<float<16>> above() = 1000488281250000001e-18;
+fn<float<16>> below() = 1000488281249999999E-18;
+fn<float<16>> tiny() = 2.98023223876953125e-8;
+fn<float<16>> smallest() = 2.9802322387695312500000000001e-8;
+fn<float<16>> high() = 6.5519999999999999999999e4;
+fn<float> single() = 16777217e0;
+fn<float<64>> wide() = 16777217e0;
+fn<float<64>> underflow() = -1e-9999999999999999999999;
+)");
+			const auto           value   = [&] (const char *name) { return std::get<double>(returned(program, name).numericConstant); };
+			EXPECT_EQ(value("tie"), 1.);
+			EXPECT_EQ(value("above"), 1.0009765625);
+			EXPECT_EQ(value("below"), 1.);
+			EXPECT_EQ(value("tiny"), 0.);
+			EXPECT_EQ(value("smallest"), 0x1p-24);
+			EXPECT_EQ(value("high"), 65504.);
+			EXPECT_EQ(value("single"), 16777216.);
+			EXPECT_EQ(value("wide"), 16777217.);
+			EXPECT_EQ(value("underflow"), 0.);
+			EXPECT_TRUE(std::signbit(value("underflow")));
+			expectError("fn<float<16>> f() = 6.552e4;", Code::FloatRange);
+			expectError("fn<float> f() = 1e9999999999999999999999;", Code::FloatRange);
+			expectError("fn<float<64>> f() = 0.5e500;", Code::FloatRange);
+			expectError("fn<bool> f(float<16> n) = n == 7e4;", Code::FloatRange);
+		}
+
 		TEST (SemanticValues, FloatingLiteralContextIsIndependentOfIntegerPeers) {
 			const CheckedProgram  cp_program = checkSource(R"(fn<bool> take(float<64> x) = true;
 fn<bool> value(int<8> i) = take((1 + i) + 16777217.0);

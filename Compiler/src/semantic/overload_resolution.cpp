@@ -178,6 +178,22 @@ namespace cloth::semantic {
 			EvidenceSpans   spans;
 			bool            report;
 
+			// A literal fixes the family, but a compatible result context can still choose the width.
+			// Only parameters left open by explicit and typed arguments reach this step.
+			Substitutions deferLiteralWidths (const InferenceSlots &slots) {
+				using Kind = NumericWidthBound::Kind;
+				Substitutions defaults;
+				for (const auto *parameter : slots) {
+					const auto found = arguments.find(parameter);
+					if (found == arguments.end()) continue;
+					const auto *bound = analyzer.widthBound(*parameter);
+					if (!bound || found->second != ResolvedType(bound->kind == Kind::Float ? KFloat : KInteger)) continue;
+					if (bound->kind == Kind::UnsignedInteger) found->second = ResolvedType(std::string(unsignedIntegerSpelling()));
+					defaults.insert(arguments.extract(found));
+				}
+				return defaults;
+			}
+
 			bool collect (const ResolvedType &pattern, ResolvedType actual, const InferenceSlots &slots, const TokenSpan &use,
 			              std::set<std::pair<ResolvedType, ResolvedType>> &seen, bool fromResult = false) {
 				if (!pattern.dependent() || actual.name == toString(KNull) || !seen.emplace(pattern, actual).second) return true;
@@ -366,6 +382,7 @@ namespace cloth::semantic {
 				}
 				if (!arguments.contains(tp_parameter)) s_slots.insert(tp_parameter);
 			}
+			Substitutions literalDefaults;
 			// Evidence within a tier must agree. Later tiers can only fill slots the earlier arguments left open.
 			for (InferenceTier const it_tier : { InferenceTier::Typed, InferenceTier::TypedArray, InferenceTier::Literal }) {
 				if (s_slots.empty()) break;
@@ -376,6 +393,7 @@ namespace cloth::semantic {
 					    !in_match.collect(placed.placement.argumentType(v_patterns, st_index), *type, s_slots, use, s_seen))
 						return false;
 				}
+				if (it_tier == InferenceTier::Literal) literalDefaults = in_match.deferLiteralWidths(s_slots);
 				std::erase_if(s_slots, [&] (const TypeParameterDeclaration *parameter) { return arguments.contains(parameter); });
 			}
 			const ResultTypes &returns = analyzer.declarations.at(&sym_declaration).returns;
@@ -386,9 +404,20 @@ namespace cloth::semantic {
 						return false;
 			}
 			for (const TypeParameterDeclaration &tp_parameter : v_parameters) {
-				if (arguments.contains(&tp_parameter)) continue;
+				const auto literal = literalDefaults.find(&tp_parameter);
+				if (const auto hint = arguments.find(&tp_parameter); hint != arguments.end()) {
+					if (literal == literalDefaults.end()) continue;
+					ResolvedType &type = hint->second;
+					if (type.nullable()) type = type.element();
+					if (type.primitiveFamily() == literal->second.primitiveFamily() && type.unsignedInteger() == literal->second.unsignedInteger()) continue;
+				}
 				const bool inResult = s_slots.contains(&tp_parameter) &&
 				                      std::ranges::any_of(returns, [&] (const ResolvedType &type) { return mentionsParameter(type, tp_parameter); });
+				if (literal != literalDefaults.end()) {
+					resultUsesDefault |= inResult;
+					arguments.insert_or_assign(&tp_parameter, literal->second);
+					continue;
+				}
 				if (tp_parameter.defaultType) {
 					resultUsesDefault |= inResult;
 					arguments.emplace(&tp_parameter, analyzer.substitute(analyzer.type(*tp_parameter.defaultType, sym_declaration), arguments));

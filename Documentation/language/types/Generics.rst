@@ -45,6 +45,13 @@ When the call has no expected result type, write ``parse<int<8>>(text)``.
 A destination type alone cannot infer a class argument for a parameterless
 constructor.
 
+For a parameter bounded by ``int<_>``, ``unsigned int<_>``, or ``float<_>``,
+numeric literals alone leave the width open. A compatible destination
+can choose it. Given ``fn<T> keep<T: unsigned int<_>>(T n) = n;``,
+``unsigned int<12> count = keep(42);`` uses 12 bits, while
+``def count = keep(42);`` uses ``unsigned int``. A signed variable still
+fails the unsigned bound. Literals must fit the chosen width.
+
 Write ``twice<int<8>>(1)`` to choose a type explicitly. Keep the opening
 angle bracket next to the name and the closing one next to the call's
 opening parenthesis. A matching ordinary overload takes precedence over
@@ -116,8 +123,18 @@ keeps the input width.
    fn<T> unsignedRight<T: unsigned int<_>>(T n, int bit) = n >> bit;
 
 In the `bitwise example <../../../Tests/Compiler/Driver/integer-bitwise.co>`_,
-``unsignedRight(unsigned int<97>::max, 96)`` returns 1. Both integer
-bounds allow ``operator ==`` alongside them.
+``unsignedRight(unsigned int<97>::max, 96)`` returns 1.
+
+Use ``T: float<_>`` for ``float<16>``, ``float`` (also written ``float<32>``),
+or ``float<64>``. In the following function, ``0.5`` takes the precision
+of ``T``.
+
+.. code-block:: text
+
+   fn<T> addHalf<T: float<_>>(T n) = n + 0.5;
+
+All three numeric width bounds allow ``operator ==`` alongside them.
+See the `numeric width examples <../../../Tests/Compiler/Driver/generic-numeric-widths.co>`_.
 
 Nullable and array bounds describe the whole type argument. With
 ``T: Number?``, ``int?`` qualifies and ``int`` does not. Inside the body,

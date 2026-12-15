@@ -90,6 +90,7 @@ namespace cloth::semantic {
 	}
 
 	bool BodyChecker::suppliesFloatingContext (const ResolvedType &type) const {
+		if (const auto *bound = type.widthBound()) return bound->kind == NumericWidthBound::Kind::Float;
 		if (type.parameter) return type.parameter->primitiveSelf == PrimitiveFamily::Float;
 		if (!type.declaration) return type.name == toString(KFloat);
 		return type.declaration == analyzer.program.rangeStruct && !type.arguments().empty() && suppliesFloatingContext(type.arguments().front());
@@ -882,11 +883,18 @@ namespace cloth::semantic {
 			    !dynamic_cast<const NullLiteral *>(node.right.get()))
 				return arrayLiteralComparison(node, al_left, al_right);
 		}
-		const bool   compare = isComparison(o_operation);
+		const bool compare = isComparison(o_operation);
+		// A literal on the left needs the right operand's promoted type before either side runs.
+		const bool   literalLeft = (compare || equality) && elementEvidence(*node.left) == ElementEvidence::Literal;
+		const auto   rightPeer   = literalLeft && elementEvidence(*node.right) == ElementEvidence::Typed ? comparisonHint(*node.right, true) : std::nullopt;
 		NumericPeers np_peers;
 		if (takesNumericContext(*node.left) || takesNumericContext(*node.right)) {
 			BodyChecker bc_probe = makeProbe(ef_probeConstants);
 			for (const ExpressionPtr &ep_operand : { node.left, node.right }) {
+				if (rightPeer && ep_operand == node.right && hasEqualityHint(*ep_operand)) {
+					if (rightPeer->integer()) np_peers.integer = rightPeer;
+					continue;
+				}
 				try {
 					bc_probe.numericPeers(*ep_operand, np_peers, floats.contextual);
 				} catch (const cde::ClothDiagnostic &) {
@@ -901,18 +909,24 @@ namespace cloth::semantic {
 			floats.type = *expected;
 		const std::optional<ResolvedType> opt_numeric = np_peers.integer ? np_peers.integer : floats.type;
 		std::optional<ResolvedType>       opt_hint    = opt_numeric;
-		if (equality && numericLiteral(*node.left) && hasEqualityHint(*node.right)) {
-			if (const std::optional<ResolvedType> opt_peer = comparisonHint(*node.right); opt_peer && opt_peer->nullable()) opt_hint = opt_peer;
-		}
+		if (equality && numericLiteral(*node.left) && rightPeer && rightPeer->nullable()) opt_hint = rightPeer;
 		const bool nullTest = (o_operation == OEqual || o_operation == ONotEqual) &&
 		                      (dynamic_cast<const NullLiteral *>(node.left.get()) || dynamic_cast<const NullLiteral *>(node.right.get()));
-		const std::optional<ResolvedType> opt_left = scalar(*node.left, opt_hint ? &*opt_hint : nullptr, floats, nullTest);
+		// Keep integer hints independent of floating precision when the peer mixes both families.
+		const auto operand = [&] (BodyChecker &checker, const Expression &source, const std::optional<ResolvedType> &peer) {
+			const auto *hint = opt_hint ? &*opt_hint : nullptr;
+			if ((compare || equality) && peer && elementEvidence(source) == ElementEvidence::Literal) {
+				const auto type = peer->nullable() ? peer->element() : *peer;
+				if (type.floating()) return checker.scalar(source, hint ? hint : &type, FloatContext{ .contextual = true, .type = type }, nullTest);
+			}
+			return checker.scalar(source, hint, floats, nullTest);
+		};
+		const std::optional<ResolvedType> opt_left = operand(*this, *node.left, rightPeer);
 		std::optional<BodyChecker>        opt_unreachable;
 		opt_hint = opt_numeric;
 		if (equality && opt_left && !analyzer.numeric(*opt_left) && !analyzer.program.rangeEndpoint(*opt_left) && !dynamic_cast<const NullLiteral *>(node.right.get()))
 			opt_hint = hasArrayShape(*opt_left) ? comparisonShape(opt_left->nullable() ? opt_left->element() : *opt_left) : *opt_left;
-		const std::optional<ResolvedType> opt_right =
-		    onPath(opt_left.has_value(), opt_unreachable).scalar(*node.right, opt_hint ? &*opt_hint : nullptr, floats, nullTest);
+		const std::optional<ResolvedType> opt_right = operand(onPath(opt_left.has_value(), opt_unreachable), *node.right, opt_left);
 		if (!opt_left || !opt_right) return ExpressionInfo::never();
 		const ResolvedType &left = *opt_left, &right = *opt_right;
 		if (isEquality(o_operation) || equality) return this->equality(node, left, right);

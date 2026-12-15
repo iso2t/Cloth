@@ -54,8 +54,14 @@ Unicode character for which ``isDigit()`` returns true. For example, ``𝟜𝟚`
 has the value ``42``. Prefixed bases use ASCII digits and hexadecimal letters.
 
 A decimal point followed by digits makes a floating literal, as in ``1.25``.
+An exponent also makes a decimal literal floating point. Write ``e`` or
+``E``, an optional ``+`` or ``-``, and one or more decimal digits.
+For example, ``42e2`` means ``4200.0`` and ``1.25E-3`` means ``0.00125``.
+Underscores can separate exponent digits, as in ``1e1_0``.
+
 A decimal suffix ``f`` or ``F`` selects floating point, and ``i`` or ``I`` marks an
 integer. For example, ``42f`` is floating point and ``42i`` is an integer.
+Only a floating suffix can follow a decimal point or exponent.
 A literal takes its width from its numeric context when it fits. See
 `Primitive and nullable types <../types/Types.rst#numeric-types>`_.
 

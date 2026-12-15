@@ -101,6 +101,18 @@ namespace cloth {
 			}
 		}
 
+		TEST (LexerNumbers, DecimalExponentsPreserveSignAndNormalizeDigits) {
+			Lexer      lexer("1e3 ４.２E+𝟘_𝟙F 5e-324 0x1e3");
+			const auto tokens = lexer.scanTokens();
+			ASSERT_EQ(tokens.size(), 5u);
+			for (std::size_t index = 0; index < 3; ++index) EXPECT_EQ(tokens[index].getType(), TokenType::FloatingPointLiteral);
+			EXPECT_EQ(floatingLiteralText(tokens[0]), "1.0e3");
+			EXPECT_EQ(floatingLiteralText(tokens[1]), "4.2E+01");
+			EXPECT_EQ(floatingLiteralText(tokens[2]), "5.0e-324");
+			EXPECT_EQ(tokens[3].getType(), TokenType::IntegerLiteral);
+			EXPECT_EQ(tokens[3].getLexeme(), "0x1e3");
+		}
+
 		TEST (LexerNumbers, DecimalDigitsMatchRuntimeClassificationAndValues) {
 			int digitsSeen = 0;
 			for (utf8proc_int32_t scalar = 0; scalar <= 0x10FFFF; ++scalar) {
@@ -132,6 +144,14 @@ namespace cloth {
 				{ .source = "/* x\r\ny\rz */\n\r$", .code = DiagnosticCode::UnexpectedCharacter, .span = "5:1-5:2" },
 				{ .source = "\n/* comment\n", .code = DiagnosticCode::UnterminatedComment, .span = "2:1-2:3" },
 				{ .source = "1__2", .code = DiagnosticCode::InvalidSeparator, .span = "1:2-1:3" },
+				{ .source = "1e", .code = DiagnosticCode::InvalidNumericLiteral, .span = "1:1-1:3" },
+				{ .source = "1e-", .code = DiagnosticCode::InvalidNumericLiteral, .span = "1:1-1:4" },
+				{ .source = "1.0E+", .code = DiagnosticCode::InvalidNumericLiteral, .span = "1:1-1:6" },
+				{ .source = "1e2i", .code = DiagnosticCode::InvalidNumericLiteral, .span = "1:1-1:5" },
+				{ .source = "1e2e3", .code = DiagnosticCode::InvalidNumericLiteral, .span = "1:1-1:6" },
+				{ .source = "1e_2", .code = DiagnosticCode::InvalidSeparator, .span = "1:3-1:4" },
+				{ .source = "1E+_2", .code = DiagnosticCode::InvalidSeparator, .span = "1:4-1:5" },
+				{ .source = "1e2_", .code = DiagnosticCode::InvalidSeparator, .span = "1:4-1:5" },
 				{ .source = "\"missing", .code = DiagnosticCode::UnterminatedString, .span = "1:1-1:2" },
 				{ .source = "\"\\", .code = DiagnosticCode::UnterminatedString, .span = "1:1-1:2" },
 				{ .source = R"co(#"{1}tail)co", .code = DiagnosticCode::UnterminatedString, .span = "1:1-1:3" },

@@ -1,12 +1,164 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-namespace std {
+// See Stdlib/README.rst
 
-    pub fn<T> nextInt<T: int<_>>(T base) {
-        T x = base;
-        x = x ^ (x << 13);
-        x = x ^ (x >> 7);
-        x = x ^ (x << 17);
-        return x;
+using std::hash: mix64;
+using std::system: exit;
+
+namespace std {
+    fn<T> requireSample<T: Number>(T? sample) {
+        if (sample != null) return sample;
+        std::exit(1, "Random bounds must form a nonempty, finite interval.");
+        return 0 -> T;
     }
+
+    // Draw the partial high word first, followed by complete 64-bit words.
+    fn<usize, usize> wordLayout(usize bits) = 63 - (bits - 1) % 64, (bits - 1) / 64;
+
+    // Copying a generator copies the position in its SplitMix64 stream.
+    pub typedef<struct> Random {
+        unsigned int<64> current;
+
+        // Fold in every significant word of a wide seed, ignoring sign extension.
+        pub fn<self> seeded<T: int<_>>(T seed) {
+            self result = {seed -> unsigned int<64>};
+            while (seed != ((seed -> int<64>) -> T)) {
+                seed >>= 64 % T::type::width;
+                result.current = result.word() ^ (seed -> unsigned int<64>);
+            }
+            return result;
+        }
+
+        pub fn<self> seededUnsigned<T: unsigned int<_>>(T seed) {
+            self result = {seed -> unsigned int<64>};
+            while (seed != ((seed -> unsigned int<64>) -> T)) {
+                seed >>= 64 % T::type::width;
+                result.current = result.word() ^ (seed -> unsigned int<64>);
+            }
+            return result;
+        }
+
+        mt<unsigned int<64>> word() {
+            current += 0x9e3779b97f4a7c15;
+            // mix64 modifies its argument. Only the increment belongs in the stream state.
+            int<64> bits = current -> int<64>;
+            return std::mix64(bits) -> unsigned int<64>;
+        }
+
+        pub mt<bool> nextBool() = (word() >> 63) == 0;
+
+        pub mt<bool> nextBool<T: float<_>>(T probability) {
+            if (!(0.0 <= probability && probability <= 1.0)) std::exit(1, "Probability must be between 0 and 1.");
+            if (probability == 0.0 || probability == 1.0) return probability == 1.0;
+            return nextFloat<float<64>>() < (probability -> float<64>);
+        }
+
+        pub mt<unsigned int<8>[]> nextBytes(usize count) {
+            unsigned int<8>[] bytes = [];
+            bytes.reserve(count);
+            while (bytes::size < count) {
+                def bits := word();
+                for (usize i <- 0..8) {
+                    bytes.append((bits >> (56 - 8 * i)) -> unsigned int<8>);
+                    if (bytes::size == count) break;
+                }
+            }
+            return bytes;
+        }
+
+        // The wrapped difference is the largest offset as an unsigned bit pattern,
+        // even for min..=max across the entire signed domain. Never add one to it.
+        pub mt<T?> tryNextInt<T: int<_> = int>(T min ?: T::min, T max ?: T::max, bool inclusive ?: true) {
+            if (min > max || (!inclusive && min == max)) return null;
+            T last := if (inclusive) max else max - (1 -> T);
+            if (min == last) return min;
+            usize skip, usize words := wordLayout(T::type::width - (last - min).leadingZeros());
+            T value = min;
+            do {
+                T offset = (word() >> skip) -> T;
+                for (usize i <- 0..words) {
+                    // Keep the shift valid even in unused specializations at widths 1..64.
+                    offset = (offset << (64 % T::type::width)) | (word() -> T);
+                }
+                // Reject excess offsets, including those that wrapped below min.
+                value = min + offset;
+            } while (value < min || value > last);
+            return value;
+        }
+
+        pub mt<T?> tryNextUInt<T: unsigned int<_> = unsigned int>(T min ?: T::min, T max ?: T::max, bool inclusive ?: true) {
+            if (min > max || (!inclusive && min == max)) return null;
+            T last := if (inclusive) max else max - 1;
+            if (min == last) return min;
+            T limit := last - min;
+            usize skip, usize words := wordLayout(T::type::width - limit.leadingZeros());
+            T offset = 0;
+            do {
+                offset = (word() >> skip) -> T;
+                for (usize i <- 0..words) {
+                    offset = (offset << (64 % T::type::width)) | (word() -> T);
+                }
+            } while (offset > limit);
+            return min + offset;
+        }
+
+        pub mt<T?> tryNextFloat<T: float<_> = float>(T min ?: 0.0, T max ?: 1.0, bool inclusive ?: false) {
+            if (!(T::min <= min && min <= max && max <= T::max)) return null;
+            if (min == max) {
+                if (inclusive) return min;
+                return null;
+            }
+            // Use as many random bits as the destination significand can hold.
+            usize precision := if (T::type::width == 16) 11 else if (T::type::width == 32) 24 else 53;
+            unsigned int<64> scale := 1 << precision;
+            float<64> divisor := if (inclusive) (scale - 1) -> float<64> else scale -> float<64>;
+            float<64> low := min -> float<64>;
+            float<64> high := max -> float<64>;
+            T value = min;
+            do {
+                float<64> unit := ((word() >> (64 - precision)) -> float<64>) / divisor;
+                if (unit == 0.0) return min;
+                if (unit == 1.0) return max;
+                // Across zero, high - low could overflow even with finite endpoints.
+                float<64> scaled := if (low < 0.0 && high > 0.0)
+                    low * (1.0 - unit) + high * unit
+                else low + (high - low) * unit;
+                value = scaled -> T;
+                if (inclusive && value >= max) return max;
+                // Retry if the final rounding landed on the excluded upper endpoint.
+            } while (value >= max);
+            return value;
+        }
+
+        pub mt<T> nextInt<T: int<_> = int>(T min ?: T::min, T max ?: T::max, bool inclusive ?: true) =
+            requireSample<T>(tryNextInt<T>(min, max, inclusive));
+
+        pub mt<T> nextUInt<T: unsigned int<_> = unsigned int>(T min ?: T::min, T max ?: T::max, bool inclusive ?: true) =
+            requireSample<T>(tryNextUInt<T>(min, max, inclusive));
+
+        pub mt<T> nextFloat<T: float<_> = float>(T min ?: 0.0, T max ?: 1.0, bool inclusive ?: false) =
+            requireSample<T>(tryNextFloat<T>(min, max, inclusive));
+
+        pub mt<T> nextInt<T: int<_>>(Range<T> bounds) = nextInt<T>(bounds.start, bounds.end, bounds.inclusive);
+        pub mt<T> nextUInt<T: unsigned int<_>>(Range<T> bounds) = nextUInt<T>(bounds.start, bounds.end, bounds.inclusive);
+        pub mt<T> nextFloat<T: float<_>>(Range<T> bounds) = nextFloat<T>(bounds.start, bounds.end, bounds.inclusive);
+
+        pub mt<T?> tryNextInt<T: int<_>>(Range<T> bounds) = tryNextInt<T>(bounds.start, bounds.end, bounds.inclusive);
+        pub mt<T?> tryNextUInt<T: unsigned int<_>>(Range<T> bounds) = tryNextUInt<T>(bounds.start, bounds.end, bounds.inclusive);
+        pub mt<T?> tryNextFloat<T: float<_>>(Range<T> bounds) = tryNextFloat<T>(bounds.start, bounds.end, bounds.inclusive);
+    }
+
+    // One-shot calls restart the stream at base. Keep a Random for repeated draws.
+    pub fn<T> nextInt<T: int<_>>(T base, T min ?: T::min, T max ?: T::max, bool inclusive ?: true) =
+        Random.seeded(base).nextInt<T>(min, max, inclusive);
+
+    pub fn<T> nextUInt<T: unsigned int<_>>(T base, T min ?: T::min, T max ?: T::max, bool inclusive ?: true) =
+        Random.seededUnsigned(base).nextUInt<T>(min, max, inclusive);
+
+    pub fn<T> nextFloat<T: float<_> = float, S: int<_> = int>(S base, T min ?: 0.0, T max ?: 1.0, bool inclusive ?: false) =
+        Random.seeded(base).nextFloat<T>(min, max, inclusive);
+
+    pub fn<T> nextInt<T: int<_>>(T base, Range<T> bounds) = Random.seeded(base).nextInt<T>(bounds);
+    pub fn<T> nextUInt<T: unsigned int<_>>(T base, Range<T> bounds) = Random.seededUnsigned(base).nextUInt<T>(bounds);
+    pub fn<T> nextFloat<T: float<_>, S: int<_> = int>(S base, Range<T> bounds) = Random.seeded(base).nextFloat<T>(bounds);
 }

@@ -174,7 +174,8 @@ namespace cloth {
 
 	std::optional<PrimitiveFamily> ResolvedType::primitiveFamily () const {
 		if (!suffixes.empty()) return {};
-		if (parameter) return integerBound() ? PrimitiveFamily::Integer : parameter->primitiveSelf;
+		if (const auto *bound = widthBound()) return bound->kind == NumericWidthBound::Kind::Float ? PrimitiveFamily::Float : PrimitiveFamily::Integer;
+		if (parameter) return parameter->primitiveSelf;
 		if (declaration) return {};
 		if (name == toString(KString)) return PrimitiveFamily::String;
 		if (name == toString(KCharacter)) return PrimitiveFamily::Char;
@@ -210,14 +211,15 @@ namespace cloth {
 		return ed_enum && ed_enum->fields.empty();
 	}
 
-	const IntegerBound *ResolvedType::integerBound () const {
-		if (!parameter || !suffixes.empty()) return nullptr;
-		return inheritedIntegerBound ? inheritedIntegerBound : parameter->integerBound();
+	const NumericWidthBound *ResolvedType::widthBound () const {
+		if (!parameter) return nullptr;
+		return inheritedWidthBound ? inheritedWidthBound : parameter->widthBound();
 	}
 
 	bool ResolvedType::unsignedInteger () const {
-		if (const auto *bound = integerBound()) return bound->isUnsigned;
-		return suffixes.empty() && (name == semantic::unsignedIntegerSpelling() || name == toString(KUsize));
+		if (!suffixes.empty()) return false;
+		if (const auto *bound = widthBound()) return bound->kind == NumericWidthBound::Kind::UnsignedInteger;
+		return name == semantic::unsignedIntegerSpelling() || name == toString(KUsize);
 	}
 
 	bool ResolvedType::convertsIntegerToBool (const ResolvedType &source) const {

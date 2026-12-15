@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+const float<64> LIMIT = 16777217.0;
+const bool MATCHED = LIMIT == 16777217.0;
+
+fn<bool> same(float<64>? n) = n == 16777217.0 && 16777217.0 == n;
+fn<bool> rounded(float<16>? n) = 1.000488281250000001 != n;
+fn<bool> mixed(float<16> h, float<64> d, bool flag) =
+    16777217.0 == h + d && h + d == 16777217.0 &&
+    d == (if (flag) 16777217.0 else 0.0) && d == 16777216.0 + 1.0;
+
+pub fn<int> main() {
+    float<64> wide = 16777217.0;
+    if (!MATCHED || !same(wide) || same(null) || same(16777216.0)) return 1;
+    if (!mixed(0.0, wide, true) || mixed(0.0, wide, false)) return 2;
+    if (wide == (16777217.0 -> float) || wide > 16777217.0 || 16777217.0 < wide) return 3;
+    float<16> half = 1000488281250000001e-18;
+    if (rounded(half) || !rounded(null) || half != 1.0009765625 || 1.000488281250000001 != half) return 4;
+    float<64> tiny = 5e-324;
+    float<64> huge = 1.7976931348623157e308;
+    if (tiny <= 2e-324 || 1e-310 <= tiny || huge != float<64>::max) return 5;
+    if (４.２E+𝟘_𝟙F != 42.0) return 6;
+    int<64> integer = 2147483648;
+    if (2147483648 != integer + 0.0 || integer + 0.0 != 2147483648) return 7;
+    return 42;
+}

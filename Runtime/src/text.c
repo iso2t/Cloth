@@ -321,6 +321,57 @@ uint8_t clothRtTextInput (ClothText *result, const ClothText *prompt) {
 	return readLine(result);
 }
 
+static size_t decimalDigits (unsigned char *digits, size_t pos, unsigned char *magnitude, size_t used) {
+	// Long division needs room for the remainder and the next input byte.
+#if defined(__SIZEOF_INT128__)
+	typedef __uint128_t Wide;
+	typedef uint64_t    Chunk;
+	const Chunk         base        = UINT64_C(10000000000000000000);
+	const unsigned      chunkDigits = 19;
+#else
+	typedef uint64_t Wide;
+	typedef uint32_t Chunk;
+	const Chunk      base        = UINT32_C(1000000000);
+	const unsigned   chunkDigits = 9;
+#endif
+	while (used > sizeof(Chunk)) {
+		Chunk rem = 0;
+		for (size_t i = used; i; --i) {
+			const Wide current = ((Wide)rem << 8) | magnitude[i - 1];
+			magnitude[i - 1]   = (unsigned char)(current / base);
+			rem                = (Chunk)(current % base);
+		}
+		while (used && !magnitude[used - 1]) --used;
+		// Every chunk below the leading one needs its full width, even a zero chunk.
+		for (unsigned i = 0; i < chunkDigits; ++i) {
+			digits[--pos] = (unsigned char)('0' + rem % 10);
+			rem /= 10;
+		}
+	}
+
+	Chunk top = 0;
+	while (used) top = (top << 8) | magnitude[--used];
+	do {
+		digits[--pos] = (unsigned char)('0' + top % 10);
+		top /= 10;
+	} while (top);
+	return pos;
+}
+
+static size_t radixDigits (unsigned char *digits, size_t pos, unsigned char *magnitude, size_t used, unsigned radix) {
+	do {
+		unsigned rem = 0;
+		for (size_t i = used; i; --i) {
+			const unsigned current = (rem << 8) | magnitude[i - 1];
+			magnitude[i - 1]       = (unsigned char)(current / radix);
+			rem                    = current % radix;
+		}
+		digits[--pos] = (unsigned char)"0123456789abcdefghijklmnopqrstuvwxyz"[rem];
+		while (used && !magnitude[used - 1]) --used;
+	} while (used);
+	return pos;
+}
+
 void clothRtTextInteger (ClothText *out, const unsigned char *bits, const uint32_t width, const uint8_t isSigned, const int32_t radix) {
 	if (radix < 2 || radix > 36) clothRtError("integer radix must be between 2 and 36");
 	const size_t   bytes     = (width + 7u) / 8u;
@@ -335,16 +386,8 @@ void clothRtTextInteger (ClothText *out, const unsigned char *bits, const uint32
 	}
 	if (width % 8) magnitude[bytes - 1] &= (1u << (width % 8)) - 1;
 	size_t used = bytes, pos = (size_t)width + 1;
-	do {
-		unsigned rem = 0;
-		for (size_t i = used; i; --i) {
-			const unsigned current = (rem << 8) | magnitude[i - 1];
-			magnitude[i - 1]       = (unsigned char)(current / (unsigned)radix);
-			rem                    = current % (unsigned)radix;
-		}
-		digits[--pos] = (unsigned char)"0123456789abcdefghijklmnopqrstuvwxyz"[rem];
-		while (used && !magnitude[used - 1]) --used;
-	} while (used);
+	while (used && !magnitude[used - 1]) --used;
+	pos = radix == 10 ? decimalDigits(digits, pos, magnitude, used) : radixDigits(digits, pos, magnitude, used, (unsigned)radix);
 	if (negative) digits[--pos] = '-';
 	*out = copyBytes(digits + pos, (size_t)width + 1 - pos);
 	free(digits);

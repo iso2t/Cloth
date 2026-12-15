@@ -83,7 +83,7 @@ namespace cloth {
 		std::vector<TypeParameterBound> v_bounds;
 		do {
 			p_parser.advance();
-			const int integerOffset = p_parser.atKeyword(KUnsigned) ? 1 : 0;
+			const int typeOffset = p_parser.atKeyword(KUnsigned) ? 1 : 0;
 			if (p_parser.atKeyword(KNew)) {
 				const Token                       t_keyword    = p_parser.advance();
 				std::vector<ParameterDeclaration> v_parameters = p_parser.p_functionParser.parseParameters();
@@ -92,11 +92,14 @@ namespace cloth {
 			} else if (p_parser.atKeyword(KOperator)) {
 				const Token keyword = p_parser.advance();
 				v_bounds.push_back({ EqualityBound{ .keyword = keyword, .operation = p_parser.expect(OEqual) } });
-			} else if (p_parser.atKeyword(KInteger, integerOffset) && at(OLess, integerOffset + 1) && at(OUnderscore, integerOffset + 2)) {
+			} else if ((p_parser.atKeyword(KInteger, typeOffset) || p_parser.atKeyword(KFloat)) && at(OLess, typeOffset + 1) &&
+			           at(OUnderscore, typeOffset + 2)) {
+				using Kind            = NumericWidthBound::Kind;
+				const Kind      kind  = typeOffset ? Kind::UnsignedInteger : p_parser.atKeyword(KFloat) ? Kind::Float : Kind::SignedInteger;
 				const TokenSpan start = p_parser.advance().getSpan();
-				if (integerOffset) p_parser.advance();
+				if (typeOffset) p_parser.advance();
 				p_parser.p_delimitedParser.angles([this] { return p_parser.expect(OUnderscore); });
-				v_bounds.push_back({ IntegerBound{ .span = TokenSpan::spanThrough(start, p_parser.previous().getSpan()), .isUnsigned = integerOffset != 0 } });
+				v_bounds.push_back({ NumericWidthBound{ .span = TokenSpan::spanThrough(start, p_parser.previous().getSpan()), .kind = kind } });
 			} else {
 				v_bounds.push_back({ parse(/*inCast=*/false, /*allowArrays=*/true) });
 			}

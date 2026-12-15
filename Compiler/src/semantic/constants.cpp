@@ -228,13 +228,37 @@ namespace cloth::semantic {
 			return result;
 		}
 
+		// Compare positive decimals by the position of the first significant digit, then by their digits.
+		// This is only needed for out-of-range conversions and exact binary16 midpoint decisions.
+		std::pair<std::int64_t, std::string> decimalMagnitude (std::string_view text) {
+			const auto  marker = text.find_first_of("eE");
+			std::string digits(text.substr(0, marker));
+			const auto  point = digits.find('.');
+			if (point != std::string::npos) digits.erase(point, 1);
+			const auto first = digits.find_first_not_of('0');
+			if (first == std::string::npos) return { 0, {} };
+			const auto   position = static_cast<std::int64_t>(point == std::string::npos ? digits.size() : point) - static_cast<std::int64_t>(first);
+			std::int64_t exponent = 0;
+			if (marker != std::string::npos) {
+				auto power = text.substr(marker + 1);
+				if (power.starts_with('+')) power.remove_prefix(1);
+				const auto parsed = std::from_chars(power.data(), power.data() + power.size(), exponent);
+				// An exponent can exceed the host integer range. Never expand it into a string of zeros.
+				constexpr auto limit = std::numeric_limits<std::int64_t>::max();
+				if (parsed.ec == std::errc::result_out_of_range) return { power.starts_with('-') ? -limit : limit, {} };
+				if (position > 0 && exponent > limit - position) return { limit, {} };
+				if (position < 0 && exponent < -limit - position) return { -limit, {} };
+			}
+			digits.erase(digits.find_last_not_of('0') + 1);
+			digits.erase(0, first);
+			return { position + exponent, std::move(digits) };
+		}
+
 		template <typename T> T parseFloat (std::string_view text) {
 			T value{};
-			if (const std::from_chars_result fc_result = std::from_chars(text.data(), text.data() + text.size(), value, std::chars_format::fixed);
+			if (const std::from_chars_result fc_result = std::from_chars(text.data(), text.data() + text.size(), value, std::chars_format::general);
 			    fc_result.ec == std::errc::result_out_of_range) {
-				const std::size_t st_point   = text.find('.');
-				const bool        b_belowOne = st_point != std::string_view::npos && text.substr(0, st_point).find_first_not_of('0') == std::string_view::npos;
-				return b_belowOne ? 0 : std::numeric_limits<T>::infinity();
+				return decimalMagnitude(text).first <= 0 ? 0 : std::numeric_limits<T>::infinity();
 			}
 			return value;
 		}
@@ -292,12 +316,8 @@ namespace cloth::semantic {
 		if (const double d_step = std::ldexp(1., std::max(-24, std::ilogb(value) - 10)); std::fmod(value / d_step, 1.) == .5) {
 			char             v_decimal[64];
 			const char      *p_end = std::to_chars(v_decimal, v_decimal + sizeof(v_decimal), value, std::chars_format::fixed, 25).ptr;
-			std::string_view s_midpoint(v_decimal, p_end);
-			while (!s_midpoint.empty() && s_midpoint.back() == '0') s_midpoint.remove_suffix(1);
-			while (text.size() > 1 && text.front() == '0' && text[1] != '.') text.remove_prefix(1);
-			while (text.ends_with('0')) text.remove_suffix(1);
-			if (text.starts_with('.') && s_midpoint.starts_with('0')) s_midpoint.remove_prefix(1);
-			if (text != s_midpoint) return roundedFloat(std::nextafter(value, text < s_midpoint ? 0. : std::numeric_limits<double>::infinity()), width);
+			const auto       order = decimalMagnitude(text) <=> decimalMagnitude(std::string_view(v_decimal, p_end));
+			if (order != 0) return roundedFloat(std::nextafter(value, order < 0 ? 0. : std::numeric_limits<double>::infinity()), width);
 		}
 		return roundedFloat(value, width);
 	}

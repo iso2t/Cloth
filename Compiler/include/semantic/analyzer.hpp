@@ -136,6 +136,7 @@ namespace cloth::semantic {
 
 		[[nodiscard]] bool                           numeric (const ResolvedType &type) const;
 		[[nodiscard]] ResolvedType                   boundShape (const ResolvedType &type) const;
+		[[nodiscard]] const NumericWidthBound       *widthBound (const TypeParameterDeclaration &parameter) const;
 		[[nodiscard]] ResultTypes                    typeBounds (const ResolvedType &parameter) const;
 		[[nodiscard]] ResultTypes                    applicationsOf (const ResolvedType &actual, const Symbol &definition) const;
 		[[nodiscard]] bool                           fieldEqualityMayCall (const ResolvedType &type, const Token &operation) const;

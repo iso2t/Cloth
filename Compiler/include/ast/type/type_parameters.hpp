@@ -23,9 +23,16 @@ namespace cloth {
 		}
 	};
 
-	struct IntegerBound {
+	struct NumericWidthBound {
+		enum class Kind { SignedInteger, UnsignedInteger, Float };
+
 		TokenSpan span;
-		bool      isUnsigned;
+		Kind      kind;
+
+		[[nodiscard]] std::string_view spelling () const {
+			if (kind == Kind::Float) return "float<_>";
+			return kind == Kind::UnsignedInteger ? "unsigned int<_>" : "int<_>";
+		}
 
 		[[nodiscard]] TokenSpan getSpan () const {
 			return span;
@@ -42,7 +49,7 @@ namespace cloth {
 	};
 
 	struct TypeParameterBound {
-		std::variant<ConstructorBound, TypeReference, IntegerBound, EqualityBound> value;
+		std::variant<ConstructorBound, TypeReference, NumericWidthBound, EqualityBound> value;
 
 		[[nodiscard]] TokenSpan getSpan () const {
 			return std::visit([]<typename Bound>(const Bound &bound) -> TokenSpan { return bound.getSpan(); }, value);
@@ -86,9 +93,9 @@ namespace cloth {
 		std::optional<TypeReference>    defaultType   = std::nullopt;
 		std::optional<PrimitiveFamily>  primitiveSelf = {};
 
-		[[nodiscard]] const IntegerBound *integerBound () const {
+		[[nodiscard]] const NumericWidthBound *widthBound () const {
 			for (const TypeParameterBound &bound : bounds)
-				if (const auto *integer = std::get_if<IntegerBound>(&bound.value)) return integer;
+				if (const auto *width = std::get_if<NumericWidthBound>(&bound.value)) return width;
 			return nullptr;
 		}
 

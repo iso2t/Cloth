@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+
+using std::random;
+
+pub fn<int> main() {
+    def rng = std::Random.seeded(0);
+    def copy = rng;
+    // A full-width sample concatenates 1,024 consecutive words, high word first.
+    unsigned int<65536> bits := rng.nextUInt();
+    if ((bits >> 65472) != 0xe220a8397b1dcdaf || (bits -> unsigned int<64>) != 0x2cdf2105ab2a3571) return 1;
+    int<65536> value := copy.nextInt();
+    if (((value - int<65536>::min) -> unsigned int<65536>) != bits) return 2;
+
+    // A narrow interval at either extreme should only need a few random bits.
+    def low := rng.nextInt<int<65536>>(max = int<65536>::min + 7);
+    if (low > int<65536>::min + 7) return 3;
+    def high := copy.nextUInt<unsigned int<65536>>(min = unsigned int<65536>::max - 7);
+    if (high < unsigned int<65536>::max - 7) return 4;
+    return 0;
+}

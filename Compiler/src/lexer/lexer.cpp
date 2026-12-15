@@ -504,11 +504,21 @@ namespace cloth {
 			}
 		}
 
+		const bool exponent = i_radix == 10 && (peek() == 'e' || peek() == 'E');
+		if (exponent) {
+			advance();
+			if (peek() == '+' || peek() == '-') advance();
+			if (peek() == '_') invalidNumericSeparator();
+			if (!decimalDigit(s_source.substr(st_current)).length) invalidNumber("Expected a decimal digit in the exponent");
+			consumeNumericDigits(10);
+			b_isFloat = true;
+		}
+
 		if (const char suffix = peek(); i_radix == 10 && (suffix == 'f' || suffix == 'F' || suffix == 'i' || suffix == 'I')) {
 			advance();
 			const bool floatSuffix = suffix == 'f' || suffix == 'F';
 			if (b_isFloat && !floatSuffix) {
-				invalidNumber("An integer suffix cannot follow a decimal point");
+				invalidNumber(exponent ? "An integer suffix cannot follow an exponent" : "An integer suffix cannot follow a decimal point");
 			}
 			b_isFloat = b_isFloat || floatSuffix;
 		}

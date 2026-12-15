@@ -20,5 +20,10 @@ pub fn<int> main(string[] args) {
     if (std::factorial(12) != 479001600) return 4;
     if (std::factorial<int<8>>(5) != 120) return 5;
     if (std::factorial<int<64>>(20) != 2432902008176640000) return 6;
+    if (std::factorial<int<2>>(0) != 1 || std::factorial<int<2>>(1) != 1) return 7;
+    if (std::factorial<int<8>>(9) != -128 || std::factorial<int<8>>(10) != 0) return 8;
+    if (std::factorial<int<8>>(16) != 0) return 9;
+    // The low bits alone would give 5! on both target widths.
+    if (std::factorial<int<97>>(18446744073709551621) != 0) return 10;
     return 0;
 }

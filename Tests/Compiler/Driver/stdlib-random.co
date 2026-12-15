@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+// RUN: %expect_exit 1 "%t.exe" empty > "%t.out" 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=EMPTY --input-file "%t.out"
+// RUN: %filecheck "%s" --check-prefix=ERROR --input-file "%t.err"
+// RUN: %expect_exit 1 "%t.exe" probability > "%t.out" 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=PROBABILITY --input-file "%t.out"
+// EMPTY: Random bounds must form a nonempty, finite interval.
+// ERROR: [C5000] Error: std::exit requested status 1
+// ERROR-NEXT: random.co:
+// PROBABILITY: Probability must be between 0 and 1.
+
+using std::random;
+
+const unsigned int<64> FIRST = 0xe220a8397b1dcdaf;
+const unsigned int<64> SECOND = 0x6e789e6aa1b965f4;
+const unsigned int<64> THIRD = 0x06c45d188009454f;
+
+fn<int> stream() {
+    def rng = std::Random.seeded(0);
+    if (rng.nextUInt<unsigned int<64>>() != FIRST) return 1;
+    def copy = rng;
+    if (rng.nextUInt<unsigned int<64>>() != SECOND || rng.nextUInt<unsigned int<64>>() != THIRD) return 2;
+    if (copy.nextUInt<unsigned int<64>>() != SECOND) return 3;
+    if (std::nextInt(500) != std::Random.seeded(500).nextInt<int>()) return 4;
+    if (std::nextInt<int<12>>(0) != 1570 || std::nextUInt<unsigned int<64>>(0) != FIRST) return 5;
+    if (std::nextUInt<unsigned int<97>>(0) != 0x1c44150726e789e6aa1b965f4) return 6;
+    if (std::nextInt<int<97>>(1 << 86) == std::nextInt<int<97>>(0)) return 7;
+    if (std::nextUInt<unsigned int<97>>(1 << 86) == std::nextUInt<unsigned int<97>>(0)) return 8;
+    def wide = std::Random.seeded<int<512>>(-1);
+    def small = std::Random.seeded<int<1>>(-1);
+    if (wide.nextInt<int<512>>() != small.nextInt<int<512>>()) return 9;
+
+    def bytes = std::Random.seeded(0);
+    if (bytes.nextBytes(0)::size != 0) return 10;
+    unsigned int<8>[] expected := [0xe2, 0x20, 0xa8, 0x39, 0x7b, 0x1d, 0xcd, 0xaf, 0x6e, 0x78];
+    if (bytes.nextBytes(10) != expected || bytes.nextUInt<unsigned int<64>>() != THIRD) return 11;
+    def coins = std::Random.seeded(0);
+    if (coins.nextBool(0.0) || !coins.nextBool(1.0) || coins.nextBool() || !coins.nextBool(0.5)) return 12;
+    return 0;
+}
+
+fn<int> integers() {
+    def rng = std::Random.seeded(0);
+    // The first three bits are 111, outside the six possible offsets. The next three are 011.
+    if (rng.nextInt(1..=6) != 4 || rng.nextUInt<unsigned int<64>>() != THIRD) return 20;
+    if (std::nextUInt(0, 1, 6) != 4 || std::nextUInt(0, 1..7) != 4) return 21;
+    if (std::nextInt(0, -3..3) != 0 || std::nextInt(0, min = -3, max = 2) != 0) return 22;
+    if (rng.nextUInt(max = 0) != 0 || rng.nextUInt(0..1) != 0 || rng.nextUInt(1, 1) != 1) return 23;
+
+    def bits = std::Random.seeded(0);
+    if (bits.nextInt<int<1>>() != 0 || bits.nextInt<int<1>>() != -1) return 24;
+    if (bits.nextUInt<unsigned int<1>>() != 0 || bits.nextUInt<unsigned int<1>>() != 1) return 25;
+    if (bits.nextInt<int<1>>(-1..0) != -1 || bits.nextUInt<unsigned int<1>>(0..1) != 0) return 26;
+    def sized = std::Random.seededUnsigned(0);
+    usize size := sized.nextUInt();
+    isize signedSize := sized.nextInt();
+    if (size != ((FIRST >> (64 - usize::type::width)) -> usize)) return 27;
+    if (signedSize != isize::min + ((SECOND >> (64 - isize::type::width)) -> isize)) return 33;
+
+    // Exercise wrapped signed differences, near-limit intervals and a partial high word.
+    unsigned int<97> high := unsigned int<97>::max;
+    bool negative, positive = false;
+    for (int i <- 0..256) {
+        def n := rng.nextInt<int<7>>(-63, 42);
+        if (n < -63 || n > 42) return 28;
+        if (n < 0) negative = true;
+        if (n > 0) positive = true;
+        if (rng.nextInt<int<8>>(min = 125) < 125 || rng.nextInt<int<8>>(max = -125) > -125) return 29;
+        def u := rng.nextUInt(high - 9, high, inclusive = false);
+        if (u < high - 9 || u >= high) return 30;
+        def v := rng.nextInt<int<65>>(int<65>::min..int<65>::max);
+        if (v == int<65>::max) return 31;
+    }
+    if (!negative || !positive) return 32;
+    return 0;
+}
+
+fn<bool> floatBounds<T: float<_>>(T one, T adjacent) {
+    def rng = std::Random.seeded(0);
+    for (int i <- 0..128) {
+        T unit := rng.nextFloat<T>();
+        if (!(0.0 <= unit && unit < 1.0)) return false;
+        T full := rng.nextFloat<T>(T::min..=T::max);
+        if (!(T::min <= full && full <= T::max)) return false;
+        T scaled := rng.nextFloat<T>(min = -20.0, max = -3.0);
+        if (!(-20.0 <= scaled && scaled < -3.0)) return false;
+        // Rounding to the upper neighbor must retry, even with a one-ULP interval.
+        if (rng.nextFloat<T>(one..adjacent) != one) return false;
+    }
+    return true;
+}
+
+fn<int> floats() {
+    if (std::nextFloat<float<16>>(0) != 0.88330078125) return 40;
+    if (std::nextFloat(0) * 16777216.0 != 14819496.0) return 41;
+    if (std::nextFloat<float<64>>(0) * 9007199254740992.0 != 7956156453446585.0) return 42;
+    // Seed 4137 starts with eleven set bits. A closed half-precision draw reaches the upper endpoint.
+    if (std::nextFloat<float<16>>(4137, 2.0..=4.0) != 4.0) return 43;
+    if (std::nextFloat<float<16>>(4137, 2.0..4.0) >= 4.0) return 44;
+    if (!floatBounds<float<16>>(1.0, 1.0009765625)) return 45;
+    if (!floatBounds<float<32>>(1.0, 1.00000011920928955078125)) return 46;
+    if (!floatBounds<float<64>>(1.0, 1.0000000000000002)) return 47;
+    int seed := 0;
+    float<64> unit := std::nextFloat<float<64>>(seed);
+    if (unit != 0.8833108082136426) return 48;
+    return 0;
+}
+
+fn<int> checkedBounds() {
+    def rng = std::Random.seeded(0);
+    if (rng.tryNextInt(4..4) != null || rng.tryNextInt(4, 3) != null) return 50;
+    if (rng.tryNextUInt(1..0) != null || rng.tryNextUInt<usize>(0, 0, false) != null) return 51;
+    if (rng.tryNextFloat(1.0..1.0) != null || rng.tryNextFloat(2.0, 1.0) != null) return 52;
+    float nan := 0.0 / 0.0;
+    float inf := 1.0 / 0.0;
+    if (rng.tryNextFloat(nan, 0.0) != null || rng.tryNextFloat(0.0, nan) != null) return 53;
+    if (rng.tryNextFloat(-inf, 0.0) != null || rng.tryNextFloat(0.0, inf) != null) return 54;
+    if (rng.tryNextUInt(max = 0, inclusive = false) != null || rng.tryNextFloat(min = 2.0) != null) return 57;
+    if (rng.nextFloat(2.0..=2.0) != 2.0 || rng.nextInt(-1, -1) != -1 || rng.nextUInt(8..9) != 8) return 55;
+    // Neither rejected bounds nor a single possible value consumes a word.
+    if (rng.nextUInt<unsigned int<64>>() != FIRST) return 56;
+    return 0;
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0) {
+        if (args[0] == "empty") return std::nextInt(42, 4..4);
+        return std::Random.seeded(42).nextBool(1.5).toInt();
+    }
+    int result = stream();
+    if (result != 0) return result;
+    result = integers();
+    if (result != 0) return result;
+    result = floats();
+    if (result != 0) return result;
+    return checkedBounds();
+}

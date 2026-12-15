@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %python -c "import math; print(math.factorial(1000))" > "%t.expected"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --stdout-file "%t.expected" --empty-stderr 0 "%t.exe"
+// Exercise the nine-digit fallback even on hosts with 128-bit integers.
+// RUN: %cc -std=c11 -U__SIZEOF_INT128__ -I "%S/../../../Runtime/include" -I "%S/../../../ThirdParty/utf8proc" -DUTF8PROC_STATIC -c "%S/../../../Runtime/src/text.c" -o "%t.text.o"
+// RUN: %cc "%t.o" "%t.text.o" %runtime -o "%t.fallback.exe"
+// RUN: %expect_exit --stdout-file "%t.expected" --empty-stderr 0 "%t.fallback.exe"
+
+using std::console;
+using std::math;
+
+pub fn<int> main() {
+    unsigned int<129> zero := 0;
+    if (zero::str != "0") return 1;
+    // Both chunk sizes encounter a zero interior chunk and a padded low chunk.
+    unsigned int<128> sparse := 200_000_000_000_000_000_000_000_000_000_000_000_007;
+    if (sparse.toStringRadix(10) != "200000000000000000000000000000000000007") return 2;
+    int<129> minimum := int<129>::min;
+    if (minimum::str != "-340282366920938463463374607431768211456") return 3;
+
+    std::println(std::factorial<int<8531>>(1000));
+    return 0;
+}

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+using std::range;
+
+fn<T> addHalf<T: float<_>>(T n) = n + 0.5;
+fn<T> keep<T: unsigned int<_>>(T n) = n;
+fn<T> signedValue<T: int<_>>(T n) = n;
+fn<T> sum<T: unsigned int<_>>(T x, T y) = x + y;
+fn<T> end<T: unsigned int<_>>(Range<T> r) = r.end;
+fn<T> first<T: unsigned int<_>>(T[] ns) = ns[0];
+fn<int> take(unsigned int<8> n) = n -> int;
+
+pub fn<int> main() {
+    float<16> small = addHalf(1024.0);
+    float single = addHalf(8388608.0);
+    float<64> large = addHalf(16777217.0);
+    if (small != 1024.0 || single != 8388608.0 || large != 16777217.5) return 1;
+    float<64> huge = addHalf(1e100);
+    if (huge != 1e100) return 2;
+
+    def maximum = keep(4294967295);
+    unsigned int<97> wide = keep(1 << 80);
+    int<12> negative = signedValue(-2048);
+    if (maximum != unsigned int::max || wide >> 80 != 1 || negative != int<12>::min) return 3;
+    unsigned int<12> typed = 40;
+    def pair = sum(2, typed);
+    def item = first([42, 1]);
+    def upper = end(1..42);
+    if (pair != 42 || item != 42 || upper != 42) return 4;
+    return take(keep(42));
+}

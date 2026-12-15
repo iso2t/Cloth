@@ -207,8 +207,15 @@ Converting ``-129.0`` to the same type reports
 The same error applies to NaN and either infinity. See the
 `float-to-integer examples <../../../Tests/Compiler/Driver/float-to-integer.test>`_.
 
-Floating-point comparisons use the stored precision. Positive and
-negative zero compare equal. Ordered comparisons with NaN are false,
+When a floating-point value is compared with a floating literal, the literal
+uses the value's precision on either side of the operator. For example,
+given ``float<64> n = 16777217.0;``, ``n == 16777217.0`` is true.
+An explicit cast to ``float`` rounds the literal to ``16777216.0``, so
+``n == (16777217.0 -> float)`` is false. Equality with a nullable float
+uses the payload's precision. See the `comparison examples
+<../../../Tests/Compiler/Driver/float-literal-precision.co>`_.
+
+Positive and negative zero compare equal. Ordered comparisons with NaN are false,
 and NaN compares unequal to itself. The same rules apply to the
 payloads of two present nullable floats.
 

@@ -320,6 +320,45 @@ fn<usize> use(Child child, usize n) = child.shift(forward(n));
 )"));
 		}
 
+		TEST (SemanticGenerics, ChecksFloatingWidthBounds) {
+			using Code                   = cde::DiagnosticCode;
+			const std::string definition = "fn<T> plus<T: float<_>>(T n) = n + 0.5;\n";
+			for (const char *type : { "float<16>", "float", "float<32>", "float<64>" }) {
+				SCOPED_TRACE(type);
+				EXPECT_NO_THROW(checkSource(definition + "fn<" + type + "> f(" + type + " n) = plus(n);"));
+			}
+			for (const char *type : { "bool", "int", "unsigned int", "float?", "float[]" }) {
+				SCOPED_TRACE(type);
+				expectError(definition + "fn f(" + type + " n) { plus(n); }", Code::UnsatisfiedGenericBound);
+			}
+			expectError("fn f<T: float<_> & int<_>>() {}", Code::InvalidGenericBound);
+			expectError(definition + "fn<U> wrong<U: int<_>>(U n) = plus(n);", Code::UnsatisfiedGenericBound);
+			expectError("fn<T> big<T: float<_>>() = 7e4; fn<float<16>> f() = big<float<16>>();", Code::FloatRange);
+			EXPECT_NO_THROW(checkSource(definition + R"(
+fn<U> forward<U: operator == & float<_>>(U n) = plus(n);
+typedef<class> Base(int seed) { pub Base() : (0) {} pub virtual mt<T> shift<T: float<_>>(T n) = n + 0.5; }
+typedef<class> Child : Base { pub override mt<U> shift<U>(U n) = plus(n); }
+fn<float<16>> use(Child child, float<16> n) = child.shift(forward(n));
+)"));
+		}
+
+		TEST (SemanticGenerics, WidthBoundsInferFromLiteralArgumentsAndCompatibleResults) {
+			using Code                   = cde::DiagnosticCode;
+			const std::string definition = "fn<T> keep<T: unsigned int<_>>(T n) = n;\n";
+			EXPECT_NO_THROW(checkSource(definition + R"(
+fn<unsigned int<97>> shifted() = keep(1 << 80);
+fn<unsigned int<12>?> lifted() = keep(42);
+fn<T> first<T: unsigned int<_>>(T[] values) = values[0];
+fn test() { def n = first([42, 1]); }
+)"));
+			expectError(definition + "fn f(int n) { keep(n); }", Code::UnsatisfiedGenericBound);
+			expectError(definition + "fn f() { keep(42 -> int); }", Code::UnsatisfiedGenericBound);
+			expectError(definition + "fn f() { keep(-1); }", Code::NoMatchingCall);
+			expectError(definition + "fn f() { keep(4294967296); }", Code::NoMatchingCall);
+			expectError(definition + "fn f() { unsigned int<8> n = keep(256); }", Code::NoMatchingCall);
+			expectError("fn<T> keep<T: float<_>>(T n) = n; fn f() { keep(42); }", Code::UnsatisfiedGenericBound);
+		}
+
 		TEST (SemanticGenerics, ReportsConflictingEvidenceAtBothArgumentsAndTheDeclaration) {
 			using Code = cde::DiagnosticCode;
 			try {

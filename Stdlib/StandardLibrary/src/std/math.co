@@ -70,9 +70,14 @@ namespace std {
         fn<T> factorial<T: int<_>>(T n) {
             if (n < 0) std::exit(-1, "Factorial is undefined for negative numbers.");
 
+            // At twice the bit width, the even factors alone make n! wrap to zero.
+            // This bound fits in usize for every supported integer width.
+            usize limit := n -> usize;
+            if ((limit -> T) != n || limit >= 2 * T::type::width) return 0;
+
             T result = 1;
-            for (T i <- 2..=n) {
-                result *= i;
+            for (usize i <- 2..=limit) {
+                result *= (i -> T);
             }
 
             return result;
