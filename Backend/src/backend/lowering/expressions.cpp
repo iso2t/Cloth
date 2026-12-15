@@ -52,7 +52,8 @@ namespace backend::detail {
 	}
 
 	bool FunctionLowering::isBuiltinOperation (const cloth::ExpressionInfo &info) {
-		return !info.symbol && !info.leftContext && !info.rightContext && !info.argumentContract && !info.dispatch;
+		// An operand context can supply a value to a built-in operator.
+		return !info.symbol && !info.argumentContract && !info.dispatch;
 	}
 
 	LLVMValueRef FunctionLowering::lowerAs (const cloth::Expression &expression, const cloth::ResolvedType &destination, LLVMValueRef evaluated) {
@@ -439,6 +440,13 @@ namespace backend::detail {
 		return evaluated ? evaluated : lowerExpression(source);
 	}
 
+	LLVMValueRef FunctionLowering::lowerContextAs (const cloth::Expression &source, const std::optional<cloth::OperatorSelection> &context, bool check,
+	                                               const cloth::ResolvedType &destination) {
+		if (!context) return lowerAs(source, destination);
+		const auto value = lowerUnaryOperator(source, *context, nullptr, check);
+		return value ? convertValue(value, contextOperandType(source, context), destination, source) : nullptr;
+	}
+
 	LLVMValueRef FunctionLowering::rangeContains (const RangeValue &range, LLVMValueRef value, const cloth::ResolvedType &type) const {
 		const LLVMValueRef ir_lower = sl_scalars.compare(cloth::OLessEqual, range.start, value, type);
 		const LLVMValueRef ir_upper = sl_scalars.withinRangeEnd(value, range.end, range.inclusive, type);
@@ -479,15 +487,23 @@ namespace backend::detail {
 		if (ei_binary.shortCircuit) return lowerLogical(binary, ei_binary, left);
 		if (ei_binary.range == cloth::RangeOperation::Equal || ei_binary.range == cloth::RangeOperation::Membership)
 			return lowerRangeComparison(binary, ei_binary, left);
-		if (cloth::isEquality(o_op) && ei_binary.fallsThrough && !ei_binary.range && !ei_binary.symbol && !ei_binary.argumentContract && !ei_binary.dispatch)
-			return lowerBuiltinEquality(binary, ei_binary, left);
+		if (ei_binary.fallsThrough && isBuiltinOperation(ei_binary)) {
+			if (cloth::isEquality(o_op) && !ei_binary.range) return lowerBuiltinEquality(binary, ei_binary, left);
+			if (ei_binary.range == cloth::RangeOperation::Construct) {
+				const auto &type = ei_binary.types.front();
+				if (const auto *endpoint = mf_functions.program.rangeEndpoint(type))
+					return lowerRangeBounds(binary, *endpoint).pack(ir_builder, mf_functions.valueTypes.localType(type));
+			}
+			if (o_op == cloth::OPlus && ei_binary.types.front() == cloth::ResolvedType(cloth::KString)) {
+				const auto        &checks  = ei_binary.receiverChecks;
+				const auto         lhs     = lowerContextOperand(*binary.left, ei_binary.leftContext, left, checks.beforeArguments);
+				const LLVMValueRef parts[] = { snapshot(ei_binary.types.front(), lhs),
+				                               lowerContextOperand(*binary.right, ei_binary.rightContext, nullptr, checks.atAccess) };
+				return adoptText(bl_builtins.join(parts));
+			}
+		}
 		if (ei_binary.leftContext || ei_binary.rightContext || (ei_binary.symbol && ei_binary.symbol->kind == cloth::SymbolKind::Operator))
 			return lowerSelectedBinary(binary, ei_binary, left);
-		if (ei_binary.range == cloth::RangeOperation::Construct && isBuiltinOperation(ei_binary)) {
-			const auto &type = ei_binary.types.front();
-			if (const auto *endpoint = mf_functions.program.rangeEndpoint(type))
-				return lowerRangeBounds(binary, *endpoint).pack(ir_builder, mf_functions.valueTypes.localType(type));
-		}
 		if (isBuiltinOperation(ei_binary) && !ei_binary.range) {
 			const cloth::ExpressionInfo &ei_left = ef_facts.at(binary.left.get());
 			if (!ei_binary.fallsThrough) {
@@ -497,11 +513,6 @@ namespace backend::detail {
 				return nullptr;
 			}
 			const cloth::ExpressionInfo &ei_right = ef_facts.at(binary.right.get());
-			if (o_op == cloth::OPlus && ei_left.types.front() == cloth::ResolvedType(cloth::KString)) {
-				const LLVMValueRef lhs     = snapshot(ei_left.types.front(), left ? left : lowerExpression(*binary.left));
-				const LLVMValueRef parts[] = { lhs, lowerExpression(*binary.right) };
-				return adoptText(bl_builtins.join(parts));
-			}
 			if ((!cloth::isComparison(o_op) || ei_binary.comparisonType) && ei_binary.resultKind() == cloth::ResultKind::Single &&
 			    ei_left.resultKind() == cloth::ResultKind::Single && ei_right.resultKind() == cloth::ResultKind::Single &&
 			    sl_scalars.type(ei_left.types.front()) && sl_scalars.type(ei_right.types.front())) {

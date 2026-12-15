@@ -345,7 +345,7 @@ fn<int> operand(final int value) = value;
 		EXPECT_EQ(LLVMGetOperand(ir_right, 0), LLVMGetParam(fn_operation, 1));
 
 		const LLVMValueRef ir_branch = LLVMGetBasicBlockTerminator(bb_entry);
-		ASSERT_EQ(LLVMGetInstructionOpcode(ir_branch), LLVMBr);
+		ASSERT_TRUE(backend::test::isBranch(ir_branch));
 		ASSERT_EQ(LLVMGetNumSuccessors(ir_branch), 2u);
 		const LLVMValueRef ir_zero = LLVMGetCondition(ir_branch);
 		ASSERT_NE(LLVMIsAICmpInst(ir_zero), nullptr);

@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<struct> Pair { pub Number first; pub Number[2] rest; }
+typedef<enum> Sample(pub Number value = 42, pub Number? extra = null) {
+    pub Default, pub Zero(0, 0), pub Real(1.5, -5), pub Explicit(42 -> Number);
+}
+typedef<enum> Nested(pub Pair pair = {42, [1.5, -5]}) { pub Default, pub Other({0, [42, 1.5]}); }
+
+pub fn<int> main() {
+    if (Sample.Default.value != 42 || Sample.Default.value == 41 || Sample.Default.extra != null) return 1;
+    if (Sample.Zero.value != 0 || !(Sample.Zero.value is int) || Sample.Zero.extra == null || Sample.Zero.extra != 0) return 2;
+    if (Sample.Real.value != 1.5 || Sample.Real.extra != -5 || Sample.Explicit.value != 42) return 3;
+    Pair pair = Nested.Default.pair;
+    if (pair.first != 42 || pair.rest[0] != 1.5 || pair.rest[1] != -5) return 4;
+    if (Nested.Other.pair.rest[0] != 42) return 5;
+    return 42;
+}

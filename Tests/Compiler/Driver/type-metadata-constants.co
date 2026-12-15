@@ -11,6 +11,10 @@ const usize COLS = int[ROWS]?[3]::type::element::extent;
 const usize DIMS = int[ROWS]?[]::type::rank;
 const usize BITS = (int<42>?::type -> typeinfo)::width;
 const usize WORD = usize::type::width;
+const usize OPTIONAL = int?::size;
+const bool FIXED = int[0]::type::isarray && int[0]::type::hasextent && !int[]::type::hasextent;
+const bool UNSIGNED = usize?::type::isnumeric && usize?::type::isunsigned && !float::type::isunsigned;
+const bool SAME = int[2]::type::element == int::type && int?::type != int::type;
 
 fn<usize> extent(typeinfo descriptor) = descriptor::extent;
 fn<usize> rank(typeinfo descriptor) = descriptor::rank;
@@ -18,6 +22,11 @@ fn<usize> width(typeinfo descriptor) = descriptor::width;
 fn<usize> genericRank<T>(T value) = T::type::rank;
 fn<usize> genericWidth<T: int<_>>(T value) = T::type::width;
 fn<int[3]> sample(int& calls) { calls++; return [1, 2, 3]; }
+
+fn<int> checked(int?[] values) {
+    if (values[int[3][0]::type::element::extent] == null) return 0;
+    return values[0];
+}
 
 pub fn<int> main(string[] args) {
     if (args::size != 0) return extent(int[]::type) -> int;
@@ -29,5 +38,9 @@ pub fn<int> main(string[] args) {
     if (WORD != usize::size * 8 || width(usize::type) != WORD || genericRank(grid) != DIMS) return 4;
     int calls = 0;
     if (sample(calls)::type::extent != COLS || calls != 1) return 5;
+    if (!FIXED || !UNSIGNED || !SAME || OPTIONAL != 8) return 6;
+    if (checked([42]) != 42 || checked([null]) != 0) return 7;
+    usize n { .constraint = int[0]::type::extent..int[2][3]::type::element::extent } = 2;
+    if (n != 2 || !sample(calls)::type::hasextent || calls != 2) return 8;
     return 0;
 }

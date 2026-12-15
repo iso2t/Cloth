@@ -659,8 +659,9 @@ namespace cloth::semantic {
 		return equality(node, *opt_left, *opt_right);
 	}
 
-	ExpressionInfo BodyChecker::elvis (const ElvisExpression &node, const ResultTypes *expected, FloatContext floats) {
-		const ResolvedType *rt_expected   = expected && expected->size() == 1 && !expected->front().name.empty() ? &expected->front() : nullptr;
+	ExpressionInfo BodyChecker::elvis (const ElvisExpression &node, const ResolvedType *expected, FloatContext floats,
+	                                   const std::optional<Candidate> &leftContext, const std::optional<Candidate> &rightContext) {
+		const ResolvedType *rt_expected   = expected && !expected->name.empty() ? expected : nullptr;
 		const bool          b_nullLiteral = dynamic_cast<const NullLiteral *>(node.left.get()) != nullptr;
 		if (b_nullLiteral && !rt_expected) {
 			const ExpressionInfo ei_fallback = scalarInfo(*node.fallback, nullptr, floats);
@@ -676,14 +677,24 @@ namespace cloth::semantic {
 			opt_context = *rt_expected;
 			if (!opt_context->nullable()) opt_context->suffixes.emplace_back(NullableSuffix{});
 		}
-		const ExpressionInfo ei_left = scalarInfo(*node.left, opt_context ? &*opt_context : nullptr, floats);
+		ExpressionInfo ei_result{ .types = {} };
+		const auto     operand = [&] (BodyChecker &checker, const Expression &source, const ResolvedType *hint, const std::optional<Candidate> &context,
+		                              std::optional<OperatorSelection> &selection) {
+			if (!context) return checker.scalarInfo(source, hint, floats);
+			ExpressionInfo info = checker.scalarInfo(source);
+			if (!info.fallsThrough) return info;
+			info      = checker.callOperator(*context, source, info.types.front(), node.op, node.getSpan());
+			selection = OperatorSelection{ .symbol = info.symbol, .instance = info.instance };
+			return info;
+		};
+		const ExpressionInfo ei_left = operand(*this, *node.left, opt_context ? &*opt_context : nullptr, leftContext, ei_result.leftContext);
 		if (!ei_left.fallsThrough) {
 			std::optional<BodyChecker> opt_unreachable;
 			onPath(false, opt_unreachable).scalar(*node.fallback, rt_expected, floats);
 			return ExpressionInfo::never();
 		}
 		ResolvedType                    rt      = ei_left.types.front();
-		const std::optional<TypedPlace> tp_left = locate(*node.left);
+		const std::optional<TypedPlace> tp_left = leftContext ? std::nullopt : locate(*node.left);
 		if (!rt.nullable() && tp_left && tp_left->type.nullable()) rt = tp_left->type;
 		if (!rt.nullable()) {
 			fail(Code::InvalidElvis, node.op.getSpan(), std::format("Left operand of {} must be nullable", toString(OElvis)));
@@ -694,17 +705,18 @@ namespace cloth::semantic {
 		bc_missing.fs_flow.exits = {};
 		if (tp_left && tp_left->place.stable()) forgetPresence(bc_missing.fs_flow.narrowed, tp_left->place);
 		if (!ei_left.types.front().nullable()) bc_missing.we_capture = nullptr;
-		const ExpressionInfo ei_fallback = bc_missing.scalarInfo(*node.fallback, rt_expected && rt_expected->nullable() ? &rt : &rt_element, floats);
+		const auto          *hint        = rt_expected && rt_expected->nullable() ? &rt : &rt_element;
+		const ExpressionInfo ei_fallback = operand(bc_missing, *node.fallback, hint, rightContext, ei_result.rightContext);
 		if (b_nullLiteral) {
 			mergeExits(fs_flow.exits, bc_missing.fs_flow.exits);
 			fs_flow.narrowed = std::move(bc_missing.fs_flow.narrowed);
 			if (!ei_fallback.fallsThrough) return { .types = { rt_element }, .fallsThrough = false };
 		} else if (ei_left.types.front().nullable()) {
-			assumePresent(*node.left);
+			if (!leftContext) assumePresent(*node.left);
 			mergeExits(fs_flow.exits, bc_missing.fs_flow.exits);
 			if (ei_fallback.fallsThrough) intersect(fs_flow.narrowed, bc_missing.fs_flow.narrowed);
 		}
-		ExpressionInfo ei_result = value(rt_element);
+		ei_result.types = { rt_element };
 		if (ei_fallback.fallsThrough && !analyzer.accepts(rt_element, ei_fallback.types.front())) {
 			if (!analyzer.accepts(rt, ei_fallback.types.front()))
 				fail(Code::InvalidElvis, node.fallback->getSpan(), "Fallback requires " + rt_element.spelling() + " or " + rt.spelling());
@@ -833,10 +845,7 @@ namespace cloth::semantic {
 
 	ExpressionInfo BodyChecker::builtinBinary (const BinaryExpression &node, const ResolvedType *expected, FloatContext floats) {
 		const Operator o_operation = node.op.getOperator();
-		if (o_operation == OElvis) {
-			const ResultTypes v_hint = expected ? ResultTypes{ *expected } : ResultTypes{};
-			return elvis({ node.left, node.op, node.right }, expected ? &v_hint : nullptr, floats);
-		}
+		if (o_operation == OElvis) return elvis({ node.left, node.op, node.right }, expected, floats);
 		if (o_operation == OAnd || o_operation == OOr) return logical(node);
 		if (isShift(o_operation)) {
 			const auto                 left = scalar(*node.left, expected && expected->integer() ? expected : nullptr);
@@ -976,6 +985,11 @@ namespace cloth::semantic {
 
 	ExpressionInfo BodyChecker::infer (const Expression &node, const ResultTypes *expected, bool discard, FloatContext floats) {
 		const ResolvedType *hint = expected && expected->size() == 1 ? &expected->front() : nullptr;
+		if (const auto *fallback = dynamic_cast<const ElvisExpression *>(&node)) {
+			// The fallback branch may itself supply null. Preserve the complete destination type.
+			if (const auto call = binaryOperator({ fallback->left, fallback->op, fallback->fallback }, hint, true, floats)) return *call;
+			return elvis(*fallback, hint, floats);
+		}
 		if (const auto *heap = dynamic_cast<const HeapAllocationExpression *>(&node)) {
 			if (heapDestination != heap)
 				fail(Code::InvalidHeapOwnership, node.getSpan(), "Initialize a local binding, return the allocation, or pass it directly to a value parameter");
@@ -1169,12 +1183,6 @@ namespace cloth::semantic {
 		}
 		if (const auto *n = dynamic_cast<const TypeCheckExpression *>(&node)) {
 			return typeCheck(*n);
-		}
-		if (const auto *ee_fallback = dynamic_cast<const ElvisExpression *>(&node)) {
-			if (const std::optional<ExpressionInfo> opt_call =
-			        binaryOperator({ ee_fallback->left, ee_fallback->op, ee_fallback->fallback }, hint, true, floats))
-				return *opt_call;
-			return elvis(*ee_fallback, expected, floats);
 		}
 		if (const auto *n = dynamic_cast<const GuardedReceiver *>(&node)) {
 			if (!gp_payload || &gp_payload->node != n) fail(Code::INTERNAL, node.getSpan(), "Guarded payload outside its access expression");

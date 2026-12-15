@@ -39,25 +39,6 @@
 
 namespace cloth::semantic {
 	namespace {
-		// A deferred binding or a provider on a runtime value can change the array while producing a known number.
-		bool constantIndexOperand (const Expression &node, const ExpressionFacts *facts) {
-			if (dynamic_cast<const NumberLiteral *>(&node) || dynamic_cast<const BooleanLiteral *>(&node)) return true;
-			if (const auto *binary = dynamic_cast<const BinaryExpression *>(&node))
-				return constantIndexOperand(*binary->left, facts) && constantIndexOperand(*binary->right, facts);
-			if (const auto *unary = dynamic_cast<const UnaryExpression *>(&node)) return constantIndexOperand(*unary->operand, facts);
-			if (const auto *cast = dynamic_cast<const CastExpression *>(&node)) return constantIndexOperand(*cast->operand, facts);
-			if (!isDeclarationName(node)) return false;
-			const auto *provider = dynamic_cast<const ProviderAccessExpression *>(&node);
-			if (provider && dynamic_cast<const TypeReceiverExpression *>(provider->receiver.get())) return true;
-			if (facts) {
-				const auto found = facts->find(&node);
-				return found != facts->end() && found->second.symbol && found->second.symbol->kind == SymbolKind::Constant;
-			}
-			if (const auto *field = dynamic_cast<const FieldAccessExpression *>(&node)) return constantIndexOperand(*field->receiver, nullptr);
-			if (provider) return constantIndexOperand(*provider->receiver, nullptr);
-			return true;
-		}
-
 		unsigned classDepth (const Analyzer &analyzer, const Symbol *type) {
 			unsigned u_depth = 0;
 			while (type) {
@@ -154,6 +135,30 @@ namespace cloth::semantic {
 			bf_facts.controlFlow.insert_or_assign(&node, std::move(cf_result));
 		}
 		mergeExits(fs_flow.exits, exIncoming);
+	}
+
+	// A deferred binding or a provider on a runtime value can change the array while producing a known number.
+	bool BodyChecker::constantIndexOperand (const Expression &node, const ExpressionFacts *facts) const {
+		if (dynamic_cast<const NumberLiteral *>(&node) || dynamic_cast<const BooleanLiteral *>(&node)) return true;
+		if (facts) {
+			const auto found = facts->find(&node);
+			if (found == facts->end()) return false;
+			if (const auto *symbol = found->second.symbol) return isDeclarationName(node) && symbol->kind == SymbolKind::Constant;
+		}
+		if (const auto *binary = dynamic_cast<const BinaryExpression *>(&node))
+			return constantIndexOperand(*binary->left, facts) && constantIndexOperand(*binary->right, facts);
+		if (const auto *unary = dynamic_cast<const UnaryExpression *>(&node)) return constantIndexOperand(*unary->operand, facts);
+		if (const auto *cast = dynamic_cast<const CastExpression *>(&node)) return constantIndexOperand(*cast->operand, facts);
+		if (!isDeclarationName(node)) return false;
+		// Follow metadata chains to their source. A known extent alone says nothing about receiver effects.
+		if (const auto *provider = dynamic_cast<const ProviderAccessExpression *>(&node)) {
+			if (dynamic_cast<const TypeReceiverExpression *>(provider->receiver.get())) return true;
+			if (facts && receiverType(*provider->receiver)) return true;
+			return constantIndexOperand(*provider->receiver, facts);
+		}
+		if (facts) return false;
+		if (const auto *field = dynamic_cast<const FieldAccessExpression *>(&node)) return constantIndexOperand(*field->receiver, nullptr);
+		return true;
 	}
 
 	PlaceSegment BodyChecker::indexSegment (const Expression &index) const {

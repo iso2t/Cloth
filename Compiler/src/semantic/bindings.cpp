@@ -150,6 +150,8 @@ namespace cloth::semantic {
 		bounds.checkRangeBounds(*range, &*type, Code::InvalidBindingConstraint);
 		for (const Expression *operand : constants) {
 			const auto it = facts.find(operand);
+			// The receiver of a numeric metadata query can itself be a statically known type descriptor.
+			if (it != facts.end() && it->second.representedType && !it->second.symbol) continue;
 			if (it == facts.end() || std::holds_alternative<std::monostate>(it->second.numericConstant))
 				fail(Code::InvalidBindingConstraint, operand->getSpan(), "A constraint endpoint must be a compile-time numeric constant");
 		}

@@ -44,7 +44,7 @@ fn<bool> probe(final bool flag) = flag;
 			EXPECT_TRUE(LLVMIsNull(LLVMGetOperand(ir_test, 1)));
 			const LLVMValueRef ir_branch = LLVMGetBasicBlockTerminator(bb_entry);
 			ASSERT_EQ(LLVMGetNextInstruction(ir_test), ir_branch);
-			ASSERT_EQ(LLVMGetInstructionOpcode(ir_branch), LLVMBr);
+			ASSERT_TRUE(backend::test::isBranch(ir_branch));
 			ASSERT_TRUE(LLVMIsConditional(ir_branch));
 			EXPECT_EQ(LLVMGetCondition(ir_branch), ir_test);
 
@@ -72,7 +72,7 @@ fn<int> choose(final bool flag) { return if (flag) 42 else 7; }
 			const LLVMValueRef fn_choose = LLVMGetNamedFunction(lm_module.get(), "cloth.choose");
 			ASSERT_NE(fn_choose, nullptr);
 			const LLVMValueRef ir_branch = LLVMGetBasicBlockTerminator(LLVMGetEntryBasicBlock(fn_choose));
-			ASSERT_EQ(LLVMGetInstructionOpcode(ir_branch), LLVMBr);
+			ASSERT_TRUE(backend::test::isBranch(ir_branch));
 			ASSERT_TRUE(LLVMIsConditional(ir_branch));
 			const LLVMBasicBlockRef bb_then = LLVMGetSuccessor(ir_branch, 0);
 			const LLVMBasicBlockRef bb_else = LLVMGetSuccessor(ir_branch, 1);
@@ -112,7 +112,7 @@ fn<int<12>> offset(final bool flag, final int<12> n, final int<12> divisor) {
 			const LLVMValueRef fn_offset = LLVMGetNamedFunction(lm_module.get(), "cloth.offset");
 			ASSERT_NE(fn_offset, nullptr);
 			const LLVMValueRef ir_branch = LLVMGetBasicBlockTerminator(LLVMGetEntryBasicBlock(fn_offset));
-			ASSERT_EQ(LLVMGetInstructionOpcode(ir_branch), LLVMBr);
+			ASSERT_TRUE(backend::test::isBranch(ir_branch));
 			const LLVMValueRef ir_early = LLVMGetBasicBlockTerminator(LLVMGetSuccessor(ir_branch, 0));
 			ASSERT_EQ(LLVMGetInstructionOpcode(ir_early), LLVMRet);
 			EXPECT_EQ(LLVMGetOperand(ir_early, 0), LLVMGetParam(fn_offset, 1));
@@ -144,7 +144,7 @@ fn<int> unused(int n) = n;
 			const LLVMValueRef fn_main = LLVMGetNamedFunction(lm_module.get(), "main");
 			ASSERT_NE(fn_main, nullptr);
 			const LLVMValueRef ir_branch = LLVMGetBasicBlockTerminator(LLVMGetEntryBasicBlock(fn_main));
-			ASSERT_EQ(LLVMGetInstructionOpcode(ir_branch), LLVMBr);
+			ASSERT_TRUE(backend::test::isBranch(ir_branch));
 			ASSERT_TRUE(LLVMIsConditional(ir_branch));
 			EXPECT_EQ(LLVMGetInstructionOpcode(LLVMGetBasicBlockTerminator(LLVMGetSuccessor(ir_branch, 0))), LLVMRet);
 			EXPECT_EQ(LLVMGetInstructionOpcode(LLVMGetBasicBlockTerminator(LLVMGetSuccessor(ir_branch, 1))), LLVMUnreachable);
@@ -175,7 +175,7 @@ fn<bool> more(final int n) = n > 0;
 			ASSERT_EQ(LLVMGetNumSuccessors(ir_start), 1u);
 			const LLVMBasicBlockRef bb_test   = LLVMGetSuccessor(ir_start, 0);
 			const LLVMValueRef      ir_branch = LLVMGetBasicBlockTerminator(bb_test);
-			ASSERT_EQ(LLVMGetInstructionOpcode(ir_branch), LLVMBr);
+			ASSERT_TRUE(backend::test::isBranch(ir_branch));
 			ASSERT_TRUE(LLVMIsConditional(ir_branch));
 			const LLVMValueRef ir_predicate = LLVMGetCondition(ir_branch);
 			ASSERT_NE(LLVMIsAICmpInst(ir_predicate), nullptr);
@@ -259,7 +259,7 @@ fn<int> unsignedInclusive(final usize first, final usize last) { for (def n <- f
 				ASSERT_NE(fn_range, nullptr);
 				const LLVMBasicBlockRef bb_entry  = LLVMGetEntryBasicBlock(fn_range);
 				const LLVMValueRef      ir_branch = LLVMGetBasicBlockTerminator(bb_entry);
-				ASSERT_EQ(LLVMGetInstructionOpcode(ir_branch), LLVMBr);
+				ASSERT_TRUE(backend::test::isBranch(ir_branch));
 				ASSERT_TRUE(LLVMIsConditional(ir_branch));
 				const LLVMValueRef ir_test = LLVMGetCondition(ir_branch);
 				ASSERT_NE(LLVMIsAICmpInst(ir_test), nullptr);
@@ -449,7 +449,7 @@ fn<isize> replacement() = 19;)",
 				ASSERT_NE(fn_main, nullptr);
 				for (LLVMBasicBlockRef bb = LLVMGetEntryBasicBlock(fn_main); bb; bb = LLVMGetNextBasicBlock(bb)) {
 					const LLVMValueRef ir_exit = LLVMGetBasicBlockTerminator(bb);
-					ASSERT_EQ(LLVMGetInstructionOpcode(ir_exit), LLVMBr);
+					ASSERT_TRUE(backend::test::isBranch(ir_exit));
 					EXPECT_FALSE(LLVMIsConditional(ir_exit));
 				}
 			}
@@ -495,7 +495,7 @@ fn<bool> again() = false;
 			ASSERT_EQ(LLVMGetNumSuccessors(ir_bodyExit), 1u);
 			const LLVMBasicBlockRef bb_test   = LLVMGetSuccessor(ir_bodyExit, 0);
 			const LLVMValueRef      ir_branch = LLVMGetBasicBlockTerminator(bb_test);
-			ASSERT_EQ(LLVMGetInstructionOpcode(ir_branch), LLVMBr);
+			ASSERT_TRUE(backend::test::isBranch(ir_branch));
 			ASSERT_TRUE(LLVMIsConditional(ir_branch));
 			const LLVMValueRef ir_predicate = LLVMGetCondition(ir_branch);
 			ASSERT_NE(LLVMIsAICmpInst(ir_predicate), nullptr);

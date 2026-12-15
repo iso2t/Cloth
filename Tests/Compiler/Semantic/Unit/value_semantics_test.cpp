@@ -717,6 +717,20 @@ fn<usize> dynamic(typeinfo descriptor) = descriptor::extent;
 			expectError("const Box<int[N]> BAD = 0; const int N = 2; typedef<struct> Box<T> { T x; }", Code::InvalidConstant);
 		}
 
+		TEST (SemanticValues, RecognizesPureMetadataInConstraintsAndConstantIndices) {
+			EXPECT_NO_THROW(checkSource(R"(typedef<struct> Item { pub int n; }
+fn<int> read(int?[] a) {
+    usize n { .constraint = Item::type::rank..(2 ** 3) } = 7;
+    if (a[Item::type::rank] == null) return 0;
+    return a[2 ** 0 - 1];
+})"));
+			const std::string source = "fn<int[0]> source() = []; ";
+			expectError(source + "fn<int> f(int?[] a) { if (a[source()::type::extent] == null) return 0; return a[0]; }", Code::ReturnType);
+			expectError(source + "fn f() { usize n { .constraint = source()::type::extent..3 } = 2; }", Code::InvalidBindingConstraint);
+			expectError(source + "const bool FIXED = source()::type::hasextent;", Code::InvalidConstant);
+			expectError(source + "const bool SAME = source()::type == int[0]::type;", Code::InvalidConstant);
+		}
+
 		TEST (SemanticValues, LabelsTheOversizedExtentInANestedArray) {
 			const auto check = [] (const std::string &source, unsigned bits, const char *span) {
 				SCOPED_TRACE(source);

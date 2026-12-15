@@ -372,7 +372,7 @@ namespace cloth::semantic {
 			}
 		} else if (const auto *be_binary = dynamic_cast<const BinaryExpression *>(&node)) {
 			const Operator op = be_binary->op.getOperator();
-			if (!isNumericBinary(op) || (op == OMulMul && !required)) return;
+			if (!isNumericBinary(op) || (op == OMulMul && type.floating() && !required)) return;
 			const NumericConstant &left = facts.at(be_binary->left.get()).numericConstant, &right = facts.at(be_binary->right.get()).numericConstant;
 			const IntegerConstant *a = std::get_if<IntegerConstant>(&left), *b = std::get_if<IntegerConstant>(&right);
 			if (type.integer() && b && (op == ODiv || op == OMod)) {
@@ -398,6 +398,8 @@ namespace cloth::semantic {
 				else if (op == OMul)
 					ic_computed = { .magnitude = multiply(a->magnitude, b->magnitude), .negative = a->negative != b->negative };
 				else if (op == OMulMul) {
+					// A computed negative exponent outside a required constant is checked at runtime.
+					if (b->negative && !required) return;
 					if (b->negative) fail(Code::NegativeExponent, be_binary->right->getSpan(), "An integer exponent must be nonnegative");
 					// Work modulo the declared width so intermediate powers never outgrow the type.
 					const auto product = [&] (const IntegerConstant &x, const IntegerConstant &y) {
@@ -497,6 +499,16 @@ namespace cloth::semantic {
 				};
 				const bool left      = truth(*binary->left);
 				const bool result    = op == OAnd ? left && truth(*binary->right) : left || truth(*binary->right);
+				info.numericConstant = IntegerConstant{ .magnitude = { result } };
+				return info.numericConstant;
+			}
+			if (info.comparisonType == ResolvedType(KTypeinfo) && (op == OEqual || op == ONotEqual)) {
+				checkConstantMetadataReceiver(*binary->left, program);
+				checkConstantMetadataReceiver(*binary->right, program);
+				const auto &left  = program.expressions.at(binary->left.get()).representedType;
+				const auto &right = program.expressions.at(binary->right.get()).representedType;
+				if (!left || !right) reject();
+				const bool result    = op == OEqual ? *left == *right : *left != *right;
 				info.numericConstant = IntegerConstant{ .magnitude = { result } };
 				return info.numericConstant;
 			}

@@ -231,6 +231,8 @@ namespace backend::detail {
 		const cloth::ResolvedType &contextOperandType (const cloth::Expression &source, const std::optional<cloth::OperatorSelection> &context) const;
 		LLVMValueRef lowerContextOperand (const cloth::Expression &source, const std::optional<cloth::OperatorSelection> &context, LLVMValueRef evaluated,
 		                                  bool check);
+		LLVMValueRef               lowerContextAs (const cloth::Expression &source, const std::optional<cloth::OperatorSelection> &context, bool check,
+		                                           const cloth::ResolvedType &destination);
 		LLVMValueRef handleOrZero (LLVMValueRef value, const cloth::ResolvedType &type) const;
 		void         validateReference (LLVMValueRef value, const cloth::ResolvedType &type, bool directSelf) const;
 		LLVMValueRef equalObjects (const ObjectAccess &left, const ObjectAccess &right, bool nullable, bool check) const;

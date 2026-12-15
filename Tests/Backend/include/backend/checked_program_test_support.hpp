@@ -9,6 +9,8 @@
 
 #include <file/source_file.hpp>
 #include <lexer/lexer.hpp>
+#include <llvm-c/Core.h>
+#include <llvm/Config/llvm-config.h>
 #include <parser/parser.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/program_kind.hpp>
@@ -16,6 +18,14 @@
 #include <semantic/target_layout.hpp>
 
 namespace backend::test {
+
+	inline bool isBranch (LLVMValueRef instruction) {
+#if LLVM_VERSION_MAJOR >= 23
+		return LLVMIsACondBrInst(instruction) || LLVMIsAUncondBrInst(instruction);
+#else
+		return LLVMIsABranchInst(instruction) != nullptr;
+#endif
+	}
 
 	inline const std::filesystem::path STANDARD_LIBRARY = std::filesystem::path(__FILE__).parent_path() / "../../../../Stdlib/StandardLibrary/src";
 

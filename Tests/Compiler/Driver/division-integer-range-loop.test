@@ -40,7 +40,6 @@
 # RUN: echo "typedef<struct> Divisor { pub int value; pub operator /(int left, self) -> int = left / value; }" > "%t.co"
 # RUN: echo "pub fn<int> main() { Divisor d = { 2 }; int total = 0; for (int n <- 24..=6; n /= d) total += n; return total; }" >> "%t.co"
 # RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --kind executable --src "%t.co"
-# RUN: %expect_exit 1 %cloth --kind executable --src "%t.co" --emit-object "%t.o" > "%t.log" 2>&1
-# RUN: %filecheck "%/s" --check-prefix=OVERLOAD --input-file "%t.log"
-# OVERLOAD: [C4040] Error:
-# OVERLOAD: unsupported range step
+# RUN: %cloth --kind executable --src "%t.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"

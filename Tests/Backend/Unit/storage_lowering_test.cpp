@@ -312,7 +312,7 @@ fn<int> main() = (read(true, 42) ?: 7) -> int;)",
 			ASSERT_TRUE(LLVMIsNull(LLVMGetIncomingValue(ir_result, u_absent)));
 			const LLVMBasicBlockRef bb_present = LLVMGetIncomingBlock(ir_result, 1 - u_absent);
 			const LLVMValueRef      ir_branch  = LLVMGetBasicBlockTerminator(LLVMGetIncomingBlock(ir_result, u_absent));
-			ASSERT_EQ(LLVMGetInstructionOpcode(ir_branch), LLVMBr);
+			ASSERT_TRUE(backend::test::isBranch(ir_branch));
 			ASSERT_TRUE(LLVMIsConditional(ir_branch));
 			EXPECT_EQ(LLVMGetSuccessor(ir_branch, 0), bb_present);
 			EXPECT_EQ(LLVMGetSuccessor(ir_branch, 1), bb_end);

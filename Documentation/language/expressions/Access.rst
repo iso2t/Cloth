@@ -92,11 +92,19 @@ the bit width of an integer or float as a ``usize``. For examples of invalid
 receiver types, see the `provider tests
 <../../../Tests/Compiler/Semantic/Unit/value_semantics_test.cpp>`_.
 
-A constant initializer can use ``::extent``, ``::rank``, or ``::width`` on a
-descriptor of a known type. The width of ``usize`` and ``isize`` follows the
-compilation target. Here the column count sizes a row parameter.
+A constant initializer can compare descriptors of known types and use
+their boolean and numeric queries. It can also use the storage size of
+a nullable scalar, such as ``int?::size``. The width of ``usize`` and
+``isize`` follows the compilation target. Here the column count sizes a
+row parameter.
 
 .. code-block:: text
 
    const usize COLUMNS = int[2][3]::type::element::extent;
    fn<int> last(int[COLUMNS] row) = row[COLUMNS - 1];
+
+You can use the same count directly in a numeric constraint or a constant
+array index. A null check on ``row[int[0]::type::extent]`` also covers
+``row[0]`` until a write can change the cell. A query on a function
+result still evaluates the call. See the `metadata examples
+<../../../Tests/Compiler/Driver/type-metadata-constants.co>`_.

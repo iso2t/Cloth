@@ -212,6 +212,18 @@ fn<bool> f(Box b, Clear c) { if (b.name != null) return c == b.name::size; retur
 			            Code::NullablePayloadAccess);
 		}
 
+		TEST (SemanticOperators, SkippedFallbackContextsDoNotChangePresenceFacts) {
+			const std::string source = R"(typedef<struct> Other { pub int n; pub operator<int?> ?:() -> int = n; }
+fn<int> read(int? x, Other peer, bool flag) {
+    if (x == null) return 1;
+    int? present = 42;
+    int? missing = null;
+    int y = x ?: (if (flag) { present = null; missing = 42; peer; } else { present = null; missing = 42; peer; });
+)";
+			EXPECT_NO_THROW(checkSource(source + "return present; }"));
+			expectError(source + "return missing; }", Code::ReturnType);
+		}
+
 		TEST (SemanticOperators, ShortCircuitsOnlyTheBuiltInLogicalOperations) {
 			const std::string s_ops = R"(typedef<class> P { pub operator &&(bool flag, self) = flag;
 pub operator ||(bool flag, self) = flag; }

@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: floating range endpoints must be finite" 1 "%t.exe" endpoint
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: floating range step must be finite" 1 "%t.exe" step infinite
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: range counter update made no progress" 1 "%t.exe" step zero progress
+
+typedef<struct> Bound {
+    pub int value;
+    pub int calls;
+    pub operator<int> ..() -> int { calls++; return value; }
+    pub operator<Bound> ..=() -> int { calls++; return value; }
+    pub operator<int> +() -> int { calls++; return value; }
+    pub operator<float> +() -> int { calls++; return value; }
+}
+
+typedef<struct> Fraction {
+    pub float value;
+    pub operator<float> ..=() -> float = value;
+    pub operator<float> +() -> float = value;
+}
+
+pub fn<int> main(string[] args) {
+    Bound start = {1, 0};
+    Bound end = {3, 0};
+    Range<int> stored = start..=end;
+    if (stored != (1..=3) || start.calls != 1 || end.calls != 1) return 1;
+    if (!(2 : (start..4)) || !(2 : (1..end)) || start.calls != 2 || end.calls != 2) return 2;
+    int total = 0;
+    Bound step = {1, 0};
+    for (int n <- start..=end; n += step) total += n;
+    if (total != 6 || start.calls != 3 || end.calls != 3 || step.calls != 3) return 3;
+    for (int n <- int::min..=int::max; n += step) {
+        if (total != 6) return 4;
+        n = int::max;
+        total++;
+    }
+    if (total != 7 || step.calls != 4) return 4;
+    Fraction low = {0.0};
+    Fraction delta = {0.5};
+    if (args::size == 1) low.value = 1.0 / 0.0;
+    if (args::size == 2) delta.value = 1.0 / 0.0;
+    if (args::size == 3) delta.value = 0.0;
+    for (float n <- low..=1.0; n += delta) total++;
+    if (total != 10) return 5;
+    for (float n <- 0.0..2.0; n += step) total++;
+    if (total != 12 || step.calls != 6) return 6;
+    return 42;
+}

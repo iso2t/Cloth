@@ -247,8 +247,12 @@ Evaluation and updates
 Built-in ``a && b`` evaluates ``b`` only if ``a`` is true. Built-in
 ``a || b`` evaluates it only if ``a`` is false. These rules also apply when
 an operand context supplies a boolean. Skipping the right operand skips its
-context as well. In ``a ?: b``, the fallback runs only when ``a`` is absent.
-A present ``false``, ``0.0``, or ``'\0'`` skips the fallback.
+context as well. In ``a ?: b``, the fallback and its operand context run only
+when the left value is absent. A present ``false``, ``0.0``, or ``'\0'`` skips
+the fallback. The `operand context examples
+<../../../Tests/Compiler/Driver/operator-context-values.co>`_ show how
+string concatenation captures its left value and how a context can supply
+a nullable value to ``?:``.
 
 An explicit binary overload evaluates both operands in source order,
 including overloads of ``&&``, ``||``, and ``?:``. A dedicated compound

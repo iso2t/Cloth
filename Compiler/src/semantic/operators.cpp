@@ -471,18 +471,19 @@ namespace cloth::semantic {
 			fail(Code::OperatorMatch, node.op.getSpan(), "No matching overload for operator '" + node.op.getLexeme() + "'", &sym_unmatched->name);
 		if (!allowContexts || node.op.getLexeme() == toString(KIs)) return {};
 		const bool          logicalOp = node.op.getOperator() == OAnd || node.op.getOperator() == OOr;
+		const bool          fallback  = node.op.getOperator() == OElvis;
 		const ResolvedType *leftHint  = isShift(node.op.getOperator()) && expected && expected->integer() ? expected : nullptr;
 		// A count context selects on the type of the value being shifted, including a contextually typed literal.
 		ResolvedType leftPeer = rtLeft;
 		if (leftHint && rtLeft != *leftHint && (rtRight.declaration || rtRight.parameter))
 			leftPeer = makeProbe(nullptr).scalar(*node.left, leftHint).value_or(rtLeft);
-		if ((!logicalOp && (leftPeer.name.empty() || rtRight.name.empty())) || leftPeer.nullable() || rtRight.nullable() || rtLeft == ResolvedType(KNull) ||
-		    rtRight == ResolvedType(KNull) ||
+		if ((!logicalOp && (leftPeer.name.empty() || rtRight.name.empty())) || (!fallback && (leftPeer.nullable() || rtRight.nullable())) ||
+		    rtLeft == ResolvedType(KNull) || rtRight == ResolvedType(KNull) ||
 		    (isEquality(node.op.getOperator()) && (rtLeft == rtRight || (analyzer.referenceType(rtLeft) && analyzer.referenceType(rtRight)))))
 			return {};
 		const ResolvedType  boolean(KBoolean);
 		const std::function contextFor = [&] (const ResolvedType &receiver, const ResolvedType &peer) -> std::optional<Candidate> {
-			if (receiver.name.empty()) return {};
+			if (receiver.name.empty() || receiver.nullable()) return {};
 			// A control transfer has no value type. A logical operand can still supply the boolean used to reach it.
 			std::optional<Candidate> opt_context = selectContext(node.op, receiver, peer.name.empty() ? boolean : peer);
 			if (!opt_context && b_inequality) opt_context = selectContext(t_equal, receiver, peer);
@@ -490,6 +491,18 @@ namespace cloth::semantic {
 		};
 		const std::optional<Candidate> opt_left = contextFor(rtLeft, rtRight), opt_right = contextFor(rtRight, leftPeer);
 		if (!opt_left && !opt_right) return {};
+		if (fallback) {
+			// A narrowed nullable place skips the fallback. For a left context, presence belongs to its result.
+			bool nullable = rtLeft.nullable();
+			if (opt_left) {
+				const auto results = analyzer.callResults(*opt_left->symbol, opt_left->arguments, opt_left->operatorWidth);
+				nullable           = results.size() == 1 && results.front().nullable();
+			} else if (!nullable) {
+				const auto place = locate(*node.left);
+				nullable         = place && place->type.nullable();
+			}
+			if (nullable) return elvis({ node.left, node.op, node.right }, expected, floats, opt_left, opt_right);
+		}
 		if (logicalOp) {
 			const auto suppliesBool = [&] (const ResolvedType &type, const std::optional<Candidate> &context) {
 				if (!context) return type == boolean || type.name.empty();

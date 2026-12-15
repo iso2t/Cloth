@@ -27,19 +27,21 @@
 
 namespace backend::detail {
 	namespace {
-		bool needsArrayInitializer (const cloth::CheckedProgram &program, const cloth::Expression &value, const cloth::ResolvedType &destination) {
-			if (const auto *cast = dynamic_cast<const cloth::CastExpression *>(&value)) return needsArrayInitializer(program, *cast->operand, destination);
+		bool needsInitializer (const cloth::CheckedProgram &program, const cloth::Expression &value, const cloth::ResolvedType &destination) {
+			// Number stores a boxed handle. Use normal conversions even in fixed aggregates.
+			const auto type = destination.nullable() ? destination.element() : destination;
+			if (program.isNumber(type)) return !dynamic_cast<const cloth::NullLiteral *>(&value);
+			if (const auto *cast = dynamic_cast<const cloth::CastExpression *>(&value)) return needsInitializer(program, *cast->operand, destination);
 			if (const auto *array = dynamic_cast<const cloth::ArrayLiteral *>(&value)) {
-				const auto type = destination.nullable() ? destination.element() : destination;
 				if (!type.array()) return false;
 				if (growable_array::ownsBuffer(type)) return true;
 				const auto element = type.element();
-				return std::ranges::any_of(array->elements, [&] (const auto &item) { return needsArrayInitializer(program, *item, element); });
+				return std::ranges::any_of(array->elements, [&] (const auto &item) { return needsInitializer(program, *item, element); });
 			}
 			if (const auto *structure = dynamic_cast<const cloth::StructLiteral *>(&value)) {
 				const auto &fields = program.structLayouts.at(program.expressions.at(&value).types.front()).fields;
 				for (std::size_t i = 0; i < structure->fields.size(); ++i)
-					if (needsArrayInitializer(program, *structure->fields[i], fields[i].type)) return true;
+					if (needsInitializer(program, *structure->fields[i], fields[i].type)) return true;
 			}
 			return false;
 		}
@@ -113,7 +115,7 @@ namespace backend::detail {
 		std::vector<LLVMValueRef> v_values;
 		v_values.reserve(expressions.size());
 		LLVMTypeRef initializerType = nullptr;
-		if (std::ranges::any_of(expressions, [&] (const auto *expression) { return needsArrayInitializer(cp_program, *expression, rt_field); })) {
+		if (std::ranges::any_of(expressions, [&] (const auto *expression) { return needsInitializer(cp_program, *expression, rt_field); })) {
 			initializerType = LLVMFunctionType(ty_field, nullptr, 0, false);
 			// Cases that use the same default share its code. Each call returns an independently owned value.
 			std::unordered_map<const cloth::Expression *, LLVMValueRef> initializers;

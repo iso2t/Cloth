@@ -141,8 +141,14 @@ leaves the counter alone, ``3..=1; n++`` visits 3 once and
 ``1..=3; n--`` visits 1 once.
 
 For a compound step, the loop reads the counter, evaluates the right
-operand once, and then applies the operation. Bitwise steps accept
-``&=``, ``|=``, ``^=``, ``<<=``, and ``>>=``. For example,
+operand once, and then applies the operation. An operand context can
+supply a numeric endpoint or step amount. The usual overflow checks
+apply to built-in arithmetic on that amount. If a binary overload
+computes the next counter, the loop uses its result just as it would
+for an assignment. See the `range context examples
+<../../../Tests/Compiler/Driver/range-construction-context.co>`_.
+
+Bitwise steps accept ``&=``, ``|=``, ``^=``, ``<<=``, and ``>>=``. For example,
 ``8..1; n >>= 1`` visits 8, 4, and 2. For
 addition and subtraction, a signed step can change direction between
 iterations. Subtracting a negative step moves the counter upward.
@@ -158,9 +164,9 @@ to the signed minimum. The loop continues if that value is in range.
 Stopping conditions
 ~~~~~~~~~~~~~~~~~~~
 
-The loop exits when the new counter leaves the captured bounds. Increment,
-decrement, addition, subtraction, and multiplication also end the loop if
-the step would exceed the counter type's limits. With the counter unchanged
+The loop exits when the new counter leaves the captured bounds. Built-in
+increment, decrement, addition, subtraction, and multiplication also end
+the loop if the step would exceed the counter type's limits. With the counter unchanged
 in the body, both the default step and ``n++`` visit ``usize::max..=usize::max``
 once. A loop with ``n--`` visits ``usize::min..=usize::min`` once.
 

@@ -300,7 +300,7 @@ namespace cloth::semantic {
 			}
 			if (hasStorageSize(analyzer, type)) {
 				ExpressionInfo result = selection(ProviderKind::StorageSize, ResolvedType(KUsize));
-				if (!type.nullable() && !type.dependent()) result.numericConstant = countConstant(analyzer.program.storageLayout(type).value().size);
+				if (const auto layout = analyzer.program.storageLayout(type)) result.numericConstant = countConstant(layout->size);
 				return result;
 			}
 		}
@@ -360,6 +360,16 @@ namespace cloth::semantic {
 						ei_result.numericConstant = countConstant(rt_subject.arrayRank());
 					else if (mq_query == MetadataQuery::Width && !rt_subject.parameter)
 						ei_result.numericConstant = countConstant(rt_subject.width ? rt_subject.width : analyzer.program.layout.sizeBits);
+					else if (!rt_subject.dependent()) {
+						if (mq_query == MetadataQuery::IsArray)
+							ei_result.numericConstant = countConstant(rt_subject.array());
+						else if (mq_query == MetadataQuery::HasExtent)
+							ei_result.numericConstant = countConstant(rt_subject.arrayExtent().has_value());
+						else if (mq_query == MetadataQuery::IsUnsigned)
+							ei_result.numericConstant = countConstant(rt_subject.unsignedInteger());
+						else if (mq_query == MetadataQuery::IsNumeric)
+							ei_result.numericConstant = countConstant(rt_subject.integer() || rt_subject.floating());
+					}
 				}
 				return ei_result;
 			}

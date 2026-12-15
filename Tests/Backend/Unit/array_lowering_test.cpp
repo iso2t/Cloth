@@ -439,7 +439,7 @@ fn<bool> same(final bool a, final bool b) {
 			const LLVMBasicBlockRef bb_start  = LLVMGetIncomingBlock(ir_result, 0);
 			const LLVMBasicBlockRef bb_cells  = LLVMGetIncomingBlock(ir_result, 1);
 			const LLVMValueRef      ir_branch = LLVMGetBasicBlockTerminator(bb_start);
-			ASSERT_EQ(LLVMGetInstructionOpcode(ir_branch), LLVMBr);
+			ASSERT_TRUE(backend::test::isBranch(ir_branch));
 			ASSERT_TRUE(LLVMIsConditional(ir_branch));
 			EXPECT_EQ(LLVMGetSuccessor(ir_branch, 0), bb_cells);
 			EXPECT_EQ(LLVMGetSuccessor(ir_branch, 1), bb_end);

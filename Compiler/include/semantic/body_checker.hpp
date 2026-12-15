@@ -211,6 +211,7 @@ namespace cloth::semantic {
 		void        assumePresent (const Expression &source, bool guarded = false);
 		static void forgetPresence (Narrowing &facts, const StoragePlace &place);
 
+		[[nodiscard]] bool                      constantIndexOperand (const Expression &node, const ExpressionFacts *facts) const;
 		[[nodiscard]] PlaceSegment              indexSegment (const Expression &index) const;
 		[[nodiscard]] std::optional<TypedPlace> locate (const Expression &expression, bool captured = false) const;
 		[[nodiscard]] ResolvedType              readType (const StoragePlace &place, const ResolvedType &declared) const;
@@ -343,7 +344,8 @@ namespace cloth::semantic {
 		ExpressionInfo builtinBinary (const BinaryExpression &node, const ResolvedType *expected, FloatContext floats);
 		ExpressionInfo logical (const BinaryExpression &node, const std::optional<Candidate> &leftContext = {},
 		                        const std::optional<Candidate> &rightContext = {});
-		ExpressionInfo elvis (const ElvisExpression &node, const ResultTypes *expected, FloatContext floats);
+		ExpressionInfo elvis (const ElvisExpression &node, const ResolvedType *expected, FloatContext floats, const std::optional<Candidate> &leftContext = {},
+		                      const std::optional<Candidate> &rightContext = {});
 		std::optional<ExpressionInfo> binaryOperator (const BinaryExpression &node, const ResolvedType *expected, bool allowContexts,
 		                                              const FloatContext &floats);
 		std::optional<ExpressionInfo> applyBinaryOperator (const BinaryExpression &node, const ResolvedType &rtLeft, const ResolvedType &rtRight,

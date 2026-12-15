@@ -15,6 +15,8 @@
 # RUN: echo 'using std::format; const string BAD = "%q"; fn<string> bad() = std::format(BAD, 1);' > "%t.co"
 # RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=SYNTAX
 # SYNTAX: [C3152] Error: format at byte 0: unknown format specifier
+# RUN: echo 'using std::format; fn<string> bad() = std::format("%q" -> string, 42);' > "%t.co"
+# RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=SYNTAX
 # RUN: echo 'using std::format; fn<string> bad(int[2] xs) = std::format("%%%% %i", xs);' > "%t.co"
 # RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=COUNT
 # COUNT: [C3152] Error: format requires 1 argument, received 2
@@ -25,6 +27,8 @@
 # RUN: echo 'using std::format; fn<string> bad() = std::format<bool>("%i", 2);' > "%t.co"
 # RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=BOOL
 # BOOL: [C3152] Error: format argument 1 for %i has type bool
+# RUN: echo 'using std::format; fn<string> bad() { def p := ("%" + "i") -> string; return std::format<bool>(p, 2); }' > "%t.co"
+# RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=BOOL
 # RUN: echo 'using std::format; fn<string> bad(int n) = std::format<bool>(values = [0, n], pattern = "%%s/%i");' > "%t.co"
 # RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=SECOND
 # RUN: echo 'using std::format; fn<string> bad(bool flag) = std::format<_>("%%s/%i", flag, 2);' > "%t.co"

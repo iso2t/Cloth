@@ -569,19 +569,23 @@ namespace cloth::semantic {
 			} else if (const auto *ga_access = dynamic_cast<const GuardedAccessExpression *>(&node)) {
 				v_result = guardedAccess(*ga_access, path);
 			} else if (const auto *ee_expr = dynamic_cast<const ElvisExpression *>(&node)) {
-				if (ei_info.argumentContract || ei_info.leftContext || ei_info.rightContext) {
+				if (ei_info.argumentContract) {
 					binary({ ee_expr->left, ee_expr->op, ee_expr->fallback }, ei_info, path, rc_checks);
 				} else {
-					const Handle h_value = scalar(*ee_expr->left, path);
+					const Handle h_value  = projectedOperand(*ee_expr->left, ei_info.leftContext, path, rc_checks.beforeArguments);
+					const auto   fallback = [&] {
+						if (!ei_info.rightContext) return expression(*ee_expr->fallback, path);
+						return Values{ projectedOperand(*ee_expr->fallback, ei_info.rightContext, path, rc_checks.atAccess) };
+					};
 					if (h_value.presence == Presence::Present)
 						v_result = { h_value };
 					else if (h_value.presence == Presence::Absent)
-						v_result = expression(*ee_expr->fallback, path);
+						v_result = fallback();
 					else if (path.reachable) {
 						Path p_present     = path;
 						p_present.values   = { { .identity = h_value.identity, .presence = Presence::Present } };
 						OptionalPath after = std::move(p_present);
-						path.values        = expression(*ee_expr->fallback, path);
+						path.values        = fallback();
 						join(after, path);
 						path     = std::move(*after);
 						v_result = std::move(path.values);

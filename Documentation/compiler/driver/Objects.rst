@@ -436,6 +436,9 @@ default to ``null``. With ``int[] numbers = [7, 42]`` as a case default,
 changing a local copy leaves the next read of ``numbers`` equal to
 ``[7, 42]``. See the `growable enum payload example
 <../../../Tests/Compiler/Driver/Inputs/enum-growable-payload.co>`_.
+A ``Number`` payload preserves the concrete numeric type and value of its
+initializer, including inside a struct or fixed array. See the
+`numeric payload example <../../../Tests/Compiler/Driver/enum-number-payload.co>`_.
 For field assignment and copying, see `Structs
 <../../language/types/Declarations.rst#structs>`_. For byte sizes and
 field offsets, see `Aggregate storage layout <../storage/Aggregates.rst>`_.
