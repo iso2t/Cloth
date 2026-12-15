@@ -139,12 +139,12 @@ namespace cloth::semantic {
 
 	// A deferred binding or a provider on a runtime value can change the array while producing a known number.
 	bool BodyChecker::constantIndexOperand (const Expression &node, const ExpressionFacts *facts) const {
-		if (dynamic_cast<const NumberLiteral *>(&node) || dynamic_cast<const BooleanLiteral *>(&node) || dynamic_cast<const StringLiteral *>(&node))
-			return true;
+		if (isPrimitiveLiteral(node)) return true;
 		if (facts) {
 			const auto found = facts->find(&node);
 			if (found == facts->end()) return false;
-			if (const auto *symbol = found->second.symbol) return isDeclarationName(node) && symbol->kind == SymbolKind::Constant;
+			if (const auto *symbol = found->second.symbol)
+				return isDeclarationName(node) && (symbol->kind == SymbolKind::Constant || symbol->kind == SymbolKind::EnumCase);
 			if (dynamic_cast<const NameExpression *>(&node)) {
 				const Binding *binding = storageBinding(found->second.binding);
 				return binding && binding->constantText;
@@ -454,8 +454,9 @@ namespace cloth::semantic {
 			if (tp_place && tp_place->place.stable() && (tp_place->type.nullable() || b_nominal)) {
 				FlowFact &ff_proof =
 				    tp_paths.yes.facts.try_emplace(tp_place->place, tp_place->type.nullable() ? tp_place->type.element() : tp_place->type).first->second;
-				// Only a binding can expose a tested class or interface contract in addition to presence.
-				if (b_nominal && tp_place->place.path.empty() && tp_place->place.root != &context.name && analyzer.referenceType(ff_proof.type)) {
+				// A successful class or interface test rules out primitive payloads of Number.
+				if (b_nominal && tp_place->place.path.empty() && tp_place->place.root != &context.name &&
+				    (analyzer.referenceType(ff_proof.type) || analyzer.program.isNumber(ff_proof.type))) {
 					const std::span<const ResolvedType> sp_tests = asInterface(rt_target.declaration) ? std::span(analyzer.dispatchFor(rt_target).interfaces) :
 					                                                                                    std::span(&rt_target, 1);
 					for (const ResolvedType &rt_test : sp_tests)

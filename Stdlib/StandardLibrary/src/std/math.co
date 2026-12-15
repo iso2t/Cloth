@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::system;
+
 namespace std {
     // Factoring 1 - x*x retains precision near either end of the unit interval.
     fn<float<64>> unitCircleHeight(float<64> x) = sqrt((1.0 - x) * (1.0 + x));
@@ -63,6 +65,17 @@ namespace std {
         fn<T> abs<T: Number>(T base) {
            if (base < (0 -> T)) return -base;
            return base;
+        }
+
+        fn<T> factorial<T: int<_>>(T n) {
+            if (n < 0) std::exit(-1, "Factorial is undefined for negative numbers.");
+
+            T result = 1;
+            for (T i <- 2..=n) {
+                result *= i;
+            }
+
+            return result;
         }
     }
 }

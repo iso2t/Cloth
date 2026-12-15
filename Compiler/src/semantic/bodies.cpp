@@ -295,7 +295,7 @@ namespace cloth::semantic {
 			const Expression   &initializer = *std::get<const ConstantDeclaration *>(context.declaration)->initializer;
 			const ResolvedType &declared    = info.requireValueType();
 			expect(initializer, declared);
-			ConstantValue         value  = evaluateConstant(initializer, analyzer.program);
+			ConstantValue         value  = evaluateConstant(initializer);
 			const ExpressionInfo &result = bf_facts.expressions.at(&initializer);
 			if (declared.convertsIntegerToBool(result.types.front()))
 				value = NumericConstant{ IntegerConstant{ .magnitude = { result.integerTruth().value() } } };

@@ -471,7 +471,7 @@ namespace cloth::semantic {
 				dc_code = Code::InvalidEnumMember;
 			else if (!analyzer.applicationsOf(rt, objectRoot()).empty())
 				dc_code = Code::InvalidClassMember;
-			else if (analyzer.referenceType(rt))
+			else if (analyzer.referenceType(rt) || analyzer.program.isNumber(rt))
 				dc_code = Code::UnknownMember;
 			fail(dc_code, node.name.getSpan(), "Unknown member '" + node.name.getLexeme() + "' on " + rt.spelling());
 		}
@@ -487,6 +487,8 @@ namespace cloth::semantic {
 		remember(node.name, member.symbol->name);
 		ExpressionInfo ei_field =
 		    value(analyzer.substitute(analyzer.declarations.at(member.symbol).requireValueType(), member.arguments), member.symbol, rfp_path);
+		if (member.symbol->kind == SymbolKind::EnumCase)
+			ei_field.numericConstant = IntegerConstant{ .magnitude = { static_cast<std::uint32_t>(member.symbol->enumCaseOrdinal) } };
 		ei_field.fallsThrough = r_receiver.fallsThrough;
 		fieldStorage(ei_field, &r_receiver);
 		if (const std::optional<TypedPlace> tp_place = locate(node)) narrowRead(ei_field, tp_place->place);
@@ -972,14 +974,7 @@ namespace cloth::semantic {
 			fail(Code::InvalidCast, node.getSpan(), "Cannot cast " + from.spelling() + " to " + to.spelling());
 		}
 		ExpressionInfo result{ .types = { to }, .representedType = to == ResolvedType(KTypeinfo) ? ei_operand.representedType : std::nullopt };
-		// Fold case tags for payload tables. In function bodies the cast reads the selected case directly.
-		const bool enumPayload = context.kind == SymbolKind::EnumCase || std::holds_alternative<const EnumFieldDeclaration *>(context.declaration);
-		if (tagCast && enumPayload) {
-			if (ei_operand.symbol && ei_operand.symbol->kind == SymbolKind::EnumCase)
-				result.numericConstant = IntegerConstant{ .magnitude = { static_cast<std::uint32_t>(ei_operand.symbol->enumCaseOrdinal) } };
-			else
-				result.numericConstant = ei_operand.numericConstant;
-		}
+		if (tagCast) result.numericConstant = ei_operand.numericConstant;
 		if (from == ResolvedType(KNull)) result.borrow.regions.resize(to.pointerDepth());
 		return result;
 	}
@@ -1027,8 +1022,8 @@ namespace cloth::semantic {
 		if (const auto *bl_literal = dynamic_cast<const BooleanLiteral *>(&node)) {
 			return { .types = { ResolvedType(KBoolean) }, .numericConstant = IntegerConstant{ .magnitude = { bl_literal->value } } };
 		}
-		if (dynamic_cast<const CharacterLiteral *>(&node)) {
-			return value(ResolvedType(KCharacter));
+		if (const auto *literal = dynamic_cast<const CharacterLiteral *>(&node)) {
+			return { .types = { ResolvedType(KCharacter) }, .numericConstant = IntegerConstant{ .magnitude = { static_cast<std::uint32_t>(literal->value) } } };
 		}
 		if (dynamic_cast<const StringLiteral *>(&node)) {
 			return value(ResolvedType(KString));

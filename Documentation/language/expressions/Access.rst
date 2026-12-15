@@ -67,7 +67,15 @@ determines what the answer measures.
   representation with ``operator ::str() -> string``. The same formatter
   supplies text for `string interpolation <../source/Source.rst>`_.
 * For an enum ``Mode``, ``Mode::values`` gives an array of its cases in
-  declaration order. On a case value, ``mode::name`` gives its name.
+  declaration order. On a case value, ``mode::name`` gives its name. You can
+  use the case count, name, or tag in a `constant initializer
+  <../types/Declarations.rst#enums>`_. A null check on ``row[Mode.On -> int]``
+  also covers ``row[1]`` when ``On`` has tag 1 and the cast is built in.
+
+You can use the storage size of a scalar constant or the limits of a
+numeric constant in another constant initializer. For example, given
+``const int<8> SAMPLE = 42;``, ``SAMPLE::max`` gives 127 and ``SAMPLE::size``
+gives 1. A query such as ``read()::max`` still requires the call to run.
 
 The compiler can count scalars in string literals, named string constants,
 and concatenations of constant strings. You can use the result as a named
@@ -117,6 +125,6 @@ row parameter.
 
 You can use the same count directly in a numeric constraint or a constant
 array index. A null check on ``row[int[0]::type::extent]`` also covers
-``row[0]`` until a write can change the cell. A query on a function
-result still evaluates the call. See the `metadata examples
+``row[0]`` until a write can change the cell. Likewise, ``row['x'::size]``
+and ``row[4]`` refer to the same cell. See the `metadata examples
 <../../../Tests/Compiler/Driver/type-metadata-constants.co>`_.

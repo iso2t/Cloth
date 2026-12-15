@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+// The signature needs the count before either enum body is checked.
+fn<int> lookup(int[COUNT] codes) = codes[INDEX];
+
+const usize COUNT = Color::values::size;
+const Color LAST = Color::values[COUNT - 1];
+const Color PICK = if (COUNT == 3) Color.Blue else Color.Green;
+const int INDEX = PICK -> int;
+const string LABEL = Theme.Default.accent::name + ":" + PICK.label;
+const int CODE = Theme.Default.accent.code;
+const bool MATCH = PICK is Color && PICK != Color.Green && PICK == Color.Blue && PICK.visible;
+const string OTHER = (if (MATCH) LAST else PICK)::name;
+
+typedef<enum> Color(pub int code, pub string label = "sky", pub bool visible = 42) {
+    Hidden(0), pub Blue(42), pub Green(42, "grass", 0);
+}
+typedef<enum> Theme(pub Color accent = PICK) { pub Default, pub Alternate(Color.Green); }
+
+typedef<enum> Custom {
+    pub One;
+    pub operator<int> ->() = 42;
+    pub operator ::name() -> string = "other";
+    pub operator ==(Custom other) = false;
+}
+const Custom ITEM = Custom.One;
+
+fn<int> checked(int?[] row) {
+    if (row[Color.Blue -> int] == null || row[PICK::name::size] == null) return 0;
+    return row[1] + row[4];
+}
+
+fn<int> read(Color color) = if (color::name == "Green") color -> int else 0;
+
+pub fn<int> main() {
+    if (COUNT != 3 || INDEX != 1 || !MATCH || CODE != 42 || LABEL != "Blue:sky" || OTHER != "Green") return 1;
+    if (Theme.Default.accent != PICK || Theme.Alternate.accent.visible) return 2;
+    if (lookup([0, 42, 7]) != CODE || Color::values[INDEX] != PICK) return 3;
+    if (checked([null, 40, null, null, 2]) != 42 || checked([null, 40, null, null, null]) != 0) return 4;
+    int tag { .constraint = (Color.Blue -> int)..=(Color.Green -> int) } = INDEX;
+    usize size { .constraint = Color::values::size..=Color.Blue::name::size } = 4;
+    if (tag != 1 || size != 4 || read(PICK) != 0 || read(Color.Green) != 2) return 5;
+    if ((ITEM -> int) != 42 || ITEM::name::size != 5 || ITEM == ITEM) return 6;
+    return CODE;
+}

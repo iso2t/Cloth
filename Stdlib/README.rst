@@ -230,6 +230,13 @@ Its angle conversions, ``toRadians(degrees)`` and ``toDegrees(radians)``,
 each take and return ``float<64>``. For example, ``toRadians(180.0)`` gives
 π radians, and ``toDegrees(PI / 2.0)`` gives 90 degrees.
 
+``std::factorial(n)`` multiplies the integers from 2 through ``n``.
+It returns 1 for 0 and 1. A negative input calls ``std::exit`` with status
+``-1`` and the message "Factorial is undefined for negative numbers."
+The signed input type must be wide enough to hold 2. Multiplication wraps
+at that width. For example, ``std::factorial(12)`` gives 479001600.
+Use ``std::factorial<int<64>>(20)`` to fit 20! in the result.
+
 With ``using std::math;``, ``std::sqrt(9.0)`` returns ``3.0``. It takes
 and returns a ``float<64>`` and preserves
 signed zero, positive infinity, and NaN. Negative inputs, including

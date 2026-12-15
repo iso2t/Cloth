@@ -75,6 +75,12 @@ The loop adds 13, 14, and 15. Using ``13..=15`` gives the same sum, 42.
 See the `half-open example <../../../Tests/Compiler/Driver/Inputs/integer-range-loop.co>`_
 and the `inclusive example <../../../Tests/Compiler/Driver/Inputs/inclusive-integer-range-loop.co>`_.
 
+Each ``for`` loop declares its own counter. In ``for (def i <- 2..=n)``,
+the first endpoint sets the starting value to 2. If ``n`` is 5, the loop
+visits 2, 3, 4, and 5. If ``n`` is less than 2, the loop skips the body.
+The `factorial function <../../../Stdlib/StandardLibrary/src/std/math.co>`_
+uses this behavior to return 1 for both 0 and 1.
+
 A local captures both endpoints and whether the end is included. Each
 loop over the local starts again at the captured start, even if a variable
 used to compute an endpoint has since changed. In the `stored range example

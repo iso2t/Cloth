@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <ast/decl/enum_declaration.hpp>
@@ -43,9 +44,7 @@ namespace cloth::semantic {
 					enumConstant(*unary->operand, visit);
 				else if (!dynamic_cast<const NumberLiteral *>(unary->operand.get()) && !dynamic_cast<const BooleanLiteral *>(unary->operand.get()))
 					visit(expression, false);
-			} else if (!dynamic_cast<const NumberLiteral *>(&expression) && !dynamic_cast<const BooleanLiteral *>(&expression) &&
-			           !dynamic_cast<const CharacterLiteral *>(&expression) && !dynamic_cast<const StringLiteral *>(&expression) &&
-			           !isDeclarationName(expression) && !dynamic_cast<const NullLiteral *>(&expression)) {
+			} else if (!isPrimitiveLiteral(expression) && !isDeclarationName(expression) && !dynamic_cast<const NullLiteral *>(&expression)) {
 				visit(expression, false);
 			}
 			visit(expression, true);
@@ -77,6 +76,19 @@ namespace cloth::semantic {
 		[[noreturn]] void invalidDefaultFormatter (const TokenSpan &receiver, const Token &parameter) {
 			fail(Code::InvalidParameterDefault, receiver, "A default cannot call a formatter through a read-only receiver", &parameter);
 		}
+	}
+
+	IntegerConstant constantStringSize (std::string_view text) {
+		// Each UTF-8 scalar starts with exactly one non-continuation byte, including NUL.
+		return countConstant(std::ranges::count_if(text, [] (unsigned char byte) { return (byte & 0xC0) != 0x80; }));
+	}
+
+	std::optional<std::string> constantEnumName (const ExpressionInfo &value) {
+		if (value.types.size() != 1) return {};
+		const auto *type = enumeration(value.types.front());
+		const auto *tag  = std::get_if<IntegerConstant>(&value.numericConstant);
+		if (!type || !tag) return {};
+		return type->cases.at(tag->magnitude.front()).name.getLexeme();
 	}
 
 	void Analyzer::collectFormatterClasses () {
@@ -189,6 +201,8 @@ namespace cloth::semantic {
 	}
 
 	void BodyChecker::enumValue (const EnumFieldDeclaration &field, const Expression &value, const Token *caseName) {
+		// A constant or an array extent can require this initializer before the enum body is checked.
+		if (record && bf_facts.expressions.contains(&value)) return;
 		const std::string   subject = std::format("{} for '{}{}{}'", caseName ? "Case '" + caseName->getLexeme() + "'" : "Default", owner->name.getLexeme(),
 		                                          toString(ODot), field.name.getLexeme());
 		const std::function error   = [&] (const Expression &expression, std::string message, Code code) {
@@ -212,6 +226,23 @@ namespace cloth::semantic {
 				if (info.argumentContract) error(expression, "requires a built-in operator in a constant payload", Code::InvalidEnumMember);
 				if (info.invalidNumericCast) error(expression, "contains a numeric conversion outside the destination type", Code::InvalidCast);
 			});
+	}
+
+	const Expression &BodyChecker::enumFieldInitializer (const Symbol &field, const std::size_t ordinal) {
+		const Symbol &type        = *analyzer.declarations.at(&field).owner;
+		const auto   &declaration = static_cast<const EnumDeclaration &>(*std::get<const TypeDeclaration *>(type.declaration));
+		const auto   &column      = *std::get<const EnumFieldDeclaration *>(field.declaration);
+		const auto    index       = static_cast<std::size_t>(&column - declaration.fields.data());
+		const auto   &entry       = declaration.cases.at(ordinal);
+		const bool    supplied    = index < entry.values.size();
+		const auto   &value       = supplied ? entry.values[index] : column.defaultValue;
+		if (!value) fail(Code::InvalidEnumMember, entry.name.getSpan(), "Missing enum payload value", &column.name);
+		// Resolve only the selected field in its declaring scope. Other fields may depend on this constant.
+		if (!bf_facts.expressions.contains(value.get())) {
+			const Symbol &source = supplied ? *std::ranges::find(type.members.at(entry.name.getNameKey()), SymbolKind::EnumCase, &Symbol::kind) : field;
+			BodyChecker(analyzer, source, bf_facts, {}, analyzer.declarations.at(&source)).enumValue(column, *value, supplied ? &entry.name : nullptr);
+		}
+		return *value;
 	}
 
 	ExpressionInfo BodyChecker::providerAccess (const ProviderAccessExpression &node) {
@@ -298,10 +329,7 @@ namespace cloth::semantic {
 				if (opt_receiver->isType) rejectForm();
 				ExpressionInfo result = selection(ProviderKind::StringSize, ResolvedType(KUsize));
 				if (const ExpressionFacts *facts = record ? &bf_facts.expressions : ef_probeConstants) {
-					if (const auto text = constantText(*node.receiver, *facts)) {
-						// Each UTF-8 scalar starts with exactly one non-continuation byte, including NUL.
-						result.numericConstant = countConstant(std::ranges::count_if(*text, [] (unsigned char byte) { return (byte & 0xC0) != 0x80; }));
-					}
+					if (const auto text = constantText(*node.receiver, *facts)) result.numericConstant = constantStringSize(*text);
 				}
 				return result;
 			}

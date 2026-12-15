@@ -258,6 +258,14 @@ fn repeats(bool? flag, bool again) { if (flag == null) return; do { bool before 
 			            Code::UnknownMember);
 		}
 
+		TEST (SemanticFlow, NarrowsNumberBindingsOnlyWhileTheClassTestHolds) {
+			const std::string source = "typedef<class> Amount(pub int n) : Number {} ";
+			EXPECT_NO_THROW(checkSource(source + "fn<int> f(Number? x) = if (x is Amount) x.n else 0;", {}, STANDARD_LIBRARY));
+			expectError(source + "fn<int> f(Number x) { if (x is Amount) { x = 42; return x.n; } return 0; }", Code::UnknownMember, STANDARD_LIBRARY);
+			expectError(source + "fn<int> f(Number x) { if (x is Amount) return 0; return x.n; }", Code::UnknownMember, STANDARD_LIBRARY);
+			expectError(source + "fn<int> f(Number? x) = if (x is Amount?) x.n else 0;", Code::NullablePayloadAccess, STANDARD_LIBRARY);
+		}
+
 		TEST (SemanticFlow, TypeTestPresenceRequiresStableAndUnchangedStorage) {
 			const std::string start = "fn<int> f(int?[] a, usize i) { if (!(a[0] is int)) return 0; ";
 			EXPECT_NO_THROW(checkSource(start + "a[1] = null; return a[0]; }"));

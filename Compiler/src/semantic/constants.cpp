@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -20,6 +21,9 @@
 #include <ast/expr/expressions.hpp>
 #include <ast/expr/provider_expressions.hpp>
 #include <ast/expr/struct_expressions.hpp>
+#include <ast/stmt/statements.hpp>
+#include <semantic/analyzer.hpp>
+#include <semantic/body_checker.hpp>
 #include <semantic/checked_program.hpp>
 #include <semantic/checker.hpp>
 #include <semantic/target_layout.hpp>
@@ -439,26 +443,28 @@ namespace cloth::semantic {
 		}
 	}
 
-	namespace {
-		void checkConstantMetadataReceiver (const Expression &node, CheckedProgram &program) {
-			if (const auto *access = dynamic_cast<const ProviderAccessExpression *>(&node)) {
-				const ProviderSelection *provider = program.providerFor(*access);
-				if (provider && (provider->kind == ProviderKind::Type || provider->metadata == MetadataQuery::Element)) {
-					if (!provider->typeReceiver) checkConstantMetadataReceiver(*access->receiver, program);
-					return;
-				}
+	void BodyChecker::checkConstantMetadataReceiver (const Expression &node) {
+		const auto &program = analyzer.program;
+		if (const auto *access = dynamic_cast<const ProviderAccessExpression *>(&node)) {
+			const ProviderSelection *provider = program.providerFor(*access);
+			if (provider &&
+			    (provider->kind == ProviderKind::Type || provider->kind == ProviderKind::EnumValues || provider->metadata == MetadataQuery::Element)) {
+				if (!provider->typeReceiver) checkConstantMetadataReceiver(*access->receiver);
+				return;
 			}
-			if (const auto *cast = dynamic_cast<const CastExpression *>(&node)) {
-				const auto &info = program.expressions.at(cast);
-				if (!info.symbol && info.representedType && info.types == program.expressions.at(cast->operand.get()).types) {
-					checkConstantMetadataReceiver(*cast->operand, program);
-					return;
-				}
-			}
-			// A value's type can be known even when computing the value requires a call.
-			evaluateConstant(node, program);
 		}
+		if (const auto *cast = dynamic_cast<const CastExpression *>(&node)) {
+			const auto &info = program.expressions.at(cast);
+			if (!info.symbol && info.representedType && info.types == program.expressions.at(cast->operand.get()).types) {
+				checkConstantMetadataReceiver(*cast->operand);
+				return;
+			}
+		}
+		// A value's type can be known even when computing the value requires a call.
+		evaluateConstant(node);
+	}
 
+	namespace {
 		bool comparison (const Operator op, std::partial_ordering order) {
 			switch (op) {
 				case OEqual:
@@ -479,32 +485,91 @@ namespace cloth::semantic {
 		}
 	}
 
-	ConstantValue evaluateConstant (const Expression &node, CheckedProgram &program) {
+	bool isPrimitiveLiteral (const Expression &node) {
+		return dynamic_cast<const NumberLiteral *>(&node) || dynamic_cast<const BooleanLiteral *>(&node) || dynamic_cast<const CharacterLiteral *>(&node) ||
+		       dynamic_cast<const StringLiteral *>(&node);
+	}
+
+	ConstantValue BodyChecker::evaluateConstant (const Expression &node) {
+		auto           &program = analyzer.program;
 		ExpressionInfo &info   = program.expressions.at(&node);
 		const auto      reject = [&] { fail(Code::InvalidConstant, node.getSpan(), "A constant initializer requires a compile-time value"); };
-		if (info.symbol && info.symbol->kind == SymbolKind::Constant && isDeclarationName(node)) return program.constants.at(info.symbol);
-		if (info.symbol || info.leftContext || info.rightContext || info.types.size() != 1 || !info.fallsThrough || !info.types.front().primitiveFamily())
+		if (info.symbol && isDeclarationName(node)) {
+			if (info.symbol->kind == SymbolKind::Constant) return program.constants.at(info.symbol);
+			if (info.symbol->kind == SymbolKind::EnumCase) return info.numericConstant;
+		}
+		const bool payload = info.symbol && std::holds_alternative<const EnumFieldDeclaration *>(info.symbol->declaration);
+		if ((info.symbol && !info.testedType && !payload) || info.leftContext || info.rightContext || info.types.size() != 1 || !info.fallsThrough ||
+		    (!info.types.front().primitiveFamily() && !info.types.front().enumeration()))
 			reject();
 		if (const auto *literal = dynamic_cast<const StringLiteral *>(&node)) return literal->value;
-		if (const auto *literal = dynamic_cast<const CharacterLiteral *>(&node)) {
-			info.numericConstant = IntegerConstant{ .magnitude = { static_cast<std::uint32_t>(literal->value) } };
+		const auto truth = [&] (const Expression &operand) {
+			evaluateConstant(operand);
+			const std::optional<bool> value = program.expressions.at(&operand).integerTruth();
+			if (!value) reject();
+			return *value;
+		};
+		const auto forward = [&] (const Expression &initializer) -> ConstantValue {
+			const auto &source = program.expressions.at(&initializer);
+			if (!source.fallsThrough || source.types.size() != 1) reject();
+			if (info.types.front().convertsIntegerToBool(source.types.front())) {
+				info.numericConstant = IntegerConstant{ .magnitude = { truth(initializer) } };
+				return info.numericConstant;
+			}
+			ConstantValue result = evaluateConstant(initializer);
+			if (const auto *number = std::get_if<NumericConstant>(&result)) info.numericConstant = *number;
+			return result;
+		};
+		if (payload) {
+			const auto *field = dynamic_cast<const FieldAccessExpression *>(&node);
+			if (!field) reject();
+			evaluateConstant(*field->receiver);
+			const auto *tag = std::get_if<IntegerConstant>(&program.expressions.at(field->receiver.get()).numericConstant);
+			if (!tag) reject();
+			return forward(enumFieldInitializer(*info.symbol, tag->magnitude.front()));
+		}
+		if (const auto *conditional = dynamic_cast<const IfExpression *>(&node)) {
+			const auto *selected = conditional->otherwise ? &conditional->otherwise->statements : nullptr;
+			for (const auto &branch : conditional->branches) {
+				if (!truth(*branch.condition)) continue;
+				selected = &branch.statements;
+				break;
+			}
+			// All arms were type checked. Only a single expression can supply the selected constant.
+			const auto *arm = selected && selected->size() == 1 ? dynamic_cast<const ExpressionStatement *>(selected->front().get()) : nullptr;
+			if (!arm) reject();
+			return forward(*arm->expression);
+		}
+		if (const auto *index = dynamic_cast<const IndexExpression *>(&node)) {
+			const auto *access   = dynamic_cast<const ProviderAccessExpression *>(index->array.get());
+			const auto *provider = access ? program.providerFor(*access) : nullptr;
+			if (!provider || provider->kind != ProviderKind::EnumValues || info.indexed) reject();
+			// The built-in values array contains consecutive tags in declaration order.
+			evaluateConstant(*index->index);
+			const auto *tag = std::get_if<IntegerConstant>(&program.expressions.at(index->index.get()).numericConstant);
+			if (!tag) reject();
+			const auto count = program.expressions.at(access).types.front().arrayExtent().value();
+			if (tag->negative || tag->magnitude.size() != 1 || tag->magnitude.front() >= count)
+				fail(Code::InvalidIndex, index->index->getSpan(), "Constant index is outside the enum's case list");
+			info.numericConstant = *tag;
+		} else if (const auto *test = dynamic_cast<const TypeCheckExpression *>(&node); test && info.testedType) {
+			// A built-in test may name a declaration as its target. Its operand must still be a constant.
+			evaluateConstant(*test->operand);
+			const ResolvedType &source  = program.expressions.at(test->operand.get()).types.front();
+			const ResolvedType &target  = *info.testedType;
+			const bool          matches = info.primitiveMatchesTest || source == (target.nullable() ? target.element() : target);
+			info.numericConstant        = IntegerConstant{ .magnitude = { matches } };
 		} else if (const auto *binary = dynamic_cast<const BinaryExpression *>(&node)) {
 			const Operator op = binary->op.getOperator();
 			if (op == OAnd || op == OOr) {
-				const auto truth = [&] (const Expression &operand) {
-					evaluateConstant(operand, program);
-					const std::optional<bool> value = program.expressions.at(&operand).integerTruth();
-					if (!value) reject();
-					return *value;
-				};
 				const bool left      = truth(*binary->left);
 				const bool result    = op == OAnd ? left && truth(*binary->right) : left || truth(*binary->right);
 				info.numericConstant = IntegerConstant{ .magnitude = { result } };
 				return info.numericConstant;
 			}
 			if (info.comparisonType == ResolvedType(KTypeinfo) && (op == OEqual || op == ONotEqual)) {
-				checkConstantMetadataReceiver(*binary->left, program);
-				checkConstantMetadataReceiver(*binary->right, program);
+				checkConstantMetadataReceiver(*binary->left);
+				checkConstantMetadataReceiver(*binary->right);
 				const auto &left  = program.expressions.at(binary->left.get()).representedType;
 				const auto &right = program.expressions.at(binary->right.get()).representedType;
 				if (!left || !right) reject();
@@ -512,8 +577,8 @@ namespace cloth::semantic {
 				info.numericConstant = IntegerConstant{ .magnitude = { result } };
 				return info.numericConstant;
 			}
-			ConstantValue       left  = evaluateConstant(*binary->left, program);
-			const ConstantValue right = evaluateConstant(*binary->right, program);
+			ConstantValue       left  = evaluateConstant(*binary->left);
+			const ConstantValue right = evaluateConstant(*binary->right);
 			if (auto *text = std::get_if<std::string>(&left)) {
 				const auto *other = std::get_if<std::string>(&right);
 				if (!other) reject();
@@ -534,10 +599,10 @@ namespace cloth::semantic {
 				checkNumeric(node, info, program.expressions, program.layout, true);
 			}
 		} else if (const auto *unary = dynamic_cast<const UnaryExpression *>(&node)) {
-			evaluateConstant(*unary->operand, program);
+			evaluateConstant(*unary->operand);
 			checkNumeric(node, info, program.expressions, program.layout, true);
 		} else if (const auto *cast = dynamic_cast<const CastExpression *>(&node)) {
-			ConstantValue operand = evaluateConstant(*cast->operand, program);
+			ConstantValue operand = evaluateConstant(*cast->operand);
 			if (info.types == program.expressions.at(cast->operand.get()).types) {
 				if (const auto *number = std::get_if<NumericConstant>(&operand)) info.numericConstant = *number;
 				return operand;
@@ -547,12 +612,22 @@ namespace cloth::semantic {
 		} else if (const auto *access = dynamic_cast<const ProviderAccessExpression *>(&node)) {
 			const ProviderSelection *provider = program.providerFor(*access);
 			if (!provider) reject();
-			// String size has a numeric value only when the receiver itself is constant.
-			if (!provider->typeReceiver && provider->kind != ProviderKind::StringSize) {
-				if (provider->kind != ProviderKind::Metadata) reject();
-				checkConstantMetadataReceiver(*access->receiver, program);
+			if (provider->kind == ProviderKind::EnumName) {
+				evaluateConstant(*access->receiver);
+				if (auto name = constantEnumName(program.expressions.at(access->receiver.get()))) return std::move(*name);
+				reject();
 			}
-		} else if (!dynamic_cast<const NumberLiteral *>(&node) && !dynamic_cast<const BooleanLiteral *>(&node))
+			if (provider->kind == ProviderKind::StringSize) {
+				// A conditional string may only become known when its guard is evaluated.
+				if (std::holds_alternative<std::monostate>(info.numericConstant)) {
+					const ConstantValue text = evaluateConstant(*access->receiver);
+					info.numericConstant     = constantStringSize(std::get<std::string>(text));
+				}
+			} else if (!provider->typeReceiver) {
+				// A known size or limit must not hide a runtime call in the receiver.
+				checkConstantMetadataReceiver(*access->receiver);
+			}
+		} else if (!isPrimitiveLiteral(node))
 			reject();
 		if (std::holds_alternative<std::monostate>(info.numericConstant)) reject();
 		return info.numericConstant;

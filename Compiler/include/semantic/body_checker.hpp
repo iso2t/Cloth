@@ -100,6 +100,9 @@ namespace cloth::semantic {
 		void                                        rowShape (const Expression &target, const Expression &value, const ResolvedType &incoming);
 		void                                        checkValidatorReceiver (const Expression *receiver, const TokenSpan &use) const;
 		void                                        enumValue (const EnumFieldDeclaration &field, const Expression &value, const Token *caseName);
+		const Expression                           &enumFieldInitializer (const Symbol &field, std::size_t ordinal);
+		void                                        checkConstantMetadataReceiver (const Expression &node);
+		ConstantValue                               evaluateConstant (const Expression &node);
 		std::optional<ProviderSelection>            textConversion (const ResolvedType &type) const;
 		bool                                        formatterMayRun (const Expression &receiver, const ResolvedType &type, bool declared);
 		void                                        applyTextConversion (const Expression &receiver, ProviderSelection &format);

@@ -39,10 +39,12 @@ namespace cloth::semantic {
 	NumericConstant numericStep (const NumericConstant &value, const ResolvedType &type, Operator op, TargetLayout layout);
 	int             compareIntegers (const IntegerConstant &left, const IntegerConstant &right);
 	void            checkNumeric (const Expression &node, ExpressionInfo &result, const ExpressionFacts &facts, TargetLayout layout, bool required = false);
-	ConstantValue   evaluateConstant (const Expression &node, CheckedProgram &program);
 	void            requireFinite (const Expression &operand, const ExpressionFacts &facts, cde::DiagnosticCode code);
 	void            requirePresentOperand (const ResolvedType &type, const TokenSpan &use);
 	std::optional<ArrayMutation> arrayMutationNamed (std::string_view name);
+	IntegerConstant              constantStringSize (std::string_view text);
+	std::optional<std::string>   constantEnumName (const ExpressionInfo &value);
+	bool                         isPrimitiveLiteral (const Expression &node);
 	bool                         textMethodNamed (std::string_view name, const ResolvedType &receiver);
 	bool                         checksNumericMethod (std::string_view name);
 	bool                         usesBooleanArgumentConversion (const ResolvedType &parameter, const ResolvedType &argument);

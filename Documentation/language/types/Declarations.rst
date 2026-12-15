@@ -89,6 +89,25 @@ gives its tag. Casting a nullable enum to ``int?`` preserves absence.
 See the `enum example <../../../Tests/Compiler/Driver/Inputs/enum-payload.co>`_
 and its `payload reads <../../../Tests/Compiler/Driver/Inputs/enum-payload-reads.co>`_.
 
+An enum constant keeps its declared type. With the ``Mode`` declaration
+above, you can select a case by name or by its position in ``Mode::values``.
+
+.. code-block:: text
+
+   const usize COUNT = Mode::values::size;
+   const Mode LAST = Mode::values[COUNT - 1];
+   const int TAG = LAST -> int;
+   const int CODE = LAST.code;
+   const string LABEL = LAST::name;
+
+Here ``LAST`` is ``Mode.On``, ``TAG`` is 1, ``CODE`` is 42, and ``LABEL`` is
+``"On"``. An index outside the case list reports ``C3039`` in a constant
+initializer. You can read visible payload fields of a constant case when
+their types also support constants. The compiler uses the field default
+if the case omits the value. User-defined operators still require runtime
+evaluation. See the `enum constants example
+<../../../Tests/Compiler/Driver/enum-constants.co>`_.
+
 A field whose type is another enum can use one of that enum's accessible
 cases as its default or as an explicit case argument. Here
 ``Theme.Light.accent`` is ``Color.Blue`` and ``Theme.Dark.accent`` is

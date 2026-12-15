@@ -61,6 +61,7 @@ namespace backend::detail {
 				return constant(*ce_cast->operand, destination);
 			return nullable::presentConstant(constant(value, destination.element()));
 		}
+		if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::EnumCase) return LLVMConstInt(ty_value, ei_value.symbol->enumCaseOrdinal, false);
 		if (!std::holds_alternative<std::monostate>(ei_value.numericConstant)) {
 			const cloth::ResolvedType &rt_source = ei_value.types.front();
 			if (destination.convertsIntegerToBool(rt_source.nullable() ? rt_source.element() : rt_source))
@@ -69,7 +70,6 @@ namespace backend::detail {
 		}
 		if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::Constant)
 			return namedConstant(mf_functions.module, ty_value, cp_program.constants.at(ei_value.symbol));
-		if (ei_value.symbol && ei_value.symbol->kind == cloth::SymbolKind::EnumCase) return LLVMConstInt(ty_value, ei_value.symbol->enumCaseOrdinal, false);
 		if (const auto *cl_literal = dynamic_cast<const cloth::CharacterLiteral *>(&value)) return LLVMConstInt(ty_value, cl_literal->value, false);
 		if (const auto *sl_literal = dynamic_cast<const cloth::StringLiteral *>(&value)) return string_value::literal(mf_functions.module, *sl_literal);
 		if (const auto *al_literal = dynamic_cast<const cloth::ArrayLiteral *>(&value)) {

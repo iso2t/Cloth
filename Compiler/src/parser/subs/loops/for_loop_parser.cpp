@@ -23,9 +23,13 @@
 namespace cloth {
 
 	ForStatement ForLoopParser::parseFor (bool allowWhileTrailer) const {
-		const Token                  t_keyword = p_parser.advance();
-		const Token                  t_opening = p_parser.expect(OParenOpen);
-		const Token                  t_start   = p_parser.peek();
+		const Token t_keyword = p_parser.advance();
+		const Token t_opening = p_parser.expect(OParenOpen);
+		const Token t_start   = p_parser.peek();
+		if (t_start.getType() == TokenType::Identifier && p_parser.at(OPointerLeft, 1)) {
+			throw cde::SyntaxException{ cde::DiagnosticCode::ExpectedToken, "A 'for' loop requires a variable declaration", t_start.getSpan(),
+			                            std::format("Write '{} {}' to infer the type or use an explicit type.", toString(KDef), t_start.getLexeme()) };
+		}
 		std::optional<TypeReference> opt_type  = p_parser.p_bindingParser.parseBindingType();
 		const Token                  t_name    = p_parser.expect(TokenType::Identifier, "a loop binding name");
 		ForBinding                   fb_binding{ .start = t_start, .type = std::move(opt_type), .name = t_name };

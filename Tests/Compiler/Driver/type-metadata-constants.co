@@ -11,6 +11,11 @@ const usize COLS = int[ROWS]?[3]::type::element::extent;
 const usize DIMS = int[ROWS]?[]::type::rank;
 const usize BITS = (int<42>?::type -> typeinfo)::width;
 const usize WORD = usize::type::width;
+const usize INDEX = 'x'::size;
+const int<8> SAMPLE = 42;
+const int<8> LOW = SAMPLE::min;
+const int<8> HIGH = (SAMPLE + 1)::max;
+const usize BYTES = HIGH::size;
 const usize OPTIONAL = int?::size;
 const bool FIXED = int[0]::type::isarray && int[0]::type::hasextent && !int[]::type::hasextent;
 const bool UNSIGNED = usize?::type::isnumeric && usize?::type::isunsigned && !float::type::isunsigned;
@@ -28,6 +33,11 @@ fn<int> checked(int?[] values) {
     return values[0];
 }
 
+fn<int> checkedCharSize(int?[] values) {
+    if (values['x'::size] == null) return 0;
+    return values[INDEX];
+}
+
 pub fn<int> main(string[] args) {
     if (args::size != 0) return extent(int[]::type) -> int;
     int[ROWS][COLS] grid = [[1, 2, 3], [4, 5, 6]];
@@ -42,5 +52,8 @@ pub fn<int> main(string[] args) {
     if (checked([42]) != 42 || checked([null]) != 0) return 7;
     usize n { .constraint = int[0]::type::extent..int[2][3]::type::element::extent } = 2;
     if (n != 2 || !sample(calls)::type::hasextent || calls != 2) return 8;
+    if (LOW != -128 || HIGH != 127 || BYTES != 1) return 9;
+    usize index { .constraint = 0..='x'::size } = INDEX;
+    if (index != 4 || checkedCharSize([0, 0, 0, 0, 42]) != 42 || checkedCharSize([0, 0, 0, 0, null]) != 0) return 10;
     return 0;
 }

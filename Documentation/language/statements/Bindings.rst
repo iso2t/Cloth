@@ -245,8 +245,10 @@ points to both the write and the constraint.
 Use an inline range with compile-time constant endpoints of the binding's
 numeric type. An endpoint can use a `named constant
 <../source/Visibility.rst#file-and-type-constants>`_, as in
-``.constraint = 0..=Limits.MAX``. You can also write a power directly in
-either endpoint. For example, ``.constraint = (2.0 ** -2.0)..=(2.0 ** 3.0)``
+``.constraint = 0..=Limits.MAX``. For a ``usize`` index into an enum's case
+list, ``.constraint = 0..Mode::values::size`` excludes the length itself.
+You can also write a power directly in either endpoint. For example,
+``.constraint = (2.0 ** -2.0)..=(2.0 ** 3.0)``
 admits values from 0.25 through 8.0, including both endpoints.
 
 Integer bounds must fit the type's width and signedness. Floating-point

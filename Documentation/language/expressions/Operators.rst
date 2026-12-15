@@ -313,6 +313,13 @@ runtime type. For example, ``value is Item?`` accepts an absent value,
 an ``Item``, or an instance of a subclass of ``Item``. See the `native
 type test example <../../../Tests/Compiler/Driver/Inputs/value-type-tests.co>`_.
 
+A ``Number`` or ``Number?`` binding can hold an instance of a class that
+implements ``Number``. After ``value is Amount`` succeeds, you can read
+its public fields and update mutable ones through ``value``. A successful test
+against another interface lets you call its methods. Reassigning the
+binding ends that access. See the `Number type tests
+<../../../Tests/Compiler/Driver/number-type-tests.co>`_.
+
 Default equality
 ----------------
 

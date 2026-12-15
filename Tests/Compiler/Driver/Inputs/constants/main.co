@@ -4,12 +4,17 @@ using Build;
 using Build: VERSION, Packet, Limits, Release, TAU, PAIR_SIZE;
 
 const string LABEL = VERSION;
+const string RELEASE = Build::ACTIVE::name + " " + Build::ACTIVE.label;
 const bool READY = Packet.HEADER_BYTES == 8 && LABEL == "1.0.0";
 const int ZERO = 2 - 2;
 const bool DISABLED = !READY && (1 / ZERO == 0);
 const bool ENABLED = READY || (1 / ZERO == 0);
 const char MARK = 'v';
 const char ALIAS = MARK;
+const usize WORD_BITS = if (usize::size == 8) 64 else 32;
+const usize LENGTH = (if (READY) "é\0" else LABEL)::size;
+const bool MATCH = ALIAS is char && LABEL is string? && !(WORD_BITS is int);
+const int CHOSEN = if (!MATCH) shadow(7) else if (ENABLED) Limits.MAX else 1 / ZERO;
 
 fn<int> shadow(int VERSION) = VERSION;
 fn<int[Build::PAIR_SIZE]> copyPair(int[2] values) = values;
@@ -19,6 +24,8 @@ pub fn<int> main() {
     if (TAU < 6.28 || TAU > 6.29) return 2;
     if (Packet.header() != 8 || shadow(7) != 7) return 3;
     if (DISABLED || !ENABLED) return 4;
+    if (WORD_BITS != usize::type::width || LENGTH != 2 || CHOSEN != 42) return 5;
+    if (RELEASE != "Current 1.0.0" || Build::ACTIVE != Release.Current) return 6;
     int length { .constraint = 0..=Limits.MAX } = 42;
     const int* view = &length;
     Limits packet := {*view};

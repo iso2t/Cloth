@@ -58,9 +58,21 @@ declaring type and takes no space in an instance. Inside that type,
 its unqualified name is also in scope.
 
 Constants accept concrete integer and floating-point types, ``bool``,
-``char``, and ``string``. Initializers can use literals, other constants,
-built-in arithmetic and comparisons, string concatenation, and
-`the size of a constant string <../expressions/Access.rst#data-providers>`_.
+``char``, ``string``, and `enums <../types/Declarations.rst#enums>`_.
+Initializers can use literals, enum cases, other constants,
+built-in arithmetic, comparisons, type tests, string concatenation, and
+`size and limit queries <../expressions/Access.rst#data-providers>`_.
+An ``if`` expression can choose a constant for the compilation target.
+
+.. code-block:: text
+
+   const usize WORD_BITS = if (usize::size == 8) 64 else 32;
+   const bool HAS_SIZE_TYPE = WORD_BITS is usize;
+
+The compiler checks the types of all arms. It evaluates conditions in
+order until one succeeds, then evaluates only the chosen arm. That arm
+must supply a single constant expression.
+
 A call to an ordinary function requires a runtime binding. Inside a
 function, ``string version := readVersion();`` captures its result in an
 immutable local. See the `runnable constant example

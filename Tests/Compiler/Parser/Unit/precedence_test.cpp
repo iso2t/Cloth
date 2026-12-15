@@ -119,6 +119,19 @@ namespace cloth {
 			}
 		}
 
+		TEST (ParserDeclarations, SuggestsADeclarationForABareLoopVariable) {
+			Parser parser{ Lexer("fn f() {\n    int i = 2;\n    for (i <- i..=5) {}\n}") };
+			try {
+				parser.parse();
+				FAIL() << "Expected a loop variable declaration";
+			} catch (const cde::SyntaxException &error) {
+				EXPECT_EQ(error.getCode(), cde::DiagnosticCode::ExpectedToken);
+				EXPECT_EQ(error.getSourceLabels().front().span.toString(), "3:10-3:11");
+				ASSERT_TRUE(error.getGuidance());
+				EXPECT_NE(error.getGuidance()->find("def i"), std::string::npos);
+			}
+		}
+
 		TEST (ParserDeclarations, RejectsBracketedLocalTypesAndMisplacedOverrideModifiers) {
 			for (const char *s_source :
 			     { "fn f() { def<int> x = 1; }", "fn f() { for (def<int> i <- 0..2) {} }", "typedef<class> C { override: pub mt f() {} }",

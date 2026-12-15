@@ -296,6 +296,55 @@ fn<int> nan() = (0.0 / 0.0) -> int;
 			expectError("fn<int<8>> value() = int<8>::min % -1;", Code::IntegerDivisionOverflow);
 		}
 
+		TEST (SemanticValues, ResolvesConstantEnumFieldsIndependentlyOfDeclarationOrder) {
+			const CheckedProgram program = checkSource(R"(fn shape(int[SIZE] row) {}
+const int SIZE = Choice.First.code;
+const bool FLAG = Choice.Second.active;
+typedef<enum> Choice(pub int code, pub int copy, pub bool active = 42) {
+    pub First(2, SIZE), pub Second(3, 4);
+}
+const int COPY = Choice.First.copy;
+fn<int> value() = COPY;
+fn<bool> flag() = FLAG;
+)");
+			const auto          &shape   = program.units.front()->getGlobals().at("shape").front();
+			EXPECT_EQ(program.declarations.at(&shape).parameters.front().arrayExtent(), 2u);
+			EXPECT_EQ(returned(program).numericConstant, NumericConstant(IntegerConstant{ { 2 } }));
+			EXPECT_EQ(returned(program, "flag").numericConstant, NumericConstant(IntegerConstant{ { 1 } }));
+			expectError("const int N = E.A.code; typedef<enum> E(pub int code) { pub A(N); }", Code::ConstantCycle);
+			expectError("typedef<enum> E(pub int code = N) { pub A; } const int N = E.A.code;", Code::ConstantCycle);
+			expectError("const int N = E.A.code; typedef<enum> E(pub int code) { pub A; }", Code::InvalidEnumMember);
+			expectError("typedef<enum> E(int code = 1) { pub A; } const int N = E.A.code;", Code::PrivateClassMember);
+		}
+
+		TEST (SemanticValues, PreservesEnumTypeVisibilityAndRuntimeOperatorsInConstants) {
+			const std::string color = "typedef<enum> Color(pub int code = 1) { Hidden, pub Blue; } ";
+			expectError(color + "const Color C = Color.Hidden;", Code::PrivateClassMember);
+			expectError(color + "typedef<enum> Other { pub Blue; } const Color C = Other.Blue;", Code::TypeMismatch);
+			expectError(color + "const Color C = Color.Blue; fn f(int[C] row) {}", Code::InvalidArray);
+			expectError(color + "fn<int> read() = 1; const Color C = Color::values[read()];", Code::InvalidConstant);
+			for (const std::string index : { "-1", "Color::values::size", "unsigned int<97>::max" })
+				expectError(color + "const Color C = Color::values[" + index + "];", Code::InvalidIndex);
+			expectError(color + "fn<Color> read() = Color.Blue; const int N = read().code;", Code::InvalidConstant);
+			expectError(color + "fn<Color> read() = Color.Blue; const string N = read()::name;", Code::InvalidConstant);
+			expectError("typedef<enum> E { pub A; pub operator<int> ->() = 42; } const int N = E.A -> int;", Code::InvalidConstant);
+			expectError("typedef<enum> E { pub A; pub operator ==(E x) = false; } const bool B = E.A == E.A;", Code::InvalidConstant);
+			expectError(R"(typedef<enum> E { pub A; pub operator ::name() -> string = "other"; } const usize N = E.A::name::size;)", Code::InvalidConstant);
+		}
+
+		TEST (SemanticValues, RecognizesOnlyStableEnumTagsAndNamesInConstraintsAndIndices) {
+			const std::string color = "typedef<enum> Color { Hidden, pub Blue, pub Café; } ";
+			EXPECT_NO_THROW(checkSource(color + R"(fn<int> f(int?[] a) {
+    usize n { .constraint = Color::values::size..=Color.Café::name::size } = 4;
+    if (a[Color.Café::name::size] == null) return 0;
+    return a[4];
+})"));
+			expectError(color + "fn f() { int n { .constraint = 0..=(Color.Blue -> int) } = 2; }", Code::BindingConstraintViolation);
+			expectError(color + "fn f(Color c) { int n { .constraint = 0..=(c -> int) } = 1; }", Code::InvalidBindingConstraint);
+			expectError(color + "fn<int> f(Color c, int?[] a) { if (a[c::name::size] == null) return 0; return a[4]; }", Code::ReturnType);
+			expectError(color + "fn<int> f(int?[] a) { if (a[Color.Blue -> int] == null) return 0; a[1] = null; return a[1]; }", Code::ReturnType);
+		}
+
 		TEST (SemanticValues, EnumConstantsAreCheckedInSourceOrderAndDefaultsAreRetained) {
 			const CheckedProgram                   program = checkSource(R"(typedef<enum> E (pub int<8> code = 7, pub int?[2] row = [null, 1]) {
     ZED(3), ALPHA;
@@ -708,6 +757,49 @@ fn<usize> dynamic(typeinfo descriptor) = descriptor::extent;
 			expectError("const usize N = bool::type::width;", Code::InvalidMetadataAccess);
 			expectError("fn<typeinfo> read() = int[3]::type; const usize N = read()::extent;", Code::InvalidConstant);
 			expectError("fn<int[3]> read() = [1,2,3]; const usize N = (read()::type -> typeinfo)::element::width;", Code::InvalidConstant);
+		}
+
+		TEST (SemanticValues, EvaluatesOnlyTheSelectedConstantArm) {
+			for (const unsigned bits : { 32u, 64u }) {
+				SCOPED_TRACE(bits);
+				const CheckedProgram program = checkSource(R"(const usize WIDTH = if (usize::size == 8) 64 else 32;
+const int<8> SAMPLE = 42;
+const bool MATCH = SAMPLE is Number && SAMPLE is int<8>? && !(SAMPLE is int);
+const bool FLAG = if (MATCH) SAMPLE else false;
+const string TEXT = if (FLAG) "ok" else "missing";
+fn<usize> value() = WIDTH;
+fn<bool> flag() = FLAG;
+fn<usize> length() = TEXT::size;
+)",
+				                                           { .sizeBits = bits }, STANDARD_LIBRARY);
+				EXPECT_EQ(returned(program).numericConstant, NumericConstant(IntegerConstant{ { bits } }));
+				EXPECT_EQ(returned(program, "flag").numericConstant, NumericConstant(IntegerConstant{ { 1 } }));
+				EXPECT_EQ(returned(program, "length").numericConstant, NumericConstant(IntegerConstant{ { 2 } }));
+			}
+			expectError("fn<bool> pick() = true; const int N = if (pick()) 1 else 2;", Code::InvalidConstant);
+			expectError("fn<int> read() = 1; const int N = if (true) read() else 2;", Code::InvalidConstant);
+			expectError("fn<int> read() = 1; const int N = if (true) { read(); 1; } else 2;", Code::InvalidConstant);
+			expectError("fn<int> read() = 1; const bool A = read() is int;", Code::InvalidConstant);
+			expectError("const int N = if (true) 1 else false;", Code::BranchTypeMismatch);
+			expectError("const int Z = 0; const int N = if (Z == 1) 1 else 1 / Z;", Code::IntegerZeroDivisor);
+		}
+
+		TEST (SemanticValues, UsesScalarConstantsForSizesLimitsAndIndices) {
+			for (const unsigned bits : { 32u, 64u }) {
+				SCOPED_TRACE(bits);
+				const CheckedProgram program = checkSource(R"(const usize WORD = 1;
+const usize BYTES = WORD::max::size;
+fn<usize> value() = BYTES;
+fn<int> read(int?[] a) {
+    if (a['x'::size] == null) return 0;
+    return a[4];
+})",
+				                                           { .sizeBits = bits });
+				EXPECT_EQ(returned(program).numericConstant, NumericConstant(IntegerConstant{ { bits / 8 } }));
+			}
+			expectError("fn<int> read() = 1; const usize N = (read() + 1)::size;", Code::InvalidConstant);
+			expectError("fn f() { usize n { .constraint = 0..='x'::size } = 5; }", Code::BindingConstraintViolation);
+			expectError("fn<int> f(int?[] a) { if (a['x'::size] == null) return 0; a[4] = null; return a[4]; }", Code::ReturnType);
 		}
 
 		TEST (SemanticValues, FoldsConstantStringSizesAndPreservesRuntimeReceivers) {

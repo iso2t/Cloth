@@ -8,9 +8,11 @@
 #include <vector>
 
 #include <ast/expr/expressions.hpp>
+#include <ast/expr/provider_expressions.hpp>
 #include <ast/type/type_parameters.hpp>
 #include <semantic/analyzer.hpp>
 #include <semantic/body_checker.hpp>
+#include <semantic/checker.hpp>
 #include <semantic/overload_resolution.hpp>
 
 namespace cloth::semantic {
@@ -62,6 +64,11 @@ namespace cloth::semantic {
 		if (const auto *cast = dynamic_cast<const CastExpression *>(&source); cast && !info.symbol) {
 			const auto operand = facts.find(cast->operand.get());
 			if (operand != facts.end() && info.types == operand->second.types) return constantText(*cast->operand, facts);
+		}
+		if (const auto *access = dynamic_cast<const ProviderAccessExpression *>(&source);
+		    access && !info.symbol && access->name.getNameKey() == provider::S_NAME) {
+			const auto receiver = facts.find(access->receiver.get());
+			if (receiver != facts.end()) return constantEnumName(receiver->second);
 		}
 		if (info.symbol && info.symbol->kind == SymbolKind::Constant && isDeclarationName(source)) {
 			if (const auto *text = std::get_if<std::string>(&analyzer.constantValue(*info.symbol, info.symbol->name))) return *text;

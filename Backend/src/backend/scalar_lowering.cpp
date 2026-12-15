@@ -542,7 +542,9 @@ namespace backend::detail {
 			failIf(LLVMConstAllOnes(LLVMInt1TypeInContext(LLVMGetModuleContext(mod_module))), declareInvalidFloatToInteger);
 			return LLVMConstNull(type(destination));
 		}
-		if (!std::holds_alternative<std::monostate>(cast.numericConstant)) return scalarConstant(type(destination), cast.numericConstant);
+		// A tag cast reads the selected case. The checker also tracks its ordinal for bounds and array indices.
+		if (!source.enumeration() && !std::holds_alternative<std::monostate>(cast.numericConstant))
+			return scalarConstant(type(destination), cast.numericConstant);
 		return convert(value, source, destination);
 	}
 

@@ -113,12 +113,11 @@ namespace cloth::semantic {
 				}
 			}
 			collectConstraintOperands(*provider->receiver, constants, dependent);
-		} else if (!dynamic_cast<const NumberLiteral *>(&operand) && !dynamic_cast<const BooleanLiteral *>(&operand) &&
-		           !dynamic_cast<const StringLiteral *>(&operand)) {
+		} else if (!isPrimitiveLiteral(operand)) {
 			if (isDeclarationName(operand)) {
 				BodyChecker          probe = makeProbe(nullptr);
 				const ExpressionInfo info  = probe.scalarInfo(operand);
-				if (info.symbol && info.symbol->kind == SymbolKind::Constant) return;
+				if (info.symbol && (info.symbol->kind == SymbolKind::Constant || info.symbol->kind == SymbolKind::EnumCase)) return;
 				if (const Binding *binding = storageBinding(info.binding); binding && binding->constantText) return;
 			}
 			fail(Code::InvalidBindingConstraint, operand.getSpan(), "A constraint endpoint must be a compile-time numeric constant");
@@ -155,8 +154,12 @@ namespace cloth::semantic {
 			if (const auto it = facts.find(operand); it != facts.end()) {
 				const ExpressionInfo &info = it->second;
 				if (!std::holds_alternative<std::monostate>(info.numericConstant)) continue;
-				// A numeric query can have a constant type descriptor or string as its receiver.
+				// A numeric query may describe a type, constant string, or the fixed list of enum cases.
 				if ((info.representedType && !info.symbol) || constantText(*operand, facts)) continue;
+				if (const auto *access = dynamic_cast<const ProviderAccessExpression *>(operand);
+				    access && !info.symbol && access->name.getNameKey() == provider::S_VALUES && info.types.size() == 1 && info.types.front().array() &&
+				    info.types.front().element().enumeration())
+					continue;
 			}
 			fail(Code::InvalidBindingConstraint, operand->getSpan(), "A constraint endpoint must be a compile-time numeric constant");
 		}
