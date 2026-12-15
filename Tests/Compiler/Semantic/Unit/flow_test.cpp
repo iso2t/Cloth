@@ -247,6 +247,26 @@ fn repeats(bool? flag, bool again) { if (flag == null) return; do { bool before 
 			                            "fn<int> test(Base? value) { if (value is Child) return value.read(); return 0; }"));
 		}
 
+		TEST (SemanticFlow, BuiltInTypeTestsProvePresenceOnlyForNonNullableTargets) {
+			EXPECT_NO_THROW(checkSource("fn<int> f(int? x) { if (x is int) return x; return 7; }"));
+			EXPECT_NO_THROW(checkSource("fn<int> f(int? x) { if (x is Number) return x; return 7; }", {}, STANDARD_LIBRARY));
+			expectError("fn<int> f(int? x) { if (x is int?) return x; return 7; }", Code::ReturnType);
+			expectError("fn<int> f<T>(int? x) { if (x is T) return x; return 7; }", Code::ReturnType);
+			expectError("fn<int> f(int? x) { if (x is int) return 7; return x; }", Code::ReturnType);
+			expectError("typedef<class> Other { pub mt<int> read() = 1; } typedef<class> Matcher { pub operator<Other> is() = true; } "
+			            "fn<int> f(Matcher x) { if (x is Other) return x.read(); return 0; }",
+			            Code::UnknownMember);
+		}
+
+		TEST (SemanticFlow, TypeTestPresenceRequiresStableAndUnchangedStorage) {
+			const std::string start = "fn<int> f(int?[] a, usize i) { if (!(a[0] is int)) return 0; ";
+			EXPECT_NO_THROW(checkSource(start + "a[1] = null; return a[0]; }"));
+			expectError(start + "a[i] = null; return a[0]; }", Code::ReturnType);
+			expectError("fn<int> f(int?[] a, usize i) { if (a[i] is int) return a[i]; return 0; }", Code::ReturnType);
+			expectError("fn<int> f(int? x) { if (x is int) { x = null; return x; } return 0; }", Code::ReturnType);
+			expectError("fn<int> f(int? x) { int? read = { return x; }; if (read is int) return read; return 0; }", Code::ReturnType);
+		}
+
 		TEST (SemanticFlow, JoinsInterfaceContractsAndKeepsTheDeclaredMetadataType) {
 			const std::string    s_views    = R"(typedef<interface> Read<T> { pub mt<T> read(); }
 typedef<interface> Left : Read<int> {}
@@ -638,6 +658,22 @@ fn<usize> bounded<T: Plain>(Box box, T[] values) { if (box.name != null && value
 			const SymbolScope   &ss_globals = cp_program.units.front()->getGlobals();
 			EXPECT_TRUE(cp_program.expressions.at(&bodyExpression(ss_globals.at("compared").front())).nestedEqualityMayCall);
 			EXPECT_FALSE(cp_program.expressions.at(&bodyExpression(ss_globals.at("primitive").front())).nestedEqualityMayCall);
+		}
+
+		TEST (SemanticFlow, NumberEqualityAccountsForClassOperators) {
+			const std::string source = R"(typedef<class> Box { pub def<string?> name = "live"; }
+typedef<class> Amount(pub Box box) : Number {
+    pub operator ==(Amount other) { box.name = null; return true; }
+}
+typedef<struct> Reading { pub Number value; }
+)";
+			for (const char *type : { "Number", "Number?", "Number[]", "Number?[][]", "Reading", "Reading[]" }) {
+				expectError(source + "fn<usize> f(Box box, " + type + " a) { if (box.name != null && a == a) return box.name::size; return 0; }",
+				            Code::NullablePayloadAccess, STANDARD_LIBRARY);
+			}
+			expectError(source + "fn f(Number a, Number b, bool value ?: a != b) {}", Code::InvalidParameterDefault, STANDARD_LIBRARY);
+			EXPECT_NO_THROW(checkSource(source + "fn<usize> f(Box box, Number a) { if (box.name != null && a == 1) return box.name::size; return 0; }", {},
+			                            STANDARD_LIBRARY));
 		}
 
 		TEST (SemanticFlow, CarriesFactsIntoSpecializationsAndSkipsExitedOperands) {

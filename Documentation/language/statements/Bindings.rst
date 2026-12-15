@@ -245,9 +245,13 @@ points to both the write and the constraint.
 Use an inline range with compile-time constant endpoints of the binding's
 numeric type. An endpoint can use a `named constant
 <../source/Visibility.rst#file-and-type-constants>`_, as in
-``.constraint = 0..=Limits.MAX``. Integer bounds must fit the type's width and
-signedness. Floating-point bounds must be finite and round to the
-binding's precision. The lower bound is inclusive. After conversion,
+``.constraint = 0..=Limits.MAX``. You can also write a power directly in
+either endpoint. For example, ``.constraint = (2.0 ** -2.0)..=(2.0 ** 3.0)``
+admits values from 0.25 through 8.0, including both endpoints.
+
+Integer bounds must fit the type's width and signedness. Floating-point
+bounds must be finite and round to the binding's precision. The lower
+bound is inclusive. After conversion,
 ``low..high`` requires ``low < high``, while ``low..=high`` also allows
 a single value. For example, at ``float<16>``, ``1.0..=1.0001`` admits
 only 1.0. NaN and infinities fall outside every such interval.

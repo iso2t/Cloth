@@ -190,7 +190,7 @@ namespace cloth::semantic {
 		if (pd_default && info.storage) info.storage->writable = false;
 		if (validateAfter == &node && info.fallsThrough) invalidateShared();
 		if (ExpressionFacts const *ef_numeric = record ? &bf_facts.expressions : ef_probeConstants)
-			checkNumeric(node, info, *ef_numeric, analyzer.program.layout);
+			checkNumeric(node, info, *ef_numeric, analyzer.program.layout, /*required=*/b_constraintBounds);
 		if (record) {
 			if (expected && info.fallsThrough && expected->size() == info.types.size())
 				for (std::size_t i = 0; i < expected->size(); ++i) {
@@ -527,6 +527,7 @@ namespace cloth::semantic {
 			fail(Code::ExplicitNullableType, node.operand->getSpan(), "A type test needs a typed operand");
 		}
 		const ResolvedType target = opt_type ? *opt_type : bodyType(node.target);
+		if (target == ResolvedType(KVoid)) fail(Code::VoidType, node.target.getSpan(), "The target of 'is' must be a value type");
 		if (opt_source) {
 			if (const std::optional<Candidate> opt_operator = selectContext(node.op, *opt_source, target, true))
 				return callOperator(*opt_operator, *node.operand, *opt_source, node.op, node.getSpan());

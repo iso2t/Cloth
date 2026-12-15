@@ -284,6 +284,12 @@ In ``item is Gauge`` the target is a type. For a class's named states the
 same syntax tests whether that named state is active, as in `State tests
 <../objects/States.rst>`_.
 
+A type test requires a value type as its target. Since ``void`` describes
+an empty result list, ``item is void`` reports ``C3029``. Use ``item == null``
+to check whether a nullable value is absent. You can still use
+``void::type`` to get the type descriptor and ``item -> void`` to discard
+a result.
+
 The built-in ``is`` test evaluates the operand once. For arrays, ranges,
 strings, and structs, it compares the concrete Cloth type with the target.
 Two structs with identical fields still have distinct types, and the type
@@ -294,6 +300,14 @@ range satisfies ``bounds is Range<int>``.
 
 An absent value matches any nullable target. For ``Point? p``, ``p is Point``
 is true when ``p`` holds a point, including one with all-zero fields.
+
+A successful built-in test against a non-nullable type lets you read the
+payload of a nullable binding, field, or array element at a constant index.
+For example, the second half of ``text is string && text::size == 2`` can
+read the size of a ``string? text``. A write that can change the tested
+value invalidates the check. Neither ``text is string?`` nor a custom
+``is`` operator proves presence.
+
 For a present class or interface reference, the test uses the instance's
 runtime type. For example, ``value is Item?`` accepts an absent value,
 an ``Item``, or an instance of a subclass of ``Item``. See the `native
@@ -354,6 +368,13 @@ The `equality example <../../../Tests/Compiler/Driver/Inputs/equality-dispatch.c
 compares two distinct objects with the same stored value through an
 interface and uses the same rule for array elements.
 
+When both ``Number`` values hold class instances, the same dispatch rules
+apply. For example, two distinct instances of ``Amount`` can compare equal
+by their stored value through ``Number`` or as elements of ``Number[]``.
+A class instance compares unequal to a boxed primitive. Two boxed
+primitives use their concrete type and value. See the
+`Number comparison example <../../../Tests/Compiler/Driver/number-class-equality.co>`_.
+
 Array equality
 --------------
 
@@ -376,6 +397,18 @@ For example, present ``int[0][3]`` and ``int[0][4]`` arrays compare
 unequal. When the dimensions match, comparison
 visits cells in row order and stops at the first unequal pair. Empty
 arrays of the same shape compare equal.
+
+A growable rectangular array remembers its inner dimensions after
+``clear()``. For example, clearing ``[[1, 2]]`` leaves a width of two.
+A fresh ``int[][] rows = [];`` has an unknown width. Two unknown widths
+match each other. An unknown width differs from every known width,
+including zero. These rules also apply when all rows are absent.
+
+An empty or all-null array literal in a comparison takes any missing
+dimensions from the other operand. Thus ``rows == []`` tests whether
+``rows`` is present and empty, even if its width is known. Comparing
+with a stored array checks both shapes. See the
+`empty array comparisons <../../../Tests/Compiler/Driver/rectangular-empty-equality.co>`_.
 
 One-dimensional growable and fixed-size arrays can compare equal when
 their element type, length, and values match. Reserving more capacity leaves

@@ -296,7 +296,14 @@ namespace cloth::semantic {
 			if (payload == ResolvedType(KString)) {
 				requirePresent();
 				if (opt_receiver->isType) rejectForm();
-				return selection(ProviderKind::StringSize, ResolvedType(KUsize));
+				ExpressionInfo result = selection(ProviderKind::StringSize, ResolvedType(KUsize));
+				if (const ExpressionFacts *facts = record ? &bf_facts.expressions : ef_probeConstants) {
+					if (const auto text = constantText(*node.receiver, *facts)) {
+						// Each UTF-8 scalar starts with exactly one non-continuation byte, including NUL.
+						result.numericConstant = countConstant(std::ranges::count_if(*text, [] (unsigned char byte) { return (byte & 0xC0) != 0x80; }));
+					}
+				}
+				return result;
 			}
 			if (hasStorageSize(analyzer, type)) {
 				ExpressionInfo result = selection(ProviderKind::StorageSize, ResolvedType(KUsize));

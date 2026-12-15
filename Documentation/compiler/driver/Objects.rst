@@ -389,7 +389,10 @@ A plain signed 32-bit ``int`` fits directly in the interface handle. For
 other plain primitive numbers the runtime shares one immutable box per
 distinct type and bit pattern until the process exits. Boxing a constrained
 local preserves a snapshot of its value and bounds. A class that implements
-``Number`` uses its existing object handle. See the `boxing example
+``Number`` uses its existing object handle. When both operands hold class
+instances, ``==`` and ``!=`` use the concrete left receiver's public
+`comparison operators <../../language/expressions/Operators.rst#default-equality>`_.
+See the `boxing example
 <../../../Tests/Compiler/Driver/Inputs/boxed-number.co>`_ and
 `Querying the Constrained state
 <../../language/statements/Bindings.rst#querying-the-constrained-state>`_.

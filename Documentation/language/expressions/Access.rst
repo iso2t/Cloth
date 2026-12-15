@@ -69,6 +69,18 @@ determines what the answer measures.
 * For an enum ``Mode``, ``Mode::values`` gives an array of its cases in
   declaration order. On a case value, ``mode::name`` gives its name.
 
+The compiler can count scalars in string literals, named string constants,
+and concatenations of constant strings. You can use the result as a named
+array extent, a constraint bound, or a constant array index. In this
+`runnable example <../../../Tests/Compiler/Driver/Inputs/string-size.co>`_,
+the embedded NUL counts toward the four elements of ``items``.
+
+.. code-block:: text
+
+   const string PREFIX = "é\0界";
+   const usize WIDTH = (PREFIX + "😀")::size;
+   fn<int> last(int[WIDTH] items) = items[WIDTH - 1];
+
 Type information
 ----------------
 

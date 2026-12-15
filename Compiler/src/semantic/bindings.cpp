@@ -113,11 +113,13 @@ namespace cloth::semantic {
 				}
 			}
 			collectConstraintOperands(*provider->receiver, constants, dependent);
-		} else if (!dynamic_cast<const NumberLiteral *>(&operand) && !dynamic_cast<const BooleanLiteral *>(&operand)) {
+		} else if (!dynamic_cast<const NumberLiteral *>(&operand) && !dynamic_cast<const BooleanLiteral *>(&operand) &&
+		           !dynamic_cast<const StringLiteral *>(&operand)) {
 			if (isDeclarationName(operand)) {
 				BodyChecker          probe = makeProbe(nullptr);
 				const ExpressionInfo info  = probe.scalarInfo(operand);
 				if (info.symbol && info.symbol->kind == SymbolKind::Constant) return;
+				if (const Binding *binding = storageBinding(info.binding); binding && binding->constantText) return;
 			}
 			fail(Code::InvalidBindingConstraint, operand.getSpan(), "A constraint endpoint must be a compile-time numeric constant");
 		}
@@ -146,14 +148,17 @@ namespace cloth::semantic {
 		bounds.we_capture          = nullptr;
 		bounds.ef_probeConstants   = &scratch;
 		bounds.b_inferenceDefaults = false;
+		bounds.b_constraintBounds  = true;
 		ExpressionFacts &facts     = record ? bf_facts.expressions : scratch;
 		bounds.checkRangeBounds(*range, &*type, Code::InvalidBindingConstraint);
 		for (const Expression *operand : constants) {
-			const auto it = facts.find(operand);
-			// The receiver of a numeric metadata query can itself be a statically known type descriptor.
-			if (it != facts.end() && it->second.representedType && !it->second.symbol) continue;
-			if (it == facts.end() || std::holds_alternative<std::monostate>(it->second.numericConstant))
-				fail(Code::InvalidBindingConstraint, operand->getSpan(), "A constraint endpoint must be a compile-time numeric constant");
+			if (const auto it = facts.find(operand); it != facts.end()) {
+				const ExpressionInfo &info = it->second;
+				if (!std::holds_alternative<std::monostate>(info.numericConstant)) continue;
+				// A numeric query can have a constant type descriptor or string as its receiver.
+				if ((info.representedType && !info.symbol) || constantText(*operand, facts)) continue;
+			}
+			fail(Code::InvalidBindingConstraint, operand->getSpan(), "A constraint endpoint must be a compile-time numeric constant");
 		}
 		const auto endpoint = [&] (const Expression &operand) -> const NumericConstant & {
 			const NumericConstant &value = facts.at(&operand).numericConstant;

@@ -587,6 +587,8 @@ namespace cloth::semantic {
 	}
 
 	bool Analyzer::classEqualityMayCall (const ResolvedType &type, Operator operation) const {
+		// Number can carry either a primitive or an instance of an implementing class.
+		if (!referenceType(type) && !program.isNumber(type)) return false;
 		const auto hasEquality = [&] (const ResolvedType &owner) { return !referenceEquality(owner, operation).empty(); };
 		if (operation == ONotEqual && classEqualityMayCall(type, OEqual)) return true;
 		return hasEquality(type) || anyReceiverClass(type, hasEquality);

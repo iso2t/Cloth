@@ -98,6 +98,9 @@
 # RUN: %{bounds_fail} half
 # RUN: %{bounds_fail} single
 # RUN: %{bounds_fail} doubleEdge
+# RUN: %{bounds_fail} power16
+# RUN: %{bounds_fail} power32
+# RUN: %{bounds_fail} power64
 # RUN: %{bounds_fail} nan16
 # RUN: %{bounds_fail} nan32
 # RUN: %{bounds_fail} nan64
@@ -118,6 +121,9 @@
 # RUN: %{bounds_fail} half borrowed
 # RUN: %{bounds_fail} single borrowed
 # RUN: %{bounds_fail} doubleEdge borrowed
+# RUN: %{bounds_fail} power16 borrowed
+# RUN: %{bounds_fail} power32 borrowed
+# RUN: %{bounds_fail} power64 borrowed
 # RUN: %{bounds_fail} nan16 borrowed
 # RUN: %{bounds_fail} nan32 borrowed
 # RUN: %{bounds_fail} nan64 borrowed

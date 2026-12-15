@@ -25,6 +25,21 @@ fn<int> early(bool stop) = if ((if (stop) { return 42; } else "") is string) 7 e
 
 fn<bool> indexedMembership(Range<int>[1] Point) = 42 is Point[0];
 
+fn<int> readInt(int? value) {
+    if (!(value is int)) return 7;
+    return value;
+}
+fn<bool> hasPair(string? text) = text is string && text::size == 2;
+fn<int> readPointX(Point? point) = if (point is Point) point.x else 7;
+fn<int> readBox(Box<int?> box) = if (box.value is int) box.value else 7;
+fn<int> readFirst(int?[]? values) = if (values is int?[] && values[0] is int) values[0] else 7;
+
+fn<bool> narrowingTests() {
+    return readInt(0) == 0 && readInt(null) == 7 && hasPair("ok") && !hasPair(null)
+        && readPointX({42}) == 42 && readPointX(null) == 7 && readBox({42}) == 42 && readBox({null}) == 7
+        && readFirst([42]) == 42 && readFirst([null]) == 7 && readFirst(null) == 7;
+}
+
 fn<bool> arrayTests() {
     int[2] pair := [0, 0];
     int[] open := pair;
@@ -84,5 +99,6 @@ pub fn<int> main() {
     if (!objectTests()) return 13;
     if (!matches<int?, Number?>(0) || !matches<int?, Number?>(null) || matches<string, Number?>("")) return 14;
     if (matches<Number?, Item?>(42) || !matches<Number?, Item?>(null)) return 15;
+    if (!narrowingTests()) return 16;
     return early(true);
 }

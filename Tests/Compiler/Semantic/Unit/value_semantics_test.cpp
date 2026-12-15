@@ -710,6 +710,40 @@ fn<usize> dynamic(typeinfo descriptor) = descriptor::extent;
 			expectError("fn<int[3]> read() = [1,2,3]; const usize N = (read()::type -> typeinfo)::element::width;", Code::InvalidConstant);
 		}
 
+		TEST (SemanticValues, FoldsConstantStringSizesAndPreservesRuntimeReceivers) {
+			for (const unsigned bits : { 32u, 64u }) {
+				SCOPED_TRACE(bits);
+				const CheckedProgram program = checkSource(R"(fn shape(int[WIDTH] row) {}
+const usize WIDTH = TEXT::size + 1;
+const string TEXT = "a\0" + "b";
+fn<usize> value() = ((TEXT -> string) + "c")::size;
+fn<usize> empty() = ""::size;
+fn<usize> dynamic(string text) = text::size;
+)",
+				                                           { .sizeBits = bits });
+				const auto          &shape   = program.units.front()->getGlobals().at("shape").front();
+				EXPECT_EQ(program.declarations.at(&shape).parameters.front().arrayExtent(), 4u);
+				EXPECT_EQ(returned(program).numericConstant, NumericConstant(IntegerConstant{ { 4 } }));
+				EXPECT_EQ(returned(program, "empty").numericConstant, NumericConstant(IntegerConstant{ { 0 } }));
+				EXPECT_TRUE(std::holds_alternative<std::monostate>(returned(program, "dynamic").numericConstant));
+			}
+			expectError(R"(fn<string> read() = "abc"; const usize N = read()::size;)", Code::InvalidConstant);
+			expectError(R"(fn<string> read() = "abc"; const usize N = ("a" + read())::size;)", Code::InvalidConstant);
+		}
+
+		TEST (SemanticValues, RecognizesConstantStringSizesInConstraintsAndIndices) {
+			EXPECT_NO_THROW(checkSource(R"(const string PREFIX = "a";
+fn<int> read(int?[] a) {
+    string text := PREFIX + "b";
+    usize n { .constraint = ""::size..=(PREFIX + "b")::size } = 2;
+    if (a[text::size] == null) return 0;
+    return a["ab"::size];
+})"));
+			expectError(R"(fn f() { usize n { .constraint = 0..="ab"::size } = 3; })", Code::BindingConstraintViolation);
+			expectError(R"(fn f() { string s = "ab"; usize n { .constraint = 0..=s::size } = 1; })", Code::InvalidBindingConstraint);
+			expectError(R"(fn<int> f(int?[] a) { string s = "ab"; if (a[s::size] == null) return 0; return a[2]; })", Code::ReturnType);
+		}
+
 		TEST (SemanticValues, ResolvesExtentInitializerDependenciesBeforeReadingTheirSignatures) {
 			expectError("fn a(int[N] x) {} const int N = z([2]); fn<int> z(int[SIZE] x) = x[0]; const usize SIZE = 1;", Code::InvalidConstant);
 			expectError("fn a(int[N] x) {} const usize N = int[M]::size; const usize M = N;", Code::ConstantCycle);
@@ -919,6 +953,15 @@ pub typedef<state<void>> Ready for Host {
 			const std::optional<ResolvedType> &opt_data = returned(cp_program, "f").representedType;
 			ASSERT_TRUE(opt_data);
 			EXPECT_EQ(opt_data->declaration, &it_type->members.at("Data").front());
+		}
+
+		TEST (SemanticValues, TypeTestsRequireAValueTypeAsTheTarget) {
+			expectError("fn<bool> f(int? value) = value is void;", Code::VoidType);
+			expectError("fn<bool> f<T>(T value) = value is void;", Code::VoidType);
+			expectError("fn f() { (if (true) { return; } else { return; }) is void; }", Code::VoidType);
+			expectError("fn<bool> f() = 1 is void?;", Code::InvalidNullableType);
+			expectError("fn noop() {} fn<bool> f() = noop() is int;", Code::VoidValue);
+			EXPECT_NO_THROW(checkSource("fn<void> discard(int value) { value -> void; } fn<bool> f() = void::type is typeinfo;"));
 		}
 
 		TEST (SemanticValues, MetadataValidatesKnownTypesAndPreservesSymbolicArrayElements) {

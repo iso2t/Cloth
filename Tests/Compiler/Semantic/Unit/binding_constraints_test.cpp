@@ -281,6 +281,25 @@ fn write(int input) {
 			EXPECT_EQ(std::get<double>(program.bindingConstraints.at(&bindingAt(program, "f", 2).name).upper), 1.0001);
 		}
 
+		TEST (SemanticBindingConstraints, FoldsFloatingPowersInConstraintEndpoints) {
+			const CheckedProgram     program = checkSource(R"(const float<16> ROOT = 2.0 ** 0.5;
+fn f() {
+    float<16> half { .constraint = (2.0 ** 0.5)..=ROOT } := 1.4140625;
+    float single { .constraint = 0.0..=(2.0 ** 3.0) } = 8.0;
+    float<64> real { .constraint = -(2.0 ** 2.0)..(1.0 + 2.0 ** 3.0) } = 8.0;
+})");
+			const BindingConstraint &half    = program.bindingConstraints.at(&bindingAt(program, "f").name);
+			EXPECT_EQ(std::get<double>(half.lower), 1.4140625);
+			EXPECT_EQ(half.lower, half.upper);
+			EXPECT_EQ(std::get<double>(program.bindingConstraints.at(&bindingAt(program, "f", 1).name).upper), 8.0);
+			const BindingConstraint &real = program.bindingConstraints.at(&bindingAt(program, "f", 2).name);
+			EXPECT_EQ(std::get<double>(real.lower), -4.0);
+			EXPECT_EQ(std::get<double>(real.upper), 9.0);
+			EXPECT_TRUE(program.constraintChecks.empty());
+			expectError("fn f(float power) { float n { .constraint = 0.0..=(2.0 ** power) } = 1.0; }", Code::InvalidBindingConstraint);
+			expectError("fn f() { float n { .constraint = 0.0..(2.0 ** 3.0) } = 8.0; }", Code::BindingConstraintViolation);
+		}
+
 		TEST (SemanticBindingConstraints, ChecksEachConcreteGenericWidth) {
 			const std::filesystem::path library = std::filesystem::path(__FILE__).parent_path() / "../../../../Stdlib/StandardLibrary/src";
 			const std::string           generic = R"(fn<T> bounded<T: Number>(T input) {

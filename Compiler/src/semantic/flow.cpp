@@ -139,11 +139,16 @@ namespace cloth::semantic {
 
 	// A deferred binding or a provider on a runtime value can change the array while producing a known number.
 	bool BodyChecker::constantIndexOperand (const Expression &node, const ExpressionFacts *facts) const {
-		if (dynamic_cast<const NumberLiteral *>(&node) || dynamic_cast<const BooleanLiteral *>(&node)) return true;
+		if (dynamic_cast<const NumberLiteral *>(&node) || dynamic_cast<const BooleanLiteral *>(&node) || dynamic_cast<const StringLiteral *>(&node))
+			return true;
 		if (facts) {
 			const auto found = facts->find(&node);
 			if (found == facts->end()) return false;
 			if (const auto *symbol = found->second.symbol) return isDeclarationName(node) && symbol->kind == SymbolKind::Constant;
+			if (dynamic_cast<const NameExpression *>(&node)) {
+				const Binding *binding = storageBinding(found->second.binding);
+				return binding && binding->constantText;
+			}
 		}
 		if (const auto *binary = dynamic_cast<const BinaryExpression *>(&node))
 			return constantIndexOperand(*binary->left, facts) && constantIndexOperand(*binary->right, facts);
@@ -440,14 +445,17 @@ namespace cloth::semantic {
 				(o_op == ONotEqual ? tp_paths.yes : tp_paths.no).facts.try_emplace(tp_place->place, tp_place->type.element());
 				forgetPresence((o_op == ONotEqual ? tp_paths.no : tp_paths.yes).facts, tp_place->place);
 			}
-		} else if (const auto *tc_test = dynamic_cast<const TypeCheckExpression *>(&node); tc_test && result.testedType && result.testedType->declaration) {
+		} else if (const auto *tc_test = dynamic_cast<const TypeCheckExpression *>(&node); tc_test && result.testedType) {
+			const ResolvedType &rt_target = *result.testedType;
+			// Null matches any nullable target. An unconstrained type parameter may be nullable too.
+			if (analyzer.mayBeAbsent(rt_target)) return tp_paths;
 			const std::optional<TypedPlace> tp_place  = locate(*tc_test->operand);
-			const ResolvedType             &rt_target = *result.testedType;
-			if (tp_place && tp_place->place.stable() && analyzer.referenceType(rt_target)) {
+			const bool                      b_nominal = rt_target.declaration && analyzer.referenceType(rt_target);
+			if (tp_place && tp_place->place.stable() && (tp_place->type.nullable() || b_nominal)) {
 				FlowFact &ff_proof =
 				    tp_paths.yes.facts.try_emplace(tp_place->place, tp_place->type.nullable() ? tp_place->type.element() : tp_place->type).first->second;
-				// Fields prove presence. Only a binding can expose the tested class or interface contract.
-				if (tp_place->place.path.empty() && tp_place->place.root != &context.name && analyzer.referenceType(ff_proof.type)) {
+				// Only a binding can expose a tested class or interface contract in addition to presence.
+				if (b_nominal && tp_place->place.path.empty() && tp_place->place.root != &context.name && analyzer.referenceType(ff_proof.type)) {
 					const std::span<const ResolvedType> sp_tests = asInterface(rt_target.declaration) ? std::span(analyzer.dispatchFor(rt_target).interfaces) :
 					                                                                                    std::span(&rt_target, 1);
 					for (const ResolvedType &rt_test : sp_tests)

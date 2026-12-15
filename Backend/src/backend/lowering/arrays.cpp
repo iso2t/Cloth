@@ -13,6 +13,7 @@
 #include <backend/scalar_lowering.hpp>
 #include <backend/value_types.hpp>
 
+#include <algorithm>
 #include <climits>
 #include <cstddef>
 #include <cstdint>
@@ -38,6 +39,12 @@ namespace backend::detail {
 		namespace growable = growable_array;
 		namespace rows     = rectangular_array;
 
+		// Empty and all-null literals can take missing dimensions from their peer. A stored row supplies its own shape.
+		bool implicitShape (const cloth::Expression &value) {
+			const auto *literal = dynamic_cast<const cloth::ArrayLiteral *>(&value);
+			return literal && std::ranges::all_of(literal->elements,
+			                                      [] (const auto &row) { return dynamic_cast<const cloth::NullLiteral *>(row.get()) || implicitShape(*row); });
+		}
 	}
 
 	LLVMValueRef FunctionLowering::convertRectangular (LLVMValueRef value, const cloth::ResolvedType &source, const cloth::ResolvedType &destination) {
@@ -238,7 +245,7 @@ namespace backend::detail {
 	}
 
 	LLVMValueRef FunctionLowering::equalArrayBuffers (const cloth::ResolvedType &type, const ArrayBuffer &left, const ArrayBuffer &right,
-	                                                  const bool checkPresence, const cloth::ExpressionInfo &info, const cloth::Expression &at) {
+	                                                  const bool checkPresence, const cloth::ExpressionInfo &info, const cloth::BinaryExpression &at) {
 		const LLVMValueRef ir_samePresence = LLVMBuildICmp(ir_builder, LLVMIntEQ, left.present, right.present, "");
 		LLVMValueRef       ir_enter        = checkPresence ? LLVMBuildAnd(ir_builder, left.present, right.present, "") : nullptr;
 		LLVMValueRef       ir_skipped      = ir_samePresence;
@@ -254,13 +261,18 @@ namespace backend::detail {
 		if (growable::ownsBuffer(type)) {
 			LLVMValueRef ir_sameLength = LLVMBuildICmp(ir_builder, LLVMIntEQ, left.length, right.length, "");
 			if (rectangular) {
+				const bool inferLeft = !info.leftContext && implicitShape(*at.left), inferRight = !info.rightContext && implicitShape(*at.right);
 				for (unsigned i = 2; i < array_descriptor::extentEnd(LLVMTypeOf(left.descriptor)); ++i) {
 					const auto a = LLVMBuildExtractValue(ir_builder, left.descriptor, i, ""), b = LLVMBuildExtractValue(ir_builder, right.descriptor, i, "");
-					const LLVMValueRef known =
-					    LLVMBuildAnd(ir_builder, LLVMBuildExtractValue(ir_builder, a, 1, ""), LLVMBuildExtractValue(ir_builder, b, 1, ""), "");
+					const LLVMValueRef aKnown = LLVMBuildExtractValue(ir_builder, a, 1, ""), bKnown = LLVMBuildExtractValue(ir_builder, b, 1, "");
+					// Stored extents must agree on presence, even when both counts are zero.
+					LLVMValueRef compatible = LLVMBuildICmp(ir_builder, LLVMIntEQ, aKnown, bKnown, "");
+					if (inferLeft) compatible = LLVMBuildOr(ir_builder, compatible, LLVMBuildNot(ir_builder, aKnown, ""), "");
+					if (inferRight) compatible = LLVMBuildOr(ir_builder, compatible, LLVMBuildNot(ir_builder, bKnown, ""), "");
 					const LLVMValueRef same =
 					    LLVMBuildICmp(ir_builder, LLVMIntEQ, LLVMBuildExtractValue(ir_builder, a, 0, ""), LLVMBuildExtractValue(ir_builder, b, 0, ""), "");
-					ir_sameLength = LLVMBuildAnd(ir_builder, ir_sameLength, LLVMBuildOr(ir_builder, LLVMBuildNot(ir_builder, known, ""), same, ""), "");
+					const LLVMValueRef match = LLVMBuildSelect(ir_builder, LLVMBuildAnd(ir_builder, aKnown, bKnown, ""), same, compatible, "");
+					ir_sameLength            = LLVMBuildAnd(ir_builder, ir_sameLength, match, "");
 				}
 			}
 			ir_skipped = ir_enter ? LLVMBuildSelect(ir_builder, ir_enter, ir_sameLength, ir_samePresence, "") : ir_sameLength;

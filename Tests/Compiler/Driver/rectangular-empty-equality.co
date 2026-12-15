@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+fn<bool> same(int[][] a, int[][] b) = a == b;
+fn<bool> empty(int[][] a) = a == [] && [] == a;
+fn<bool> optional(int[][]? a, int[][]? b) = a == b;
+fn<bool> absent(int[]?[] rows) = rows == [null] && [null] == rows;
+
+pub fn<int> main() {
+    int[][] one = [[1]];
+    int[][] two = [[1, 2]];
+    int[][] unknown = [];
+    int[][] other = [];
+    one.clear();
+    two.clear();
+    if (one == unknown || unknown == two || one == two) return 1;
+    if (same(unknown, one) || same(two, unknown) || !same(unknown, other)) return 2;
+    int[][] copy = one;
+    if (copy != one || !empty(one) || !empty(two) || !empty(unknown)) return 3;
+    if (optional(one, unknown) || !optional(null, null) || optional(null, unknown)) return 4;
+
+    int[0][1] fixed = [];
+    int[0][0] zero = [];
+    int[][] knownZero = [[]];
+    knownZero.clear();
+    if (fixed != one || fixed == unknown || unknown == zero || knownZero != zero) return 5;
+    if (knownZero == unknown || !empty(knownZero)) return 6;
+
+    int[]?[] a = [[1]];
+    int[]?[] b = [null];
+    int[]?[] c = [[1, 2]];
+    a[0] = null;
+    c[0] = null;
+    if (a == b || b == c || a == c || b == a || c == b) return 7;
+    if (!absent(a) || !absent(b) || !absent(c) || a == [[]]) return 8;
+    int[1]?[1] fixedNull = [null];
+    if (a != fixedNull || b == fixedNull) return 9;
+
+    int[]?[][] cube = [[[1]], [null]];
+    cube[0][0] = null;
+    int[]?[][] blank = [[null], [null]];
+    if (cube == blank || cube != [[null], [null]] || [[null], [null]] != cube) return 10;
+    if (cube == [b, b] || [b, b] == cube) return 11;
+    return 42;
+}

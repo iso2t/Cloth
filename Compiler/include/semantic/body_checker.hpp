@@ -241,6 +241,8 @@ namespace cloth::semantic {
 		FlowState fs_flow;
 		bool      record                = true;
 		bool      b_inferenceDefaults   = false;
+		// Endpoints must fold during checking. Values written to the binding can be checked at runtime.
+		bool      b_constraintBounds    = false;
 		bool      b_constraintCandidate = false;
 
 		bool checkBinding (const BindingDeclaration &declaration);

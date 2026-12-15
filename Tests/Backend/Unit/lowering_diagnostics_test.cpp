@@ -25,6 +25,7 @@ namespace {
 
 	// Both extents fit a 32-bit usize. The int elements together exceed a 64-bit address space.
 	const std::string oversizedArray = "int[0xffffffff][0xffffffff]?";
+	const std::string oversizedEnum  = "typedef<enum> Mode(pub " + oversizedArray + " values = null) { pub On; }";
 
 	void expectUnsupported (const std::string &source, Code code, std::string_view markedText, std::size_t line = 1, cloth::TargetLayout layout = {}) {
 		SCOPED_TRACE(source);
@@ -47,19 +48,26 @@ namespace {
 		}
 	}
 
+	// Reading the field requires its native layout, even when the result is discarded.
+	void expectUnsupportedPayload (const std::string &source, std::size_t line = 1) {
+		expectUnsupported(source + "\n" + oversizedEnum, Code::UnsupportedLowering, "Mode.On.values", line);
+	}
+
 	TEST (BackendLowering, LabelsUnsupportedStatementsInSourceOrder) {
-		expectUnsupported("pub fn<int> main() { 1 is void; return 42; }", Code::UnsupportedLowering, "1 is void");
-		expectUnsupported("fn<int> main() { int a := 42; 1 is void; return a; }", Code::UnsupportedLowering, "1 is void");
+		expectUnsupportedPayload("pub fn<int> main() { Mode.On.values; return 42; }");
+		expectUnsupportedPayload("fn<int> main() { int a := 42; Mode.On.values; return a; }");
 	}
 
 	TEST (BackendLowering, SkipsStatementsAfterControlTransfers) {
+		const std::string skipped =
+		    "fn<int> main() { touch(); return 42; } fn<void> touch() { return; other(); } fn other() { Mode.On.values; }\n" + oversizedEnum;
 		for (const char *source : {
 		         "using std::system; fn<int> main() { def stop := std::exit(7); return 42; }",
 		         "using std::system; pub fn<int> main() { return 42; std::exit(1); }",
 		         "pub fn<int> main() { return 42; return 7; }",
 		         "fn<int> main() { return 42; int a := 7; }",
 		         "fn<int> main() { int a = 42; return a; a = 7; }",
-		         "fn<int> main() { touch(); return 42; } fn<void> touch() { return; other(); } fn other() { 1 is void; }",
+		         skipped.c_str(),
 		         "using std::system; fn<int> main() { if (true) { return 42; std::exit(1); } else { return 7; } }",
 		         "using std::system; fn<int> main() { if (false) { return 42; } else { return 7; } std::exit(1); }",
 		         "fn<int> main() { while (true) {} return 7; }",
@@ -74,8 +82,8 @@ namespace {
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedConditionalArmExpressions) {
-		expectUnsupported("fn<int> main() { if (true) { 1 is void; } return 7; }", Code::UnsupportedLowering, "1 is void");
-		expectUnsupported("fn<int> main() = if (true) 42 else (if (1 is void) 1 else 0);", Code::UnsupportedLowering, "1 is void");
+		expectUnsupportedPayload("fn<int> main() { if (true) { Mode.On.values; } return 7; }");
+		expectUnsupportedPayload("fn<int> main() = if (true) 42 else (if (Mode.On.values == null) 1 else 0);");
 	}
 
 	TEST (BackendLowering, RepresentsGrowableArraysWithNullableRows) {
@@ -93,27 +101,25 @@ namespace {
 
 	TEST (BackendLowering, LabelsUnsupportedLocalBindingsAndInitializers) {
 		expectUnsupported("fn<int> main() { " + oversizedArray + " values = null; return 7; }", Code::UnsupportedLowering, oversizedArray);
-		expectUnsupported("fn<int> main() { int unused := helper(if (1 is void) 1 else 0); return 42; }\nfn<int> helper(int ignored) = 7;",
-		                  Code::UnsupportedLowering, "1 is void");
+		expectUnsupportedPayload("fn<int> main() { int unused := helper(if (Mode.On.values == null) 1 else 0); return 42; }\nfn<int> helper(int ignored) = 7;");
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedAssignments) {
-		expectUnsupported("fn<int> main() { int a = 42; a += (if (1 is void) 1 else 0); return a; }", Code::UnsupportedLowering, "1 is void");
-		expectUnsupported("fn<int> main() { int a = 42; a = (if (1 is void) 1 else 0); a = 7; return a; }", Code::UnsupportedLowering, "1 is void");
+		expectUnsupportedPayload("fn<int> main() { int a = 42; a += (if (Mode.On.values == null) 1 else 0); return a; }");
+		expectUnsupportedPayload("fn<int> main() { int a = 42; a = (if (Mode.On.values == null) 1 else 0); a = 7; return a; }");
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedExpressions) {
-		expectUnsupported(R"(using std::system; fn<int> main() = std::exit(7, if (1 is void) "finished" else "");)", Code::UnsupportedLowering, "1 is void");
-		expectUnsupported("pub fn<int> main() = 40 - (if (1 is void) 1 else 0);", Code::UnsupportedLowering, "1 is void");
-		expectUnsupported("pub fn<int> main() = (if (1 is void) 1 else 0) + (if (true) { return 42; } else 0);", Code::UnsupportedLowering, "1 is void");
-		expectUnsupported("pub fn<int> main() = +(if (1 is void) 1 else 0);", Code::UnsupportedLowering, "1 is void");
-		expectUnsupported("pub fn<int> main() = ~(if (1 is void) 1 else 0) ** 2;", Code::UnsupportedLowering, "1 is void");
-		expectUnsupported("pub fn<int> main() = sideEffect();\nfn<int> sideEffect() { 1 is void;\nreturn 42; }", Code::UnsupportedLowering, "1 is void", 2);
+		expectUnsupportedPayload(R"(using std::system; fn<int> main() = std::exit(7, if (Mode.On.values == null) "finished" else "");)");
+		expectUnsupportedPayload("pub fn<int> main() = 40 - (if (Mode.On.values == null) 1 else 0);");
+		expectUnsupportedPayload("pub fn<int> main() = (if (Mode.On.values == null) 1 else 0) + (if (true) { return 42; } else 0);");
+		expectUnsupportedPayload("pub fn<int> main() = +(if (Mode.On.values == null) 1 else 0);");
+		expectUnsupportedPayload("pub fn<int> main() = ~(if (Mode.On.values == null) 1 else 0) ** 2;");
+		expectUnsupportedPayload("pub fn<int> main() = sideEffect();\nfn<int> sideEffect() { Mode.On.values;\nreturn 42; }", 2);
 	}
 
 	TEST (BackendLowering, LabelsUnsupportedEnumPayloadFieldTypes) {
-		const std::string source = "typedef<enum> Mode(pub " + oversizedArray + " values = null) { pub On; }\n";
-		expectUnsupported(source + "fn<int> main() { Mode mode = Mode.On; mode.values; return 42; }", Code::UnsupportedLowering, "mode.values", 2);
+		expectUnsupported(oversizedEnum + "\nfn<int> main() { Mode mode = Mode.On; mode.values; return 42; }", Code::UnsupportedLowering, "mode.values", 2);
 	}
 
 	TEST (BackendLowering, RejectsClassFieldsWhoseCombinedSizeExceedsTheTarget) {

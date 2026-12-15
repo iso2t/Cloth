@@ -77,10 +77,16 @@ before parsing the file.
 Object emission and runtime errors
 ----------------------------------
 
-A program can pass source checking and report an error when compiled
-with ``--emit-object``. For example, the frontend accepts ``1 is void``.
-Object emission reports ``C4040`` at that expression because the backend
-cannot generate a type test against ``void``. See
+Source checking reports ``C3029`` on ``void`` in ``1 is void`` because a
+`type test <../../language/expressions/Operators.rst>`_ requires a value
+type. The same diagnostic appears with ``--emit-object``.
+
+Some errors depend on the target's storage limits. For example, both
+dimensions of ``int[0xffffffff][0xffffffff]?`` fit a 32-bit ``usize``,
+but the array exceeds even a 64-bit address space. In the `object
+emission tests <../../../Tests/Compiler/Driver/emit-object-errors.test>`_,
+source checking accepts the declaration. Object emission reports
+``C4040`` where the program reads the oversized enum field. See
 `Emitting and linking object files <Objects.rst>`_.
 
 A runtime error comes from the linked program. In the `division example

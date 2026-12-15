@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+const usize WIDTH = (PREFIX + "😀")::size;
+const string PREFIX = "é\0界";
+const bool LENGTHS = ""::size == 0 && "é"::size == 2 && PREFIX::size == 3 && WIDTH == 4;
+
+fn<usize> count(string text) = text::size;
+fn<int> last(int[WIDTH] items) = items[WIDTH - 1];
+
 fn<usize> measure(final bool present) {
     string text := if (present) "Cloth" else "";
     return text::size;
@@ -7,5 +14,6 @@ fn<usize> measure(final bool present) {
 
 pub fn<int> main() {
     if (measure(false) != 0 || measure(true) != 5) return 1;
-    return 42;
+    if (!LENGTHS || count("é\0界😀") != WIDTH) return 2;
+    return last([1, 2, 3, 42]);
 }

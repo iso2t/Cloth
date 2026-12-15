@@ -28,6 +28,7 @@ def boundaries(bits):
                                                              "16777217.0": "16777216.0"}, "16777218.0"
     yield "doubleEdge", "float<64>", "16777216.0..16777217.0", exact("16777216.0", "16777216.5"), "16777217.0"
     for width in (16, 32, 64):
+        yield f"power{width}", f"float<{width}>", "(2.0 ** -2.0)..=(2.0 ** 3.0)", exact("0.25", "8.0"), "8.5"
         for name, numerator in (("nan", "0.0"), ("positiveInfinity", "1.0"), ("negativeInfinity", "-1.0")):
             yield f"{name}{width}", f"float<{width}>", "0.0..=0.0", exact("0.0", "-0.0"), f"{numerator} / 0.0"
 
@@ -42,8 +43,9 @@ def invalid_bounds(bits):
     empty = "[C3143] Error: The lower constraint bound must be less than the exclusive upper bound"
     yield "float<16>", "1.0..1.0001", empty
     yield "float<32>", "16777216.0..16777217.0", empty
-    for width in (16, 32, 64):
-        for interval in ("(0.0 / 0.0)..=0.0", "0.0..=(1.0 / 0.0)", "(-1.0 / 0.0)..=0.0"):
+    for width, overflow in ((16, 16), (32, 128), (64, 1024)):
+        for interval in ("(0.0 / 0.0)..=0.0", "0.0..=(1.0 / 0.0)", "(-1.0 / 0.0)..=0.0",
+                         "((-1.0) ** 0.5)..=0.0", f"0.0..=(2.0 ** {overflow}.0)"):
             yield f"float<{width}>", interval, "[C3143] Error: A floating range requires finite values"
 
 

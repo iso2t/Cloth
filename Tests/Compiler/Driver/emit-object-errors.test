@@ -1,18 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+# Each extent fits usize, but reading the entire payload exceeds both target address spaces.
+# DEFINE: %{oversized_enum} = typedef<enum> Mode(pub int[0xffffffff][0xffffffff]? values = null) { pub On; }
 # RUN: mkdir -p "%t"
 # RUN: echo "pub fn<int> main () {" > "%t/entry.co"
-# RUN: echo "    1 is void;" >> "%t/entry.co"
+# RUN: echo "    Mode.On.values;" >> "%t/entry.co"
 # RUN: echo "    return 42;" >> "%t/entry.co"
 # RUN: echo "}" >> "%t/entry.co"
+# RUN: echo "%{oversized_enum}" >> "%t/entry.co"
 # RUN: cd "%t" && %expect_exit --empty-stdout --empty-stderr 0 %cloth --src entry.co
 # RUN: cd "%t" && %expect_exit --empty-stdout --empty-stderr 0 %cloth --src entry.co --kind executable
 # RUN: cd "%t" && %expect_exit --empty-stdout 1 %cloth --kind executable %if x86 %{ --target-bits 32 %} --src entry.co --emit-object answer.o 2> "%t.err"
 # RUN: %filecheck "%/s" --check-prefix=STATEMENT --input-file "%t.err"
-# STATEMENT: [C4040] Error: LLVM lowering does not support this expression
+# STATEMENT: [C4040] Error: LLVM lowering does not support enum payload type
 # STATEMENT: entry.co:2:5
-# STATEMENT: 1 is void
-# STATEMENT: unsupported expression
+# STATEMENT: Mode.On.values
+# STATEMENT: unsupported enum payload field
 # RUN: cd "%t" && %python -c "from pathlib import Path; assert list(Path('.').iterdir()) == [Path('entry.co')]"
 
 # RUN: echo "previous object" > "%t.saved"
@@ -21,26 +24,41 @@
 # RUN: %filecheck "%/s" --check-prefix=STATEMENT --input-file "%t.err"
 # RUN: diff "%t.saved" "%t/answer.o"
 # RUN: echo "pub fn<int> main () {" > "%t/entry.co"
-# RUN: echo "    int unused := (1 is void).toInt();" >> "%t/entry.co"
+# RUN: echo "    int unused := (Mode.On.values == null).toInt();" >> "%t/entry.co"
 # RUN: echo "    return 42;" >> "%t/entry.co"
 # RUN: echo "}" >> "%t/entry.co"
+# RUN: echo "%{oversized_enum}" >> "%t/entry.co"
 # RUN: cd "%t" && %expect_exit --empty-stdout 1 %cloth --kind executable --stdlib "%stdlib" --src entry.co --emit-object answer.o 2> "%t.err"
 # RUN: %filecheck "%/s" --check-prefix=INITIALIZER --input-file "%t.err"
-# INITIALIZER: [C4040] Error: LLVM lowering does not support this expression
+# INITIALIZER: [C4040] Error: LLVM lowering does not support enum payload type
 # INITIALIZER: entry.co:2:20
-# INITIALIZER: int unused := (1 is void).toInt()
-# INITIALIZER: unsupported expression
+# INITIALIZER: int unused := (Mode.On.values == null).toInt()
+# INITIALIZER: unsupported enum payload field
 # RUN: diff "%t.saved" "%t/answer.o"
 # RUN: echo "pub fn<int> main () {" > "%t/entry.co"
 # RUN: echo "    int answer = 42;" >> "%t/entry.co"
-# RUN: echo "    answer += (1 is void).toInt();" >> "%t/entry.co"
+# RUN: echo "    answer += (Mode.On.values == null).toInt();" >> "%t/entry.co"
 # RUN: echo "    return answer;" >> "%t/entry.co"
 # RUN: echo "}" >> "%t/entry.co"
+# RUN: echo "%{oversized_enum}" >> "%t/entry.co"
 # RUN: cd "%t" && %expect_exit --empty-stdout 1 %cloth --kind executable --stdlib "%stdlib" --src entry.co --emit-object answer.o 2> "%t.err"
 # RUN: %filecheck "%/s" --check-prefix=COMPOUND --input-file "%t.err"
-# COMPOUND: [C4040] Error: LLVM lowering does not support this expression
+# COMPOUND: [C4040] Error: LLVM lowering does not support enum payload type
 # COMPOUND: entry.co:3:16
-# COMPOUND: unsupported expression
+# COMPOUND: unsupported enum payload field
+# RUN: diff "%t.saved" "%t/answer.o"
+
+# RUN: echo "pub fn<int> main () {" > "%t/entry.co"
+# RUN: echo "    1 is void;" >> "%t/entry.co"
+# RUN: echo "    return 42;" >> "%t/entry.co"
+# RUN: echo "}" >> "%t/entry.co"
+# RUN: cd "%t" && %expect_exit --empty-stdout 1 %cloth --src entry.co 2> "%t.err"
+# RUN: %filecheck "%/s" --check-prefix=VOID --input-file "%t.err"
+# RUN: cd "%t" && %expect_exit --empty-stdout 1 %cloth --kind executable --src entry.co --emit-object answer.o 2> "%t.err"
+# RUN: %filecheck "%/s" --check-prefix=VOID --input-file "%t.err"
+# VOID: [C3029] Error: The target of 'is' must be a value type
+# VOID: entry.co:2:10
+# VOID: 1 is void
 # RUN: diff "%t.saved" "%t/answer.o"
 # RUN: echo "pub fn<int> helper () = 7;" > "%t/helper.co"
 # RUN: cd "%t" && %expect_exit --empty-stdout 1 %cloth --kind executable --src helper.co --emit-object answer.o 2> "%t.err"

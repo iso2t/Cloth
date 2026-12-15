@@ -547,7 +547,8 @@ namespace cloth::semantic {
 		} else if (const auto *access = dynamic_cast<const ProviderAccessExpression *>(&node)) {
 			const ProviderSelection *provider = program.providerFor(*access);
 			if (!provider) reject();
-			if (!provider->typeReceiver) {
+			// String size has a numeric value only when the receiver itself is constant.
+			if (!provider->typeReceiver && provider->kind != ProviderKind::StringSize) {
 				if (provider->kind != ProviderKind::Metadata) reject();
 				checkConstantMetadataReceiver(*access->receiver, program);
 			}

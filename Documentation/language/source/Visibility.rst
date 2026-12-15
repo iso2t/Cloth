@@ -59,7 +59,8 @@ its unqualified name is also in scope.
 
 Constants accept concrete integer and floating-point types, ``bool``,
 ``char``, and ``string``. Initializers can use literals, other constants,
-built-in arithmetic and comparisons, and string concatenation.
+built-in arithmetic and comparisons, string concatenation, and
+`the size of a constant string <../expressions/Access.rst#data-providers>`_.
 A call to an ordinary function requires a runtime binding. Inside a
 function, ``string version := readVersion();`` captures its result in an
 immutable local. See the `runnable constant example

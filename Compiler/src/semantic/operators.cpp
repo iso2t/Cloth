@@ -281,7 +281,7 @@ namespace cloth::semantic {
 					mayCall = true;
 				else if (asStruct(leaf.declaration))
 					pending.push_back(std::move(leaf));
-				else if (genericEqualityMayCall(*this, leaf, OEqual) || (referenceType(leaf) && classEqualityMayCall(leaf)))
+				else if (genericEqualityMayCall(*this, leaf, OEqual) || classEqualityMayCall(leaf))
 					mayCall = true;
 			}
 		}
@@ -604,7 +604,7 @@ namespace cloth::semantic {
 				const GenericInstance *gi_instance = record ? analyzer.useCallable(*opt_equal->symbol, opt_equal->arguments, context, node.getSpan()) : nullptr;
 				ei_result.elementEquality          = OperatorSelection{ .symbol = opt_equal->symbol, .instance = gi_instance, .rightReceiver = b_right };
 			}
-			if (opt_equal || (analyzer.referenceType(rt_leaf) && analyzer.classEqualityMayCall(rt_leaf))) {
+			if (opt_equal || analyzer.classEqualityMayCall(rt_leaf)) {
 				if (readOnlyDefaultRoot(b_right ? *node.right : *node.left))
 					fail(Code::InvalidParameterDefault, node.op.getSpan(), "A default cannot invoke element equality on a read-only operand",
 					     &pd_default->name);
@@ -613,7 +613,10 @@ namespace cloth::semantic {
 			}
 			return ei_result;
 		}
-		if (b_references) {
+		// Keep Number's conversion rules. A pair of object handles can use the ordinary comparison dispatch.
+		const bool numberPeers = (analyzer.program.isNumber(rt_left) || analyzer.program.isNumber(rt_right)) && rt_left.objectReference() &&
+		                         rt_right.objectReference() && (analyzer.accepts(left, right) || analyzer.accepts(right, left));
+		if (b_references || numberPeers) {
 			ei_result.callsClassEquality = analyzer.classEqualityMayCall(rt_left, o_op);
 			if (ei_result.callsClassEquality) {
 				if (readOnlyDefaultRoot(*node.left))

@@ -38,6 +38,7 @@
 #include <llvm-c/Core.h>
 #include <llvm-c/Types.h>
 #include <semantic/checked_program.hpp>
+#include <semantic/checker.hpp>
 #include <semantic/resolved_type.hpp>
 #include <semantic/symbol_table.hpp>
 #include <token/token.hpp>
@@ -349,7 +350,7 @@ namespace backend::detail {
 		if (const auto *tc_test = dynamic_cast<const cloth::TypeCheckExpression *>(&expression)) {
 			if (const auto it_test = bf_body.valueTests.find(tc_test); it_test != bf_body.valueTests.end()) return lowerBinary(*it_test->second);
 			if (!ei_value.fallsThrough) return lowerExpression(*tc_test->operand);
-			if (ei_value.testedType && *ei_value.testedType != cloth::ResolvedType(cloth::KVoid) && !ei_value.argumentContract) {
+			if (ei_value.testedType && !ei_value.argumentContract) {
 				const LLVMValueRef operand = lowerExpression(*tc_test->operand);
 				if (!operand) return nullptr;
 				const auto &target        = *ei_value.testedType;
@@ -720,11 +721,8 @@ namespace backend::detail {
 			const auto        &parameter = mf_functions.signature(*selection->symbol, selection->instance).parameters.front();
 			const LLVMValueRef argument  = snapshot(parameter, convertValue(peer.value, peer.type, parameter, at));
 			result                       = callMember(*selection->symbol, selection->instance, self, { argument });
-		} else {
-			objectData({ .handle = receiver.value, .directSelf = direct });
-			objectData({ .handle = peer.value, .directSelf = directRight });
-			result = mf_functions.dispatch.compare(ir_builder, receiver.type, op, receiver.value, peer.value, direct);
-		}
+		} else
+			result = compareReferences(left, right, op, directLeft, directRight);
 		result = negate ? LLVMBuildIsNull(ir_builder, result, "") : sl_scalars.predicate(result);
 		if (!done) return result;
 		LLVMBasicBlockRef blocks[] = { start, LLVMGetInsertBlock(ir_builder) };
@@ -734,6 +732,41 @@ namespace backend::detail {
 		const LLVMValueRef merged = LLVMBuildPhi(ir_builder, LLVMTypeOf(result), "");
 		LLVMAddIncoming(merged, values, blocks, 2);
 		return merged;
+	}
+
+	LLVMValueRef FunctionLowering::compareReferences (const OperatorOperand &left, const OperatorOperand &right, cloth::Operator op, bool directLeft,
+	                                                  bool directRight) const {
+		const ObjectAccess a{ .handle = left.value, .directSelf = directLeft }, b{ .handle = right.value, .directSelf = directRight };
+		const auto         dispatch = [&] { return mf_functions.dispatch.compare(ir_builder, left.type, op, left.value, right.value, directLeft); };
+		if (!mf_functions.program.isNumber(left.type) && !mf_functions.program.isNumber(right.type)) {
+			objectData(a);
+			objectData(b);
+			return dispatch();
+		}
+
+		// Only class instances have the Object view. NumberIs also validates both handles before a user comparison.
+		const cloth::Symbol &root = cloth::semantic::objectRoot();
+		cloth::ResolvedType  object(root.name.getNameKey());
+		object.declaration                 = &root;
+		const LLVMValueRef      leftObject = numberIs(a, object), rightObject = numberIs(b, object);
+		const LLVMBasicBlockRef objects = appendBlock("number.objects"), primitives = appendBlock("number.primitives"), merge = appendBlock("number.compared");
+		LLVMBuildCondBr(ir_builder, sl_scalars.predicate(LLVMBuildAnd(ir_builder, leftObject, rightObject, "")), objects, primitives);
+
+		LLVMPositionBuilderAtEnd(ir_builder, objects);
+		const LLVMValueRef compared = dispatch();
+		LLVMBuildBr(ir_builder, merge);
+
+		LLVMPositionBuilderAtEnd(ir_builder, primitives);
+		const LLVMValueRef same    = equalNumbers(a, b);
+		const LLVMValueRef numeric = sl_scalars.boolean(op == cloth::ONotEqual ? LLVMBuildNot(ir_builder, same, "") : same);
+		LLVMBuildBr(ir_builder, merge);
+
+		LLVMPositionBuilderAtEnd(ir_builder, merge);
+		LLVMBasicBlockRef  paths[]   = { objects, primitives };
+		LLVMValueRef       results[] = { compared, numeric };
+		const LLVMValueRef result    = LLVMBuildPhi(ir_builder, LLVMTypeOf(compared), "");
+		LLVMAddIncoming(result, results, paths, 2);
+		return result;
 	}
 
 	LLVMValueRef FunctionLowering::handleOrZero (LLVMValueRef value, const cloth::ResolvedType &type) const {

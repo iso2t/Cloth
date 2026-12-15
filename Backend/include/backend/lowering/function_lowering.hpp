@@ -224,6 +224,7 @@ namespace backend::detail {
 		LLVMValueRef lowerSelectedBinary (const cloth::BinaryExpression &binary, const cloth::ExpressionInfo &info, LLVMValueRef left);
 		LLVMValueRef compareValues (OperatorOperand left, OperatorOperand right, cloth::Operator op, const cloth::OperatorSelection *selection, bool negate,
 		                            const cloth::Expression &at, bool directLeft = false, bool directRight = false, LLVMValueRef structReceiver = nullptr);
+		LLVMValueRef compareReferences (const OperatorOperand &left, const OperatorOperand &right, cloth::Operator op, bool directLeft, bool directRight) const;
 		LLVMValueRef lowerUnaryOperator (const cloth::Expression &operand, const cloth::ExpressionInfo &info);
 		LLVMValueRef lowerUnaryOperator (const cloth::Expression &source, const cloth::OperatorSelection &selection, LLVMValueRef evaluated, bool check);
 		LLVMValueRef rangeContains (const RangeValue &range, LLVMValueRef value, const cloth::ResolvedType &type) const;
@@ -302,7 +303,7 @@ namespace backend::detail {
 		LLVMValueRef tryLowerArrayEquality (const cloth::BinaryExpression &binary, LLVMValueRef left, const cloth::ResolvedType &leftType,
 		                                    const cloth::ResolvedType &rightType);
 		LLVMValueRef equalArrayBuffers (const cloth::ResolvedType &type, const ArrayBuffer &left, const ArrayBuffer &right, bool checkPresence,
-		                                const cloth::ExpressionInfo &info, const cloth::Expression &at);
+		                                const cloth::ExpressionInfo &info, const cloth::BinaryExpression &at);
 		LLVMValueRef lowerIndex (const cloth::IndexExpression &index, const cloth::ExpressionInfo &info);
 		LLVMValueRef lowerGrowableIndex (const cloth::IndexExpression &index, const cloth::ResolvedType &element, const cloth::ResolvedType &view);
 		LLVMValueRef lowerArrayMutation (const cloth::MemberCallExpression &call, cloth::ArrayMutation operation);

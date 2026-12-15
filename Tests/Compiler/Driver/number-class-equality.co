@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<class> Amount(pub int value) : Number {
+    pub def<int> comparisons = 0;
+    pub Amount(int n, int tag) : (n) {}
+    pub operator ==(Amount other) { comparisons++; return value == other.value; }
+}
+
+typedef<class> Special : Number {
+    pub Special(int tag) : () {}
+    pub operator ==(Special other) = true;
+    pub operator !=(Special other) = true;
+}
+
+typedef<class> Plain : Number { pub Plain(int tag) : () {} }
+typedef<struct> Reading { pub Number value; }
+
+fn<bool> same(Number? a, Number? b) = a == b;
+fn<bool> different(Number? a, Number? b) = a != b;
+fn<bool> generic<T>(T a, T b) = a == b;
+
+fn<int> compare(Amount a, Amount b, Amount c, Special special, Plain plain) {
+    Number x = a;
+    Number y = b;
+    Number z = c;
+    if (!(x == y) || x != y || x == z || !(x != z)) return 1;
+    if (a.comparisons != 4 || b.comparisons != 0 || c.comparisons != 0) return 2;
+    if (!(x == b) || !(a == y) || !generic<Number>(x, y)) return 3;
+    if (!same(x, y) || different(x, y) || !different(x, z)) return 4;
+    if (!same(null, null) || same(null, x) || different(null, null) || !different(y, null)) return 5;
+    if (!same(special, special) || !different(special, special)) return 6;
+    if (same(x, plain) || same(plain, x) || !same(plain, plain)) return 7;
+    Reading first = {x};
+    Reading second = {y};
+    if (first != second) return 8;
+
+    Number[] open = [x, 42, 1.5];
+    Number[3] fixed = [y, 42, 1.5];
+    if (open != fixed || fixed != open) return 9;
+    Number[3] other = [x, 42, 1.5];
+    if (fixed != other) return 10;
+    Number?[] optional = [null, x, special];
+    Number?[] copy = [null, y, special];
+    if (optional != copy) return 11;
+    copy[1] = z;
+    if (optional == copy) return 12;
+
+    int bounded { .constraint = 0..=42 } = 42;
+    if (!same(bounded, 42) || same(bounded, 42.0) || same(x, 42) || same(42.0, x)) return 13;
+    float zero = 0.0;
+    Number nan = zero / zero;
+    if (nan == nan || !(nan != nan) || different(-0.0, 0.0)) return 14;
+    return 42;
+}
+
+pub fn<int> main() {
+    Amount a = Amount::new(42, 0);
+    Amount b = Amount::new(42, 0);
+    Amount c = Amount::new(7, 0);
+    Special special = Special::new(0);
+    Plain plain = Plain::new(0);
+    int result = compare(a, b, c, special, plain);
+    a::delete;
+    b::delete;
+    c::delete;
+    special::delete;
+    plain::delete;
+    return result;
+}
