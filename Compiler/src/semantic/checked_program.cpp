@@ -157,6 +157,12 @@ namespace cloth {
 		return &instances.at({ .declaration = type.declaration, .receiver = std::nullopt, .arguments = type.arguments() });
 	}
 
+	bool CheckedProgram::supportsConstant (const ResolvedType &type) const {
+		if (type.dependent() || type.nullable()) return false;
+		if (const auto *endpoint = rangeEndpoint(type)) return endpoint->integer() || endpoint->floating();
+		return type.primitiveFamily().has_value() || type.enumeration();
+	}
+
 	const ResolvedType *CheckedProgram::rangeEndpoint (const ResolvedType &type) const {
 		if (!rangeStruct || type.declaration != rangeStruct || type.arguments().size() != 1) return nullptr;
 		if (!type.suffixes.empty() && !(type.suffixes.size() == 1 && type.nullable())) return nullptr;

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%S/Inputs/constants/ranges.co" --emit-object "%t.32.o" %}
+# RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%S/Inputs/constants/ranges.co" --emit-object "%t.64.o" %}
+# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/constants/ranges.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: binding constraint violated" 1 "%t.exe" overflow
+
+# A separately compiled module supplies the same endpoints and inclusion flags.
+# RUN: %cloth --stdlib %stdlib --kind library --module-name Bounds --src "%S/Inputs/constants/Bounds.co" --emit-object "%t.lib.o"
+# RUN: %cloth --stdlib %stdlib --kind executable --extern "Bounds=%S/Inputs/constants/Bounds.co" --src "%S/Inputs/constants/ranges.co" --emit-object "%t.client.o"
+# RUN: %cc "%t.client.o" "%t.lib.o" %runtime -o "%t.client.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.client.exe"

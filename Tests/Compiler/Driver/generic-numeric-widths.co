@@ -33,5 +33,17 @@ pub fn<int> main() {
     def item = first([42, 1]);
     def upper = end(1..42);
     if (pair != 42 || item != 42 || upper != 42) return 4;
-    return take(keep(42));
+    unsigned int<8> nested = keep(keep(42));
+    def left = sum(keep(2), typed);
+    def right = sum(typed, keep(2));
+    if (nested != 42 || left != 42 || right != 42) return 5;
+    def natural = keep(keep(42));
+    if (!(natural is unsigned int) || natural != 42) return 6;
+    int<8> minimum = signedValue(signedValue(-128));
+    unsigned int<97> big = keep(keep(18446744073709551616));
+    if (minimum != -128 || (big >> 64) != 1) return 7;
+    float<64> precise = addHalf(addHalf(16777217.0));
+    float<64> larger = addHalf(addHalf(1e100));
+    if (precise != 16777218.0 || larger != 1e100) return 8;
+    return take(keep(keep(42)));
 }

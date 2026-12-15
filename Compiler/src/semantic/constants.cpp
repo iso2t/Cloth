@@ -30,6 +30,32 @@
 #include <token/numeric_literals.hpp>
 #include <token/token.hpp>
 
+namespace cloth {
+	namespace {
+		std::partial_ordering compareNumbers (const NumericConstant &left, const NumericConstant &right) {
+			if (const auto *integer = std::get_if<IntegerConstant>(&left)) return semantic::compareIntegers(*integer, std::get<IntegerConstant>(right)) <=> 0;
+			return std::get<double>(left) <=> std::get<double>(right);
+		}
+	}
+
+	bool RangeConstant::empty () const {
+		const auto order = compareNumbers(lower, upper);
+		return upperInclusive ? !(order <= 0) : !(order < 0);
+	}
+
+	bool RangeConstant::contains (const NumericConstant &value) const {
+		const auto end = compareNumbers(value, upper);
+		return compareNumbers(lower, value) <= 0 && (upperInclusive ? end <= 0 : end < 0);
+	}
+
+	NumericConstant RangeConstant::field (std::string_view name) const {
+		// The standard range declaration has exactly start, end and inclusive.
+		if (name == "start") return lower;
+		if (name == "end") return upper;
+		return IntegerConstant{ .magnitude = { upperInclusive } };
+	}
+}
+
 namespace cloth::semantic {
 	namespace {
 		using Words = IntegerValue;
@@ -519,8 +545,10 @@ namespace cloth::semantic {
 			if (info.symbol->kind == SymbolKind::EnumCase) return info.numericConstant;
 		}
 		const bool payload = info.symbol && std::holds_alternative<const EnumFieldDeclaration *>(info.symbol->declaration);
-		if ((info.symbol && !info.testedType && !payload) || info.leftContext || info.rightContext || info.types.size() != 1 || !info.fallsThrough ||
-		    (!info.types.front().primitiveFamily() && !info.types.front().enumeration()))
+		const bool rangeField = program.rangeStruct && info.symbol && info.symbol->kind == SymbolKind::Field &&
+		                        program.declarations.at(info.symbol).owner == program.rangeStruct;
+		if ((info.symbol && !info.testedType && !payload && !rangeField) || info.leftContext || info.rightContext || info.types.size() != 1 ||
+		    !info.fallsThrough || !program.supportsConstant(info.types.front()))
 			reject();
 		if (const auto *literal = dynamic_cast<const StringLiteral *>(&node)) return literal->value;
 		const auto truth = [&] (const Expression &operand) {
@@ -540,6 +568,13 @@ namespace cloth::semantic {
 			if (const auto *number = std::get_if<NumericConstant>(&result)) info.numericConstant = *number;
 			return result;
 		};
+		if (rangeField) {
+			const auto *field = dynamic_cast<const FieldAccessExpression *>(&node);
+			if (!field) reject();
+			const auto receiver  = evaluateConstant(*field->receiver);
+			info.numericConstant = std::get<RangeConstant>(receiver).field(info.symbol->name.getNameKey());
+			return info.numericConstant;
+		}
 		if (payload) {
 			const auto *field = dynamic_cast<const FieldAccessExpression *>(&node);
 			if (!field) reject();
@@ -560,6 +595,22 @@ namespace cloth::semantic {
 			if (!arm) reject();
 			return forward(*arm->expression);
 		}
+		if (program.rangeEndpoint(info.types.front())) {
+			const auto endpoint = [&] (const Expression &bound) {
+				auto number = evaluateConstant(bound);
+				// A conditional or power may only acquire a value during required constant evaluation.
+				requireFinite(bound, program.expressions, Code::InvalidRangeValue);
+				return std::get<NumericConstant>(std::move(number));
+			};
+			if (const auto *range = dynamic_cast<const BinaryExpression *>(&node); range && info.range == RangeOperation::Construct)
+				return RangeConstant{ .lower          = endpoint(*range->left),
+				                      .upper          = endpoint(*range->right),
+				                      .upperInclusive = range->op.getOperator() == ORangeInclusive };
+			if (const auto *literal = dynamic_cast<const StructLiteral *>(&node))
+				return RangeConstant{ .lower          = endpoint(*literal->fields[0]),
+				                      .upper          = endpoint(*literal->fields[1]),
+				                      .upperInclusive = truth(*literal->fields[2]) };
+		}
 		if (const auto *index = dynamic_cast<const IndexExpression *>(&node)) {
 			const auto *access   = dynamic_cast<const ProviderAccessExpression *>(index->array.get());
 			const auto *provider = access ? program.providerFor(*access) : nullptr;
@@ -572,7 +623,9 @@ namespace cloth::semantic {
 			if (tag->negative || tag->magnitude.size() != 1 || tag->magnitude.front() >= count)
 				fail(Code::InvalidIndex, index->index->getSpan(), "Constant index is outside the enum's case list");
 			info.numericConstant = *tag;
-		} else if (const auto *test = dynamic_cast<const TypeCheckExpression *>(&node); test && info.testedType) {
+		} else if (const auto *test = dynamic_cast<const TypeCheckExpression *>(&node)) {
+			if (const auto value = program.valueTests.find(test); value != program.valueTests.end()) return forward(*value->second);
+			if (!info.testedType) reject();
 			// A built-in test may name a declaration as its target. Its operand must still be a constant.
 			evaluateConstant(*test->operand);
 			const ResolvedType &source  = program.expressions.at(test->operand.get()).types.front();
@@ -599,7 +652,16 @@ namespace cloth::semantic {
 			}
 			ConstantValue       left  = evaluateConstant(*binary->left);
 			const ConstantValue right = evaluateConstant(*binary->right);
-			if (auto *text = std::get_if<std::string>(&left)) {
+			if (info.range == RangeOperation::Membership || info.range == RangeOperation::Equal) {
+				bool matches;
+				if (info.range == RangeOperation::Equal)
+					matches = std::get<RangeConstant>(left) == std::get<RangeConstant>(right);
+				else if (const auto *range = std::get_if<RangeConstant>(&left))
+					matches = range->contains(std::get<NumericConstant>(right));
+				else
+					matches = std::get<RangeConstant>(right).contains(std::get<NumericConstant>(left));
+				info.numericConstant = IntegerConstant{ .magnitude = { op == ONotEqual ? !matches : matches } };
+			} else if (auto *text = std::get_if<std::string>(&left)) {
 				const auto *other = std::get_if<std::string>(&right);
 				if (!other) reject();
 				if (op == OPlus) return std::move(*text) + *other;

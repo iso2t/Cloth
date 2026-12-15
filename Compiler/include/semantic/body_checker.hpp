@@ -32,11 +32,6 @@ namespace cloth::semantic {
 		std::optional<ResolvedType> type       = {};
 	};
 
-	struct NumericPeers {
-		std::optional<ResolvedType> integer;
-		std::optional<ResolvedType> floating;
-	};
-
 	ElementEvidence elementEvidence (const Expression &operand);
 	class Analyzer;
 	struct QualifiedScope;
@@ -305,7 +300,7 @@ namespace cloth::semantic {
 		                                      bool allowPointer = false);
 		ExpressionInfo                scalarInfo (const Expression &node, const ResolvedType *expected = nullptr, std::optional<FloatContext> floats = {},
 		                                          bool allowPointer = false);
-		void                          numericPeers (const Expression &node, NumericPeers &peers, bool contextualFloat);
+		std::optional<ResolvedType>   numericPeer (const Expression &node, std::optional<ResolvedType> &integerPeer);
 		std::optional<ResolvedType>   elementHint (const Expression &node, FloatContext floats);
 		static bool                   hasEqualityHint (const Expression &node);
 		std::optional<ResolvedType>   comparisonHint (const Expression &node, bool defaultLiterals = false) const;

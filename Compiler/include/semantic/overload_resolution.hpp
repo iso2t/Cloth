@@ -38,8 +38,14 @@ namespace cloth::semantic {
 	};
 
 	enum class CallRank { Exact, Assignable, Contextual };
+	enum class ResultInference { Fixed, Contextual, Defaulted };
 
 	struct CallMatch {
+		struct ArgumentTrial {
+			FlowState after;
+			bool      continues;
+		};
+
 		// The overload group passed to bindCall owns the candidate through argument replay and instantiation.
 		const Candidate                                 *candidate;
 		ArgumentPlacement                                placement;
@@ -48,8 +54,9 @@ namespace cloth::semantic {
 		const Token                                     *consumedOwner         = nullptr;
 		CallRank                                         rank                  = CallRank::Exact;
 		bool                                             convertsIntegerToBool = false;
-		bool                                             resultUsesDefault     = false;
+		ResultInference                                  resultInference       = ResultInference::Fixed;
 		std::shared_ptr<const std::vector<CallArgument>> groupedArguments      = {};
+		std::optional<ArgumentTrial>                     trial                 = {};
 
 		[[nodiscard]] const Symbol &target () const {
 			return candidate->overridingMethod ? *candidate->overridingMethod->symbol : *candidate->symbol;

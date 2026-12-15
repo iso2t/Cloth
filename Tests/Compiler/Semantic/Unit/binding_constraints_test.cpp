@@ -225,7 +225,22 @@ fn write(int input) {
 				expectError(source, Code::ExpectedToken);
 		}
 
-		TEST (SemanticBindingConstraints, RejectsRuntimeEndpointsAndRequiresAnInlineNonemptyRange) {
+		TEST (SemanticBindingConstraints, AcceptsNamedRangesAndTheirFieldsAtTheDeclaredWidth) {
+			const std::string source = "const Range<int> R = 1..3;\n";
+			EXPECT_NO_THROW(checkSource(source + R"(
+fn f(int input) {
+    int a { .constraint = R } = input;
+    int b { .constraint = R.start..=R.end } = 3;
+}
+)",
+			                            {}, STANDARD_LIBRARY));
+			expectError(source + "fn f() { int n { .constraint = R } = 3; }", Code::BindingConstraintViolation, STANDARD_LIBRARY);
+			expectError(source + "fn f() { int<8> n { .constraint = R } = 2; }", Code::InvalidBindingConstraint, STANDARD_LIBRARY);
+			expectError(source + "fn f(Range<int> R) { int n { .constraint = R } = 2; }", Code::InvalidBindingConstraint, STANDARD_LIBRARY);
+			expectError("const Range<int> R = 1..1; fn f() { int n { .constraint = R } = 1; }", Code::InvalidBindingConstraint, STANDARD_LIBRARY);
+		}
+
+		TEST (SemanticBindingConstraints, RejectsRuntimeEndpointsAndRequiresANonemptyRange) {
 			for (const char *range : { "span", "1", "limit..4", "0..(limit + 1)", "0..source()", "0..source()::max", "4..1", "4..=1", "4..4" })
 				expectError(std::string("fn<int> source() = 4;\nfn f(int limit, Range<int> span) { int n { .constraint = ") + range + " } = 1; }",
 				            Code::InvalidBindingConstraint, STANDARD_LIBRARY);

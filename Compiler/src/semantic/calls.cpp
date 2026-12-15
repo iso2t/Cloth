@@ -151,8 +151,12 @@ namespace cloth::semantic {
 			}
 		}
 		if (!knownArguments || best.rank == CallRank::Contextual) {
-			// Only the selected contract commits facts. Replay written arguments in source order.
-			if (!record && !we_capture && best.rank != CallRank::Contextual && !best.groupedArguments) {
+			// Repeating each successful trial in a probe doubles the work at every nested call.
+			// Recording the selected contract and collecting borrows still require argument replay.
+			if (best.trial && borrows.empty()) {
+				fs_flow     = std::move(best.trial->after);
+				b_continues = best.trial->continues;
+			} else if (!record && !we_capture && best.rank != CallRank::Contextual && !best.groupedArguments) {
 				fs_flow     = std::move(selection.naturalFlow);
 				b_continues = selection.naturalContinues;
 			} else {
@@ -233,7 +237,7 @@ namespace cloth::semantic {
 		         .consumedOwner         = best.consumedOwner,
 		         .heapSources           = std::move(heapSources),
 		         .argumentContract      = &contract,
-		         .resultUsesTypeDefault = best.resultUsesDefault,
+		         .resultUsesTypeDefault = best.resultInference == ResultInference::Defaulted,
 		         .parameterForArgument  = std::move(best.placement.destinations),
 		         .omittedParameters     = std::move(best.placement.omitted),
 		         .groupedArguments      = std::move(best.groupedArguments),

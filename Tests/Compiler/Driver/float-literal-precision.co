@@ -15,6 +15,32 @@ fn<bool> mixed(float<16> h, float<64> d, bool flag) =
     16777217.0 == h + d && h + d == 16777217.0 &&
     d == (if (flag) 16777217.0 else 0.0) && d == 16777216.0 + 1.0;
 
+fn<bool> arithmetic(float<16> h, float s, float<64> d) {
+    float<64> left = (h + d) + 1.0001;
+    float<64> right = (d + h) + 1.0001;
+    float<64> reversed = 16777217.0 + (s + d);
+    if (left != 1.0001 || right != left || reversed != LIMIT) return false;
+
+    def sum = d + 16777217.0;
+    def difference = 16777217.0 - d;
+    def product = (d + 1.0) * 16777217.0;
+    if (sum != LIMIT || difference != LIMIT || product != LIMIT) return false;
+
+    float<64> fallback = (null ?: 16777217.0) + 0.0;
+    float<64>? maybe = d;
+    def lifted = (maybe ?: 0.0) + 16777217.0;
+    def branch = 16777217.0 + (if (d == 0.0) d else 1.0);
+    if (fallback != LIMIT || lifted != LIMIT || branch != LIMIT) return false;
+
+    def tiny = 5e-324 - d;
+    def huge = d + 1e100;
+    if (tiny <= 0.0 || huge != 1e100) return false;
+
+    // Widening the outer sum must preserve the rounded inner addition.
+    def rounded = d + (s + 16777217.0);
+    return rounded == 16777216.0 && (sum is float<64>);
+}
+
 pub fn<int> main() {
     float<64> wide = 16777217.0;
     if (!MATCHED || !same(wide) || same(null) || same(16777216.0)) return 1;
@@ -28,5 +54,8 @@ pub fn<int> main() {
     if (４.２E+𝟘_𝟙F != 42.0) return 6;
     int<64> integer = 2147483648;
     if (2147483648 != integer + 0.0 || integer + 0.0 != 2147483648) return 7;
+    if (!arithmetic(0.0, 0.0, 0.0)) return 8;
+    if ((16777217.0 -> float<64>) != LIMIT || (-16777217.0 -> float<64>) != -LIMIT) return 9;
+    if ((16777217.0 -> float -> float<64>) != 16777216.0) return 10;
     return 42;
 }

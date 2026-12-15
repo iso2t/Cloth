@@ -5,12 +5,12 @@ using std::random;
 using math.math::program: add;
 
 pub fn<isize> main() {
-    //std::clear();
-    //std::println(std::abs(-std::pow(12, 6)));
-    //std::println(program::add(1, 3));
+    std::clear();
+    std::println(std::abs(-std::pow(12, 6)));
+    std::println(program::add(1, 3));
     std::println(std::factorial<int<8531>>(1000));
     
-    //std::println(std::nextUInt(500, 0, 500));
+    std::println(std::nextUInt(50000, 0, 500));
 
     return 12;
 }

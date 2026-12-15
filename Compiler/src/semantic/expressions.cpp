@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 // See Documentation/language/expressions/Access.rst
+// See Documentation/language/expressions/Operators.rst
 
 #include <algorithm>
 #include <bit>
@@ -68,12 +69,9 @@ namespace cloth::semantic {
 			return rt;
 		}
 
-		bool numericLiteral (const Expression &expr) {
-			if (dynamic_cast<const NumberLiteral *>(&expr)) {
-				return true;
-			}
-			const auto *u = dynamic_cast<const UnaryExpression *>(&expr);
-			return u && isNumericPrefix(u->op.getOperator()) && numericLiteral(*u->operand);
+		const NumberLiteral *numericLiteral (const Expression &expr) {
+			if (const auto *u = dynamic_cast<const UnaryExpression *>(&expr); u && isNumericPrefix(u->op.getOperator())) return numericLiteral(*u->operand);
+			return dynamic_cast<const NumberLiteral *>(&expr);
 		}
 
 		bool takesNumericContext (const Expression &operand) {
@@ -428,9 +426,10 @@ namespace cloth::semantic {
 		if (std::optional<ResolvedType> opt_type = receiverType(node)) return Receiver{ .type = std::move(*opt_type), .isType = true };
 		ExpressionInfo ei_value = scalarInfo(node);
 		if (ei_value.types.size() != 1) return std::nullopt;
+		const bool namedRange = ei_value.symbol && ei_value.symbol->kind == SymbolKind::Constant && analyzer.program.rangeEndpoint(ei_value.types.front());
 		return Receiver{ .type         = std::move(ei_value.types.front()),
 		                 .fieldPath    = ei_value.receiverFieldPath,
-		                 .finalField   = ei_value.finalField,
+		                 .finalField   = namedRange ? ei_value.symbol : ei_value.finalField,
 		                 .fallsThrough = ei_value.fallsThrough,
 		                 .represented  = ei_value.representedType,
 		                 .storage      = std::move(ei_value.storage) };
@@ -492,6 +491,10 @@ namespace cloth::semantic {
 			ei_field.numericConstant = IntegerConstant{ .magnitude = { static_cast<std::uint32_t>(member.symbol->enumCaseOrdinal) } };
 		ei_field.fallsThrough = r_receiver.fallsThrough;
 		fieldStorage(ei_field, &r_receiver);
+		if (ei_field.constantField()) {
+			const auto &range        = std::get<RangeConstant>(analyzer.program.constants.at(ei_field.finalField));
+			ei_field.numericConstant = range.field(member.symbol->name.getNameKey());
+		}
 		if (const std::optional<TypedPlace> tp_place = locate(node)) narrowRead(ei_field, tp_place->place);
 		return ei_field;
 	}
@@ -735,14 +738,15 @@ namespace cloth::semantic {
 		return ei_result;
 	}
 
-	void BodyChecker::numericPeers (const Expression &node, NumericPeers &peers, bool contextualFloat) {
-		if (peers.integer && peers.floating) return;
+	// A nested operation supplies its promoted type. Keep the typed integer hint separate
+	// so a floating result cannot change the width of an integer subexpression.
+	std::optional<ResolvedType> BodyChecker::numericPeer (const Expression &node, std::optional<ResolvedType> &integerPeer) {
 		std::optional<ResolvedType> opt_type;
 		for (const CapturedOperand *co_operand = captured; co_operand; co_operand = co_operand->previous)
 			if (co_operand->node == &node && co_operand->value.types.size() == 1) opt_type = co_operand->value.types.front();
 		if (!opt_type) {
 			if (const auto *be_op = dynamic_cast<const BinaryExpression *>(&node)) {
-				if (!isNumericBinary(be_op->op.getOperator())) return;
+				if (!isNumericBinary(be_op->op.getOperator())) return {};
 				const OperandProbe *op_cached = nullptr;
 				if (operatorProbes && !captured && !b_inferenceDefaults) {
 					const auto it_probe = operatorProbes->find(&node);
@@ -755,27 +759,33 @@ namespace cloth::semantic {
 					opt_type = opt_overload->types.front();
 				}
 				if (!opt_type) {
-					numericPeers(*be_op->left, peers, contextualFloat);
-					if (!isShift(be_op->op.getOperator())) numericPeers(*be_op->right, peers, contextualFloat);
-					return;
+					const auto left = numericPeer(*be_op->left, integerPeer);
+					if (isShift(be_op->op.getOperator())) return left;
+					const auto right = numericPeer(*be_op->right, integerPeer);
+					if (left && right) return numericOperationType(*left, *right);
+					return left ? left : right;
 				}
 			} else if (const auto *ue_op = dynamic_cast<const UnaryExpression *>(&node); ue_op && isNumericPrefix(ue_op->op.getOperator())) {
 				if (analyzer.hasOperator(ue_op->op.getNameKey()) && elementEvidence(*ue_op->operand) == ElementEvidence::Typed) {
 					const ExpressionInfo ei_result = scalarInfo(node);
 					if (ei_result.symbol && ei_result.types.size() == 1) opt_type = ei_result.types.front();
 				}
-				if (!opt_type) {
-					numericPeers(*ue_op->operand, peers, contextualFloat);
-					return;
-				}
-			} else if (isDereference(node) || dynamic_cast<const NameExpression *>(&node) || dynamic_cast<const CastExpression *>(&node) ||
-			           dynamic_cast<const CallSite *>(&node) || dynamic_cast<const IndexExpression *>(&node) ||
-			           dynamic_cast<const FieldAccessExpression *>(&node) || dynamic_cast<const ProviderAccessExpression *>(&node))
+				if (!opt_type) return numericPeer(*ue_op->operand, integerPeer);
+			} else if (dynamic_cast<const IntegerLiteral *>(&node)) {
+				// Integer literals participate in float promotion without fixing an integer width.
+				return ResolvedType(KInteger);
+			} else if (dynamic_cast<const IfExpression *>(&node)) {
+				opt_type = elementHint(node, { .contextual = true });
+			} else if (const auto *fallback = dynamic_cast<const ElvisExpression *>(&node);
+			           fallback && dynamic_cast<const NullLiteral *>(fallback->left.get())) {
+				// A bare null supplies no width. Its fallback can still need the surrounding numeric context.
+				return numericPeer(*fallback->fallback, integerPeer);
+			} else if (hasEqualityHint(node))
 				opt_type = scalar(node);
 		}
-		if (!opt_type) return;
-		if (!peers.integer && opt_type->integer()) peers.integer = *opt_type;
-		if (!peers.floating && opt_type->floating() && (contextualFloat || opt_type->parameter)) peers.floating = *opt_type;
+		if (!opt_type || (!opt_type->integer() && !opt_type->floating())) return {};
+		if (!integerPeer && opt_type->integer()) integerPeer = *opt_type;
+		return opt_type;
 	}
 
 	ExpressionInfo BodyChecker::binary (const BinaryExpression &node, const ResolvedType *expected, const FloatContext &floats, bool allowContexts) {
@@ -885,29 +895,34 @@ namespace cloth::semantic {
 		}
 		const bool compare = isComparison(o_operation);
 		// A literal on the left needs the right operand's promoted type before either side runs.
-		const bool   literalLeft = (compare || equality) && elementEvidence(*node.left) == ElementEvidence::Literal;
-		const auto   rightPeer   = literalLeft && elementEvidence(*node.right) == ElementEvidence::Typed ? comparisonHint(*node.right, true) : std::nullopt;
-		NumericPeers np_peers;
+		const bool literalLeft = (compare || equality) && elementEvidence(*node.left) == ElementEvidence::Literal;
+		const auto rightPeer   = literalLeft && elementEvidence(*node.right) == ElementEvidence::Typed ? comparisonHint(*node.right, true) : std::nullopt;
+		std::optional<ResolvedType> integerPeer, floatPeer;
 		if (takesNumericContext(*node.left) || takesNumericContext(*node.right)) {
 			BodyChecker bc_probe = makeProbe(ef_probeConstants);
 			for (const ExpressionPtr &ep_operand : { node.left, node.right }) {
 				if (rightPeer && ep_operand == node.right && hasEqualityHint(*ep_operand)) {
-					if (rightPeer->integer()) np_peers.integer = rightPeer;
+					if (rightPeer->integer()) integerPeer = rightPeer;
 					continue;
 				}
 				try {
-					bc_probe.numericPeers(*ep_operand, np_peers, floats.contextual);
+					const auto type = bc_probe.numericPeer(*ep_operand, integerPeer);
+					if (type && type->floating()) floatPeer = floatPeer ? numericOperationType(*floatPeer, *type) : *type;
 				} catch (const cde::ClothDiagnostic &) {
 					// An operand can depend on effects of its predecessor. Check it with its actual incoming flow below.
 				}
 			}
 		}
-		if (!compare && expected && expected->integer() && !np_peers.integer) np_peers.integer = *expected;
-		if (np_peers.floating)
-			floats.type = np_peers.floating;
-		else if (floats.contextual && !floats.type && !compare && expected && expected->floating())
+		if (!compare && expected && expected->integer() && !integerPeer) integerPeer = *expected;
+		if (floatPeer && (floats.contextual || floatPeer->parameter)) {
+			floats.type = floatPeer;
+		} else if (floatPeer && isNumericBinary(o_operation)) {
+			// With no destination, a literal starts at float and widens with its peer before rounding.
+			floats.type = numericOperationType(*floatPeer, ResolvedType(KFloat));
+		} else if (floats.contextual && !floats.type && !compare && expected && expected->floating()) {
 			floats.type = *expected;
-		const std::optional<ResolvedType> opt_numeric = np_peers.integer ? np_peers.integer : floats.type;
+		}
+		const std::optional<ResolvedType> opt_numeric = integerPeer ? integerPeer : floats.type;
 		std::optional<ResolvedType>       opt_hint    = opt_numeric;
 		if (equality && numericLiteral(*node.left) && rightPeer && rightPeer->nullable()) opt_hint = rightPeer;
 		const bool nullTest = (o_operation == OEqual || o_operation == ONotEqual) &&
@@ -962,7 +977,11 @@ namespace cloth::semantic {
 			const ExpressionInfo ei_operand = expression(*node.operand, nullptr, true);
 			return ei_operand.fallsThrough ? ExpressionInfo{} : ExpressionInfo::never();
 		}
-		const ExpressionInfo ei_operand = scalarInfo(*node.operand);
+		// Decode a signed floating literal directly in the cast's format. A computed
+		// operand, including an earlier cast, has already rounded at its own width.
+		std::optional<ResolvedType> opt_target;
+		if (dynamic_cast<const FloatingPointLiteral *>(numericLiteral(*node.operand))) opt_target = bodyType(node.target);
+		const ExpressionInfo ei_operand = scalarInfo(*node.operand, opt_target && suppliesFloatingContext(*opt_target) ? &*opt_target : nullptr);
 		if (const Token *id = node.target.getBareIdentifier(); ei_operand.fallsThrough && id && !analyzer.hasExplicitTypeName(context, *id)) {
 			if (const std::optional<Candidate> state = stateTarget(ei_operand.types.front(), *id, *node.operand, /*allowType=*/true)) {
 				if (readOnlyDefaultRoot(*node.operand))
@@ -970,7 +989,7 @@ namespace cloth::semantic {
 				return enterState(*state, nullptr, node.getSpan());
 			}
 		}
-		const ResolvedType to = bodyType(node.target);
+		const ResolvedType to = opt_target ? *opt_target : bodyType(node.target);
 		if (!ei_operand.fallsThrough) return ExpressionInfo::never();
 		const ResolvedType &from = ei_operand.types.front();
 		if (const std::optional<Candidate> opt_cast = selectContext(node.op, from, to, true)) {

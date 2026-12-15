@@ -177,21 +177,43 @@ namespace cloth {
 	}
 
 	ExpressionPtr ExpressionParser::parseTypeCheck (ExpressionPtr operand, const Token &op, const bool stopAtRange, const bool allowWhileTrailer) {
+		// A lower bound can look like a type or state name. Only consume its infix operators
+		// when they lead to a range, so a cast after "value is T" still applies to the test.
+		const auto inlineRange = [&] (ExpressionPtr first) -> ExpressionPtr {
+			if (stopAtRange) return {};
+			const int   start = p_parser.i_currentIndex;
+			auto        right = parseInfix(std::move(first), TYPE_CHECK_PRECEDENCE + 1, /*stopAtAssignment=*/true, stopAtRange, allowWhileTrailer);
+			const auto *range = dynamic_cast<const BinaryExpression *>(right.get());
+			if (range && (range->op.getOperator() == ORange || range->op.getOperator() == ORangeInclusive))
+				return std::make_shared<BinaryExpression>(std::move(operand), op, std::move(right));
+			p_parser.i_currentIndex = start;
+			return {};
+		};
 		const Token        t_target          = p_parser.peek();
 		const Token        t_next            = p_parser.peek(1);
 		const std::string &s_next            = t_next.getLexeme();
 		const bool         b_hasValuePostfix = s_next == toString(OParenOpen) || s_next == toString(ODot) || s_next == toString(OSafeDot) ||
 		                                       s_next == toString(OColonColon) || s_next == toString(OBracketOpen);
-		const bool b_valueTarget = t_target.getLexeme() == toString(OParenOpen) || isImplicitBinding(t_target) ||
-		                           (t_target.getType() == TokenType::Identifier && (b_hasValuePostfix || p_parser.p_typeParser.startsCallTypeArguments()));
+		const bool    b_valueTarget = at(OParenOpen) || isImplicitBinding(t_target) || p_parser.atKeyword(KIf) ||
+		                              t_target.getType() == TokenType::IntegerLiteral || t_target.getType() == TokenType::FloatingPointLiteral ||
+		                              isNumericPrefix(t_target.getOperator()) || at(OMul) || at(OMulMul) ||
+		                              (t_target.getType() == TokenType::Identifier && (b_hasValuePostfix || p_parser.p_typeParser.startsCallTypeArguments()));
+		ExpressionPtr ep_right;
 		if (!b_valueTarget || p_parser.p_typeParser.startsNamedTypeCheck() || (p_parser.atKeyword(KSelf) && at(OQuestion, 1))) {
 			const int     start     = p_parser.i_currentIndex;
 			TypeReference type      = p_parser.p_typeParser.parse(/*inCast=*/true, /*allowArrays=*/true);
-			ExpressionPtr candidate = TypeParser::isValueOrTypeName(t_target) ? indexedTypeCandidate(type, start) : nullptr;
-			return std::make_shared<TypeCheckExpression>(std::move(operand), op, std::move(type), std::move(candidate));
+			if (!at(OColonColon)) {
+				ExpressionPtr candidate = TypeParser::isValueOrTypeName(t_target) ? indexedTypeCandidate(type, start) : nullptr;
+				if (candidate || type.getBareIdentifier()) {
+					if (auto range = inlineRange(candidate ? candidate : std::make_shared<NameExpression>(t_target))) return range;
+				}
+				return std::make_shared<TypeCheckExpression>(std::move(operand), op, std::move(type), std::move(candidate));
+			}
+			ep_right = parsePostfix(std::make_shared<TypeReceiverExpression>(std::move(type)));
+		} else {
+			ep_right = parseUnary(stopAtRange, allowWhileTrailer);
 		}
-
-		ExpressionPtr ep_right = parseUnary(stopAtRange, allowWhileTrailer);
+		if (auto range = inlineRange(ep_right)) return range;
 		if (dynamic_cast<const FieldAccessExpression *>(ep_right.get()) || dynamic_cast<const ProviderAccessExpression *>(ep_right.get())) {
 			const TokenSpan ts_target = t_target.getSpan();
 			// The parser and AST copy tokens. Match the source occurrence of the root.

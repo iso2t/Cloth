@@ -86,17 +86,25 @@ namespace backend::detail {
 				if (scope->visibility != cloth::Visibility::Public) return {};
 				appendComponent(signature, scope->name.getNameKey());
 			}
-			appendExportType(signature, program.declarations.at(&symbol).requireValueType());
-			if (const auto *text = std::get_if<std::string>(&value)) {
-				appendComponent(signature, *text);
-			} else {
-				const auto &number = std::get<cloth::NumericConstant>(value);
+			const auto &type = program.declarations.at(&symbol).requireValueType();
+			appendExportType(signature, type);
+			const auto appendNumber = [&] (const cloth::NumericConstant &number) {
 				if (const auto *integer = std::get_if<cloth::IntegerConstant>(&number)) {
 					signature += integer->negative ? '-' : '+';
 					for (const auto word : integer->magnitude) signature += "_" + std::to_string(word);
 				} else {
 					signature += "_" + std::to_string(std::bit_cast<std::uint64_t>(std::get<double>(number)));
 				}
+			};
+			if (const auto *text = std::get_if<std::string>(&value)) {
+				appendComponent(signature, *text);
+			} else if (const auto *range = std::get_if<cloth::RangeConstant>(&value)) {
+				appendExportType(signature, *program.rangeEndpoint(type));
+				appendNumber(range->lower);
+				signature += range->upperInclusive ? "_closed" : "_open";
+				appendNumber(range->upper);
+			} else {
+				appendNumber(std::get<cloth::NumericConstant>(value));
 			}
 			return signature;
 		}

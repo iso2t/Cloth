@@ -279,6 +279,55 @@ fn<U?> forward<U: int<_>>() = signedValue();
 			expectError("fn<T?> read<T>() = null; fn take(int? n) {} fn take(bool? b) {} fn use() { take(read()); }", Code::AmbiguousCall);
 		}
 
+		TEST (SemanticGenerics, NullableDestinationsInferThePayloadForPresentResults) {
+			using Code                   = cde::DiagnosticCode;
+			const CheckedProgram program = checkSource(R"(fn<T> signedValue<T: int<_>>() = 42;
+fn<T> unsignedValue<T: unsigned int<_> = unsigned int>(T n ?: 42) = n;
+fn<T, T?> pair<T: int<_>>() = 1, null;
+fn<int<65>?> inferred() = signedValue();
+fn<int<65>> written() = signedValue<int<65>>();
+fn<U?> forward<U: int<_>>() = signedValue();
+fn<unsigned int<12>?> placeholder() = unsignedValue<_>();
+fn<unsigned int<12>?> literal() = unsignedValue(42);
+fn<int<13>?, int<13>?> both() = pair();
+fn take(unsigned int<8>? n) {}
+fn consume() { take(unsignedValue()); }
+fn assign() { int<16>? n = null; n = signedValue(); }
+)");
+			EXPECT_EQ(callIn(program, "inferred").instance, callIn(program, "written").instance);
+			EXPECT_EQ(callIn(program, "inferred").types.front().spelling(), "int<65>");
+			EXPECT_EQ(callIn(program, "placeholder").instance, callIn(program, "literal").instance);
+			EXPECT_EQ(callIn(program, "placeholder").types.front().spelling(), "unsigned int<12>");
+			const auto &results = callIn(program, "both").types;
+			ASSERT_EQ(results.size(), 2u);
+			EXPECT_EQ(results[0].spelling(), "int<13>");
+			EXPECT_EQ(results[1].spelling(), "int<13>?");
+
+			const std::string zero = "fn<T> zero<T: int<_>>() = 0;\n";
+			expectError(zero + "fn<int?> f() = zero<int?>();", Code::UnsatisfiedGenericBound);
+			expectError(zero + "fn<float?> f() = zero();", Code::UnsatisfiedGenericBound);
+			expectError("fn<T> keep<T: int<_>>(T n) = n; fn<int?> f(int? n) = keep(n);", Code::UnsatisfiedGenericBound);
+			expectError("fn<T, T> pair<T: int<_>>() = 1, 2; fn<int<8>?, int<16>> f() = pair();", Code::GenericInferenceFailed);
+		}
+
+		TEST (SemanticGenerics, ResultInferenceRespectsNullableTypeArguments) {
+			const CheckedProgram program = checkSource(R"(typedef<class> Item(int seed) { pub Item() : (0) {} }
+fn<T> create<T: new()>() = T::new();
+fn<T> missing<T: Item?>() = null;
+fn<T> wait<T>() { while (true) {} }
+fn<Item?> built() = create();
+fn<Item?> absent() = missing();
+fn<int?> unconstrained() = wait();
+)");
+			EXPECT_EQ(callIn(program, "built").types.front().spelling(), "Item");
+			EXPECT_EQ(callIn(program, "absent").types.front().spelling(), "Item?");
+			EXPECT_EQ(callIn(program, "unconstrained").types.front().spelling(), "int?");
+			expectError(R"(typedef<struct> Box<T> { pub T value; }
+fn<Box<T>> make<T: int<_>>() { while (true) {} }
+fn<Box<int?>> f() = make();)",
+			            cde::DiagnosticCode::UnsatisfiedGenericBound);
+		}
+
 		TEST (SemanticGenerics, ChecksSignedIntegerWidthBounds) {
 			using Code                   = cde::DiagnosticCode;
 			const std::string definition = "fn<T> twice<T: int<_>>(T n) = n + n;\n";
@@ -357,6 +406,70 @@ fn test() { def n = first([42, 1]); }
 			expectError(definition + "fn f() { keep(4294967296); }", Code::NoMatchingCall);
 			expectError(definition + "fn f() { unsigned int<8> n = keep(256); }", Code::NoMatchingCall);
 			expectError("fn<T> keep<T: float<_>>(T n) = n; fn f() { keep(42); }", Code::UnsatisfiedGenericBound);
+		}
+
+		TEST (SemanticGenerics, NestedDefaultsYieldToTypedArgumentsAndResults) {
+			const CheckedProgram program = checkSource(R"(fn<T> keep<T: unsigned int<_>>(T n) = n;
+fn<T> sum<T: unsigned int<_>>(T x, T y) = x + y;
+fn<T> identity<T>(T n) = n;
+fn<T> make<T: unsigned int<_> = unsigned int>(T n ?: 42) = n;
+fn<T?> empty<T = int>() = null;
+fn<unsigned int<8>> nested() = keep(keep(42));
+fn<unsigned int<8>> deep() = keep(identity(keep<_>(42)));
+fn<unsigned int<8>> explicitWidth() = keep<unsigned int<8>>(42);
+fn<unsigned int<8>?> nullable() = keep(make());
+fn<unsigned int<8>> left(unsigned int<8> n) = sum(keep(2), n);
+fn<unsigned int<8>> right(unsigned int<8> n) = sum(n, keep(2));
+fn<unsigned int<8>> named(unsigned int<8> n) = sum(y = n, x = keep(2));
+fn<unsigned int<8>> literals() = sum(keep(40), 2);
+fn<string?> optional() = identity(empty());
+fn<int> take(unsigned int<8> n) = n -> int;
+fn<int> throughParameter() = take(keep(keep(42)));)");
+			const auto          *byte    = callIn(program, "explicitWidth").instance;
+			ASSERT_NE(byte, nullptr);
+			for (const char *name : { "nested", "deep", "nullable" }) {
+				SCOPED_TRACE(name);
+				EXPECT_EQ(callIn(program, name).instance, byte);
+			}
+			const auto &call = dynamic_cast<const CallExpression &>(bodyExpression(program.units.front()->getGlobals().at("nested").front()));
+			EXPECT_EQ(program.expressions.at(call.suppliedArguments.front().expression.get()).instance, byte);
+			for (const char *name : { "left", "right", "named", "literals" }) {
+				SCOPED_TRACE(name);
+				EXPECT_EQ(callIn(program, name).types.front().spelling(), "unsigned int<8>");
+			}
+			EXPECT_EQ(callIn(program, "optional").types.front().spelling(), "string?");
+		}
+
+		TEST (SemanticGenerics, EnclosingCallsCanResolveConflictingDefaultsAndLiteralRanges) {
+			const std::string    definition = R"(fn<T> keep<T: unsigned int<_>>(T n) = n;
+fn<T> sum<T: unsigned int<_>>(T x, T y) = x + y;
+fn<T> small<T: unsigned int<_> = unsigned int<8>>(T n ?: 40) = n;
+fn<T> medium<T: unsigned int<_> = unsigned int<16>>(T n ?: 2) = n;
+fn<int> take(unsigned int<8> n) = 1;
+fn<int> take(unsigned int<16> n) = 2;
+)";
+			const CheckedProgram program    = checkSource(definition + R"(fn<unsigned int<24>> shared() = keep(sum(small(), medium()));
+fn<int> selected() = take(keep(keep(256)));)");
+			EXPECT_EQ(callIn(program, "shared").types.front().width, 24u);
+			EXPECT_EQ(callIn(program, "selected").argumentContract, &program.units.front()->getGlobals().at("take")[1]);
+			expectError(definition + "fn f() { sum(small(), medium()); }", cde::DiagnosticCode::GenericInferenceFailed);
+			expectError(definition + "fn f() { take(keep(keep(42))); }", cde::DiagnosticCode::AmbiguousCall);
+
+			std::string nested = "42";
+			for (unsigned i = 0; i < 24; ++i) nested = "keep(" + nested + ")";
+			EXPECT_NO_THROW(checkSource(definition + "fn<unsigned int<8>> deep() = " + nested + ";"));
+		}
+
+		TEST (SemanticGenerics, NestedInferenceKeepsExplicitWidthsAndRejectsInvalidLiterals) {
+			using Code                   = cde::DiagnosticCode;
+			const std::string definition = R"(fn<T> keep<T: unsigned int<_>>(T n) = n;
+fn<T> sum<T: unsigned int<_>>(T x, T y) = x + y;
+)";
+			expectError(definition + "fn f(unsigned int<8> x, unsigned int n) { sum(x, keep(n)); }", Code::GenericInferenceFailed);
+			expectError(definition + "fn f(unsigned int<8> x) { sum(keep<unsigned int>(2), x); }", Code::GenericInferenceFailed);
+			expectError(definition + "fn f() { unsigned int<8> n = keep(keep(256)); }", Code::NoMatchingCall);
+			expectError(definition + "fn f() { unsigned int<8> n = keep(keep(-1)); }", Code::NoMatchingCall);
+			expectError(definition + "fn f() { keep(keep(1 -> int)); }", Code::UnsatisfiedGenericBound);
 		}
 
 		TEST (SemanticGenerics, ReportsConflictingEvidenceAtBothArgumentsAndTheDeclaration) {

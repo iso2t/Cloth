@@ -3,7 +3,6 @@
 // See Documentation/language/statements/Bindings.rst
 
 #include <algorithm>
-#include <compare>
 #include <format>
 #include <memory>
 #include <optional>
@@ -30,13 +29,6 @@
 #include <token/token.hpp>
 
 namespace cloth::semantic {
-	namespace {
-		std::partial_ordering compareNumbers (const NumericConstant &left, const NumericConstant &right) {
-			if (const auto *integer = std::get_if<IntegerConstant>(&left)) return compareIntegers(*integer, std::get<IntegerConstant>(right)) <=> 0;
-			return std::get<double>(left) <=> std::get<double>(right);
-		}
-	}
-
 	void duplicateBinding (const Token &name, const Token &previous) {
 		throw cde::ClothDiagnostic(Code::DuplicateBinding, std::format("Binding '{}' is already declared in this scope", name.getLexeme()),
 		                           { { .span = previous.getSpan(), .text = "first declared here" },
@@ -117,7 +109,7 @@ namespace cloth::semantic {
 			if (isDeclarationName(operand)) {
 				BodyChecker          probe = makeProbe(nullptr);
 				const ExpressionInfo info  = probe.scalarInfo(operand);
-				if (info.symbol && (info.symbol->kind == SymbolKind::Constant || info.symbol->kind == SymbolKind::EnumCase)) return;
+				if (info.constantField() || (info.symbol && (info.symbol->kind == SymbolKind::Constant || info.symbol->kind == SymbolKind::EnumCase))) return;
 				if (const Binding *binding = storageBinding(info.binding); binding && binding->constantText) return;
 			}
 			fail(Code::InvalidBindingConstraint, operand.getSpan(), "A constraint endpoint must be a compile-time numeric constant");
@@ -129,10 +121,29 @@ namespace cloth::semantic {
 		if (!type || !analyzer.numeric(*type) || dynamic_cast<const FunctionBlockExpression *>(declaration.initializer.get()))
 			fail(Code::InvalidBindingConstraint, option.span,
 			     "A constraint requires an explicitly typed, non-null scalar numeric local with an eager initializer", &declaration.name);
+		const auto bind = [&] (RangeConstant range) {
+			if (range.empty())
+				fail(Code::InvalidBindingConstraint, option.value->getSpan(),
+				     range.upperInclusive ? "The lower constraint bound must be at most the upper bound" :
+				                            "The lower constraint bound must be less than the exclusive upper bound");
+			if (record) bf_facts.bindingConstraints.insert_or_assign(&declaration.name, BindingConstraint{ std::move(range), option.span });
+		};
+		// Resolve names in the current scope without changing the flow leading into the initializer.
+		BodyChecker bounds = *this;
+		bounds.we_capture  = nullptr;
+		if (isDeclarationName(*option.value)) {
+			const ExpressionInfo name = bounds.scalarInfo(*option.value);
+			if (name.symbol && name.symbol->kind == SymbolKind::Constant) {
+				const auto *endpoint = analyzer.program.rangeEndpoint(name.types.front());
+				if (endpoint && type->dependent()) return;
+				if (endpoint && *endpoint == *type) return bind(std::get<RangeConstant>(analyzer.constantValue(*name.symbol, name.symbol->name)));
+			}
+			fail(Code::InvalidBindingConstraint, option.value->getSpan(),
+			     "A named constraint requires a constant range with endpoints of type " + type->spelling());
+		}
 		const auto *range = dynamic_cast<const BinaryExpression *>(option.value.get());
 		if (!range || (range->op.getOperator() != ORange && range->op.getOperator() != ORangeInclusive))
-			fail(Code::InvalidBindingConstraint, option.value->getSpan(),
-			     std::format("A constraint requires an inline range using '{}' or '{}'", toString(ORange), toString(ORangeInclusive)));
+			fail(Code::InvalidBindingConstraint, option.value->getSpan(), "A constraint requires an inline range or a named range constant");
 
 		std::vector<const Expression *> constants;
 		bool                            dependent = type->dependent();
@@ -141,10 +152,7 @@ namespace cloth::semantic {
 		// The same declaration can have different bounds in each concrete instance.
 		if (dependent) return;
 
-		// Bounds describe storage. Checking them must not change the flow state leading into the initializer.
-		BodyChecker     bounds = *this;
 		ExpressionFacts scratch;
-		bounds.we_capture          = nullptr;
 		bounds.ef_probeConstants   = &scratch;
 		bounds.b_inferenceDefaults = false;
 		bounds.b_constraintBounds  = true;
@@ -171,16 +179,7 @@ namespace cloth::semantic {
 				fail(Code::IntegerRange, operand.getSpan(), "Constraint endpoint is outside " + type->spelling());
 			return value;
 		};
-		const NumericConstant      &lower = endpoint(*range->left), &upper = endpoint(*range->right);
-		const bool                  inclusive = range->op.getOperator() == ORangeInclusive;
-		const std::partial_ordering order     = compareNumbers(lower, upper);
-		if (order > 0 || (!inclusive && order == 0))
-			fail(Code::InvalidBindingConstraint, range->getSpan(),
-			     inclusive ? "The lower constraint bound must be at most the upper bound" :
-			                 "The lower constraint bound must be less than the exclusive upper bound");
-		if (record)
-			bf_facts.bindingConstraints.insert_or_assign(&declaration.name,
-			                                             BindingConstraint{ .lower = lower, .upper = upper, .upperInclusive = inclusive, .span = option.span });
+		bind({ .lower = endpoint(*range->left), .upper = endpoint(*range->right), .upperInclusive = range->op.getOperator() == ORangeInclusive });
 	}
 
 	void BodyChecker::checkConstraintWrite (const Token &write, const Token &declaration, const NumericConstant &value, const TokenSpan &span) {
@@ -191,9 +190,8 @@ namespace cloth::semantic {
 			bf_facts.constraintChecks.insert_or_assign(&write, &declaration);
 			return;
 		}
-		const BindingConstraint    &constraint = it->second;
-		const std::partial_ordering upper      = compareNumbers(value, constraint.upper);
-		if (!(compareNumbers(constraint.lower, value) <= 0 && (constraint.upperInclusive ? upper <= 0 : upper < 0)))
+		const BindingConstraint &constraint = it->second;
+		if (!constraint.contains(value))
 			throw cde::ClothDiagnostic(Code::BindingConstraintViolation, std::format("Value is outside the constraint on '{}'", declaration.getLexeme()),
 			                           { { .span = span, .text = "this value is outside the interval" },
 			                             { .span = constraint.span, .text = "constraint declared here" } });
@@ -267,9 +265,7 @@ namespace cloth::semantic {
 				if (record && bf_facts.bindingConstraints.contains(source.name)) {
 					const BindingConstraint &original = bf_facts.bindingConstraints.at(source.name);
 					if (const auto written = bf_facts.bindingConstraints.find(&declaration.name);
-					    written != bf_facts.bindingConstraints.end() &&
-					    (compareNumbers(original.lower, written->second.lower) != 0 || compareNumbers(original.upper, written->second.upper) != 0 ||
-					     original.upperInclusive != written->second.upperInclusive))
+					    written != bf_facts.bindingConstraints.end() && original != written->second)
 						fail(Code::InvalidHeapOwnership, written->second.span, "A moved heap cell keeps its original constraint", source.name);
 					bf_facts.bindingConstraints.insert_or_assign(&declaration.name, original);
 				}

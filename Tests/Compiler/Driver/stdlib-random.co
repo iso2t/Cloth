@@ -112,6 +112,20 @@ fn<int> floats() {
     return 0;
 }
 
+fn<int> nullableResults() {
+    def rng = std::Random.seeded(42);
+    def copy = rng;
+    float<64>? sample = rng.nextFloat();
+    int<12>? signedValue = rng.nextInt();
+    unsigned int<97>? unsignedValue = rng.nextUInt();
+    if (sample != copy.nextFloat<float<64>>()) return 60;
+    if (signedValue != copy.nextInt<int<12>>()) return 61;
+    if (unsignedValue != copy.nextUInt<unsigned int<97>>()) return 62;
+    float<64>? seeded = std::nextFloat(42);
+    if (seeded != sample) return 63;
+    return 0;
+}
+
 fn<int> checkedBounds() {
     def rng = std::Random.seeded(0);
     if (rng.tryNextInt(4..4) != null || rng.tryNextInt(4, 3) != null) return 50;
@@ -138,6 +152,8 @@ pub fn<int> main(string[] args) {
     result = integers();
     if (result != 0) return result;
     result = floats();
+    if (result != 0) return result;
+    result = nullableResults();
     if (result != 0) return result;
     return checkedBounds();
 }

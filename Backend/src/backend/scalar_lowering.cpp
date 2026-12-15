@@ -224,6 +224,12 @@ namespace backend::detail {
 
 	LLVMValueRef namedConstant (LLVMModuleRef module, LLVMTypeRef type, const cloth::ConstantValue &value) {
 		if (const auto *text = std::get_if<std::string>(&value)) return string_value::constant(module, *text);
+		if (const auto *range = std::get_if<cloth::RangeConstant>(&value)) {
+			const LLVMTypeRef endpoint = LLVMStructGetTypeAtIndex(type, 0);
+			LLVMValueRef      fields[] = { scalarConstant(endpoint, range->lower), scalarConstant(endpoint, range->upper),
+			                               LLVMConstInt(LLVMStructGetTypeAtIndex(type, 2), range->upperInclusive, false) };
+			return LLVMConstNamedStruct(type, fields, 3);
+		}
 		return scalarConstant(type, std::get<cloth::NumericConstant>(value));
 	}
 

@@ -479,6 +479,39 @@ fn<bool> compare(int<64> n) = (2147483648 + 1) < n;)");
 			expectError("fn<float<64>> f(int<8> x) = (128 + x) + 1.0;", Code::IntegerRange);
 		}
 
+		TEST (SemanticValues, FloatingArithmeticUsesThePromotedOperandWidth) {
+			const CheckedProgram program = checkSource(R"(fn<float<64>> left(float<16> h, float<64> d) = (h + d) + 1.0001;
+fn<float<64>> right(float<16> h, float<64> d) = (d + h) + 1.0001;
+fn<float<64>> reversed(float s, float<64> d) = 16777217.0 + (s + d);
+fn<float> mixed(float<16> h, int n) = (h + n) + 70000.0;
+fn<float> mixedLiteral(float<16> h) = (h + 1) + 70000.0;
+fn<int<8>> fallback() = (null ?: 42) + 0;
+fn<float<64>> inferred(float<64> d) { def result = d + 1e100; return result; }
+fn<float<64>> tiny(float<64> d) { def result = 5e-324 - d; return result; })");
+			for (const char *name : { "left", "right", "reversed" }) {
+				SCOPED_TRACE(name);
+				const auto &sum      = dynamic_cast<const BinaryExpression &>(returnedExpression(program, name));
+				const bool  reversed = std::string_view(name) == "reversed";
+				const auto &literal  = program.expressions.at(reversed ? sum.left.get() : sum.right.get());
+				EXPECT_EQ(literal.types.front().width, 64u);
+				EXPECT_EQ(std::get<double>(literal.numericConstant), reversed ? 16777217. : 1.0001);
+			}
+			expectError("fn f(float s) { def v = s + 1e100; }", Code::FloatRange);
+			expectError("fn f(float<64> d, float s) { def v = d + (s + 1e100); }", Code::FloatRange);
+		}
+
+		TEST (SemanticValues, FloatingLiteralCastsRoundDirectlyAtTheTargetWidth) {
+			const CheckedProgram program = checkSource(R"(fn<float<64>> wide() = 16777217.0 -> float<64>;
+fn<float<64>> negative() = -1e100 -> float<64>;
+fn<float<16>> half() = 1.000488281250000001 -> float<16>;
+fn<float<64>> converted() = 16777217.0 -> float -> float<64>;)");
+			EXPECT_EQ(std::get<double>(returned(program, "wide").numericConstant), 16777217.);
+			EXPECT_EQ(std::get<double>(returned(program, "negative").numericConstant), -1e100);
+			EXPECT_EQ(std::get<double>(returned(program, "half").numericConstant), 1.0009765625);
+			EXPECT_EQ(std::get<double>(returned(program, "converted").numericConstant), 16777216.);
+			expectError("fn<float<64>> f() = 1e500 -> float<64>;", Code::FloatRange);
+		}
+
 		TEST (SemanticValues, NestedArithmeticUsesTheSelectedOperatorResultAsItsPeer) {
 			std::string s_source = "typedef<class> Offset { pub operator +(int<64> n) -> int<64> = n; }\nfn<int<64>> value(Offset base) = base";
 			for (unsigned u_term = 0; u_term < 100; ++u_term) s_source += " + 1";
@@ -598,6 +631,60 @@ fn<bool> typeTest(int n) = n is int;)", {}, STANDARD_LIBRARY);
 			expectError("fn<bool> f(int n) = n : 16;", Code::InvalidRangeMembership);
 			expectError("fn<bool> f(int<8> n, Range<int<16>> r) = n : r;", Code::InvalidRangeMembership, STANDARD_LIBRARY);
 			expectError("fn<bool> f(Range<int>? r) = 16 : r;", Code::NullablePayloadAccess, STANDARD_LIBRARY);
+		}
+
+		TEST (SemanticValues, IsSelectsInlineMembershipWithoutChangingNamedTypeTests) {
+			const CheckedProgram program = checkSource(R"(
+fn<bool> literal(int<8> n) = n is -128..=127;
+fn<bool> indexed(int n, int[] limits) = n is limits[0]..limits[1];
+fn<bool> converted(int n, int<8> low) = n is low -> int..=42;
+fn<bool> generic<T>(T n) = n is T -> bool;
+typedef<enum> Color { pub Blue; }
+fn<bool> named(Color n) = n is Color -> bool;
+)",
+			                                           {}, STANDARD_LIBRARY);
+			for (const char *name : { "literal", "indexed", "converted" }) EXPECT_EQ(returned(program, name).range, RangeOperation::Membership);
+			EXPECT_EQ(returned(program, "named").types.front(), ResolvedType(KBoolean));
+			expectError("fn<bool> f(Range<int> r, int n) = r is n;", Code::InvalidRangeMembership, STANDARD_LIBRARY);
+			expectError("fn<bool> f(Range<int> a, Range<int> b) = a is b;", Code::InvalidRangeMembership, STANDARD_LIBRARY);
+			expectError("fn<bool> f(int n) = n is 0.0..1.0;", Code::InvalidRangeMembership, STANDARD_LIBRARY);
+			expectError("fn<bool> f(Range<int>? r) = 42 is r;", Code::NullablePayloadAccess, STANDARD_LIBRARY);
+		}
+
+		TEST (SemanticValues, RangeConstantsPreserveEndpointTypesAndAreReadOnly) {
+			const std::string    source  = "const Range<int> R = 1..=3;\n";
+			const CheckedProgram program = checkSource(source + R"(
+const Range<int> COPY = if (2 is R) R else 0..0;
+const int END = COPY.end;
+const bool MATCH = (1..=3) == R && R != 0 && R.inclusive;
+fn<int> read(int?[] row) { if (row[R.start] == null) return 0; return row[1]; }
+fn copy() { def local = R; local.end++; }
+)",
+			                                           {}, STANDARD_LIBRARY);
+			const auto          &globals = program.units.front()->getGlobals();
+			const auto          &range   = std::get<RangeConstant>(program.constants.at(&globals.at("COPY").front()));
+			EXPECT_EQ(range.lower, NumericConstant(IntegerConstant{ { 1 } }));
+			EXPECT_EQ(range.upper, NumericConstant(IntegerConstant{ { 3 } }));
+			EXPECT_TRUE(range.upperInclusive);
+			EXPECT_EQ(std::get<NumericConstant>(program.constants.at(&globals.at("MATCH").front())), NumericConstant(IntegerConstant{ { 1 } }));
+			expectError(source + "fn f() { R.end++; }", Code::ImmutableBinding, STANDARD_LIBRARY);
+			expectError(source + "fn f() { R.inclusive = false; }", Code::ImmutableBinding, STANDARD_LIBRARY);
+			expectError(source + "fn<int<3>> f(int<3> x) = x << R.end;", Code::ShiftCountOutOfRange, STANDARD_LIBRARY);
+			expectError("const Range<int>? R = 1..3;", Code::InvalidConstant, STANDARD_LIBRARY);
+			expectError("const Range<int> A = 1..B.end; const Range<int> B = A;", Code::ConstantCycle, STANDARD_LIBRARY);
+		}
+
+		TEST (SemanticValues, RangeConstantsValidateEveryEvaluatedEndpoint) {
+			const std::string source = "fn<int> read() = 1; fn<Range<int>> bounds() = 1..3;\n";
+			for (const char *declaration : { "const Range<int> R = 0..read();", "const bool B = (0..3) == (1..read());", "const bool M = 2 is bounds();",
+			                                 "const int N = bounds().end;" }) {
+				SCOPED_TRACE(declaration);
+				expectError(source + declaration, Code::InvalidConstant, STANDARD_LIBRARY);
+			}
+			EXPECT_NO_THROW(checkSource(source + "const Range<int> R = if (true) 1..2 else bounds();", {}, STANDARD_LIBRARY));
+			expectError("const Range<float> R = 0.0..(if (true) 1.0 / 0.0 else 1.0);", Code::InvalidRangeValue, STANDARD_LIBRARY);
+			expectError("const bool B = 1.0 : 0.0..(2.0 ** 1000.0);", Code::InvalidRangeValue, STANDARD_LIBRARY);
+			expectError("const Range<float<16>> R = {0.0, 7e4, true};", Code::FloatRange, STANDARD_LIBRARY);
 		}
 
 		TEST (SemanticValues, RangeMembershipValidatesExactTypesAndTargetLimits) {

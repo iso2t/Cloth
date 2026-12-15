@@ -198,9 +198,9 @@ namespace cloth::semantic {
 	std::optional<RangeOperation> BodyChecker::rangeComparison (const BinaryExpression &node, const ResolvedType &left, const ResolvedType &right) const {
 		const Operator      op           = node.op.getOperator();
 		const ResolvedType *leftEndpoint = analyzer.program.rangeEndpoint(left), *rightEndpoint = analyzer.program.rangeEndpoint(right);
-		if (op == OColon && (leftEndpoint || !rightEndpoint || left == ResolvedType(KNull)))
+		if ((op == OColon || node.op.getLexeme() == toString(KIs)) && (leftEndpoint || !rightEndpoint || left == ResolvedType(KNull)))
 			fail(Code::InvalidRangeMembership, node.op.getSpan(),
-			     std::format("Operator '{}' requires a numeric value on the left and a range on the right", toString(op)));
+			     std::format("Operator '{}' requires a numeric value on the left and a range on the right", node.op.getLexeme()));
 		const ResolvedType *endpoint = leftEndpoint ? leftEndpoint : rightEndpoint;
 		if (op != OIdentity && endpoint && left != ResolvedType(KNull) && right != ResolvedType(KNull)) {
 			if (leftEndpoint && rightEndpoint) {
@@ -212,7 +212,6 @@ namespace cloth::semantic {
 			requireRangeMember(member, leftEndpoint ? right : left, *endpoint);
 			return RangeOperation::Membership;
 		}
-		if (node.op.getLexeme() == toString(KIs)) fail(Code::InvalidRangeMembership, node.getSpan(), "Membership requires a range with compatible endpoints");
 		return {};
 	}
 }

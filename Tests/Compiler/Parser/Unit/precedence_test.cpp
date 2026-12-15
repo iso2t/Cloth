@@ -54,6 +54,21 @@ namespace cloth {
 			EXPECT_EQ(il_exponent->value, IntegerValue{ 2 });
 		}
 
+		TEST (ParserPrecedence, IsConsumesTheRangeButLeavesLogicalOperatorsOutside) {
+			Parser           parser{ Lexer("fn<bool> check() = n is low + 1..=high << 1 && ready;") };
+			const SourceUnit unit     = parser.parse();
+			const auto      &function = dynamic_cast<const FunctionDeclaration &>(*unit.declarations.front());
+			const auto      &body     = std::get<ExpressionBody>(function.body.value);
+			const auto      &both     = dynamic_cast<const BinaryExpression &>(*body.expression);
+			EXPECT_EQ(both.op.getOperator(), OAnd);
+			const auto &test = dynamic_cast<const BinaryExpression &>(*both.left);
+			EXPECT_EQ(test.op.getLexeme(), toString(KIs));
+			const auto &range = dynamic_cast<const BinaryExpression &>(*test.right);
+			EXPECT_EQ(range.op.getOperator(), ORangeInclusive);
+			EXPECT_EQ(dynamic_cast<const BinaryExpression &>(*range.left).op.getOperator(), OPlus);
+			EXPECT_EQ(dynamic_cast<const BinaryExpression &>(*range.right).op.getOperator(), OShiftLeft);
+		}
+
 		TEST (ParserPrecedence, PreservesComparisonsThatResembleTypedBindings) {
 			Lexer            l_lexer("fn probe() { left < middle > right, tail; }");
 			Parser           p_parser(l_lexer);

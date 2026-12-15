@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+pub const Range<int> VALUES = 13..16;
+pub const Range<float<64>> WIDE = {0.0, 16777217.0, true};
+pub typedef<struct> Limits {
+    pub const Range<unsigned int<97>> HIGH = (1 << 80)..=unsigned int<97>::max;
+}

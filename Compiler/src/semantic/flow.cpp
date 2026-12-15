@@ -144,7 +144,8 @@ namespace cloth::semantic {
 			const auto found = facts->find(&node);
 			if (found == facts->end()) return false;
 			if (const auto *symbol = found->second.symbol)
-				return isDeclarationName(node) && (symbol->kind == SymbolKind::Constant || symbol->kind == SymbolKind::EnumCase);
+				return isDeclarationName(node) &&
+				       (symbol->kind == SymbolKind::Constant || symbol->kind == SymbolKind::EnumCase || found->second.constantField());
 			if (dynamic_cast<const NameExpression *>(&node)) {
 				const Binding *binding = storageBinding(found->second.binding);
 				return binding && binding->constantText;

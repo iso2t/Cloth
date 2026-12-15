@@ -249,7 +249,18 @@ namespace cloth {
 	};
 
 	using NumericConstant = std::variant<std::monostate, IntegerConstant, double>;
-	using ConstantValue   = std::variant<NumericConstant, std::string>;
+
+	struct RangeConstant {
+		NumericConstant lower, upper;
+		bool            upperInclusive;
+
+		[[nodiscard]] bool            empty () const;
+		[[nodiscard]] bool            contains (const NumericConstant &value) const;
+		[[nodiscard]] NumericConstant field (std::string_view name) const;
+		bool                          operator==(const RangeConstant &) const = default;
+	};
+
+	using ConstantValue = std::variant<NumericConstant, std::string, RangeConstant>;
 
 	enum class ProviderKind { Type, Format, StorageSize, ArraySize, StringSize, Minimum, Maximum, EnumName, EnumValues, Metadata };
 	enum class MetadataQuery { Element, Rank, Extent, Width, IsArray, HasExtent, IsUnsigned, IsNumeric };
@@ -358,7 +369,7 @@ namespace cloth {
 		bool                                             fallsThrough      = true;
 		Substitutions                                    typeArguments     = {};
 		ReceiverFieldPath                                receiverFieldPath = ReceiverFieldPath::None;
-		// The final header field containing this value, including inline struct fields and array elements.
+		// The read-only declaration containing this value, including inline struct fields and array elements.
 		const Symbol               *finalField       = nullptr;
 		const GenericInstance      *instance         = nullptr;
 		const GenericInstance      *contractInstance = nullptr;
@@ -408,6 +419,10 @@ namespace cloth {
 		[[nodiscard]] ResultKind          resultKind () const;
 		[[nodiscard]] bool                suppliesHeapCell (const Expression &expression) const;
 
+		[[nodiscard]] bool constantField () const {
+			return finalField && finalField->kind == SymbolKind::Constant;
+		}
+
 		[[nodiscard]] const std::vector<CallArgument> &boundArguments (const std::vector<CallArgument> &written) const {
 			return groupedArguments ? *groupedArguments : written;
 		}
@@ -438,10 +453,8 @@ namespace cloth {
 		std::size_t                    resultIndex;
 	};
 
-	struct BindingConstraint {
-		NumericConstant lower, upper;
-		bool            upperInclusive;
-		TokenSpan       span;
+	struct BindingConstraint : RangeConstant {
+		TokenSpan span;
 	};
 
 	struct BodyFacts {
@@ -553,6 +566,7 @@ namespace cloth {
 		}
 
 		[[nodiscard]] const ResolvedType *rangeEndpoint (const ResolvedType &type) const;
+		[[nodiscard]] bool                supportsConstant (const ResolvedType &type) const;
 
 		// A Number view can observe the standard state through a public class attachment.
 		[[nodiscard]] const Symbol *stateIdentity (const Symbol *selection) const {

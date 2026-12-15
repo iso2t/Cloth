@@ -58,7 +58,8 @@ declaring type and takes no space in an instance. Inside that type,
 its unqualified name is also in scope.
 
 Constants accept concrete integer and floating-point types, ``bool``,
-``char``, ``string``, and `enums <../types/Declarations.rst#enums>`_.
+``char``, ``string``, `enums <../types/Declarations.rst#enums>`_, and
+`numeric ranges <../expressions/Operators.rst#ranges-and-membership>`_.
 Initializers can use literals, enum cases, other constants,
 built-in arithmetic, comparisons, type tests, string concatenation, and
 `size and limit queries <../expressions/Access.rst#data-providers>`_.
@@ -72,6 +73,21 @@ An ``if`` expression can choose a constant for the compilation target.
 The compiler checks the types of all arms. It evaluates conditions in
 order until one succeeds, then evaluates only the chosen arm. That arm
 must supply a single constant expression.
+
+For a range constant, give ``Range<T>`` a concrete integer or floating-point
+endpoint type. Both the range syntax and a brace initializer work.
+
+.. code-block:: text
+
+   const Range<int> VALUES = 13..16;
+   const Range<int> CLOSED = {13, 15, true};
+   const bool HAS_LAST = CLOSED.end is VALUES;
+
+``HAS_LAST`` is true. You can read ``start``, ``end``, and ``inclusive`` in
+other constants. The fields of a constant are read-only. Assign the range
+to a mutable local to change a copy. See the `exported ranges
+<../../../Tests/Compiler/Driver/Inputs/constants/Bounds.co>`_ and the
+`program that imports them <../../../Tests/Compiler/Driver/Inputs/constants/ranges.co>`_.
 
 A call to an ordinary function requires a runtime binding. Inside a
 function, ``string version := readVersion();`` captures its result in an

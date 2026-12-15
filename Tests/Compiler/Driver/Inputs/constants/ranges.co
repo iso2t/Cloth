@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Bounds;
+using Bounds: VALUES, Limits;
+
+const bool MEMBER = 15 is VALUES && !(16 : VALUES) && VALUES == 13 && 16 != VALUES;
+const bool SAME = VALUES == (13..16) && VALUES != (13..=16) && (1..2) == (1..2);
+const bool EMPTY = !(1 : 1..1) && 2 != (3..=1);
+const bool REAL = 16777217.0 is Bounds::WIDE && !(0.0 / 0.0 : 0.0..1.0);
+const Range<float<16>> HALF = -0.0..=1.000488281250000001;
+const bool PRECISE = HALF == (0.0..=1.0009765625) && 1.000488281250000001 : HALF;
+const bool LARGE = (1 << 81) : Limits.HIGH && Limits.HIGH.end == unsigned int<97>::max;
+const Range<int> CLOSED = if (MEMBER) VALUES.start..=VALUES.end - 1 else 0..0;
+const int LAST = CLOSED.end;
+typedef<enum> Bucket(pub Range<int> bounds = CLOSED) { pub Small; }
+const bool INCLUDED = Bucket.Small.bounds.inclusive;
+
+fn<int> checked(int input) {
+    int n { .constraint = VALUES } = input;
+    n++;
+    return n;
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size > 0) return checked(15);
+    if (!MEMBER || !SAME || !EMPTY || !REAL || !PRECISE || !LARGE || !INCLUDED) return 1;
+    if (checked(14) != LAST || CLOSED != Bucket.Small.bounds) return 2;
+    Range<int> copy = VALUES;
+    copy.end = 99;
+    if (VALUES.end != 16 || copy == VALUES) return 3;
+    if (Bounds::WIDE.end != 16777217.0 || Limits.HIGH.start >> 80 != 1) return 4;
+    int total = 0;
+    for (def n <- CLOSED) total += n;
+    return total;
+}

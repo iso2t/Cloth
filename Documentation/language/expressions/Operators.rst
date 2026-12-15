@@ -72,10 +72,19 @@ its type from its context. See the `runnable membership example
 `endpoint types supported by native code
 <../../compiler/driver/Objects.rst#range-membership-and-comparison>`_.
 
-The existing spelling ``value is range`` also works. Comparing a number
-and a range with ``==`` tests membership in either operand order.
+You can also write ``value is range``. Both ``is`` and ``:`` take the
+number on the left and the range on the right. In ``n is low + 1..high``,
+the first endpoint is ``low + 1``. See the `membership examples
+<../../../Tests/Compiler/Driver/range-is-membership.co>`_.
+
+Comparing a number and a range with ``==`` tests membership in either operand order.
 ``!=`` negates the result. Membership evaluates its operands once, from
 left to right. An early return skips the remaining operands.
+Membership and range equality can appear in a `constant initializer
+<../source/Visibility.rst#file-and-type-constants>`_ when the operands
+are constant. For example, ``const bool IN_BOUNDS = 42 is 0..=42;``
+sets ``IN_BOUNDS`` to true.
+
 For the order in which a loop visits the values, see `Integer ranges
 <../statements/ControlFlow.rst#integer-ranges>`_ and `Floating-point ranges
 <../statements/ControlFlow.rst#floating-point-ranges>`_.
@@ -207,12 +216,28 @@ Converting ``-129.0`` to the same type reports
 The same error applies to NaN and either infinity. See the
 `float-to-integer examples <../../../Tests/Compiler/Driver/float-to-integer.test>`_.
 
+In arithmetic, Cloth uses the promoted type of a nested operation to
+choose the precision of an adjacent floating literal. Given a
+``float<16> h`` and a ``float<64> d``, both ``(h + d) + 1.0001`` and
+``(d + h) + 1.0001`` use a 64-bit literal.
+
+In an inferred sum, a floating literal uses 32 bits with a 16-bit or
+32-bit operand and 64 bits with a 64-bit operand. If ``d`` is zero,
+``def x = d + 16777217.0;`` preserves ``16777217.0`` exactly.
+``def y = h + 1.0;`` infers ``float<32>``. Writing
+``float<16> y = h + 1.0;`` selects 16-bit arithmetic.
+
+Casting a floating literal directly to ``float<64>`` also rounds it at
+64 bits. Widening an earlier result keeps any rounding that already
+occurred. For example, ``16777217.0 -> float -> float<64>`` gives
+``16777216.0``.
+
 When a floating-point value is compared with a floating literal, the literal
 uses the value's precision on either side of the operator. For example,
 given ``float<64> n = 16777217.0;``, ``n == 16777217.0`` is true.
 An explicit cast to ``float`` rounds the literal to ``16777216.0``, so
 ``n == (16777217.0 -> float)`` is false. Equality with a nullable float
-uses the payload's precision. See the `comparison examples
+uses the payload's precision. See the `floating-point examples
 <../../../Tests/Compiler/Driver/float-literal-precision.co>`_.
 
 Positive and negative zero compare equal. Ordered comparisons with NaN are false,

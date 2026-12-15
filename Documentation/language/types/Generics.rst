@@ -45,12 +45,27 @@ When the call has no expected result type, write ``parse<int<8>>(text)``.
 A destination type alone cannot infer a class argument for a parameterless
 constructor.
 
+When a bound requires a present result, a nullable destination supplies
+its payload type. For example, given a ``std::Random`` instance ``rng``,
+``float<64>? sample = rng.nextFloat();`` infers ``T = float<64>`` and stores
+the result in ``sample``. A type parameter that allows null can still
+infer the full nullable type. See the
+`random number examples <../../../Tests/Compiler/Driver/stdlib-random.co>`_.
+
 For a parameter bounded by ``int<_>``, ``unsigned int<_>``, or ``float<_>``,
 numeric literals alone leave the width open. A compatible destination
 can choose it. Given ``fn<T> keep<T: unsigned int<_>>(T n) = n;``,
 ``unsigned int<12> count = keep(42);`` uses 12 bits, while
 ``def count = keep(42);`` uses ``unsigned int``. A signed variable still
 fails the unsigned bound. Literals must fit the chosen width.
+
+An enclosing call can supply the width to a nested call that would
+otherwise use a default. In ``unsigned int<8> n = keep(keep(42));``,
+both calls use eight bits. If ``sum`` takes two values of the same type
+``T`` and ``x`` is an ``unsigned int<12>``, both ``sum(x, keep(2))`` and
+``sum(keep(2), x)`` use 12 bits. An explicit type argument or a typed
+input fixes the inner call's width. See the `nested numeric calls
+<../../../Tests/Compiler/Driver/generic-numeric-widths.co>`_.
 
 Write ``twice<int<8>>(1)`` to choose a type explicitly. Keep the opening
 angle bracket next to the name and the closing one next to the call's

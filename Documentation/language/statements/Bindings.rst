@@ -242,9 +242,15 @@ and exits with status 1 before storing 4. Writing ``retries = 4;``
 directly in the function gives the compile-time error ``C3144``, which
 points to both the write and the constraint.
 
-Use an inline range with compile-time constant endpoints of the binding's
-numeric type. An endpoint can use a `named constant
-<../source/Visibility.rst#file-and-type-constants>`_, as in
+Use an inline range with compile-time constant endpoints or a
+`named range constant <../source/Visibility.rst#file-and-type-constants>`_.
+The endpoints must have the binding's exact numeric type. For example,
+given ``const Range<int> VALUES = 13..16;``, the declaration
+``int n { .constraint = VALUES } = 14;`` allows 13, 14, and 15.
+A local range variable cannot supply a constraint. See the
+`named constraint example <../../../Tests/Compiler/Driver/Inputs/constants/ranges.co>`_.
+
+An inline range can use a constant in either endpoint, as in
 ``.constraint = 0..=Limits.MAX``. For a ``usize`` index into an enum's case
 list, ``.constraint = 0..Mode::values::size`` excludes the length itself.
 You can also write a power directly in either endpoint. For example,

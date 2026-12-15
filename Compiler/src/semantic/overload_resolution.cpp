@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 // See Documentation/language/expressions/Calls.rst
+// See Documentation/language/types/Generics.rst
 
 #include <algorithm>
 #include <cstddef>
@@ -172,6 +173,8 @@ namespace cloth::semantic {
 		using InferenceSlots = std::set<const TypeParameterDeclaration *>;
 		using EvidenceSpans  = std::map<const TypeParameterDeclaration *, TokenSpan>;
 
+		enum class InferenceTier { Typed, TypedArray, Literal, Result, DefaultedCall };
+
 		struct Inference {
 			const Analyzer &analyzer;
 			Substitutions  &arguments;
@@ -195,9 +198,9 @@ namespace cloth::semantic {
 			}
 
 			bool collect (const ResolvedType &pattern, ResolvedType actual, const InferenceSlots &slots, const TokenSpan &use,
-			              std::set<std::pair<ResolvedType, ResolvedType>> &seen, bool fromResult = false) {
+			              std::set<std::pair<ResolvedType, ResolvedType>> &seen, InferenceTier tier) {
 				if (!pattern.dependent() || actual.name == toString(KNull) || !seen.emplace(pattern, actual).second) return true;
-				if (fromResult && actual.nullable() && !pattern.nullable() && (!pattern.parameter || pattern.array())) actual = actual.element();
+				const bool fromResult = tier == InferenceTier::Result;
 				for (const TypeSuffix &suffix : std::views::reverse(pattern.suffixes)) {
 					if (std::holds_alternative<NullableSuffix>(suffix)) {
 						if (actual.nullable())
@@ -220,7 +223,7 @@ namespace cloth::semantic {
 						                                 { { .span = spans.at(pattern.parameter), .text = "infers " + fst->second.spelling() },
 						                                   { .span = use, .text = "infers " + actual.spelling() },
 						                                   { .span = t_parameter.getSpan(), .text = "type parameter declared here" } });
-						if (fromResult) throw ResultInferenceDiagnostic(error);
+						if (fromResult || tier == InferenceTier::DefaultedCall) throw ResultInferenceDiagnostic(error);
 						throw error;
 					}
 					return false;
@@ -230,14 +233,14 @@ namespace cloth::semantic {
 					ResolvedType source = pattern;
 					source.suffixes.clear();
 					for (const auto &view : analyzer.applicationsOf(source, *actual.declaration))
-						if (!collect(view, actual, slots, use, seen, true)) return false;
+						if (!collect(view, actual, slots, use, seen, tier)) return false;
 					return true;
 				}
 				const auto match = [&] (const ResolvedType &view) {
 					const auto &patternArguments = pattern.arguments();
 					const auto &viewArguments    = view.arguments();
 					for (std::size_t slot = 0; slot < patternArguments.size(); ++slot) {
-						if (!collect(patternArguments[slot], viewArguments[slot], slots, use, seen, fromResult)) return false;
+						if (!collect(patternArguments[slot], viewArguments[slot], slots, use, seen, tier)) return false;
 					}
 					return true;
 				};
@@ -287,8 +290,6 @@ namespace cloth::semantic {
 			labels.push_back({ .span = where, .text = tail ? "variadic elements collected here" : "callable declared here" });
 			failure.emplace(error.getCode(), error.getMessage(), std::move(labels), error.getGuidance());
 		}
-
-		enum class InferenceTier { Typed, TypedArray, Literal };
 
 		struct ArgumentEvidence {
 			TokenSpan                   use;
@@ -356,7 +357,7 @@ namespace cloth::semantic {
 
 		bool inferCall (const Analyzer &analyzer, const PlacedCandidate &placed, const Symbol &context, const TokenSpan &span, const TypeArgumentList *written,
 		                const std::vector<std::optional<ResolvedType>> &explicitTypes, const std::vector<ArgumentEvidence> &evidence,
-		                const ResultTypes *expected, const bool report, Substitutions &arguments, bool &resultUsesDefault,
+		                const ResultTypes *expected, const bool report, Substitutions &arguments, ResultInference &resultInference,
 		                std::optional<cde::ClothDiagnostic> &firstBoundFailure, std::optional<ResultInferenceDiagnostic> &firstResultFailure) {
 			const std::vector<TypeParameterDeclaration> &v_parameters    = placed.parameters->parameters;
 			const Symbol                                &sym_declaration = *placed.candidate->symbol;
@@ -382,44 +383,77 @@ namespace cloth::semantic {
 				}
 				if (!arguments.contains(tp_parameter)) s_slots.insert(tp_parameter);
 			}
-			Substitutions literalDefaults;
-			// Evidence within a tier must agree. Later tiers can only fill slots the earlier arguments left open.
-			for (InferenceTier const it_tier : { InferenceTier::Typed, InferenceTier::TypedArray, InferenceTier::Literal }) {
-				if (s_slots.empty()) break;
-				for (std::size_t st_index = 0; st_index < evidence.size(); ++st_index) {
-					const auto &[use, type, tier] = evidence[st_index];
-					if (!type || tier != it_tier) continue;
-					if (std::set<std::pair<ResolvedType, ResolvedType>> s_seen;
-					    !in_match.collect(placed.placement.argumentType(v_patterns, st_index), *type, s_slots, use, s_seen))
-						return false;
+			const auto collectArguments = [&] (InferenceTier wanted, const InferenceSlots &slots) {
+				if (slots.empty()) return true;
+				for (std::size_t i = 0; i < evidence.size(); ++i) {
+					const auto &[use, type, tier] = evidence[i];
+					if (!type || tier != wanted) continue;
+					std::set<std::pair<ResolvedType, ResolvedType>> seen;
+					if (!in_match.collect(placed.placement.argumentType(v_patterns, i), *type, slots, use, seen, tier)) return false;
 				}
-				if (it_tier == InferenceTier::Literal) literalDefaults = in_match.deferLiteralWidths(s_slots);
-				std::erase_if(s_slots, [&] (const TypeParameterDeclaration *parameter) { return arguments.contains(parameter); });
+				return true;
+			};
+			// Evidence within a tier must agree. Later tiers can only fill slots the earlier arguments left open.
+			const auto resolved = [&] (const TypeParameterDeclaration *parameter) { return arguments.contains(parameter); };
+			for (InferenceTier tier : { InferenceTier::Typed, InferenceTier::TypedArray }) {
+				if (!collectArguments(tier, s_slots)) return false;
+				std::erase_if(s_slots, resolved);
 			}
+			// A defaulted call gives a stronger fallback than a bare literal, but its own
+			// arguments can be checked again once the enclosing result supplies a type.
+			InferenceSlots nested;
+			for (std::size_t i = 0; i < evidence.size() && !s_slots.empty(); ++i) {
+				if (evidence[i].tier != InferenceTier::DefaultedCall) continue;
+				const auto pattern = placed.placement.argumentType(v_patterns, i);
+				for (const auto *parameter : s_slots)
+					if (mentionsParameter(pattern, *parameter)) nested.insert(parameter);
+			}
+			for (const auto *parameter : nested) s_slots.erase(parameter);
+			if (!collectArguments(InferenceTier::Literal, s_slots)) return false;
+			const Substitutions defaults = in_match.deferLiteralWidths(s_slots);
+			std::erase_if(s_slots, resolved);
+			s_slots.insert(nested.begin(), nested.end());
 			const ResultTypes &returns = analyzer.declarations.at(&sym_declaration).returns;
 			if (!s_slots.empty() && expected && (expected->size() == returns.size() || returns.size() == 1)) {
 				std::set<std::pair<ResolvedType, ResolvedType>> seen;
-				for (std::size_t i = 0; i < expected->size(); ++i)
-					if (!(*expected)[i].name.empty() && !in_match.collect(returns[returns.size() == 1 ? 0 : i], (*expected)[i], s_slots, span, seen, true))
-						return false;
-			}
-			for (const TypeParameterDeclaration &tp_parameter : v_parameters) {
-				const auto literal = literalDefaults.find(&tp_parameter);
-				if (const auto hint = arguments.find(&tp_parameter); hint != arguments.end()) {
-					if (literal == literalDefaults.end()) continue;
-					ResolvedType &type = hint->second;
-					if (type.nullable()) type = type.element();
-					if (type.primitiveFamily() == literal->second.primitiveFamily() && type.unsignedInteger() == literal->second.unsignedInteger()) continue;
+				for (std::size_t i = 0; i < expected->size(); ++i) {
+					const ResolvedType &destination = (*expected)[i];
+					if (destination.name.empty()) continue;
+					const ResolvedType &pattern = returns[returns.size() == 1 ? 0 : i];
+					// Only the outer result can gain nullability on assignment. Nested type arguments must match as written.
+					const bool lift = destination.nullable() && !analyzer.mayBeAbsent(analyzer.boundShape(pattern));
+					if (!in_match.collect(pattern, lift ? destination.element() : destination, s_slots, span, seen, InferenceTier::Result)) return false;
 				}
+			}
+			// Only compare nested defaults with each other when no argument or destination settled the slot.
+			std::erase_if(nested, [&] (const TypeParameterDeclaration *parameter) {
+				const auto hint = arguments.find(parameter);
+				if (hint == arguments.end()) return false;
+				if (!analyzer.widthBound(*parameter) || analyzer.numeric(hint->second)) return true;
+				// A conversion of the final value (for example to bool) cannot supply a numeric width.
+				arguments.erase(hint);
+				in_match.spans.erase(parameter);
+				return false;
+			});
+			if (!collectArguments(InferenceTier::DefaultedCall, nested)) return false;
+			for (const TypeParameterDeclaration &tp_parameter : v_parameters) {
 				const bool inResult = s_slots.contains(&tp_parameter) &&
 				                      std::ranges::any_of(returns, [&] (const ResolvedType &type) { return mentionsParameter(type, tp_parameter); });
-				if (literal != literalDefaults.end()) {
-					resultUsesDefault |= inResult;
-					arguments.insert_or_assign(&tp_parameter, literal->second);
+				if (inResult && resultInference == ResultInference::Fixed) resultInference = ResultInference::Contextual;
+				const auto fallback = defaults.find(&tp_parameter);
+				if (const auto hint = arguments.find(&tp_parameter); hint != arguments.end()) {
+					if (inResult && nested.contains(&tp_parameter)) resultInference = ResultInference::Defaulted;
+					if (fallback == defaults.end()) continue;
+					const ResolvedType &type = hint->second;
+					if (type.primitiveFamily() == fallback->second.primitiveFamily() && type.unsignedInteger() == fallback->second.unsignedInteger()) continue;
+				}
+				if (fallback != defaults.end()) {
+					if (inResult) resultInference = ResultInference::Defaulted;
+					arguments.insert_or_assign(&tp_parameter, fallback->second);
 					continue;
 				}
 				if (tp_parameter.defaultType) {
-					resultUsesDefault |= inResult;
+					if (inResult) resultInference = ResultInference::Defaulted;
 					arguments.emplace(&tp_parameter, analyzer.substitute(analyzer.type(*tp_parameter.defaultType, sym_declaration), arguments));
 					continue;
 				}
@@ -585,9 +619,13 @@ namespace cloth::semantic {
 			if (hasGeneric) {
 				const ElementEvidence ee_kind = knownArguments ? ElementEvidence::Typed : elementEvidence(*arg.expression);
 				if (ee_kind != ElementEvidence::None && ap_probe.result && ap_probe.result->fallsThrough) opt_evidence = ap_probe.result->types.front();
-				const InferenceTier it_tier = ee_kind == ElementEvidence::Literal                                         ? InferenceTier::Literal :
-				                              !knownArguments && dynamic_cast<const ArrayLiteral *>(arg.expression.get()) ? InferenceTier::TypedArray :
-				                                                                                                            InferenceTier::Typed;
+				InferenceTier it_tier = InferenceTier::Typed;
+				if (opt_evidence && ap_probe.result && ap_probe.result->resultUsesTypeDefault)
+					it_tier = InferenceTier::DefaultedCall;
+				else if (ee_kind == ElementEvidence::Literal)
+					it_tier = InferenceTier::Literal;
+				else if (!knownArguments && dynamic_cast<const ArrayLiteral *>(arg.expression.get()))
+					it_tier = InferenceTier::TypedArray;
 				v_evidence.push_back({ .use = arg.getSpan(), .type = std::move(opt_evidence), .tier = it_tier });
 			}
 			v_probes.push_back(std::move(ap_probe));
@@ -616,7 +654,7 @@ namespace cloth::semantic {
 		std::optional<cde::ClothDiagnostic>               opt_boundFailure;
 		std::optional<cde::ClothDiagnostic>               variadicFailure;
 		std::optional<ResultInferenceDiagnostic>          resultFailure;
-		bool                                              b_inferred = false;
+		bool                                              b_inferred = false, retryWithResult = false;
 		std::vector<std::pair<CallMatch, const Symbol *>> v_contextual;
 		const auto                                        tryContextual = [&] {
 			// An exact or assignable ordinary match ends this overload group's search.
@@ -626,15 +664,19 @@ namespace cloth::semantic {
 					ExpressionFacts ef_trial;
 					BodyChecker     trial = makeProbe(&ef_trial);
 					try {
-						if (match.groupedArguments)
+						if (match.groupedArguments) {
 							trial.checkArguments(*match.groupedArguments, match, groupTail(v_probes, *match.placement.collection, ArgumentProbe{}), true);
-						else
-							trial.checkArguments(arguments, match, v_probes, true);
+						} else {
+							const bool continues = trial.checkArguments(arguments, match, v_probes, true);
+							if (!record && !we_capture) match.trial = { std::move(trial.fs_flow), continues };
+						}
 					} catch (const cde::ClothDiagnostic &error) {
 						if (const bool b_private = error.getCode() == Code::PrivateClassMember || error.getCode() == Code::PrivateNestedType;
 						    b_private && group.size() > 1 && !dynamic_cast<const IntrinsicDiagnostic *>(&error))
 							continue;
 						if (contextualFailure(error)) {
+							// A literal outside the provisional width can fit when a caller supplies a wider result.
+							retryWithResult |= match.resultInference != ResultInference::Fixed;
 							if (group.size() == 1) rememberVariadicFailure(variadicFailure, match, arguments, error);
 							continue;
 						}
@@ -661,7 +703,7 @@ namespace cloth::semantic {
 			const Symbol          &symbol            = *candidate.symbol;
 			const DeclarationInfo &info              = analyzer.declarations.at(&symbol);
 			Substitutions          substitutions     = candidate.arguments;
-			bool                   resultUsesDefault = false;
+			ResultInference        resultInference   = ResultInference::Fixed;
 			const Binding         *heapOwner         = nullptr;
 			if (pc_placed.parameters) {
 				if (consumesHeapOwner(info.intrinsic)) {
@@ -677,16 +719,16 @@ namespace cloth::semantic {
 				const bool singleTemplate = it_firstPacked == v_placed.end() ? v_placed.end() - it_firstGeneric == 1 :
 				                                                               ap_placement.collection && v_placed.end() - it_packedGeneric == 1;
 				if (!inferCall(analyzer, pc_placed, context, span, typeArguments, explicitTypes, v_evidence, expected, singleTemplate, substitutions,
-				               resultUsesDefault, opt_boundFailure, resultFailure))
+				               resultInference, opt_boundFailure, resultFailure))
 					continue;
 				b_inferred = true;
 			}
-			CallMatch  match{ .candidate         = &candidate,
-			                  .placement         = std::move(ap_placement),
-			                  .parameters        = {},
-			                  .substitutions     = {},
-			                  .consumedOwner     = heapOwner ? heapOwner->name : nullptr,
-			                  .resultUsesDefault = resultUsesDefault };
+			CallMatch  match{ .candidate       = &candidate,
+			                  .placement       = std::move(ap_placement),
+			                  .parameters      = {},
+			                  .substitutions   = {},
+			                  .consumedOwner   = heapOwner ? heapOwner->name : nullptr,
+			                  .resultInference = resultInference };
 			const bool consoleParts = match.placement.collection && match.placement.collection->formatConsoleText;
 			// Prefer a matching stream overload to formatting the stream enum as the last value.
 			if (consoleParts && info.parameters.size() == 1) match.rank = CallRank::Assignable;
@@ -778,7 +820,11 @@ namespace cloth::semantic {
 			if (!b_inferred && opt_boundFailure) throw *opt_boundFailure;
 			if (resultFailure && (!b_inferred || !expected)) throw *resultFailure;
 			if (variadicFailure) throw *variadicFailure;
-			fail(Code::NoMatchingCall, span, "No overload of '" + spelling + "' accepts these arguments", &group.front().symbol->name);
+			const std::string          message = "No overload of '" + spelling + "' accepts these arguments";
+			const cde::ClothDiagnostic error(Code::NoMatchingCall, message,
+			                                 { { .span = span, .text = message }, { .span = group.front().symbol->name.getSpan(), .text = "declared here" } });
+			if (retryWithResult) throw ResultInferenceDiagnostic(error);
+			throw error;
 		}
 		CallMatch best = bestCallMatch(analyzer, spelling, span, std::move(matches));
 		if (best.placement.collection) v_probes = groupTail(v_probes, *best.placement.collection, ArgumentProbe{});

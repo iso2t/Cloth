@@ -227,6 +227,7 @@ namespace cloth::semantic {
 		}
 		if (writesStorage && target.finalField) {
 			const Token &name = target.finalField->name;
+			if (target.constantField()) fail(Code::ImmutableBinding, span, "Cannot modify a field of a constant", &name);
 			if (std::holds_alternative<const EnumFieldDeclaration *>(target.finalField->declaration))
 				fail(Code::InvalidFieldTarget, span, "Enum cases and payload fields are read-only", &name);
 			fail(Code::ImmutableBinding, span, std::format("Cannot modify {} field '{}'", toString(KFinal), name.getLexeme()), &name);
