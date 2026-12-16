@@ -900,6 +900,30 @@ fn<usize> length() = TEXT::size;
 			expectError("const int Z = 0; const int N = if (Z == 1) 1 else 1 / Z;", Code::IntegerZeroDivisor);
 		}
 
+		TEST (SemanticValues, ChecksIntegerArithmeticOnlyOnEvaluatedConstantPaths) {
+			const auto check = [] (const std::string &operation, Code code) {
+				SCOPED_TRACE(operation);
+				const std::string condition = "(" + operation + " == 0)";
+				const std::string flags     = "const bool OFF = false && " + condition + "; const bool ON = true || " + condition + "; ";
+				const auto        program   = checkSource(flags + "const int N = if (OFF) " + operation + " else if (ON) 42 else if " + condition + " 0 else " +
+				                                          operation + "; fn<int> value() = N;");
+				EXPECT_EQ(returned(program).numericConstant, NumericConstant(IntegerConstant{ { 42 } }));
+				expectError("const int N = if (false) 42 else " + operation + ";", code);
+				expectError("const bool B = true && " + condition + ";", code);
+				expectError("const bool B = false || " + condition + ";", code);
+			};
+			check("1 / 0", Code::IntegerZeroDivisor);
+			check("1 % -0", Code::IntegerZeroDivisor);
+			check("1 / (1 - 1)", Code::IntegerZeroDivisor);
+			check("int::min / -1", Code::IntegerDivisionOverflow);
+			check("int::min % -1", Code::IntegerDivisionOverflow);
+			check("2 ** -1", Code::NegativeExponent);
+			check("1 << 32", Code::ShiftCountOutOfRange);
+			expectError("const int N = if (true) 42 else missing / 0;", Code::UnknownName);
+			expectError("const int N = if (true) 42 else \"bad\" / 0;", Code::BinaryOperands);
+			expectError("fn<int> f() = if (true) 42 else 1 / 0;", Code::IntegerZeroDivisor);
+		}
+
 		TEST (SemanticValues, UsesScalarConstantsForSizesLimitsAndIndices) {
 			for (const unsigned bits : { 32u, 64u }) {
 				SCOPED_TRACE(bits);

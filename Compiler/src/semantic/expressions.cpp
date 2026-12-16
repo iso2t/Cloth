@@ -189,7 +189,7 @@ namespace cloth::semantic {
 		if (pd_default && info.storage) info.storage->writable = false;
 		if (validateAfter == &node && info.fallsThrough) invalidateShared();
 		if (ExpressionFacts const *ef_numeric = record ? &bf_facts.expressions : ef_probeConstants)
-			checkNumeric(node, info, *ef_numeric, analyzer.program.layout, /*required=*/b_constraintBounds);
+			checkNumeric(node, info, *ef_numeric, analyzer.program.layout, numericCheck);
 		if (record) {
 			if (expected && info.fallsThrough && expected->size() == info.types.size())
 				for (std::size_t i = 0; i < expected->size(); ++i) {
@@ -864,18 +864,12 @@ namespace cloth::semantic {
 		if (isShift(o_operation)) {
 			const auto                 left = scalar(*node.left, expected && expected->integer() ? expected : nullptr);
 			std::optional<BodyChecker> unreachable;
-			const ExpressionInfo       count = onPath(left.has_value(), unreachable).scalarInfo(*node.right);
-			if (!left || !count.fallsThrough) return ExpressionInfo::never();
+			const auto                 count = onPath(left.has_value(), unreachable).scalar(*node.right);
+			if (!left || !count) return ExpressionInfo::never();
 			requirePresentOperand(*left, node.left->getSpan());
-			requirePresentOperand(count.types.front(), node.right->getSpan());
-			if (!left->integer() || !count.types.front().integer())
+			requirePresentOperand(*count, node.right->getSpan());
+			if (!left->integer() || !count->integer())
 				fail(Code::BinaryOperands, node.op.getSpan(), std::format("Operator '{}' requires integer operands", node.op.getLexeme()));
-			if (const auto *known = std::get_if<IntegerConstant>(&count.numericConstant); known && !left->dependent()) {
-				const unsigned width = left->width ? left->width : analyzer.program.layout.sizeBits;
-				if (known->negative || known->magnitude.size() > 1 || known->magnitude.front() >= width)
-					fail(Code::ShiftCountOutOfRange, node.right->getSpan(),
-					     std::format("Shift count must be between 0 and {} for {}", width - 1, left->spelling()));
-			}
 			return value(*left);
 		}
 		if (o_operation == ORange || o_operation == ORangeInclusive)
@@ -958,7 +952,7 @@ namespace cloth::semantic {
 			fail(Code::BinaryOperands, node.op.getSpan(),
 			     std::format("Operator '{}' requires {} operands", node.op.getLexeme(), b_integerOnly ? "integer" : "numeric"));
 		}
-		if (o_operation == OMulMul && left.integer() && right.integer()) {
+		if (o_operation == OMulMul && left.integer() && right.integer() && numericCheck != NumericCheck::Deferred) {
 			const auto *exponent = dynamic_cast<const UnaryExpression *>(node.right.get());
 			if (const IntegerLiteral *magnitude = exponent ? dynamic_cast<const IntegerLiteral *>(exponent->operand.get()) : nullptr;
 			    magnitude && exponent->op.getOperator() == OMinus && (magnitude->value.size() != 1 || magnitude->value.front()))

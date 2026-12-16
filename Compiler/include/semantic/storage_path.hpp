@@ -24,7 +24,7 @@ namespace cloth {
 
 	struct BorrowTarget {
 		const Token *slot = nullptr;
-		// A local struct or fixed array owns the fields and cells in this path.
+		// A local struct or array owns the fields and cells in this path.
 		const Token              *aggregateRoot                           = nullptr;
 		std::vector<PlaceSegment> path                                    = {};
 		auto                      operator<=>(const BorrowTarget &) const = default;

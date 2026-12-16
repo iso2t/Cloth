@@ -8,13 +8,13 @@ const string RELEASE = Build::ACTIVE::name + " " + Build::ACTIVE.label;
 const bool READY = Packet.HEADER_BYTES == 8 && LABEL == "1.0.0";
 const int ZERO = 2 - 2;
 const bool DISABLED = !READY && (1 / ZERO == 0);
-const bool ENABLED = READY || (1 / ZERO == 0);
+const bool ENABLED = READY || (1 % 0 == 0);
 const char MARK = 'v';
 const char ALIAS = MARK;
 const usize WORD_BITS = if (usize::size == 8) 64 else 32;
 const usize LENGTH = (if (READY) "é\0" else LABEL)::size;
 const bool MATCH = ALIAS is char && LABEL is string? && !(WORD_BITS is int);
-const int CHOSEN = if (!MATCH) shadow(7) else if (ENABLED) Limits.MAX else 1 / ZERO;
+const int CHOSEN = if (!MATCH) shadow(7) else if (ENABLED) Limits.MAX else 1 / 0;
 
 fn<int> shadow(int VERSION) = VERSION;
 fn<int[Build::PAIR_SIZE]> copyPair(int[2] values) = values;

@@ -294,6 +294,8 @@ namespace cloth::semantic {
 		if (context.kind == SymbolKind::Constant) {
 			const Expression   &initializer = *std::get<const ConstantDeclaration *>(context.declaration)->initializer;
 			const ResolvedType &declared    = info.requireValueType();
+			// Type-check every arm, then diagnose arithmetic only along the path evaluateConstant takes.
+			numericCheck = NumericCheck::Deferred;
 			expect(initializer, declared);
 			ConstantValue         value  = evaluateConstant(initializer);
 			const ExpressionInfo &result = bf_facts.expressions.at(&initializer);

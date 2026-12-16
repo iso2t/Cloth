@@ -74,6 +74,20 @@ The compiler checks the types of all arms. It evaluates conditions in
 order until one succeeds, then evaluates only the chosen arm. That arm
 must supply a single constant expression.
 
+Integer arithmetic errors are reported only for operations the initializer
+evaluates. The same rule applies to the right operand of ``&&`` and ``||``.
+
+.. code-block:: text
+
+   const bool READY = true || (1 % 0 == 0);
+   const int VALUE = if (READY) 42 else 1 / 0;
+
+Here ``READY`` is true and ``VALUE`` is 42. Both zero divisors are skipped.
+Changing ``true`` to ``false`` makes the remainder run and reports ``C3050``.
+An unknown name or a type mismatch in a skipped expression still fails
+the check. See the `runnable constant example
+<../../../Tests/Compiler/Driver/Inputs/constants/main.co>`_.
+
 For a range constant, give ``Range<T>`` a concrete integer or floating-point
 endpoint type. Both the range syntax and a brace initializer work.
 
@@ -91,8 +105,7 @@ to a mutable local to change a copy. See the `exported ranges
 
 A call to an ordinary function requires a runtime binding. Inside a
 function, ``string version := readVersion();`` captures its result in an
-immutable local. See the `runnable constant example
-<../../../Tests/Compiler/Driver/Inputs/constants/main.co>`_.
+immutable local.
 
 Public declaration blocks
 -------------------------

@@ -519,6 +519,47 @@ namespace cloth::test {
 			            Code::NullablePayloadAccess);
 		}
 
+		TEST (SemanticStorageReferences, TracksNullableBorrowsOfGrowableCells) {
+			const std::string start = "fn clear(int?& n) { n = null; } fn<int> run(int?[] a, int i, bool again) { "
+			                          "int?[] copy = a; int?& first = a[0]; def p := &a[0]; int?& other = a[1]; def q := &a[1]; ";
+			for (const char *read : { "a[0]", "first", "*p" }) {
+				SCOPED_TRACE(read);
+				const std::string check = start + "if (" + read + " != null) { ";
+				EXPECT_NO_THROW(checkSource(check +
+				                            "clear(a[0 + 1]); clear(copy[i]); other = null; *q = null; a[1] = null; "
+				                            "while (again) { clear(other); } return " +
+				                            read + " + 1; } return 0; }"));
+				for (const char *write : { "clear(a[0]);", "clear(a[i]);", "first = null;", "*p = null;", "a[i] = null;", "a = [null, 2];",
+				                           "a.insert(0, null);", "a.removeAt(0);" }) {
+					SCOPED_TRACE(write);
+					expectError(check + write + " return " + read + " + 1; } return 0; }", Code::NullablePayloadAccess);
+				}
+			}
+		}
+
+		TEST (SemanticStorageReferences, TracksNullableBorrowsThroughGrowableStructFields) {
+			const std::string start = "typedef<struct> Row { pub int? value, pub int?[]? cells; } fn clear(int?& n) { n = null; } ";
+			const std::string field = start + "fn<int> run(Row row, int i) { if (row.cells == null || row.cells[0] == null) return 0; ";
+			EXPECT_NO_THROW(checkSource(field + "clear(row.cells[1]); return row.cells[0] + 1; }"));
+			expectError(field + "clear(row.cells[i]); return row.cells[0] + 1; }", Code::NullablePayloadAccess);
+			const std::string cell = start + "fn<int> run(Row[] rows, int i) { if (rows[0].value == null) return 0; ";
+			EXPECT_NO_THROW(checkSource(cell + "clear(rows[1].value); return rows[0].value + 1; }"));
+			expectError(cell + "clear(rows[i].value); return rows[0].value + 1; }", Code::NullablePayloadAccess);
+		}
+
+		TEST (SemanticStorageReferences, KeepsPotentiallyAliasedGrowableBorrowsConservative) {
+			expectError("typedef<struct> Pair { pub int? x, pub int? y; } fn clear(int?& n) { n = null; } "
+			            "fn<int> run(Pair[] rows, bool flag) { def x := &rows[0].x; def y := &rows[0].y; def p := if (flag) x else y; "
+			            "if (*p == null) return 0; clear(rows[0].x); return *p + 1; }",
+			            Code::NullablePayloadAccess);
+			expectError("typedef<struct> Row { pub int?[] cells; } fn<int> run(Row[] rows) { int?& n = rows[1].cells[0]; "
+			            "rows.removeAt(0); if (rows[0].cells[0] == null) return 0; n = null; return rows[0].cells[0] + 1; }",
+			            Code::NullablePayloadAccess);
+			expectError("typedef<class> Box(pub def<int?[]> a); fn clear(int?& n) { n = null; } "
+			            "fn<int> run(Box box) { Box alias := box; if (box.a[0] == null) return 0; clear(alias.a[0]); return box.a[0] + 1; }",
+			            Code::NullablePayloadAccess);
+		}
+
 		TEST (SemanticStorageReferences, BorrowsScalarCellsOfEagerFixedArrayLocals) {
 			const std::string prelude = "fn bump(int& n) { n++; } fn<int> read(final int& n) = n; ";
 			EXPECT_NO_THROW(checkSource(prelude + "fn<int> run(int[2] items, final int[2] frozen) { bump(items[1]); int& r := frozen[0]; "

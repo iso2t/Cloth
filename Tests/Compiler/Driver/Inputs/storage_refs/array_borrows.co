@@ -14,6 +14,19 @@ fn<int> grow(Bucket bucket) { bucket.items.reserve(256); return 0; }
 fn destroy(Bucket bucket) { bucket::delete; }
 fn set(int& target, int value) { target = value; }
 fn clearCopy(int[] copy) { copy.clear(); }
+fn clearCell(int?& cell) { cell = null; }
+
+fn<int> keepFirst(int?[] values) {
+    int?[] copy = values;
+    int?& second = values[1];
+    def last := &values[2];
+    if (values[0] == null) return 0;
+    clearCell(copy[0]);
+    second = null;
+    *last = null;
+    if (copy[0] != null || values[1] != null || values[2] != null) return 0;
+    return values[0];
+}
 
 pub fn<int> main(string[] args) {
     int[] items = [7, 40, 9];
@@ -66,5 +79,6 @@ pub fn<int> main(string[] args) {
     Bucket& selected = buckets[0];
     selected = replacement;
     if (!(buckets[0] === replacement)) return 5;
+    if (keepFirst([42, 7, 9]) != 42) return 6;
     return *p;
 }

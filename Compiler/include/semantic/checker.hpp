@@ -33,12 +33,15 @@ namespace cloth::semantic {
 		inline constexpr std::string_view S_ISARRAY = "isarray", S_HASEXTENT = "hasextent", S_ISUNSIGNED = "isunsigned", S_ISNUMERIC = "isnumeric";
 	}
 
+	// Ordinary expressions diagnose invalid literals. Constant initializers defer arithmetic errors until a value is required.
+	enum class NumericCheck { Ordinary, Deferred, Required };
+
 	ResolvedType    numericOperationType (const ResolvedType &left, const ResolvedType &right);
 	double          floatingLiteral (std::string_view text, unsigned width);
 	NumericConstant numericLimit (const ResolvedType &type, TargetLayout layout, bool maximum);
 	NumericConstant numericStep (const NumericConstant &value, const ResolvedType &type, Operator op, TargetLayout layout);
 	int             compareIntegers (const IntegerConstant &left, const IntegerConstant &right);
-	void            checkNumeric (const Expression &node, ExpressionInfo &result, const ExpressionFacts &facts, TargetLayout layout, bool required = false);
+	void            checkNumeric (const Expression &node, ExpressionInfo &result, const ExpressionFacts &facts, TargetLayout layout, NumericCheck mode);
 	void            requireFinite (const Expression &operand, const ExpressionFacts &facts, cde::DiagnosticCode code);
 	void            requirePresentOperand (const ResolvedType &type, const TokenSpan &use);
 	std::optional<ArrayMutation> arrayMutationNamed (std::string_view name);

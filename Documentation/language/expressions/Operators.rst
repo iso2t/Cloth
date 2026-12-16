@@ -169,9 +169,11 @@ The operators ``/``, ``%``, ``/=``, and ``%=`` evaluate both operands
 once in source order.
 
 The compiler diagnoses division and power errors in literal operands
-and checks known shift counts. An arithmetic or conversion error at runtime
-flushes standard output, writes one diagnostic to standard error, and ends
-the program with status 1.
+and checks known shift counts. In a `constant initializer
+<../source/Visibility.rst#file-and-type-constants>`_, these diagnostics
+apply only to operations the compiler evaluates. An arithmetic or conversion
+error at runtime flushes standard output, writes one diagnostic to standard
+error, and ends the program with status 1.
 
 .. list-table::
    :header-rows: 1

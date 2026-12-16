@@ -9,6 +9,7 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <limits>
 #include <optional>
 #include <string>
@@ -367,7 +368,7 @@ namespace cloth::semantic {
 			fail(code, operand.getSpan(), "A floating range requires finite values");
 	}
 
-	void checkNumeric (const Expression &node, ExpressionInfo &result, const ExpressionFacts &facts, TargetLayout layout, bool required) {
+	void checkNumeric (const Expression &node, ExpressionInfo &result, const ExpressionFacts &facts, TargetLayout layout, NumericCheck mode) {
 		if (result.symbol || result.leftContext || result.rightContext || result.types.size() != 1 || !result.fallsThrough) return;
 		const ResolvedType &rt_declared = result.types.front();
 		const ResolvedType  type        = rt_declared.nullable() ? rt_declared.element() : rt_declared;
@@ -421,18 +422,27 @@ namespace cloth::semantic {
 				result.invalidNumericCast = true;
 			}
 		} else if (const auto *be_binary = dynamic_cast<const BinaryExpression *>(&node)) {
-			const Operator op = be_binary->op.getOperator();
+			const Operator op       = be_binary->op.getOperator();
+			const bool     required = mode == NumericCheck::Required;
 			if (!isNumericBinary(op) || (op == OMulMul && type.floating() && !required)) return;
 			const NumericConstant &left = facts.at(be_binary->left.get()).numericConstant, &right = facts.at(be_binary->right.get()).numericConstant;
 			const IntegerConstant *a = std::get_if<IntegerConstant>(&left), *b = std::get_if<IntegerConstant>(&right);
+			// A known count must be checked even when the shifted value is only available at runtime.
+			if (b && isShift(op) && (b->negative || b->magnitude.size() > 1 || b->magnitude.front() >= width)) {
+				if (mode != NumericCheck::Deferred)
+					fail(Code::ShiftCountOutOfRange, be_binary->right->getSpan(),
+					     std::format("Shift count must be between 0 and {} for {}", width - 1, type.spelling()));
+				return;
+			}
 			if (type.integer() && b && (op == ODiv || op == OMod)) {
 				if (zero(b->magnitude)) {
-					if (required || literalOperand(*be_binary->right)) fail(Code::IntegerZeroDivisor, be_binary->right->getSpan(), "Integer divisor is zero");
+					if (required || (mode == NumericCheck::Ordinary && literalOperand(*be_binary->right)))
+						fail(Code::IntegerZeroDivisor, be_binary->right->getSpan(), "Integer divisor is zero");
 					return;
 				}
 				if (a && !b_unsigned && *a == std::get<IntegerConstant>(numericLimit(type, layout, false)) &&
 				    *b == IntegerConstant{ .magnitude = { 1 }, .negative = true }) {
-					if (required || (literalOperand(*be_binary->left) && literalOperand(*be_binary->right)))
+					if (required || (mode == NumericCheck::Ordinary && literalOperand(*be_binary->left) && literalOperand(*be_binary->right)))
 						fail(Code::IntegerDivisionOverflow, be_binary->op.getSpan(), "Signed division exceeds the result type");
 					return;
 				}
@@ -462,8 +472,6 @@ namespace cloth::semantic {
 						base = product(base, base);
 					}
 				} else if (isShift(op)) {
-					if (required && (b->negative || b->magnitude.size() > 1 || b->magnitude.front() >= width))
-						fail(Code::ShiftCountOutOfRange, be_binary->right->getSpan(), "Shift count is outside the width of " + type.spelling());
 					ic_computed = shiftInteger(*a, op, b->magnitude.front());
 				} else if (isBitwiseMask(op)) {
 					// Combine the width-limited bit patterns, then restore signedness below.
@@ -678,18 +686,18 @@ namespace cloth::semantic {
 				                           compareIntegers(std::get<IntegerConstant>(a), std::get<IntegerConstant>(b)) <=> 0;
 				info.numericConstant = IntegerConstant{ .magnitude = { comparison(op, order) } };
 			} else {
-				checkNumeric(node, info, program.expressions, program.layout, true);
+				checkNumeric(node, info, program.expressions, program.layout, NumericCheck::Required);
 			}
 		} else if (const auto *unary = dynamic_cast<const UnaryExpression *>(&node)) {
 			evaluateConstant(*unary->operand);
-			checkNumeric(node, info, program.expressions, program.layout, true);
+			checkNumeric(node, info, program.expressions, program.layout, NumericCheck::Required);
 		} else if (const auto *cast = dynamic_cast<const CastExpression *>(&node)) {
 			ConstantValue operand = evaluateConstant(*cast->operand);
 			if (info.types == program.expressions.at(cast->operand.get()).types) {
 				if (const auto *number = std::get_if<NumericConstant>(&operand)) info.numericConstant = *number;
 				return operand;
 			}
-			checkNumeric(node, info, program.expressions, program.layout, true);
+			checkNumeric(node, info, program.expressions, program.layout, NumericCheck::Required);
 			if (info.invalidNumericCast) fail(Code::InvalidCast, node.getSpan(), "Constant conversion is outside the destination type");
 		} else if (const auto *access = dynamic_cast<const ProviderAccessExpression *>(&node)) {
 			const ProviderSelection *provider = program.providerFor(*access);

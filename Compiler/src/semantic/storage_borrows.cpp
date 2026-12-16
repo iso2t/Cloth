@@ -78,10 +78,10 @@ namespace cloth::semantic {
 		const auto *parent = structField && receiver && receiver->storage ? &*receiver->storage : nullptr;
 		// A struct projection needs an actual inline slot. A getter result and a narrowed nullable struct have no stable subobject to lend.
 		if (structField && receiver && (!parent || parent->type.nullable())) return;
-		const bool localField = parent && parent->backingLocal && !parent->objectField && !parent->growableElement;
+		const bool inlineLocal = parent && parent->backingLocal && !parent->objectField && !parent->growableElement;
 		if (!type.addressableScalar() && !(type.suffixes.empty() && asStruct(type.declaration))) {
-			const bool fixedCells    = localField && type.arrayExtent() && type.element().addressableScalar();
-			const bool indexedParent = parent && std::ranges::any_of(parent->target.path, isIndexSegment);
+			const bool fixedCells    = inlineLocal && type.arrayExtent() && type.element().addressableScalar();
+			const bool indexedParent = inlineLocal && std::ranges::any_of(parent->target.path, isIndexSegment);
 			if (!fixedCells && (!type.borrowableGrowableArray() || indexedParent)) return;
 		}
 		const bool protectedSelf =
@@ -93,7 +93,8 @@ namespace cloth::semantic {
 		                                    .backingLocal    = parent ? parent->backingLocal : nullptr,
 		                                    .objectField     = !parent || parent->objectField,
 		                                    .growableElement = parent && parent->growableElement };
-		if (localField) {
+		// A field of a tracked growable cell shares the cell's index and runtime validity check.
+		if (inlineLocal || (parent && parent->target.aggregateRoot)) {
 			field.storage->target = { .aggregateRoot = parent->backingLocal, .path = parent->target.path };
 			field.storage->target.path.emplace_back(field.symbol);
 		}
@@ -177,8 +178,11 @@ namespace cloth::semantic {
 			return false;
 		if (write.target.aggregateRoot) {
 			const BorrowTarget target = aggregateTarget(proof);
-			if (target.aggregateRoot)
+			if (target.aggregateRoot) {
+				// A cell write cannot clear its containing array. A merged pointer target can name only a common prefix.
+				if (!proof.path.empty() && write.target.path.size() > proof.path.size()) return false;
 				return heapSlotsMayAlias(target.aggregateRoot, write.target.aggregateRoot) && overlappingPaths(write.target.path, target.path);
+			}
 		}
 		const Token   *root    = write.target.slot;
 		const Binding *binding = storageBinding(proof.root);
@@ -222,7 +226,9 @@ namespace cloth::semantic {
 		const Binding *root = storageBinding(place.root);
 		if (!root) return {};
 		if (place.path.empty()) return root->alias;
-		if (root->type && (root->type->borrowableFixedArray() || (root->type->suffixes.empty() && asStruct(root->type->declaration))) &&
+		if (root->type &&
+		    (root->type->borrowableFixedArray() || root->type->borrowableGrowableArray() ||
+		     (root->type->suffixes.empty() && asStruct(root->type->declaration))) &&
 		    inlineAggregatePath(place.path))
 			return { .aggregateRoot = root->name, .path = place.path };
 		return {};

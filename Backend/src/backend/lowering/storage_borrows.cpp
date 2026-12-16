@@ -89,9 +89,8 @@ namespace backend::detail {
 		if (const auto *call = dynamic_cast<const cloth::CallExpression *>(&source)) return lowerCall(*call);
 		if (const auto *branch = dynamic_cast<const cloth::IfExpression *>(&source)) return lowerIf(*branch, true, info.types);
 		// A capture evaluated once per invocation has its own entry slot. Repeated captures can leave several cells borrowed at once.
-		const AddressUse use     = b_siteMayRepeat && mf_functions.borrows.type && info.storage && info.storage->target.aggregateRoot ?
-		                               AddressUse::RepeatedFixedBorrow :
-		                               AddressUse::StorageBorrow;
+		const bool       fixedStorage = info.storage && info.storage->target.aggregateRoot && !info.storage->growableElement;
+		const AddressUse use     = b_siteMayRepeat && mf_functions.borrows.type && fixedStorage ? AddressUse::RepeatedFixedBorrow : AddressUse::StorageBorrow;
 		const auto       address = [&] (const LoweredValue &slot, std::span<const ArrayDimension> dimensions = {}) {
 			if (slot.borrow) {
 				checkOwner(slot.owner);

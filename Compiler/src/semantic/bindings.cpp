@@ -155,7 +155,7 @@ namespace cloth::semantic {
 		ExpressionFacts scratch;
 		bounds.ef_probeConstants   = &scratch;
 		bounds.b_inferenceDefaults = false;
-		bounds.b_constraintBounds  = true;
+		bounds.numericCheck        = NumericCheck::Required;
 		ExpressionFacts &facts     = record ? bf_facts.expressions : scratch;
 		bounds.checkRangeBounds(*range, &*type, Code::InvalidBindingConstraint);
 		for (const Expression *operand : constants) {

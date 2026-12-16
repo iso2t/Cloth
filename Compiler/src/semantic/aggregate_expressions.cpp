@@ -150,7 +150,8 @@ namespace cloth::semantic {
 			                                                     .backingLocal    = base.backingLocal,
 			                                                     .objectField     = base.objectField,
 			                                                     .growableElement = !fixedLocal };
-			if (fixedLocal) {
+			// Shifting an outer row can move a nested buffer to a new index without invalidating its borrows.
+			if (base.backingLocal && !base.growableElement) {
 				BorrowTarget &target = ei_element.storage->target;
 				target               = { .aggregateRoot = base.backingLocal, .path = base.target.path };
 				target.path.push_back(indexSegment(*subscript.index));

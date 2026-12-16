@@ -416,6 +416,12 @@ The same rules apply to a directly stored field such as
 ``const T*``. To borrow from an array returned by a function or getter,
 bind the returned value to a local first.
 
+For a local ``int?[] values``, checking ``values[0] != null`` lets you read
+``values[0]`` as an ``int`` even after a write through a reference or pointer
+to ``values[1]``. A write to a copy of the array also preserves the check.
+Check again after a write through a borrow of ``values[0]`` or of
+``values[i]`` when ``i`` could be zero.
+
 A reserve or append that moves the buffer invalidates every existing
 borrow into it. Inserting before an existing element, removing any
 element, clearing, or replacing the array also invalidates them, even
