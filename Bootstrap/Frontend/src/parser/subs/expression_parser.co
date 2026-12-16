@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeKind;
+using parser.cursor: Mark, Parser, found;
+using parser.subs.literal_parser: parseCharacter, parseString, stringAhead;
+using parser.subs.statement_parser: parseIf;
+using parser.subs.type_parser: callArgumentsAhead, namedCheck, namedReceiver, parseArguments, parseType, primitive;
+using token.numeric_literals: floatingLiteralText, integerLiteralValue;
+using token.token: Token, TokenType;
+
+pub fn<bool> assignment(string op) =
+    op == "=" || op == ":=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%="
+    || op == "++" || op == "--" || op == "&=" || op == "|=" || op == "^=" || op == "<<=" || op == ">>=";
+
+fn<int> precedence(string op) {
+    if (op == "?:") return 0;
+    if (op == "||") return 1;
+    if (op == "&&") return 2;
+    if (op == "|") return 3;
+    if (op == "^") return 4;
+    if (op == "&") return 5;
+    if (op == "==" || op == "!=" || op == "===") return 6;
+    if (op == ":" || op == "is" || op == "<" || op == ">" || op == "<=" || op == ">=") return 7;
+    if (op == ".." || op == "..=") return 8;
+    if (op == "<<" || op == ">>") return 9;
+    if (op == "->" || op == "<-") return 10;
+    if (op == "+" || op == "-") return 11;
+    if (op == "*" || op == "/" || op == "%") return 20;
+    if (op == "**") return 30;
+    return -1;
+}
+
+pub fn parseResults(Parser p) {
+    Mark start := p.mark();
+    parseExpression(p);
+    finishResults(p, start);
+}
+
+pub fn finishResults(Parser p, Mark start) {
+    if (!p.at(",")) return;
+    while (p.take(",")) parseExpression(p);
+    p.finish(start, NodeKind.ResultList);
+}
+
+pub fn parseExpression(Parser p, int minimum ?: 0, bool stopAssignment ?: false, bool stopRange ?: false) {
+    if (p.failed) return;
+    Mark start := p.mark();
+    unary(p, stopRange);
+    infix(p, start, minimum, stopAssignment, stopRange);
+}
+
+fn infix(Parser p, Mark start, int minimum, bool stopAssignment, bool stopRange) {
+    while (p.isToken(TokenType.Operator) || p.at("is")) {
+        string op := p.peekOperator();
+        if (op == ")" || op == "]" || op == "}" || op == "," || op == ";"
+            || (stopAssignment && assignment(op)) || (stopRange && (op == ".." || op == "..="))) return;
+        int rank := precedence(op);
+        if (rank < 0) {
+            p.fail(DiagnosticCode.UnsupportedOperator, #"Unsupported operator '{op}'", p.peek().span);
+            return;
+        }
+        if (rank < minimum) return;
+        p.consumeOperator(op);
+        if (op == "->" || op == "<-") arrow(p, start, op);
+        else if (op == "is") typeCheck(p, start, stopRange);
+        else {
+            int right := if (op == "**" || op == "?:") rank else rank + 1;
+            parseExpression(p, right, false, stopRange);
+            p.finish(start, if (op == "?:") NodeKind.ElvisExpression else NodeKind.BinaryExpression, op);
+        }
+    }
+}
+
+fn arrow(Parser p, Mark start, string op) {
+    if (op == "->" && !(p.isToken(TokenType.Identifier) && p.at("(", 1))) {
+        parseType(p, NodeKind.TypeReference, false, true, false);
+        p.finish(start, NodeKind.CastExpression, op);
+        return;
+    }
+    string target := p.identifier("a state name after '<-'");
+    if (op == "->") {
+        p.expect("(");
+        if (!p.at(")")) parseExpression(p);
+        p.expect(")");
+    }
+    p.finish(start, NodeKind.StateTransition, op + " " + target);
+}
+
+fn<bool> checkOperand(Parser p, Mark target, bool asType, bool stopRange) {
+    if (asType) {
+        parseType(p, NodeKind.TypeReference, false, true);
+        if (!p.at("::")) return true;
+        postfix(p, target);
+    } else unary(p, stopRange);
+    return false;
+}
+
+fn<bool> possibleBound(Parser p) {
+    Node t := p.last();
+    if (t.pastToken == t.firstToken + 1) return p.unit.token(t.firstToken).type == TokenType.Identifier;
+    return t.value.indexOf("[") != null && t.value.indexOf("[]") == null
+        && t.value.indexOf("?") == null && t.value.indexOf("<") == null;
+}
+
+fn typeCheck(Parser p, Mark start, bool stopRange) {
+    Mark target := p.mark();
+    bool value := p.at("(") || p.at("self") || (p.at("state") && p.inState) || p.at("if")
+        || p.isToken(TokenType.IntegerLiteral) || p.isToken(TokenType.FloatingPointLiteral)
+        || p.at("+") || p.at("-") || p.at("~") || p.at("*") || p.at("**")
+        || (p.isToken(TokenType.Identifier) && (p.at("(", 1) || p.at(".", 1) || p.at("?.", 1)
+            || p.at("::", 1) || p.at("[", 1) || callArgumentsAhead(p)));
+    bool asType := !value || namedCheck(p) || (p.at("self") && p.at("?", 1));
+    bool typed := checkOperand(p, target, asType, stopRange);
+    if (p.failed) return;
+
+    // A name can denote a type or the lower bound of an inline range.
+    // Parse the continuation at range precedence, then keep it only if its
+    // root is a range. Otherwise a following cast applies to the whole test.
+    if (!stopRange && precedence(p.peekOperator()) >= 8 && (!typed || possibleBound(p))) {
+        if (typed) {
+            p.rewind(target);
+            unary(p, stopRange);
+        }
+        infix(p, target, 8, true, false);
+        if (p.failed) return;
+        if (p.last().kind == NodeKind.BinaryExpression && (p.last().value == ".." || p.last().value == "..=")) {
+            p.finish(start, NodeKind.BinaryExpression, "is");
+            return;
+        }
+        p.rewind(target);
+        checkOperand(p, target, asType, stopRange);
+    }
+    if (typed) {
+        p.finish(start, NodeKind.TypeCheck, "is");
+        return;
+    }
+    NodeKind kind := p.last().kind;
+    bool path := kind == NodeKind.ProviderExpression || kind == NodeKind.MemberExpression;
+    p.finish(start, if (path) NodeKind.TypeCheck else NodeKind.BinaryExpression, "is");
+}
+
+fn unary(Parser p, bool stopRange) {
+    Mark start := p.mark();
+    if (p.at("&") || p.at("*") || p.at("**") || p.at("!")) {
+        string op := p.advance().lexeme;
+        unary(p, stopRange);
+        // In prefix position the two stars share a token but have separate spans.
+        if (op == "**") p.finish(start, NodeKind.UnaryExpression, "*", 1);
+        p.finish(start, NodeKind.UnaryExpression, if (op == "**") "*" else op);
+    } else if (p.at("+") || p.at("-") || p.at("~")) {
+        string op := p.advance().lexeme;
+        parseExpression(p, 30, false, stopRange);
+        p.finish(start, NodeKind.UnaryExpression, op);
+    } else {
+        primary(p, start);
+        postfix(p, start);
+    }
+}
+
+fn primary(Parser p, Mark start) {
+    Token t := p.peek();
+    if (namedReceiver(p) || primitive(t.lexeme) || p.at("unsigned")) parseType(p, NodeKind.TypeExpression);
+    else if (p.isToken(TokenType.Identifier)) member(p, start, "");
+    else if (p.at("self")) p.leaf(NodeKind.NameExpression);
+    else if (p.inState && p.at("state")) p.leaf(NodeKind.StateExpression);
+    else if (p.at("if")) parseIf(p, false);
+    else if (p.take("new")) {
+        p.expect("(");
+        parseExpression(p);
+        p.expect(")");
+        p.finish(start, NodeKind.NewExpression);
+    } else if (p.take("(")) {
+        parseExpression(p);
+        p.expect(")");
+        p.finish(start, NodeKind.GroupExpression);
+    } else if (p.take("[")) {
+        items(p, "]", false);
+        p.finish(start, NodeKind.ArrayLiteral);
+    } else if (p.at("{")) parseStructLiteral(p);
+    else if (p.at("true") || p.at("false")) p.leaf(NodeKind.BooleanLiteral);
+    else if (p.at("null")) p.leaf(NodeKind.NullLiteral);
+    else if (t.type == TokenType.IntegerLiteral) {
+        p.advance();
+        string? number := integerLiteralValue(t.lexeme);
+        if (number == null) p.fail(DiagnosticCode.InvalidInteger, #"Invalid or out-of-range int '{t.lexeme}'", t.span);
+        else p.finish(start, NodeKind.IntegerLiteral, number);
+    } else if (t.type == TokenType.FloatingPointLiteral) {
+        p.advance();
+        p.finish(start, NodeKind.FloatLiteral, floatingLiteralText(t.lexeme));
+    }
+    else if (t.type == TokenType.CharacterLiteral) parseCharacter(p);
+    else if (stringAhead(p)) parseString(p);
+    else p.fail(DiagnosticCode.ExpectedExpression, #"Unexpected token {found(t)}", t.span);
+}
+
+pub fn parseStructLiteral(Parser p) {
+    Mark start := p.mark();
+    p.expect("{");
+    items(p, "}", false);
+    p.finish(start, NodeKind.StructLiteral);
+}
+
+pub fn continueExpression(Parser p, Mark start) {
+    postfix(p, start);
+    infix(p, start, 0, false, false);
+}
+
+fn postfix(Parser p, Mark start) {
+    while (!p.failed) {
+        if (p.take("[")) {
+            parseExpression(p);
+            p.expect("]");
+            p.finish(start, NodeKind.IndexExpression);
+        } else if (p.at(".") || p.at("?.") || p.at("::")) {
+            string op := p.advance().lexeme;
+            if (op == "::" && p.take("new")) {
+                if (p.at("(")) parseCallArguments(p);
+                p.finish(start, NodeKind.NewExpression, "::new");
+            } else if (op == "::" && p.take("delete")) p.finish(start, NodeKind.DeleteExpression);
+            else if (op == "?.") {
+                member(p, start, op);
+                postfix(p, start);
+                p.finish(start, NodeKind.GuardedAccessExpression);
+                return;
+            } else member(p, start, op);
+        } else return;
+    }
+}
+
+fn member(Parser p, Mark start, string op) {
+    bool generic := callArgumentsAhead(p);
+    string name := p.identifier(if (op == "::") "a provider, state method, or imported declaration name" else "a member name");
+    if (generic) parseArguments(p);
+    bool call := p.at("(");
+    if (call) parseCallArguments(p);
+    NodeKind kind = if (call) NodeKind.CallExpression else NodeKind.NameExpression;
+    if (op == ".") kind = if (call) NodeKind.MemberCallExpression else NodeKind.MemberExpression;
+    if (op == "?.") kind = if (call) NodeKind.SafeMemberCallExpression else NodeKind.SafeMemberExpression;
+    if (op == "::") kind = if (call) NodeKind.ScopedCallExpression else NodeKind.ProviderExpression;
+    p.finish(start, kind, name);
+}
+
+pub fn parseCallArguments(Parser p) {
+    p.expect("(");
+    items(p, ")", true);
+}
+
+fn items(Parser p, string close, bool labels) {
+    if (p.take(close)) return;
+    while (!p.failed) {
+        if (labels && p.isToken(TokenType.Identifier) && p.at("=", 1)) {
+            Mark start := p.mark();
+            string label := p.advance().lexeme;
+            p.advance();
+            parseExpression(p);
+            p.finish(start, NodeKind.NamedArgument, label);
+        } else parseExpression(p);
+        if (p.take(close)) return;
+        p.expect(",");
+    }
+}

@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Generics.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeKind;
+using parser.cursor: Mark, Parser;
+using parser.subs.function_parser: parseParameters;
+using token.token: Token, TokenType;
+
+pub fn<bool> primitive(string name) =
+    name == "int" || name == "float" || name == "string" || name == "bool" || name == "char"
+    || name == "void" || name == "typeinfo" || name == "usize" || name == "isize";
+
+pub fn<bool> named(Parser p, usize i ?: 0) = p.isToken(TokenType.Identifier, i) || p.at("self", i);
+
+// These lookaheads return the first offset beyond a candidate, or zero on
+// mismatch. They never consume tokens or diagnose an ambiguous expression.
+fn<usize> nameEnd(Parser p, usize start) {
+    usize i = start + 1;
+    while (p.at("::", i) && p.isToken(TokenType.Identifier, i + 1)) i += 2;
+    while (p.at(".", i) && p.isToken(TokenType.Identifier, i + 1)) i += 2;
+    return i;
+}
+
+fn<usize> angleEnd(Parser p, usize start) {
+    if (!p.at("<", start)) return 0;
+    usize depth = 1;
+    usize i = start + 1;
+    while (depth > 0) {
+        Token t := p.peek(i);
+        string s := t.lexeme;
+        if (s == "<") depth++;
+        else if (s == ">") depth--;
+        else if (t.type != TokenType.Identifier && t.type != TokenType.Keyword && t.type != TokenType.IntegerLiteral
+            && s != "," && s != "." && s != "::" && s != "?" && s != "[" && s != "]" && s != "_") return 0;
+        i++;
+    }
+    return i;
+}
+
+fn<usize> suffixEnd(Parser p, usize start) {
+    usize i = start;
+    if (p.at("<", i)) {
+        i = angleEnd(p, i);
+        if (i == 0) return 0;
+    }
+    while (p.at("?", i) || p.at("[", i)) {
+        i++;
+        if (p.at("?", i - 1)) continue;
+        if (p.isToken(TokenType.IntegerLiteral, i)) i++;
+        else if (p.isToken(TokenType.Identifier, i)) i = nameEnd(p, i);
+        if (!p.at("]", i)) return 0;
+        i++;
+    }
+    return i;
+}
+
+pub fn<bool> callArgumentsAhead(Parser p, usize i ?: 0) {
+    if (!p.isToken(TokenType.Identifier, i) || !p.peek(i).touches(p.peek(i + 1))) return false;
+    usize past := angleEnd(p, i + 1);
+    return past != 0 && p.at("(", past) && p.peek(past - 1).touches(p.peek(past));
+}
+
+fn<bool> typeEnd(Parser p, usize i) =
+    i != 0 && (p.isToken(TokenType.Operator, i) || p.isToken(TokenType.EndOfFile, i) || p.at("is", i));
+
+pub fn<bool> namedReceiver(Parser p) {
+    if (!named(p)) return false;
+    usize i := if (p.at("self")) 1 else nameEnd(p, 0);
+    bool generic := p.at("<", i) && !p.at("self");
+    if (!generic && !p.at("?", i) && !p.at("[", i)) return false;
+    usize past := suffixEnd(p, i);
+    return past != 0 && (p.at("::", past) || (generic && p.at(".", past)));
+}
+
+pub fn<bool> namedCheck(Parser p) {
+    if (!named(p)) return false;
+    usize i := if (p.at("self")) 1 else nameEnd(p, 0);
+    if ((i == 1 && !p.at("[", i)) || namedReceiver(p) || callArgumentsAhead(p, i - 1)) return false;
+    usize past := suffixEnd(p, i);
+    if (p.at("[", i)) return past != 0 && !p.at(".", past) && !p.at("?.", past);
+    if (p.at("<", i)) return typeEnd(p, past);
+    return p.at("?", i);
+}
+
+pub fn<usize> typedTargetEnd(Parser p, usize start ?: 0) {
+    usize i = start;
+    if (p.at("const", i)) i++;
+    if (p.at("unsigned", i)) i++;
+    if (!named(p, i) && !primitive(p.peek(i).lexeme)) return 0;
+    i = suffixEnd(p, if (p.isToken(TokenType.Identifier, i)) nameEnd(p, i) else i + 1);
+    if (i == 0) return 0;
+    while (p.at("*", i) || p.at("**", i)) {
+        i++;
+        if (p.at("?", i)) i++;
+        if (p.at("const", i)) i++;
+    }
+    if (p.at("&", i)) i++;
+    if (!p.isToken(TokenType.Identifier, i) && !p.at("_", i)) return 0;
+    return i + 1;
+}
+
+fn nullable(Parser p) {
+    if (p.take("?") && p.at("?")) p.expected("only one '?' at this type position");
+}
+
+pub fn parseArguments(Parser p) {
+    Token opening := p.peek();
+    p.expect("<");
+    if (p.argumentDepth >= 256) {
+        p.fail(DiagnosticCode.GenericArgumentNesting, "Generic type argument nesting limit exceeded (256)", opening.span);
+        return;
+    }
+    p.argumentDepth++;
+    if (!p.at(">")) {
+        while (!p.failed) {
+            if (p.at("_")) p.leaf(NodeKind.TypeArgument);
+            else parseType(p, NodeKind.TypeArgument);
+            if (p.at(">")) break;
+            p.expect(",");
+        }
+    }
+    p.expect(">");
+    p.argumentDepth--;
+}
+
+fn qualifiedName(Parser p) {
+    while (p.isToken(TokenType.Identifier) && p.at("::", 1) && p.isToken(TokenType.Identifier, 2)) {
+        p.advance();
+        p.advance();
+    }
+    p.identifier("a type name");
+    while (p.take(".")) p.identifier("a nested type name");
+}
+
+fn<bool> widthAhead(Parser p, usize i) =
+    p.isToken(TokenType.IntegerLiteral, i) || (p.allowAutoWidth && p.at("auto", i));
+
+pub fn<string> parseType(Parser p, NodeKind kind ?: NodeKind.TypeReference, bool storage ?: false,
+                        bool inCast ?: false, bool arrays ?: true) {
+    Mark start := p.mark();
+    bool readOnly = storage && p.take("const");
+    p.take("unsigned");
+    bool application := named(p);
+    if (p.isToken(TokenType.Identifier)) qualifiedName(p);
+    else if (p.at("self") || primitive(p.peek().lexeme)) p.advance();
+    else p.expected("a type name");
+    if (p.at("<")) {
+        if (application) {
+            if (!inCast || typeEnd(p, suffixEnd(p, 0))) parseArguments(p);
+        } else if (!inCast || (widthAhead(p, 1) && p.at(">", 2))) {
+            p.advance();
+            if (!widthAhead(p, 0)) p.expected("a numeric type width");
+            p.advance();
+            p.expect(">");
+        }
+    }
+    nullable(p);
+    while (arrays && p.take("[")) {
+        if (p.isToken(TokenType.IntegerLiteral)) p.advance();
+        else if (p.isToken(TokenType.Identifier)) qualifiedName(p);
+        else if (!p.at("]")) p.expected("an integer literal or constant name for the array extent");
+        p.expect("]");
+        nullable(p);
+    }
+    if (storage) {
+        while (p.take("*") || p.take("**")) {
+            nullable(p);
+            readOnly = p.take("const");
+        }
+        if (readOnly) p.expected("a pointer layer '*' for 'const'");
+        p.take("&");
+    }
+    string name := p.spelling(start);
+    p.finish(start, kind, name);
+    return name;
+}
+
+fn bound(Parser p) {
+    Mark start := p.mark();
+    usize i := if (p.at("unsigned")) 1 else 0;
+    if (p.take("new")) {
+        parseParameters(p);
+        p.finish(start, NodeKind.ConstructorBound);
+    } else if (p.take("operator")) {
+        p.expect("==");
+        p.finish(start, NodeKind.TypeBound, "operator ==");
+    } else if ((p.at("int", i) || p.at("float")) && p.at("<", i + 1) && p.at("_", i + 2)) {
+        p.take("unsigned");
+        p.advance();
+        p.expect("<");
+        p.expect("_");
+        p.expect(">");
+        p.finish(start, NodeKind.TypeBound, p.spelling(start));
+    } else parseType(p, NodeKind.TypeBound);
+}
+
+pub fn parseTypeParameters(Parser p) {
+    if (!p.take("<")) return;
+    while (!p.failed) {
+        Mark start := p.mark();
+        string name := p.identifier("a type parameter name");
+        if (p.take(":")) {
+            bound(p);
+            while (p.take("&")) bound(p);
+        }
+        if (p.take("=")) parseType(p, NodeKind.DefaultType);
+        if (p.at("?:")) p.fail(DiagnosticCode.UnsupportedGenericSyntax,
+            "Type defaults written with '?:' are outside the supported generic syntax", p.peek().span);
+        p.finish(start, NodeKind.TypeParameter, name);
+        if (p.take(">")) return;
+        p.expect(",");
+    }
+}

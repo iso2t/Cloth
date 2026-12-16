@@ -2,12 +2,41 @@
 
 // See Documentation/language/source/Visibility.rst
 
+using std::strings;
+
 interop<C> {
+    #define UTF8PROC_STATIC
+    #include <utf8proc/utf8proc.h>
+    #include <stdlib.h>
+    #include <string.h>
     #include <stdbool.h>
     #include <stddef.h>
     static const struct { int first, last; bool canStart; } xid[] = {
         #include <unicode/xid_ranges.inc>
     };
+}
+
+// Retain the original spelling in tokens. Compare canonical names only when
+// the grammar requires two identifiers to denote the same name.
+fn<bool> equalNormalized(final unsigned int<8>[] left, final unsigned int<8>[] right) = interop<C> {
+    utf8proc_uint8_t *a = NULL, *b = NULL;
+    utf8proc_ssize_t na = utf8proc_map(left.data, left.size, &a, UTF8PROC_STABLE | UTF8PROC_COMPOSE);
+    utf8proc_ssize_t nb = utf8proc_map(right.data, right.size, &b, UTF8PROC_STABLE | UTF8PROC_COMPOSE);
+    bool same = na >= 0 && na == nb && !memcmp(a, b, na);
+    free(a);
+    free(b);
+    return same;
+};
+
+pub fn<bool> asciiName(string name) {
+    for (char ch <- name.toChars()) if (ch.toInt() > 127) return false;
+    return true;
+}
+
+pub fn<bool> sameName(string a, string b) {
+    if (a == b) return true;
+    if (asciiName(a) && asciiName(b)) return false;
+    return equalNormalized(std::encodeUtf8(a), std::encodeUtf8(b));
 }
 
 // Use the same XID_Start / XID_Continue ranges as the native compiler.

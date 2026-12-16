@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Diagnostics: DiagnosticCode, error;
+using llvm.core: takeMessage;
+using llvm.target: initializeNative;
+using std::strings;
+
+interop<C> {
+    #include <llvm-c/Core.h>
+    #include <llvm-c/TargetMachine.h>
+    #include <stddef.h>
+    #include <stdint.h>
+}
+
+fn<usize> defaultTriple() = interop<C> { return (uintptr_t)LLVMGetDefaultTargetTriple(); };
+
+pub fn<string> nativeTriple(usize bits) {
+    string triple := takeMessage(defaultTriple());
+    string arch := triple.split("-")[0];
+    bool x64 := arch == "x86_64" || arch == "amd64";
+    bool x86 := arch == "i386" || arch == "i486" || arch == "i586" || arch == "i686" || arch == "x86";
+    if (x64 && bits == 32) return "i686" + triple.removePrefix(arch);
+    if (x86 && bits == 64) return "x86_64" + triple.removePrefix(arch);
+    return triple;
+}
+
+fn<usize> newMachine(final unsigned int<8>[] triple) = interop<C> {
+    char *name = LLVMNormalizeTargetTriple((const char *)triple.data);
+    LLVMTargetRef target = NULL;
+    LLVMTargetMachineRef machine = NULL;
+    char *message = NULL;
+    if (!LLVMGetTargetFromTriple(name, &target, &message))
+        machine = LLVMCreateTargetMachine(target, name, "", "", LLVMCodeGenLevelNone, LLVMRelocPIC, LLVMCodeModelDefault);
+    LLVMDisposeMessage(message);
+    LLVMDisposeMessage(name);
+    return (uintptr_t)machine;
+};
+
+pub fn<usize> createMachine(string triple) {
+    if (!initializeNative()) {
+        error(DiagnosticCode.LlvmInitialization.code, "LLVM could not initialize the native target and assembly printer");
+        return 0;
+    }
+    if (triple == "" || triple.contains("\0")) {
+        error(DiagnosticCode.LlvmTarget.code, "Expected a nonempty target triple without null bytes");
+        return 0;
+    }
+    usize machine := newMachine(std::encodeUtf8(triple + "\0"));
+    if (machine == 0) error(DiagnosticCode.LlvmTarget.code, #"LLVM could not create a target machine for '{triple}'");
+    return machine;
+}
+
+pub fn disposeMachine(usize machine) = interop<C> {
+    if (machine) LLVMDisposeTargetMachine((LLVMTargetMachineRef)machine);
+};
+
+fn<usize> emitFile(usize machine, usize module, final unsigned int<8>[] path, bool ir, bool assembly) = interop<C> {
+    char *message = NULL;
+    LLVMBool failed;
+    if (ir)
+        failed = LLVMPrintModuleToFile((LLVMModuleRef)module, (const char *)path.data, &message);
+    else
+        failed = LLVMTargetMachineEmitToFile((LLVMTargetMachineRef)machine, (LLVMModuleRef)module,
+                                             (const char *)path.data, assembly ? LLVMAssemblyFile : LLVMObjectFile, &message);
+    if (failed) return (uintptr_t)(message ? message : LLVMCreateMessage("Could not write output"));
+    LLVMDisposeMessage(message);
+    return 0;
+};
+
+pub fn<bool> writeModule(usize machine, usize module, string path, bool ir, bool assembly) {
+    if (path == "" || path.contains("\0")) {
+        error(DiagnosticCode.LlvmEmission.code, "Expected a nonempty output path without null bytes");
+        return false;
+    }
+    usize failure := emitFile(machine, module, std::encodeUtf8(path + "\0"), ir, assembly);
+    if (failure == 0) return true;
+    error(DiagnosticCode.LlvmEmission.code, "LLVM code emission failed\n" + takeMessage(failure));
+    return false;
+}

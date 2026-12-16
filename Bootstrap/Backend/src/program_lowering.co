@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Diagnostics: DiagnosticCode, error;
+using Frontend: CheckedProgram, NodeId, ResolvedType, SymbolKind;
+using function_abi: FunctionRef;
+using lowered_module: LoweredModule;
+using lowering.function: FunctionLowering;
+using std::strings;
+using value_types: Scalar, TypeRef;
+
+// Only reachable bodies enter the queue. Cache a declaration by symbol
+// before visiting its body so recursion and overloads keep their identity.
+pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub LoweredModule module) {
+    def<FunctionRef[]> functions = [];
+    def<usize[]> pending = [];
+
+    pub mt<bool> valid() = !program.table.failed && module.valid();
+
+    pub mt unsupported(usize context, NodeId node, string message) {
+        if (valid()) program.table.fail(DiagnosticCode.UnsupportedLowering, message,
+                                        program.table.unit(context).node(node).span);
+    }
+
+    pub mt<TypeRef> valueType(usize context, NodeId node, ResolvedType type) {
+        if (!valid()) return {0, 0};
+        if (type.name == "bool") return module.scalar(Scalar.Boolean);
+        if (type.name == "char") return module.scalar(Scalar.Character);
+        if (type.name == "isize" || type.name == "usize") return module.scalar(Scalar.Size);
+        if (type.range() && type.endpoint().numeric() &&
+            (type.symbol == 0 || program.table.file(program.table.get(type.symbol).file).standard)) {
+            def endpoint := valueType(context, node, type.endpoint());
+            if (!valid()) return {0, 0};
+            return module.range(endpoint);
+        }
+        if (type.array() && !type.element().array()) {
+            def element := valueType(context, node, type.element());
+            if (!valid()) return {0, 0};
+            if (type.growable()) return module.descriptor();
+            usize? length := type.length();
+            if (length != null) return module.array(element, length);
+        }
+        usize width := type.width(program.sizeBits);
+        if (type.integer() && width > 0 && width <= 65536) return module.integer(width);
+        if (type.floating() && (width == 16 || width == 32 || width == 64)) return module.floating(width);
+        unsupported(context, node, #"Cannot lower type '{type.name}'");
+        return {0, 0};
+    }
+
+    mt<bool> nativeEntry(usize id) {
+        if (id != program.entryPoint) return false;
+        def info := program.signature(id);
+        return info.parameters::size == 0 && info.results::size == 1 && info.results[0].name == "int";
+    }
+
+    pub mt<FunctionRef> declare(usize id) {
+        if (!valid()) return {0, 0};
+        if (functions[id].handle != 0) return functions[id];
+        def symbol := program.table.get(id);
+        def info := program.signature(id);
+        bool method := symbol.kind == SymbolKind.Method && program.table.file(symbol.file).standard;
+        if ((symbol.kind != SymbolKind.Function && !method) || info.generics::size != 0 || info.results::size > 1
+            || (id == program.entryPoint && info.parameters::size != 0)) {
+            program.table.fail(DiagnosticCode.UnsupportedFunctionAbi,
+                               #"Unsupported bootstrap function signature for '{symbol.name}'", symbol.span);
+            return {0, 0};
+        }
+        TypeRef[] parameters = [];
+        if (method) {
+            def unit := program.table.unit(id);
+            def owner := program.table.get(symbol.owner).declaration;
+            if (unit.modifier(owner, "\"primitive.bool\"")) parameters.append(module.scalar(Scalar.Boolean));
+            else if (unit.modifier(owner, "\"primitive.char\"")) parameters.append(module.scalar(Scalar.Character));
+            else {
+                unsupported(id, symbol.declaration, "Unsupported method receiver");
+                return {0, 0};
+            }
+        }
+        for (def p <- info.parameters) {
+            if (p.variadic) {
+                unsupported(id, p.node, "Variadic parameters require array lowering");
+                return {0, 0};
+            }
+            parameters.append(valueType(id, p.node, p.type));
+        }
+        TypeRef result := if (info.results::size == 0) module.scalar(Scalar.Void)
+                          else valueType(id, symbol.declaration, info.results[0]);
+        if (!valid()) return {0, 0};
+        bool native := nativeEntry(id);
+        string name := if (native) "main" else "cloth." + symbol.name;
+        FunctionRef function := module.declareFunction(name, result, parameters, native);
+        functions[id] = function;
+        pending.append(id);
+        return function;
+    }
+
+    // The process entry always returns i32, even when Cloth main returns
+    // void, isize or a different signed integer width.
+    mt nativeWrapper(FunctionRef entry) {
+        def status := module.integer();
+        def wrapper := module.declareFunction("main", status, [], true);
+        module.begin(wrapper);
+        def result := module.invoke(entry, []);
+        if (program.signature(program.entryPoint).results::size == 0) module.ret(module.constant(status, 0));
+        else module.ret(module.integerCast(result, status, true));
+    }
+
+    pub mt<bool> run() {
+        if (!valid()) return false;
+        usize entry := program.entryPoint;
+        if (entry == 0) {
+            error(DiagnosticCode.InvalidCompilationRequest.code, "LLVM lowering requires a checked executable");
+            return false;
+        }
+        for (def i <- 0..=program.table.size()) functions.append({0, 0});
+        FunctionRef root := declare(entry);
+        if (valid() && !nativeEntry(entry)) nativeWrapper(root);
+        usize i = 0;
+        while (valid() && i < pending::size) {
+            // Lowering can grow pending. Keep only a copy of the symbol ID.
+            usize id := pending[i];
+            module.begin(functions[id]);
+            def body = FunctionLowering::new(self, id, program.table.unit(id), module);
+            body.run();
+            body::delete;
+            i++;
+        }
+        return valid();
+    }
+}

@@ -41,6 +41,13 @@ elif shutil.which("clang"):
 # Use the compiler's configured targets even when the Python interpreter has a different architecture.
 compiler = params["cloth"]
 native_triple = subprocess.check_output([compiler, "--print-target"], text=True).strip()
+if "CLOTH_TEST_LLVM_LIBS" in os.environ:
+    config.available_features.add("llvm-c")
+    config.substitutions.extend([
+        ("%llvm_includes", os.environ["CLOTH_TEST_LLVM_INCLUDES"]),
+        ("%llvm_linker", os.environ["CLOTH_TEST_LLVM_LINKER"]),
+        ("%llvm_libs", os.environ["CLOTH_TEST_LLVM_LIBS"]),
+    ])
 machine = native_triple.split("-", 1)[0]
 if machine in {"amd64", "x86_64", "x86", "i386", "i486", "i586", "i686"}:
     config.available_features.add("x86")
@@ -52,6 +59,7 @@ for bits in (32, 64):
     target = subprocess.run([compiler, "--print-target", "--target-bits", str(bits)], capture_output=True, text=True)
     if target.returncode == 0:
         config.available_features.add(f"target-{bits}")
+        config.substitutions.append((f"%triple_{bits}", target.stdout.strip()))
         if target.stdout.strip() == native_triple:
             native_bits = bits
 if native_bits is None:
@@ -69,6 +77,7 @@ config.substitutions.extend([
     ("%runtime", "-I " + tool_path(suite.parent / "Runtime/include") + " " + tool_path(params["runtime"]) + (
         " -lshell32" if sys.platform == "win32" else "")),
     ("%host_os", sys.platform),
+    ("%native_triple", native_triple),
     ("%native_bits", str(native_bits)),
     ("%expect_exit", tool_path(sys.executable) + " " + tool_path(suite / "Support" / "expect_exit.py")),
 ])

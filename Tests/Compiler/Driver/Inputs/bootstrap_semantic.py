@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+"""Check collection separately, then compare semantic checks with the native driver."""
+
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+def run(program, *args):
+    result = subprocess.run([program, *args], capture_output=True, timeout=120)
+    return result.returncode, result.stdout, result.stderr
+
+
+def check_sources(compiler, bootstrap, root, stdlib):
+    path = root / "main.co"
+
+    def write(text):
+        path.write_bytes(text.encode())
+
+    def compare(text, code=None, *, exact=True, library=None):
+        write(text)
+        args = ("--src", path)
+        expected = run(compiler, "--stdlib", library, *args) if library else run(compiler, *args)
+        actual = run(bootstrap, "--check", "--stdlib", library or root, *args)
+        if not code:
+            assert expected == actual == (0, b"", b""), (text, expected, actual)
+            return
+        for result in (expected, actual):
+            assert result[:2] == (1, b"") and result[2].startswith(f"[{code}]".encode()), (text, result)
+        if exact:
+            assert expected == actual, (text, expected, actual)
+        else:
+            assert expected[2].splitlines()[0] == actual[2].splitlines()[0], (text, expected, actual)
+
+    # Neither the missing dependency nor the unresolved call affects collection.
+    write("""\
+using missing: name;
+namespace outer::inner {
+    pub {
+        fn<int> read(int n) = missing();
+        fn<bool> read(bool n) = n;
+        typedef<class> Box(pub int n) {
+            def<int> extra = 2;
+            pub mt<int> get() = n;
+            default state<void> Idle;
+        }
+    }
+    typedef<enum> Flag(pub int code) { pub { Off(0), On(1); } }
+}
+""")
+    status, output, errors = run(bootstrap, "-S", path)
+    assert status == 0 and not errors, errors
+    assert output.decode().splitlines() == """\
+Symbols: main
+  public Namespace outer [2:11-2:16]
+    public Namespace inner [2:18-2:23]
+      public Function read(int n) -> int [4:17-4:21]
+      public Function read(bool n) -> bool [5:18-5:22]
+      public Type Box [6:24-6:27]
+        public Constructor Box(int n) (primary) [6:24-6:27]
+        public Field n: int (field 0) [6:36-6:37]
+        private Field extra: int (field 1) [7:22-7:27]
+        public Method get() -> int [8:25-8:28]
+        private State Idle [9:33-9:37]
+      private Type Flag [12:19-12:23]
+        public Field code: int [12:32-12:36]
+        public EnumCase Off (case 0) [12:46-12:49]
+        public EnumCase On (case 1) [12:54-12:56]""".splitlines(), output
+    duplicate = "fn f(int a) {} fn f(int b) {}"
+    write(duplicate)
+    assert run(bootstrap, "--symbols", "--src", path)[1].count(b"Function f(") == 2
+    compare(duplicate, "C3019")
+    compare("typedef<struct> é; typedef<struct> e\u0301;", "C3140")
+    assert run(bootstrap, "-S", path) == run(compiler, "--src", path)
+
+    for text in (
+        "fn<int> f() = other(n=2); fn<int> other(int n ?: 1) = n;",
+        "fn<int> f(int n) = n; fn<bool> f(bool b) = b; fn<bool> g() = f(true);",
+        "fn f(){ int n = 3; if (true) {int n = 4;} }",
+        "fn<int> f(int? n) {if (n == null) return 0; return n + 1;}",
+        "fn<int> f(int?[] a){ if (a[0] == null) return 0; return a[0]; }",
+        "fn f(){ int[3]?[2] rows = [null, [0,1], null]; }",
+        "typedef<interface> I {pub mt<int> f();} typedef<class> C : I {pub mt<int> f() = 1;}",
+        "fn<int,bool> pair() = 42, true; fn<int> f(){int n, bool yes = pair(); return if (yes) n else 0;}",
+        "fn<T> id<T>(T n) = n; fn<int<64>> f() = id<int<64>>(3000000000);",
+        "typedef<enum> E(pub int n = 2) {pub A, pub B(3);} fn<int> f() = E.B.n;",
+        "typedef<class> Box(pub int n) { pub mt<int> get() = self.n; } "
+        "fn<int> f(){ def box = Box::new(3); int n = box.get(); box::delete; return n; }",
+    ):
+        compare(text)
+
+    for code, text in (
+        ("C3001", "fn f(){def x = 3; def x = 4;}"),
+        ("C3002", "fn f(){def x := 3; x = 4;}"),
+        ("C3002", "typedef<class> C(pub int x); fn f(C c){ c.x = 2; }"),
+        ("C3002", "const int A = 3; fn f(){ A = 1; }"),
+        ("C3003", "fn f(){int n = true;}"),
+        ("C3004", "fn f(){int<8> n = 128;}"),
+        ("C3005", "fn f(){int n = true -> int;}"),
+        ("C3006", "fn f(){def x = !1;}"),
+        ("C3007", "fn f(){def x = true + 2;}"),
+        ("C3008", "fn f(int a, int<12> b){def x = a+b;}"),
+        ("C3012", "fn<Missing> f() = 2;"),
+        ("C3014", "fn f(){if (1) {}}"),
+        ("C3016", "fn f(){def x = if(true) 1 else false;}"),
+        ("C3020", "fn f(){def x = z; int z = 2;}"),
+        ("C3023", "fn g(int x) {} fn f(){g();}"),
+        ("C3024", "fn g(int x) {} fn f(){g(true);}"),
+        ("C3030", "fn<int> f(){return;}"),
+        ("C3032", 'fn<int> f(){return "hello";}'),
+        ("C3033", "fn<int> f(bool b){if (b) return 2;}"),
+        ("C3032", "fn<int> f(int? n){if(n == null) return 0; n = null; return n;}"),
+        ("C3038", "fn f(){int[2][1] a = [[1],[2,3]];}"),
+        ("C3038", "fn f(){int[] a = [1,true];}"),
+        ("C3045", "fn f(){int n = 3; n::size = 4;}"),
+        ("C3050", "fn f(){def x = 4 / 0;}"),
+        ("C3054", "fn<int,bool> f() = 1;"),
+        ("C3061", "fn f(int? n){def x = n;}"),
+        ("C3062", "typedef<struct> S {pub int x;} fn<int> f(S? x) = x.x;"),
+        ("C3065", "fn g(int x) {} fn f(){g(y=42);}"),
+        ("C3069", "fn f(){break;}"),
+        ("C3080", "typedef<struct> S {S x;}"),
+        ("C3089", "typedef<struct> S {int n;} fn f(){S s = {1};}"),
+        ("C3095", "typedef<enum> E(int n) {A;}"),
+        ("C3109", "fn<T> id<T>(T n) = n; fn g(){id<int,bool>(1);}"),
+        ("C3119", "typedef<interface> I : I {}"),
+        ("C3121", "typedef<interface> I {pub mt<int> f();} typedef<class> C : I {pub mt<bool> f()=true;}"),
+        ("C3122", "typedef<interface> I {pub mt<int> f();} typedef<class> C : I {}"),
+        ("C3135", "fn f<T: int<_>>(T value){} fn g(){f(true);}"),
+        ("C3137", "fn f<T>(){} fn g(){f();}"),
+        ("C3150", "const int A = f(); fn<int> f() = 2;"),
+        ("C3151", "const int A = B; const int B = A;"),
+    ):
+        compare(text, code)
+
+    (root / "helper.co").write_text("pub fn<int> twice(int n) = 2 * n; fn<int> hidden() = 1;")
+    (root / "api.clib").write_text("pub using helper: twice;")
+    (root / "front.co").write_text("using back: second; pub fn<int> first() = second();")
+    (root / "back.co").write_text("using front: first; pub fn<int> second() = 42;")
+    compare("using front: first; fn<int> f() = first();")
+    compare("using api: *; fn<int> f() = twice(21);")
+    compare("using helper; fn<int> f() = helper::twice(21);")
+    compare("using helper: hidden;", "C3103", exact=False)
+    compare("using helper: missing;", "C3102", exact=False)
+    compare("using missing: twice;", "C3098")
+    (root / "back.co").write_text("pub fn<int> second() = unknown();")
+    compare("using front: first; fn<int> f() = first();", "C3020")
+    (root / "helper.clib").write_text("")
+    compare("using helper: twice;", "C3099", exact=False)
+    compare('using std::console; fn f(){std::println("hi");}', library=stdlib)
+
+
+def main():
+    compiler, bootstrap, directory, root, stdlib = sys.argv[1:]
+    with TemporaryDirectory(dir=directory) as scratch:
+        check_sources(compiler, bootstrap, Path(scratch), stdlib)
+
+    # Run the same inputs used by the native semantic regression suite.
+    fixtures = Path(__file__).resolve().parents[2] / "Semantic"
+    for name in (
+        "ambiguous-active-states", "argument-binding", "array-shape", "body-overload",
+        "constructor-delegation", "invalid-active-state", "invalid-empty-state",
+        "deferred-binding", "deleted-alias", "duplicate-member", "enum-payload",
+        "field-initialization", "generic-number", "index-validator", "interface-defaults",
+        "operator-overrides", "owning-list", "range-endpoint-after-exit", "stdlib-visibility",
+        "recursive-storage", "return-position", "typed-locals",
+    ):
+        args = ("--stdlib", stdlib, "--src", fixtures / f"{name}.co")
+        expected = run(compiler, *args)
+        actual = run(bootstrap, "--check", *args)
+        if name in ("deleted-alias", "enum-payload", "interface-defaults"):
+            # These diagnostics have extra or differently located secondary labels.
+            assert expected[:2] == actual[:2] == (1, b""), (name, expected, actual)
+            assert expected[2].splitlines()[0] == actual[2].splitlines()[0], (name, expected, actual)
+        else:
+            assert expected == actual, (name, expected, actual)
+
+    frontend = Path(root) / "Frontend/src/main.co"
+    modules = []
+    for name in ("Diagnostics", "Frontend", "Backend"):
+        modules.extend(("--extern", f"{name}={Path(root) / name / 'src/api.co'}"))
+    result = run(bootstrap, "-C", "--stdlib", stdlib, *modules, frontend)
+    assert result == (0, b"", b""), result
+
+
+if __name__ == "__main__":
+    main()

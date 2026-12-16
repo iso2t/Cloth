@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+"""Check the Cloth parser's tree shapes and compare errors with the native driver."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+
+def run(program, *args):
+    return subprocess.run([program, *args], capture_output=True, timeout=15)
+
+
+def main():
+    compiler, bootstrap, directory, root = sys.argv[1:]
+    path = Path(directory) / "parse 計算.clib"
+
+    def tree(text):
+        path.write_bytes(text.encode())
+        result = run(bootstrap, "-P", "--src", path)
+        assert result.returncode == 0 and not result.stderr, (text, result.stderr)
+        return result.stdout.decode().splitlines()
+
+    for source in sorted(Path(root).glob("*/src/**/*.co")):
+        result = run(bootstrap, "-P", source)
+        assert result.returncode == 0 and not result.stderr, (source, result.stderr)
+        assert result.stdout.startswith(b"SourceUnit ["), source
+        if source.name == "lexer.co":
+            assert b"ClassDeclaration: Lexer " in result.stdout
+            assert b"MethodDeclaration: scan " in result.stdout
+
+    assert tree("") == ["SourceUnit [1:1-1:1]"]
+    assert tree("// comment\r\n") == ["SourceUnit [2:1-2:1]"]
+    assert tree("fn<bool> lineBreak(char ch) = ch == '\\n' || ch == '\\r';\n") == """\
+SourceUnit [1:1-2:1]
+  FunctionDeclaration: lineBreak [1:1-1:55]
+    ReturnType: bool [1:4-1:8]
+    Parameter: ch [1:20-1:27]
+      TypeReference: char [1:20-1:24]
+    ExpressionBody [1:29-1:55]
+      BinaryExpression: || [1:31-1:55]
+        BinaryExpression: == [1:31-1:41]
+          NameExpression: ch [1:31-1:33]
+          CharacterLiteral: 10 [1:37-1:41]
+        BinaryExpression: == [1:45-1:55]
+          NameExpression: ch [1:45-1:47]
+          CharacterLiteral: 13 [1:51-1:55]""".splitlines()
+
+    pointer = tree("fn<int> read(int** p) = **p;")
+    assert pointer[-3:] == [
+        "      UnaryExpression: * [1:25-1:28]",
+        "        UnaryExpression: * [1:26-1:28]",
+        "          NameExpression: p [1:27-1:28]",
+    ]
+
+    def shape(text):
+        return "\n".join(line.rsplit(" [", 1)[0] for line in tree(text))
+
+    powers = shape("fn<int> f() = -2 ** 3 ** 4 + 5 * 6;")
+    assert powers.endswith("""\
+      BinaryExpression: +
+        UnaryExpression: -
+          BinaryExpression: **
+            IntegerLiteral: 2
+            BinaryExpression: **
+              IntegerLiteral: 3
+              IntegerLiteral: 4
+        BinaryExpression: *
+          IntegerLiteral: 5
+          IntegerLiteral: 6"""), powers
+
+    calls = shape("""\
+fn<int> half(int x) = f<Box<int>>(x)>>1;
+fn choose() { def x := pair(if (ok) 4 else 2, 3); x >>= 2; }
+fn<bool> test() = n is low + 1..=high << 1 && ready;
+""")
+    assert "BinaryExpression: >>\n        CallExpression: f\n          TypeArgument: Box<int>" in calls
+    assert "IntegerLiteral: 2\n          IntegerLiteral: 3\n      Assignment: >>=" in calls
+    assert "BinaryExpression: &&\n        BinaryExpression: is" in calls
+    assert "BinaryExpression: ..=\n            BinaryExpression: +" in calls
+
+    checks = shape("""\
+fn<bool> a() = n is low<int>()..high;
+fn<bool> b() = x is T? -> bool;
+fn<bool> c() = y is T[] -> bool;
+fn log() = print(1);
+""")
+    assert "BinaryExpression: ..\n          CallExpression: low" in checks
+    assert checks.count("CastExpression: ->\n        TypeCheck: is") == 2
+    assert checks.endswith("ExpressionBody\n      CallExpression: print\n        IntegerLiteral: 1")
+
+    options = shape("""\
+fn f() {
+    int n {
+        .a = 0..bounds
+            .high
+        .b = source -> pkg.Amount
+        .c = if (ok) { obj
+            .field = 7; obj.field; } else { 0; }
+        .d = 2
+    } = 1;
+    Box<Item> box := {1, 2};
+    int later = { return 7; };
+    (*ptr) = 2;
+    for (def i <- 0..=3; i++) if (i == 1) continue; else break;
+}""")
+    assert options.count("BindingOption: ") == 4
+    for name in ("MemberExpression: high", "TypeReference: pkg.Amount", "Assignment: =",
+                 "StructLiteral", "DeferredBlock", "ForStatement", "Update: ++", "ContinueStatement"):
+        assert name in options, (name, options)
+
+    declarations = shape("""\
+using missing.module: Thing;
+pub using lib: *;
+interop<C> { /* preamble */ }
+pub { namespace test {
+    typedef<interface> Contract { pub mt<int> read() = default (1); }
+    typedef<enum> Flag(pub int code) { pub Off(0), pub On(1); }
+    final typedef<class> Machine(pub def<int> n) : Contract {
+        default state<void> Idle;
+        state<int> ::value();
+        pub mt<int> read() = self.n;
+        pub fn<int> zero() = 0;
+    }
+    typedef<state<int>> Active for Machine { mt<int> value() = state; }
+} }
+""")
+    for name in ("ImportDeclaration: missing.module", "ImportSelection: *", "CPreamble", "PublicBlock",
+                 "NamespaceDeclaration: test", "InterfaceDeclaration: Contract", "EnumCase: On",
+                 "ClassDeclaration: Machine", "StatePrototype: value", "StateExpression: state"):
+        assert name in declarations, name
+
+    literals = shape('fn f() { print(#"a{{{1}}}" "next", 0x1_0000000000000000, ４.２E+𝟘_𝟙F); }')
+    for name in ('StringSegment: "a{"', 'StringSegment: "}next"', "IntegerLiteral: 18446744073709551616",
+                 "FloatLiteral: 4.2E+01"):
+        assert name in literals, name
+
+    def nested(depth):
+        return "fn<" + "Box<" * depth + "int" + ">" * depth + "> make() = value;"
+
+    assert shape(nested(256)).count("TypeArgument: ") == 256
+    for text in (
+        "using m:\r\n é, e\u0301;", "using a: x, ;", "fn f() {} using a: x;", "mt m() {}",
+        "typedef<interface> I { fn f() {} }", "typedef<enum> Bad {}", "fn f() { x := 2; }",
+        "fn f() { def x := { make<A, B>() }; }", "fn f() { a?.b.c = 0; }",
+        "fn f() { a.b::c = 0; }", "fn f() { for (i <- xs) {} }", "fn f() { while (ready); }",
+        "fn f() { int n { value = 42 } = 0; }", "fn f() { x > > y; }", "fn f() { foo(1,); }",
+        'fn f() { string é = "x"\r\n}', "fn f() { int n = 0; ", "fn f() { int n = 0; 🐈 }",
+        "fn ok() {}\nfn<int> bad() = ;", nested(257), "fn<int> huge() = 0x1" + "0" * 16384 + ";",
+    ):
+        path.write_bytes(text.encode())
+        expected = run(compiler, "--src", path)
+        actual = run(bootstrap, "-P", path)
+        assert expected.returncode == actual.returncode == 1, text
+        assert not actual.stdout and actual.stderr == expected.stderr, (text, expected.stderr, actual.stderr)
+
+
+if __name__ == "__main__":
+    main()

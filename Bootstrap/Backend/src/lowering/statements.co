@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: LocalReference, NodeId, NodeKind;
+using lowering.array_access: destination, refresh;
+using lowering.array_iteration: arrayLoop;
+using lowering.array_storage: assignArray;
+using lowering.control_flow: conditional, loop, loopJump;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.ranges: rangeLoop;
+using lowering.scalars: operation, unitValue;
+using value_types: ValueRef;
+
+fn assign(FunctionLowering f, NodeId id) {
+    def n := f.unit.node(id);
+    bool bind := n.kind == NodeKind.BindingDeclaration;
+    bool update := n.kind == NodeKind.Update;
+    if ((!update && n.childCount != 2) || (update && n.childCount != 1)) {
+        f.fail(id, "Expected a single local binding or assignment");
+        return;
+    }
+    NodeId target := f.unit.child(id, 0);
+    if (!update && f.unit.node(target).kind == NodeKind.Discard) {
+        expression(f, f.unit.child(id, 1));
+        return;
+    }
+    if (bind) {
+        NodeId source := f.unit.child(id, 1);
+        def value := expression(f, source);
+        if (!f.active()) return;
+        LocalReference? local := f.owner.program.local(f.context, target);
+        if (local == null) f.fail(target, "Expected a local binding");
+        else f.bind(target, local.type, f.convert(source, value, local.type), n.value == ":=");
+        return;
+    }
+    LocalReference? local := f.owner.program.local(f.context, target);
+    def dest := destination(f, target, n.value != "=");
+    ValueRef slot = dest.address;
+    if (!f.active()) return;
+    def type := if (local == null) f.typeOf(target) else local.type;
+    ValueRef value = {0, 0};
+    if (update) {
+        def op := if (n.value == "++") "+" else "-";
+        value = operation(f, id, op, type, f.module.load(slot), unitValue(f, id, type), type);
+    } else {
+        // A compound assignment observes the old value before evaluating its right operand.
+        if (n.value != "=") value = f.module.load(slot);
+        NodeId source := f.unit.child(id, 1);
+        ValueRef right = expression(f, source);
+        if (n.value != "<<=" && n.value != ">>=") right = f.convert(source, right, type);
+        if (n.value == "=") value = right;
+        else value = operation(f, id, n.value.removeSuffix("="), type, value, right, f.typeOf(source));
+    }
+    if (!f.active()) return;
+    if (!update) slot = refresh(f, target, dest);
+    if (type.growable()) assignArray(f, target, slot, type, value);
+    else f.module.store(value, slot);
+}
+
+// Return whether the current insertion point still needs a terminator.
+pub fn<bool> statement(FunctionLowering f, NodeId id) {
+    def n := f.unit.node(id);
+    if (n.kind == NodeKind.ReturnStatement) {
+        if (n.childCount == 0) f.finishVoid();
+        else f.finish(f.unit.child(id, 0));
+        return false;
+    }
+    if (n.kind == NodeKind.Block) return block(f, id);
+    usize mark := f.mark();
+    if (n.kind == NodeKind.IfStatement) conditional(f, id, false);
+    else if (n.kind == NodeKind.WhileStatement || n.kind == NodeKind.DoWhileStatement) loop(f, id);
+    else if (n.kind == NodeKind.ForStatement) {
+        if (f.typeOf(f.unit.child(id, 1)).array()) arrayLoop(f, id);
+        else rangeLoop(f, id);
+    }
+    else if (n.kind == NodeKind.BreakStatement || n.kind == NodeKind.ContinueStatement) loopJump(f, id);
+    else if (n.kind == NodeKind.BindingDeclaration || n.kind == NodeKind.Assignment || n.kind == NodeKind.Update) assign(f, id);
+    else if (n.kind == NodeKind.ExpressionStatement) expression(f, f.unit.child(id, 0));
+    else f.fail(id, "Unsupported statement in bootstrap lowering");
+    f.cleanup(mark, true);
+    return f.active();
+}
+
+pub fn<bool> block(FunctionLowering f, NodeId id) {
+    usize mark := f.mark();
+    for (def i <- 0..f.unit.node(id).childCount) {
+        if (!f.active() || !statement(f, f.unit.child(id, i))) break;
+    }
+    f.cleanup(mark);
+    return f.active();
+}

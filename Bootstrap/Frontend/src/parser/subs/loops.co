@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/ControlFlow.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeKind;
+using parser.cursor: Mark, Parser;
+using parser.subs.bindings_parser: bindingType;
+using parser.subs.expression_parser: assignment, parseExpression;
+using parser.subs.statement_parser: parseBlock, parseStatement;
+using token.token: TokenType;
+using util.unicode_identifier: sameName;
+
+fn stepper(Parser p, string counter) {
+    Mark start := p.mark();
+    if (!p.isToken(TokenType.Identifier) || !sameName(p.peek().lexeme, counter))
+        p.expected(#"the loop counter '{counter}' as the stepper target");
+    p.leaf(NodeKind.NameExpression);
+    string op := p.peekOperator();
+    if (!assignment(op) || op == ":=") p.expected("a counter assignment/update operator");
+    p.consumeOperator(op);
+    bool update := op == "++" || op == "--";
+    if (!update) parseExpression(p);
+    p.finish(start, if (update) NodeKind.Update else NodeKind.Assignment, op);
+}
+
+fn forHeader(Parser p) {
+    Mark binding := p.mark();
+    if (p.isToken(TokenType.Identifier) && p.at("<-", 1))
+        p.fail(DiagnosticCode.ExpectedToken, "A 'for' loop requires a variable declaration", p.peek().span,
+            #"Write 'def {p.peek().lexeme}' to infer the type or use an explicit type.");
+    bindingType(p);
+    string name := p.identifier("a loop binding name");
+    p.finish(binding, NodeKind.BindingTarget, name);
+    p.expect("<-");
+    Mark source := p.mark();
+    parseExpression(p, 0, false, true);
+    bool range := p.at("..") || p.at("..=");
+    if (range) {
+        string op := p.advance().lexeme;
+        parseExpression(p, 0, false, true);
+        p.finish(source, NodeKind.BinaryExpression, op);
+    }
+    if (p.take(";")) stepper(p, name);
+    else if (range && !p.at(")")) p.expected("';' before a range stepper or ')' after the range");
+}
+
+pub fn parseLoop(Parser p) {
+    Mark start := p.mark();
+    string word := p.advance().lexeme;
+    if (word != "do") {
+        p.expect("(");
+        if (word == "for") forHeader(p);
+        else parseExpression(p);
+        p.expect(")");
+    }
+    if (p.at("{")) parseBlock(p);
+    else if (p.at(";")) p.fail(DiagnosticCode.ExpectedToken, "Expected a loop body", p.peek().span,
+        "Write '{}' for an empty loop body.");
+    else if (p.eof() || p.at("}")) p.expected("a '" + word + "' loop body ('{' or a statement)");
+    else {
+        bool saved := p.whileTrailer;
+        if (word == "do") p.whileTrailer = true;
+        parseStatement(p);
+        p.whileTrailer = saved;
+    }
+    if (word == "do") {
+        if (!p.take("while")) p.expected("'while' after a 'do' body");
+        p.expect("(");
+        parseExpression(p);
+        p.expect(")");
+        p.semicolon("do-while condition");
+        p.finish(start, NodeKind.DoWhileStatement);
+    } else p.finish(start, if (word == "for") NodeKind.ForStatement else NodeKind.WhileStatement);
+}

@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+// See Backend/src/backend/lowering/control_flow.cpp
+
+using Frontend: LocalReference, LoopFlow, NodeId, NodeKind, ResolvedType;
+using lowering.array_access: arrayBuffer;
+using lowering.array_storage: word;
+using lowering.control_flow: loopBody;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.range_value: equalRanges;
+using lowered_module: BlockRef;
+using value_types: ValueRef;
+
+pub fn arrayLoop(FunctionLowering f, NodeId id) {
+    def m := f.module;
+    NodeId target := f.unit.child(id, 0);
+    NodeId source := f.unit.child(id, 1);
+    def type := f.typeOf(source);
+    LocalReference? binding := f.owner.program.local(f.context, target);
+    LoopFlow? flow := f.owner.program.loopFlow(f.context, id);
+    if (binding == null || flow == null || f.unit.node(id).childCount != 3 || type.element().array()) {
+        f.fail(id, "Expected a one-dimensional array loop without an explicit step");
+        return;
+    }
+    if (!type.growable() && type.length() == 0) {
+        expression(f, source);
+        return;
+    }
+    // Capture before the body can replace, grow or modify the source.
+    def buffer := arrayBuffer(f, source, true);
+    if (!f.active()) return;
+    def entry := m.current();
+    def body := m.block("for.body");
+    BlockRef next = {0, 0};
+    if (flow.reachesContinuation) next = m.block("for.next");
+    def end := m.block("loop.end");
+    if (type.growable()) m.branch(buffer.length, body, end);
+    else m.jump(body);
+    m.position(body);
+    def offset := m.merge(m.integer(f.owner.program.sizeBits));
+    m.incoming(offset, word(f, 0), entry);
+    ValueRef value = m.load(m.cell(buffer.storage, buffer.data, offset));
+    if (binding.type.name == "bool" && type.element().integer()) value = m.boolean(value);
+    else if (binding.type.name != type.element().name) {
+        f.fail(target, "Unsupported array element conversion");
+        return;
+    }
+    f.bind(target, binding.type, value);
+    loopBody(f, f.unit.child(id, 2), next, end);
+    if (!f.valid()) return;
+    if (flow.reachesContinuation) {
+        m.position(next);
+        def step := m.binary("+", offset, word(f, 1), false);
+        m.incoming(offset, step, next);
+        m.branch(m.compare("<", step, buffer.length, false), body, end);
+    }
+    m.position(end);
+}
+
+fn<ValueRef> equalCells(FunctionLowering f, ResolvedType type, ValueRef x, ValueRef y) {
+    def m := f.module;
+    if (type.range()) return equalRanges(f, x, y, type.endpoint());
+    if (type.name == "bool") {
+        def zero := m.constant(m.integer(8), 0);
+        def a := m.compare("!=", x, zero, false);
+        def b := m.compare("!=", y, zero, false);
+        return m.compare("==", a, b, false);
+    }
+    return m.compare("==", x, y, !type.unsignedInteger());
+}
+
+fn<ValueRef> equalBuffers(FunctionLowering f, NodeId a, NodeId b) {
+    def m := f.module;
+    def left := f.typeOf(a);
+    def right := f.typeOf(b);
+    if (left.element().name != right.element().name || left.element().array()) {
+        f.fail(a, "Expected arrays of comparable scalar or range elements");
+        return {0, 0};
+    }
+    bool dynamic := left.growable() || right.growable();
+    bool mismatch := !dynamic && left.length() != right.length();
+    bool cells := !mismatch && left.length() != 0 && right.length() != 0;
+    def x := arrayBuffer(f, a, f.unit.node(b).kind != NodeKind.NameExpression, cells);
+    if (!f.active()) return {0, 0};
+    def y := arrayBuffer(f, b, false, cells);
+    if (!f.active()) return {0, 0};
+    if (mismatch) return m.constant(m.integer(1), 0);
+    def sameLength := m.compare("==", x.length, y.length, false);
+    if (!cells) return sameLength;
+    def entry := m.current();
+    def body := m.block("array.equal.element");
+    def end := m.block("array.equal.end");
+    if (dynamic) {
+        def nonempty := m.compare("!=", x.length, word(f, 0), false);
+        m.branch(m.binary("&", sameLength, nonempty, false), body, end);
+    } else m.jump(body);
+    m.position(body);
+    def index := m.merge(m.integer(f.owner.program.sizeBits));
+    def storage := if (left.growable()) x.storage else y.storage;
+    def first := m.cell(storage, x.data, index);
+    def second := m.cell(storage, y.data, index);
+    def same := equalCells(f, left.element(), m.load(first), m.load(second));
+    def step := m.binary("+", index, word(f, 1), false);
+    def more := m.compare("!=", step, x.length, false);
+    def back := m.current();
+    m.incoming(index, word(f, 0), entry);
+    m.incoming(index, step, back);
+    m.branch(m.binary("&", same, more, false), body, end);
+    m.position(end);
+    return if (dynamic) m.phi(sameLength, entry, same, back) else same;
+}
+
+pub fn<ValueRef> arrayComparison(FunctionLowering f, NodeId a, NodeId b, bool negate) {
+    def test := equalBuffers(f, a, b);
+    if (!f.active()) return {0, 0};
+    def m := f.module;
+    return m.integerCast(if (negate) m.unary("~", test) else test, m.integer(8), false);
+}

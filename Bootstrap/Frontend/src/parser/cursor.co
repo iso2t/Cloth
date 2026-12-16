@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Diagnostics: DiagnosticCode, report;
+using ast.source_unit: Node, NodeKind, SourceUnit;
+using token.token: Operator, Token, TokenSpan, TokenType;
+
+pub typedef<struct> Mark { pub usize token, pub usize base; }
+
+pub fn<string> found(Token t) = if (t.type == TokenType.EndOfFile) "end of file" else #"'{t.lexeme}'";
+
+pub final typedef<class> Parser(pub SourceUnit unit) {
+    def<usize> index = 0;
+    pub def<bool> failed = false;
+    pub def<bool> inState = false;
+    pub def<bool> whileTrailer = false;
+    pub def<bool> tentative = false;
+    pub def<bool> bindingReturn = false;
+    pub def<usize> optionBoundary = usize::max;
+    pub def<bool> allowAutoWidth = false;
+    pub def<usize> argumentDepth = 0;
+
+    // After the first diagnostic, give all callers the EOF sentinel as they unwind.
+    pub mt<Token> peek(usize offset ?: 0) {
+        if (failed) return unit.end();
+        if (index + offset == optionBoundary) return {"\n", TokenType.NewLine, Operator.OError, unit.token(optionBoundary).span};
+        return unit.token(index + offset);
+    }
+    pub mt<Token> previous() = if (index == 0) peek() else unit.token(index - 1);
+    pub mt<bool> eof() = peek().type == TokenType.EndOfFile;
+    pub mt<bool> isToken(TokenType kind, usize offset ?: 0) = peek(offset).type == kind;
+    pub mt<bool> at(string spelling, usize offset ?: 0) {
+        Token t := peek(offset);
+        return (t.type == TokenType.Operator || t.type == TokenType.Keyword || t.type == TokenType.Identifier)
+            && t.lexeme == spelling;
+    }
+
+    pub mt<Token> advance() {
+        Token t := peek();
+        if (t.type != TokenType.EndOfFile) index++;
+        return t;
+    }
+
+    pub mt<bool> take(string spelling) {
+        if (!at(spelling)) return false;
+        advance();
+        return true;
+    }
+
+    // Only join closing angles in operator context. Whitespace breaks a shift.
+    pub mt<string> peekOperator() {
+        if (at(">") && (at(">", 1) || at(">=", 1)) && peek().touches(peek(1)))
+            return ">" + peek(1).lexeme;
+        return peek().lexeme;
+    }
+
+    pub mt consumeOperator(string op) {
+        if (op == ">>" || op == ">>=") advance();
+        advance();
+    }
+
+    pub mt fail(DiagnosticCode code, string message, TokenSpan where, string help ?: "",
+                TokenSpan? related ?: null, string label ?: "") {
+        if (failed) return;
+        failed = true;
+        if (tentative) return;
+        usize first := if (related == null) 0 else related.start.offset;
+        usize last := if (related == null) 0 else related.end.offset;
+        report(code.code, message, where.source.path, where.source.contents, where.start.offset, where.end.offset,
+               help, first, last, label);
+    }
+
+    pub mt expected(string description) {
+        fail(DiagnosticCode.ExpectedToken, #"Expected {description}, found {found(peek())}", peek().span);
+    }
+
+    pub mt expect(string spelling) {
+        if (!take(spelling)) expected("'" + spelling + "'");
+    }
+
+    pub mt<string> require(TokenType kind, string description) {
+        if (!isToken(kind)) expected(description);
+        return advance().lexeme;
+    }
+
+    pub mt<string> identifier(string description) = require(TokenType.Identifier, description);
+
+    pub mt semicolon(string after, bool allowBody ?: false) {
+        if (take(";")) return;
+        TokenSpan where = previous().span;
+        where.start = where.end;
+        string what := if (allowBody) "'{' or ';'" else "';'";
+        fail(DiagnosticCode.ExpectedSemicolon, #"Expected {what} after {after}", where);
+    }
+
+    pub mt<Mark> mark() = {index, unit.height()};
+    pub mt<Node> last() = unit.last();
+
+    pub mt rewind(Mark start) {
+        unit.rewind(start.base);
+        index = start.token;
+        failed = false;
+    }
+
+    pub mt<string> spelling(Mark start) {
+        string result = "";
+        for (def i <- start.token..index) {
+            Token t := unit.token(i);
+            if (i > start.token && t.type != TokenType.Operator && unit.token(i - 1).type != TokenType.Operator)
+                result += " ";
+            result += t.lexeme;
+        }
+        return result;
+    }
+
+    pub mt finish(Mark start, NodeKind kind, string value ?: "", usize firstByte ?: 0) {
+        if (!failed) unit.reduce(kind, value, start.token, index, start.base, firstByte);
+    }
+
+    pub mt finishBody(Mark start, NodeKind kind, string value) {
+        if (failed) return;
+        usize past := if (previous().lexeme == ";") index - 1 else index;
+        unit.reduce(kind, value, start.token, past, start.base);
+    }
+
+    pub mt leaf(NodeKind kind) {
+        Mark start := mark();
+        string value := advance().lexeme;
+        finish(start, kind, value);
+    }
+
+    pub mt interopTag() {
+        expect("interop");
+        expect("<");
+        expect("C");
+        expect(">");
+    }
+}

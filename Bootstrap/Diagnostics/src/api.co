@@ -16,13 +16,151 @@ interop<C> {
 // Keep these identifiers in sync with Diagnostics/include/cde/diagnostic_code.hpp.
 pub typedef<enum> DiagnosticCode(pub string code) {
     pub {
-        UnknownOption("C0001"), MissingOptionValue("C0002"), TooManyArguments("C0004"),
-        SourceRead("C0010"), InvalidPath("C0012"), InvalidCompilationRequest("C0017"),
-        UnexpectedCharacter("C1000"), UnterminatedComment("C1001"), InvalidSeparator("C1002"),
-        UnterminatedString("C1003"), UnterminatedRawString("C1004"), InvalidEscape("C1005"),
-        MultilineString("C1006"), InvalidUnicode("C1007"), UnterminatedCharacter("C1008"),
-        EmptyCharacter("C1009"), InvalidCharacterLength("C1010"), UnterminatedInterpolation("C1011"),
-        UnmatchedInterpolationBrace("C1012"), InvalidNumericLiteral("C1013"), UnterminatedCBlock("C1014");
+        UnknownOption("C0001"),
+        MissingOptionValue("C0002"),
+        InvalidOptionValue("C0003"),
+        TooManyArguments("C0004"),
+        SourceRead("C0010"),
+        InvalidPath("C0012"),
+        OutputOverwritesSource("C0014"),
+        InvalidCompilationRequest("C0017"),
+        UnexpectedCharacter("C1000"),
+        UnterminatedComment("C1001"),
+        InvalidSeparator("C1002"),
+        UnterminatedString("C1003"),
+        UnterminatedRawString("C1004"),
+        InvalidEscape("C1005"),
+        MultilineString("C1006"),
+        InvalidUnicode("C1007"),
+        UnterminatedCharacter("C1008"),
+        EmptyCharacter("C1009"),
+        InvalidCharacterLength("C1010"),
+        UnterminatedInterpolation("C1011"),
+        UnmatchedInterpolationBrace("C1012"),
+        InvalidNumericLiteral("C1013"),
+        UnterminatedCBlock("C1014"),
+        ExpectedToken("C2000"),
+        InvalidReassignment("C2002"),
+        UnsupportedOperator("C2003"),
+        InvalidInteger("C2004"),
+        InvalidFloat("C2005"),
+        ExpectedExpression("C2006"),
+        FunctionInType("C2007"),
+        MethodOutsideType("C2008"),
+        ImportOutsideHeader("C2009"),
+        DuplicateImportSelection("C2010"),
+        UnsupportedGenericSyntax("C2011"),
+        GenericArgumentNesting("C2012"),
+        ExpectedSemicolon("C2013"),
+        DuplicateBinding("C3001"),
+        ImmutableBinding("C3002"),
+        TypeMismatch("C3003"),
+        IntegerRange("C3004"),
+        InvalidCast("C3005"),
+        UnaryOperand("C3006"),
+        BinaryOperands("C3007"),
+        MixedIntegers("C3008"),
+        IncomparableTypes("C3009"),
+        InvalidUnsigned("C3010"),
+        UnsupportedWidth("C3011"),
+        UnsupportedType("C3012"),
+        MissingElse("C3013"),
+        NonBooleanCondition("C3014"),
+        MissingBranchValue("C3015"),
+        BranchTypeMismatch("C3016"),
+        StringConcatenation("C3017"),
+        NegativeExponent("C3018"),
+        DuplicateFunction("C3019"),
+        UnknownName("C3020"),
+        NotCallable("C3021"),
+        ExpectedBinding("C3022"),
+        CallArity("C3023"),
+        NoMatchingCall("C3024"),
+        AmbiguousCall("C3025"),
+        VoidValue("C3026"),
+        FunctionValue("C3027"),
+        VoidType("C3029"),
+        ReturnValueRequired("C3030"),
+        ValueInVoid("C3031"),
+        ReturnType("C3032"),
+        MissingReturn("C3033"),
+        MissingMain("C3034"),
+        DuplicateMain("C3035"),
+        InvalidMainParameters("C3036"),
+        InvalidMainReturn("C3037"),
+        InvalidArray("C3038"),
+        InvalidIndex("C3039"),
+        BlockReturnTypeRequired("C3041"),
+        UnknownProvider("C3043"),
+        ReadOnlyProvider("C3045"),
+        TypeReceiverValue("C3046"),
+        InvalidBuiltinArgument("C3049"),
+        IntegerZeroDivisor("C3050"),
+        IntegerDivisionOverflow("C3051"),
+        ResultArity("C3054"),
+        MultipleResultsInScalar("C3055"),
+        ReceptionArity("C3057"),
+        ReceptionAnnotations("C3058"),
+        ExplicitNullableType("C3061"),
+        NullablePayloadAccess("C3062"),
+        InvalidElvis("C3063"),
+        InvalidArgumentBinding("C3065"),
+        InvalidParameterDefault("C3066"),
+        UnsupportedForLoop("C3067"),
+        InvalidForLoop("C3068"),
+        InvalidLoopJump("C3069"),
+        InvalidRangeMembership("C3070"),
+        UnknownMember("C3071"),
+        InvalidStructField("C3079"),
+        RecursiveStruct("C3080"),
+        InvalidStructLiteral("C3081"),
+        InvalidFieldTarget("C3082"),
+        DuplicateMethod("C3083"),
+        ReceiverOutsideMethod("C3084"),
+        InvalidClassMember("C3088"),
+        PrivateClassMember("C3089"),
+        InvalidClassLifecycle("C3090"),
+        PartialClassInstance("C3091"),
+        DeletedClassAccess("C3092"),
+        InvalidOperatorDeclaration("C3093"),
+        InvalidEnumMember("C3095"),
+        ImportedSourceNotFound("C3098"),
+        AmbiguousImportSource("C3099"),
+        ImportNameNotFound("C3102"),
+        ImportPrivateName("C3103"),
+        ImportNameConflict("C3104"),
+        InvalidArrayMutation("C3107"),
+        InvalidGenericParameter("C3108"),
+        GenericArity("C3109"),
+        RawGenericType("C3110"),
+        InvalidGenericArgument("C3111"),
+        InvalidInterfaceHeader("C3118"),
+        InterfaceInheritanceCycle("C3119"),
+        IncompatibleInterfaceRequirement("C3121"),
+        MissingInterfaceImplementation("C3122"),
+        ConflictingInterfaceDefaults("C3124"),
+        InvalidGuardedReceiver("C3125"),
+        InvalidStateDeclaration("C3126"),
+        InvalidStateTarget("C3128"),
+        InvalidStatePayload("C3129"),
+        InvalidStateDispatch("C3130"),
+        InvalidVirtualMethod("C3133"),
+        UnsatisfiedGenericBound("C3135"),
+        GenericInferenceFailed("C3137"),
+        InvalidRangeValue("C3139"),
+        DuplicateDeclaration("C3140"),
+        UnknownBindingOption("C3141"),
+        DuplicateBindingOption("C3142"),
+        ShiftCountOutOfRange("C3149"),
+        InvalidConstant("C3150"),
+        ConstantCycle("C3151"),
+        LlvmTarget("C4020"),
+        LlvmEmission("C4021"),
+        LlvmInitialization("C4022"),
+        UnsupportedFunctionAbi("C4030"),
+        UnsupportedLowering("C4040"),
+        InvalidIr("C9001"),
+        AbiLayout("C9002");
     }
 }
 
@@ -31,35 +169,47 @@ pub fn error(string code, string message) = std::eprintln(#"[{code}] Error: {mes
 // The packaged runtime already contains the CDE renderer and Musubi.
 fn<bool> render(final unsigned int<8>[] code, final unsigned int<8>[] message,
                 final unsigned int<8>[] path, final unsigned int<8>[] text,
-                usize start, usize end) = interop<C> {
+                usize start, usize end, final unsigned int<8>[] help,
+                usize otherStart, usize otherEnd, final unsigned int<8>[] related,
+                final unsigned int<8>[] primary) = interop<C> {
     const CdeSource source = {
         .name = mu_lslice((const char *)path.data, path.size),
         .text = mu_lslice((const char *)text.data, text.size)
     };
-    const CdeLabel label = { .start = start, .end = end, .text = mu_literal("here") };
+    const CdeLabel labels[] = {
+        { .start = start, .end = end, .text = mu_lslice((const char *)primary.data, primary.size) },
+        { .start = otherStart, .end = otherEnd, .text = mu_lslice((const char *)related.data, related.size) }
+    };
     const CdeReport report = {
         .level = MU_ERROR, .levelName = mu_literal("Error"),
         .code = mu_lslice((const char *)code.data, code.size),
         .message = mu_lslice((const char *)message.data, message.size),
-        .sources = &source, .sourceCount = 1, .labels = &label, .labelCount = 1
+        .help = mu_lslice((const char *)help.data, help.size),
+        .sources = &source, .sourceCount = 1, .labels = labels, .labelCount = related.size ? 2 : 1
     };
     return cdeRenderReport(&report, true, writeReport, stderr);
 };
 
 pub fn report(string code, string message, string path, final unsigned int<8>[] source,
-              usize start, usize end) {
+              usize start, usize end, string help ?: "",
+              usize otherStart ?: 0, usize otherEnd ?: 0, string label ?: "", string primary ?: "here") {
     // Normalize the display copy only. Both bytes of CRLF map to one display newline.
     unsigned int<8>[] text = [];
     text.reserve(source::size);
     usize first = start;
     usize last = end;
+    usize otherFirst = otherStart;
+    usize otherLast = otherEnd;
     for (def i <- 0..source::size) {
         if (source[i] == 13 && i + 1 < source::size && source[i + 1] == 10) {
             if (i < start) first--;
             if (i < end) last--;
+            if (i < otherStart) otherFirst--;
+            if (i < otherEnd) otherLast--;
         } else if (source[i] == 13) text.append(10);
         else text.append(source[i]);
     }
-    if (!render(std::encodeUtf8(code), std::encodeUtf8(message), std::encodeUtf8(path), text, first, last))
+    if (!render(std::encodeUtf8(code), std::encodeUtf8(message), std::encodeUtf8(path), text, first, last,
+                std::encodeUtf8(help), otherFirst, otherLast, std::encodeUtf8(label), std::encodeUtf8(primary)))
         error(code, message);
 }

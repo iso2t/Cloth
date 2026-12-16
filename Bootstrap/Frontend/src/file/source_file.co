@@ -14,6 +14,27 @@ interop<C> {
     #ifdef _WIN32
     #include <windows.h>
     #include <stdlib.h>
+    static wchar_t *widePath(const char *path) {
+        int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+        if (!count) return NULL;
+        wchar_t *wide = calloc(count, sizeof(*wide));
+        if (wide && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, count)) {
+            free(wide);
+            return NULL;
+        }
+        return wide;
+    }
+    static bool fileIdentity(const char *path, BY_HANDLE_FILE_INFORMATION *identity) {
+        wchar_t *wide = widePath(path);
+        if (!wide) return false;
+        HANDLE file = CreateFileW(wide, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  NULL, OPEN_EXISTING, 0, NULL);
+        free(wide);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        bool ok = GetFileInformationByHandle(file, identity);
+        CloseHandle(file);
+        return ok;
+    }
     #endif
 }
 
@@ -43,16 +64,32 @@ fn<bool> windowsPaths() = interop<C> {
     #endif
 };
 
+pub fn<bool> sourceExists(string path) = regularFile(std::encodeUtf8(path + "\0"));
+
+// Different spellings, symbolic links and hard links can name the same input.
+pub fn<bool> sameFile(string a, string b) = a == b ||
+    sameIdentity(std::encodeUtf8(a + "\0"), std::encodeUtf8(b + "\0"));
+
+fn<bool> sameIdentity(final unsigned int<8>[] a, final unsigned int<8>[] b) = interop<C> {
+    #ifdef _WIN32
+    BY_HANDLE_FILE_INFORMATION x, y;
+    return fileIdentity((const char *)a.data, &x) && fileIdentity((const char *)b.data, &y) &&
+           x.dwVolumeSerialNumber == y.dwVolumeSerialNumber &&
+           x.nFileIndexHigh == y.nFileIndexHigh && x.nFileIndexLow == y.nFileIndexLow;
+    #else
+    struct stat x, y;
+    return !stat((const char *)a.data, &x) && !stat((const char *)b.data, &y) &&
+           x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+    #endif
+};
+
 // Check before opening so that a named pipe cannot block the driver.
 fn<bool> regularFile(final unsigned int<8>[] path) = interop<C> {
     #ifdef _WIN32
-    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path.data, -1, NULL, 0);
-    if (!count) return false;
-    wchar_t *wide = calloc(count, sizeof(*wide));
+    wchar_t *wide = widePath((const char *)path.data);
     if (!wide) return false;
     struct _stat64 info;
-    bool regular = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path.data, -1, wide, count)
-                   && !_wstat64(wide, &info) && (info.st_mode & _S_IFMT) == _S_IFREG;
+    bool regular = !_wstat64(wide, &info) && (info.st_mode & _S_IFMT) == _S_IFREG;
     free(wide);
     return regular;
     #else
@@ -95,7 +132,7 @@ pub fn<SourceFile?> readSource(string path) {
         std::eprintln(#"Unsupported extension for source file '{path}' (expected .co or .clib)");
         return null;
     }
-    if (!regularFile(std::encodeUtf8(path + "\0"))) {
+    if (!sourceExists(path)) {
         error(DiagnosticCode.SourceRead.code, #"Could not open source file '{path}': expected a regular file");
         return null;
     }

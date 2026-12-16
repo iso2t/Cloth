@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked_program: CheckedProgram, matchingResults, sameSignature;
+using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
+
+fn<usize> implementation(CheckedProgram program, usize type, usize requirement, usize depth ?: 0) {
+    SymbolTable table := program.table;
+    if (depth > table.size()) return 0;
+    for (def candidate <- table.find(type, table.get(requirement).name)) {
+        if (table.get(candidate).kind == SymbolKind.Method && sameSignature(program.signature(candidate), program.signature(requirement)))
+            return candidate;
+    }
+    for (def parent <- program.signature(type).parents) {
+        if (table.syntax(parent).kind != NodeKind.ClassDeclaration) continue;
+        usize inherited := implementation(program, parent, requirement, depth + 1);
+        if (inherited != 0) return inherited;
+    }
+    return 0;
+}
+
+fn checkContract(CheckedProgram program, usize type, usize contract, usize[] ancestors) {
+    SymbolTable table := program.table;
+    // Applied generic interfaces need their specialized signatures first.
+    if (program.signature(contract).generics::size != 0) return;
+    usize entry = table.head(contract);
+    while (entry != 0 && !table.failed) {
+        usize required := table.entry(entry).target;
+        entry = table.entry(entry).next;
+        Symbol method := table.get(required);
+        if (method.kind != SymbolKind.Method) continue;
+        usize actual := implementation(program, type, required);
+        if (actual == 0) {
+            if (table.unit(required).first(method.declaration, NodeKind.ExpressionBody) != null) {
+                for (def other <- ancestors) {
+                    if (table.syntax(other).kind != NodeKind.InterfaceDeclaration || program.inherits(contract, other)
+                        || program.inherits(other, contract)) continue;
+                    for (def previous <- table.find(other, method.name)) {
+                        if (table.get(previous).kind != SymbolKind.Method
+                            || table.unit(previous).first(table.get(previous).declaration, NodeKind.ExpressionBody) == null
+                            || !sameSignature(program.signature(previous), program.signature(required))) continue;
+                        table.fail(DiagnosticCode.ConflictingInterfaceDefaults, #"Conflicting interface defaults for '{method.name}'",
+                                   table.get(type).span, "", method.span, "first declaration");
+                    }
+                }
+                continue;
+            }
+            table.fail(DiagnosticCode.MissingInterfaceImplementation, #"Missing implementation of '{method.name}'",
+                       table.get(type).span, "", method.span);
+        } else if (!table.get(actual).visible || !matchingResults(program.signature(actual), program.signature(required))) {
+            table.fail(DiagnosticCode.IncompatibleInterfaceRequirement,
+                       "Interface implementation requires pub and matching ordered result types",
+                       table.get(actual).span, "", method.span);
+        }
+    }
+}
+
+// Visit each ancestor once per concrete type, even for diamond inheritance.
+pub fn checkParents(CheckedProgram program, usize type) {
+    SymbolTable table := program.table;
+    bool contract := table.syntax(type).kind == NodeKind.InterfaceDeclaration;
+    usize[] pending = [type];
+    usize[] seen = [];
+    while (pending::size > 0 && !table.failed) {
+        usize current := pending.removeAt(pending::size - 1);
+        bool visited = false;
+        for (def old <- seen) if (old == current) visited = true;
+        if (visited) continue;
+        seen.append(current);
+        if (!contract && table.syntax(current).kind == NodeKind.InterfaceDeclaration)
+            checkContract(program, type, current, seen);
+        for (def parent <- program.signature(current).parents) {
+            NodeKind kind := table.syntax(parent).kind;
+            if (kind != NodeKind.InterfaceDeclaration && (table.syntax(current).kind == NodeKind.InterfaceDeclaration
+                || kind != NodeKind.ClassDeclaration)) {
+                table.fail(DiagnosticCode.InvalidInterfaceHeader, "Invalid parent type", table.get(current).span,
+                           "", table.get(parent).span);
+                return;
+            }
+            if (contract && parent == type) {
+                Symbol s := table.get(type);
+                NodeId? clause := table.unit(current).first(table.get(current).declaration, NodeKind.ParentType);
+                if (clause != null) table.fail(DiagnosticCode.InterfaceInheritanceCycle,
+                    #"Interface inheritance cycle involving '{s.name}'", table.unit(current).node(clause).span,
+                    "parent closes this cycle", s.span, "interface declared here");
+                return;
+            }
+            pending.append(parent);
+        }
+    }
+}

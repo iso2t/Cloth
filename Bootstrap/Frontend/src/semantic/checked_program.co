@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId;
+using Diagnostics: DiagnosticCode;
+using semantic.bodies: checkBodies;
+using semantic.imports: loadImports, releaseImports;
+using semantic.signatures: resolveSignatures;
+using semantic.symbol_table: SymbolKind, SymbolTable;
+using semantic.types: ResolvedType, plain;
+
+pub typedef<struct> Parameter {
+    pub string name, pub ResolvedType type, pub NodeId node,
+    pub bool immutable, pub bool optional, pub bool variadic;
+}
+
+pub typedef<struct> DeclarationInfo {
+    pub ResolvedType value, pub Parameter[] parameters, pub ResolvedType[] results,
+    pub string[] generics, pub usize[] parents;
+}
+
+fn<string> parameterKey(DeclarationInfo info, string name) {
+    for (def i <- 0..info.generics::size) {
+        if (name == info.generics[i]) return #"{i}";
+    }
+    return name;
+}
+
+pub fn<bool> sameSignature(DeclarationInfo a, DeclarationInfo b) {
+    if (a.parameters::size != b.parameters::size || a.generics::size != b.generics::size) return false;
+    for (def i <- 0..a.parameters::size) {
+        Parameter x := a.parameters[i];
+        Parameter y := b.parameters[i];
+        if (x.variadic != y.variadic || parameterKey(a, x.type.name) != parameterKey(b, y.type.name)) return false;
+        if (x.type.symbol != y.type.symbol) return false;
+    }
+    return true;
+}
+
+pub fn<bool> matchingResults(DeclarationInfo a, DeclarationInfo b) {
+    if (a.results::size != b.results::size) return false;
+    for (def i <- 0..a.results::size) {
+        if (parameterKey(a, a.results[i].name) != parameterKey(b, b.results[i].name)
+            || a.results[i].symbol != b.results[i].symbol) return false;
+    }
+    return true;
+}
+
+pub typedef<struct> ExpressionInfo {
+    pub ResolvedType[] results, pub usize target, pub bool receiver, pub bool fallsThrough;
+
+    pub mt<ResolvedType> first() = if (results::size == 0) plain("void") else results[0];
+}
+
+pub fn<ExpressionInfo> value(ResolvedType type, usize target ?: 0, bool receiver ?: false) =
+    {[type], target, receiver, true};
+
+pub fn<ExpressionInfo> empty(bool fallsThrough ?: true) = {[], 0, false, fallsThrough};
+
+pub typedef<struct> CallTarget {
+    pub usize context, pub NodeId expression, pub usize target, pub usize[] parameterForArgument;
+}
+
+pub typedef<struct> Fact {
+    pub usize context, pub NodeId expression, pub ExpressionInfo info;
+}
+
+pub typedef<struct> LoopFlow {
+    pub usize context, pub NodeId loop, pub bool fallsThrough, pub bool reachesContinuation;
+}
+
+// A local use refers to its parameter or binding even after its lexical
+// scope has been popped. Node IDs are unique within the caller's unit.
+pub typedef<struct> LocalReference {
+    pub usize context, pub NodeId use, pub NodeId declaration, pub ResolvedType type;
+}
+
+// Declaration indices match the symbol arena. A fact is keyed by its
+// enclosing declaration as node IDs are local to one source unit.
+pub final typedef<class> CheckedProgram(pub SymbolTable table) {
+    def<DeclarationInfo[]> declarations = [];
+    def<Fact[]> facts = [];
+    def<LoopFlow[]> loops = [];
+    def<LocalReference[]> locals = [];
+    pub def<CallTarget[]> calls = [];
+    pub def<usize[]> constantState = [];
+    pub def<usize> entryPoint = 0;
+    pub def<usize> sizeBits = 64;
+
+    // The entry file and its symbol table belong to the caller. The
+    // program owns imported source buffers for the lifetime of its facts.
+    pub CheckedProgram(SymbolTable symbols, string library, string[] modules, usize bits ?: 64, bool executable ?: false) : (symbols) {
+        sizeBits = bits;
+        loadImports(table, library, modules);
+        if (!table.failed) resolveSignatures(self);
+        if (!table.failed && executable) checkEntry();
+        if (!table.failed) checkBodies(self);
+    }
+
+    pub ~CheckedProgram { releaseImports(table); }
+
+    mt checkEntry() {
+        def file := table.file(0);
+        for (def id <- table.find(file.globals, "main")) {
+            def symbol := table.get(id);
+            if (symbol.kind != SymbolKind.Function || symbol.owner != file.globals) continue;
+            if (entryPoint != 0) {
+                table.fail(DiagnosticCode.DuplicateMain, "Executable program must have exactly one main function",
+                           table.get(entryPoint).span, "main declared here", symbol.span, "main declared here");
+                return;
+            }
+            entryPoint = id;
+        }
+        if (entryPoint == 0) {
+            table.fail(DiagnosticCode.MissingMain, "Executable program requires a main function", file.unit.end().span,
+                       "no main was declared in this source");
+            return;
+        }
+        def info := signature(entryPoint);
+        def where := table.get(entryPoint).span;
+        if (info.generics::size != 0) {
+            table.fail(DiagnosticCode.InvalidMainParameters, "Main cannot declare type parameters", where);
+            return;
+        }
+        if (info.parameters::size != 0 && (info.parameters::size != 1 ||
+            (info.parameters[0].type.name != "string[]" && info.parameters[0].type.name != "string[]?"))) {
+            table.fail(DiagnosticCode.InvalidMainParameters, "Main must take no parameters or one string[] or string[]? parameter",
+                       where, "invalid entry-point parameter list");
+            return;
+        }
+        if (info.results::size == 0) return;
+        string result := info.results[0].name;
+        if (info.results::size != 1 || (result != "isize" && result != "int" && !(result.startsWith("int<") && result.endsWith(">"))))
+            table.fail(DiagnosticCode.InvalidMainReturn, "Main must return void, isize, or a signed int at a supported width",
+                       where, "invalid entry-point return type");
+    }
+
+    pub mt add(DeclarationInfo declaration) {
+        declarations.append(declaration);
+        constantState.append(0);
+    }
+    pub mt inferResult(usize id, ResolvedType t) {
+        declarations[id - 1].results[0] = t;
+    }
+
+    pub mt<DeclarationInfo> signature(usize id) = declarations[id - 1];
+    pub mt record(usize context, NodeId id, ExpressionInfo info) {
+        facts.append({context, id, info});
+    }
+    pub mt recordLoop(usize context, NodeId id, bool fallsThrough, bool reachesContinuation) {
+        loops.append({context, id, fallsThrough, reachesContinuation});
+    }
+    pub mt<LoopFlow?> loopFlow(usize context, NodeId id) {
+        for (def item <- loops) {
+            if (item.context == context && item.loop.index == id.index) return item;
+        }
+        return null;
+    }
+    pub mt recordCall(usize context, NodeId id, usize target, usize[] mapping) {
+        calls.append({context, id, target, mapping});
+    }
+    pub mt<CallTarget?> callTarget(usize context, NodeId id) {
+        for (def item <- calls) {
+            if (item.context == context && item.expression.index == id.index) return item;
+        }
+        return null;
+    }
+    pub mt recordLocal(usize context, NodeId use, NodeId declaration, ResolvedType type) {
+        locals.append({context, use, declaration, type});
+    }
+    pub mt<LocalReference?> local(usize context, NodeId id) {
+        for (def item <- locals) {
+            if (item.context == context && item.use.index == id.index) return item;
+        }
+        return null;
+    }
+    pub mt<ExpressionInfo> expression(usize context, NodeId id) {
+        usize i = facts::size;
+        while (i > 0) {
+            i--;
+            if (facts[i].context == context && facts[i].expression.index == id.index) return facts[i].info;
+        }
+        return empty();
+    }
+
+    pub mt<usize> factCount() = facts::size;
+    pub mt<Fact> fact(usize index) = facts[index];
+
+    pub mt<bool> inherits(usize type, usize parent, usize depth ?: 0) {
+        if (type == 0 || parent == 0 || depth > declarations::size) return false;
+        if (type == parent) return true;
+        for (def base <- declarations[type - 1].parents) {
+            if (inherits(base, parent, depth + 1)) return true;
+        }
+        return false;
+    }
+}

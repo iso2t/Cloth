@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# Shuttle passes the staged Cloth and runtime objects as linker arguments.
+set -eu
+config=${LLVM_CONFIG:-llvm-config}
+libs=$("$config" --libs --system-libs core analysis native)
+exec "${CXX:-c++}" "$@" -L"$("$config" --libdir)" $libs

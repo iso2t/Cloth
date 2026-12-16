@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Builtins.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.bodies: checkConstant;
+using semantic.calls: call, memberType;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.expressions: expression, scalar;
+using semantic.symbol_table: Symbol, SymbolKind;
+using semantic.states: checkDispatch, stateFor, stateMethods;
+using semantic.types: ResolvedType, genericBound, genericParameter, plain, typeNamed, valueType;
+
+fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
+    Node n := b.node(id);
+    string name := n.value;
+    usize arity = 1;
+    if (name == "clear") arity = 0;
+    else if (name == "insert") arity = 2;
+    else if (name != "append" && name != "removeAt" && name != "reserve") {
+        b.table.fail(DiagnosticCode.UnknownMember, #"Unknown method '{name}' on {array.name}", b.unit.nameSpan(id));
+        return empty();
+    }
+    b.requireMutable(b.child(id, 0));
+    if (!array.growable()) {
+        b.table.fail(DiagnosticCode.InvalidArrayMutation, "Changing array storage requires a growable array", b.unit.nameSpan(id));
+        return empty();
+    }
+    if (n.childCount != arity + 1) {
+        b.table.fail(DiagnosticCode.CallArity, #"No overload of '{name}' accepts these arguments", n.span);
+        return empty();
+    }
+    for (def i <- 1..n.childCount) {
+        bool item := name == "append" || (name == "insert" && i == 2);
+        ResolvedType expected := if (item) array.element() else plain("usize");
+        ResolvedType actual := scalar(b, b.child(id, i), expected);
+        if (!b.stopped && !b.accepts(expected, actual))
+            b.table.fail(DiagnosticCode.InvalidBuiltinArgument,
+                         #"'{name}' requires {expected.name}, got {actual.name}", b.part(id, i).span);
+    }
+    if (name != "reserve" && b.part(id, 0).kind == NodeKind.NameExpression) {
+        usize slot := b.local(b.part(id, 0).value);
+        if (slot != 0) b.locals[slot - 1].length = if (name == "clear") 0 else null;
+    }
+    if (name == "removeAt") return value(array.element());
+    return empty();
+}
+
+fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t) {
+    string name := b.node(id).value;
+    bool enumeration := t.symbol != 0 && !t.array() && b.table.syntax(t.symbol).kind == NodeKind.EnumDeclaration;
+    if (name == "str" || (name == "name" && (enumeration || t.name == "typeinfo"))) return value(plain("string"));
+    if (name == "size" || (name == "ordinal" && enumeration) || name == "alignment")
+        return value(plain("usize"));
+    if (name == "type" || (t.name == "typeinfo" && name == "element")) return value(plain("typeinfo"));
+    if (t.name == "typeinfo") {
+        if (name == "extent" || name == "rank" || name == "width") return value(plain("usize"));
+        if (name.startsWith("is") || name == "hasextent") return value(plain("bool"));
+    }
+    if (name == "min" || name == "max") return value(t);
+    if (name == "values" && enumeration)
+        return value({t.name + "[]", t.symbol});
+    b.table.fail(DiagnosticCode.UnknownProvider, #"Unknown provider '{name}' on {t.name}", b.unit.nameSpan(id));
+    return empty();
+}
+
+pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint) {
+    Node n := b.node(id);
+    ExpressionInfo root := expression(b, b.child(id, 0));
+    if (b.failed()) return empty();
+    ResolvedType t = root.first();
+    bool guard := n.kind == NodeKind.SafeMemberExpression || n.kind == NodeKind.SafeMemberCallExpression;
+    if (guard) {
+        t = b.declaredType(b.child(id, 0), t);
+        if (!t.nullable()) b.table.fail(DiagnosticCode.InvalidGuardedReceiver, "Guarded access requires a nullable receiver", n.span);
+        t = t.payload();
+    }
+    bool invoke := n.kind == NodeKind.MemberCallExpression || n.kind == NodeKind.SafeMemberCallExpression
+        || n.kind == NodeKind.ScopedCallExpression;
+    if (t.nullable() && (invoke || n.kind == NodeKind.MemberExpression)) {
+        b.table.fail(DiagnosticCode.NullablePayloadAccess, "Use ?. to access a nullable receiver", b.part(id, 0).span);
+        return empty();
+    }
+    if (invoke && t.array()) return arrayMethod(b, id, t);
+    usize owner = t.symbol;
+    if (owner == 0 && !t.array()) owner = b.primitiveOwner(t);
+    if (owner == 0 && !t.array() && t.name != "") {
+        string bound := genericBound(b.table, b.context, t.name);
+        if (bound.endsWith("<_>")) owner = b.primitiveOwner(plain(bound.removeSuffix("<_>")));
+        else if (bound != "") owner = typeNamed(b.table, b.context, bound).symbol;
+    }
+    if (n.kind == NodeKind.NewExpression) {
+        if (t.symbol == 0) {
+            usize scope, NodeId? parameter = genericParameter(b.table, b.context, t.name);
+            if (parameter != null && b.table.unit(scope).first(parameter, NodeKind.ConstructorBound) != null) {
+                for (def i <- 1..n.childCount) scalar(b, b.child(id, i));
+                return value(t);
+            }
+        }
+        if (owner == 0 || b.table.syntax(owner).kind != NodeKind.ClassDeclaration) {
+            b.table.fail(DiagnosticCode.InvalidClassLifecycle, "new requires a class type", n.span);
+            return empty();
+        }
+        return call(b, id, b.table.find(owner, b.table.get(owner).name), 1, t);
+    }
+    usize[] candidates = b.members(owner, n.value);
+    if (owner != 0 && b.table.get(owner).kind == SymbolKind.File) {
+        if (n.kind == NodeKind.MemberExpression || n.kind == NodeKind.MemberCallExpression) {
+            b.unknown(b.child(id, 0));
+            return empty();
+        }
+        candidates = b.table.find(owner, n.value, true);
+        if (candidates::size == 0 && b.table.find(owner, n.value)::size != 0) {
+            b.table.fail(DiagnosticCode.ImportPrivateName, #"'{n.value}' is private", b.unit.nameSpan(id));
+            return empty();
+        }
+    }
+    if (n.kind == NodeKind.ProviderExpression && candidates::size == 0 && owner != 0 && !root.receiver) {
+        usize active := stateFor(b, owner, n.value);
+        if (active != 0) return value({n.value, active}, active, true);
+    }
+    if (invoke) {
+        if (candidates::size == 0 && n.kind == NodeKind.ScopedCallExpression)
+            candidates = stateMethods(b, owner, n.value);
+        if (owner != 0 && b.table.get(owner).kind == SymbolKind.State) {
+            usize host := b.table.get(owner).owner;
+            usize contract := b.table.member(host, n.value, SymbolKind.StateMethodContract);
+            if (contract != 0) candidates = [contract];
+        }
+        if (candidates::size == 0) {
+            b.table.fail(DiagnosticCode.UnknownMember, #"Unknown method '{n.value}' on {t.name}", b.unit.nameSpan(id));
+            return empty();
+        }
+        ExpressionInfo result := call(b, id, candidates, 1, t, hint);
+        if (n.kind == NodeKind.ScopedCallExpression) checkDispatch(b, id, result.target);
+        return result;
+    }
+    for (def target <- candidates) {
+        Symbol s := b.table.get(target);
+        if (s.kind == SymbolKind.Field || s.kind == SymbolKind.EnumCase || s.kind == SymbolKind.Constant) {
+            if (!b.access(target, id)) return empty();
+            if (b.part(id, 0).value == "self") b.initialized(target, id);
+            if (s.kind == SymbolKind.Constant) checkConstant(b.program, target, b.unit.nameSpan(id));
+            ResolvedType result := memberType(b, b.program.signature(target).value, t, owner);
+            return value(valueType(result), target);
+        }
+        if (s.kind == SymbolKind.Type || s.kind == SymbolKind.Namespace || s.kind == SymbolKind.State)
+            return value({s.name, target}, target, true);
+        if (s.kind == SymbolKind.Operator && n.kind == NodeKind.ProviderExpression)
+            return call(b, id, [target], 1, t);
+        if (s.kind == SymbolKind.Function || s.kind == SymbolKind.Method) return value({"function", target}, target);
+    }
+    if (n.kind == NodeKind.ProviderExpression) return provider(b, id, t);
+    b.table.fail(DiagnosticCode.InvalidStructField, #"Unknown member '{n.value}' on {t.name}", b.unit.nameSpan(id));
+    return empty();
+}

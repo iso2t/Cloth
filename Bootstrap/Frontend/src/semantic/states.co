@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body, Local;
+using semantic.calls: memberType;
+using semantic.checked_program: ExpressionInfo, empty;
+using semantic.expressions: scalar;
+using semantic.symbol_table: Symbol, SymbolKind;
+using semantic.types: ResolvedType, lookup;
+
+pub fn<usize> stateFor(Body b, usize owner, string name) {
+    if (owner == 0) return 0;
+    for (def candidate <- b.members(owner, name)) {
+        Symbol s := b.table.get(candidate);
+        if (s.kind == SymbolKind.State) return candidate;
+        if (s.kind == SymbolKind.StateAttachment) {
+            for (def declaration <- lookup(b.table, b.table.get(s.owner).owner, name))
+                if (b.table.get(declaration).kind == SymbolKind.State) return declaration;
+        }
+    }
+    for (def candidate <- lookup(b.table, b.context, name)) {
+        if (b.table.get(candidate).kind != SymbolKind.State) continue;
+        for (def parent <- b.program.signature(candidate).parents)
+            if (b.program.inherits(owner, parent)) return candidate;
+    }
+    return 0;
+}
+
+// A host can expose a method through an attached state without a
+// separate method contract. Consider only states visible in this file.
+pub fn<usize[]> stateMethods(Body b, usize owner, string name) {
+    if (owner == 0 || b.table.get(owner).kind != SymbolKind.Type) return [];
+    usize[] result = [];
+    usize[] scopes := [owner, b.table.file(b.declaration().file).globals];
+    for (def scope <- scopes) {
+        usize entry = b.table.head(scope);
+        while (entry != 0) {
+            usize id := b.table.entry(entry).target;
+            entry = b.table.entry(entry).next;
+            Symbol s := b.table.get(id);
+            if (s.kind != SymbolKind.State && s.kind != SymbolKind.StateAttachment) continue;
+            usize target := stateFor(b, owner, s.name);
+            if (target == 0) continue;
+            for (def method <- b.table.find(target, name)) {
+                if (b.table.get(method).kind != SymbolKind.Method || !b.table.get(method).visible) continue;
+                bool known = false;
+                for (def previous <- result) if (previous == method) known = true;
+                if (!known) result.append(method);
+            }
+        }
+    }
+    return result;
+}
+
+// Locals that refer to the same class instance share state changes.
+pub fn changeState(Body b, usize slot, usize target, bool entering) {
+    if (slot == 0 || target == 0) return;
+    usize identity := b.locals[slot - 1].identity;
+    for (def i <- 0..b.locals::size) {
+        if (b.locals[i].identity != identity) continue;
+        usize[] current = b.locals[i].active;
+        bool found = false;
+        for (def j <- 0..current::size) {
+            if (current[j] != target) continue;
+            if (!entering) current.removeAt(j);
+            found = true;
+            break;
+        }
+        if (entering && !found) current.append(target);
+        b.locals[i].active = current;
+    }
+}
+
+pub fn newInstance(Body b, usize slot, usize owner) {
+    b.locals[slot - 1].active = [];
+    b.locals[slot - 1].knownStates = true;
+    usize entry = b.table.head(owner);
+    while (entry != 0) {
+        usize id := b.table.entry(entry).target;
+        entry = b.table.entry(entry).next;
+        Symbol s := b.table.get(id);
+        if (s.kind != SymbolKind.State && s.kind != SymbolKind.StateAttachment) continue;
+        if (b.table.unit(id).modifier(s.declaration, "default")) changeState(b, slot, stateFor(b, owner, s.name), true);
+    }
+}
+
+pub fn<ExpressionInfo> transition(Body b, NodeId id, ResolvedType host, usize target, string name) {
+    Node n := b.node(id);
+    if (target == 0) {
+        b.table.fail(DiagnosticCode.InvalidStateTarget, #"Unknown state '{name}'", n.span);
+        return empty();
+    }
+    bool entering := !n.value.startsWith("<-");
+    bool supplied := n.kind == NodeKind.StateTransition && n.childCount > 1;
+    ResolvedType expected := memberType(b, b.program.signature(target).value, host, host.symbol);
+    if (entering && supplied) {
+        if (expected.name == "void") b.table.fail(DiagnosticCode.InvalidStatePayload, "This state takes no payload", n.span);
+        ResolvedType actual := scalar(b, b.child(id, 1), expected);
+        if (!b.accepts(expected, actual)) b.table.fail(DiagnosticCode.InvalidStatePayload,
+            #"State '{name}' expects payload {expected.name}, received {actual.name}", b.part(id, 1).span);
+    } else if (entering && expected.name != "void" && expected.name != "")
+        b.table.fail(DiagnosticCode.InvalidStatePayload, #"Missing state payload of type {expected.name}", n.span);
+    if (b.part(id, 0).kind == NodeKind.NameExpression) changeState(b, b.local(b.part(id, 0).value), target, entering);
+    return empty();
+}
+
+// Evaluate arguments first. An argument can change the receiver's active states.
+pub fn checkDispatch(Body b, NodeId id, usize contract) {
+    if (b.failed() || contract == 0 || b.table.get(contract).kind != SymbolKind.StateMethodContract) return;
+    Node receiver := b.part(id, 0);
+    if (receiver.kind != NodeKind.NameExpression) return;
+    usize slot := b.local(receiver.value);
+    if (slot == 0) return;
+    Local instance := b.locals[slot - 1];
+    string name := b.node(id).value;
+    usize matches = 0;
+    for (def active <- instance.active)
+        if (b.table.member(active, name, SymbolKind.Method) != 0) matches++;
+    if (matches > 1) b.table.fail(DiagnosticCode.InvalidStateDispatch,
+        #"Multiple active states implement '{name}'. Qualify the call with a state name",
+        b.unit.nameSpan(id), "", b.table.get(contract).span);
+    if (matches != 0 || !instance.knownStates) return;
+    if (instance.active::size == 0) b.table.fail(DiagnosticCode.InvalidStateDispatch,
+        #"Cannot call '{name}' on an object with no active state", b.unit.nameSpan(id), "", b.table.get(contract).span);
+    else if (instance.active::size == 1) {
+        Symbol active := b.table.get(instance.active[0]);
+        b.table.fail(DiagnosticCode.InvalidStateDispatch, #"State '{active.name}' does not implement '{name}'",
+                     b.unit.nameSpan(id), "", active.span);
+    }
+}

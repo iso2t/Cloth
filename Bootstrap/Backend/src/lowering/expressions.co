@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: CallTarget, NodeId, NodeKind, ResolvedType, SymbolKind;
+using function_abi: FunctionRef;
+using lowering.array_access: mutate, readIndex;
+using lowering.array_iteration: arrayComparison;
+using lowering.array_storage: arraySize, literal, snapshot;
+using lowering.control_flow: conditional, logical;
+using lowering.function: FunctionLowering;
+using lowering.range_value: rangeComparison, rangeField, rangeValue;
+using lowering.scalars: integerLimit, operandType, operation;
+using value_types: TypeRef, ValueRef;
+
+// Declare the callee first, evaluate in source order, then put values in
+// parameter order using the match selected by semantic analysis.
+fn<ValueRef> call(FunctionLowering f, NodeId id) {
+    CallTarget? target := f.owner.program.callTarget(f.context, id);
+    if (target == null || target.target == 0) {
+        f.fail(id, "Expected a resolved function call");
+        return {0, 0};
+    }
+    FunctionRef function := f.owner.declare(target.target);
+    if (!f.active()) return {0, 0};
+    def signature := f.owner.program.signature(target.target);
+    usize count := signature.parameters::size;
+    usize offset := if (f.owner.program.table.get(target.target).kind == SymbolKind.Method) 1 else 0;
+    if (target.parameterForArgument::size != count || f.unit.node(id).childCount != count + offset) {
+        f.fail(id, "Calls with omitted or variadic arguments are unsupported");
+        return {0, 0};
+    }
+    ValueRef[] args = [];
+    if (offset == 1) {
+        args.append(expression(f, f.unit.child(id, 0)));
+        if (!f.active()) return {0, 0};
+    }
+    for (def i <- 0..count) args.append({0, 0});
+    for (def i <- 0..count) {
+        usize slot := target.parameterForArgument[i];
+        NodeId arg = f.unit.child(id, i + offset);
+        if (f.unit.node(arg).kind == NodeKind.NamedArgument) arg = f.unit.child(arg, 0);
+        ValueRef value := expression(f, arg);
+        if (!f.active()) return {0, 0};
+        def type := signature.parameters[slot].type;
+        args[slot + offset] = snapshot(f, arg, type, f.convert(arg, value, type));
+    }
+    if (!f.active()) return {0, 0};
+    def result := f.module.invoke(function, args);
+    return if (f.typeOf(id).growable()) f.adopt(result) else result;
+}
+
+fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
+    if (op == "&&" || op == "||") return logical(f, id, op == "&&");
+    if ((op == ".." || op == "..=") && f.typeOf(id).range()) return rangeValue(f, id);
+    NodeId a := f.unit.child(id, 0);
+    NodeId b := f.unit.child(id, 1);
+    if ((op == "==" || op == "!=") && f.typeOf(a).array() && f.typeOf(b).array())
+        return arrayComparison(f, a, b, op == "!=");
+    if (f.typeOf(a).range() || f.typeOf(b).range()) return rangeComparison(f, id, if (op == "is") ":" else op);
+    if (op != "+" && op != "-" && op != "*" && op != "/" && op != "%" && op != "**"
+        && op != "&" && op != "|" && op != "^" && op != "<<" && op != ">>"
+        && op != "==" && op != "!=" && op != "<" && op != "<=" && op != ">" && op != ">=") {
+        f.fail(id, #"Cannot lower binary operator '{op}'");
+        return {0, 0};
+    }
+    bool shift := op == "<<" || op == ">>";
+    ResolvedType type := if (shift) f.typeOf(a) else operandType(f.typeOf(a), f.typeOf(b),
+                                                               f.unit.node(a).kind == NodeKind.IntegerLiteral);
+    ValueRef left := f.convert(a, expression(f, a), type);
+    if (!f.active()) return {0, 0};
+    ValueRef right = expression(f, b);
+    if (!shift) right = f.convert(b, right, type);
+    return operation(f, id, op, type, left, right, f.typeOf(b));
+}
+
+pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
+    if (!f.active()) return {0, 0};
+    def n := f.unit.node(id);
+    if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.ExpressionStatement)
+        return expression(f, f.unit.child(id, 0));
+    if (n.kind == NodeKind.ArrayLiteral) return literal(f, id);
+    if (n.kind == NodeKind.IndexExpression) return readIndex(f, id);
+    if (n.kind == NodeKind.MemberCallExpression && f.typeOf(f.unit.child(id, 0)).growable()) return mutate(f, id);
+    if (n.kind == NodeKind.ProviderExpression && n.value == "size" && f.typeOf(f.unit.child(id, 0)).array())
+        return arraySize(f, f.unit.child(id, 0));
+    if (n.kind == NodeKind.CallExpression || n.kind == NodeKind.MemberCallExpression) return call(f, id);
+    if (n.kind == NodeKind.IfExpression) return conditional(f, id, true);
+    if (n.kind == NodeKind.BinaryExpression) return binary(f, id, n.value);
+    if (n.kind == NodeKind.TypeCheck && n.value == "is" && f.typeOf(f.unit.child(id, 1)).range())
+        return rangeComparison(f, id, ":");
+    if (n.kind == NodeKind.NameExpression) return f.read(id);
+    if (n.kind == NodeKind.StructLiteral && f.typeOf(id).range()) return rangeValue(f, id);
+    if (n.kind == NodeKind.MemberExpression && f.typeOf(f.unit.child(id, 0)).range()) {
+        NodeId base := f.unit.child(id, 0);
+        usize index := rangeField(n.value);
+        if (f.unit.node(base).kind == NodeKind.IndexExpression) return readIndex(f, base, index);
+        ValueRef? slot := f.localSlot(base);
+        if (!f.active()) return {0, 0};
+        if (slot != null) return f.module.load(f.module.field(f.llvmType(base), slot, index));
+        def value := expression(f, base);
+        if (!f.active()) return {0, 0};
+        return f.module.extract(value, index);
+    }
+    if (n.kind == NodeKind.ProviderExpression && (n.value == "min" || n.value == "max") && f.typeOf(id).integer()
+        && f.owner.program.expression(f.context, f.unit.child(id, 0)).receiver)
+        return integerLimit(f, id, n.value == "max");
+    if (n.kind == NodeKind.CastExpression) {
+        NodeId operand := f.unit.child(id, 0);
+        return f.convert(operand, expression(f, operand), f.typeOf(id));
+    }
+    if (n.kind == NodeKind.FloatLiteral) {
+        def type := f.llvmType(id);
+        if (!f.valid()) return {0, 0};
+        return f.module.real(type, n.value);
+    }
+    if (n.kind == NodeKind.IntegerLiteral || n.kind == NodeKind.CharacterLiteral || n.kind == NodeKind.BooleanLiteral) {
+        TypeRef type := f.llvmType(id);
+        if (!f.valid()) return {0, 0};
+        if (n.kind == NodeKind.BooleanLiteral) return f.module.constant(type, if (n.value == "true") 1 else 0);
+        return f.module.decimal(type, n.value);
+    }
+    if (n.kind == NodeKind.UnaryExpression && (n.value == "-" || n.value == "+" || n.value == "!" || n.value == "~")) {
+        NodeId child := f.unit.child(id, 0);
+        if (n.value == "+") return expression(f, child);
+        // The checker validates a negated literal as one signed value.
+        TypeRef type := f.llvmType(id);
+        if (!f.valid()) return {0, 0};
+        def operand := f.unit.node(child);
+        ValueRef value := if (n.value == "-" && operand.kind == NodeKind.IntegerLiteral) f.module.decimal(type, operand.value)
+                          else expression(f, child);
+        if (!f.active()) return {0, 0};
+        return f.module.unary(n.value, value);
+    }
+    f.fail(id, "Unsupported expression in bootstrap lowering");
+    return {0, 0};
+}

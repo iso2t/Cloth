@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Diagnostics: DiagnosticCode, error;
+using llvm.core: takeMessage;
+
+interop<C> {
+    #include <llvm-c/Analysis.h>
+    #include <llvm-c/Core.h>
+    #include <stddef.h>
+    #include <stdint.h>
+}
+
+fn<usize> verifyModule(usize module) = interop<C> {
+    char *message = NULL;
+    if (LLVMVerifyModule((LLVMModuleRef)module, LLVMReturnStatusAction, &message))
+        return (uintptr_t)(message ? message : LLVMCreateMessage("Invalid module"));
+    LLVMDisposeMessage(message);
+    return 0;
+};
+
+pub fn<bool> verify(usize module) {
+    usize failure := verifyModule(module);
+    if (failure == 0) return true;
+    error(DiagnosticCode.InvalidIr.code, "LLVM module verification failed\n" + takeMessage(failure));
+    return false;
+}

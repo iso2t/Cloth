@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using semantic.checked_program: CheckedProgram, DeclarationInfo, Parameter, sameSignature;
+using semantic.inheritance: checkParents;
+using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
+using semantic.types: ResolvedType, plain, resolveType, sameType;
+using util.unicode_identifier: sameName;
+
+fn<Parameter> parameter(SymbolTable table, usize scope, NodeId id) {
+    SourceUnit u := table.unit(scope);
+    Node n := u.node(id);
+    NodeId? type := u.first(id, NodeKind.TypeReference);
+    ResolvedType t = plain("self");
+    if (type != null) t = resolveType(table, scope, type);
+    if (t.name == "void") table.fail(DiagnosticCode.VoidType, "A value needs a non-void type", n.span);
+    bool immutable := u.modifier(id, "final") || (n.kind == NodeKind.HeaderField && !u.modifier(id, "def"));
+    return {n.value, t, id, immutable, u.first(id, NodeKind.DefaultArgument) != null, u.modifier(id, "...")};
+}
+
+fn<DeclarationInfo> signature(SymbolTable table, usize id) {
+    Symbol s := table.get(id);
+    SourceUnit u := table.unit(id);
+    Node declaration := u.node(s.declaration);
+    DeclarationInfo info = {plain(""), [], [], [], []};
+    if (s.kind == SymbolKind.File || s.kind == SymbolKind.Namespace) return info;
+    if (s.kind == SymbolKind.Type) info.value = {s.name, id};
+    if (s.kind == SymbolKind.EnumCase) info.value = {table.get(s.owner).name, s.owner};
+    if (s.primary) {
+        usize index = table.head(s.owner);
+        while (index != 0) {
+            Symbol field := table.get(table.entry(index).target);
+            if (field.kind == SymbolKind.Field && u.node(field.declaration).kind == NodeKind.HeaderField)
+                info.parameters.append(parameter(table, id, field.declaration));
+            index = table.entry(index).next;
+        }
+        return info;
+    }
+    for (def i <- 0..declaration.childCount) {
+        NodeId child := u.child(s.declaration, i);
+        Node n := u.node(child);
+        if (n.kind == NodeKind.Parameter && !(s.kind == SymbolKind.Operator && n.value == "self")) {
+            for (Parameter other <- info.parameters) {
+                if (sameName(n.value, other.name))
+                    table.fail(DiagnosticCode.DuplicateBinding, #"Duplicate parameter '{n.value}'", u.nameSpan(child));
+            }
+            info.parameters.append(parameter(table, id, child));
+        } else if (n.kind == NodeKind.ReturnType || (n.kind == NodeKind.TypeReference && s.kind == SymbolKind.StateMethodContract)) {
+            ResolvedType result := resolveType(table, id, child);
+            if (result.name == "void" && info.results::size > 0)
+                table.fail(DiagnosticCode.VoidType, "void must be the only result", n.span);
+            info.results.append(result);
+        } else if (n.kind == NodeKind.TypeParameter) {
+            for (def name <- info.generics) {
+                if (sameName(name, n.value)) table.fail(DiagnosticCode.InvalidGenericParameter, "Duplicate type parameter", u.nameSpan(child));
+            }
+            info.generics.append(n.value);
+            for (def j <- 0..n.childCount) {
+                NodeId part := u.child(child, j);
+                Node bound := u.node(part);
+                if (bound.kind == NodeKind.DefaultType || (bound.kind == NodeKind.TypeBound
+                    && bound.value != "operator ==" && !bound.value.endsWith("<_>"))) resolveType(table, id, part);
+            }
+        } else if (n.kind == NodeKind.TypeReference && (s.kind == SymbolKind.Field || s.kind == SymbolKind.Constant
+                   || s.kind == SymbolKind.State || s.kind == SymbolKind.Operator)) {
+            info.value = resolveType(table, id, child);
+            if (info.value.name == "void" && s.kind != SymbolKind.State)
+                table.fail(DiagnosticCode.VoidType, "A value needs a non-void type", n.span);
+        } else if (n.kind == NodeKind.ParentType || n.kind == NodeKind.StateOwner) {
+            NodeId? part := u.first(child, NodeKind.TypeReference);
+            ResolvedType parent := resolveType(table, id, if (part == null) child else part);
+            if (parent.symbol != 0) info.parents.append(parent.symbol);
+        }
+        if (table.failed) return info;
+    }
+    if (s.kind == SymbolKind.Operator && info.results::size == 0) {
+        string op := s.name;
+        if (op == "->" && info.value.name != "") info.results.append(info.value);
+        else if (info.value.name == "" && (op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" ||
+                 op == ">=" || op == "!" || op == "is" || op == ":" || op == "[]?")) info.results.append(plain("bool"));
+        else if (op == "str") info.results.append(plain("string"));
+        else if (u.first(s.declaration, NodeKind.ExpressionBody) != null && op != "++" && op != "--" && op != "[]=")
+            info.results.append(plain("auto"));
+    }
+    for (def t <- info.results) {
+        if (t.name != "void") continue;
+        if (info.results::size > 1) {
+            NodeId? first := u.first(s.declaration, NodeKind.ReturnType);
+            if (first != null) table.fail(DiagnosticCode.VoidType, "void must be the only result", u.node(first).span);
+        }
+        info.results.clear();
+        break;
+    }
+    return info;
+}
+
+fn overloads(CheckedProgram program, usize id) {
+    SymbolTable table := program.table;
+    Symbol s := table.get(id);
+    DeclarationInfo info := program.signature(id);
+    if (s.kind == SymbolKind.Operator && s.name == "[]=" && info.parameters::size != 0) {
+        bool valid = false;
+        for (def op <- table.find(s.owner, "[]?")) {
+            DeclarationInfo validator := program.signature(op);
+            if (validator.parameters::size == 1 && sameType(validator.parameters[0].type, info.parameters[0].type)) valid = true;
+        }
+        if (!valid) table.fail(DiagnosticCode.InvalidOperatorDeclaration,
+            "An index setter requires a validator with the same index type in its declaring type",
+            table.syntax(id).span, "", table.get(s.owner).span);
+    }
+    for (def previous <- table.find(s.owner, s.name)) {
+        if (previous == id) return;
+        Symbol other := table.get(previous);
+        if (s.kind != other.kind || s.owner != other.owner || previous > id) continue;
+        DeclarationInfo earlier := program.signature(previous);
+        if (s.kind == SymbolKind.Operator && !sameType(info.value, earlier.value)) continue;
+        if (!sameSignature(info, earlier)) continue;
+        DiagnosticCode code := if (s.kind == SymbolKind.Function) DiagnosticCode.DuplicateFunction else DiagnosticCode.DuplicateMethod;
+        table.fail(code, #"Duplicate signature for '{s.name}'", s.span, "", other.span);
+        return;
+    }
+}
+
+fn checkStorage(CheckedProgram program, usize id, usize[] path, usize field ?: 0) {
+    SymbolTable table := program.table;
+    for (def previous <- path) {
+        if (previous == id) {
+            Symbol s := table.get(id);
+            table.fail(DiagnosticCode.RecursiveStruct, #"Recursive storage in struct '{s.name}'", table.get(field).span, "", s.span);
+            return;
+        }
+    }
+    usize[] next = path;
+    next.append(id);
+    usize index = table.head(id);
+    while (index != 0 && !table.failed) {
+        usize member := table.entry(index).target;
+        index = table.entry(index).next;
+        if (table.get(member).kind != SymbolKind.Field) continue;
+        ResolvedType t := program.signature(member).value;
+        if (t.symbol != 0 && !t.name.contains("*") && !t.name.contains("[]") && table.syntax(t.symbol).kind == NodeKind.StructDeclaration)
+            checkStorage(program, t.symbol, next, member);
+    }
+}
+
+pub fn resolveSignatures(CheckedProgram program) {
+    SymbolTable table := program.table;
+    usize id = 1;
+    while (id <= table.size() && !table.failed) {
+        program.add(signature(table, id));
+        id++;
+    }
+    id = 1;
+    while (id <= table.size() && !table.failed) {
+        Symbol s := table.get(id);
+        if (callable(s.kind)) overloads(program, id);
+        if (s.kind == SymbolKind.Type && program.signature(id).parents::size > 0) checkParents(program, id);
+        if (s.kind == SymbolKind.Type && table.syntax(id).kind == NodeKind.StructDeclaration) checkStorage(program, id, []);
+        id++;
+    }
+}

@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+// See Documentation/language/source/Visibility.rst
+
+using Diagnostics: DiagnosticCode, report;
+using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using token.token: Token, TokenSpan, TokenType;
+using util.unicode_identifier: asciiName, sameName;
+
+pub typedef<enum> SymbolKind {
+    pub {
+        File, Namespace, Type, Function, Constant, Field, Method, Operator,
+        Constructor, Destructor, EnumCase, State, StateAttachment, StateMethodContract, StateInitializer;
+    }
+}
+
+pub fn<bool> callable(SymbolKind kind) =
+    kind == SymbolKind.Function || kind == SymbolKind.Method || kind == SymbolKind.Operator
+    || kind == SymbolKind.Constructor || kind == SymbolKind.StateMethodContract;
+
+pub typedef<struct> Symbol {
+    pub SymbolKind kind, pub string name, pub TokenSpan span,
+    pub usize file, pub usize owner, pub NodeId declaration,
+    pub bool visible, pub NodeId? publicBlock, pub bool primary, pub usize ordinal;
+}
+
+pub typedef<struct> SourceScope {
+    pub SourceUnit unit, pub usize globals, pub string directory, pub bool standard;
+}
+
+// Imports add a name to a scope without copying its declaration or members.
+pub typedef<struct> Entry {
+    pub string name, pub usize target, pub bool exported, pub bool ascii, pub usize next;
+}
+
+// Symbol and entry indices are one-based. Zero denotes no owner or lookup
+// result. Each file starts a separate tree of scopes in the same arena.
+pub final typedef<class> SymbolTable {
+    def<Symbol[]> symbols = [];
+    def<SourceScope[]> files = [];
+    def<Entry[]> entries = [];
+    def<usize[]> heads = [];
+    def<usize[]> tails = [];
+    def<usize[]> ordinals = [];
+    pub def<bool> failed = false;
+
+    pub mt<usize> size() = symbols::size;
+    pub mt<usize> fileCount() = files::size;
+    pub mt<SourceScope> file(usize index) = files[index];
+    pub mt<Symbol> get(usize id) = symbols[id - 1];
+    pub mt<SourceUnit> unit(usize id) = files[get(id).file].unit;
+    pub mt<Node> syntax(usize id) = unit(id).node(get(id).declaration);
+    pub mt<usize> head(usize scope) = heads[scope - 1];
+    pub mt<Entry> entry(usize index) = entries[index - 1];
+
+    pub mt fail(DiagnosticCode code, string message, TokenSpan where, string primary ?: "",
+                TokenSpan? related ?: null, string secondary ?: "declared here", string help ?: "") {
+        if (failed) return;
+        failed = true;
+        bool local := related != null && related.source === where.source;
+        usize start := if (related == null) 0 else related.start.offset;
+        usize end := if (related == null) 0 else related.end.offset;
+        report(code.code, message, where.source.path, where.source.contents, where.start.offset, where.end.offset,
+               help, start, end, if (local) secondary else "", if (primary == "") message else primary);
+    }
+
+    pub mt<usize[]> find(usize scope, string name, bool visibleOnly ?: false) {
+        usize[] result = [];
+        if (scope == 0) return result;
+        bool ascii := asciiName(name);
+        usize i = head(scope);
+        while (i != 0) {
+            Entry e := entry(i);
+            if ((!visibleOnly || e.exported) && (e.name == name || ((!ascii || !e.ascii) && sameName(e.name, name))))
+                result.append(e.target);
+            i = e.next;
+        }
+        return result;
+    }
+
+    pub mt<usize> member(usize scope, string name, SymbolKind kind) {
+        for (def id <- find(scope, name)) if (get(id).kind == kind) return id;
+        return 0;
+    }
+
+    pub mt<usize> enclosing(usize scope, SymbolKind kind) {
+        usize id = scope;
+        while (id != 0 && get(id).kind != kind) id = get(id).owner;
+        return id;
+    }
+
+    pub mt bind(usize scope, string name, usize target, bool exported) {
+        entries.append({name, target, exported, asciiName(name), 0});
+        usize tail := tails[scope - 1];
+        if (tail == 0) heads[scope - 1] = entries::size;
+        else entries[tail - 1].next = entries::size;
+        tails[scope - 1] = entries::size;
+    }
+
+    mt<usize> appendSymbol(Symbol item) {
+        symbols.append(item);
+        heads.append(0);
+        tails.append(0);
+        ordinals.append(0);
+        if (item.owner != 0) bind(item.owner, item.name, symbols::size, item.visible);
+        return symbols::size;
+    }
+
+    pub mt<usize> collect(SourceUnit source, string directory, bool standard ?: false) {
+        usize root := appendSymbol({SymbolKind.File, source.end().span.source.name, source.end().span,
+                                    files::size, 0, source.root(), false, null, false, 0});
+        files.append({source, root, directory, standard});
+        collectItems(root, source.root(), null);
+        return root;
+    }
+
+    pub mt<usize> namespaceAt(usize owner, NodeId id, string name, TokenSpan span) =
+        declare(owner, id, SymbolKind.Namespace, name, span, null);
+
+    mt<usize> declare(usize owner, NodeId id, SymbolKind kind, string name, TokenSpan span,
+                      NodeId? group, bool primary ?: false) {
+        for (def previous <- find(owner, name)) {
+            Symbol other := get(previous);
+            if (other.kind == SymbolKind.Namespace && kind == SymbolKind.Namespace) return previous;
+            if (kind == SymbolKind.Namespace || other.kind == SymbolKind.Namespace || kind == SymbolKind.Constant
+                || other.kind == SymbolKind.Constant || (other.kind == kind && !callable(kind))) {
+                fail(DiagnosticCode.DuplicateDeclaration, #"'{name}' is declared more than once in this scope",
+                     span, "redeclared here", other.span, "first declared here");
+                return 0;
+            }
+        }
+        bool explicit := unit(owner).modifier(id, "pub");
+        bool visible := explicit || group != null || kind == SymbolKind.Namespace;
+        usize ordinal = 0;
+        if (kind == SymbolKind.EnumCase || (kind == SymbolKind.Field && syntax(owner).kind == NodeKind.ClassDeclaration)) {
+            ordinal = ordinals[owner - 1];
+            ordinals[owner - 1]++;
+        }
+        return appendSymbol({kind, name, span, get(owner).file, owner, id, visible,
+                             if (explicit) null else group, primary, ordinal});
+    }
+
+    mt collectNamespace(usize owner, NodeId id) {
+        SourceUnit u := unit(owner);
+        Node n := u.node(id);
+        usize scope = owner;
+        usize i = n.firstToken;
+        if (u.token(i).lexeme == "pub") i++;
+        i++;
+        while (!failed && u.token(i).type == TokenType.Identifier) {
+            Token part := u.token(i);
+            scope = declare(scope, id, SymbolKind.Namespace, part.lexeme, part.span, null);
+            if (u.token(i + 1).lexeme != "::") break;
+            i += 2;
+        }
+        if (!failed) collectItems(scope, id, null);
+    }
+
+    mt collectItems(usize owner, NodeId parent, NodeId? group) {
+        SourceUnit u := unit(owner);
+        for (def i <- 0..u.node(parent).childCount) {
+            if (failed) return;
+            NodeId id := u.child(parent, i);
+            Node n := u.node(id);
+            if (n.kind == NodeKind.PublicBlock) collectItems(owner, id, id);
+            else if (n.kind == NodeKind.NamespaceDeclaration) collectNamespace(owner, id);
+            else {
+                SymbolKind kind := declarationKind(n.kind);
+                if (kind == SymbolKind.File) continue;
+                string name = n.value;
+                TokenSpan where = u.nameSpan(id);
+                if (kind == SymbolKind.Destructor) {
+                    name = "~" + name;
+                    where.start = u.token(n.firstToken + (if (u.modifier(id, "pub")) 1 else 0)).span.start;
+                } else if (kind == SymbolKind.Operator && name.startsWith("::")) name = name.substring(2, name::size);
+                else if (kind == SymbolKind.StateInitializer) {
+                    name = "init";
+                    where = u.token(n.firstToken + (if (u.modifier(id, "pub")) 1 else 0)).span;
+                }
+                usize item := declare(owner, id, kind, name, where, group);
+                if (failed) return;
+                if (n.kind == NodeKind.ClassDeclaration)
+                    declare(item, id, SymbolKind.Constructor, name, where, group, true);
+                if (kind == SymbolKind.Type || kind == SymbolKind.State) collectItems(item, id, null);
+            }
+        }
+    }
+}
+
+fn<SymbolKind> declarationKind(NodeKind k) {
+    if (k == NodeKind.FunctionDeclaration) return SymbolKind.Function;
+    if (k == NodeKind.ConstantDeclaration) return SymbolKind.Constant;
+    if (k == NodeKind.ClassDeclaration || k == NodeKind.StructDeclaration || k == NodeKind.InterfaceDeclaration
+        || k == NodeKind.EnumDeclaration || k == NodeKind.IntrinsicDeclaration) return SymbolKind.Type;
+    if (k == NodeKind.FieldDeclaration || k == NodeKind.HeaderField) return SymbolKind.Field;
+    if (k == NodeKind.MethodDeclaration) return SymbolKind.Method;
+    if (k == NodeKind.OperatorDeclaration) return SymbolKind.Operator;
+    if (k == NodeKind.ConstructorDeclaration) return SymbolKind.Constructor;
+    if (k == NodeKind.DestructorDeclaration) return SymbolKind.Destructor;
+    if (k == NodeKind.EnumCase) return SymbolKind.EnumCase;
+    if (k == NodeKind.StateDeclaration) return SymbolKind.State;
+    if (k == NodeKind.StateAttachment) return SymbolKind.StateAttachment;
+    if (k == NodeKind.StatePrototype) return SymbolKind.StateMethodContract;
+    if (k == NodeKind.Initializer) return SymbolKind.StateInitializer;
+    return SymbolKind.File;
+}

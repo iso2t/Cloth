@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+// See Backend/src/backend/range_value.cpp
+
+using Frontend: NodeId, NodeKind, ResolvedType;
+using lowering.function: FunctionLowering;
+using lowering.expressions: expression;
+using value_types: ValueRef;
+
+// Stored ranges use the public byte-sized bool. Inside a loop and in
+// comparisons keep the inclusion flag as an LLVM predicate.
+pub typedef<struct> RangeValue {
+    pub ValueRef start, pub ValueRef finish, pub ValueRef inclusive;
+}
+
+fn<RangeValue> unpack(FunctionLowering f, ValueRef value, ResolvedType type) {
+    if (!f.active()) return {{0, 0}, {0, 0}, {0, 0}};
+    def m := f.module;
+    def start := m.extract(value, 0);
+    def finish := m.extract(value, 1);
+    def flag := m.extract(value, 2);
+    def inclusive := m.compare("!=", flag, m.constant(m.integer(8), 0), false);
+    // Public fields may have been modified since construction.
+    if (type.floating()) m.finiteRange(start, finish);
+    return {start, finish, inclusive};
+}
+
+pub fn<RangeValue> boundsOf(FunctionLowering f, NodeId id, ResolvedType type) {
+    def n := f.unit.node(id);
+    if (n.kind == NodeKind.GroupExpression) return boundsOf(f, f.unit.child(id, 0), type);
+    if (n.kind == NodeKind.TypeReference) return unpack(f, f.read(id), type);
+    if (n.kind != NodeKind.BinaryExpression || (n.value != ".." && n.value != "..="))
+        return unpack(f, expression(f, id), type);
+    def m := f.module;
+    NodeId a := f.unit.child(id, 0);
+    NodeId b := f.unit.child(id, 1);
+    ValueRef start = f.convert(a, expression(f, a), type);
+    if (!f.active()) return {{0, 0}, {0, 0}, {0, 0}};
+    ValueRef finish = f.convert(b, expression(f, b), type);
+    if (!f.active()) return {{0, 0}, {0, 0}, {0, 0}};
+    if (type.floating()) {
+        start = m.roundFloat(start);
+        finish = m.roundFloat(finish);
+        m.finiteRange(start, finish);
+    }
+    return {start, finish, m.constant(m.integer(1), if (n.value == "..=") 1 else 0)};
+}
+
+pub fn<ValueRef> rangeValue(FunctionLowering f, NodeId id) {
+    def type := f.typeOf(id).endpoint();
+    def storage := f.llvmType(id);
+    if (!f.active()) return {0, 0};
+    def m := f.module;
+    ValueRef result = m.initial(storage, false);
+    if (f.unit.node(id).kind == NodeKind.StructLiteral) {
+        if (f.unit.node(id).childCount != 3) {
+            f.fail(id, "Expected start, end and inclusive fields");
+            return {0, 0};
+        }
+        for (usize i <- 0..3) {
+            NodeId field := f.unit.child(id, i);
+            ResolvedType flag := {"bool", 0};
+            ResolvedType target := if (i == 2) flag else type;
+            def value := f.convert(field, expression(f, field), target);
+            if (!f.active()) return {0, 0};
+            result = m.insert(result, i, value);
+        }
+        if (type.floating()) unpack(f, result, type);
+        return result;
+    }
+    def bounds := boundsOf(f, id, type);
+    if (!f.active()) return {0, 0};
+    result = m.insert(result, 0, bounds.start);
+    result = m.insert(result, 1, bounds.finish);
+    return m.insert(result, 2, m.integerCast(bounds.inclusive, m.integer(8), false));
+}
+
+pub fn<ValueRef> withinEnd(FunctionLowering f, ValueRef value, ValueRef end, ValueRef inclusive, bool sign) {
+    def m := f.module;
+    if (m.constantValueOf(inclusive)) return m.compare(if (m.isZero(inclusive)) "<" else "<=", value, end, sign);
+    def before := m.compare("<", value, end, sign);
+    def atEnd := m.compare("==", value, end, sign);
+    return m.binary("|", before, m.binary("&", inclusive, atEnd, false), false);
+}
+
+fn<ValueRef> equal(FunctionLowering f, RangeValue a, RangeValue b, ResolvedType type) {
+    if (!f.active()) return {0, 0};
+    def m := f.module;
+    def start := m.compare("==", a.start, b.start, !type.unsignedInteger());
+    def finish := m.compare("==", a.finish, b.finish, !type.unsignedInteger());
+    def flag := m.compare("==", a.inclusive, b.inclusive, false);
+    return m.binary("&", m.binary("&", start, finish, false), flag, false);
+}
+
+pub fn<ValueRef> equalRanges(FunctionLowering f, ValueRef a, ValueRef b, ResolvedType type) =
+    equal(f, unpack(f, a, type), unpack(f, b, type), type);
+
+pub fn<ValueRef> rangeComparison(FunctionLowering f, NodeId id, string op) {
+    NodeId a := f.unit.child(id, 0);
+    NodeId b := f.unit.child(id, 1);
+    bool first := f.typeOf(a).range();
+    bool second := f.typeOf(b).range();
+    def type := if (first) f.typeOf(a).endpoint() else f.typeOf(b).endpoint();
+    if ((op != "==" && op != "!=" && op != ":") || !type.numeric()
+        || (first && second && f.typeOf(a).name != f.typeOf(b).name)) {
+        f.fail(id, "Expected comparable numeric ranges");
+        return {0, 0};
+    }
+    def m := f.module;
+    ValueRef test = {0, 0};
+    if (first && second) {
+        def left := boundsOf(f, a, type);
+        if (!f.active()) return {0, 0};
+        test = equal(f, left, boundsOf(f, b, type), type);
+    } else {
+        ValueRef member = {0, 0};
+        if (!first) member = f.convert(a, expression(f, a), type);
+        if (!f.active()) return {0, 0};
+        def range := boundsOf(f, if (first) a else b, type);
+        if (!f.active()) return {0, 0};
+        if (first) member = f.convert(b, expression(f, b), type);
+        if (!f.active()) return {0, 0};
+        bool sign := !type.unsignedInteger();
+        def lower := m.compare("<=", range.start, member, sign);
+        test = m.binary("&", lower, withinEnd(f, member, range.finish, range.inclusive, sign), false);
+    }
+    if (!f.active()) return {0, 0};
+    if (op == "!=") test = m.unary("~", test);
+    return m.integerCast(test, m.integer(8), false);
+}
+
+pub fn<usize> rangeField(string name) = if (name == "start") 0 else if (name == "end") 1 else 2;

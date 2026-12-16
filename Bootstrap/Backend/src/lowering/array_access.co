@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Arrays.rst
+// See Backend/src/backend/lowering/arrays.cpp
+
+using Frontend: NodeId, NodeKind, ResolvedType;
+using lowering.array_storage: snapshot, word;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.range_value: rangeField;
+using value_types: TypeRef, ValueRef;
+
+pub typedef<struct> Buffer { pub ValueRef data, pub ValueRef length, pub TypeRef storage; }
+
+fn<Buffer> elements(FunctionLowering f, ValueRef value, TypeRef element) {
+    def m := f.module;
+    return {m.extract(value, 0), m.extract(value, 1), m.array(element, 0)};
+}
+
+// If the following expression can replace the buffer, only borrow an
+// immutable local. Everything else must keep its value from this point.
+pub fn<Buffer> arrayBuffer(FunctionLowering f, NodeId id, bool capture, bool needCells ?: true) {
+    def m := f.module;
+    def type := f.typeOf(id);
+    ValueRef? slot := f.localSlot(id, capture && needCells);
+    if (type.growable()) {
+        ValueRef value = expression(f, id);
+        if (capture && needCells && slot == null) value = snapshot(f, id, type, value);
+        if (!f.active()) return {{0, 0}, {0, 0}, {0, 0}};
+        return elements(f, value, f.owner.valueType(f.context, id, type.element()));
+    }
+    def storage := f.llvmType(id);
+    if (!needCells) {
+        if (slot == null) expression(f, id);
+        return {{0, 0}, word(f, type.length() ?: 0), storage};
+    }
+    ValueRef address = {0, 0};
+    if (slot == null) {
+        def value := expression(f, id);
+        if (!f.active()) return {{0, 0}, {0, 0}, {0, 0}};
+        address = m.allocate(storage);
+        m.store(value, address);
+    } else address = slot;
+    return {address, word(f, type.length() ?: 0), storage};
+}
+
+// Preserve the full index before comparing. The extra bit above the
+// bound makes a negative signed index fail the unsigned comparison.
+fn<ValueRef> checkedIndex(FunctionLowering f, NodeId site, ValueRef index, ValueRef length, usize limitBits) {
+    def m := f.module;
+    def type := f.typeOf(site);
+    usize bits := f.owner.program.sizeBits;
+    usize width := type.width(bits);
+    bool sign := !type.unsignedInteger();
+    usize needed := if (sign) limitBits + 1 else limitBits;
+    def check := m.integer(if (width > needed) width else needed);
+    def value := m.integerCast(index, check, sign);
+    def bound := m.integerCast(length, check, false);
+    m.checkArray(m.compare(">=", value, bound, false));
+    return m.integerCast(value, m.integer(bits), false);
+}
+
+fn<ValueRef> fixedOffset(FunctionLowering f, NodeId site, usize count) {
+    def index := expression(f, site);
+    if (!f.active()) return {0, 0};
+    usize bits = 1;
+    usize size = count;
+    while (size > 1) {
+        bits++;
+        size >>= 1;
+    }
+    def limit := f.module.constant(f.module.integer(bits), count -> int<64>);
+    return checkedIndex(f, site, index, limit, bits);
+}
+
+pub fn<ValueRef> readIndex(FunctionLowering f, NodeId id, usize? field ?: null) {
+    def m := f.module;
+    NodeId base := f.unit.child(id, 0);
+    NodeId index := f.unit.child(id, 1);
+    def type := f.typeOf(base);
+    def element := f.llvmType(id);
+    if (!type.array() || type.element().array()) {
+        f.fail(id, "Expected a one-dimensional array");
+        return {0, 0};
+    }
+    if (!f.active()) return {0, 0};
+    def kind := f.unit.node(index).kind;
+    bool capture := kind != NodeKind.IntegerLiteral && kind != NodeKind.NameExpression;
+    ValueRef cell = {0, 0};
+    if (type.growable()) {
+        def buffer := arrayBuffer(f, base, capture);
+        def raw := expression(f, index);
+        if (!f.active()) return {0, 0};
+        def offset := checkedIndex(f, index, raw, buffer.length, f.owner.program.sizeBits);
+        cell = m.cell(element, buffer.data, offset, true);
+    } else {
+        def storage := f.llvmType(base);
+        usize count := type.length() ?: 0;
+        ValueRef? slot := f.localSlot(base, capture);
+        ValueRef value = {0, 0};
+        if (slot == null) value = expression(f, base);
+        def offset := fixedOffset(f, index, count);
+        if (!f.active()) return {0, 0};
+        if (slot == null) {
+            usize known := m.knownIndex(offset, count);
+            if (known < count) {
+                def item := m.extract(value, known);
+                return if (field == null) item else m.extract(item, field);
+            }
+            def address := m.allocate(storage);
+            m.store(value, address);
+            cell = m.cell(storage, address, offset);
+        } else cell = m.cell(storage, slot, offset);
+    }
+    if (field != null) cell = m.field(element, cell, field);
+    return m.load(cell);
+}
+
+// A growable target can be reallocated by the right operand. Save its
+// checked coordinate, then re-read the current descriptor before writing.
+pub typedef<struct> Destination {
+    pub ValueRef address, pub ValueRef owner, pub ValueRef offset;
+}
+
+pub fn<Destination> destination(FunctionLowering f, NodeId target, bool read) {
+    def m := f.module;
+    NodeId id = target;
+    bool member := f.unit.node(target).kind == NodeKind.MemberExpression;
+    if (member) id = f.unit.child(target, 0);
+    if (f.unit.node(id).kind != NodeKind.IndexExpression) return {f.address(target), {0, 0}, {0, 0}};
+    NodeId base := f.unit.child(id, 0);
+    NodeId index := f.unit.child(id, 1);
+    def type := f.typeOf(base);
+    def slot := f.address(base);
+    if (!f.active()) return {{0, 0}, {0, 0}, {0, 0}};
+    Destination result = {{0, 0}, {0, 0}, {0, 0}};
+    if (type.growable()) {
+        def raw := expression(f, index);
+        if (!f.active()) return result;
+        def element := f.llvmType(id);
+        def data := elements(f, m.load(slot), element);
+        result.owner = slot;
+        result.offset = checkedIndex(f, index, raw, data.length, f.owner.program.sizeBits);
+        if (read || member) result.address = m.cell(element, data.data, result.offset, true);
+        if (member) result.offset = raw;
+    } else {
+        def offset := fixedOffset(f, index, type.length() ?: 0);
+        if (!f.active()) return result;
+        result.address = m.cell(f.llvmType(base), slot, offset);
+    }
+    if (member && result.address.handle != 0)
+        result.address = m.field(f.llvmType(id), result.address, rangeField(f.unit.node(target).value));
+    return result;
+}
+
+pub fn<ValueRef> refresh(FunctionLowering f, NodeId target, Destination dest) {
+    if (dest.owner.handle == 0) return dest.address;
+    def m := f.module;
+    bool member := f.unit.node(target).kind == NodeKind.MemberExpression;
+    def element := f.llvmType(if (member) f.unit.child(target, 0) else target);
+    def data := elements(f, m.load(dest.owner), element);
+    ValueRef offset = dest.offset;
+    if (member) {
+        NodeId index := f.unit.child(f.unit.child(target, 0), 1);
+        offset = checkedIndex(f, index, offset, data.length, f.owner.program.sizeBits);
+    } else m.checkArray(m.compare(">=", offset, data.length, false));
+    def cell := m.cell(element, data.data, offset, true);
+    return if (member) m.field(element, cell, rangeField(f.unit.node(target).value)) else cell;
+}
+
+pub fn<ValueRef> mutate(FunctionLowering f, NodeId id) {
+    def m := f.module;
+    NodeId receiver := f.unit.child(id, 0);
+    def array := f.typeOf(receiver);
+    def slot := f.address(receiver);
+    def type := array.element();
+    def element := f.owner.valueType(f.context, id, type);
+    if (!f.active()) return {0, 0};
+    string name := f.unit.node(id).value;
+    if (name == "clear") {
+        m.arrayCall("clear", [slot]);
+        return {0, 0};
+    }
+    ValueRef[] args = [slot];
+    if (name != "append") {
+        args.append(expression(f, f.unit.child(id, 1)));
+        if (!f.active()) return {0, 0};
+    }
+    if (name == "removeAt") {
+        def removed := m.allocate(element);
+        args.append(removed);
+        m.arrayCall("remove_at", args, element);
+        return m.load(removed);
+    }
+    if (name == "append" || name == "insert") {
+        NodeId item := f.unit.child(id, f.unit.node(id).childCount - 1);
+        def value := f.convert(item, expression(f, item), type);
+        if (!f.active()) return {0, 0};
+        def cell := m.allocate(element);
+        m.store(value, cell);
+        args.append(cell);
+    }
+    m.arrayCall(name, args, element);
+    return {0, 0};
+}

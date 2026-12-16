@@ -1,0 +1,325 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/Bindings.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using semantic.checked_program: CheckedProgram, DeclarationInfo, matchingResults, sameSignature;
+using semantic.states: changeState, newInstance, stateFor;
+using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
+using semantic.types: ResolvedType, compatible, genericBound, lookup, plain;
+using token.token: TokenSpan;
+using util.unicode_identifier: sameName;
+
+pub typedef<struct> Local {
+    pub string name, pub ResolvedType type, pub TokenSpan span,
+    pub bool immutable, pub bool parameter, pub bool deleted,
+    pub usize identity, pub usize? length, pub usize? columns, pub bool knownStates, pub usize[] active,
+    pub ResolvedType receiver, pub NodeId declaration;
+}
+
+pub typedef<struct> Scope { pub usize start, pub usize size; }
+pub typedef<struct> LoopJumps { pub bool breaks, pub bool continues; }
+
+pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub SourceUnit unit, pub SymbolTable table) {
+    pub def<Local[]> locals = [];
+    pub def<ResolvedType[]> results = [];
+    pub def<usize> loops = 0;
+    pub def<LoopJumps> jumps = {false, false};
+    pub def<bool> stopped = false;
+    pub def<string[]> narrowed = [];
+    def<usize> base = 0;
+    def<usize> nextIdentity = 1;
+
+    pub mt<Node> node(NodeId id) = unit.node(id);
+    pub mt<NodeId> child(NodeId id, usize i) = unit.child(id, i);
+    pub mt<Node> part(NodeId id, usize i) = unit.childNode(id, i);
+    pub mt<bool> literalBool(NodeId id, bool expected) {
+        NodeId test = id;
+        while (node(test).kind == NodeKind.GroupExpression) test = child(test, 0);
+        return node(test).kind == NodeKind.BooleanLiteral && (node(test).value == "true") == expected;
+    }
+    pub mt<Symbol> declaration() = table.get(context);
+    pub mt<bool> failed() = table.failed;
+
+    pub mt requireMutable(NodeId id) {
+        NodeId root = id;
+        while (node(root).kind == NodeKind.GroupExpression || node(root).kind == NodeKind.IndexExpression
+               || node(root).kind == NodeKind.MemberExpression) root = child(root, 0);
+        if (node(root).kind != NodeKind.NameExpression) return;
+        usize index := local(node(root).value);
+        if (index == 0) return;
+        Local binding := locals[index - 1];
+        if (binding.immutable && (binding.type.array() || binding.type.range()))
+            table.fail(DiagnosticCode.ImmutableBinding, "Cannot modify an immutable value", node(root).span,
+                       "Cannot modify an immutable value", binding.span, "declared here");
+    }
+
+    pub mt<Scope> enter() {
+        Scope saved := {base, locals::size};
+        base = locals::size;
+        return saved;
+    }
+    pub mt leave(Scope scope) {
+        while (locals::size > scope.size) locals.removeAt(locals::size - 1);
+        base = scope.start;
+    }
+    pub mt<usize> local(string name) {
+        usize i = locals::size;
+        while (i != 0) {
+            if (sameName(locals[i - 1].name, name)) return i;
+            i--;
+        }
+        return 0;
+    }
+    pub mt bind(NodeId id, ResolvedType type, bool immutable, bool parameter ?: false) {
+        string name := node(id).value;
+        usize prior := local(name);
+        TokenSpan where := unit.nameSpan(id);
+        if (prior > base) {
+            table.fail(DiagnosticCode.DuplicateBinding, #"Binding '{name}' is already declared in this scope",
+                locals[prior - 1].span, "first declared here", where, "declared again here");
+            return;
+        }
+        locals.append({name, type, where, immutable, parameter, false, nextIdentity, null, null, false, [], plain(""), id});
+        program.recordLocal(context, id, id, type);
+        nextIdentity++;
+    }
+
+    // Presence belongs to a particular binding and access path. A dynamic
+    // index or a call cannot be assumed to denote the same slot twice.
+    mt<string> path(NodeId id) {
+        Node n := node(id);
+        if (n.kind == NodeKind.GroupExpression) return path(child(id, 0));
+        if (n.kind == NodeKind.NameExpression || n.kind == NodeKind.BindingTarget) {
+            usize slot := local(n.value);
+            if (slot != 0) return slot::str;
+            return if (n.value == "self") "self" else "self." + n.value;
+        }
+        if (n.kind != NodeKind.MemberExpression && n.kind != NodeKind.IndexExpression) return "";
+        string root := path(child(id, 0));
+        if (root == "") return "";
+        if (n.kind == NodeKind.MemberExpression) return root + "." + n.value;
+        Node index := part(id, 1);
+        if (index.kind == NodeKind.IntegerLiteral) return root + "[" + index.value + "]";
+        if (index.kind == NodeKind.NameExpression && local(index.value) == 0) {
+            for (def target <- lookup(table, context, index.value)) {
+                if (table.get(target).kind != SymbolKind.Constant) continue;
+                Node constant := table.syntax(target);
+                Node initializer := table.unit(target).childNode(table.get(target).declaration, constant.childCount - 1);
+                if (initializer.kind == NodeKind.IntegerLiteral) return root + "[" + initializer.value + "]";
+            }
+        }
+        return "";
+    }
+
+    pub mt<bool> present(NodeId id) {
+        if (narrowed::size == 0) return false;
+        string key := path(id);
+        if (key != "") for (def other <- narrowed) if (other == key) return true;
+        return false;
+    }
+
+    pub mt assigned(NodeId id, ResolvedType target, ResolvedType actual) {
+        if (narrowed::size == 0 && !target.nullable()) return;
+        string key := path(id);
+        if (key == "") return;
+        // Leave invalidated entries in place so enclosing scope marks remain valid.
+        for (def i <- 0..narrowed::size) {
+            string entry := narrowed[i];
+            if (entry == key || entry.startsWith(key + ".") || entry.startsWith(key + "[")) narrowed[i] = "";
+        }
+        if (target.nullable() && !actual.nullable() && actual.name != "null") narrowed.append(key);
+    }
+
+    mt remember(NodeId id) {
+        string key := path(id);
+        if (key != "") narrowed.append(key);
+    }
+
+    pub mt narrow(NodeId id, bool truth) {
+        Node n := node(id);
+        if (n.kind == NodeKind.GroupExpression) narrow(child(id, 0), truth);
+        if (n.kind == NodeKind.UnaryExpression && n.value == "!") narrow(child(id, 0), !truth);
+        if (n.kind == NodeKind.TypeCheck && truth && !part(id, 1).value.endsWith("?")) {
+            remember(child(id, 0));
+            if (part(id, 0).kind == NodeKind.NameExpression) {
+                usize slot := local(part(id, 0).value);
+                if (slot != 0) {
+                    usize target := stateFor(self, locals[slot - 1].type.symbol, part(id, 1).value);
+                    if (target != 0) changeState(self, slot, target, true);
+                }
+            }
+        }
+        if (n.kind != NodeKind.BinaryExpression) return;
+        if ((truth && n.value == "&&") || (!truth && n.value == "||")) {
+            narrow(child(id, 0), truth);
+            narrow(child(id, 1), truth);
+        }
+        if (n.value != (if (truth) "!=" else "==")) return;
+        if (part(id, 1).kind == NodeKind.NullLiteral) remember(child(id, 0));
+        if (part(id, 0).kind == NodeKind.NullLiteral) remember(child(id, 1));
+    }
+
+    pub mt restore(usize before) {
+        while (narrowed::size > before) narrowed.removeAt(narrowed::size - 1);
+    }
+
+    // Some uses (assignment targets and explicit null handling) need the
+    // declared type even when a read currently yields its payload.
+    pub mt<ResolvedType> declaredType(NodeId id, ResolvedType t) {
+        if (t.nullable() || !present(id)) return t;
+        if (node(id).kind == NodeKind.NameExpression) {
+            usize slot := local(node(id).value);
+            if (slot != 0) return locals[slot - 1].type;
+        }
+        return {t.name + "?", t.symbol};
+    }
+
+    pub mt unknown(NodeId id) {
+        string name := node(id).value;
+        table.fail(DiagnosticCode.UnknownName, #"Unknown name '{name}'", unit.nameSpan(id),
+            "here", null, "", "Declare a visible binding or function with this name.");
+    }
+
+    pub mt<bool> accepts(ResolvedType expected, ResolvedType actual) {
+        if (compatible(expected, actual)) return true;
+        if (actual.name == "null" && genericBound(table, context, expected.name).endsWith("?")) return true;
+        if (expected.name == "function" && actual.name == "function" && expected.symbol != 0 && actual.symbol != 0) {
+            DeclarationInfo a := program.signature(expected.symbol);
+            DeclarationInfo b := program.signature(actual.symbol);
+            return sameSignature(a, b) && matchingResults(a, b);
+        }
+        if (actual.symbol == 0 && (expected.name == "Number" || expected.name == "Object" || expected.symbol != 0)) {
+            string bound := genericBound(table, context, actual.name);
+            if (bound != "" && (bound == expected.name || (expected.name == "Number" && bound.endsWith("<_>")))) return true;
+        }
+        if (expected.symbol != 0 && actual.symbol != 0 && expected.symbol != actual.symbol
+            && !expected.array() && !actual.array() && program.inherits(actual.symbol, expected.symbol)) return true;
+        return false;
+    }
+
+    pub mt require(ResolvedType expected, ResolvedType actual, TokenSpan where, bool returning ?: false) {
+        if (failed() || accepts(expected, actual)) return;
+        string message := #"Expected {expected.name}, found {actual.name}";
+        if (returning) table.fail(DiagnosticCode.ReturnType, message, where, "", declaration().span);
+        else table.fail(DiagnosticCode.TypeMismatch, message, where);
+    }
+
+    pub mt<usize> ownerType() {
+        usize owner := table.enclosing(context, SymbolKind.Type);
+        if (owner != 0) return owner;
+        usize enclosing := table.enclosing(context, SymbolKind.State);
+        if (enclosing != 0 && program.signature(enclosing).parents::size > 0)
+            return program.signature(enclosing).parents[0];
+        return 0;
+    }
+
+    // Keep the current outer extent separate from the declared type.
+    // A known length never changes a growable array's storage or ABI.
+    pub mt<usize?> arrayLength(NodeId source, ResolvedType type) {
+        if (!type.growable()) return type.length();
+        if (node(source).kind == NodeKind.GroupExpression) return arrayLength(child(source, 0), type);
+        if (node(source).kind != NodeKind.NameExpression) return null;
+        usize slot := local(node(source).value);
+        if (slot == 0) return null;
+        return locals[slot - 1].length;
+    }
+
+    pub mt forgetArrayLengths() {
+        for (def i <- 0..locals::size) {
+            if (!locals[i].immutable && locals[i].length != null) locals[i].length = null;
+        }
+    }
+
+    pub mt assignLocal(usize slot, NodeId source, usize? length) {
+        Local binding := locals[slot - 1];
+        Node n := node(source);
+        if (binding.type.growable()) locals[slot - 1].length = length;
+        locals[slot - 1].deleted = false;
+        locals[slot - 1].identity = nextIdentity;
+        nextIdentity++;
+        if (binding.type.name == "function" && n.kind == NodeKind.MemberExpression)
+            locals[slot - 1].receiver = program.expression(context, child(source, 0)).first();
+        if (n.kind == NodeKind.NameExpression) {
+            usize from := local(n.value);
+            if (from != 0) {
+                locals[slot - 1].identity = locals[from - 1].identity;
+                locals[slot - 1].receiver = locals[from - 1].receiver;
+                locals[slot - 1].active = locals[from - 1].active;
+                locals[slot - 1].knownStates = locals[from - 1].knownStates;
+            }
+        } else if (n.kind == NodeKind.NewExpression && binding.type.symbol != 0 && n.value != "") {
+            newInstance(self, slot, binding.type.symbol);
+        }
+        if (n.kind == NodeKind.ArrayLiteral && binding.type.array() && binding.type.element().payload().array()) {
+            usize? columns := binding.columns;
+            for (def i <- 0..n.childCount) {
+                Node row := part(source, i);
+                if (row.kind != NodeKind.ArrayLiteral) continue;
+                if (columns != null && columns != row.childCount) table.fail(DiagnosticCode.InvalidArray,
+                    #"Array dimension 2 requires [{columns}], found [{row.childCount}]", n.span);
+                else locals[slot - 1].columns = row.childCount;
+            }
+        }
+    }
+
+    pub mt initialized(usize id, NodeId use) {
+        Symbol s := table.get(id);
+        if (s.kind == SymbolKind.Field && declaration().kind == SymbolKind.Field && s.owner == declaration().owner
+            && table.syntax(s.owner).kind == NodeKind.ClassDeclaration && s.ordinal >= declaration().ordinal)
+            table.fail(DiagnosticCode.PartialClassInstance, #"Field '{s.name}' has not been initialized", unit.nameSpan(use), "", s.span);
+    }
+
+    pub mt<bool> access(usize id, NodeId use) {
+        Symbol s := table.get(id);
+        if (s.visible || s.owner == ownerType() || s.owner == declaration().owner) return true;
+        usize ancestor = declaration().owner;
+        while (ancestor != 0) {
+            if (s.owner == ancestor) return true;
+            ancestor = table.get(ancestor).owner;
+        }
+        if (table.get(s.owner).kind == SymbolKind.File || table.get(s.owner).kind == SymbolKind.Namespace) {
+            if (s.file == declaration().file) return true;
+            table.fail(DiagnosticCode.ImportPrivateName, #"'{s.name}' is private", unit.nameSpan(use), "", s.span);
+        } else table.fail(DiagnosticCode.PrivateClassMember, #"'{s.name}' is private", unit.nameSpan(use), "", s.span);
+        return false;
+    }
+
+    pub mt<usize[]> members(usize owner, string name, usize depth ?: 0) {
+        if (owner == 0 || depth > table.size()) return [];
+        usize[] found := table.find(owner, name);
+        if (found::size != 0) return found;
+        for (def parent <- program.signature(owner).parents) {
+            usize[] inherited := members(parent, name, depth + 1);
+            if (inherited::size != 0) return inherited;
+        }
+        return [];
+    }
+
+    // The body of a primitive family is checked against its scalar type.
+    // Call sites substitute the receiver's actual signedness and width.
+    pub mt<ResolvedType> concrete(ResolvedType t) {
+        if (t.symbol == 0 || table.syntax(t.symbol).kind != NodeKind.IntrinsicDeclaration) return t;
+        string family := table.get(t.symbol).name;
+        string name := if (family == "Integer") "int" else family.toLowerCase();
+        return plain(name + t.name.removePrefix(family));
+    }
+
+    pub mt<usize> primitiveOwner(ResolvedType type) {
+        string family = "";
+        if (type.integer()) family = "Integer";
+        else if (type.floating()) family = "Float";
+        else if (type.name == "char") family = "Char";
+        else if (type.name == "bool") family = "Bool";
+        else if (type.name == "string") family = "String";
+        if (family == "") return 0;
+        for (def i <- 0..table.fileCount()) {
+            if (!table.file(i).standard) continue;
+            usize space := table.member(table.file(i).globals, "std", SymbolKind.Namespace);
+            usize member := table.member(space, family, SymbolKind.Type);
+            if (member != 0) return member;
+        }
+        return 0;
+    }
+}

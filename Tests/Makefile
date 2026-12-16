@@ -100,6 +100,11 @@ lit-diagnostics: test_input := Tests/Diagnostics
 test-file: test_input = $(CASE)
 test-file: test_file_flag := --single
 
+# Compile and link the bootstrap LLVM bindings against the same SDK as Cloth.
+lit-all test-driver test-file: export CLOTH_TEST_LLVM_INCLUDES := --c-include "$(llvm_includedir)" --c-include "$(call llvm_query,--prefix)/include"
+lit-all test-driver test-file: export CLOTH_TEST_LLVM_LINKER := $(CXX) $(LDFLAGS)
+lit-all test-driver test-file: export CLOTH_TEST_LLVM_LIBS := $(backend_ldlibs) $(LDLIBS)
+
 lit-all test-driver test-file: $(runtime_archive)
 lit-all lit-lexer lit-diagnostics test-driver test-file: $(program)
 	@"$(PYTHON)" Tests/Support/run_lit.py $(test_file_flag) "$(program)" "$(test_input)" \

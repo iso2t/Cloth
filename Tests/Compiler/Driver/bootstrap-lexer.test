@@ -1,11 +1,73 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# REQUIRES: clang
+# REQUIRES: clang, llvm-c
 
 # DEFINE: %{root} = %S/../../..
 # DEFINE: %{api} = %{root}/Bootstrap/Diagnostics/src/api.co
+# DEFINE: %{front} = %{root}/Bootstrap/Frontend/src/api.co
+# DEFINE: %{back} = %{root}/Bootstrap/Backend/src/api.co
+# DEFINE: %{deps} = --extern "Diagnostics=%{api}" --extern "Frontend=%{front}"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Diagnostics --src "%{api}" \
 # RUN:   --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.diag.o"
+# RUN: %cloth --stdlib %stdlib --kind library --module-name Frontend --src "%{front}" \
+# RUN:   --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --emit-object "%t.front.o"
+# RUN: %cloth --stdlib %stdlib --kind library --module-name Backend --src "%{back}" \
+# RUN:   %{deps} %llvm_includes --emit-object "%t.backend.o"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%{root}/Bootstrap/Frontend/src/main.co" \
-# RUN:   --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --emit-object "%t.o"
-# RUN: %cc "%t.o" "%t.diag.o" %runtime -o "%t.exe"
+# RUN:   %{deps} --extern "Backend=%{back}" --c-include "%{root}/ThirdParty" --emit-object "%t.o"
+# RUN: %llvm_linker "%t.o" "%t.front.o" "%t.backend.o" "%t.diag.o" %runtime %llvm_libs -o "%t.exe"
+# RUN: %python "%S/Inputs/bootstrap_lowering.py" %cloth "%t.exe" "%t.lower" %stdlib
+# RUN: %cc "%t.lower/sum.o" -o "%t.sum.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.sum.exe"
+# RUN: %cc "%t.lower/primitive-integers.o" %runtime -lm -o "%t.integers.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.integers.exe"
+# RUN: %cc "%t.lower/primitive-floats.o" %runtime -lm -o "%t.floats.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.floats.exe"
+# RUN: %cc "%t.lower/loop-jumps.o" %runtime -lm -o "%t.jumps.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.jumps.exe"
+# RUN: %cc "%t.lower/control.o" %runtime -lm -o "%t.control.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.control.exe"
+# RUN: %cc "%t.lower/zero.o" %runtime -lm -o "%t.zero.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: integer division by zero" 1 "%t.zero.exe"
+# RUN: %cc "%t.lower/overflow.o" %runtime -lm -o "%t.overflow.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: signed integer division overflow" 1 "%t.overflow.exe"
+# RUN: %cc "%t.lower/shift.o" %runtime -lm -o "%t.shift.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: shift count out of range" 1 "%t.shift.exe"
+# RUN: %cc "%t.lower/power.o" %runtime -lm -o "%t.power.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: negative integer exponent" 1 "%t.power.exe"
+# RUN: %cc "%t.lower/cast.o" %runtime -lm -o "%t.cast.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid float-to-integer cast (NaN or out of range)" 1 "%t.cast.exe"
+# RUN: %cc "%t.lower/stall.o" %runtime -lm -o "%t.stall.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: range counter update made no progress" 1 "%t.stall.exe"
+# RUN: %cc "%t.lower/step.o" %runtime -lm -o "%t.step.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: floating range step must be finite" 1 "%t.step.exe"
+# RUN: %cc "%t.lower/stored-integer-range-loop.o" %runtime -lm -o "%t.stored-integer-range-loop.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.stored-integer-range-loop.exe"
+# RUN: %cc "%t.lower/fixed-array-iteration.o" %runtime -lm -o "%t.fixed-array-iteration.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.fixed-array-iteration.exe"
+# RUN: %cc "%t.lower/growable-array-traversal.o" %runtime -lm -o "%t.growable-array-traversal.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.growable-array-traversal.exe"
+# RUN: %cc "%t.lower/growable-scalar-arrays.o" %runtime -lm -o "%t.growable-scalar-arrays.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.growable-scalar-arrays.exe"
+# RUN: %cc "%t.lower/bounds.o" %runtime -lm -o "%t.bounds.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.bounds.exe"
+# RUN: %cc "%t.lower/ranges.o" %runtime -lm -o "%t.ranges.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.ranges.exe"
+# RUN: %cc "%t.lower/cleanup.o" %runtime -lm -o "%t.cleanup.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.cleanup.exe"
+# RUN: %cc "%t.lower/choose.o" %runtime -lm -o "%t.choose.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.choose.exe"
+# RUN: %cc "%t.lower/copy.o" %runtime -lm -o "%t.copy.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.copy.exe"
+# RUN: %cc "%t.lower/reallocate.o" %runtime -lm -o "%t.reallocate.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.reallocate.exe"
+# RUN: %cc "%t.lower/recheck.o" %runtime -lm -o "%t.recheck.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array index out of bounds" 1 "%t.recheck.exe"
+# RUN: %cc "%t.lower/wide-index.o" %runtime -lm -o "%t.wide-index.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array index out of bounds" 1 "%t.wide-index.exe"
+# RUN: %cc "%t.lower/length.o" %runtime -lm -o "%t.length.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array length does not match fixed extent" 1 "%t.length.exe"
+# RUN: %cc "%t.lower/endpoint.o" %runtime -lm -o "%t.endpoint.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: floating range endpoints must be finite" 1 "%t.endpoint.exe"
 # RUN: %python "%S/Inputs/bootstrap_lexer.py" %cloth "%t.exe" "%t" "%{root}/Bootstrap/Frontend/src"
+# RUN: %python "%S/Inputs/bootstrap_parser.py" %cloth "%t.exe" "%t" "%{root}/Bootstrap"
+# RUN: %python "%S/Inputs/bootstrap_semantic.py" %cloth "%t.exe" "%t" "%{root}/Bootstrap" %stdlib

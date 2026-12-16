@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: LocalReference, NodeId, NodeKind, ResolvedType, SourceUnit, SymbolKind;
+using lowered_module: BlockRef, LoweredModule;
+using lowering.array_storage: assignArray, convertArray, snapshot;
+using lowering.expressions: expression;
+using lowering.range_value: rangeField;
+using lowering.statements: block;
+using program_lowering: ProgramLowering;
+using value_types: TypeRef, ValueRef;
+
+typedef<struct> Binding { pub NodeId declaration, pub ValueRef value, pub bool immutable, pub bool direct; }
+typedef<struct> ArrayOwner { pub ValueRef slot, pub bool temporary; }
+pub typedef<struct> LoopBlocks { pub BlockRef next, pub BlockRef exit, pub usize mark; }
+
+// The checker has already resolved shadowing and canonical name matches.
+// Use declaration IDs for storage so a use cannot select a different local.
+pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize context,
+                                          pub SourceUnit unit, pub LoweredModule module) {
+    def<Binding[]> bindings = [];
+    def<ArrayOwner[]> owners = [];
+    pub def<LoopBlocks[]> loops = [];
+
+    pub mt<bool> valid() = owner.valid();
+    pub mt<bool> active() = valid() && module.current().handle != 0;
+    pub mt fail(NodeId id, string message) = owner.unsupported(context, id, message);
+    pub mt<ResolvedType> typeOf(NodeId id) = owner.program.expression(context, id).first();
+    pub mt<TypeRef> llvmType(NodeId id) = owner.valueType(context, id, typeOf(id));
+
+    // Zero the descriptor in the entry block. A skipped branch can still
+    // reach the cleanup for a temporary allocated on the other path.
+    pub mt<usize> mark() = owners::size;
+    pub mt<ValueRef> own(bool temporary) {
+        def slot := module.allocate(module.descriptor(), true);
+        owners.append({slot, temporary});
+        return slot;
+    }
+    pub mt<ValueRef> adopt(ValueRef value) {
+        if (active()) module.store(value, own(true));
+        return value;
+    }
+    // Transfers emit cleanup on one edge. The other edges still need the
+    // same owners until the lexical scope closes.
+    pub mt cleanup(usize start, bool temporariesOnly ?: false, bool forget ?: true) {
+        usize i = owners::size;
+        while (i > start) {
+            i--;
+            if (temporariesOnly && !owners[i].temporary) continue;
+            if (active()) module.arrayCall("release", [owners[i].slot]);
+            if (forget) owners.removeAt(i);
+        }
+    }
+
+    mt<Binding?> lookup(NodeId id) {
+        LocalReference? binding := owner.program.local(context, id);
+        if (binding != null) {
+            for (def item <- bindings) if (item.declaration.index == binding.declaration.index) return item;
+        }
+        fail(id, "Expected a checked local variable or parameter");
+        return null;
+    }
+
+    pub mt<ValueRef> read(NodeId id) {
+        if (unit.node(id).value == "self" && owner.program.table.get(context).kind == SymbolKind.Method)
+            return module.parameter(0);
+        Binding? item := lookup(id);
+        if (item == null) return {0, 0};
+        return if (item.direct) item.value else module.load(item.value);
+    }
+
+    pub mt<ValueRef?> localSlot(NodeId id, bool immutableOnly ?: false) {
+        if (unit.node(id).kind == NodeKind.GroupExpression) return localSlot(unit.child(id, 0), immutableOnly);
+        if (unit.node(id).kind != NodeKind.NameExpression) return null;
+        Binding? item := lookup(id);
+        if (item == null || item.direct || (immutableOnly && !item.immutable)) return null;
+        return item.value;
+    }
+
+    pub mt<ValueRef> address(NodeId id) {
+        if (unit.node(id).kind == NodeKind.GroupExpression) return address(unit.child(id, 0));
+        if (unit.node(id).kind == NodeKind.MemberExpression && typeOf(unit.child(id, 0)).range()) {
+            NodeId base := unit.child(id, 0);
+            def slot := address(base);
+            if (!active()) return {0, 0};
+            return module.field(llvmType(base), slot, rangeField(unit.node(id).value));
+        }
+        Binding? item := lookup(id);
+        if (item != null && !item.immutable) return item.value;
+        fail(id, "Expected a mutable local variable or parameter");
+        return {0, 0};
+    }
+
+    pub mt bind(NodeId id, ResolvedType type, ValueRef value, bool immutable ?: false) {
+        if (!valid()) return;
+        TypeRef storage := owner.valueType(context, id, type);
+        if (!valid()) return;
+        if (immutable && !type.array()) {
+            bindings.append({id, value, true, true});
+            return;
+        }
+        ValueRef slot := if (type.growable()) own(false) else module.allocate(storage);
+        if (type.growable()) assignArray(self, id, slot, type, value);
+        else module.store(value, slot);
+        bindings.append({id, slot, immutable, false});
+    }
+
+    pub mt<ValueRef> convert(NodeId id, ValueRef value, ResolvedType target) {
+        if (!active()) return {0, 0};
+        ResolvedType source := typeOf(id);
+        if (source.name == target.name) return value;
+        if (source.array() && target.array()) return convertArray(self, id, value, source, target);
+        if (source.integer() && target.name == "bool") return module.boolean(value);
+        if (source.numeric() && target.numeric()) {
+            TypeRef type := owner.valueType(context, id, target);
+            if (!valid()) return {0, 0};
+            if (source.integer() && target.integer()) return module.integerCast(value, type, !source.unsignedInteger());
+            return module.numericCast(value, type, if (source.integer()) !source.unsignedInteger() else !target.unsignedInteger());
+        }
+        fail(id, #"Cannot lower conversion from '{source.name}' to '{target.name}'");
+        return {0, 0};
+    }
+
+    pub mt finishVoid() {
+        cleanup(0, false, false);
+        if (active()) module.ret();
+    }
+
+    pub mt finish(NodeId id) {
+        def signature := owner.program.signature(context);
+        ValueRef value := expression(self, id);
+        if (!active()) return;
+        if (signature.results::size == 0) finishVoid();
+        else {
+            def type := signature.results[0];
+            ValueRef result := snapshot(self, id, type, convert(id, value, type), true);
+            cleanup(0, false, false);
+            if (active()) module.ret(result);
+        }
+    }
+
+    pub mt run() {
+        def info := owner.program.signature(context);
+        def symbol := owner.program.table.get(context);
+        usize offset := if (symbol.kind == SymbolKind.Method) 1 else 0;
+        for (def i <- 0..info.parameters::size) {
+            def parameter := info.parameters[i];
+            bind(parameter.node, parameter.type, module.parameter(i + offset), parameter.immutable);
+        }
+        NodeId declaration := symbol.declaration;
+        NodeId? intrinsic := unit.first(declaration, NodeKind.IntrinsicBody);
+        if (intrinsic != null && offset == 1 && unit.node(intrinsic).value == "\"char.code_point\"") {
+            module.ret(module.parameter(0));
+            return;
+        }
+        NodeId? body := unit.first(declaration, NodeKind.ExpressionBody);
+        if (body != null) {
+            finish(unit.child(body, 0));
+            return;
+        }
+        NodeId? statements := unit.first(declaration, NodeKind.Block);
+        if (statements == null) {
+            fail(declaration, "Expected a Cloth function body for lowering");
+            return;
+        }
+        if (block(self, statements) && valid()) {
+            if (info.results::size == 0) finishVoid();
+            else fail(declaration, "A value-returning function fell through during lowering");
+        }
+    }
+}

@@ -21,7 +21,7 @@ Contributing
 ------------
 
 * `Explore compiler internals <Compiler/README.rst>`_
-* `Run the bootstrap lexer written in Cloth <Bootstrap/README.rst>`_
+* `Run the bootstrap compiler written in Cloth <Bootstrap/README.rst>`_
 * `Submit a change <Documentation/Welcome.rst#contributing>`_
 * `Run the test suite <Documentation/contributing/Testing.rst>`_
 * `Propose a language change <Documentation/contributing/RFC%20Process.rst>`_

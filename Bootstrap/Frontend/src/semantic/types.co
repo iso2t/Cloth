@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Generics.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using parser.subs.type_parser: primitive;
+using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
+using std::strings;
+using token.numeric_literals: integerLiteralValue;
+using util.unicode_identifier: sameName;
+
+// Nominal types retain the declaring symbol even when a caller uses a
+// different import path. Builtins have no declaration.
+pub typedef<struct> ResolvedType {
+    pub string name, pub usize symbol;
+
+    pub mt<bool> nullable() = name.endsWith("?");
+    pub mt<bool> array() = name.endsWith("]");
+    pub mt<bool> growable() = array() && extent() == "";
+    pub mt<usize?> length() {
+        if (!array() || growable()) return null;
+        int<64>? count := std::parse<int<64>>(integerLiteralValue(extent()) ?: "");
+        if (count == null || count > 4294967295) return null;
+        return count -> usize;
+    }
+    pub mt<bool> range() = name.startsWith("Range<") && name.endsWith(">");
+    pub mt<ResolvedType> endpoint() = if (range()) plain(name.substring(6, name::size - 1)) else plain("");
+    pub mt<ResolvedType> payload() = {name.removeSuffix("?"), symbol};
+    // Array dimensions run from outside in. In int[3]?[2] it is
+    // the row int[2] that is nullable.
+    mt<usize> dimension() {
+        usize? generic := name.lastIndexOf(">");
+        usize start := if (generic == null) 0 else generic + 1;
+        for (def i <- start..name::size) if (name.charAt(i) == '[') return i;
+        return name::size;
+    }
+    pub mt<string> extent() {
+        usize open := dimension();
+        if (open == name::size) return "";
+        string suffix := name.substring(open + 1, name::size);
+        usize? end := suffix.indexOf("]");
+        return if (end == null) "" else suffix.substring(0, end);
+    }
+    pub mt<ResolvedType> element() {
+        usize open := dimension();
+        if (open == name::size) return self;
+        // Remove the outer extent, keeping each '?' at its original
+        // nesting depth. For example X[3]?[2]?[1] indexes to X[2]?[1]?.
+        string rest := name.substring(open, name::size);
+        string[] parts := rest.split("]");
+        string result = name.substring(0, open);
+        for (def i <- 1..parts::size) {
+            if (i > 1 && parts[i - 1].startsWith("?")) result += "?";
+            if (parts[i] != "") result += parts[i].removePrefix("?") + "]";
+        }
+        return {result, symbol};
+    }
+    pub mt<bool> integer() = name == "int" || name == "unsigned int" || name == "isize" || name == "usize"
+        || ((name.startsWith("int<") || name.startsWith("unsigned int<")) && name.endsWith(">"));
+    pub mt<bool> floating() = name == "float" || (name.startsWith("float<") && name.endsWith(">"));
+    pub mt<bool> numeric() = integer() || floating();
+    pub mt<bool> unsignedInteger() = name == "usize" || name.startsWith("unsigned int");
+
+    pub mt<usize> width(usize sizeBits) {
+        if (name == "usize" || name == "isize") return sizeBits;
+        if (!numeric()) return 0;
+        usize? start := name.indexOf("<");
+        if (start == null) return 32;
+        string spelling := name.substring(start + 1, name::size - 1);
+        if (spelling == "auto") return 0;
+        int bits := std::parse<int>(integerLiteralValue(spelling) ?: "") ?: 0;
+        return bits -> usize;
+    }
+}
+
+pub fn<ResolvedType> plain(string name) = {name, 0};
+
+pub fn<string> baseName(string name) {
+    string text := name.removePrefix("const ").removePrefix("unsigned ");
+    usize i = 0;
+    while (i < text::size) {
+        char ch := text.charAt(i);
+        if (ch == '<' || ch == '[' || ch == '?' || ch == '*' || ch == '&') break;
+        i++;
+    }
+    return text.substring(0, i);
+}
+
+pub fn<usize, NodeId?> genericParameter(SymbolTable table, usize scope, string name) {
+    usize owner = scope;
+    while (owner != 0 && table.get(owner).kind != SymbolKind.File) {
+        SourceUnit u := table.unit(owner);
+        NodeId declaration := table.get(owner).declaration;
+        for (def i <- 0..u.node(declaration).childCount) {
+            Node n := u.childNode(declaration, i);
+            if (n.kind == NodeKind.TypeParameter && sameName(n.value, name)) return owner, u.child(declaration, i);
+        }
+        owner = table.get(owner).owner;
+    }
+    return 0, null;
+}
+
+pub fn<bool> genericName(SymbolTable table, usize scope, string name) {
+    def owner, _ = genericParameter(table, scope, name);
+    return owner != 0;
+}
+
+pub fn<string> genericBound(SymbolTable table, usize scope, string name) {
+    usize owner, NodeId? parameter = genericParameter(table, scope, name);
+    if (parameter == null) return "";
+    SourceUnit u := table.unit(owner);
+    NodeId? bound := u.first(parameter, NodeKind.TypeBound);
+    return if (bound == null) "" else u.node(bound).value;
+}
+
+pub fn<usize[]> lookup(SymbolTable table, usize scope, string name) {
+    usize owner = scope;
+    while (owner != 0) {
+        usize[] group := table.find(owner, name);
+        if (group::size > 0) return group;
+        owner = table.get(owner).owner;
+    }
+    return [];
+}
+
+pub fn<usize> typeSymbol(SymbolTable table, usize scope, string name) {
+    if (name == "self") {
+        usize type := table.enclosing(scope, SymbolKind.Type);
+        if (type != 0) return type;
+        usize host := table.enclosing(scope, SymbolKind.State);
+        if (host == 0) return 0;
+        NodeId? owner := table.unit(host).first(table.get(host).declaration, NodeKind.StateOwner);
+        if (owner != null && table.unit(host).node(owner).value != "self")
+            return typeSymbol(table, host, baseName(table.unit(host).node(owner).value));
+        return 0;
+    }
+    string[] path := name.replace("::", ".").split(".");
+    usize owner = scope;
+    for (def i <- 0..path::size) {
+        usize target = 0;
+        while (owner != 0 && target == 0) {
+            for (def id <- table.find(owner, path[i])) {
+                Symbol s := table.get(id);
+                if (s.kind == SymbolKind.Type || (i + 1 < path::size && (s.kind == SymbolKind.Namespace || s.kind == SymbolKind.File))) {
+                    if (s.file == table.get(scope).file || s.visible) target = id;
+                }
+            }
+            if (i != 0) break;
+            owner = table.get(owner).owner;
+        }
+        if (target == 0) return 0;
+        owner = target;
+    }
+    return owner;
+}
+
+pub fn<ResolvedType> typeNamed(SymbolTable table, usize scope, string name) {
+    string base := baseName(name);
+    if (primitive(base) || name == "" || name == "null") return plain(name);
+    usize id := typeSymbol(table, scope, base);
+    if (id == 0) return plain(name);
+    string suffix := name.removePrefix("const ").removePrefix(base);
+    return {table.get(id).name + suffix, id};
+}
+
+pub fn<ResolvedType> resolveType(SymbolTable table, usize scope, NodeId id) {
+    SourceUnit u := table.unit(scope);
+    Node n := u.node(id);
+    string name := n.value;
+    string base := baseName(name);
+    if (base == "_") return plain("_");
+    if (name.removePrefix("const ").startsWith("unsigned ") && base != "int")
+        table.fail(DiagnosticCode.InvalidUnsigned, "Only int can be unsigned", n.span);
+    if (primitive(base)) {
+        usize? open := name.indexOf("<");
+        usize? close := name.indexOf(">");
+        if (open != null && close != null) {
+            if (base != "int" && base != "float")
+                table.fail(DiagnosticCode.UnsupportedWidth, "Width requires an integer or floating-point type", n.span);
+            string width := name.substring(open + 1, close);
+            if (width != "auto") {
+                int? bits := std::parse<int>(integerLiteralValue(width) ?: "");
+                if (bits == null || bits < 1 || bits > 65536 || (base == "float" && bits != 16 && bits != 32 && bits != 64))
+                    table.fail(DiagnosticCode.UnsupportedWidth, "Unsupported numeric width", n.span);
+            }
+        }
+        return plain(name.replace("int<32>", "int").replace("float<32>", "float"));
+    }
+    if (base != "self" && genericName(table, scope, base)) return plain(name);
+    ResolvedType result := typeNamed(table, scope, name);
+    if (result.symbol == 0 && base != "Object") {
+        table.fail(DiagnosticCode.UnsupportedType, #"Unknown type '{base}'", n.span);
+        return result;
+    }
+    usize count = 0;
+    for (def i <- 0..n.childCount) {
+        NodeId part := u.child(id, i);
+        if (u.node(part).kind == NodeKind.TypeArgument) {
+            resolveType(table, scope, part);
+            count++;
+        }
+    }
+    if (result.symbol != 0 && base != "self") {
+        Symbol s := table.get(result.symbol);
+        SourceUnit source := table.unit(result.symbol);
+        usize required = 0;
+        usize total = 0;
+        for (def i <- 0..source.node(s.declaration).childCount) {
+            NodeId item := source.child(s.declaration, i);
+            if (source.node(item).kind != NodeKind.TypeParameter) continue;
+            total++;
+            if (source.first(item, NodeKind.DefaultType) == null) required++;
+        }
+        if (count > total || count < required) {
+            if (count == 0) table.fail(DiagnosticCode.RawGenericType, #"Expected type arguments for '{base}'", n.span);
+            else table.fail(DiagnosticCode.GenericArity, #"Unexpected type arguments for '{base}'", n.span);
+        }
+    }
+    return result;
+}
+
+pub fn<bool> sameType(ResolvedType a, ResolvedType b) =
+    a.name == b.name && (a.symbol == b.symbol || a.symbol == 0 || b.symbol == 0);
+
+pub fn<bool> compatible(ResolvedType expected, ResolvedType actual) {
+    if (sameType(expected, actual)) return true;
+    if (actual.name == "never") return true;
+    if (expected.nullable()) return actual.name == "null" || compatible(expected.payload(), actual.payload());
+    if (actual.nullable()) return false;
+    if (expected.name == "bool" && actual.integer()) return true;
+    if (expected.array() && actual.array()) {
+        ResolvedType a := expected.element();
+        ResolvedType b := actual.element();
+        string extent := expected.extent();
+        string size := actual.extent();
+        if (extent != "" && size != "" && extent != size) return false;
+        if (a.nullable() != b.nullable()) return false;
+        return sameType(a, b) || (a.payload().array() && b.payload().array() && compatible(a, b));
+    }
+    if (expected.name.endsWith("&") && expected.name.removeSuffix("&") == actual.name) return true;
+    if (expected.name == "Number" && actual.numeric()) return true;
+    if (expected.name == "Object" && actual.symbol != 0) return true;
+    return false;
+}
+
+pub fn<ResolvedType> valueType(ResolvedType t) = {t.name.removeSuffix("&"), t.symbol};

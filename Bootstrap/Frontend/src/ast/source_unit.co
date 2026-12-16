@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using token.token: Token, TokenSpan, TokenType;
+
+pub typedef<enum> NodeKind {
+    pub {
+        SourceUnit, ImportDeclaration, StandardImport, NamespaceOpening, ImportSelection,
+        CPreamble, NamespaceDeclaration, PublicBlock, Modifier, ConstantDeclaration,
+        FunctionDeclaration, MethodDeclaration, ConstructorDeclaration, DestructorDeclaration,
+        OperatorDeclaration, StructDeclaration, ClassDeclaration, EnumDeclaration, EnumCase,
+        InterfaceDeclaration, StateDeclaration, StateAttachment, StatePrototype, IntrinsicDeclaration,
+        FieldDeclaration, HeaderField, Initializer, ParentType, StateOwner,
+        TypeReference, TypeArgument, TypeParameter, TypeBound, ConstructorBound, DefaultType,
+        ReturnType, Parameter, DefaultArgument, Block, ExpressionBody, IntrinsicBody, InteropBody,
+        BindingDeclaration, BindingTarget, BindingOption, DeferredBlock, Assignment, Update,
+        ExpressionStatement, ReturnStatement, IfStatement, WhileStatement, DoWhileStatement,
+        ForStatement, BreakStatement, ContinueStatement, Discard,
+        NameExpression, TypeExpression, StateExpression, IntegerLiteral, FloatLiteral,
+        CharacterLiteral, BooleanLiteral, NullLiteral, StringLiteral, InterpolatedString,
+        StringSegment, Interpolation, ArrayLiteral, StructLiteral, GroupExpression, IfExpression,
+        UnaryExpression, BinaryExpression, ElvisExpression, CastExpression, StateTransition, TypeCheck,
+        ResultList, MemberCallExpression, ScopedCallExpression, SafeMemberCallExpression,
+        CallExpression, NamedArgument, MemberExpression, SafeMemberExpression, ProviderExpression,
+        IndexExpression, NewExpression, DeleteExpression, GuardedAccessExpression;
+    }
+}
+
+// IDs remain valid when the arena grows. A node's children occupy a contiguous
+// range in the edge array, in source order. Token ranges are half open.
+pub typedef<struct> NodeId { pub usize index; }
+
+pub typedef<struct> Node {
+    pub NodeKind kind, pub string value, pub TokenSpan span,
+    pub usize firstToken, pub usize pastToken, pub usize firstChild, pub usize childCount;
+}
+
+pub final typedef<class> SourceUnit {
+    def<Token[]> tokens = [];
+    def<Node[]> nodes = [];
+    def<NodeId[]> edges = [];
+    def<NodeId[]> pending = [];
+
+    pub SourceUnit(final Token[] input) : () {
+        tokens.reserve(input::size);
+        for (Token t <- input) {
+            if (t.type != TokenType.NewLine) tokens.append(t);
+        }
+    }
+
+    pub mt<Token> token(usize index) = if (index < tokens::size) tokens[index] else end();
+    pub mt<Token> end() = tokens[tokens::size - 1];
+    pub mt<NodeId> root() = pending[0];
+    pub mt<Node> node(NodeId id) = nodes[id.index];
+    pub mt<NodeId> child(NodeId id, usize index) = edges[nodes[id.index].firstChild + index];
+
+    pub mt<Node> childNode(NodeId id, usize index) = node(child(id, index));
+
+    pub mt<NodeId?> first(NodeId id, NodeKind kind) {
+        for (def i <- 0..node(id).childCount) {
+            NodeId item := child(id, i);
+            if (node(item).kind == kind) return item;
+        }
+        return null;
+    }
+
+    pub mt<bool> modifier(NodeId id, string word) {
+        for (def i <- 0..node(id).childCount) {
+            Node item := childNode(id, i);
+            if (item.kind == NodeKind.Modifier && item.value == word) return true;
+        }
+        return false;
+    }
+
+    // Skip child token ranges so e.g. a parameter named like its type
+    // points at the parameter, even when both spellings are identical.
+    pub mt<TokenSpan> nameSpan(NodeId id) {
+        Node item := node(id);
+        usize index = item.firstToken;
+        if (item.kind == NodeKind.OperatorDeclaration) {
+            while (index < item.pastToken && token(index).lexeme != "operator") index++;
+            index++;
+            NodeId? selector := first(id, NodeKind.TypeReference);
+            if (selector != null) index = node(selector).pastToken + 1;
+            if (token(index).lexeme == "::") index++;
+            TokenSpan span = token(index).span;
+            while (index + 1 < item.pastToken && token(index + 1).lexeme != "(") {
+                index++;
+                span.end = token(index).span.end;
+            }
+            return span;
+        }
+        usize next = 0;
+        while (index < item.pastToken) {
+            if (next < item.childCount && childNode(id, next).firstToken <= index) {
+                Node part := childNode(id, next);
+                if (part.pastToken > index) index = part.pastToken;
+                next++;
+            } else {
+                if (token(index).lexeme == item.value) return token(index).span;
+                index++;
+            }
+        }
+        return item.span;
+    }
+
+    // A production records the stack height before parsing its children.
+    // Reducing it replaces just those children with the completed node.
+    pub mt<usize> height() = pending::size;
+    pub mt<NodeId> lastId() = pending[pending::size - 1];
+    pub mt<Node> last() = node(lastId());
+
+    // Each pending root ends a complete postorder subtree. A speculative
+    // production only appends nodes and edges above its saved stack height.
+    pub mt rewind(usize base) {
+        usize keep := if (base == 0) 0 else pending[base - 1].index + 1;
+        while (pending::size > base) pending.removeAt(pending::size - 1);
+        while (nodes::size > keep) nodes.removeAt(nodes::size - 1);
+        // Every retained node except the pending roots has one incoming edge.
+        while (edges::size > keep - base) edges.removeAt(edges::size - 1);
+    }
+
+    pub mt reduce(NodeKind kind, string value, usize start, usize past, usize base, usize firstByte ?: 0) {
+        TokenSpan span = token(start).span;
+        span.start.offset += firstByte;
+        span.start.column += firstByte;
+        if (kind == NodeKind.SourceUnit) span.end = end().span.end;
+        else if (past > start) span.end = token(past - 1).span.end;
+        usize first := edges::size;
+        for (def i <- base..pending::size) edges.append(pending[i]);
+        while (pending::size > base) pending.removeAt(pending::size - 1);
+        pending.append({nodes::size});
+        nodes.append({kind, value, span, start, past, first, edges::size - first});
+    }
+}

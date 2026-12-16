@@ -1,0 +1,346 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+"""Compare the bootstrap's checked-program lowering with the native backend."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+
+def run(*args):
+    return subprocess.run(args, capture_output=True, timeout=30)
+
+
+def succeed(*args):
+    result = run(*args)
+    assert (result.returncode, result.stdout, result.stderr) == (0, b"", b""), (args, result)
+
+
+def main():
+    compiler, bootstrap, directory, stdlib = sys.argv[1:]
+    root = Path(directory)
+    root.mkdir()
+    source = root / "main.co"
+    output = root / "main.ll"
+    expected = root / "native.ll"
+    triple = subprocess.check_output([compiler, "--print-target"], text=True).strip()
+
+    def compare(text, target=triple, options=(), *, obj=None):
+        source.write_text(text, encoding="utf-8")
+        args = ("--kind", "executable", "--src", source, "--stdlib", stdlib, *options)
+        succeed(compiler, *args, "--emit", "llvm-ir", "-o", expected)
+        succeed(bootstrap, "--target", target, *args, "--emit", "llvm-ir", "-o", output)
+        assert expected.read_bytes() == output.read_bytes(), (text, expected.read_bytes(), output.read_bytes())
+        if obj:
+            reference = root / "native.o"
+            actual = root / f"{obj}.o"
+            succeed(compiler, *args, "--emit-object", reference)
+            succeed(bootstrap, "--target", target, *args, "--emit-object", actual)
+            assert reference.read_bytes() == actual.read_bytes(), (obj, target)
+
+    # Reuse the native driver's programs, including its tests for binary16
+    # rounding, wide integers, nested transfers and range endpoint overflow.
+    fixtures = Path(__file__).parent
+    object_fixtures = (
+        "primitive-integers", "primitive-floats", "loop-jumps", "stored-integer-range-loop",
+        "fixed-array-iteration", "growable-array-traversal", "growable-scalar-arrays",
+    )
+    for name in (
+        *object_fixtures, "conditional-values", "while-loops", "do-while-loops", "integer-range-loop",
+        "integer-range-membership", "integer-range-equality", "fixed-array", "fixed-array-write",
+        "fixed-array-equality", "fixed-array-scalar-equality", "growable-array", "growable-array-mutations",
+        "increment-integer-range-loop", "decrement-integer-range-loop",
+        "inclusive-integer-range-loop", "assignment-integer-range-loop",
+        "additive-integer-range-loop", "subtractive-integer-range-loop",
+        "multiplicative-integer-range-loop", "division-integer-range-loop",
+        "remainder-integer-range-loop",
+    ):
+        obj = name if name in object_fixtures else None
+        compare((fixtures / f"{name}.co").read_text(encoding="utf-8"), obj=obj)
+
+    # The call to twice is declared before its argument is evaluated. The
+    # unsupported operation in the uncalled function must never be lowered.
+    compare("""
+        pub fn<int> main() = twice(plus(10));
+        fn<int> plus(int x) = x + 11;
+        fn<int> twice(int x) = x + x;
+        fn<int> unused(int n) { string message = "unused"; return n; }
+    """)
+    compare("fn<int> main() = f(21) + f(true); fn<int> f(int n) = n; fn<int> f(bool b) = 21;")
+    compare("fn<int> main() = diff(right=2, left=44); fn<int> diff(int left, int right) = left - right;")
+    compare("fn<int> main() { int x = 40; if (x == 40) { int x = 0; x = x + 1; } return x + 2; }")
+    compare("fn<int> main() = f(-4); fn<int> f(int n) { if (n > 0) return 0; else return -n + 38; }")
+    compare("fn main() { done(); } fn done() { return; }")
+    compare("fn<int<8>> main() = 42;")
+    compare("fn<int<128>> main() = 42;")
+    compare("fn<int> main() = if (matches('*')) 42 else 0; fn<bool> matches(char ch) = ch == '*';")
+    compare("""
+        fn<int> main() = even(4);
+        fn<int> even(int n) = if (n == 0) 42 else odd(n - 1);
+        fn<int> odd(int n) = if (n == 0) 0 else even(n - 1);
+    """)
+    compare("""
+        fn<int> main() = bits(24, 2);
+        fn<int> bits(int x, int<8> n) {
+            x <<= n;
+            x ^= 7;
+            x |= 1;
+            x &= 127;
+            return (~x) >> n;
+        }
+    """)
+    compare("""
+        fn<int> main() = f(20, 4) -> int;
+        fn<unsigned int> f(unsigned int x, unsigned int y) = (x / y + x % y) >> 1;
+    """)
+    compare("fn<int> main() = f(-42, 5); fn<int> f(int x, int y) = x / y - x % y;")
+    compare("""
+        fn<int> main() = f(2, 4.0) -> int;
+        fn<float<64>> f(int x, float<64> y) = (x -> float<64>) ** y % 6.0;
+    """)
+    compare("""
+        fn<int> main() = f(4.5, 3.0) -> int;
+        fn<float> f(float x, float y) = if (x != y && x > y) -x * 2.0 + y / 2.0 else 0.0;
+    """)
+    compare("""
+        fn<int> main() = (f(36893488147419103232.0) >> 65) -> int;
+        fn<unsigned int<256>> f(float<64> x) = x -> unsigned int<256>;
+    """)
+    compare("fn<int> main() = if (true) { return 42; } else 0;")
+    compare("fn<int> main() { int n = 10; n += if (n > 0) { n = 40; 32; } else 2; return n; }")
+    compare("fn main() { while (true) {} }")
+    compare("fn<int> main() { while (true) { if (false) break; return 42; } }")
+    compare("fn<int> main() { do { if (false) continue; return 42; } while (false); }")
+    compare("""
+        fn<int> main() {
+            int i = 0;
+            while (true) {
+                i++;
+                int q = if (i > 3) { break; } else if (i < 3) { continue; } else 42;
+                return q;
+            }
+            return 1;
+        }
+    """)
+    compare("""
+        fn<int> main() {
+            int s = 0;
+            for (def i <- 0..=3) {
+                int x = 0;
+                while (true) { x++; if (x > i) break; if (x == 1) continue; s += x; }
+            }
+            return s;
+        }
+    """)
+    compare("fn<int> main() { for (def i <- 1..3) return i; return 20; }")
+    compare("fn<int> main() { int s = 0; for (int<8> i <- 125..=127) s++; return s; }")
+    compare("fn<int> main() { int s = 0; for (def i <- 1..9; i <<= 1) s += i; return s; }")
+    compare("""
+        fn<int> main() = f(1.0, 3.0);
+        fn<int> f(float x, float y) { int s = 0; for (def i <- x..y; i += 0.5) s++; return s; }
+    """)
+    for width in ("32", "64"):
+        options = ("--target-bits", width)
+        target = run(compiler, "--print-target", *options)
+        if target.returncode == 0:
+            arch = target.stdout.decode().strip()
+            compare("fn<isize> main() = 42;", arch, options)
+            compare("fn<isize> main() = f(84, 1); fn<isize> f(isize x, int n) = x >> n;", arch, options)
+            if arch != triple:
+                for name in object_fixtures:
+                    compare((fixtures / f"{name}.co").read_text(encoding="utf-8"), arch, options, obj=f"{name}-{width}")
+
+    helper = root / "maths.co"
+    helper.write_text("pub fn<int> plus(int x, int y) = x + y;", encoding="utf-8")
+    compare("using maths: plus; fn<int> main() = plus(40, 2);")
+    for path in (source, helper):
+        before = path.read_bytes()
+        result = run(bootstrap, "--emit-object", path, source)
+        assert result.returncode == 1 and result.stderr.startswith(b"[C0014]"), result
+        assert path.read_bytes() == before
+
+    # Frontend errors and unsupported reachable constructs leave the last
+    # good output intact, including a failure inside a queued callee.
+    saved = output.read_bytes()
+    for text, code in (
+        ("fn<int> other() = 42;", "C3034"),
+        ("fn<int> main() = 42; fn<int> main(int i) = i;", "C3035"),
+        ("fn<int> main(int i) = i;", "C3036"),
+        ("fn<bool> main() = true;", "C3037"),
+        ("fn<int> main() = 42; fn<int> unused() = missing();", "C3020"),
+        ('fn<int> main() = unsupported(42); fn<int> unsupported(int i) { string text = "hello"; return i; }', "C4040"),
+        ("fn<int> main() = f(); fn<int> f(int i ?: 42) = i;", "C4040"),
+        ('fn main() { string s = "x"; }', "C4040"),
+        ("fn<int> main() = 2 ** -1;", "C3018"),
+        ("fn<int> main() = 3 % 0;", "C3050"),
+        ("fn<int> main() = -2147483648 / -1;", "C3051"),
+        ("fn<int> main() = 12 << 32;", "C3149"),
+        ("fn<int> main() { int<8> x = 32; x <<= 12; return x -> int; }", "C3149"),
+        ("fn<int> main() = (1.5 & 2.5) -> int;", "C3007"),
+        ("fn<int> main() { int[2] a := [1,2]; a[0] = 42; return a[0]; }", "C3002"),
+        ("fn<int> main() { def r := 0..1; r.end++; return r.end; }", "C3002"),
+        ("fn<int> main() { int[3] a = [1,2]; return a[0]; }", "C3038"),
+        ("fn<int> main() { int[] a = [1,2]; int[3] b = a; return b[0]; }", "C3038"),
+        ("fn<int> main() { int[] a = [1,2]; a.clear(); int[2] b = a; return b[0]; }", "C3038"),
+        ("fn<int> main() { def a = [1,2]; a.append(42); return a[2]; }", "C3107"),
+        ("fn<int> main() { int[] a = []; int n = 2; a.reserve(n); return 1; }", "C3049"),
+        ("fn<int> main() { int[] a = [1]; a.append(1.5); return a[0]; }", "C3049"),
+        ("fn<int> main() { def r = 1..3; return if (1.5 : r) 1 else 0; }", "C3070"),
+        ("fn<int> main() { Range<int<8>> r = 1..4; int i = 3; return if (i is r) 1 else 0; }", "C3070"),
+        ("fn<int> main() { def r = 1..4; return if (r : 3) 1 else 0; }", "C3070"),
+        ("fn<int> main() { def r = 1..2.5; return 0; }", "C3139"),
+    ):
+        source.write_text(text, encoding="utf-8")
+        result = run(bootstrap, "--stdlib", stdlib, "--emit", "llvm-ir", source, "-o", output)
+        assert (result.returncode, result.stdout) == (1, b""), result
+        assert result.stderr.startswith(f"[{code}]".encode()), (text, result)
+        assert output.read_bytes() == saved
+        if code in ("C3018", "C3038", "C3049", "C3050", "C3051", "C3070", "C3139", "C3149"):
+            native = run(compiler, "--stdlib", stdlib, "--kind", "executable", "--src", source)
+            assert (native.returncode, native.stderr) == (1, result.stderr), (text, native, result)
+
+    # Link and run the resulting objects in the lit fixture. The short-circuit
+    # path must skip bad(0), and continue must still advance both loops.
+    compare("""
+        fn<int> main() {
+            int total = 0;
+            for (def i <- 8..0; i -= 2) {
+                if (i == 4) continue;
+                total += i;
+            }
+            int n = 0;
+            do {
+                n++;
+                if (n == 2) continue;
+                total += n;
+            } while (n < 3);
+            while (true) {
+                total <<= 1;
+                break;
+            }
+            return if (total == 40 || bad(0)) total + (2.5 -> int) else 0;
+        }
+        fn<bool> bad(int n) = 42 / n == 0;
+    """, obj="control")
+    compare("fn<int> main() = f(0); fn<int> f(int n) = 42 / n;", obj="zero")
+    compare("fn<int> main() = f(-2147483648, -1); fn<int> f(int a, int b) = a % b;", obj="overflow")
+    compare("fn<int> main() = f(-1); fn<int> f(int n) = 1 << n;", obj="shift")
+    compare("fn<int> main() = f(-1); fn<int> f(int n) = 2 ** n;", obj="power")
+    compare("fn<int> main() = f(0.0); fn<int> f(float n) = (n / n) -> int;", obj="cast")
+    compare("fn<int> main() { int s = 0; for (def i <- 0..5; i += s) {} return s; }", obj="stall")
+    compare("""
+        fn<int> main() = f(0.0);
+        fn<int> f(float n) { int s = 0; for (def i <- 0.0..1.0; i += 1.0 / n) s++; return s; }
+    """, obj="step")
+
+    compare("""
+        fn<int> main() {
+            def r = bounds(12, 31);
+            r.start += 1;
+            r.end--;
+            r.inclusive = true;
+            if (r == 13..=30 && 30 : r) return r.start + r.end - 1;
+            return 0;
+        }
+        fn<Range<int>> bounds(int a, int b) = a..b;
+    """, obj="bounds")
+    compare("""
+        fn<int> main() {
+            Range<int<8>> r = 10..=30;
+            int<8> x = 20;
+            return if (x is r && x : 10..=30 && 10..=30 == x && 20 is 10..=30) 42 else 0;
+        }
+    """)
+    compare("""
+        fn<int> main() {
+            Range<int<8>>[] spans = [bounds()];
+            if (0 : 0..spans::size && 42 : spans[0] && 42 == bounds()) return 42;
+            return 0;
+        }
+        fn<Range<int<8>>> bounds() = 40..43;
+    """)
+    # A temporary returned from a step expression is released on every step.
+    compare("""
+        fn<int> main() { int s = 0; for (def i <- 0..3; i += get()[0]) s += 14; return s; }
+        fn<int[]> get() = [1];
+    """)
+    compare("""
+        fn<int> main() = total(15..=13);
+        fn<int> total(Range<int> r) { int sum = 0; for (def i <- r; i--) sum += i; return sum; }
+    """)
+    compare("""
+        fn<int> main() = get(make(42), 1);
+        fn<int[2]> make(int n) = [7, n];
+        fn<int> get(int[2] xs, int i) = xs[i];
+    """)
+    compare("""
+        fn<int> main() {
+            Range<int>[] spans = [1..3, 13..=15];
+            def saved := spans;
+            spans[0].start = 2;
+            if (saved == spans) return 0;
+            int sum = 0;
+            for (def i <- spans[1]) sum += i;
+            return sum;
+        }
+    """, obj="ranges")
+    compare("""
+        fn<int> main() {
+            int[] xs = [1, 2, 3, 4];
+            int s = 0;
+            for (def i <- xs) {
+                int[] row = [i];
+                if (i == 1) continue;
+                if (i == 4) break;
+                s += row[0];
+            }
+            return s + 37;
+        }
+    """, obj="cleanup")
+    compare("""
+        fn<int> main() { int[] a = choose(false); return a[0]; }
+        fn<int[]> choose(bool b) { int[] a = [1]; int[] c = [42]; return if (b) a else c; }
+    """, obj="choose")
+    compare("""
+        fn<int> main() { int[] a = [1, 2]; int[] b := change(a); return b[1] + a[1]; }
+        fn<int[]> change(int[] xs) { xs[1] = 40; return xs; }
+    """, obj="copy")
+    compare("fn<int> main() { int[] a = [42]; return a[if (true) { a = [1]; 0; } else 1]; }")
+    compare("fn<int> main() { int[] a = []; int[0] b = []; return if (a == b) 42 else 0; }")
+    # The index and old value must be evaluated once, before the RHS can
+    # reallocate the backing storage or remove the selected element.
+    compare("""
+        fn<int> main() {
+            int[] a = [40];
+            int hits = 0;
+            a[if (true) { hits++; 0; } else 0] += if (true) { a.reserve(80); a[0] = 1; 2; } else 3;
+            return if (hits == 1) a[0] else 0;
+        }
+    """, obj="reallocate")
+    compare("fn<int> main() { int[] a = [40]; a[0] += if (true) { a.clear(); 2; } else 3; return 0; }",
+            obj="recheck")
+    compare("fn<int> main() { int[2] a = [1,2]; unsigned int<97> i = 18446744073709551616; return a[i]; }",
+            obj="wide-index")
+    compare("fn<int> main() = f([1,2]); fn<int> f(int[] a) { int[3] b = a; return b[0]; }", obj="length")
+    compare("""
+        fn<int> main() = f(true);
+        fn<int> f(bool more) { int[] a = [1]; if (more) a = [1,42]; int[2] b = a; return b[1]; }
+    """)
+    compare("""
+        fn<int> main() = f(0.0);
+        fn<int> f(float n) { def r = 0.0..3.0; r.end = 1.0 / n; for (def x <- r) return 42; return 0; }
+    """, obj="endpoint")
+
+    # The native object is linked and executed by the lit fixture.
+    compare("pub fn<int> main() = sum(6); fn<int> sum(int n) = if (n == 0) 21 else n + sum(n - 1);")
+    for kind, suffix in (("assembly", "s"), ("object", "o")):
+        reference = root / f"native.{suffix}"
+        succeed(compiler, "--kind", "executable", "--src", source, "--emit", kind, "-o", reference)
+        args = ("--emit-object", root / "sum.o") if kind == "object" else ("--emit", kind)
+        succeed(bootstrap, "--target", triple, source, *args)
+        actual = root / "sum.o" if kind == "object" else source.with_suffix(".s")
+        assert reference.read_bytes() == actual.read_bytes(), kind
+
+
+if __name__ == "__main__":
+    main()

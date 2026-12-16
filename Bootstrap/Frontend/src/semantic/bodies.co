@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.calls: call;
+using semantic.checked_program: CheckedProgram, DeclarationInfo, Parameter;
+using semantic.expressions: scalar;
+using semantic.statements: block, checkReturn;
+using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
+using semantic.types: ResolvedType, valueType;
+using token.token: TokenSpan;
+
+fn<Body> bodyFor(CheckedProgram program, usize id) =
+    Body::new(program, id, program.table.unit(id), program.table);
+
+pub fn checkConstant(CheckedProgram program, usize id, TokenSpan? use ?: null) {
+    if (program.constantState[id - 1] == 2 || program.table.failed) return;
+    Symbol s := program.table.get(id);
+    if (program.constantState[id - 1] == 1) {
+        program.table.fail(DiagnosticCode.ConstantCycle, #"Cyclic initializer for constant '{s.name}'", use ?: s.span, "", s.span);
+        return;
+    }
+    program.constantState[id - 1] = 1;
+    def b = bodyFor(program, id);
+    NodeId initializer := b.child(s.declaration, b.node(s.declaration).childCount - 1);
+    ResolvedType type := program.signature(id).value;
+    b.require(type, scalar(b, initializer, type), b.node(initializer).span);
+    b::delete;
+    program.constantState[id - 1] = 2;
+}
+
+fn checkCallable(Body b) {
+    Symbol s := b.declaration();
+    DeclarationInfo signature := b.program.signature(b.context);
+    for (def t <- signature.results) b.results.append(b.concrete(t));
+    for (Parameter p <- signature.parameters) {
+        NodeId? fallback := b.unit.first(p.node, NodeKind.DefaultArgument);
+        if (fallback != null) {
+            NodeId expr := b.child(fallback, 0);
+            b.require(p.type, scalar(b, expr, p.type), b.node(expr).span);
+        }
+        ResolvedType type = b.concrete(valueType(p.type));
+        if (p.variadic) type.name += "[]";
+        b.bind(p.node, type, p.immutable, true);
+        if (b.failed()) return;
+    }
+    if (s.primary) return;
+    for (def i <- 0..b.node(s.declaration).childCount) {
+        NodeId child := b.child(s.declaration, i);
+        Node n := b.node(child);
+        if (n.kind == NodeKind.ExpressionBody) {
+            if (b.results::size == 1 && b.results[0].name == "auto") {
+                ResolvedType inferred := scalar(b, b.child(child, 0));
+                b.program.inferResult(b.context, inferred);
+            } else checkReturn(b, b.child(child, 0));
+        }
+        else if (n.kind == NodeKind.Block) {
+            if (block(b, child, false, null, true).fallsThrough && b.results::size > 0)
+                b.table.fail(DiagnosticCode.MissingReturn, "Not every path returns a value", n.span, "", s.span);
+        } else if (n.kind == NodeKind.Initializer) {
+            usize primary := b.table.member(s.owner, b.table.get(s.owner).name, SymbolKind.Constructor);
+            if (primary != 0) call(b, child, [primary], 0, b.program.signature(s.owner).value);
+        }
+    }
+}
+
+fn checkField(Body b) {
+    Symbol s := b.declaration();
+    Node declaration := b.node(s.declaration);
+    if (declaration.kind == NodeKind.HeaderField && b.table.syntax(s.owner).kind == NodeKind.ClassDeclaration) return;
+    NodeId last := b.child(s.declaration, declaration.childCount - 1);
+    if (b.node(last).kind == NodeKind.TypeReference) return;
+    ResolvedType t := b.program.signature(b.context).value;
+    b.require(t, scalar(b, last, t), b.node(last).span);
+}
+
+fn checkCase(Body b) {
+    Symbol item := b.declaration();
+    Symbol owner := b.table.get(item.owner);
+    usize count := b.node(item.declaration).childCount;
+    usize i = 0;
+    while (i < count && b.part(item.declaration, i).kind == NodeKind.Modifier) i++;
+    usize entry = b.table.head(item.owner);
+    while (entry != 0 && !b.failed()) {
+        usize id := b.table.entry(entry).target;
+        entry = b.table.entry(entry).next;
+        Symbol field := b.table.get(id);
+        if (field.kind != SymbolKind.Field || b.node(field.declaration).kind != NodeKind.HeaderField) continue;
+        if (i == count) {
+            Node header := b.node(field.declaration);
+            if (b.part(field.declaration, header.childCount - 1).kind != NodeKind.TypeReference) continue;
+            b.table.fail(DiagnosticCode.InvalidEnumMember, "Missing enum payload value", item.span, "", field.span);
+            return;
+        }
+        NodeId argument := b.child(item.declaration, i);
+        ResolvedType expected := b.program.signature(id).value;
+        ResolvedType actual := scalar(b, argument, expected);
+        if (!b.accepts(expected, actual)) {
+            string why := #"requires {expected.name}, found {actual.name}";
+            b.table.fail(DiagnosticCode.InvalidEnumMember, #"Case '{item.name}' for '{owner.name}.{field.name}' {why}",
+                         b.node(argument).span, why, item.span, "enum case declared here");
+        }
+        i++;
+    }
+    if (i < count) b.table.fail(DiagnosticCode.InvalidEnumMember, "Too many enum payload values", item.span);
+}
+
+pub fn checkBodies(CheckedProgram program) {
+    SymbolTable table := program.table;
+    // Operand-context operators may infer a result used by an earlier caller.
+    usize id = 1;
+    while (id <= table.size() && !table.failed) {
+        if (table.get(id).kind == SymbolKind.Operator) {
+            def op = bodyFor(program, id);
+            checkCallable(op);
+            op::delete;
+        }
+        id++;
+    }
+    id = 1;
+    while (id <= table.size() && !table.failed) {
+        Symbol s := table.get(id);
+        if (s.kind == SymbolKind.Constant) checkConstant(program, id);
+        else if ((callable(s.kind) && s.kind != SymbolKind.Operator) || s.kind == SymbolKind.Destructor || s.kind == SymbolKind.StateInitializer
+                 || s.kind == SymbolKind.Field || s.kind == SymbolKind.EnumCase) {
+            def b = bodyFor(program, id);
+            if (s.kind == SymbolKind.Field) checkField(b);
+            else if (s.kind == SymbolKind.EnumCase) checkCase(b);
+            else checkCallable(b);
+            b::delete;
+        }
+        id++;
+    }
+}

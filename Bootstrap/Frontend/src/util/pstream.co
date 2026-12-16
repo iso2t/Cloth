@@ -12,7 +12,7 @@ const unsigned int<8> BACKSLASH = 0x5C;
 fn<unsigned int<8>> ascii(char ch) = ch.toInt() -> unsigned int<8>;
 
 // Quote each non-ASCII byte separately, even within a single UTF-8 scalar.
-fn<string> quoteLexeme(string lexeme) {
+pub fn<string> quoteLexeme(string lexeme) {
     unsigned int<8>[] bytes := std::encodeUtf8(lexeme);
     unsigned int<8>[] quoted = [QUOTE];
     quoted.reserve(bytes::size + 2);

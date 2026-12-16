@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+// See Backend/src/backend/lowering/arrays.cpp
+
+using Frontend: NodeId, ResolvedType;
+using lowering.function: FunctionLowering;
+using lowering.expressions: expression;
+using value_types: TypeRef, ValueRef;
+
+// A descriptor borrowed from fixed storage lives only as long as its slot.
+// Assignment into a growable local, parameter or return slot copies the cells.
+pub fn<ValueRef> word(FunctionLowering f, usize size) =
+    f.module.constant(f.module.integer(f.owner.program.sizeBits), size -> int<64>);
+
+pub fn<ValueRef> borrow(FunctionLowering f, TypeRef type, ValueRef fixed, usize size) {
+    def m := f.module;
+    def slot := m.allocate(type);
+    m.store(fixed, slot);
+    def count := word(f, size);
+    ValueRef descriptor = m.insert(m.initial(m.descriptor()), 0, slot);
+    descriptor = m.insert(descriptor, 1, count);
+    return m.insert(descriptor, 2, count);
+}
+
+pub fn assignArray(FunctionLowering f, NodeId site, ValueRef slot, ResolvedType type, ValueRef value) {
+    def m := f.module;
+    def cell := f.owner.valueType(f.context, site, type.element());
+    if (!f.active()) return;
+    def data := m.extract(value, 0);
+    def length := m.extract(value, 1);
+    m.arrayCall("assign", [slot, data, length], cell);
+}
+
+pub fn<ValueRef> snapshot(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, bool transfer ?: false) {
+    if (!f.active() || !type.growable()) return value;
+    def m := f.module;
+    // A returned descriptor transfers ownership to the caller.
+    def slot := if (transfer) m.allocate(m.descriptor(), true) else f.own(true);
+    assignArray(f, site, slot, type, value);
+    if (!f.active()) return {0, 0};
+    return m.load(slot);
+}
+
+pub fn<ValueRef> convertArray(FunctionLowering f, NodeId id, ValueRef value, ResolvedType source, ResolvedType target) {
+    def m := f.module;
+    if (source.element().name != target.element().name || source.element().array()) {
+        f.fail(id, "Expected arrays with matching scalar or range elements");
+        return {0, 0};
+    }
+    usize? size := source.length();
+    if (target.growable() && size != null) return borrow(f, f.llvmType(id), value, size);
+    usize? count := target.length();
+    if (source.growable() && count != null) {
+        def type := f.owner.valueType(f.context, id, target);
+        if (!f.active()) return {0, 0};
+        def data := m.extract(value, 0);
+        def length := m.extract(value, 1);
+        m.checkArray(m.compare("!=", length, word(f, count), false), true);
+        if (count == 0) return m.initial(type);
+        return m.loadBuffer(type, data);
+    }
+    f.fail(id, "Cannot convert array extents");
+    return {0, 0};
+}
+
+// Evaluate elements once in source order. Group the constant elements
+// into the initial aggregate before inserting the computed values.
+pub fn<ValueRef> literal(FunctionLowering f, NodeId id) {
+    def m := f.module;
+    def type := f.typeOf(id);
+    def element := type.element();
+    usize count := f.unit.node(id).childCount;
+    def storage := f.owner.valueType(f.context, id, element);
+    if (!f.active()) return {0, 0};
+    if (element.array()) {
+        f.fail(id, "Nested array literals require row storage");
+        return {0, 0};
+    }
+    ValueRef[] cells = [];
+    for (def i <- 0..count) {
+        NodeId item := f.unit.child(id, i);
+        def value := f.convert(item, expression(f, item), element);
+        if (!f.active()) return {0, 0};
+        cells.append(value);
+    }
+    ValueRef result = m.initialArray(storage, cells);
+    for (def i <- 0..count) {
+        if (!m.constantValueOf(cells[i])) result = m.insert(result, i, cells[i]);
+    }
+    if (type.growable()) return borrow(f, m.array(storage, count), result, count);
+    return result;
+}
+
+pub fn<ValueRef> arraySize(FunctionLowering f, NodeId id) {
+    def type := f.typeOf(id);
+    def value := expression(f, id);
+    if (!f.active()) return {0, 0};
+    usize? length := type.length();
+    if (length != null) return word(f, length);
+    f.module.extract(value, 0);
+    return f.module.extract(value, 1);
+}
