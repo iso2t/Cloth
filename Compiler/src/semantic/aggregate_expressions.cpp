@@ -31,17 +31,28 @@ namespace cloth::semantic {
 			common = next;
 	}
 
+	std::optional<ResolvedType> BodyChecker::arrayElementHint (const ArrayLiteral &literal, FloatContext floats, bool &defaulted) {
+		std::optional<ResolvedType> elem, fallback;
+		bool                        typed = false;
+		for (const auto &part : literal.elements) {
+			const auto next = elementHint(*part, floats, &fallback);
+			if (next && elementEvidence(*part) == ElementEvidence::Typed) typed = true;
+			mergeElementHint(elem, next, part->getSpan(), Code::InvalidArray);
+		}
+		defaulted = !typed && fallback.has_value();
+		return elem ? elem : fallback;
+	}
+
 	ExpressionInfo BodyChecker::arrayLiteral (const ArrayLiteral &literal, const ResolvedType *hint, FloatContext floats) {
 		std::optional<ResolvedType> elem;
+		bool                        defaulted = false;
 		if (hint && hint->array()) {
 			if (const auto extent = hint->arrayExtent(); extent && *extent != literal.elements.size())
 				fail(Code::InvalidArray, literal.getSpan(), "Array literal length does not match " + hint->spelling());
 			elem = hint->element();
 		}
 		if (!elem) {
-			BodyChecker bc_probe = makeProbe(ef_probeConstants);
-			for (const ExpressionPtr &ep_part : literal.elements)
-				mergeElementHint(elem, bc_probe.elementHint(*ep_part, floats), ep_part->getSpan(), Code::InvalidArray);
+			elem = makeProbe(ef_probeConstants).arrayElementHint(literal, floats, defaulted);
 			if (elem) checkInferredBinding(*elem, literal.getSpan());
 		}
 		if ((literal.elements.empty() && !elem) || (elem && elem->name == toString(KNull))) {
@@ -51,8 +62,10 @@ namespace cloth::semantic {
 		std::optional<ResolvedType> shape       = elem;
 		std::optional<BodyChecker>  opt_unreachable;
 		for (const ExpressionPtr &part : literal.elements) {
-			BodyChecker                      &bc_part = onPath(b_continues, opt_unreachable);
-			const std::optional<ResolvedType> actual  = bc_part.scalar(*part, elem ? &*elem : nullptr, floats);
+			BodyChecker &bc_part = onPath(b_continues, opt_unreachable);
+			// Without a fixed peer, each generic call must agree on its own default width.
+			const bool useHint = elem && (!defaulted || elementEvidence(*part) != ElementEvidence::Typed);
+			const auto actual  = bc_part.scalar(*part, useHint ? &*elem : nullptr, floats);
 			b_continues &= actual.has_value();
 			if (!actual) continue;
 			if (!elem) elem = *actual;
@@ -67,7 +80,7 @@ namespace cloth::semantic {
 		elem->suffixes.emplace_back(outer);
 		shape->suffixes.emplace_back(outer);
 		if (record && !elem->dependent()) analyzer.useArrayLiteral(*elem, literal);
-		return { .types = { *elem }, .arrayShapes = { *shape } };
+		return { .types = { *elem }, .resultUsesTypeDefault = defaulted, .arrayShapes = { *shape } };
 	}
 
 	ExpressionInfo BodyChecker::structLiteral (const StructLiteral &literal, const ResolvedType *hint) {

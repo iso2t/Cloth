@@ -131,9 +131,14 @@ the minimum number of digits. For example, ``%#08x`` formats 42 as
 ``0x00002a``.
 
 The compiler checks known patterns for syntax, argument count and type
-compatibility. This includes concatenations of known strings and casts
-from ``string`` to ``string``, such as ``"%i" -> string``. It checks each
-specifier against the type the formatter receives after argument conversion.
+compatibility. It recognizes concatenations of known strings, casts from
+``string`` to ``string``, and immutable locals initialized with known text.
+An ``if`` expression has a known pattern when every arm that can reach the
+call yields the same known string. For example, the compiler checks
+``if (true) "%i" else "%s"`` as ``"%i"``. The guard still runs once.
+
+The compiler checks each specifier against the type the formatter
+receives after argument conversion.
 For example, ``std::format<bool>("%s", 2)`` returns ``"true"``, and using
 ``"%i"`` here produces a compile-time error. A dynamic pattern or array length
 is checked at runtime. A type mismatch reports the argument position,

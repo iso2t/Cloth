@@ -491,6 +491,19 @@ namespace cloth::semantic {
 		return splitTest(node, ei_test);
 	}
 
+	bool BodyChecker::yieldsRange (const Expression &source, const ResolvedType &range) const {
+		// A conditional or fallback can need the counter's width before its branches have a common type.
+		BodyChecker probe         = makeProbe(nullptr);
+		probe.b_inferenceDefaults = true;
+		try {
+			const auto type = probe.scalar(source, &range);
+			return type && analyzer.program.rangeEndpoint(*type);
+		} catch (const cde::ClothDiagnostic &) {
+			// The ordinary check below can supply an array context and report the source diagnostic.
+			return false;
+		}
+	}
+
 	bool BodyChecker::loop (const LoopStatement &node) {
 		const auto       *fs_for    = dynamic_cast<const ForStatement *>(&node);
 		const auto       *ws_while  = dynamic_cast<const WhileStatement *>(&node);
@@ -508,14 +521,19 @@ namespace cloth::semantic {
 			}
 			std::optional<ResolvedType> opt_element;
 			const Expression           &source        = fs_for->source.getExpression();
-			const bool                  b_expectRange = fs_for->stepper || std::holds_alternative<ForSource::Range>(fs_for->source.value);
+			bool                        b_expectRange = fs_for->stepper || rangeOrNull(source);
 			std::optional<ResolvedType> opt_hint;
 			if (annotation) {
+				if (analyzer.program.rangeStruct && analyzer.numeric(*annotation) &&
+				    (b_expectRange || dynamic_cast<const IfExpression *>(&source) || dynamic_cast<const ElvisExpression *>(&source) ||
+				     dynamic_cast<const CallSite *>(&source))) {
+					opt_hint      = rangeType(*annotation, source.getSpan());
+					b_expectRange = b_expectRange || yieldsRange(source, *opt_hint);
+				}
 				if (!b_expectRange) {
 					opt_hint = annotation;
 					opt_hint->suffixes.emplace_back(ArraySuffix{});
-				} else if (analyzer.program.rangeStruct && analyzer.numeric(*annotation))
-					opt_hint = rangeType(*annotation, source.getSpan());
+				}
 			}
 			std::optional<ResolvedType> opt_source;
 			try {

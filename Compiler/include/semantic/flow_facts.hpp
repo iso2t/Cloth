@@ -67,6 +67,7 @@ namespace cloth::semantic {
 		const Token                        *name;
 		bool                                mutableBinding;
 		std::shared_ptr<const std::string>  constantText      = {};
+		std::optional<bool>                 constantTruth     = {};
 		bool                                deferred          = false;
 		bool                                constrained       = false;
 		const Token                        *heapAllocation    = nullptr;

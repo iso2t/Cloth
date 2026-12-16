@@ -406,6 +406,8 @@ namespace cloth {
 		std::optional<IndexedAccess>     indexed            = {};
 		std::optional<RangeOperation>    range              = {};
 		std::optional<ArrayMutation>     arrayMutation      = {};
+		// All paths that yield a string agree on this text. Evaluating the expression can still have effects.
+		std::shared_ptr<const std::string> knownText = {};
 		// Known extents for each result, independent of the declared or overload-selected type.
 		ResultTypes                               arrayShapes        = {};
 		std::vector<std::optional<ResolvedType>>  representedResults = {};

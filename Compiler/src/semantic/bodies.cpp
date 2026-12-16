@@ -7,6 +7,7 @@
 #include <format>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <stdexcept>
@@ -294,7 +295,7 @@ namespace cloth::semantic {
 		if (context.kind == SymbolKind::Constant) {
 			const Expression   &initializer = *std::get<const ConstantDeclaration *>(context.declaration)->initializer;
 			const ResolvedType &declared    = info.requireValueType();
-			// Type-check every arm, then diagnose arithmetic only along the path evaluateConstant takes.
+			// Type-check every arm, then check arithmetic and range bounds on the path evaluateConstant takes.
 			numericCheck = NumericCheck::Deferred;
 			expect(initializer, declared);
 			ConstantValue         value  = evaluateConstant(initializer);
@@ -507,6 +508,11 @@ namespace cloth::semantic {
 				if (const auto *last = dynamic_cast<const ExpressionStatement *>(stmt.get())) {
 					const Exits ex_incoming = std::exchange(fs_flow.exits, {});
 					result                  = expression(*last->expression, expected, false, floats, broadcast, allowPointer);
+					// Resolve a conditional arm's text while its immutable locals are still in scope.
+					const ExpressionFacts *facts = record ? &bf_facts.expressions : ef_probeConstants;
+					if (facts && !result.knownText && result.resultKind() == ResultKind::Single && result.types.front() == ResolvedType(KString)) {
+						if (auto text = constantText(*last->expression, *facts)) result.knownText = std::make_shared<const std::string>(std::move(*text));
+					}
 					if (!result.borrow.absent() && !result.borrow.regions.back().outlives({ .depth = scopes.size() - 1 }))
 						fail(Code::PointerLifetime, last->getSpan(), "The borrowed storage must outlive this branch");
 					finishStatement(*last, result.fallsThrough, ex_incoming);

@@ -1,0 +1,1 @@
+pub fn<int> answer() = 42;

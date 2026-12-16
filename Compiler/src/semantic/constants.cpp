@@ -319,6 +319,8 @@ namespace cloth::semantic {
 		double floatingArithmetic (const Operator op, const double left, const double right, const unsigned width) {
 			return roundedFloat(width == 64 ? arithmetic(op, left, right) : arithmetic(op, static_cast<float>(left), static_cast<float>(right)), width);
 		}
+
+		bool numericComparison (Operator op, const ExpressionInfo &info, const NumericConstant &left, const NumericConstant &right);
 	}
 
 	NumericConstant numericStep (const NumericConstant &value, const ResolvedType &type, const Operator op, const TargetLayout layout) {
@@ -378,6 +380,10 @@ namespace cloth::semantic {
 			if (const auto *be_test = dynamic_cast<const BinaryExpression *>(&node); be_test && result.booleanEquality) {
 				const std::optional<bool> opt_left = facts.at(be_test->left.get()).integerTruth(), opt_right = facts.at(be_test->right.get()).integerTruth();
 				if (opt_left && opt_right) opt_truth = be_test->op.getOperator() == OEqual ? *opt_left == *opt_right : *opt_left != *opt_right;
+			} else if (be_test && result.comparisonType && (result.comparisonType->integer() || result.comparisonType->floating())) {
+				const auto &left = facts.at(be_test->left.get()).numericConstant, &right = facts.at(be_test->right.get()).numericConstant;
+				if (!std::holds_alternative<std::monostate>(left) && !std::holds_alternative<std::monostate>(right))
+					opt_truth = numericComparison(be_test->op.getOperator(), result, left, right);
 			} else if (const auto *ce_cast = dynamic_cast<const CastExpression *>(&node)) {
 				opt_truth = facts.at(ce_cast->operand.get()).integerTruth();
 			} else if (const auto *ue_not = dynamic_cast<const UnaryExpression *>(&node); ue_not && ue_not->op.getOperator() == ONot) {
@@ -537,6 +543,14 @@ namespace cloth::semantic {
 					return false;
 			}
 		}
+
+		bool numericComparison (Operator op, const ExpressionInfo &info, const NumericConstant &left, const NumericConstant &right) {
+			if (info.comparisonType && info.comparisonType->floating()) {
+				const unsigned width = info.comparisonType->width;
+				return comparison(op, roundedFloat(asFloat(left, width), width) <=> roundedFloat(asFloat(right, width), width));
+			}
+			return comparison(op, compareIntegers(std::get<IntegerConstant>(left), std::get<IntegerConstant>(right)) <=> 0);
+		}
 	}
 
 	bool isPrimitiveLiteral (const Expression &node) {
@@ -544,7 +558,7 @@ namespace cloth::semantic {
 		       dynamic_cast<const StringLiteral *>(&node);
 	}
 
-	ConstantValue BodyChecker::evaluateConstant (const Expression &node) {
+	ConstantValue BodyChecker::evaluateConstant (const Expression &node, std::optional<RangeOperation> parentRange) {
 		auto           &program = analyzer.program;
 		ExpressionInfo &info   = program.expressions.at(&node);
 		const auto      reject = [&] { fail(Code::InvalidConstant, node.getSpan(), "A constant initializer requires a compile-time value"); };
@@ -605,9 +619,11 @@ namespace cloth::semantic {
 		}
 		if (program.rangeEndpoint(info.types.front())) {
 			const auto endpoint = [&] (const Expression &bound) {
+				// Preserve the membership diagnostic for a literal bound already known during type checking.
+				const bool membership = parentRange == RangeOperation::Membership && info.range == RangeOperation::Construct &&
+				                        std::holds_alternative<double>(program.expressions.at(&bound).numericConstant);
 				auto number = evaluateConstant(bound);
-				// A conditional or power may only acquire a value during required constant evaluation.
-				requireFinite(bound, program.expressions, Code::InvalidRangeValue);
+				requireFinite(bound, program.expressions, membership ? Code::InvalidRangeMembership : Code::InvalidRangeValue);
 				return std::get<NumericConstant>(std::move(number));
 			};
 			if (const auto *range = dynamic_cast<const BinaryExpression *>(&node); range && info.range == RangeOperation::Construct)
@@ -658,8 +674,8 @@ namespace cloth::semantic {
 				info.numericConstant = IntegerConstant{ .magnitude = { result } };
 				return info.numericConstant;
 			}
-			ConstantValue       left  = evaluateConstant(*binary->left);
-			const ConstantValue right = evaluateConstant(*binary->right);
+			ConstantValue       left  = evaluateConstant(*binary->left, info.range);
+			const ConstantValue right = evaluateConstant(*binary->right, info.range);
 			if (info.range == RangeOperation::Membership || info.range == RangeOperation::Equal) {
 				bool matches;
 				if (info.range == RangeOperation::Equal)
@@ -676,15 +692,8 @@ namespace cloth::semantic {
 				if (op != OEqual && op != ONotEqual) reject();
 				info.numericConstant = IntegerConstant{ .magnitude = { comparison(op, *text <=> *other) } };
 			} else if (isComparison(op) && op != OIdentity && !info.booleanEquality) {
-				const auto &a = std::get<NumericConstant>(left), &b = std::get<NumericConstant>(right);
-				const auto  floatingOperand = [&] (const NumericConstant &value) {
-					const unsigned width = info.comparisonType->width;
-					return roundedFloat(asFloat(value, width), width);
-				};
-				const auto order     = info.comparisonType && info.comparisonType->floating() ?
-				                           floatingOperand(a) <=> floatingOperand(b) :
-				                           compareIntegers(std::get<IntegerConstant>(a), std::get<IntegerConstant>(b)) <=> 0;
-				info.numericConstant = IntegerConstant{ .magnitude = { comparison(op, order) } };
+				const bool result    = numericComparison(op, info, std::get<NumericConstant>(left), std::get<NumericConstant>(right));
+				info.numericConstant = IntegerConstant{ .magnitude = { result } };
 			} else {
 				checkNumeric(node, info, program.expressions, program.layout, NumericCheck::Required);
 			}
@@ -708,11 +717,9 @@ namespace cloth::semantic {
 				reject();
 			}
 			if (provider->kind == ProviderKind::StringSize) {
-				// A conditional string may only become known when its guard is evaluated.
-				if (std::holds_alternative<std::monostate>(info.numericConstant)) {
-					const ConstantValue text = evaluateConstant(*access->receiver);
-					info.numericConstant     = constantStringSize(std::get<std::string>(text));
-				}
+				// Even when all arms yield the same text, the guard must be a constant too.
+				const ConstantValue text = evaluateConstant(*access->receiver);
+				info.numericConstant     = constantStringSize(std::get<std::string>(text));
 			} else if (!provider->typeReceiver) {
 				// A known size or limit must not hide a runtime call in the receiver.
 				checkConstantMetadataReceiver(*access->receiver);

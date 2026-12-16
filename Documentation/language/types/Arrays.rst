@@ -287,8 +287,12 @@ See the `growable nullable row example
 <../../../Tests/Compiler/Driver/Inputs/growable-nullable-rows.co>`_.
 
 After ``if (rows[1] != null)``, the branch can read ``rows[1][0]``
-directly. A named integer constant can identify the same slot. For a
-local array, ``append`` and ``reserve`` preserve the check. Inserting or
+directly. A named integer constant can identify the same slot.
+Writing ``rows[1] = [42];`` also lets you read ``rows[1][0]`` directly.
+For a nullable integer cell, ``values[1]++`` and ``values[1] += 1``
+preserve presence once the cell is known to be present.
+
+For a local array, ``append`` and ``reserve`` preserve the check. Inserting or
 removing a row at a known index greater than 1 also leaves this slot
 in place. Check it again if the operation can replace or shift the row,
 including when the position is unknown. The same rule applies to nullable

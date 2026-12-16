@@ -66,6 +66,11 @@ For a ``Range<T>``, the counter has type ``T``. Use ``def`` to infer it or
 write the exact endpoint type. For example, a ``Range<int<8>>`` takes an
 ``int<8>`` counter. This rule also applies to floating-point ranges.
 
+An explicit counter type supplies the width for literal endpoints.
+For example, ``for (int<8> n <- (13..16))`` visits 13, 14, and 15.
+The same width applies to literal ranges in the arms of an ``if``
+expression or the fallback of ``?:``, with or without an explicit step.
+
 .. code-block:: text
 
    int total = 0;

@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Source.rst
+
+using Diagnostics: DiagnosticCode, report;
+using file.source_file: SourceFile;
+using lexer.c_block: cBlockEnd;
+using std::format;
+using token.numeric_literals: integerLiteralRadix, radixDigit;
+using token.token: Keyword, Operator, Position, Token, TokenSpan, TokenType;
+using util.unicode_identifier: byteWidth, identifierContinue, identifierStart;
+
+fn<bool> lineBreak(char ch) = ch == '\n' || ch == '\r';
+
+fn<bool> validEscape(char ch) =
+    ch == '"' || ch == '\'' || ch == '\\' || ch == 'n' || ch == 'r' || ch == 't' || ch == '0';
+
+pub final typedef<class> Lexer(SourceFile source) {
+    def<Token[]> tokens = [];
+    def<Keyword[]> keywords = Keyword::values;
+    def<Operator[]> operators = Operator::values;
+
+    // index counts Unicode scalars. Positions and source slices count bytes.
+    def<usize> index = 0;
+    def<Position> current = {0, 1, 1};
+    def<Position> start = {0, 1, 1};
+
+    pub mt<Token[]> getTokens() = tokens;
+
+    pub mt<bool> scan() {
+        while (!atEnd()) {
+            start = current;
+            if (!scanToken()) return false;
+        }
+        if (tokens::size == 0 || tokens[tokens::size - 1].type != TokenType.EndOfFile)
+            tokens.append({"", TokenType.EndOfFile, Operator.OError, spanFrom(current)});
+        return true;
+    }
+
+    mt<bool> atEnd() = index >= source.size();
+    mt<char> peek(usize ahead ?: 0) = source.at(index + ahead);
+
+    mt<char> advance() {
+        char ch := peek();
+        index++;
+        usize width := byteWidth(ch);
+        current.offset += width;
+        if (ch == '\n' || (ch == '\r' && peek() != '\n')) {
+            current.line++;
+            current.column = 1;
+        } else current.column += width;
+        return ch;
+    }
+
+    mt<bool> consumeLineBreak() {
+        if (!lineBreak(peek())) return false;
+        if (advance() == '\r' && peek() == '\n') advance();
+        return true;
+    }
+
+    mt<TokenSpan> spanFrom(Position first) = {source, first, current};
+    mt<TokenSpan> span() = spanFrom(start);
+    mt<string> lexeme() = source.slice(start.offset, current.offset);
+
+    mt add(TokenType type) {
+        tokens.append({lexeme(), type, Operator.OError, span()});
+    }
+
+    mt<bool> fail(DiagnosticCode code, string message, TokenSpan where) {
+        report(code.code, message, source.path, source.contents, where.start.offset, where.end.offset);
+        return false;
+    }
+
+    // Skip newline tokens when looking back for an interop header or an
+    // adjacent fragment continuing an interpolated string.
+    mt<usize> previous(usize before) {
+        while (before > 0 && tokens[before - 1].type == TokenType.NewLine) before--;
+        return before;
+    }
+
+    mt<bool> startsCBlock() {
+        usize before = tokens::size;
+        string[] header := [">", "C", "<", "interop"];
+        for (string part <- header) {
+            before = previous(before);
+            if (before == 0 || tokens[before - 1].lexeme != part) return false;
+            before--;
+        }
+        return true;
+    }
+
+    mt<bool> scanToken() {
+        if (consumeLineBreak()) {
+            tokens.append({"\n", TokenType.NewLine, Operator.OError, span()});
+            return true;
+        }
+        char ch := peek();
+        if (ch == ' ' || ch == '\t') {
+            advance();
+            return true;
+        }
+        if (ch == '{' && startsCBlock()) {
+            usize? end := cBlockEnd(source, index);
+            if (end == null) {
+                advance();
+                return fail(DiagnosticCode.UnterminatedCBlock, "Unterminated C interop block", span());
+            }
+            while (index < end) advance();
+            add(TokenType.CBlock);
+            return true;
+        }
+        if (ch == '#' && peek(1) == '"') {
+            advance();
+            advance();
+            return interpolatedString();
+        }
+        if (ch == '"') {
+            advance();
+            if (peek() == '"' && peek(1) == '"') {
+                advance();
+                advance();
+                return rawString();
+            }
+            usize before := previous(tokens::size);
+            if (before > 0 && tokens[before - 1].type == TokenType.InterpolationEnd)
+                return interpolatedString();
+            return stringLiteral();
+        }
+        if (ch == '\'') {
+            advance();
+            return character();
+        }
+        if (ch == '/' && (peek(1) == '/' || peek(1) == '*')) return skipComment();
+        if (ch.isDigit()) return number();
+        if (identifierStart(ch) && (ch != '_' || identifierContinue(peek(1)))) {
+            advance();
+            consumeIdentifierParts();
+            string text := lexeme();
+            TokenType type = TokenType.Identifier;
+            for (def i <- 0..keywords::size) {
+                if (keywords[i].reserved && keywords[i].spelling == text) {
+                    type = TokenType.Keyword;
+                    break;
+                }
+            }
+            tokens.append({text, type, Operator.OError, span()});
+            return true;
+        }
+        Operator op := matchOperator();
+        if (op != Operator.OError) {
+            tokens.append({op.spelling, TokenType.Operator, op, span()});
+            return true;
+        }
+        advance();
+        string message := if (ch.toInt() < 128) std::format("Unexpected byte 0x%02X", ch.toInt())
+                          else std::format("Unexpected character U+%04X", ch.toInt());
+        return fail(DiagnosticCode.UnexpectedCharacter, message, span());
+    }
+
+    mt consumeIdentifierParts() {
+        while (identifierContinue(peek())) advance();
+    }
+
+    mt<Operator> matchOperator() {
+        char first := peek();
+        Operator best = Operator.OError;
+        usize length = 0;
+        for (def i <- 0..operators::size) {
+            Operator op := operators[i];
+            if (!op.tokenized || op.spelling.charAt(0) != first) continue;
+            usize size := op.spelling::size;
+            if (size <= length) continue;
+            usize n = 1;
+            while (n < size && peek(n) == op.spelling.charAt(n)) n++;
+            if (n != size) continue;
+            // In T?::name and T?... the question mark belongs to the type.
+            if (op == Operator.OElvis && peek(2) == ':') continue;
+            if (op == Operator.OSafeDot && peek(2) == '.' && peek(3) == '.') continue;
+            best = op;
+            length = size;
+        }
+        for (def i <- 0..length) advance();
+        return best;
+    }
+
+    mt<bool> skipComment() {
+        advance();
+        if (advance() == '/') {
+            while (!atEnd() && !lineBreak(peek())) advance();
+            return true;
+        }
+        TokenSpan opening := span();
+        while (!atEnd()) {
+            if (advance() == '*' && peek() == '/') {
+                advance();
+                return true;
+            }
+        }
+        return fail(DiagnosticCode.UnterminatedComment, "Unterminated block comment", opening);
+    }
+
+    mt<bool> number() {
+        int radix := integerLiteralRadix(peek(), peek(1));
+        bool floating = false;
+        if (radix != 10) {
+            advance();
+            advance();
+            if (peek() == '/') return invalidSeparator();
+            if (!radixDigit(peek(), radix)) return invalidNumber(#"Expected a base-{radix} digit after the prefix");
+        }
+        if (!consumeDigits(radix)) return false;
+
+        if (peek() == '.') {
+            char following := peek(1);
+            bool complete := !identifierContinue(peek(2));
+            bool floatSuffix := complete && (following == 'f' || following == 'F');
+            bool intSuffix := complete && (following == 'i' || following == 'I');
+            if (following.isDigit() || floatSuffix || intSuffix || following == '_') {
+                advance();
+                if (radix != 10) return invalidNumber("Base-prefixed literals cannot have a decimal point or suffix");
+                if (intSuffix) return invalidNumber("An integer suffix cannot follow a decimal point");
+                if (peek() == '_') return invalidSeparator();
+                floating = true;
+                if (!consumeDigits(radix)) return false;
+            }
+        }
+
+        bool exponent := radix == 10 && (peek() == 'e' || peek() == 'E');
+        if (exponent) {
+            advance();
+            if (peek() == '+' || peek() == '-') advance();
+            if (peek() == '_') return invalidSeparator();
+            if (!peek().isDigit()) return invalidNumber("Expected a decimal digit in the exponent");
+            if (!consumeDigits(10)) return false;
+            floating = true;
+        }
+        char suffix := peek();
+        if (radix == 10 && (suffix == 'f' || suffix == 'F' || suffix == 'i' || suffix == 'I')) {
+            advance();
+            if (suffix == 'f' || suffix == 'F') floating = true;
+            else if (floating) return invalidNumber(if (exponent) "An integer suffix cannot follow an exponent"
+                                                    else "An integer suffix cannot follow a decimal point");
+        }
+        if (identifierContinue(peek())) {
+            if (radix == 10) return invalidNumber("Invalid numeric suffix");
+            return invalidNumber(#"Invalid base-{radix} digit or forbidden suffix");
+        }
+        add(if (floating) TokenType.FloatingPointLiteral else TokenType.IntegerLiteral);
+        return true;
+    }
+
+    mt<bool> consumeDigits(int radix) {
+        while (radixDigit(peek(), radix)) {
+            advance();
+            if (peek() == '_') {
+                if (!radixDigit(peek(1), radix)) return invalidSeparator();
+                advance();
+            }
+        }
+        return true;
+    }
+
+    mt<bool> invalidNumber(string reason) {
+        consumeIdentifierParts();
+        return fail(DiagnosticCode.InvalidNumericLiteral, #"Invalid numeric literal '{lexeme()}': {reason}", span());
+    }
+
+    mt<bool> invalidSeparator() {
+        Position separator := current;
+        advance();
+        return fail(DiagnosticCode.InvalidSeparator, "Numeric separators must appear between digits", spanFrom(separator));
+    }
+
+    mt<bool> escape(Position first, string kind) {
+        if (validEscape(peek())) {
+            advance();
+            return true;
+        }
+        if (!consumeLineBreak()) advance();
+        return fail(DiagnosticCode.InvalidEscape, #"Invalid escape in {kind}", spanFrom(first));
+    }
+
+    mt<bool> stringCharacter(string kind) {
+        Position first := current;
+        bool escaped := peek() == '\\';
+        if (escaped) {
+            advance();
+            if (atEnd()) return true;
+        }
+        Position newline := current;
+        if (consumeLineBreak())
+            return fail(DiagnosticCode.MultilineString, #"Newline in {kind}", spanFrom(newline));
+        if (escaped) return escape(first, kind);
+        advance();
+        return true;
+    }
+
+    mt<bool> stringLiteral() {
+        TokenSpan opening := span();
+        while (!atEnd()) {
+            if (peek() == '"') {
+                advance();
+                add(TokenType.StringLiteral);
+                return true;
+            }
+            if (!stringCharacter("string literal")) return false;
+        }
+        return fail(DiagnosticCode.UnterminatedString, "Unterminated string literal", opening);
+    }
+
+    mt<bool> rawString() {
+        TokenSpan opening := span();
+        while (!atEnd()) {
+            if (advance() == '"' && peek() == '"' && peek(1) == '"') {
+                advance();
+                advance();
+                add(TokenType.RawStringLiteral);
+                return true;
+            }
+        }
+        return fail(DiagnosticCode.UnterminatedRawString, "Unterminated raw string", opening);
+    }
+
+    mt<bool> character() {
+        TokenSpan opening := span();
+        if (atEnd() || lineBreak(peek()))
+            return fail(DiagnosticCode.UnterminatedCharacter, "Unterminated character literal", opening);
+        if (peek() == '\'') {
+            advance();
+            return fail(DiagnosticCode.EmptyCharacter, "Empty character literal", span());
+        }
+        Position first := current;
+        if (advance() == '\\') {
+            if (atEnd()) return fail(DiagnosticCode.UnterminatedCharacter, "Unterminated character literal", opening);
+            if (!escape(first, "character literal")) return false;
+        }
+        if (peek() != '\'')
+            return fail(DiagnosticCode.InvalidCharacterLength, "Character literal must contain exactly one character", span());
+        advance();
+        add(TokenType.CharacterLiteral);
+        return true;
+    }
+
+    mt<bool> interpolatedString() {
+        TokenSpan opening := span();
+        add(TokenType.InterpolationStart);
+        start = current;
+        while (!atEnd()) {
+            char ch := peek();
+            if (ch == '"') {
+                add(TokenType.StringSegment);
+                start = current;
+                advance();
+                add(TokenType.InterpolationEnd);
+                return true;
+            }
+            if (ch == '{' || ch == '}') {
+                if (peek(1) == ch) {
+                    advance();
+                    advance();
+                    continue;
+                }
+                if (ch == '}') {
+                    start = current;
+                    advance();
+                    return fail(DiagnosticCode.UnmatchedInterpolationBrace, "Expected '}}' for a literal closing brace", span());
+                }
+                add(TokenType.StringSegment);
+                start = current;
+                advance();
+                add(TokenType.InterpolationOpen);
+                if (!interpolationHole()) return false;
+                start = current;
+            } else if (!stringCharacter("interpolated string")) return false;
+        }
+        return fail(DiagnosticCode.UnterminatedString, "Unterminated interpolated string", opening);
+    }
+
+    mt<bool> interpolationHole() {
+        TokenSpan opening := span();
+        usize depth = 0;
+        while (!atEnd()) {
+            start = current;
+            if (peek() == '}') {
+                if (depth == 0) {
+                    advance();
+                    add(TokenType.InterpolationClose);
+                    return true;
+                }
+                depth--;
+            } else if (peek() == '{') depth++;
+            if (!scanToken()) return false;
+        }
+        return fail(DiagnosticCode.UnterminatedInterpolation, "Unterminated interpolation", opening);
+    }
+}

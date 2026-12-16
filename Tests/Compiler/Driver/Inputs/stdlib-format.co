@@ -13,6 +13,7 @@ const string FLOAT_FIELD = "%.2f";
 fn<int> next(int& count) { count++; return count; }
 fn<string> specifier(int& calls) { calls++; return "i"; }
 fn<string> dynamicFormat(string pattern, int n) = format(pattern, n);
+fn<string> conditionalFormat(bool text) = format(if (text) "%s" else "%i", "ok");
 fn<string> formatArray(string pattern, int[] values) = format(pattern, values);
 fn<string> forwardPair<T>(T values) = format("%i/%i", values);
 fn<string> forwardInferred<T>(T values) = format<_>("%i/%i", values);
@@ -27,6 +28,7 @@ pub fn<int> main(string[] args) {
     if (args::size == 1) {
         if (args[0] == "stored") formatArray("%i", [1, 2]);
         else if (args[0] == "mixed") dynamicMixed("%i/%.2f", 1, "no");
+        else if (args[0] == "conditional") conditionalFormat(false);
         else dynamicFormat(args[0], 7);
         return 1;
     }
@@ -61,5 +63,10 @@ pub fn<int> main(string[] args) {
     int calls = 0;
     if (format("%" + specifier(calls), 42) != "42" || calls != 1) return 23;
     if (forwardInferred(fixed) != "40/2" || format<bool>("", empty()) != "") return 24;
+    if (format(if (true) "%i" else "%q", 42) != "42" || conditionalFormat(true) != "ok") return 25;
+    if (format(if (next(calls) == 2) "%i/%s" else "%i/%s", next(calls), "ok") != "3/ok" || calls != 3) return 26;
+    bool text = false;
+    text = true;
+    if (format(if (text) "%s" else "%i", "ok") != "ok") return 27;
     return 0;
 }

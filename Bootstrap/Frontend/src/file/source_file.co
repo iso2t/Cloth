@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Source.rst
+
+using Diagnostics: DiagnosticCode, error;
+using std::files;
+using std::strings;
+using std::console;
+
+interop<C> {
+    #define UTF8PROC_STATIC
+    #include <utf8proc/utf8proc.h>
+    #include <sys/stat.h>
+    #ifdef _WIN32
+    #include <windows.h>
+    #include <stdlib.h>
+    #endif
+}
+
+pub typedef<enum> Extension(pub string suffix) {
+    pub ClothObject("co"), pub Library("clib");
+}
+
+// Keep the original bytes for spans and diagnostics. Lookahead uses scalar indices.
+pub final typedef<class> SourceFile(pub string path, pub string name, pub Extension extension,
+                                   pub unsigned int<8>[] contents, char[] scalars) {
+    pub mt<usize> size() = scalars::size;
+    pub mt<char> at(usize index) = if (index < scalars::size) scalars[index] else '\0';
+
+    pub mt<string> slice(usize start, usize end) {
+        unsigned int<8>[] bytes = [];
+        bytes.reserve(end - start);
+        for (def i <- start..end) bytes.append(contents[i]);
+        return std::decodeUtf8(bytes) ?: "";
+    }
+}
+
+fn<bool> windowsPaths() = interop<C> {
+    #ifdef _WIN32
+    return true;
+    #else
+    return false;
+    #endif
+};
+
+// Check before opening so that a named pipe cannot block the driver.
+fn<bool> regularFile(final unsigned int<8>[] path) = interop<C> {
+    #ifdef _WIN32
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path.data, -1, NULL, 0);
+    if (!count) return false;
+    wchar_t *wide = calloc(count, sizeof(*wide));
+    if (!wide) return false;
+    struct _stat64 info;
+    bool regular = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path.data, -1, wide, count)
+                   && !_wstat64(wide, &info) && (info.st_mode & _S_IFMT) == _S_IFREG;
+    free(wide);
+    return regular;
+    #else
+    struct stat info;
+    return !stat((const char *)path.data, &info) && S_ISREG(info.st_mode);
+    #endif
+};
+
+// Only used after decodeUtf8 fails. Report the first byte of the invalid scalar.
+fn<usize> validPrefix(final unsigned int<8>[] bytes) = interop<C> {
+    size_t at = 0;
+    while (at < bytes.size) {
+        int32_t scalar;
+        size_t left = bytes.size - at;
+        utf8proc_ssize_t n = utf8proc_iterate(bytes.data + at, left < 4 ? left : 4, &scalar);
+        if (n <= 0) break;
+        at += n;
+    }
+    return at;
+};
+
+fn<string, string> splitName(string path) {
+    string normalized := if (windowsPaths()) path.replace("\\", "/") else path;
+    usize? slash := normalized.lastIndexOf("/");
+    string file := if (slash == null) normalized else normalized.substring(slash + 1, normalized::size);
+    usize? dot := file.lastIndexOf(".");
+    if (dot == null || dot == 0 || file == "..") return file, "";
+    return file.substring(0, dot), file.substring(dot + 1, file::size).toLowerCase();
+}
+
+pub fn<SourceFile?> readSource(string path) {
+    string name, string suffix = splitName(path);
+    if (name == "" || name == ".") {
+        error(DiagnosticCode.InvalidPath.code, #"Invalid source file name '{path}' (expected a nonempty stem other than '.')");
+        return null;
+    }
+    Extension extension = Extension.ClothObject;
+    if (suffix == Extension.Library.suffix) extension = Extension.Library;
+    else if (suffix != Extension.ClothObject.suffix) {
+        std::eprintln(#"Unsupported extension for source file '{path}' (expected .co or .clib)");
+        return null;
+    }
+    if (!regularFile(std::encodeUtf8(path + "\0"))) {
+        error(DiagnosticCode.SourceRead.code, #"Could not open source file '{path}': expected a regular file");
+        return null;
+    }
+    def file = std::File::new(path);
+    if (file.open() != null) {
+        file::delete;
+        error(DiagnosticCode.SourceRead.code, #"Could not open source file '{path}'");
+        return null;
+    }
+    unsigned int<8>[]? bytes, std::FileError? failure = file.read();
+    std::FileError? closed := file.close();
+    file::delete;
+    if (failure != null || bytes == null || closed != null) {
+        error(DiagnosticCode.SourceRead.code, #"Could not read source file '{path}'");
+        return null;
+    }
+    string? text := std::decodeUtf8(bytes);
+    if (text == null) {
+        std::eprintln(#"Invalid UTF-8 in source file '{path}' at byte {validPrefix(bytes) + 1}");
+        return null;
+    }
+    return SourceFile::new(path, name, extension, bytes, text.toChars());
+}

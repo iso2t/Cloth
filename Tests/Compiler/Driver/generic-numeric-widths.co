@@ -9,6 +9,7 @@
 using std::range;
 
 fn<T> addHalf<T: float<_>>(T n) = n + 0.5;
+fn<T> real<T: float<_>>(T n) = n;
 fn<T> keep<T: unsigned int<_>>(T n) = n;
 fn<T> signedValue<T: int<_>>(T n) = n;
 fn<T> sum<T: unsigned int<_>>(T x, T y) = x + y;
@@ -45,5 +46,23 @@ pub fn<int> main() {
     float<64> precise = addHalf(addHalf(16777217.0));
     float<64> larger = addHalf(addHalf(1e100));
     if (precise != 16777218.0 || larger != 1e100) return 8;
+    unsigned int<8> plus = keep(40) + 2;
+    unsigned int<8> reversed = 2 + keep(40);
+    if (plus != 42 || reversed != 42 || take(keep(40) + 2) != 42) return 9;
+    def a = typed + keep(2);
+    def b = keep(2) + typed;
+    if (!(a is unsigned int<12>) || a != 42 || b != 42) return 10;
+    unsigned int<8> fromArray = first([keep(42), keep(1)]);
+    unsigned int<8> fromRange = end(keep(1)..keep(42));
+    if (fromArray != 42 || fromRange != 42 || first([keep(42), typed]) != 42) return 11;
+    unsigned int<8> expression = keep(keep(40) + 2);
+    def combined = sum(keep(1) + keep(1), typed);
+    if (expression != 42 || combined != 42) return 12;
+    float<64> diff = real(16777217.0) - 16777216.0;
+    float<64> zero = 0.0;
+    def exact = zero + real(16777217.0);
+    if (diff != 1.0 || exact != 16777217.0) return 13;
+    def fallback = keep(40) + 2;
+    if (!(fallback is unsigned int) || fallback != 42) return 14;
     return take(keep(keep(42)));
 }

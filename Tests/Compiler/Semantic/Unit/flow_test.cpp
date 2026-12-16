@@ -320,7 +320,8 @@ typedef<interface> Tag { pub mt<int> tag(); }
 			for (const char *s_write : { "a[0][0] = cell", "a[i][0] = cell", "a[0][i].rows = null", "a.clear()" })
 				expectError(s_start + s_write + s_read, Code::NullablePayloadAccess);
 			expectError(s_cell + "fn f(Cell[] a, usize i) { if (a[i].rows != null) a[i].rows.append(1); }", Code::NullablePayloadAccess);
-			expectError(s_cell + "fn f(Cell[] a) { a[0].rows = [1]; a[0].rows.append(1); }", Code::NullablePayloadAccess);
+			EXPECT_NO_THROW(checkSource(s_cell + "fn f(Cell[] a) { a[0].rows = [1]; a[0].rows.append(1); }"));
+			expectError(s_cell + "fn f(Cell[] a, int[]? next) { a[0].rows = next; a[0].rows.append(1); }", Code::NullablePayloadAccess);
 			expectError("fn f(int[]?[] a) { if (a[0] != null) a[0].append(1); }", Code::InvalidArrayMutation);
 		}
 
@@ -618,6 +619,18 @@ typedef<class> Proxy(pub def<Read> target) {
 			const ReceiverChecks &rc_result = cp_program.expressions.at(&mc_call).receiverChecks;
 			EXPECT_TRUE(rc_result.beforeArguments);
 			EXPECT_TRUE(rc_result.atAccess);
+		}
+
+		TEST (SemanticFlow, WritesProvePresenceOnlyAtStableLocations) {
+			EXPECT_NO_THROW(checkSource("fn<int> f(int?[] a) { a[0] = 41; a[0] += 1; return a[0]; }"));
+			expectError("fn<int> f(int?[] a, usize i) { a[i] = 42; return a[i]; }", Code::ReturnType);
+			expectError("fn<int> f(int?[] a) { a[0] = 42; a[0] = null; return a[0]; }", Code::ReturnType);
+			expectError("fn<int> f(int?[] a) { a[0] = 42; a.insert(0, null); return a[0]; }", Code::ReturnType);
+			expectError("fn<int> f(int?[] a) { int?& r = a[0]; a[0] = 42; r = null; return a[0]; }", Code::ReturnType);
+			const std::string box = "typedef<class> Cell(pub def<int?> n); typedef<class> Box(pub def<Cell> cell); ";
+			EXPECT_NO_THROW(checkSource(box + "fn<int> answer() = 42; fn<int> f(Cell c) { c.n = answer(); return c.n; }"));
+			EXPECT_NO_THROW(checkSource(box + "fn<int> f(Box a) { a.cell.n = 42; return a.cell.n; }"));
+			expectError(box + "fn<int> f(Box a, Box b, Cell c) { a.cell.n = if (true) { b.cell = c; 42; } else 0; return a.cell.n; }", Code::ReturnType);
 		}
 
 		TEST (SemanticFlow, PreservesIndependentStorageAndChecksTheCapturedOwner) {

@@ -215,9 +215,15 @@ namespace cloth::semantic {
 	}
 
 	bool BodyChecker::writesPlace (const WriteEffects &writes, const StoragePlace &place) const {
-		return (writes.sharedFields && sharedPlace(place)) || (writes.writesBorrowedFields && couldBorrowField(place)) ||
-		       std::ranges::any_of(writes.places, [&] (const StoragePlace &write) { return write.covers(place) || replacesBorrowedStorage(write, place); }) ||
-		       std::ranges::any_of(writes.receivers, [&] (const ReceiverWrite &write) { return receiverMayChange(write, place); }) ||
+		const bool shared = sharedPlace(place);
+		return (writes.sharedFields && shared) || (writes.writesBorrowedFields && couldBorrowField(place)) ||
+		       std::ranges::any_of(writes.places,
+		                           [&] (const StoragePlace &write) {
+			                           if (write.fact != PlaceFact::Presence) return write == place;
+			                           return write.covers(place) || replacesBorrowedStorage(write, place) || (shared && sharedPlace(write));
+		                           }) ||
+		       std::ranges::any_of(writes.receivers,
+		                           [&] (const ReceiverWrite &write) { return receiverMayChange(write, place) || (shared && sharedPlace(write.place)); }) ||
 		       std::ranges::any_of(writes.borrows, [&] (const BorrowWrite &write) { return borrowMayChange(write, place); });
 	}
 

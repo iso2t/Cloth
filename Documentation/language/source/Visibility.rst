@@ -74,8 +74,9 @@ The compiler checks the types of all arms. It evaluates conditions in
 order until one succeeds, then evaluates only the chosen arm. That arm
 must supply a single constant expression.
 
-Integer arithmetic errors are reported only for operations the initializer
-evaluates. The same rule applies to the right operand of ``&&`` and ``||``.
+The compiler reports integer arithmetic errors and non-finite floating-point
+range endpoints only in expressions the initializer evaluates. This rule
+also covers the right operand of ``&&`` and ``||``.
 
 .. code-block:: text
 

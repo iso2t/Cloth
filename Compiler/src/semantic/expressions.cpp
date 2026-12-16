@@ -81,7 +81,7 @@ namespace cloth::semantic {
 				if (isShift(be_value->op.getOperator())) return takesNumericContext(*be_value->left);
 				return isNumericBinary(be_value->op.getOperator()) && (takesNumericContext(*be_value->left) || takesNumericContext(*be_value->right));
 			}
-			return dynamic_cast<const NumberLiteral *>(&operand) || dynamic_cast<const IfExpression *>(&operand) ||
+			return dynamic_cast<const NumberLiteral *>(&operand) || dynamic_cast<const CallSite *>(&operand) || dynamic_cast<const IfExpression *>(&operand) ||
 			       dynamic_cast<const ElvisExpression *>(&operand);
 		}
 
@@ -101,27 +101,35 @@ namespace cloth::semantic {
 		return rt_result;
 	}
 
-	ElementEvidence elementEvidence (const Expression &operand) {
-		if (const auto *allocation = dynamic_cast<const HeapAllocationExpression *>(&operand)) return elementEvidence(*allocation->initializer);
+	ElementEvidence elementEvidence (const Expression &operand, const ExpressionFacts *facts) {
+		if (facts) {
+			if (const auto it = facts->find(&operand); it != facts->end()) {
+				if (it->second.resultUsesTypeDefault) return ElementEvidence::Defaulted;
+				if (it->second.argumentContract || it->second.leftContext || it->second.rightContext) return ElementEvidence::Typed;
+			}
+		}
+		if (const auto *allocation = dynamic_cast<const HeapAllocationExpression *>(&operand)) return elementEvidence(*allocation->initializer, facts);
 		if (const auto *al_literal = dynamic_cast<const ArrayLiteral *>(&operand)) {
 			ElementEvidence ee_best = ElementEvidence::None;
-			for (const ExpressionPtr &ep_element : al_literal->elements) ee_best = std::max(ee_best, elementEvidence(*ep_element));
+			for (const ExpressionPtr &ep_element : al_literal->elements) ee_best = std::max(ee_best, elementEvidence(*ep_element, facts));
 			return ee_best;
 		}
 		if (dynamic_cast<const NullLiteral *>(&operand) || dynamic_cast<const StructLiteral *>(&operand)) return ElementEvidence::None;
+		if (const auto *fallback = dynamic_cast<const ElvisExpression *>(&operand); fallback && dynamic_cast<const NullLiteral *>(fallback->left.get()))
+			return elementEvidence(*fallback->fallback, facts);
 		if (const auto *ue_unary = dynamic_cast<const UnaryExpression *>(&operand)) {
-			if (isNumericPrefix(ue_unary->op.getOperator())) return elementEvidence(*ue_unary->operand);
+			if (isNumericPrefix(ue_unary->op.getOperator())) return elementEvidence(*ue_unary->operand, facts);
 		}
 		if (const auto *be_binary = dynamic_cast<const BinaryExpression *>(&operand)) {
 			const Operator o_operation = be_binary->op.getOperator();
-			if (isShift(o_operation)) return elementEvidence(*be_binary->left);
+			if (isShift(o_operation)) return elementEvidence(*be_binary->left, facts);
 			if (isNumericBinary(o_operation) || o_operation == ORange || o_operation == ORangeInclusive)
-				return std::max(elementEvidence(*be_binary->left), elementEvidence(*be_binary->right));
+				return std::max(elementEvidence(*be_binary->left, facts), elementEvidence(*be_binary->right, facts));
 		}
 		if (const auto *ie_conditional = dynamic_cast<const IfExpression *>(&operand)) {
-			const std::function<ElementEvidence(const std::vector<StatementPtr> &)> tail = [] (const std::vector<StatementPtr> &body) {
+			const auto tail = [facts] (const std::vector<StatementPtr> &body) {
 				const ExpressionStatement *es_last = body.empty() ? nullptr : dynamic_cast<const ExpressionStatement *>(body.back().get());
-				return es_last ? elementEvidence(*es_last->expression) : ElementEvidence::None;
+				return es_last ? elementEvidence(*es_last->expression, facts) : ElementEvidence::None;
 			};
 			ElementEvidence ee_result = ie_conditional->otherwise ? tail(ie_conditional->otherwise->statements) : ElementEvidence::None;
 			for (const ConditionalBranch &cb_branch : ie_conditional->branches) ee_result = std::max(ee_result, tail(cb_branch.statements));
@@ -242,6 +250,7 @@ namespace cloth::semantic {
 			applyWrites(*binding);
 			if (binding->deferred && *binding->type == ResolvedType(KVoid)) return { .types = {}, .binding = binding->name };
 			ExpressionInfo ei_read{ .types = { *binding->type }, .symbol = nullptr, .binding = binding->name };
+			if (binding->constantTruth) ei_read.numericConstant = IntegerConstant{ .magnitude = { *binding->constantTruth } };
 			const Token   *storageName = binding->valueRoot();
 			ei_read.borrow.regions     = binding->pointerRegions;
 			if (!binding->deferred && (binding->type->addressableScalar() || binding->type->pointerDepth() || binding->type->borrowableGrowableArray() ||
@@ -549,16 +558,21 @@ namespace cloth::semantic {
 		return ei_test;
 	}
 
-	std::optional<ResolvedType> BodyChecker::elementHint (const Expression &node, FloatContext floats) {
+	std::optional<ResolvedType> BodyChecker::elementHint (const Expression &node, FloatContext floats, std::optional<ResolvedType> *fallback) {
 		if (dynamic_cast<const IntegerLiteral *>(&node) || dynamic_cast<const StructLiteral *>(&node)) return {};
 		if (dynamic_cast<const FloatingPointLiteral *>(&node)) return floats.contextual ? std::nullopt : std::optional{ ResolvedType(KFloat) };
 		if (const auto *al_array = dynamic_cast<const ArrayLiteral *>(&node)) {
-			std::optional<ResolvedType> opt_element;
-			for (const ExpressionPtr &ep_part : al_array->elements)
-				mergeElementHint(opt_element, elementHint(*ep_part, floats), ep_part->getSpan(), Code::InvalidArray);
+			bool defaulted   = false;
+			auto opt_element = arrayElementHint(*al_array, floats, defaulted);
 			if (opt_element) opt_element->suffixes.emplace_back(ArraySuffix{ .extent = al_array->elements.size() });
+			if (defaulted && fallback) {
+				if (!*fallback) *fallback = opt_element;
+				return {};
+			}
 			return opt_element;
 		}
+		if (const auto *elvis = dynamic_cast<const ElvisExpression *>(&node); fallback && elvis && dynamic_cast<const NullLiteral *>(elvis->left.get()))
+			return elementHint(*elvis->fallback, floats, fallback);
 		if (const auto *ie_conditional = dynamic_cast<const IfExpression *>(&node)) {
 			std::optional<ResolvedType> opt_common;
 			const std::function         branch = [&] (const std::vector<StatementPtr> &statements, const Narrowing &facts) {
@@ -567,7 +581,8 @@ namespace cloth::semantic {
 				bc_branch.scopes.emplace_back();
 				for (const StatementPtr &sp_item : statements) {
 					if (const auto *es_tail = dynamic_cast<const ExpressionStatement *>(sp_item.get()); &sp_item == &statements.back() && es_tail)
-						mergeElementHint(opt_common, bc_branch.elementHint(*es_tail->expression, floats), es_tail->getSpan(), Code::BranchTypeMismatch);
+						mergeElementHint(opt_common, bc_branch.elementHint(*es_tail->expression, floats, fallback), es_tail->getSpan(),
+						                 Code::BranchTypeMismatch);
 					else if (!bc_branch.statement(*sp_item))
 						break;
 				}
@@ -586,20 +601,32 @@ namespace cloth::semantic {
 		    be_range && (be_range->op.getOperator() == ORange || be_range->op.getOperator() == ORangeInclusive)) {
 			if (const std::optional<ExpressionInfo> opt_call = binaryOperator(*be_range, nullptr, true, {}))
 				return opt_call->fallsThrough ? std::optional{ opt_call->types.front() } : std::nullopt;
-			const std::optional<ResolvedType> opt_endpoint = rangeEndpointHint(*be_range);
+			bool                              defaulted    = false;
+			const std::optional<ResolvedType> opt_endpoint = rangeEndpointHint(*be_range, &defaulted);
 			if (!opt_endpoint) return {};
 			const ResolvedType rt_range = rangeType(*opt_endpoint, be_range->op.getSpan());
+			if (defaulted && fallback) {
+				if (!*fallback) *fallback = rt_range;
+				return {};
+			}
 			return scalar(node, &rt_range, floats);
 		}
 		if (const auto *ue_op = dynamic_cast<const UnaryExpression *>(&node); ue_op && isNumericPrefix(ue_op->op.getOperator())) {
-			opt_hint = elementHint(*ue_op->operand, floats);
+			opt_hint = elementHint(*ue_op->operand, floats, fallback);
 			if (!opt_hint) return {};
 		} else if (const auto *be_op = dynamic_cast<const BinaryExpression *>(&node); be_op && isNumericBinary(be_op->op.getOperator())) {
-			opt_hint = elementHint(*be_op->left, floats);
-			if (!opt_hint && !isShift(be_op->op.getOperator())) opt_hint = elementHint(*be_op->right, floats);
+			opt_hint = elementHint(*be_op->left, floats, fallback);
+			if (!opt_hint && !isShift(be_op->op.getOperator())) opt_hint = elementHint(*be_op->right, floats, fallback);
 			if (!opt_hint) return {};
 		}
-		return scalar(node, opt_hint ? &*opt_hint : nullptr, floats);
+		const ExpressionInfo result = scalarInfo(node, opt_hint ? &*opt_hint : nullptr, floats);
+		if (!result.fallsThrough) return {};
+		const auto &type = result.types.front();
+		if (fallback && result.resultUsesTypeDefault && analyzer.numeric(type)) {
+			if (!*fallback) *fallback = type;
+			return {};
+		}
+		return type;
 	}
 
 	bool BodyChecker::hasEqualityHint (const Expression &node) {
@@ -609,7 +636,7 @@ namespace cloth::semantic {
 		       dynamic_cast<const ElvisExpression *>(&node) || dynamic_cast<const GuardedAccessExpression *>(&node);
 	}
 
-	std::optional<ResolvedType> BodyChecker::comparisonHint (const Expression &node, bool defaultLiterals) const {
+	std::optional<ResolvedType> BodyChecker::comparisonHint (const Expression &node, bool defaultLiterals, std::optional<ResolvedType> *fallback) const {
 		for (const CapturedOperand *co_value = captured; co_value; co_value = co_value->previous)
 			if (co_value->node == &node)
 				return co_value->value.resultKind() == ResultKind::Single ? std::optional{ co_value->value.types.front() } : std::nullopt;
@@ -619,7 +646,7 @@ namespace cloth::semantic {
 				bc_probe.b_inferenceDefaults = true;
 				return bc_probe.scalar(node);
 			}
-			const std::optional<ResolvedType> opt_hint = bc_probe.elementHint(node, { .contextual = true });
+			const std::optional<ResolvedType> opt_hint = bc_probe.elementHint(node, { .contextual = true }, fallback);
 			if (opt_hint && dynamic_cast<const IfExpression *>(&node)) {
 				// Only a branch that reaches the comparison can supply an operand type.
 				return bc_probe.scalar(node, &*opt_hint, FloatContext{ .contextual = true });
@@ -740,7 +767,8 @@ namespace cloth::semantic {
 
 	// A nested operation supplies its promoted type. Keep the typed integer hint separate
 	// so a floating result cannot change the width of an integer subexpression.
-	std::optional<ResolvedType> BodyChecker::numericPeer (const Expression &node, std::optional<ResolvedType> &integerPeer) {
+	std::optional<ResolvedType> BodyChecker::numericPeer (const Expression &node, std::optional<ResolvedType> &integerPeer,
+	                                                      std::optional<ResolvedType> &defaultPeer) {
 		std::optional<ResolvedType> opt_type;
 		for (const CapturedOperand *co_operand = captured; co_operand; co_operand = co_operand->previous)
 			if (co_operand->node == &node && co_operand->value.types.size() == 1) opt_type = co_operand->value.types.front();
@@ -753,15 +781,15 @@ namespace cloth::semantic {
 					if (it_probe != operatorProbes->end() && it_probe->second.before == fs_flow) op_cached = &it_probe->second;
 				}
 				if (op_cached) {
-					if (op_cached->overloaded) opt_type = op_cached->type;
+					if (op_cached->result.overloaded) opt_type = op_cached->result.type;
 				} else if (const std::optional<ExpressionInfo> opt_overload = binaryOperator(*be_op, nullptr, true, {});
 				           opt_overload && opt_overload->types.size() == 1) {
 					opt_type = opt_overload->types.front();
 				}
 				if (!opt_type) {
-					const auto left = numericPeer(*be_op->left, integerPeer);
+					const auto left = numericPeer(*be_op->left, integerPeer, defaultPeer);
 					if (isShift(be_op->op.getOperator())) return left;
-					const auto right = numericPeer(*be_op->right, integerPeer);
+					const auto right = numericPeer(*be_op->right, integerPeer, defaultPeer);
 					if (left && right) return numericOperationType(*left, *right);
 					return left ? left : right;
 				}
@@ -770,16 +798,23 @@ namespace cloth::semantic {
 					const ExpressionInfo ei_result = scalarInfo(node);
 					if (ei_result.symbol && ei_result.types.size() == 1) opt_type = ei_result.types.front();
 				}
-				if (!opt_type) return numericPeer(*ue_op->operand, integerPeer);
+				if (!opt_type) return numericPeer(*ue_op->operand, integerPeer, defaultPeer);
 			} else if (dynamic_cast<const IntegerLiteral *>(&node)) {
 				// Integer literals participate in float promotion without fixing an integer width.
 				return ResolvedType(KInteger);
+			} else if (dynamic_cast<const CallSite *>(&node)) {
+				const auto result = probeOperand(node);
+				if (result.defaulted && analyzer.numeric(result.type)) {
+					if (!defaultPeer) defaultPeer = result.type;
+					return {};
+				}
+				opt_type = result.type;
 			} else if (dynamic_cast<const IfExpression *>(&node)) {
-				opt_type = elementHint(node, { .contextual = true });
+				opt_type = elementHint(node, { .contextual = true }, &defaultPeer);
 			} else if (const auto *fallback = dynamic_cast<const ElvisExpression *>(&node);
 			           fallback && dynamic_cast<const NullLiteral *>(fallback->left.get())) {
 				// A bare null supplies no width. Its fallback can still need the surrounding numeric context.
-				return numericPeer(*fallback->fallback, integerPeer);
+				return numericPeer(*fallback->fallback, integerPeer, defaultPeer);
 			} else if (hasEqualityHint(node))
 				opt_type = scalar(node);
 		}
@@ -891,7 +926,7 @@ namespace cloth::semantic {
 		// A literal on the left needs the right operand's promoted type before either side runs.
 		const bool literalLeft = (compare || equality) && elementEvidence(*node.left) == ElementEvidence::Literal;
 		const auto rightPeer   = literalLeft && elementEvidence(*node.right) == ElementEvidence::Typed ? comparisonHint(*node.right, true) : std::nullopt;
-		std::optional<ResolvedType> integerPeer, floatPeer;
+		std::optional<ResolvedType> integerPeer, floatPeer, leftDefault, rightDefault;
 		if (takesNumericContext(*node.left) || takesNumericContext(*node.right)) {
 			BodyChecker bc_probe = makeProbe(ef_probeConstants);
 			for (const ExpressionPtr &ep_operand : { node.left, node.right }) {
@@ -900,7 +935,7 @@ namespace cloth::semantic {
 					continue;
 				}
 				try {
-					const auto type = bc_probe.numericPeer(*ep_operand, integerPeer);
+					const auto type = bc_probe.numericPeer(*ep_operand, integerPeer, ep_operand == node.left ? leftDefault : rightDefault);
 					if (type && type->floating()) floatPeer = floatPeer ? numericOperationType(*floatPeer, *type) : *type;
 				} catch (const cde::ClothDiagnostic &) {
 					// An operand can depend on effects of its predecessor. Check it with its actual incoming flow below.
@@ -923,10 +958,26 @@ namespace cloth::semantic {
 		                      (dynamic_cast<const NullLiteral *>(node.left.get()) || dynamic_cast<const NullLiteral *>(node.right.get()));
 		// Keep integer hints independent of floating precision when the peer mixes both families.
 		const auto operand = [&] (BodyChecker &checker, const Expression &source, const std::optional<ResolvedType> &peer) {
-			const auto *hint = opt_hint ? &*opt_hint : nullptr;
+			const auto *hint        = opt_hint ? &*opt_hint : nullptr;
+			const bool  left        = &source == node.left.get();
+			const auto &ownDefault  = left ? leftDefault : rightDefault;
+			const auto &defaultPeer = left ? rightDefault : leftDefault;
+			if (ownDefault && ownDefault->floating()) {
+				if (floats.type)
+					hint = &*floats.type;
+				else if (compare && floatPeer)
+					hint = &*floatPeer;
+			}
+			// A default guides sibling literals only. Keep calls free to take a width from an enclosing expression.
+			if (defaultPeer && elementEvidence(source) == ElementEvidence::Literal) {
+				if (defaultPeer->integer() && !integerPeer) hint = &*defaultPeer;
+				if (defaultPeer->floating() && !floats.type)
+					return checker.scalar(source, hint, FloatContext{ .contextual = true, .type = defaultPeer }, nullTest);
+			}
 			if ((compare || equality) && peer && elementEvidence(source) == ElementEvidence::Literal) {
 				const auto type = peer->nullable() ? peer->element() : *peer;
-				if (type.floating()) return checker.scalar(source, hint ? hint : &type, FloatContext{ .contextual = true, .type = type }, nullTest);
+				// Supply precision without forcing an integer fallback to produce a floating payload.
+				if (type.floating()) return checker.scalar(source, hint, FloatContext{ .contextual = true, .type = type }, nullTest);
 			}
 			return checker.scalar(source, hint, floats, nullTest);
 		};

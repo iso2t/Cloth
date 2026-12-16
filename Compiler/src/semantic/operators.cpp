@@ -373,6 +373,27 @@ namespace cloth::semantic {
 		return ei_call;
 	}
 
+	// Overload selection and numeric inference both ask for the natural type. Reuse the trial only with identical incoming flow.
+	BodyChecker::OperandType BodyChecker::probeOperand (const Expression &operand) {
+		const bool cache =
+		    operatorProbes && !captured && !b_inferenceDefaults &&
+		    (dynamic_cast<const BinaryExpression *>(&operand) || dynamic_cast<const ElvisExpression *>(&operand) || dynamic_cast<const CallSite *>(&operand));
+		if (cache) {
+			const auto found = operatorProbes->find(&operand);
+			if (found != operatorProbes->end() && found->second.before == fs_flow) {
+				fs_flow = found->second.after;
+				return found->second.result;
+			}
+		}
+		const FlowState      before = fs_flow;
+		const ExpressionInfo info   = scalarInfo(operand);
+		OperandType          result{ .type       = info.fallsThrough ? info.types.front() : ResolvedType{},
+		                             .overloaded = info.argumentContract || info.leftContext || info.rightContext,
+		                             .defaulted  = info.resultUsesTypeDefault };
+		if (cache) operatorProbes->insert_or_assign(&operand, OperandProbe{ .before = before, .after = fs_flow, .result = result });
+		return result;
+	}
+
 	std::optional<ExpressionInfo> BodyChecker::binaryOperator (const BinaryExpression &node, const ResolvedType *expected, bool allowContexts,
 	                                                           const FloatContext &floats) {
 		const bool b_inequality = node.op.getOperator() == ONotEqual;
@@ -380,26 +401,8 @@ namespace cloth::semantic {
 		ExpressionFacts     ef_natural;
 		BodyChecker         bc_probe = makeProbe(&ef_natural);
 		const std::function probe    = [&] (const Expression &operand) {
-			const bool b_cache = operatorProbes && !captured && !b_inferenceDefaults &&
-			                     (dynamic_cast<const BinaryExpression *>(&operand) || dynamic_cast<const ElvisExpression *>(&operand));
-			if (b_cache) {
-				const auto it_probe = operatorProbes->find(&operand);
-				if (it_probe != operatorProbes->end() && it_probe->second.before == bc_probe.fs_flow) {
-					bc_probe.fs_flow = it_probe->second.after;
-					return it_probe->second.type;
-				}
-			}
 			try {
-				const FlowState      fs_before  = bc_probe.fs_flow;
-				const ExpressionInfo ei_operand = bc_probe.scalarInfo(operand);
-				ResolvedType         rt_type    = ei_operand.fallsThrough ? ei_operand.types.front() : ResolvedType{};
-				if (b_cache)
-					operatorProbes->insert_or_assign(&operand, OperandProbe{ .before     = fs_before,
-					                                                         .after      = bc_probe.fs_flow,
-					                                                         .type       = rt_type,
-					                                                         .overloaded = ei_operand.argumentContract || ei_operand.leftContext ||
-					                                                                       ei_operand.rightContext });
-				return rt_type;
+				return bc_probe.probeOperand(operand).type;
 			} catch (const cde::ClothDiagnostic &) {
 				// The committed path supplies context and the short-circuit presence proofs.
 				return ResolvedType{};

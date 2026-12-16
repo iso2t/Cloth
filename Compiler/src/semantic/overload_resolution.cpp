@@ -617,10 +617,10 @@ namespace cloth::semantic {
 					     &group.front().symbol->name);
 			}
 			if (hasGeneric) {
-				const ElementEvidence ee_kind = knownArguments ? ElementEvidence::Typed : elementEvidence(*arg.expression);
+				const ElementEvidence ee_kind = knownArguments ? ElementEvidence::Typed : elementEvidence(*arg.expression, &ef_natural);
 				if (ee_kind != ElementEvidence::None && ap_probe.result && ap_probe.result->fallsThrough) opt_evidence = ap_probe.result->types.front();
 				InferenceTier it_tier = InferenceTier::Typed;
-				if (opt_evidence && ap_probe.result && ap_probe.result->resultUsesTypeDefault)
+				if (opt_evidence && (ee_kind == ElementEvidence::Defaulted || (ap_probe.result && ap_probe.result->resultUsesTypeDefault)))
 					it_tier = InferenceTier::DefaultedCall;
 				else if (ee_kind == ElementEvidence::Literal)
 					it_tier = InferenceTier::Literal;

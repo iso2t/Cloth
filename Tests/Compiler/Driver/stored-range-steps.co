@@ -11,6 +11,11 @@ fn<Range<int>> descending(int& calls, bool inclusive) {
     return if (inclusive) 16..=12 else 16..12;
 }
 
+fn<Range<T>> ascending<T: int<_>>(T low, T high, int& calls) {
+    calls++;
+    return low..high;
+}
+
 fn<int> sumDescending(bool inclusive) {
     int calls = 0;
     int total = 0;
@@ -33,6 +38,12 @@ fn<int> countNarrow(bool inclusive) {
     return visits;
 }
 
+fn<int> sumNarrow(bool inclusive) {
+    int total = 0;
+    for (int<8> n <- (if (inclusive) 13..=16 else 13..16)) total += n -> int;
+    return total;
+}
+
 pub fn<int> main() {
     Range<int> bounds = 12..=16;
     int total = 0;
@@ -44,5 +55,16 @@ pub fn<int> main() {
     if (sumDescending(true) != 42 || sumDescending(false) != 30) return 2;
     if (countQuarters(0.0..=1.0) != 5 || countQuarters(null) != 0) return 3;
     if (countNarrow(true) != 3 || countNarrow(false) != 2) return 4;
+    if (sumNarrow(true) != 58 || sumNarrow(false) != 42) return 5;
+    int grouped = 0;
+    for (int<8> n <- (13..16)) grouped += n -> int;
+    if (grouped != 42) return 6;
+    int fallback = 0;
+    for (int<8> n <- (null ?: 13..=15)) fallback += n -> int;
+    if (fallback != 42) return 7;
+    int calls = 0;
+    int sum = 0;
+    for (int<8> n <- ascending(13, 16, calls)) sum += n -> int;
+    if (sum != 42 || calls != 1) return 8;
     return 42;
 }

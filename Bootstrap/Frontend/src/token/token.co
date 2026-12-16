@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using file.source_file: SourceFile;
+
+pub typedef<enum> TokenType {
+    pub {
+        EndOfFile, Unknown, NewLine,
+        Identifier, Keyword, Operator,
+        FloatingPointLiteral, IntegerLiteral, StringLiteral, RawStringLiteral, CBlock, CharacterLiteral,
+        InterpolationStart, StringSegment, InterpolationOpen, InterpolationClose, InterpolationEnd;
+    }
+}
+
+// Contextual words keep their identifier token until the parser recognizes them.
+pub typedef<enum> Keyword(pub string spelling, pub bool reserved = true) {
+    pub {
+        KMod("mod"), KDef("def"), KTypeDef("typedef"), KUsing("using"),
+        KNamespace("namespace", false), KSelf("self"), KReturn("return"), KConst("const"),
+        KDefault("default"), KInterop("interop"), KNew("new"), KDelete("delete"),
+        KFinal("final"), KClass("class"), KStruct("struct"), KEnum("enum"),
+        KInterface("interface"), KMt("mt"), KOverride("override"), KVirtual("virtual"),
+        KOperator("operator"), KAuto("auto", false), KFn("fn"), KPublic("pub"),
+        KBoolean("bool"), KString("string"), KFloat("float"), KInteger("int"),
+        KCharacter("char"), KVoid("void"), KTypeinfo("typeinfo"), KState("state"),
+        KTrue("true"), KFalse("false"), KNull("null"), KUnsigned("unsigned"),
+        KUsize("usize"), KIsize("isize"), KInit("init"), KIf("if"),
+        KElse("else"), KIs("is"), KFor("for"), KWhile("while"),
+        KDo("do"), KContinue("continue"), KBreak("break"), KIntrinsic("intrinsic", false),
+        KError("error", false);
+    }
+}
+
+// The parser can combine adjacent tokens into operators. In particular,
+// keeping >> split lets each > close a separate type argument list.
+pub typedef<enum> Operator(pub string spelling, pub string label, pub bool tokenized = true) {
+    pub {
+        OPlus("+", "PLUS"),
+        OPlusPlus("++", "PLUS_PLUS"),
+        OPlusEqual("+=", "PLUS_EQUAL"),
+        OMinus("-", "MINUS"),
+        OMinusMinus("--", "MINUS_MINUS"),
+        OMinusEqual("-=", "MINUS_EQUAL"),
+        OMul("*", "MULTIPLY"),
+        OMulMul("**", "MUL_MUL"),
+        OMulEqual("*=", "MUL_EQUAL"),
+        ODiv("/", "DIVIDE"),
+        ODivEqual("/=", "DIV_EQUAL"),
+        OMod("%", "MODULO"),
+        OModEqual("%=", "MOD_EQUAL"),
+        OAssign("=", "ASSIGN"),
+        OFinalAssign(":=", "FINAL_ASSIGN"),
+        OEqual("==", "EQUAL"),
+        OIdentity("===", "IDENTITY"),
+        ONotEqual("!=", "NOT_EQUAL"),
+        ONot("!", "NOT"),
+        OAnd("&&", "AND"),
+        OAmpersand("&", "AMPERSAND"),
+        OOr("||", "OR"),
+        OPipe("|", "PIPE"),
+        OCaret("^", "CARET"),
+        OShiftLeft("<<", "SHIFT_LEFT"),
+        OShiftRight(">>", "SHIFT_RIGHT", false),
+        OAmpersandEqual("&=", "AMPERSAND_EQUAL"),
+        OPipeEqual("|=", "PIPE_EQUAL"),
+        OCaretEqual("^=", "CARET_EQUAL"),
+        OShiftLeftEqual("<<=", "SHIFT_LEFT_EQUAL"),
+        OShiftRightEqual(">>=", "SHIFT_RIGHT_EQUAL", false),
+        OGreater(">", "GREATER"),
+        OLess("<", "LESS"),
+        OGreaterEqual(">=", "GREATER_EQUAL"),
+        OLessEqual("<=", "LESS_EQUAL"),
+        OPointerRight("->", "POINTER_RIGHT"),
+        OPointerLeft("<-", "POINTER_LEFT"),
+        OQuestion("?", "QUESTION"),
+        OSafeDot("?.", "SAFE_DOT"),
+        OElvis("?:", "ELVIS"),
+        ORange("..", "RANGE"),
+        ORangeInclusive("..=", "RANGE_INCLUSIVE"),
+        OEllipsis("...", "ELLIPSIS"),
+        OParenOpen("(", "PAREN_OPEN"),
+        OParenClose(")", "PAREN_CLOSE"),
+        OBraceOpen("{", "BRACE_OPEN"),
+        OBraceClose("}", "BRACE_CLOSE"),
+        OBracketOpen("[", "BRACKET_OPEN"),
+        OBracketClose("]", "BRACKET_CLOSE"),
+        OComma(",", "COMMA"),
+        ODot(".", "DOT"),
+        OColon(":", "COLON"),
+        OBacktick("`", "BACKTICK"),
+        OQuotation("'", "QUOTATION"),
+        ODoubleQuotation("\"", "DOUBLE_QUOTATION"),
+        OTilde("~", "TILDE"),
+        OPound("#", "POUND"),
+        OColonColon("::", "COLON_COLON"),
+        OSemicolon(";", "SEMICOLON"),
+        OUnderscore("_", "UNDERSCORE"),
+        OIndexRead("[]", "INDEX_READ", false),
+        OIndexValidate("[]?", "INDEX_VALIDATE", false),
+        OIndexWrite("[]=", "INDEX_WRITE", false),
+        OForeach("foreach", "FOREACH", false),
+        OError("error", "ERROR", false);
+    }
+}
+
+// Offsets are zero-based. Lines and UTF-8 byte columns start at one.
+pub typedef<struct> Position {
+    pub usize offset, pub usize line, pub usize column;
+}
+
+pub typedef<struct> TokenSpan {
+    // The driver owns the source until all its tokens have been consumed.
+    pub SourceFile source, pub Position start, pub Position end;
+
+    pub operator ::str() -> string = #"{start.line}:{start.column}-{end.line}:{end.column}";
+}
+
+pub typedef<struct> Token {
+    pub string lexeme, pub TokenType type, pub Operator op, pub TokenSpan span;
+
+    pub mt<string> typeName() = if (op == Operator.OError) type::name else op.label;
+
+    pub mt<bool> touches(Token next) =
+        span.source === next.span.source && span.end.offset == next.span.start.offset;
+}

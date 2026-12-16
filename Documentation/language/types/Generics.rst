@@ -59,12 +59,21 @@ can choose it. Given ``fn<T> keep<T: unsigned int<_>>(T n) = n;``,
 ``def count = keep(42);`` uses ``unsigned int``. A signed variable still
 fails the unsigned bound. Literals must fit the chosen width.
 
+The same rule applies inside arithmetic. In
+``unsigned int<8> n = keep(40) + 2;``, both operands use eight bits.
+With ``def n = keep(40) + 2;``, both use ``unsigned int``. A typed
+operand can also supply the width on either side of the operator.
+
 An enclosing call can supply the width to a nested call that would
 otherwise use a default. In ``unsigned int<8> n = keep(keep(42));``,
 both calls use eight bits. If ``sum`` takes two values of the same type
 ``T`` and ``x`` is an ``unsigned int<12>``, both ``sum(x, keep(2))`` and
-``sum(keep(2), x)`` use 12 bits. An explicit type argument or a typed
-input fixes the inner call's width. See the `nested numeric calls
+``sum(keep(2), x)`` use 12 bits. The enclosing call can also supply the
+width through an array or range literal. For example, given
+``fn<T> first<T: unsigned int<_>>(T[] ns) = ns[0];``, the declaration
+``unsigned int<8> n = first([keep(42)]);`` selects eight bits for both calls.
+An explicit type argument or a typed input fixes the inner call's width.
+See the `nested numeric calls
 <../../../Tests/Compiler/Driver/generic-numeric-widths.co>`_.
 
 Write ``twice<int<8>>(1)`` to choose a type explicitly. Keep the opening

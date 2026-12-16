@@ -235,9 +235,11 @@ namespace cloth::semantic {
 		if (!annotation && actual) checkInferredBinding(*actual, initializer.getSpan());
 
 		const auto &expressions = record ? bf_facts.expressions : *ef_probeConstants;
-		auto        text        = !declaration.isMutable && !alias && actual == ResolvedType(KString) ? constantText(initializer, expressions) : std::nullopt;
+		const bool  immutable   = !declaration.isMutable && !alias;
+		auto        text        = immutable && actual == ResolvedType(KString) ? constantText(initializer, expressions) : std::nullopt;
 		Binding    &bound       = bind(declaration.name, annotation ? annotation : actual, declaration.isMutable);
 		if (text) bound.constantText = std::make_shared<const std::string>(std::move(*text));
+		if (immutable && bound.type == ResolvedType(KBoolean)) bound.constantTruth = value.integerTruth();
 		bound.constrained = constrained;
 		if (actual && value.heapResult) {
 			// A later declaration or specialization can supply this local. Validate uses once every return contract is known.

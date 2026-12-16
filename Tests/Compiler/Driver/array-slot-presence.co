@@ -22,6 +22,18 @@ fn<int> grow(int?[] values) {
 
 typedef<struct> Table { pub int[]?[] rows; }
 
+typedef<struct> Cell {
+    pub int? value;
+    pub mt<int> reset() { value = 41; value++; return value; }
+}
+
+fn<int> write(int?[] values) {
+    if (values[SLOT] == null) return 0;
+    values[1]++;
+    values[SLOT] += 1;
+    return values[1];
+}
+
 fn<int> edit(Table table) {
     if (table.rows[0] == null) return 3;
     int add = {
@@ -37,6 +49,17 @@ fn<int> edit(Table table) {
 pub fn<int> main() {
     if (grow([null, 41]) != 42) return 4;
     if (edit({[[40]]}) != 42) return 5;
+    if (write([null, 40]) != 42) return 7;
+    int?[2] fixed = [null, null];
+    fixed[SLOT] = 42;
+    if (fixed[1] + 1 != 43) return 8;
+    int[]?[] rows = [null];
+    rows[0] = [42];
+    if (rows[0][0] != 42) return 9;
+    Cell[] cells = [{null}];
+    cells[0].value = 41;
+    cells[0].value++;
+    if (cells[0].value + 1 != 43 || cells[0].reset() != 42) return 10;
 
     int[1]? items = [42];
     int clear = { items = null; return 0; };

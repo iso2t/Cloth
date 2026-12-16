@@ -472,6 +472,34 @@ fn<T> sum<T: unsigned int<_>>(T x, T y) = x + y;
 			expectError(definition + "fn f() { keep(keep(1 -> int)); }", Code::UnsatisfiedGenericBound);
 		}
 
+		TEST (SemanticGenerics, NumericExpressionsDeferOnlyDefaultedWidths) {
+			using Code                      = cde::DiagnosticCode;
+			const std::string    definition = R"(fn<T> keep<T: unsigned int<_>>(T n) = n;
+fn<T> first<T: unsigned int<_>>(T[] ns) = ns[0];
+fn<T> cell<T: unsigned int<_>>(T[][] xs) = xs[0][0];
+fn<T> small<T: unsigned int<_> = unsigned int<8>>(T n ?: 40) = n;
+fn<T> medium<T: unsigned int<_> = unsigned int<16>>(T n ?: 2) = n;
+)";
+			const CheckedProgram program    = checkSource(definition + R"(
+fn<unsigned int<8>> matrix() = cell([[keep(42)]]);
+fn<unsigned int<8>> branch(bool flag) = keep(if (flag) keep(42) else keep(1));
+fn<unsigned int<24>> common() = first([small(), medium()]);
+)");
+			EXPECT_EQ(callIn(program, "matrix").types.front().width, 8u);
+			EXPECT_EQ(callIn(program, "branch").types.front().width, 8u);
+			EXPECT_EQ(callIn(program, "common").types.front().width, 24u);
+			expectError(definition + "fn f() { def a = [small(), medium()]; }", Code::InvalidArray);
+			expectError(definition + "fn f(unsigned int<8> n) { def a = keep<unsigned int>(2) + n; }", Code::MixedIntegers);
+			expectError(definition + "fn f(unsigned int n) { unsigned int<8> a = keep(n) + 2; }", Code::TypeMismatch);
+			expectError(definition + "fn f(unsigned int n) { unsigned int<8> a = first([keep(n), keep(1)]); }", Code::TypeMismatch);
+			expectError(definition + "fn f() { unsigned int<8> a = keep(256) + 2; }", Code::NoMatchingCall);
+			expectError(definition + "fn f() { unsigned int<8> a = first([keep(256)]); }", Code::NoMatchingCall);
+
+			std::string nested = "keep(1)";
+			for (unsigned i = 0; i < 24; ++i) nested = "keep(" + nested + " + 1)";
+			EXPECT_NO_THROW(checkSource(definition + "fn<unsigned int<8>> deep() = " + nested + ";"));
+		}
+
 		TEST (SemanticGenerics, ReportsConflictingEvidenceAtBothArgumentsAndTheDeclaration) {
 			using Code = cde::DiagnosticCode;
 			try {

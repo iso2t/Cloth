@@ -10,6 +10,7 @@ const float<64> LIMIT = 16777217.0;
 const bool MATCHED = LIMIT == 16777217.0;
 
 fn<bool> same(float<64>? n) = n == 16777217.0 && 16777217.0 == n;
+fn<bool> sameFallback(float<64>? n) = n == (null ?: 16777217.0) && (null ?: 16777217.0) == n;
 fn<bool> rounded(float<16>? n) = 1.000488281250000001 != n;
 fn<bool> mixed(float<16> h, float<64> d, bool flag) =
     16777217.0 == h + d && h + d == 16777217.0 &&
@@ -57,5 +58,10 @@ pub fn<int> main() {
     if (!arithmetic(0.0, 0.0, 0.0)) return 8;
     if ((16777217.0 -> float<64>) != LIMIT || (-16777217.0 -> float<64>) != -LIMIT) return 9;
     if ((16777217.0 -> float -> float<64>) != 16777216.0) return 10;
+    if (wide != (null ?: 16777217.0) || (null ?: 16777217.0) < wide) return 11;
+    if (!sameFallback(wide) || sameFallback(null) || (null ?: 1.000488281250000001) != half) return 12;
+    float? single = null;
+    if (wide == (single ?: 16777217.0) || (null ?: (16777217.0 -> float)) == wide) return 13;
+    if (huge != (null ?: 1.7976931348623157e308) || wide != (null ?: 16777217)) return 14;
     return 42;
 }

@@ -34,45 +34,49 @@ namespace cloth::semantic {
 		return range;
 	}
 
-	std::optional<ResolvedType> BodyChecker::rangeEndpointHint (const BinaryExpression &range) const {
+	std::optional<ResolvedType> BodyChecker::rangeEndpointHint (const BinaryExpression &range, bool *defaulted) const {
+		std::optional<ResolvedType> fallback;
 		for (const Expression *bound : { range.left.get(), range.right.get() }) {
-			if (const auto hint = comparisonHint(*bound); hint && analyzer.numeric(*hint)) return hint;
+			if (const auto hint = comparisonHint(*bound, false, &fallback); hint && analyzer.numeric(*hint)) return hint;
 		}
-		return {};
+		if (defaulted) *defaulted = fallback.has_value();
+		return fallback;
 	}
 
 	void BodyChecker::checkFiniteRangeBound (const Expression &bound, const ResolvedType &type, Code code) const {
+		// Constant initializers check the value only if evaluation reaches this range.
+		if (numericCheck == NumericCheck::Deferred) return;
 		const ExpressionFacts *facts = record ? &bf_facts.expressions : ef_probeConstants;
 		if (!b_inferenceDefaults && facts && type.floating()) requireFinite(bound, *facts, code);
 	}
 
 	std::optional<ResolvedType> BodyChecker::checkRangeBounds (const BinaryExpression &node, const ResolvedType *endpoint, Code code) {
-		const auto          inferred   = endpoint ? std::nullopt : rangeEndpointHint(node);
-		const ResolvedType *hint       = inferred ? &*inferred : endpoint;
-		const auto          checkBound = [&] (BodyChecker &checker, const Expression &bound, const ResolvedType *expected) {
+		const auto checkBound = [&] (BodyChecker &checker, const Expression &bound, const ResolvedType *expected) {
 			const auto type = checker.scalar(bound, expected, FloatContext{ .contextual = true });
 			if (!type) return type;
 			if (!analyzer.numeric(*type) || (expected && *type != *expected)) fail(code, bound.getSpan(), "Range endpoints require one exact numeric type");
 			checker.checkFiniteRangeBound(bound, *type, code);
 			return type;
 		};
-		const auto lower = checkBound(*this, *node.left, hint);
+		const auto lower = checkBound(*this, *node.left, endpoint);
 		if (!lower) {
 			std::optional<BodyChecker> unreachable;
-			checkBound(onPath(false, unreachable), *node.right, hint);
+			checkBound(onPath(false, unreachable), *node.right, endpoint);
 			return {};
 		}
-		const ResolvedType &selected = hint ? *hint : *lower;
+		const ResolvedType &selected = endpoint ? *endpoint : *lower;
 		return checkBound(*this, *node.right, &selected);
 	}
 
 	ExpressionInfo BodyChecker::rangeValue (const BinaryExpression &node, const ResolvedType *endpoint, Code code) {
-		const auto selected = checkRangeBounds(node, endpoint, code);
+		bool       defaulted = false;
+		const auto inferred  = endpoint ? std::nullopt : rangeEndpointHint(node, &defaulted);
+		const auto selected  = checkRangeBounds(node, inferred ? &*inferred : endpoint, code);
 		if (!selected) return ExpressionInfo::never();
 		const ResolvedType range = rangeType(*selected, node.op.getSpan());
 		analyzer.checkBounds(range, node.op.getSpan(), context);
 		if (record) analyzer.useType(range, context, node.op.getSpan());
-		return { .types = { range }, .range = RangeOperation::Construct };
+		return { .types = { range }, .resultUsesTypeDefault = defaulted, .range = RangeOperation::Construct };
 	}
 
 	// Captured operands and overloaded range operators can supply a type hint in place of literal bounds.

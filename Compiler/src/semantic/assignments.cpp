@@ -89,6 +89,7 @@ namespace cloth::semantic {
 			if (const std::optional<TypedPlace> tp_target = locate(NameExpression(name))) {
 				require({ *value }, { tp_target->type }, name.getSpan());
 				invalidate(tp_target->place);
+				setPresence(tp_target->place, tp_target->type, value);
 			}
 		}
 	}
@@ -361,16 +362,16 @@ namespace cloth::semantic {
 		const std::optional<TypedPlace> tp_target =
 		    indirect && indirect->target.slot ? TypedPlace{ .place = { .root = indirect->target.slot }, .type = indirect->type } : locate(*target);
 		const ResolvedType &rt_storage  = indirect ? indirect->type : tp_target ? tp_target->type : rt;
+		const bool          stablePlace = tp_target && tp_target->place.stable();
 		const auto          finishWrite = [&] (const std::optional<ResolvedType> &value, const PointerBorrow &borrow, bool stable) {
 			if (tp_target)
 				invalidate(tp_target->place);
 			else if (!indirect)
 				invalidateShared();
-			if (!indirect) return;
-			writeBorrowedSlot(rt_storage, indirect->target);
-			if (tp_target && stable) {
+			if (indirect) writeBorrowedSlot(rt_storage, indirect->target);
+			if (stablePlace && stable) {
 				setPresence(tp_target->place, rt_storage, value);
-				recordPointerValue(tp_target->place, rt_storage, borrow);
+				if (indirect) recordPointerValue(tp_target->place, rt_storage, borrow);
 			}
 		};
 		if (compound || !rhs) {
@@ -381,8 +382,8 @@ namespace cloth::semantic {
 		}
 		if (compound || rhs) {
 			const Expression &e_value = compound ? *compound : *rhs;
-			// The address is evaluated before the RHS. A symbolic *p still names it only if the pointer path survives the RHS.
-			const bool    trackAddress = indirect && tp_target && tp_target->place.dereferences;
+			// The store uses the captured address. A later read must still reach that address through the same receiver or pointer.
+			const bool    trackAddress = stablePlace && (indirect ? tp_target->place.dereferences != 0 : rt_storage.nullable());
 			WriteEffects  rhsWrites;
 			WriteEffects *outer = we_capture;
 			if (trackAddress) we_capture = &rhsWrites;
@@ -391,9 +392,13 @@ namespace cloth::semantic {
 			if (trackAddress) {
 				we_capture = outer;
 				if (outer) outer->include(rhsWrites);
-				StoragePlace pointer = tp_target->place;
-				--pointer.dereferences;
-				stable = !writesPlace(rhsWrites, pointer);
+				StoragePlace address = tp_target->place;
+				if (indirect)
+					--address.dereferences;
+				else if (!address.path.empty() && !isIndexSegment(address.path.back()))
+					// The store replaces the field's value. Only a different owner can redirect the next read.
+					address.path.pop_back();
+				stable = !writesPlace(rhsWrites, address);
 			}
 			const std::optional<ResolvedType> opt_value = incoming.fallsThrough ? std::optional{ incoming.types.front() } : std::nullopt;
 			if (opt_value) {

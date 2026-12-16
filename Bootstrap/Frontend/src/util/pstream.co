@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/Flags.rst
+
+using std::console;
+using std::strings;
+using token.token: Token;
+
+const unsigned int<8> QUOTE = 0x22;
+const unsigned int<8> BACKSLASH = 0x5C;
+
+fn<unsigned int<8>> ascii(char ch) = ch.toInt() -> unsigned int<8>;
+
+// Quote each non-ASCII byte separately, even within a single UTF-8 scalar.
+fn<string> quoteLexeme(string lexeme) {
+    unsigned int<8>[] bytes := std::encodeUtf8(lexeme);
+    unsigned int<8>[] quoted = [QUOTE];
+    quoted.reserve(bytes::size + 2);
+    for (def byte <- bytes) {
+        if (byte >= 0x20 && byte < 0x7F) {
+            if (byte == QUOTE || byte == BACKSLASH) quoted.append(BACKSLASH);
+            quoted.append(byte);
+            continue;
+        }
+        quoted.append(BACKSLASH);
+        if (byte == ascii('\n')) quoted.append(ascii('n'));
+        else if (byte == ascii('\r')) quoted.append(ascii('r'));
+        else if (byte == ascii('\t')) quoted.append(ascii('t'));
+        else {
+            quoted.append(ascii('x'));
+            quoted.append(hexDigit(byte / 16));
+            quoted.append(hexDigit(byte % 16));
+        }
+    }
+    quoted.append(QUOTE);
+    return std::decodeUtf8(quoted) ?: "";
+}
+
+fn<unsigned int<8>> hexDigit(unsigned int<8> digit) = ascii("0123456789ABCDEF".charAt(digit -> usize));
+
+fn<string> repeat(char ch, usize count) {
+    unsigned int<8> byte := ascii(ch);
+    unsigned int<8>[] text = [];
+    text.reserve(count);
+    for (def i <- 0..count) text.append(byte);
+    return std::decodeUtf8(text) ?: "";
+}
+
+typedef<struct> Row { pub string lexeme, pub string type, pub string span; }
+
+fn printRow(Row row, string spaces, usize lexemeWidth, usize typeWidth) {
+    string left := spaces.substring(0, lexemeWidth - row.lexeme::size);
+    string middle := spaces.substring(0, typeWidth - row.type::size);
+    std::println(#"{row.lexeme}{left}  {row.type}{middle}  {row.span}");
+}
+
+pub fn printLexer(Token[] tokens) {
+    Row header := {"LEXEME", "TYPE", "SPAN"};
+    usize lexemeWidth = header.lexeme::size;
+    usize typeWidth = header.type::size;
+    usize spanWidth = header.span::size;
+    Row[] rows = [];
+    rows.reserve(tokens::size);
+    for (Token token <- tokens) {
+        Row row := {quoteLexeme(token.lexeme), token.typeName(), token.span::str};
+        if (row.lexeme::size > lexemeWidth) lexemeWidth = row.lexeme::size;
+        if (row.type::size > typeWidth) typeWidth = row.type::size;
+        if (row.span::size > spanWidth) spanWidth = row.span::size;
+        rows.append(row);
+    }
+    string spaces := repeat(' ', if (lexemeWidth > typeWidth) lexemeWidth else typeWidth);
+    printRow(header, spaces, lexemeWidth, typeWidth);
+    Row divider := {repeat('-', lexemeWidth), repeat('-', typeWidth), repeat('-', spanWidth)};
+    printRow(divider, spaces, lexemeWidth, typeWidth);
+    for (Row row <- rows) printRow(row, spaces, lexemeWidth, typeWidth);
+    std::print(#"Count: {tokens::size}");
+}

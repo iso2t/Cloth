@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: clang
+
+# DEFINE: %{root} = %S/../../..
+# DEFINE: %{api} = %{root}/Bootstrap/Diagnostics/src/api.co
+# RUN: %cloth --stdlib %stdlib --kind library --module-name Diagnostics --src "%{api}" \
+# RUN:   --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.diag.o"
+# RUN: %cloth --stdlib %stdlib --kind executable --src "%{root}/Bootstrap/Frontend/src/main.co" \
+# RUN:   --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --emit-object "%t.o"
+# RUN: %cc "%t.o" "%t.diag.o" %runtime -o "%t.exe"
+# RUN: %python "%S/Inputs/bootstrap_lexer.py" %cloth "%t.exe" "%t" "%{root}/Bootstrap/Frontend/src"

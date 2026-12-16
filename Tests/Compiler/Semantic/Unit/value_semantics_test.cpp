@@ -459,6 +459,7 @@ fn<float<64>> underflow() = -1e-9999999999999999999999;
 			expectError("fn<float> f() = 1e9999999999999999999999;", Code::FloatRange);
 			expectError("fn<float<64>> f() = 0.5e500;", Code::FloatRange);
 			expectError("fn<bool> f(float<16> n) = n == 7e4;", Code::FloatRange);
+			expectError("fn<bool> f(float<16> n) = (null ?: 7e4) == n;", Code::FloatRange);
 		}
 
 		TEST (SemanticValues, FloatingLiteralContextIsIndependentOfIntegerPeers) {
@@ -687,6 +688,21 @@ fn copy() { def local = R; local.end++; }
 			expectError("const Range<float<16>> R = {0.0, 7e4, true};", Code::FloatRange, STANDARD_LIBRARY);
 		}
 
+		TEST (SemanticValues, ChecksFiniteRangeBoundsOnlyOnEvaluatedConstantPaths) {
+			const auto program = checkSource(R"(const bool SKIP = true || (1.0 : 0.0..(1.0 / 0.0));
+const bool OFF = false && (((0.0 / 0.0)..1.0) == 1.0);
+const Range<float> R = if (OFF) ({(0.0 / 0.0), 2.0, true}) else if (SKIP) 1.0..2.0 else 1.0..(1.0 / 0.0);
+fn<float> value() = R.end;
+)",
+			                                 {}, STANDARD_LIBRARY);
+			EXPECT_EQ(returned(program).numericConstant, NumericConstant(2.0));
+			expectError("const Range<float> R = if (false) 1.0..2.0 else 1.0..(1.0 / 0.0);", Code::InvalidRangeValue, STANDARD_LIBRARY);
+			expectError("const Range<float> R = if (true) ({(0.0 / 0.0), 2.0, true}) else 1.0..2.0;", Code::InvalidRangeValue, STANDARD_LIBRARY);
+			expectError("const bool B = false || (1.0 : 0.0..(1.0 / 0.0));", Code::InvalidRangeMembership, STANDARD_LIBRARY);
+			expectError("const bool B = true && (((0.0 / 0.0)..1.0) == 1.0);", Code::InvalidRangeMembership, STANDARD_LIBRARY);
+			expectError("const Range<float> R = if (true) 1.0..2.0 else 1.0..true;", Code::InvalidRangeValue, STANDARD_LIBRARY);
+		}
+
 		TEST (SemanticValues, RangeMembershipValidatesExactTypesAndTargetLimits) {
 			const std::string s_endpoint = "fn<bool> f(float<16> x, float<64> high) = x == 0.0..high;";
 			try {
@@ -742,6 +758,18 @@ fn broadcast(bool flag, int? x) { int? a, b = 1; a, b = x ?: if(flag) { null; } 
 			expectError("fn f() { for (float i <- 0.0 .. 4.0; i = 1) {} }", Code::TypeMismatch, STANDARD_LIBRARY);
 			expectError("fn f() { for (float<16> i <- 0.0 .. 4.0; i += 1) {} }", Code::TypeMismatch, STANDARD_LIBRARY);
 			expectError("fn f() { for (int i <- 0 .. 4; i /= 0) {} }", Code::IntegerZeroDivisor, STANDARD_LIBRARY);
+		}
+
+		TEST (SemanticValues, TypedLoopSourcesDistinguishRangesFromArrays) {
+			const CheckedProgram program = checkSource(R"(fn stored(Range<int<8>> r) { for (int<8> n <- (null ?: r)) {} }
+fn mixed(bool flag, Range<int<8>> r) { for (int<8> n <- (if (flag) 13..16 else r)) {} }
+fn values(bool flag) { for (int<8> n <- (if (flag) [13, 14, 15] else [42])) {} })",
+			                                           {}, STANDARD_LIBRARY);
+			EXPECT_EQ(program.iterations.at(&firstLoop(program, "stored")).kind, IterationKind::Range);
+			EXPECT_EQ(program.iterations.at(&firstLoop(program, "mixed")).kind, IterationKind::Range);
+			EXPECT_EQ(program.iterations.at(&firstLoop(program, "values")).kind, IterationKind::Array);
+			expectError("fn f(int end) { for (int<8> i <- (0..end)) {} }", Code::InvalidForLoop, STANDARD_LIBRARY);
+			expectError("fn f() { for (int<8> i <- (0..128)) {} }", Code::IntegerRange, STANDARD_LIBRARY);
 		}
 
 		TEST (SemanticValues, ExplicitStepsRequireRangeSources) {
@@ -961,6 +989,8 @@ fn<usize> dynamic(string text) = text::size;
 			}
 			expectError(R"(fn<string> read() = "abc"; const usize N = read()::size;)", Code::InvalidConstant);
 			expectError(R"(fn<string> read() = "abc"; const usize N = ("a" + read())::size;)", Code::InvalidConstant);
+			expectError(R"(fn<bool> pick() = true; const usize N = (if (pick()) "ok" else "ok")::size;)", Code::InvalidConstant);
+			expectError(R"(const usize N = (if (1 / 0 == 1) "ok" else "ok")::size;)", Code::IntegerZeroDivisor);
 		}
 
 		TEST (SemanticValues, RecognizesConstantStringSizesInConstraintsAndIndices) {

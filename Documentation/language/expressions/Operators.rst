@@ -236,7 +236,10 @@ occurred. For example, ``16777217.0 -> float -> float<64>`` gives
 
 When a floating-point value is compared with a floating literal, the literal
 uses the value's precision on either side of the operator. For example,
-given ``float<64> n = 16777217.0;``, ``n == 16777217.0`` is true.
+given ``float<64> n = 16777217.0;``, both ``n == 16777217.0`` and
+``n == (null ?: 16777217.0)`` are true. A bare ``null`` leaves the fallback
+literal's precision open. A typed nullable operand supplies its own
+payload precision to the fallback.
 An explicit cast to ``float`` rounds the literal to ``16777216.0``, so
 ``n == (16777217.0 -> float)`` is false. Equality with a nullable float
 uses the payload's precision. See the `floating-point examples

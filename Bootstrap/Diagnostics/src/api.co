@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::console;
+using std::strings;
+
+interop<C> {
+    #define MU_API
+    #include <cde/render.h>
+    #include <stdio.h>
+
+    static int writeReport(void *output, const char *text, size_t length) {
+        return fwrite(text, 1, length, output) == length ? MU_OK : MU_ERRFILE;
+    }
+}
+
+// Keep these identifiers in sync with Diagnostics/include/cde/diagnostic_code.hpp.
+pub typedef<enum> DiagnosticCode(pub string code) {
+    pub {
+        UnknownOption("C0001"), MissingOptionValue("C0002"), TooManyArguments("C0004"),
+        SourceRead("C0010"), InvalidPath("C0012"), InvalidCompilationRequest("C0017"),
+        UnexpectedCharacter("C1000"), UnterminatedComment("C1001"), InvalidSeparator("C1002"),
+        UnterminatedString("C1003"), UnterminatedRawString("C1004"), InvalidEscape("C1005"),
+        MultilineString("C1006"), InvalidUnicode("C1007"), UnterminatedCharacter("C1008"),
+        EmptyCharacter("C1009"), InvalidCharacterLength("C1010"), UnterminatedInterpolation("C1011"),
+        UnmatchedInterpolationBrace("C1012"), InvalidNumericLiteral("C1013"), UnterminatedCBlock("C1014");
+    }
+}
+
+pub fn error(string code, string message) = std::eprintln(#"[{code}] Error: {message}");
+
+// The packaged runtime already contains the CDE renderer and Musubi.
+fn<bool> render(final unsigned int<8>[] code, final unsigned int<8>[] message,
+                final unsigned int<8>[] path, final unsigned int<8>[] text,
+                usize start, usize end) = interop<C> {
+    const CdeSource source = {
+        .name = mu_lslice((const char *)path.data, path.size),
+        .text = mu_lslice((const char *)text.data, text.size)
+    };
+    const CdeLabel label = { .start = start, .end = end, .text = mu_literal("here") };
+    const CdeReport report = {
+        .level = MU_ERROR, .levelName = mu_literal("Error"),
+        .code = mu_lslice((const char *)code.data, code.size),
+        .message = mu_lslice((const char *)message.data, message.size),
+        .sources = &source, .sourceCount = 1, .labels = &label, .labelCount = 1
+    };
+    return cdeRenderReport(&report, true, writeReport, stderr);
+};
+
+pub fn report(string code, string message, string path, final unsigned int<8>[] source,
+              usize start, usize end) {
+    // Normalize the display copy only. Both bytes of CRLF map to one display newline.
+    unsigned int<8>[] text = [];
+    text.reserve(source::size);
+    usize first = start;
+    usize last = end;
+    for (def i <- 0..source::size) {
+        if (source[i] == 13 && i + 1 < source::size && source[i + 1] == 10) {
+            if (i < start) first--;
+            if (i < end) last--;
+        } else if (source[i] == 13) text.append(10);
+        else text.append(source[i]);
+    }
+    if (!render(std::encodeUtf8(code), std::encodeUtf8(message), std::encodeUtf8(path), text, first, last))
+        error(code, message);
+}

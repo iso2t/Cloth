@@ -20,9 +20,12 @@ A call with several results cannot be used this way.
 
 A check such as ``if (item != null)`` lets the branch use ``item`` directly.
 The same rule applies to a field or a known array slot while the compiler
-can establish that it still holds the checked value. After an assignment
-or a call that can change that location, check it again before reading
-its payload. See the `nullable access examples
+can establish that it still holds the checked value. Assigning a value
+known to be present also establishes presence. For example, after
+``item.count = 41;`` and ``item.count++;``, a nullable integer field
+``item.count`` can be read directly as 42. Check again after a write
+that might store null or a call that can change the location.
+See the `nullable access examples
 <../../../Tests/Compiler/Semantic/Unit/flow_test.cpp>`_.
 
 Guarded field reads

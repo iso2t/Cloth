@@ -24,7 +24,7 @@
 
 namespace cloth::semantic {
 
-	enum class ElementEvidence { None, Literal, Typed };
+	enum class ElementEvidence { None, Literal, Defaulted, Typed };
 
 	// A numeric expression can have an integer peer and a separate format for floating literals.
 	struct FloatContext {
@@ -32,7 +32,7 @@ namespace cloth::semantic {
 		std::optional<ResolvedType> type       = {};
 	};
 
-	ElementEvidence elementEvidence (const Expression &operand);
+	ElementEvidence elementEvidence (const Expression &operand, const ExpressionFacts *facts = nullptr);
 	class Analyzer;
 	struct QualifiedScope;
 	struct ArgumentProbe;
@@ -99,7 +99,7 @@ namespace cloth::semantic {
 		void                                        enumValue (const EnumFieldDeclaration &field, const Expression &value, const Token *caseName);
 		const Expression                           &enumFieldInitializer (const Symbol &field, std::size_t ordinal);
 		void                                        checkConstantMetadataReceiver (const Expression &node);
-		ConstantValue                               evaluateConstant (const Expression &node);
+		ConstantValue                               evaluateConstant (const Expression &node, std::optional<RangeOperation> parentRange = {});
 		std::optional<ProviderSelection>            textConversion (const ResolvedType &type) const;
 		bool                                        formatterMayRun (const Expression &receiver, const ResolvedType &type, bool declared);
 		void                                        applyTextConversion (const Expression &receiver, ProviderSelection &format);
@@ -139,11 +139,18 @@ namespace cloth::semantic {
 		ResultTypes                                 returns;
 		std::vector<std::map<std::string, Binding>> scopes{ 1 };
 
-		struct OperandProbe {
-			FlowState    before, after;
+		struct OperandType {
 			ResolvedType type;
-			bool         overloaded;
+			bool         overloaded = false;
+			bool         defaulted  = false;
 		};
+
+		struct OperandProbe {
+			FlowState   before, after;
+			OperandType result;
+		};
+
+		OperandType probeOperand (const Expression &operand);
 
 		using OperatorProbes           = std::unordered_map<const Expression *, OperandProbe>;
 		OperatorProbes *operatorProbes = nullptr;
@@ -279,6 +286,7 @@ namespace cloth::semantic {
 		static bool                  isSelfReference (const Expression &node);
 		ExpressionInfo               create (const ClassCreationExpression &node);
 		ExpressionInfo               cast (const CastExpression &node);
+		bool                         yieldsRange (const Expression &source, const ResolvedType &range) const;
 		bool                         loop (const LoopStatement &node);
 		ExpressionInfo expression (const Expression &node, const ResultTypes *expected = nullptr, bool discard = false, std::optional<FloatContext> floats = {},
 		                           const ResolvedType *broadcast = nullptr, bool allowPointer = false);
@@ -290,24 +298,26 @@ namespace cloth::semantic {
 		ExpressionInfo            checkArgument (const Expression &argument, const ResolvedType &parameter, bool contextual, bool writable = true);
 		bool checkArguments (const std::vector<CallArgument> &arguments, const CallMatch &match, const std::vector<ArgumentProbe> &probes, bool contextual,
 		                     std::vector<PointerBorrow> *borrows = nullptr);
-		static void    mergeElementHint (std::optional<ResolvedType> &common, const std::optional<ResolvedType> &next, const TokenSpan &use, Code code);
-		ExpressionInfo arrayLiteral (const ArrayLiteral &literal, const ResolvedType *hint, FloatContext floats);
-		ExpressionInfo structLiteral (const StructLiteral &literal, const ResolvedType *hint);
-		ExpressionInfo indexExpression (const IndexExpression &subscript);
-		ExpressionInfo infer (const Expression &node, const ResultTypes *expected, bool discard, FloatContext floats);
+		static void mergeElementHint (std::optional<ResolvedType> &common, const std::optional<ResolvedType> &next, const TokenSpan &use, Code code);
+		std::optional<ResolvedType>   arrayElementHint (const ArrayLiteral &literal, FloatContext floats, bool &defaulted);
+		ExpressionInfo                arrayLiteral (const ArrayLiteral &literal, const ResolvedType *hint, FloatContext floats);
+		ExpressionInfo                structLiteral (const StructLiteral &literal, const ResolvedType *hint);
+		ExpressionInfo                indexExpression (const IndexExpression &subscript);
+		ExpressionInfo                infer (const Expression &node, const ResultTypes *expected, bool discard, FloatContext floats);
 		std::optional<ResolvedType>   scalar (const Expression &node, const ResolvedType *expected = nullptr, const std::optional<FloatContext> &floats = {},
 		                                      bool allowPointer = false);
 		ExpressionInfo                scalarInfo (const Expression &node, const ResolvedType *expected = nullptr, std::optional<FloatContext> floats = {},
 		                                          bool allowPointer = false);
-		std::optional<ResolvedType>   numericPeer (const Expression &node, std::optional<ResolvedType> &integerPeer);
-		std::optional<ResolvedType>   elementHint (const Expression &node, FloatContext floats);
+		std::optional<ResolvedType>   numericPeer (const Expression &node, std::optional<ResolvedType> &integerPeer, std::optional<ResolvedType> &fallback);
+		std::optional<ResolvedType>   elementHint (const Expression &node, FloatContext floats, std::optional<ResolvedType> *fallback = nullptr);
 		static bool                   hasEqualityHint (const Expression &node);
-		std::optional<ResolvedType>   comparisonHint (const Expression &node, bool defaultLiterals = false) const;
+		std::optional<ResolvedType>   comparisonHint (const Expression &node, bool defaultLiterals = false,
+		                                              std::optional<ResolvedType> *fallback = nullptr) const;
 		ExpressionInfo                arrayLiteralComparison (const BinaryExpression &node, const ArrayLiteral *left, const ArrayLiteral *right);
 		bool                          suppliesFloatingContext (const ResolvedType &type) const;
 		ResolvedType                  rangeType (const ResolvedType &endpoint, const TokenSpan &where) const;
 		std::optional<RangeOperation> rangeComparison (const BinaryExpression &node, const ResolvedType &left, const ResolvedType &right) const;
-		std::optional<ResolvedType>   rangeEndpointHint (const BinaryExpression &range) const;
+		std::optional<ResolvedType>   rangeEndpointHint (const BinaryExpression &range, bool *defaulted = nullptr) const;
 		void                          checkFiniteRangeBound (const Expression &bound, const ResolvedType &type, Code code) const;
 		std::optional<ResolvedType>   checkRangeBounds (const BinaryExpression &node, const ResolvedType *endpoint, Code code);
 		ExpressionInfo                rangeValue (const BinaryExpression &node, const ResolvedType *endpoint, Code code);

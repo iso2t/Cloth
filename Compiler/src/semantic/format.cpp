@@ -61,6 +61,7 @@ namespace cloth::semantic {
 		const auto found = facts.find(&source);
 		if (found == facts.end()) return {};
 		const auto &info = found->second;
+		if (info.knownText) return *info.knownText;
 		if (const auto *cast = dynamic_cast<const CastExpression *>(&source); cast && !info.symbol) {
 			const auto operand = facts.find(cast->operand.get());
 			if (operand != facts.end() && info.types == operand->second.types) return constantText(*cast->operand, facts);

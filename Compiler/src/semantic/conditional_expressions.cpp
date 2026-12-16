@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
+#include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -48,6 +50,7 @@ namespace cloth::semantic {
 		ResultTypes                              shapes       = {};
 		std::vector<std::optional<ResolvedType>> represented  = {};
 		PointerBorrow                            borrow       = {};
+		std::shared_ptr<const std::string>       knownText    = {};
 
 		[[nodiscard]] const ResolvedType *targetForSlot (std::size_t slot, std::size_t arity) const {
 			if (arity == 1 && broadcast) return broadcast;
@@ -92,11 +95,13 @@ namespace cloth::semantic {
 			joinBranchBorrow(borrow, value.borrow, { .depth = checker.scopes.size() }, span);
 			const ResultTypes &armShapes = value.arrayShapes.empty() ? value.types : value.arrayShapes;
 			if (first) {
-				shapes = armShapes;
+				knownText = value.knownText;
+				shapes    = armShapes;
 				represented.reserve(value.types.size());
 				for (std::size_t slot = 0; slot < value.types.size(); ++slot) represented.push_back(value.representedAt(slot));
 				return;
 			}
+			if (knownText && (!value.knownText || *knownText != *value.knownText)) knownText.reset();
 			if (represented.size() == value.types.size()) {
 				for (std::size_t slot = 0; slot < represented.size(); ++slot)
 					if (represented[slot] != value.representedAt(slot)) represented[slot].reset();
@@ -107,7 +112,7 @@ namespace cloth::semantic {
 		}
 
 		ExpressionInfo finish () {
-			ExpressionInfo result{ .types = std::move(commonTypes).value_or(ResultTypes{}) };
+			ExpressionInfo result{ .types = std::move(commonTypes).value_or(ResultTypes{}), .knownText = std::move(knownText) };
 			if (std::ranges::any_of(shapes, hasArrayShape)) result.arrayShapes = std::move(shapes);
 			if (result.types.size() == 1 && result.types.front().borrowDepth()) {
 				// A branch-local alias may name a cell that outlives the branch. Only the enclosing storage remains visible here.

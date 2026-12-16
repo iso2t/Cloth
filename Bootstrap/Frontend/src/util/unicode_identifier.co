@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Visibility.rst
+
+interop<C> {
+    #include <stdbool.h>
+    #include <stddef.h>
+    static const struct { int first, last; bool canStart; } xid[] = {
+        #include <unicode/xid_ranges.inc>
+    };
+}
+
+// Use the same XID_Start / XID_Continue ranges as the native compiler.
+fn<bool> inXid(int scalar, bool start) = interop<C> {
+    size_t low = 0, high = sizeof(xid) / sizeof(xid[0]);
+    while (low < high) {
+        size_t mid = low + (high - low) / 2;
+        if (scalar > xid[mid].last) low = mid + 1;
+        else if (scalar < xid[mid].first) high = mid;
+        else return !start || xid[mid].canStart;
+    }
+    return false;
+};
+
+fn<bool> identifierChar(char ch, bool start) {
+    if (ch.toInt() >= 0x80) return inXid(ch.toInt(), start);
+    return ch == '_' || ch.isLetter() || (!start && ch.isDigit());
+}
+
+pub fn<bool> identifierStart(char ch) = identifierChar(ch, true);
+pub fn<bool> identifierContinue(char ch) = identifierChar(ch, false);
+
+pub fn<usize> byteWidth(char ch) {
+    int scalar := ch.toInt();
+    if (scalar < 0x80) return 1;
+    if (scalar < 0x800) return 2;
+    if (scalar < 0x10000) return 3;
+    return 4;
+}
