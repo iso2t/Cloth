@@ -18,6 +18,10 @@ pub typedef<enum> Scalar {
     pub { Void, Boolean, Character, Size, TypeInfo, EnumTag, ObjectReference; }
 }
 
+// Fixed arrays are inline in values and local slots, but a field in a
+// stored struct is a descriptor pointing to separate backing cells.
+pub typedef<enum> StoragePlace { pub Value, pub Slot, pub Embedded; }
+
 // See backend::scalarType. Integer and floating widths are supplied
 // separately because they come from the resolved Cloth type.
 pub fn<usize> scalarType(usize context, usize sizeBits, Scalar kind) {

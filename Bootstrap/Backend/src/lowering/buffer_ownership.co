@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/buffer_ownership.cpp
+
+using Frontend: NodeId, ResolvedType;
+using function_abi: FunctionRef;
+using lowering.array_cells: assignCells, dropCells;
+using lowering.array_shape: extentEnd;
+using lowering.array_storage: word;
+using lowering.function: FunctionLowering;
+using value_types: Scalar, StoragePlace, TypeRef, ValueRef;
+
+typedef<enum> CellCleanup { pub None, pub Dispose, pub Transfer; }
+
+fn visitFixedCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, ValueRef source,
+                   StoragePlace place, CellCleanup cleanup) {
+    usize count := type.length() ?: 0;
+    if (count == 0 || f.owner.flatCell(f.context, site, type.element())) return;
+    def m := f.module;
+    def cellPlace := if (place == StoragePlace.Value) place else StoragePlace.Slot;
+    def cells := f.owner.storageType(f.context, site, type, cellPlace);
+    def start := m.current();
+    def body := m.block("cells");
+    def done := m.block("done");
+    ValueRef data = dest;
+    if (place == StoragePlace.Embedded) {
+        // Cleanup can reach a zeroed field before its backing was installed.
+        data = m.loadBuffer(m.pointer(), dest);
+        m.branch(data, body, done);
+    } else m.jump(body);
+    m.position(body);
+    def index := m.merge(m.integer(f.owner.program.sizeBits));
+    m.incoming(index, word(f, 0), start);
+    ValueRef from = {0, 0};
+    if (source.handle != 0) from = m.cell(cells, source, index);
+    visit(f, site, type.element(), m.cell(cells, data, index), from, cellPlace, cleanup);
+    def step := m.binary("+", index, word(f, 1), false);
+    m.incoming(index, step, m.current());
+    m.branch(m.compare("<", step, word(f, count), false), body, done);
+    m.position(done);
+}
+
+// A null source selects disposal. Visit nested fields inline so each
+// helper walks the owned descriptors in declaration order.
+fn visit(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, ValueRef source,
+         StoragePlace place, CellCleanup cleanup) {
+    if (cleanup == CellCleanup.Transfer && type.payload().dynamicArray()) return;
+    def m := f.module;
+    def storage := f.owner.storageType(f.context, site, type, place);
+    if (type.nullable()) {
+        ValueRef from = {0, 0};
+        if (source.handle != 0) from = m.field(storage, source, 1);
+        visit(f, site, type.payload(), m.field(storage, dest, 1), from, place, cleanup);
+        return;
+    }
+    if (type.dynamicArray()) {
+        if (type.element().array()) {
+            def layout := f.owner.rowLayout(f, site, type);
+            if (source.handle == 0) m.rowsCall("release", [dest], layout);
+            else {
+                m.storeBuffer(storage, dest, m.initial(storage));
+                m.rowsCall("assign", [dest, source], layout);
+            }
+        } else if (source.handle == 0) dropCells(f, site, type.element(), dest, "release");
+        else {
+            def value := m.loadBuffer(storage, source);
+            def data := m.extract(value, 0);
+            def length := m.extract(value, 1);
+            // Detach the borrowed descriptor before assigning its cells.
+            m.storeBuffer(storage, dest, m.initial(storage));
+            assignCells(f, site, type.element(), dest, data, length);
+        }
+        return;
+    }
+    if (type.array()) {
+        visitFixedCells(f, site, type, dest, source, place, cleanup);
+        if (cleanup != CellCleanup.None && place == StoragePlace.Embedded) {
+            def owner := m.field(storage, dest, extentEnd(type) + 1);
+            m.cellsCall("free", [m.load(owner)]);
+        }
+        return;
+    }
+    def fields := f.owner.program.structFields(f.context, type);
+    def memberPlace := if (place == StoragePlace.Value) place else StoragePlace.Embedded;
+    for (def i <- 0..fields::size) {
+        def field := fields[i];
+        if (cleanup != CellCleanup.None) {
+            if (f.owner.flatCell(f.context, site, field)) continue;
+        } else if (!field.payload().dynamicArray() && !f.owner.ownsBuffers(field)) continue;
+        ValueRef from = {0, 0};
+        if (source.handle != 0) from = m.field(storage, source, i);
+        visit(f, site, field, m.field(storage, dest, i), from, memberPlace, cleanup);
+    }
+}
+
+// Removing an element gathers fixed fields back into the result and
+// transfers its growable buffers. Discarding it releases both kinds.
+pub fn cleanupCell(FunctionLowering f, NodeId site, ResolvedType type, ValueRef slot, bool transfer) {
+    visit(f, site, type, slot, {0, 0}, StoragePlace.Slot, if (transfer) CellCleanup.Transfer else CellCleanup.Dispose);
+}
+
+pub fn<FunctionRef> emitBufferHelper(FunctionLowering f, NodeId site, ResolvedType type, bool copy, StoragePlace place) {
+    def m := f.module;
+    def saved := m.current();
+    TypeRef[] parameters = [m.pointer()];
+    if (copy) parameters.append(m.pointer());
+    def name := if (copy) "cloth.copy.buffers" else "cloth.dispose.buffers";
+    def function := m.declareFunction(name, m.scalar(Scalar.Void), parameters);
+    m.begin(function);
+    def dest := m.parameter(0);
+    ValueRef source = {0, 0};
+    if (copy) {
+        source = m.parameter(1);
+        def storage := f.owner.valueType(f.context, site, type);
+        m.storeBuffer(storage, dest, m.loadBuffer(storage, source));
+    }
+    visit(f, site, type, dest, source, place, CellCleanup.None);
+    m.ret();
+    m.position(saved);
+    return function;
+}
+
+pub fn<ValueRef> cloneBuffers(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value) {
+    def m := f.module;
+    def storage := f.owner.valueType(f.context, site, type);
+    def target := m.allocate(storage);
+    def source := m.allocate(storage);
+    m.store(value, source);
+    m.invoke(f.owner.bufferHelper(f, site, type, true), [target, source]);
+    return m.load(target);
+}
+
+// The source may alias the destination. Finish copying before releasing
+// any buffer belonging to the old value.
+pub fn<ValueRef> replaceBuffers(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, ValueRef value,
+                                StoragePlace place) {
+    def result := cloneBuffers(f, site, type, value);
+    f.module.invoke(f.owner.bufferHelper(f, site, type, false, place), [dest]);
+    return result;
+}
+
+pub fn assignStruct(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, ValueRef value) {
+    def result := replaceBuffers(f, site, type, dest, value, StoragePlace.Value);
+    f.module.storeBuffer(f.owner.valueType(f.context, site, type), dest, result);
+}

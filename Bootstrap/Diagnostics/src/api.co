@@ -104,6 +104,7 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         ExplicitNullableType("C3061"),
         NullablePayloadAccess("C3062"),
         InvalidElvis("C3063"),
+        InvalidNullComparison("C3064"),
         InvalidArgumentBinding("C3065"),
         InvalidParameterDefault("C3066"),
         UnsupportedForLoop("C3067"),

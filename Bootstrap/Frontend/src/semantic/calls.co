@@ -7,7 +7,7 @@ using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using token.token: TokenSpan;
 using parser.subs.type_parser: primitive;
 using semantic.body_checker: Body;
-using semantic.checked_program: DeclarationInfo, ExpressionInfo, Parameter, empty, value;
+using semantic.checked_program: CheckedProgram, DeclarationInfo, ExpressionInfo, Parameter, empty, value;
 using semantic.expressions: scalar;
 using semantic.symbol_table: Symbol, SymbolKind, callable;
 using semantic.types: ResolvedType, baseName, genericBound, genericName, plain, resolveType, sameType, typeNamed, valueType;
@@ -107,17 +107,20 @@ fn<ResolvedType[]> initialTypes(Body b, DeclarationInfo info, ResolvedType[] exp
     return types;
 }
 
-pub fn<ResolvedType> memberType(Body b, ResolvedType pattern, ResolvedType receiver, usize owner) {
-    if (owner == 0 || b.table.get(owner).kind != SymbolKind.Type) return pattern;
-    if (pattern.symbol == owner && baseName(receiver.name) == b.table.get(owner).name && !pattern.name.contains("<"))
-        return {receiver.name + pattern.name.removePrefix(b.table.get(owner).name), receiver.symbol};
-    if (pattern.symbol == owner && b.table.syntax(owner).kind == NodeKind.IntrinsicDeclaration)
-        return {receiver.name + pattern.name.removePrefix(b.table.get(owner).name), receiver.symbol};
-    DeclarationInfo info := b.program.signature(owner);
+pub fn<ResolvedType> memberType(Body b, ResolvedType pattern, ResolvedType receiver, usize owner) =
+    specializeMember(b.program, b.context, pattern, receiver, owner);
+
+pub fn<ResolvedType> specializeMember(CheckedProgram program, usize context, ResolvedType pattern, ResolvedType receiver, usize owner) {
+    def table := program.table;
+    if (owner == 0 || table.get(owner).kind != SymbolKind.Type) return pattern;
+    if (pattern.symbol == owner && ((baseName(receiver.name) == table.get(owner).name && !pattern.name.contains("<"))
+        || table.syntax(owner).kind == NodeKind.IntrinsicDeclaration))
+        return {receiver.name + pattern.name.removePrefix(table.get(owner).name), receiver.symbol};
+    DeclarationInfo info := program.signature(owner);
     if (info.generics::size == 0) return pattern;
     ResolvedType[] types = [];
     for (string arg <- argumentsOf(receiver.name))
-        types.append(typeNamed(b.table, b.context, arg));
+        types.append(typeNamed(table, context, arg));
     return substitute(pattern, info, types);
 }
 

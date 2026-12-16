@@ -8,6 +8,7 @@ using parser.cursor: Mark, Parser, found;
 using parser.subs.literal_parser: parseCharacter, parseString, stringAhead;
 using parser.subs.statement_parser: parseIf;
 using parser.subs.type_parser: callArgumentsAhead, namedCheck, namedReceiver, parseArguments, parseType, primitive;
+using std::strings;
 using token.numeric_literals: floatingLiteralText, integerLiteralValue;
 using token.token: Token, TokenType;
 
@@ -162,7 +163,22 @@ fn unary(Parser p, bool stopRange) {
 
 fn primary(Parser p, Mark start) {
     Token t := p.peek();
-    if (namedReceiver(p) || primitive(t.lexeme) || p.at("unsigned")) parseType(p, NodeKind.TypeExpression);
+    if (namedReceiver(p)) {
+        // Keep both readings of Row[2]::size until name lookup. Empty
+        // brackets and nullable suffixes can only belong to a type.
+        bool candidate := p.at("[", 1);
+        string annotation := parseType(p, NodeKind.TypeExpression);
+        if (candidate && !p.failed && !annotation.contains("[]") && !annotation.contains("?")) {
+            p.rewind(start);
+            p.leaf(NodeKind.NameExpression);
+            while (!p.failed && p.take("[")) {
+                parseExpression(p);
+                p.expect("]");
+                p.finish(start, NodeKind.IndexExpression, if (p.at("[")) "" else annotation);
+            }
+        }
+    }
+    else if (primitive(t.lexeme) || p.at("unsigned")) parseType(p, NodeKind.TypeExpression);
     else if (p.isToken(TokenType.Identifier)) member(p, start, "");
     else if (p.at("self")) p.leaf(NodeKind.NameExpression);
     else if (p.inState && p.at("state")) p.leaf(NodeKind.StateExpression);

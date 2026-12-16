@@ -133,7 +133,9 @@ pub final typedef<class> SymbolTable {
         bool explicit := unit(owner).modifier(id, "pub");
         bool visible := explicit || group != null || kind == SymbolKind.Namespace;
         usize ordinal = 0;
-        if (kind == SymbolKind.EnumCase || (kind == SymbolKind.Field && syntax(owner).kind == NodeKind.ClassDeclaration)) {
+        // Enum payload fields must not advance the case ordinal.
+        if (kind == SymbolKind.EnumCase || (kind == SymbolKind.Field &&
+            (syntax(owner).kind == NodeKind.ClassDeclaration || syntax(owner).kind == NodeKind.StructDeclaration))) {
             ordinal = ordinals[owner - 1];
             ordinals[owner - 1]++;
         }

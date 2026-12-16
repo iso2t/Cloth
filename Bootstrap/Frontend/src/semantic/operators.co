@@ -10,7 +10,7 @@ using semantic.checked_program: DeclarationInfo, ExpressionInfo, empty, value;
 using semantic.expressions: expression, scalar;
 using semantic.symbol_table: SymbolKind;
 using semantic.states: stateFor, transition;
-using semantic.types: ResolvedType, genericName, plain, resolveType, sameType, typeNamed;
+using semantic.types: ResolvedType, genericBound, genericName, plain, resolveType, sameType, typeNamed;
 using std::strings;
 using token.token: TokenSpan;
 
@@ -183,7 +183,10 @@ fn<bool> bounds(Node n) = n.kind == NodeKind.BinaryExpression && (n.value == "..
 fn<ExpressionInfo?> leftOperator(Body b, NodeId id, ResolvedType left) {
     if (left.symbol == 0 || left.nullable() || left.array()) return null;
     usize[] ordinary = [];
-    for (def candidate <- b.table.find(left.symbol, b.node(id).value)) {
+    string op := b.node(id).value;
+    usize[] candidates = b.table.find(left.symbol, op);
+    if (op == "!=" && candidates::size == 0 && b.program.isStruct(left)) candidates = b.table.find(left.symbol, "==");
+    for (def candidate <- candidates) {
         if (b.table.get(candidate).kind == SymbolKind.Operator && b.program.signature(candidate).parameters::size == 1
             && b.program.signature(candidate).value.name == "") ordinary.append(candidate);
     }
@@ -199,7 +202,8 @@ fn<ResolvedType?> localHint(Body b, NodeId id) {
     if (n.kind != NodeKind.NameExpression && n.kind != NodeKind.TypeReference) return null;
     usize slot := b.local(n.value);
     if (slot == 0) return null;
-    return b.locals[slot - 1].type;
+    def type := b.locals[slot - 1].type;
+    return if (type.nullable() && b.present(id)) type.payload() else type;
 }
 
 fn<Node> operand(Body b, NodeId id) {
@@ -290,8 +294,8 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         else if (peer != null && peer.numeric() && bounds(operand(b, first)))
             leftHint = typeNamed(b.table, b.context, "Range<" + peer.name + ">");
     }
-    if (compare && (b.node(first).kind == NodeKind.ArrayLiteral || b.node(first).kind == NodeKind.StructLiteral
-        || b.node(first).kind == NodeKind.IfExpression)
+    if (compare && (operand(b, first).kind == NodeKind.ArrayLiteral || operand(b, first).kind == NodeKind.StructLiteral
+        || operand(b, first).kind == NodeKind.IfExpression)
         && b.node(second).kind == NodeKind.NameExpression) {
         usize slot := b.local(b.node(second).value);
         if (slot != 0) leftHint = comparisonHint(b.locals[slot - 1].type);
@@ -312,7 +316,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
                 if (b.table.member(left.symbol, name, SymbolKind.State) == 0
                     && b.table.member(left.symbol, name, SymbolKind.StateAttachment) == 0
                     && b.table.member(b.table.file(b.declaration().file).globals, name, SymbolKind.State) == 0)
-                    resolveType(b.table, b.context, second);
+                    b.program.record(b.context, second, value(resolveType(b.table, b.context, second), 0, true));
                 return value(plain("bool"));
             }
             def binding := b.locals[slot - 1];
@@ -403,8 +407,17 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     bool mixed := left.payload().integer() && right.payload().integer() && !sameType(left.payload(), right.payload())
         && b.node(first).kind != NodeKind.IntegerLiteral && b.node(second).kind != NodeKind.IntegerLiteral;
     if (op == "==" || op == "!=" || op == "===") {
-        if (op != "===" && left.range() && !right.range() && right.name != "null") checkMember(b, second, right, left);
-        if (op != "===" && right.range() && !left.range() && left.name != "null") checkMember(b, first, left, right);
+        if (left.name == "null" || right.name == "null") {
+            def peer := if (left.name == "null") right else left;
+            if (!peer.nullable() && !genericBound(b.table, b.context, peer.name).endsWith("?"))
+                b.table.fail(DiagnosticCode.InvalidNullComparison,
+                "Comparison with null requires a typed nullable operand", where);
+            else if (op == "===" && (peer.symbol == 0 || b.program.isStruct(peer.payload())))
+                b.table.fail(DiagnosticCode.IncomparableTypes, #"Cannot compare {left.name} with {right.name}", where);
+            return value(plain("bool"));
+        }
+        if (op != "===" && left.range() && !right.payload().range()) checkMember(b, second, right, left);
+        if (op != "===" && right.range() && !left.payload().range()) checkMember(b, first, left, right);
         if (mixed || (op == "===" && (left.numeric() || left.name == "bool" || left.name == "char")))
             b.table.fail(DiagnosticCode.IncomparableTypes, #"Cannot compare {left.name} with {right.name}", where);
         ResolvedType a := left.payload();
@@ -427,6 +440,10 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         return value(plain("bool"));
     }
     if (op == "+" && left.name == "string" && right.name == "string") return value(left);
+    if (left.nullable() || right.nullable()) {
+        b.table.fail(DiagnosticCode.NullablePayloadAccess, "This operation requires a present value", where);
+        return empty();
+    }
     if (!numeric(b, left) || !numeric(b, right)) {
         b.table.fail(DiagnosticCode.BinaryOperands, #"Operator '{op}' requires numeric operands", where);
         return empty();

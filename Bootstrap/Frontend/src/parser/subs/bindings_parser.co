@@ -110,7 +110,9 @@ pub fn parseBinding(Parser p) {
     bool inferred := p.at("def");
     bool namedType = named(p);
     bindingType(p);
-    if (!inferred && !p.failed && p.last().value.indexOf("[") != null) namedType = false;
+    // Box<int[]> can take a struct literal. Only an outer array suffix
+    // rules one out, as in Box<int>[].
+    if (namedType && !p.failed && p.last().value.removeSuffix("?").endsWith("]")) namedType = false;
     usize count = 0;
     bool discard = false;
     do {

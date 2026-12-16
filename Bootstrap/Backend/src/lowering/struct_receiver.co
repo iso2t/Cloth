@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/lowering/calls.cpp
+// See Backend/src/backend/lowering/storage_access.cpp
+
+using Frontend: NodeId, NodeKind;
+using lowering.aggregate_storage: allocateLocal;
+using lowering.array_access: checkedIndex, elements;
+using lowering.array_place: destination;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.struct_value: fieldRoot, project;
+using value_types: ValueRef;
+
+pub fn<bool> rightReceiver(FunctionLowering f, usize target) {
+    def table := f.owner.program.table;
+    def unit := table.unit(target);
+    NodeId declaration := table.get(target).declaration;
+    bool argument = false;
+    for (def i <- 0..unit.node(declaration).childCount) {
+        def n := unit.childNode(declaration, i);
+        if (n.kind != NodeKind.Parameter) continue;
+        if (n.value == "self") return argument;
+        argument = true;
+    }
+    return false;
+}
+
+// Keep the address and owner together until the method is called. A
+// guard must read the tag before it can select the payload's address.
+pub typedef<struct> StructPlace {
+    pub ValueRef address, pub ValueRef owner, pub ValueRef permission;
+}
+
+pub fn<ValueRef> pack(FunctionLowering f, ValueRef slot, StructPlace? place ?: null) {
+    if (!f.active()) return {0, 0};
+    def m := f.module;
+    def handle := if (place != null && place.owner.handle != 0) place.owner else m.constant(m.integer(64), 0);
+    def permission := if (place != null && place.owner.handle != 0) place.permission else m.constant(m.integer(8), 0);
+    ValueRef result = m.insert(m.initial(m.receiverType(), false), 0, slot);
+    result = m.insert(result, 1, handle);
+    return m.insert(result, 2, permission);
+}
+
+pub fn checkReceiver(FunctionLowering f, ValueRef receiver) {
+    if (!f.active()) return;
+    def m := f.module;
+    m.checkBorrow(m.extract(receiver, 1), m.extract(receiver, 2));
+}
+
+fn<ValueRef> temporaryReceiver(FunctionLowering f, NodeId site, ValueRef value) {
+    if (!f.active()) return {0, 0};
+    def slot := allocateLocal(f, site, f.typeOf(site), value);
+    return pack(f, slot);
+}
+
+// Capture the buffer before evaluating the index. Either the index or
+// a later call argument can invalidate it before the method executes.
+fn<StructPlace?> arrayReceiver(FunctionLowering f, NodeId id, NodeId root, NodeId base, bool borrowed) {
+    def m := f.module;
+    def slot := f.view(base, f.address(base), true);
+    if (!f.active()) return null;
+    f.checkReceiverAccess(base);
+    def element := f.owner.slotType(f.context, root, f.declaredType(root));
+    def cells := elements(f, m.load(slot), element);
+    def parent := if (borrowed) f.handle else m.constant(m.integer(64), 0);
+    def access := if (borrowed) f.permission else m.constant(m.integer(8), 0);
+    def owner := m.borrowArray(parent, access, cells.data);
+    def permission := m.constant(m.integer(8), 3); // ClothBorrowArrayReceiver
+    NodeId index := f.unit.child(root, 1);
+    def coordinate := expression(f, index);
+    if (!f.active()) return null;
+    m.checkBorrow(owner, permission);
+    def offset := checkedIndex(f, index, coordinate, cells.length, f.owner.program.sizeBits);
+    def cell := f.view(root, m.cell(element, cells.data, offset, true), true);
+    if (id.index == root.index) return {cell, owner, permission};
+    def field := project(f, root, id, cell, true);
+    return {f.view(id, field, true), owner, permission};
+}
+
+pub fn<StructPlace?> structPlace(FunctionLowering f, NodeId id) {
+    NodeId root := fieldRoot(f, id);
+    ValueRef address = {0, 0};
+    bool borrowed = false;
+    if (f.unit.node(root).kind == NodeKind.IndexExpression) {
+        NodeId base := f.unit.child(root, 0);
+        if (!f.mutableLocal(base)) return null;
+        borrowed = f.receiverRoot(fieldRoot(f, base));
+        if (f.typeOf(base).dynamicArray()) return arrayReceiver(f, id, root, base, borrowed);
+        address = destination(f, id, true).place.operand;
+    } else {
+        if (!f.mutableLocal(root)) return null;
+        borrowed = f.receiverRoot(root);
+        address = f.address(id);
+    }
+    def slot := f.view(id, address, true);
+    if (borrowed) return {slot, f.handle, f.permission};
+    return {slot, {0, 0}, {0, 0}};
+}
+
+pub fn<ValueRef> memberReceiver(FunctionLowering f, NodeId id) {
+    StructPlace? place := structPlace(f, id);
+    if (!f.active()) return {0, 0};
+    if (place != null) return pack(f, place.address, place);
+    return temporaryReceiver(f, id, expression(f, id));
+}

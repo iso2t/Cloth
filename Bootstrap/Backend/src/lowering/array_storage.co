@@ -4,6 +4,10 @@
 // See Backend/src/backend/lowering/arrays.cpp
 
 using Frontend: NodeId, ResolvedType;
+using lowering.aggregate_storage: allocateLocal, readSlot;
+using lowering.array_cells: assignCells;
+using lowering.array_shape: descriptor, extentEnd, fixedShape;
+using lowering.buffer_ownership: assignStruct;
 using lowering.function: FunctionLowering;
 using lowering.expressions: expression;
 using value_types: TypeRef, ValueRef;
@@ -13,10 +17,8 @@ using value_types: TypeRef, ValueRef;
 pub fn<ValueRef> word(FunctionLowering f, usize size) =
     f.module.constant(f.module.integer(f.owner.program.sizeBits), size -> int<64>);
 
-pub fn<ValueRef> borrow(FunctionLowering f, TypeRef type, ValueRef fixed, usize size) {
+fn<ValueRef> borrow(FunctionLowering f, ValueRef slot, usize size) {
     def m := f.module;
-    def slot := m.allocate(type);
-    m.store(fixed, slot);
     def count := word(f, size);
     ValueRef descriptor = m.insert(m.initial(m.descriptor()), 0, slot);
     descriptor = m.insert(descriptor, 1, count);
@@ -25,40 +27,128 @@ pub fn<ValueRef> borrow(FunctionLowering f, TypeRef type, ValueRef fixed, usize 
 
 pub fn assignArray(FunctionLowering f, NodeId site, ValueRef slot, ResolvedType type, ValueRef value) {
     def m := f.module;
-    def cell := f.owner.valueType(f.context, site, type.element());
+    def array := type.payload();
+    def storage := descriptor(m, array);
     if (!f.active()) return;
-    def data := m.extract(value, 0);
-    def length := m.extract(value, 1);
-    m.arrayCall("assign", [slot, data, length], cell);
+    ValueRef dest = slot;
+    ValueRef buffer = value;
+    if (type.nullable()) {
+        def tag := m.extract(value, 0);
+        def byte := m.integer(8);
+        m.storeBuffer(byte, slot, tag);
+        dest = m.field(f.owner.slotType(f.context, site, type), slot, 1);
+        def payload := m.extract(value, 1);
+        def present := m.compare("!=", tag, m.constant(byte, 0), false);
+        buffer = m.select(present, payload, m.initial(storage));
+    }
+    if (array.element().array()) {
+        def layout := f.owner.rowLayout(f, site, array);
+        m.rowsCall("assign", [dest, m.spill(storage, buffer)], layout);
+        return;
+    }
+    def data := m.extract(buffer, 0);
+    def length := m.extract(buffer, 1);
+    assignCells(f, site, array.element(), dest, data, length);
 }
 
 pub fn<ValueRef> snapshot(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, bool transfer ?: false) {
-    if (!f.active() || !type.growable()) return value;
+    if (!f.active()) return value;
     def m := f.module;
+    if (f.owner.ownsBuffers(type)) {
+        def slot := f.ownStruct(site, type, true, transfer);
+        assignStruct(f, site, type, slot, value);
+        return m.load(slot);
+    }
+    if (!type.payload().dynamicArray()) return value;
     // A returned descriptor transfers ownership to the caller.
-    def slot := if (transfer) m.allocate(m.descriptor(), true) else f.own(true);
+    def slot := f.ownArray(site, type, true, transfer);
     assignArray(f, site, slot, type, value);
     if (!f.active()) return {0, 0};
     return m.load(slot);
 }
 
+// A fixed matrix is a contiguous array of inline values. If a stored
+// leaf has a different stride, let the runtime gather or scatter each
+// leaf through the compiler-generated value callbacks.
+fn transferRows(FunctionLowering f, NodeId id, ResolvedType type, ValueRef target, ValueRef source,
+                ValueRef shape, ValueRef layout, bool toFixed) {
+    ResolvedType leaf = type;
+    while (leaf.array()) leaf = leaf.element();
+    def values := f.owner.cellLayout(f, id, leaf, true);
+    if (values.handle != 0)
+        f.module.rowsCall(if (toFixed) "to_values" else "from_values", [target, source, shape, values], layout);
+    else f.module.rowsCall(if (toFixed) "to_flat" else "from_flat", [target, source, shape], layout);
+}
+
+fn<ValueRef> convertRows(FunctionLowering f, NodeId id, ValueRef value, ResolvedType source, ResolvedType target) {
+    def m := f.module;
+    def open := source.openArray();
+    if (open.name != target.openArray().name || (!source.dynamicArray() && !target.dynamicArray())) {
+        f.fail(id, "Expected matching rectangular array dimensions and leaf types");
+        return {0, 0};
+    }
+    def rows := f.owner.valueType(f.context, id, open);
+    def layout := f.owner.rowLayout(f, id, open);
+    if (!f.active()) return {0, 0};
+    ValueRef result = value;
+    if (!source.dynamicArray()) {
+        def flat := f.owner.valueType(f.context, id, source);
+        def owner := f.ownArray(id, open, true);
+        transferRows(f, id, source, owner, m.spill(flat, value), m.spill(rows, fixedShape(f, source)), layout, false);
+        result = m.load(owner);
+    }
+    if (!target.dynamicArray()) {
+        def flat := m.allocate(f.owner.valueType(f.context, id, target));
+        transferRows(f, id, target, flat, m.spill(rows, result), m.spill(rows, fixedShape(f, target)), layout, true);
+        return m.load(flat);
+    }
+    // A required extent can fill an unknown dimension, but may never
+    // replace a different known length (including zero).
+    usize? count := target.length();
+    if (count != null) m.checkArray(m.compare("!=", m.extract(result, 1), word(f, count), false), true);
+    ResolvedType row = target.element();
+    for (def i <- 2..extentEnd(target)) {
+        usize? width := row.length();
+        if (width != null) {
+            ValueRef extent = m.extract(result, i);
+            def length := m.extract(extent, 0);
+            def known := m.extract(extent, 1);
+            def expected := word(f, width);
+            m.checkArray(m.compare("!=", m.select(known, length, expected), expected, false), true);
+            extent = m.insert(extent, 0, expected);
+            extent = m.insert(extent, 1, m.constant(m.integer(1), 1));
+            result = m.insert(result, i, extent);
+        }
+        row = row.element();
+    }
+    return result;
+}
+
 pub fn<ValueRef> convertArray(FunctionLowering f, NodeId id, ValueRef value, ResolvedType source, ResolvedType target) {
     def m := f.module;
+    if (source.element().array() && target.element().array()) {
+        return convertRows(f, id, value, source, target);
+    }
     if (source.element().name != target.element().name || source.element().array()) {
-        f.fail(id, "Expected arrays with matching scalar or range elements");
+        f.fail(id, "Expected one-dimensional arrays with matching element types");
         return {0, 0};
     }
     usize? size := source.length();
-    if (target.growable() && size != null) return borrow(f, f.llvmType(id), value, size);
+    if (target.dynamicArray() && size != null) {
+        def direct := f.owner.valueType(f.context, id, source);
+        def stored := f.owner.slotType(f.context, id, source);
+        def cells := if (stored.handle == direct.handle) m.spill(direct, value) else allocateLocal(f, id, source, value);
+        return borrow(f, cells, size);
+    }
     usize? count := target.length();
-    if (source.growable() && count != null) {
+    if (source.dynamicArray() && count != null) {
         def type := f.owner.valueType(f.context, id, target);
         if (!f.active()) return {0, 0};
         def data := m.extract(value, 0);
         def length := m.extract(value, 1);
         m.checkArray(m.compare("!=", length, word(f, count), false), true);
         if (count == 0) return m.initial(type);
-        return m.loadBuffer(type, data);
+        return readSlot(f, id, target, data);
     }
     f.fail(id, "Cannot convert array extents");
     return {0, 0};
@@ -69,31 +159,48 @@ pub fn<ValueRef> convertArray(FunctionLowering f, NodeId id, ValueRef value, Res
 pub fn<ValueRef> literal(FunctionLowering f, NodeId id) {
     def m := f.module;
     def type := f.typeOf(id);
-    def element := type.element();
+    def element := if (type.dynamicArray()) type.element().openArray() else type.element();
+    f.llvmType(id);
+    if (!f.active()) return {0, 0};
     usize count := f.unit.node(id).childCount;
     def storage := f.owner.valueType(f.context, id, element);
     if (!f.active()) return {0, 0};
-    if (element.array()) {
-        f.fail(id, "Nested array literals require row storage");
-        return {0, 0};
+    if (type.dynamicArray() && element.array()) {
+        def layout := f.owner.rowLayout(f, id, type);
+        def dest := f.ownArray(id, type, true);
+        m.store(m.insert(fixedShape(f, type), 1, word(f, 0)), dest);
+        if (count != 0) m.rowsCall("reserve", [dest, word(f, count)], layout);
+        for (def i <- 0..count) {
+            NodeId item := f.unit.child(id, i);
+            def row := f.convert(item, expression(f, item), element);
+            if (!f.active()) return {0, 0};
+            m.rowsCall("insert", [dest, word(f, i), m.spill(storage, row)], layout);
+        }
+        return m.load(dest);
     }
     ValueRef[] cells = [];
     for (def i <- 0..count) {
         NodeId item := f.unit.child(id, i);
         def value := f.convert(item, expression(f, item), element);
         if (!f.active()) return {0, 0};
-        cells.append(value);
+        cells.append(snapshot(f, item, element, value));
     }
     ValueRef result = m.initialArray(storage, cells);
     for (def i <- 0..count) {
         if (!m.constantValueOf(cells[i])) result = m.insert(result, i, cells[i]);
     }
-    if (type.growable()) return borrow(f, m.array(storage, count), result, count);
+    if (type.dynamicArray()) return borrow(f, m.spill(m.array(storage, count), result), count);
     return result;
 }
 
 pub fn<ValueRef> arraySize(FunctionLowering f, NodeId id) {
     def type := f.typeOf(id);
+    if (f.owner.program.expression(f.context, id).receiver) {
+        usize? count := type.length();
+        if (count != null) return word(f, count);
+        f.fail(id, "Expected a fixed array type for ::size");
+        return {0, 0};
+    }
     def value := expression(f, id);
     if (!f.active()) return {0, 0};
     usize? length := type.length();

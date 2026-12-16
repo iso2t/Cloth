@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/lowering/arrays.cpp
+// See Backend/src/backend/lowering/assignments.cpp
+
+using Frontend: NodeId, NodeKind, ResolvedType;
+using lowering.aggregate_storage: writeSlot;
+using lowering.array_access: checkedIndex, elements;
+using lowering.array_place: Destination, afterArguments;
+using lowering.array_shape: SlotAddress, updateGrowableWitness;
+using lowering.array_storage: word;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using value_types: ValueRef;
+
+pub fn<ValueRef> mutateRows(FunctionLowering f, NodeId id, ResolvedType array, ValueRef slot, Destination dest) {
+    def m := f.module;
+    def name := f.unit.node(id).value;
+    def layout := f.owner.rowLayout(f, id, array);
+    def row := array.element().openArray();
+    def storage := f.owner.valueType(f.context, id, row);
+    if (!f.active()) return {0, 0};
+    if (name == "clear") {
+        m.rowsCall("clear", [slot], layout);
+        return {0, 0};
+    }
+    ValueRef index = {0, 0};
+    if (name != "append") index = expression(f, f.unit.child(id, 1));
+    if (!f.active()) return {0, 0};
+    NodeId receiver := f.unit.child(id, 0);
+    if (name == "removeAt" || name == "reserve") {
+        def current := afterArguments(f, receiver, dest, slot);
+        if (name == "reserve") {
+            m.rowsCall("reserve", [current, index], layout);
+            return {0, 0};
+        }
+        def removed := f.ownArray(id, row, true);
+        m.rowsCall("remove", [current, index, removed], layout);
+        return f.convertValue(id, m.load(removed), row, array.element());
+    }
+    NodeId item := f.unit.child(id, f.unit.node(id).childCount - 1);
+    def value := f.convert(item, expression(f, item), row);
+    if (!f.active()) return {0, 0};
+    def current := afterArguments(f, receiver, dest, slot);
+    if (name == "append") index = elements(f, m.load(current), storage).length;
+    m.rowsCall("insert", [current, index, m.spill(storage, value)], layout);
+    return {0, 0};
+}
+
+pub typedef<struct> RowWrite {
+    pub NodeId root, pub SlotAddress place, pub ValueRef[] offsets, pub ValueRef cell;
+}
+
+// A later index or the right operand can replace an enclosing buffer.
+// Replay checked offsets against its current descriptors, never the AST.
+pub fn<ValueRef> rowAddress(FunctionLowering f, RowWrite path, bool rootOnly ?: false) {
+    def m := f.module;
+    f.checkReceiverAccess(path.root);
+    def stored := f.declaredType(path.root);
+    ResolvedType type = stored.payload().openArray();
+    ValueRef slot = path.place.operand;
+    if (stored.nullable()) slot = m.field(f.owner.slotType(f.context, path.root, stored), slot, 1);
+    if (rootOnly) return slot;
+    for (def offset <- path.offsets) {
+        type = type.element();
+        def element := f.owner.slotType(f.context, path.root, type);
+        def data := elements(f, m.load(slot), element);
+        m.checkArray(m.compare(">=", offset, data.length, false));
+        slot = m.cell(element, data.data, offset, true);
+    }
+    return slot;
+}
+
+pub fn<RowWrite?> selectRow(FunctionLowering f, NodeId target, SlotAddress? base ?: null) {
+    NodeId root = target;
+    NodeId[] indices = [];
+    while (f.unit.node(root).kind == NodeKind.IndexExpression) {
+        indices.append(f.unit.child(root, 1));
+        root = f.unit.child(root, 0);
+    }
+    ResolvedType type = f.typeOf(root);
+    if (!type.dynamicArray() || !type.element().array()) return null;
+    type = type.openArray();
+    RowWrite path = {root, base ?: f.place(root), [], {0, 0}};
+    usize i = indices::size;
+    while (i > 0 && f.active()) {
+        i--;
+        def index := indices[i];
+        def raw := expression(f, index);
+        if (!f.active()) return null;
+        def kind := f.unit.node(index).kind;
+        if (path.cell.handle == 0 || (kind != NodeKind.IntegerLiteral && kind != NodeKind.NameExpression))
+            path.cell = rowAddress(f, path);
+        type = type.element();
+        def element := f.owner.slotType(f.context, target, type);
+        def cells := elements(f, f.module.load(path.cell), element);
+        def offset := checkedIndex(f, index, raw, cells.length, f.owner.program.sizeBits);
+        path.offsets.append(offset);
+        path.cell = f.module.cell(element, cells.data, offset, true);
+    }
+    return path;
+}
+
+pub fn writeRow(FunctionLowering f, NodeId target, RowWrite path, ValueRef value) {
+    def m := f.module;
+    def type := f.declaredType(target);
+    def storage := f.owner.slotType(f.context, target, type.openArray());
+    if (!type.array()) {
+        writeSlot(f, target, type, rowAddress(f, path), value);
+        return;
+    }
+    usize count := path.offsets::size;
+    def coordinates := m.array(m.integer(f.owner.program.sizeBits), count);
+    ValueRef indices = m.initial(coordinates, false);
+    for (def i <- 0..count) indices = m.insert(indices, i, path.offsets[i]);
+    def layout := f.owner.rowLayout(f, target, f.typeOf(path.root));
+    def row := f.convertValue(target, value, type, type.openArray());
+    m.rowsCall("set", [rowAddress(f, path, true), m.spill(coordinates, indices), word(f, count), m.spill(storage, row)], layout);
+    updateGrowableWitness(f, f.declaredType(path.root), path.place);
+}

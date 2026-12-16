@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/lowering/control_flow.cpp
+
+using Frontend: NodeId, NodeKind;
+using lowered_module: BlockRef;
+using lowering.aggregate_storage: allocateLocal, readSlot;
+using lowering.array_access: mutate;
+using lowering.array_place: Destination, destination, refresh;
+using lowering.array_shape: SlotAddress;
+using lowering.expressions: call, expression;
+using lowering.function: FunctionLowering;
+using lowering.struct_receiver: StructPlace, pack, structPlace;
+using lowering.struct_value: fieldIndex;
+using value_types: ValueRef;
+
+// The parser wraps the remaining postfix chain for each guard. The
+// outer guard corresponds to the first safe member in source order.
+fn<NodeId> guardedMember(FunctionLowering f, NodeId id) {
+    NodeId node = id;
+    usize depth = 0;
+    while (f.unit.node(node).kind == NodeKind.GuardedAccessExpression) {
+        depth++;
+        node = f.unit.child(node, 0);
+    }
+    while (f.unit.node(node).childCount != 0) {
+        def kind := f.unit.node(node).kind;
+        if (kind == NodeKind.SafeMemberExpression || kind == NodeKind.SafeMemberCallExpression) {
+            depth--;
+            if (depth == 0) return node;
+        }
+        node = f.unit.child(node, 0);
+    }
+    f.fail(id, "Expected a member in guarded access");
+    return id;
+}
+
+fn<ValueRef> memberValue(FunctionLowering f, NodeId member, NodeId source, ValueRef payload, SlotAddress slot,
+                         StructPlace? place, Destination? array) {
+    def m := f.module;
+    if (f.unit.node(member).kind == NodeKind.SafeMemberExpression) {
+        usize index := fieldIndex(f, member);
+        if (!f.active()) return {0, 0};
+        return m.extract(payload, index);
+    }
+    def type := f.typeOf(source);
+    def receiver := type.payload();
+    ValueRef address = slot.operand;
+    if (receiver.dynamicArray()) {
+        if (address.handle == 0) {
+            f.fail(source, "A guarded array mutation requires a writable slot");
+            return {0, 0};
+        }
+        return mutate(f, member, array);
+    }
+    if (!f.owner.program.isStruct(receiver)) return call(f, member, payload);
+    if (address.handle != 0 && type.nullable()) address = m.field(f.storageType(source), address, 1);
+    if (address.handle == 0) address = allocateLocal(f, source, receiver, payload);
+    return call(f, member, pack(f, address, place));
+}
+
+pub fn<ValueRef> guardedAccess(FunctionLowering f, NodeId id) {
+    def m := f.module;
+    def member := guardedMember(f, id);
+    if (!f.active()) return {0, 0};
+    NodeId source := f.unit.child(member, 0);
+    def type := f.typeOf(source);
+    SlotAddress slot = {{0, 0}, {0, 0}};
+    ValueRef payload = {0, 0};
+    bool method := f.unit.node(member).kind == NodeKind.SafeMemberCallExpression;
+    StructPlace? place = null;
+    Destination? array = null;
+    if (method && f.owner.program.isStruct(type.payload())) place = structPlace(f, source);
+    if (!f.active()) return {0, 0};
+    if (place != null) {
+        slot.operand = place.address;
+        if (place.owner.handle != 0) m.checkBorrow(place.owner, place.permission);
+        payload = readSlot(f, source, type, slot.operand);
+    } else if (method && type.payload().dynamicArray() && f.mutableLocal(source)) {
+        def dest := destination(f, source, true);
+        array = dest;
+        if (!f.active()) return {0, 0};
+        f.checkReceiverAccess(source);
+        slot = refresh(f, dest);
+        payload = f.view(source, readSlot(f, source, f.declaredType(source), slot.operand));
+    } else payload = expression(f, source);
+    if (!f.active()) return {0, 0};
+    def entry := m.current();
+    BlockRef end = {0, 0};
+    if (type.nullable()) {
+        def present := m.block("guard.present");
+        end = m.block("guard.end");
+        m.branch(m.extract(payload, 0), present, end);
+        m.position(present);
+        payload = m.extract(payload, 1);
+    }
+
+    // Reuse the evaluated member inside the continuation. Calls, indices
+    // and nested guards in that continuation run only on the present edge.
+    def selected := memberValue(f, member, source, payload, slot, place, array);
+    f.guards.append({member, selected});
+    def rest := f.unit.child(id, 0);
+    def result := f.typeOf(id);
+    ValueRef value = expression(f, rest);
+    f.guards.removeAt(f.guards::size - 1);
+    if (result.name != "void" && f.active()) value = f.convert(rest, value, result);
+    if (!f.valid() || end.handle == 0) return value;
+    def exit := m.current();
+    if (f.active()) m.jump(end);
+    m.position(end);
+    if (result.name == "void") return {0, 0};
+    def absent := m.initial(f.llvmType(id));
+    if (exit.handle == 0) return absent;
+    return m.phi(absent, entry, value, exit);
+}

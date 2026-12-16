@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/array_descriptor.cpp
+// See Backend/src/backend/aggregate_storage.cpp
+
+using Frontend: ResolvedType;
+using lowered_module: LoweredModule;
+using lowering.array_storage: word;
+using lowering.function: FunctionLowering;
+using lowering.nullable_value: packNullable;
+using value_types: Scalar, TypeRef, ValueRef;
+
+pub typedef<struct> SlotAddress { pub ValueRef operand, pub ValueRef witness; }
+
+pub fn<bool> tracksShape(ResolvedType type) = type.nullable() && type.payload().array();
+
+pub fn<usize> extentEnd(ResolvedType array) {
+    usize end = 2;
+    ResolvedType row = array.element();
+    while (row.array()) {
+        end++;
+        row = row.element();
+    }
+    return end;
+}
+
+// The first dimension is the length. Later dimensions each have a
+// separate known bit, so a known empty row differs from an unknown row.
+pub fn<TypeRef> descriptor(LoweredModule m, ResolvedType array) {
+    usize end := extentEnd(array);
+    if (end == 2) return m.descriptor();
+    def size := m.scalar(Scalar.Size);
+    def extent := m.structure([size, m.integer(1)]);
+    TypeRef[] fields = [m.pointer(), size];
+    for (def i <- 2..end) fields.append(extent);
+    fields.append(size);
+    fields.append(m.pointer());
+    return m.structure(fields);
+}
+
+pub fn<ValueRef> fixedShape(FunctionLowering f, ResolvedType type) {
+    def m := f.module;
+    ValueRef shape = m.insert(m.initial(descriptor(m, type)), 1, word(f, type.length() ?: 0));
+    ResolvedType row = type.element();
+    for (def i <- 2..extentEnd(type)) {
+        usize? count := row.length();
+        if (count != null) {
+            ValueRef extent = m.extract(shape, i);
+            extent = m.insert(extent, 0, word(f, count));
+            extent = m.insert(extent, 1, m.constant(m.integer(1), 1));
+            shape = m.insert(shape, i, extent);
+        }
+        row = row.element();
+    }
+    return shape;
+}
+
+// Witnesses remember extents only. They never own or alias the buffer.
+pub fn<ValueRef> growableWitness(FunctionLowering f, ResolvedType type, ValueRef value, ValueRef previous) {
+    def m := f.module;
+    def array := type.payload();
+    def payload := m.extract(value, 1);
+    def storage := descriptor(m, array);
+    ValueRef shape = m.initial(storage);
+    for (def i <- 1..extentEnd(array)) shape = m.insert(shape, i, m.extract(payload, i));
+    def byte := m.integer(8);
+    def known := packNullable(f, m.structure([byte, storage]), shape);
+    def present := m.compare("!=", m.extract(value, 0), m.constant(byte, 0), false);
+    return m.select(present, known, previous);
+}
+
+pub fn updateGrowableWitness(FunctionLowering f, ResolvedType type, SlotAddress field) {
+    if (field.witness.handle == 0 || !f.active()) return;
+    def m := f.module;
+    def value := m.load(field.operand);
+    def previous := m.load(field.witness);
+    m.store(growableWitness(f, type, value, previous), field.witness);
+}
+
+pub fn storeFixedWitness(FunctionLowering f, ResolvedType type, ValueRef witness, ValueRef value, ValueRef remembered) {
+    def m := f.module;
+    def byte := m.integer(8);
+    def known := m.binary("|", m.extract(value, 0), remembered, false);
+    def storage := m.structure([byte, descriptor(m, type.payload())]);
+    def shape := packNullable(f, storage, fixedShape(f, type.payload()));
+    m.store(m.select(m.compare("!=", known, m.constant(byte, 0), false), shape, m.initial(storage)), witness);
+}

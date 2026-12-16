@@ -142,6 +142,8 @@ fn<ResolvedType> writable(Body b, NodeId id) {
     if (n.kind == NodeKind.IndexExpression || n.kind == NodeKind.MemberExpression) b.requireMutable(id);
     ExpressionInfo target := expression(b, id);
     if (!target.fallsThrough) b.stopped = true;
+    if (n.kind == NodeKind.NameExpression && n.value == "self")
+        b.table.fail(DiagnosticCode.ExpectedBinding, "Expected a writable binding", n.span);
     if (target.target != 0 && b.table.get(target.target).kind == SymbolKind.Constant)
         b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot assign to a constant", n.span, "", b.table.get(target.target).span);
     if (target.target != 0 && b.table.get(target.target).kind == SymbolKind.Field) {
@@ -228,10 +230,26 @@ fn condition(Body b, NodeId id) {
 
 fn<ExpressionInfo> branch(Body b, NodeId id, bool required, ResolvedType? hint) {
     NodeKind kind := b.node(id).kind;
-    if (kind == NodeKind.Block) return block(b, id, required, hint);
+    // The conditional owns the arm's scope and merges presence facts
+    // from each reachable exit, with or without braces.
+    if (kind == NodeKind.Block) return block(b, id, required, hint, true);
     if (!required || kind == NodeKind.ReturnStatement || kind == NodeKind.Assignment || kind == NodeKind.BindingDeclaration)
         return statement(b, id);
     return expression(b, id, hint);
+}
+
+// A field initialized on the missing edge is present on both exits.
+// Keep the positions of older facts so enclosing scope marks stay valid.
+fn<string[]> commonPresence(string[]? prior, final string[] facts) {
+    if (prior == null) return facts;
+    string[] result = prior;
+    for (def i <- 0..result::size) {
+        if (result[i] == "") continue;
+        bool found = false;
+        for (def key <- facts) if (key == result[i]) { found = true; break; }
+        if (!found) result[i] = "";
+    }
+    return result;
 }
 
 pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedType? hint) {
@@ -242,7 +260,7 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         return empty();
     }
     usize entry := b.narrowed::size;
-    NodeId[] excluded = [];
+    string[]? common = null;
     Local[] incoming := b.locals;
     Local[]? selected = null;
     usize[] deleted = [];
@@ -263,12 +281,13 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         }
         NodeId arm := b.child(id, i);
         Scope saved := b.enter();
-        usize before := b.narrowed::size;
+        string[] before := b.narrowed;
         if (test) b.narrow(conditionId, true);
         def savedJumps := b.jumps;
         ExpressionInfo current := branch(b, arm, required, hint);
         if (!possible) b.jumps = savedJumps;
-        b.restore(before);
+        if (possible && current.fallsThrough) common = commonPresence(common, b.narrowed);
+        b.narrowed = before;
         b.leave(saved);
         if (possible && current.fallsThrough) {
             for (def j <- 0..incoming::size) {
@@ -279,10 +298,7 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         if (possible && test && b.node(conditionId).kind == NodeKind.BooleanLiteral && i == 1)
             selected = b.locals;
         b.locals = incoming;
-        if (test) {
-            b.narrow(conditionId, false);
-            if (!current.fallsThrough) excluded.append(conditionId);
-        }
+        if (test) b.narrow(conditionId, false);
         if (possible && current.fallsThrough) falls = true;
         if (required && current.fallsThrough) {
             if (current.results::size == 0) b.table.fail(DiagnosticCode.MissingBranchValue, "A conditional branch requires a value", b.node(arm).span);
@@ -309,11 +325,12 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         }
         i++;
     }
-    b.restore(entry);
+    if (!otherwise && reachable) common = commonPresence(common, b.narrowed);
+    if (common != null) b.narrowed = common;
+    else b.restore(entry);
     if (selected != null) b.locals = selected;
     else for (def slot <- changedLengths) b.locals[slot].length = null;
     for (def slot <- deleted) b.locals[slot].deleted = true;
-    for (def prior <- excluded) b.narrow(prior, false);
     if (!required) return empty(falls || (!otherwise && reachable));
     result.fallsThrough = falls;
     return result;
@@ -448,8 +465,10 @@ pub fn<ExpressionInfo> block(Body b, NodeId id, bool required, ResolvedType? hin
         if (!falls) b.jumps = savedJumps;
         if (!tail.fallsThrough) falls = false;
     }
-    if (!outer) b.leave(saved);
-    b.restore(before);
+    if (!outer) {
+        b.leave(saved);
+        b.restore(before);
+    }
     if (!falls) return empty(false);
     if (required) return tail;
     return empty();

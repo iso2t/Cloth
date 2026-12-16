@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/aggregate_storage.cpp
+// See Backend/src/backend/array_storage.cpp
+
+using Frontend: NodeId, ResolvedType;
+using lowering.array_shape: extentEnd, fixedShape, storeFixedWitness, tracksShape;
+using lowering.array_storage: word;
+using lowering.buffer_ownership: replaceBuffers;
+using lowering.function: FunctionLowering;
+using lowering.nullable_value: packNullable;
+using value_types: StoragePlace, TypeRef, ValueRef;
+
+typedef<struct> Dimension { pub usize count, pub ValueRef index; }
+
+// Allocate one block per embedded field path. Each containing array
+// dimension selects a distinct slice for the current element.
+fn<ValueRef> backing(FunctionLowering f, TypeRef buffer, final Dimension[] dimensions) {
+    def m := f.module;
+    TypeRef block = buffer;
+    usize i = dimensions::size;
+    while (i != 0) {
+        i--;
+        block = m.array(block, dimensions[i].count);
+    }
+    def address := m.allocate(block);
+    if (dimensions::size == 0) return address;
+    ValueRef[] indices = [word(f, 0)];
+    for (def dimension <- dimensions) indices.append(dimension.index);
+    return m.backingAddress(block, address, indices);
+}
+
+pub fn<ValueRef> fieldData(FunctionLowering f, ResolvedType type, ValueRef address) {
+    if (type.array() && !type.dynamicArray()) return f.module.loadBuffer(f.module.pointer(), address);
+    return address;
+}
+
+fn<ValueRef> initializeArray(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address,
+                             final Dimension[] dimensions, bool heapCell) {
+    def m := f.module;
+    def buffer := f.owner.slotType(f.context, site, type);
+    // A growable cell can outlive its creating function and move when
+    // its parent grows. Keep the allocation owner in the descriptor.
+    ValueRef owner = {0, 0};
+    if (heapCell) owner = m.allocate(m.pointer());
+    def data := if (heapCell) m.cellBacking(owner, buffer) else backing(f, buffer, dimensions);
+    def count := word(f, type.length() ?: 0);
+    def end := extentEnd(type);
+    def shape := m.insert(fixedShape(f, type), end, count);
+    ValueRef descriptor = m.insert(shape, 0, data);
+    if (heapCell) descriptor = m.insert(descriptor, end + 1, m.load(owner));
+    m.store(descriptor, address);
+    return data;
+}
+
+// Arrays of structs with embedded arrays have different cell types in
+// memory and in a value. A loop keeps the generated code size constant.
+fn copyBuffer(FunctionLowering f, NodeId site, ResolvedType type, ValueRef cells, ValueRef values,
+              bool store, bool initialize, Dimension[] dimensions, bool heapCell ?: false) {
+    usize count := type.length() ?: 0;
+    if (count == 0 || !f.active()) return;
+    def m := f.module;
+    def body := m.block("array.copy.cell");
+    def end := m.block("array.copy.done");
+    def entry := m.jump(body);
+    m.position(body);
+    def index := m.merge(m.integer(f.owner.program.sizeBits));
+    m.incoming(index, word(f, 0), entry);
+    def cell := m.cell(f.owner.slotType(f.context, site, type), cells, index);
+    def value := m.cell(f.owner.valueType(f.context, site, type), values, index);
+    if (initialize && !heapCell) dimensions.append({count, index});
+    if (type.element().array()) copyBuffer(f, site, type.element(), cell, value, store, initialize, dimensions, heapCell);
+    else if (store) storeValue(f, site, type.element(), cell, m.load(value), initialize, dimensions, false, heapCell);
+    else m.store(readSlot(f, site, type.element(), cell), value);
+    if (!f.active()) return;
+    def step := m.binary("+", index, word(f, 1), false);
+    m.incoming(index, step, m.current());
+    m.branch(m.compare("<", step, word(f, count), false), body, end);
+    m.position(end);
+}
+
+pub fn<ValueRef> readSlot(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address, bool embedded ?: false) {
+    def m := f.module;
+    def value := f.owner.valueType(f.context, site, type);
+    def stored := f.owner.slotType(f.context, site, type, embedded);
+    if (!f.active()) return {0, 0};
+    if (value.handle == stored.handle) return m.loadBuffer(value, address);
+    if (type.nullable()) {
+        def payload := readSlot(f, site, type.payload(), m.field(stored, address, 1), embedded);
+        return packNullable(f, value, payload, m.loadBuffer(m.integer(8), address));
+    }
+    if (type.array()) {
+        def data := if (embedded) fieldData(f, type, address) else address;
+        if (value.handle == f.owner.slotType(f.context, site, type).handle) return m.loadBuffer(value, data);
+        def copy := m.allocate(value);
+        copyBuffer(f, site, type, data, copy, false, false, []);
+        return m.load(copy);
+    }
+    def fields := f.owner.program.structFields(f.context, type);
+    ValueRef result = m.initial(value);
+    for (def i <- 0..fields::size) {
+        def field := m.field(stored, address, i);
+        result = m.insert(result, i, readSlot(f, site, fields[i], field, true));
+    }
+    for (def i <- 0..fields::size) {
+        if (!tracksShape(fields[i])) continue;
+        def index := f.owner.witness(type, i);
+        def slot := m.field(stored, address, index);
+        def shape := if (fields[i].payload().dynamicArray()) m.load(slot) else m.loadBuffer(m.integer(8), slot);
+        result = m.insert(result, index, shape);
+    }
+    return result;
+}
+
+fn storeValue(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address, ValueRef value,
+              bool initialize, Dimension[] dimensions, bool embedded ?: false, bool heapCell ?: false) {
+    def m := f.module;
+    def direct := f.owner.valueType(f.context, site, type);
+    def stored := f.owner.slotType(f.context, site, type, embedded);
+    if (!f.active()) return;
+    if (direct.handle == stored.handle) {
+        m.storeBuffer(stored, address, value);
+        return;
+    }
+    if (type.nullable()) {
+        // Even when the tag is cleared the slot retains its backing cells.
+        m.storeBuffer(m.integer(8), address, m.extract(value, 0));
+        def payload := m.extract(value, 1);
+        def data := m.field(stored, address, 1);
+        storeValue(f, site, type.payload(), data, payload, initialize, dimensions, embedded, heapCell);
+        return;
+    }
+    if (type.array()) {
+        // Only initialization installs a descriptor. Assignment retains
+        // the destination's backing, even when replacing an entire parent.
+        ValueRef data = address;
+        if (embedded) data = if (initialize) initializeArray(f, site, type, address, dimensions, heapCell)
+                             else fieldData(f, type, address);
+        if (direct.handle == f.owner.slotType(f.context, site, type).handle) {
+            m.storeBuffer(direct, data, value);
+            return;
+        }
+        def copy := m.allocate(direct);
+        m.store(value, copy);
+        copyBuffer(f, site, type, data, copy, true, initialize, dimensions, heapCell);
+        return;
+    }
+    def fields := f.owner.program.structFields(f.context, type);
+    for (def i <- 0..fields::size) {
+        def field := m.field(stored, address, i);
+        storeValue(f, site, fields[i], field, m.extract(value, i), initialize, dimensions, true, heapCell);
+    }
+    for (def i <- 0..fields::size) {
+        if (!tracksShape(fields[i])) continue;
+        def index := f.owner.witness(type, i);
+        def slot := m.field(stored, address, index);
+        def remembered := m.extract(value, index);
+        if (fields[i].payload().dynamicArray()) m.store(remembered, slot);
+        else storeFixedWitness(f, fields[i], slot, m.extract(value, i), remembered);
+    }
+}
+
+pub fn storeCell(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address, ValueRef value) {
+    storeValue(f, site, type, address, value, true, [], false, true);
+}
+
+pub fn writeSlot(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address, ValueRef value, ValueRef? witness ?: null) {
+    bool embedded := witness != null && witness.handle != 0;
+    ValueRef result = value;
+    if (f.owner.ownsBuffers(type)) {
+        def place := if (embedded) StoragePlace.Embedded else StoragePlace.Slot;
+        result = replaceBuffers(f, site, type, address, value, place);
+    }
+    storeValue(f, site, type, address, result, false, [], embedded);
+    if (witness != null && witness.handle != 0)
+        storeFixedWitness(f, type, witness, result, f.module.loadBuffer(f.module.integer(8), witness));
+}
+
+pub fn<ValueRef> allocateLocal(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, bool temporary ?: true) {
+    def stored := f.owner.slotType(f.context, site, type);
+    if (!f.active()) return {0, 0};
+    if (f.owner.ownsBuffers(type)) {
+        def slot := f.ownStruct(site, type, temporary, false, StoragePlace.Slot);
+        def result := replaceBuffers(f, site, type, slot, value, StoragePlace.Slot);
+        storeValue(f, site, type, slot, result, true, []);
+        return slot;
+    }
+    def slot := f.module.allocate(stored);
+    storeValue(f, site, type, slot, value, true, []);
+    return slot;
+}

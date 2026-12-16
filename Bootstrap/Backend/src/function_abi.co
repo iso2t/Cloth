@@ -9,15 +9,22 @@ pub typedef<struct> FunctionRef {
     pub mt<bool> belongsTo(usize owner) = handle != 0 && context == owner;
 }
 
+pub fn<usize> typeRefs(usize context, final TypeRef[] types) {
+    for (def type <- types) if (!type.belongsTo(context)) return 0;
+    usize count := types::size;
+    usize refs := newRefs(count, true);
+    if (refs == 0) return 0;
+    for (def i <- 0..count) setTypeRef(refs, i, types[i].handle);
+    return refs;
+}
+
 // Declare signatures before visiting bodies so calls can refer to a
 // later definition, including the current function.
 pub fn<usize> declare(Handles h, string name, TypeRef result, TypeRef[] parameters, bool exported) {
     if (!result.belongsTo(h.context)) return 0;
-    for (def type <- parameters) if (!type.belongsTo(h.context)) return 0;
     usize count := parameters::size;
-    usize refs := newRefs(count, true);
+    usize refs := typeRefs(h.context, parameters);
     if (count != 0 && refs == 0) return 0;
-    for (def i <- 0..count) setTypeRef(refs, i, parameters[i].handle);
     usize function := declareFunction(h.module, name, result.handle, refs, count, exported);
     freeRefs(refs);
     return function;

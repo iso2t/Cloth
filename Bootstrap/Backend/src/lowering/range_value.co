@@ -14,7 +14,7 @@ pub typedef<struct> RangeValue {
     pub ValueRef start, pub ValueRef finish, pub ValueRef inclusive;
 }
 
-fn<RangeValue> unpack(FunctionLowering f, ValueRef value, ResolvedType type) {
+pub fn<RangeValue> unpack(FunctionLowering f, ValueRef value, ResolvedType type) {
     if (!f.active()) return {{0, 0}, {0, 0}, {0, 0}};
     def m := f.module;
     def start := m.extract(value, 0);
@@ -84,7 +84,7 @@ pub fn<ValueRef> withinEnd(FunctionLowering f, ValueRef value, ValueRef end, Val
     return m.binary("|", before, m.binary("&", inclusive, atEnd, false), false);
 }
 
-fn<ValueRef> equal(FunctionLowering f, RangeValue a, RangeValue b, ResolvedType type) {
+pub fn<ValueRef> equal(FunctionLowering f, RangeValue a, RangeValue b, ResolvedType type) {
     if (!f.active()) return {0, 0};
     def m := f.module;
     def start := m.compare("==", a.start, b.start, !type.unsignedInteger());
@@ -129,5 +129,3 @@ pub fn<ValueRef> rangeComparison(FunctionLowering f, NodeId id, string op) {
     if (op == "!=") test = m.unary("~", test);
     return m.integerCast(test, m.integer(8), false);
 }
-
-pub fn<usize> rangeField(string name) = if (name == "start") 0 else if (name == "end") 1 else 2;

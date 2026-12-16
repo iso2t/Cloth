@@ -2,9 +2,10 @@
 
 // See Documentation/compiler/internals/Frontend.rst
 
-using ast.source_unit: NodeId;
+using ast.source_unit: NodeId, NodeKind;
 using Diagnostics: DiagnosticCode;
 using semantic.bodies: checkBodies;
+using semantic.calls: specializeMember;
 using semantic.imports: loadImports, releaseImports;
 using semantic.signatures: resolveSignatures;
 using semantic.symbol_table: SymbolKind, SymbolTable;
@@ -63,7 +64,7 @@ pub typedef<struct> CallTarget {
 }
 
 pub typedef<struct> Fact {
-    pub usize context, pub NodeId expression, pub ExpressionInfo info;
+    pub usize context, pub NodeId expression, pub ExpressionInfo info, pub bool narrowed;
 }
 
 pub typedef<struct> LoopFlow {
@@ -145,8 +146,25 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     }
 
     pub mt<DeclarationInfo> signature(usize id) = declarations[id - 1];
-    pub mt record(usize context, NodeId id, ExpressionInfo info) {
-        facts.append({context, id, info});
+    pub mt<bool> isStruct(ResolvedType type) = type.symbol != 0 && !type.array() && !type.nullable()
+        && !type.name.endsWith("*") && !type.name.endsWith("&") && table.syntax(type.symbol).kind == NodeKind.StructDeclaration;
+
+    // Field ordinals are shared by positional literals and field accesses.
+    // Resolve generic arguments in the scope of this concrete use.
+    pub mt<ResolvedType[]> structFields(usize context, ResolvedType type) {
+        ResolvedType[] fields = [];
+        usize item = table.head(type.symbol);
+        while (item != 0) {
+            def entry := table.entry(item);
+            item = entry.next;
+            if (table.get(entry.target).kind == SymbolKind.Field)
+                fields.append(specializeMember(self, context, signature(entry.target).value, type, type.symbol));
+        }
+        return fields;
+    }
+
+    pub mt record(usize context, NodeId id, ExpressionInfo info, bool narrowed ?: false) {
+        facts.append({context, id, info, narrowed});
     }
     pub mt recordLoop(usize context, NodeId id, bool fallsThrough, bool reachesContinuation) {
         loops.append({context, id, fallsThrough, reachesContinuation});
@@ -175,11 +193,16 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         }
         return null;
     }
-    pub mt<ExpressionInfo> expression(usize context, NodeId id) {
+    // A presence proof changes the read type. The same place still
+    // stores a tag and payload when it is assigned to or addressed.
+    pub mt<ExpressionInfo> expression(usize context, NodeId id, bool storage ?: false) {
         usize i = facts::size;
         while (i > 0) {
             i--;
-            if (facts[i].context == context && facts[i].expression.index == id.index) return facts[i].info;
+            if (facts[i].context != context || facts[i].expression.index != id.index) continue;
+            ExpressionInfo result = facts[i].info;
+            if (storage && facts[i].narrowed) result.results[0].name += "?";
+            return result;
         }
         return empty();
     }

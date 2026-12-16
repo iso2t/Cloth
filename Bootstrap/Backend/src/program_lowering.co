@@ -3,18 +3,39 @@
 // See Documentation/compiler/internals/Backend.rst
 
 using Diagnostics: DiagnosticCode, error;
-using Frontend: CheckedProgram, NodeId, ResolvedType, SymbolKind;
+using Frontend: CheckedProgram, NodeId, NodeKind, ResolvedType, SymbolKind;
 using function_abi: FunctionRef;
 using lowered_module: LoweredModule;
+using lowering.array_cells: emitCellCallbacks;
+using lowering.array_shape: descriptor, tracksShape, extentEnd;
+using lowering.buffer_ownership: emitBufferHelper;
 using lowering.function: FunctionLowering;
+using lowering.struct_equality: equalityBody;
 using std::strings;
-using value_types: Scalar, TypeRef;
+using value_types: Scalar, StoragePlace, TypeRef, ValueRef;
+
+typedef<struct> StructTypes {
+    pub ResolvedType type, pub TypeRef value, pub TypeRef storage, pub bool ownsBuffers,
+    pub FunctionRef equality, pub usize[] witnesses;
+}
+
+typedef<struct> BufferOperation { pub ResolvedType type, pub bool copy, pub StoragePlace place, pub FunctionRef function; }
+typedef<struct> CellLayout { pub ResolvedType type, pub bool values, pub ValueRef layout; }
+typedef<struct> RowLayout { pub ResolvedType leaf, pub usize rank, pub ValueRef layout; }
+
+typedef<struct> PendingBody {
+    pub usize symbol, pub FunctionRef function, pub ResolvedType? equality;
+}
 
 // Only reachable bodies enter the queue. Cache a declaration by symbol
 // before visiting its body so recursion and overloads keep their identity.
 pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub LoweredModule module) {
     def<FunctionRef[]> functions = [];
-    def<usize[]> pending = [];
+    def<PendingBody[]> pending = [];
+    def<StructTypes[]> structs = [];
+    def<BufferOperation[]> bufferOperations = [];
+    def<CellLayout[]> cellLayouts = [];
+    def<RowLayout[]> rowLayouts = [];
 
     pub mt<bool> valid() = !program.table.failed && module.valid();
 
@@ -23,8 +44,131 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
                                         program.table.unit(context).node(node).span);
     }
 
+    // A generic declaration can contribute several distinct layouts.
+    mt<usize?> layout(ResolvedType type) {
+        for (def i <- 0..structs::size) {
+            if (structs[i].type.symbol == type.symbol && structs[i].type.name == type.name) return i;
+        }
+        return null;
+    }
+
+    // Field layouts are complete before any of their values can be used.
+    pub mt<bool> ownsBuffers(ResolvedType type) {
+        def array := type.payload();
+        if (array.array()) return !array.dynamicArray() && ownsBuffers(array.element());
+        if (!program.isStruct(type.payload()) || type.payload().range()) return false;
+        usize? i := layout(type.payload());
+        return i != null && structs[i].ownsBuffers;
+    }
+
+    // A struct with fixed fields needs heap backing even when it has
+    // no growable buffers. Inline scalar cells need neither callback.
+    pub mt<bool> flatCell(usize context, NodeId site, ResolvedType type) {
+        if (type.payload().array()) return false;
+        def value := valueType(context, site, type);
+        return !ownsBuffers(type) && value.handle == slotType(context, site, type).handle;
+    }
+
+    pub mt<ValueRef> cellLayout(FunctionLowering f, NodeId site, ResolvedType type, bool values ?: false) {
+        def value := valueType(f.context, site, type);
+        def slot := slotType(f.context, site, type);
+        if (!valid() || (value.handle == slot.handle && (values || !ownsBuffers(type)))) return {0, 0};
+        for (def item <- cellLayouts)
+            if (item.values == values && item.type.symbol == type.symbol && item.type.name == type.name) return item.layout;
+        def pointer := module.pointer();
+        def nothing := module.scalar(Scalar.Void);
+        def first := module.declareFunction(if (values) "cloth.store.cell.value" else "cloth.copy.cell", nothing, [pointer, pointer]);
+        def second := if (values) module.declareFunction("cloth.load.cell.value", nothing, [pointer, pointer])
+                      else module.declareFunction("cloth.dispose.cell", nothing, [pointer]);
+        def table := module.cellLayout(if (values) value else slot, first, second, values);
+        cellLayouts.append({type, values, table});
+        emitCellCallbacks(f, site, type, first, second, values);
+        return table;
+    }
+
+    pub mt<ValueRef> rowLayout(FunctionLowering f, NodeId site, ResolvedType type) {
+        def rank := extentEnd(type) - 1;
+        ResolvedType leaf = type;
+        while (leaf.array()) leaf = leaf.element();
+        for (def item <- rowLayouts)
+            if (rank == item.rank && leaf.name == item.leaf.name && leaf.symbol == item.leaf.symbol) return item.layout;
+        def cell := slotType(f.context, site, leaf);
+        def operations := cellLayout(f, site, leaf);
+        if (!valid()) return {0, 0};
+        def global := module.rowLayout(rank, cell, operations);
+        rowLayouts.append({leaf, rank, global});
+        return global;
+    }
+
+    pub mt<usize> witness(ResolvedType type, usize field) {
+        usize? i := layout(type);
+        if (i == null || field >= structs[i].witnesses::size) return 0;
+        return structs[i].witnesses[field];
+    }
+
+    // Publish a placeholder while visiting nested fields to catch cycles.
+    mt<TypeRef> structType(usize context, NodeId node, ResolvedType type, bool stored) {
+        usize? found := layout(type);
+        if (found != null) {
+            if (structs[found].value.handle == 0) unsupported(context, node, #"Recursive struct layout for '{type.name}'");
+            return if (stored) structs[found].storage else structs[found].value;
+        }
+        usize index := structs::size;
+        structs.append({type, {0, 0}, {0, 0}, false, {0, 0}, []});
+        TypeRef[] fields = [];
+        TypeRef[] slots = [];
+        def members := program.structFields(context, type);
+        for (def field <- members) {
+            fields.append(valueType(context, node, field));
+            if (!valid()) return {0, 0};
+            slots.append(slotType(context, node, field, true));
+            if (!valid()) return {0, 0};
+            if (field.payload().dynamicArray() || ownsBuffers(field)) structs[index].ownsBuffers = true;
+        }
+        // Keep the declared field ordinals stable. A fixed extent is
+        // encoded in the type, so only the known bit travels by value.
+        for (def i <- 0..members::size) {
+            bool tracked := tracksShape(members[i]);
+            structs[index].witnesses.append(if (tracked) slots::size else 0);
+            if (!tracked) continue;
+            fields.append(if (members[i].payload().dynamicArray()) slots[i] else module.integer(8));
+            slots.append(slots[i]);
+        }
+        structs[index].value = module.structure(fields);
+        structs[index].storage = module.structure(slots);
+        return if (stored) structs[index].storage else structs[index].value;
+    }
+
+    // Fixed arrays are inline values, but an array field inside a
+    // stored struct is a descriptor pointing at its own backing cells.
+    pub mt<TypeRef> slotType(usize context, NodeId node, ResolvedType type, bool embedded ?: false) {
+        if (!valid()) return {0, 0};
+        if (type.nullable()) {
+            def payload := slotType(context, node, type.payload(), embedded);
+            if (!valid()) return {0, 0};
+            return module.structure([module.integer(8), payload]);
+        }
+        if (type.array()) {
+            if (embedded || type.dynamicArray()) return descriptor(module, type);
+            usize? count := type.length();
+            if (count != null) {
+                def cell := slotType(context, node, type.element());
+                if (!valid()) return {0, 0};
+                return module.array(cell, count);
+            }
+        }
+        if (program.isStruct(type) && !type.range()) return structType(context, node, type, true);
+        return valueType(context, node, type);
+    }
+
     pub mt<TypeRef> valueType(usize context, NodeId node, ResolvedType type) {
         if (!valid()) return {0, 0};
+        if (type.nullable()) {
+            def payload := type.payload();
+            def value := valueType(context, node, payload);
+            if (!valid()) return {0, 0};
+            return module.structure([module.integer(8), value]);
+        }
         if (type.name == "bool") return module.scalar(Scalar.Boolean);
         if (type.name == "char") return module.scalar(Scalar.Character);
         if (type.name == "isize" || type.name == "usize") return module.scalar(Scalar.Size);
@@ -34,13 +178,19 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             if (!valid()) return {0, 0};
             return module.range(endpoint);
         }
-        if (type.array() && !type.element().array()) {
-            def element := valueType(context, node, type.element());
+        if (type.array()) {
+            if (type.element().payload().array() && type.element().nullable()) {
+                unsupported(context, node, "Nullable rows require shared shape storage");
+                return {0, 0};
+            }
+            def cell := if (type.dynamicArray()) type.element().openArray() else type.element();
+            def element := valueType(context, node, cell);
             if (!valid()) return {0, 0};
-            if (type.growable()) return module.descriptor();
+            if (type.dynamicArray()) return descriptor(module, type);
             usize? length := type.length();
             if (length != null) return module.array(element, length);
         }
+        if (program.isStruct(type)) return structType(context, node, type, false);
         usize width := type.width(program.sizeBits);
         if (type.integer() && width > 0 && width <= 65536) return module.integer(width);
         if (type.floating() && (width == 16 || width == 32 || width == 64)) return module.floating(width);
@@ -54,12 +204,54 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         return info.parameters::size == 0 && info.results::size == 1 && info.results[0].name == "int";
     }
 
+    pub mt<bool> structMethod(usize id) {
+        def symbol := program.table.get(id);
+        return (symbol.kind == SymbolKind.Method || symbol.kind == SymbolKind.Operator)
+            && program.table.syntax(symbol.owner).kind == NodeKind.StructDeclaration;
+    }
+
+    // The native compiler synthesizes an equality method for each
+    // comparable struct specialization. Queue it like an ordinary method.
+    pub mt<FunctionRef> equality(usize context, NodeId site, ResolvedType type) {
+        def value := valueType(context, site, type);
+        if (!valid()) return {0, 0};
+        usize? i := layout(type);
+        if (i == null) {
+            unsupported(context, site, #"Cannot compare '{type.name}'");
+            return {0, 0};
+        }
+        if (structs[i].equality.handle != 0) return structs[i].equality;
+        def function := module.declareFunction("cloth.==", module.integer(8), [module.receiverType(), value]);
+        structs[i].equality = function;
+        pending.append({type.symbol, function, type});
+        return function;
+    }
+
+    pub mt<TypeRef> storageType(usize context, NodeId site, ResolvedType type, StoragePlace place) {
+        if (place == StoragePlace.Value) return valueType(context, site, type);
+        return slotType(context, site, type, place == StoragePlace.Embedded);
+    }
+
+    pub mt<FunctionRef> bufferHelper(FunctionLowering f, NodeId site, ResolvedType type, bool copy,
+                                     StoragePlace place ?: StoragePlace.Value) {
+        // Reuse the value disposer whenever the stored layout is identical.
+        StoragePlace layout = place;
+        if (place != StoragePlace.Value && storageType(f.context, site, type, place).handle == valueType(f.context, site, type).handle)
+            layout = StoragePlace.Value;
+        for (def op <- bufferOperations)
+            if (op.copy == copy && op.place == layout && op.type.symbol == type.symbol && op.type.name == type.name) return op.function;
+        def function := emitBufferHelper(f, site, type, copy, layout);
+        bufferOperations.append({type, copy, layout, function});
+        return function;
+    }
+
     pub mt<FunctionRef> declare(usize id) {
         if (!valid()) return {0, 0};
         if (functions[id].handle != 0) return functions[id];
         def symbol := program.table.get(id);
         def info := program.signature(id);
-        bool method := symbol.kind == SymbolKind.Method && program.table.file(symbol.file).standard;
+        bool receiver := structMethod(id);
+        bool method := receiver || (symbol.kind == SymbolKind.Method && program.table.file(symbol.file).standard);
         if ((symbol.kind != SymbolKind.Function && !method) || info.generics::size != 0 || info.results::size > 1
             || (id == program.entryPoint && info.parameters::size != 0)) {
             program.table.fail(DiagnosticCode.UnsupportedFunctionAbi,
@@ -67,7 +259,15 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             return {0, 0};
         }
         TypeRef[] parameters = [];
-        if (method) {
+        if (receiver) {
+            if (program.signature(symbol.owner).generics::size != 0) {
+                unsupported(id, symbol.declaration, "A method on a generic struct requires a specialized receiver");
+                return {0, 0};
+            }
+            valueType(id, symbol.declaration, program.signature(symbol.owner).value);
+            if (!valid()) return {0, 0};
+            parameters.append(module.receiverType());
+        } else if (method) {
             def unit := program.table.unit(id);
             def owner := program.table.get(symbol.owner).declaration;
             if (unit.modifier(owner, "\"primitive.bool\"")) parameters.append(module.scalar(Scalar.Boolean));
@@ -91,7 +291,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         string name := if (native) "main" else "cloth." + symbol.name;
         FunctionRef function := module.declareFunction(name, result, parameters, native);
         functions[id] = function;
-        pending.append(id);
+        pending.append({id, function, null});
         return function;
     }
 
@@ -118,11 +318,14 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         if (valid() && !nativeEntry(entry)) nativeWrapper(root);
         usize i = 0;
         while (valid() && i < pending::size) {
-            // Lowering can grow pending. Keep only a copy of the symbol ID.
-            usize id := pending[i];
-            module.begin(functions[id]);
+            // Lowering a body can append other bodies to this queue.
+            def task := pending[i];
+            usize id := task.symbol;
+            module.begin(task.function);
             def body = FunctionLowering::new(self, id, program.table.unit(id), module);
-            body.run();
+            ResolvedType? comparison := task.equality;
+            if (comparison != null) equalityBody(body, comparison);
+            else body.run();
             body::delete;
             i++;
         }

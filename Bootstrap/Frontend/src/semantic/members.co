@@ -12,6 +12,7 @@ using semantic.expressions: expression, scalar;
 using semantic.symbol_table: Symbol, SymbolKind;
 using semantic.states: checkDispatch, stateFor, stateMethods;
 using semantic.types: ResolvedType, genericBound, genericParameter, plain, typeNamed, valueType;
+using std::strings;
 
 fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
     Node n := b.node(id);
@@ -28,10 +29,16 @@ fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
         b.table.fail(DiagnosticCode.InvalidArrayMutation, "Changing array storage requires a growable array", b.unit.nameSpan(id));
         return empty();
     }
+    if (name != "reserve" && b.part(id, 0).kind == NodeKind.IndexExpression) {
+        b.table.fail(DiagnosticCode.InvalidArrayMutation, "An embedded row must retain its rectangular shape", b.part(id, 0).span);
+        return empty();
+    }
     if (n.childCount != arity + 1) {
         b.table.fail(DiagnosticCode.CallArity, #"No overload of '{name}' accepts these arguments", n.span);
         return empty();
     }
+    usize before := b.narrowed::size;
+    def proofs := b.receiverProofs(id);
     for (def i <- 1..n.childCount) {
         bool item := name == "append" || (name == "insert" && i == 2);
         ResolvedType expected := if (item) array.element() else plain("usize");
@@ -39,6 +46,16 @@ fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
         if (!b.stopped && !b.accepts(expected, actual))
             b.table.fail(DiagnosticCode.InvalidBuiltinArgument,
                          #"'{name}' requires {expected.name}, got {actual.name}", b.part(id, i).span);
+    }
+    b.requireReceiverProofs(proofs);
+    if (n.kind == NodeKind.SafeMemberCallExpression) b.restore(before);
+    if (b.failed() || b.stopped) return empty(false);
+    if (name == "clear") b.forgetCells(b.child(id, 0));
+    if (name == "insert" || name == "removeAt") {
+        def index := b.part(id, 1);
+        int<64>? first = null;
+        if (index.kind == NodeKind.IntegerLiteral) first = std::parse<int<64>>(index.value);
+        b.forgetCells(b.child(id, 0), first);
     }
     if (name != "reserve" && b.part(id, 0).kind == NodeKind.NameExpression) {
         usize slot := b.local(b.part(id, 0).value);
@@ -133,7 +150,12 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint) {
             b.table.fail(DiagnosticCode.UnknownMember, #"Unknown method '{n.value}' on {t.name}", b.unit.nameSpan(id));
             return empty();
         }
+        usize before := b.narrowed::size;
+        NodeId[] proofs = [];
+        if (b.program.isStruct(t)) proofs = b.receiverProofs(id);
         ExpressionInfo result := call(b, id, candidates, 1, t, hint);
+        if (result.fallsThrough) b.requireReceiverProofs(proofs);
+        if (guard) b.restore(before);
         if (n.kind == NodeKind.ScopedCallExpression) checkDispatch(b, id, result.target);
         return result;
     }

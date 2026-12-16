@@ -8,10 +8,11 @@ using api: openModule, closeModule, verifyIr, emitModule, integerType, floatType
            constReal, buildNumericCast, buildUnary, buildShift, buildPredicate, buildSelect,
            buildOverflow, extractOverflow, buildGuard, buildRangeCheck, buildRoundedFloat, constantZero,
            rangeType, arrayType, descriptorType, initialValue, constantValue, constantIndex, buildInsert, buildExtract,
-           buildFieldAddress, buildElementAddress, readPointer, buildArrayGuard, buildArrayCall,
-           arrayInitializer, freeRefs;
+           buildFieldAddress, buildElementAddress, readPointer, writePointer, buildArrayGuard, buildArrayCall,
+           arrayInitializer, structType, pointerType, buildBorrowCheck, buildArrayBorrow, buildRowLayout, buildRowsCall,
+           buildCellLayout, buildCellBacking, buildCellsCall, buildBackingAddress, freeRefs;
 using Diagnostics: DiagnosticCode, error;
-using function_abi: FunctionRef, declare, call, valueRefs;
+using function_abi: FunctionRef, declare, call, typeRefs, valueRefs;
 using llvm.core: Handles;
 using std::strings;
 using value_types: Scalar, TypeRef, ValueRef, scalarType;
@@ -87,6 +88,30 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         checkedValue(if (valid() && slot.belongsTo(h.context)) buildLoad(h.builder, slot.handle) else 0,
                      "Expected a local slot");
 
+    pub mt<TypeRef> structure(final TypeRef[] fields) {
+        // Empty Cloth structs still occupy a byte in storage.
+        if (fields::size == 0) return structure([integer(8)]);
+        usize refs := typeRefs(h.context, fields);
+        usize result := if (valid()) structType(h.context, refs, fields::size) else 0;
+        freeRefs(refs);
+        return checkedType(result, true);
+    }
+
+    pub mt<TypeRef> pointer() = checkedType(if (valid()) pointerType(h.context) else 0);
+    pub mt<TypeRef> receiverType() = structure([pointer(), integer(64), integer(8)]);
+    pub mt checkBorrow(ValueRef owner, ValueRef permission) {
+        if (!valid() || !owner.belongsTo(h.context) || !permission.belongsTo(h.context)
+            || !buildBorrowCheck(h.builder, owner.handle, permission.handle)) fail("Invalid struct borrow");
+    }
+
+    pub mt<ValueRef> borrowArray(ValueRef owner, ValueRef permission, ValueRef data) {
+        // Match ClothArrayReceiverBorrow in Runtime/include/cloth/array.h.
+        def record := allocate(structure([integer(64), integer(64), integer(sizeBits), pointer(), integer(8)]));
+        bool ok := valid() && owner.belongsTo(h.context) && permission.belongsTo(h.context) && data.belongsTo(h.context);
+        return checkedValue(if (ok) buildArrayBorrow(h.builder, record.handle, owner.handle, permission.handle, data.handle)
+                            else 0, "Invalid array receiver borrow");
+    }
+
     pub mt<TypeRef> range(TypeRef endpoint) =
         checkedType(if (valid() && endpoint.belongsTo(h.context)) rangeType(endpoint.handle) else 0, true);
     pub mt<TypeRef> array(TypeRef element, usize length) =
@@ -116,9 +141,20 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     pub mt<ValueRef> cell(TypeRef type, ValueRef base, ValueRef index, bool buffer ?: false) =
         checkedValue(if (valid() && type.belongsTo(h.context) && base.belongsTo(h.context) && index.belongsTo(h.context))
                      buildElementAddress(h.builder, type.handle, base.handle, index.handle, buffer) else 0, "Invalid array address");
+    pub mt<ValueRef> backingAddress(TypeRef block, ValueRef base, final ValueRef[] indices) {
+        usize refs := valueRefs(h.context, indices);
+        usize result := if (valid() && block.belongsTo(h.context) && base.belongsTo(h.context) && refs != 0)
+                        buildBackingAddress(h.builder, block.handle, base.handle, refs, indices::size) else 0;
+        freeRefs(refs);
+        return checkedValue(result, "Invalid array backing address");
+    }
     pub mt<ValueRef> loadBuffer(TypeRef type, ValueRef base) =
         checkedValue(if (valid() && type.belongsTo(h.context) && base.belongsTo(h.context))
                      readPointer(h.builder, type.handle, base.handle) else 0, "Invalid array buffer");
+    pub mt storeBuffer(TypeRef type, ValueRef base, ValueRef value) {
+        if (!valid() || !type.belongsTo(h.context) || !base.belongsTo(h.context) || !value.belongsTo(h.context)
+            || !writePointer(h.builder, type.handle, base.handle, value.handle)) fail("Invalid buffer store");
+    }
     pub mt checkArray(ValueRef condition, bool length ?: false) {
         if (!valid() || !condition.belongsTo(h.context) || !buildArrayGuard(h.builder, condition.handle, length))
             fail("Invalid array check");
@@ -130,6 +166,40 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
             !buildArrayCall(h.builder, operation, refs, args::size, if (element == null) 0 else element.handle))
             fail("Invalid array runtime call");
         freeRefs(refs);
+    }
+
+    pub mt<ValueRef> cellLayout(TypeRef type, FunctionRef first, FunctionRef second, bool values) =
+        checkedValue(if (valid() && type.belongsTo(h.context) && first.belongsTo(h.context) && second.belongsTo(h.context))
+                     buildCellLayout(h.module, type.handle, first.handle, second.handle, values) else 0, "Invalid cell layout");
+
+    pub mt<ValueRef> cellBacking(ValueRef owner, TypeRef buffer) =
+        checkedValue(if (valid() && owner.belongsTo(h.context) && buffer.belongsTo(h.context))
+                     buildCellBacking(h.builder, owner.handle, buffer.handle) else 0, "Invalid array cell backing");
+
+    pub mt cellsCall(string operation, final ValueRef[] args) {
+        if (!valid()) return;
+        usize refs := valueRefs(h.context, args);
+        if (refs == 0 || !buildCellsCall(h.builder, operation, refs, args::size)) fail("Invalid cell runtime call");
+        freeRefs(refs);
+    }
+
+    pub mt<ValueRef> rowLayout(usize rank, TypeRef leaf, ValueRef operations) =
+        checkedValue(if (valid() && leaf.belongsTo(h.context) && (operations.handle == 0 || operations.belongsTo(h.context)))
+                     buildRowLayout(h.module, rank, leaf.handle, operations.handle) else 0,
+                     "Invalid row layout");
+
+    pub mt rowsCall(string operation, ValueRef[] args, ValueRef layout) {
+        if (!valid()) return;
+        args.append(layout);
+        usize refs := valueRefs(h.context, args);
+        if (refs == 0 || !buildRowsCall(h.builder, operation, refs, args::size)) fail("Invalid row runtime call");
+        freeRefs(refs);
+    }
+
+    pub mt<ValueRef> spill(TypeRef type, ValueRef value) {
+        def slot := allocate(type);
+        store(value, slot);
+        return slot;
     }
 
     pub mt<ValueRef> constant(TypeRef type, int<64> number) =

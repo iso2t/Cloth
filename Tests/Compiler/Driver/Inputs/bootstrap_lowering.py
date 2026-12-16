@@ -44,6 +44,13 @@ def main():
     object_fixtures = (
         "primitive-integers", "primitive-floats", "loop-jumps", "stored-integer-range-loop",
         "fixed-array-iteration", "growable-array-traversal", "growable-scalar-arrays",
+        "immutable-struct", "mutable-struct", "nested-struct", "array-of-structs",
+        "nullable-integer", "nullable-float", "nullable-boolean", "nullable-character",
+        "nullable-struct", "guarded-struct-field", "struct-range-fields", "struct-range-field-values",
+        "nullable-integer-range", "nullable-integer-range-equality", "nullable-fixed-array",
+        "nullable-fixed-array-equality", "fixed-array-nullable-equality", "growable-nullable-cells",
+        "fixed-array-fields", "nullable-fixed-array-fields", "rectangular-array", "rectangular-array-write",
+        "rectangular-array-iteration", "rectangular-array-equality", "growable-rectangular-array",
     )
     for name in (
         *object_fixtures, "conditional-values", "while-loops", "do-while-loops", "integer-range-loop",
@@ -159,6 +166,12 @@ def main():
         assert result.returncode == 1 and result.stderr.startswith(b"[C0014]"), result
         assert path.read_bytes() == before
 
+    counter = """
+        typedef<struct> Counter {
+            pub int n;
+            pub mt<int> add(int x) { n += x; return n; }
+        }
+    """
     # Frontend errors and unsupported reachable constructs leave the last
     # good output intact, including a failure inside a queued callee.
     saved = output.read_bytes()
@@ -179,12 +192,47 @@ def main():
         ("fn<int> main() = (1.5 & 2.5) -> int;", "C3007"),
         ("fn<int> main() { int[2] a := [1,2]; a[0] = 42; return a[0]; }", "C3002"),
         ("fn<int> main() { def r := 0..1; r.end++; return r.end; }", "C3002"),
+        ("typedef<struct> P { pub int n; } fn<int> main() { P p := {0}; p.n += 2; return p.n; }", "C3002"),
+        ("typedef<struct> P { pub int n; } fn<int> main() { P p = {42}; return p.x; }", "C3079"),
+        ("typedef<struct> P { pub int n; } fn<int> main() { P p = {40, 1}; return p.n; }", "C3081"),
+        ("typedef<struct> P { pub mt bad() { P p = {}; self = p; } } fn<int> main() = 0;", "C3022"),
+        ('typedef<struct> P { pub int n, pub string s; } fn<int> main() { P p = {42, "s"}; return p.n; }', "C4040"),
+        ("typedef<struct> P { pub int[] a; } fn<int> main() { P[] a = [{[42]}]; return a[0].a[0]; }", "C4040"),
         ("fn<int> main() { int[3] a = [1,2]; return a[0]; }", "C3038"),
+        ("fn<int> main() { int[][] a = [[1,2],[3]]; return 0; }", "C3038"),
+        ("""
+            typedef<struct> Grid { pub int[][]? rows; }
+            fn<int> read(Grid g) {
+                if (g.rows == null) { Grid g = {null}; g.rows = [[42]]; }
+                return g.rows[0][0];
+            }
+            fn<int> main() = read({null});
+        """, "C3039"),
+        ("fn<int> main() { int[][] a = [[1,2]]; a[0].append(3); return 0; }", "C3107"),
         ("fn<int> main() { int[] a = [1,2]; int[3] b = a; return b[0]; }", "C3038"),
         ("fn<int> main() { int[] a = [1,2]; a.clear(); int[2] b = a; return b[0]; }", "C3038"),
         ("fn<int> main() { def a = [1,2]; a.append(42); return a[2]; }", "C3107"),
         ("fn<int> main() { int[] a = []; int n = 2; a.reserve(n); return 1; }", "C3049"),
         ("fn<int> main() { int[] a = [1]; a.append(1.5); return a[0]; }", "C3049"),
+        ("fn<int> main() { int? x = null; return x + 1; }", "C3062"),
+        ("typedef<struct> P { pub int x; } fn<int> main() { P? p = null; return p.x; }", "C3062"),
+        (counter + """
+            fn<int> main() {
+                Counter?[] a = [{40}];
+                return a[0]?.add(if (true) { a.clear(); 2; } else 1) ?: 0;
+            }
+        """, "C3062"),
+        (counter + """
+            fn<int> main() {
+                Counter?[] a = [{40}];
+                int i = 0;
+                return a[i]?.add(if (true) { a[0] = null; 2; } else 1) ?: 0;
+            }
+        """, "C3062"),
+        ("fn main() { int[]? a = [1]; a?.append(if (true) { a = null; 42; } else 1); }", "C3062"),
+        ("fn<int> main() { int x = 42; return x ?: 1; }", "C3063"),
+        ("fn<int> main() = if (null == null) 42 else 0;", "C3064"),
+        ("fn<int> main() { int x = 1; return if (x == null) 0 else 42; }", "C3064"),
         ("fn<int> main() { def r = 1..3; return if (1.5 : r) 1 else 0; }", "C3070"),
         ("fn<int> main() { Range<int<8>> r = 1..4; int i = 3; return if (i is r) 1 else 0; }", "C3070"),
         ("fn<int> main() { def r = 1..4; return if (r : 3) 1 else 0; }", "C3070"),
@@ -195,7 +243,10 @@ def main():
         assert (result.returncode, result.stdout) == (1, b""), result
         assert result.stderr.startswith(f"[{code}]".encode()), (text, result)
         assert output.read_bytes() == saved
-        if code in ("C3018", "C3038", "C3049", "C3050", "C3051", "C3070", "C3139", "C3149"):
+        if code in (
+            "C3018", "C3022", "C3038", "C3039", "C3049", "C3050", "C3051", "C3062", "C3063", "C3064",
+            "C3070", "C3079", "C3081", "C3107", "C3139", "C3149",
+        ):
             native = run(compiler, "--stdlib", stdlib, "--kind", "executable", "--src", source)
             assert (native.returncode, native.stderr) == (1, result.stderr), (text, native, result)
 
@@ -305,6 +356,286 @@ def main():
         fn<int> main() { int[] a = [1, 2]; int[] b := change(a); return b[1] + a[1]; }
         fn<int[]> change(int[] xs) { xs[1] = 40; return xs; }
     """, obj="copy")
+    # Each specialization needs its own field layout and equality operator.
+    compare("""
+        typedef<struct> Box<T> { pub T value; }
+        typedef<struct> Pair<T> { pub Box<T> left, pub T right; }
+        fn<Pair<int>> make(int x) = {{x}, 2};
+        fn<int> sum(final Pair<int> p) = p.left.value + p.right;
+        fn<int> main() {
+            Pair<int> a = make(40);
+            def b := a;
+            a.left.value += a.right;
+            Pair<bool> flags = {{true}, false};
+            return if (flags.left.value && a != b && a == a) sum(b) else 0;
+        }
+    """, obj="struct-equality")
+    compare("""
+        typedef<struct> Record { pub bool b, pub int x, pub int y; }
+        fn<int> mark(int x) = x;
+        fn<int> stop(bool early) {
+            Record p = {mark(7), if (early) { return 42; } else { return 1; }, mark(99)};
+        }
+        fn<int> main() = stop(true);
+    """)
+    compare("""
+        typedef<struct> Empty {}
+        fn<Empty> make() = {};
+        fn<int> main() { Empty a = make(); return if (a == make()) 42 else 0; }
+    """)
+    compare("""
+        typedef<struct> Counter {
+            pub int n;
+            pub mt<int> add(int x) { self.n += x; return n; }
+        }
+        fn<int> main() {
+            Counter a = {38};
+            a.add(2);
+            def b := a;
+            return if (b.add(2) == 42 && b.n == 40) a.n + 2 else 0;
+        }
+    """, obj="struct-method")
+    compare("""
+        typedef<struct> P { pub int a; pub operator ==(P other, self) = a > other.a; }
+        fn<int> main() { P x = {40}; P y = {42}; return if (x == y) 42 else 0; }
+    """)
+    # Mutable fixed-array fields need independent storage in every cell.
+    compare("""
+        typedef<struct> Row { pub int[2] cells; }
+        fn<Row> edit(Row r) { r.cells[1]++; return r; }
+        fn<int> main() {
+            Row[2] a = [{[1, 40]}, {[2, 8]}];
+            Row[2] copy = a;
+            if (copy != a) return 0;
+            a[0] = edit(a[0]);
+            a[0].cells[1] += 1;
+            return if (copy[0].cells[1] == 40 && copy != a) a[0].cells[1] else 0;
+        }
+    """, obj="struct-copy")
+    compare("""
+        typedef<struct> S { pub int a; }
+        typedef<struct> P { pub S s; }
+        fn<int> main() {
+            P[] a = [{{40}}];
+            a[0].s.a += if (true) { a.reserve(42); a[0] = {{1}}; 2; } else 0;
+            return a[0].s.a;
+        }
+    """, obj="struct-reallocate")
+    # Owned fields must survive an independent copy, a parameter, a return
+    # and early exits from the generated fieldwise equality operator.
+    compare("""
+        typedef<struct> Row { pub int[] cells; }
+        typedef<struct> Box { pub Row row; }
+        fn<Row> edit(Row r) { r.cells.append(2); return r; }
+        fn<int> main() {
+            Box a = {{[40]}};
+            def b := a;
+            if (a != b) return 0;
+            a.row = edit(a.row);
+            if (a == b) return 0;
+            return a.row.cells[1] + b.row.cells[0];
+        }
+    """, obj="struct-buffers")
+    compare("""
+        typedef<struct> Box<T> { pub T a; }
+        fn<int> main() { Box<int[]> b = {[42]}; def c = b; b.a.clear(); return c.a[0]; }
+    """)
+    compare("""
+        typedef<struct> Row { pub int[] cells; }
+        fn<Row> get(bool a) {
+            Row r = {[42]};
+            Row s = {[1]};
+            def b = if (a) r else s;
+            r.cells.clear();
+            return b;
+        }
+        fn<int> main() = get(true).cells[0];
+    """)
+    compare("""
+        typedef<struct> Row {
+            pub int[] cells;
+            pub mt<int> edit() { cells[0] += 2; return cells[0]; }
+        }
+        fn<int> main() { Row a = {[40]}; return a.edit(); }
+    """)
+    compare(counter + """
+        fn<int> main() { Counter[] a = [{40}]; a[0].add(2); return a[0].n; }
+    """, obj="struct-borrow")
+    compare(counter + """
+        fn<int> main() {
+            Counter[] a = [{40}];
+            return a[0].add(if (true) { a.clear(); 2; } else 1);
+        }
+    """, obj="struct-invalidated")
+    # Presence is independent of payload bits. Exercise reads after
+    # narrowing, guarded side effects and ownership across call boundaries.
+    compare("""
+        fn<int?> truncate(final float? x) = x -> int?;
+        fn<int> main() {
+            int? missing = truncate(null);
+            if (missing != null) return 0;
+            int? value = truncate(40.5);
+            if (value is int) {
+                value++;
+                value += 1;
+                return value;
+            }
+            return 1;
+        }
+    """, obj="nullable-cast")
+    compare(counter + """
+        fn<int> step(Counter? c) {
+            int n = 42;
+            def result = c?.add(if (true) { n = 1; 2; } else 0) ?: n;
+            return result;
+        }
+        fn<int> main() = if (step(null) == 42) step({40}) else 1;
+    """, obj="nullable-guard")
+    # The guard and the call must share one indexed receiver. Mutations
+    # affect the cell, and a missing receiver skips argument evaluation.
+    compare(counter + """
+        fn<int> main() {
+            Counter?[1] fixed = [{19}];
+            Counter?[] dynamic = [{20}, null];
+            int index = 0;
+            fixed[0]?.add(1);
+            dynamic[if (true) { index++; 0; } else 1]?.add(1);
+            dynamic[index]?.add(if (true) { index++; 1; } else 0);
+            if (index != 1) return 1;
+            if (fixed[0] != null) fixed[0].add(1);
+            return (fixed[0]?.n ?: 0) + (dynamic[0]?.n ?: 0);
+        }
+    """, obj="nullable-receiver")
+    compare(counter + """
+        fn<int> main() {
+            Counter?[] a = [{40}, null];
+            return a[0]?.add(if (true) { a[1] = null; a.insert(1, null); 42 - a[0].n; } else 1) ?: 0;
+        }
+    """)
+    compare("""
+        fn<int[]?> make(bool full) = if (full) [40, 2] else null;
+        fn<int> read(int[]? a) {
+            int[]? b = a;
+            a?.clear();
+            if (b == null) return 0;
+            b[0] += b.removeAt(1);
+            return b[0];
+        }
+        fn<int> main() = if (read(make(false)) == 0) read(make(true)) else 1;
+    """, obj="nullable-copy")
+    compare("""
+        typedef<struct> Cell { pub int? n; }
+        fn<bool> same(final Cell? x, final Cell? y) = x == y;
+        fn<int> main() {
+            if (!same(null, null) || same(null, {null})) return 1;
+            if (!same({null}, {null}) || same({0}, {null})) return 2;
+            return if (same({0}, {0})) 42 else 3;
+        }
+    """, obj="nullable-equality")
+    compare("""
+        fn<bool> same(final int[]? a, final int[1]? b) = a == b;
+        fn<int> main() = if (same([42], [42]) && same(null, null) && !same([], null)) 42 else 1;
+    """, obj="nullable-arrays")
+    # A field remembers a known zero width across null and a copy.
+    # A fresh containing struct replaces the entire shape history.
+    history = """
+        typedef<struct> Grid { pub int[][]? rows; }
+        fn<int> resize(bool reset) {
+            Grid grid = {[[]]};
+            grid.rows = null;
+            Grid copy = grid;
+            if (reset) copy = {null};
+            copy.rows = [[42]];
+            if (copy.rows == null) return 0;
+            return copy.rows[0][0];
+        }
+    """
+    compare(history + "fn<int> main() = resize(false);", obj="remember-width")
+    compare(history + "fn<int> main() = resize(true);", obj="replace-width")
+    compare("""
+        typedef<struct> Grid { pub int[][]? rows; }
+        fn<int> main() {
+            Grid a = {[]};
+            a.rows?.append([40,2]);
+            Grid b = a;
+            if (a != b || a.rows == null) return 1;
+            a.rows[0] = [1,2];
+            if (a == b) return 2;
+            a.rows.clear();
+            a.rows = null;
+            if (b.rows == null) return 3;
+            return b.rows[0][0] + b.rows[0][1];
+        }
+    """, obj="copy-grid")
+    compare("""
+        typedef<struct> Grid {
+            pub int[][]? rows;
+            pub mt push() { rows?.append([40, 2]); }
+        }
+        fn<int> read(Grid grid) {
+            if (grid.rows == null) { grid.rows = [[0, 0]]; }
+            return grid.rows[0][0] + grid.rows[0][1];
+        }
+        fn<int> main() {
+            Grid g = {null};
+            g.push();
+            if (read(g) != 0) return 1;
+            g.rows = [];
+            g.push();
+            return read(g);
+        }
+    """, obj="guarded-grid")
+    compare("""
+        typedef<struct> Row { pub int[2]? fixed, pub int[]? items; }
+        fn<Row> edit(Row r) { r.fixed = null; r.items?.append(1); return r; }
+        fn<int> main() {
+            Row a = {[40, 2], [42]};
+            Row b = edit(a);
+            if (a.fixed == null || a.items == null || a.items::size != 1) return 1;
+            if (b.fixed != null || b.items == null || b.items::size != 2) return 2;
+            return if (b.items[0] == 42) a.fixed[0] + a.fixed[1] else 3;
+        }
+    """, obj="mixed-fields")
+    compare("""
+        typedef<struct> Row { pub int[]? cells; }
+        typedef<struct> Box { pub Row[1] items; }
+        fn<int> main() {
+            Row[1] rows = [{[42]}];
+            Box saved = {rows};
+            Box copy = saved;
+            rows[0].cells = null;
+            saved.items[0].cells = null;
+            if (copy.items[0].cells == null) return 1;
+            return copy.items[0].cells[0];
+        }
+    """, obj="copy-row-cells")
+    compare("""
+        fn<int> main() {
+            int[][] unset = [];
+            int[][] known = [[]];
+            known.clear();
+            if (known == unset) return 1;
+            return if (known == []) 42 else 2;
+        }
+    """, obj="empty-width")
+    compare("""
+        typedef<struct> A { pub int? n; }
+        typedef<struct> B { pub A? a; }
+        fn<int> read(final B? b) = b?.a?.n ?: 7;
+        fn<int> main() = read({{42}});
+    """)
+    compare("""
+        fn<bool> same(final Range<float>? a, final Range<float>? b) = a == b;
+        fn<int> main() = if (same(null, null) && !same(null, 1.0..2.0)) 42 else 1;
+    """)
+    compare("""
+        fn<int> test(final int[]? a) {
+            int[1]? b = a;
+            if (b == null) return 42;
+            return b[0];
+        }
+        fn<int> main() = test(null);
+    """)
     compare("fn<int> main() { int[] a = [42]; return a[if (true) { a = [1]; 0; } else 1]; }")
     compare("fn<int> main() { int[] a = []; int[0] b = []; return if (a == b) 42 else 0; }")
     # The index and old value must be evaluated once, before the RHS can

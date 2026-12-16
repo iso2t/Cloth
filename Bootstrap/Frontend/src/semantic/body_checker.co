@@ -8,6 +8,7 @@ using semantic.checked_program: CheckedProgram, DeclarationInfo, matchingResults
 using semantic.states: changeState, newInstance, stateFor;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, compatible, genericBound, lookup, plain;
+using std::strings;
 using token.token: TokenSpan;
 using util.unicode_identifier: sameName;
 
@@ -50,7 +51,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         usize index := local(node(root).value);
         if (index == 0) return;
         Local binding := locals[index - 1];
-        if (binding.immutable && (binding.type.array() || binding.type.range()))
+        if (binding.immutable && (binding.type.array() || binding.type.range() || program.isStruct(binding.type)))
             table.fail(DiagnosticCode.ImmutableBinding, "Cannot modify an immutable value", node(root).span,
                        "Cannot modify an immutable value", binding.span, "declared here");
     }
@@ -88,16 +89,16 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     // Presence belongs to a particular binding and access path. A dynamic
     // index or a call cannot be assumed to denote the same slot twice.
-    mt<string> path(NodeId id) {
+    mt<string> path(NodeId id, bool captured ?: false) {
         Node n := node(id);
-        if (n.kind == NodeKind.GroupExpression) return path(child(id, 0));
+        if (n.kind == NodeKind.GroupExpression) return path(child(id, 0), captured);
         if (n.kind == NodeKind.NameExpression || n.kind == NodeKind.BindingTarget) {
             usize slot := local(n.value);
-            if (slot != 0) return slot::str;
+            if (slot != 0) return locals[slot - 1].declaration.index::str;
             return if (n.value == "self") "self" else "self." + n.value;
         }
         if (n.kind != NodeKind.MemberExpression && n.kind != NodeKind.IndexExpression) return "";
-        string root := path(child(id, 0));
+        string root := path(child(id, 0), captured);
         if (root == "") return "";
         if (n.kind == NodeKind.MemberExpression) return root + "." + n.value;
         Node index := part(id, 1);
@@ -110,26 +111,89 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
                 if (initializer.kind == NodeKind.IntegerLiteral) return root + "[" + initializer.value + "]";
             }
         }
-        return "";
+        // A guard captures a computed coordinate once. This proof protects
+        // the call but must never narrow a second evaluation of the index.
+        return if (captured) root + "[*]" else "";
     }
 
-    pub mt<bool> present(NodeId id) {
+    pub mt<bool> present(NodeId id, bool captured ?: false) {
         if (narrowed::size == 0) return false;
-        string key := path(id);
+        string key := path(id, captured);
         if (key != "") for (def other <- narrowed) if (other == key) return true;
         return false;
+    }
+
+    // A value method borrows its receiver. Keep each presence proof that
+    // the call still needs after the arguments have run.
+    pub mt<NodeId[]> receiverProofs(NodeId call) {
+        NodeId[] proofs = [];
+        if (node(call).childCount < 2) return proofs;
+        NodeId receiver = child(call, 0);
+        if (node(call).kind == NodeKind.SafeMemberCallExpression) {
+            string key := path(receiver, true);
+            if (key != "") narrowed.append(key);
+        }
+        while (narrowed::size != 0) {
+            if (present(receiver, true)) proofs.append(receiver);
+            def kind := node(receiver).kind;
+            if (kind != NodeKind.MemberExpression && kind != NodeKind.IndexExpression) break;
+            receiver = child(receiver, 0);
+        }
+        return proofs;
+    }
+
+    pub mt requireReceiverProofs(NodeId[] proofs) {
+        if (failed() || stopped) return;
+        usize i = proofs::size;
+        while (i != 0) {
+            i--;
+            if (!present(proofs[i], true)) {
+                table.fail(DiagnosticCode.NullablePayloadAccess,
+                    "Receiver storage must remain present after evaluating the arguments", node(proofs[i]).span);
+                return;
+            }
+        }
+    }
+
+    // Inserting or removing a cell preserves proofs for earlier indices.
+    // Clearing the buffer or shifting at an unknown index invalidates all.
+    pub mt forgetCells(NodeId array, int<64>? first ?: null) {
+        if (narrowed::size == 0) return;
+        string key := path(array);
+        if (key == "") return;
+        string prefix := key + "[";
+        for (def i <- 0..narrowed::size) {
+            string entry := narrowed[i];
+            if (!entry.startsWith(prefix)) continue;
+            if (first != null) {
+                string suffix := entry.substring(prefix::size, entry::size);
+                int<64>? position := std::parse<int<64>>(suffix.substring(0, suffix.indexOf("]") ?: 0));
+                if (position != null && position < first) continue;
+            }
+            narrowed[i] = "";
+        }
     }
 
     pub mt assigned(NodeId id, ResolvedType target, ResolvedType actual) {
         if (narrowed::size == 0 && !target.nullable()) return;
         string key := path(id);
+        bool remains := target.nullable() && !actual.nullable() && actual.name != "null";
+        string captured = "";
+        if (node(id).kind == NodeKind.IndexExpression) {
+            if (key == "") {
+                if (!remains) forgetCells(child(id, 0));
+                return;
+            }
+            captured = path(child(id, 0)) + "[*]";
+        }
         if (key == "") return;
         // Leave invalidated entries in place so enclosing scope marks remain valid.
         for (def i <- 0..narrowed::size) {
             string entry := narrowed[i];
-            if (entry == key || entry.startsWith(key + ".") || entry.startsWith(key + "[")) narrowed[i] = "";
+            if ((!remains && (entry == key || entry == captured)) ||
+                entry.startsWith(key + ".") || entry.startsWith(key + "[")) narrowed[i] = "";
         }
-        if (target.nullable() && !actual.nullable() && actual.name != "null") narrowed.append(key);
+        if (remains && !present(id)) narrowed.append(key);
     }
 
     mt remember(NodeId id) {

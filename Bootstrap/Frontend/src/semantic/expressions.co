@@ -19,9 +19,9 @@ using semantic.types: ResolvedType, genericBound, genericName, lookup, plain, re
 pub fn<ExpressionInfo> expression(Body b, NodeId id, ResolvedType? hint ?: null) {
     if (b.failed()) return empty();
     ExpressionInfo result = evaluate(b, id, hint);
-    if (result.results::size == 1 && result.results[0].nullable() && b.present(id))
-        result.results[0] = result.results[0].payload();
-    if (!b.failed()) b.program.record(b.context, id, result);
+    bool narrowed := result.results::size == 1 && result.results[0].nullable() && b.present(id);
+    if (narrowed) result.results[0] = result.results[0].payload();
+    if (!b.failed()) b.program.record(b.context, id, result, narrowed);
     return result;
 }
 
@@ -115,8 +115,11 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
             if (element == null) element = t;
             else if (!b.accepts(element, t))
                 b.table.fail(DiagnosticCode.InvalidArray, #"Array element requires '{element.name}', got '{t.name}'", b.part(id, i).span, "here");
+            // A concrete first row fixes the inner extents of a rectangular
+            // literal. Check later rows with the same shape before lowering.
+            else if (i == 0 && element.growable() && t.length() != null) element = t;
         }
-        if (hint != null && hint.payload().array() && (!hint.payload().growable() || hint.payload().element().array()))
+        if (hint != null && hint.payload().array() && !hint.payload().dynamicArray())
             return value(hint.payload());
         if (element == null) return empty();
         // An unannotated literal has a fixed outer dimension. Keep the
@@ -132,6 +135,7 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
     }
     usize index = b.table.head(hint.symbol);
     usize field = 0;
+    bool falls = true;
     while (index != 0) {
         usize target := b.table.entry(index).target;
         index = b.table.entry(index).next;
@@ -140,13 +144,16 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
             if (!b.access(target, b.child(id, field))) return empty();
             ResolvedType expected := memberType(b, b.program.signature(target).value, hint, hint.symbol);
             ResolvedType actual := scalar(b, b.child(id, field), expected);
+            if (b.stopped) falls = false;
             b.require(expected, actual, b.part(id, field).span);
         }
         field++;
     }
     if (field != n.childCount) b.table.fail(DiagnosticCode.InvalidStructLiteral,
         "Struct literal needs a matching struct type and field count", n.span);
-    return value(hint.payload());
+    ExpressionInfo result = value(hint.payload());
+    result.fallsThrough = falls;
+    return result;
 }
 
 fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint) {
@@ -208,6 +215,13 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint) {
     }
     if (k == NodeKind.ArrayLiteral || k == NodeKind.StructLiteral) return aggregate(b, id, hint);
     if (k == NodeKind.IndexExpression) {
+        if (n.value != "") {
+            NodeId root = id;
+            while (b.node(root).kind == NodeKind.IndexExpression) root = b.child(root, 0);
+            string name := b.node(root).value;
+            if (b.local(name) == 0 && (genericName(b.table, b.context, name) || typeNamed(b.table, b.context, name).symbol != 0))
+                return value(resolveType(b.table, b.context, id), 0, true);
+        }
         ResolvedType array = scalar(b, b.child(id, 0));
         if (!array.array() && array.symbol == 0) {
             string bound := genericBound(b.table, b.context, array.name);

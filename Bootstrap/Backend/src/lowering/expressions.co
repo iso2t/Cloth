@@ -9,36 +9,53 @@ using lowering.array_iteration: arrayComparison;
 using lowering.array_storage: arraySize, literal, snapshot;
 using lowering.control_flow: conditional, logical;
 using lowering.function: FunctionLowering;
-using lowering.range_value: rangeComparison, rangeField, rangeValue;
+using lowering.guarded_access: guardedAccess;
+using lowering.nullable_value: fallback, typeTest;
+using lowering.nullable_equality: nullableEquality;
+using lowering.range_value: rangeComparison, rangeValue;
+using lowering.struct_value: readField, structLiteral;
+using lowering.struct_receiver: checkReceiver, memberReceiver, rightReceiver;
+using lowering.struct_equality: compareStruct;
 using lowering.scalars: integerLimit, operandType, operation;
 using value_types: TypeRef, ValueRef;
 
 // Declare the callee first, evaluate in source order, then put values in
 // parameter order using the match selected by semantic analysis.
-fn<ValueRef> call(FunctionLowering f, NodeId id) {
+pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver ?: null) {
     CallTarget? target := f.owner.program.callTarget(f.context, id);
     if (target == null || target.target == 0) {
         f.fail(id, "Expected a resolved function call");
         return {0, 0};
     }
-    FunctionRef function := f.owner.declare(target.target);
+    bool method := f.owner.structMethod(target.target);
+    FunctionRef function = {0, 0};
+    if (!method) function = f.owner.declare(target.target);
     if (!f.active()) return {0, 0};
     def signature := f.owner.program.signature(target.target);
     usize count := signature.parameters::size;
-    usize offset := if (f.owner.program.table.get(target.target).kind == SymbolKind.Method) 1 else 0;
-    if (target.parameterForArgument::size != count || f.unit.node(id).childCount != count + offset) {
+    usize offset := if (method || f.owner.program.table.get(target.target).kind == SymbolKind.Method) 1 else 0;
+    bool implicit := method && f.unit.node(id).kind == NodeKind.CallExpression;
+    usize first := if (implicit) 0 else offset;
+    if (target.parameterForArgument::size != count || f.unit.node(id).childCount != count + first) {
         f.fail(id, "Calls with omitted or variadic arguments are unsupported");
         return {0, 0};
     }
     ValueRef[] args = [];
     if (offset == 1) {
-        args.append(expression(f, f.unit.child(id, 0)));
+        if (implicit && f.receiver.handle == 0) {
+            f.fail(id, "Expected an enclosing struct receiver");
+            return {0, 0};
+        }
+        if (suppliedReceiver != null) args.append(suppliedReceiver);
+        else if (implicit) args.append(f.module.parameter(0));
+        else if (method) args.append(memberReceiver(f, f.unit.child(id, 0)));
+        else args.append(expression(f, f.unit.child(id, 0)));
         if (!f.active()) return {0, 0};
     }
     for (def i <- 0..count) args.append({0, 0});
     for (def i <- 0..count) {
         usize slot := target.parameterForArgument[i];
-        NodeId arg = f.unit.child(id, i + offset);
+        NodeId arg = f.unit.child(id, i + first);
         if (f.unit.node(arg).kind == NodeKind.NamedArgument) arg = f.unit.child(arg, 0);
         ValueRef value := expression(f, arg);
         if (!f.active()) return {0, 0};
@@ -46,18 +63,54 @@ fn<ValueRef> call(FunctionLowering f, NodeId id) {
         args[slot + offset] = snapshot(f, arg, type, f.convert(arg, value, type));
     }
     if (!f.active()) return {0, 0};
+    if (method) {
+        checkReceiver(f, args[0]);
+        function = f.owner.declare(target.target);
+        if (!f.active()) return {0, 0};
+    }
     def result := f.module.invoke(function, args);
-    return if (f.typeOf(id).growable()) f.adopt(result) else result;
+    return f.adopt(id, result);
 }
 
 fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
+    CallTarget? selected := f.owner.program.callTarget(f.context, id);
+    if (selected != null && f.owner.structMethod(selected.target)) {
+        ValueRef result = {0, 0};
+        if (rightReceiver(f, selected.target)) {
+            NodeId left := f.unit.child(id, 0);
+            def value := snapshot(f, left, f.typeOf(left), expression(f, left));
+            if (!f.active()) return {0, 0};
+            def receiver := memberReceiver(f, f.unit.child(id, 1));
+            if (!f.active()) return {0, 0};
+            def method := f.owner.declare(selected.target);
+            if (!f.active()) return {0, 0};
+            result = f.adopt(id, f.module.invoke(method, [receiver, value]));
+        } else result = call(f, id);
+        if (op == "!=" && f.active() && f.owner.program.table.get(selected.target).name == "==") {
+            def byte := f.module.integer(8);
+            return f.module.integerCast(f.module.compare("==", result, f.module.constant(byte, 0), false), byte, false);
+        }
+        return result;
+    }
     if (op == "&&" || op == "||") return logical(f, id, op == "&&");
     if ((op == ".." || op == "..=") && f.typeOf(id).range()) return rangeValue(f, id);
     NodeId a := f.unit.child(id, 0);
     NodeId b := f.unit.child(id, 1);
-    if ((op == "==" || op == "!=") && f.typeOf(a).array() && f.typeOf(b).array())
+    if ((op == "==" || op == "!=") && f.typeOf(a).payload().array() && f.typeOf(b).payload().array())
         return arrayComparison(f, a, b, op == "!=");
+    if ((op == "==" || op == "!=") && (f.typeOf(a).nullable() || f.typeOf(b).nullable()
+        || f.typeOf(a).name == "null" || f.typeOf(b).name == "null"))
+        return nullableEquality(f, id, a, b, op == "!=");
     if (f.typeOf(a).range() || f.typeOf(b).range()) return rangeComparison(f, id, if (op == "is") ":" else op);
+    if ((op == "==" || op == "!=") && f.owner.program.isStruct(f.typeOf(a))) {
+        def left := snapshot(f, a, f.typeOf(a), expression(f, a));
+        if (!f.active()) return {0, 0};
+        def right := expression(f, b);
+        if (!f.active()) return {0, 0};
+        def result := compareStruct(f, id, f.typeOf(a), left, right, op == "!=");
+        if (!f.active()) return {0, 0};
+        return f.module.integerCast(result, f.module.integer(8), false);
+    }
     if (op != "+" && op != "-" && op != "*" && op != "/" && op != "%" && op != "**"
         && op != "&" && op != "|" && op != "^" && op != "<<" && op != ">>"
         && op != "==" && op != "!=" && op != "<" && op != "<=" && op != ">" && op != ">=") {
@@ -80,28 +133,28 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.ExpressionStatement)
         return expression(f, f.unit.child(id, 0));
     if (n.kind == NodeKind.ArrayLiteral) return literal(f, id);
-    if (n.kind == NodeKind.IndexExpression) return readIndex(f, id);
-    if (n.kind == NodeKind.MemberCallExpression && f.typeOf(f.unit.child(id, 0)).growable()) return mutate(f, id);
+    if (n.kind == NodeKind.NullLiteral) return {0, 0};
+    if (n.kind == NodeKind.ElvisExpression) return fallback(f, id);
+    if (n.kind == NodeKind.GuardedAccessExpression) return guardedAccess(f, id);
+    if (n.kind == NodeKind.SafeMemberExpression || n.kind == NodeKind.SafeMemberCallExpression) {
+        for (def guard <- f.guards) if (guard.member.index == id.index) return guard.value;
+        f.fail(id, "Expected a guarded receiver");
+        return {0, 0};
+    }
+    if (n.kind == NodeKind.IndexExpression) return f.view(id, readIndex(f, id));
+    if (n.kind == NodeKind.MemberCallExpression && f.typeOf(f.unit.child(id, 0)).dynamicArray()) return mutate(f, id);
     if (n.kind == NodeKind.ProviderExpression && n.value == "size" && f.typeOf(f.unit.child(id, 0)).array())
         return arraySize(f, f.unit.child(id, 0));
     if (n.kind == NodeKind.CallExpression || n.kind == NodeKind.MemberCallExpression) return call(f, id);
     if (n.kind == NodeKind.IfExpression) return conditional(f, id, true);
     if (n.kind == NodeKind.BinaryExpression) return binary(f, id, n.value);
+    if (n.kind == NodeKind.TypeCheck && f.owner.program.expression(f.context, f.unit.child(id, 1)).receiver)
+        return typeTest(f, id);
     if (n.kind == NodeKind.TypeCheck && n.value == "is" && f.typeOf(f.unit.child(id, 1)).range())
         return rangeComparison(f, id, ":");
-    if (n.kind == NodeKind.NameExpression) return f.read(id);
-    if (n.kind == NodeKind.StructLiteral && f.typeOf(id).range()) return rangeValue(f, id);
-    if (n.kind == NodeKind.MemberExpression && f.typeOf(f.unit.child(id, 0)).range()) {
-        NodeId base := f.unit.child(id, 0);
-        usize index := rangeField(n.value);
-        if (f.unit.node(base).kind == NodeKind.IndexExpression) return readIndex(f, base, index);
-        ValueRef? slot := f.localSlot(base);
-        if (!f.active()) return {0, 0};
-        if (slot != null) return f.module.load(f.module.field(f.llvmType(base), slot, index));
-        def value := expression(f, base);
-        if (!f.active()) return {0, 0};
-        return f.module.extract(value, index);
-    }
+    if (n.kind == NodeKind.NameExpression) return f.view(id, f.read(id));
+    if (n.kind == NodeKind.StructLiteral) return if (f.typeOf(id).range()) rangeValue(f, id) else structLiteral(f, id);
+    if (n.kind == NodeKind.MemberExpression) return f.view(id, readField(f, id));
     if (n.kind == NodeKind.ProviderExpression && (n.value == "min" || n.value == "max") && f.typeOf(id).integer()
         && f.owner.program.expression(f.context, f.unit.child(id, 0)).receiver)
         return integerLimit(f, id, n.value == "max");

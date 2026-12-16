@@ -18,6 +18,25 @@ pub typedef<struct> ResolvedType {
     pub mt<bool> nullable() = name.endsWith("?");
     pub mt<bool> array() = name.endsWith("]");
     pub mt<bool> growable() = array() && extent() == "";
+    // Outer length controls mutation. Any open dimension requires the
+    // rectangular runtime representation, even with a fixed outer length.
+    pub mt<bool> dynamicArray() {
+        ResolvedType row = self;
+        while (row.array()) {
+            if (row.growable()) return true;
+            row = row.element();
+        }
+        return false;
+    }
+    pub mt<ResolvedType> openArray() {
+        ResolvedType leaf = self;
+        string suffix = "";
+        while (leaf.array()) {
+            leaf = leaf.element();
+            suffix += "[]";
+        }
+        return {leaf.name + suffix, symbol};
+    }
     pub mt<usize?> length() {
         if (!array() || growable()) return null;
         int<64>? count := std::parse<int<64>>(integerLiteralValue(extent()) ?: "");

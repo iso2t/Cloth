@@ -3,16 +3,24 @@
 // See Documentation/compiler/internals/Backend.rst
 
 using Frontend: LocalReference, NodeId, NodeKind, ResolvedType, SourceUnit, SymbolKind;
+using function_abi: FunctionRef;
 using lowered_module: BlockRef, LoweredModule;
+using lowering.aggregate_storage: allocateLocal, fieldData, readSlot;
+using lowering.array_access: indexSlot;
+using lowering.array_shape: SlotAddress, tracksShape;
 using lowering.array_storage: assignArray, convertArray, snapshot;
 using lowering.expressions: expression;
-using lowering.range_value: rangeField;
+using lowering.nullable_value: convertNullable;
+using lowering.struct_value: fieldRoot, project, projectSlot;
 using lowering.statements: block;
 using program_lowering: ProgramLowering;
-using value_types: TypeRef, ValueRef;
+using value_types: StoragePlace, TypeRef, ValueRef;
 
 typedef<struct> Binding { pub NodeId declaration, pub ValueRef value, pub bool immutable, pub bool direct; }
-typedef<struct> ArrayOwner { pub ValueRef slot, pub bool temporary; }
+typedef<struct> BufferOwner {
+    pub ValueRef slot, pub bool temporary, pub FunctionRef dispose, pub TypeRef taggedArray;
+}
+pub typedef<struct> GuardValue { pub NodeId member, pub ValueRef value; }
 pub typedef<struct> LoopBlocks { pub BlockRef next, pub BlockRef exit, pub usize mark; }
 
 // The checker has already resolved shadowing and canonical name matches.
@@ -20,25 +28,105 @@ pub typedef<struct> LoopBlocks { pub BlockRef next, pub BlockRef exit, pub usize
 pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize context,
                                           pub SourceUnit unit, pub LoweredModule module) {
     def<Binding[]> bindings = [];
-    def<ArrayOwner[]> owners = [];
+    def<BufferOwner[]> owners = [];
     pub def<LoopBlocks[]> loops = [];
+    pub def<GuardValue[]> guards = [];
+    pub def<ValueRef> receiver = {0, 0};
+    pub def<ValueRef> handle = {0, 0};
+    pub def<ValueRef> permission = {0, 0};
 
     pub mt<bool> valid() = owner.valid();
     pub mt<bool> active() = valid() && module.current().handle != 0;
     pub mt fail(NodeId id, string message) = owner.unsupported(context, id, message);
     pub mt<ResolvedType> typeOf(NodeId id) = owner.program.expression(context, id).first();
+    pub mt<ResolvedType> declaredType(NodeId id) = owner.program.expression(context, id, true).first();
     pub mt<TypeRef> llvmType(NodeId id) = owner.valueType(context, id, typeOf(id));
+    pub mt<TypeRef> storageType(NodeId id) = owner.slotType(context, id, typeOf(id));
+
+    pub mt<ValueRef> view(NodeId id, ValueRef operand, bool address ?: false) {
+        if (!active() || typeOf(id).nullable()) return operand;
+        def stored := declaredType(id);
+        if (!stored.nullable()) return operand;
+        if (address) {
+            bool embedded := tracksShape(stored) && (unit.node(id).kind == NodeKind.MemberExpression || receiverRoot(id));
+            def data := module.field(owner.slotType(context, id, stored, embedded), operand, 1);
+            return if (embedded) fieldData(self, stored.payload(), data) else data;
+        }
+        return module.extract(operand, 1);
+    }
+
+    pub mt unpackReceiver() {
+        def value := module.parameter(0);
+        receiver = module.extract(value, 0);
+        handle = module.extract(value, 1);
+        permission = module.extract(value, 2);
+    }
+
+    pub mt<bool> receiverRoot(NodeId id) {
+        if (receiver.handle == 0 || unit.node(id).kind != NodeKind.NameExpression) return false;
+        usize target := owner.program.expression(context, id).target;
+        return unit.node(id).value == "self" || (target != 0 && owner.program.table.get(target).kind == SymbolKind.Field);
+    }
+
+    pub mt checkReceiverAccess(NodeId id) {
+        if (receiver.handle == 0) return;
+        NodeId root := fieldRoot(self, id);
+        if (unit.node(root).kind == NodeKind.IndexExpression) {
+            NodeId base := unit.child(root, 0);
+            if (!typeOf(base).dynamicArray()) checkReceiverAccess(base);
+        } else if (receiverRoot(root)) module.checkBorrow(handle, permission);
+    }
+
+    mt<SlotAddress> selfSlot(NodeId id) {
+        module.checkBorrow(handle, permission);
+        if (unit.node(id).value == "self") return {receiver, {0, 0}};
+        def field := owner.program.table.get(owner.program.expression(context, id).target);
+        def parent := owner.program.signature(field.owner).value;
+        def storage := owner.slotType(context, id, parent);
+        def slot := module.field(storage, receiver, field.ordinal);
+        def type := declaredType(id);
+        ValueRef witness = {0, 0};
+        if (tracksShape(type)) witness = module.field(storage, receiver, owner.witness(parent, field.ordinal));
+        return {fieldData(self, type, slot), witness};
+    }
+
+    pub mt<bool> mutableLocal(NodeId id) {
+        NodeId root = fieldRoot(self, id);
+        while (unit.node(root).kind == NodeKind.IndexExpression) root = fieldRoot(self, unit.child(root, 0));
+        if (receiverRoot(root)) return true;
+        if (unit.node(root).kind != NodeKind.NameExpression) return false;
+        Binding? item := lookup(root);
+        return item != null && !item.immutable;
+    }
 
     // Zero the descriptor in the entry block. A skipped branch can still
     // reach the cleanup for a temporary allocated on the other path.
     pub mt<usize> mark() = owners::size;
-    pub mt<ValueRef> own(bool temporary) {
-        def slot := module.allocate(module.descriptor(), true);
-        owners.append({slot, temporary});
+    pub mt<ValueRef> ownArray(NodeId site, ResolvedType type, bool temporary, bool transfer ?: false) {
+        def storage := owner.valueType(context, site, type);
+        if (!active()) return {0, 0};
+        def slot := module.allocate(storage, true);
+        def element := type.payload().element();
+        if (element.array() || owner.cellLayout(self, site, element).handle != 0) {
+            if (!transfer) owners.append({slot, temporary, owner.bufferHelper(self, site, type, false), {0, 0}});
+            return slot;
+        }
+        TypeRef tagged = {0, 0};
+        if (type.nullable()) tagged = storage;
+        if (!transfer) owners.append({slot, temporary, {0, 0}, tagged});
         return slot;
     }
-    pub mt<ValueRef> adopt(ValueRef value) {
-        if (active()) module.store(value, own(true));
+    pub mt<ValueRef> ownStruct(NodeId site, ResolvedType type, bool temporary, bool transfer ?: false,
+                               StoragePlace place ?: StoragePlace.Value) {
+        def slot := module.allocate(owner.storageType(context, site, type, place), true);
+        if (!transfer) owners.append({slot, temporary, owner.bufferHelper(self, site, type, false, place), {0, 0}});
+        return slot;
+    }
+    pub mt<ValueRef> adopt(NodeId site, ValueRef value) {
+        if (!active()) return value;
+        def type := typeOf(site);
+        if (type.payload().dynamicArray()) module.store(value, ownArray(site, type, true));
+        else if (owner.ownsBuffers(type)) module.store(value, ownStruct(site, type, true));
         return value;
     }
     // Transfers emit cleanup on one edge. The other edges still need the
@@ -48,7 +136,14 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         while (i > start) {
             i--;
             if (temporariesOnly && !owners[i].temporary) continue;
-            if (active()) module.arrayCall("release", [owners[i].slot]);
+            if (active()) {
+                if (owners[i].dispose.handle != 0) module.invoke(owners[i].dispose, [owners[i].slot]);
+                else {
+                    ValueRef slot = owners[i].slot;
+                    if (owners[i].taggedArray.handle != 0) slot = module.field(owners[i].taggedArray, slot, 1);
+                    module.arrayCall("release", [slot]);
+                }
+            }
             if (forget) owners.removeAt(i);
         }
     }
@@ -63,53 +158,88 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     }
 
     pub mt<ValueRef> read(NodeId id) {
+        if (receiverRoot(id)) {
+            def slot := selfSlot(id);
+            if (unit.node(id).value != "self") module.checkBorrow(handle, permission);
+            return readSlot(self, id, declaredType(id), slot.operand, slot.witness.handle != 0);
+        }
         if (unit.node(id).value == "self" && owner.program.table.get(context).kind == SymbolKind.Method)
             return module.parameter(0);
         Binding? item := lookup(id);
         if (item == null) return {0, 0};
-        return if (item.direct) item.value else module.load(item.value);
+        return if (item.direct) item.value else readSlot(self, id, declaredType(id), item.value);
     }
 
     pub mt<ValueRef?> localSlot(NodeId id, bool immutableOnly ?: false) {
+        if (receiverRoot(id)) {
+            if (immutableOnly) return null;
+            def slot := selfSlot(id);
+            if (slot.witness.handle != 0 && typeOf(id).nullable()) return null;
+            return view(id, slot.operand, true);
+        }
         if (unit.node(id).kind == NodeKind.GroupExpression) return localSlot(unit.child(id, 0), immutableOnly);
+        if (unit.node(id).kind == NodeKind.IndexExpression) {
+            ValueRef? slot := indexSlot(self, id, immutableOnly);
+            if (slot == null) return null;
+            return view(id, slot, true);
+        }
+        if (unit.node(id).kind == NodeKind.MemberExpression) {
+            if (tracksShape(typeOf(id))) return null;
+            NodeId root := fieldRoot(self, id);
+            ValueRef? slot := localSlot(root, immutableOnly);
+            if (slot == null) return null;
+            return view(id, project(self, root, id, slot, true), true);
+        }
         if (unit.node(id).kind != NodeKind.NameExpression) return null;
         Binding? item := lookup(id);
         if (item == null || item.direct || (immutableOnly && !item.immutable)) return null;
-        return item.value;
+        return view(id, item.value, true);
     }
 
-    pub mt<ValueRef> address(NodeId id) {
-        if (unit.node(id).kind == NodeKind.GroupExpression) return address(unit.child(id, 0));
-        if (unit.node(id).kind == NodeKind.MemberExpression && typeOf(unit.child(id, 0)).range()) {
-            NodeId base := unit.child(id, 0);
-            def slot := address(base);
-            if (!active()) return {0, 0};
-            return module.field(llvmType(base), slot, rangeField(unit.node(id).value));
+    pub mt<ValueRef> address(NodeId id) = place(id).operand;
+
+    pub mt<SlotAddress> place(NodeId id) {
+        if (receiverRoot(id)) return selfSlot(id);
+        if (unit.node(id).kind == NodeKind.GroupExpression) return place(unit.child(id, 0));
+        if (unit.node(id).kind == NodeKind.IndexExpression) {
+            ValueRef? cell := indexSlot(self, id, false, true);
+            if (cell != null) return {cell, {0, 0}};
+            fail(id, "Expected an addressable fixed array element");
+            return {{0, 0}, {0, 0}};
+        }
+        if (unit.node(id).kind == NodeKind.MemberExpression) {
+            NodeId root := fieldRoot(self, id);
+            def base := view(root, address(root), true);
+            if (receiverRoot(root) && unit.node(root).value != "self") checkReceiverAccess(root);
+            return projectSlot(self, root, id, base, true);
         }
         Binding? item := lookup(id);
-        if (item != null && !item.immutable) return item.value;
+        if (item != null && !item.immutable) return {item.value, {0, 0}};
         fail(id, "Expected a mutable local variable or parameter");
-        return {0, 0};
+        return {{0, 0}, {0, 0}};
     }
 
     pub mt bind(NodeId id, ResolvedType type, ValueRef value, bool immutable ?: false) {
         if (!valid()) return;
-        TypeRef storage := owner.valueType(context, id, type);
+        owner.valueType(context, id, type);
         if (!valid()) return;
-        if (immutable && !type.array()) {
+        if (immutable && !type.payload().array() && !owner.ownsBuffers(type)) {
             bindings.append({id, value, true, true});
             return;
         }
-        ValueRef slot := if (type.growable()) own(false) else module.allocate(storage);
-        if (type.growable()) assignArray(self, id, slot, type, value);
-        else module.store(value, slot);
+        bool array := type.payload().dynamicArray();
+        ValueRef slot := if (array) ownArray(id, type, false) else allocateLocal(self, id, type, value, false);
+        if (array) assignArray(self, id, slot, type, value);
         bindings.append({id, slot, immutable, false});
     }
 
-    pub mt<ValueRef> convert(NodeId id, ValueRef value, ResolvedType target) {
+    pub mt<ValueRef> convert(NodeId id, ValueRef value, ResolvedType target) =
+        convertValue(id, value, typeOf(id), target);
+
+    pub mt<ValueRef> convertValue(NodeId id, ValueRef value, ResolvedType source, ResolvedType target) {
         if (!active()) return {0, 0};
-        ResolvedType source := typeOf(id);
         if (source.name == target.name) return value;
+        if (target.nullable()) return convertNullable(self, id, value, source, target);
         if (source.array() && target.array()) return convertArray(self, id, value, source, target);
         if (source.integer() && target.name == "bool") return module.boolean(value);
         if (source.numeric() && target.numeric()) {
@@ -143,7 +273,9 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     pub mt run() {
         def info := owner.program.signature(context);
         def symbol := owner.program.table.get(context);
-        usize offset := if (symbol.kind == SymbolKind.Method) 1 else 0;
+        bool method := owner.structMethod(context);
+        usize offset := if (method || symbol.kind == SymbolKind.Method) 1 else 0;
+        if (method) unpackReceiver();
         for (def i <- 0..info.parameters::size) {
             def parameter := info.parameters[i];
             bind(parameter.node, parameter.type, module.parameter(i + offset), parameter.immutable);

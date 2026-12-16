@@ -5,6 +5,7 @@
 using Frontend: LoopFlow, NodeId, NodeKind;
 using lowered_module: BlockRef;
 using lowering.array_storage: assignArray;
+using lowering.buffer_ownership: assignStruct;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using lowering.statements: statement;
@@ -65,7 +66,8 @@ fn arm(FunctionLowering f, NodeId id, NodeId branch, bool required, BlockRef end
     else statement(f, branch);
     if (owner.handle != 0 && f.active()) {
         // Copy the selected result out before releasing branch-local arrays.
-        assignArray(f, id, owner, f.typeOf(id), value);
+        if (f.typeOf(id).payload().dynamicArray()) assignArray(f, id, owner, f.typeOf(id), value);
+        else assignStruct(f, id, f.typeOf(id), owner, value);
         value = f.module.load(owner);
     }
     f.cleanup(mark);
@@ -91,7 +93,8 @@ pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required) {
         if (required) {
             def type := f.llvmType(id);
             if (!f.valid()) return {0, 0};
-            if (f.typeOf(id).growable()) owner = f.own(true);
+            if (f.typeOf(id).payload().dynamicArray()) owner = f.ownArray(id, f.typeOf(id), true);
+            else if (f.owner.ownsBuffers(f.typeOf(id))) owner = f.ownStruct(id, f.typeOf(id), true);
             def saved := m.current();
             m.position(end);
             result = m.merge(type);

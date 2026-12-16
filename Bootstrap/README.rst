@@ -134,8 +134,39 @@ endpoints and a byte-sized flag. For example, ``def r = 1..4`` excludes
 ``r.end``, test membership with ``x : r`` or ``x is r``, compare ranges
 for equality and pass them to and from functions.
 
-The bootstrap supports one-dimensional arrays of non-nullable scalars
-and numeric ranges. The `array storage pass <Backend/src/lowering/array_storage.co>`_
+The `struct pass <Backend/src/lowering/struct_value.co>`_ uses the checker's
+field order for positional literals, nested reads and writes. You can pass
+and return structs by value. Each concrete generic type gets its own
+layout. For example, ``Box<int>`` and ``Box<bool>`` can appear in one function.
+An empty struct occupies one byte.
+
+A `method call <Backend/src/lowering/struct_receiver.co>`_ on a mutable
+struct can update its fields through ``self``. On an immutable value, the
+method works on a copy. When a receiver is an element of a growable
+array, the runtime checks that its buffer is still valid after evaluating
+the arguments. The `default equality operator <Backend/src/lowering/struct_equality.co>`_
+compares fields in order and stops at the first mismatch. A declared
+operator takes precedence.
+
+`Nullable values <Backend/src/lowering/nullable_value.co>`_ pair a presence
+byte with the payload. An ``int?`` can hold zero or ``null``, and a ``bool?``
+can hold ``false`` or ``null``. After a successful ``x != null`` test, a read
+of ``x`` gives its payload. Assigning ``null`` to a mutable ``x`` clears the
+tag. `Nullable equality <Backend/src/lowering/nullable_equality.co>`_
+treats two absent values as equal and calls a struct's equality operator
+only when both operands are present.
+
+`Guarded access <Backend/src/lowering/guarded_access.co>`_ evaluates
+the receiver once. In ``sample?.read(index()) ?: 7``, an absent sample
+skips both calls. The fallback runs only if the guarded result is absent.
+For a mutable array of nullable counters, ``items[i]?.add(2)`` updates
+the selected counter in place. If an argument could clear the array
+before the method runs, the checker reports ``C3062`` at the receiver.
+
+The bootstrap supports arrays of scalars, numeric ranges and structs.
+Both the whole array and individual cells can be nullable.
+For example, ``int?[2]`` has two nullable cells and ``int[2]?`` can be
+absent as a whole. The `array storage pass <Backend/src/lowering/array_storage.co>`_
 keeps ``def a = [1, 2]`` inline as ``int[2]``. Write ``int[] a = [1, 2]``
 for a growable array. Both forms support ``::size``, checked indexing,
 indexed updates, equality, iteration, arguments and return values.
@@ -143,12 +174,37 @@ The `array access pass <Backend/src/lowering/array_access.co>`_ also
 handles ``reserve``, ``append``, ``insert``, ``removeAt`` and ``clear``
 on growable arrays.
 
+`Rectangular arrays <Backend/src/lowering/rectangular.co>`_ can mix fixed
+and growable dimensions. For example, ``int[][2]`` can grow by adding
+two-element rows. An ``int[][]`` starts with an unknown row width when
+initialized with ``[]``. Appending ``[]`` establishes a width of zero.
+Clearing the array removes all rows and preserves the width. The checker
+reports ``C3038`` for a ragged literal such as ``[[1, 2], [3]]``. The
+runtime checks widths that depend on values computed by the program.
+
 Array copies are independent. A `loop over an array <Backend/src/lowering/array_iteration.co>`_
 visits the values present when iteration starts, even if the loop body
 clears the source. The bootstrap releases owned buffers on scope exit,
 including paths that return, break or continue.
 
-For programs with growable arrays or runtime checks, link the target's
+Struct copies also preserve independent array contents. The
+`aggregate storage pass <Backend/src/lowering/aggregate_storage.co>`_
+keeps fixed arrays inline in values and gives each stored field its own
+backing cells. The `buffer helpers <Backend/src/lowering/buffer_ownership.co>`_
+copy growable fields before releasing the old destination, even for a
+self-assignment. A struct can mix fixed and growable fields, and a
+fixed array can contain structs that own growable buffers.
+
+Each nullable array field has a hidden
+`shape record <Backend/src/lowering/array_shape.co>`_. Assigning ``null``
+to ``grid.rows`` preserves its last known dimensions. A copy of ``grid``
+remembers them too. For example, if ``rows`` held ``[[]]``, assigning
+``[[42]]`` after setting the field to ``null`` fails the width check.
+Replacing the whole struct with a fresh ``{null}`` lets the next assignment
+establish a new width.
+
+For programs with growable arrays, struct methods, struct equality
+or runtime checks, link the target's
 ``libcloth_runtime.a`` after the object. Floating-point remainder and
 power can also require ``-lm``. The
 `primitive float test <../Tests/Compiler/Driver/Inputs/primitive-floats.co>`_
@@ -173,11 +229,43 @@ three original elements, 42.
    cc Bootstrap/build/traversal.o "$runtime" -o Bootstrap/build/traversal
    Bootstrap/build/traversal
 
+The `array of structs test <../Tests/Compiler/Driver/Inputs/array-of-structs.co>`_
+copies a row, replaces the original and returns 42 from the saved copy.
+
+.. code-block:: sh
+
+   "$bootstrap" --src Tests/Compiler/Driver/Inputs/array-of-structs.co \
+       --emit-object Bootstrap/build/rows.o
+   cc Bootstrap/build/rows.o "$runtime" -o Bootstrap/build/rows
+   Bootstrap/build/rows
+
+The `guarded field test <../Tests/Compiler/Driver/Inputs/guarded-struct-field.co>`_
+checks that ``sample?.value ?: 7`` preserves zero, uses 7 for an absent
+sample and returns 42 for the last sample.
+
+.. code-block:: sh
+
+   "$bootstrap" --src Tests/Compiler/Driver/Inputs/guarded-struct-field.co \
+       --emit-object Bootstrap/build/guard.o
+   cc Bootstrap/build/guard.o -o Bootstrap/build/guard
+   Bootstrap/build/guard
+
+The `rectangular array test <../Tests/Compiler/Driver/Inputs/growable-rectangular-array.co>`_
+changes a matrix, converts between fixed and growable dimensions and
+returns 42 from a saved copy.
+
+.. code-block:: sh
+
+   "$bootstrap" --src Tests/Compiler/Driver/Inputs/growable-rectangular-array.co \
+       --emit-object Bootstrap/build/matrix.o
+   cc Bootstrap/build/matrix.o "$runtime" -o Bootstrap/build/matrix
+   Bootstrap/build/matrix
+
 Use a parameterless ``main`` and direct calls with all arguments supplied.
-Reachable unsupported constructs, including strings, nested arrays,
-nullable elements and user-defined structs, produce a diagnostic. Library emission,
-``--extern`` calls and command-line arguments to ``main`` still require
-the native compiler.
+Use the native compiler for nullable rows within a matrix or growable
+arrays of structs that contain array fields. Methods on generic structs,
+strings, classes, library emission, ``--extern`` calls and command-line
+arguments to ``main`` also require the native compiler.
 
 Read the tree
 -------------
@@ -265,11 +353,13 @@ check symbol output, imports and diagnostics, then run the checker on its
 own frontend, backend and diagnostics. The
 `lowering tests <../Tests/Compiler/Driver/Inputs/bootstrap_lowering.py>`_
 compare LLVM IR with the native compiler for scalar operations, control
-flow, stored ranges and arrays. They also compare selected object files
-at each available x86 target width. The driver test links and executes
+flow, stored ranges, arrays, struct copies, methods, nullable values
+and guarded access. They also compare selected object files at each
+available x86 target width. The driver test links and executes
 host objects, including programs that trigger runtime errors for division,
 shifts, negative exponents, invalid casts, non-finite range endpoints,
-stalled steps, out-of-bounds indices and array length mismatches.
+stalled steps, out-of-bounds indices, array length mismatches and
+invalidated array receivers.
 
 The backend test compares all three output formats with the native
 compiler, links the object and checks that the program returns 42.
