@@ -32,7 +32,7 @@ pub typedef<struct> SourceScope {
 
 // Imports add a name to a scope without copying its declaration or members.
 pub typedef<struct> Entry {
-    pub string name, pub usize target, pub bool exported, pub bool ascii, pub usize next;
+    pub string name, pub usize target, pub bool exported, pub bool local, pub bool ascii, pub usize next;
 }
 
 // Symbol and entry indices are one-based. Zero denotes no owner or lookup
@@ -85,14 +85,19 @@ pub final typedef<class> SymbolTable {
     }
 
     pub mt fail(DiagnosticCode code, string message, TokenSpan where, string primary ?: "",
-                TokenSpan? related ?: null, string secondary ?: "declared here", string help ?: "") {
+                TokenSpan? related ?: null, string secondary ?: "declared here", string help ?: "",
+                TokenSpan? third ?: null, string thirdLabel ?: "") {
         if (failed) return;
         failed = true;
-        bool local := related != null && related.source === where.source;
+        bool external := related != null && !(related.source === where.source);
         usize start := if (related == null) 0 else related.start.offset;
         usize end := if (related == null) 0 else related.end.offset;
         report(code.code, message, where.source.path, where.source.contents, where.start.offset, where.end.offset,
-               help, start, end, if (local) secondary else "", if (primary == "") message else primary);
+               help, start, end, if (related == null) "" else secondary, if (primary == "") message else primary,
+               if (external && related != null) related.source.path else "",
+               if (external && related != null) related.source.contents else [],
+               if (third == null) 0 else third.start.offset, if (third == null) 0 else third.end.offset,
+               if (third == null) "" else thirdLabel);
     }
 
     pub mt<usize[]> find(usize scope, string name, bool visibleOnly ?: false) {
@@ -102,16 +107,42 @@ pub final typedef<class> SymbolTable {
         usize i = head(scope);
         while (i != 0) {
             Entry e := entry(i);
-            if ((!visibleOnly || e.exported) && (e.name == name || ((!ascii || !e.ascii) && sameName(e.name, name))))
+            if ((if (visibleOnly) e.exported else e.local)
+                && (e.name == name || ((!ascii || !e.ascii) && sameName(e.name, name))))
                 result.append(e.target);
             i = e.next;
         }
         return result;
     }
 
-    pub mt<usize> member(usize scope, string name, SymbolKind kind) {
-        for (def id <- find(scope, name)) if (get(id).kind == kind) return id;
+    pub mt<usize> member(usize scope, string name, SymbolKind kind, bool visibleOnly ?: false) {
+        for (def id <- find(scope, name, visibleOnly)) if (get(id).kind == kind) return id;
         return 0;
+    }
+
+    pub mt<bool> isScope(usize id) = id != 0 &&
+        (get(id).kind == SymbolKind.File || get(id).kind == SymbolKind.Namespace);
+
+    // Only declarations and public re-exports cross a file boundary.
+    // Private imports are absent, unlike a private declaration, which
+    // supplies a second source label for the access error.
+    pub mt<usize[]> scopeMembers(usize owner, string name, TokenSpan where, bool local) {
+        usize[] group := find(owner, name, !local);
+        if (group::size != 0) return group;
+        if (local && syntax(owner).kind == NodeKind.NamespaceDeclaration) {
+            def space := get(owner);
+            fail(DiagnosticCode.UnknownName, #"Namespace '{space.name}' has no declaration named '{name}'", where);
+            return [];
+        }
+        for (def item <- find(owner, name)) {
+            if (get(item).owner == owner && (get(item).kind != SymbolKind.Namespace
+                || syntax(item).kind == NodeKind.NamespaceDeclaration)) {
+                fail(DiagnosticCode.ImportPrivateName, #"'{name}' is private", where, "", get(item).span);
+                return [];
+            }
+        }
+        fail(DiagnosticCode.ImportNameNotFound, #"Unknown imported name '{name}'", where);
+        return [];
     }
 
     pub mt<usize> enclosing(usize scope, SymbolKind kind) {
@@ -120,8 +151,8 @@ pub final typedef<class> SymbolTable {
         return id;
     }
 
-    pub mt bind(usize scope, string name, usize target, bool exported) {
-        entries.append({name, target, exported, asciiName(name), 0});
+    pub mt bind(usize scope, string name, usize target, bool exported, bool local ?: true) {
+        entries.append({name, target, exported, local, asciiName(name), 0});
         usize tail := tails[scope - 1];
         if (tail == 0) heads[scope - 1] = entries::size;
         else entries[tail - 1].next = entries::size;
@@ -167,8 +198,35 @@ pub final typedef<class> SymbolTable {
         return root;
     }
 
-    pub mt<usize> namespaceAt(usize owner, NodeId id, string name, TokenSpan span) =
-        declare(owner, id, SymbolKind.Namespace, name, span, null);
+    // A selection extends the importing file's view, never the original
+    // namespace. If the whole namespace was already selected, retain its
+    // public members while adding further names to this file only.
+    pub mt<usize> namespaceAt(usize owner, NodeId id, string name, TokenSpan span) {
+        usize fileIndex := get(owner).file;
+        usize index = head(owner);
+        while (index != 0) {
+            def e := entry(index);
+            if (e.local && sameName(e.name, name)) {
+                def prior := get(e.target);
+                if (prior.kind != SymbolKind.Namespace) {
+                    fail(DiagnosticCode.ImportNameConflict, #"Conflicting import of '{name}'", span, "", prior.span);
+                    return 0;
+                }
+                if (prior.file == fileIndex) return e.target;
+                usize view := appendSymbol({SymbolKind.Namespace, name, span, fileIndex, owner, id, false, null, false, 0}, false);
+                entries[index - 1].target = view;
+                usize memberIndex = head(e.target);
+                while (memberIndex != 0) {
+                    def item := entry(memberIndex);
+                    if (item.exported) bind(view, item.name, item.target, false);
+                    memberIndex = item.next;
+                }
+                return view;
+            }
+            index = e.next;
+        }
+        return appendSymbol({SymbolKind.Namespace, name, span, fileIndex, owner, id, false, null, false, 0});
+    }
 
     mt<usize> declare(usize owner, NodeId id, SymbolKind kind, string name, TokenSpan span,
                       NodeId? group, bool primary ?: false) {

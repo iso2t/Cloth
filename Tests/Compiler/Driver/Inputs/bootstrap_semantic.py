@@ -92,6 +92,69 @@ Symbols: main
     ):
         compare(text)
 
+    # A loop header must consider writes from the next iteration. A
+    # shadowing declaration or a one-shot do body retains the outer proof.
+    compare("fn f(bool b) { int? x = 1; while (b) { int n = x + 1; x = null; } }", "C3062")
+    compare("fn f(bool b) { int? x = 1; while (b) { int? x = null; x = null; } int n = x + 1; }")
+    compare("fn f() { int? x = 1; do { int n = x + 1; x = null; break; } while (true); }")
+    compare("fn f(bool b) { int? x = 1; while (x != null && b) { int n = x + 1; x = null; } }")
+    compare("typedef<class> C(pub def<int?> x) { pub C() : (42) {} } fn clear(C c) { c.x = null; } "
+            "fn<int> f(C c) { c.x = 4; clear(c); return c.x + 1; }", "C3062")
+
+    # Match the use site and the operations on all paths reaching it.
+    memory = "using std::memory; using namespace std; "
+    for text in (
+        "fn f() { int x = 42; free(x); }",
+        "fn f() { int x = new(1); int& r = x; int y = move(r); }",
+        "fn f(int n) { free(n); free(n); }",
+        "fn f(bool flag) { int x = new(42); if (flag) free(x); else { int y = move(x); } x = 1; }",
+        "fn f(bool again) { int x = new(1); while (again) { def y = move(x); } }",
+        "fn<int> f() { int x = new(1); int n = { free(x); return 1; }; return n + n; }",
+        "fn f() { int x = new(42); int? y = move(x); }",
+        "fn f() { int? x = new(42); free<int>(x); }",
+        "fn f() { new(42); }",
+        "fn f() { int x = new(42); move(x); }",
+        "fn f() { consume(42); } fn consume(int n) { free(n); }",
+        "fn<int> f(bool flag) = if (flag) later() else 42; fn<int> later() = new(42);",
+        "fn<int> f() = new(42); fn g() { def cb = f; }",
+    ):
+        compare(memory + text, "C3148", library=stdlib)
+    compare(memory + "fn f() { int x { .constraint = 1..=42 } = new(43); }", "C3144", library=stdlib)
+    compare(memory + "fn f() { int x { .constraint = 1..=42 } = new(7); int y = move(x); y = 43; }",
+            "C3144", library=stdlib)
+    compare(memory + "fn<int?> pass(int? v) = move(v); fn f() { int? x = new(1); int?& r = x; "
+            "int? y = pass(move(x)); if (r != null) { y = null; int n = r + 1; } }", "C3062", library=stdlib)
+
+    # Number keeps the declared type for metadata. A successful test
+    # gives a class or interface view only on paths that prove it.
+    amount = "typedef<class> Amount(pub int n) : Number { pub Amount(int v, int tag) : (v) {} } "
+    compare(amount + """
+        fn<int> read(Number? x) {
+            if (!(x is Amount) || x.n == 0) return 0;
+            return x.n;
+        }
+    """, library=stdlib)
+    for code, text in (
+        ("C3071", amount + "fn<int> read(Number x) { if (!(x is Amount)) return 0; x = 1; return x.n; }"),
+        ("C3071", amount + "fn<int> read(Number x, bool b) { if (b) { if (!(x is Amount)) return 0; } return x.n; }"),
+        ("C3062", amount + "fn<int> read(Number? x) { if (x is Amount?) return x.n; return 0; }"),
+        ("C3032", "fn<int> read(Number x) { if (x is int) return x; return 0; }"),
+        ("C3062", "fn<bool> check(Number? v) = v is Constrained;"),
+        ("C3062", "fn<bool> check(Number? v) = v::accepts(1);"),
+        ("C3062", "fn<bool> check(bool flag) { Number? v = if (flag) 1 else 2; return v::accepts(1); }"),
+        ("C3128", "fn change(int n) { n -> Constrained(0..8); }"),
+        ("C3128", "fn change(Number n) { n <- Constrained; }"),
+        ("C3130", "fn<bool> check(int n) = n::accepts(2);"),
+        ("C3130", "fn<bool> check(int n) = n::Constrained::accepts(2);"),
+        ("C3130", "fn<bool> check() { int n { .constraint = 0..4 } = 1; return (n + 0)::accepts(2); }"),
+        ("C3143", "fn check() { float<16> v { .constraint = (0.0 / 0.0)..=0.0 } = 0; }"),
+        # The candidate label belongs to the declaration in std/numeric.co.
+        ("C3024", "fn<bool> check() { int<8> n { .constraint = 0..4 } := 1; return n::accepts(128); }"),
+        ("C3024", "fn<bool> check() { float<16> n { .constraint = 0.0..4.0 } := 1.0; return n::accepts(1); }"),
+        ("C3065", "fn<bool> check() { int n { .constraint = 0..4 } := 1; return n::accepts(bad = 2); }"),
+    ):
+        compare(text, code, library=stdlib)
+
     # Both sides are type checked, but only the selected path must be
     # evaluable. Compare source labels as well as diagnostic identifiers.
     compare("""
@@ -266,6 +329,58 @@ Symbols: main
     compare("fn<T> twice<T>(T value) = value + value;", "C3007")
     compare("fn<T> constant<T: Number>() = 42;", "C3032", library=stdlib)
     compare("fn<T> twice<T: Number>(T x) = x + x; fn<int> f() = twice(true);", "C3135", library=stdlib)
+
+    (root / "Names.co").write_text("""
+        namespace outer::inner {
+            pub typedef<class> Cell(pub int n);
+            typedef<struct> Secret {}
+            pub fn<int> pick(int x) = x;
+            pub fn<int> pick(bool x) = 0;
+            pub fn<T> identity<T>(T x) = x;
+            pub fn<int> get(int& value) = value;
+            pub const int WIDTH = 4;
+            fn hidden() {}
+        }
+    """)
+    (root / "Facade.co").write_text("pub using Names::outer::inner: Cell, WIDTH;")
+    (root / "Consumer.co").write_text("using Names::outer::inner: pick; pub fn<int> run() = outer::inner::pick(3);")
+    (root / "Extra.co").write_text("namespace outer::inner { pub const int OFFSET = 3; }")
+    compare("using Names; using Facade; fn<bool> f(Facade::Cell c) = c is Names::outer::inner::Cell;")
+    compare("using Names; fn f(int[Names::outer::inner::WIDTH] x) {}")
+    compare("using Names; fn f(int[Names::outer::inner::Missing] x) {}", "C3102")
+    compare("using Names; fn f(Names::outer::inner::Secret x) {}", "C3103")
+    compare("using Names; fn f(Names::bad::Cell x) {}", "C3020")
+    compare("using Names; fn f() = Names::outer::inner::hidden();", "C3103")
+    compare("using Names; fn f() { def x := Names::outer; }", "C3022")
+    compare("using Names; fn f() { def x := Names::outer::inner::pick; }", "C3027")
+    compare("using Names; fn f() { def x := Names::outer::inner::identity; }", "C3027")
+    compare("using Names; fn f() { def x := Names::outer::inner::get; }", "C3027")
+    compare("using Consumer; fn f() = Consumer::outer::inner::pick(3);", "C3102")
+    compare("using Consumer: outer;", "C3102")
+    compare("pub using Names::outer::inner: WIDTH; fn<int> f() = WIDTH;", "C3020")
+    compare("using Names::outer::inner: WIDTH; using namespace outer; fn f() = inner::pick(1);", "C3102")
+    compare("using Names: outer; using Extra::outer::inner: OFFSET; using Names; "
+            "fn<int> f() = Names::outer::inner::OFFSET;", "C3102")
+    compare("using namespace outer::inner; using Extra::outer::inner: OFFSET; using Names::outer; "
+            "fn<int> f() = WIDTH + OFFSET;")
+    compare("using namespace std;", "C3020")
+
+    # A component may forward declarations even without its own std block.
+    library = root / "library"
+    (library / "std").mkdir(parents=True)
+    (library / "std/core.co").write_text("namespace std { pub fn<int> read() = 42; }")
+    (library / "std/forward.co").write_text("pub using std::core: read;")
+    (library / "std/prelude.co").write_text("pub fn<int> f(int n) = n; pub fn<int> f(bool b) = 9;")
+    compare("using std::forward; fn<int> use() = f(true) + std::read();", library=library)
+    compare("using std::forward: read; fn<int> use() = f(std::read());", library=library)
+
+    # Keep the physical path for opening and the canonical key for lookup.
+    (root / "Cafe\u0301").mkdir()
+    (root / "Cafe\u0301/Cafe\u0301.co").write_text("pub fn<int> read() = 42;")
+    compare("using Café.Café; fn<int> f() = Café::read();")
+    if not (root / "Café").exists():
+        (root / "Café").mkdir()
+        compare("using Café.Café;", "C3099")
 
 
 def main():

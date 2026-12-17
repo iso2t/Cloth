@@ -76,6 +76,20 @@ each external module. The driver looks in ``lib/cloth/stdlib`` next to the compi
 Development builds can also find ``Stdlib/StandardLibrary/src`` in the
 checkout. An explicit ``--stdlib DIR`` takes precedence over both.
 
+Each file keeps its own
+`namespace selections <../Documentation/language/source/Namespaces.rst>`_.
+For example, ``using samples.Tools;`` lets the
+`qualified import example <../Tests/Compiler/Driver/Inputs/qualified-imports/main.co>`_
+refer to ``Tools::Counter`` in a declaration, a constructor call and an
+``is`` test. Inside ``read``, the parameter named ``Tools`` takes precedence
+over the module, so ``Tools::reading()`` calls the instance's state method.
+The example prints ``3`` and returns zero.
+
+The `module directory index <Frontend/src/file/module_directory.co>`_
+matches each path component by its normalized Unicode spelling and keeps
+the original filename for opening the source. If two files match the
+same normalized name, the compiler reports ``C3099``.
+
 The `signature pass <Frontend/src/semantic/signatures.co>`_ resolves
 types and checks overloads before the
 `body checker <Frontend/src/semantic/bodies.co>`_ checks initializers,
@@ -84,6 +98,13 @@ local bindings, expressions and control flow. The
 declaration signatures, expression results and the selected overload
 and parameter mapping for each resolved call. It also records whether
 a loop can exit and whether its body can reach the next iteration.
+
+The checker examines `writes inside a loop <Frontend/src/semantic/loop_writes.co>`_
+before checking a repeated condition. For example, in
+``while (item != null) { item = next(); }`` the condition must read the
+presence tag on every iteration, even if ``item`` started with a value.
+A call can also clear a field through an alias, so a later read may
+need another presence test.
 
 For a generic function or a method on a generic struct or class, the checker
 records the declaration, concrete receiver and type arguments. Each
@@ -98,6 +119,14 @@ implementations to their host's contracts. It checks the initial payload
 and each transition against the declared type. When the active states
 are known, an unavailable or ambiguous call produces ``C3130``. Otherwise
 the runtime checks the call after evaluating its arguments and defaults.
+
+In the `Number type tests <../Tests/Compiler/Driver/number-type-tests.co>`_,
+a successful ``x is Amount`` lets the checker resolve ``x.n`` on that
+path. A successful ``x is Readable`` gives access to the interface
+method ``x.read()``. The `body checker <Frontend/src/semantic/body_checker.co>`_
+keeps only the proofs shared by all paths that reach a join. Reassigning
+``x`` discards its previous view. The ``x::type`` provider still reports
+the declared type, including the nullable suffix.
 
 The `operator checker <Frontend/src/semantic/operator_selection.co>`_
 considers both receiver positions. For example, ``operator -(int n, self)``
@@ -129,8 +158,7 @@ It also reads payloads from case arguments and header defaults.
 Generic bounds, constant evaluation and lifetime checks still differ
 from the native compiler. Identifier lookup recognizes canonically
 equivalent Unicode spellings, but module paths must match the spelling
-on disk. The ``Constrained`` state on boxed numbers still requires the
-C++ compiler.
+on disk.
 
 Emit a program
 --------------
@@ -174,8 +202,24 @@ the constructor body.
 
 The `function pass <Backend/src/lowering/function.co>`_
 tracks bindings by declaration, so an inner binding can shadow an outer
-one. Immutable scalars and ranges use their LLVM values directly.
-Mutable bindings and array storage use slots in the function's entry block.
+one. Ordinary immutable scalars and ranges use their LLVM values directly.
+Mutable locals and arrays normally use slots in the function's entry block.
+
+In the `memory example <../Tests/Compiler/Driver/stdlib-memory.co>`_,
+``int x = new(42);`` allocates a heap cell. Reading ``x`` copies the
+integer. Calling ``move(x)`` transfers the cell, including its address
+and numeric bounds. An earlier reference can still update the new
+owner's value. After ``free`` or automatic cleanup, access through the
+reference produces a runtime error.
+
+The `ownership checker <Frontend/src/semantic/heap_ownership.co>`_
+follows returned cells through direct calls, including recursive calls.
+Every returning path must agree on whether it transfers a cell.
+The `lifetime checker <Frontend/src/semantic/heap_lifetime.co>`_
+reports ``C3148`` when a path reaching a use has already moved or freed
+the owner. The `backend <Backend/src/lowering/heap_cells.co>`_
+keeps each argument's cell alive until the call starts. If a later
+argument exits early, the caller releases the pending cells.
 
 The `borrow checker <Frontend/src/semantic/storage_borrows.co>`_ tracks
 which storage a pointer or reference denotes. For example, ``int& r = n;``
@@ -255,6 +299,21 @@ descriptors with type tags and comparison functions. If both operands
 hold class instances, their equality operators can run through dynamic
 dispatch.
 
+Boxing a `constrained binding <../Documentation/language/statements/Bindings.rst#querying-the-constrained-state>`_
+also copies the bounds and the upper bound's inclusion flag. For
+``Number saved := if (flag) x else y;``, the compiler boxes the selected
+binding before the branches merge. Equal values can therefore give
+different answers to ``saved::accepts(4)``. A plain integer copy or an
+arithmetic expression such as ``x + 0`` loses the constraint.
+
+The `constraint state program <../Tests/Compiler/Driver/Inputs/binding-constraint-state.co>`_
+calls ``accepts`` on primitive bindings, boxed values and a class that
+publicly attaches ``Constrained``. It returns 42 with ``valid``. With
+``inactive`` the receiver has no active implementation. With ``ambiguous``
+two active states supply the method. Both calls produce a runtime error.
+Writing ``value::Constrained::accepts(candidate)`` selects the implementation
+from that state.
+
 The `string pass <Backend/src/lowering/string_value.co>`_ stores a UTF-8
 data pointer, a byte length and an optional owner. Literals live in
 read-only globals. Copies of runtime strings retain their owner, so a
@@ -327,6 +386,15 @@ allocating the instance. The
 `constructor <Backend/src/lowering/object_value.co>`_ initializes the
 base class first, then the fields in declaration order. A secondary
 constructor delegates to the primary constructor on the same handle.
+
+The `function pass <Backend/src/lowering/function.co>`_ keeps the handle
+used to select a field. In ``bag.rows[i].n = change(bag);`` the call can
+delete ``bag`` or replace its rows. Before storing, the
+`array lowering pass <Backend/src/lowering/array_place.co>`_ checks the
+captured owner and locates the cell again using the original index.
+The `fixed array test <../Tests/Compiler/Driver/fixed-array-owner-checks.co>`_
+also checks that deleting the owner in the first subscript stops the
+write before the second subscript runs.
 
 Virtual and interface calls look up a method on the actual instance.
 The declared receiver type selects the overload and its defaults.
@@ -630,6 +698,14 @@ pointer comes from. For example, in the
 ``throughDefault(p, q, r)`` returns ``r``. Omitting ``r`` selects ``q``,
 and omitting both selects ``p``.
 
+The `heap library <../Tests/Compiler/Driver/Inputs/heap-ownership-api.co>`_
+exports a separate entry point for calls that transfer cells. A
+``_take`` parameter requires an owner. A ``_cell`` result transfers one
+back to the caller. For example, ``finish(x)`` updates a copy, while
+``finish(move(x))`` updates the transferred cell and releases it on
+return. The `module tests <../Tests/Compiler/Driver/Inputs/bootstrap_modules.py>`_
+compare both forms of the interface and the generated client code.
+
 The caller and library use the same borrow descriptor across the module
 boundary. This preserves object, array and constraint checks even when
 only the caller knows the storage's origin. The following example builds
@@ -753,8 +829,9 @@ Rebuild the compiler with itself
 --------------------------------
 
 On Linux, start with the executable built by the C++ compiler (stage 1).
-Build the same sources with stage 1 and then with stage 2. The final
-``cmp`` checks that the stage 2 and stage 3 compiler binaries are identical.
+Build the same sources with stage 1 and then with stage 2. The first
+``cmp`` compares the compiler built by C++ with the one built by Cloth.
+The second checks that another rebuild reproduces the same binary.
 Keep the source paths, runtime, Clang, LLVM and linker the same for each
 build. This check still uses Shuttle, the native runtime and LLVM.
 
@@ -782,6 +859,7 @@ Run these commands from the repository root.
            --compiler "$previous" --stdlib "$stdlib" --runtime-dir "$scratch/runtime") || exit 1
        cp "$built" "$scratch/stage$stage" || exit 1
    done
+   cmp "$scratch/stage1" "$scratch/stage2" || exit 1
    cmp "$scratch/stage2" "$scratch/stage3"
 
 Compare programs with the C++ compiler
@@ -830,8 +908,23 @@ resolution. The `borrow tests <../Tests/Compiler/Driver/Inputs/bootstrap_borrows
 compare selected IR and object files on both target widths, link each
 compiler's libraries with the other compiler's clients on the host
 and check diagnostics for rejected borrows.
+The `heap ownership test <../Tests/Compiler/Driver/heap-ownership.test>`_
+counts allocations and releases across scope exits, calls and returns.
+Run it directly with the installed bootstrap and the host runtime.
+
+.. code-block:: sh
+
+   python3 Tests/Support/run_lit.py --single "$bootstrap" Tests/Compiler/Driver/heap-ownership.test \
+       --runtime "$runtime" --llvm-bindir "$(llvm-config --bindir)" --cc cc
+
 The `module tests <../Tests/Compiler/Driver/Inputs/bootstrap_modules.py>`_
-compare libraries, clients and C bindings. The driver test rebuilds
+compare libraries, clients and C bindings. The
+`namespace client <../Tests/Compiler/Driver/Inputs/namespace-blocks/main.co>`_
+stores ``local::math::square`` as a callback and calls the overloaded
+``std::math::square`` from the
+`Geometry library <../Tests/Compiler/Driver/Inputs/namespace-blocks/Geometry.co>`_.
+It returns 36 with either compiler building the library and the other
+building the client. The driver test rebuilds
 the compiler's three library objects with Bootstrap, compares them to
 the C++ compiler's objects and links clients and libraries built by
 different compilers. It verifies standard output and standard error for

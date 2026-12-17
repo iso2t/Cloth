@@ -55,10 +55,10 @@ pub fn<Buffer> arrayBuffer(FunctionLowering f, NodeId id, bool capture, bool nee
     ValueRef present = m.constant(m.integer(1), 1);
     Buffer invalid := {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}};
     if (type.dynamicArray()) {
-        ValueRef? slot := if (capture && needCells && f.unit.node(id).kind == NodeKind.NameExpression)
-                           f.localSlot(id, true) else null;
         ValueRef value = expression(f, id);
-        if (capture && needCells && slot == null) value = snapshot(f, id, source, value);
+        // Inspect the binding without emitting a second payload address
+        // when a nullable array has already been narrowed by a guard.
+        if (capture && needCells && !f.namedLocal(id, true)) value = snapshot(f, id, source, value);
         if (!f.active()) return invalid;
         return valueBuffer(f, id, source, value, needCells);
     }
@@ -66,7 +66,7 @@ pub fn<Buffer> arrayBuffer(FunctionLowering f, NodeId id, bool capture, bool nee
     // buffer contains descriptors for embedded fields.
     def storage := f.owner.valueType(f.context, id, type);
     bool direct := f.owner.slotType(f.context, id, type).handle == storage.handle;
-    ValueRef? slot := if (direct || !needCells) f.localSlot(id, capture && needCells) else null;
+    ValueRef? slot := if (direct || !needCells) f.localSlot(id, capture && needCells, true) else null;
     if (!f.active()) return invalid;
     ValueRef address = {0, 0};
     if (slot == null) {
@@ -119,17 +119,17 @@ pub fn<bool> captureIndex(FunctionLowering f, NodeId index) {
 }
 
 // A fixed array element may itself contain another addressable field.
-pub fn<ValueRef?> indexSlot(FunctionLowering f, NodeId id, bool immutableOnly, bool write ?: false) {
+pub fn<ValueRef?> indexSlot(FunctionLowering f, NodeId id, bool immutableOnly, bool write ?: false, bool immediate ?: false) {
     NodeId base := f.unit.child(id, 0);
     NodeId index := f.unit.child(id, 1);
     def type := f.typeOf(base);
     if (type.dynamicArray() || !type.array()) return null;
     bool capture := !write && captureIndex(f, index);
-    ValueRef? slot := f.localSlot(base, immutableOnly || capture);
+    ValueRef? slot := f.localSlot(base, immutableOnly || capture, immediate);
     if (slot == null) return null;
     def offset := fixedOffset(f, index, type.length() ?: 0);
     if (!f.active()) return null;
-    f.checkObjectAccess(base);
+    if (!immediate && !f.checkObjectAccess(base, true)) f.checkBorrowAccess(base);
     return f.module.cell(f.storageType(base), slot, offset);
 }
 
@@ -157,7 +157,7 @@ pub fn<ValueRef> readIndex(FunctionLowering f, NodeId id, NodeId? field ?: null)
         if (storedCell.hasArrayShape()) return f.convertValue(id, m.load(cell), storedCell, type.element());
     } else {
         usize count := type.length() ?: 0;
-        ValueRef? slot := f.localSlot(base, capture);
+        ValueRef? slot := f.localSlot(base, capture, field == null);
         ValueRef value = {0, 0};
         if (slot == null) {
             value = expression(f, base);
@@ -179,7 +179,12 @@ pub fn<ValueRef> readIndex(FunctionLowering f, NodeId id, NodeId? field ?: null)
             m.store(value, address);
             def item := m.load(m.cell(storage, address, offset));
             return if (field == null) item else project(f, id, field, f.view(id, item), false);
-        } else cell = m.cell(f.storageType(base), slot, offset);
+        } else {
+            // A plain fixed-array read uses the slot immediately. A
+            // projected field borrows the element after the index runs.
+            if (field != null && !f.checkObjectAccess(base, true)) f.checkBorrowAccess(base);
+            cell = m.cell(f.storageType(base), slot, offset);
+        }
     }
     if (field != null && type.dynamicArray()) return project(f, id, field, f.view(id, readSlot(f, id, storedCell, cell)), false);
     if (field != null) cell = project(f, id, field, f.view(id, cell, true), true);

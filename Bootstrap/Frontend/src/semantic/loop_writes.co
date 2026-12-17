@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Compiler/src/semantic/loop_writes.cpp
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body, DeferredWrite;
+using util.unicode_identifier: sameName;
+
+// Find writes to existing storage before checking the first condition.
+// The same expression will also run after the loop body. Track names
+// declared inside the loop without adding them to the checked scope.
+fn<usize> outerLocal(Body b, NodeId id, final string[] hidden) {
+    NodeId root = b.unit.ungroup(id);
+    while (b.node(root).kind == NodeKind.MemberExpression || b.node(root).kind == NodeKind.IndexExpression)
+        root = b.unit.ungroup(b.child(root, 0));
+    def n := b.node(root);
+    if (n.kind != NodeKind.NameExpression) return 0;
+    for (def name <- hidden) if (sameName(name, n.value)) return 0;
+    return b.local(n.value);
+}
+
+fn collect(Body b, NodeId id, string[] hidden) {
+    def n := b.node(id);
+    if (n.kind == NodeKind.DeferredBlock) return;
+    if (n.kind == NodeKind.NameExpression) {
+        usize slot := outerLocal(b, id, hidden);
+        if (slot != 0) {
+            DeferredWrite[]? writes := b.locals[slot - 1].deferred;
+            if (writes != null) b.applyWrites(writes);
+        }
+        return;
+    }
+    if (n.kind == NodeKind.Assignment || n.kind == NodeKind.Update) {
+        usize count := if (n.kind == NodeKind.Update) 1 else n.childCount - 1;
+        for (def i <- 0..count) {
+            def target := b.child(id, i);
+            if (outerLocal(b, target, hidden) == 0) continue;
+            string key := b.path(target);
+            if (key != "") b.applyWrites([{key, "", false, null}]);
+            else if (b.node(target).kind == NodeKind.IndexExpression) b.forgetCells(b.child(target, 0));
+        }
+    }
+    for (def i <- 0..n.childCount) {
+        def child := b.child(id, i);
+        collect(b, child, hidden);
+        if (n.kind == NodeKind.ForStatement && i == 1) hidden.append(b.part(id, 0).value);
+        def item := b.node(child);
+        if (item.kind == NodeKind.BindingDeclaration) {
+            for (def j <- 0..item.childCount - 1)
+                if (b.part(child, j).kind == NodeKind.BindingTarget) hidden.append(b.part(child, j).value);
+        }
+    }
+}
+
+// A do body can finish without ever reaching its trailing condition.
+// Walk backwards so a continue bypasses later breaks and returns.
+fn<bool> reachesTest(Body b, NodeId id, bool next) {
+    def n := b.node(id);
+    if (n.kind == NodeKind.ContinueStatement) return true;
+    if (n.kind == NodeKind.BreakStatement || n.kind == NodeKind.ReturnStatement) return false;
+    if (n.kind == NodeKind.Block) {
+        usize i = n.childCount;
+        while (i != 0) {
+            i--;
+            next = reachesTest(b, b.child(id, i), next);
+        }
+    } else if (n.kind == NodeKind.IfStatement) {
+        usize i = 0;
+        while (i + 1 < n.childCount) {
+            def test := b.child(id, i);
+            if (!b.literalBool(test, false) && reachesTest(b, b.child(id, i + 1), next)) return true;
+            if (b.literalBool(test, true)) return false;
+            i += 2;
+        }
+        if (i < n.childCount) return reachesTest(b, b.child(id, i), next);
+    }
+    return next;
+}
+
+pub fn loopPresence(Body b, NodeId id) {
+    if (b.narrowed::size == 0) return;
+    def n := b.node(id);
+    if (n.kind == NodeKind.DoWhileStatement &&
+        (b.literalBool(b.child(id, 1), false) || !reachesTest(b, b.child(id, 0), true))) return;
+    // The iteration source is evaluated once. The binding is already
+    // in scope when the repeated body and step are checked.
+    usize start := if (n.kind == NodeKind.ForStatement) 2 else 0;
+    for (def i <- start..n.childCount) collect(b, b.child(id, i), []);
+}

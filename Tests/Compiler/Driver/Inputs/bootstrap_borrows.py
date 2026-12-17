@@ -10,7 +10,7 @@ import tempfile
 
 FIXTURES = Path(__file__).parent / "storage_refs"
 EXACT = ("references", "pointers", "pointer_parameters", "nullable_pointers", "aliasing", "pointer_results",
-         "fixed_array_borrows", "fixed_array_field_borrows", "fixed_struct_field_borrows",
+         "fixed_array_borrows", "fixed_array_field_borrows", "fixed_struct_field_borrows", "array_borrows",
          "reference_results", "reference_result_writes", "constrained_borrows")
 LIBRARIES = {
     "helpers": ("references",),
@@ -178,7 +178,7 @@ def check(root, compiler, bootstrap, stdlib, cc, *runtime):
                     assert outputs[0].read_bytes() == outputs[1].read_bytes(), (name, dependency, target, kind)
             return outputs
 
-        for name in (*EXACT, "nullable_storage", "array_borrows", "fixed_matrix_borrows", "fixed_row_cell_borrows",
+        for name in (*EXACT, "nullable_storage", "fixed_matrix_borrows", "fixed_row_cell_borrows",
                      "read_only_pointers", "read_only_references", "class_borrows", "class-header-fields"):
             native, boot = build(name)
             if not width:

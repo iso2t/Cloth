@@ -34,6 +34,21 @@ interop<C> {
         return LLVMGetBasicBlockParent(block);
     }
 
+    static LLVMValueRef heapCallback(LLVMModuleRef m, bool error) {
+        LLVMContextRef ctx = LLVMGetModuleContext(m);
+        LLVMTypeRef arg = LLVMPointerTypeInContext(ctx, 0);
+        LLVMTypeRef type = LLVMFunctionType(LLVMVoidTypeInContext(ctx), &arg, 1, false);
+        const char *name = error ? "cloth_rt_error" : "cloth_rt_heap_release";
+        LLVMValueRef routine = LLVMGetNamedFunction(m, name);
+        if (!routine) routine = LLVMAddFunction(m, name, type);
+        if (LLVMGlobalGetValueType(routine) != type) return NULL;
+        if (error) {
+            unsigned kind = LLVMGetEnumAttributeKindForName("noreturn", 8);
+            LLVMAddAttributeAtIndex(routine, LLVMAttributeFunctionIndex, LLVMCreateEnumAttribute(ctx, kind, 0));
+        }
+        return routine;
+    }
+
     static LLVMValueRef runtimeCall(LLVMBuilderRef b, LLVMModuleRef m, const char *name,
                                     LLVMTypeRef result, LLVMValueRef *args, size_t count) {
         LLVMTypeRef types[8];
@@ -205,18 +220,18 @@ pub fn<usize> getParam(usize builder, usize index) = interop<C> {
 };
 
 // Match allocateEntrySlot in Backend/src/backend/value_types.cpp.
-pub fn<usize> buildAlloca(usize builder, usize type, bool initialize ?: false) =
-    allocateSlot(builder, type, initialize);
+pub fn<usize> buildAlloca(usize builder, usize type, bool initialize ?: false, bool atEntry ?: true) =
+    allocateSlot(builder, type, initialize, atEntry);
 
-fn<usize> allocateSlot(usize builder, usize type, bool initialize) = interop<C> {
+fn<usize> allocateSlot(usize builder, usize type, bool initialize, bool atEntry) = interop<C> {
     LLVMBuilderRef b = (LLVMBuilderRef)builder;
     LLVMValueRef fn = currentFunction(b);
     if (!fn || LLVMGetTypeKind((LLVMTypeRef)type) == LLVMVoidTypeKind) return 0;
     LLVMBasicBlockRef site = LLVMGetInsertBlock(b);
     LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(fn);
     LLVMValueRef first = LLVMGetFirstInstruction(entry);
-    if (first) LLVMPositionBuilderBefore(b, first);
-    else LLVMPositionBuilderAtEnd(b, entry);
+    if (atEntry && first) LLVMPositionBuilderBefore(b, first);
+    else if (atEntry) LLVMPositionBuilderAtEnd(b, entry);
     LLVMValueRef slot = LLVMBuildAlloca(b, (LLVMTypeRef)type, "");
     if (initialize) LLVMBuildStore(b, LLVMConstNull((LLVMTypeRef)type), slot);
     LLVMPositionBuilderAtEnd(b, site);
@@ -639,19 +654,16 @@ pub fn<bool> writePointer(usize builder, usize type, usize address, usize value)
 pub fn<bool> buildArrayGuard(usize builder, usize test, bool length) =
     guard(builder, test, std::encodeUtf8(if (length) "cloth_rt_array_length_mismatch\0" else "cloth_rt_array_index_out_of_bounds\0"));
 
+pub fn<usize> declareHeapCallback(usize module, bool error) = interop<C> {
+    return module ? (uintptr_t)heapCallback((LLVMModuleRef)module, error) : 0;
+};
+
 pub fn<usize> errorMessage(usize builder, final unsigned int<8>[] bytes) = interop<C> {
     LLVMBuilderRef b = (LLVMBuilderRef)builder;
     LLVMValueRef fn = currentFunction(b);
     if (!fn || !bytes.size || bytes.data[bytes.size - 1]) return 0;
     LLVMModuleRef m = LLVMGetGlobalParent(fn);
-    if (!LLVMGetNamedFunction(m, "cloth_rt_error")) {
-        LLVMContextRef ctx = LLVMGetModuleContext(m);
-        LLVMTypeRef arg = LLVMPointerTypeInContext(ctx, 0);
-        LLVMTypeRef type = LLVMFunctionType(LLVMVoidTypeInContext(ctx), &arg, 1, false);
-        LLVMValueRef error = LLVMAddFunction(m, "cloth_rt_error", type);
-        unsigned kind = LLVMGetEnumAttributeKindForName("noreturn", 8);
-        LLVMAddAttributeAtIndex(error, LLVMAttributeFunctionIndex, LLVMCreateEnumAttribute(ctx, kind, 0));
-    }
+    if (!heapCallback(m, true)) return 0;
     return (uintptr_t)LLVMBuildGlobalStringPtr(b, (const char *)bytes.data, "");
 };
 

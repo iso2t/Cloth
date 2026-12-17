@@ -27,13 +27,16 @@ fn<SlotAddress> field(FunctionLowering f, NodeId index, NodeId target, ValueRef 
     return projectSlot(f, index, target, f.view(index, cell, true), true);
 }
 
-fn<Buffer> writableBuffer(FunctionLowering f, NodeId array, SlotAddress base, TypeRef type) {
+fn checkBuffer(FunctionLowering f, NodeId array) {
     // Match the owner checks at writable access and at descriptor load.
     if (!f.checkObjectAccess(array, true)) {
-        f.checkReceiverAccess(array);
-        f.checkReceiverAccess(array);
+        f.checkBorrowAccess(array);
+        f.checkBorrowAccess(array);
     }
-    return elements(f, f.view(array, f.module.load(base.operand)), type);
+}
+
+fn<Buffer> writableBuffer(FunctionLowering f, NodeId array, SlotAddress base, TypeRef type) {
+    return elements(f, f.view(array, f.module.loadBuffer(f.owner.slotType(f.context, array, f.declaredType(array)), base.operand)), type);
 }
 
 // A safe field keeps its parent's captured path. Its payload and
@@ -87,6 +90,16 @@ fn<SlotAddress> project(FunctionLowering f, SlotAddress base, Projection step) {
 
 pub fn<SlotAddress> refresh(FunctionLowering f, Destination dest) {
     if (dest.path::size == 0) return dest.place;
+    // Reading an inner buffer first validates its owner, then reloads
+    // the parent slot. Only form the addresses after checking the path.
+    usize i = dest.path::size;
+    while (i != 0) {
+        i--;
+        def step := dest.path[i];
+        if (step.row != null || f.unit.node(step.index).kind == NodeKind.SafeMemberExpression) continue;
+        def array := f.unit.child(step.index, 0);
+        if (f.typeOf(array).dynamicArray()) checkBuffer(f, array);
+    }
     SlotAddress current = dest.anchor;
     for (def step <- dest.path) current = project(f, current, step);
     return current;
@@ -122,6 +135,7 @@ pub fn<Destination> destination(FunctionLowering f, NodeId target, bool read, bo
     } else if (f.typeOf(array).dynamicArray()) {
         def raw := expression(f, index);
         if (!f.active()) return dest;
+        checkBuffer(f, array);
         def base := refresh(f, dest);
         def type := f.owner.slotType(f.context, id, f.declaredType(id));
         def data := writableBuffer(f, array, base, type);
@@ -132,7 +146,7 @@ pub fn<Destination> destination(FunctionLowering f, NodeId target, bool read, bo
         ValueRef base = f.view(array, dest.place.operand, true);
         step.offset = fixedOffset(f, index, f.typeOf(array).length() ?: 0);
         if (!f.active()) return dest;
-        f.checkReceiverAccess(array);
+        if (!f.checkObjectAccess(array, true)) f.checkBorrowAccess(array);
         if (dest.path::size != 0) base = f.view(array, refresh(f, dest).operand, true);
         cell = m.cell(f.storageType(array), base, step.offset);
     }

@@ -33,9 +33,13 @@ pub typedef<struct> Local {
     pub usize depth, pub string alias;
 }
 
+pub typedef<struct> HeapSource { pub NodeId destination, pub string root; }
+
 // A non-null proof and a successful class or interface test have the
 // same lifetime. Keep each test separate so a join retains common views.
-pub typedef<struct> ReadProof { pub string key, pub ResolvedType view; }
+pub typedef<struct> ReadProof { pub string key, pub ResolvedType view, pub bool shared; }
+
+pub typedef<struct> NumericArgument { pub TokenSpan site, pub usize method; }
 
 pub typedef<struct> Scope { pub usize start, pub usize size; }
 pub typedef<struct> LoopJumps { pub bool breaks, pub bool continues; }
@@ -43,9 +47,23 @@ pub typedef<struct> LoopJumps { pub bool breaks, pub bool continues; }
 pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub SourceUnit unit, pub SymbolTable table, pub usize body) {
     pub def<Local[]> locals = [];
     pub def<BorrowBinding[]> borrows = [];
+    pub def<HeapSource[]> heapSources = [];
+    pub def<HeapSource[]> heapRoots = [];
+    pub def<NodeId?> heapDestination = null;
+    pub def<NodeId[]> returnTails = [];
+
+    pub mt<bool> receivesCell(NodeId id) {
+        NodeId? target := heapDestination;
+        if (target != null && target.index == id.index) return true;
+        for (def tail <- returnTails) if (tail.index == id.index) return true;
+        return false;
+    }
+
     pub def<ReturnedBorrow[]> returnedBorrows = [];
     pub def<bool> inDefault = false;
     pub def<usize[]> constrained = [];
+    pub def<NumericArgument?> numericArgument = null;
+
     pub def<ResolvedType[]> results = [];
     pub def<TokenSpan?> deferredBinding = null;
     pub def<DeferredWrite[]> writes = [];
@@ -62,12 +80,21 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     def<bool> tracksObjects = false;
     pub def<bool> tracksStates = false;
 
+    // A literal that cannot inhabit the receiver's numeric type rules
+    // out the candidate before binding the argument as a Number.
+    pub mt rejectNumericArgument() {
+        NumericArgument? argument := numericArgument;
+        if (argument == null) return;
+        def method := table.get(argument.method);
+        table.fail(DiagnosticCode.NoMatchingCall, #"No overload of '{method.name}' accepts these arguments",
+                   argument.site, "", method.span);
+    }
+
     pub mt<Node> node(NodeId id) = unit.node(id);
     pub mt<NodeId> child(NodeId id, usize i) = unit.child(id, i);
     pub mt<Node> part(NodeId id, usize i) = unit.childNode(id, i);
     pub mt<bool> literalBool(NodeId id, bool expected) {
-        NodeId test = id;
-        while (node(test).kind == NodeKind.GroupExpression) test = child(test, 0);
+        NodeId test := unit.ungroup(id);
         return node(test).kind == NodeKind.BooleanLiteral && (node(test).value == "true") == expected;
     }
     // Resolve names in the declaration's scope, then apply this body's arguments.
@@ -131,6 +158,12 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         nextIdentity++;
     }
 
+    // A direct move changes the owner name, preserving the cell's facts.
+    pub mt<string> storageKey(NodeId name) {
+        for (def item <- heapRoots) if (item.destination.index == name.index) return item.root;
+        return name.index::str;
+    }
+
     // Presence belongs to a particular binding and access path. A dynamic
     // index or a call cannot be assumed to denote the same slot twice.
     pub mt<string> path(NodeId id, bool captured ?: false) {
@@ -155,7 +188,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         }
         if (n.kind == NodeKind.NameExpression || n.kind == NodeKind.BindingTarget) {
             usize slot := local(n.value);
-            if (slot != 0) return locals[slot - 1].declaration.index::str;
+            if (slot != 0) return storageKey(locals[slot - 1].declaration);
             return if (n.value == "self") "self" else "self." + n.value;
         }
         if (n.kind != NodeKind.MemberExpression && n.kind != NodeKind.IndexExpression) return "";
@@ -189,7 +222,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         NodeId receiver = child(call, 0);
         if (node(call).kind == NodeKind.SafeMemberCallExpression) {
             string key := path(receiver, true);
-            if (key != "") narrowed.append({key, plain("")});
+            if (key != "") narrowed.append({key, plain(""), sharedAddress(receiver, true)});
         }
         while (narrowed::size != 0) {
             if (present(receiver, true)) proofs.append(receiver);
@@ -221,6 +254,28 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         if (key != "") invalidate({key, "", true, first});
     }
 
+    // A moved cell can come back through a direct call. References formed
+    // before that call still denote the transferred storage.
+    pub mt forwardCell(NodeId source, NodeId destination) {
+        usize count := heapSources::size;
+        for (def i <- 0..count) {
+            if (heapSources[i].destination.index == source.index)
+                heapSources.append({destination, heapSources[i].root});
+        }
+    }
+
+    mt<bool> sharedCell(string a, string b) {
+        if (a == b) return true;
+        for (def left <- heapSources) {
+            if (left.destination.index::str != a) continue;
+            if (left.root == b) return true;
+            for (def right <- heapSources)
+                if (right.destination.index::str == b && right.root == left.root) return true;
+        }
+        for (def right <- heapSources) if (right.destination.index::str == b && right.root == a) return true;
+        return false;
+    }
+
     mt invalidate(DeferredWrite write, bool remains ?: false) {
         if (deferredBinding != null) writes.append(write);
         if (narrowed::size == 0) return;
@@ -234,16 +289,16 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             if (binding.alias == "") continue;
             string alias := binding.declaration.index::str;
             bool parent := binding.alias.startsWith(prefix) || binding.alias.startsWith(key + ".");
-            if (alias != key && binding.alias != key && !parent) continue;
+            if (alias != key && !sharedCell(binding.alias, key) && !parent) continue;
             for (def i <- 0..narrowed::size) {
-                if ((alias == key && narrowed[i].key == binding.alias) || (alias != key && narrowed[i].key == alias)) narrowed[i].key = "";
+                if ((alias == key && sharedCell(narrowed[i].key, binding.alias)) || (alias != key && narrowed[i].key == alias)) narrowed[i].key = "";
             }
         }
         for (def i <- 0..narrowed::size) {
             string entry := narrowed[i].key;
             // Leave invalidated entries in place so enclosing scope marks stay valid.
             if (!write.cells) {
-                if (((!remains || narrowed[i].view.symbol != 0) && (entry == key || entry == write.captured)) ||
+                if (((!remains || narrowed[i].view.symbol != 0) && (sharedCell(entry, key) || entry == write.captured)) ||
                     entry.startsWith(key + ".") || entry.startsWith(prefix)) narrowed[i].key = "";
                 continue;
             }
@@ -263,9 +318,9 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     // A field store captures its owner before the RHS runs. A call can
     // replace a shared field on the path back to that captured storage.
-    mt<bool> sharedAddress(NodeId id) {
-        if (node(id).kind == NodeKind.UnaryExpression && node(id).value == "*") return true;
-        NodeId root = if (node(id).kind == NodeKind.MemberExpression) child(id, 0) else id;
+    mt<bool> sharedAddress(NodeId id, bool includeField ?: false) {
+        if (node(id).kind == NodeKind.UnaryExpression && node(id).value == "*") return !includeField;
+        NodeId root = if (!includeField && node(id).kind == NodeKind.MemberExpression) child(id, 0) else id;
         while (node(root).kind == NodeKind.MemberExpression || node(root).kind == NodeKind.IndexExpression
                || node(root).kind == NodeKind.GroupExpression) {
             NodeId receiver := child(root, 0);
@@ -278,13 +333,14 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     // A mutation through a reference can invalidate a proof on the original
     // local, a second alias or a dereference. Keep unrelated guards intact.
-    pub mt borrowedWrite(ResolvedType type) {
+    pub mt borrowedWrite(ResolvedType type, bool parameterOnly ?: false) {
         sharedWrites++;
         if (narrowed::size == 0) return;
         for (def binding <- locals) {
             bool slot := program.needsSlot(body, binding.declaration);
             def t := binding.type;
-            if (slot && t.name == type.name) invalidate({path(binding.declaration), "", false, null});
+            if (((slot && !parameterOnly) || (binding.parameter && declaration().kind == SymbolKind.Function)) && t.name == type.name)
+                invalidate({binding.declaration.index::str, "", false, null});
             if (t.payload().pointer() && t.payload().pointed().name == type.name)
                 invalidate({binding.declaration.index::str + ".*", "", false, null});
         }
@@ -293,6 +349,13 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub mt assigned(NodeId id, ResolvedType target, ResolvedType actual, bool mayRedirect ?: false) {
         if (target.payload().pointer()) sharedWrites++;
         if (node(id).kind == NodeKind.UnaryExpression && node(id).value == "*") borrowedWrite(target);
+        if (node(id).kind == NodeKind.NameExpression && narrowed::size != 0) {
+            usize index := local(node(id).value);
+            if (index != 0 && locals[index - 1].parameter) {
+                for (def item <- borrows)
+                    if (item.alias && item.declaration == locals[index - 1].declaration.index) borrowedWrite(target, true);
+            }
+        }
         if (narrowed::size == 0 && !target.nullable() && deferredBinding == null) return;
         string key := path(id);
         bool remains := target.nullable() && !actual.nullable() && actual.name != "null" && !(mayRedirect && sharedAddress(id));
@@ -306,17 +369,17 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         }
         if (key == "") return;
         invalidate({key, captured, false, null}, remains);
-        if (remains && !present(id)) narrowed.append({key, plain("")});
+        if (remains && !present(id)) narrowed.append({key, plain(""), sharedAddress(id, true)});
     }
 
     mt remember(NodeId id) {
         string key := path(id);
-        if (key != "") narrowed.append({key, plain("")});
+        if (key != "") narrowed.append({key, plain(""), sharedAddress(id, true)});
     }
 
     mt rememberView(string key, ResolvedType view) {
         for (def fact <- narrowed) if (fact.key == key && fact.view == view) return;
-        narrowed.append({key, view});
+        narrowed.append({key, view, false});
         if (table.syntax(view.symbol).kind == NodeKind.InterfaceDeclaration)
             for (def parent <- program.parentsOf(view)) rememberView(key, parent);
     }
@@ -359,13 +422,12 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         if (n.kind == NodeKind.GroupExpression) narrow(child(id, 0), truth);
         if (n.kind == NodeKind.UnaryExpression && n.value == "!") narrow(child(id, 0), !truth);
         if (n.kind == NodeKind.TypeCheck) {
-            NodeId source = child(id, 0);
-            while (node(source).kind == NodeKind.GroupExpression) source = child(source, 0);
+            NodeId source := unit.ungroup(child(id, 0));
             usize slot := if (node(source).kind == NodeKind.NameExpression) local(node(source).value) else 0;
             usize target := program.expression(body, id).target;
             if (target != 0) {
                 def kind := table.get(target).kind;
-                if (slot != 0 && (kind == SymbolKind.State || kind == SymbolKind.StateAttachment))
+                if (slot != 0 && target != program.numberState && (kind == SymbolKind.State || kind == SymbolKind.StateAttachment))
                     changeState(self, slot, target, truth);
                 return;
             }
@@ -461,6 +523,9 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     // is still useful for diagnostics, but subsequent uses need checks.
     pub mt unknownEffect() {
         sharedWrites++;
+        // A call can replace a shared field through another reference,
+        // even when the root binding itself remains unchanged.
+        for (def i <- 0..narrowed::size) if (narrowed[i].shared) narrowed[i].key = "";
         if (!tracksObjects && !tracksStates) return;
         for (def i <- 0..locals::size) {
             if (locals[i].live) locals[i].live = false;

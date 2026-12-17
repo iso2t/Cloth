@@ -124,6 +124,9 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     if (n.kind == NodeKind.NameExpression || n.kind == NodeKind.ProviderExpression
         || n.kind == NodeKind.MemberExpression || n.kind == NodeKind.TypeReference) {
         usize target := f.owner.program.expression(f.context, id).target;
+        if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.Function
+            && f.typeOf(id).name == "function" && f.owner.program.local(f.context, id) == null)
+            return f.module.functionPointer(f.owner.declare(target));
         if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.Constant) {
             ConstantValue? value := f.owner.program.constant(target);
             if (value != null) return constant(f, id, value);
@@ -172,7 +175,11 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     if (n.kind == NodeKind.ArrayLiteral) return literal(f, id);
     if (n.kind == NodeKind.NullLiteral) return f.module.initial(f.llvmType(id));
     if (n.kind == NodeKind.ResultList) return resultList(f, id);
-    if (n.kind == NodeKind.NewExpression && n.value != "") return call(f, id);
+    if (n.kind == NodeKind.NewExpression) {
+        if (n.value != "") return call(f, id);
+        // A non-returning initializer never creates a cell.
+        if (!f.owner.program.expression(f.context, id).fallsThrough) return expression(f, f.unit.child(id, 0));
+    }
     if (n.kind == NodeKind.DeleteExpression) return deleteObject(f, id);
     if (n.kind == NodeKind.StateExpression) return f.view(id, f.statePayload);
     if (n.kind == NodeKind.TypeCheck || n.kind == NodeKind.StateTransition || n.kind == NodeKind.CastExpression) {
@@ -235,13 +242,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
         return typeTest(f, id);
     if (n.kind == NodeKind.TypeCheck && n.value == "is" && f.owner.program.isRange(f.typeOf(f.unit.child(id, 1))))
         return rangeComparison(f, id, ":");
-    if (n.kind == NodeKind.NameExpression) {
-        def type := f.typeOf(id);
-        if (type.name == "function" && type.symbol != 0 && f.owner.program.table.get(type.symbol).kind == SymbolKind.Function
-            && f.owner.program.local(f.context, id) == null)
-            return f.module.functionPointer(f.owner.declare(type.symbol));
-        return f.view(id, f.read(id));
-    }
+    if (n.kind == NodeKind.NameExpression) return f.view(id, f.read(id));
     if (n.kind == NodeKind.StructLiteral) return if (f.owner.program.isRange(f.typeOf(id))) rangeValue(f, id) else structLiteral(f, id);
     if (n.kind == NodeKind.MemberExpression) return f.view(id, if (f.classField(id)) readObjectField(f, id) else readField(f, id));
     if (n.kind == NodeKind.ProviderExpression && (n.value == "min" || n.value == "max") && f.typeOf(id).numeric()) {

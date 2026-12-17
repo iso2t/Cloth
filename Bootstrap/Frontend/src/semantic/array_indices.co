@@ -14,7 +14,7 @@ using semantic.constant_integers: compareIntegers, limit;
 using semantic.constant_values: ConstantValue;
 using semantic.constants: evaluateConstant;
 using semantic.symbol_table: SymbolKind;
-using semantic.types: ResolvedType, lookup, namedSymbol;
+using semantic.types: ResolvedType, lookup, lookupScope, namedSymbol;
 using std::strings;
 
 fn<TokenSpan> extentSpan(SourceUnit unit, NodeId site, string name, bool lastOnly ?: false) {
@@ -69,6 +69,21 @@ fn<usize> extentSymbol(CheckedProgram program, usize context, string name, NodeI
     }
     usize id := namedSymbol(table, context, name, SymbolKind.Constant);
     if (id == 0) {
+        if (name.contains("::") && !name.contains(".")) {
+            string[] path = name.split("::");
+            string key := path[path::size - 1];
+            path.removeAt(path::size - 1);
+            def unit := table.unit(context);
+            usize owner := lookupScope(table, context, path);
+            if (owner == 0) {
+                def node := unit.node(site);
+                for (def i <- node.firstToken..node.pastToken) {
+                    if (unit.token(i).span.start.offset == where.start.offset)
+                        table.fail(DiagnosticCode.UnknownName, #"Unknown namespace or module in '{name}'", unit.token(i).span);
+                }
+            } else table.scopeMembers(owner, key, extentSpan(unit, site, name, true), table.get(owner).file == table.get(context).file);
+            if (table.failed) return 0;
+        }
         table.fail(DiagnosticCode.InvalidArray, #"Array extent '{name}' must name an integer constant", where);
         return 0;
     }

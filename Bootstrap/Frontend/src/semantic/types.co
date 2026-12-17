@@ -193,6 +193,19 @@ pub fn<usize[]> lookup(SymbolTable table, usize scope, string name) {
 
 pub fn<usize> typeSymbol(SymbolTable table, usize scope, string name) = namedSymbol(table, scope, name, SymbolKind.Type);
 
+// Only the root of a qualified path participates in lexical lookup.
+// A nearer declaration shadows an enclosing namespace of the same name.
+pub fn<usize> lookupScope(SymbolTable table, usize context, final string[] path) {
+    usize scope = 0;
+    for (def i <- 0..path::size) {
+        usize[] group := if (i == 0) lookup(table, context, path[i])
+                         else table.find(scope, path[i], table.get(scope).file != table.get(context).file);
+        if (group::size == 0 || !table.isScope(group[0])) return 0;
+        scope = group[0];
+    }
+    return scope;
+}
+
 pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKind kind) {
     if (kind == SymbolKind.Type && name == "self") {
         usize type := table.enclosing(scope, SymbolKind.Type);
@@ -204,19 +217,27 @@ pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKin
             return typeSymbol(table, host, baseName(table.unit(host).node(owner).value));
         return 0;
     }
-    string[] path := name.replace("::", ".").split(".");
+    string[] parts = name.split("::");
+    string[] path := parts[parts::size - 1].split(".");
     usize owner = scope;
+    bool qualified := parts::size > 1;
+    if (qualified) {
+        parts.removeAt(parts::size - 1);
+        owner = lookupScope(table, scope, parts);
+        if (owner == 0) return 0;
+    }
     for (def i <- 0..path::size) {
         usize target = 0;
         while (owner != 0 && target == 0) {
-            for (def id <- table.find(owner, path[i])) {
+            bool imported := qualified && i == 0 && table.get(owner).file != table.get(scope).file;
+            for (def id <- table.find(owner, path[i], imported)) {
                 Symbol s := table.get(id);
-                bool prefix := s.kind == SymbolKind.Type || s.kind == SymbolKind.Namespace || s.kind == SymbolKind.File;
+                bool prefix := s.kind == SymbolKind.Type || s.kind == SymbolKind.State;
                 if (if (i + 1 < path::size) prefix else s.kind == kind) {
-                    if (s.kind == SymbolKind.File || s.file == table.get(scope).file || s.visible) target = id;
+                    if (s.file == table.get(scope).file || s.visible) target = id;
                 }
             }
-            if (i != 0) break;
+            if (qualified || i != 0) break;
             owner = table.get(owner).owner;
         }
         if (target == 0) return 0;
@@ -271,8 +292,25 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
     }
     if (base != "self" && genericName(table, scope, base)) return plain(name);
     ResolvedType result := typeNamed(table, scope, name);
+    string shortName = base;
+    if (base.contains("::")) {
+        string[] parts = base.split("::");
+        shortName = parts[parts::size - 1];
+        if (result.symbol == 0) {
+            parts.removeAt(parts::size - 1);
+            usize owner := lookupScope(table, scope, parts);
+            usize first := n.firstToken + (if (u.token(n.firstToken).lexeme == "const") 1 else 0);
+            usize last := first + 2 * parts::size;
+            if (owner == 0) {
+                def span = u.token(first).span;
+                span.end = u.token(last - 2).span.end;
+                table.fail(DiagnosticCode.UnknownName, #"Unknown namespace or module in '{name}'", span);
+            } else table.scopeMembers(owner, u.token(last).lexeme, u.token(last).span, table.get(owner).file == table.get(scope).file);
+            if (table.failed) return result;
+        }
+    }
     if (result.symbol == 0 && base != "Object") {
-        table.fail(DiagnosticCode.UnsupportedType, #"Unknown type '{base}'", n.span);
+        table.fail(DiagnosticCode.UnsupportedType, #"Unknown type '{shortName}'", n.span);
         return result;
     }
     usize count = 0;
@@ -283,23 +321,25 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
             count++;
         }
     }
-    if (result.symbol != 0 && base != "self") {
-        Symbol s := table.get(result.symbol);
-        SourceUnit source := table.unit(result.symbol);
-        usize required = 0;
-        usize total = 0;
-        for (def i <- 0..source.node(s.declaration).childCount) {
-            NodeId item := source.child(s.declaration, i);
-            if (source.node(item).kind != NodeKind.TypeParameter) continue;
-            total++;
-            if (source.first(item, NodeKind.DefaultType) == null) required++;
-        }
-        if (count > total || count < required) {
-            if (count == 0) table.fail(DiagnosticCode.RawGenericType, #"Expected type arguments for '{base}'", n.span);
-            else table.fail(DiagnosticCode.GenericArity, #"Unexpected type arguments for '{base}'", n.span);
-        }
-    }
+    if (result.symbol != 0 && base != "self") checkTypeArguments(table, result.symbol, count, shortName, n);
     return result;
+}
+
+pub fn checkTypeArguments(SymbolTable table, usize target, usize count, string name, Node use) {
+    Symbol s := table.get(target);
+    SourceUnit source := table.unit(target);
+    usize required = 0;
+    usize total = 0;
+    for (def i <- 0..source.node(s.declaration).childCount) {
+        NodeId item := source.child(s.declaration, i);
+        if (source.node(item).kind != NodeKind.TypeParameter) continue;
+        total++;
+        if (source.first(item, NodeKind.DefaultType) == null) required++;
+    }
+    if (count > total || count < required) {
+        if (count == 0) table.fail(DiagnosticCode.RawGenericType, #"Expected type arguments for '{name}'", use.span, "", s.span);
+        else table.fail(DiagnosticCode.GenericArity, #"Unexpected type arguments for '{name}'", use.span);
+    }
 }
 
 pub fn<bool> sameType(ResolvedType a, ResolvedType b) =

@@ -50,6 +50,8 @@ def main():
         "integer-decimal", "struct-default-equality",
         "array-slot-presence", "rectangular-empty-equality", "growable-struct-receivers",
         "type-metadata-constants", "enum-constants", "float-literal-precision",
+        "number-type-tests", "number-class-equality", "stdlib-memory",
+        "fixed-array-owner-checks", "queue-iteration", "deque-iteration",
     )
 
     def fixture_source(name):
@@ -59,6 +61,7 @@ def main():
     object_fixtures = (
         *driver_fixtures, "bootstrap-operators", "logical-context",
         "string-size", "string-size-values", "binding-constraint-scopes",
+        "binding-constraint-state", "boxed-number", "stdlib-namespace",
         "primitive-integers", "primitive-floats", "loop-jumps", "stored-integer-range-loop",
         "primitive-integer", "numeric-methods", "integer-range-loop-values", "stdlib-range",
         "enum-comparisons", "enum-payload-narrowing", "nullable-enum-values", "value-type-tests",
@@ -77,6 +80,7 @@ def main():
         "managed-array-cells", "mixed-array-fields", "bootstrap-strings", "bootstrap-generics", "bootstrap-results",
         "nullable-growable-array-fields", "bootstrap-classes", "class-array-copy",
         "class-constructor-arguments", "method-dispatch", "active-states", "bootstrap-states",
+        "class-lifetime", "stdlib-collections", "stdlib-io", "stdlib-file-write",
     )
     for name in (
         *object_fixtures, "conditional-values", "while-loops", "do-while-loops", "integer-range-loop",
@@ -90,6 +94,137 @@ def main():
     ):
         obj = name if name in object_fixtures else None
         compare(fixture_source(name), obj=obj)
+
+    # Validate the owner before reloading a nested cell. A call can
+    # invalidate both the owner and a proof about its nullable field.
+    receiver = """
+        typedef<struct> Row { pub int n, pub int[] cells; }
+        typedef<class> Bag(pub def<Row[]> rows, pub def<Row?> cached) {
+            pub Bag(Row row) : ([row], row) { cached = row; }
+            pub mt<int> read(int index) = rows[index].n;
+            pub mt update() {
+                rows[0].n += 1;
+                rows[0].cells[0] = rows[0].n;
+            }
+        }
+        fn clear(Bag bag) { bag.cached = null; }
+        fn<int> erase(Bag bag) { bag::delete; return 0; }
+        fn<int> value(Row? item) = if (item != null) item.n else 0;
+        pub fn<int> main(string[] args) {
+            Row item = {40, [0]};
+            Bag bag = Bag::new(item);
+            bag.cached = item;
+            clear(bag);
+            if (value(bag.cached) != 0) return 2;
+            if (args::size != 0) {
+                if (args[0] == "argument") return bag.read(erase(bag));
+                bag.rows[0].n = erase(bag);
+                return 3;
+            }
+            bag.update();
+            bag.rows[0].n++;
+            int total = 0;
+            Row? view = item;
+            while (view != null && view.n == 40) {
+                if (total != 0) return 4;
+                total = bag.rows[0].cells[0] + 1;
+                view = bag.cached;
+            }
+            return if (bag.read(0) == total) total else 5;
+        }
+    """
+    compare(receiver, obj="receiver")
+
+    # The module directory index iterates immutable arrays after a null
+    # check. Testing whether to copy the buffer must not emit an address.
+    guarded_loop = """
+        fn<int[]?> values(bool present) {
+            if (present) return [19, 23];
+            return null;
+        }
+        fn<int> total(bool present) {
+            int[]? items := values(present);
+            if (items == null) return 0;
+            int sum = 0;
+            for (def n <- items) sum += n;
+            return sum;
+        }
+        pub fn<int> main() = total(false) + total(true);
+    """
+    compare(guarded_loop, obj="guarded-loop")
+
+    # Mix pending transfers with ordinary arguments. An interrupted call
+    # leaves its cells with the caller. A completed call forwards the
+    # original array and its borrows, even through a conditional return.
+    compare("""
+        using std::memory;
+        using namespace std;
+        fn<int[]> choose(bool keep, int[] a) = if (keep) move(a) else new([0]);
+        fn<int> add(int first, int second ?: first) = first + second;
+        fn<int> stop(bool early) = add(new(1), if (early) { return 21; } else 0);
+        pub fn<int> main() {
+            int[] data = (new([1]));
+            int& first = data[0];
+            int[] result = choose(true, move((data)));
+            result[0] += 20;
+            int copy := first;
+            free(result);
+            if (stop(true) != copy) return 1;
+            return add(new(copy));
+        }
+    """, obj="heap-transfer")
+    compare("""
+        using std::memory;
+        fn<int> supply() {
+            int x { .constraint = 0..=42 } = new(41);
+            int y = std::move(x);
+            y = 42;
+            return std::move(y);
+        }
+        pub fn<int> main() = supply();
+    """, obj="heap-entry")
+
+    # Equal values can have different bounds. Grouping preserves a
+    # binding, while an arithmetic expression or a plain copy drops it.
+    compare("""
+        using std::numeric;
+        fn<bool> bounded(Number v) = v is std::Constrained;
+        fn<Number?> pick(bool flag) {
+            int x { .constraint = 0..4 } := 2;
+            int y { .constraint = 1..8 } := 2;
+            int copy := x;
+            if (bounded(copy) || bounded(x + 0) || !(x)::Constrained::accepts(0)) return null;
+            return if (flag) (x) else y;
+        }
+        pub fn<int> main() {
+            Number? a = pick(true);
+            Number? b = pick(false);
+            if (a == null || b == null) return 1;
+            if (a != b || !a::accepts(0) || b::accepts(0)) return 2;
+            return if (!a::accepts(7) && b::accepts(7)) 42 else 3;
+        }
+    """, obj="boxed-bounds")
+    compare("""
+        using std::numeric;
+        typedef<interface> Readable { pub mt<int> read(); }
+        typedef<class> Reading : Number, Readable {
+            pub Reading(int tag) : () {}
+            pub default state<void> Idle;
+            pub state Constrained;
+            pub mt<int> read() = 42;
+        }
+        fn<int> read(Number? x) {
+            if (!(x is Readable)) return 1;
+            return x.read();
+        }
+        pub fn<int> main() {
+            Reading item := Reading::new(1);
+            item -> Constrained({0, 4, false});
+            int value := if (item is std::Constrained) read(item) else 2;
+            item::delete;
+            return value;
+        }
+    """, obj="number-interface")
 
     # Only the first payload supplies SIZE. Checking the entire case on
     # demand would incorrectly make First.copy a dependency of SIZE.
@@ -350,6 +485,8 @@ def main():
             compare("fn<isize> main() = 42;", arch, options)
             compare("fn<isize> main() = f(84, 1); fn<isize> f(isize x, int n) = x >> n;", arch, options)
             if arch != triple:
+                compare(receiver, arch, options, obj=f"receiver-{width}")
+                compare(guarded_loop, arch, options, obj=f"guarded-loop-{width}")
                 for name in object_fixtures:
                     compare(fixture_source(name), arch, options, obj=f"{name}-{width}")
 

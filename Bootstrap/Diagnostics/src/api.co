@@ -170,6 +170,7 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         InvalidCBinding("C3145"),
         InvalidStorageReference("C3146"),
         PointerLifetime("C3147"),
+        InvalidHeapOwnership("C3148"),
         ShiftCountOutOfRange("C3149"),
         InvalidConstant("C3150"),
         ConstantCycle("C3151"),
@@ -192,28 +193,33 @@ fn<bool> render(final unsigned int<8>[] code, final unsigned int<8>[] message,
                 final unsigned int<8>[] path, final unsigned int<8>[] text,
                 usize start, usize end, final unsigned int<8>[] help,
                 usize otherStart, usize otherEnd, final unsigned int<8>[] related,
-                final unsigned int<8>[] primary) = interop<C> {
-    const CdeSource source = {
-        .name = mu_lslice((const char *)path.data, path.size),
-        .text = mu_lslice((const char *)text.data, text.size)
+                final unsigned int<8>[] primary, final unsigned int<8>[] otherPath,
+                final unsigned int<8>[] otherText, usize thirdStart, usize thirdEnd,
+                final unsigned int<8>[] third) = interop<C> {
+    const CdeSource sources[] = {
+        { .name = mu_lslice((const char *)path.data, path.size),
+          .text = mu_lslice((const char *)text.data, text.size) },
+        { .name = mu_lslice((const char *)otherPath.data, otherPath.size),
+          .text = mu_lslice((const char *)otherText.data, otherText.size) }
     };
     const CdeLabel labels[] = {
         { .start = start, .end = end, .text = mu_lslice((const char *)primary.data, primary.size) },
-        { .start = otherStart, .end = otherEnd, .text = mu_lslice((const char *)related.data, related.size) }
+        { .source = otherPath.size ? 1 : 0, .start = otherStart, .end = otherEnd,
+          .text = mu_lslice((const char *)related.data, related.size) },
+        { .start = thirdStart, .end = thirdEnd, .text = mu_lslice((const char *)third.data, third.size) }
     };
     const CdeReport report = {
         .level = MU_ERROR, .levelName = mu_literal("Error"),
         .code = mu_lslice((const char *)code.data, code.size),
         .message = mu_lslice((const char *)message.data, message.size),
         .help = mu_lslice((const char *)help.data, help.size),
-        .sources = &source, .sourceCount = 1, .labels = labels, .labelCount = related.size ? 2 : 1
+        .sources = sources, .sourceCount = otherPath.size ? 2 : 1, .labels = labels, .labelCount = third.size ? 3 : related.size ? 2 : 1
     };
     return cdeRenderReport(&report, true, writeReport, stderr);
 };
 
-pub fn report(string code, string message, string path, final unsigned int<8>[] source,
-              usize start, usize end, string help ?: "",
-              usize otherStart ?: 0, usize otherEnd ?: 0, string label ?: "", string primary ?: "here") {
+fn<unsigned int<8>[], usize, usize, usize, usize> displaySource(final unsigned int<8>[] source, usize start, usize end,
+                                                               usize otherStart, usize otherEnd) {
     // Normalize the display copy only. Both bytes of CRLF map to one display newline.
     unsigned int<8>[] text = [];
     text.reserve(source::size);
@@ -230,7 +236,23 @@ pub fn report(string code, string message, string path, final unsigned int<8>[] 
         } else if (source[i] == 13) text.append(10);
         else text.append(source[i]);
     }
+    return text, first, last, otherFirst, otherLast;
+}
+
+pub fn report(string code, string message, string path, final unsigned int<8>[] source,
+              usize start, usize end, string help ?: "",
+              usize otherStart ?: 0, usize otherEnd ?: 0, string label ?: "", string primary ?: "here",
+              string otherPath ?: "", final unsigned int<8>[] otherSource ?: [],
+              usize thirdStart ?: 0, usize thirdEnd ?: 0, string third ?: "") {
+    def text, first, last, otherFirst, otherLast = displaySource(source, start, end, otherStart, otherEnd);
+    unsigned int<8>[] otherText = [];
+    if (otherPath != "") {
+        // A declaration in an imported module has its own byte offsets.
+        otherText, otherFirst, otherLast, _, _ = displaySource(otherSource, otherStart, otherEnd, 0, 0);
+    }
+    if (third != "") _, thirdStart, thirdEnd, _, _ = displaySource(source, thirdStart, thirdEnd, 0, 0);
     if (!render(std::encodeUtf8(code), std::encodeUtf8(message), std::encodeUtf8(path), text, first, last,
-                std::encodeUtf8(help), otherFirst, otherLast, std::encodeUtf8(label), std::encodeUtf8(primary)))
+                std::encodeUtf8(help), otherFirst, otherLast, std::encodeUtf8(label), std::encodeUtf8(primary),
+                std::encodeUtf8(otherPath), otherText, thirdStart, thirdEnd, std::encodeUtf8(third)))
         error(code, message);
 }

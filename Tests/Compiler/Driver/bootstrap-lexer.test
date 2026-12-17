@@ -27,6 +27,20 @@
 # RUN: %python "%S/Inputs/bootstrap_driver.py" %cloth "%t.exe" %stdlib
 # RUN: %python "%S/Inputs/bootstrap_borrows.py" %cloth "%t.exe" %stdlib %cc %runtime
 # RUN: %python "%S/Inputs/bootstrap_modules.py" %cloth "%t.exe" "%t.modules" %stdlib
+# RUN: %cc "%t.modules/namespace-api.boot.o" "%t.modules/namespace-client.native.o" %runtime -lm -o "%t.namespace-provider.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 36 "%t.namespace-provider.exe"
+# RUN: %cc "%t.modules/namespace-api.native.o" "%t.modules/namespace-client.boot.o" %runtime -lm -o "%t.namespace-client.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 36 "%t.namespace-client.exe"
+# RUN: %cc "%t.modules/qualified-imports.boot.o" %runtime -lm -o "%t.qualified-imports.exe"
+# RUN: %expect_exit --stdout-line 3 --empty-stderr 0 "%t.qualified-imports.exe"
+# RUN: %cc "%t.modules/merged.boot.o" %runtime -lm -o "%t.merged.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.merged.exe"
+# RUN: %cc "%t.modules/HeapApi.boot.o" "%t.modules/heap-borrows.native.o" %runtime -lm -o "%t.heap-provider.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.heap-provider.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: binding constraint violated" 1 "%t.heap-provider.exe" result-bounds
+# RUN: %cc "%t.modules/HeapApi.native.o" "%t.modules/heap-borrows.boot.o" %runtime -lm -o "%t.heap-client.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.heap-client.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a released heap allocation" 1 "%t.heap-client.exe" released-result
 # RUN: %cc "%t.modules/Build.boot.o" "%t.modules/Build-client.native.o" %runtime -o "%t.const-provider.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.const-provider.exe"
 # RUN: %cc "%t.modules/Bounds.native.o" "%t.modules/Bounds-client.boot.o" %runtime -o "%t.const-client.exe"
@@ -50,6 +64,15 @@
 # RUN: %python -c "from pathlib import Path; assert Path(r'%t.writé.data').read_bytes() == bytes.fromhex('4100ff')"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 %python -B "%S/Inputs/file_write_failure.py" "%t.write.exe"
 # RUN: %python "%S/Inputs/bootstrap_lowering.py" %cloth "%t.exe" "%t.lower" %stdlib
+# RUN: %cc "%t.lower/guarded-loop.o" %runtime -lm -o "%t.guarded-loop.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.guarded-loop.exe"
+# RUN: %cc "%t.lower/receiver.o" %runtime -lm -o "%t.receiver.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.receiver.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.receiver.exe" argument
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.receiver.exe" field
+# RUN: %cc "%t.lower/fixed-array-owner-checks.o" %runtime -lm -o "%t.owner.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.owner.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.owner.exe" delete
 # RUN: %cc "%t.lower/numeric-methods.o" %runtime -lm -o "%t.numeric.exe"
 # RUN: %expect_exit --stdout-line "-1.5 -2.5 -3.5" --stdout-line "[1.5, 0]" --empty-stderr 0 "%t.numeric.exe"
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid clamp bounds" 1 "%t.numeric.exe" low
@@ -61,9 +84,26 @@
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.std-range.exe"
 # RUN: %cc "%t.lower/stack-iteration.o" %runtime -lm -o "%t.stack.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.stack.exe"
-# RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/number-class-equality.co" --emit-object "%t.number-class.o"
-# RUN: %cc "%t.number-class.o" %runtime -lm -o "%t.number-class.exe"
+# RUN: %cc "%t.lower/number-class-equality.o" %runtime -lm -o "%t.number-class.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.number-class.exe"
+# RUN: %cc "%t.lower/boxed-number.o" %runtime -lm -o "%t.boxed.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.boxed.exe"
+# RUN: %cc "%t.lower/stdlib-memory.o" %runtime -lm -o "%t.memory.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.memory.exe"
+# RUN: %cc "%t.lower/heap-transfer.o" %runtime -lm -o "%t.transfer.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.transfer.exe"
+# RUN: %cc "%t.lower/heap-entry.o" %runtime -lm -o "%t.heap-entry.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.heap-entry.exe"
+# RUN: %cc "%t.lower/number-type-tests.o" %runtime -lm -o "%t.number-types.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.number-types.exe"
+# RUN: %cc "%t.lower/number-interface.o" %runtime -lm -o "%t.number-interface.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.number-interface.exe"
+# RUN: %cc "%t.lower/boxed-bounds.o" %runtime -lm -o "%t.bounds.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.bounds.exe"
+# RUN: %cc "%t.lower/binding-constraint-state.o" %runtime -lm -o "%t.bounds-state.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.bounds-state.exe" valid
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is unavailable in the active state" 1 "%t.bounds-state.exe" inactive
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is ambiguous across active states" 1 "%t.bounds-state.exe" ambiguous
 # RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/stdlib-map.co" --emit-object "%t.map.o"
 # RUN: %cc "%t.map.o" %runtime -lm -o "%t.map.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.map.exe"

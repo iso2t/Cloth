@@ -8,6 +8,7 @@ using lowering.aggregate_storage: allocateLocal, fieldData;
 using lowering.array_access: checkedIndex, elements, fixedOffset;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering, ObjectAccess;
+using lowering.storage_borrows: BorrowedSlot;
 using lowering.struct_value: fieldRoot, project;
 using value_types: ValueRef;
 
@@ -110,6 +111,10 @@ pub fn<StructPlace?> structPlace(FunctionLowering f, NodeId id) {
     if (!f.mutableLocal(root)) return null;
     def slot := f.view(id, f.address(id), true);
     if (f.receiverRoot(root)) return {slot, f.handle, f.permission};
+    if (f.unit.node(root).kind == NodeKind.NameExpression && !f.classField(root)) {
+        BorrowedSlot? cell := f.heapBorrow(root);
+        if (cell != null) return {slot, cell.owner, cell.permission};
+    }
     ObjectAccess? access := f.fieldAccess(root);
     if (access != null) return {slot, access.handle, f.module.constant(f.module.integer(8), if (access.direct) 1 else 0)};
     return {slot, {0, 0}, {0, 0}};

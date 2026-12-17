@@ -47,6 +47,31 @@ def main():
         return path
 
     callback = source("callback", "using Arithmetic : seed; fn<int> main() { def f = seed; return f(42); }")
+    geometry = fixtures / "namespace-blocks"
+    # Opening the parent keeps the complete child and the extra selection.
+    # A private overload is invisible when taking a callback.
+    source("Core", """
+        namespace outer::math {
+            pub fn<int> inc(int n, int step ?: 1) = n + step;
+            pub fn<int> inc(bool n) = 0;
+            pub fn<int> twice(int n) = 2 * n;
+            fn<int> twice(bool n) = 0;
+            pub typedef<class> Cell(pub int n);
+        }
+    """)
+    source("Extra", "namespace outer::math { pub const int BASE = 20; }")
+    merged = source("merged", """
+        using Extra::outer::math: BASE;
+        using Core::outer;
+        using namespace outer;
+        using Core;
+        pub fn<int> main() {
+            def apply := math::twice;
+            def cell := Core::outer::math::Cell::new(outer::math::BASE);
+            if (!(cell is math::Cell)) return 1;
+            return apply(math::inc(cell.n));
+        }
+    """)
     provider = source("provider", """
         pub fn<int> increment(int value) { value++; return value; }
         pub fn<usize> add(usize x, usize y ?: x) = x + y;
@@ -74,6 +99,11 @@ def main():
             if target.returncode or target.stdout.decode().strip() == host:
                 continue
         compare("values", values, library="Values", bits=bits)
+        compare("namespace-blocks", geometry / "main.co", bits=bits)
+        compare("namespace-api", geometry / "Geometry.co", library="Geometry", bits=bits)
+        compare("namespace-client", geometry / "main.co", "--extern", f"Geometry={geometry / 'Geometry.co'}", bits=bits)
+        compare("qualified-imports", fixtures / "qualified-imports/main.co", bits=bits)
+        compare("merged", merged, bits=bits)
         for module, client in (("Build", "main"), ("Bounds", "ranges")):
             api = constants / f"{module}.co"
             path = constants / f"{client}.co"
@@ -81,6 +111,12 @@ def main():
             compare(f"{module}-direct", path, bits=bits)
             compare(f"{module}-client", path, "--extern", f"{module}={api}",
                     "--record-extern-interfaces", bits=bits)
+        # Both compilers must publish and consume the same _take and
+        # _cell contracts, including ordinary and heap default helpers.
+        heap_api = fixtures / "heap-ownership-api.co"
+        compare("HeapApi", heap_api, library="HeapApi", bits=bits)
+        compare("heap-borrows", fixtures / "heap-ownership-borrows.co",
+                "--extern", f"HeapApi={heap_api}", "--record-extern-interfaces", bits=bits)
         compare("counter", provider, library="Counter", bits=bits)
         compare("widths", c / "integerBodies.co", library="Widths", bits=bits)
         for name, api, client in (("Arithmetic", "api", "main"), ("Geometry", "geometry", "geometry-main")):

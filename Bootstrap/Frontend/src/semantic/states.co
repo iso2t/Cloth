@@ -24,12 +24,24 @@ pub fn<usize> stateFor(Body b, usize owner, string name) {
     return 0;
 }
 
-pub fn<usize> stateTarget(Body b, ResolvedType host, string name) {
+pub fn<usize> stateTarget(Body b, ResolvedType host, string name, usize definition ?: 0) {
     usize target := b.program.numberState;
-    if (target != 0 && (b.program.isNumber(host) || numeric(b, host))
-        && (name == "Constrained" || name.endsWith("::Constrained"))
-        && namedSymbol(b.table, b.context, name, SymbolKind.State) == target) return target;
-    return stateFor(b, host.symbol, name);
+    if (target != 0 && name == b.table.get(target).name && (b.program.isNumber(host) || numeric(b, host))
+        && (if (definition != 0) definition else namedSymbol(b.table, b.context, name, SymbolKind.State)) == target) return target;
+    usize selection := stateFor(b, host.symbol, name);
+    if (selection != 0 && definition != 0 && stateDefinition(b.table, selection) != definition) return 0;
+    return selection;
+}
+
+// A qualified state test picks a definition in the named scope, then
+// looks up that particular attachment on the receiver.
+pub fn<usize> qualifiedState(Body b, NodeId receiver, NodeId use, ResolvedType host, usize definition) {
+    def n := b.node(use);
+    usize selection := stateTarget(b, host, n.value, definition);
+    if (selection == 0) b.table.fail(DiagnosticCode.InvalidStateTarget,
+        #"{host.name} does not support state '{n.value}'", b.unit.nameSpan(use));
+    else checkStateAccess(b, use, receiver, selection);
+    return selection;
 }
 
 pub fn<ResolvedType> stateHost(Body b, NodeId receiver, ResolvedType type) {

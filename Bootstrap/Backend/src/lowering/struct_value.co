@@ -99,6 +99,7 @@ pub fn<ValueRef> readField(FunctionLowering f, NodeId id) {
     if (!f.active()) return {0, 0};
     if (slot == null) return project(f, root, id, expression(f, root), false);
     if (f.receiverRoot(root) && f.unit.node(root).value != "self") f.checkReceiverAccess(root);
+    f.checkCell(root);
     def field := project(f, root, id, slot, true);
     if (!f.active()) return {0, 0};
     if (!f.classField(root)) f.checkReceiverAccess(root);

@@ -38,14 +38,14 @@ pub fn<bool> directSelf(FunctionLowering f, NodeId id) {
 pub fn<ValueRef> fieldSlot(FunctionLowering f, NodeId id, ValueRef? supplied ?: null) {
     usize field := f.owner.program.expression(f.context, id).target;
     if (f.unit.node(id).kind == NodeKind.NameExpression) {
-        f.captureObject(id, f.objectSelf, true, f.liveSelf);
+        f.captureObject(id, f.objectSelf, true, f.destroying);
         return objectField(f, id, field, f.objectSelf, true);
     }
     NodeId source := f.unit.child(id, 0);
     def handle := if (supplied != null) supplied else expression(f, source);
     if (!f.active()) return {0, 0};
     bool direct := directSelf(f, source);
-    f.captureObject(id, handle, direct, if (direct) f.liveSelf else f.owner.program.liveObject(f.context, source));
+    f.captureObject(id, handle, direct, if (direct) f.destroying else f.owner.program.liveObject(f.context, source));
     return objectField(f, id, field, handle, direct);
 }
 

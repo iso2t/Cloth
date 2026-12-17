@@ -149,7 +149,8 @@ pub fn<string> exportName(ProgramLowering owner, usize id, bool heap) {
     }
     name += component(symbol.name);
     def info := program.signature(id);
-    for (def p <- info.parameters) {
+    for (def i <- 0..info.parameters::size) {
+        def p := info.parameters[i];
         if (p.immutable && p.boundType().name == "unsigned int<8>[]") name += "_bytes";
         else {
             def type := p.boundType();
@@ -158,8 +159,10 @@ pub fn<string> exportName(ProgramLowering owner, usize id, bool heap) {
             name += part;
             if (type.reference() && p.immutable) name += "_ro";
         }
+        if (program.heap.required(id, i)) name += "_take";
     }
     name += "_r";
+    if (program.heap.returnsCell(id)) name += "_cell";
     for (def result <- info.results) {
         if (result.borrowed()) {
             string part := borrow(result);
@@ -260,7 +263,7 @@ pub fn<string> interfaces(ProgramLowering owner, string target) {
         if (name == "") continue;
         string[] entries = [];
         for (def id <- exports(program, file)) {
-            string entry = exportName(owner, id, false);
+            string entry = exportName(owner, id, owner.program.heap.required(id));
             if (entry == "") entry = "unsupported";
             for (def p <- program.signature(id).parameters) {
                 entry += component(p.name);

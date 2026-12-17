@@ -12,6 +12,7 @@ using lowering.string_value: joinText;
 using lowering.constants: constant;
 using lowering.control_flow: conditional, loop, loopJump;
 using lowering.expressions: expression;
+using lowering.heap_cells: lowerCell;
 using lowering.function: FunctionLowering;
 using lowering.index_operators: indexed, updateOperator;
 using lowering.struct_receiver: memberReceiver, pack;
@@ -22,7 +23,6 @@ using lowering.scalars: operation, unitValue;
 using value_types: ValueRef;
 
 fn store(FunctionLowering f, NodeId target, ResolvedType type, SlotAddress place, ValueRef value) {
-    f.checkReceiverAccess(target);
     f.checkStore(target, type, place.operand, value);
     if (type.payload().dynamicArray()) {
         assignArray(f, target, place.operand, type, value);
@@ -60,7 +60,11 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
         def value := f.convertValue(resultSource(f, source, index), values[index], types[index], type);
         if (!f.active()) return;
         if (bind) f.bind(target, type, value, n.value == ":=");
-        else store(f, target, type, f.place(target), value);
+        else {
+            def place := f.place(target);
+            f.checkReceiverAccess(target);
+            store(f, target, type, place, value);
+        }
     }
 }
 
@@ -68,6 +72,15 @@ fn assign(FunctionLowering f, NodeId id) {
     def n := f.unit.node(id);
     bool bind := n.kind == NodeKind.BindingDeclaration;
     bool update := n.kind == NodeKind.Update;
+    if (bind && f.owner.program.heap.supplies(f.context, f.unit.ungroup(f.unit.child(id, n.childCount - 1)))) {
+        def name := f.unit.child(id, 0);
+        def site := f.unit.ungroup(f.unit.child(id, n.childCount - 1));
+        LocalReference? local := f.owner.program.local(f.context, name);
+        if (local == null) { f.fail(site, "Expected a heap binding"); return; }
+        def cell := lowerCell(f, site, local.type, name);
+        if (f.active()) f.bindCell(name, local.type, cell, n.value == ":=");
+        return;
+    }
     if (bind && n.childCount == 3 && f.unit.childNode(id, 1).kind == NodeKind.BindingOption) {
         NodeId target := f.unit.child(id, 0);
         NodeId source := f.unit.child(id, 2);
@@ -141,7 +154,7 @@ fn assign(FunctionLowering f, NodeId id) {
         else {
             // A binary fallback on a field or element operates on the old
             // value. The right operand can replace the containing storage.
-            if (!f.classField(target)) f.checkReceiverAccess(target);
+            f.checkBorrowAccess(target);
             def old := f.view(target, readSlot(f, target, stored, slot));
             receiver = if (borrow) pack(f, allocateLocal(f, target, type, old)) else old;
         }
@@ -150,7 +163,7 @@ fn assign(FunctionLowering f, NodeId id) {
         value = f.convertValue(target, value, f.owner.program.signature(custom.body).results[0], type);
     } else if (update) {
         def op := if (n.value == "++") "+" else "-";
-        if (!f.classField(target)) f.checkReceiverAccess(target);
+        f.checkBorrowAccess(target);
         def old := f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
         value = operation(f, id, op, type, if (payload) f.module.extract(old, 1) else old, unitValue(f, id, type), type);
     } else {
@@ -160,7 +173,7 @@ fn assign(FunctionLowering f, NodeId id) {
             else {
                 // Resolving a class field just validated its handle. The
                 // store checks it again after the right operand runs.
-                if (!f.classField(target)) f.checkReceiverAccess(target);
+                f.checkBorrowAccess(target);
                 value = f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
             }
             if (payload) value = f.module.extract(value, 1);
@@ -180,10 +193,14 @@ fn assign(FunctionLowering f, NodeId id) {
         writeRow(f, target, path, value);
         return;
     }
+    // Validate the captured owner before resolving the address again.
+    // A direct growable element is checked by the buffer reload itself.
+    // A bare field increment has no separate field-write operation.
+    bool element := kind == NodeKind.IndexExpression && !projected;
+    if (!element && !(update && kind == NodeKind.NameExpression && f.classField(target)))
+        f.checkReceiverAccess(target);
     SlotAddress place := if (!update || projected) refresh(f, dest) else dest.place;
-    // A scalar ++ or -- cannot invalidate the field between its load and store.
-    if (update && f.classField(target)) writeSlot(f, target, stored, place.operand, value, place.witness);
-    else store(f, target, stored, place, value);
+    store(f, target, stored, place, value);
 }
 
 // Return whether the current insertion point still needs a terminator.

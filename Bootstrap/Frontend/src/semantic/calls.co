@@ -6,9 +6,10 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using token.token: TokenSpan;
 using parser.subs.type_parser: primitive;
-using semantic.body_checker: Body, Origin;
+using semantic.body_checker: Body, NumericArgument, Origin;
 using semantic.bodies: checkBorrowContract;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, ExpressionInfo, Parameter, empty, value;
+using semantic.heap_ownership: consumeOwner, memoryOperation, acceptsHeap, heapArgument;
 using semantic.expressions: scalar;
 using semantic.operators: localHint;
 using semantic.state_tables: initialArgument;
@@ -174,7 +175,6 @@ fn<Match> match(Body b, usize id, Argument[] args, ResolvedType[] explicit, Reso
         if (info.parameters[i].variadic) score += 5;
         if (used[i] || info.parameters[i].variadic) continue;
         if (!info.parameters[i].optional) return {-1, [], []};
-        score++;
     }
     // A typed argument determines the width before an earlier literal.
     if (info.generics::size != 0) {
@@ -197,6 +197,10 @@ fn<Match> match(Body b, usize id, Argument[] args, ResolvedType[] explicit, Reso
         ResolvedType pattern := memberType(b, param.type, receiver, owner);
         types = infer(b, pattern, actual, info, types);
         ResolvedType expected := substitute(pattern, info, types);
+        if (b.program.heap.supplies(b.body, b.unit.ungroup(args[i].node)) &&
+            (!acceptsHeap(b.program, id) || expected.borrowed() || (param.variadic && !args[i].type.array()) ||
+             (b.program.heap.consumed(b.body, b.unit.ungroup(args[i].node)) != null && !sameType(expected, actual))))
+            return {-4, [], [i]};
         if (expected.reference()) {
             def valid, writable := storage(b, args[i].node, false);
             def stored := b.declaredType(args[i].node, actual);
@@ -224,6 +228,19 @@ fn<Match> match(Body b, usize id, Argument[] args, ResolvedType[] explicit, Reso
         }
     }
     return {score, types, mapping};
+}
+
+// Rank conversions before omitted defaults. The latter only break a tie
+// when all candidates expect the same types at the supplied positions.
+fn<bool> sameParameters(Body b, ResolvedType receiver, usize first, Match a, usize second, Match other) {
+    def x := b.program.signature(first);
+    def y := b.program.signature(second);
+    for (def i <- 0..a.mapping::size) {
+        def left := memberType(b, x.parameters[a.mapping[i]].type, receiver, b.table.get(first).owner);
+        def right := memberType(b, y.parameters[other.mapping[i]].type, receiver, b.table.get(second).owner);
+        if (substitute(left, x, a.arguments) != substitute(right, y, other.arguments)) return false;
+    }
+    return true;
 }
 
 fn<bool> satisfies(Body b, usize target, ResolvedType t, string bound) {
@@ -326,7 +343,12 @@ fn<bool> preservesReceiver(Body b, usize target) {
     def unit := b.table.unit(target);
     for (def parent <- b.program.signature(s.owner).parents)
         if (b.table.syntax(parent.symbol).kind == NodeKind.ClassDeclaration) return false;
-    if (!s.primary && mayCall(unit, s.declaration)) return false;
+    // A delegating constructor evaluates the primary arguments before
+    // self is available. Only the body can publish this new receiver.
+    if (!s.primary) {
+        NodeId? block := unit.first(s.declaration, NodeKind.Block);
+        if (block == null || mayCall(unit, block)) return false;
+    }
     usize index = b.table.head(s.owner);
     while (index != 0) {
         def entry := b.table.entry(index);
@@ -340,6 +362,31 @@ fn<bool> preservesReceiver(Body b, usize target) {
         }
     }
     return true;
+}
+
+// Delegation can affect older objects even when the new receiver is
+// known live. Omitted defaults can also run user code.
+fn<bool> simpleDelegation(Body b, usize target) {
+    def symbol := b.table.get(target);
+    if (symbol.primary) return true;
+    def unit := b.table.unit(target);
+    NodeId? args := unit.first(symbol.declaration, NodeKind.Initializer);
+    if (args == null || mayCall(unit, args)) return false;
+    usize primary := b.table.member(symbol.owner, symbol.name, SymbolKind.Constructor);
+    return primary != 0 && unit.node(args).childCount == b.program.signature(primary).parameters::size;
+}
+
+// See Compiler/src/semantic/lifetime_ownership.cpp. The owning list's
+// non-destructive operations preserve existing handles. Identify the
+// library implementation by its cleanup intrinsic, never by name alone.
+fn<bool> preservesListObjects(Body b, Symbol method) {
+    if (method.kind != SymbolKind.Method || !b.table.file(method.file).standard) return false;
+    if (method.name != "append" && method.name != "get" && method.name != "removeAt" && method.name != "size") return false;
+    usize cleanup := b.table.member(method.owner, "setCleanup", SymbolKind.Method);
+    if (cleanup == 0) return false;
+    def unit := b.table.unit(cleanup);
+    NodeId? key := unit.first(b.table.get(cleanup).declaration, NodeKind.IntrinsicBody);
+    return key != null && unit.node(key).value == "\"collections.ownership.set_cleanup\"";
 }
 
 // Match a constructor by the parameter types promised by the bound.
@@ -372,6 +419,17 @@ fn<bool> literalCandidate(Body b, NodeId id) {
     if (n.kind == NodeKind.IntegerLiteral || n.kind == NodeKind.FloatLiteral) return true;
     if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.UnaryExpression)
         return literalCandidate(b, b.child(id, 0));
+    if (n.kind == NodeKind.IfExpression && n.childCount % 2 != 0) {
+        for (def i <- 0..n.childCount) {
+            if (i % 2 == 0 && i + 1 < n.childCount) continue;
+            NodeId tail = b.child(id, i);
+            if (b.node(tail).kind == NodeKind.Block && b.node(tail).childCount > 0)
+                tail = b.child(tail, b.node(tail).childCount - 1);
+            if (b.node(tail).kind == NodeKind.ExpressionStatement) tail = b.child(tail, 0);
+            if (!literalCandidate(b, tail)) return false;
+        }
+        return true;
+    }
     if (n.kind == NodeKind.BinaryExpression)
         return literalCandidate(b, b.child(id, 0)) && (n.value == "<<" || n.value == ">>" || literalCandidate(b, b.child(id, 1)));
     return false;
@@ -445,6 +503,10 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     }
     if (viable::size != 0) choices = viable;
     DeclarationInfo first := b.program.signature(choices[0]);
+    if (choices::size == 1 && n.childCount == offset + 1 && explicit::size <= 1) {
+        string operation := memoryOperation(b, choices[0]);
+        if (operation != "") return consumeOwner(b, id, offset, choices[0], operation, explicit);
+    }
     ResolvedType[] initial = initialTypes(b, first, explicit, hint);
     // A later typed operand can fix the width of an earlier literal or
     // nested call. Inspect local declarations without evaluating operands.
@@ -520,14 +582,24 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         // supply a missing type argument for a generic signature.
         if (expected != null && b.node(child).kind == NodeKind.NullLiteral &&
             genericName(b.table, choices[0], baseName(expected.name))) expected = null;
-        if (literalType != null && expected != null && b.program.isNumber(expected) && literalCandidate(b, child))
+        bool contextual := literalType != null && expected != null && b.program.isNumber(expected) && literalCandidate(b, child);
+        NumericArgument? previous := b.numericArgument;
+        if (contextual) {
             expected = literalType;
+            b.numericArgument = {n.span, choices[0]};
+        }
+        NodeId? outer := b.heapDestination;
+        b.heapDestination = b.unit.ungroup(child);
         ResolvedType actual := scalar(b, child, expected);
+        b.heapDestination = outer;
+        if (contextual && expected != null && !b.accepts(expected, actual)) b.rejectNumericArgument();
+        b.numericArgument = previous;
         if (b.failed()) return empty();
         // A terminating argument can still follow a receiver, formatted
         // console arguments, or other operands needing the argument map.
         bool reference := first.results::size == 1 && first.results[0].reference();
-        if (b.stopped && !console && !constructing && !reference && !b.program.stateMethod(choices[0])) return empty(false);
+        if (b.stopped && !console && !constructing && !reference && !b.program.stateMethod(choices[0]) && !b.program.heap.active())
+            return empty(false);
         // Later arguments can redirect a pointer. Save both the slot
         // and its contents until overload resolution selects the parameter.
         if (mayBorrow) {
@@ -539,19 +611,38 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     usize best = 0;
     Match chosen = {-1, [], []};
     bool tied = false;
+    bool different = false;
+    NodeId? transfer = null;
     bool arity = false;
     for (def target <- choices) {
         Match candidate := match(b, target, args, explicit, receiver, hint, destinations, choices::size == 1);
         if (b.failed()) return empty();
+        if (candidate.score == -4) transfer = args[candidate.mapping[0]].node;
         if (candidate.score == -2) arity = true;
         if (candidate.score < 0) continue;
         if (best == 0 || candidate.score < chosen.score) {
             best = target;
             chosen = candidate;
             tied = false;
-        } else if (candidate.score == chosen.score) tied = true;
+            different = false;
+        } else if (candidate.score == chosen.score) {
+            if (!sameParameters(b, receiver, best, chosen, target, candidate)) different = true;
+            usize current := b.program.signature(best).parameters::size;
+            usize count := b.program.signature(target).parameters::size;
+            if (different || count == current) tied = true;
+            else if (count < current) {
+                best = target;
+                chosen = candidate;
+                tied = false;
+            }
+        }
     }
     Symbol original := b.table.get(choices[0]);
+    if (best == 0 && transfer != null) {
+        b.table.fail(DiagnosticCode.InvalidHeapOwnership, "A heap cell requires a direct Cloth value parameter with the same payload type",
+                     b.node(transfer).span);
+        return empty();
+    }
     if (best == 0 && text) {
         for (def i <- 0..args::size) {
             def actual := args[i].type;
@@ -606,6 +697,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     }
     for (def i <- 0..args::size) {
         def parameter := info.parameters[chosen.mapping[i]];
+        heapArgument(b, id, best, b.unit.ungroup(args[i].node), args[i].type, parameter.boundType());
         def type := parameter.boundType();
         if (type.reference()) {
             requireReference(b, args[i].node, valueType(type), parameter.immutable);
@@ -620,7 +712,10 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
             if (chosen.mapping[i] == 0) b.program.useFormatter(b.body, args[i].node, args[i].type);
         }
     }
-    b.program.recordCall(b.body, id, best, chosen.mapping, body, offset, parts, qualifier, defaults);
+    bool fresh := constructing && receiver.symbol != 0 && preservesReceiver(b, best);
+    bool preserves := if (constructing) fresh && args::size == info.parameters::size && simpleDelegation(b, best)
+                      else preservesListObjects(b, selected);
+    b.program.recordCall(b.body, id, best, chosen.mapping, body, offset, parts, qualifier, defaults, preserves);
     if ((chosenState || console) && b.stopped) return empty(false);
     if (chosenState) {
         if (args::size < info.parameters::size) {
@@ -635,12 +730,11 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     }
     if (constructing) {
         if (b.stopped) return empty(false);
-        bool fresh := receiver.symbol != 0 && preservesReceiver(b, best);
-        if (!fresh || !selected.primary || args::size != info.parameters::size) b.unknownEffect();
+        if (!preserves) b.unknownEffect();
         if (fresh && n.kind == NodeKind.NewExpression) b.program.recordLive(b.body, id);
         return value(receiver, best);
     }
-    b.unknownEffect();
+    if (!preserves) b.unknownEffect();
     ResolvedType[] results = [];
     for (ResolvedType result <- info.results) {
         ResolvedType t := if (body != best) result

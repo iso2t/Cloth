@@ -5,6 +5,7 @@
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using file.compiler_path: compilerExecutable;
+using file.module_directory: ModuleDirectories;
 using file.source_file: SourceFile, readSource, sameFile, sourceExists;
 using lexer.lexer: Lexer;
 using parser.parser: parse;
@@ -36,6 +37,9 @@ pub fn<string> defaultLibrary() {
 
 typedef<struct> Import {
     pub usize file, pub NodeId id, pub usize target, pub TokenSpan span;
+    // Depth zero binds a module or a selection at file scope. Install
+    // complete parent namespaces before extending their children.
+    pub usize depth;
 }
 
 pub typedef<struct> SourceModule {
@@ -91,11 +95,16 @@ pub fn releaseImports(SymbolTable table) {
     }
 }
 
+fn<usize> pathStart(SourceUnit u, NodeId id) {
+    usize index = u.node(id).firstToken + 1;
+    if (u.modifier(id, "pub")) index++;
+    if (u.node(id).kind == NodeKind.NamespaceOpening) index++;
+    return index;
+}
+
 fn<TokenSpan> pathSpan(SourceUnit u, NodeId id) {
     Node n := u.node(id);
-    usize index = n.firstToken + 1;
-    if (u.modifier(id, "pub")) index++;
-    if (n.kind == NodeKind.NamespaceOpening) index++;
+    usize index = pathStart(u, id);
     TokenSpan span = u.token(index).span;
     while (index < n.pastToken && u.token(index).lexeme != ":" && u.token(index).lexeme != ";") {
         span.end = u.token(index).span.end;
@@ -104,8 +113,9 @@ fn<TokenSpan> pathSpan(SourceUnit u, NodeId id) {
     return span;
 }
 
-fn<usize> locate(SymbolTable table, SourceScope file, Node n, TokenSpan span, string library, string[] modules,
-                 final SourceModule[] mappings) {
+fn<usize> locate(SymbolTable table, SourceScope file, NodeId id, TokenSpan span, string library, string[] modules,
+                 final SourceModule[] mappings, ModuleDirectories directories) {
+    def n := file.unit.node(id);
     if (n.kind == NodeKind.NamespaceOpening || n.value.startsWith("::")) return file.globals;
     bool standard := n.kind == NodeKind.StandardImport;
     string module := if (standard) n.value.replace("::", "/") else n.value.split("::")[0];
@@ -128,19 +138,37 @@ fn<usize> locate(SymbolTable table, SourceScope file, Node n, TokenSpan span, st
             return root;
         }
     }
-    string relative := module.replace(".", "/");
+    string[] parts := module.replace(".", "/").split("/");
     string[] roots := [file.directory, library];
     for (def index <- 0..roots::size) {
         if ((index == 0 && standard) || (index == 1 && library == "")) continue;
-        string stem := roots[index] + relative;
-        bool object := sourceExists(stem + ".co");
-        bool archive := sourceExists(stem + ".clib");
-        if (object && archive) {
+        if (module == "std" && (index == 1 || file.standard)) continue;
+        string parent = roots[index];
+        bool missing = false;
+        string ambiguous := "Multiple filesystem entries have the same normalized module name";
+        for (def i <- 0..parts::size - 1) {
+            string folder, bool conflict = directories.find(parent, parts[i], true);
+            if (conflict) {
+                table.fail(DiagnosticCode.AmbiguousImportSource, ambiguous, file.unit.token(pathStart(file.unit, id) + 2 * i).span);
+                return 0;
+            }
+            if (folder == "") { missing = true; break; }
+            parent = directory(folder);
+        }
+        if (missing) continue;
+        string stem := parts[parts::size - 1];
+        string object, bool duplicateObject = directories.find(parent, stem + ".co", false);
+        string archive, bool duplicateArchive = directories.find(parent, stem + ".clib", false);
+        if (duplicateObject || duplicateArchive) {
+            table.fail(DiagnosticCode.AmbiguousImportSource, ambiguous, span);
+            return 0;
+        }
+        if (object != "" && archive != "") {
             table.fail(DiagnosticCode.AmbiguousImportSource, "Both .co and .clib match this import", span);
             return 0;
         }
-        if (!object && !archive) continue;
-        string path := stem + (if (object) ".co" else ".clib");
+        if (object == "" && archive == "") continue;
+        string path := if (object != "") object else archive;
         if (registered != "" && !sameFile(registered, path)) {
             table.fail(DiagnosticCode.AmbiguousImportSource, #"Module '{module}' matches both '{path}' and '{registered}'", span);
             return 0;
@@ -156,7 +184,16 @@ fn<usize> locate(SymbolTable table, SourceScope file, Node n, TokenSpan span, st
 }
 
 fn<bool> install(SymbolTable table, usize scope, string name, usize symbol, bool publish, TokenSpan use) {
-    for (def prior <- table.find(scope, name)) {
+    if (publish) {
+        for (def prior <- table.find(scope, name)) {
+            if (prior == symbol) return false;
+            def first := table.get(prior);
+            table.fail(DiagnosticCode.ImportNameConflict, #"Conflicting import of '{first.name}'",
+                       first.span, "", table.get(symbol).span);
+            return false;
+        }
+    }
+    for (def prior <- table.find(scope, name, publish)) {
         if (prior == symbol) return false;
         Symbol first := table.get(prior);
         if (first.owner != table.get(symbol).owner || first.file != table.get(symbol).file) {
@@ -164,20 +201,36 @@ fn<bool> install(SymbolTable table, usize scope, string name, usize symbol, bool
             return false;
         }
     }
-    table.bind(scope, name, symbol, publish);
+    // A public selection exports a file-level name. Its local spelling can
+    // still require a qualifier, so the local pass binds it independently.
+    table.bind(scope, name, symbol, publish, !publish);
     return true;
 }
 
 fn<bool> selectName(SymbolTable table, usize source, usize destination, string name, TokenSpan span,
-                    bool publish, bool privateAccess, bool pending) {
-    usize[] group := table.find(source, name, !privateAccess);
-    if (group::size == 0 && !pending) {
-        usize[] local := table.find(source, name);
-        if (local::size > 0) table.fail(DiagnosticCode.ImportPrivateName, #"'{name}' is private", span, "", table.get(local[0]).span);
-        else table.fail(DiagnosticCode.ImportNameNotFound, #"Unknown imported name '{name}'", span);
+                    bool publish, bool privateAccess, bool pending, usize forwards) {
+    usize[] group = table.find(source, name, !privateAccess);
+    if (group::size == 0 && forwards != 0) {
+        for (def id <- table.find(forwards, name, true))
+            if (table.get(id).owner != forwards) group.append(id);
     }
+    if (group::size == 0 && !pending) table.scopeMembers(source, name, span, privateAccess);
     bool changed = false;
     for (def id <- group) if (install(table, destination, name, id, publish, span)) changed = true;
+    return changed;
+}
+
+fn<bool> selectAll(SymbolTable table, usize source, usize destination, TokenSpan use,
+                   bool publish, bool privateAccess, bool forwardsOnly ?: false) {
+    if (source == 0) return false;
+    bool changed = false;
+    usize k = table.head(source);
+    while (k != 0 && !table.failed) {
+        Entry e := table.entry(k);
+        bool include := if (privateAccess) e.local else e.exported && (!forwardsOnly || !e.local);
+        if (include && install(table, destination, e.name, e.target, publish, use)) changed = true;
+        k = e.next;
+    }
     return changed;
 }
 
@@ -188,42 +241,53 @@ fn<bool> connect(SymbolTable table, Import edge, bool publish, bool pending) {
     bool opening := n.kind == NodeKind.NamespaceOpening;
     bool component := n.kind == NodeKind.StandardImport;
     bool rooted := n.value.startsWith("::");
-    bool privateAccess := (rooted && !u.modifier(edge.id, "pub")) || opening;
+    bool privateAccess = (rooted && !u.modifier(edge.id, "pub")) || opening;
     usize destination = file.globals;
     usize source = edge.target;
     string[] parts := if (component) ["std"] else n.value.split("::");
     usize i = if (opening || component) 0 else 1;
+    usize start := pathStart(u, edge.id);
+    usize part = start;
+    if (!opening && !component) {
+        if (!rooted) part += parts[0].split(".")::size * 2 - 1;
+        part++;
+    }
     while (i < parts::size) {
-        usize next = table.member(source, parts[i], SymbolKind.Namespace);
-        if (opening && next == 0) next = table.member(source, parts[i], SymbolKind.File);
-        if (next == 0) {
-            if (!pending) table.fail(DiagnosticCode.UnknownName, #"Unknown namespace '{parts[i]}'", edge.span);
+        def where := u.token(part).span;
+        usize next = table.member(source, parts[i], SymbolKind.Namespace, !privateAccess);
+        if (opening && i == 0 && next == 0) next = table.member(source, parts[i], SymbolKind.File);
+        if (next == 0 && !component) {
+            if (pending) return false;
+            if (opening && i == 0 && parts[i] == "std" && table.find(source, "std")::size == 0)
+                table.fail(DiagnosticCode.UnknownName, "Opening 'std' requires a component import such as 'using std::math;'", where);
+            else table.fail(DiagnosticCode.UnknownName, #"Unknown namespace '{parts[i]}'", where);
             return false;
         }
         source = next;
-        if (!opening && !publish) destination = table.namespaceAt(destination, edge.id, parts[i], edge.span);
+        if (privateAccess && table.get(source).file != edge.file) privateAccess = false;
+        if (!opening && !publish) destination = table.namespaceAt(destination, edge.id, parts[i], where);
         if (table.failed) return false;
+        part += 2;
         i++;
     }
     NodeId? first := u.first(edge.id, NodeKind.ImportSelection);
     if (first == null && n.kind == NodeKind.ImportDeclaration && parts::size == 1) {
         string[] path := n.value.split(".");
-        return install(table, destination, path[path::size - 1], source, false, edge.span);
+        return install(table, destination, path[path::size - 1], source, false, u.token(part - 2).span);
     }
+    // A component contributes its std block and its public selections,
+    // without exposing ordinary declarations at the file root.
+    usize forwards := if (component) edge.target else 0;
     bool changed = false;
     if (first == null || u.node(first).value == "*") {
-        usize k = table.head(source);
-        while (k != 0 && !table.failed) {
-            Entry e := table.entry(k);
-            if ((e.exported || (privateAccess && table.get(source).file == edge.file))
-                && install(table, destination, e.name, e.target, publish, edge.span)) changed = true;
-            k = e.next;
-        }
+        def use := u.token(n.firstToken).span;
+        changed = selectAll(table, source, destination, use, publish, privateAccess);
+        if (component && selectAll(table, forwards, destination, use, publish, false, true)) changed = true;
     } else {
         for (def j <- 0..n.childCount) {
             Node item := u.childNode(edge.id, j);
             if (item.kind == NodeKind.ImportSelection && selectName(table, source, destination, item.value,
-                item.span, publish, privateAccess, pending)) changed = true;
+                item.span, publish, privateAccess, pending, forwards)) changed = true;
         }
     }
     return changed;
@@ -260,6 +324,8 @@ pub fn loadImports(SymbolTable table, string library, string[] modules, bool rec
 
     // Discover each source before following its edges, including back edges.
     Import[] imports = [];
+    usize maxDepth = 0;
+    def directories = ModuleDirectories::new();
     usize i = 0;
     while (i < table.fileCount()) {
         SourceScope file := table.file(i);
@@ -270,12 +336,19 @@ pub fn loadImports(SymbolTable table, string library, string[] modules, bool rec
             if (n.kind != NodeKind.ImportDeclaration && n.kind != NodeKind.StandardImport
                 && n.kind != NodeKind.NamespaceOpening) continue;
             TokenSpan span := pathSpan(u, id);
-            usize target := locate(table, file, n, span, library, modules, mappings);
-            if (table.failed) return;
-            imports.append({i, id, target, span});
+            usize target := locate(table, file, id, span, library, modules, mappings, directories);
+            if (table.failed) {
+                directories::delete;
+                return;
+            }
+            usize depth := if (n.kind == NodeKind.StandardImport) 1 else n.value.split("::")::size - 1;
+            if (depth > maxDepth) maxDepth = depth;
+            imports.append({i, id, target, span, depth});
         }
         i++;
     }
+
+    directories::delete;
 
     // C preambles belong to the module that compiles the source. Walk
     // local edges even if a file was first seen through an external API.
@@ -299,12 +372,16 @@ pub fn loadImports(SymbolTable table, string library, string[] modules, bool rec
             if (table.file(edge.file).unit.modifier(edge.id, "pub") && connect(table, edge, true, true)) changed = true;
         }
     }
-    for (def phase <- 0..2) {
+    for (def depth <- 0..=maxDepth) {
         for (Import edge <- imports) {
             if (table.failed) return;
-            bool opening := table.file(edge.file).unit.node(edge.id).kind == NodeKind.NamespaceOpening;
-            if (opening == (phase == 1)) connect(table, edge, false, false);
+            if (edge.depth == depth && table.file(edge.file).unit.node(edge.id).kind != NodeKind.NamespaceOpening)
+                connect(table, edge, false, false);
         }
+    }
+    for (def edge <- imports) {
+        if (table.failed) return;
+        if (table.file(edge.file).unit.node(edge.id).kind == NodeKind.NamespaceOpening) connect(table, edge, false, false);
     }
 
     if (prelude == 0 || table.failed) return;
@@ -313,8 +390,10 @@ pub fn loadImports(SymbolTable table, string library, string[] modules, bool rec
         usize k = table.head(prelude);
         while (k != 0) {
             Entry e := table.entry(k);
-            if (e.name != "std" && table.get(e.target).visible && table.find(scope, e.name)::size == 0)
-                table.bind(scope, e.name, e.target, false);
+            if (e.local && e.name != "std" && table.find(scope, e.name)::size == 0) {
+                for (def target <- table.find(prelude, e.name))
+                    if (table.get(target).visible || table.isScope(target)) table.bind(scope, e.name, target, false);
+            }
             k = e.next;
         }
     }

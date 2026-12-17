@@ -61,6 +61,12 @@ pub final typedef<class> SourceUnit {
 
     pub mt<Node> childNode(NodeId id, usize index) = node(child(id, index));
 
+    // Parentheses group a read without changing which binding it reads.
+    pub mt<NodeId> ungroup(NodeId id) {
+        while (node(id).kind == NodeKind.GroupExpression) id = child(id, 0);
+        return id;
+    }
+
     pub mt<NodeId?> first(NodeId id, NodeKind kind) {
         for (def i <- 0..node(id).childCount) {
             NodeId item := child(id, i);

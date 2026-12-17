@@ -38,7 +38,7 @@ fn transfer(FunctionLowering f, BlockRef target) {
     else f.module.unreachable();
 }
 
-fn<ValueRef[]> armValues(FunctionLowering f, ResultExit exit, NodeId branch) {
+fn<ValueRef[]> armValues(FunctionLowering f, ResultExit exit, NodeId branch, bool returning) {
     NodeId tail = branch;
     def n := f.unit.node(branch);
     if (n.kind == NodeKind.Block) {
@@ -52,12 +52,16 @@ fn<ValueRef[]> armValues(FunctionLowering f, ResultExit exit, NodeId branch) {
             return [];
         }
     }
+    if (returning) {
+        f.finish(tail);
+        return [];
+    }
     return lowerValues(f, tail, exit.types);
 }
 
-fn arm(FunctionLowering f, NodeId id, NodeId branch, bool required, ResultExit exit) {
-    if (required) {
-        def values := armValues(f, exit, branch);
+fn arm(FunctionLowering f, NodeId id, NodeId branch, bool required, ResultExit exit, bool returning) {
+    if (required || returning) {
+        def values := armValues(f, exit, branch, returning);
         if (f.active() && exit.phi.handle != 0) yieldResults(f, id, exit, values);
     } else statement(f, branch);
     f.cleanup(exit.mark);
@@ -71,11 +75,11 @@ fn<ValueRef> testValue(FunctionLowering f, NodeId id) {
     return value;
 }
 
-pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, ResolvedType? destination ?: null) {
+pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, ResolvedType? destination ?: null, bool returning ?: false) {
     def m := f.module;
     def info := f.owner.program.expression(f.context, id);
     BlockRef end = {0, 0};
-    if (info.fallsThrough) end = m.block("if.end");
+    if (info.fallsThrough && !returning) end = m.block("if.end");
     ResolvedType[] types = [];
     if (required && info.fallsThrough) types = if (destination == null) info.results else [destination];
     def exit := resultExit(f, id, types, end);
@@ -89,13 +93,13 @@ pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, Resol
         def no := m.block("if.else");
         m.branch(condition, yes, no);
         m.position(yes);
-        arm(f, id, f.unit.child(id, i + 1), required, exit);
+        arm(f, id, f.unit.child(id, i + 1), required, exit, returning);
         if (!f.valid()) return {0, 0};
         m.position(no);
         i += 2;
     }
     if (f.active()) {
-        if (i < count) arm(f, id, f.unit.child(id, i), required, exit);
+        if (i < count) arm(f, id, f.unit.child(id, i), required, exit, returning);
         else transfer(f, end);
     }
     if (f.valid() && end.handle != 0) m.position(end);

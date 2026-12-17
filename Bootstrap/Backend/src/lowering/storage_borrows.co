@@ -3,6 +3,7 @@
 // See Backend/src/backend/lowering/{storage_access,storage_borrows}.cpp
 
 using Frontend: NodeId, NodeKind;
+using class_objects: objectData;
 using lowering.array_access: checkedIndex, elements, fixedOffset;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering, ObjectAccess;
@@ -20,7 +21,8 @@ typedef<struct> Dimension {
 }
 
 typedef<struct> Capture {
-    pub BorrowedSlot slot, pub Dimension[] dimensions;
+    pub BorrowedSlot slot, pub Dimension[] dimensions, pub ValueRef root, pub string path;
+    pub bool? direct;
 }
 
 // Descriptors use one layout for the whole module. Independently built
@@ -53,10 +55,13 @@ pub fn<BorrowedSlot> unpackBorrow(FunctionLowering f, ValueRef address, bool wri
     return slot;
 }
 
-pub fn checkElement(FunctionLowering f, BorrowedSlot? slot) {
+pub fn checkElement(FunctionLowering f, BorrowedSlot? slot, bool? direct ?: null) {
     if (slot == null || !f.active()) return;
     def m := f.module;
-    if (slot.owner.handle != 0) m.checkBorrow(slot.owner, slot.permission);
+    // A class field still has its original handle during capture. The
+    // callee receives a packed descriptor with a dynamic permission.
+    if (direct != null) objectData(f, slot.owner, direct);
+    else if (slot.owner.handle != 0 && !m.isZero(slot.owner)) m.checkBorrow(slot.owner, slot.permission);
     def stamp := slot.stamp;
     if (stamp.handle != 0)
         m.runtime("array_check_borrow", m.scalar(Scalar.Void), [m.extract(stamp, 0), m.extract(stamp, 1)]);
@@ -66,11 +71,12 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
     def m := f.module;
     def n := f.unit.node(id);
     if (n.kind == NodeKind.GroupExpression) return capture(f, f.unit.child(id, 0));
-    Capture result = {{{0, 0}, {0, 0}, {0, 0}, {0, 0}}, []};
+    Capture result = {{{0, 0}, {0, 0}, {0, 0}, {0, 0}}, [], {0, 0}, "", null};
     if (f.classField(id)) {
         result.slot.cell = fieldSlot(f, id);
         ObjectAccess? access := f.fieldAccess(id);
         if (access != null) {
+            result.direct = access.direct;
             result.slot.owner = access.handle;
             result.slot.permission = m.constant(m.integer(8), if (access.direct) 1 else 0);
         }
@@ -78,9 +84,13 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
     }
     if (n.kind == NodeKind.NameExpression) {
         result.slot.cell = f.localAddress(id);
+        result.root = result.slot.cell;
         if (f.receiverRoot(id)) {
             result.slot.owner = f.handle;
             result.slot.permission = f.permission;
+        } else {
+            BorrowedSlot? cell := f.heapBorrow(id);
+            if (cell != null) result.slot = cell;
         }
         return result;
     }
@@ -93,6 +103,8 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
     if (!f.active()) return result;
     def address := f.view(base, result.slot.cell, true);
     if (n.kind == NodeKind.MemberExpression) {
+        f.checkCell(base);
+        if (f.loopDepth != 0) result.path += "." + n.value;
         result.slot.cell = project(f, base, id, address, true);
         return result;
     }
@@ -102,10 +114,15 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
         usize count := array.length() ?: 0;
         def offset := fixedOffset(f, index, count);
         if (!f.active()) return result;
-        checkElement(f, result.slot);
+        checkElement(f, result.slot, result.direct);
         result.slot.cell = m.cell(f.storageType(base), address, offset);
-        if (f.loopDepth != 0 && m.knownIndex(offset, usize::max) == usize::max)
-            result.dimensions.append({count, offset});
+        if (f.loopDepth != 0) {
+            usize known := m.knownIndex(offset, usize::max);
+            if (known == usize::max) {
+                result.dimensions.append({count, offset});
+                result.path += "[]";
+            } else result.path += #"[{known}]";
+        }
         return result;
     }
     if (array.element().payload().array()) {
@@ -114,7 +131,7 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
     }
     // Capture the buffer and its generation before evaluating the index.
     // Index evaluation may reallocate the buffer or delete its owner.
-    checkElement(f, result.slot);
+    checkElement(f, result.slot, result.direct);
     def element := f.owner.slotType(f.context, id, array.element());
     def buffer := elements(f, m.loadBuffer(f.storageType(base), address), element);
     def stamp := m.structure([m.scalar(Scalar.Size), m.integer(64)]);
@@ -123,7 +140,7 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
     result.slot.stamp = m.insert(m.insert(m.initial(stamp, false), 0, pointer), 1, generation);
     def raw := expression(f, index);
     if (!f.active()) return result;
-    checkElement(f, result.slot);
+    checkElement(f, result.slot, result.direct);
     def offset := checkedIndex(f, index, raw, buffer.length, f.owner.program.sizeBits);
     result.slot.cell = m.cell(element, buffer.data, offset, true);
     return result;
@@ -155,7 +172,7 @@ pub fn<ValueRef> captureAddress(FunctionLowering f, NodeId id) {
         i--;
         layouts.append(m.array(layouts[layouts::size - 1], origin.dimensions[i].count));
     }
-    ValueRef address = m.allocate(layouts[layouts::size - 1]);
+    ValueRef address = f.fixedRecords(origin.root, origin.path, layouts[layouts::size - 1]);
     for (def dim <- origin.dimensions) {
         address = m.cell(layouts[layouts::size - 1 - i], address, dim.index);
         i++;

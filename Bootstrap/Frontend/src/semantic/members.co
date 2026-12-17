@@ -9,7 +9,7 @@ using semantic.body_checker: Body;
 using semantic.bodies: checkConstant;
 using semantic.calls: call, memberType;
 using semantic.checked_program: LocalReference, ExpressionInfo, empty, value;
-using semantic.expressions: expression, scalar;
+using semantic.expressions: expression, functionValue, scalar;
 using semantic.symbol_table: Symbol, SymbolKind;
 using semantic.states: checkStateAccess, stateHost, stateMethods, stateTarget;
 using semantic.operators: numeric;
@@ -100,13 +100,16 @@ fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t, bool receiver) {
 pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] destinations) {
     Node n := b.node(id);
     b.fieldReceiver = b.initializing != 0 && n.kind == NodeKind.MemberExpression && b.part(id, 0).kind == NodeKind.NameExpression;
-    ExpressionInfo root = expression(b, b.child(id, 0));
+    bool scoped := n.kind == NodeKind.ProviderExpression || n.kind == NodeKind.ScopedCallExpression;
+    ExpressionInfo root = expression(b, b.child(id, 0), qualifier = scoped);
     b.fieldReceiver = false;
     if (b.failed()) return empty();
     // Metadata observes the declared type, even on a guarded read.
     if (n.kind == NodeKind.ProviderExpression && n.value == "type" && !root.receiver) {
         NodeId base := b.child(id, 0);
-        root = b.program.expression(b.body, base, true);
+        NodeId source := b.unit.ungroup(base);
+        root = b.program.expression(b.body, source, true);
+        if (source.index != base.index) b.program.record(b.body, source, root);
         b.program.record(b.body, base, root);
     }
     ResolvedType t = root.first();
@@ -170,18 +173,11 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         t = stateHost(b, b.child(id, 0), t);
         if (t.symbol != 0) owner = t.symbol;
     }
-    usize[] candidates = b.members(owner, n.value);
-    if (owner != 0 && b.table.get(owner).kind == SymbolKind.File) {
-        if (n.kind == NodeKind.MemberExpression || n.kind == NodeKind.MemberCallExpression) {
-            b.unknown(b.child(id, 0));
-            return empty();
-        }
-        candidates = b.table.find(owner, n.value, true);
-        if (candidates::size == 0 && b.table.find(owner, n.value)::size != 0) {
-            b.table.fail(DiagnosticCode.ImportPrivateName, #"'{n.value}' is private", b.unit.nameSpan(id));
-            return empty();
-        }
-    }
+    usize[] candidates = [];
+    if (root.receiver && b.table.isScope(owner)) {
+        candidates = b.table.scopeMembers(owner, n.value, b.unit.nameSpan(id), b.table.get(owner).file == b.declaration().file);
+        if (b.failed()) return empty();
+    } else candidates = b.members(owner, n.value);
     if (n.kind == NodeKind.ProviderExpression && !root.receiver) {
         usize active := stateTarget(b, stateHost(b, b.child(id, 0), t), n.value);
         if (active != 0) {
@@ -202,7 +198,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
                 if (b.failed()) return empty();
                 if (literalType != null) {
                     NodeId source := if (qualifier == 0) b.child(id, 0) else b.child(b.child(id, 0), 0);
-                    LocalReference? local := b.program.local(b.body, source);
+                    LocalReference? local := b.program.local(b.body, b.unit.ungroup(source));
                     if (local == null || b.program.constraint(b.body, local.declaration) == null) {
                         b.table.fail(DiagnosticCode.InvalidStateDispatch,
                             "This numeric binding has no active Constrained state", b.unit.nameSpan(id));
@@ -236,9 +232,16 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
             return value({s.name, target}, target, true);
         if (s.kind == SymbolKind.Operator && n.kind == NodeKind.ProviderExpression)
             return call(b, id, [target], 1, t);
-        if (s.kind == SymbolKind.Function || s.kind == SymbolKind.Method) return value({"function", target}, target);
+        if (s.kind == SymbolKind.Function) return functionValue(b, id, candidates);
+        if (s.kind == SymbolKind.Method) return value({"function", target}, target);
     }
     if (n.kind == NodeKind.ProviderExpression) return provider(b, id, t, root.receiver);
-    b.table.fail(DiagnosticCode.InvalidStructField, #"Unknown member '{n.value}' on {t.name}", b.unit.nameSpan(id));
+    DiagnosticCode code = DiagnosticCode.InvalidStructField;
+    if (t.symbol != 0 && b.table.syntax(t.symbol).kind == NodeKind.EnumDeclaration)
+        code = DiagnosticCode.InvalidEnumMember;
+    else if (b.program.isObject(t))
+        code = if (t.symbol == 0 || b.table.syntax(t.symbol).kind == NodeKind.ClassDeclaration)
+               DiagnosticCode.InvalidClassMember else DiagnosticCode.UnknownMember;
+    b.table.fail(code, #"Unknown member '{n.value}' on {t.name}", b.unit.nameSpan(id));
     return empty();
 }

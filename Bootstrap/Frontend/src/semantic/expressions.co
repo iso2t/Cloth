@@ -18,9 +18,18 @@ using semantic.states: stateHost, stateTarget, transition;
 using semantic.symbol_table: Symbol, SymbolKind;
 using semantic.types: ResolvedType, baseName, genericBound, genericName, lookup, plain, typeNamed, valueType;
 
-pub fn<ExpressionInfo> expression(Body b, NodeId id, ResolvedType? hint ?: null, final ResolvedType[] expected ?: []) {
+pub fn<ExpressionInfo> expression(Body b, NodeId id, ResolvedType? hint ?: null, final ResolvedType[] expected ?: [],
+                                  bool qualifier ?: false) {
     if (b.failed()) return empty();
     ExpressionInfo result = evaluate(b, id, hint, expected);
+    if (!qualifier && result.receiver && b.table.isScope(result.target)) {
+        string name := b.node(id).value;
+        if (b.table.syntax(result.target).kind == NodeKind.NamespaceDeclaration)
+            b.table.fail(DiagnosticCode.ExpectedBinding, #"Select a declaration from namespace '{name}' with '::'",
+                         b.unit.nameSpan(id), "", b.table.get(result.target).span);
+        else b.unknown(id);
+        return empty();
+    }
     ResolvedType? storage = null;
     if (!b.failed() && !result.receiver && result.results::size == 1 && b.narrowed::size != 0) {
         def declared := result.first();
@@ -63,6 +72,32 @@ pub fn<ExpressionInfo> subscript(Body b, NodeId id, string op, NodeId? rhs ?: nu
     if (!array.array() || !index.integer()) b.table.fail(DiagnosticCode.InvalidIndex,
         "Indexing requires an array and an integer index", n.span);
     return value(array.element());
+}
+
+// A callback needs one concrete signature. Keep the declaration as its
+// identity even when the caller reached it through an imported scope.
+pub fn<ExpressionInfo> functionValue(Body b, NodeId id, final usize[] group) {
+    usize target = 0;
+    usize count = 0;
+    for (def item <- group) {
+        if (b.table.get(item).kind != SymbolKind.Function) continue;
+        if (count == 0) target = item;
+        count++;
+    }
+    if (target == 0) return empty();
+    string name := b.node(id).value;
+    def signature := b.program.signature(target);
+    string message = "";
+    if (count > 1) message = #"Cannot infer a function value from overloaded name '{name}'";
+    else if (b.program.generic(target)) message = #"Cannot infer a concrete signature for generic function '{name}'";
+    else if (!b.access(target, id)) return empty();
+    else {
+        for (def parameter <- signature.parameters)
+            if (parameter.type.borrowed()) message = "Call a function with pointer or reference parameters directly";
+        if (message == "" && signature.borrowedResult()) message = "Call a function with a borrowed result directly";
+    }
+    if (message != "") b.table.fail(DiagnosticCode.FunctionValue, message, b.unit.nameSpan(id), "", b.table.get(target).span);
+    return value({"function", target}, target);
 }
 
 fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, final ResolvedType[] destinations) {
@@ -139,8 +174,8 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
     usize type := b.table.enclosing(b.context, SymbolKind.Type);
     if (type != 0 && b.table.get(type).name == n.value) return value({n.value, type}, type, true);
     for (def target <- group) {
-        if (b.table.get(target).kind == SymbolKind.Function || b.table.get(target).kind == SymbolKind.Method)
-            return value({"function", target}, target);
+        if (b.table.get(target).kind == SymbolKind.Function) return functionValue(b, id, group);
+        if (b.table.get(target).kind == SymbolKind.Method) return value({"function", target}, target);
     }
     if (genericName(b.table, b.context, n.value)) return value(b.program.specializeType(b.body, plain(n.value)), 0, true);
     b.unknown(id);
@@ -261,8 +296,10 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
     if (k == NodeKind.FloatLiteral) {
         ResolvedType type = plain("float");
         if (hint != null && (hint.payload().floating() || genericBound(b.table, b.context, hint.payload().name) == "float<_>")) type = hint.payload();
-        if (type.floating() && !finite(floatingValue(n.value, type.width(0))))
-            b.table.fail(DiagnosticCode.FloatRange, #"Floating-point literal is outside {type.name}", n.span);
+        if (type.floating() && !finite(floatingValue(n.value, type.width(0)))) {
+            if (b.numericArgument != null) b.rejectNumericArgument();
+            else b.table.fail(DiagnosticCode.FloatRange, #"Floating-point literal is outside {type.name}", n.span);
+        }
         return value(type);
     }
     if (k == NodeKind.CharacterLiteral) return value(plain("char"));
@@ -319,7 +356,19 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
         string target := n.value.substring(3, n.value::size);
         return transition(b, id, host, stateTarget(b, host, target), target);
     }
-    if (k == NodeKind.NewExpression && n.value == "") return expression(b, b.child(id, 0), hint);
+    if (k == NodeKind.NewExpression && n.value == "") {
+        if (!b.receivesCell(id)) {
+            b.table.fail(DiagnosticCode.InvalidHeapOwnership,
+                "Initialize a local binding, return the allocation, or pass it directly to a value parameter", n.span);
+            return empty();
+        }
+        def payload := expression(b, b.child(id, 0), hint);
+        if (!payload.fallsThrough || b.failed()) return empty(false);
+        if (payload.first().borrowed()) b.table.fail(DiagnosticCode.PointerLifetime,
+            "This expression does not accept a borrowed pointer", b.part(id, 0).span);
+        b.program.heap.allocate(b.body, id);
+        return value(payload.first());
+    }
     if (k == NodeKind.DeleteExpression) {
         ResolvedType t := scalar(b, b.child(id, 0));
         b.unknownEffect();
