@@ -9,6 +9,7 @@ using lowering.array_storage: arraySize, literal, snapshot, word;
 using lowering.calls: call;
 using lowering.control_flow: conditional, logical;
 using lowering.enum_value: enumName, readEnumField;
+using lowering.type_metadata: metadata, query;
 using lowering.function: FunctionLowering;
 using lowering.index_operators: indexed;
 using lowering.state_value: stateExpression;
@@ -24,7 +25,7 @@ using lowering.text_format: formatExpression, interpolate;
 using lowering.struct_value: readField, structLiteral;
 using lowering.struct_receiver: rightReceiver;
 using lowering.struct_equality: compareStruct;
-using lowering.scalars: integerLimit, operandType, operation;
+using lowering.scalars: numericLimit, operandType, operation;
 using value_types: Scalar, TypeRef, ValueRef;
 
 fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
@@ -50,11 +51,23 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
         return result;
     }
     if (op == "&&" || op == "||") return logical(f, id, op == "&&");
-    if ((op == ".." || op == "..=") && f.typeOf(id).range()) return rangeValue(f, id);
     NodeId a := f.unit.child(id, 0);
     NodeId b := f.unit.child(id, 1);
-    if ((op == "===" || op == "==" || op == "!=") && f.owner.program.isObject(f.typeOf(a).payload())
-        && f.owner.program.isObject(f.typeOf(b).payload())) return objectComparison(f, a, b, op);
+    if (op == ".." || op == "..=") {
+        if (f.owner.program.isRange(f.typeOf(id))) return rangeValue(f, id);
+        // A terminating endpoint leaves no range value to construct.
+        if (!f.owner.program.expression(f.context, id).fallsThrough) {
+            expression(f, a);
+            return expression(f, b);
+        }
+    }
+    if (op == "===" || op == "==" || op == "!=") {
+        def program := f.owner.program;
+        def x := f.typeOf(a).payload();
+        def y := f.typeOf(b).payload();
+        if ((program.isObject(x) && program.isObject(y)) || (program.isNumber(x) && y.numeric())
+            || (program.isNumber(y) && x.numeric())) return objectComparison(f, a, b, op);
+    }
     if (op == "===") return nullableEquality(f, id, a, b, false);
     if ((op == "==" || op == "!=") && f.typeOf(a).payload().array() && f.typeOf(b).payload().array())
         return arrayComparison(f, a, b, op == "!=");
@@ -70,7 +83,7 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
         def same := equalText(f, left, right);
         return f.module.integerCast(if (op == "!=") f.module.unary("~", same) else same, f.module.integer(8), false);
     }
-    if (f.typeOf(a).range() || f.typeOf(b).range()) return rangeComparison(f, id, if (op == "is") ":" else op);
+    if (f.owner.program.isRange(f.typeOf(a)) || f.owner.program.isRange(f.typeOf(b))) return rangeComparison(f, id, if (op == "is") ":" else op);
     if ((op == "==" || op == "!=") && f.owner.program.isStruct(f.typeOf(a))) {
         def left := snapshot(f, a, f.typeOf(a), expression(f, a));
         if (!f.active()) return {0, 0};
@@ -89,9 +102,15 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
     bool shift := op == "<<" || op == ">>";
     ResolvedType type := if (shift) f.typeOf(a) else operandType(f.typeOf(a), f.typeOf(b),
                                                                f.unit.node(a).kind == NodeKind.IntegerLiteral);
-    ValueRef left := f.convert(a, expression(f, a), type);
+    ValueRef left = expression(f, a);
     if (!f.active()) return {0, 0};
+    // Comparisons evaluate both operands before choosing their common
+    // representation. Arithmetic converts the left operand immediately.
+    bool compare := op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=";
+    if (!compare) left = f.convert(a, left, type);
     ValueRef right = expression(f, b);
+    if (!f.active()) return {0, 0};
+    if (compare) left = f.convert(a, left, type);
     if (!shift) right = f.convert(b, right, type);
     return operation(f, id, op, type, left, right, f.typeOf(b));
 }
@@ -115,6 +134,12 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
         if (f.owner.program.callTarget(f.context, id) != null) return call(f, id);
         def base := f.unit.child(id, 0);
         if (n.value == "str") return formatExpression(f, base);
+        if (n.value == "type") {
+            if (!f.owner.program.expression(f.context, base).receiver) expression(f, base);
+            if (!f.active()) return {0, 0};
+            return metadata(f, f.typeOf(base));
+        }
+        if (f.typeOf(base).name == "typeinfo") return query(f, id, base, n.value);
         if (n.value == "values") {
             def tag := f.module.scalar(Scalar.EnumTag);
             usize count := f.typeOf(id).length() ?: 0;
@@ -207,7 +232,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     if (n.kind == NodeKind.BinaryExpression) return binary(f, id, n.value);
     if (n.kind == NodeKind.TypeCheck && f.owner.program.expression(f.context, f.unit.child(id, 1)).receiver)
         return typeTest(f, id);
-    if (n.kind == NodeKind.TypeCheck && n.value == "is" && f.typeOf(f.unit.child(id, 1)).range())
+    if (n.kind == NodeKind.TypeCheck && n.value == "is" && f.owner.program.isRange(f.typeOf(f.unit.child(id, 1))))
         return rangeComparison(f, id, ":");
     if ((n.kind == NodeKind.NameExpression || n.kind == NodeKind.ProviderExpression) && f.typeOf(id).name == "string") {
         def target := f.owner.program.expression(f.context, id).target;
@@ -225,11 +250,14 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
             return f.module.functionPointer(f.owner.declare(type.symbol));
         return f.view(id, f.read(id));
     }
-    if (n.kind == NodeKind.StructLiteral) return if (f.typeOf(id).range()) rangeValue(f, id) else structLiteral(f, id);
+    if (n.kind == NodeKind.StructLiteral) return if (f.owner.program.isRange(f.typeOf(id))) rangeValue(f, id) else structLiteral(f, id);
     if (n.kind == NodeKind.MemberExpression) return f.view(id, if (f.classField(id)) readObjectField(f, id) else readField(f, id));
-    if (n.kind == NodeKind.ProviderExpression && (n.value == "min" || n.value == "max") && f.typeOf(id).integer()
-        && f.owner.program.expression(f.context, f.unit.child(id, 0)).receiver)
-        return integerLimit(f, id, n.value == "max");
+    if (n.kind == NodeKind.ProviderExpression && (n.value == "min" || n.value == "max") && f.typeOf(id).numeric()) {
+        def base := f.unit.child(id, 0);
+        if (!f.owner.program.expression(f.context, base).receiver) expression(f, base);
+        if (!f.active()) return {0, 0};
+        return numericLimit(f, id, n.value == "max");
+    }
     if (n.kind == NodeKind.CastExpression) {
         NodeId operand := f.unit.child(id, 0);
         return f.convert(operand, expression(f, operand), f.typeOf(id));

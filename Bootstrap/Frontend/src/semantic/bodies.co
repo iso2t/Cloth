@@ -13,6 +13,7 @@ using semantic.reference_equality: referenceEquality;
 using semantic.state_tables: StateSelection, initialArgument, initialKeyword;
 using semantic.states: checkPayload;
 using semantic.statements: block, checkReturn;
+using semantic.storage_borrows: checkAddressReturn;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
 using semantic.types: ResolvedType, valueType;
 using token.token: TokenSpan;
@@ -23,20 +24,20 @@ fn<Body> bodyFor(CheckedProgram program, usize body) {
 }
 
 pub fn checkConstant(CheckedProgram program, usize id, TokenSpan? use ?: null) {
-    if (program.constantState[id - 1] == 2 || program.table.failed) return;
+    if (program.checkState[id - 1] == 2 || program.table.failed) return;
     Symbol s := program.table.get(id);
-    if (program.constantState[id - 1] == 1) {
+    if (program.checkState[id - 1] == 1) {
         program.table.fail(DiagnosticCode.ConstantCycle, #"Cyclic initializer for constant '{s.name}'", use ?: s.span, "", s.span);
         return;
     }
-    program.constantState[id - 1] = 1;
+    program.checkState[id - 1] = 1;
     def b = bodyFor(program, id);
     NodeId initializer := b.child(s.declaration, b.node(s.declaration).childCount - 1);
     ResolvedType type := program.signature(id).value;
     b.require(type, scalar(b, initializer, type), b.node(initializer).span);
     if (!b.failed() && type.name == "string") program.recordText(id, s.declaration, initializer);
     b::delete;
-    program.constantState[id - 1] = 2;
+    program.checkState[id - 1] = 2;
 }
 
 // Parent arguments and field initializers share the primary constructor's
@@ -109,16 +110,22 @@ fn checkCallable(Body b) {
         return;
     }
     for (def t <- signature.results) b.results.append(b.concrete(t));
-    for (Parameter p <- signature.parameters) {
+    for (def i <- 0..signature.parameters::size) {
+        Parameter p := signature.parameters[i];
         NodeId? fallback := b.unit.first(p.node, NodeKind.DefaultArgument);
         if (fallback != null) {
             NodeId expr := b.child(fallback, 0);
+            b.inDefault = true;
             b.require(p.type, scalar(b, expr, p.type), b.node(expr).span);
+            b.inDefault = false;
+            if (!b.failed() && !b.stopped && p.type.payload().pointer()) checkAddressReturn(b, expr, p.type, i);
+            // An explicit argument bypasses even a non-returning default.
+            b.stopped = false;
         }
         ResolvedType type := b.concrete(valueType(p.boundType()));
         b.bind(p.node, type, p.immutable, true);
         if (p.boundType().reference() || type.payload().pointer())
-            b.borrows.append({p.node.index, p.boundType().reference(), {0, p.node.index, p.node.index + 1}});
+            b.borrows.append({p.node.index, p.boundType().reference(), {0, p.node.index, i + 1}});
         if (b.failed()) return;
     }
     if (s.primary) {
@@ -189,6 +196,22 @@ fn checkCase(Body b) {
     if (i < count) b.table.fail(DiagnosticCode.InvalidEnumMember, "Too many enum payload values", item.span);
 }
 
+// A borrowed result's source is part of the public signature. Resolve it
+// before checking a caller, even for later declarations and imported APIs.
+pub fn checkBorrowContract(CheckedProgram program, usize id, TokenSpan use) {
+    if (program.checkState[id - 1] == 2 || program.table.failed) return;
+    if (program.checkState[id - 1] == 1) {
+        program.table.fail(DiagnosticCode.PointerLifetime, "Cannot infer a borrowed result through a recursive call",
+                           use, "", program.table.get(id).span);
+        return;
+    }
+    program.checkState[id - 1] = 1;
+    def b = bodyFor(program, id);
+    checkCallable(b);
+    b::delete;
+    program.checkState[id - 1] = 2;
+}
+
 pub fn checkBodies(CheckedProgram program) {
     SymbolTable table := program.table;
     // Operand-context operators may infer a result used by an earlier caller.
@@ -205,6 +228,7 @@ pub fn checkBodies(CheckedProgram program) {
     while (id <= table.size() && !table.failed) {
         Symbol s := table.get(id);
         if (s.kind == SymbolKind.Constant) checkConstant(program, id);
+        else if (s.kind == SymbolKind.Function && program.signature(id).borrowedResult()) checkBorrowContract(program, id, s.span);
         else if ((s.kind == SymbolKind.Method || s.kind == SymbolKind.StateInitializer)
                  && table.get(s.owner).kind == SymbolKind.State && table.get(table.get(s.owner).owner).kind != SymbolKind.Type) {
             // Checked separately in each attaching class above.

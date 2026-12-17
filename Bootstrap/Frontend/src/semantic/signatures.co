@@ -37,7 +37,7 @@ fn<Parameter> parameter(SymbolTable table, usize scope, NodeId id) {
         else if (t.reference() && !immutable && valueType(t).pointer()) table.fail(DiagnosticCode.InvalidStorageReference,
             "A writable pointer reference parameter requires a nullable pointer slot", n.span);
     }
-    return {n.value, t, id, immutable, optional, variadic};
+    return {n.value, t, id, immutable, optional, variadic, null};
 }
 
 // See Compiler/src/semantic/operators.cpp, Analyzer::resolveOperator.
@@ -96,7 +96,7 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
     Symbol s := table.get(id);
     SourceUnit u := table.unit(id);
     Node declaration := u.node(s.declaration);
-    DeclarationInfo info = {plain(""), [], [], [], []};
+    DeclarationInfo info = {plain(""), [], [], [], [], null};
     if (s.kind == SymbolKind.File || s.kind == SymbolKind.Namespace) return info;
     if (s.kind == SymbolKind.Type) info.value = {s.name, id};
     if (s.kind == SymbolKind.EnumCase) info.value = {table.get(s.owner).name, s.owner};

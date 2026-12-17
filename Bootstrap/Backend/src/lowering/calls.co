@@ -13,8 +13,29 @@ using lowering.struct_receiver: checkReceiver, memberReceiver;
 using lowering.system_exit: reportExit;
 using value_types: ValueRef;
 
-// Declare free functions before their arguments. A method is declared
-// after its receiver and arguments have been evaluated in source order.
+// A terminating argument still runs, but does not require the callee's
+// symbol. Check the written arguments and then the omitted defaults.
+fn<bool> reachesCall(FunctionLowering f, NodeId id, CallTarget target) {
+    def program := f.owner.program;
+    if (!program.expression(f.context, id).fallsThrough) {
+        for (def i <- 0..target.parameterForArgument::size) {
+            NodeId arg = f.unit.child(id, target.firstArgument + i);
+            if (f.unit.node(arg).kind == NodeKind.NamedArgument) arg = f.unit.child(arg, 0);
+            if (!program.expression(f.context, arg).fallsThrough) return false;
+        }
+    }
+    def info := program.signature(target.defaults);
+    if (target.parameterForArgument::size < info.parameters::size) {
+        for (def i <- 0..info.parameters::size) {
+            if (!info.parameters[i].optional) continue;
+            bool supplied = false;
+            for (def slot <- target.parameterForArgument) if (slot == i) supplied = true;
+            if (!supplied && program.terminatingDefault(target.defaults, i)) return false;
+        }
+    }
+    return true;
+}
+
 pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver ?: null) {
     CallTarget? target := f.owner.program.callTarget(f.context, id);
     if (target == null || target.target == 0) {
@@ -33,7 +54,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         // Capture the current function pointer before evaluating arguments.
         LocalReference? local := f.owner.program.local(f.context, id);
         if (local != null && local.type.name == "function") callback = f.parameterValue(id, local.type);
-        else function = f.owner.declare(target.body);
+        else if (reachesCall(f, id, target)) function = f.owner.declare(target.body);
     }
     if (!f.active()) return {0, 0};
     def signature := f.owner.program.signature(target.body);
@@ -108,7 +129,18 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
             if (!f.active()) return {0, 0};
             ValueRef[] prefix = [];
             for (def j <- 0..i + offset) prefix.append(args[j]);
-            args[i + offset] = f.adoptValue(id, p.type, f.module.invoke(helper, prefix));
+            def value := f.module.invoke(helper, prefix);
+            if (f.owner.program.terminatingDefault(target.defaults, i)) {
+                // The caller never reaches dispatch. Keep the nominal
+                // result type for lowering the unreachable continuation.
+                def continuation := f.module.block("default.unreachable");
+                f.module.unreachable();
+                f.module.position(continuation);
+                if (construct) return f.module.initial(f.module.integer(64), false);
+                if (signature.results::size == 0) return {0, 0};
+                return f.module.initial(f.owner.resultsType(f.context, id, signature.results), false);
+            }
+            args[i + offset] = f.adoptValue(id, p.type, value);
         } else {
             f.fail(id, "Missing a required argument");
             return {0, 0};

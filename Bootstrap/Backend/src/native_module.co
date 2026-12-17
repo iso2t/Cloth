@@ -30,6 +30,31 @@ fn<string> scalar(ResolvedType type) {
     return result;
 }
 
+// See appendExportBorrow in Backend/src/backend/function_abi.cpp.
+// Version 2 carries optional numeric bounds. Encode each suffix from
+// the scalar outwards, including the const qualifier of each pointer.
+fn<string> borrow(ResolvedType type) {
+    string suffixes = "";
+    if (type.reference()) {
+        suffixes = component("&");
+        type.name = type.name.removeSuffix("&");
+    }
+    while (type.nullable() || type.pointer()) {
+        if (type.nullable()) {
+            suffixes = component("?") + suffixes;
+            type = type.payload();
+        } else {
+            suffixes = component(if (type.readOnlyPointer()) " const*" else "*") + suffixes;
+            type = type.pointed();
+        }
+    }
+    string leaf := scalar(type);
+    if (leaf == "" || type.name == "string") return "";
+    return "_borrow2" + leaf + suffixes;
+}
+
+fn<string> borrowSource(usize? index) = if (index == null) "_absent" else #"_from{index}";
+
 pub fn<bool> exported(CheckedProgram program, usize id) {
     if (id != program.symbolFor(id)) return false;
     def symbol := program.table.get(id);
@@ -121,13 +146,21 @@ pub fn<string> exportName(ProgramLowering owner, usize id, bool heap) {
     for (def p <- info.parameters) {
         if (p.immutable && p.boundType().name == "unsigned int<8>[]") name += "_bytes";
         else {
-            string part := scalar(p.boundType());
+            def type := p.boundType();
+            string part := if (type.borrowed()) borrow(type) else scalar(type);
             if (part == "") return "";
             name += part;
+            if (type.reference() && p.immutable) name += "_ro";
         }
     }
     name += "_r";
     for (def result <- info.results) {
+        if (result.borrowed()) {
+            string part := borrow(result);
+            if (part == "") return "";
+            name += part + borrowSource(info.borrowResultSource);
+            continue;
+        }
         string part = scalar(result);
         if (part == "") part = structResult(owner, id, result);
         if (part == "") return "";
@@ -191,7 +224,10 @@ pub fn<string> interfaces(ProgramLowering owner, string target) {
             if (entry == "") entry = "unsupported";
             for (def p <- program.signature(id).parameters) {
                 entry += component(p.name);
-                if (p.optional) entry += "?";
+                if (p.optional) {
+                    entry += "?";
+                    if (p.type.payload().pointer()) entry += borrowSource(p.pointerDefaultSource);
+                }
             }
             entries.insert(position(entries, entry), entry);
         }

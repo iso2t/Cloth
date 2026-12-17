@@ -11,13 +11,13 @@ using api: openModule, closeModule, verifyIr, emitModule, integerType, floatType
            buildFieldAddress, buildElementAddress, readPointer, writePointer, buildArrayGuard, buildArrayCall,
            arrayInitializer, structType, pointerType, buildBorrowCheck, buildArrayBorrow, buildPointerWord, buildRowLayout, buildRowsCall,
            buildCellLayout, buildCellBacking, buildCellsCall, buildObjectBacking, buildBackingAddress, buildRuntimeCall, exitString, freeRefs,
-           constText, buildReference, writeInterfaces, finishIndexing, constraintMessage;
+           constText, buildReference, writeInterfaces, finishIndexing, errorMessage;
 using Diagnostics: DiagnosticCode, error;
 using Frontend: CheckedProgram;
 using c_interop: compileInterop;
 using function_abi: FunctionRef, declare, call, typeRefs, valueRefs;
 using llvm.core: Handles;
-using api: enumElement, enumValues, namedStorage, storageLayout, structOffset, typeTag, viewList, dispatchTable, stateTag, stateEntry, finishTable, buildIndirect;
+using api: enumElement, constantTable, namedStorage, storageLayout, structOffset, typeTag, viewList, dispatchTable, stateTag, stateEntry, finishTable, buildIndirect;
 using std::strings;
 using value_types: Scalar, TypeRef, ValueRef, scalarType;
 
@@ -139,16 +139,21 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         freeRefs(refs);
     }
 
-    pub mt<ValueRef> constraintLabel() =
-        checkedValue(if (valid()) constraintMessage(h.builder) else 0, "Cannot build constraint error");
+    pub mt<ValueRef> errorLabel(string message) =
+        checkedValue(if (valid()) errorMessage(h.builder, std::encodeUtf8(message + "\0")) else 0, "Cannot build runtime error");
+
+    pub mt<ValueRef> constraintLabel() = errorLabel("binding constraint violated");
 
     pub mt<ValueRef> exitLabel(string text, bool path) =
         checkedValue(if (valid()) exitString(h.builder, std::encodeUtf8(text + "\0"), path) else 0, "Invalid exit label");
 
-    pub mt<ValueRef> runtime(string name, TypeRef result, final ValueRef[] args) {
+    pub mt<ValueRef> runtime(string name, TypeRef result, final ValueRef[] args) =
+        nativeCall("cloth_rt_" + name, result, args);
+
+    pub mt<ValueRef> nativeCall(string name, TypeRef result, final ValueRef[] args) {
         usize refs := valueRefs(h.context, args);
         usize handle := if (valid() && result.belongsTo(h.context))
-            buildRuntimeCall(h.builder, std::encodeUtf8("cloth_rt_" + name + "\0"), result.handle, refs, args::size) else 0;
+            buildRuntimeCall(h.builder, std::encodeUtf8(name + "\0"), result.handle, refs, args::size) else 0;
         freeRefs(refs);
         return checkedValue(handle, #"Invalid runtime call '{name}'");
     }
@@ -245,9 +250,9 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         freeRefs(refs);
         return checkedValue(result, "Invalid array initializer");
     }
-    pub mt<ValueRef> enumField(string name, ValueRef initial, bool unnamed ?: true) =
-        checkedValue(if (valid() && initial.belongsTo(h.context)) enumValues(h.module, name, initial.handle, unnamed) else 0,
-                     "Invalid enum field table");
+    pub mt<ValueRef> constantGlobal(string name, ValueRef initial, bool unnamed ?: true, bool internal ?: false) =
+        checkedValue(if (valid() && initial.belongsTo(h.context)) constantTable(h.module, name, initial.handle, unnamed, internal) else 0,
+                     "Invalid constant global");
     pub mt<ValueRef> enumCell(ValueRef table, ValueRef index) =
         checkedValue(if (valid() && table.belongsTo(h.context) && index.belongsTo(h.context))
                      enumElement(h.builder, table.handle, index.handle) else 0, "Invalid enum field index");
@@ -280,9 +285,9 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         freeRefs(refs);
         return checkedValue(result, "Invalid array backing address");
     }
-    pub mt<ValueRef> loadBuffer(TypeRef type, ValueRef base) =
+    pub mt<ValueRef> loadBuffer(TypeRef type, ValueRef base, bool unaligned ?: false) =
         checkedValue(if (valid() && type.belongsTo(h.context) && base.belongsTo(h.context))
-                     readPointer(h.builder, type.handle, base.handle) else 0, "Invalid array buffer");
+                     readPointer(h.builder, type.handle, base.handle, unaligned) else 0, "Invalid array buffer");
     pub mt storeBuffer(TypeRef type, ValueRef base, ValueRef value) {
         if (!valid() || !type.belongsTo(h.context) || !base.belongsTo(h.context) || !value.belongsTo(h.context)
             || !writePointer(h.builder, type.handle, base.handle, value.handle)) fail("Invalid buffer store");

@@ -95,7 +95,7 @@ fn<ValueRef> compareField(FunctionLowering f, NodeId site, ResolvedType type, Ty
         def same := compareBuffers(f, site, type.element(), x, y, false, count != 0);
         return m.integerCast(same, byte, false);
     }
-    if (type.range()) {
+    if (program.isRange(type)) {
         def endpoint := type.endpoint();
         def start := unpack(f, left, endpoint);
         def finish := unpack(f, m.load(m.field(owner, peer, index)), endpoint);

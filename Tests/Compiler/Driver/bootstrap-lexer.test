@@ -45,6 +45,23 @@
 # RUN: %python -c "from pathlib import Path; assert Path(r'%t.writé.data').read_bytes() == bytes.fromhex('4100ff')"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 %python -B "%S/Inputs/file_write_failure.py" "%t.write.exe"
 # RUN: %python "%S/Inputs/bootstrap_lowering.py" %cloth "%t.exe" "%t.lower" %stdlib
+# RUN: %cc "%t.lower/numeric-methods.o" %runtime -lm -o "%t.numeric.exe"
+# RUN: %expect_exit --stdout-line "-1.5 -2.5 -3.5" --stdout-line "[1.5, 0]" --empty-stderr 0 "%t.numeric.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid clamp bounds" 1 "%t.numeric.exe" low
+# RUN: %cc "%t.lower/stdlib-input.o" %runtime -lm -o "%t.input.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: type metadata requires a numeric type" 1 "%t.input.exe" metadata
+# RUN: %cc "%t.lower/enum-number-payload.o" %runtime -lm -o "%t.enum-number.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.enum-number.exe"
+# RUN: %cc "%t.lower/stdlib-range.o" %runtime -lm -o "%t.std-range.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.std-range.exe"
+# RUN: %cc "%t.lower/stack-iteration.o" %runtime -lm -o "%t.stack.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.stack.exe"
+# RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/number-class-equality.co" --emit-object "%t.number-class.o"
+# RUN: %cc "%t.number-class.o" %runtime -lm -o "%t.number-class.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.number-class.exe"
+# RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/stdlib-map.co" --emit-object "%t.map.o"
+# RUN: %cc "%t.map.o" %runtime -lm -o "%t.map.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.map.exe"
 # RUN: %cc "%t.lower/sum.o" -o "%t.sum.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.sum.exe"
 # RUN: %cc "%t.lower/primitive-integers.o" %runtime -lm -o "%t.integers.exe"

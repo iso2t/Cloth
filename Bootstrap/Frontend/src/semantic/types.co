@@ -29,6 +29,7 @@ pub typedef<struct> ResolvedType {
     }
     pub mt<bool> pointer() = name.endsWith("*");
     pub mt<bool> reference() = name.endsWith("&");
+    pub mt<bool> borrowed() = reference() || pointer() || name.endsWith("*?");
     // A const qualifier applies to a single address layer. In const int**
     // the outer pointer still permits changing which const int* is stored.
     pub mt<bool> readOnlyPointer() {

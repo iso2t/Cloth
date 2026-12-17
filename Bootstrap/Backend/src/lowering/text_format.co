@@ -11,6 +11,7 @@ using lowering.enum_value: enumName;
 using lowering.expressions: expression;
 using lowering.operator_value: operatorFunction;
 using lowering.function: FunctionLowering;
+using lowering.object_value: directSelf;
 using lowering.string_value: joinText, output;
 using lowering.struct_receiver: memberReceiver, pack, checkReceiver;
 using value_types: Scalar, ValueRef;
@@ -79,10 +80,18 @@ fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, Val
         return m.phi(m.textLiteral(absentText), absent, formatted, exit);
     }
     if (type.array()) return formatArray(f, site, type, value);
+    if (type.name == "typeinfo") return m.loadBuffer(m.textType(), value);
     def program := f.owner.program;
     bool structure := program.isStruct(type);
     def owner := if (type.symbol != 0) type.symbol else program.primitiveOwner(type);
     usize target := if (owner != 0) program.table.member(owner, "str", SymbolKind.Operator) else 0;
+    if (type.name == "Object" && type.symbol == 0) {
+        usize slot := f.owner.methodSlot(type, 0, 0, "", true);
+        def direct := m.constant(m.integer(8), if (directSelf(f, site)) 1 else 0);
+        def method := m.runtime("object_method", m.pointer(), [value, word(f, slot), direct]);
+        f.effects++;
+        return f.adoptValue(site, {"string", 0}, m.invokeIndirect(m.textType(), method, [value]));
+    }
     if (target == 0 && owner != 0 && program.table.syntax(owner).kind == NodeKind.EnumDeclaration)
         return enumName(f, owner, value);
     if (target == 0) {

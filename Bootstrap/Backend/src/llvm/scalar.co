@@ -417,8 +417,10 @@ pub fn<usize> scalarBinary(usize builder, final unsigned int<8>[] name, usize le
     if (!ownerModule(b) || type != LLVMTypeOf(y) || !name.size || name.data[name.size - 1]) return 0;
     const char *op = (const char *)name.data;
     if (floating(type)) return (uintptr_t)floatOp(b, op, x, y, predicate);
-    if (LLVMGetTypeKind(type) == LLVMPointerTypeKind && predicate && !strcmp(op, "!="))
-        return (uintptr_t)LLVMBuildICmp(b, LLVMIntNE, x, y, "");
+    if (LLVMGetTypeKind(type) == LLVMPointerTypeKind && (!strcmp(op, "==") || !strcmp(op, "!="))) {
+        LLVMValueRef same = LLVMBuildICmp(b, op[0] == '=' ? LLVMIntEQ : LLVMIntNE, x, y, "");
+        return (uintptr_t)(predicate ? same : boolean(b, same));
+    }
     if (LLVMGetTypeKind(type) != LLVMIntegerTypeKind) return 0;
     if (!strcmp(op, "+")) return (uintptr_t)LLVMBuildAdd(b, x, y, "");
     if (!strcmp(op, "-")) return (uintptr_t)LLVMBuildSub(b, x, y, "");
@@ -466,7 +468,19 @@ pub fn<usize> unary(usize builder, final unsigned int<8>[] op, usize value) = in
     LLVMBuilderRef b = (LLVMBuilderRef)builder;
     LLVMValueRef x = (LLVMValueRef)value;
     LLVMTypeRef t = LLVMTypeOf(x);
-    if (!ownerModule(b) || op.size != 1) return 0;
+    if (!ownerModule(b)) return 0;
+    if (op.size == 4 && floating(t) && !memcmp(op.data, "bits", 4)) {
+        unsigned width = LLVMGetTypeKind(t) == LLVMHalfTypeKind ? 16 : LLVMGetTypeKind(t) == LLVMFloatTypeKind ? 32 : 64;
+        return (uintptr_t)LLVMBuildBitCast(b, x, LLVMIntTypeInContext(LLVMGetTypeContext(t), width), "");
+    }
+    if (op.size == 4 && floating(t) && !memcmp(op.data, "fabs", 4))
+        return (uintptr_t)callIntrinsic(b, "llvm.fabs", &t, 1, &x, 1);
+    if (op.size == 4 && LLVMGetTypeKind(t) == LLVMIntegerTypeKind &&
+        (!memcmp(op.data, "ctlz", 4) || !memcmp(op.data, "cttz", 4))) {
+        LLVMValueRef poison = LLVMConstNull(LLVMInt1TypeInContext(LLVMGetTypeContext(t)));
+        return (uintptr_t)intrinsic2(b, op.data[2] == 'l' ? "llvm.ctlz" : "llvm.cttz", x, poison);
+    }
+    if (op.size != 1) return 0;
     if (op.data[0] == '-' && floating(t)) return (uintptr_t)LLVMBuildFNeg(b, x, "");
     if (LLVMGetTypeKind(t) != LLVMIntegerTypeKind) return 0;
     switch (op.data[0]) {

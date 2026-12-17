@@ -2,7 +2,8 @@
 
 // See Backend/src/backend/enum_payloads.cpp
 
-using Frontend: NodeId, NodeKind, SymbolKind;
+using Frontend: NodeId, NodeKind, ResolvedType, SymbolKind;
+using program_lowering: EnumField;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using value_types: Scalar, ValueRef;
@@ -19,14 +20,35 @@ pub fn<ValueRef> enumName(FunctionLowering f, usize owner, ValueRef tag) {
         if (item.kind == SymbolKind.EnumCase) names.append(m.textLiteral(item.name));
     }
     def storage := m.array(m.textType(), names::size);
-    def data := m.enumField("cloth.enum.names", m.initialArray(m.textType(), names), false);
+    def data := m.constantGlobal("cloth.enum.names", m.initialArray(m.textType(), names), false);
     return m.loadBuffer(m.textType(), m.cell(storage, data, tag));
+}
+
+// Dynamic arrays and boxed numbers need runtime storage, even when
+// nested in an otherwise constant aggregate.
+fn<bool> needsInitializer(FunctionLowering f, usize body, NodeId site, ResolvedType type) {
+    def n := f.unit.node(site);
+    if (n.kind == NodeKind.NullLiteral) return false;
+    def payload := type.payload();
+    if (f.owner.program.isNumber(payload) || payload.dynamicArray()) return true;
+    if (n.kind == NodeKind.CastExpression || n.kind == NodeKind.GroupExpression)
+        return needsInitializer(f, body, f.unit.child(site, 0), type);
+    if (n.kind == NodeKind.ArrayLiteral && payload.array()) {
+        for (def i <- 0..n.childCount)
+            if (needsInitializer(f, body, f.unit.child(site, i), payload.element())) return true;
+    }
+    if (n.kind == NodeKind.StructLiteral) {
+        def fields := f.owner.program.structFields(body, payload);
+        for (def i <- 0..n.childCount)
+            if (i < fields::size && needsInitializer(f, body, f.unit.child(site, i), fields[i])) return true;
+    }
+    return false;
 }
 
 // Each field has one constant column, indexed by the unsigned case tag.
 // Case arguments and header defaults were checked in different bodies.
-fn<ValueRef> column(FunctionLowering f, usize field) {
-    for (def cached <- f.owner.enumFields) if (cached.symbol == field) return cached.table;
+fn<EnumField> column(FunctionLowering f, usize field) {
+    for (def cached <- f.owner.enumFields) if (cached.symbol == field) return cached;
     def program := f.owner.program;
     def table := program.table;
     def member := table.get(field);
@@ -36,7 +58,9 @@ fn<ValueRef> column(FunctionLowering f, usize field) {
     def fallback := unit.child(header, unit.node(header).childCount - 1);
     usize position = 0;
     usize entry = table.head(member.owner);
-    ValueRef[] values = [];
+    NodeId[] sites = [];
+    usize[] bodies = [];
+    bool initialized = false;
     while (entry != 0) {
         usize target := table.entry(entry).target;
         entry = table.entry(entry).next;
@@ -50,18 +74,34 @@ fn<ValueRef> column(FunctionLowering f, usize field) {
         while (index < count && unit.node(unit.child(node, index)).kind == NodeKind.Modifier) index++;
         bool supplied := index + position < count;
         def value := if (supplied) unit.child(node, index + position) else fallback;
-        def body = FunctionLowering::new(f.owner, if (supplied) target else field, unit, f.module);
-        def initial := body.convert(value, expression(body, value), type);
-        if (body.valid() && !f.module.constantValueOf(initial))
-            body.fail(value, "LLVM lowering requires a constant value for this enum payload");
-        body::delete;
-        if (!f.active()) return {0, 0};
-        values.append(initial);
+        usize context := if (supplied) target else field;
+        sites.append(value);
+        bodies.append(context);
+        if (!initialized) {
+            def body = FunctionLowering::new(f.owner, context, unit, f.module);
+            initialized = needsInitializer(body, context, value, type);
+            body::delete;
+        }
     }
-    def element := f.owner.valueType(field, header, type);
     def name := "cloth.enum." + table.get(member.owner).name + "." + member.name;
-    def result := f.module.enumField(name, f.module.initialArray(element, values));
-    f.owner.enumFields.append({field, result});
+    ValueRef[] values = [];
+    for (def i <- 0..sites::size) {
+        def site := sites[i];
+        if (initialized) values.append(f.owner.enumInitializer(bodies[i], site, type, name));
+        else {
+            def body = FunctionLowering::new(f.owner, bodies[i], unit, f.module);
+            def initial := body.convert(site, expression(body, site), type);
+            if (body.valid() && !f.module.constantValueOf(initial))
+                body.fail(site, "LLVM lowering requires a constant value for this enum payload");
+            body::delete;
+            values.append(initial);
+        }
+        if (!f.active()) return {field, {0, 0}, false};
+    }
+    def element := if (initialized) f.module.pointer() else f.owner.valueType(field, header, type);
+    def data := f.module.constantGlobal(name, f.module.initialArray(element, values));
+    EnumField result := {field, data, initialized};
+    f.owner.enumFields.append(result);
     return result;
 }
 
@@ -72,5 +112,11 @@ pub fn<ValueRef> readEnumField(FunctionLowering f, NodeId id, usize field) {
     def table := column(f, field);
     if (!f.active()) return {0, 0};
     def offset := m.integerCast(tag, m.scalar(Scalar.Size), false);
-    return m.loadBuffer(f.llvmType(id), m.enumCell(table, offset));
+    // Narrowing projects the payload after reading the full column cell.
+    def type := f.owner.program.signature(field).value;
+    def storage := f.owner.valueType(f.context, id, type);
+    def cell := m.enumCell(table.table, offset);
+    if (!table.initialized) return m.loadBuffer(storage, cell);
+    def value := m.invokeIndirect(storage, m.loadBuffer(m.pointer(), cell), []);
+    return f.adoptValue(id, type, value);
 }

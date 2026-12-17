@@ -205,8 +205,23 @@ discarded with ``_``.
 The `scalar pass <Backend/src/lowering/scalars.co>`_ handles integers,
 floating-point numbers, booleans and characters. It supports arithmetic,
 remainder, powers, comparisons, bitwise operations, shifts, numeric casts,
-compound assignments and postfix updates. Integer types expose ``::min``
-and ``::max``. Booleans and characters support ``.toInt()``.
+compound assignments and postfix updates. Integer and floating-point
+types expose ``::min`` and ``::max``. Numeric methods such as ``.smaller()``
+and ``.clamp()`` use the receiver's width and signedness for each
+``self`` parameter. Booleans and characters support ``.toInt()``.
+
+The `type metadata pass <Backend/src/lowering/type_metadata.co>`_ gives
+each type a shared record. For example, ``int<42>::type::width`` is 42.
+A function receiving a ``typeinfo`` value can read the same field at
+runtime. Asking for the width of a nonnumeric type through that
+parameter raises a runtime error.
+
+`Boxing a number <Backend/src/lowering/number_box.co>`_ preserves the
+primitive type for equality and ``is`` tests. The runtime encodes a plain
+``int`` in the handle itself. Other widths and floating-point types use
+descriptors with type tags and comparison functions. If both operands
+hold class instances, their equality operators can run through dynamic
+dispatch.
 
 The `string pass <Backend/src/lowering/string_value.co>`_ stores a UTF-8
 data pointer, a byte length and an optional owner. Literals live in
@@ -219,8 +234,10 @@ Use ``+`` or ``+=`` to concatenate strings and ``==`` or ``!=`` to compare
 their contents. `Interpolation <Backend/src/lowering/text_format.co>`_
 uses the receiver's ``::str`` operator and formats array elements
 recursively. An enum without a custom ``::str`` uses its case name.
-An operator can read constant `enum fields <Backend/src/lowering/enum_value.co>`_
-through the case tag. The bootstrap compiles the standard library's
+An integer cast reads the unsigned case tag. The same tag selects an
+`enum field <Backend/src/lowering/enum_value.co>`_ from a constant table.
+Fields containing growable arrays or boxed numbers use initializer
+functions so each read gets its own value. The bootstrap compiles the standard library's
 `string and character methods <../Stdlib/StandardLibrary/src/std/primitive.co>`_
 and lowers their `intrinsics <Backend/src/lowering/text_intrinsics.co>`_
 to runtime calls. For example, ``"é😀".charAt(1)`` returns ``'😀'``.
@@ -231,7 +248,10 @@ short-circuit ``&&`` and ``||``, conditional values, ``else if`` chains,
 `range loop <Backend/src/lowering/ranges.co>`_ takes an inline or stored
 numeric range. With an explicit step, the endpoints can appear
 in either order. For example, ``for (def i <- 8..0; i -= 2)`` visits
-8, 6, 4 and 2. A ``continue`` still runs the step.
+8, 6, 4 and 2. A ``continue`` still runs the step. Endpoints run in
+source order. If the first returns from the function, the second
+endpoint and the loop body are skipped. Range syntax constructs the
+standard ``Range`` even inside a namespace that declares its own ``Range``.
 
 `Stored ranges <Backend/src/lowering/range_value.co>`_ have two numeric
 endpoints and a byte-sized flag. For example, ``def r = 1..4`` excludes
@@ -336,8 +356,14 @@ runtime checks widths that depend on values computed by the program.
 
 Array copies are independent. A `loop over an array <Backend/src/lowering/array_iteration.co>`_
 visits the values present when iteration starts, even if the loop body
-clears the source. The bootstrap releases owned buffers on scope exit,
-including paths that return, break or continue.
+clears the source. A loop over a standard collection calls its
+``foreach`` operator once and reads the values from the returned
+`snapshot <../Stdlib/StandardLibrary/src/std/collections.co>`_.
+The loop binding uses the same conversions as an assignment. For
+example, iterating over nullable integers with a ``bool?`` binding
+preserves the distinction between null, zero and nonzero values.
+The bootstrap releases owned buffers on scope exit, including paths
+that return, break or continue.
 
 Struct copies also preserve independent array contents. The
 `aggregate storage pass <Backend/src/lowering/aggregate_storage.co>`_
@@ -533,8 +559,36 @@ overload and target layout in the exported symbol. Use
 ``--record-extern-interfaces`` to include the interface records Shuttle
 uses for prebuilt objects. Supported signatures include scalar, string
 and read-only byte buffer parameters and scalar, string and scalar-field
-struct results. Public constants, scalar borrows and pointer results
-still need work.
+struct results. Public constants still require the C++ compiler.
+
+Libraries can also accept and return pointers and references to numeric,
+boolean and character storage. The symbol records the order of nullable
+and pointer layers, their read-only qualifiers and the parameter that
+supplies a borrowed result. The interface also records where a default
+pointer comes from. For example, in the
+`pointer library <../Tests/Compiler/Driver/Inputs/storage_refs/pointer_results_api.co>`_,
+``throughDefault(p, q, r)`` returns ``r``. Omitting ``r`` selects ``q``,
+and omitting both selects ``p``.
+
+The caller and library use the same borrow descriptor across the module
+boundary. This preserves object, array and constraint checks even when
+only the caller knows the storage's origin. The following example builds
+the library with Bootstrap and its client with the C++ compiler. The
+program returns 42. Passing ``array`` to the program exercises the runtime
+check for an invalidated array element.
+
+.. code-block:: sh
+
+   compiler="$PWD/build-linux/cloth"
+   inputs=Tests/Compiler/Driver/Inputs/storage_refs
+   target=$("$compiler" --print-target)
+   "$bootstrap" --target "$target" --kind library --module-name pointer_results_api \
+       --src "$inputs/pointer_results_api.co" --emit-object Bootstrap/build/pointer-api.o
+   "$compiler" --kind executable --extern "pointer_results_api=$inputs/pointer_results_api.co" \
+       --src "$inputs/pointer_results.co" --emit-object Bootstrap/build/pointer-client.o
+   cc Bootstrap/build/pointer-client.o Bootstrap/build/pointer-api.o \
+       "build-linux/lib/cloth/$target/libcloth_runtime.a" -lm -o Bootstrap/build/pointer-client
+   Bootstrap/build/pointer-client
 
 Compile C bindings
 ------------------
@@ -713,8 +767,9 @@ They also compare selected object files at each available x86 target
 width. The `driver tests <../Tests/Compiler/Driver/Inputs/bootstrap_driver.py>`_
 check command-line handling, installed library lookup and source module
 resolution. The `borrow tests <../Tests/Compiler/Driver/Inputs/bootstrap_borrows.py>`_
-compare selected IR and object files on both target widths, run the
-programs on the host and check diagnostics for rejected borrows.
+compare selected IR and object files on both target widths, link each
+compiler's libraries with the other compiler's clients on the host
+and check diagnostics for rejected borrows.
 The `module tests <../Tests/Compiler/Driver/Inputs/bootstrap_modules.py>`_
 compare libraries, clients and C bindings. The driver test rebuilds
 the compiler's three library objects with Bootstrap, compares them to

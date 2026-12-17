@@ -6,14 +6,15 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using token.token: TokenSpan;
 using parser.subs.type_parser: primitive;
-using semantic.body_checker: Body;
+using semantic.body_checker: Body, Origin;
+using semantic.bodies: checkBorrowContract;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, ExpressionInfo, Parameter, empty, value;
 using semantic.expressions: scalar;
 using semantic.operators: localHint;
 using semantic.state_tables: initialArgument;
 using semantic.states: checkDispatch;
 using semantic.symbol_table: Symbol, SymbolKind, callable;
-using semantic.storage_borrows: storage, requireReference;
+using semantic.storage_borrows: origin, storage, requireReference;
 using semantic.types: ResolvedType, baseName, genericBound, genericName, plain, resolveType, sameType, typeNamed, valueType;
 using util.unicode_identifier: sameName;
 
@@ -55,7 +56,9 @@ pub fn<ResolvedType> substitute(ResolvedType pattern, DeclarationInfo info, Reso
     string base := baseName(pattern.name);
     for (def i <- 0..info.generics::size) {
         if (i >= types::size || types[i].name == "" || types[i].name == "_" || base != info.generics[i]) continue;
-        string suffix := pattern.name.removePrefix(base);
+        string suffix = pattern.name.removePrefix(base);
+        // Applying T? to a nullable argument keeps its existing presence tag.
+        if (types[i].nullable()) suffix = suffix.removePrefix("?");
         if (types[i].array() && suffix.startsWith("[")) {
             bool nullable := pattern.nullable();
             def combined := types[i].withOuterArray(suffix.removeSuffix("?"));
@@ -119,7 +122,7 @@ fn<ResolvedType[]> initialTypes(Body b, DeclarationInfo info, ResolvedType[] exp
 }
 
 pub fn<ResolvedType> memberType(Body b, ResolvedType pattern, ResolvedType receiver, usize owner) =
-    specializeMember(b.program, b.context, pattern, receiver, owner);
+    specializeMember(b.program, b.program.applicationScope(b.body), pattern, receiver, owner);
 
 pub fn<ResolvedType> specializeMember(CheckedProgram program, usize context, ResolvedType pattern, ResolvedType receiver, usize owner) {
     def table := program.table;
@@ -388,7 +391,8 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     def method := b.table.get(choices[0]);
     bool text := method.kind == SymbolKind.Method && method.visible && b.table.file(method.file).standard
         && (receiver.name == "string" || receiver.name == "char" || receiver.name == "bool");
-    if (consoleOverload(b, choices[0])) {
+    bool console := consoleOverload(b, choices[0]);
+    if (console) {
         for (def i <- offset..n.childCount) {
             if (b.part(id, i).kind != NodeKind.NamedArgument) continue;
             b.table.fail(DiagnosticCode.InvalidArgumentBinding, #"'{method.name}' takes positional arguments",
@@ -446,6 +450,12 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         }
     }
     Argument[] args = [];
+    bool mayBorrow = first.borrowedResult();
+    if (!mayBorrow && choices::size > 1) {
+        for (def candidate <- choices) if (b.program.signature(candidate).borrowedResult()) { mayBorrow = true; break; }
+    }
+    Origin[] addresses = [];
+    Origin[] values = [];
     bool named = false;
     for (def i <- offset..n.childCount) {
         NodeId child = b.child(id, i);
@@ -482,9 +492,9 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
             if (genericBound(b.table, choices[0], baseName(expected.name)) == "unsigned int<_>") expected = plain("unsigned int[]");
             else expected = null;
         }
-        if (expected != null && expected.range() && first.generics::size > 0 &&
+        if (expected != null && b.program.isRange(expected) && first.generics::size > 0 &&
             genericName(b.table, choices[0], expected.endpoint().name)) {
-            if (genericBound(b.table, choices[0], expected.endpoint().name) == "unsigned int<_>") expected = plain("Range<unsigned int>");
+            if (genericBound(b.table, choices[0], expected.endpoint().name) == "unsigned int<_>") expected = b.program.rangeOf(plain("unsigned int"));
             else expected = null;
         }
         if (expected != null && item.kind == NodeKind.IntegerLiteral && first.generics::size > 0
@@ -495,10 +505,16 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
             genericName(b.table, choices[0], baseName(expected.name))) expected = null;
         ResolvedType actual := scalar(b, child, expected);
         if (b.failed()) return empty();
-        // Constructors and state calls still need the receiver and checked
-        // argument map when a later argument exits before dispatch.
+        // A terminating argument can still follow a receiver, formatted
+        // console arguments, or other operands needing the argument map.
         bool reference := first.results::size == 1 && first.results[0].reference();
-        if (b.stopped && !constructing && !reference && !b.program.stateMethod(choices[0])) return empty(false);
+        if (b.stopped && !console && !constructing && !reference && !b.program.stateMethod(choices[0])) return empty(false);
+        // Later arguments can redirect a pointer. Save both the slot
+        // and its contents until overload resolution selects the parameter.
+        if (mayBorrow) {
+            addresses.append(origin(b, child, true));
+            values.append(origin(b, child, false));
+        }
         args.append({child, label, actual});
     }
     usize best = 0;
@@ -560,6 +576,15 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     if (n.kind == NodeKind.NewExpression || chosenState || (selected.kind == SymbolKind.Method && b.program.virtualMethod(best)))
         b.program.useDispatch(b.body, id, body, receiver, constructing);
     DeclarationInfo info := b.program.signature(body);
+    if (info.borrowedResult()) {
+        checkBorrowContract(b.program, body, n.span);
+        if (b.failed()) return empty();
+        usize? index := b.program.signature(body).borrowResultArgument(chosen.mapping);
+        Origin result = {0, 0, 0};
+        if (index != null)
+            result = if (info.parameters[chosen.mapping[index]].type.reference()) addresses[index] else values[index];
+        b.returnedBorrows.append({id, result});
+    }
     for (def i <- 0..args::size) {
         def parameter := info.parameters[chosen.mapping[i]];
         def type := parameter.boundType();
@@ -577,7 +602,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         }
     }
     b.program.recordCall(b.body, id, best, chosen.mapping, body, offset, parts, qualifier, defaults);
-    if (chosenState && b.stopped) return empty(false);
+    if ((chosenState || console) && b.stopped) return empty(false);
     if (chosenState) {
         if (args::size < info.parameters::size) {
             for (def i <- 0..info.parameters::size) {

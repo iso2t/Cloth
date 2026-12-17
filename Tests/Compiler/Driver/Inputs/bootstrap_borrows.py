@@ -10,7 +10,54 @@ import tempfile
 
 FIXTURES = Path(__file__).parent / "storage_refs"
 EXACT = ("references", "pointers", "pointer_parameters", "nullable_pointers", "aliasing", "pointer_results",
-         "fixed_array_borrows", "fixed_array_field_borrows", "fixed_struct_field_borrows")
+         "fixed_array_borrows", "fixed_array_field_borrows", "fixed_struct_field_borrows",
+         "reference_results", "reference_result_writes", "constrained_borrows")
+LIBRARIES = {
+    "helpers": ("references",),
+    "pointer_helpers": ("pointer_parameters",),
+    "nullable_pointer_helpers": ("nullable_pointers",),
+    "nullable_storage_helpers": ("nullable_storage",),
+    "read_only_helpers": ("read_only_references",),
+    "read_only_pointer_helpers": ("read_only_pointers",),
+    "pointer_results_api": ("pointer_results",),
+    "reference_results_api": ("reference_results", "reference_result_writes", "fixed_array_borrows"),
+    "constrained_borrows_api": ("constrained_borrows",),
+    "Contracts": ("caller",),
+}
+# Include a later declaration, two interchangeable parameter types, and
+# defaults whose origin depends on which arguments the caller supplied.
+CONTRACTS = """
+pub fn<int*> viaNamed(int* left, int* right) = pick(second = left, first = right);
+pub fn<int*> viaDefault(int* original, int* spare) = chain(original);
+pub fn<int*> viaOverride(int* original, int* spare) = chain(original, spare);
+pub fn<int*> chain(int* a, int* b ?: a, int* c ?: b) = c;
+pub fn<int*> pick(int* first, int* second) = second;
+pub fn<int*?> absent(int*? p ?: null) = null;
+pub fn<int&> refAgain(int& left, int& right) = refPick(right, left);
+pub fn<int&> refPick(int& left, int& right) = right;
+pub fn<int> through(final int& n, const int* view ?: &n) = *view;
+pub fn<int> nested(final const int* const* slot) = **slot;
+pub fn<int*> saved(int* p) {
+    int n = 1;
+    def q = p;
+    return pick(second = q, first = if (true) { q = &n; p; } else p);
+}
+"""
+CALLER = """
+using Contracts: viaNamed, viaDefault, viaOverride, chain, pick, absent, refAgain, refPick, through, nested;
+pub fn<int> main() {
+    int a = 1;
+    int b = 36;
+    *viaNamed(&a, &b) += 2;
+    *viaDefault(&a, &b) += 1;
+    *viaOverride(&a, &b) += 2;
+    refAgain(a, b)++;
+    refPick(a, b)--;
+    if (absent() != null || absent(&b) != null) return 2;
+    const int* p := &b;
+    return through(a) + nested(&p);
+}
+"""
 MODES = {
     "pointer_results": "array owner",
     "reference_results": "constraint array field default-value default-alias",
@@ -25,6 +72,16 @@ MODES = {
     "fixed_matrix_borrows": "row-negative row-past-end col-negative col-past-end empty-rows empty-cols middle-past-end",
 }
 REJECT = (
+    ("C4030", "pub typedef<class> Box {} pub fn<Box*> hold(Box* p) = p;"),
+    ("C3003", "fn f(int& n, int* p ?: &n) {}"),
+    ("C3147", "fn<int*> first(int* p) = second(p); fn<int*> second(int* p) = first(p);"),
+    ("C3147", "fn f(int* x, int* y, bool b, int* p ?: if (b) x else y) {}"),
+    ("C3147", "fn<int*> pick(int* left, int* right) = right; "
+              "fn<int*> f(int* p) { int n = 1; return pick(p, &n); }"),
+    ("C3147", "fn<int*> chain(int* a, int* b ?: a, int* c ?: b) = c; "
+              "fn<int*> f(int* p) { int n = 1; return chain(p, &n); }"),
+    ("C3147", "fn<int*> take(int* p, int* other) = p; "
+              "fn<int*> f(int* p) { int n = 1; def q = &n; return take(q, if (true) { q = p; p; } else p); }"),
     ("C3146", "fn f(int*& p) {}"),
     ("C3146", "fn f(int& n ?: 3) {}"),
     ("C3146", "fn f(string& n) {}"),
@@ -69,41 +126,72 @@ def check(root, compiler, bootstrap, stdlib, cc, *runtime):
             assert rc == 1 and not out and f"[{code}]".encode() in err, (driver, text, err)
             assert output.read_bytes() == b"prior"
 
+    (root / "Contracts.co").write_text(CONTRACTS, encoding="utf-8")
+    (root / "caller.co").write_text(CALLER, encoding="utf-8")
+
+    def exercise(name, *objects):
+        exe = root / "test.exe"
+        subprocess.run([cc, *objects, *runtime, "-lm", "-o", exe], check=True, timeout=60)
+        expected = {"references": 3, "pointers": 16, "reference_results": 12,
+                    "reference_result_writes": 12}.get(name, 42)
+        outcome = run(exe)
+        assert outcome == (expected, b"", b""), (objects, outcome)
+        results = []
+        for mode in MODES.get(name, "").split():
+            outcome = run(exe, mode)
+            if mode.startswith("default") or mode == "argument":
+                assert outcome[0] == (24 if mode == "argument" else 23), (objects, mode, outcome)
+            else:
+                assert outcome[0] == 1 and b"Cloth runtime error:" in outcome[2], (objects, mode, outcome)
+            results.append(outcome)
+        return results
+
     host = subprocess.check_output([compiler, "--print-target"])
     for width in ([], ["--target-bits", "32"], ["--target-bits", "64"]):
         rc, target, _ = run(compiler, "--print-target", *width)
         if width and (rc or target == host):
             continue
+
+        def build(name, library=False, dependency=None):
+            if name in ("Contracts", "caller"):
+                path = root / f"{name}.co"
+            elif name == "class-header-fields":
+                path = FIXTURES.parents[1] / f"{name}.co"
+            else:
+                path = FIXTURES / f"{name}.co"
+            flags = ["--stdlib", stdlib, "--src", path, *width]
+            if library:
+                flags.extend(["--kind", "library", "--module-name", name])
+            else:
+                flags.extend(["--kind", "executable"])
+            if dependency:
+                flags.extend(["--extern", f"{dependency}={path.with_name(dependency + '.co')}",
+                              "--record-extern-interfaces"])
+            for kind, suffix in (("llvm-ir", "ll"), ("object", "o")):
+                outputs = []
+                for tag, driver in enumerate(drivers):
+                    output = root / f"{name}.{tag}.{suffix}"
+                    extra = ["--target", target.decode().strip()] if tag else []
+                    subprocess.run([driver, *extra, *flags, "--emit", kind, "-o", output], check=True, timeout=60)
+                    outputs.append(output)
+                if library or name in EXACT or name == "caller":
+                    assert outputs[0].read_bytes() == outputs[1].read_bytes(), (name, dependency, target, kind)
+            return outputs
+
         for name in (*EXACT, "nullable_storage", "array_borrows", "fixed_matrix_borrows", "fixed_row_cell_borrows",
-                     "read_only_pointers", "read_only_references", "reference_results", "reference_result_writes",
-                     "constrained_borrows", "class-header-fields"):
-            path = FIXTURES / f"{name}.co" if name != "class-header-fields" else FIXTURES.parents[1] / f"{name}.co"
-            outputs = []
-            for tag, driver in enumerate(drivers):
-                flags = [driver, "--stdlib", stdlib, "--kind", "executable", "--src", path, *width]
-                if tag:
-                    flags.extend(["--target", target.decode().strip()])
-                result = []
-                for kind in ("llvm-ir", "object"):
-                    artifact = root / (f"{tag}.o" if kind == "object" else f"{tag}.ll")
-                    subprocess.run([*flags, "--emit", kind, "-o", artifact], check=True, timeout=60)
-                    if name in EXACT:
-                        result.append(artifact.read_bytes())
+                     "read_only_pointers", "read_only_references", "class_borrows", "class-header-fields"):
+            native, boot = build(name)
+            if not width:
+                assert exercise(name, native) == exercise(name, boot), name
+
+        # Object equality checks the interface records. Cross-link in both
+        # directions to exercise the descriptor layout and runtime guards.
+        for library, clients in LIBRARIES.items():
+            native_lib, boot_lib = build(library, library=True)
+            for name in clients:
+                native, boot = build(name, dependency=library)
                 if not width:
-                    exe = root / f"{tag}.exe"
-                    subprocess.run([cc, artifact, *runtime, "-lm", "-o", exe], check=True, timeout=60)
-                    expected = {"references": 3, "pointers": 16, "reference_results": 12,
-                                "reference_result_writes": 12}.get(name, 42)
-                    assert run(exe) == (expected, b"", b""), (driver, name)
-                    for mode in MODES.get(name, "").split():
-                        outcome = run(exe, mode)
-                        if mode.startswith("default") or mode == "argument":
-                            assert outcome[0] == (24 if mode == "argument" else 23), (driver, mode, outcome)
-                        else:
-                            assert outcome[0] == 1 and b"Cloth runtime error:" in outcome[2], (driver, name, mode, outcome)
-                        result.append(outcome)
-                outputs.append(result)
-            assert outputs[0] == outputs[1], (name, target)
+                    assert exercise(name, native, boot_lib) == exercise(name, boot, native_lib), (library, name)
 
 
 if __name__ == "__main__":

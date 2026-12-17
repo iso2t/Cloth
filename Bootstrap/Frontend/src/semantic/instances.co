@@ -29,8 +29,10 @@ pub typedef<struct> GenericInstance {
             string suffix := arguments[0].name.removePrefix("unsigned ").removePrefix("int").removePrefix("float");
             result.name = type.name.replace("<auto>", suffix);
         }
-        if (receiver.symbol != 0)
-            result = specializeMember(program, scope, result, receiver, receiver.symbol);
+        if (receiver.symbol != 0 || receiver.numeric()) {
+            usize owner := if (receiver.symbol != 0) receiver.symbol else program.table.get(symbol).owner;
+            result = specializeMember(program, scope, result, receiver, owner);
+        }
         return substitute(result, program.signature(symbol), arguments);
     }
 

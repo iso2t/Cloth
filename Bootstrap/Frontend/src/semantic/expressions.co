@@ -15,7 +15,7 @@ using semantic.operators: binary, cast, integer, unary;
 using semantic.statements: conditional;
 using semantic.states: stateFor, stateHost, transition;
 using semantic.symbol_table: Symbol, SymbolKind;
-using semantic.types: ResolvedType, genericBound, genericName, lookup, plain, typeNamed, valueType;
+using semantic.types: ResolvedType, baseName, genericBound, genericName, lookup, plain, typeNamed, valueType;
 
 pub fn<ExpressionInfo> expression(Body b, NodeId id, ResolvedType? hint ?: null, final ResolvedType[] expected ?: []) {
     if (b.failed()) return empty();
@@ -274,9 +274,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
     if (k == NodeKind.ArrayLiteral || k == NodeKind.StructLiteral) return aggregate(b, id, hint);
     if (k == NodeKind.IndexExpression) {
         if (n.value != "") {
-            NodeId root = id;
-            while (b.node(root).kind == NodeKind.IndexExpression) root = b.child(root, 0);
-            string name := b.node(root).value;
+            string name := baseName(n.value);
             if (b.local(name) == 0 && (genericName(b.table, b.context, name) || typeNamed(b.table, b.context, name).symbol != 0))
                 return value(b.resolve(id), 0, true);
         }

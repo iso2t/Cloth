@@ -101,7 +101,7 @@ pub fn<usize> binaryTarget(Body b, NodeId site, string op, ResolvedType left, Re
 pub fn<bool> nestedEquality(Body b, NodeId site, ResolvedType type, usize depth ?: 0) {
     ResolvedType leaf = type.payload();
     while (leaf.array()) leaf = leaf.element().payload();
-    if (b.failed() || leaf.range() || (leaf.symbol == 0 && leaf.name != "Object")) return false;
+    if (b.failed() || b.program.isRange(leaf) || (leaf.symbol == 0 && leaf.name != "Object")) return false;
     bool? cached := b.program.equalityEffects(leaf);
     if (cached != null) return cached;
     usize target := binaryTarget(b, site, "==", leaf, leaf);

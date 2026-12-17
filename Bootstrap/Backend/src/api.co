@@ -15,7 +15,7 @@ using llvm.core: createContext, takeMessage, createModule, createBuilder, dispos
 using llvm.target: configureModule;
 using llvm.target_machine: nativeTriple, createMachine, disposeMachine, writeModule;
 using llvm.analysis: verify;
-using llvm.objects: enumTable, classStorage, layoutConstant, classTag, classViews, declareDispatch, stateRow, finishDispatch;
+using llvm.objects: globalConstant, classStorage, layoutConstant, classTag, classViews, declareDispatch, stateRow, finishDispatch;
 using llvm.text: textConstant, changeReference, recordInterfaces, scopeTextIndexing;
 using llvm.scalar: scalarBinary, numericCast, realConstant, unary, shift, guard, overflowOp, checkFiniteRange, roundTargetFloat;
 using std::strings;
@@ -108,8 +108,8 @@ pub fn<usize> structOffset(usize module, usize type, usize index) = interop<C> {
 
 pub fn<usize> typeTag(usize module, string name) = classTag(module, std::encodeUtf8("cloth.type." + name + "\0"));
 pub fn<usize> viewList(usize module, usize refs, usize count) = classViews(module, refs, count);
-pub fn<usize> enumValues(usize module, string name, usize initial, bool unnamed) =
-    enumTable(module, std::encodeUtf8(name + "\0"), initial, unnamed);
+pub fn<usize> constantTable(usize module, string name, usize initial, bool unnamed, bool internal) =
+    globalConstant(module, std::encodeUtf8(name + "\0"), initial, unnamed, internal);
 pub fn<usize> dispatchTable(usize module) = declareDispatch(module);
 pub fn<usize> stateTag(usize module) = classTag(module, std::encodeUtf8("cloth.state.tag\0"));
 pub fn<usize> stateEntry(usize module, usize tag, usize refs, usize count) = stateRow(module, tag, refs, count);
@@ -605,11 +605,13 @@ pub fn<usize> buildBackingAddress(usize builder, usize type, usize base, usize r
     return (uintptr_t)LLVMBuildGEP2((LLVMBuilderRef)builder, t, p, indices, (unsigned)count, "");
 };
 
-pub fn<usize> readPointer(usize builder, usize type, usize address) = interop<C> {
+pub fn<usize> readPointer(usize builder, usize type, usize address, bool unaligned) = interop<C> {
     LLVMValueRef p = (LLVMValueRef)address;
     if (!currentFunction((LLVMBuilderRef)builder) || LLVMGetTypeKind(LLVMTypeOf(p)) != LLVMPointerTypeKind ||
         !LLVMTypeIsSized((LLVMTypeRef)type)) return 0;
-    return (uintptr_t)LLVMBuildLoad2((LLVMBuilderRef)builder, (LLVMTypeRef)type, p, "");
+    LLVMValueRef value = LLVMBuildLoad2((LLVMBuilderRef)builder, (LLVMTypeRef)type, p, "");
+    if (unaligned) LLVMSetAlignment(value, 1);
+    return (uintptr_t)value;
 };
 
 pub fn<bool> writePointer(usize builder, usize type, usize address, usize value) = interop<C> {
@@ -623,10 +625,10 @@ pub fn<bool> writePointer(usize builder, usize type, usize address, usize value)
 pub fn<bool> buildArrayGuard(usize builder, usize test, bool length) =
     guard(builder, test, std::encodeUtf8(if (length) "cloth_rt_array_length_mismatch\0" else "cloth_rt_array_index_out_of_bounds\0"));
 
-pub fn<usize> constraintMessage(usize builder) = interop<C> {
+pub fn<usize> errorMessage(usize builder, final unsigned int<8>[] bytes) = interop<C> {
     LLVMBuilderRef b = (LLVMBuilderRef)builder;
     LLVMValueRef fn = currentFunction(b);
-    if (!fn) return 0;
+    if (!fn || !bytes.size || bytes.data[bytes.size - 1]) return 0;
     LLVMModuleRef m = LLVMGetGlobalParent(fn);
     if (!LLVMGetNamedFunction(m, "cloth_rt_error")) {
         LLVMContextRef ctx = LLVMGetModuleContext(m);
@@ -636,7 +638,7 @@ pub fn<usize> constraintMessage(usize builder) = interop<C> {
         unsigned kind = LLVMGetEnumAttributeKindForName("noreturn", 8);
         LLVMAddAttributeAtIndex(error, LLVMAttributeFunctionIndex, LLVMCreateEnumAttribute(ctx, kind, 0));
     }
-    return (uintptr_t)LLVMBuildGlobalStringPtr(b, "binding constraint violated", "");
+    return (uintptr_t)LLVMBuildGlobalStringPtr(b, (const char *)bytes.data, "");
 };
 
 pub fn<usize> exitString(usize builder, final unsigned int<8>[] bytes, bool path) = interop<C> {

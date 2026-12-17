@@ -13,7 +13,7 @@ using semantic.expressions: expression, scalar;
 using semantic.symbol_table: SymbolKind;
 using semantic.states: checkStateAccess, missingState, stateFor, stateHost, transition;
 using semantic.storage_borrows: addressType;
-using semantic.types: ResolvedType, genericBound, genericName, plain, sameType, typeNamed;
+using semantic.types: ResolvedType, baseName, genericBound, genericName, plain, sameType;
 using std::strings;
 using token.token: TokenSpan;
 
@@ -239,7 +239,7 @@ fn<ExpressionInfo> rangeLiteral(Body b, NodeId id, ResolvedType? endpoint, Diagn
         return empty();
     }
     if (!sameType(t, other)) b.table.fail(code, "Range endpoints require one exact numeric type", b.node(second).span);
-    return value(typeNamed(b.table, b.context, "Range<" + t.name + ">"));
+    return value(b.program.rangeOf(t));
 }
 
 fn checkMember(Body b, NodeId id, ResolvedType actual, ResolvedType range) {
@@ -264,19 +264,21 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     bool compare := op == "==" || op == "===" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=";
     ResolvedType? leftHint = hint;
     bool membership := op == "is" || op == ":";
+    def rhs := operand(b, second);
+    bool indexedType := rhs.kind == NodeKind.IndexExpression && rhs.value != "" && b.local(baseName(rhs.value)) == 0;
     if (compare || membership) leftHint = null;
     if (bounds(n)) {
         ResolvedType? endpoint = null;
-        if (hint != null && hint.payload().range()) endpoint = hint.payload().endpoint();
+        if (hint != null && b.program.isRange(hint.payload())) endpoint = hint.payload().endpoint();
         return rangeLiteral(b, id, endpoint, DiagnosticCode.InvalidRangeValue);
     }
     ResolvedType? evaluated = null;
     if (membership || op == "==" || op == "!=") {
-        Node rhs := operand(b, second);
         ResolvedType? peer := localHint(b, second);
         // A literal member can take its width from a computed range.
         // Retain the checked operand so calls and indices are visited once.
-        if (numericLiteral(b, first) && (bounds(rhs) || rhs.kind == NodeKind.IndexExpression
+        bool index := rhs.kind == NodeKind.IndexExpression && !indexedType;
+        if (numericLiteral(b, first) && (bounds(rhs) || index
             || rhs.kind == NodeKind.CallExpression || rhs.kind == NodeKind.MemberExpression)) {
             if (bounds(rhs)) {
                 def info := membershipBounds(b, second, null);
@@ -284,10 +286,10 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
                 evaluated = info.first();
             } else evaluated = scalar(b, second);
             if (b.failed()) return empty();
-            if (evaluated != null && evaluated.range()) leftHint = evaluated.endpoint();
-        } else if (peer != null && peer.range()) leftHint = if (bounds(operand(b, first))) peer else peer.endpoint();
+            if (evaluated != null && b.program.isRange(evaluated)) leftHint = evaluated.endpoint();
+        } else if (peer != null && b.program.isRange(peer)) leftHint = if (bounds(operand(b, first))) peer else peer.endpoint();
         else if (peer != null && peer.numeric() && bounds(operand(b, first)))
-            leftHint = typeNamed(b.table, b.context, "Range<" + peer.name + ">");
+            leftHint = b.program.rangeOf(peer);
     }
     if (compare && (operand(b, first).kind == NodeKind.ArrayLiteral || operand(b, first).kind == NodeKind.StructLiteral
         || operand(b, first).kind == NodeKind.IfExpression)
@@ -318,7 +320,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     if (membership) {
         ResolvedType right = plain("");
         if (evaluated != null) right = evaluated;
-        else if (b.node(second).kind == NodeKind.TypeReference) {
+        else if (b.node(second).kind == NodeKind.TypeReference || indexedType) {
             // The parser cannot distinguish "x is r" from a type check
             // until the name on the right is resolved.
             string name := b.node(second).value;
@@ -359,7 +361,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         if (b.failed()) return empty();
         ExpressionInfo? selected := selectedBinary(b, id, op, left, right);
         if (selected != null) return selected;
-        if (left.range() || left.name == "null" || !right.range())
+        if (b.program.isRange(left) || left.name == "null" || !b.program.isRange(right))
             b.table.fail(DiagnosticCode.InvalidRangeMembership,
                          #"Operator '{op}' requires a numeric value on the left and a range on the right", operation(b, id));
         else checkMember(b, first, left, right);
@@ -387,11 +389,11 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     if (left.numeric() || left.payload().numeric() || left.payload().array()
         || (left.symbol != 0 && b.node(second).kind == NodeKind.StructLiteral)) rightHint = left.payload();
     if (op == "<<" || op == ">>") rightHint = null;
-    if (compare && (left.payload().array() || left.payload().range())) rightHint = comparisonHint(left);
+    if (compare && (left.payload().array() || b.program.isRange(left.payload()))) rightHint = comparisonHint(left);
     if (op == "==" || op == "!=") {
-        if (left.range() && !bounds(operand(b, second)) && b.node(second).kind != NodeKind.StructLiteral)
+        if (b.program.isRange(left) && !bounds(operand(b, second)) && b.node(second).kind != NodeKind.StructLiteral)
             rightHint = left.endpoint();
-        if (left.numeric() && bounds(operand(b, second))) rightHint = typeNamed(b.table, b.context, "Range<" + left.name + ">");
+        if (left.numeric() && bounds(operand(b, second))) rightHint = b.program.rangeOf(left);
     }
     if (left.symbol != 0 && !left.array()) {
         ResolvedType? parameter := peerHint(b, left, op);
@@ -446,8 +448,8 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
                 b.table.fail(DiagnosticCode.IncomparableTypes, #"Cannot compare {left.name} with {right.name}", where);
             return value(plain("bool"));
         }
-        if (op != "===" && left.range() && !right.payload().range()) checkMember(b, second, right, left);
-        if (op != "===" && right.range() && !left.payload().range()) checkMember(b, first, left, right);
+        if (op != "===" && b.program.isRange(left) && !b.program.isRange(right.payload())) checkMember(b, second, right, left);
+        if (op != "===" && b.program.isRange(right) && !b.program.isRange(left.payload())) checkMember(b, first, left, right);
         if (mixed || (op == "===" && (left.numeric() || left.name == "bool" || left.name == "char")))
             b.table.fail(DiagnosticCode.IncomparableTypes, #"Cannot compare {left.name} with {right.name}", where);
         ResolvedType a := left.payload();
@@ -470,7 +472,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
             || classEqualityMayCall(b.program, a, op))) b.unknownEffect();
         if (!b.accepts(left, right) && !b.accepts(right, left) && !b.accepts(a, other) && !b.accepts(other, a)
             && !(numeric(b, a) && numeric(b, other)) && !(reference && (left.name == "null" || right.name == "null"))
-            && !(a.name.startsWith("Range<") && other.numeric()) && !(other.name.startsWith("Range<") && a.numeric()))
+            && !(b.program.isRange(a) && other.numeric()) && !(b.program.isRange(other) && a.numeric()))
             b.table.fail(DiagnosticCode.IncomparableTypes, #"Cannot compare {left.name} with {right.name}", where);
         return value(plain("bool"));
     }

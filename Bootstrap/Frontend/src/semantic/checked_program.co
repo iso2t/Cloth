@@ -18,6 +18,7 @@ using semantic.types: ResolvedType, genericBound, plain, sameType, typeNamed;
 pub typedef<struct> Parameter {
     pub string name, pub ResolvedType type, pub NodeId node,
     pub bool immutable, pub bool optional, pub bool variadic;
+    pub usize? pointerDefaultSource;
 
     pub mt<ResolvedType> boundType() = if (variadic) type.withOuterArray("[]") else type;
 }
@@ -25,6 +26,20 @@ pub typedef<struct> Parameter {
 pub typedef<struct> DeclarationInfo {
     pub ResolvedType value, pub Parameter[] parameters, pub ResolvedType[] results,
     pub string[] generics, pub ResolvedType[] parents;
+    pub usize? borrowResultSource;
+
+    pub mt<bool> borrowedResult() = results::size == 1 && results[0].borrowed();
+
+    // Sources are zero-based parameter positions. Named arguments can be
+    // reordered, and a missing pointer may default to an earlier parameter.
+    pub mt<usize?> borrowResultArgument(final usize[] mapping) {
+        usize? source = borrowResultSource;
+        while (source != null) {
+            for (def i <- 0..mapping::size) if (mapping[i] == source) return i;
+            source = parameters[source].pointerDefaultSource;
+        }
+        return null;
+    }
 }
 
 fn<string> parameterKey(DeclarationInfo info, string name) {
@@ -123,7 +138,9 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     def<TextBinding[]> strings = [];
     pub def<CallTarget[]> calls = [];
     pub def<CBinding[]> cBindings = [];
-    pub def<usize[]> constantState = [];
+    // Constants and functions returning borrows are checked on demand.
+    // An in-progress declaration cannot supply its own contract.
+    pub def<usize[]> checkState = [];
     pub def<usize> entryPoint = 0;
     pub def<usize> sizeBits = 64;
 
@@ -196,7 +213,11 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
 
     pub mt add(DeclarationInfo declaration) {
         declarations.append(declaration);
-        constantState.append(0);
+        checkState.append(0);
+    }
+    pub mt recordBorrowSource(usize id, usize? parameter, usize source) {
+        if (parameter == null) declarations[id - 1].borrowResultSource = source;
+        else declarations[id - 1].parameters[parameter].pointerDefaultSource = source;
     }
     pub mt inferResult(usize id, ResolvedType t) {
         declarations[id - 1].results[0] = t;
@@ -207,10 +228,14 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt<usize> symbolFor(usize body) =
         if (body <= table.size()) body else instances[body - table.size() - 1].symbol;
 
+    // A type argument of an imported generic can be private to its caller.
+    pub mt<usize> applicationScope(usize body) =
+        if (body <= table.size()) body else instances[body - table.size() - 1].scope;
+
     pub mt<ResolvedType> receiver(usize body) {
         if (body > table.size()) {
             def type := instances[body - table.size() - 1].receiver;
-            if (type.symbol != 0) return type;
+            if (type.symbol != 0 || type.numeric()) return type;
         }
         usize parent := table.get(symbolFor(body)).owner;
         if (table.get(parent).kind == SymbolKind.State) {
@@ -258,13 +283,16 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             if (attached) parent = owner.symbol;
         }
         bool member := parent != 0 && table.get(parent).kind == SymbolKind.Type;
-        if (member && table.syntax(parent).kind != NodeKind.StructDeclaration && table.syntax(parent).kind != NodeKind.ClassDeclaration
+        // A numeric method's self type includes the width and signedness.
+        // Check its body with the same type used to select the overload.
+        bool numeric := member && owner.numeric() && table.syntax(parent).kind == NodeKind.IntrinsicDeclaration;
+        if (member && !numeric && table.syntax(parent).kind != NodeKind.StructDeclaration && table.syntax(parent).kind != NodeKind.ClassDeclaration
             && table.syntax(parent).kind != NodeKind.InterfaceDeclaration) return target;
         bool genericOwner := member && (attached || generic(parent));
-        if (!genericOwner && types::size == 0) return target;
+        if (!numeric && !genericOwner && types::size == 0) return target;
         usize origin := symbolFor(caller);
         usize scope := table.get(origin).owner;
-        ResolvedType concrete = plain("");
+        ResolvedType concrete = if (numeric) owner else plain("");
         if (genericOwner) {
             concrete = if (owner.symbol == 0 && scope == parent) receiver(caller) else owner;
             if (concrete.symbol != parent) concrete = nominalView(concrete, parent);
@@ -278,12 +306,12 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         usize existing := findBody(target, concrete, types);
         if (existing != target) return existing;
 
-        bool charge := types::size != 0 || newReceiver(instances, concrete);
+        bool charge := !numeric && (types::size != 0 || newReceiver(instances, concrete));
         usize depth = if (caller == origin) 0 else instances[caller - table.size() - 1].depth;
         if (charge) depth++;
         // A receiver's type arguments can name declarations that are only
         // visible at the application site (for example OwningList<Item>).
-        usize lookup := if (caller == origin) origin else instances[caller - table.size() - 1].scope;
+        usize lookup := applicationScope(caller);
         GenericInstance instance := {target, concrete, types, depth, lookup};
         instance.checkLimit(table, origin, site, if (charge) charged else 0, false);
         if (table.failed) return target;
@@ -351,7 +379,10 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         else if (type.name == "char") family = "Char";
         else if (type.name == "bool") family = "Bool";
         else if (type.name == "string") family = "String";
-        if (family == "") return 0;
+        return if (family == "") 0 else standardType(family);
+    }
+
+    pub mt<usize> standardType(string family) {
         for (def i <- 0..table.fileCount()) {
             if (!table.file(i).standard) continue;
             usize space := table.member(table.file(i).globals, "std", SymbolKind.Namespace);
@@ -370,6 +401,16 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         usize index := id - 1;
         return declarations[index];
     }
+    pub mt<bool> isNumber(ResolvedType type) = type.name == "Number" && type.symbol != 0 &&
+        table.file(table.get(type.symbol).file).standard;
+
+    // The range operators always construct std::Range, even if a user
+    // declaration with the same name is visible at the call site.
+    pub mt<ResolvedType> rangeOf(ResolvedType endpoint) = {"Range<" + endpoint.name + ">", standardType("Range")};
+
+    pub mt<bool> isRange(ResolvedType type) = type.range() &&
+        (type.symbol == 0 || table.file(table.get(type.symbol).file).standard);
+
     pub mt<bool> isStruct(ResolvedType type) = type.symbol != 0 && !type.array() && !type.nullable()
         && !type.name.endsWith("*") && !type.name.endsWith("&") && table.syntax(type.symbol).kind == NodeKind.StructDeclaration;
 
@@ -525,7 +566,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     // Resolve generic arguments in the scope of this concrete use.
     pub mt<ResolvedType[]> structArguments(usize context, ResolvedType type) {
         ResolvedType[] args = [];
-        for (string name <- argumentsOf(type.name)) args.append(typeNamed(table, symbolFor(context), name));
+        for (string name <- argumentsOf(type.name)) args.append(typeNamed(table, applicationScope(context), name));
         return args;
     }
 
@@ -536,7 +577,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             def entry := table.entry(item);
             item = entry.next;
             if (table.get(entry.target).kind == SymbolKind.Field)
-                fields.append(specializeMember(self, symbolFor(context), signature(entry.target).value, type, type.symbol));
+                fields.append(specializeMember(self, applicationScope(context), signature(entry.target).value, type, type.symbol));
         }
         return fields;
     }
@@ -585,6 +626,12 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
                       usize first ?: 1, bool formatParts ?: false, usize qualifier ?: 0, usize defaults ?: 0) {
         calls.append({context, id, target, mapping, body, first, formatParts, qualifier, if (defaults == 0) body else defaults});
     }
+    pub mt<bool> terminatingDefault(usize context, usize index) {
+        def unit := table.unit(symbolFor(context));
+        NodeId? fallback := unit.first(declarations[context - 1].parameters[index].node, NodeKind.DefaultArgument);
+        return fallback != null && !expression(context, unit.child(fallback, 0)).fallsThrough;
+    }
+
     pub mt<CallTarget?> callTarget(usize context, NodeId id) {
         for (def item <- calls) {
             if (item.context == context && item.expression.index == id.index) return item;

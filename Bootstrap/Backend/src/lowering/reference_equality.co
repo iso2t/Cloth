@@ -7,6 +7,7 @@ using class_objects: objectData, typeTag;
 using function_abi: FunctionRef;
 using lowering.array_storage: word;
 using lowering.function: FunctionLowering;
+using lowering.number_box: equalNumbers, numberIs;
 using program_lowering: ProgramLowering;
 using value_types: Scalar, ValueRef;
 
@@ -71,16 +72,40 @@ pub fn<FunctionRef> comparisonBody(ProgramLowering owner, ResolvedType type, str
     return function;
 }
 
-pub fn<ValueRef> compareReferences(FunctionLowering f, ResolvedType view, ValueRef left, ValueRef right,
-                                   bool negate, bool directLeft, bool directRight) {
+fn<ValueRef> dispatch(FunctionLowering f, ResolvedType view, ValueRef left, ValueRef right, bool negate, bool directLeft) {
     def m := f.module;
-    objectData(f, left, directLeft);
-    objectData(f, right, directRight);
     usize slot := f.owner.methodSlot(view, 0, 0, if (negate) "!=" else "==");
     def byte := m.integer(8);
     def direct := m.constant(byte, if (directLeft) 1 else 0);
     def method := m.runtime("object_method", m.pointer(), [left, word(f, slot), direct]);
     f.effects++;
-    def result := m.invokeIndirect(byte, method, [left, right]);
-    return m.compare("!=", result, m.constant(byte, 0), false);
+    return m.invokeIndirect(byte, method, [left, right]);
+}
+
+pub fn<ValueRef> compareReferences(FunctionLowering f, ResolvedType view, ValueRef left, ValueRef right,
+                                   bool negate, bool directLeft, bool directRight) {
+    def m := f.module;
+    def byte := m.integer(8);
+    if (!f.owner.program.isNumber(view)) {
+        objectData(f, left, directLeft);
+        objectData(f, right, directRight);
+        def result := dispatch(f, view, left, right, negate, directLeft);
+        return m.compare("!=", result, m.constant(byte, 0), false);
+    }
+    // A Number can hold either a primitive or a class with custom equality.
+    def x := numberIs(f, left, {"Object", 0}, directLeft);
+    def y := numberIs(f, right, {"Object", 0}, directRight);
+    def objects := m.block("number.objects");
+    def primitives := m.block("number.primitives");
+    def end := m.block("number.compared");
+    m.branch(m.binary("&", x, y, false), objects, primitives);
+    m.position(objects);
+    def compared := dispatch(f, view, left, right, negate, directLeft);
+    def objectExit := m.jump(end);
+    m.position(primitives);
+    def same := equalNumbers(f, left, right, false, false, directLeft, directRight);
+    def numeric := m.integerCast(if (negate) m.unary("~", same) else same, byte, false);
+    def primitiveExit := m.jump(end);
+    m.position(end);
+    return m.compare("!=", m.phi(compared, objectExit, numeric, primitiveExit), m.constant(byte, 0), false);
 }

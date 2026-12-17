@@ -101,8 +101,8 @@ pub fn<ValueRef> equalRanges(FunctionLowering f, ValueRef a, ValueRef b, Resolve
 pub fn<ValueRef> rangeComparison(FunctionLowering f, NodeId id, string op) {
     NodeId a := f.unit.child(id, 0);
     NodeId b := f.unit.child(id, 1);
-    bool first := f.typeOf(a).range();
-    bool second := f.typeOf(b).range();
+    bool first := f.owner.program.isRange(f.typeOf(a));
+    bool second := f.owner.program.isRange(f.typeOf(b));
     def type := if (first) f.typeOf(a).endpoint() else f.typeOf(b).endpoint();
     if ((op != "==" && op != "!=" && op != ":") || !type.numeric()
         || (first && second && f.typeOf(a).name != f.typeOf(b).name)) {

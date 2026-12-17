@@ -22,6 +22,7 @@ pub typedef<struct> DeferredWrite {
 // the address it currently contains can have different lifetimes.
 pub typedef<struct> Origin { pub usize depth, pub usize root, pub usize caller; }
 pub typedef<struct> BorrowBinding { pub usize declaration, pub bool alias, pub Origin target; }
+pub typedef<struct> ReturnedBorrow { pub NodeId site, pub Origin target; }
 
 pub typedef<struct> Local {
     pub string name, pub ResolvedType type, pub TokenSpan span,
@@ -37,8 +38,9 @@ pub typedef<struct> LoopJumps { pub bool breaks, pub bool continues; }
 pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub SourceUnit unit, pub SymbolTable table, pub usize body) {
     pub def<Local[]> locals = [];
     pub def<BorrowBinding[]> borrows = [];
+    pub def<ReturnedBorrow[]> returnedBorrows = [];
+    pub def<bool> inDefault = false;
     pub def<usize[]> constrained = [];
-    pub def<usize> resultBorrow = 0;
     pub def<ResolvedType[]> results = [];
     pub def<TokenSpan?> deferredBinding = null;
     pub def<DeferredWrite[]> writes = [];
@@ -77,7 +79,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         usize index := local(node(root).value);
         if (index == 0) return;
         Local binding := locals[index - 1];
-        if (binding.immutable && (binding.type.array() || binding.type.range() || program.isStruct(binding.type)))
+        if (binding.immutable && (binding.type.array() || program.isRange(binding.type) || program.isStruct(binding.type)))
             table.fail(DiagnosticCode.ImmutableBinding, "Cannot modify an immutable value", node(root).span,
                        "Cannot modify an immutable value", binding.span, "declared here");
     }
@@ -137,21 +139,13 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             if (call == null) return "";
             def signature := program.signature(call.body);
             if (signature.results::size != 1 || !signature.results[0].reference()) return "";
-            // Only a single compatible reference argument identifies a
-            // stable slot. A pointer or another candidate can redirect it.
-            string result = "";
-            for (def i <- 0..call.parameterForArgument::size) {
-                def parameter := signature.parameters[call.parameterForArgument[i]];
-                def type := parameter.boundType();
-                if (type.payload().pointer()) return "";
-                if (!type.reference() || parameter.immutable || type.name != signature.results[0].name) continue;
-                if (result != "") return "";
-                NodeId arg = child(id, call.firstArgument + i);
-                if (node(arg).kind == NodeKind.NamedArgument) arg = child(arg, 0);
-                result = path(arg, captured);
-                if (result == "") return "";
-            }
-            return result;
+            usize? index := signature.borrowResultArgument(call.parameterForArgument);
+            if (index == null) return "";
+            NodeId arg = child(id, call.firstArgument + index);
+            if (node(arg).kind == NodeKind.NamedArgument) arg = child(arg, 0);
+            if (signature.parameters[call.parameterForArgument[index]].type.reference()) return path(arg, captured);
+            if (node(arg).kind == NodeKind.UnaryExpression && node(arg).value == "&") return path(child(arg, 0), captured);
+            return "";
         }
         if (n.kind == NodeKind.NameExpression || n.kind == NodeKind.BindingTarget) {
             usize slot := local(n.value);
@@ -159,6 +153,11 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             return if (n.value == "self") "self" else "self." + n.value;
         }
         if (n.kind != NodeKind.MemberExpression && n.kind != NodeKind.IndexExpression) return "";
+        // A case literal is a value, not a binding with stable field storage.
+        if (n.kind == NodeKind.MemberExpression) {
+            usize target := program.expression(body, id).target;
+            if (target != 0 && table.get(target).kind == SymbolKind.EnumCase) return "";
+        }
         string root := path(child(id, 0), captured);
         if (root == "") return "";
         if (n.kind == NodeKind.MemberExpression) return root + "." + n.value;

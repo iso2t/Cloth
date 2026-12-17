@@ -7,6 +7,7 @@ using Frontend: CallTarget, NodeId, NodeKind, ResolvedType;
 using lowering.aggregate_storage: allocateLocal, readSlot;
 using lowering.operator_value: operatorFunction;
 using lowering.reference_equality: compareReferences;
+using lowering.number_box: equalNumbers;
 using lowering.struct_receiver: StructPlace, checkReceiver, pack, structPlace;
 using class_objects: objectData;
 using lowering.object_value: directSelf;
@@ -83,7 +84,10 @@ pub fn<ValueRef?> nestedComparison(FunctionLowering f, NodeId site, ResolvedType
     if (leaf.symbol == 0 && leaf.name != "Object") return null;
     def program := f.owner.program;
     usize method := program.elementEquality(leaf);
-    if (method == 0 && (!program.isObject(leaf) || !(program.equalityEffects(leaf) ?: false))) return null;
+    if (method == 0 && (!program.isObject(leaf) || !(program.equalityEffects(leaf) ?: false))) {
+        if (program.isNumber(leaf)) return equalNumbers(f, x, y, type.nullable(), type.nullable());
+        return null;
+    }
     return compareOptional(f, site, leaf, x, y, false, type.nullable(), type.nullable(), method);
 }
 
@@ -133,7 +137,7 @@ pub fn<ValueRef> compareNullable(FunctionLowering f, NodeId site, ResolvedType t
     def payload := type.payload();
     ValueRef same = {0, 0};
     if (payload.name == "string") same = equalText(f, left, right, true);
-    else if (payload.range()) {
+    else if (f.owner.program.isRange(payload)) {
         // Skip finite-endpoint traps when either range is absent.
         ValueRef check = {0, 0};
         if (payload.endpoint().floating()) {
@@ -167,7 +171,7 @@ pub fn<ValueRef> nullableEquality(FunctionLowering f, NodeId id, NodeId a, NodeI
     def byte := m.integer(8);
     ValueRef x = expression(f, a);
     if (!f.active()) return {0, 0};
-    if (left.payload().range() && right.payload().range()) {
+    if (f.owner.program.isRange(left.payload()) && f.owner.program.isRange(right.payload())) {
         def range := if (left.nullable()) left else right;
         def first := f.convert(a, x, range);
         def second := f.convert(b, expression(f, b), range);
@@ -186,7 +190,7 @@ pub fn<ValueRef> nullableEquality(FunctionLowering f, NodeId id, NodeId a, NodeI
     }
     def payload := operandType(left.payload(), right.payload(), f.unit.node(a).kind == NodeKind.IntegerLiteral);
     ResolvedType type := {payload.name + "?", payload.symbol};
-    if (!payload.range() && f.owner.program.isStruct(payload)) {
+    if (!f.owner.program.isRange(payload) && f.owner.program.isStruct(payload)) {
         def test := compareNullable(f, id, type, x, y, negate, left.nullable(), right.nullable());
         return m.integerCast(test, byte, false);
     }

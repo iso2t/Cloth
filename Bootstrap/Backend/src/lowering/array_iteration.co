@@ -3,7 +3,7 @@
 // See Documentation/compiler/internals/Backend.rst
 // See Backend/src/backend/lowering/control_flow.cpp
 
-using Frontend: LocalReference, LoopFlow, NodeId, NodeKind, ResolvedType;
+using Frontend: CallTarget, LocalReference, LoopFlow, NodeId, NodeKind, ResolvedType;
 using lowering.aggregate_storage: readSlot;
 using lowering.array_access: Buffer, arrayBuffer, elements, valueBuffer;
 using lowering.array_shape: extentEnd;
@@ -13,6 +13,7 @@ using lowering.control_flow: loopBody;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using lowering.object_value: equalObjects;
+using lowering.operator_value: unaryOperator;
 using lowering.string_value: equalText;
 using lowering.nullable_equality: compareNullable, nestedComparison;
 using lowering.range_value: equalRanges;
@@ -23,7 +24,7 @@ pub fn arrayLoop(FunctionLowering f, NodeId id) {
     def m := f.module;
     NodeId target := f.unit.child(id, 0);
     NodeId source := f.unit.child(id, 1);
-    def type := f.typeOf(source);
+    ResolvedType type = f.typeOf(source);
     LocalReference? binding := f.owner.program.local(f.context, target);
     LoopFlow? flow := f.owner.program.loopFlow(f.context, id);
     if (binding == null || flow == null || f.unit.node(id).childCount != 3) {
@@ -35,7 +36,22 @@ pub fn arrayLoop(FunctionLowering f, NodeId id) {
         return;
     }
     // Capture before the body can replace, grow or modify the source.
-    def buffer := arrayBuffer(f, source, true);
+    CallTarget? iteration := f.owner.program.callTarget(f.context, id);
+    Buffer buffer = {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}};
+    if (iteration == null) buffer = arrayBuffer(f, source, true);
+    else {
+        // std::Snapshot<T> owns its slots for the lifetime of the loop.
+        def container := f.owner.program.signature(iteration.body).results[0];
+        def fields := f.owner.program.structFields(f.context, container);
+        if (fields::size != 1 || !fields[0].dynamicArray()) {
+            f.fail(source, "Expected a snapshot with an array of slots");
+            return;
+        }
+        type = fields[0];
+        def result := unaryOperator(f, source, iteration.body);
+        if (!f.active()) return;
+        buffer = valueBuffer(f, source, type, m.extract(result, 0), true);
+    }
     if (!f.active()) return;
     def entry := m.current();
     def body := m.block("for.body");
@@ -48,14 +64,20 @@ pub fn arrayLoop(FunctionLowering f, NodeId id) {
     def offset := m.merge(m.integer(f.owner.program.sizeBits));
     m.incoming(offset, word(f, 0), entry);
     def cell := m.cell(buffer.storage, buffer.data, offset);
-    ValueRef value = if (type.dynamicArray()) readSlot(f, source, type.element().openArray(), cell) else m.load(cell);
-    if (type.dynamicArray() && type.element().array())
-        value = f.convertValue(target, value, type.element().openArray(), binding.type);
-    else if (binding.type.name == "bool" && type.element().integer()) value = m.boolean(value);
-    else if (binding.type.name != type.element().name) {
-        f.fail(target, "Unsupported array element conversion");
-        return;
+    ResolvedType element = if (type.dynamicArray()) type.element().openArray() else type.element();
+    ValueRef value = if (type.dynamicArray()) readSlot(f, source, element, cell) else m.load(cell);
+    if (!f.active()) return;
+    if (iteration != null) {
+        def fields := f.owner.program.structFields(f.context, element);
+        if (fields::size != 1) {
+            f.fail(source, "Expected a snapshot slot containing one value");
+            return;
+        }
+        element = fields[0];
+        value = m.extract(value, 0);
     }
+    value = f.convertValue(target, value, element, binding.type);
+    if (!f.active()) return;
     f.bind(target, binding.type, value);
     loopBody(f, f.unit.child(id, 2), next, end);
     if (!f.valid()) return;
@@ -75,7 +97,7 @@ fn<ValueRef> equalCells(FunctionLowering f, NodeId site, ResolvedType type, Valu
     if (f.owner.program.isObject(type.payload())) return equalObjects(f, x, y, type.nullable(), type.nullable(), true);
     if (type.name == "string") return equalText(f, x, y);
     if (type.nullable()) return compareNullable(f, site, type, x, y);
-    if (type.range()) return equalRanges(f, x, y, type.endpoint());
+    if (f.owner.program.isRange(type)) return equalRanges(f, x, y, type.endpoint());
     if (f.owner.program.isStruct(type)) return compareStruct(f, site, type, x, y, false);
     if (type.name == "bool") {
         def zero := m.constant(m.integer(8), 0);

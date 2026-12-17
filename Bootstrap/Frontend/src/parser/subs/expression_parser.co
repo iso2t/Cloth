@@ -90,9 +90,25 @@ fn arrow(Parser p, Mark start, string op) {
     p.finish(start, NodeKind.StateTransition, op + " " + target);
 }
 
+// Both "x is Row[2]" and "Row[2]::type" can refer to an indexed
+// local. Keep the index expression and the candidate type spelling.
+fn indexedName(Parser p, Mark start, string annotation) {
+    p.rewind(start);
+    p.leaf(NodeKind.NameExpression);
+    while (!p.failed && p.take("::")) member(p, start, "::");
+    while (!p.failed && p.take("[")) {
+        parseExpression(p);
+        p.expect("]");
+        p.finish(start, NodeKind.IndexExpression, if (p.at("[")) "" else annotation);
+    }
+}
+
 fn<bool> checkOperand(Parser p, Mark target, bool asType, bool stopRange) {
     if (asType) {
-        parseType(p, NodeKind.TypeReference, false, true);
+        bool candidate := p.isToken(TokenType.Identifier) && p.at("[", 1);
+        string annotation := parseType(p, NodeKind.TypeReference, false, true);
+        if (candidate && !p.failed && !annotation.contains("[]") && !annotation.contains("?"))
+            indexedName(p, target, annotation);
         if (!p.at("::")) return true;
         postfix(p, target);
     } else unary(p, stopRange);
@@ -166,16 +182,12 @@ fn primary(Parser p, Mark start) {
     if (namedReceiver(p)) {
         // Keep both readings of Row[2]::size until name lookup. Empty
         // brackets and nullable suffixes can only belong to a type.
-        bool candidate := p.at("[", 1);
+        usize end = 1;
+        while (p.at("::", end) && p.isToken(TokenType.Identifier, end + 1)) end += 2;
+        bool candidate := p.at("[", end);
         string annotation := parseType(p, NodeKind.TypeExpression);
         if (candidate && !p.failed && !annotation.contains("[]") && !annotation.contains("?")) {
-            p.rewind(start);
-            p.leaf(NodeKind.NameExpression);
-            while (!p.failed && p.take("[")) {
-                parseExpression(p);
-                p.expect("]");
-                p.finish(start, NodeKind.IndexExpression, if (p.at("[")) "" else annotation);
-            }
+            indexedName(p, start, annotation);
         }
     }
     else if (primitive(t.lexeme) || p.at("unsigned")) parseType(p, NodeKind.TypeExpression);

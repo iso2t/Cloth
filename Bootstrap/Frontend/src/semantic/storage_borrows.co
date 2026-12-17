@@ -57,7 +57,7 @@ pub fn<ResolvedType> addressType(Body b, NodeId id, ResolvedType type) {
     def t := stored.payload();
     if (!valid || (!t.pointer() && !t.numeric() && t.name != "char" && t.name != "bool" && !b.program.isObject(t)))
         b.table.fail(DiagnosticCode.InvalidStorageReference, "Taking an address requires a stored scalar, class handle, or pointer", b.node(id).span);
-    return stored.address(writable);
+    return stored.address(writable && !b.inDefault);
 }
 
 pub fn requireReference(Body b, NodeId id, ResolvedType expected, bool immutable) {
@@ -100,7 +100,7 @@ pub fn<BorrowBinding[]> finishArm(Body b, final BorrowBinding[] before, BorrowBi
     return merged;
 }
 
-fn<Origin> origin(Body b, NodeId id, bool address) {
+pub fn<Origin> origin(Body b, NodeId id, bool address) {
     def n := b.node(id);
     if (n.kind == NodeKind.NullLiteral) return {0, 0, 0};
     if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.ExpressionStatement || n.kind == NodeKind.NamedArgument)
@@ -130,17 +130,7 @@ fn<Origin> origin(Body b, NodeId id, bool address) {
         for (def binding <- b.locals) if (binding.declaration.index == root) return {binding.depth, root, 0};
         return {1, root, 0};
     }
-    CallTarget? call := b.program.callTarget(b.body, id);
-    if (call != null) {
-        def info := b.program.signature(call.body);
-        Origin result = {0, 0, 0};
-        for (def i <- 0..call.parameterForArgument::size) {
-            def type := info.parameters[call.parameterForArgument[i]].boundType();
-            if (!type.reference() && !type.payload().pointer()) continue;
-            result = common(result, origin(b, b.child(id, i + call.firstArgument), type.reference()));
-        }
-        return result;
-    }
+    for (def result <- b.returnedBorrows) if (result.site.index == id.index) return result.target;
     return {1, 0, 0};
 }
 
@@ -164,7 +154,7 @@ pub fn checkAddressWrite(Body b, NodeId destination, NodeId source) {
     }
 }
 
-pub fn checkAddressReturn(Body b, NodeId id, ResolvedType type) {
+pub fn checkAddressReturn(Body b, NodeId id, ResolvedType type, usize? parameter ?: null) {
     def n := b.node(id);
     if (type.reference() && n.kind != NodeKind.IfExpression && n.kind != NodeKind.IfStatement) {
         ResolvedType value := {type.name.removeSuffix("&"), type.symbol};
@@ -179,7 +169,11 @@ pub fn checkAddressReturn(Body b, NodeId id, ResolvedType type) {
         return;
     }
     if (result.caller == 0) return;
-    if (b.resultBorrow != 0 && b.resultBorrow != result.caller)
+    usize source := result.caller - 1;
+    usize? prior := b.program.signature(b.body).borrowResultSource;
+    if (parameter == null && prior != null && prior != source) {
         b.table.fail(DiagnosticCode.PointerLifetime, "Every non-null result must borrow from the same parameter", n.span);
-    b.resultBorrow = result.caller;
+        return;
+    }
+    b.program.recordBorrowSource(b.body, parameter, source);
 }

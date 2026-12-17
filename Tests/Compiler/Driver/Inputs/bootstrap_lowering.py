@@ -45,6 +45,9 @@ def main():
     driver_fixtures = (
         "generic-numeric-widths", "operator-context-values", "range-construction-context",
         "range-equality-context", "integer-bitwise", "integer-bitwise-and",
+        "enum-case-payloads", "enum-number-payload", "stack-iteration", "named-array-receiver",
+        "float-arithmetic-rounding", "wide-float-conversions", "stdlib-math-trig",
+        "integer-decimal", "struct-default-equality",
     )
 
     def fixture_source(name):
@@ -54,6 +57,9 @@ def main():
     object_fixtures = (
         *driver_fixtures, "bootstrap-operators", "logical-context",
         "primitive-integers", "primitive-floats", "loop-jumps", "stored-integer-range-loop",
+        "primitive-integer", "numeric-methods", "integer-range-loop-values", "stdlib-range",
+        "enum-comparisons", "enum-payload-narrowing", "nullable-enum-values", "value-type-tests",
+        "fixed-array-iteration-values", "growable-scalar-array-values", "stdlib-text", "stdlib-input",
         "fixed-array-iteration", "growable-array-traversal", "growable-scalar-arrays",
         "immutable-struct", "mutable-struct", "nested-struct", "array-of-structs",
         "nullable-integer", "nullable-float", "nullable-boolean", "nullable-character",
@@ -136,8 +142,10 @@ def main():
         pub fn<int> main() = twice(plus(10));
         fn<int> plus(int x) = x + 11;
         fn<int> twice(int x) = x + x;
-        fn<int> unused(int n) { def t = n::type; return n; }
+        fn<int> unused(int n) { int[1]?[2] rows = [[1,2]]; return n; }
     """)
+    compare("fn<int> main() = f(42); fn<T> f<T>(T x) { def t = x::type; return x; }")
+    compare("fn<int> main() = width(int<42>::type); fn<int> width(typeinfo t) = t::width -> int;")
     compare('fn main() { string s = "x"; }')
     compare('typedef<struct> P { pub int n, pub string s; } fn<int> main() { P p = {42, "s"}; return p.n; }')
     compare("""
@@ -303,8 +311,7 @@ def main():
         ("fn<int,int> main() = 1, 2;", "C3037"),
         ("fn<int,int> pair() = 1, 2; fn main() { def a, b, c = pair(); }", "C3057"),
         ("fn<int> main() = 42; fn<int> unused() = missing();", "C3020"),
-        ("fn<int> main() = unsupported(42); fn<int> unsupported(int i) { def t = i::type; return i; }", "C4040"),
-        ("fn<int> main() = f(42); fn<T> f<T>(T x) { def t = x::type; return x; }", "C4040"),
+        ("fn<int> main() = f(42); fn<T> f<T>(T x) { int[1]?[2] rows = [[1,2]]; return x; }", "C4040"),
         ("fn main() {} fn grow<T>() = grow<T[]>();", "C3115"),
         ("""
             typedef<struct> Box<T> {
