@@ -736,7 +736,7 @@ pub fn<bool> buildCellsCall(usize builder, string operation, usize refs, usize c
 
 // Match ClothRowLayout in Runtime/include/cloth/array.h. Rectangular
 // arrays carry the same operations as a one-dimensional leaf buffer.
-pub fn<usize> buildRowLayout(usize module, usize rank, usize leaf, usize operations) = interop<C> {
+pub fn<usize> buildRowLayout(usize module, usize rank, usize leaf, usize operations, usize dimensions) = interop<C> {
     LLVMModuleRef m = (LLVMModuleRef)module;
     LLVMTypeRef cell = (LLVMTypeRef)leaf;
     if (!m || rank < 2 || !cell || !LLVMTypeIsSized(cell)) return 0;
@@ -746,7 +746,8 @@ pub fn<usize> buildRowLayout(usize module, usize rank, usize leaf, usize operati
     LLVMValueRef empty = LLVMConstNull(LLVMPointerTypeInContext(ctx, 0));
     LLVMValueRef fields[] = { LLVMConstInt(word, rank, false),
         LLVMConstInt(word, LLVMABISizeOfType(layout, cell), false),
-        LLVMConstInt(word, LLVMABIAlignmentOfType(layout, cell), false), operations ? (LLVMValueRef)operations : empty, empty };
+        LLVMConstInt(word, LLVMABIAlignmentOfType(layout, cell), false), operations ? (LLVMValueRef)operations : empty,
+        dimensions ? (LLVMValueRef)dimensions : empty };
     LLVMValueRef value = LLVMConstStructInContext(ctx, fields, 5, false);
     LLVMValueRef global = LLVMAddGlobal(m, LLVMTypeOf(value), "cloth.row.layout");
     LLVMSetLinkage(global, LLVMPrivateLinkage);

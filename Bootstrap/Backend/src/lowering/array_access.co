@@ -7,8 +7,8 @@ using Frontend: NodeId, NodeKind, ResolvedType;
 using lowering.aggregate_storage: readSlot;
 using lowering.array_cells: dropCells, initializeCell, takeCell;
 using lowering.array_place: Destination, afterArguments, destination, payloadAddress, refresh;
-using lowering.array_shape: tracksShape, updateGrowableWitness;
-using lowering.array_storage: snapshot, word;
+using lowering.array_shape: SlotAddress, tracksShape, updateGrowableWitness;
+using lowering.array_storage: assignArray, snapshot, word;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using lowering.rectangular: RowWrite, mutateRows, rowAddress;
@@ -111,14 +111,20 @@ pub fn<ValueRef> fixedOffset(FunctionLowering f, NodeId site, usize count) {
     return checkedIndex(f, site, index, limit, bits);
 }
 
+// Only a literal or a local binding can be read without evaluating
+// arbitrary code or a nonlocal initializer first.
+pub fn<bool> captureIndex(FunctionLowering f, NodeId index) {
+    def kind := f.unit.node(index).kind;
+    return kind != NodeKind.IntegerLiteral && !f.namedLocal(index);
+}
+
 // A fixed array element may itself contain another addressable field.
 pub fn<ValueRef?> indexSlot(FunctionLowering f, NodeId id, bool immutableOnly, bool write ?: false) {
     NodeId base := f.unit.child(id, 0);
     NodeId index := f.unit.child(id, 1);
     def type := f.typeOf(base);
     if (type.dynamicArray() || !type.array()) return null;
-    def kind := f.unit.node(index).kind;
-    bool capture := !write && kind != NodeKind.IntegerLiteral && kind != NodeKind.NameExpression;
+    bool capture := !write && captureIndex(f, index);
     ValueRef? slot := f.localSlot(base, immutableOnly || capture);
     if (slot == null) return null;
     def offset := fixedOffset(f, index, type.length() ?: 0);
@@ -132,15 +138,15 @@ pub fn<ValueRef> readIndex(FunctionLowering f, NodeId id, NodeId? field ?: null)
     NodeId base := f.unit.child(id, 0);
     NodeId index := f.unit.child(id, 1);
     def type := f.typeOf(base);
-    def storedCell := if (type.dynamicArray()) type.element().openArray() else f.declaredType(id);
-    def element := f.owner.slotType(f.context, id, storedCell);
     if (!type.array()) {
+        if (type.name == "void" || type.name == "never") return expression(f, base);
         f.fail(id, "Expected an array");
         return {0, 0};
     }
+    def storedCell := if (type.dynamicArray()) type.element().openArray() else type.element();
+    def element := f.owner.slotType(f.context, id, storedCell);
     if (!f.active()) return {0, 0};
-    def kind := f.unit.node(index).kind;
-    bool capture := kind != NodeKind.IntegerLiteral && kind != NodeKind.NameExpression;
+    bool capture := captureIndex(f, index);
     ValueRef cell = {0, 0};
     if (type.dynamicArray()) {
         def buffer := arrayBuffer(f, base, capture);
@@ -148,7 +154,7 @@ pub fn<ValueRef> readIndex(FunctionLowering f, NodeId id, NodeId? field ?: null)
         if (!f.active()) return {0, 0};
         def offset := checkedIndex(f, index, raw, buffer.length, f.owner.program.sizeBits);
         cell = m.cell(element, buffer.data, offset, true);
-        if (storedCell.array()) return f.convertValue(id, m.load(cell), storedCell, type.element());
+        if (storedCell.hasArrayShape()) return f.convertValue(id, m.load(cell), storedCell, type.element());
     } else {
         usize count := type.length() ?: 0;
         ValueRef? slot := f.localSlot(base, capture);
@@ -180,38 +186,58 @@ pub fn<ValueRef> readIndex(FunctionLowering f, NodeId id, NodeId? field ?: null)
     if (!f.active()) return {0, 0};
     NodeId site := field ?: id;
     def stored := f.declaredType(site);
-    return readSlot(f, site, stored, cell, field != null && tracksShape(stored));
+    return readSlot(f, site, stored, cell, tracksShape(stored));
 }
 
 fn updateWitness(FunctionLowering f, ResolvedType stored, Destination dest) {
     if (dest.place.witness.handle != 0 && f.active()) updateGrowableWitness(f, stored, refresh(f, dest));
 }
 
-pub fn<ValueRef> mutate(FunctionLowering f, NodeId id, Destination? guarded ?: null) {
+pub fn<ValueRef> mutate(FunctionLowering f, NodeId id, Destination? guarded ?: null, ValueRef? payload ?: null) {
     def m := f.module;
     NodeId receiver := f.unit.child(id, 0);
     def array := f.typeOf(receiver).payload();
     string name := f.unit.node(id).value;
-    Destination dest := guarded ?: destination(f, receiver, true);
+    Destination? place = guarded;
+    ValueRef? captured = payload;
+    if (place == null && captured == null && f.unit.node(receiver).kind == NodeKind.SafeMemberExpression) {
+        for (def guard <- f.guards) {
+            if (guard.member.index != receiver.index) continue;
+            place = guard.destination;
+            captured = guard.value;
+        }
+    }
+    // A temporary has no writable receiver. Copy its payload only on
+    // the present edge and own it until the enclosing scope exits.
+    bool temporary = false;
+    if (place == null && captured != null) {
+        temporary = true;
+        SlotAddress copy := {f.ownArray(receiver, array, true), {0, 0}};
+        assignArray(f, receiver, copy.operand, array, captured);
+        place = {copy, copy, [], null};
+    }
+    Destination dest := place ?: destination(f, receiver, true);
     if (!f.active()) return {0, 0};
     // Reserving capacity is the only shape-preserving operation allowed
     // on an embedded row. Its argument may replace the enclosing array.
+    ValueRef slot = if (temporary) dest.place.operand else payloadAddress(f, receiver, dest.place);
     RowWrite? row = dest.row;
     if (name == "reserve" && row != null) {
         def capacity := expression(f, f.unit.child(id, 1));
         if (!f.active()) return {0, 0};
         if (dest.path::size != 0) row.place = refresh(f, dest);
-        def address := rowAddress(f, row);
-        if (array.element().array()) m.rowsCall("reserve", [address, capacity], f.owner.rowLayout(f, id, array));
+        ValueRef address = rowAddress(f, row);
+        def storedRow := f.declaredType(receiver).openArray();
+        if (storedRow.nullable()) address = m.field(f.owner.slotType(f.context, receiver, storedRow), address, 1);
+        if (array.element().hasArrayShape()) m.rowsCall("reserve", [address, capacity], f.owner.rowLayout(f, id, array));
         else m.arrayCall("reserve", [address, capacity], f.owner.slotType(f.context, id, array.element()));
         return {0, 0};
     }
     def stored := f.declaredType(receiver);
-    ValueRef slot = payloadAddress(f, receiver, dest.place);
     def type := array.element();
     def element := f.owner.slotType(f.context, id, type);
     if (!f.active()) return {0, 0};
-    if (type.array()) {
+    if (type.hasArrayShape()) {
         def result := mutateRows(f, id, array, slot, dest);
         if (name != "reserve") updateWitness(f, stored, dest);
         return result;
@@ -225,7 +251,7 @@ pub fn<ValueRef> mutate(FunctionLowering f, NodeId id, Destination? guarded ?: n
     if (name != "append") {
         args.append(expression(f, f.unit.child(id, 1)));
         if (!f.active()) return {0, 0};
-        if (name != "insert") args[0] = afterArguments(f, receiver, dest, slot);
+        if (name != "insert") args[0] = afterArguments(f, id, dest, slot);
     }
     if (name == "removeAt") {
         def removed := m.allocate(element);
@@ -239,7 +265,7 @@ pub fn<ValueRef> mutate(FunctionLowering f, NodeId id, Destination? guarded ?: n
         NodeId item := f.unit.child(id, f.unit.node(id).childCount - 1);
         def value := f.convert(item, expression(f, item), type);
         if (!f.active()) return {0, 0};
-        args[0] = afterArguments(f, receiver, dest, slot);
+        args[0] = afterArguments(f, id, dest, slot);
         def cell := m.allocate(element);
         initializeCell(f, item, type, cell, value);
         args.append(cell);

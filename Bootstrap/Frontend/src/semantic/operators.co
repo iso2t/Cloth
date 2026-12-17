@@ -175,11 +175,26 @@ fn<TokenSpan> operation(Body b, NodeId id) {
 
 // Equality can compare arrays of different lengths. Keep the element
 // context for literals without imposing the peer's fixed outer length.
-fn<ResolvedType> comparisonHint(ResolvedType peer) {
-    ResolvedType t := peer.payload();
-    if (!t.array() || t.extent() == "") return t;
-    return {t.name.replace("[" + t.extent() + "]", "[]"), t.symbol};
+// A literal determines each dimension for which it supplies a row.
+// At an empty or all-null level, retain the peer's remaining extents.
+fn<ResolvedType> comparisonRows(Body b, ResolvedType type, final NodeId[] rows) {
+    if (!type.hasArrayShape()) return type;
+    NodeId[] items = [];
+    bool present = false;
+    for (def row <- rows) {
+        if (type.nullable() && b.node(row).kind == NodeKind.NullLiteral) continue;
+        if (b.node(row).kind != NodeKind.ArrayLiteral) return type.openArray();
+        present = true;
+        for (def i <- 0..b.node(row).childCount) items.append(b.child(row, i));
+    }
+    if (!present) return type;
+    ResolvedType result = comparisonRows(b, type.payload().element(), items).withOuterArray("[]");
+    if (type.nullable()) result.name += "?";
+    return result;
 }
+
+fn<ResolvedType> comparisonHint(Body b, NodeId id, ResolvedType peer) =
+    comparisonRows(b, peer.payload(), [id]);
 
 fn<bool> bounds(Node n) = n.kind == NodeKind.BinaryExpression && (n.value == ".." || n.value == "..=");
 
@@ -295,7 +310,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         || operand(b, first).kind == NodeKind.IfExpression)
         && b.node(second).kind == NodeKind.NameExpression) {
         usize slot := b.local(b.node(second).value);
-        if (slot != 0) leftHint = comparisonHint(b.locals[slot - 1].type);
+        if (slot != 0) leftHint = comparisonHint(b, first, b.locals[slot - 1].type);
     }
     if (leftHint == null && !membership && op != "<<" && op != ">>" && operand(b, first).kind == NodeKind.CallExpression) {
         ResolvedType? peer := localHint(b, second);
@@ -389,7 +404,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     if (left.numeric() || left.payload().numeric() || left.payload().array()
         || (left.symbol != 0 && b.node(second).kind == NodeKind.StructLiteral)) rightHint = left.payload();
     if (op == "<<" || op == ">>") rightHint = null;
-    if (compare && (left.payload().array() || b.program.isRange(left.payload()))) rightHint = comparisonHint(left);
+    if (compare && (left.payload().array() || b.program.isRange(left.payload()))) rightHint = comparisonHint(b, second, left);
     if (op == "==" || op == "!=") {
         if (b.program.isRange(left) && !bounds(operand(b, second)) && b.node(second).kind != NodeKind.StructLiteral)
             rightHint = left.endpoint();

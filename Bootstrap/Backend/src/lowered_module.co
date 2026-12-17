@@ -320,9 +320,10 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         freeRefs(refs);
     }
 
-    pub mt<ValueRef> rowLayout(usize rank, TypeRef leaf, ValueRef operations) =
-        checkedValue(if (valid() && leaf.belongsTo(h.context) && (operations.handle == 0 || operations.belongsTo(h.context)))
-                     buildRowLayout(h.module, rank, leaf.handle, operations.handle) else 0,
+    pub mt<ValueRef> rowLayout(usize rank, TypeRef leaf, ValueRef operations, ValueRef dimensions) =
+        checkedValue(if (valid() && leaf.belongsTo(h.context) && (operations.handle == 0 || operations.belongsTo(h.context))
+                         && (dimensions.handle == 0 || dimensions.belongsTo(h.context)))
+                     buildRowLayout(h.module, rank, leaf.handle, operations.handle, dimensions.handle) else 0,
                      "Invalid row layout");
 
     pub mt rowsCall(string operation, ValueRef[] args, ValueRef layout) {

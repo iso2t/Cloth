@@ -40,7 +40,8 @@ fn<ValueRef> compareField(FunctionLowering f, NodeId site, ResolvedType type, Ty
     def m := f.module;
     def byte := m.integer(8);
     m.checkBorrow(f.handle, f.permission);
-    if (type.array() && !type.dynamicArray()) m.checkBorrow(f.handle, f.permission);
+    if (type.array() && !type.dynamicArray() && f.owner.slotType(f.context, site, type).handle == f.owner.valueType(f.context, site, type).handle)
+        m.checkBorrow(f.handle, f.permission);
     if (witness != 0) m.field(owner, f.receiver, witness);
     def a := fieldData(f, type, m.field(owner, f.receiver, index));
     def program := f.owner.program;

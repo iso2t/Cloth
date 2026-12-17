@@ -139,6 +139,19 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
     return empty();
 }
 
+// Refine open dimensions independently. A present literal can establish
+// the width of a nullable row without removing its presence tag.
+fn<ResolvedType> refineShape(ResolvedType expected, ResolvedType actual) {
+    if (!expected.hasArrayShape() || !actual.hasArrayShape() || !expected.payload().dynamicArray()) return expected;
+    def target := expected.payload();
+    def source := actual.payload();
+    def row := refineShape(target.element(), source.element());
+    string count := if (target.growable()) source.extent() else target.extent();
+    ResolvedType result = row.withOuterArray("[" + count + "]");
+    if (expected.nullable()) result.name += "?";
+    return result;
+}
+
 fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
     Node n := b.node(id);
     if (n.kind == NodeKind.ArrayLiteral) {
@@ -168,7 +181,7 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
                 b.table.fail(DiagnosticCode.InvalidArray, #"Array element requires '{element.name}', got '{t.name}'", b.part(id, i).span, "here");
             // A stored row may have unknown width. The first known
             // width constrains the whole literal, including earlier rows.
-            else if (element.growable() && t.length() != null) element = t;
+            else element = refineShape(element, t);
         }
         if (hint != null && hint.payload().array() && !hint.payload().dynamicArray())
             return value(hint.payload());

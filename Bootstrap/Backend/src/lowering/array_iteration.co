@@ -146,7 +146,7 @@ fn<ValueRef> equalBuffers(FunctionLowering f, NodeId a, NodeId b) {
         return {0, 0};
     }
     bool dynamic := left.dynamicArray() || right.dynamicArray();
-    bool rows := dynamic && left.element().array();
+    bool rows := dynamic && left.element().hasArrayShape();
     bool mismatch := !dynamic && f.owner.valueType(f.context, a, left).handle != f.owner.valueType(f.context, b, right).handle;
     bool cells := !mismatch && left.length() != 0 && right.length() != 0;
     bool capture := equalityMayCall(f, left);
@@ -163,7 +163,7 @@ fn<ValueRef> equalBuffers(FunctionLowering f, NodeId a, NodeId b) {
 fn<ValueRef> sameDimensions(FunctionLowering f, ResolvedType row, Buffer x, Buffer y, bool inferLeft, bool inferRight) {
     def m := f.module;
     ValueRef same = m.compare("==", x.length, y.length, false);
-    if (!row.array()) return same;
+    if (!row.hasArrayShape()) return same;
     for (def i <- 2..(extentEnd(row) + 1)) {
         def a := m.extract(x.descriptor, i);
         def b := m.extract(y.descriptor, i);
@@ -178,6 +178,27 @@ fn<ValueRef> sameDimensions(FunctionLowering f, ResolvedType row, Buffer x, Buff
         same = m.binary("&", same, match, false);
     }
     return same;
+}
+
+// A nullable row interrupts a contiguous run of fixed dimensions.
+// Its tag controls entry into the nested comparison, even at width zero.
+fn<Buffer> rowBuffer(FunctionLowering f, NodeId site, ResolvedType cell, ValueRef slot, bool dynamic) {
+    def m := f.module;
+    def row := cell.payload();
+    def storage := f.owner.valueType(f.context, site, row);
+    def byte := m.integer(8);
+    if (!dynamic) {
+        def payload := m.field(f.owner.valueType(f.context, site, cell), slot, 1);
+        def present := m.compare("!=", m.loadBuffer(byte, slot), m.constant(byte, 0), false);
+        return {payload, word(f, row.length() ?: 0), storage, present, {0, 0}};
+    }
+    def value := m.load(slot);
+    def payload := if (cell.nullable()) m.extract(value, 1) else value;
+    def present := if (cell.nullable()) m.compare("!=", m.extract(value, 0), m.constant(byte, 0), false)
+                   else m.constant(m.integer(1), 1);
+    Buffer result = elements(f, payload, f.owner.valueType(f.context, site, row.element()));
+    result.present = present;
+    return result;
 }
 
 pub fn<ValueRef> compareBuffers(FunctionLowering f, NodeId site, ResolvedType element, Buffer x, Buffer y,
@@ -224,11 +245,15 @@ pub fn<ValueRef> compareBuffers(FunctionLowering f, NodeId site, ResolvedType el
     def first := m.cell(if (x.descriptor.handle != 0) slots else storage, x.data, index);
     def second := m.cell(if (y.descriptor.handle != 0) slots else storage, y.data, index);
     ValueRef same = {0, 0};
-    if (cell.array()) {
-        def nested := f.owner.valueType(f.context, site, cell.element());
-        def right := elements(f, m.load(second), nested);
-        def left := elements(f, m.load(first), nested);
-        same = compareBuffers(f, site, cell.element(), left, right, true, true);
+    if (dynamic && cell.hasArrayShape()) {
+        def right := rowBuffer(f, site, cell, second, true);
+        def left := rowBuffer(f, site, cell, first, true);
+        same = compareBuffers(f, site, cell.payload().element(), left, right, true, true, cell.nullable(), inferLeft, inferRight);
+    } else if (cell.hasArrayShape()) {
+        def left := rowBuffer(f, site, cell, first, false);
+        def right := rowBuffer(f, site, cell, second, false);
+        def row := cell.payload();
+        same = compareBuffers(f, site, row.element(), left, right, false, row.length() != 0, true);
     } else {
         def a := if (x.descriptor.handle != 0) readSlot(f, site, cell, first) else m.load(first);
         def b := if (y.descriptor.handle != 0) readSlot(f, site, cell, second) else m.load(second);

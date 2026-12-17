@@ -16,12 +16,68 @@ pub fn<bool> tracksShape(ResolvedType type) = type.nullable() && type.payload().
 
 pub fn<usize> extentEnd(ResolvedType array) {
     usize end = 2;
-    ResolvedType row = array.element();
-    while (row.array()) {
+    ResolvedType row = array.payload().element();
+    while (row.hasArrayShape()) {
         end++;
-        row = row.element();
+        row = row.payload().element();
     }
     return end;
+}
+
+// Each nullable row needs a presence tag. Its ancestors share the
+// remembered extents even when every such row has been cleared.
+pub fn<bool> sharedShape(ResolvedType array) {
+    ResolvedType row = array.element();
+    while (row.array()) row = row.element();
+    return tracksShape(row);
+}
+
+pub fn<usize> capacityIndex(ResolvedType array) = extentEnd(array) + (if (sharedShape(array)) 1 else 0);
+
+// ClothRowTagged = 1, ClothRowSharedShape = 2 in cloth/array.h.
+pub fn<ValueRef> rowDimensions(LoweredModule m, final bool[] tagged) {
+    usize shared = tagged::size;
+    while (shared != 0 && !tagged[shared - 1]) shared--;
+    if (shared == 0) return {0, 0};
+    def byte := m.integer(8);
+    ValueRef[] levels = [];
+    for (def i <- 0..tagged::size) {
+        int<64> flags := if (tagged[i]) 3 else if (i < shared) 2 else 0;
+        levels.append(m.constant(byte, flags));
+    }
+    return m.constantGlobal("cloth.row.dimensions", m.initialArray(byte, levels));
+}
+
+pub typedef<struct> FixedBounds { pub string name, pub ValueRef address; }
+
+// Embedded fixed descriptors share one immutable table of known extents.
+// The table includes the outer length. A nested descriptor points one
+// entry farther into the same table.
+pub fn<ValueRef> fixedBounds(FunctionLowering f, ResolvedType type) {
+    def m := f.module;
+    def extent := m.structure([m.scalar(Scalar.Size), m.integer(1)]);
+    string name = "cloth.array.shape";
+    ValueRef[] bounds = [];
+    ResolvedType row = type;
+    while (row.hasArrayShape()) {
+        def array := row.payload();
+        usize count := array.length() ?: 0;
+        name += "." + count::str;
+        def bound := m.insert(m.initial(extent), 0, word(f, count));
+        bounds.append(m.insert(bound, 1, m.constant(m.integer(1), 1)));
+        row = array.element();
+    }
+    for (def item <- f.owner.bounds) if (item.name == name) return item.address;
+    def address := m.constantGlobal(name, m.initialArray(extent, bounds));
+    f.owner.bounds.append({name, address});
+    return address;
+}
+
+pub fn<ValueRef?> childBounds(FunctionLowering f, ValueRef? parent, ResolvedType row) {
+    if (parent == null || !row.hasArrayShape() || !sharedShape(row.payload())) return null;
+    def m := f.module;
+    def extent := m.structure([m.scalar(Scalar.Size), m.integer(1)]);
+    return m.cell(extent, parent, word(f, 1), true);
 }
 
 // The first dimension is the length. Later dimensions each have a
@@ -33,6 +89,7 @@ pub fn<TypeRef> descriptor(LoweredModule m, ResolvedType array) {
     def extent := m.structure([size, m.integer(1)]);
     TypeRef[] fields = [m.pointer(), size];
     for (def i <- 2..end) fields.append(extent);
+    if (sharedShape(array)) fields.append(m.pointer());
     fields.append(size);
     fields.append(m.pointer());
     return m.structure(fields);
@@ -43,6 +100,7 @@ pub fn<ValueRef> fixedShape(FunctionLowering f, ResolvedType type) {
     ValueRef shape = m.insert(m.initial(descriptor(m, type)), 1, word(f, type.length() ?: 0));
     ResolvedType row = type.element();
     for (def i <- 2..extentEnd(type)) {
+        row = row.payload();
         usize? count := row.length();
         if (count != null) {
             ValueRef extent = m.extract(shape, i);

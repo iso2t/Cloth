@@ -42,7 +42,7 @@ pub fn assignArray(FunctionLowering f, NodeId site, ValueRef slot, ResolvedType 
         def present := m.compare("!=", tag, m.constant(byte, 0), false);
         buffer = m.select(present, payload, m.initial(storage));
     }
-    if (array.element().array()) {
+    if (array.element().hasArrayShape()) {
         def layout := f.owner.rowLayout(f, site, array);
         m.rowsCall("assign", [dest, m.spill(storage, buffer)], layout);
         return;
@@ -75,7 +75,7 @@ pub fn<ValueRef> snapshot(FunctionLowering f, NodeId site, ResolvedType type, Va
 fn transferRows(FunctionLowering f, NodeId id, ResolvedType type, ValueRef target, ValueRef source,
                 ValueRef shape, ValueRef layout, bool toFixed) {
     ResolvedType leaf = type;
-    while (leaf.array()) leaf = leaf.element();
+    while (leaf.hasArrayShape()) leaf = leaf.payload().element();
     def values := f.owner.cellLayout(f, id, leaf, true);
     if (values.handle != 0)
         f.module.rowsCall(if (toFixed) "to_values" else "from_values", [target, source, shape, values], layout);
@@ -110,6 +110,7 @@ fn<ValueRef> convertRows(FunctionLowering f, NodeId id, ValueRef value, Resolved
     if (count != null) m.checkArray(m.compare("!=", m.extract(result, 1), word(f, count), false), true);
     ResolvedType row = target.element();
     for (def i <- 2..extentEnd(target)) {
+        row = row.payload();
         usize? width := row.length();
         if (width != null) {
             ValueRef extent = m.extract(result, i);
@@ -128,10 +129,10 @@ fn<ValueRef> convertRows(FunctionLowering f, NodeId id, ValueRef value, Resolved
 
 pub fn<ValueRef> convertArray(FunctionLowering f, NodeId id, ValueRef value, ResolvedType source, ResolvedType target) {
     def m := f.module;
-    if (source.element().array() && target.element().array()) {
+    if (source.element().hasArrayShape() && target.element().hasArrayShape()) {
         return convertRows(f, id, value, source, target);
     }
-    if (source.element().name != target.element().name || source.element().array()) {
+    if (source.element().name != target.element().name || source.element().hasArrayShape()) {
         f.fail(id, "Expected one-dimensional arrays with matching element types");
         return {0, 0};
     }
@@ -173,7 +174,7 @@ pub fn<ValueRef> arrayValue(FunctionLowering f, NodeId id, ResolvedType type, No
     usize count := items::size;
     def storage := f.owner.valueType(f.context, id, element);
     if (!f.active()) return {0, 0};
-    if (type.dynamicArray() && element.array()) {
+    if (type.dynamicArray() && element.hasArrayShape()) {
         def layout := f.owner.rowLayout(f, id, type);
         def dest := f.ownArray(id, type, true);
         m.store(m.insert(fixedShape(f, type), 1, word(f, 0)), dest);

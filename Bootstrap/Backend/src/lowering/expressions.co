@@ -9,7 +9,7 @@ using lowering.array_storage: arraySize, literal, snapshot, word;
 using lowering.calls: call;
 using lowering.control_flow: conditional, logical;
 using lowering.enum_value: enumName, readEnumField;
-using lowering.type_metadata: metadata, query;
+using lowering.type_metadata: metadata, query, represented;
 using lowering.function: FunctionLowering;
 using lowering.index_operators: indexed;
 using lowering.state_value: stateExpression;
@@ -65,6 +65,14 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
         def program := f.owner.program;
         def x := f.typeOf(a).payload();
         def y := f.typeOf(b).payload();
+        if (f.foldConstants && x.name == "typeinfo" && y.name == "typeinfo") {
+            ResolvedType? left := represented(f, a, true);
+            ResolvedType? right := represented(f, b, true);
+            if (left != null && right != null) {
+                bool same := left.symbol == right.symbol && left.name == right.name;
+                return f.module.constant(f.module.integer(8), if (same == (op != "!=")) 1 else 0);
+            }
+        }
         if ((program.isObject(x) && program.isObject(y)) || (program.isNumber(x) && y.numeric())
             || (program.isNumber(y) && x.numeric())) return objectComparison(f, a, b, op);
     }
@@ -190,8 +198,11 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     if (n.kind == NodeKind.ProviderExpression && (n.value == "size" || n.value == "alignment")) {
         def base := f.unit.child(id, 0);
         def type := f.typeOf(base);
-        if (f.owner.program.expression(f.context, base).receiver && (type.numeric() || type.name == "bool" || type.name == "char"))
+        if (type.payload().numeric() || type.payload().name == "bool" || type.payload().name == "char") {
+            if (!f.owner.program.expression(f.context, base).receiver) expression(f, base);
+            if (!f.active()) return {0, 0};
             return f.module.objectLayout(f.llvmType(base), n.value == "alignment");
+        }
     }
     if (n.kind == NodeKind.ProviderExpression && n.value == "size") {
         def base := f.unit.child(id, 0);
@@ -222,6 +233,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
             // Use the initializer's checked type before converting to the
             // declared width. A reference can be in a different source unit.
             def body = FunctionLowering::new(f.owner, target, unit, f.module);
+            body.foldConstants = true;
             def result := body.convert(site, expression(body, site), f.typeOf(id));
             if (body.valid() && !f.module.constantValueOf(result)) body.fail(site, "Expected a compile-time constant");
             body::delete;

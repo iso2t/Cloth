@@ -51,15 +51,18 @@ pub fn<ValueRef> metadata(FunctionLowering f, ResolvedType type) {
     return address;
 }
 
-fn<ResolvedType?> represented(FunctionLowering f, NodeId id) {
+pub fn<ResolvedType?> represented(FunctionLowering f, NodeId id, bool staticOnly ?: false) {
     def n := f.unit.node(id);
     if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.CastExpression)
-        return represented(f, f.unit.child(id, 0));
+        return represented(f, f.unit.child(id, 0), staticOnly);
     if (n.kind != NodeKind.ProviderExpression) return null;
     def base := f.unit.child(id, 0);
-    if (n.value == "type") return f.typeOf(base);
+    if (n.value == "type") {
+        if (staticOnly && !f.owner.program.expression(f.context, base).receiver) return null;
+        return f.typeOf(base);
+    }
     if (n.value == "element") {
-        ResolvedType? parent := represented(f, base);
+        ResolvedType? parent := represented(f, base, staticOnly);
         if (parent != null && parent.payload().array()) return parent.payload().element();
     }
     return null;
@@ -67,7 +70,11 @@ fn<ResolvedType?> represented(FunctionLowering f, NodeId id) {
 
 pub fn<ValueRef> query(FunctionLowering f, NodeId id, NodeId base, string name) {
     def m := f.module;
-    def address := expression(f, base);
+    // Constant initializers need the property itself. Ordinary queries
+    // must still evaluate the operand, even when its type is known.
+    ResolvedType? known := represented(f, base);
+    ValueRef address = {0, 0};
+    if (!f.foldConstants || known == null || name == "name" || represented(f, base, true) == null) address = expression(f, base);
     if (!f.active()) return {0, 0};
     if (name == "name") return m.loadBuffer(m.textType(), address);
     usize index := if (name == "element") 1 else if (name == "rank") 2 else if (name == "extent") 3
@@ -77,7 +84,6 @@ pub fn<ValueRef> query(FunctionLowering f, NodeId id, NodeId base, string name) 
         f.fail(id, #"Unknown type metadata query '{name}'");
         return {0, 0};
     }
-    ResolvedType? known := represented(f, base);
     def record := recordType(f);
     usize guard := if (index == 1) 5 else if (index == 3) 6 else if (index == 4) 8 else 0;
     if (guard != 0) {
@@ -98,5 +104,6 @@ pub fn<ValueRef> query(FunctionLowering f, NodeId id, NodeId base, string name) 
         }
     }
     if (known != null && index != 1) return property(f, known.payload(), index);
+    if (known != null && address.handle == 0) return metadata(f, known.payload().element());
     return m.loadBuffer(f.llvmType(id), m.field(record, address, index));
 }

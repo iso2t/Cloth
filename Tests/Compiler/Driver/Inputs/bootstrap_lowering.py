@@ -48,6 +48,8 @@ def main():
         "enum-case-payloads", "enum-number-payload", "stack-iteration", "named-array-receiver",
         "float-arithmetic-rounding", "wide-float-conversions", "stdlib-math-trig",
         "integer-decimal", "struct-default-equality",
+        "array-slot-presence", "rectangular-empty-equality", "growable-struct-receivers",
+        "type-metadata-constants",
     )
 
     def fixture_source(name):
@@ -68,6 +70,9 @@ def main():
         "nullable-fixed-array-equality", "fixed-array-nullable-equality", "growable-nullable-cells",
         "fixed-array-fields", "nullable-fixed-array-fields", "rectangular-array", "rectangular-array-write",
         "rectangular-array-iteration", "rectangular-array-equality", "growable-rectangular-array",
+        "rectangular-array-values", "rectangular-array-equality-values", "nullable-array-rows",
+        "nullable-array-row-values", "growable-nullable-rows", "guarded-array-mutations",
+        "growable-struct-cells", "enum-growable-payload",
         "managed-array-cells", "mixed-array-fields", "bootstrap-strings", "bootstrap-generics", "bootstrap-results",
         "nullable-growable-array-fields", "bootstrap-classes", "class-array-copy",
         "class-constructor-arguments", "method-dispatch", "active-states", "bootstrap-states",
@@ -95,6 +100,53 @@ def main():
             return if (selected.cells == [42]) 42 else 11;
         }
     """, obj="array-capture")
+
+    # An embedded descriptor and its tagged child share the fixed extents.
+    # Empty rows compare their tags without reading any cells.
+    compare("""
+        typedef<struct> Grid { pub int[2]?[1]?[2] rows; }
+        fn<int> main() {
+            int[2]?[0] a := [[], null];
+            int[2]?[0] b := [[], null];
+            int[]?[] c = a;
+            if (a != b || c != b || c == [null, []]) return 1;
+            Grid g = {[null, [[0, 42]]]};
+            def saved := g;
+            g.rows[1] = null;
+            if (g.rows == saved.rows || saved.rows[1] == null || saved.rows[1][0] == null) return 2;
+            return saved.rows[1][0][1];
+        }
+    """, obj="embedded-rows")
+
+    # When the guard is on the parent, a mutation still targets the
+    # stored array or fixed cell. A missing parent skips the argument.
+    compare("""
+        typedef<struct> Cell {
+            pub int value;
+            pub mt bump() { value++; }
+        }
+        typedef<struct> Bag { pub int[] items, pub Cell[1] fixed; }
+        typedef<class> Box(pub def<int[]> items);
+
+        fn<int> check(Bag? bag, Box? box) {
+            int reads = 0;
+            int value = { reads++; return 42; };
+            bag?.items.append(value);
+            bag?.fixed[0].bump();
+            box?.items.append(value);
+            if (bag == null || box == null) return reads;
+            if (reads != 2 || bag.items != [42] || box.items != [42]) return 1;
+            return bag.fixed[0].value;
+        }
+
+        pub fn<int> main() {
+            if (check(null, null) != 0) return 2;
+            Box b := Box::new([]);
+            int result := check({[], [{41}]}, b);
+            b::delete;
+            return result;
+        }
+    """, obj="guarded-array-fields")
 
     # A default that exits must run before the allocation. The diagnostic
     # uses the location of exit in the constructor declaration.
@@ -139,10 +191,12 @@ def main():
     # The call to twice is declared before its argument is evaluated. The
     # unsupported operation in the uncalled function must never be lowered.
     compare("""
+        using std::paths;
+        using namespace std;
         pub fn<int> main() = twice(plus(10));
         fn<int> plus(int x) = x + 11;
         fn<int> twice(int x) = x + x;
-        fn<int> unused(int n) { int[1]?[2] rows = [[1,2]]; return n; }
+        fn<int> unused(int n) { pathOf("").isDirectory(); return n; }
     """)
     compare("fn<int> main() = f(42); fn<T> f<T>(T x) { def t = x::type; return x; }")
     compare("fn<int> main() = width(int<42>::type); fn<int> width(typeinfo t) = t::width -> int;")
@@ -311,7 +365,12 @@ def main():
         ("fn<int,int> main() = 1, 2;", "C3037"),
         ("fn<int,int> pair() = 1, 2; fn main() { def a, b, c = pair(); }", "C3057"),
         ("fn<int> main() = 42; fn<int> unused() = missing();", "C3020"),
-        ("fn<int> main() = f(42); fn<T> f<T>(T x) { int[1]?[2] rows = [[1,2]]; return x; }", "C4040"),
+        ("""
+            using std::paths;
+            using namespace std;
+            fn<int> main() = f(42);
+            fn<T> f<T>(T x) { pathOf("").isDirectory(); return x; }
+        """, "C4040"),
         ("fn main() {} fn grow<T>() = grow<T[]>();", "C3115"),
         ("""
             typedef<struct> Box<T> {
@@ -344,9 +403,23 @@ def main():
         ("typedef<struct> P { pub int n; } fn<int> main() { P p = {42}; return p.x; }", "C3079"),
         ("typedef<struct> P { pub int n; } fn<int> main() { P p = {40, 1}; return p.n; }", "C3081"),
         ("typedef<struct> P { pub mt bad() { P p = {}; self = p; } } fn<int> main() = 0;", "C3022"),
-        ("fn<int> main() { int[1]?[2] rows = [[1,2]]; return 42; }", "C4040"),
+        ("""
+            using std::paths;
+            using namespace std;
+            fn<int> main() { pathOf("").isDirectory(); return 42; }
+        """, "C4040"),
         ("fn<int> main() { int[3] a = [1,2]; return a[0]; }", "C3038"),
         ("fn<int> main() { int[][] a = [[1,2],[3]]; return 0; }", "C3038"),
+        ("fn<int> main() { int[]?[] rows = [null, [42], [1, 2]]; return 42; }", "C3038"),
+        ("""
+            const usize SLOT = 1;
+            fn<int> main() {
+                int?[] values = [null, 42];
+                if (values[SLOT] == null) return 0;
+                values.insert(SLOT + 0, null);
+                return values[1] + 1;
+            }
+        """, "C3062"),
         ("""
             typedef<struct> Grid { pub int[][]? rows; }
             fn<int> read(Grid g) {

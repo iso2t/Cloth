@@ -49,6 +49,7 @@ pub typedef<struct> ResolvedType {
     }
     pub mt<bool> nullable() = name.endsWith("?");
     pub mt<bool> array() = name.endsWith("]");
+    pub mt<bool> hasArrayShape() = array() || name.endsWith("]?");
     pub mt<bool> growable() = array() && extent() == "";
     // Outer length controls mutation. Any open dimension requires the
     // rectangular runtime representation, even with a fixed outer length.
@@ -56,18 +57,20 @@ pub typedef<struct> ResolvedType {
         ResolvedType row = self;
         while (row.array()) {
             if (row.growable()) return true;
-            row = row.element();
+            row = row.element().payload();
         }
         return false;
     }
     pub mt<ResolvedType> openArray() {
-        ResolvedType leaf = self;
-        string suffix = "";
-        while (leaf.array()) {
-            leaf = leaf.element();
-            suffix += "[]";
+        if (!hasArrayShape()) return self;
+        usize split := dimension();
+        string result = name.substring(0, split);
+        for (def i <- split..name::size) {
+            char ch := name.charAt(i);
+            if (ch == ']') result += "[]";
+            if (ch == '?') result += "?";
         }
-        return {leaf.name + suffix, symbol};
+        return {result, symbol};
     }
     pub mt<usize?> length() {
         if (!array() || growable()) return null;
@@ -82,7 +85,16 @@ pub typedef<struct> ResolvedType {
     // the row int[2] that is nullable.
     pub mt<ResolvedType> withOuterArray(string extent) {
         usize split := dimension();
-        return {name.substring(0, split) + extent + name.substring(split, name::size), symbol};
+        if (split == name::size) return {name + extent, symbol};
+        // Extents shift one place to the right, but a '?' stays after
+        // the same number of brackets. This is the inverse of element().
+        string[] parts := name.substring(split, name::size).split("]");
+        string result = name.substring(0, split) + extent;
+        for (def i <- 1..parts::size) {
+            if (parts[i].startsWith("?")) result += "?";
+            result += parts[i - 1].removePrefix("?") + "]";
+        }
+        return {result, symbol};
     }
     mt<usize> dimension() {
         usize? generic := name.lastIndexOf(">");

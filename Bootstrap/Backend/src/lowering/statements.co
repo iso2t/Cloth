@@ -72,7 +72,10 @@ fn assign(FunctionLowering f, NodeId id) {
         NodeId source := f.unit.child(id, 2);
         LocalReference? local := f.owner.program.local(f.context, target);
         if (local == null) { f.fail(target, "Expected a constrained binding"); return; }
+        bool previous := f.foldConstants;
+        f.foldConstants = true;
         def range := expression(f, f.unit.child(f.unit.child(id, 1), 0));
+        f.foldConstants = previous;
         def value := f.convert(source, expression(f, source), local.type);
         if (f.active()) f.bindRange(target, local.type, value, range, n.value == ":=");
         return;

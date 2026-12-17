@@ -5,7 +5,7 @@
 using Frontend: NodeId, ResolvedType;
 using function_abi: FunctionRef;
 using lowering.array_cells: assignCells, dropCells;
-using lowering.array_shape: extentEnd;
+using lowering.array_shape: capacityIndex, tracksShape;
 using lowering.array_storage: word;
 using lowering.function: FunctionLowering;
 using lowering.string_value: referenceText;
@@ -34,7 +34,8 @@ fn visitFixedCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef 
     m.incoming(index, word(f, 0), start);
     ValueRef from = {0, 0};
     if (source.handle != 0) from = m.cell(cells, source, index);
-    visit(f, site, type.element(), m.cell(cells, data, index), from, cellPlace, cleanup);
+    def elementPlace := if (cellPlace != StoragePlace.Value && tracksShape(type.element())) StoragePlace.Embedded else cellPlace;
+    visit(f, site, type.element(), m.cell(cells, data, index), from, elementPlace, cleanup);
     def step := m.binary("+", index, word(f, 1), false);
     m.incoming(index, step, m.current());
     m.branch(m.compare("<", step, word(f, count), false), body, done);
@@ -59,7 +60,7 @@ fn visit(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, Valu
         return;
     }
     if (type.dynamicArray()) {
-        if (type.element().array()) {
+        if (type.element().hasArrayShape()) {
             def layout := f.owner.rowLayout(f, site, type);
             if (source.handle == 0) m.rowsCall("release", [dest], layout);
             else {
@@ -80,7 +81,7 @@ fn visit(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, Valu
     if (type.array()) {
         visitFixedCells(f, site, type, dest, source, place, cleanup);
         if (cleanup != CellCleanup.None && place == StoragePlace.Embedded) {
-            def owner := m.field(storage, dest, extentEnd(type) + 1);
+            def owner := m.field(storage, dest, capacityIndex(type) + 1);
             m.cellsCall("free", [m.load(owner)]);
         }
         return;

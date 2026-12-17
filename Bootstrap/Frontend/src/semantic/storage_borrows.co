@@ -31,6 +31,16 @@ pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
         if (record) b.program.objectBorrows = true;
         return true, b.table.writableField(symbol);
     }
+    // An unqualified field inside a struct method borrows the receiver.
+    // Its owner may be an array cell that moves during a later argument.
+    if (n.kind == NodeKind.NameExpression && symbol != 0 && b.table.get(symbol).kind == SymbolKind.Field
+        && b.table.syntax(b.table.get(symbol).owner).kind == NodeKind.StructDeclaration) {
+        if (record) {
+            b.program.objectBorrows = true;
+            b.program.arrayBorrows = true;
+        }
+        return true, b.table.writableField(symbol);
+    }
     if (n.kind == NodeKind.UnaryExpression && n.value == "*") {
         def pointer := b.program.expression(b.body, b.child(id, 0)).first();
         return pointer.pointer(), !pointer.readOnlyPointer();

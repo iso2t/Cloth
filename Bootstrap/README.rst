@@ -216,6 +216,12 @@ A function receiving a ``typeinfo`` value can read the same field at
 runtime. Asking for the width of a nonnumeric type through that
 parameter raises a runtime error.
 
+The bootstrap can use a fixed extent or rank in a named constant.
+For example, ``const usize ROWS = int[2]?[3]::type::extent;`` gives
+``ROWS`` the value 2. The
+`metadata constant test <../Tests/Compiler/Driver/type-metadata-constants.co>`_
+uses these values as array dimensions, indices and range bounds.
+
 `Boxing a number <Backend/src/lowering/number_box.co>`_ preserves the
 primitive type for equality and ``is`` tests. The runtime encodes a plain
 ``int`` in the handle itself. Other widths and floating-point types use
@@ -334,6 +340,9 @@ skips both calls. The fallback runs only if the guarded result is absent.
 For a mutable array of nullable counters, ``items[i]?.add(2)`` updates
 the selected counter in place. If an argument could clear the array
 before the method runs, the checker reports ``C3062`` at the receiver.
+In ``bag?.items.append(42)``, a present bag receives the new item in
+its stored array. If ``items`` can also be absent, write
+``bag?.items?.append(42)`` to check both values.
 
 The bootstrap supports arrays of scalars, numeric ranges and structs.
 Both the whole array and individual cells can be nullable.
@@ -353,6 +362,23 @@ initialized with ``[]``. Appending ``[]`` establishes a width of zero.
 Clearing the array removes all rows and preserves the width. The checker
 reports ``C3038`` for a ragged literal such as ``[[1, 2], [3]]``. The
 runtime checks widths that depend on values computed by the program.
+
+In ``int[2]?[1]``, either row can be absent. The value ``[null, [42]]``
+has two rows and only the second contains an integer. Converting it
+to ``int[]?[]`` preserves both presence tags and the width of one.
+An ``int[]?[]`` initialized with ``[null]`` has no known width yet. A present
+empty row sets the width to zero. The
+`nullable row test <../Tests/Compiler/Driver/Inputs/growable-nullable-rows.co>`_
+checks that width even after the last present row is cleared.
+
+After checking ``rows[1] != null``, the program can read ``rows[1][0]``.
+A named constant equal to 1 identifies the same slot. The
+`index checker <Frontend/src/semantic/array_indices.co>`_ also recognizes
+when an insertion or removal occurs strictly after that slot.
+In ``rows[i]?.reserve(capacity)``, the index runs once and the capacity
+expression runs only for a present row. The
+`guarded mutation test <../Tests/Compiler/Driver/Inputs/guarded-array-mutations.co>`_
+counts those evaluations.
 
 Array copies are independent. A `loop over an array <Backend/src/lowering/array_iteration.co>`_
 visits the values present when iteration starts, even if the loop body

@@ -4,6 +4,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.array_indices: constantIndex;
 using semantic.body_checker: Body;
 using semantic.bodies: checkConstant;
 using semantic.calls: call, memberType;
@@ -51,12 +52,8 @@ fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
     if (n.kind == NodeKind.SafeMemberCallExpression) b.restore(before);
     if (b.failed() || b.stopped) return empty(false);
     if (name == "clear") b.forgetCells(b.child(id, 0));
-    if (name == "insert" || name == "removeAt") {
-        def index := b.part(id, 1);
-        int<64>? first = null;
-        if (index.kind == NodeKind.IntegerLiteral) first = std::parse<int<64>>(index.value);
-        b.forgetCells(b.child(id, 0), first);
-    }
+    if (name == "insert" || name == "removeAt")
+        b.forgetCells(b.child(id, 0), constantIndex(b.program, b.body, b.child(id, 1)));
     if (name != "reserve" && b.part(id, 0).kind == NodeKind.NameExpression) {
         usize slot := b.local(b.part(id, 0).value);
         if (slot != 0) b.locals[slot - 1].length = if (name == "clear") 0 else null;
@@ -134,7 +131,9 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
     }
     if (invoke && t.array()) return arrayMethod(b, id, t);
     if (invoke) t = b.program.methodView(b.body, b.child(id, 0), t);
-    usize owner = t.symbol;
+    // A nominal array keeps its leaf's symbol for type identity. Its
+    // providers still belong to the array, including recursive ::str.
+    usize owner = if (t.hasArrayShape()) 0 else t.symbol;
     if (owner == 0 && !t.array()) owner = b.program.primitiveOwner(t);
     if (owner == 0 && !t.array() && t.name != "") {
         string bound := genericBound(b.table, b.context, t.name);

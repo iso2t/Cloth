@@ -4,10 +4,11 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using semantic.array_indices: constantIndex, resolveExtents;
 using semantic.checked_program: CheckedProgram, CallTarget, DeclarationInfo, matchingResults, sameSignature;
 using semantic.states: StateFacts, changeState, newInstance, stateFor, unknownStates;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
-using semantic.types: ResolvedType, compatible, genericBound, lookup, plain, resolveType;
+using semantic.types: ResolvedType, compatible, genericBound, plain, resolveType;
 using std::strings;
 using token.token: TokenSpan;
 using util.unicode_identifier: sameName;
@@ -66,7 +67,8 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         return node(test).kind == NodeKind.BooleanLiteral && (node(test).value == "true") == expected;
     }
     // Resolve names in the declaration's scope, then apply this body's arguments.
-    pub mt<ResolvedType> resolve(NodeId id) = program.specializeType(body, resolveType(table, context, id));
+    pub mt<ResolvedType> resolve(NodeId id) =
+        resolveExtents(program, context, program.specializeType(body, resolveType(table, context, id)));
     pub mt<Symbol> declaration() = table.get(context);
     pub mt<TokenSpan> returnSite() = deferredBinding ?: declaration().span;
     pub mt<bool> failed() = table.failed;
@@ -161,16 +163,8 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         string root := path(child(id, 0), captured);
         if (root == "") return "";
         if (n.kind == NodeKind.MemberExpression) return root + "." + n.value;
-        Node index := part(id, 1);
-        if (index.kind == NodeKind.IntegerLiteral) return root + "[" + index.value + "]";
-        if (index.kind == NodeKind.NameExpression && local(index.value) == 0) {
-            for (def target <- lookup(table, context, index.value)) {
-                if (table.get(target).kind != SymbolKind.Constant) continue;
-                Node constant := table.syntax(target);
-                Node initializer := table.unit(target).childNode(table.get(target).declaration, constant.childCount - 1);
-                if (initializer.kind == NodeKind.IntegerLiteral) return root + "[" + initializer.value + "]";
-            }
-        }
+        int<64>? position := constantIndex(program, body, child(id, 1));
+        if (position != null) return root + "[" + position::str + "]";
         // A guard captures a computed coordinate once. This proof protects
         // the call but must never narrow a second evaluation of the index.
         return if (captured) root + "[*]" else "";

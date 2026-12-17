@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Backend/src/backend/function_abi.cpp. Linkage and Shuttle interface
-// records share the same encoding of the checked signature.
+// See Backend/src/backend/function_abi.cpp.
+// Linkage and Shuttle interface records share the same encoding of the checked signature.
 
 using Diagnostics: DiagnosticCode;
 using Frontend: CheckedProgram, NodeKind, ResolvedType, SymbolKind, identifierKey;

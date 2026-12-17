@@ -9,7 +9,7 @@ using function_abi: FunctionRef;
 using lowered_module: LoweredModule;
 using native_module: exported, exports, exportName, interfaces;
 using lowering.array_cells: emitCellCallbacks;
-using lowering.array_shape: descriptor, tracksShape, extentEnd;
+using lowering.array_shape: FixedBounds, descriptor, tracksShape, rowDimensions;
 using lowering.buffer_ownership: emitBufferHelper;
 using lowering.function: FunctionLowering;
 using lowering.number_box: NumberType;
@@ -26,7 +26,7 @@ typedef<struct> StructTypes {
 
 typedef<struct> BufferOperation { pub ResolvedType type, pub bool copy, pub StoragePlace place, pub FunctionRef function; }
 typedef<struct> CellLayout { pub ResolvedType type, pub bool values, pub ValueRef layout; }
-typedef<struct> RowLayout { pub ResolvedType leaf, pub usize rank, pub ValueRef layout; }
+typedef<struct> RowLayout { pub ResolvedType type, pub ValueRef layout; }
 
 pub typedef<struct> EnumField { pub usize symbol, pub ValueRef table, pub bool initialized; }
 typedef<struct> Initializer { pub NodeId site, pub ResolvedType type; }
@@ -57,6 +57,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
     def<BufferOperation[]> bufferOperations = [];
     def<CellLayout[]> cellLayouts = [];
     def<RowLayout[]> rowLayouts = [];
+    pub def<FixedBounds[]> bounds = [];
 
     pub mt<bool> valid() = !program.table.failed && module.valid();
 
@@ -109,16 +110,21 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
     }
 
     pub mt<ValueRef> rowLayout(FunctionLowering f, NodeId site, ResolvedType type) {
-        def rank := extentEnd(type) - 1;
-        ResolvedType leaf = type;
-        while (leaf.array()) leaf = leaf.element();
+        def open := type.openArray();
         for (def item <- rowLayouts)
-            if (rank == item.rank && leaf.name == item.leaf.name && leaf.symbol == item.leaf.symbol) return item.layout;
+            if (open.name == item.type.name && open.symbol == item.type.symbol) return item.layout;
+        bool[] tagged = [];
+        ResolvedType leaf = open;
+        while (leaf.array()) {
+            leaf = leaf.element();
+            tagged.append(tracksShape(leaf));
+            if (tracksShape(leaf)) leaf = leaf.payload();
+        }
         def cell := slotType(f.context, site, leaf);
         def operations := cellLayout(f, site, leaf);
         if (!valid()) return {0, 0};
-        def global := module.rowLayout(rank, cell, operations);
-        rowLayouts.append({leaf, rank, global});
+        def global := module.rowLayout(tagged::size, cell, operations, rowDimensions(module, tagged));
+        rowLayouts.append({open, global});
         return global;
     }
 
@@ -174,7 +180,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             if (embedded || type.dynamicArray()) return descriptor(module, type);
             usize? count := type.length();
             if (count != null) {
-                def cell := slotType(context, node, type.element());
+                def cell := slotType(context, node, type.element(), tracksShape(type.element()));
                 if (!valid()) return {0, 0};
                 return module.array(cell, count);
             }
@@ -206,10 +212,6 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             return module.range(endpoint);
         }
         if (type.array()) {
-            if (type.element().payload().array() && type.element().nullable()) {
-                unsupported(context, node, "Nullable rows require shared shape storage");
-                return {0, 0};
-            }
             def cell := if (type.dynamicArray()) type.element().openArray() else type.element();
             def element := valueType(context, node, cell);
             if (!valid()) return {0, 0};

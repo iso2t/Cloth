@@ -9,6 +9,7 @@ using function_abi: FunctionRef;
 using lowered_module: BlockRef, LoweredModule;
 using lowering.aggregate_storage: allocateLocal, fieldData, readSlot;
 using lowering.array_access: indexSlot;
+using lowering.array_place: Destination;
 using lowering.array_shape: SlotAddress, tracksShape;
 using lowering.calls: call;
 using lowering.file_intrinsics: fileIntrinsic;
@@ -19,6 +20,7 @@ using lowering.nullable_value: convertNullable;
 using lowering.number_box: boxNumber;
 using lowering.range_value: withinEnd;
 using lowering.struct_value: fieldRoot, project, projectSlot;
+using lowering.struct_receiver: StructPlace;
 using lowering.statements: block;
 using lowering.expressions: expression;
 using lowering.storage_borrows: BorrowedSlot, captureAddress, checkElement, unpackBorrow;
@@ -43,7 +45,9 @@ pub typedef<struct> ObjectAccess {
 typedef<struct> BufferOwner {
     pub ValueRef slot, pub bool temporary, pub FunctionRef dispose, pub TypeRef taggedArray;
 }
-pub typedef<struct> GuardValue { pub NodeId member, pub ValueRef value; }
+pub typedef<struct> GuardValue {
+    pub NodeId member, pub ValueRef value, pub Destination? destination, pub StructPlace? receiver;
+}
 pub typedef<struct> LoopBlocks { pub BlockRef next, pub BlockRef exit, pub usize mark; }
 
 // The checker has already resolved shadowing and canonical name matches.
@@ -68,6 +72,9 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     pub def<NodeId?> projecting = null;
     pub def<ValueRef> statePayload = {0, 0};
     pub def<bool> liveSelf = false;
+    // Constant declarations and binding constraints can use static
+    // metadata without materializing a runtime type descriptor.
+    pub def<bool> foldConstants = false;
     pub def<usize> effects = 0;
     def<ObjectAccess[]> accesses = [];
     pub def<ValueRef> receiver = {0, 0};
@@ -98,7 +105,8 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def stored := declaredType(id);
         if (!stored.nullable()) return operand;
         if (address) {
-            bool embedded := tracksShape(stored) && (unit.node(id).kind == NodeKind.MemberExpression || receiverRoot(id));
+            bool embedded := tracksShape(stored) && (unit.node(id).kind == NodeKind.MemberExpression
+                                                      || unit.node(id).kind == NodeKind.IndexExpression || receiverRoot(id));
             def data := module.field(owner.slotType(context, id, stored, embedded), operand, 1);
             return if (embedded) fieldData(self, stored.payload(), data) else data;
         }
@@ -228,7 +236,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         if (!active()) return {0, 0};
         def slot := module.allocate(storage, true);
         def element := type.payload().element();
-        if (element.array() || owner.cellLayout(self, site, element).handle != 0) {
+        if (element.hasArrayShape() || owner.cellLayout(self, site, element).handle != 0) {
             if (!transfer) owners.append({slot, temporary, owner.bufferHelper(self, site, type, false), {0, 0}});
             return slot;
         }
@@ -288,6 +296,14 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         return null;
     }
 
+    // Deferred names run their initializer at every read. They can
+    // replace the buffer being indexed, just like a call can.
+    pub mt<bool> namedLocal(NodeId id) {
+        if (unit.node(id).kind != NodeKind.NameExpression || owner.program.local(context, id) == null) return false;
+        Binding? item := lookup(id);
+        return item != null && item.deferred == null;
+    }
+
     pub mt<ValueRef> parameterValue(NodeId id, ResolvedType type) {
         Binding? item := lookup(id);
         if (item == null) return {0, 0};
@@ -326,7 +342,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         }
         if (unit.node(id).kind == NodeKind.GroupExpression) return localSlot(unit.child(id, 0), immutableOnly);
         if (unit.node(id).kind == NodeKind.IndexExpression) {
-            if (owner.program.indexed(context, id) != null) return null;
+            if (tracksShape(typeOf(id)) || owner.program.indexed(context, id) != null) return null;
             ValueRef? slot := indexSlot(self, id, immutableOnly);
             if (slot == null) return null;
             return view(id, slot, true);

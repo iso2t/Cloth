@@ -170,6 +170,29 @@
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.rectangular-array-equality.exe"
 # RUN: %cc "%t.lower/growable-rectangular-array.o" %runtime -lm -o "%t.growable-rectangular-array.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.growable-rectangular-array.exe"
+# RUN: %cc "%t.lower/nullable-array-row-values.o" %runtime -lm -o "%t.row-values.exe"
+# RUN: %expect_exit --stdout-line 1 --stdout-line 2 --stdout-line 3 --stdout-line 4 --empty-stderr 42 "%t.row-values.exe"
+# RUN: %cc "%t.lower/rectangular-empty-equality.o" %runtime -o "%t.empty-rows.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.empty-rows.exe"
+# RUN: %cc "%t.lower/embedded-rows.o" %runtime -o "%t.embedded-rows.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.embedded-rows.exe"
+# RUN: %cc "%t.lower/guarded-array-fields.o" %runtime -o "%t.guarded-array-fields.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.guarded-array-fields.exe"
+# RUN: %cc "%t.lower/growable-nullable-rows.o" %runtime -lm -o "%t.growable-rows.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.growable-rows.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array length does not match fixed extent" 1 "%t.growable-rows.exe" zero
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array length does not match fixed extent" 1 "%t.growable-rows.exe" nested
+# RUN: %cc "%t.lower/guarded-array-mutations.o" %runtime -o "%t.guard-mutation.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.guard-mutation.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array length does not match fixed extent" 1 "%t.guard-mutation.exe" shape
+# RUN: %cc "%t.lower/array-slot-presence.o" %runtime -o "%t.presence.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.presence.exe"
+# RUN: %cc "%t.lower/growable-struct-receivers.o" %runtime -o "%t.row-receivers.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.row-receivers.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.row-receivers.exe" reference
+# RUN: %cc "%t.lower/type-metadata-constants.o" %runtime -o "%t.metadata-constants.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.metadata-constants.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: type metadata requires a fixed extent" 1 "%t.metadata-constants.exe" open
 # RUN: %cc "%t.lower/copy-grid.o" %runtime -lm -o "%t.copy-grid.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.copy-grid.exe"
 # RUN: %cc "%t.lower/guarded-grid.o" %runtime -lm -o "%t.guarded-grid.exe"
@@ -274,6 +297,9 @@
 # RUN: %cc "%t.lower/managed-array-cells.o" "%t.tracked-array.o" -DCLOTH_TEST_ALLOCATION_BALANCE_ONLY \
 # RUN:   -I "%S/Inputs" -I "%{root}/Runtime/include" "%S/Inputs/growable-array-allocator.c" %runtime -o "%t.managed-tracked.exe"
 # RUN: %expect_exit --stdout-line "Growable array allocations balanced" --empty-stderr 42 "%t.managed-tracked.exe"
+# RUN: %cc "%t.lower/growable-nullable-rows.o" "%t.tracked-array.o" -DCLOTH_TEST_ALLOCATION_BALANCE_ONLY \
+# RUN:   -I "%S/Inputs" -I "%{root}/Runtime/include" "%S/Inputs/growable-array-allocator.c" %runtime -lm -o "%t.rows-tracked.exe"
+# RUN: %expect_exit --stdout-line "Growable array allocations balanced" --empty-stderr 42 "%t.rows-tracked.exe"
 # RUN: %cc "%t.lower/array-capture.o" %runtime -o "%t.capture.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.capture.exe"
 # RUN: %cc "%t.lower/mixed-array-fields.o" "%t.tracked-array.o" \
