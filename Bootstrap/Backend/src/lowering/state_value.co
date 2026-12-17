@@ -97,12 +97,7 @@ pub fn<ValueRef> stateExpression(FunctionLowering f, NodeId id, usize target) {
     if (!f.active()) return {0, 0};
     bool direct := directSelf(f, source);
     if (n.kind == NodeKind.TypeCheck) {
-        if (target == f.owner.program.numberState && type.numeric()) {
-            ValueRef? bounds := f.numberBounds(source, type, true);
-            if (bounds == null) return m.constant(m.integer(8), 0);
-            if (m.constantValueOf(bounds)) return m.constant(m.integer(8), 1);
-            return m.integerCast(m.compare("!=", bounds, m.initial(m.pointer()), false), m.integer(8), false);
-        }
+        if (target == f.owner.program.numberState && type.numeric()) return f.numberConstrained(source);
         def flag := m.constant(m.integer(8), if (direct) 1 else 0);
         return m.runtime("object_has_state", m.integer(8),
             [handleOf(f, handle, type.nullable()), stateTag(f.owner, target), flag]);

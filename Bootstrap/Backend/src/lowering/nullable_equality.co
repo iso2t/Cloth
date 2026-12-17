@@ -26,11 +26,11 @@ fn<ValueRef> present(FunctionLowering f, ValueRef value) {
 }
 
 fn<ValueRef> comparePresent(FunctionLowering f, NodeId site, ResolvedType type, ValueRef x, ValueRef y, bool negate,
-                             usize method, ValueRef? storage, bool directLeft, bool directRight) {
+                             usize method, ValueRef? storage, bool directLeft, bool directRight, ResolvedType? leftView) {
     def m := f.module;
     def program := f.owner.program;
     if (method == 0) {
-        if (program.isObject(type)) return compareReferences(f, type, x, y, negate, directLeft, directRight);
+        if (program.isObject(type)) return compareReferences(f, type, x, y, negate, directLeft, directRight, leftView);
         return compareStruct(f, site, type, x, y, negate);
     }
     def target := program.symbolFor(method);
@@ -56,8 +56,9 @@ fn<ValueRef> comparePresent(FunctionLowering f, NodeId site, ResolvedType type, 
 // when both operands are present, preserving the written operand order.
 pub fn<ValueRef> compareOptional(FunctionLowering f, NodeId site, ResolvedType type, ValueRef left, ValueRef right,
                                  bool negate, bool leftTagged, bool rightTagged, usize method ?: 0,
-                                 ValueRef? storage ?: null, bool directLeft ?: false, bool directRight ?: false) {
-    if (!leftTagged && !rightTagged) return comparePresent(f, site, type, left, right, negate, method, storage, directLeft, directRight);
+                                 ValueRef? storage ?: null, bool directLeft ?: false, bool directRight ?: false,
+                                 ResolvedType? leftView ?: null) {
+    if (!leftTagged && !rightTagged) return comparePresent(f, site, type, left, right, negate, method, storage, directLeft, directRight, leftView);
     def m := f.module;
     def entry := m.current();
     def yes := m.constant(m.integer(1), 1);
@@ -70,7 +71,7 @@ pub fn<ValueRef> compareOptional(FunctionLowering f, NodeId site, ResolvedType t
     def end := m.block("equality.end");
     m.branch(m.binary("&", a, b, false), both, end);
     m.position(both);
-    def result := comparePresent(f, site, type, x, y, negate, method, storage, directLeft, directRight);
+    def result := comparePresent(f, site, type, x, y, negate, method, storage, directLeft, directRight, leftView);
     if (!f.active()) return {0, 0};
     def exit := m.jump(end);
     m.position(end);

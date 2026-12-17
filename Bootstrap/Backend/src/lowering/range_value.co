@@ -14,16 +14,22 @@ pub typedef<struct> RangeValue {
     pub ValueRef start, pub ValueRef finish, pub ValueRef inclusive;
 }
 
-pub fn<RangeValue> unpack(FunctionLowering f, ValueRef value, ResolvedType type) {
+pub fn<RangeValue> unpackBounds(FunctionLowering f, ValueRef value) {
     if (!f.active()) return {{0, 0}, {0, 0}, {0, 0}};
     def m := f.module;
     def start := m.extract(value, 0);
     def finish := m.extract(value, 1);
     def flag := m.extract(value, 2);
     def inclusive := m.compare("!=", flag, m.constant(m.integer(8), 0), false);
-    // Public fields may have been modified since construction.
-    if (type.floating()) m.finiteRange(start, finish);
     return {start, finish, inclusive};
+}
+
+pub fn<RangeValue> unpack(FunctionLowering f, ValueRef value, ResolvedType type) {
+    def limits := unpackBounds(f, value);
+    // Public fields may have been modified since construction. The
+    // immutable bounds of a binding have already been checked.
+    if (f.active() && type.floating()) f.module.finiteRange(limits.start, limits.finish);
+    return limits;
 }
 
 pub fn<RangeValue> boundsOf(FunctionLowering f, NodeId id, ResolvedType type) {

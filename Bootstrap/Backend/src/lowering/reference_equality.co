@@ -83,7 +83,7 @@ fn<ValueRef> dispatch(FunctionLowering f, ResolvedType view, ValueRef left, Valu
 }
 
 pub fn<ValueRef> compareReferences(FunctionLowering f, ResolvedType view, ValueRef left, ValueRef right,
-                                   bool negate, bool directLeft, bool directRight) {
+                                   bool negate, bool directLeft, bool directRight, ResolvedType? leftView) {
     def m := f.module;
     def byte := m.integer(8);
     if (!f.owner.program.isNumber(view)) {
@@ -100,7 +100,9 @@ pub fn<ValueRef> compareReferences(FunctionLowering f, ResolvedType view, ValueR
     def end := m.block("number.compared");
     m.branch(m.binary("&", x, y, false), objects, primitives);
     m.position(objects);
-    def compared := dispatch(f, view, left, right, negate, directLeft);
+    // Either operand can require the Number checks, but the comparison
+    // dispatch slot always belongs to the left operand's static view.
+    def compared := dispatch(f, leftView ?: view, left, right, negate, directLeft);
     def objectExit := m.jump(end);
     m.position(primitives);
     def same := equalNumbers(f, left, right, false, false, directLeft, directRight);

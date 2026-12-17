@@ -109,7 +109,7 @@ pub fn<ValueRef> objectComparison(FunctionLowering f, NodeId a, NodeId b, string
     }
     if (!x.payload().numeric() && !y.payload().numeric() && classEqualityMayCall(program, type, op)) {
         def same := compareOptional(f, a, type, left, right, op == "!=", f.typeOf(a).nullable(), f.typeOf(b).nullable(),
-            0, null, directSelf(f, a), directSelf(f, b));
+            0, null, directSelf(f, a), directSelf(f, b), x.payload());
         return f.module.integerCast(same, f.module.integer(8), false);
     }
     bool check := op != "===" && (before != f.effects || !f.owner.program.liveObject(f.context, a)

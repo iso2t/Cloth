@@ -476,7 +476,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
                 classes[index].methods.append(module.functionPointer(method));
                 // The Number contract binds to the host's shared method
                 // slot only through a public attachment of Constrained.
-                bool stateSlot := compatible && scoped;
+                bool stateSlot = compatible && scoped;
                 if (stateSlot && program.isNumber(slot.receiver)) {
                     stateSlot = false;
                     for (def row <- classes[index].rows)
