@@ -5,14 +5,15 @@
 using ast.source_unit: NodeId, NodeKind;
 using Diagnostics: DiagnosticCode;
 using semantic.bodies: checkBodies;
-using semantic.calls: specializeMember;
+using semantic.c_interop: CBinding;
+using semantic.calls: argumentsOf, specializeMember;
 using semantic.inheritance: dispatchImplementation;
 using semantic.instances: GenericInstance, TemplateUse, checkDependencies, newReceiver;
-using semantic.imports: loadImports, releaseImports;
+using semantic.imports: SourceModule, loadImports, releaseImports;
 using semantic.signatures: resolveSignatures;
 using semantic.state_tables: StateSelection, classStates, collectContracts, stateImplementation;
 using semantic.symbol_table: SymbolKind, SymbolTable;
-using semantic.types: ResolvedType, genericBound, plain, typeNamed;
+using semantic.types: ResolvedType, genericBound, plain, sameType, typeNamed;
 
 pub typedef<struct> Parameter {
     pub string name, pub ResolvedType type, pub NodeId node,
@@ -66,7 +67,7 @@ pub fn<ExpressionInfo> empty(bool fallsThrough ?: true) = {[], 0, false, fallsTh
 
 pub typedef<struct> CallTarget {
     pub usize context, pub NodeId expression, pub usize target, pub usize[] parameterForArgument,
-    pub usize body, pub usize firstArgument, pub bool formatParts, pub usize qualifier;
+    pub usize body, pub usize firstArgument, pub bool formatParts, pub usize qualifier, pub usize defaults;
 }
 
 typedef<struct> StateContracts { pub usize host, pub usize[] methods; }
@@ -74,6 +75,13 @@ typedef<struct> StateContracts { pub usize host, pub usize[] methods; }
 typedef<struct> DispatchUse { pub usize caller, pub NodeId site, pub usize contract; }
 
 typedef<struct> LiveObject { pub usize context, pub NodeId node; }
+typedef<struct> ElementEquality { pub ResolvedType type, pub usize body, pub bool mayCall; }
+
+pub typedef<struct> IndexedAccess {
+    pub usize context, pub NodeId site, pub usize getter, pub usize setter, pub usize validator;
+}
+
+typedef<struct> Projection { pub usize context, pub NodeId operand, pub usize body; }
 
 pub typedef<struct> Fact {
     pub usize context, pub NodeId expression, pub ExpressionInfo info, pub bool narrowed;
@@ -100,22 +108,38 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     def<usize> charged = 0;
     def<Fact[]> facts = [];
     def<LiveObject[]> liveObjects = [];
+    def<ElementEquality[]> comparisons = [];
+    def<Projection[]> projections = [];
+    pub def<IndexedAccess[]> indices = [];
     def<ResolvedType[]> constructed = [];
     def<StateContracts[]> contracts = [];
     def<DispatchUse[]> dispatchUses = [];
     def<LoopFlow[]> loops = [];
     def<LocalReference[]> locals = [];
+    def<LocalReference[]> addressed = [];
+    pub def<bool> arrayBorrows = false;
+    pub def<bool> objectBorrows = false;
+    pub def<bool> constraintBorrows = false;
     def<TextBinding[]> strings = [];
     pub def<CallTarget[]> calls = [];
+    pub def<CBinding[]> cBindings = [];
     pub def<usize[]> constantState = [];
     pub def<usize> entryPoint = 0;
     pub def<usize> sizeBits = 64;
 
     // The entry file and its symbol table belong to the caller. The
     // program owns imported source buffers for the lifetime of its facts.
-    pub CheckedProgram(SymbolTable symbols, string library, string[] modules, usize bits ?: 64, bool executable ?: false) : (symbols) {
+    pub CheckedProgram(SymbolTable symbols, string library, string[] modules, usize bits ?: 64, bool executable ?: false,
+                       bool record ?: false, SourceModule[] sourceModules ?: []) : (symbols) {
         sizeBits = bits;
-        loadImports(table, library, modules);
+        loadImports(table, library, modules, record, sourceModules);
+        for (def file <- 0..table.fileCount()) {
+            if (table.file(file).nativeModule == "") continue;
+            // All module boundaries need a common layout for pointer arguments.
+            constraintBorrows = true;
+            arrayBorrows = true;
+            objectBorrows = true;
+        }
         if (!table.failed) resolveSignatures(self);
         if (!table.failed && executable) checkEntry();
         if (!table.failed) checkBodies(self);
@@ -211,13 +235,13 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         return target;
     }
 
-    // Formatting a struct calls its ::str operator implicitly. Array
+    // Formatting a user-defined value calls its ::str operator implicitly. Array
     // formatting uses the same operator for each present leaf.
     pub mt useFormatter(usize caller, NodeId site, ResolvedType type) {
         if (type.symbol == 0 || declarations[type.symbol - 1].generics::size == 0) return;
         ResolvedType leaf = type.payload();
         while (leaf.array()) leaf = leaf.element().payload();
-        if (!isStruct(leaf)) return;
+        if (!isStruct(leaf) && !isObject(leaf)) return;
         usize provider := table.member(leaf.symbol, "str", SymbolKind.Operator);
         if (provider != 0) specialize(caller, site, provider, leaf, []);
     }
@@ -499,6 +523,12 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
 
     // Field ordinals are shared by positional literals and field accesses.
     // Resolve generic arguments in the scope of this concrete use.
+    pub mt<ResolvedType[]> structArguments(usize context, ResolvedType type) {
+        ResolvedType[] args = [];
+        for (string name <- argumentsOf(type.name)) args.append(typeNamed(table, symbolFor(context), name));
+        return args;
+    }
+
     pub mt<ResolvedType[]> structFields(usize context, ResolvedType type) {
         ResolvedType[] fields = [];
         usize item = table.head(type.symbol);
@@ -523,15 +553,51 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         }
         return null;
     }
+    pub mt recordEquality(ResolvedType type, usize body, bool mayCall) {
+        comparisons.append({type, body, mayCall});
+    }
+    pub mt<usize> elementEquality(ResolvedType type) {
+        for (def item <- comparisons) if (sameType(item.type, type)) return item.body;
+        return 0;
+    }
+    pub mt<bool?> equalityEffects(ResolvedType type) {
+        for (def item <- comparisons) if (sameType(item.type, type)) return item.mayCall;
+        return null;
+    }
+
+    pub mt<IndexedAccess?> indexed(usize context, NodeId site) {
+        for (def item <- indices) if (item.context == context && item.site.index == site.index) return item;
+        return null;
+    }
+
+    // A projected operand can itself be a function call. Keep its own
+    // argument mapping separate from the conversion selected by its parent.
+    pub mt recordProjection(usize context, NodeId operand, usize body) {
+        projections.append({context, operand, body});
+    }
+    pub mt<usize> projection(usize context, NodeId operand) {
+        for (def item <- projections)
+            if (item.context == context && item.operand.index == operand.index) return item.body;
+        return 0;
+    }
+
     pub mt recordCall(usize context, NodeId id, usize target, usize[] mapping, usize body,
-                      usize first ?: 1, bool formatParts ?: false, usize qualifier ?: 0) {
-        calls.append({context, id, target, mapping, body, first, formatParts, qualifier});
+                      usize first ?: 1, bool formatParts ?: false, usize qualifier ?: 0, usize defaults ?: 0) {
+        calls.append({context, id, target, mapping, body, first, formatParts, qualifier, if (defaults == 0) body else defaults});
     }
     pub mt<CallTarget?> callTarget(usize context, NodeId id) {
         for (def item <- calls) {
             if (item.context == context && item.expression.index == id.index) return item;
         }
         return null;
+    }
+    pub mt noteAddress(usize context, NodeId id) {
+        LocalReference? binding := local(context, id);
+        if (binding != null && !needsSlot(context, binding.declaration)) addressed.append(binding);
+    }
+    pub mt<bool> needsSlot(usize context, NodeId declaration) {
+        for (def item <- addressed) if (item.context == context && item.declaration.index == declaration.index) return true;
+        return false;
     }
     pub mt recordLocal(usize context, NodeId use, NodeId declaration, ResolvedType type) {
         locals.append({context, use, declaration, type});

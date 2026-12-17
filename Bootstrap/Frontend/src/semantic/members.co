@@ -65,7 +65,7 @@ fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
     return empty();
 }
 
-fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t) {
+fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t, bool receiver) {
     string name := b.node(id).value;
     bool enumeration := t.symbol != 0 && !t.array() && b.table.syntax(t.symbol).kind == NodeKind.EnumDeclaration;
     if (name == "str") {
@@ -81,8 +81,20 @@ fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t) {
         if (name.startsWith("is") || name == "hasextent") return value(plain("bool"));
     }
     if (name == "min" || name == "max") return value(t);
-    if (name == "values" && enumeration)
-        return value({t.name + "[]", t.symbol});
+    if (name == "values" && enumeration) {
+        if (!receiver) {
+            b.table.fail(DiagnosticCode.InvalidProviderReceiver, "Provider 'values' is unavailable on this receiver form", b.unit.nameSpan(id));
+            return empty();
+        }
+        usize count = 0;
+        usize item = b.table.head(t.symbol);
+        while (item != 0) {
+            def entry := b.table.entry(item);
+            if (b.table.get(entry.target).kind == SymbolKind.EnumCase) count++;
+            item = entry.next;
+        }
+        return value(t.withOuterArray(#"[{count}]"));
+    }
     b.table.fail(DiagnosticCode.UnknownProvider, #"Unknown provider '{name}' on {t.name}", b.unit.nameSpan(id));
     return empty();
 }
@@ -130,12 +142,10 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         else if (bound != "") owner = typeNamed(b.table, b.context, bound).symbol;
     }
     if (n.kind == NodeKind.NewExpression) {
-        if (t.symbol == 0) {
-            usize scope, NodeId? parameter = genericParameter(b.table, b.context, t.name);
-            if (parameter != null && b.table.unit(scope).first(parameter, NodeKind.ConstructorBound) != null) {
-                for (def i <- 1..n.childCount) scalar(b, b.child(id, i));
-                return value(t);
-            }
+        usize scope, NodeId? parameter = genericParameter(b.table, b.context, b.part(id, 0).value);
+        if (parameter != null) {
+            def bounds := b.table.constructorsFor(scope, parameter);
+            if (bounds::size != 0) return call(b, id, bounds, 1, t);
         }
         if (owner == 0 || b.table.syntax(owner).kind != NodeKind.ClassDeclaration) {
             b.table.fail(DiagnosticCode.InvalidClassLifecycle, "new requires a class type", n.span);
@@ -206,7 +216,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
             return call(b, id, [target], 1, t);
         if (s.kind == SymbolKind.Function || s.kind == SymbolKind.Method) return value({"function", target}, target);
     }
-    if (n.kind == NodeKind.ProviderExpression) return provider(b, id, t);
+    if (n.kind == NodeKind.ProviderExpression) return provider(b, id, t, root.receiver);
     b.table.fail(DiagnosticCode.InvalidStructField, #"Unknown member '{n.value}' on {t.name}", b.unit.nameSpan(id));
     return empty();
 }

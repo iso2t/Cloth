@@ -2,7 +2,7 @@
 
 // See Backend/src/backend/lowering/calls.cpp
 
-using Frontend: CallTarget, NodeId, NodeKind, SymbolKind;
+using Frontend: CallTarget, LocalReference, NodeId, NodeKind, SymbolKind;
 using class_objects: createObject, objectData;
 using lowering.object_value: directSelf;
 using function_abi: FunctionRef;
@@ -27,8 +27,14 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     bool construct := kind == SymbolKind.Constructor;
     bool object := f.owner.objectMethod(target.target);
     bool scoped := f.owner.program.stateMethod(target.target);
-    bool primitive := !method && !object && kind == SymbolKind.Method;
-    if (!method && !primitive && !object && !construct) function = f.owner.declare(target.body);
+    bool primitive := !method && !object && (kind == SymbolKind.Method || kind == SymbolKind.Operator);
+    ValueRef callback = {0, 0};
+    if (!method && !primitive && !object && !construct) {
+        // Capture the current function pointer before evaluating arguments.
+        LocalReference? local := f.owner.program.local(f.context, id);
+        if (local != null && local.type.name == "function") callback = f.parameterValue(id, local.type);
+        else function = f.owner.declare(target.body);
+    }
     if (!f.active()) return {0, 0};
     def signature := f.owner.program.signature(target.body);
     usize count := signature.parameters::size;
@@ -76,6 +82,11 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         if (f.unit.node(arg).kind == NodeKind.NamedArgument) arg = f.unit.child(arg, 0);
         def parameter := signature.parameters[slot];
         def type := parameter.boundType();
+        if (type.name.endsWith("&")) {
+            args[slot + offset] = f.referenceArgument(arg);
+            if (!f.active()) return {0, 0};
+            continue;
+        }
         ValueRef value = {0, 0};
         if (parameter.variadic && (target.formatParts || items::size != 0 || !f.typeOf(arg).array() || i + 1 < supplied)) {
             items.append(arg);
@@ -92,8 +103,8 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         if (p.variadic) {
             def type := p.boundType();
             args[i + offset] = snapshot(f, id, type, arrayValue(f, id, type, [], target.formatParts));
-        } else if (p.optional) {
-            def helper := f.owner.declare(target.body, null, i);
+        } else if (f.owner.program.signature(target.defaults).parameters[i].optional) {
+            def helper := f.owner.declare(target.defaults, null, i);
             if (!f.active()) return {0, 0};
             ValueRef[] prefix = [];
             for (def j <- 0..i + offset) prefix.append(args[j]);
@@ -142,7 +153,8 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     if (exits && f.owner.program.table.file(f.owner.program.table.get(target.target).file).standard && args::size != 0)
         reportExit(f, id, args[0]);
     f.effects++;
-    def result := f.module.invoke(function, args);
+    def result := if (callback.handle == 0) f.module.invoke(function, args)
+                  else f.module.invokeIndirect(f.owner.resultsType(f.context, id, signature.results), callback, args);
     if (exits) {
         f.module.unreachable();
         return {0, 0};

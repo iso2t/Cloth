@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+"""Compare separately compiled Cloth libraries, consumers and C bindings."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def run(*args, env=None):
+    return subprocess.run(args, capture_output=True, timeout=60, env=env)
+
+
+def main():
+    compiler, bootstrap, directory, stdlib = sys.argv[1:]
+    root = Path(directory)
+    root.mkdir(exist_ok=True)
+    fixtures = Path(__file__).parent
+    native = fixtures / "native-library"
+    c = fixtures / "c-interop"
+    host = subprocess.check_output([compiler, "--print-target"], text=True).strip()
+
+    def compare(label, path, *flags, bits=None, library=None):
+        options = ["--stdlib", stdlib, "--src", path, *flags]
+        if library:
+            options.extend(["--kind", "library", "--module-name", library])
+        else:
+            options.extend(["--kind", "executable"])
+        triple = host
+        if bits:
+            triple = subprocess.check_output([compiler, "--print-target", "--target-bits", bits], text=True).strip()
+            label += "-" + bits
+            options.extend(["--target-bits", bits])
+        for kind, suffix in (("llvm-ir", "ll"), ("object", "o")):
+            outputs = []
+            for tag, driver in (("native", [compiler]), ("boot", [bootstrap, "--target", triple])):
+                output = root / f"{label}.{tag}.{suffix}"
+                result = run(*driver, *options, "--emit", kind, "-o", output)
+                assert (result.returncode, result.stdout, result.stderr) == (0, b"", b""), result
+                outputs.append(output.read_bytes())
+            assert outputs[0] == outputs[1], (label, triple, kind)
+
+    def source(name, text):
+        path = root / f"{name}.co"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    callback = source("callback", "using Arithmetic : seed; fn<int> main() { def f = seed; return f(42); }")
+    provider = source("provider", """
+        pub fn<int> increment(int value) { value++; return value; }
+        pub fn<usize> add(usize x, usize y ?: x) = x + y;
+        pub fn<int<12>?> opt(final int<12>? value) = value;
+    """)
+    for bits in (None, "32", "64"):
+        if bits:
+            target = run(compiler, "--print-target", "--target-bits", bits)
+            if target.returncode or target.stdout.decode().strip() == host:
+                continue
+        compare("counter", provider, library="Counter", bits=bits)
+        compare("widths", c / "integerBodies.co", library="Widths", bits=bits)
+        for name, api, client in (("Arithmetic", "api", "main"), ("Geometry", "geometry", "geometry-main")):
+            compare(name, native / f"{api}.co", library=name, bits=bits)
+            compare(client, native / f"{client}.co", "--extern", f"{name}={native / (api + '.co')}",
+                    "--record-extern-interfaces", bits=bits)
+
+    compare("grouped", native / "grouped.co", library="Arithmetic")
+    compare("shapes", source("shapes", """
+        pub typedef<struct> Tag<T> { pub int code; }
+        pub fn<Tag<int[0]>> zero() = {1};
+        pub fn<Tag<int[]>> openSize() = {2};
+        pub fn<Tag<int[2]?[12]>> matrix() = {3};
+    """), library="Shapes")
+    compare("callback", callback, "--extern", f"Arithmetic={native / 'api.co'}")
+    compare("scoped", source("scoped", """
+        pub fn<bool> enabled(bool flag) = interop<C> { return flag; };
+        pub fn<char> readAt(string text, usize index) = text.charAt(index);
+    """), "--c-source", c / "flags.c", library="Flags")
+    compare("enum", source("enum", """
+        typedef<enum> Shape { pub Point, pub Line, pub Area; }
+        const int OFFSET = 39;
+        fn<int> main() { int n = OFFSET; for (def shape <- Shape::values) n++; return n; }
+    """))
+    for name in ("inline", "inline-lines", "main", "bytes", "flags", "integers", "floats", "sizes"):
+        companion = c / ("add.c" if name == "main" else name + ".c")
+        flags = ["--c-source", companion] if companion.exists() else []
+        compare("c-" + name, c / (name + ".co"), *flags)
+
+    # Failed checks, C compilation and linking must leave the old output intact.
+    keep = root / "keep.o"
+    keep.write_bytes(b"previous")
+    for code, path, flags in (
+        ("C0003", provider, ["--kind", "library", "--module-name", "fn"]),
+        ("C0017", provider, ["--kind", "library"]),
+        ("C0017", provider, ["--kind", "library", "--module-name", "Lib", "--extern", f"Lib={native / 'api.co'}"]),
+        ("C4030", source("unsupported", "pub fn<int> first(int[] a) = a[0];"), ["--kind", "library", "--module-name", "Bad"]),
+        ("C3145", source("invalid", "fn<int<24>> f() = interop<C> { return 0; }; fn main() {}"), []),
+        ("C4041", c / "wrong.co", []),
+        ("C4041", c / "main.co", ["--c-source", c / "add.c", "--c-source", c / "add.c"]),
+    ):
+        if "--kind" not in flags:
+            flags.extend(["--kind", "executable"])
+        result = run(bootstrap, "--src", path, *flags, "--emit-object", keep)
+        assert result.returncode == 1 and f"[{code}]".encode() in result.stderr, result
+        assert keep.read_bytes() == b"previous"
+    result = run(bootstrap, "--src", c / "wrong.co")
+    assert result.returncode == 1 and b"wrong.co:5:" in result.stderr and b"C signature mismatch" in result.stderr, result
+    missing = dict(os.environ, CLOTH_CLANG="cloth-test-missing-clang")
+    result = run(bootstrap, "--check", c / "inline.co", env=missing)
+    assert result.returncode == 1 and b"[C4041]" in result.stderr, result
+    result = run(bootstrap, "--check", provider, env=missing)
+    assert result.returncode == 0, result
+
+
+if __name__ == "__main__":
+    main()

@@ -6,6 +6,7 @@ using Frontend: NodeId, NodeKind, ResolvedType;
 using lowered_module: BlockRef;
 using lowering.array_storage: assignArray, snapshot;
 using lowering.buffer_ownership: assignStruct;
+using lowering.control_flow: conditional;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using value_types: ValueRef;
@@ -45,6 +46,12 @@ pub fn<ValueRef> resultList(FunctionLowering f, NodeId id) {
 
 // Evaluate the producer once, then apply each destination's conversion.
 pub fn<ValueRef[]> lowerValues(FunctionLowering f, NodeId id, final ResolvedType[] destinations) {
+    if (destinations::size == 1 && destinations[0].reference()) {
+        def kind := f.unit.node(id).kind;
+        if (kind == NodeKind.IfExpression || kind == NodeKind.IfStatement)
+            return [conditional(f, id, true, destinations[0])];
+        return [f.referenceArgument(id)];
+    }
     def value := expression(f, id);
     if (!f.active() || destinations::size == 0) return [];
     if (destinations::size == 1) return [f.convert(id, value, destinations[0])];

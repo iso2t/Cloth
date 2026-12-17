@@ -8,6 +8,7 @@ using semantic.body_checker: Body, DeferredWrite, Local;
 using semantic.bodies: checkConstant;
 using semantic.calls: call, memberType;
 using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.index_operators: indexed;
 using semantic.members: member;
 using std::strings;
 using semantic.operators: binary, cast, integer, unary;
@@ -39,6 +40,21 @@ pub fn<ResolvedType> scalar(Body b, NodeId id, ResolvedType? hint ?: null) {
         }
     }
     return info.first();
+}
+
+pub fn<ExpressionInfo> subscript(Body b, NodeId id, string op, NodeId? rhs ?: null) {
+    Node n := b.node(id);
+    ResolvedType array = scalar(b, b.child(id, 0));
+    if (!array.array() && array.symbol == 0) {
+        string bound := genericBound(b.table, b.context, array.name);
+        if (bound.endsWith("]")) array = typeNamed(b.table, b.context, bound);
+    }
+    if (!array.array() && array.symbol != 0 && !array.nullable()) return indexed(b, id, array, op, rhs);
+    ResolvedType index := scalar(b, b.child(id, 1));
+    if (index.name == "never" || array.name == "never") return empty(false);
+    if (!array.array() || !index.integer()) b.table.fail(DiagnosticCode.InvalidIndex,
+        "Indexing requires an array and an integer index", n.span);
+    return value(array.element());
 }
 
 fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, final ResolvedType[] destinations) {
@@ -92,7 +108,10 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
     if (invoke) {
         if (b.initializing != 0 && group::size != 0 && b.table.get(group[0]).kind == SymbolKind.Method)
             b.table.fail(DiagnosticCode.PartialClassInstance, "Methods on 'self' require a fully initialized instance", b.unit.nameSpan(id));
-        return call(b, id, group, 0, plain(""), hint, destinations);
+        ResolvedType receiver = plain("");
+        if (group::size != 0 && b.table.get(group[0]).kind == SymbolKind.Method)
+            receiver = b.program.receiver(b.body);
+        return call(b, id, group, 0, receiver, hint, destinations);
     }
     for (def target <- group) {
         Symbol s := b.table.get(target);
@@ -139,6 +158,10 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
         }
         for (def i <- 0..n.childCount) {
             ResolvedType t := scalar(b, b.child(id, i), element);
+            if (t.payload().pointer()) {
+                b.table.fail(DiagnosticCode.PointerLifetime, "This expression does not accept a borrowed pointer", b.part(id, i).span);
+                return empty();
+            }
             if (hint == null && t.name == "bool" && element != null && element.integer()) element = t;
             if (element == null) element = t;
             else if (!b.accepts(element, t))
@@ -257,18 +280,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
             if (b.local(name) == 0 && (genericName(b.table, b.context, name) || typeNamed(b.table, b.context, name).symbol != 0))
                 return value(b.resolve(id), 0, true);
         }
-        ResolvedType array = scalar(b, b.child(id, 0));
-        if (!array.array() && array.symbol == 0) {
-            string bound := genericBound(b.table, b.context, array.name);
-            if (bound.endsWith("]")) array = typeNamed(b.table, b.context, bound);
-        }
-        if (!array.array() && b.table.member(array.symbol, "[]", SymbolKind.Operator) != 0)
-            return call(b, id, b.table.find(array.symbol, "[]"), 1, array);
-        ResolvedType index := scalar(b, b.child(id, 1));
-        if (index.name == "never" || array.name == "never") return empty(false);
-        if (!array.array() || !index.integer()) b.table.fail(DiagnosticCode.InvalidIndex,
-            "Indexing requires an array and an integer index", n.span);
-        return value(array.element());
+        return subscript(b, id, "");
     }
     if (k == NodeKind.UnaryExpression) return unary(b, id, hint);
     if (k == NodeKind.BinaryExpression || k == NodeKind.ElvisExpression || k == NodeKind.TypeCheck)

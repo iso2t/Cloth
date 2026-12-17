@@ -6,7 +6,10 @@ using Frontend: NodeId, NodeKind, ResolvedType, SymbolKind;
 using lowering.aggregate_storage: allocateLocal, readSlot;
 using lowering.array_cells: initializeCell;
 using lowering.array_storage: snapshot, word;
+using class_objects: objectData;
+using lowering.enum_value: enumName;
 using lowering.expressions: expression;
+using lowering.operator_value: operatorFunction;
 using lowering.function: FunctionLowering;
 using lowering.string_value: joinText, output;
 using lowering.struct_receiver: memberReceiver, pack, checkReceiver;
@@ -78,8 +81,10 @@ fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, Val
     if (type.array()) return formatArray(f, site, type, value);
     def program := f.owner.program;
     bool structure := program.isStruct(type);
-    def owner := if (structure) type.symbol else program.primitiveOwner(type);
+    def owner := if (type.symbol != 0) type.symbol else program.primitiveOwner(type);
     usize target := if (owner != 0) program.table.member(owner, "str", SymbolKind.Operator) else 0;
+    if (target == 0 && owner != 0 && program.table.syntax(owner).kind == NodeKind.EnumDeclaration)
+        return enumName(f, owner, value);
     if (target == 0) {
         f.fail(site, #"Cannot format '{type.name}' without a ::str provider");
         return {0, 0};
@@ -88,9 +93,10 @@ fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, Val
     if (structure) {
         if (!receiver) operand = pack(f, allocateLocal(f, site, type, value));
         checkReceiver(f, operand);
-    }
-    def method := if (structure) f.owner.declare(program.findBody(target, type, [])) else f.owner.declare(target, type);
+    } else if (program.isObject(type)) objectData(f, operand, false);
+    def method := operatorFunction(f, program.findBody(target, type, []), type);
     if (!f.active()) return {0, 0};
+    f.effects++;
     return f.adoptValue(site, {"string", 0}, m.invoke(method, [operand]));
 }
 

@@ -46,7 +46,10 @@ def main():
         _, table, errors = compare(source)
         assert table and not errors, text
         assert run(bootstrap, source) == (0, table, b""), text
-    assert run(bootstrap, "--src", source) == (0, table, b"")
+    # A bare path is the convenience token dump. --src selects the
+    # native driver's check mode unless an inspection flag is present.
+    source.write_text("pub fn<int> main() = 42;", encoding="utf-8")
+    assert run(bootstrap, "--src", source) == run(compiler, "--src", source) == (0, b"", b"")
     compare(source, "-l")
 
     for text in (

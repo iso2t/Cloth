@@ -39,6 +39,31 @@ pub fn<bool> sameName(string a, string b) {
     return equalNormalized(std::encodeUtf8(a), std::encodeUtf8(b));
 }
 
+fn<usize> compose(final unsigned int<8>[] name) = interop<C> {
+    return (uintptr_t)utf8proc_NFC(name.data);
+};
+
+fn<unsigned int<8>> nextByte(usize data, usize index) = interop<C> {
+    return ((const unsigned char *)data)[index];
+};
+
+fn release(usize data) = interop<C> { free((void *)data); };
+
+// Link names use the canonical identifier, even across separately built files.
+pub fn<string> canonicalName(string name) {
+    if (asciiName(name)) return name;
+    usize data := compose(std::encodeUtf8(name + "\0"));
+    if (data == 0) return name;
+    unsigned int<8>[] bytes = [];
+    while (true) {
+        def byte := nextByte(data, bytes::size);
+        if (byte == 0) break;
+        bytes.append(byte);
+    }
+    release(data);
+    return std::decodeUtf8(bytes) ?: name;
+}
+
 // Use the same XID_Start / XID_Continue ranges as the native compiler.
 fn<bool> inXid(int scalar, bool start) = interop<C> {
     size_t low = 0, high = sizeof(xid) / sizeof(xid[0]);

@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Diagnostics: DiagnosticCode;
+using Frontend: CBinding, CheckedProgram;
+using c_adapter: adapterName, adapterSource;
+using clang_driver: compileC;
+using function_abi: FunctionRef;
+using llvm.c_binding: completeBinding;
+
+// An empty function table requests syntax checking only. On emission,
+// Clang still checks unused bodies, but only reachable adapters are linked.
+pub fn<bool> compileInterop(CheckedProgram program, string target, final string[] includes, final string[] sources,
+                            usize module, final FunctionRef[] functions) {
+    def table := program.table;
+    for (def i <- 0..table.fileCount()) {
+        def file := table.file(i);
+        if (!file.local) continue;
+        CBinding[] bindings = [];
+        for (def b <- program.cBindings) if (table.get(b.symbol).file == i) bindings.append(b);
+        string source := adapterSource(program, i, bindings, functions);
+        if (source == "") continue;
+        if (!compileC(module, target, includes, file.unit.end().span.source.path, source)) return false;
+        if (module == 0) continue;
+        for (def b <- bindings) {
+            def wrapper := functions[b.symbol];
+            if (wrapper.handle == 0) continue;
+            if (completeBinding(wrapper.handle, adapterName(program, b.symbol), b)) continue;
+            def symbol := table.get(b.symbol);
+            table.fail(DiagnosticCode.CInteropToolchain, #"Unsupported C ABI for '{symbol.name}' on {target}",
+                       symbol.span, "C interop signature");
+            return false;
+        }
+    }
+    for (string path <- sources) if (!compileC(module, target, includes, path)) return false;
+    return true;
+}
+
+pub fn<bool> checkInterop(CheckedProgram program, string target, final string[] includes, final string[] sources) =
+    compileInterop(program, target, includes, sources, 0, []);

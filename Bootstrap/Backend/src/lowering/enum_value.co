@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/enum_payloads.cpp
+
+using Frontend: NodeId, NodeKind, SymbolKind;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using value_types: Scalar, ValueRef;
+
+// With no custom ::str, the case spelling also supplies the display name.
+pub fn<ValueRef> enumName(FunctionLowering f, usize owner, ValueRef tag) {
+    def m := f.module;
+    def table := f.owner.program.table;
+    ValueRef[] names = [];
+    usize entry = table.head(owner);
+    while (entry != 0) {
+        def item := table.get(table.entry(entry).target);
+        entry = table.entry(entry).next;
+        if (item.kind == SymbolKind.EnumCase) names.append(m.textLiteral(item.name));
+    }
+    def storage := m.array(m.textType(), names::size);
+    def data := m.enumField("cloth.enum.names", m.initialArray(m.textType(), names), false);
+    return m.loadBuffer(m.textType(), m.cell(storage, data, tag));
+}
+
+// Each field has one constant column, indexed by the unsigned case tag.
+// Case arguments and header defaults were checked in different bodies.
+fn<ValueRef> column(FunctionLowering f, usize field) {
+    for (def cached <- f.owner.enumFields) if (cached.symbol == field) return cached.table;
+    def program := f.owner.program;
+    def table := program.table;
+    def member := table.get(field);
+    def type := program.signature(field).value;
+    def unit := table.unit(field);
+    def header := member.declaration;
+    def fallback := unit.child(header, unit.node(header).childCount - 1);
+    usize position = 0;
+    usize entry = table.head(member.owner);
+    ValueRef[] values = [];
+    while (entry != 0) {
+        usize target := table.entry(entry).target;
+        entry = table.entry(entry).next;
+        def item := table.get(target);
+        if (item.kind == SymbolKind.Field && target < field && unit.node(item.declaration).kind == NodeKind.HeaderField)
+            position++;
+        if (item.kind != SymbolKind.EnumCase) continue;
+        def node := item.declaration;
+        usize count := unit.node(node).childCount;
+        usize index = 0;
+        while (index < count && unit.node(unit.child(node, index)).kind == NodeKind.Modifier) index++;
+        bool supplied := index + position < count;
+        def value := if (supplied) unit.child(node, index + position) else fallback;
+        def body = FunctionLowering::new(f.owner, if (supplied) target else field, unit, f.module);
+        def initial := body.convert(value, expression(body, value), type);
+        if (body.valid() && !f.module.constantValueOf(initial))
+            body.fail(value, "LLVM lowering requires a constant value for this enum payload");
+        body::delete;
+        if (!f.active()) return {0, 0};
+        values.append(initial);
+    }
+    def element := f.owner.valueType(field, header, type);
+    def name := "cloth.enum." + table.get(member.owner).name + "." + member.name;
+    def result := f.module.enumField(name, f.module.initialArray(element, values));
+    f.owner.enumFields.append({field, result});
+    return result;
+}
+
+pub fn<ValueRef> readEnumField(FunctionLowering f, NodeId id, usize field) {
+    def m := f.module;
+    def tag := if (f.unit.node(id).kind == NodeKind.NameExpression) m.parameter(0) else expression(f, f.unit.child(id, 0));
+    if (!f.active()) return {0, 0};
+    def table := column(f, field);
+    if (!f.active()) return {0, 0};
+    def offset := m.integerCast(tag, m.scalar(Scalar.Size), false);
+    return m.loadBuffer(f.llvmType(id), m.enumCell(table, offset));
+}

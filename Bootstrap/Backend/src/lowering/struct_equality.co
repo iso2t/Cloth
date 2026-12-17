@@ -3,7 +3,7 @@
 // See Documentation/language/expressions/Operators.rst
 // See Backend/src/backend/lowering/expressions.cpp
 
-using Frontend: NodeId, ResolvedType, SymbolKind;
+using Frontend: NodeId, ResolvedType;
 using lowering.aggregate_storage: allocateLocal, fieldData, readSlot;
 using lowering.array_access: Buffer, elements, valueBuffer;
 using lowering.array_shape: tracksShape;
@@ -11,11 +11,11 @@ using lowering.array_iteration: compareBuffers;
 using lowering.array_storage: snapshot, word;
 using lowering.function: FunctionLowering;
 using lowering.string_value: equalText;
-using lowering.nullable_equality: compareNullable;
+using lowering.nullable_equality: compareNullable, nestedComparison;
 using lowering.object_value: equalObjects;
 using lowering.range_value: equal, unpack;
 using lowering.scalars: operation;
-using lowering.struct_receiver: checkReceiver, pack, rightReceiver;
+using lowering.struct_receiver: StructPlace, checkReceiver, pack, rightReceiver;
 using value_types: TypeRef, ValueRef;
 
 // Nested struct fields and array cells are already evaluated values.
@@ -23,8 +23,8 @@ using value_types: TypeRef, ValueRef;
 pub fn<ValueRef> compareStruct(FunctionLowering f, NodeId site, ResolvedType type, ValueRef left, ValueRef right, bool negate) {
     def m := f.module;
     def program := f.owner.program;
-    usize custom := program.table.member(type.symbol, "==", SymbolKind.Operator);
-    bool reverse := custom != 0 && rightReceiver(f, custom);
+    usize custom := program.elementEquality(type);
+    bool reverse := custom != 0 && rightReceiver(f, program.symbolFor(custom));
     def slot := allocateLocal(f, site, type, if (reverse) right else left);
     if (!f.active()) return {0, 0};
     def receiver := pack(f, slot);
@@ -43,8 +43,24 @@ fn<ValueRef> compareField(FunctionLowering f, NodeId site, ResolvedType type, Ty
     if (type.array() && !type.dynamicArray()) m.checkBorrow(f.handle, f.permission);
     if (witness != 0) m.field(owner, f.receiver, witness);
     def a := fieldData(f, type, m.field(owner, f.receiver, index));
+    def program := f.owner.program;
+    usize method := if (program.isStruct(type)) program.elementEquality(type) else 0;
+    if (method != 0 && !rightReceiver(f, program.symbolFor(method))) {
+        // Derived equality owns a copy of each outer operand. Borrow the
+        // nested receiver from that copy for the duration of this call.
+        StructPlace place := {a, f.handle, f.permission};
+        def receiver := pack(f, a, place);
+        def arg := readSlot(f, site, type, m.field(owner, peer, index));
+        def value := snapshot(f, site, type, arg);
+        checkReceiver(f, receiver);
+        return m.invoke(f.owner.declare(method), [receiver, value]);
+    }
     m.checkBorrow(f.handle, f.permission);
     def left := snapshot(f, site, type, readSlot(f, site, type, a, tracksShape(type)));
+    if (method != 0) {
+        def receiver := pack(f, m.field(owner, peer, index));
+        return m.invoke(f.owner.declare(method), [receiver, left]);
+    }
     if (witness != 0) {
         def array := type.payload();
         bool cells := array.length() != 0;
@@ -86,6 +102,8 @@ fn<ValueRef> compareField(FunctionLowering f, NodeId site, ResolvedType type, Ty
         return m.integerCast(equal(f, start, finish, endpoint), byte, false);
     }
     def right := readSlot(f, site, type, m.field(owner, peer, index));
+    ValueRef? custom := nestedComparison(f, site, type, left, right);
+    if (custom != null) return m.integerCast(custom, byte, false);
     if (f.owner.program.isObject(type.payload()))
         return m.integerCast(equalObjects(f, left, right, type.nullable(), type.nullable(), true), byte, false);
     if (type.nullable()) return m.integerCast(compareNullable(f, site, type, left, right), byte, false);

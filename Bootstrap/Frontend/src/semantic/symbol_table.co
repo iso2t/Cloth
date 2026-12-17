@@ -27,6 +27,7 @@ pub typedef<struct> Symbol {
 
 pub typedef<struct> SourceScope {
     pub SourceUnit unit, pub usize globals, pub string directory, pub bool standard;
+    pub string nativeModule, pub bool local, pub string? sourceOwner;
 }
 
 // Imports add a name to a scope without copying its declaration or members.
@@ -43,11 +44,15 @@ pub final typedef<class> SymbolTable {
     def<usize[]> heads = [];
     def<usize[]> tails = [];
     def<usize[]> ordinals = [];
+    def<usize[]> constructorBounds = [];
     pub def<bool> failed = false;
 
     pub mt<usize> size() = symbols::size;
     pub mt<usize> fileCount() = files::size;
     pub mt<SourceScope> file(usize index) = files[index];
+    pub mt nameModule(usize index, string name) { files[index].nativeModule = name; }
+    pub mt setSourceOwner(usize index, string owner) { files[index].sourceOwner = owner; }
+    pub mt markLocal(usize index) { files[index].local = true; }
     // Compute offsets before indexing. A computed subscript snapshots
     // the growable array because evaluating it could rebind the field.
     pub mt<Symbol> get(usize id) {
@@ -56,6 +61,23 @@ pub final typedef<class> SymbolTable {
     }
     pub mt<SourceUnit> unit(usize id) = files[get(id).file].unit;
     pub mt<Node> syntax(usize id) = unit(id).node(get(id).declaration);
+    pub mt<bool> writableField(usize id) {
+        def field := get(id);
+        def source := unit(id);
+        NodeKind owner := syntax(field.owner).kind;
+        if (owner == NodeKind.EnumDeclaration || source.modifier(field.declaration, "final")) return false;
+        return owner != NodeKind.ClassDeclaration || syntax(id).kind != NodeKind.HeaderField
+            || source.modifier(field.declaration, "def");
+    }
+    pub mt<bool> rightReceiver(usize id) {
+        def source := unit(id);
+        def declaration := get(id).declaration;
+        for (def i <- 0..source.node(declaration).childCount) {
+            def part := source.childNode(declaration, i);
+            if (part.kind == NodeKind.Parameter && part.value == "self") return true;
+        }
+        return false;
+    }
     pub mt<usize> head(usize scope) = heads[scope - 1];
     pub mt<Entry> entry(usize index) {
         usize offset := index - 1;
@@ -106,19 +128,41 @@ pub final typedef<class> SymbolTable {
         tails[scope - 1] = entries::size;
     }
 
-    mt<usize> appendSymbol(Symbol item) {
+    mt<usize> appendSymbol(Symbol item, bool named ?: true) {
         symbols.append(item);
         heads.append(0);
         tails.append(0);
         ordinals.append(0);
-        if (item.owner != 0) bind(item.owner, item.name, symbols::size, item.visible);
+        if (named && item.owner != 0) bind(item.owner, item.name, symbols::size, item.visible);
         return symbols::size;
+    }
+
+    // A constructor bound owns its parameter names and default expressions.
+    // Give it a callable body without adding "new" to the lexical scope.
+    pub mt addConstructorBound(usize scope, NodeId node) {
+        def symbol := get(scope);
+        def source := unit(scope);
+        def span := source.token(source.node(node).firstToken).span;
+        constructorBounds.append(appendSymbol({SymbolKind.Function, "new", span, symbol.file, scope, node,
+                                               false, null, false, 0}, false));
+    }
+
+    pub mt<usize[]> constructorsFor(usize scope, NodeId parameter) {
+        usize[] result = [];
+        def source := unit(scope);
+        for (def id <- constructorBounds) {
+            if (get(id).owner != scope) continue;
+            for (def i <- 0..source.node(parameter).childCount) {
+                if (source.child(parameter, i).index == get(id).declaration.index) result.append(id);
+            }
+        }
+        return result;
     }
 
     pub mt<usize> collect(SourceUnit source, string directory, bool standard ?: false) {
         usize root := appendSymbol({SymbolKind.File, source.end().span.source.name, source.end().span,
                                     files::size, 0, source.root(), false, null, false, 0});
-        files.append({source, root, directory, standard});
+        files.append({source, root, directory, standard, "", files::size == 0, null});
         collectItems(root, source.root(), null);
         return root;
     }

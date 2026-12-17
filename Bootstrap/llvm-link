@@ -3,5 +3,10 @@
 # Shuttle passes the staged Cloth and runtime objects as linker arguments.
 set -eu
 config=${LLVM_CONFIG:-llvm-config}
-libs=$("$config" --libs --system-libs core analysis native)
-exec "${CXX:-c++}" "$@" -L"$("$config" --libdir)" $libs
+libs=$("$config" --libs --system-libs core analysis native bitreader linker)
+cxx=${CXX:-c++}
+# Match Backend/Kbuild. LLVM's own build triple may use another ABI spelling.
+triple=$("$cxx" -dumpmachine)
+exec "$cxx" "$@" -L"$("$config" --libdir)" $libs -DCLOTH_TOOLCHAIN_TRIPLE="\"$triple\"" -x c - <<'C'
+const char *cloth_bootstrap_toolchain_triple(void) { return CLOTH_TOOLCHAIN_TRIPLE; }
+C

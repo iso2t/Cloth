@@ -24,6 +24,11 @@ pub typedef<struct> GenericInstance {
 
     pub mt<ResolvedType> apply(CheckedProgram program, ResolvedType type) {
         ResolvedType result = type;
+        // A width-capturing context has one implicit type argument.
+        if (arguments::size == 1 && type.name.contains("<auto>") && program.signature(symbol).value.name.contains("<auto>")) {
+            string suffix := arguments[0].name.removePrefix("unsigned ").removePrefix("int").removePrefix("float");
+            result.name = type.name.replace("<auto>", suffix);
+        }
         if (receiver.symbol != 0)
             result = specializeMember(program, scope, result, receiver, receiver.symbol);
         return substitute(result, program.signature(symbol), arguments);

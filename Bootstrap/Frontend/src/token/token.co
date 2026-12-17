@@ -4,10 +4,23 @@ using file.source_file: SourceFile;
 
 pub typedef<enum> TokenType {
     pub {
-        EndOfFile, Unknown, NewLine,
-        Identifier, Keyword, Operator,
-        FloatingPointLiteral, IntegerLiteral, StringLiteral, RawStringLiteral, CBlock, CharacterLiteral,
-        InterpolationStart, StringSegment, InterpolationOpen, InterpolationClose, InterpolationEnd;
+        EndOfFile,
+        Unknown,
+        NewLine,
+        Identifier,
+        Keyword,
+        Operator,
+        FloatingPointLiteral,
+        IntegerLiteral,
+        StringLiteral,
+        RawStringLiteral,
+        CBlock,
+        CharacterLiteral,
+        InterpolationStart,
+        StringSegment,
+        InterpolationOpen,
+        InterpolationClose,
+        InterpolationEnd;
     }
 }
 
@@ -63,6 +76,8 @@ pub typedef<enum> Keyword(pub string spelling, pub bool reserved = true) {
         KBreak("break"), 
         KIntrinsic("intrinsic", false),
         KError("error", false);
+
+        pub operator ::str() = spelling;
     }
 }
 

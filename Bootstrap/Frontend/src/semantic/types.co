@@ -27,6 +27,25 @@ pub typedef<struct> ResolvedType {
         }
         return maximum;
     }
+    pub mt<bool> pointer() = name.endsWith("*");
+    pub mt<bool> reference() = name.endsWith("&");
+    // A const qualifier applies to a single address layer. In const int**
+    // the outer pointer still permits changing which const int* is stored.
+    pub mt<bool> readOnlyPointer() {
+        if (!pointer()) return false;
+        if (name.endsWith("const*")) return true;
+        return name.startsWith("const ") && !name.removeSuffix("*").removeSuffix("?").endsWith("*");
+    }
+    pub mt<ResolvedType> pointed() {
+        string inner := name.removeSuffix("*");
+        if (inner.endsWith("const")) return {inner.removeSuffix("const"), symbol};
+        return {if (readOnlyPointer()) inner.removePrefix("const ") else inner, symbol};
+    }
+    pub mt<ResolvedType> address(bool writable) {
+        if (writable) return {name + "*", symbol};
+        if (payload().pointer()) return {name + "const*", symbol};
+        return {"const " + name + "*", symbol};
+    }
     pub mt<bool> nullable() = name.endsWith("?");
     pub mt<bool> array() = name.endsWith("]");
     pub mt<bool> growable() = array() && extent() == "";
@@ -200,6 +219,18 @@ pub fn<ResolvedType> typeNamed(SymbolTable table, usize scope, string name) {
 }
 
 pub fn<ResolvedType> resolveType(SymbolTable table, usize scope, NodeId id) {
+    ResolvedType result := resolveBaseType(table, scope, id);
+    ResolvedType base = valueType(result).payload();
+    if (table.failed || (!result.reference() && !base.pointer())) return result;
+    while (base.pointer()) base = base.pointed().payload();
+    if (!base.numeric() && base.name != "char" && base.name != "bool" &&
+        (base.array() || base.symbol == 0 || table.syntax(base.symbol).kind != NodeKind.ClassDeclaration))
+        table.fail(DiagnosticCode.InvalidStorageReference, "A storage address requires a scalar, class handle, or pointer slot",
+                   table.unit(scope).node(id).span);
+    return result;
+}
+
+fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
     SourceUnit u := table.unit(scope);
     Node n := u.node(id);
     string name := n.value;
@@ -263,6 +294,7 @@ pub fn<bool> compatible(ResolvedType expected, ResolvedType actual) {
     if (actual.name == "never") return true;
     if (expected.nullable()) return actual.name == "null" || compatible(expected.payload(), actual.payload());
     if (actual.nullable()) return false;
+    if (expected.readOnlyPointer() && actual.pointer()) return sameType(expected.pointed(), actual.pointed());
     if (expected.name == "bool" && actual.integer()) return true;
     if (expected.array() && actual.array()) {
         ResolvedType a := expected.element();

@@ -2,7 +2,7 @@
 
 // See Backend/src/backend/lowering/{function,storage_access}.cpp
 
-using Frontend: NodeId, NodeKind, ResolvedType, SymbolKind;
+using Frontend: classEqualityMayCall, NodeId, NodeKind, ResolvedType, SymbolKind;
 using class_objects: objectData, objectField;
 using lowered_module: BlockRef;
 using lowering.aggregate_storage: initializeField, readSlot;
@@ -10,6 +10,7 @@ using lowering.array_storage: assignArray;
 using lowering.calls: call;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.nullable_equality: compareOptional;
 using lowering.state_value: initializeState;
 using value_types: Scalar, ValueRef;
 
@@ -79,6 +80,12 @@ pub fn<ValueRef> objectComparison(FunctionLowering f, NodeId a, NodeId b, string
     usize before := f.effects;
     def right := expression(f, b);
     if (!f.active()) return {0, 0};
+    def type := f.typeOf(a).payload();
+    if (classEqualityMayCall(f.owner.program, type, op)) {
+        def same := compareOptional(f, a, type, left, right, op == "!=", f.typeOf(a).nullable(), f.typeOf(b).nullable(),
+            0, null, directSelf(f, a), directSelf(f, b));
+        return f.module.integerCast(same, f.module.integer(8), false);
+    }
     bool check := op != "===" && (before != f.effects || !f.owner.program.liveObject(f.context, a)
         || !f.owner.program.liveObject(f.context, b));
     def same := equalObjects(f, left, right, f.typeOf(a).nullable(), f.typeOf(b).nullable(), check, directSelf(f, a), directSelf(f, b));

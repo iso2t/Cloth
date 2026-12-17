@@ -9,6 +9,7 @@ interop<C> {
     #include <stdbool.h>
     #include <stdint.h>
     #include <stdlib.h>
+    #include <string.h>
 
     // LLVM 18 takes an unsigned length. Pack full chunks without
     // terminators, then let LLVM append one NUL to the final chunk.
@@ -60,13 +61,32 @@ pub fn<bool> changeReference(usize builder, usize owner, bool retain) = interop<
     return true;
 };
 
+// Shuttle reads this section from the object. Retain it through llvm.used
+// because it has no callers or references in the generated program.
+pub fn<bool> recordInterfaces(usize module, final unsigned int<8>[] bytes) = interop<C> {
+    LLVMModuleRef m = (LLVMModuleRef)module;
+    LLVMValueRef data = literalBytes(LLVMGetModuleContext(m), (const char *)bytes.data, bytes.size);
+    if (!data) return false;
+    LLVMValueRef global = LLVMAddGlobal(m, LLVMTypeOf(data), "cloth.interfaces");
+    LLVMSetInitializer(global, data);
+    LLVMSetGlobalConstant(global, true);
+    LLVMSetLinkage(global, LLVMPrivateLinkage);
+    LLVMSetAlignment(global, 1);
+    LLVMSetSection(global, strstr(LLVMGetDataLayoutStr(m), "m:o") ? "__DATA,__clapi" : ".clapi");
+    LLVMValueRef values = LLVMConstArray2(LLVMTypeOf(global), &global, 1);
+    LLVMValueRef used = LLVMAddGlobal(m, LLVMTypeOf(values), "llvm.used");
+    LLVMSetLinkage(used, LLVMAppendingLinkage);
+    LLVMSetInitializer(used, values);
+    LLVMSetSection(used, "llvm.metadata");
+    return true;
+};
+
 // The runtime can cache character offsets for the duration of a call
-// into Cloth. Restore the caller's setting on every return from main.
-pub fn scopeTextIndexing(usize module, usize builder) = interop<C> {
+// into Cloth. Only wrap Cloth entries, never companion C definitions.
+pub fn scopeTextIndexing(usize module, usize builder, usize functions, usize count, bool imports) = interop<C> {
     LLVMModuleRef m = (LLVMModuleRef)module;
     LLVMBuilderRef b = (LLVMBuilderRef)builder;
-    if (!LLVMGetNamedFunction(m, "cloth_rt_text_at_v2")) return;
-    LLVMValueRef entry = LLVMGetNamedFunction(m, "main");
+    if (!count || (!imports && !LLVMGetNamedFunction(m, "cloth_rt_text_at_v2"))) return;
     LLVMContextRef ctx = LLVMGetModuleContext(m);
     LLVMTypeRef flag = LLVMInt8TypeInContext(ctx);
     LLVMTypeRef signature = LLVMFunctionType(flag, &flag, 1, false);
@@ -74,14 +94,17 @@ pub fn scopeTextIndexing(usize module, usize builder) = interop<C> {
     LLVMSetLinkage(set, LLVMLinkOnceAnyLinkage);
     LLVMPositionBuilderAtEnd(b, LLVMAppendBasicBlockInContext(ctx, set, "entry"));
     LLVMBuildRet(b, LLVMConstNull(flag));
-    LLVMPositionBuilderBefore(b, LLVMGetFirstInstruction(LLVMGetEntryBasicBlock(entry)));
     LLVMValueRef enabled = LLVMConstInt(flag, 1, false);
-    LLVMValueRef previous = LLVMBuildCall2(b, signature, set, &enabled, 1, "");
-    for (LLVMBasicBlockRef block = LLVMGetFirstBasicBlock(entry); block; block = LLVMGetNextBasicBlock(block)) {
-        LLVMValueRef term = LLVMGetBasicBlockTerminator(block);
-        if (term && LLVMIsAReturnInst(term)) {
-            LLVMPositionBuilderBefore(b, term);
-            LLVMBuildCall2(b, signature, set, &previous, 1, "");
+    for (size_t i = 0; i < count; ++i) {
+        LLVMValueRef entry = ((LLVMValueRef *)functions)[i];
+        LLVMPositionBuilderBefore(b, LLVMGetFirstInstruction(LLVMGetEntryBasicBlock(entry)));
+        LLVMValueRef previous = LLVMBuildCall2(b, signature, set, &enabled, 1, "");
+        for (LLVMBasicBlockRef block = LLVMGetFirstBasicBlock(entry); block; block = LLVMGetNextBasicBlock(block)) {
+            LLVMValueRef term = LLVMGetBasicBlockTerminator(block);
+            if (term && LLVMIsAReturnInst(term)) {
+                LLVMPositionBuilderBefore(b, term);
+                LLVMBuildCall2(b, signature, set, &previous, 1, "");
+            }
         }
     }
 };

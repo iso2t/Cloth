@@ -11,19 +11,7 @@ using lowering.function: FunctionLowering, ObjectAccess;
 using lowering.struct_value: fieldRoot, project;
 using value_types: ValueRef;
 
-pub fn<bool> rightReceiver(FunctionLowering f, usize target) {
-    def table := f.owner.program.table;
-    def unit := table.unit(target);
-    NodeId declaration := table.get(target).declaration;
-    bool argument = false;
-    for (def i <- 0..unit.node(declaration).childCount) {
-        def n := unit.childNode(declaration, i);
-        if (n.kind != NodeKind.Parameter) continue;
-        if (n.value == "self") return argument;
-        argument = true;
-    }
-    return false;
-}
+pub fn<bool> rightReceiver(FunctionLowering f, usize target) = f.owner.program.table.rightReceiver(target);
 
 // Keep the address and owner together until the method is called. A
 // guard must read the tag before it can select the payload's address.
@@ -107,7 +95,10 @@ fn<StructPlace?> arrayReceiver(FunctionLowering f, NodeId id, NodeId root) {
 
 pub fn<StructPlace?> structPlace(FunctionLowering f, NodeId id) {
     NodeId root := fieldRoot(f, id);
-    if (f.unit.node(root).kind == NodeKind.IndexExpression) return arrayReceiver(f, id, root);
+    if (f.unit.node(root).kind == NodeKind.IndexExpression) {
+        if (f.owner.program.indexed(f.context, root) != null) return null;
+        return arrayReceiver(f, id, root);
+    }
     if (!f.mutableLocal(root)) return null;
     def slot := f.view(id, f.address(id), true);
     if (f.receiverRoot(root)) return {slot, f.handle, f.permission};
@@ -117,6 +108,7 @@ pub fn<StructPlace?> structPlace(FunctionLowering f, NodeId id) {
 }
 
 pub fn<ValueRef> memberReceiver(FunctionLowering f, NodeId id) {
+    if (f.projection(id) != 0) return temporaryReceiver(f, id, expression(f, id));
     StructPlace? place := structPlace(f, id);
     if (!f.active()) return {0, 0};
     if (place != null) return pack(f, place.address, place);

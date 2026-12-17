@@ -153,7 +153,13 @@ pub fn<ValueRef> readIndex(FunctionLowering f, NodeId id, NodeId? field ?: null)
         usize count := type.length() ?: 0;
         ValueRef? slot := f.localSlot(base, capture);
         ValueRef value = {0, 0};
-        if (slot == null) value = expression(f, base);
+        if (slot == null) {
+            value = expression(f, base);
+            // The index can replace the array and release nested buffers.
+            // Keep the captured elements alive until the read finishes.
+            if (capture) value = snapshot(f, base, type, value);
+        }
+        if (!f.active()) return {0, 0};
         def offset := fixedOffset(f, index, count);
         if (!f.active()) return {0, 0};
         if (slot == null) {

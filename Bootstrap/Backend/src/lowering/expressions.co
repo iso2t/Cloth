@@ -2,61 +2,46 @@
 
 // See Documentation/compiler/internals/Backend.rst
 
-using Frontend: CallTarget, NodeId, NodeKind, ResolvedType, SymbolKind;
-using class_objects: objectData;
+using Frontend: CallTarget, IndexedAccess, NodeId, NodeKind, ResolvedType, SymbolKind;
 using lowering.array_access: mutate, readIndex;
 using lowering.array_iteration: arrayComparison;
 using lowering.array_storage: arraySize, literal, snapshot, word;
 using lowering.calls: call;
 using lowering.control_flow: conditional, logical;
+using lowering.enum_value: enumName, readEnumField;
 using lowering.function: FunctionLowering;
+using lowering.index_operators: indexed;
 using lowering.state_value: stateExpression;
 using lowering.guarded_access: guardedAccess;
-using lowering.object_value: deleteObject, directSelf, objectComparison, readObjectField;
+using lowering.operator_value: projectOperand, reverseOperator, unaryOperator;
+using lowering.object_value: deleteObject, objectComparison, readObjectField;
 using lowering.nullable_value: fallback, typeTest;
-using lowering.nullable_equality: nullableEquality, compareOptional;
+using lowering.nullable_equality: liftedEquality, nullableEquality;
 using lowering.results: resultList;
 using lowering.range_value: rangeComparison, rangeValue;
 using lowering.string_value: scalarCount, equalText, joinText;
 using lowering.text_format: formatExpression, interpolate;
 using lowering.struct_value: readField, structLiteral;
-using lowering.struct_receiver: memberReceiver, rightReceiver;
+using lowering.struct_receiver: rightReceiver;
 using lowering.struct_equality: compareStruct;
 using lowering.scalars: integerLimit, operandType, operation;
 using value_types: Scalar, TypeRef, ValueRef;
 
 fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
     CallTarget? selected := f.owner.program.callTarget(f.context, id);
-    if (selected != null && (f.owner.structMethod(selected.target) || f.owner.objectMethod(selected.target))) {
+    if (selected != null) {
         ValueRef result = {0, 0};
-        if (f.owner.objectMethod(selected.target) && (op == "==" || op == "!=")) {
-            def a := f.unit.child(id, 0);
-            def b := f.unit.child(id, 1);
-            if (f.typeOf(a).nullable() || f.typeOf(b).nullable()) {
-                def x := expression(f, a);
-                if (!f.active()) return {0, 0};
-                def y := expression(f, b);
-                if (!f.active()) return {0, 0};
-                def test := compareOptional(f, id, f.typeOf(a).payload(), x, y, op == "!=",
-                    f.typeOf(a).nullable(), f.typeOf(b).nullable(), selected);
-                return f.module.integerCast(test, f.module.integer(8), false);
-            }
+        if (op == "==" || op == "!=" || op == "===") {
+            def a := f.typeOf(f.unit.child(id, 0));
+            def b := f.typeOf(f.unit.child(id, 1));
+            bool reverse := rightReceiver(f, selected.target);
+            if ((if (reverse) b else a).nullable() || ((if (reverse) a else b).nullable()
+                && !f.owner.program.signature(selected.body).parameters[0].type.nullable()))
+                return liftedEquality(f, id, selected, op == "!=");
         }
         if (rightReceiver(f, selected.target)) {
             NodeId left := f.unit.child(id, 0);
-            def value := snapshot(f, left, f.typeOf(left), expression(f, left));
-            if (!f.active()) return {0, 0};
-            def source := f.unit.child(id, 1);
-            def receiver := if (f.owner.objectMethod(selected.target)) expression(f, source) else memberReceiver(f, source);
-            if (!f.active()) return {0, 0};
-            if (f.owner.objectMethod(selected.target) && !f.owner.program.liveObject(f.context, source)) {
-                objectData(f, receiver, directSelf(f, source));
-                if ((op == "==" || op == "!=") && f.owner.program.isObject(f.typeOf(left))) objectData(f, value, false);
-            }
-            def method := f.owner.declare(selected.body);
-            if (!f.active()) return {0, 0};
-            f.effects++;
-            result = f.adopt(id, f.module.invoke(method, [receiver, value]));
+            result = reverseOperator(f, id, selected, f.typeOf(left), expression(f, left));
         } else result = call(f, id);
         if (op == "!=" && f.active() && f.owner.program.table.get(selected.target).name == "==") {
             def byte := f.module.integer(8);
@@ -113,11 +98,40 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
 
 pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     if (!f.active()) return {0, 0};
+    usize projection := f.projection(id);
+    if (projection != 0) return projectOperand(f, id, projection);
     def n := f.unit.node(id);
+    if (n.kind == NodeKind.UnaryExpression || n.kind == NodeKind.CastExpression || n.kind == NodeKind.TypeCheck) {
+        CallTarget? selected := f.owner.program.callTarget(f.context, id);
+        if (selected != null) {
+            if (selected.parameterForArgument::size != 0) return binary(f, id, n.value);
+            return unaryOperator(f, f.unit.child(id, 0), selected.body);
+        }
+    }
     if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.ExpressionStatement)
         return expression(f, f.unit.child(id, 0));
     if (n.kind == NodeKind.InterpolatedString) return interpolate(f, id);
-    if (n.kind == NodeKind.ProviderExpression && n.value == "str") return formatExpression(f, f.unit.child(id, 0));
+    if (n.kind == NodeKind.ProviderExpression) {
+        if (f.owner.program.callTarget(f.context, id) != null) return call(f, id);
+        def base := f.unit.child(id, 0);
+        if (n.value == "str") return formatExpression(f, base);
+        if (n.value == "values") {
+            def tag := f.module.scalar(Scalar.EnumTag);
+            usize count := f.typeOf(id).length() ?: 0;
+            ValueRef[] values = [];
+            for (def i <- 0..count) values.append(f.module.constant(tag, i -> int<64>));
+            return f.module.initialArray(tag, values);
+        }
+        if (n.value == "name" || n.value == "ordinal") {
+            def type := f.typeOf(base);
+            if (type.symbol != 0 && f.owner.program.table.syntax(type.symbol).kind == NodeKind.EnumDeclaration) {
+                def tag := expression(f, base);
+                if (!f.active()) return {0, 0};
+                if (n.value == "name") return enumName(f, type.symbol, tag);
+                return f.module.integerCast(tag, f.module.scalar(Scalar.Size), false);
+            }
+        }
+    }
     if (n.kind == NodeKind.StringLiteral || n.kind == NodeKind.StringSegment) return f.module.textLiteral(n.value);
     if (n.kind == NodeKind.ArrayLiteral) return literal(f, id);
     if (n.kind == NodeKind.NullLiteral) return f.module.initial(f.llvmType(id));
@@ -132,15 +146,28 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
             if (kind == SymbolKind.State || kind == SymbolKind.StateAttachment) return stateExpression(f, id, target);
         }
     }
-    if (n.kind == NodeKind.ElvisExpression) return fallback(f, id);
+    if (n.kind == NodeKind.ElvisExpression) {
+        if (f.owner.program.callTarget(f.context, id) != null) return binary(f, id, n.value);
+        return fallback(f, id);
+    }
     if (n.kind == NodeKind.GuardedAccessExpression) return guardedAccess(f, id);
     if (n.kind == NodeKind.SafeMemberExpression || n.kind == NodeKind.SafeMemberCallExpression) {
         for (def guard <- f.guards) if (guard.member.index == id.index) return guard.value;
         f.fail(id, "Expected a guarded receiver");
         return {0, 0};
     }
-    if (n.kind == NodeKind.IndexExpression) return f.view(id, readIndex(f, id));
+    if (n.kind == NodeKind.IndexExpression) {
+        IndexedAccess? access := f.owner.program.indexed(f.context, id);
+        if (access != null) return f.view(id, indexed(f, access));
+        return f.view(id, readIndex(f, id));
+    }
     if (n.kind == NodeKind.MemberCallExpression && f.typeOf(f.unit.child(id, 0)).dynamicArray()) return mutate(f, id);
+    if (n.kind == NodeKind.ProviderExpression && (n.value == "size" || n.value == "alignment")) {
+        def base := f.unit.child(id, 0);
+        def type := f.typeOf(base);
+        if (f.owner.program.expression(f.context, base).receiver && (type.numeric() || type.name == "bool" || type.name == "char"))
+            return f.module.objectLayout(f.llvmType(base), n.value == "alignment");
+    }
     if (n.kind == NodeKind.ProviderExpression && n.value == "size") {
         def base := f.unit.child(id, 0);
         if (f.typeOf(base).array()) return arraySize(f, base);
@@ -153,12 +180,28 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
         }
     }
     if (n.kind == NodeKind.CallExpression || n.kind == NodeKind.MemberCallExpression
-        || n.kind == NodeKind.ScopedCallExpression
-        || (n.kind == NodeKind.ProviderExpression && f.owner.program.callTarget(f.context, id) != null)) return call(f, id);
+        || n.kind == NodeKind.ScopedCallExpression) {
+        def result := call(f, id);
+        return if (f.returnsReference(id)) f.readIndirect(id, result) else result;
+    }
     if (n.kind == NodeKind.NameExpression || n.kind == NodeKind.MemberExpression || n.kind == NodeKind.ProviderExpression) {
         usize target := f.owner.program.expression(f.context, id).target;
+        if (f.enumField(id)) return f.view(id, readEnumField(f, id, target));
         if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.EnumCase)
             return f.module.constant(f.module.scalar(Scalar.EnumTag), f.owner.program.table.get(target).ordinal -> int<64>);
+        if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.Constant && f.typeOf(id).name != "string") {
+            def table := f.owner.program.table;
+            def unit := table.unit(target);
+            def declaration := table.get(target).declaration;
+            def site := unit.child(declaration, unit.node(declaration).childCount - 1);
+            // Use the initializer's checked type before converting to the
+            // declared width. A reference can be in a different source unit.
+            def body = FunctionLowering::new(f.owner, target, unit, f.module);
+            def result := body.convert(site, expression(body, site), f.typeOf(id));
+            if (body.valid() && !f.module.constantValueOf(result)) body.fail(site, "Expected a compile-time constant");
+            body::delete;
+            return result;
+        }
     }
     if (n.kind == NodeKind.IfExpression || n.kind == NodeKind.IfStatement) return conditional(f, id, true);
     if (n.kind == NodeKind.BinaryExpression) return binary(f, id, n.value);
@@ -175,7 +218,13 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
             return {0, 0};
         }
     }
-    if (n.kind == NodeKind.NameExpression) return f.view(id, f.read(id));
+    if (n.kind == NodeKind.NameExpression) {
+        def type := f.typeOf(id);
+        if (type.name == "function" && type.symbol != 0 && f.owner.program.table.get(type.symbol).kind == SymbolKind.Function
+            && f.owner.program.local(f.context, id) == null)
+            return f.module.functionPointer(f.owner.declare(type.symbol));
+        return f.view(id, f.read(id));
+    }
     if (n.kind == NodeKind.StructLiteral) return if (f.typeOf(id).range()) rangeValue(f, id) else structLiteral(f, id);
     if (n.kind == NodeKind.MemberExpression) return f.view(id, if (f.classField(id)) readObjectField(f, id) else readField(f, id));
     if (n.kind == NodeKind.ProviderExpression && (n.value == "min" || n.value == "max") && f.typeOf(id).integer()
@@ -196,6 +245,9 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
         if (n.kind == NodeKind.BooleanLiteral) return f.module.constant(type, if (n.value == "true") 1 else 0);
         return f.module.decimal(type, n.value);
     }
+    if (n.kind == NodeKind.UnaryExpression && n.value == "&") return f.referenceArgument(f.unit.child(id, 0));
+    if (n.kind == NodeKind.UnaryExpression && n.value == "*")
+        return f.readIndirect(id, expression(f, f.unit.child(id, 0)));
     if (n.kind == NodeKind.UnaryExpression && (n.value == "-" || n.value == "+" || n.value == "!" || n.value == "~")) {
         NodeId child := f.unit.child(id, 0);
         if (n.value == "+") return expression(f, child);

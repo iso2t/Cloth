@@ -5,7 +5,9 @@ Bootstrap compiler
 
 The bootstrap compiler is written in Cloth. Give it a UTF-8 ``.co`` or
 ``.clib`` file to print tokens, inspect the syntax tree, list declarations,
-check the file and its imports, or emit native code for a small executable.
+check the file and its imports, or emit native code for a library or
+executable. It can build its own three libraries and compiler driver.
+The C++ compiler is still the reference for program and diagnostic parity.
 
 With `Shuttle <../Shuttle/README.rst>`_, the native Cloth compiler, its
 runtime, Clang and the LLVM development libraries installed, run the
@@ -22,17 +24,26 @@ If Clang cannot find ``llvm-c/Core.h``, add the directory printed by
    shuttle run Bootstrap --cc Bootstrap/llvm-link -- -S Frontend/src/lexer/lexer.co
    shuttle run Bootstrap --cc Bootstrap/llvm-link -- --check \
        --extern Diagnostics=Diagnostics/src/api.co --extern Frontend=Frontend/src/api.co \
-       --extern Backend=Backend/src/api.co Frontend/src/main.co
+       --extern Backend=Backend/src/api.co --c-include ../ThirdParty Frontend/src/main.co
 
 Shuttle runs the executable in ``Bootstrap/``. To read a file elsewhere,
 pass an absolute path or a path relative to that directory. For example,
 ``shuttle run Bootstrap --cc Bootstrap/llvm-link -- ../Tests/Compiler/Driver/Inputs/println.co``
 ends the table with ``Count: 27``.
 
-The `driver <Frontend/src/main.co>`_ accepts a path or ``--src PATH`` in
-each mode. These four commands return zero on success. An error writes
-a diagnostic to standard error and returns one. The driver only prints
-a table or tree once the requested stage succeeds.
+The `driver <Frontend/src/main.co>`_ prints tokens for a bare path.
+With ``--src PATH`` it checks the source and its imports by default.
+An explicit inspection flag works with either form. Use ``--help`` to list
+the options and ``--version`` to print the compiler version. An error writes
+a diagnostic to standard error and returns one. The driver prints a table
+or tree only once the requested stage succeeds.
+
+The driver looks for ``lib/cloth/stdlib`` next to the executable and
+recognizes the standard library in a source checkout. An explicit
+``--stdlib PATH`` overrides that lookup. Use ``--source-module NAME=SOURCE``
+to bind an import to source compiled with the entry file. To supply
+source for a library declared with ``--extern OWNER=API``, use
+``--source-module OWNER.NAME=SOURCE``.
 
 Inspect declarations
 --------------------
@@ -61,9 +72,9 @@ Check a program
 ``--check`` (or ``-C``) is silent on success. The
 `import loader <Frontend/src/semantic/imports.co>`_ resolves project
 modules from the entry file's directory. Pass ``--extern NAME=PATH`` for
-each external module. The driver looks for the standard library under
-``Stdlib/StandardLibrary/src`` in the working directory or its parent.
-Use ``--stdlib DIR`` to select another library root containing ``std/``.
+each external module. The driver looks in ``lib/cloth/stdlib`` next to the compiler executable.
+Development builds can also find ``Stdlib/StandardLibrary/src`` in the
+checkout. An explicit ``--stdlib DIR`` takes precedence over both.
 
 The `signature pass <Frontend/src/semantic/signatures.co>`_ resolves
 types and checks overloads before the
@@ -88,11 +99,21 @@ and each transition against the declared type. When the active states
 are known, an unavailable or ambiguous call produces ``C3130``. Otherwise
 the runtime checks the call after evaluating its arguments and defaults.
 
-This is an initial semantic pass. Generic bounds, custom operators,
-constant evaluation and lifetime checks still differ
+The `operator checker <Frontend/src/semantic/operator_selection.co>`_
+considers both receiver positions. For example, ``operator -(int n, self)``
+on ``Counter`` handles ``42 - counter``. An exact match wins over a
+conversion. Equally specific matches produce ``C3094``. When no binary
+overload applies, an operand can supply a value through a selector such
+as ``operator<int<auto>> +()``. The checker records that conversion
+separately so the operand can itself be a call. See the
+`operator and equality rules <../Documentation/language/expressions/Operators.rst#operator-overloads-and-equality>`_.
+
+This is an initial semantic pass. Generic bounds, constant evaluation
+and lifetime checks still differ
 from the native compiler. Identifier lookup recognizes canonically
 equivalent Unicode spellings, but module paths must match the spelling
-on disk.
+on disk. The ``Constrained`` state on numeric bindings and nullable
+matrix rows still require the C++ compiler.
 
 Emit a program
 --------------
@@ -105,31 +126,65 @@ and link the resulting object. The program returns 42.
 
    bootstrap=$(shuttle build --manifest-path Bootstrap --cc Bootstrap/llvm-link)
    source_file=Tests/Backend/Inputs/bootstrap_add.co
-   "$bootstrap" --src "$source_file" --emit llvm-ir -o Bootstrap/build/add.ll
-   "$bootstrap" --src "$source_file" --emit-object Bootstrap/build/add.o
+   "$bootstrap" --kind executable --src "$source_file" --emit llvm-ir -o Bootstrap/build/add.ll
+   "$bootstrap" --kind executable --src "$source_file" --emit-object Bootstrap/build/add.o
    cc Bootstrap/build/add.o -o Bootstrap/build/add
    Bootstrap/build/add
 
 ``--emit`` accepts ``llvm-ir``, ``assembly`` and ``object``. Without ``-o`` or
 ``--output``, the output replaces the source extension with ``.ll``, ``.s``
-or ``.o``. An output request implies ``--kind executable``. Use
+or ``.o``. With ``--src``, the default kind is ``library``. Specify
+``--kind executable`` when compiling a program. Use
 ``--kind executable`` alone to check the entry point without writing
-a file. The default triple comes from LLVM. Pass
+a file. The Shuttle linker records the toolchain triple. Direct links without
+the driver use the LLVM default. Pass
 ``--target "$(cloth --print-target)"`` to match the native compiler's
 toolchain when it differs. On x86, ``--target-bits 32`` or
 ``--target-bits 64`` selects the pointer width.
 
 The `program lowering pass <Backend/src/program_lowering.co>`_ starts
-with the checked entry point. It declares each reachable function once
+with the checked entry point or the library's exported functions.
+It declares each reachable function once
 and queues its body. Primitive methods get a separate body for each
 receiver type. The `call lowering pass <Backend/src/lowering/calls.co>`_
 evaluates written arguments in source order, then passes them in
 parameter order to the selected specialization. Omitted arguments use
 helpers that receive the earlier parameters. Variadic arguments are
-collected into an array. The `function pass <Backend/src/lowering/function.co>`_
+collected into an array. In a generic call such as ``T::new()``, the
+`constructor bound <../Tests/Compiler/Driver/Inputs/generic-specialization.co>`_
+supplies the argument names and defaults. The concrete class supplies
+the constructor body.
+
+The `function pass <Backend/src/lowering/function.co>`_
 tracks bindings by declaration, so an inner binding can shadow an outer
 one. Immutable scalars and ranges use their LLVM values directly.
 Mutable bindings and array storage use slots in the function's entry block.
+
+The `borrow checker <Frontend/src/semantic/storage_borrows.co>`_ tracks
+which storage a pointer or reference denotes. For example, ``int& r = n;``
+aliases a writable integer, ``int& view := n;`` gives a read-only view,
+and ``def p = &n;`` lets ``*p`` read or write the original slot. A nullable
+slot retains its presence tag when borrowed, even inside a branch that
+has already checked the value. Returning the address of a local is an error.
+
+The `storage lowering pass <Backend/src/lowering/storage_borrows.co>`_
+uses a plain address when that is sufficient. It can also carry an
+object handle, an array generation or a pointer to the original numeric
+bounds. A write through a reference result checks those bounds before
+storing. Access through an invalidated array element or a deleted
+instance reports a runtime error.
+
+Compile and run the `pointer argument example
+<../Tests/Compiler/Driver/Inputs/storage_refs/pointer_parameters.co>`_
+on the host. The expected exit status is 42.
+
+.. code-block:: sh
+
+   "$bootstrap" --kind executable --src Tests/Compiler/Driver/Inputs/storage_refs/pointer_parameters.co \
+       --emit-object Bootstrap/build/pointers.o
+   cc Bootstrap/build/pointers.o "build-linux/lib/cloth/$("$bootstrap" --print-target)/libcloth_runtime.a" \
+       -lm -o Bootstrap/build/pointers
+   Bootstrap/build/pointers
 
 Functions, methods and conditional expressions can produce
 `multiple results <../Documentation/language/expressions/Calls.rst#return-values-and-bindings>`_.
@@ -163,7 +218,9 @@ Unicode scalars. For example, ``"é\0😀"::size`` is 3.
 Use ``+`` or ``+=`` to concatenate strings and ``==`` or ``!=`` to compare
 their contents. `Interpolation <Backend/src/lowering/text_format.co>`_
 uses the receiver's ``::str`` operator and formats array elements
-recursively. The bootstrap compiles the standard library's
+recursively. An enum without a custom ``::str`` uses its case name.
+An operator can read constant `enum fields <Backend/src/lowering/enum_value.co>`_
+through the case tag. The bootstrap compiles the standard library's
 `string and character methods <../Stdlib/StandardLibrary/src/std/primitive.co>`_
 and lowers their `intrinsics <Backend/src/lowering/text_intrinsics.co>`_
 to runtime calls. For example, ``"é😀".charAt(1)`` returns ``'😀'``.
@@ -196,6 +253,21 @@ the arguments. The `default equality operator <Backend/src/lowering/struct_equal
 compares fields in order and stops at the first mismatch. A declared
 operator takes precedence.
 
+An overloaded ``&&`` or ``||`` evaluates both operands in source order.
+When a selector supplies a boolean for the built-in operation, the
+right operand still short-circuits. The
+`logical operator test <../Tests/Compiler/Driver/Inputs/logical-context.co>`_
+records which calls run in each case.
+
+For ``items[i] += amount()``, the
+`index operator pass <Backend/src/lowering/index_operators.co>`_
+evaluates ``items`` and ``i`` once. It checks the index before the getter
+and again before the setter because ``amount()`` can invalidate it.
+A dedicated update on a class element mutates the captured object and
+skips the setter. The
+`indexed update test <../Tests/Compiler/Driver/Inputs/operator-dispatch.co>`_
+exercises both paths.
+
 The `class lowering pass <Backend/src/class_objects.co>`_ represents
 each instance by a 64-bit runtime handle on both target widths.
 ``Box<int>::new(42)`` evaluates the arguments and any defaults before
@@ -206,6 +278,11 @@ constructor delegates to the primary constructor on the same handle.
 
 Virtual and interface calls look up a method on the actual instance.
 The declared receiver type selects the overload and its defaults.
+When a base class or interface hides a concrete equality operator,
+`reference equality <Backend/src/lowering/reference_equality.co>`_
+checks the runtime types of both operands. It selects the most specific
+applicable overload and falls back to handle identity. Two absent
+nullable values compare equal without invoking an operator.
 ``box::delete`` runs destructors from the derived class back to the base
 and releases managed fields. Copies of the handle still refer to the
 deleted instance. See `object ownership and deletion <../Documentation/language/objects/Ownership.rst>`_.
@@ -299,7 +376,7 @@ exercises rounding, comparisons and checked conversions. With
 
 .. code-block:: sh
 
-   "$bootstrap" --src Tests/Compiler/Driver/Inputs/primitive-floats.co \
+   "$bootstrap" --kind executable --src Tests/Compiler/Driver/Inputs/primitive-floats.co \
        --emit-object Bootstrap/build/floats.o
    cc Bootstrap/build/floats.o "$runtime" -lm -o Bootstrap/build/floats
    Bootstrap/build/floats
@@ -310,7 +387,7 @@ three original elements, 42.
 
 .. code-block:: sh
 
-   "$bootstrap" --src Tests/Compiler/Driver/Inputs/growable-array-traversal.co \
+   "$bootstrap" --kind executable --src Tests/Compiler/Driver/Inputs/growable-array-traversal.co \
        --emit-object Bootstrap/build/traversal.o
    cc Bootstrap/build/traversal.o "$runtime" -o Bootstrap/build/traversal
    Bootstrap/build/traversal
@@ -320,7 +397,7 @@ copies a row, replaces the original and returns 42 from the saved copy.
 
 .. code-block:: sh
 
-   "$bootstrap" --src Tests/Compiler/Driver/Inputs/array-of-structs.co \
+   "$bootstrap" --kind executable --src Tests/Compiler/Driver/Inputs/array-of-structs.co \
        --emit-object Bootstrap/build/rows.o
    cc Bootstrap/build/rows.o "$runtime" -o Bootstrap/build/rows
    Bootstrap/build/rows
@@ -331,7 +408,7 @@ sample and returns 42 for the last sample.
 
 .. code-block:: sh
 
-   "$bootstrap" --src Tests/Compiler/Driver/Inputs/guarded-struct-field.co \
+   "$bootstrap" --kind executable --src Tests/Compiler/Driver/Inputs/guarded-struct-field.co \
        --emit-object Bootstrap/build/guard.o
    cc Bootstrap/build/guard.o -o Bootstrap/build/guard
    Bootstrap/build/guard
@@ -342,7 +419,7 @@ returns 42 from a saved copy.
 
 .. code-block:: sh
 
-   "$bootstrap" --src Tests/Compiler/Driver/Inputs/growable-rectangular-array.co \
+   "$bootstrap" --kind executable --src Tests/Compiler/Driver/Inputs/growable-rectangular-array.co \
        --emit-object Bootstrap/build/matrix.o
    cc Bootstrap/build/matrix.o "$runtime" -o Bootstrap/build/matrix
    Bootstrap/build/matrix
@@ -353,7 +430,7 @@ from a pair removed before the array is cleared.
 
 .. code-block:: sh
 
-   "$bootstrap" --src Tests/Compiler/Driver/Inputs/managed-array-cells.co \
+   "$bootstrap" --kind executable --src Tests/Compiler/Driver/Inputs/managed-array-cells.co \
        --emit-object Bootstrap/build/cells.o
    cc Bootstrap/build/cells.o "$runtime" -o Bootstrap/build/cells
    Bootstrap/build/cells
@@ -366,7 +443,7 @@ returns 42 with no arguments or with the Unicode argument below.
 
 .. code-block:: sh
 
-   "$bootstrap" --src Tests/Compiler/Driver/Inputs/bootstrap-strings.co \
+   "$bootstrap" --kind executable --src Tests/Compiler/Driver/Inputs/bootstrap-strings.co \
        --emit-object Bootstrap/build/strings.o
    cc Bootstrap/build/strings.o "$runtime" -lm -o Bootstrap/build/strings
    Bootstrap/build/strings
@@ -383,27 +460,32 @@ calls ``std::println("Hello, world!")`` and exits with status zero.
 
 .. code-block:: sh
 
-   "$bootstrap" --src Tests/Compiler/Driver/Inputs/bootstrap-generics.co \
+   "$bootstrap" --kind executable --src Tests/Compiler/Driver/Inputs/bootstrap-generics.co \
        --emit-object Bootstrap/build/generics.o
    cc Bootstrap/build/generics.o "$runtime" -lm -o Bootstrap/build/generics
    Bootstrap/build/generics
 
-   "$bootstrap" --src Tests/Compiler/Driver/Inputs/bootstrap-results.co \
+   "$bootstrap" --kind executable --src Tests/Compiler/Driver/Inputs/bootstrap-results.co \
        --emit-object Bootstrap/build/results.o
    cc Bootstrap/build/results.o "$runtime" -lm -o Bootstrap/build/results
    Bootstrap/build/results
 
-   "$bootstrap" --src Tests/Compiler/Driver/Inputs/bootstrap-classes.co \
+   "$bootstrap" --kind executable --src Tests/Compiler/Driver/Inputs/bootstrap-classes.co \
        --emit-object Bootstrap/build/classes.o
    cc Bootstrap/build/classes.o "$runtime" -lm -o Bootstrap/build/classes
    Bootstrap/build/classes
 
-   "$bootstrap" --src Tests/Compiler/Driver/Inputs/active-states.co \
+   "$bootstrap" --kind executable --src Tests/Compiler/Driver/Inputs/active-states.co \
        --emit-object Bootstrap/build/states.o
    cc Bootstrap/build/states.o "$runtime" -lm -o Bootstrap/build/states
    Bootstrap/build/states
 
-   "$bootstrap" --src Tests/Compiler/Driver/Inputs/println.co \
+   "$bootstrap" --kind executable --src Tests/Compiler/Driver/Inputs/bootstrap-operators.co \
+       --emit-object Bootstrap/build/operators.o
+   cc Bootstrap/build/operators.o "$runtime" -lm -o Bootstrap/build/operators
+   Bootstrap/build/operators
+
+   "$bootstrap" --kind executable --src Tests/Compiler/Driver/Inputs/println.co \
        --emit-object Bootstrap/build/hello.o
    cc Bootstrap/build/hello.o "$runtime" -lm -o Bootstrap/build/hello
    Bootstrap/build/hello
@@ -418,13 +500,66 @@ The player example returns 42. Run ``Bootstrap/build/states ambiguous``
 to see the runtime reject a call with two active implementations.
 The `state payload test <../Tests/Compiler/Driver/Inputs/bootstrap-states.co>`_
 reads strings from an array after replacing and leaving its state.
+The `operator test <../Tests/Compiler/Driver/Inputs/bootstrap-operators.co>`_
+updates a counter through a custom index, subtracts an enum value from
+an integer and compares arrays of generic keys. It returns 42.
 
 Console output goes through the standard library's Cloth functions and
-the runtime text writers. The native compiler also compiles the console
-module's C preamble with Clang, so its LLVM module includes additional
-metadata. Use the native compiler for C interop, the ``Constrained`` state
-on numeric bindings, nullable rows within a matrix, library emission and
-calls into ``--extern`` modules.
+the runtime text writers. The `file intrinsics <Backend/src/lowering/file_intrinsics.co>`_
+open, read, write, seek and close files. A failed operation returns the
+corresponding ``FileError`` case.
+
+Compile a library and its client
+--------------------------------
+
+Pass ``--kind library --module-name NAME`` to export public functions.
+Give the client the library's entry source with ``--extern NAME=PATH``
+and link the two objects. The `Arithmetic library <../Tests/Compiler/Driver/Inputs/native-library/api.co>`_
+uses a private helper, two overloads and a default argument. Its client
+returns 42.
+
+.. code-block:: sh
+
+   inputs=Tests/Compiler/Driver/Inputs/native-library
+   "$bootstrap" --kind library --module-name Arithmetic --src "$inputs/api.co" \
+       --emit-object Bootstrap/build/arithmetic.o
+   "$bootstrap" --kind executable --extern "Arithmetic=$inputs/api.co" \
+       --src "$inputs/main.co" --emit-object Bootstrap/build/client.o
+   cc Bootstrap/build/client.o Bootstrap/build/arithmetic.o -o Bootstrap/build/client
+   Bootstrap/build/client
+
+The `native module pass <Backend/src/native_module.co>`_ encodes the module,
+overload and target layout in the exported symbol. Use
+``--record-extern-interfaces`` to include the interface records Shuttle
+uses for prebuilt objects. Supported signatures include scalar, string
+and read-only byte buffer parameters and scalar, string and scalar-field
+struct results. Public constants, scalar borrows and pointer results
+still need work.
+
+Compile C bindings
+------------------
+
+The `binding checker <Frontend/src/semantic/c_interop.co>`_ accepts
+``bool``, ``usize``, signed and unsigned integers of 8, 16, 32 or 64 bits,
+32-bit and 64-bit floats and ``final unsigned int<8>[]`` parameters.
+A binding can return one scalar or ``void``. The
+`Clang driver <Backend/src/clang_driver.co>`_ checks the C declarations
+and bodies even during ``--check``. When emitting code, it compiles C to
+bitcode and links it into the Cloth module through the LLVM C API.
+Set ``CLOTH_CLANG`` to select a Clang executable compatible with LLVM.
+
+Use ``--c-include DIR`` for additional header directories and
+``--c-source FILE`` for companion sources. Both options can be repeated.
+This `C binding example <../Tests/Compiler/Driver/Inputs/c-interop/main.co>`_
+calls a function defined in ``add.c`` and returns 42.
+
+.. code-block:: sh
+
+   inputs=Tests/Compiler/Driver/Inputs/c-interop
+   "$bootstrap" --kind executable --src "$inputs/main.co" --c-source "$inputs/add.c" \
+       --emit-object Bootstrap/build/binding.o
+   cc Bootstrap/build/binding.o -o Bootstrap/build/binding
+   Bootstrap/build/binding
 
 Read the tree
 -------------
@@ -500,6 +635,66 @@ to build the equivalent of `a small Cloth program
 <../Tests/Backend/Inputs/bootstrap_add.co>`_. It constructs the functions
 directly to exercise the LLVM bindings in isolation.
 
+Rebuild the compiler with itself
+--------------------------------
+
+On Linux, start with the executable built by the C++ compiler (stage 1).
+Build the same sources with stage 1 and then with stage 2. The final
+``cmp`` checks that the stage 2 and stage 3 compiler binaries are identical.
+Keep the source paths, runtime, Clang, LLVM and linker the same for each
+build. This check still uses Shuttle, the native runtime and LLVM.
+
+The example assumes a native build in ``build-linux``. LLVM and the C++
+driver can spell the same host target differently. The temporary runtime
+directory lets Shuttle find the host archive under Bootstrap's triple.
+Run these commands from the repository root.
+
+.. code-block:: sh
+
+   compiler="$PWD/build-linux/cloth"
+   stdlib="$PWD/Stdlib/StandardLibrary/src"
+   runtime="$PWD/build-linux/lib/cloth/$("$compiler" --print-target)/libcloth_runtime.a"
+   export C_INCLUDE_PATH="$(llvm-config --includedir)${C_INCLUDE_PATH:+:$C_INCLUDE_PATH}"
+   scratch=$(mktemp -d)
+   bootstrap=$(shuttle build --manifest-path Bootstrap --cc Bootstrap/llvm-link \
+       --compiler "$compiler" --stdlib "$stdlib")
+   cp "$bootstrap" "$scratch/stage1"
+   host=$("$scratch/stage1" --print-target)
+   mkdir -p "$scratch/runtime/$host"
+   cp "$runtime" "$scratch/runtime/$host/"
+   for stage in 2 3; do
+       previous="$scratch/stage$((stage - 1))"
+       built=$(shuttle build --manifest-path Bootstrap --cc Bootstrap/llvm-link \
+           --compiler "$previous" --stdlib "$stdlib" --runtime-dir "$scratch/runtime") || exit 1
+       cp "$built" "$scratch/stage$stage" || exit 1
+   done
+   cmp "$scratch/stage2" "$scratch/stage3"
+
+Compare programs with the C++ compiler
+--------------------------------------
+
+The `parity runner <../Tests/Support/bootstrap_parity.py>`_ compiles each
+``.co`` file under ``Tests/Compiler/Driver`` as a standalone executable.
+It excludes inputs that the reference compiler rejects, including helpers
+and negative tests. It compares LLVM IR, assembly and object bytes with
+the same target triple for both drivers. With ``--runtime``, it also links
+and runs host programs and compares exit status, stdout, stderr and files
+written. Each input gets one invocation per compiler. The lit suite below
+exercises additional argument combinations and expected failures.
+
+With the variables from the self-build above, run the comparison for
+both x86 widths. Omit both ``--target-bits`` options to check only the host.
+
+.. code-block:: sh
+
+   python3 Tests/Support/bootstrap_parity.py --compiler "$compiler" \
+       --bootstrap "$scratch/stage3" --runtime "$runtime" \
+       --target-bits 64 --target-bits 32 --json "$scratch/parity.json"
+
+The report lists unsupported cases separately. The command fails on a
+tool failure, a crash or a runtime mismatch. Add ``--strict`` to fail on
+unsupported reference programs or any byte difference as well.
+
 Run the tests
 -------------
 
@@ -515,7 +710,16 @@ compare LLVM IR with the native compiler for scalar operations, control
 flow, stored ranges, strings, arrays, struct copies, methods, generic
 specializations, multiple results, nullable values and guarded access.
 They also compare selected object files at each available x86 target
-width. The driver test verifies standard output and standard error for
+width. The `driver tests <../Tests/Compiler/Driver/Inputs/bootstrap_driver.py>`_
+check command-line handling, installed library lookup and source module
+resolution. The `borrow tests <../Tests/Compiler/Driver/Inputs/bootstrap_borrows.py>`_
+compare selected IR and object files on both target widths, run the
+programs on the host and check diagnostics for rejected borrows.
+The `module tests <../Tests/Compiler/Driver/Inputs/bootstrap_modules.py>`_
+compare libraries, clients and C bindings. The driver test rebuilds
+the compiler's three library objects with Bootstrap, compares them to
+the C++ compiler's objects and links clients and libraries built by
+different compilers. It verifies standard output and standard error for
 console calls and executes host objects, including programs that trigger
 runtime errors for division,
 shifts, negative exponents, invalid casts, non-finite range endpoints,

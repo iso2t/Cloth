@@ -4,6 +4,10 @@
 // See Backend/src/backend/lowering/expressions.cpp
 
 using Frontend: CallTarget, NodeId, NodeKind, ResolvedType;
+using lowering.aggregate_storage: allocateLocal, readSlot;
+using lowering.operator_value: operatorFunction;
+using lowering.reference_equality: compareReferences;
+using lowering.struct_receiver: StructPlace, checkReceiver, pack, structPlace;
 using class_objects: objectData;
 using lowering.object_value: directSelf;
 using lowering.array_storage: snapshot;
@@ -20,10 +24,39 @@ fn<ValueRef> present(FunctionLowering f, ValueRef value) {
     return m.compare("!=", m.extract(value, 0), m.constant(m.integer(8), 0), false);
 }
 
+fn<ValueRef> comparePresent(FunctionLowering f, NodeId site, ResolvedType type, ValueRef x, ValueRef y, bool negate,
+                             usize method, ValueRef? storage, bool directLeft, bool directRight) {
+    def m := f.module;
+    def program := f.owner.program;
+    if (method == 0) {
+        if (program.isObject(type)) return compareReferences(f, type, x, y, negate, directLeft, directRight);
+        return compareStruct(f, site, type, x, y, negate);
+    }
+    def target := program.symbolFor(method);
+    bool reverse := program.table.rightReceiver(target);
+    ValueRef receiver = if (reverse) y else x;
+    def peer := if (reverse) x else y;
+    if (f.owner.structMethod(method)) {
+        receiver = if (storage == null) pack(f, allocateLocal(f, site, type, receiver)) else storage;
+        checkReceiver(f, receiver);
+    } else if (f.owner.objectMethod(method)) objectData(f, receiver, if (reverse) directRight else directLeft);
+    def parameter := program.signature(method).parameters[0].type;
+    if (program.isObject(parameter)) objectData(f, peer, false);
+    def arg := snapshot(f, site, parameter, peer);
+    def fnRef := operatorFunction(f, method, type);
+    if (!f.active()) return {0, 0};
+    def value := m.invoke(fnRef, [receiver, arg]);
+    f.effects++;
+    bool invert := negate && program.table.get(target).name == "==";
+    return m.compare(if (invert) "==" else "!=", value, m.constant(m.integer(8), 0), false);
+}
+
 // A user-defined operator may have side effects. Enter its block only
 // when both operands are present, preserving the written operand order.
 pub fn<ValueRef> compareOptional(FunctionLowering f, NodeId site, ResolvedType type, ValueRef left, ValueRef right,
-                                 bool negate, bool leftTagged, bool rightTagged, CallTarget? method ?: null) {
+                                 bool negate, bool leftTagged, bool rightTagged, usize method ?: 0,
+                                 ValueRef? storage ?: null, bool directLeft ?: false, bool directRight ?: false) {
+    if (!leftTagged && !rightTagged) return comparePresent(f, site, type, left, right, negate, method, storage, directLeft, directRight);
     def m := f.module;
     def entry := m.current();
     def yes := m.constant(m.integer(1), 1);
@@ -36,19 +69,50 @@ pub fn<ValueRef> compareOptional(FunctionLowering f, NodeId site, ResolvedType t
     def end := m.block("equality.end");
     m.branch(m.binary("&", a, b, false), both, end);
     m.position(both);
-    ValueRef result = {0, 0};
-    if (method != null) {
-        objectData(f, x, directSelf(f, f.unit.child(site, 0)));
-        objectData(f, y, false);
-        def value := m.invoke(f.owner.declare(method.body), [x, y]);
-        f.effects++;
-        bool invert := negate && f.owner.program.table.get(method.target).name == "==";
-        result = m.compare(if (invert) "==" else "!=", value, m.constant(m.integer(8), 0), false);
-    } else result = compareStruct(f, site, type, x, y, negate);
+    def result := comparePresent(f, site, type, x, y, negate, method, storage, directLeft, directRight);
     if (!f.active()) return {0, 0};
     def exit := m.jump(end);
     m.position(end);
     return m.phi(absent, entry, result, exit);
+}
+
+// A captured field or array element has no receiver address. Use a
+// temporary for a struct operator and preserve the original class handle.
+pub fn<ValueRef?> nestedComparison(FunctionLowering f, NodeId site, ResolvedType type, ValueRef x, ValueRef y) {
+    def leaf := type.payload();
+    if (leaf.symbol == 0 && leaf.name != "Object") return null;
+    def program := f.owner.program;
+    usize method := program.elementEquality(leaf);
+    if (method == 0 && (!program.isObject(leaf) || !(program.equalityEffects(leaf) ?: false))) return null;
+    return compareOptional(f, site, leaf, x, y, false, type.nullable(), type.nullable(), method);
+}
+
+fn<ValueRef, ValueRef?> liftedOperand(FunctionLowering f, NodeId id, bool receiver) {
+    def type := f.typeOf(id);
+    if (receiver && f.projection(id) == 0 && f.owner.program.isStruct(type.payload())) {
+        StructPlace? place := structPlace(f, id);
+        if (place != null && f.active()) {
+            def value := readSlot(f, id, type, place.address);
+            def slot := if (type.nullable()) f.module.field(f.owner.slotType(f.context, id, type), place.address, 1) else place.address;
+            return value, pack(f, slot, place);
+        }
+    }
+    return expression(f, id), null;
+}
+
+pub fn<ValueRef> liftedEquality(FunctionLowering f, NodeId id, CallTarget selected, bool negate) {
+    def left := f.unit.child(id, 0);
+    def right := f.unit.child(id, 1);
+    bool reverse := f.owner.program.table.rightReceiver(selected.target);
+    ValueRef x, ValueRef? first = liftedOperand(f, left, !reverse);
+    if (!f.active()) return {0, 0};
+    def captured := snapshot(f, left, f.typeOf(left), x);
+    ValueRef y, ValueRef? second = liftedOperand(f, right, reverse);
+    if (!f.active()) return {0, 0};
+    def receiver := if (reverse) right else left;
+    def test := compareOptional(f, id, f.typeOf(receiver).payload(), captured, y, negate, f.typeOf(left).nullable(),
+        f.typeOf(right).nullable(), selected.body, if (reverse) second else first, directSelf(f, left), directSelf(f, right));
+    return f.module.integerCast(test, f.module.integer(8), false);
 }
 
 fn<RangeValue> rangePayload(FunctionLowering f, ResolvedType endpoint, ValueRef value, ValueRef both) {

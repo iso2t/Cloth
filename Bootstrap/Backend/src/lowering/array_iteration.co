@@ -3,7 +3,7 @@
 // See Documentation/compiler/internals/Backend.rst
 // See Backend/src/backend/lowering/control_flow.cpp
 
-using Frontend: LocalReference, LoopFlow, NodeId, NodeKind, ResolvedType, SymbolKind;
+using Frontend: LocalReference, LoopFlow, NodeId, NodeKind, ResolvedType;
 using lowering.aggregate_storage: readSlot;
 using lowering.array_access: Buffer, arrayBuffer, elements, valueBuffer;
 using lowering.array_shape: extentEnd;
@@ -14,7 +14,7 @@ using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using lowering.object_value: equalObjects;
 using lowering.string_value: equalText;
-using lowering.nullable_equality: compareNullable;
+using lowering.nullable_equality: compareNullable, nestedComparison;
 using lowering.range_value: equalRanges;
 using lowered_module: BlockRef;
 using value_types: TypeRef, ValueRef;
@@ -70,6 +70,8 @@ pub fn arrayLoop(FunctionLowering f, NodeId id) {
 
 fn<ValueRef> equalCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef x, ValueRef y) {
     def m := f.module;
+    ValueRef? custom := nestedComparison(f, site, type, x, y);
+    if (custom != null) return custom;
     if (f.owner.program.isObject(type.payload())) return equalObjects(f, x, y, type.nullable(), type.nullable(), true);
     if (type.name == "string") return equalText(f, x, y);
     if (type.nullable()) return compareNullable(f, site, type, x, y);
@@ -109,11 +111,7 @@ fn<Buffer> comparisonBuffer(FunctionLowering f, NodeId id, bool capture, bool ce
 fn<bool> equalityMayCall(FunctionLowering f, ResolvedType type) {
     ResolvedType leaf = type.payload();
     while (leaf.array()) leaf = leaf.element().payload();
-    def program := f.owner.program;
-    if (leaf.range() || !program.isStruct(leaf)) return false;
-    if (program.table.member(leaf.symbol, "==", SymbolKind.Operator) != 0) return true;
-    for (def field <- program.structFields(f.context, leaf)) if (equalityMayCall(f, field)) return true;
-    return false;
+    return f.owner.program.equalityEffects(leaf) ?: false;
 }
 
 fn<ValueRef> equalBuffers(FunctionLowering f, NodeId a, NodeId b) {
@@ -130,7 +128,7 @@ fn<ValueRef> equalBuffers(FunctionLowering f, NodeId a, NodeId b) {
     bool mismatch := !dynamic && f.owner.valueType(f.context, a, left).handle != f.owner.valueType(f.context, b, right).handle;
     bool cells := !mismatch && left.length() != 0 && right.length() != 0;
     bool capture := equalityMayCall(f, left);
-    def x := comparisonBuffer(f, a, capture || f.unit.node(b).kind != NodeKind.NameExpression, cells, rows);
+    def x := comparisonBuffer(f, a, capture || f.projection(b) != 0 || f.unit.node(b).kind != NodeKind.NameExpression, cells, rows);
     if (!f.active()) return {0, 0};
     def y := comparisonBuffer(f, b, capture, cells, rows);
     if (!f.active()) return {0, 0};

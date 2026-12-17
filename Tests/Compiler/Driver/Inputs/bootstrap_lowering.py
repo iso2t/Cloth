@@ -42,9 +42,17 @@ def main():
     # rounding, wide integers, nested transfers and range endpoint overflow.
     fixtures = Path(__file__).parent
     (root / "generic_helpers.co").write_bytes((fixtures / "generic_helpers.co").read_bytes())
-    widths = (fixtures.parent / "generic-numeric-widths.co").read_text(encoding="utf-8")
-    compare(widths, obj="generic-numeric-widths")
+    driver_fixtures = (
+        "generic-numeric-widths", "operator-context-values", "range-construction-context",
+        "range-equality-context", "integer-bitwise", "integer-bitwise-and",
+    )
+
+    def fixture_source(name):
+        folder = fixtures.parent if name in driver_fixtures else fixtures
+        return (folder / f"{name}.co").read_text(encoding="utf-8")
+
     object_fixtures = (
+        *driver_fixtures, "bootstrap-operators", "logical-context",
         "primitive-integers", "primitive-floats", "loop-jumps", "stored-integer-range-loop",
         "fixed-array-iteration", "growable-array-traversal", "growable-scalar-arrays",
         "immutable-struct", "mutable-struct", "nested-struct", "array-of-structs",
@@ -54,7 +62,7 @@ def main():
         "nullable-fixed-array-equality", "fixed-array-nullable-equality", "growable-nullable-cells",
         "fixed-array-fields", "nullable-fixed-array-fields", "rectangular-array", "rectangular-array-write",
         "rectangular-array-iteration", "rectangular-array-equality", "growable-rectangular-array",
-        "managed-array-cells", "bootstrap-strings", "bootstrap-generics", "bootstrap-results",
+        "managed-array-cells", "mixed-array-fields", "bootstrap-strings", "bootstrap-generics", "bootstrap-results",
         "nullable-growable-array-fields", "bootstrap-classes", "class-array-copy",
         "class-constructor-arguments", "method-dispatch", "active-states", "bootstrap-states",
     )
@@ -69,7 +77,18 @@ def main():
         "remainder-integer-range-loop",
     ):
         obj = name if name in object_fixtures else None
-        compare((fixtures / f"{name}.co").read_text(encoding="utf-8"), obj=obj)
+        compare(fixture_source(name), obj=obj)
+
+    # The index replaces the entire array. The captured row must still
+    # own its original buffer when the selected cell is copied out.
+    compare("""
+        typedef<struct> Row { pub int[] cells; }
+        fn<int> main() {
+            Row[1] batch = [{[42]}];
+            Row selected := batch[if (true) { batch = [{[11]}]; 0; } else 0];
+            return if (selected.cells == [42]) 42 else 11;
+        }
+    """, obj="array-capture")
 
     # A default that exits must run before the allocation. The diagnostic
     # uses the location of exit in the constructor declaration.
@@ -138,6 +157,19 @@ def main():
     compare("fn<int> main() = f(21) + f(true); fn<int> f(int n) = n; fn<int> f(bool b) = 21;")
     compare("fn<int> main() = f(); fn<int> f(int i ?: 42) = i;")
     compare("fn<T> pick<T>(T x, T y ?: x, T z ?: y) = z; fn<int> main() = pick(42);")
+    compare("""
+        typedef<class> Product(pub int value) {
+            pub Product(int x, int y) : (x + y) {}
+            pub Product(string label) : (0) {}
+        }
+        fn<T> build<T: new(int first ?: 21, int second ?: first)>() = T::new();
+        fn<int> main() {
+            def item = build<Product>();
+            int value = item.value;
+            item::delete;
+            return value;
+        }
+    """)
     compare("""
         fn<bool,bool> flags(int x) = x, 0;
         fn<int> main() { def a, b = flags(1); return if (a && !b) 42 else 0; }
@@ -242,9 +274,8 @@ def main():
             compare("fn<isize> main() = 42;", arch, options)
             compare("fn<isize> main() = f(84, 1); fn<isize> f(isize x, int n) = x >> n;", arch, options)
             if arch != triple:
-                compare(widths, arch, options, obj=f"generic-numeric-widths-{width}")
                 for name in object_fixtures:
-                    compare((fixtures / f"{name}.co").read_text(encoding="utf-8"), arch, options, obj=f"{name}-{width}")
+                    compare(fixture_source(name), arch, options, obj=f"{name}-{width}")
 
     helper = root / "maths.co"
     helper.write_text("pub fn<int> plus(int x, int y) = x + y;", encoding="utf-8")

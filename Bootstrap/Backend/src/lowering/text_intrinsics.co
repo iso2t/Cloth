@@ -33,6 +33,12 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
             m.runtime("text_write_v2", m.scalar(Scalar.Void), [address, m.constant(byte, 0)]);
         else m.runtime("text_write_error_v2", m.scalar(Scalar.Void), [address]);
         m.ret();
+    } else if (key == "\"text.utf8.decode\"" || key == "\"console.read_line\"") {
+        bool decode := key == "\"text.utf8.decode\"";
+        def slot := m.spill(text, m.initial(text));
+        def argument := m.spill(if (decode) m.descriptor() else text, m.parameter(0));
+        def present := m.runtime(if (decode) "decode_utf8_v2" else "text_input_v2", byte, [slot, argument]);
+        m.ret(packNullable(f, m.structure([byte, text]), m.load(slot), present));
     } else if (key == "\"char.code_point\"") m.ret(m.parameter(0));
     else if (property >= 0) m.ret(m.runtime("char_test", byte, [m.parameter(0), m.constant(number, property)]));
     else if (key == "\"char.map_case\"") m.ret(m.runtime("char_case", number, [m.parameter(0), m.parameter(1)]));
@@ -49,7 +55,32 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
         def source := m.spill(text, m.parameter(0));
         def separator := m.spill(text, m.parameter(1));
         m.ret(output(f, "text_split_v2", m.descriptor(), [source, separator]));
-    } else if (key == "\"string.encode_chars\"" || key == "\"string.concat_parts\"") {
+    } else if (key == "\"format.parts\"") {
+        def pattern := m.spill(text, m.parameter(0));
+        m.ret(output(f, "format_parts", m.descriptor(), [pattern, m.parameter(1)]));
+    } else if (key == "\"format.text\"") {
+        def spec := m.spill(text, m.parameter(0));
+        m.ret(output(f, "format_text_field", text, [spec, m.spill(text, m.parameter(1))]));
+    } else if (key == "\"format.scalar\"") {
+        def type := f.owner.program.signature(f.context).parameters[2].type;
+        def spec := m.spill(text, m.parameter(0));
+        def index := m.parameter(1);
+        def value := m.parameter(2);
+        def name := m.spill(text, m.textLiteral(type.name));
+        if (type.name == "char") m.ret(output(f, "format_char_field", text, [spec, index, name, value]));
+        else if (type.integer()) {
+            def source := m.spill(f.owner.valueType(f.context, site, type), value);
+            def width := m.constant(number, type.width(f.owner.program.sizeBits) -> int<64>);
+            def sign := m.constant(byte, if (type.unsignedInteger()) 0 else 1);
+            m.ret(output(f, "format_integer_field", text, [spec, index, name, source, width, sign]));
+        } else if (type.floating()) {
+            def wide := m.numericCast(value, m.floating(64), true);
+            m.ret(output(f, "format_float_field", text, [spec, index, name, wide]));
+        } else {
+            m.runtime("format_type_error", m.scalar(Scalar.Void), [spec, index, name]);
+            m.ret(m.initial(text));
+        }
+    } else if (key == "\"string.encode_chars\"" || key == "\"string.concat_parts\"" || key == "\"format.join\"") {
         def parts := m.parameter(0);
         def routine := if (key == "\"string.encode_chars\"") "text_from_chars_v2" else "text_join_v2";
         m.ret(output(f, routine, text, [m.extract(parts, 0), m.extract(parts, 1)]));

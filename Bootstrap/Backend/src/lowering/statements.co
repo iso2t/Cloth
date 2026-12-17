@@ -2,8 +2,8 @@
 
 // See Documentation/compiler/internals/Backend.rst
 
-using Frontend: LocalReference, NodeId, NodeKind, ResolvedType;
-using lowering.aggregate_storage: writeSlot;
+using Frontend: CallTarget, IndexedAccess, LocalReference, NodeId, NodeKind, ResolvedType;
+using lowering.aggregate_storage: allocateLocal, readSlot, writeSlot;
 using lowering.array_place: destination, refresh;
 using lowering.array_iteration: arrayLoop;
 using lowering.array_shape: SlotAddress, updateGrowableWitness;
@@ -12,6 +12,8 @@ using lowering.string_value: joinText;
 using lowering.control_flow: conditional, loop, loopJump;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.index_operators: indexed, updateOperator;
+using lowering.struct_receiver: memberReceiver, pack;
 using lowering.ranges: rangeLoop;
 using lowering.rectangular: RowWrite, writeRow;
 using lowering.results: resultSource, selectResult;
@@ -20,6 +22,7 @@ using value_types: ValueRef;
 
 fn store(FunctionLowering f, NodeId target, ResolvedType type, SlotAddress place, ValueRef value) {
     f.checkReceiverAccess(target);
+    f.checkStore(target, type, place.operand, value);
     if (type.payload().dynamicArray()) {
         assignArray(f, target, place.operand, type, value);
         updateGrowableWitness(f, type, place);
@@ -64,13 +67,17 @@ fn assign(FunctionLowering f, NodeId id) {
     def n := f.unit.node(id);
     bool bind := n.kind == NodeKind.BindingDeclaration;
     bool update := n.kind == NodeKind.Update;
+    if (bind && n.childCount == 3 && f.unit.childNode(id, 1).kind == NodeKind.BindingOption) {
+        NodeId target := f.unit.child(id, 0);
+        NodeId source := f.unit.child(id, 2);
+        LocalReference? local := f.owner.program.local(f.context, target);
+        if (local == null) { f.fail(target, "Expected a constrained binding"); return; }
+        def range := expression(f, f.unit.child(f.unit.child(id, 1), 0));
+        def value := f.convert(source, expression(f, source), local.type);
+        if (f.active()) f.bindRange(target, local.type, value, range, n.value == ":=");
+        return;
+    }
     if (!update && (n.childCount > 2 || (bind && f.unit.childNode(id, 1).kind == NodeKind.DeferredBlock))) {
-        for (def i <- 0..n.childCount - 1) {
-            if (f.unit.childNode(id, i).kind == NodeKind.BindingOption) {
-                f.fail(id, "Binding options are unsupported in bootstrap lowering");
-                return;
-            }
-        }
         receive(f, id, bind);
         return;
     }
@@ -84,7 +91,7 @@ fn assign(FunctionLowering f, NodeId id) {
         LocalReference? local := f.owner.program.local(f.context, target);
         NodeId? annotation := f.unit.first(target, NodeKind.TypeReference);
         if (local != null && annotation != null && f.unit.node(annotation).value.endsWith("&")) {
-            f.bindReference(target, source, local.type, n.value == ":=");
+            f.bindReference(target, source, n.value == ":=");
             return;
         }
         def value := expression(f, source);
@@ -92,6 +99,18 @@ fn assign(FunctionLowering f, NodeId id) {
         if (!f.active()) return;
         if (local == null) f.fail(target, "Expected a local binding");
         else f.bind(target, local.type, f.convert(source, value, local.type), n.value == ":=");
+        return;
+    }
+    IndexedAccess? access := f.owner.program.indexed(f.context, target);
+    if (access != null) {
+        indexed(f, access, id);
+        return;
+    }
+    CallTarget? custom := f.owner.program.callTarget(f.context, id);
+    if (custom != null && f.owner.program.table.get(custom.target).name == n.value) {
+        def type := f.typeOf(target);
+        def receiver := if (f.owner.program.isStruct(type)) memberReceiver(f, target) else expression(f, target);
+        if (f.active()) updateOperator(f, id, custom, type, receiver);
         return;
     }
     LocalReference? local := f.owner.program.local(f.context, target);
@@ -103,12 +122,27 @@ fn assign(FunctionLowering f, NodeId id) {
     def type := if (payload) stored.payload() else stored;
     ValueRef value = {0, 0};
     def kind := f.unit.node(target).kind;
+    if (!update && n.value == "=" && (kind == NodeKind.UnaryExpression || f.returnsReference(target))) f.checkReceiverAccess(target);
     bool projected := kind == NodeKind.MemberExpression ||
                       (kind == NodeKind.IndexExpression && !f.typeOf(f.unit.child(target, 0)).dynamicArray() && dest.row == null);
     if ((update || n.value != "=") && projected && dest.path::size != 0)
         slot = refresh(f, dest).operand;
     if (!f.active()) return;
-    if (update) {
+    if (custom != null) {
+        bool borrow := f.owner.program.isStruct(type) && !f.owner.program.table.rightReceiver(custom.target);
+        ValueRef receiver = {0, 0};
+        if (borrow && local != null) receiver = pack(f, f.view(target, slot, true));
+        else {
+            // A binary fallback on a field or element operates on the old
+            // value. The right operand can replace the containing storage.
+            if (!f.classField(target)) f.checkReceiverAccess(target);
+            def old := f.view(target, readSlot(f, target, stored, slot));
+            receiver = if (borrow) pack(f, allocateLocal(f, target, type, old)) else old;
+        }
+        if (!f.active()) return;
+        value = updateOperator(f, id, custom, type, receiver);
+        value = f.convertValue(target, value, f.owner.program.signature(custom.body).results[0], type);
+    } else if (update) {
         def op := if (n.value == "++") "+" else "-";
         if (!f.classField(target)) f.checkReceiverAccess(target);
         def old := f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
@@ -142,7 +176,9 @@ fn assign(FunctionLowering f, NodeId id) {
         return;
     }
     SlotAddress place := if (!update || projected) refresh(f, dest) else dest.place;
-    store(f, target, stored, place, value);
+    // A scalar ++ or -- cannot invalidate the field between its load and store.
+    if (update && f.classField(target)) writeSlot(f, target, stored, place.operand, value, place.witness);
+    else store(f, target, stored, place, value);
 }
 
 // Return whether the current insertion point still needs a terminator.
@@ -156,12 +192,15 @@ pub fn<bool> statement(FunctionLowering f, NodeId id) {
     if (n.kind == NodeKind.Block) return block(f, id);
     usize mark := f.mark();
     if (n.kind == NodeKind.IfStatement) conditional(f, id, false);
-    else if (n.kind == NodeKind.WhileStatement || n.kind == NodeKind.DoWhileStatement) loop(f, id);
-    else if (n.kind == NodeKind.ForStatement) {
-        if (f.typeOf(f.unit.child(id, 1)).array()) arrayLoop(f, id);
+    else if (n.kind == NodeKind.WhileStatement || n.kind == NodeKind.DoWhileStatement || n.kind == NodeKind.ForStatement) {
+        // Borrow sites in conditions, step expressions and deferred reads
+        // can repeat even when no break/continue target has been installed.
+        f.loopDepth++;
+        if (n.kind != NodeKind.ForStatement) loop(f, id);
+        else if (f.typeOf(f.unit.child(id, 1)).array()) arrayLoop(f, id);
         else rangeLoop(f, id);
-    }
-    else if (n.kind == NodeKind.BreakStatement || n.kind == NodeKind.ContinueStatement) loopJump(f, id);
+        f.loopDepth--;
+    } else if (n.kind == NodeKind.BreakStatement || n.kind == NodeKind.ContinueStatement) loopJump(f, id);
     else if (n.kind == NodeKind.BindingDeclaration || n.kind == NodeKind.Assignment || n.kind == NodeKind.Update) assign(f, id);
     else if (n.kind == NodeKind.ExpressionStatement) expression(f, f.unit.child(id, 0));
     else f.fail(id, "Unsupported statement in bootstrap lowering");

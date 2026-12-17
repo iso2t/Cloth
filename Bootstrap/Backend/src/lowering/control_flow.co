@@ -2,7 +2,7 @@
 
 // See Backend/src/backend/lowering/control_flow.cpp
 
-using Frontend: LoopFlow, NodeId, NodeKind;
+using Frontend: LoopFlow, NodeId, NodeKind, ResolvedType;
 using lowered_module: BlockRef;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
@@ -71,12 +71,14 @@ fn<ValueRef> testValue(FunctionLowering f, NodeId id) {
     return value;
 }
 
-pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required) {
+pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, ResolvedType? reference ?: null) {
     def m := f.module;
     def info := f.owner.program.expression(f.context, id);
     BlockRef end = {0, 0};
     if (info.fallsThrough) end = m.block("if.end");
-    def exit := resultExit(f, id, if (required && info.fallsThrough) info.results else [], end);
+    ResolvedType[] types = [];
+    if (required && info.fallsThrough) types = if (reference == null) info.results else [reference];
+    def exit := resultExit(f, id, types, end);
     if (!f.valid()) return {0, 0};
     usize count := f.unit.node(id).childCount;
     usize i = 0;

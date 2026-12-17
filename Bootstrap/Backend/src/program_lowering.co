@@ -7,10 +7,12 @@ using Frontend: CheckedProgram, NodeId, NodeKind, ResolvedType, SymbolKind;
 using class_objects: ClassLayout, StateTag, TypeTag, finishObject;
 using function_abi: FunctionRef;
 using lowered_module: LoweredModule;
+using native_module: exported, exports, exportName, interfaces;
 using lowering.array_cells: emitCellCallbacks;
 using lowering.array_shape: descriptor, tracksShape, extentEnd;
 using lowering.buffer_ownership: emitBufferHelper;
 using lowering.function: FunctionLowering;
+using lowering.reference_equality: comparisonBody;
 using lowering.struct_equality: equalityBody;
 using std::strings;
 using value_types: Scalar, StoragePlace, TypeRef, ValueRef;
@@ -24,11 +26,13 @@ typedef<struct> BufferOperation { pub ResolvedType type, pub bool copy, pub Stor
 typedef<struct> CellLayout { pub ResolvedType type, pub bool values, pub ValueRef layout; }
 typedef<struct> RowLayout { pub ResolvedType leaf, pub usize rank, pub ValueRef layout; }
 
-typedef<struct> MethodSlot { pub ResolvedType receiver, pub usize contract, pub usize qualifier; }
+pub typedef<struct> EnumField { pub usize symbol, pub ValueRef table; }
+typedef<struct> MethodSlot { pub ResolvedType receiver, pub usize contract, pub usize qualifier, pub string comparison; }
+typedef<struct> Comparison { pub usize layout, pub string op, pub FunctionRef function; }
 
 typedef<struct> PendingBody {
     pub usize body, pub FunctionRef function, pub ResolvedType? equality,
-    pub ResolvedType? primitive, pub usize? defaultParameter;
+    pub ResolvedType? primitive, pub usize? defaultParameter, pub bool heap;
 }
 
 // Only reachable bodies enter the queue. Cache a declaration by body
@@ -36,12 +40,15 @@ typedef<struct> PendingBody {
 pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub LoweredModule module) {
     def<FunctionRef[]> functions = [];
     def<PendingBody[]> pending = [];
+    def<PendingBody[]> defaults = [];
     def<StructTypes[]> structs = [];
+    pub def<EnumField[]> enumFields = [];
     pub def<ClassLayout[]> classes = [];
     pub def<TypeTag[]> tags = [];
     pub def<StateTag[]> stateTags = [];
     pub def<usize[]> dispatchOrder = [];
     def<MethodSlot[]> slots = [];
+    def<Comparison[]> comparisons = [];
     def<BufferOperation[]> bufferOperations = [];
     def<CellLayout[]> cellLayouts = [];
     def<RowLayout[]> rowLayouts = [];
@@ -180,6 +187,9 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             return module.structure([module.integer(8), value]);
         }
         if (type.name == "null") return module.nullType();
+        if (type.pointer() || type.reference()) return module.pointer();
+        if (type.name == "function" && type.symbol != 0 && program.table.get(type.symbol).kind == SymbolKind.Function)
+            return module.pointer();
         if (program.isObject(type)) return module.integer(64);
         if (type.name == "string") return module.textType();
         if (type.name == "bool") return module.scalar(Scalar.Boolean);
@@ -246,7 +256,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         if (structs[i].equality.handle != 0) return structs[i].equality;
         def function := module.declareFunction("cloth.==", module.integer(8), [module.receiverType(), value]);
         structs[i].equality = function;
-        pending.append({type.symbol, function, type, null, null});
+        pending.append({type.symbol, function, type, null, null, false});
         return function;
     }
 
@@ -284,32 +294,48 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         return result;
     }
 
-    pub mt<FunctionRef> declare(usize id, ResolvedType? primitive ?: null, usize? fallback ?: null) {
+    pub mt<FunctionRef> declare(usize id, ResolvedType? primitive ?: null, usize? fallback ?: null, bool heap ?: false) {
         if (!valid()) return {0, 0};
         // Each default helper takes the preceding parameters of this
         // specialization and returns the value of the omitted parameter.
         if (fallback != null) {
-            for (def task <- pending) {
+            for (def task <- defaults) {
                 usize? index := task.defaultParameter;
-                if (task.body == id && index != null && index == fallback) return task.function;
+                if (task.body == id && task.heap == heap && index != null && index == fallback) return task.function;
             }
         } else if (primitive != null) {
             for (def task <- pending) {
                 ResolvedType? source := task.primitive;
                 if (task.body == id && source != null && source.name == primitive.name) return task.function;
             }
-        } else if (functions[id].handle != 0) return functions[id];
+        } else if (!heap && functions[id].handle != 0) return functions[id];
         def symbol := program.table.get(program.symbolFor(id));
         def info := program.signature(id);
         bool receiver := structMethod(id);
         bool object := objectMethod(id) || symbol.kind == SymbolKind.Constructor || symbol.kind == SymbolKind.Destructor;
         bool method := receiver || object || (primitive != null && (symbol.kind == SymbolKind.Method || symbol.kind == SymbolKind.Operator)
-            && program.table.file(symbol.file).standard && symbol.owner == program.primitiveOwner(primitive));
+            && (program.table.syntax(symbol.owner).kind == NodeKind.EnumDeclaration
+                || (program.table.file(symbol.file).standard && symbol.owner == program.primitiveOwner(primitive))));
         if ((symbol.kind != SymbolKind.Function && !method) || info.generics::size != 0) {
             program.table.fail(DiagnosticCode.UnsupportedFunctionAbi,
                                #"Unsupported bootstrap function signature for '{symbol.name}'", symbol.span);
             return {0, 0};
         }
+        bool native := nativeEntry(id);
+        bool external := exported(program, id);
+        bool imported := external && symbol.file != 0;
+        string name = if (native) "main" else "cloth." + symbol.name;
+        if (external) {
+            name = exportName(self, id, heap);
+            if (name == "") {
+                program.table.fail(DiagnosticCode.UnsupportedFunctionAbi,
+                    "A native library export requires scalar, string, scalar borrow, or read-only byte buffer parameters "
+                    "and scalar, string, borrowed scalar reference, pointer, or scalar-field struct results",
+                    symbol.span, "unsupported native export signature");
+                return {0, 0};
+            }
+        }
+        if (fallback != null) name += #".default.{fallback}";
         TypeRef[] parameters = [];
         if (receiver) {
             if (id == program.symbolFor(id) && program.signature(symbol.owner).generics::size != 0) {
@@ -325,18 +351,22 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         usize count := fallback ?: info.parameters::size;
         for (def i <- 0..count) {
             def p := info.parameters[i];
-            parameters.append(valueType(id, p.node, p.boundType()));
+            if (heap) parameters.append(module.structure([module.pointer(), module.integer(64), module.pointer()]));
+            else parameters.append(if (p.boundType().name.endsWith("&")) module.pointer() else valueType(id, p.node, p.boundType()));
+        }
+        if (heap) {
+            parameters.append(module.pointer());
+            parameters.append(module.pointer());
         }
         TypeRef result := if (fallback != null) valueType(id, symbol.declaration, info.parameters[fallback].type)
                           else if (primitive != null && info.results::size == 1) valueType(id, symbol.declaration, resultType(id, primitive))
                           else resultsType(id, symbol.declaration, info.results);
         if (!valid()) return {0, 0};
-        bool native := nativeEntry(id);
-        string name = if (native) "main" else "cloth." + symbol.name;
-        if (fallback != null) name += #".default.{fallback}";
-        FunctionRef function := module.declareFunction(name, result, parameters, native);
-        if (primitive == null && fallback == null) functions[id] = function;
-        pending.append({id, function, null, primitive, fallback});
+        FunctionRef function := module.declareFunction(name, result, parameters, native || external, imported);
+        if (primitive == null && fallback == null && !heap) functions[id] = function;
+        PendingBody task := {id, function, null, primitive, fallback, heap};
+        if (fallback != null) defaults.append(task);
+        if (!imported) pending.append(task);
         return function;
     }
 
@@ -370,14 +400,22 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         else module.ret(module.integerCast(result, status, true));
     }
 
-    pub mt<usize> methodSlot(ResolvedType receiver, usize contract, usize qualifier) {
+    pub mt<usize> methodSlot(ResolvedType receiver, usize contract, usize qualifier, string comparison ?: "") {
         for (def i <- 0..slots::size) {
             def slot := slots[i];
             if (slot.receiver.symbol == receiver.symbol && slot.receiver.name == receiver.name
-                && slot.contract == contract && slot.qualifier == qualifier) return i;
+                && slot.contract == contract && slot.qualifier == qualifier && slot.comparison == comparison) return i;
         }
-        slots.append({receiver, contract, qualifier});
+        slots.append({receiver, contract, qualifier, comparison});
         return slots::size - 1;
+    }
+
+    mt<FunctionRef> comparison(usize index, string op) {
+        for (def prior <- comparisons)
+            if (prior.layout == index && prior.op == op) return prior.function;
+        def function := comparisonBody(self, classes[index].type, op);
+        comparisons.append({index, op, function});
+        return function;
     }
 
     // Each newly reached implementation may itself construct objects or
@@ -390,8 +428,10 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
                 def view := program.nominalView(type, slot.receiver.symbol);
                 FunctionRef method = {0, 0};
                 bool compatible := view.symbol != 0 && view.name == slot.receiver.name;
-                bool scoped := program.stateMethod(program.symbolFor(slot.contract));
-                if (compatible && !scoped) {
+                bool scoped := slot.contract != 0 && program.stateMethod(program.symbolFor(slot.contract));
+                if (slot.comparison != "") {
+                    if (compatible || slot.receiver.name == "Object") method = comparison(index, slot.comparison);
+                } else if (compatible && !scoped) {
                     usize target := program.dispatchBody(type, slot.contract);
                     if (target == 0) {
                         def contract := program.table.get(program.symbolFor(slot.contract));
@@ -414,16 +454,40 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         }
     }
 
-    pub mt<bool> run() {
+    mt declareExports() {
+        for (def id <- exports(program, 0)) {
+            declare(id);
+            if (!valid()) return;
+            def info := program.signature(id);
+            def unit := program.table.unit(id);
+            def node := program.table.get(id).declaration;
+            bool heap := info.parameters::size != 0 && (unit.first(node, NodeKind.Block) != null
+                || unit.first(node, NodeKind.ExpressionBody) != null);
+            if (heap) declare(id, null, null, true);
+            for (def i <- 0..info.parameters::size) {
+                if (!info.parameters[i].optional) continue;
+                declare(id, null, i);
+                if (heap && i != 0) declare(id, null, i, true);
+            }
+        }
+    }
+
+    pub mt<bool> run(final string[] includes ?: [], final string[] sources ?: [], bool record ?: false) {
         if (!valid()) return false;
         usize entry := program.entryPoint;
-        if (entry == 0) {
-            error(DiagnosticCode.InvalidCompilationRequest.code, "LLVM lowering requires a checked executable");
+        bool library := program.table.file(0).nativeModule != "";
+        if (entry == 0 && !library) {
+            error(DiagnosticCode.InvalidCompilationRequest.code, "LLVM lowering requires a checked executable or a named library");
             return false;
         }
         for (def i <- 0..=program.bodyCount()) functions.append({0, 0});
-        FunctionRef root := declare(entry);
-        if (valid() && !nativeEntry(entry)) nativeWrapper(root);
+        if (library || record) module.recordInterfaces(interfaces(self, module.target()));
+        if (!valid()) return false;
+        if (library) declareExports();
+        else {
+            FunctionRef root := declare(entry);
+            if (valid() && !nativeEntry(entry)) nativeWrapper(root);
+        }
         usize i = 0;
         while (valid() && i < pending::size) {
             // Lowering a body can append other bodies to this queue.
@@ -434,13 +498,14 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             body.primitive = task.primitive;
             ResolvedType? comparison := task.equality;
             if (comparison != null) equalityBody(body, comparison);
-            else body.run(task.defaultParameter);
+            else body.run(task.defaultParameter, task.heap);
             body::delete;
             i++;
             if (valid() && i == pending::size) resolveMethods();
         }
         if (valid()) {
             for (def index <- dispatchOrder) finishObject(self, classes[index]);
+            if (!module.linkInterop(program, includes, sources, functions)) return false;
             module.finishTextIndexing();
         }
         return valid();

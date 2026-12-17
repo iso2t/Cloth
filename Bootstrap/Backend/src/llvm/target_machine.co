@@ -10,9 +10,21 @@ interop<C> {
     #include <llvm-c/TargetMachine.h>
     #include <stddef.h>
     #include <stdint.h>
+    // Standalone users of the backend can link directly against LLVM.
+    #if defined(__APPLE__)
+    extern const char *cloth_bootstrap_toolchain_triple(void) __attribute__((weak_import));
+    #elif defined(__ELF__)
+    extern const char *cloth_bootstrap_toolchain_triple(void) __attribute__((weak));
+    #endif
 }
 
-fn<usize> defaultTriple() = interop<C> { return (uintptr_t)LLVMGetDefaultTargetTriple(); };
+fn<usize> defaultTriple() = interop<C> {
+    #if defined(__ELF__) || defined(__APPLE__)
+    if (cloth_bootstrap_toolchain_triple)
+        return (uintptr_t)LLVMNormalizeTargetTriple(cloth_bootstrap_toolchain_triple());
+    #endif
+    return (uintptr_t)LLVMGetDefaultTargetTriple();
+};
 
 pub fn<string> nativeTriple(usize bits) {
     string triple := takeMessage(defaultTriple());

@@ -15,6 +15,35 @@
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%{root}/Bootstrap/Frontend/src/main.co" \
 # RUN:   %{deps} --extern "Backend=%{back}" --c-include "%{root}/ThirdParty" --emit-object "%t.o"
 # RUN: %llvm_linker "%t.o" "%t.front.o" "%t.backend.o" "%t.diag.o" %runtime %llvm_libs -o "%t.exe"
+# Rebuild the compiler's three library objects with the new compiler.
+# DEFINE: %{boot} = "%t.exe" --stdlib %stdlib --target %native_triple
+# RUN: %{boot} --kind library --module-name Diagnostics --src "%{api}" \
+# RUN:   --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.self.diag.o"
+# RUN: %{boot} --kind library --module-name Frontend --src "%{front}" \
+# RUN:   --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --emit-object "%t.self.front.o"
+# RUN: %{boot} --kind library --module-name Backend --src "%{back}" \
+# RUN:   %{deps} %llvm_includes --emit-object "%t.self.backend.o"
+# RUN: %python -c "from pathlib import Path; assert all(Path(r'%t.' + name).read_bytes() == Path(r'%t.self.' + name).read_bytes() for name in ('diag.o', 'front.o', 'backend.o'))"
+# RUN: %python "%S/Inputs/bootstrap_driver.py" %cloth "%t.exe" %stdlib
+# RUN: %python "%S/Inputs/bootstrap_borrows.py" %cloth "%t.exe" %stdlib %cc %runtime
+# RUN: %python "%S/Inputs/bootstrap_modules.py" %cloth "%t.exe" "%t.modules" %stdlib
+# RUN: %cc "%t.modules/Arithmetic.boot.o" "%t.modules/main.native.o" -o "%t.producer.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.producer.exe"
+# RUN: %cc "%t.modules/Arithmetic.native.o" "%t.modules/callback.boot.o" -o "%t.consumer.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.consumer.exe"
+# RUN: %cc "%t.modules/Geometry.boot.o" "%t.modules/geometry-main.native.o" -o "%t.geometry.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.geometry.exe"
+# RUN: %cc "%t.modules/c-bytes.boot.o" %runtime -lm -o "%t.bytes-c.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.bytes-c.exe"
+# RUN: %{boot} --kind executable --src "%S/Inputs/stdlib-io.co" --emit-object "%t.io.o"
+# RUN: %cc "%t.io.o" %runtime -o "%t.io.exe"
+# RUN: %python -c "from pathlib import Path; Path(r'%t.é.data').write_bytes(bytes.fromhex('c3a90041c080'))"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 %python "%S/Inputs/file_seek_pipe.py" "%t.io.exe" "%t.é.data" "%t.missing"
+# RUN: %{boot} --kind executable --src "%S/Inputs/stdlib-file-write.co" --emit-object "%t.write.o"
+# RUN: %cc "%t.write.o" %runtime -o "%t.write.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.write.exe" "%t.writé.data"
+# RUN: %python -c "from pathlib import Path; assert Path(r'%t.writé.data').read_bytes() == bytes.fromhex('4100ff')"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 %python -B "%S/Inputs/file_write_failure.py" "%t.write.exe"
 # RUN: %python "%S/Inputs/bootstrap_lowering.py" %cloth "%t.exe" "%t.lower" %stdlib
 # RUN: %cc "%t.lower/sum.o" -o "%t.sum.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.sum.exe"
@@ -151,6 +180,36 @@
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array length does not match fixed extent" 1 "%t.arguments.exe"
 # RUN: %cc "%t.lower/method-dispatch.o" %runtime -lm -o "%t.dispatch.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.dispatch.exe"
+# RUN: %cc "%t.lower/bootstrap-operators.o" %runtime -lm -o "%t.bootstrap-operators.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.bootstrap-operators.exe"
+# RUN: %cc "%t.lower/logical-context.o" %runtime -lm -o "%t.logical-context.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.logical-context.exe"
+# RUN: %cc "%t.lower/operator-context-values.o" %runtime -lm -o "%t.operator-context-values.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.operator-context-values.exe"
+# RUN: %cc "%t.lower/range-construction-context.o" %runtime -lm -o "%t.range-construction-context.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.range-construction-context.exe"
+# RUN: %cc "%t.lower/range-equality-context.o" %runtime -lm -o "%t.range-equality-context.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.range-equality-context.exe"
+# RUN: %cc "%t.lower/integer-bitwise.o" %runtime -lm -o "%t.integer-bitwise.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.integer-bitwise.exe"
+# RUN: %cc "%t.lower/integer-bitwise-and.o" %runtime -lm -o "%t.integer-bitwise-and.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.integer-bitwise-and.exe"
+# RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/Inputs/operator-dispatch.co" --emit-object "%t.operator-dispatch.o"
+# RUN: %cc "%t.operator-dispatch.o" %runtime -lm -o "%t.operator-dispatch.exe"
+# RUN: %expect_exit --stdout-line 0 --stdout-line 1 --stdout-line 2 --stdout-line 3 --stdout-line 4 --stdout-line 2 --stdout-line 5 --stdout-line 2 --stdout-line 3 --stdout-line 2 --stdout-line 5 --stdout-line 2 --stdout-line 3 --stdout-line 6 --stdout-line 8 --stdout-line 8 --stdout-line 8 --stdout-line 9 --empty-stderr 42 "%t.operator-dispatch.exe"
+# RUN: %expect_exit --stdout-line 0 --stdout-line 1 --stdout-line 2 --stderr-line "Cloth runtime error: array index out of bounds" 1 "%t.operator-dispatch.exe" invalid
+# RUN: %expect_exit --stdout-line 0 --stdout-line 1 --stdout-line 2 --stdout-line 3 --stdout-line 4 --stdout-line 2 --stderr-line "Cloth runtime error: array index out of bounds" 1 "%t.operator-dispatch.exe" invalidate during-update
+# RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/Inputs/equality-dispatch.co" --emit-object "%t.equality-dispatch.o"
+# RUN: %cc "%t.equality-dispatch.o" %runtime -lm -o "%t.equality-dispatch.exe"
+# RUN: %expect_exit --stdout-line 8 --stdout-line 7 --stdout-line 42 --empty-stderr 42 "%t.equality-dispatch.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a class instance during destruction" 1 "%t.equality-dispatch.exe" destroying-peer
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: ambiguous reference equality overload" 1 "%t.equality-dispatch.exe" ambiguous peer
+# RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/Inputs/equality-context.co" --emit-object "%t.equality-context.o"
+# RUN: %cc "%t.equality-context.o" %runtime -lm -o "%t.equality-context.exe"
+# RUN: %expect_exit --stdout-line 1 --stdout-line 2 --empty-stderr 42 "%t.equality-context.exe"
+# RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/Inputs/generic-specialization.co" --emit-object "%t.specialization.o"
+# RUN: %cc "%t.specialization.o" %runtime -lm -o "%t.specialization.exe"
+# RUN: %expect_exit --stdout-line 44 --stdout-line 2 --stdout-line 7 --stdout-line 7 --empty-stderr 42 "%t.specialization.exe"
 # RUN: %cc "%t.lower/bootstrap-states.o" %runtime -lm -o "%t.payload.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.payload.exe"
 # RUN: %cc "%t.lower/active-states.o" %runtime -lm -o "%t.multi.exe"
@@ -158,30 +217,30 @@
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is ambiguous across active states" 1 "%t.multi.exe" ambiguous
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is unavailable in the active state" 1 "%t.multi.exe" inactive
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is unavailable in the active state" 1 "%t.multi.exe" empty
-# RUN: "%t.exe" --stdlib %stdlib --src "%S/Inputs/state-dispatch.co" --emit-object "%t.state.o"
+# RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/Inputs/state-dispatch.co" --emit-object "%t.state.o"
 # RUN: %cc "%t.state.o" %runtime -lm -o "%t.state.exe"
 # RUN: %expect_exit --stdout-line 41 --stdout-line 40 --stdout-line 41 --empty-stderr 42 "%t.state.exe"
 # RUN: %expect_exit --stdout-line 41 --stdout-line 40 --stderr-line "Cloth runtime error: method is unavailable in the active state" 1 "%t.state.exe" missing
-# RUN: "%t.exe" --stdlib %stdlib --src "%S/Inputs/object-initial-state.co" --emit-object "%t.initial.o"
+# RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/Inputs/object-initial-state.co" --emit-object "%t.initial.o"
 # RUN: %cc "%t.initial.o" %runtime -lm -o "%t.initial.exe"
 # RUN: %expect_exit --stdout-line "select station" --stdout-line 19 --stdout-line "muted" --empty-stderr 42 "%t.initial.exe"
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is unavailable in the active state" 1 "%t.initial.exe" empty
-# RUN: "%t.exe" --stdlib %stdlib --src "%S/Inputs/call-results.co" --emit-object "%t.call-results.o"
+# RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/Inputs/call-results.co" --emit-object "%t.call-results.o"
 # RUN: %cc "%t.call-results.o" %runtime -lm -o "%t.call-results.exe"
 # RUN: %expect_exit --stdout-line 4 --stdout-line 1 --stdout-line 2 --stdout-line 3 --stdout-line 8 --stdout-line 9 --stdout-line 10 --stdout-line 11 --stdout-line 5 --stdout-line 6 --stdout-line 20 --stdout-line 21 --stdout-line 32 --stdout-line 42 --stdout-line 33 --stdout-line 43 --stdout-line 34 --stdout-line 44 --empty-stderr 42 "%t.call-results.exe"
-# RUN: "%t.exe" --stdlib %stdlib --src "%S/Inputs/class-lifetime.co" --emit-object "%t.class-lifetime.o"
+# RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/Inputs/class-lifetime.co" --emit-object "%t.class-lifetime.o"
 # RUN: %cc "%t.class-lifetime.o" %runtime -lm -o "%t.class-lifetime.exe"
 # RUN: %expect_exit --stdout-line 7 --stdout-line 8 --stdout-line 9 --stdout-line 10 --stdout-line 42 --stdout-line 11 --empty-stderr 42 "%t.class-lifetime.exe"
-# RUN: "%t.exe" --stdlib %stdlib --src "%S/Inputs/class-lifetime-errors.co" --emit-object "%t.class-lifetime-errors.o"
+# RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/Inputs/class-lifetime-errors.co" --emit-object "%t.class-lifetime-errors.o"
 # RUN: %cc "%t.class-lifetime-errors.o" %runtime -lm -o "%t.class-lifetime-errors.exe"
 # RUN: %expect_exit --stdout-line 1 --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class-lifetime-errors.exe"
 # RUN: %expect_exit --stdout-line 9 --stderr-line "Cloth runtime error: access to a class instance during destruction" 1 "%t.class-lifetime-errors.exe" a b c d e
 # RUN: %expect_exit --stdout-line 1 --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class-lifetime-errors.exe" a b c d e f g h
 # RUN: %expect_exit --stdout-line 42 --empty-stderr 42 "%t.class-lifetime-errors.exe" a b c d e f g h i j
-# RUN: "%t.exe" --stdlib %stdlib --src "%S/Inputs/println.co" --emit-object "%t.hello.o"
+# RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/Inputs/println.co" --emit-object "%t.hello.o"
 # RUN: %cc "%t.hello.o" %runtime -lm -o "%t.hello.exe"
 # RUN: %expect_exit --stdout-line "Hello, world!" --empty-stderr 0 "%t.hello.exe"
-# RUN: "%t.exe" --stdlib %stdlib --src "%S/Inputs/bootstrap-console.co" --emit-object "%t.console.o"
+# RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/Inputs/bootstrap-console.co" --emit-object "%t.console.o"
 # RUN: %cc "%t.console.o" %runtime -lm -o "%t.console.exe"
 # RUN: %expect_exit --stdout-line "answer = 42" --stderr-line 7 --stderr-line "ready true" 0 "%t.console.exe"
 # RUN: %cc "%t.lower/bootstrap-strings.o" %runtime -lm -o "%t.strings.exe"
@@ -198,6 +257,13 @@
 # RUN: %cc "%t.lower/managed-array-cells.o" "%t.tracked-array.o" -DCLOTH_TEST_ALLOCATION_BALANCE_ONLY \
 # RUN:   -I "%S/Inputs" -I "%{root}/Runtime/include" "%S/Inputs/growable-array-allocator.c" %runtime -o "%t.managed-tracked.exe"
 # RUN: %expect_exit --stdout-line "Growable array allocations balanced" --empty-stderr 42 "%t.managed-tracked.exe"
+# RUN: %cc "%t.lower/array-capture.o" %runtime -o "%t.capture.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.capture.exe"
+# RUN: %cc "%t.lower/mixed-array-fields.o" "%t.tracked-array.o" \
+# RUN:   -I "%S/Inputs" -I "%{root}/Runtime/include" "%S/Inputs/growable-array-allocator.c" %runtime -o "%t.mixed.exe"
+# RUN: %expect_exit --stdout-line "Growable array allocations balanced" --empty-stderr 42 "%t.mixed.exe"
+# RUN: %cc "%t.lower/mixed-array-fields.o" %runtime -o "%t.mixed-error.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array length does not match fixed extent" 1 "%t.mixed-error.exe" change-width
 # RUN: %cc "%t.lower/bootstrap-results.o" "%t.tracked-text.o" "%t.tracked-array.o" -DCLOTH_TEST_ALLOCATION_BALANCE_ONLY \
 # RUN:   -I "%S/Inputs" -I "%{root}/Runtime/include" "%S/Inputs/growable-array-allocator.c" %runtime -lm -o "%t.results.exe"
 # RUN: %expect_exit --stdout-line "Growable array allocations balanced" --empty-stderr 42 "%t.results.exe"

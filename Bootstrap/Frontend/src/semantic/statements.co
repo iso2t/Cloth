@@ -5,11 +5,13 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
-using semantic.body_checker: Body, Local, Scope;
+using semantic.body_checker: Body, BorrowBinding, Local, Scope;
 using semantic.calls: memberType;
 using semantic.checked_program: ExpressionInfo, empty, value;
-using semantic.expressions: expression, scalar;
+using semantic.expressions: expression, scalar, subscript;
+using semantic.operator_selection: binaryTarget, hasReceiver, peerHint, project, selectedBinary;
 using semantic.operators: checkIntegerOperation;
+using semantic.storage_borrows: finishArm, requireReference, bindAddress, checkAddressWrite, checkAddressReturn;
 using semantic.states: StateFacts, commonStates;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, genericName, plain, sameType, typeNamed, valueType;
@@ -35,6 +37,10 @@ pub fn checkReturn(Body b, NodeId id) {
     }
     for (def i <- 0..b.results::size) {
         ResolvedType expected := valueType(b.results[i]);
+        if (b.results::size == 1 && (b.results[i].reference() || info.results[i].payload().pointer())) {
+            checkAddressReturn(b, id, b.results[i]);
+            if (b.failed()) return;
+        }
         if (b.results::size > 1 && !b.accepts(expected, info.results[i])) {
             TokenSpan where := if (n.kind == NodeKind.ResultList) b.part(id, i).span else n.span;
             b.table.fail(DiagnosticCode.ReturnType, #"Expected {expected.name} for result {i + 1}, found {info.results[i].name}",
@@ -92,7 +98,15 @@ fn bind(Body b, NodeId id) {
         if (item.kind == NodeKind.BindingOption) {
             if (item.value != "constraint") b.table.fail(DiagnosticCode.UnknownBindingOption,
                 #"Unknown binding option '{item.value}'", b.unit.nameSpan(child));
-            expression(b, b.child(child, 0));
+            if (declared::size != 1 || count != 1 || !declared[0].numeric()) {
+                b.table.fail(DiagnosticCode.InvalidBindingConstraint, "A constraint requires a numeric binding", item.span);
+                return;
+            }
+            def range := typeNamed(b.table, b.context, "Range<" + declared[0].name + ">");
+            def actual := scalar(b, b.child(child, 0), range);
+            if (!sameType(range, actual))
+                b.table.fail(DiagnosticCode.InvalidBindingConstraint, "Expected a range matching the binding type", item.span);
+            b.constrained.append(b.child(id, 0).index);
             continue;
         }
         count++;
@@ -166,8 +180,24 @@ fn bind(Body b, NodeId id) {
         } else if (t.name == "null" || t.nullable()) b.table.fail(DiagnosticCode.ExplicitNullableType,
             "A nullable value requires an explicit destination type",
             if (source.kind == NodeKind.ResultList) b.part(initializer, index).span else source.span);
+        NodeId? annotation := b.unit.first(target, NodeKind.TypeReference);
+        if (annotation != null && b.node(annotation).value.endsWith("&")) {
+            if (count != 1) {
+                b.table.fail(DiagnosticCode.InvalidStorageReference, "Bind each reference separately", n.span);
+                return;
+            }
+            requireReference(b, initializer, t, n.value == ":=");
+            if (b.failed()) return;
+        }
+        bool reference := annotation != null && b.node(annotation).value.endsWith("&");
+        if (reference || t.payload().pointer()) bindAddress(b, target, initializer, reference);
+        string alias := if (reference) b.path(initializer) else "";
         b.bind(target, t, n.value == ":=");
         if (b.failed()) return;
+        if (reference) {
+            b.program.noteAddress(b.body, target);
+            b.locals[b.locals::size - 1].alias = alias;
+        }
         if (received == 1 && n.value == ":=" && t.name == "string")
             b.program.recordText(b.body, target, initializer);
         if (t.nullable()) b.assigned(target, t, info.results[index]);
@@ -175,7 +205,7 @@ fn bind(Body b, NodeId id) {
     }
 }
 
-fn<ResolvedType> writable(Body b, NodeId id) {
+fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null) {
     Node n := b.node(id);
     if (n.kind == NodeKind.Discard) return plain("");
     if (n.kind == NodeKind.NameExpression) {
@@ -183,6 +213,11 @@ fn<ResolvedType> writable(Body b, NodeId id) {
         if (slot != 0) {
             Local binding := b.locals[slot - 1];
             b.program.recordLocal(b.body, id, binding.declaration, binding.type);
+            if (op != "=" && binding.live) b.program.recordLive(b.body, id);
+            if (op != "=" && binding.type.symbol != 0) {
+                bool narrowed := binding.type.nullable() && b.present(id);
+                b.program.record(b.body, id, value(if (narrowed) binding.type.payload() else binding.type), narrowed);
+            }
             if (binding.deferred != null)
                 b.table.fail(DiagnosticCode.BlockAssignment, #"Cannot assign to deferred binding '{n.value}'", n.span, "", binding.span);
             else if (binding.immutable) {
@@ -194,8 +229,13 @@ fn<ResolvedType> writable(Body b, NodeId id) {
         }
     }
     if (n.kind == NodeKind.IndexExpression || n.kind == NodeKind.MemberExpression) b.requireMutable(id);
-    ExpressionInfo target := expression(b, id);
+    ExpressionInfo target := if (n.kind == NodeKind.IndexExpression) subscript(b, id, op, rhs) else expression(b, id);
+    if (n.kind == NodeKind.IndexExpression && !b.failed()) b.program.record(b.body, id, target);
+    if (n.kind == NodeKind.UnaryExpression && n.value == "*" &&
+        b.program.expression(b.body, b.child(id, 0)).first().readOnlyPointer())
+        b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot write through a pointer to read-only storage", n.span);
     if (!target.fallsThrough) b.stopped = true;
+    if (!b.failed()) b.checkValidator(id, id, true);
     if (n.kind == NodeKind.NameExpression && n.value == "self")
         b.table.fail(DiagnosticCode.ExpectedBinding, "Expected a writable binding", n.span);
     if (target.target != 0 && b.table.get(target.target).kind == SymbolKind.Constant)
@@ -204,11 +244,7 @@ fn<ResolvedType> writable(Body b, NodeId id) {
         if (b.initializing != 0) b.table.fail(DiagnosticCode.PartialClassInstance,
             "Instance fields are read-only during field initialization", n.span);
         def field := b.table.get(target.target);
-        def unit := b.table.unit(target.target);
-        NodeKind owner := b.table.syntax(field.owner).kind;
-        if ((owner == NodeKind.ClassDeclaration && unit.node(field.declaration).kind == NodeKind.HeaderField
-             && !unit.modifier(field.declaration, "def"))
-            || owner == NodeKind.EnumDeclaration || unit.modifier(field.declaration, "final"))
+        if (!b.table.writableField(target.target))
             b.table.fail(DiagnosticCode.ImmutableBinding, #"Cannot modify final field '{field.name}'", n.span, "", field.span);
     }
     if (n.kind == NodeKind.ProviderExpression && target.target == 0)
@@ -221,21 +257,40 @@ fn<ResolvedType> writable(Body b, NodeId id) {
 fn assign(Body b, NodeId id) {
     Node n := b.node(id);
     if (n.kind == NodeKind.Update) {
-        ResolvedType type = writable(b, b.child(id, 0));
+        ResolvedType type = writable(b, b.child(id, 0), n.value);
         if (b.present(b.child(id, 0))) type = type.payload();
-        if (!type.numeric() && !genericName(b.table, b.context, type.name) && b.table.member(type.symbol, n.value, SymbolKind.Operator) == 0)
-            b.table.fail(DiagnosticCode.UnaryOperand, "Invalid unary operand", n.span);
+        if (hasReceiver(type)) {
+            for (def candidate <- b.members(type.symbol, n.value)) {
+                if (b.table.get(candidate).kind != SymbolKind.Operator || b.program.signature(candidate).parameters::size != 0) continue;
+                if (b.access(candidate, id))
+                    b.program.recordCall(b.body, id, candidate, [], b.program.specialize(b.body, id, candidate, type, []));
+                b.unknownEffect();
+                return;
+            }
+        }
+        if (!type.numeric() && !genericName(b.table, b.context, type.name))
+            b.table.fail(DiagnosticCode.UnaryOperand, "Update needs a numeric binding or a matching operator",
+                         b.unit.token(b.part(id, 0).pastToken).span);
         return;
     }
     ResolvedType[] targets = [];
-    for (def i <- 0..n.childCount - 1) targets.append(writable(b, b.child(id, i)));
-    if (b.failed() || b.stopped) return;
     NodeId rhs := b.child(id, n.childCount - 1);
+    bool indexedWrite := n.value == "=" && n.childCount == 2 && b.part(id, 0).kind == NodeKind.IndexExpression;
+    for (def i <- 0..n.childCount - 1)
+        targets.append(writable(b, b.child(id, i), n.value, if (indexedWrite) rhs else null));
+    if (b.failed() || b.stopped) return;
+    // A custom setter has already checked its value as the second argument.
+    if (indexedWrite && b.program.indexed(b.body, b.child(id, 0)) != null) return;
     ResolvedType? hint = null;
     for (def target <- targets) {
         if (target.name != "") { hint = target; break; }
     }
     if (n.value == "<<=" || n.value == ">>=") hint = null;
+    if (n.value != "=" && targets::size == 1 && hasReceiver(targets[0])) {
+        hint = peerHint(b, targets[0], n.value);
+        if (hint == null) hint = peerHint(b, targets[0], n.value.removeSuffix("="));
+    }
+    usize before := b.sharedWrites;
     ExpressionInfo result := expression(b, rhs, hint, targets);
     if (b.failed()) return;
     if (!result.fallsThrough) {
@@ -258,10 +313,11 @@ fn assign(Body b, NodeId id) {
         usize source := if (result.results::size == 1) 0 else i;
         if (targets[i].name == "") continue;
         ResolvedType t := targets[i];
-        ResolvedType actual := result.results[source];
+        ResolvedType actual = result.results[source];
         if (n.value == "=") {
             b.require(t, actual, op);
-            b.assigned(b.child(id, i), t, actual);
+            if (!b.failed() && t.payload().pointer()) checkAddressWrite(b, b.child(id, i), rhs);
+            b.assigned(b.child(id, i), t, actual, before != b.sharedWrites);
             Node name := b.part(id, i);
             if (name.kind == NodeKind.NameExpression) {
                 usize slot := b.local(name.value);
@@ -271,8 +327,20 @@ fn assign(Body b, NodeId id) {
             ResolvedType left = t;
             if (b.present(b.child(id, i))) left = t.payload();
             string operatorName := n.value.removeSuffix("=");
-            if (b.table.member(left.symbol, n.value, SymbolKind.Operator) != 0
-                || b.table.member(left.symbol, operatorName, SymbolKind.Operator) != 0) continue;
+            if (hasReceiver(left) || hasReceiver(actual)) {
+                usize update := binaryTarget(b, id, n.value, left, actual);
+                if (update != 0) {
+                    b.program.recordCall(b.body, id, update, [0], b.program.specialize(b.body, id, update, left, []));
+                    b.unknownEffect();
+                    continue;
+                }
+                ExpressionInfo? custom := selectedBinary(b, id, operatorName, left, actual);
+                if (custom != null) {
+                    b.require(left, custom.first(), op);
+                    continue;
+                }
+                actual = project(b, rhs, operatorName, actual, left);
+            }
             if (left.name == "string" && actual.name == "string" && operatorName == "+") continue;
             checkIntegerOperation(b, operatorName, left, actual, b.child(id, i), rhs, op);
             if (left.floating() && actual.numeric()) continue;
@@ -334,7 +402,9 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
     }
     usize entry := b.narrowed::size;
     string[]? common = null;
-    Local[] incoming := b.locals;
+    Local[] incoming = b.locals;
+    BorrowBinding[] addresses := b.borrows;
+    BorrowBinding[]? merged = null;
     Local[]? selected = null;
     StateFacts[]? states = null;
     usize[] deleted = [];
@@ -350,6 +420,9 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         bool possible = reachable;
         if (test) {
             condition(b, conditionId);
+            // The test runs on both edges. Its calls can invalidate
+            // receiver and state facts even if the true arm returns.
+            if (reachable) incoming = b.locals;
             if (b.literalBool(conditionId, true)) reachable = false;
             if (b.literalBool(conditionId, false)) possible = false;
             i++;
@@ -362,6 +435,11 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         ExpressionInfo current := branch(b, arm, required, hint, expected);
         if (!possible) b.jumps = savedJumps;
         if (possible && current.fallsThrough) common = commonPresence(common, b.narrowed);
+        if (addresses::size != 0) {
+            bool exits := possible && current.fallsThrough;
+            def values := finishArm(b, addresses, merged, exits);
+            if (exits) merged = values;
+        }
         b.narrowed = before;
         b.leave(saved);
         if (possible && current.fallsThrough) {
@@ -408,6 +486,10 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
     if (!otherwise && reachable) {
         common = commonPresence(common, b.narrowed);
         if (b.tracksStates) states = commonStates(states, b.locals);
+    }
+    if (merged != null) {
+        def values := finishArm(b, addresses, merged, !otherwise && reachable);
+        for (def j <- 0..values::size) b.borrows[j].target = values[j].target;
     }
     if (common != null) b.narrowed = common;
     else b.restore(entry);

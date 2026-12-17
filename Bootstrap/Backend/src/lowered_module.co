@@ -11,11 +11,13 @@ using api: openModule, closeModule, verifyIr, emitModule, integerType, floatType
            buildFieldAddress, buildElementAddress, readPointer, writePointer, buildArrayGuard, buildArrayCall,
            arrayInitializer, structType, pointerType, buildBorrowCheck, buildArrayBorrow, buildPointerWord, buildRowLayout, buildRowsCall,
            buildCellLayout, buildCellBacking, buildCellsCall, buildObjectBacking, buildBackingAddress, buildRuntimeCall, exitString, freeRefs,
-           constText, buildReference, finishIndexing;
+           constText, buildReference, writeInterfaces, finishIndexing, constraintMessage;
 using Diagnostics: DiagnosticCode, error;
+using Frontend: CheckedProgram;
+using c_interop: compileInterop;
 using function_abi: FunctionRef, declare, call, typeRefs, valueRefs;
 using llvm.core: Handles;
-using api: namedStorage, storageLayout, typeTag, viewList, dispatchTable, stateTag, stateEntry, finishTable, buildIndirect;
+using api: enumElement, enumValues, namedStorage, storageLayout, structOffset, typeTag, viewList, dispatchTable, stateTag, stateEntry, finishTable, buildIndirect;
 using std::strings;
 using value_types: Scalar, TypeRef, ValueRef, scalarType;
 
@@ -30,6 +32,8 @@ pub typedef<struct> BlockRef {
 pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     def<Handles> h = openModule(triple, sizeBits);
     def<bool> failed = false;
+    def<ValueRef[]> entries = [];
+    def<bool> imports = false;
 
     pub ~LoweredModule { closeModule(h.context, h.machine, h.module, h.builder); }
 
@@ -55,12 +59,14 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     pub mt<TypeRef> scalar(Scalar kind) =
         checkedType(if (valid()) scalarType(h.context, sizeBits, kind) else 0);
 
-    pub mt<FunctionRef> declareFunction(string name, TypeRef result, TypeRef[] parameters, bool exported ?: false) {
+    pub mt<FunctionRef> declareFunction(string name, TypeRef result, TypeRef[] parameters, bool exported ?: false, bool imported ?: false) {
         usize handle := if (valid()) declare(h, name, result, parameters, exported) else 0;
         if (valid() && handle == 0) {
             error(DiagnosticCode.UnsupportedFunctionAbi.code, #"Cannot declare function '{name}' with this signature");
             failed = true;
         }
+        if (imported) imports = true;
+        else if (exported && valid()) entries.append({h.context, handle});
         return {h.context, handle};
     }
 
@@ -113,9 +119,28 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
             fail("Invalid text owner");
     }
 
-    pub mt finishTextIndexing() {
-        if (valid()) finishIndexing(h.module, h.builder);
+    pub mt<bool> linkInterop(CheckedProgram program, final string[] includes, final string[] sources, final FunctionRef[] functions) =
+        valid() && compileInterop(program, triple, includes, sources, h.module, functions);
+
+    pub mt<string> target() = triple;
+
+    pub mt<usize> fieldOffset(TypeRef type, usize index) =
+        if (valid() && type.belongsTo(h.context)) structOffset(h.module, type.handle, index) else 0;
+
+    pub mt recordInterfaces(string data) {
+        if (valid() && !writeInterfaces(h.module, data)) fail("Cannot record native interfaces");
     }
+
+    pub mt finishTextIndexing() {
+        if (!valid() || entries::size == 0) return;
+        usize refs := valueRefs(h.context, entries);
+        if (refs == 0) fail("Invalid native entry point");
+        else finishIndexing(h.module, h.builder, refs, entries::size, imports);
+        freeRefs(refs);
+    }
+
+    pub mt<ValueRef> constraintLabel() =
+        checkedValue(if (valid()) constraintMessage(h.builder) else 0, "Cannot build constraint error");
 
     pub mt<ValueRef> exitLabel(string text, bool path) =
         checkedValue(if (valid()) exitString(h.builder, std::encodeUtf8(text + "\0"), path) else 0, "Invalid exit label");
@@ -220,6 +245,12 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         freeRefs(refs);
         return checkedValue(result, "Invalid array initializer");
     }
+    pub mt<ValueRef> enumField(string name, ValueRef initial, bool unnamed ?: true) =
+        checkedValue(if (valid() && initial.belongsTo(h.context)) enumValues(h.module, name, initial.handle, unnamed) else 0,
+                     "Invalid enum field table");
+    pub mt<ValueRef> enumCell(ValueRef table, ValueRef index) =
+        checkedValue(if (valid() && table.belongsTo(h.context) && index.belongsTo(h.context))
+                     enumElement(h.builder, table.handle, index.handle) else 0, "Invalid enum field index");
     pub mt<usize> knownIndex(ValueRef value, usize length) =
         if (valid() && value.belongsTo(h.context)) constantIndex(value.handle, length) else length;
     pub mt<ValueRef> extract(ValueRef aggregate, usize index) =

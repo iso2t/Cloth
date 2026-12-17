@@ -142,6 +142,26 @@ Symbols: main
         ("C3089", "typedef<class> C {def<int> hidden=1; default state Ready;} "
                   "typedef<state<void>> Ready for C {pub mt<int> read()=self.hidden;}"),
         ("C3091", "typedef<class> C {def<int> x = read(self);} fn<int> read(C instance) = 1;"),
+        ("C3093", "typedef<class> C { operator *(int a, int b) = a; }"),
+        ("C3093", "typedef<class> C { operator +(int x ?: 1) = x; }"),
+        ("C3093", "typedef<class> C { operator<int> +(int x) = x; }"),
+        ("C3093", "typedef<class> C { operator +=(int x, self) {} }"),
+        ("C3093", "typedef<class> C { operator ==(int x) -> int = x; }"),
+        ("C3093", "typedef<class> C { operator +(int x) = null; }"),
+        ("C3093", "typedef<class> C { operator []=(int i, int value) {} }"),
+        ("C3093", "typedef<struct> S {int n; operator []?(int i){n++; return true;}}"),
+        ("C3093", "typedef<struct> S {mt<bool> ok() = true; operator []?(int i) = self.ok();}"),
+        ("C3094", "typedef<struct> A {pub operator +(B x) = 1;} "
+                  "typedef<struct> B {pub operator +(A x, self) = 2;} fn<int> f(A a, B b) = a + b;"),
+        ("C3094", "typedef<struct> S {pub operator +(string s) = 1;} fn<int> f(S s) = s + 1;"),
+        ("C3094", "typedef<struct> S {operator []?(int i) = true; pub operator []=(int i, int v) {}} "
+                  'fn f(S s){s[0] = "bad";}'),
+        ("C3089", "typedef<struct> S {operator +(int n) = n;} fn<int> f(S s) = s + 1;"),
+        ("C3039", "typedef<struct> S {pub operator [](int i) = i;} fn f(S s){s[0] = 42;}"),
+        ("C3024", 'typedef<struct> S {pub operator [](int i) = i;} fn<int> f(S s) = s["bad"];'),
+        ("C3023", "fn<T> build<T: new(int a, int b)>() = T::new();"),
+        ("C3135", "typedef<class> C {pub C(int n) : () {}} "
+                  'fn<T> make<T: new(string s)>() = T::new("x"); fn f(){make<C>();}'),
         ("C3095", "typedef<enum> E(int n) {A;}"),
         ("C3109", "fn<T> id<T>(T n) = n; fn g(){id<int,bool>(1);}"),
         ("C3119", "typedef<interface> I : I {}"),
@@ -222,7 +242,7 @@ def main():
     modules = []
     for name in ("Diagnostics", "Frontend", "Backend"):
         modules.extend(("--extern", f"{name}={Path(root) / name / 'src/api.co'}"))
-    result = run(bootstrap, "-C", "--stdlib", stdlib, *modules, frontend)
+    result = run(bootstrap, "-C", "--stdlib", stdlib, "--c-include", Path(root).parent / "ThirdParty", *modules, frontend)
     assert result == (0, b"", b""), result
 
 

@@ -54,7 +54,7 @@ pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id) {
 pub fn<NodeId> fieldRoot(FunctionLowering f, NodeId id) {
     NodeId root = id;
     while (f.unit.node(root).kind == NodeKind.MemberExpression || f.unit.node(root).kind == NodeKind.GroupExpression) {
-        if (f.classField(root)) break;
+        if (f.classField(root) || f.enumField(root)) break;
         root = f.unit.child(root, 0);
     }
     return root;
@@ -93,14 +93,15 @@ pub fn<ValueRef> project(FunctionLowering f, NodeId root, NodeId id, ValueRef op
 
 pub fn<ValueRef> readField(FunctionLowering f, NodeId id) {
     NodeId root := fieldRoot(f, id);
-    if (f.unit.node(root).kind == NodeKind.IndexExpression) return readIndex(f, root, id);
+    if (f.unit.node(root).kind == NodeKind.IndexExpression && f.owner.program.indexed(f.context, root) == null)
+        return readIndex(f, root, id);
     ValueRef? slot := f.localSlot(root);
     if (!f.active()) return {0, 0};
     if (slot == null) return project(f, root, id, expression(f, root), false);
     if (f.receiverRoot(root) && f.unit.node(root).value != "self") f.checkReceiverAccess(root);
     def field := project(f, root, id, slot, true);
     if (!f.active()) return {0, 0};
-    f.checkReceiverAccess(root);
+    if (!f.classField(root)) f.checkReceiverAccess(root);
     def type := f.declaredType(id);
     return readSlot(f, id, type, field, tracksShape(type));
 }

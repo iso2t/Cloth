@@ -4,11 +4,13 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
-using file.source_file: SourceFile, readSource, sourceExists;
+using file.compiler_path: compilerExecutable;
+using file.source_file: SourceFile, readSource, sameFile, sourceExists;
 using lexer.lexer: Lexer;
 using parser.parser: parse;
 using semantic.symbol_table: Entry, SourceScope, Symbol, SymbolKind, SymbolTable;
 using token.token: TokenSpan;
+using util.unicode_identifier: sameName;
 
 pub fn<string> directoryOf(string path) {
     string normalized := path.replace("\\", "/");
@@ -20,6 +22,13 @@ pub fn<string> directoryOf(string path) {
 pub fn<string> directory(string path) = if (path == "" || path.endsWith("/")) path else path + "/";
 
 pub fn<string> defaultLibrary() {
+    string root = directoryOf(compilerExecutable());
+    if (root != "" && sourceExists(root + "lib/cloth/stdlib/std/prelude.co")) return root + "lib/cloth/stdlib/";
+    // Shuttle places development builds below Bootstrap/build/<triple>.
+    while (root::size > 1) {
+        if (sourceExists(root + "Stdlib/StandardLibrary/src/std/prelude.co")) return root + "Stdlib/StandardLibrary/src/";
+        root = directoryOf(root.substring(0, root::size - 1));
+    }
     if (sourceExists("Stdlib/StandardLibrary/src/std/prelude.co")) return "Stdlib/StandardLibrary/src/";
     if (sourceExists("../Stdlib/StandardLibrary/src/std/prelude.co")) return "../Stdlib/StandardLibrary/src/";
     return "";
@@ -29,10 +38,21 @@ typedef<struct> Import {
     pub usize file, pub NodeId id, pub usize target, pub TokenSpan span;
 }
 
-fn<usize> load(SymbolTable table, string path, string root, bool standard) {
+pub typedef<struct> SourceModule {
+    pub string owner, pub string name, pub string path;
+}
+
+// Only split the identity of files reached through differently scoped
+// source mappings. Ordinary imports continue to share a single source unit.
+fn<string?> sourceOwner(final SourceModule[] mappings, string name) {
+    for (def mapping <- mappings) if (mapping.owner == name) return name;
+    return null;
+}
+
+fn<usize> load(SymbolTable table, string path, string root, bool standard, string? owner ?: null) {
     for (def i <- 0..table.fileCount()) {
         SourceScope file := table.file(i);
-        if (file.unit.end().span.source.path == path) return file.globals;
+        if (file.sourceOwner == owner && file.unit.end().span.source.path == path) return file.globals;
     }
     SourceFile? source = readSource(path);
     if (source == null) {
@@ -55,7 +75,9 @@ fn<usize> load(SymbolTable table, string path, string root, bool standard) {
         table.failed = true;
         return 0;
     }
-    return table.collect(unit, root, standard);
+    usize result := table.collect(unit, root, standard);
+    if (owner != null) table.setSourceOwner(table.get(result).file, owner);
+    return result;
 }
 
 // The driver owns the entry file. All other syntax and source buffers must
@@ -82,15 +104,28 @@ fn<TokenSpan> pathSpan(SourceUnit u, NodeId id) {
     return span;
 }
 
-fn<usize> locate(SymbolTable table, SourceScope file, Node n, TokenSpan span, string library, string[] modules) {
+fn<usize> locate(SymbolTable table, SourceScope file, Node n, TokenSpan span, string library, string[] modules,
+                 final SourceModule[] mappings) {
     if (n.kind == NodeKind.NamespaceOpening || n.value.startsWith("::")) return file.globals;
     bool standard := n.kind == NodeKind.StandardImport;
     string module := if (standard) n.value.replace("::", "/") else n.value.split("::")[0];
+    string registered = "";
     if (!standard && !file.standard) {
+        for (def mapping <- mappings) {
+            if (file.sourceOwner == mapping.owner && sameName(mapping.name, module)) registered = mapping.path;
+        }
         for (string mapping <- modules) {
-            if (!mapping.startsWith(module + "=")) continue;
-            string path := mapping.substring(module::size + 1, mapping::size);
-            return load(table, path, directoryOf(path), false);
+            usize split := mapping.indexOf("=") ?: 0;
+            if (!sameName(mapping.substring(0, split), module)) continue;
+            string path := mapping.substring(split + 1, mapping::size);
+            if (registered != "" && !sameFile(registered, path)) {
+                table.fail(DiagnosticCode.AmbiguousImportSource, #"Module '{module}' matches both '{path}' and '{registered}'", span);
+                return 0;
+            }
+            string name := mapping.substring(0, split);
+            usize root := load(table, path, directoryOf(path), false, sourceOwner(mappings, name));
+            if (!table.failed) table.nameModule(table.get(root).file, name);
+            return root;
         }
     }
     string relative := module.replace(".", "/");
@@ -104,8 +139,16 @@ fn<usize> locate(SymbolTable table, SourceScope file, Node n, TokenSpan span, st
             table.fail(DiagnosticCode.AmbiguousImportSource, "Both .co and .clib match this import", span);
             return 0;
         }
-        if (object || archive) return load(table, stem + (if (object) ".co" else ".clib"), roots[index], index == 1 || file.standard);
+        if (!object && !archive) continue;
+        string path := stem + (if (object) ".co" else ".clib");
+        if (registered != "" && !sameFile(registered, path)) {
+            table.fail(DiagnosticCode.AmbiguousImportSource, #"Module '{module}' matches both '{path}' and '{registered}'", span);
+            return 0;
+        }
+        bool shared := index == 1 || file.standard;
+        return load(table, path, roots[index], shared, if (shared) null else file.sourceOwner);
     }
+    if (registered != "") return load(table, registered, file.directory, false, file.sourceOwner);
     string message := if (module == "std") "Import a standard library component such as 'using std::math;'"
                       else #"Cannot find source for '{n.value}'";
     table.fail(DiagnosticCode.ImportedSourceNotFound, message, span);
@@ -186,7 +229,8 @@ fn<bool> connect(SymbolTable table, Import edge, bool publish, bool pending) {
     return changed;
 }
 
-pub fn loadImports(SymbolTable table, string library, string[] modules) {
+pub fn loadImports(SymbolTable table, string library, string[] modules, bool record, final SourceModule[] mappings) {
+    if (sourceOwner(mappings, "") != null) table.setSourceOwner(0, "");
     usize prelude = 0;
     if (library != "") {
         string[] defaults := ["std/numeric.co", "std/primitive.co", "std/range.co", "std/prelude.co"];
@@ -194,7 +238,23 @@ pub fn loadImports(SymbolTable table, string library, string[] modules) {
             if (!sourceExists(library + source)) continue;
             usize loaded := load(table, library + source, library, true);
             if (table.failed) return;
-            if (source == "std/prelude.co") prelude = loaded;
+            if (source == "std/prelude.co") {
+                prelude = loaded;
+                table.markLocal(table.get(loaded).file);
+            }
+        }
+    }
+
+    // A prebuilt module can depend on a source that is no longer
+    // imported. Otherwise preserve discovery order for C adapter IDs.
+    if (record) {
+        for (string mapping <- modules) {
+            usize split := mapping.indexOf("=") ?: 0;
+            string path := mapping.substring(split + 1, mapping::size);
+            string name := mapping.substring(0, split);
+            usize root := load(table, path, directoryOf(path), false, sourceOwner(mappings, name));
+            if (table.failed) return;
+            table.nameModule(table.get(root).file, name);
         }
     }
 
@@ -210,11 +270,24 @@ pub fn loadImports(SymbolTable table, string library, string[] modules) {
             if (n.kind != NodeKind.ImportDeclaration && n.kind != NodeKind.StandardImport
                 && n.kind != NodeKind.NamespaceOpening) continue;
             TokenSpan span := pathSpan(u, id);
-            usize target := locate(table, file, n, span, library, modules);
+            usize target := locate(table, file, n, span, library, modules, mappings);
             if (table.failed) return;
             imports.append({i, id, target, span});
         }
         i++;
+    }
+
+    // C preambles belong to the module that compiles the source. Walk
+    // local edges even if a file was first seen through an external API.
+    bool more = true;
+    while (more) {
+        more = false;
+        for (def edge <- imports) {
+            usize target := table.get(edge.target).file;
+            if (!table.file(edge.file).local || table.file(target).local || table.file(target).nativeModule != "") continue;
+            table.markLocal(target);
+            more = true;
+        }
     }
 
     // Public selections can cross cycles. Repeat until no original symbol

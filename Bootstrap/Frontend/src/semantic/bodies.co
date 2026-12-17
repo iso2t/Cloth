@@ -3,11 +3,13 @@
 // See Documentation/compiler/internals/Frontend.rst
 
 using Diagnostics: DiagnosticCode;
+using semantic.c_interop: checkCBinding;
 using ast.source_unit: Node, NodeId, NodeKind;
 using semantic.body_checker: Body;
 using semantic.calls: call;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, Parameter;
 using semantic.expressions: scalar;
+using semantic.reference_equality: referenceEquality;
 using semantic.state_tables: StateSelection, initialArgument, initialKeyword;
 using semantic.states: checkPayload;
 using semantic.statements: block, checkReturn;
@@ -66,6 +68,12 @@ fn checkPrimary(Body b, Symbol s) {
     // Each attachment has its own host. Its methods can refer to other
     // states of that host, even when the definition names an interface.
     if (b.failed() || (b.body == b.context && b.program.generic(s.owner))) return;
+    if (b.program.generic(s.owner)) {
+        for (def op <- ["==", "!="]) {
+            for (def candidate <- referenceEquality(b.program, receiver, op))
+                b.program.specialize(b.body, s.declaration, candidate.method, candidate.owner, []);
+        }
+    }
     for (def chosenState <- b.program.states(receiver)) {
         if (chosenState.owner.symbol != s.owner) continue;
         if (chosenState.initial) b.program.specialize(b.body, s.declaration, chosenState.symbol, receiver, []);
@@ -95,6 +103,11 @@ fn checkCallable(Body b) {
         if (selection != null) b.stateReceiver(host, selection.symbol);
     }
     DeclarationInfo signature := b.program.signature(b.body);
+    NodeId? implementation := b.unit.first(s.declaration, NodeKind.InteropBody);
+    if (implementation != null) {
+        if (b.body == b.context) checkCBinding(b.program, b.context, implementation);
+        return;
+    }
     for (def t <- signature.results) b.results.append(b.concrete(t));
     for (Parameter p <- signature.parameters) {
         NodeId? fallback := b.unit.first(p.node, NodeKind.DefaultArgument);
@@ -104,6 +117,8 @@ fn checkCallable(Body b) {
         }
         ResolvedType type := b.concrete(valueType(p.boundType()));
         b.bind(p.node, type, p.immutable, true);
+        if (p.boundType().reference() || type.payload().pointer())
+            b.borrows.append({p.node.index, p.boundType().reference(), {0, p.node.index, p.node.index + 1}});
         if (b.failed()) return;
     }
     if (s.primary) {
@@ -116,7 +131,10 @@ fn checkCallable(Body b) {
         if (n.kind == NodeKind.ExpressionBody) {
             if (b.results::size == 1 && b.results[0].name == "auto") {
                 ResolvedType inferred := scalar(b, b.child(child, 0));
-                b.program.inferResult(b.body, inferred);
+                if (inferred.name == "null" || inferred.name == "never")
+                    b.table.fail(DiagnosticCode.InvalidOperatorDeclaration, "An operator needs an inferable result type",
+                                 b.part(child, 0).span, "", s.span);
+                else b.program.inferResult(b.body, inferred);
             } else checkReturn(b, b.child(child, 0));
         }
         else if (n.kind == NodeKind.Block) {

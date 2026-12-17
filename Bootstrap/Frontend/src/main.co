@@ -1,25 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using ast.source_unit: SourceUnit;
+using compiler_options: printHelp, valueHint;
 using Diagnostics: DiagnosticCode, error;
 using file.source_file: SourceFile, readSource, sameFile;
 using lexer.lexer: Lexer;
 using parser.parser: parse;
 using semantic.checked_program: CheckedProgram;
-using semantic.imports: defaultLibrary, directory, directoryOf;
+using semantic.imports: SourceModule, defaultLibrary, directory, directoryOf;
 using semantic.symbol_table: SymbolTable;
 using std::console;
+using token.token: Keyword;
+using util.unicode_identifier: canonicalName, identifierStart, identifierContinue;
 using util.symbol_printer: printSymbols;
 using util.ast_printer: printAst;
 using util.pstream: printLexer;
-using Backend: EmitKind, LoweredModule, ProgramLowering, hostBits, targetTriple;
+using Backend: EmitKind, LoweredModule, ProgramLowering, checkInterop, hostBits, targetTriple;
 
 // Only the explicit lexer modes use the native driver's special exit codes.
 typedef<enum> Mode(pub isize status) {
     pub Tokens(0), pub Tree(0), pub Symbols(0), pub Check(0), pub SilentScan(0xD00001), pub PrintScan(0xD00002);
 }
 
-fn<bool> emitProgram(CheckedProgram program, string triple, EmitKind kind, string output) {
+fn<bool> validModule(string name) {
+    if (name == "" || name == "_" || !identifierStart(name.charAt(0))) return false;
+    for (def i <- 1..name::size) if (!identifierContinue(name.charAt(i))) return false;
+    for (def keyword <- Keyword::values) if (keyword.reserved && name == keyword.spelling) return false;
+    return true;
+}
+
+fn<bool> emitProgram(CheckedProgram program, string triple, EmitKind kind, string output,
+                     final string[] includes, final string[] sources, bool record) {
+    for (string input <- sources) {
+        if (sameFile(input, output)) {
+            error(DiagnosticCode.OutputOverwritesSource.code, #"Output would overwrite source file '{input}'");
+            return false;
+        }
+    }
     for (def i <- 0..program.table.fileCount()) {
         string input := program.table.file(i).unit.end().span.source.path;
         if (sameFile(input, output)) {
@@ -29,7 +46,7 @@ fn<bool> emitProgram(CheckedProgram program, string triple, EmitKind kind, strin
     }
     def module = LoweredModule::new(triple, program.sizeBits);
     def lowering = ProgramLowering::new(program, module);
-    bool ok := lowering.run() && module.emit(kind, output);
+    bool ok := lowering.run(includes, sources, record) && module.emit(kind, output);
     lowering::delete;
     module::delete;
     return ok;
@@ -40,43 +57,44 @@ pub fn<isize> main(string[] args) {
     Mode mode = Mode.Tokens;
     string library = "";
     string[] modules = [];
+    string moduleName = "";
+    bool record = false;
+    bool explicitSource = false;
+    string[] includes = [];
+    string[] sources = [];
     string kind = "";
     string output = "";
     string format = "";
     usize bits = hostBits();
     string triple = "";
-    bool printTarget = false;
+    string action = "";
+    string emitFlag = "";
+    SourceModule[] sourceModules = [];
     usize i = 0;
     while (i < args::size) {
         string arg := args[i];
         i++;
-        if (arg == "--help") {
-            std::println("Usage: Bootstrap [-l | -L | -P | -S | --check] [--src] PATH\n"
-                         "  Print the token table for a .co or .clib file. Use -l for a silent scan.\n"
-                         "  Use -P to parse the file and print the syntax tree.\n"
-                         "  Use -S or --symbols to print declarations and their scopes.\n"
-                         "  Use -C or --check to check the file and its imports.\n"
-                         "  Supply --stdlib DIR or --extern NAME=PATH to locate dependencies.\n"
-                         "  Use --kind executable to require main. Output implies executable mode.\n"
-                         "  Use --emit llvm-ir|assembly|object [-o PATH] or --emit-object PATH.\n"
-                         "  Select --target TRIPLE and --target-bits 32|64, or use --print-target.");
-            return 0;
-        }
-        if (arg == "-L") mode = Mode.PrintScan;
+        if (arg == "--help" || arg == "--version" || arg == "--print-target") action = arg;
+        else if (arg == "-L") mode = Mode.PrintScan;
         else if (arg == "-P") mode = Mode.Tree;
         else if (arg == "-S" || arg == "--symbols") mode = Mode.Symbols;
         else if (arg == "--check" || arg == "-C") mode = Mode.Check;
         else if (arg == "-l") mode = Mode.SilentScan;
-        else if (arg == "--print-target") printTarget = true;
-        else if (arg == "--stdlib" || arg == "--extern" || arg == "--kind" || arg == "--target"
-                 || arg == "--target-bits" || arg == "--emit" || arg == "--emit-object" || arg == "-o" || arg == "--output") {
+        else if (arg == "--record-extern-interfaces") record = true;
+        else if (arg == "--target" || valueHint(arg) != "") {
             if (i == args::size || args[i] == "") {
-                error(DiagnosticCode.MissingOptionValue.code, #"{arg} requires a value");
+                string hint := if (arg == "--target") "a target triple" else valueHint(arg);
+                error(DiagnosticCode.MissingOptionValue.code, #"{arg} requires {hint}");
                 return 1;
             }
             string value := args[i];
             i++;
-            if (arg == "--stdlib") library = directory(value);
+            if (arg == "--src") {
+                path = value;
+                explicitSource = true;
+            } else if (arg == "--stdlib") library = directory(value);
+            else if (arg == "--c-include") includes.append(value);
+            else if (arg == "--c-source") sources.append(value);
             else if (arg == "--kind") {
                 if (value != "executable" && value != "library") {
                     error(DiagnosticCode.InvalidOptionValue.code, "--kind requires library or executable");
@@ -92,24 +110,59 @@ pub fn<isize> main(string[] args) {
                 bits = if (value == "32") 32 else 64;
             } else if (arg == "--emit") {
                 if (value != "llvm-ir" && value != "assembly" && value != "object") {
-                    error(DiagnosticCode.InvalidOptionValue.code, "--emit requires object, assembly, or llvm-ir");
+                    error(DiagnosticCode.InvalidOptionValue.code, "--emit requires " + valueHint(arg));
                     return 1;
                 }
                 format = value;
+                emitFlag = arg;
             } else if (arg == "-o" || arg == "--output" || arg == "--emit-object") {
                 output = value;
-                if (arg == "--emit-object") format = "object";
-            } else if (!value.contains("=") || value.startsWith("=") || value.endsWith("=")) {
-                error(DiagnosticCode.InvalidCompilationRequest.code, "--extern requires NAME=PATH");
-                return 1;
-            } else modules.append(value);
-        } else if (arg == "--src") {
-            if (i == args::size || args[i] == "") {
-                error(DiagnosticCode.MissingOptionValue.code, "--src requires a file path");
-                return 1;
+                if (emitFlag == "") emitFlag = arg;
+            } else {
+                usize split := value.indexOf("=") ?: 0;
+                if (arg != "--module-name" && (split == 0 || split + 1 == value::size)) {
+                    error(DiagnosticCode.InvalidOptionValue.code, arg + " requires " + valueHint(arg));
+                    return 1;
+                }
+                string label := if (arg == "--module-name") value else value.substring(0, split);
+                string owner = "";
+                string name = canonicalName(label);
+                usize? dot := label.indexOf(".");
+                if (arg == "--source-module" && dot != null) {
+                    owner = canonicalName(label.substring(0, dot));
+                    name = canonicalName(label.substring(dot + 1, label::size));
+                }
+                if (!validModule(name) || (arg == "--source-module" && dot != null && !validModule(owner))) {
+                    error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires a Cloth identifier as the module name");
+                    return 1;
+                }
+                if (arg == "--module-name") moduleName = name;
+                else if (arg == "--source-module") {
+                    string input := value.substring(split + 1, value::size);
+                    for (def existing <- sourceModules) {
+                        if (existing.name == name && existing.owner == owner) {
+                            error(DiagnosticCode.InvalidCompilationRequest.code,
+                                  #"Duplicate source module '{label}' at '{existing.path}' and '{input}'");
+                            return 1;
+                        }
+                    }
+                    sourceModules.append({owner, name, input});
+                } else {
+                    string input := value.substring(split + 1, value::size);
+                    for (def mapping <- modules) {
+                        if (mapping.startsWith(name + "=")) {
+                            error(DiagnosticCode.InvalidCompilationRequest.code, #"Duplicate --extern module name '{label}'");
+                            return 1;
+                        }
+                        usize pos := mapping.indexOf("=") ?: 0;
+                        if (sameFile(mapping.substring(pos + 1, mapping::size), input)) {
+                            error(DiagnosticCode.InvalidCompilationRequest.code, "A library source has multiple module names");
+                            return 1;
+                        }
+                    }
+                    modules.append(name + "=" + input);
+                }
             }
-            path = args[i];
-            i++;
         } else if (arg.startsWith("-")) {
             error(DiagnosticCode.UnknownOption.code, #"Unknown option '{arg}'");
             return 1;
@@ -118,22 +171,81 @@ pub fn<isize> main(string[] args) {
             return 1;
         } else path = arg;
     }
-    bool emit := output != "" || format != "";
-    if (printTarget) {
-        if (path != "" || emit || mode != Mode.Tokens) {
-            error(DiagnosticCode.InvalidCompilationRequest.code, "--print-target cannot compile a source file");
+    if (action == "--help") {
+        printHelp();
+        return 0;
+    }
+    if (action == "--version") {
+        std::println("cloth 0.1.0-dev");
+        return 0;
+    }
+    bool emit := emitFlag != "";
+    string scan := if (mode == Mode.PrintScan) "-L" else if (mode == Mode.SilentScan) "-l" else "";
+    if (action == "--print-target") {
+        string conflict := if (path != "") "--src" else if (emit) emitFlag else scan;
+        if (conflict != "") {
+            error(DiagnosticCode.InvalidCompilationRequest.code, #"--print-target is incompatible with {conflict}");
             return 1;
         }
+    }
+    if (record && (path == "" || scan != "")) {
+        error(DiagnosticCode.InvalidCompilationRequest.code, "--record-extern-interfaces requires a checked --src PATH");
+        return 1;
+    }
+    for (def mapping <- sourceModules) {
+        bool known = mapping.owner == "";
+        for (def dependency <- modules) if (dependency.startsWith(mapping.owner + "=")) known = true;
+        if (!known || path == "" || scan != "") {
+            error(DiagnosticCode.InvalidCompilationRequest.code,
+                  "--source-module requires a checked source and a declared --extern for a qualified owner");
+            return 1;
+        }
+    }
+    bool cInputs := includes::size != 0 || sources::size != 0;
+    if (cInputs && (action == "--print-target" || scan != "")) {
+        error(DiagnosticCode.InvalidCompilationRequest.code, "C inputs require a checked --src PATH");
+        return 1;
+    }
+    // Preserve the original positional input for Bootstrap inspection
+    // and convenience builds. The --src driver defaults to a library.
+    if ((explicitSource || path == "") && kind == "") kind = "library";
+    if (moduleName != "") {
+        if (kind == "executable") {
+            error(DiagnosticCode.InvalidCompilationRequest.code, "--module-name is only valid for library builds");
+            return 1;
+        }
+        kind = "library";
+    }
+    for (def mapping <- modules) {
+        if (mapping.startsWith(moduleName + "=")) {
+            error(DiagnosticCode.InvalidCompilationRequest.code, #"Library '{moduleName}' cannot depend on itself through --extern");
+            return 1;
+        }
+        usize pos := mapping.indexOf("=") ?: 0;
+        if (sameFile(path, mapping.substring(pos + 1, mapping::size))) {
+            error(DiagnosticCode.InvalidCompilationRequest.code, "An external library refers to the entry source");
+            return 1;
+        }
+    }
+    if (emit && kind == "library" && moduleName == "") {
+        error(DiagnosticCode.InvalidCompilationRequest.code, #"{emitFlag} requires --module-name for library output");
+        return 1;
+    }
+    if (emit && scan != "") {
+        error(DiagnosticCode.InvalidCompilationRequest.code, #"{emitFlag} is incompatible with lexer-only mode (-l or -L)");
+        return 1;
+    }
+    if (emit && mode != Mode.Tokens) {
+        error(DiagnosticCode.InvalidCompilationRequest.code, "Cannot combine output with inspection flags");
+        return 1;
+    }
+    if (action == "--print-target") {
         std::println(if (triple == "") targetTriple(bits) else triple);
         return 0;
     }
-    if (emit && (mode != Mode.Tokens || kind == "library" || modules::size != 0)) {
-        error(DiagnosticCode.InvalidCompilationRequest.code, "Bootstrap output requires an executable without --extern or inspection flags");
-        return 1;
-    }
-    if (emit || (kind != "" && mode == Mode.Tokens)) mode = Mode.Check;
+    if (emit || (mode == Mode.Tokens && (explicitSource || kind != "" || cInputs || record || sourceModules::size != 0))) mode = Mode.Check;
     if (path == "") {
-        error(DiagnosticCode.InvalidCompilationRequest.code, "compilation requires --src PATH");
+        error(DiagnosticCode.InvalidCompilationRequest.code, (if (emit) emitFlag else "compilation") + " requires --src PATH");
         return 1;
     }
     SourceFile? source = readSource(path);
@@ -150,17 +262,19 @@ pub fn<isize> main(string[] args) {
             if (!table.failed && mode == Mode.Symbols) printSymbols(table, root);
             if (!table.failed && mode == Mode.Check) {
                 if (library == "") library = defaultLibrary();
-                def program = CheckedProgram::new(table, library, modules, bits, emit || kind == "executable");
+                if (moduleName != "") table.nameModule(0, moduleName);
+                bool executable := kind == "executable" || (emit && kind != "library");
+                def program = CheckedProgram::new(table, library, modules, bits, executable, record, sourceModules);
+                if (triple == "") triple = targetTriple(bits);
                 if (!table.failed && emit) {
                     EmitKind selected := if (format == "llvm-ir") EmitKind.LlvmIr
                                          else if (format == "assembly") EmitKind.Assembly else EmitKind.Object;
-                    if (triple == "") triple = targetTriple(bits);
                     if (output == "") {
                         string suffix := if (format == "llvm-ir") "ll" else if (format == "assembly") "s" else "o";
                         output = path.substring(0, path::size - source.extension.suffix::size) + suffix;
                     }
-                    ok = emitProgram(program, triple, selected, output);
-                }
+                    ok = emitProgram(program, triple, selected, output, includes, sources, record);
+                } else if (!table.failed) ok = checkInterop(program, triple, includes, sources);
                 program::delete;
             }
             ok = ok && !table.failed;

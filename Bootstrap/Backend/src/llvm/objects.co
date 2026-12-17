@@ -23,6 +23,15 @@ interop<C> {
     }
 }
 
+pub fn<usize> enumTable(usize module, final unsigned int<8>[] name, usize initial, bool unnamed) = interop<C> {
+    LLVMValueRef value = (LLVMValueRef)initial;
+    if (!name.size || name.data[name.size - 1] || !LLVMIsConstant(value)) return 0;
+    LLVMValueRef table = objectConstant((LLVMModuleRef)module, (const char *)name.data, value);
+    LLVMSetLinkage(table, LLVMPrivateLinkage);
+    if (unnamed) LLVMSetUnnamedAddress(table, LLVMGlobalUnnamedAddr);
+    return (uintptr_t)table;
+};
+
 pub fn<usize> classStorage(usize context, final unsigned int<8>[] name, usize refs, usize count) = interop<C> {
     LLVMContextRef ctx = (LLVMContextRef)context;
     LLVMTypeRef *fields = (LLVMTypeRef *)refs;
