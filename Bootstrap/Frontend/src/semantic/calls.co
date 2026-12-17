@@ -408,6 +408,10 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     usize[] viable = [];
     bool genericArity = false;
     for (def candidate <- choices) {
+        if (b.declaration().kind == SymbolKind.Constant) {
+            b.program.resolveDimensions(candidate);
+            if (b.failed()) return empty();
+        }
         DeclarationInfo info := b.program.signature(candidate);
         if (explicit::size > info.generics::size) continue;
         genericArity = true;

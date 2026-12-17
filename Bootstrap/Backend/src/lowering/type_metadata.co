@@ -51,18 +51,17 @@ pub fn<ValueRef> metadata(FunctionLowering f, ResolvedType type) {
     return address;
 }
 
-pub fn<ResolvedType?> represented(FunctionLowering f, NodeId id, bool staticOnly ?: false) {
+fn<ResolvedType?> represented(FunctionLowering f, NodeId id) {
     def n := f.unit.node(id);
     if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.CastExpression)
-        return represented(f, f.unit.child(id, 0), staticOnly);
+        return represented(f, f.unit.child(id, 0));
     if (n.kind != NodeKind.ProviderExpression) return null;
     def base := f.unit.child(id, 0);
     if (n.value == "type") {
-        if (staticOnly && !f.owner.program.expression(f.context, base).receiver) return null;
         return f.typeOf(base);
     }
     if (n.value == "element") {
-        ResolvedType? parent := represented(f, base, staticOnly);
+        ResolvedType? parent := represented(f, base);
         if (parent != null && parent.payload().array()) return parent.payload().element();
     }
     return null;
@@ -70,11 +69,9 @@ pub fn<ResolvedType?> represented(FunctionLowering f, NodeId id, bool staticOnly
 
 pub fn<ValueRef> query(FunctionLowering f, NodeId id, NodeId base, string name) {
     def m := f.module;
-    // Constant initializers need the property itself. Ordinary queries
-    // must still evaluate the operand, even when its type is known.
+    // Ordinary queries still evaluate the receiver when its type is known.
     ResolvedType? known := represented(f, base);
-    ValueRef address = {0, 0};
-    if (!f.foldConstants || known == null || name == "name" || represented(f, base, true) == null) address = expression(f, base);
+    def address := expression(f, base);
     if (!f.active()) return {0, 0};
     if (name == "name") return m.loadBuffer(m.textType(), address);
     usize index := if (name == "element") 1 else if (name == "rank") 2 else if (name == "extent") 3

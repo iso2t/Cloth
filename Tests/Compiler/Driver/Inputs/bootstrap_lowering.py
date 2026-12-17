@@ -49,7 +49,7 @@ def main():
         "float-arithmetic-rounding", "wide-float-conversions", "stdlib-math-trig",
         "integer-decimal", "struct-default-equality",
         "array-slot-presence", "rectangular-empty-equality", "growable-struct-receivers",
-        "type-metadata-constants",
+        "type-metadata-constants", "enum-constants", "float-literal-precision",
     )
 
     def fixture_source(name):
@@ -58,6 +58,7 @@ def main():
 
     object_fixtures = (
         *driver_fixtures, "bootstrap-operators", "logical-context",
+        "string-size", "string-size-values", "binding-constraint-scopes",
         "primitive-integers", "primitive-floats", "loop-jumps", "stored-integer-range-loop",
         "primitive-integer", "numeric-methods", "integer-range-loop-values", "stdlib-range",
         "enum-comparisons", "enum-payload-narrowing", "nullable-enum-values", "value-type-tests",
@@ -89,6 +90,19 @@ def main():
     ):
         obj = name if name in object_fixtures else None
         compare(fixture_source(name), obj=obj)
+
+    # Only the first payload supplies SIZE. Checking the entire case on
+    # demand would incorrectly make First.copy a dependency of SIZE.
+    compare("""
+        fn shape(int[SIZE] row) {}
+        const int SIZE = Choice.First.code;
+        const bool FLAG = Choice.Second.active;
+        typedef<enum> Choice(pub int code, pub int copy, pub bool active = 42) {
+            pub First(2, SIZE), pub Second(3, 4);
+        }
+        const int COPY = Choice.First.copy;
+        pub fn<int> main() = if (FLAG && COPY == 2) 42 else 0;
+    """, obj="enum-order")
 
     # The index replaces the entire array. The captured row must still
     # own its original buffer when the selected cell is copied out.

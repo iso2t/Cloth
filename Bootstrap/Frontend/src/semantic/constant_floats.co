@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Compiler/src/semantic/constants.cpp
+
+using std::strings;
+using token.numeric_literals: decimalDigits;
+
+interop<C> {
+    #include <math.h>
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <string.h>
+
+    // A half midpoint is exact in binary64 and has at most 25 decimal
+    // places. When parsing rounded onto one, compare the original digits
+    // before breaking a tie. A midpoint cannot be a power of ten.
+    static int midpointOrder(const char *source, double midpoint) {
+        char exact[40];
+        snprintf(exact, sizeof exact, "%.25f", midpoint);
+        const char *a = source + strspn(source, "0.");
+        const char *b = exact + strspn(exact, "0.");
+        while (*b || (*a && *a != 'E' && *a != 'e')) {
+            if (*a == '.') ++a;
+            if (*b == '.') ++b;
+            int x = (*a && *a != 'E' && *a != 'e') ? *a++ : '0';
+            int y = *b ? *b++ : '0';
+            if (x != y) return x - y;
+        }
+        return 0;
+    }
+
+    static double halfValue(double x, const char *spelling) {
+        if (!isfinite(x) || !x) return x;
+        double value = fabs(x);
+        if (value > 65520.) return copysign(INFINITY, x);
+        int exponent = ilogb(value) - 10;
+        double step = ldexp(1., exponent < -24 ? -24 : exponent);
+        double units = value / step, whole = floor(units);
+        if (units - whole == .5) {
+            int order = spelling ? midpointOrder(spelling, value) : 0;
+            if (order > 0 || (!order && fmod(whole, 2.))) ++whole;
+        } else if (units - whole > .5) ++whole;
+        double result = whole * step;
+        return copysign(result > 65504. ? INFINITY : result, x);
+    }
+}
+
+fn<float<64>> parseReal(final unsigned int<8>[] bytes, usize width) = interop<C> {
+    const char *text = (const char *)bytes.data;
+    if (width == 32) return strtof(text, NULL);
+    double x = strtod(text, NULL);
+    return width == 16 ? halfValue(x, text + (*text == '-')) : x;
+};
+
+pub fn<float<64>> floatingValue(string text, usize width) = parseReal(std::encodeUtf8(text + "\0"), width);
+
+pub fn<float<64>> rounded(float<64> x, usize width) = interop<C> {
+    if (width == 16) return halfValue(x, NULL);
+    return width == 32 ? (float)x : x;
+};
+
+pub fn<bool> finite(float<64> x) = interop<C> { return isfinite(x); };
+
+pub fn<float<64>> floatOperation(string op, float<64> x, float<64> y, usize width) {
+    if (width == 64) {
+        if (op == "+") return x + y;
+        if (op == "-") return x - y;
+        if (op == "*") return x * y;
+        if (op == "/") return x / y;
+        if (op == "**") return x ** y;
+        return x % y;
+    }
+    float a := x -> float;
+    float b := y -> float;
+    float result := if (op == "+") a + b else if (op == "-") a - b else if (op == "*") a * b
+                    else if (op == "/") a / b else if (op == "**") a ** b else a % b;
+    return rounded(result -> float<64>, width);
+}
+
+// Truncate before testing representability, including for integers wider
+// than the host. Each remainder is exactly representable in binary64.
+pub fn<string?> truncated(float<64> x) {
+    if (!finite(x)) return null;
+    float<64> magnitude = if (x < 0.0) -x else x;
+    if (magnitude < 1.0) return "0";
+    unsigned int<64>[] words = [];
+    while (magnitude >= 1.0) {
+        words.append((magnitude % 4294967296.0) -> unsigned int<64>);
+        magnitude /= 4294967296.0;
+    }
+    return (if (x < 0.0) "-" else "") + decimalDigits(words);
+}

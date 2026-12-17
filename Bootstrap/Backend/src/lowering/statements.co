@@ -2,13 +2,14 @@
 
 // See Documentation/compiler/internals/Backend.rst
 
-using Frontend: CallTarget, IndexedAccess, LocalReference, NodeId, NodeKind, ResolvedType;
+using Frontend: ConstantValue, CallTarget, IndexedAccess, LocalReference, NodeId, NodeKind, ResolvedType;
 using lowering.aggregate_storage: allocateLocal, readSlot, writeSlot;
 using lowering.array_place: destination, refresh;
 using lowering.array_iteration: arrayLoop;
 using lowering.array_shape: SlotAddress, updateGrowableWitness;
 using lowering.array_storage: assignArray, snapshot;
 using lowering.string_value: joinText;
+using lowering.constants: constant;
 using lowering.control_flow: conditional, loop, loopJump;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
@@ -72,10 +73,9 @@ fn assign(FunctionLowering f, NodeId id) {
         NodeId source := f.unit.child(id, 2);
         LocalReference? local := f.owner.program.local(f.context, target);
         if (local == null) { f.fail(target, "Expected a constrained binding"); return; }
-        bool previous := f.foldConstants;
-        f.foldConstants = true;
-        def range := expression(f, f.unit.child(f.unit.child(id, 1), 0));
-        f.foldConstants = previous;
+        ConstantValue? bounds := f.owner.program.constraint(f.context, target);
+        if (bounds == null) { f.fail(target, "Expected checked constraint bounds"); return; }
+        def range := constant(f, f.unit.child(f.unit.child(id, 1), 0), bounds);
         def value := f.convert(source, expression(f, source), local.type);
         if (f.active()) f.bindRange(target, local.type, value, range, n.value == ":=");
         return;

@@ -52,11 +52,35 @@ def main():
         pub fn<usize> add(usize x, usize y ?: x) = x + y;
         pub fn<int<12>?> opt(final int<12>? value) = value;
     """)
+    constants = fixtures / "constants"
+    # Exercise the signed magnitude, target word size and raw UTF-8
+    # encodings independently of the exported function signatures.
+    values = source("values", r"""
+        namespace outer {
+            pub const int<97> NEG = -((1 << 80) + 42);
+            pub const unsigned int<12> WRAPPED = 4095 + 2;
+            pub const int QUOTIENT = (-97 / 2) - (-13 % 7);
+            pub const usize BITS = usize::size * 8;
+            pub const float<16> HALF = 1.000488281250000001;
+            pub const float<64> ZERO = -0.0;
+            pub const string TEXT = "é\0" + "😀";
+            pub const bool MATCH = true || 1 / 0 == 0;
+            typedef<struct> Private { pub const int HIDDEN = 42; }
+        }
+    """)
     for bits in (None, "32", "64"):
         if bits:
             target = run(compiler, "--print-target", "--target-bits", bits)
             if target.returncode or target.stdout.decode().strip() == host:
                 continue
+        compare("values", values, library="Values", bits=bits)
+        for module, client in (("Build", "main"), ("Bounds", "ranges")):
+            api = constants / f"{module}.co"
+            path = constants / f"{client}.co"
+            compare(module, api, library=module, bits=bits)
+            compare(f"{module}-direct", path, bits=bits)
+            compare(f"{module}-client", path, "--extern", f"{module}={api}",
+                    "--record-extern-interfaces", bits=bits)
         compare("counter", provider, library="Counter", bits=bits)
         compare("widths", c / "integerBodies.co", library="Widths", bits=bits)
         for name, api, client in (("Arithmetic", "api", "main"), ("Geometry", "geometry", "geometry-main")):

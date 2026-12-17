@@ -72,9 +72,6 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     pub def<NodeId?> projecting = null;
     pub def<ValueRef> statePayload = {0, 0};
     pub def<bool> liveSelf = false;
-    // Constant declarations and binding constraints can use static
-    // metadata without materializing a runtime type descriptor.
-    pub def<bool> foldConstants = false;
     pub def<usize> effects = 0;
     def<ObjectAccess[]> accesses = [];
     pub def<ValueRef> receiver = {0, 0};
@@ -118,6 +115,11 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         receiver = module.extract(value, 0);
         handle = module.extract(value, 1);
         permission = module.extract(value, 2);
+    }
+
+    pub mt<bool> namedConstant(NodeId id) {
+        usize target := owner.program.expression(context, id).target;
+        return target != 0 && owner.program.table.get(target).kind == SymbolKind.Constant;
     }
 
     pub mt<bool> enumField(NodeId id) {
@@ -329,6 +331,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     }
 
     pub mt<ValueRef?> localSlot(NodeId id, bool immutableOnly ?: false) {
+        if (namedConstant(id)) return null;
         if (projection(id) != 0 || enumField(id)) return null;
         if (classField(id)) {
             if (immutableOnly) return null;

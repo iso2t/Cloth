@@ -244,7 +244,9 @@ pub fn<usize> constInt(usize type, int<64> number) = interop<C> {
 
 pub fn<usize> decimalInt(usize type, final unsigned int<8>[] digits) = interop<C> {
     if (LLVMGetTypeKind((LLVMTypeRef)type) != LLVMIntegerTypeKind || !digits.size || digits.size > UINT32_MAX) return 0;
-    for (size_t i = 0; i < digits.size; ++i)
+    size_t start = digits.data[0] == '-' ? 1 : 0;
+    if (start == digits.size) return 0;
+    for (size_t i = start; i < digits.size; ++i)
         if (digits.data[i] < '0' || digits.data[i] > '9') return 0;
     return (uintptr_t)LLVMConstIntOfStringAndSize((LLVMTypeRef)type, (const char *)digits.data, (unsigned)digits.size, 10);
 };
@@ -275,6 +277,18 @@ pub fn<usize> buildUnary(usize builder, string op, usize value) = unary(builder,
 
 pub fn<usize> buildShift(usize builder, usize value, usize count, bool right, bool sign, bool signedCount) =
     shift(builder, value, count, right, sign, signedCount);
+
+pub fn<unsigned int<64>> floatBits(float<64> value) = interop<C> {
+    uint64_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    return bits;
+};
+
+pub fn<usize> foldedReal(usize type, float<64> value) = interop<C> {
+    LLVMTypeKind kind = LLVMGetTypeKind((LLVMTypeRef)type);
+    if (kind != LLVMHalfTypeKind && kind != LLVMFloatTypeKind && kind != LLVMDoubleTypeKind) return 0;
+    return (uintptr_t)LLVMConstReal((LLVMTypeRef)type, value);
+};
 
 pub fn<usize> constReal(usize type, string text) = realConstant(type, std::encodeUtf8(text));
 

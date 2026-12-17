@@ -5,7 +5,10 @@
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
 using semantic.body_checker: Body;
+using semantic.bodies: checkConstant;
 using semantic.calls: call;
+using semantic.constants: evaluateConstant;
+using semantic.constant_values: ConstantValue;
 using semantic.reference_equality: classEqualityMayCall;
 using semantic.operator_selection: contextBody, nestedEquality, peerHint, project, selectedBinary;
 using semantic.checked_program: DeclarationInfo, ExpressionInfo, empty, value;
@@ -13,7 +16,7 @@ using semantic.expressions: expression, scalar;
 using semantic.symbol_table: SymbolKind;
 using semantic.states: checkStateAccess, missingState, stateFor, stateHost, transition;
 using semantic.storage_borrows: addressType;
-using semantic.types: ResolvedType, baseName, genericBound, genericName, plain, sameType;
+using semantic.types: ResolvedType, baseName, genericBound, genericName, plain, sameType, namedSymbol;
 using std::strings;
 using token.token: TokenSpan;
 
@@ -67,7 +70,14 @@ pub fn checkIntegerOperation(Body b, string op, ResolvedType left, ResolvedType 
         return;
     }
     if (op != "/" && op != "%" && op != "**" && op != "<<" && op != ">>") return;
-    string count := signedLiteral(b, rhs);
+    // Initializers are type checked in full. Invalid arithmetic is
+    // diagnosed by the evaluator only along the selected path.
+    if (b.declaration().kind == SymbolKind.Constant) return;
+    string count = signedLiteral(b, rhs);
+    if (count == "" && (op == "<<" || op == ">>")) {
+        ConstantValue? amount := evaluateConstant(b.program, b.body, rhs, false);
+        if (amount != null) count = amount.lower.text;
+    }
     if (count == "") return;
     if (op == "<<" || op == ">>") {
         usize width := left.width(b.program.sizeBits);
@@ -81,7 +91,10 @@ pub fn checkIntegerOperation(Body b, string op, ResolvedType left, ResolvedType 
         b.table.fail(DiagnosticCode.IntegerZeroDivisor, "Integer divisor is zero", b.node(rhs).span);
     } else if (count == "-1" && !left.unsignedInteger()) {
         string a := signedLiteral(b, lhs);
-        if (a.startsWith("-") && !fits(a.removePrefix("-"), left.name, false, b.program.sizeBits))
+        def operand := b.node(lhs);
+        bool minimum := operand.kind == NodeKind.ProviderExpression && operand.value == "min"
+            && b.program.callTarget(b.body, lhs) == null;
+        if (minimum || (a.startsWith("-") && !fits(a.removePrefix("-"), left.name, false, b.program.sizeBits)))
             b.table.fail(DiagnosticCode.IntegerDivisionOverflow, "Signed division exceeds the result type", where);
     }
 }
@@ -138,7 +151,10 @@ pub fn<ExpressionInfo> unary(Body b, NodeId id, ResolvedType? hint) {
 }
 
 pub fn<ExpressionInfo> cast(Body b, NodeId id) {
-    ResolvedType source := scalar(b, b.child(id, 0));
+    ResolvedType destination := plain(b.part(id, 1).value);
+    ResolvedType? hint = null;
+    if (destination.floating()) hint = destination;
+    ResolvedType source := scalar(b, b.child(id, 0), hint);
     if (source.symbol != 0) {
         string name := b.part(id, 1).value;
         def host := stateHost(b, b.child(id, 0), source);
@@ -156,7 +172,8 @@ pub fn<ExpressionInfo> cast(Body b, NodeId id) {
         b.unknownEffect();
         return value(b.program.signature(conversion).results[0], method);
     }
-    if (source.symbol != 0 && b.table.syntax(source.symbol).kind == NodeKind.EnumDeclaration && target.payload().integer())
+    if (source.symbol != 0 && !source.payload().array() && b.table.syntax(source.symbol).kind == NodeKind.EnumDeclaration
+        && target.payload().integer())
         return value(target);
     if (source.nullable() && target.nullable() && numeric(b, source.payload()) && numeric(b, target.payload())) return value(target);
     if (b.accepts(target, source) || (source.name != "bool" && b.accepts(source, target)) || (numeric(b, source) && numeric(b, target))
@@ -220,7 +237,50 @@ fn<bool> numericLiteral(Body b, NodeId id) {
     Node n := b.node(id);
     if (n.kind == NodeKind.GroupExpression || (n.kind == NodeKind.UnaryExpression && (n.value == "+" || n.value == "-")))
         return numericLiteral(b, b.child(id, 0));
+    if (n.kind == NodeKind.BinaryExpression && (n.value == "<<" || n.value == ">>"))
+        return numericLiteral(b, b.child(id, 0)) && numericLiteral(b, b.child(id, 1));
     return n.kind == NodeKind.IntegerLiteral || n.kind == NodeKind.FloatLiteral;
+}
+
+// Inspect declared widths without evaluating the peer early. A bare
+// literal supplies no precision, and a null fallback inherits the
+// surrounding context. The integer width is independent of promotion
+// to float in a mixed expression.
+fn<ResolvedType?> numericPeer(Body b, NodeId id, bool integerOnly) {
+    def n := b.node(id);
+    if (n.kind == NodeKind.GroupExpression || (n.kind == NodeKind.UnaryExpression && (n.value == "+" || n.value == "-")))
+        return numericPeer(b, b.child(id, 0), integerOnly);
+    if (n.kind == NodeKind.BinaryExpression || n.kind == NodeKind.ElvisExpression || n.kind == NodeKind.IfExpression) {
+        ResolvedType? result = null;
+        for (def i <- 0..n.childCount) {
+            if (n.kind == NodeKind.IfExpression && i % 2 == 0 && i + 1 < n.childCount) continue;
+            ResolvedType? peer := numericPeer(b, b.child(id, i), integerOnly);
+            if (peer == null) continue;
+            if (result == null || (peer.floating() && (!result.floating() || peer.width(0) > result.width(0)))) result = peer;
+            if (n.kind == NodeKind.ElvisExpression || n.value == "<<" || n.value == ">>") break;
+        }
+        return result;
+    }
+    ResolvedType? type = null;
+    if (n.kind == NodeKind.CastExpression) type = plain(b.part(id, 1).value);
+    if (n.kind == NodeKind.NameExpression) {
+        type = localHint(b, id);
+        if (type == null) {
+            usize target := namedSymbol(b.table, b.context, n.value, SymbolKind.Constant);
+            if (target != 0) type = b.program.signature(target).value;
+        }
+    }
+    if (type == null || !type.payload().numeric() || (integerOnly && !type.payload().integer())) return null;
+    return type.payload();
+}
+
+fn<bool> takesPrecision(Body b, NodeId id) {
+    def n := b.node(id);
+    if (n.kind == NodeKind.GroupExpression || (n.kind == NodeKind.UnaryExpression && (n.value == "+" || n.value == "-")))
+        return takesPrecision(b, b.child(id, 0));
+    if (n.kind == NodeKind.ElvisExpression && b.part(id, 0).kind == NodeKind.NullLiteral)
+        return takesPrecision(b, b.child(id, 1));
+    return n.kind == NodeKind.FloatLiteral;
 }
 
 fn<ExpressionInfo> rangeLiteral(Body b, NodeId id, ResolvedType? endpoint, DiagnosticCode code) {
@@ -289,12 +349,24 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     }
     ResolvedType? evaluated = null;
     if (membership || op == "==" || op == "!=") {
-        ResolvedType? peer := localHint(b, second);
+        ResolvedType? peer = localHint(b, second);
+        if (peer == null && (rhs.kind == NodeKind.TypeReference || rhs.kind == NodeKind.NameExpression)) {
+            usize constant := namedSymbol(b.table, b.context, rhs.value, SymbolKind.Constant);
+            if (constant != 0) {
+                peer = b.program.signature(constant).value;
+                if (rhs.kind == NodeKind.TypeReference) {
+                    checkConstant(b.program, constant, rhs.span);
+                    evaluated = peer;
+                    b.program.record(b.body, second, value(b.program.signature(constant).value, constant));
+                }
+            }
+        }
         // A literal member can take its width from a computed range.
         // Retain the checked operand so calls and indices are visited once.
         bool index := rhs.kind == NodeKind.IndexExpression && !indexedType;
         if (numericLiteral(b, first) && (bounds(rhs) || index
-            || rhs.kind == NodeKind.CallExpression || rhs.kind == NodeKind.MemberExpression)) {
+            || rhs.kind == NodeKind.CallExpression || rhs.kind == NodeKind.MemberExpression
+            || rhs.kind == NodeKind.ProviderExpression)) {
             if (bounds(rhs)) {
                 def info := membershipBounds(b, second, null);
                 if (b.failed() || !info.fallsThrough) return info;
@@ -321,6 +393,19 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         if (peer != null && peer.symbol != 0) {
             ResolvedType? parameter := peerHint(b, peer, op, true);
             if (parameter != null) leftHint = parameter;
+        }
+    }
+    if (!membership && (compare || op == "+" || op == "-" || op == "*" || op == "/" || op == "%" || op == "**")) {
+        bool integerOnly := operand(b, first).kind == NodeKind.IntegerLiteral;
+        if ((integerOnly && compare) || takesPrecision(b, first)) {
+            ResolvedType? peer := numericPeer(b, second, integerOnly);
+            if (peer != null && (integerOnly || peer.floating())) {
+                // Without a floating destination, arithmetic starts at
+                // float and can widen. Comparisons take the peer width.
+                if (!compare && (hint == null || !hint.payload().floating()) && peer.width(0) == 16)
+                    leftHint = plain("float");
+                else leftHint = peer;
+            }
         }
     }
     bool fieldTest := b.initializing != 0 && b.node(id).kind == NodeKind.TypeCheck
@@ -403,6 +488,8 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     ResolvedType? rightHint = null;
     if (left.numeric() || left.payload().numeric() || left.payload().array()
         || (left.symbol != 0 && b.node(second).kind == NodeKind.StructLiteral)) rightHint = left.payload();
+    if (compare && left.payload().floating() && rhs.kind == NodeKind.IntegerLiteral)
+        rightHint = numericPeer(b, first, true);
     if (op == "<<" || op == ">>") rightHint = null;
     if (compare && (left.payload().array() || b.program.isRange(left.payload()))) rightHint = comparisonHint(b, second, left);
     if (op == "==" || op == "!=") {

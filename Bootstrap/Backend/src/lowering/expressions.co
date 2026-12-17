@@ -2,14 +2,15 @@
 
 // See Documentation/compiler/internals/Backend.rst
 
-using Frontend: CallTarget, IndexedAccess, NodeId, NodeKind, ResolvedType, SymbolKind;
+using Frontend: ConstantValue, CallTarget, IndexedAccess, NodeId, NodeKind, ResolvedType, SymbolKind;
 using lowering.array_access: mutate, readIndex;
 using lowering.array_iteration: arrayComparison;
 using lowering.array_storage: arraySize, literal, snapshot, word;
 using lowering.calls: call;
 using lowering.control_flow: conditional, logical;
 using lowering.enum_value: enumName, readEnumField;
-using lowering.type_metadata: metadata, query, represented;
+using lowering.type_metadata: metadata, query;
+using lowering.constants: constant;
 using lowering.function: FunctionLowering;
 using lowering.index_operators: indexed;
 using lowering.state_value: stateExpression;
@@ -65,14 +66,6 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
         def program := f.owner.program;
         def x := f.typeOf(a).payload();
         def y := f.typeOf(b).payload();
-        if (f.foldConstants && x.name == "typeinfo" && y.name == "typeinfo") {
-            ResolvedType? left := represented(f, a, true);
-            ResolvedType? right := represented(f, b, true);
-            if (left != null && right != null) {
-                bool same := left.symbol == right.symbol && left.name == right.name;
-                return f.module.constant(f.module.integer(8), if (same == (op != "!=")) 1 else 0);
-            }
-        }
         if ((program.isObject(x) && program.isObject(y)) || (program.isNumber(x) && y.numeric())
             || (program.isNumber(y) && x.numeric())) return objectComparison(f, a, b, op);
     }
@@ -128,6 +121,16 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     usize projection := f.projection(id);
     if (projection != 0) return projectOperand(f, id, projection);
     def n := f.unit.node(id);
+    if (n.kind == NodeKind.NameExpression || n.kind == NodeKind.ProviderExpression
+        || n.kind == NodeKind.MemberExpression || n.kind == NodeKind.TypeReference) {
+        usize target := f.owner.program.expression(f.context, id).target;
+        if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.Constant) {
+            ConstantValue? value := f.owner.program.constant(target);
+            if (value != null) return constant(f, id, value);
+            f.fail(id, "Expected a checked constant");
+            return {0, 0};
+        }
+    }
     if (n.kind == NodeKind.UnaryExpression || n.kind == NodeKind.CastExpression || n.kind == NodeKind.TypeCheck) {
         CallTarget? selected := f.owner.program.callTarget(f.context, id);
         if (selected != null) {
@@ -225,20 +228,6 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
         if (f.enumField(id)) return f.view(id, readEnumField(f, id, target));
         if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.EnumCase)
             return f.module.constant(f.module.scalar(Scalar.EnumTag), f.owner.program.table.get(target).ordinal -> int<64>);
-        if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.Constant && f.typeOf(id).name != "string") {
-            def table := f.owner.program.table;
-            def unit := table.unit(target);
-            def declaration := table.get(target).declaration;
-            def site := unit.child(declaration, unit.node(declaration).childCount - 1);
-            // Use the initializer's checked type before converting to the
-            // declared width. A reference can be in a different source unit.
-            def body = FunctionLowering::new(f.owner, target, unit, f.module);
-            body.foldConstants = true;
-            def result := body.convert(site, expression(body, site), f.typeOf(id));
-            if (body.valid() && !f.module.constantValueOf(result)) body.fail(site, "Expected a compile-time constant");
-            body::delete;
-            return result;
-        }
     }
     if (n.kind == NodeKind.IfExpression || n.kind == NodeKind.IfStatement) return conditional(f, id, true);
     if (n.kind == NodeKind.BinaryExpression) return binary(f, id, n.value);
@@ -246,15 +235,6 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
         return typeTest(f, id);
     if (n.kind == NodeKind.TypeCheck && n.value == "is" && f.owner.program.isRange(f.typeOf(f.unit.child(id, 1))))
         return rangeComparison(f, id, ":");
-    if ((n.kind == NodeKind.NameExpression || n.kind == NodeKind.ProviderExpression) && f.typeOf(id).name == "string") {
-        def target := f.owner.program.expression(f.context, id).target;
-        if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.Constant) {
-            string? text := f.owner.program.constantText(f.context, id);
-            if (text != null) return f.module.textLiteral(text);
-            f.fail(id, "Expected a compile-time string constant");
-            return {0, 0};
-        }
-    }
     if (n.kind == NodeKind.NameExpression) {
         def type := f.typeOf(id);
         if (type.name == "function" && type.symbol != 0 && f.owner.program.table.get(type.symbol).kind == SymbolKind.Function

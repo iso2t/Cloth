@@ -5,6 +5,9 @@
 using ast.source_unit: NodeId, NodeKind;
 using Diagnostics: DiagnosticCode;
 using semantic.bodies: checkBodies;
+using semantic.constants: evaluateConstant;
+using semantic.constant_values: ConstantBinding, ConstantValue;
+using semantic.array_indices: resolveExtents;
 using semantic.c_interop: CBinding;
 using semantic.calls: argumentsOf, specializeMember;
 using semantic.inheritance: dispatchImplementation;
@@ -90,6 +93,7 @@ typedef<struct> StateContracts { pub usize host, pub usize[] methods; }
 typedef<struct> DispatchUse { pub usize caller, pub NodeId site, pub usize contract; }
 
 typedef<struct> LiveObject { pub usize context, pub NodeId node; }
+typedef<struct> BindingRange { pub usize context, pub NodeId declaration, pub ConstantValue bounds; }
 typedef<struct> ElementEquality { pub ResolvedType type, pub usize body, pub bool mayCall; }
 
 pub typedef<struct> IndexedAccess {
@@ -136,11 +140,15 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub def<bool> objectBorrows = false;
     pub def<bool> constraintBorrows = false;
     def<TextBinding[]> strings = [];
+    def<ConstantBinding[]> constants = [];
+    def<BindingRange[]> constraints = [];
+    def<LiveObject[]> activePayloads = [];
     pub def<CallTarget[]> calls = [];
     pub def<CBinding[]> cBindings = [];
     // Constants and functions returning borrows are checked on demand.
     // An in-progress declaration cannot supply its own contract.
     pub def<usize[]> checkState = [];
+    def<usize[]> dimensionState = [];
     pub def<usize> entryPoint = 0;
     pub def<usize> sizeBits = 64;
 
@@ -214,7 +222,70 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt add(DeclarationInfo declaration) {
         declarations.append(declaration);
         checkState.append(0);
+        dimensionState.append(0);
     }
+    // Case arguments omit modifiers. Missing trailing values belong to
+    // the header field's body, with its own checked expression facts.
+    pub mt<usize, NodeId> enumArgument(usize field, usize item) {
+        def unit := table.unit(item);
+        def declaration := table.get(item).declaration;
+        usize index = 0;
+        usize count := unit.node(declaration).childCount;
+        while (index < count && unit.childNode(declaration, index).kind == NodeKind.Modifier) index++;
+        usize entry = table.head(table.get(field).owner);
+        while (entry != 0) {
+            usize target := table.entry(entry).target;
+            if (target == field) break;
+            if (table.get(target).kind == SymbolKind.Field && table.syntax(target).kind == NodeKind.HeaderField) index++;
+            entry = table.entry(entry).next;
+        }
+        if (index < count) return item, unit.child(declaration, index);
+        def header := table.get(field).declaration;
+        return field, unit.child(header, unit.node(header).childCount - 1);
+    }
+
+    pub mt<bool> enterPayload(usize source, NodeId site) {
+        for (def item <- activePayloads)
+            if (item.context == source && item.node.index == site.index) return false;
+        activePayloads.append({source, site});
+        return true;
+    }
+    pub mt leavePayload() { activePayloads.removeAt(activePayloads::size - 1); }
+
+    pub mt recordConstraint(usize context, NodeId declaration, ConstantValue bounds) =
+        constraints.append({context, declaration, bounds});
+    pub mt<ConstantValue?> constraint(usize context, NodeId declaration) {
+        for (def item <- constraints)
+            if (item.context == context && item.declaration.index == declaration.index) return item.bounds;
+        return null;
+    }
+
+    pub mt recordConstant(usize id, ConstantValue result) = constants.append({id, result});
+    pub mt<ConstantValue?> constant(usize id) {
+        for (def item <- constants) if (item.symbol == id) return item.value;
+        return null;
+    }
+
+    // Resolve dimensions after all declarations have a signature. A
+    // later constant or an imported one can supply a parameter length.
+    pub mt resolveDimensions(usize id) {
+        if (id > table.size() || dimensionState[id - 1] == 2 || table.failed) return;
+        if (dimensionState[id - 1] == 1) {
+            def item := table.get(id);
+            table.fail(DiagnosticCode.ConstantCycle, #"Cyclic dependency on the signature of '{item.name}' in a constant initializer", item.span);
+            return;
+        }
+        dimensionState[id - 1] = 1;
+        def info = signature(id);
+        info.value = resolveExtents(self, id, info.value);
+        for (def i <- 0..info.parameters::size)
+            info.parameters[i].type = resolveExtents(self, id, info.parameters[i].type, info.parameters[i].node);
+        for (def i <- 0..info.results::size)
+            info.results[i] = resolveExtents(self, id, info.results[i]);
+        declarations[id - 1] = info;
+        dimensionState[id - 1] = 2;
+    }
+
     pub mt recordBorrowSource(usize id, usize? parameter, usize source) {
         if (parameter == null) declarations[id - 1].borrowResultSource = source;
         else declarations[id - 1].parameters[parameter].pointerDefaultSource = source;
@@ -336,12 +407,20 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         if (text != null) strings.append({context, declaration, text});
     }
 
+    pub mt rememberText(usize context, NodeId id, string text) = strings.append({context, id, text});
+
     pub mt<string?> constantText(usize context, NodeId id) {
         def unit := table.unit(symbolFor(context));
         def n := unit.node(id);
         if (n.kind == NodeKind.StringLiteral) return n.value;
-        if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.CastExpression)
+        if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.ExpressionStatement
+            || (n.kind == NodeKind.CastExpression && callTarget(context, id) == null))
             return constantText(context, unit.child(id, 0));
+        if (n.kind == NodeKind.Block && n.childCount != 0) return constantText(context, unit.child(id, n.childCount - 1));
+        if (n.kind == NodeKind.ProviderExpression && n.value == "name") {
+            ConstantValue? result := evaluateConstant(self, context, id, false);
+            if (result != null) return result.lower.text;
+        }
         if (n.kind == NodeKind.BinaryExpression && n.value == "+" && callTarget(context, id) == null) {
             string? left := constantText(context, unit.child(id, 0));
             if (left == null) return null;
@@ -349,19 +428,14 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             if (right != null) return left + right;
         }
         if (n.kind == NodeKind.IfExpression) {
-            usize i = 0;
-            while (i + 1 < n.childCount) {
-                def condition := unit.childNode(id, i);
-                if (condition.kind != NodeKind.BooleanLiteral) return null;
-                if (condition.value == "true") return constantText(context, unit.child(id, i + 1));
-                i += 2;
-            }
-            if (i < n.childCount) return constantText(context, unit.child(id, i));
+            for (def item <- strings)
+                if (item.context == context && item.declaration.index == id.index) return item.text;
         }
-        if (n.kind != NodeKind.NameExpression && n.kind != NodeKind.ProviderExpression) return null;
+        if (n.kind != NodeKind.NameExpression && n.kind != NodeKind.ProviderExpression && n.kind != NodeKind.MemberExpression) return null;
         usize target := expression(context, id).target;
         if (target != 0 && table.get(target).kind == SymbolKind.Constant) {
-            for (def item <- strings) if (item.context == target) return item.text;
+            ConstantValue? result := constant(target);
+            if (result != null && signature(target).value.name == "string") return result.lower.text;
         } else {
             LocalReference? binding := local(context, id);
             if (binding != null) {

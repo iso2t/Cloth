@@ -5,7 +5,7 @@ using api: openModule, closeModule, verifyIr, emitModule, integerType, floatType
            buildBinary, buildIntegerCast, buildBoolean, buildReturn, appendBlock,
            positionBlock, deleteBlock, buildCondition, buildJump, buildPhi,
            insertionBlock, buildUnreachable, startPhi, addIncoming,
-           constReal, buildNumericCast, buildUnary, buildShift, buildPredicate, buildSelect,
+           constReal, foldedReal, buildNumericCast, buildUnary, buildShift, buildPredicate, buildSelect,
            buildOverflow, extractOverflow, buildGuard, buildRangeCheck, buildRoundedFloat, constantZero,
            rangeType, arrayType, descriptorType, initialValue, constantValue, constantIndex, buildInsert, buildExtract,
            buildFieldAddress, buildElementAddress, readPointer, writePointer, buildArrayGuard, buildArrayCall,
@@ -347,6 +347,10 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     pub mt<ValueRef> decimal(TypeRef type, string digits) =
         checkedValue(if (valid() && type.belongsTo(h.context)) decimalInt(type.handle, std::encodeUtf8(digits)) else 0,
                      "Expected an integer literal");
+
+    pub mt<ValueRef> realValue(TypeRef type, float<64> value) =
+        checkedValue(if (valid() && type.belongsTo(h.context)) foldedReal(type.handle, value) else 0,
+                     "Expected a floating-point constant");
 
     pub mt<ValueRef> real(TypeRef type, string text) =
         checkedValue(if (valid() && type.belongsTo(h.context)) constReal(type.handle, text) else 0,

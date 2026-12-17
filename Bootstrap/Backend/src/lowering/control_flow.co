@@ -14,10 +14,6 @@ pub fn<ValueRef> logical(FunctionLowering f, NodeId id, bool both) {
     def m := f.module;
     def left := expression(f, f.unit.child(id, 0));
     if (!f.active()) return {0, 0};
-    if (f.foldConstants && m.constantValueOf(left)) {
-        if (m.isZero(left) == both) return left;
-        return expression(f, f.unit.child(id, 1));
-    }
     if (!f.owner.program.expression(f.context, id).fallsThrough) return expression(f, f.unit.child(id, 1));
     def prior := m.current();
     def rhs := m.block("logical.rhs");

@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Frontend: ConstantScalar, ConstantValue, NodeId, ResolvedType;
+using lowering.function: FunctionLowering;
+using value_types: ValueRef;
+
+fn<ValueRef> scalar(FunctionLowering f, NodeId id, ResolvedType type, ConstantScalar item) {
+    if (type.name == "string") return f.module.textLiteral(item.text);
+    def storage := f.owner.valueType(f.context, id, type);
+    if (!f.valid()) return {0, 0};
+    if (type.floating()) return f.module.realValue(storage, item.real);
+    return f.module.decimal(storage, item.text);
+}
+
+// Materialize the checked value directly. Replaying the initializer at
+// each use could introduce control flow, calls or unused string globals.
+pub fn<ValueRef> constant(FunctionLowering f, NodeId id, ConstantValue value) {
+    def type := f.typeOf(id);
+    if (!f.owner.program.isRange(type)) return scalar(f, id, type, value.lower);
+    def m := f.module;
+    def endpoint := type.endpoint();
+    def start := scalar(f, id, endpoint, value.lower);
+    def finish := scalar(f, id, endpoint, value.upper);
+    def flag := m.constant(m.integer(8), if (value.inclusive) 1 else 0);
+    def bounds := m.insert(m.initial(f.llvmType(id)), 0, start);
+    return m.insert(m.insert(bounds, 1, finish), 2, flag);
+}

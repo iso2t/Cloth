@@ -9,12 +9,14 @@ using semantic.body_checker: Body, BorrowBinding, Local, Scope;
 using semantic.calls: memberType;
 using semantic.checked_program: ExpressionInfo, empty, value;
 using semantic.expressions: expression, scalar, subscript;
+using semantic.constants: converted, evaluateConstant;
+using semantic.constant_values: ConstantValue, compare, rangeMatch;
 using semantic.operator_selection: binaryTarget, hasReceiver, peerHint, project, selectedBinary;
 using semantic.operators: checkIntegerOperation;
 using semantic.storage_borrows: finishArm, requireReference, bindAddress, checkAddressWrite, checkAddressReturn;
 using semantic.states: StateFacts, commonStates;
 using semantic.symbol_table: SymbolKind;
-using semantic.types: ResolvedType, genericName, plain, sameType, typeNamed, valueType;
+using semantic.types: ResolvedType, genericBound, genericName, plain, sameType, typeNamed, valueType;
 using token.token: TokenSpan;
 
 pub fn checkReturn(Body b, NodeId id) {
@@ -87,6 +89,46 @@ fn bindDeferred(Body b, NodeId id, usize count, NodeId blockId, ResolvedType[] d
     }
 }
 
+// See Compiler/src/semantic/bindings.cpp. The concrete instance owns the
+// bounds, so T::min and T::max may differ between uses of one template.
+fn checkConstraint(Body b, NodeId target, NodeId option, ResolvedType type) {
+    def site := b.child(option, 0);
+    def n := b.node(site);
+    if (!type.numeric()) {
+        string bound := genericBound(b.table, b.context, type.name);
+        if (bound == "Number" || bound.endsWith("<_>")) return;
+        b.table.fail(DiagnosticCode.InvalidBindingConstraint, "A constraint requires a numeric binding", b.node(option).span);
+        return;
+    }
+    def range := b.program.rangeOf(type);
+    def actual := scalar(b, site, range);
+    if (b.failed()) return;
+    bool literal := n.kind == NodeKind.BinaryExpression && (n.value == ".." || n.value == "..=");
+    usize symbol := b.program.expression(b.body, site).target;
+    if (!literal && (symbol == 0 || b.table.get(symbol).kind != SymbolKind.Constant || !sameType(range, actual))) {
+        b.table.fail(DiagnosticCode.InvalidBindingConstraint,
+                     #"A named constraint requires a constant range with endpoints of type {type.name}", n.span);
+        return;
+    }
+    ConstantValue? bounds := evaluateConstant(b.program, b.body, site, false);
+    if (bounds == null) {
+        NodeId bad = site;
+        if (literal) {
+            bad = b.child(site, 0);
+            if (evaluateConstant(b.program, b.body, bad, false) != null) bad = b.child(site, 1);
+        }
+        b.table.fail(DiagnosticCode.InvalidBindingConstraint, "A constraint endpoint must be a compile-time numeric constant", b.node(bad).span);
+        return;
+    }
+    if (!compare(if (bounds.inclusive) "<=" else "<", bounds.lower, bounds.upper, type)) {
+        b.table.fail(DiagnosticCode.InvalidBindingConstraint,
+                     if (bounds.inclusive) "The lower constraint bound must be at most the upper bound"
+                     else "The lower constraint bound must be less than the exclusive upper bound", n.span);
+        return;
+    }
+    b.program.recordConstraint(b.body, target, bounds);
+}
+
 fn bind(Body b, NodeId id) {
     Node n := b.node(id);
     usize count = 0;
@@ -98,14 +140,11 @@ fn bind(Body b, NodeId id) {
         if (item.kind == NodeKind.BindingOption) {
             if (item.value != "constraint") b.table.fail(DiagnosticCode.UnknownBindingOption,
                 #"Unknown binding option '{item.value}'", b.unit.nameSpan(child));
-            if (declared::size != 1 || count != 1 || !declared[0].numeric()) {
+            if (declared::size != 1 || count != 1) {
                 b.table.fail(DiagnosticCode.InvalidBindingConstraint, "A constraint requires a numeric binding", item.span);
                 return;
             }
-            def range := b.program.rangeOf(declared[0]);
-            def actual := scalar(b, b.child(child, 0), range);
-            if (!sameType(range, actual))
-                b.table.fail(DiagnosticCode.InvalidBindingConstraint, "Expected a range matching the binding type", item.span);
+            checkConstraint(b, b.child(id, 0), child, declared[0]);
             b.constrained.append(b.child(id, 0).index);
             continue;
         }
@@ -177,6 +216,15 @@ fn bind(Body b, NodeId id) {
         if (declared::size > 0) {
             b.require(declared[index], t, source.span);
             t = declared[index];
+            if (n.childCount == 3 && b.part(id, 1).kind == NodeKind.BindingOption) {
+                ConstantValue? bounds := b.program.constraint(b.body, target);
+                if (bounds != null) {
+                    ConstantValue? initial := evaluateConstant(b.program, b.body, initializer, false);
+                    if (initial != null && !rangeMatch(bounds, converted(initial, t), b.program.rangeOf(t), t))
+                        b.table.fail(DiagnosticCode.BindingConstraintViolation, #"Value is outside the constraint on '{b.node(target).value}'",
+                                     source.span, "this value is outside the interval", b.part(id, 1).span, "constraint declared here");
+                }
+            }
         } else if (t.name == "null" || t.nullable()) b.table.fail(DiagnosticCode.ExplicitNullableType,
             "A nullable value requires an explicit destination type",
             if (source.kind == NodeKind.ResultList) b.part(initializer, index).span else source.span);
@@ -238,9 +286,30 @@ fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null) {
     if (!b.failed()) b.checkValidator(id, id, true);
     if (n.kind == NodeKind.NameExpression && n.value == "self")
         b.table.fail(DiagnosticCode.ExpectedBinding, "Expected a writable binding", n.span);
+    // An inline field or cell still belongs to the case payload.
+    NodeId root = id;
+    while (!b.failed()) {
+        usize symbol := b.program.expression(b.body, root).target;
+        if (symbol != 0) {
+            def item := b.table.get(symbol);
+            if (item.kind == SymbolKind.EnumCase || (item.kind == SymbolKind.Field
+                && b.table.syntax(item.owner).kind == NodeKind.EnumDeclaration)) {
+                b.table.fail(DiagnosticCode.InvalidFieldTarget, "Enum cases and payload fields are read-only", n.span, "", item.span);
+                break;
+            }
+        }
+        def kind := b.node(root).kind;
+        if (kind != NodeKind.GroupExpression && kind != NodeKind.IndexExpression && kind != NodeKind.MemberExpression) break;
+        root = b.child(root, 0);
+    }
     if (target.target != 0 && b.table.get(target.target).kind == SymbolKind.Constant)
         b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot assign to a constant", n.span, "", b.table.get(target.target).span);
     if (target.target != 0 && b.table.get(target.target).kind == SymbolKind.Field) {
+        if (n.kind == NodeKind.MemberExpression) {
+            usize base := b.program.expression(b.body, b.child(id, 0)).target;
+            if (base != 0 && b.table.get(base).kind == SymbolKind.Constant)
+                b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot modify a field of a constant", n.span, "", b.table.get(base).span);
+        }
         if (b.initializing != 0) b.table.fail(DiagnosticCode.PartialClassInstance,
             "Instance fields are read-only during field initialization", n.span);
         def field := b.table.get(target.target);
@@ -412,6 +481,7 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
     usize[] escaped = [];
     bool falls = false;
     bool reachable = true;
+    string? commonText = null;
     ExpressionInfo result = empty(false);
     usize i = 0;
     while (i < n.childCount && !b.failed()) {
@@ -454,7 +524,16 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
             selected = b.locals;
         b.locals = incoming;
         if (test) b.narrow(conditionId, false);
-        if (possible && current.fallsThrough) falls = true;
+        if (possible && current.fallsThrough) {
+            // Only branches which reach the join contribute a string.
+            // Keep the receiver's effects when folding a subsequent ::size.
+            if (required && current.first().name == "string") {
+                string? text := b.program.constantText(b.body, arm);
+                if (!falls) commonText = text;
+                else if (commonText != text) commonText = null;
+            }
+            falls = true;
+        }
         if (required && current.fallsThrough) {
             if (current.results::size == 0) b.table.fail(DiagnosticCode.MissingBranchValue, "A conditional branch requires a value", b.node(arm).span);
             if (!result.fallsThrough) result = current;
@@ -503,6 +582,7 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
     for (def slot <- escaped) b.locals[slot].live = false;
     for (def slot <- deleted) b.locals[slot].deleted = true;
     if (!required) return empty(falls || (!otherwise && reachable));
+    if (commonText != null) b.program.rememberText(b.body, id, commonText);
     result.fallsThrough = falls;
     return result;
 }

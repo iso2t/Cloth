@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Compiler/src/semantic/constants.cpp
+
+using semantic.constant_floats: floatingValue, rounded;
+using semantic.constant_integers: compareIntegers;
+using semantic.types: ResolvedType;
+
+// The checked type determines the representation. Strings keep decoded
+// text, integers (including bool, char and enum tags) keep canonical
+// decimal digits, and reals have already been rounded to their width.
+pub typedef<struct> ConstantScalar { pub string text, pub float<64> real; }
+pub typedef<struct> ConstantValue {
+    pub ConstantScalar lower, pub ConstantScalar upper, pub bool inclusive;
+
+    pub mt<bool> truth() = lower.text != "0";
+}
+
+pub typedef<struct> ConstantBinding { pub usize symbol, pub ConstantValue value; }
+
+pub fn<ConstantValue> scalarValue(ConstantScalar item) = {item, {"", 0.0}, false};
+pub fn<ConstantValue> textValue(string text) = scalarValue({text, 0.0});
+pub fn<ConstantValue> realValue(float<64> x) = scalarValue({"", x});
+pub fn<ConstantValue> booleanValue(bool flag) = textValue(if (flag) "1" else "0");
+
+pub fn<float<64>> asFloat(ConstantScalar value, usize width) =
+    if (value.text == "") rounded(value.real, width) else floatingValue(value.text, width);
+
+// Ordered comparisons with NaN are all false, including <= and >=.
+pub fn<bool> compare(string op, ConstantScalar a, ConstantScalar b, ResolvedType type) {
+    if (type.floating()) {
+        usize width := type.width(0);
+        float<64> x := asFloat(a, width);
+        float<64> y := asFloat(b, width);
+        if (op == "==") return x == y;
+        if (op == "!=") return x != y;
+        if (op == "<") return x < y;
+        if (op == ">") return x > y;
+        if (op == "<=") return x <= y;
+        return x >= y;
+    }
+    if (op == "==") return a.text == b.text;
+    if (op == "!=") return a.text != b.text;
+    int order := compareIntegers(a.text, b.text);
+    if (op == "<") return order < 0;
+    if (op == ">") return order > 0;
+    if (op == "<=") return order <= 0;
+    return order >= 0;
+}
+
+pub fn<bool> rangeMatch(ConstantValue a, ConstantValue b, ResolvedType left, ResolvedType right) {
+    def endpoint := if (left.range()) left.endpoint() else right.endpoint();
+    if (left.range() && right.range())
+        return a.inclusive == b.inclusive && compare("==", a.lower, b.lower, endpoint) && compare("==", a.upper, b.upper, endpoint);
+    def bounds := if (left.range()) a else b;
+    def member := if (left.range()) b.lower else a.lower;
+    return compare("<=", bounds.lower, member, endpoint)
+        && compare(if (bounds.inclusive) "<=" else "<", member, bounds.upper, endpoint);
+}

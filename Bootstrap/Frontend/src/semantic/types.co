@@ -191,8 +191,10 @@ pub fn<usize[]> lookup(SymbolTable table, usize scope, string name) {
     return [];
 }
 
-pub fn<usize> typeSymbol(SymbolTable table, usize scope, string name) {
-    if (name == "self") {
+pub fn<usize> typeSymbol(SymbolTable table, usize scope, string name) = namedSymbol(table, scope, name, SymbolKind.Type);
+
+pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKind kind) {
+    if (kind == SymbolKind.Type && name == "self") {
         usize type := table.enclosing(scope, SymbolKind.Type);
         if (type != 0) return type;
         usize host := table.enclosing(scope, SymbolKind.State);
@@ -209,8 +211,9 @@ pub fn<usize> typeSymbol(SymbolTable table, usize scope, string name) {
         while (owner != 0 && target == 0) {
             for (def id <- table.find(owner, path[i])) {
                 Symbol s := table.get(id);
-                if (s.kind == SymbolKind.Type || (i + 1 < path::size && (s.kind == SymbolKind.Namespace || s.kind == SymbolKind.File))) {
-                    if (s.file == table.get(scope).file || s.visible) target = id;
+                bool prefix := s.kind == SymbolKind.Type || s.kind == SymbolKind.Namespace || s.kind == SymbolKind.File;
+                if (if (i + 1 < path::size) prefix else s.kind == kind) {
+                    if (s.kind == SymbolKind.File || s.file == table.get(scope).file || s.visible) target = id;
                 }
             }
             if (i != 0) break;

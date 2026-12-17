@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Compiler/src/semantic/constants.cpp
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind, SourceUnit;
+using token.token: TokenSpan;
+using semantic.bodies: checkEnumSource;
+using semantic.checked_program: CheckedProgram;
+using semantic.constant_floats: finite, floatingValue, floatOperation, truncated;
+using semantic.constant_integers: arithmetic, compareIntegers, limit, wrap;
+using semantic.constant_providers: enumCase, providerValue, representedType;
+using semantic.constant_values: ConstantValue, asFloat, booleanValue, compare, rangeMatch, realValue, scalarValue, textValue;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, sameType;
+using std::strings;
+
+// The native AST discards grouping parentheses. Attribute an arithmetic
+// error to the operand itself, including the start of a chained cast.
+fn<TokenSpan> operandSpan(SourceUnit unit, NodeId id) {
+    def n := unit.node(id);
+    if (n.kind == NodeKind.GroupExpression) return operandSpan(unit, unit.child(id, 0));
+    TokenSpan span = n.span;
+    if (n.kind == NodeKind.CastExpression || n.kind == NodeKind.BinaryExpression)
+        span.start = operandSpan(unit, unit.child(id, 0)).start;
+    return span;
+}
+
+pub fn<ConstantValue> converted(ConstantValue value, ResolvedType target) {
+    if (target.name == "bool") return booleanValue(value.truth());
+    if (target.floating()) return realValue(asFloat(value.lower, target.width(0)));
+    return value;
+}
+
+fn<ConstantValue?> conversion(CheckedProgram program, usize body, NodeId id, ResolvedType type, bool required) {
+    def unit := program.table.unit(program.symbolFor(body));
+    def base := unit.child(id, 0);
+    def source := program.expression(body, base).first();
+    ConstantValue? operand := evaluateConstant(program, body, base, required);
+    if (operand == null || sameType(source, type)) return operand;
+    if (type.name == "bool" || type.floating()) return converted(operand, type);
+    if (!type.integer()) return null;
+    usize width := type.width(program.sizeBits);
+    if (width == 0) return null;
+    bool sign := !type.unsignedInteger();
+    if (source.floating()) {
+        string? digits := truncated(operand.lower.real);
+        if (digits != null && wrap(digits, width, sign) == digits) return textValue(digits);
+        if (required) program.table.fail(DiagnosticCode.InvalidCast, "Constant conversion is outside the destination type", operandSpan(unit, id));
+        return null;
+    }
+    return textValue(wrap(operand.lower.text, width, sign));
+}
+
+fn<ConstantValue?> integerOperation(CheckedProgram program, usize body, NodeId id, ResolvedType type,
+                                    string op, string x, string y, bool required) {
+    usize width := type.width(program.sizeBits);
+    if (width == 0) return null;
+    bool sign := !type.unsignedInteger();
+    def unit := program.table.unit(program.symbolFor(body));
+    if (op == "/" || op == "%") {
+        if (y == "0") {
+            if (required) program.table.fail(DiagnosticCode.IntegerZeroDivisor, "Integer divisor is zero", operandSpan(unit, unit.child(id, 1)));
+            return null;
+        }
+        if (sign && y == "-1" && x == limit(width, true, false)) {
+            if (required) program.table.fail(DiagnosticCode.IntegerDivisionOverflow, "Signed division exceeds the result type",
+                                             unit.token(unit.childNode(id, 0).pastToken).span);
+            return null;
+        }
+    } else if ((op == "<<" || op == ">>") && (y.startsWith("-") || compareIntegers(y, width::str) >= 0)) {
+        if (required) program.table.fail(DiagnosticCode.ShiftCountOutOfRange,
+                                         #"Shift count must be between 0 and {width - 1} for {type.name}", operandSpan(unit, unit.child(id, 1)));
+        return null;
+    } else if (op == "**" && y.startsWith("-")) {
+        if (required) program.table.fail(DiagnosticCode.NegativeExponent, "An integer exponent must be nonnegative", operandSpan(unit, unit.child(id, 1)));
+        return null;
+    }
+    return textValue(arithmetic(op, x, y, width, sign));
+}
+
+fn<ConstantValue?> binary(CheckedProgram program, usize body, NodeId id, ResolvedType type, bool required) {
+    def unit := program.table.unit(program.symbolFor(body));
+    string op := unit.node(id).value;
+    def a := unit.child(id, 0);
+    def b := unit.child(id, 1);
+    def left := program.expression(body, a).first();
+    def right := program.expression(body, b).first();
+    if (left.name == "typeinfo" && right.name == "typeinfo" && (op == "==" || op == "!=")) {
+        ResolvedType? first := representedType(program, body, a, required);
+        ResolvedType? second := representedType(program, body, b, required);
+        if (first == null || second == null) return null;
+        return booleanValue(sameType(first, second) == (op == "=="));
+    }
+    bool membership := (program.isRange(left) != program.isRange(right));
+    ConstantValue? x := evaluateConstant(program, body, a, required, membership);
+    if (x == null) return null;
+    if (op == "&&" && !x.truth()) return booleanValue(false);
+    if (op == "||" && x.truth()) return booleanValue(true);
+    if (op == "is" && program.expression(body, b).receiver) {
+        def target := right.payload();
+        bool primitive := left.numeric() && program.isNumber(target);
+        return booleanValue(primitive || sameType(left, target));
+    }
+    ConstantValue? y := evaluateConstant(program, body, b, required, membership);
+    if (y == null) return null;
+    if (op == "&&" || op == "||") return booleanValue(y.truth());
+    if (program.isRange(left) || program.isRange(right))
+        return booleanValue(rangeMatch(x, y, left, right) != (op == "!="));
+    if (op == "+" && type.name == "string") return textValue(x.lower.text + y.lower.text);
+    if (op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=") {
+        if (left.name == "bool" || right.name == "bool") return booleanValue((x.truth() == y.truth()) == (op == "=="));
+        def common := if (right.floating() && (!left.floating() || right.width(0) > left.width(0))) right else left;
+        return booleanValue(compare(op, x.lower, y.lower, common));
+    }
+    if (type.floating()) {
+        usize width := type.width(0);
+        return realValue(floatOperation(op, asFloat(x.lower, width), asFloat(y.lower, width), width));
+    }
+    if (!type.integer()) return null;
+    return integerOperation(program, body, id, type, op, x.lower.text, y.lower.text, required);
+}
+
+fn<ConstantValue?> rangeValue(CheckedProgram program, usize body, NodeId id, ResolvedType type, bool required, bool membership) {
+    def unit := program.table.unit(program.symbolFor(body));
+    def n := unit.node(id);
+    if (n.kind != NodeKind.StructLiteral && n.value != ".." && n.value != "..=") return null;
+    if (n.childCount < 2 || (n.kind == NodeKind.StructLiteral && n.childCount != 3)) return null;
+    def endpoint := type.endpoint();
+    ConstantValue result = booleanValue(false);
+    for (usize i <- 0..2) {
+        def bound := unit.child(id, i);
+        ConstantValue? value := evaluateConstant(program, body, bound, required);
+        if (value == null) return null;
+        def number := converted(value, endpoint).lower;
+        if (endpoint.floating() && !finite(number.real)) {
+            NodeId source = bound;
+            while (unit.node(source).kind == NodeKind.GroupExpression) source = unit.child(source, 0);
+            // Floating exponentiation is first evaluated in required
+            // constant mode, after ordinary membership checking.
+            bool known := unit.node(source).kind != NodeKind.IfExpression && unit.node(source).value != "**";
+            def code := if (membership && known && n.kind == NodeKind.BinaryExpression)
+                        DiagnosticCode.InvalidRangeMembership else DiagnosticCode.InvalidRangeValue;
+            if (required) program.table.fail(code, "A floating range requires finite values", operandSpan(unit, bound));
+            return null;
+        }
+        if (i == 0) result.lower = number;
+        else result.upper = number;
+    }
+    result.inclusive = n.value == "..=";
+    if (n.kind == NodeKind.StructLiteral) {
+        ConstantValue? flag := evaluateConstant(program, body, unit.child(id, 2), required);
+        if (flag == null) return null;
+        result.inclusive = flag.truth();
+    }
+    return result;
+}
+
+fn<ConstantValue?> fieldValue(CheckedProgram program, usize body, NodeId id, usize field, bool required) {
+    def table := program.table;
+    def unit := table.unit(program.symbolFor(body));
+    def base := unit.child(id, 0);
+    def type := program.expression(body, base).first();
+    ConstantValue? object := evaluateConstant(program, body, base, required);
+    if (object == null) return null;
+    if (program.isRange(type)) {
+        string name := table.get(field).name;
+        if (name == "inclusive") return booleanValue(object.inclusive);
+        return scalarValue(if (name == "start") object.lower else object.upper);
+    }
+    if (type.symbol == 0 || table.syntax(type.symbol).kind != NodeKind.EnumDeclaration) return null;
+    usize item := enumCase(program, type.symbol, object.lower.text);
+    if (item == 0) return null;
+    def source, site := program.enumArgument(field, item);
+    checkEnumSource(program, item, field, source, site);
+    if (table.failed) return null;
+    // A default may itself refer to another payload. Guard the expression
+    // independently of the declaration's type-checking state.
+    if (!program.enterPayload(source, site)) return null;
+    ConstantValue? value := evaluateConstant(program, source, site, required);
+    program.leavePayload();
+    if (value == null) return null;
+    return converted(value, program.signature(field).value);
+}
+
+fn<ConstantValue?> enumIndex(CheckedProgram program, usize body, NodeId id, bool required) {
+    def unit := program.table.unit(program.symbolFor(body));
+    def array := unit.child(id, 0);
+    if (unit.node(array).kind != NodeKind.ProviderExpression || unit.node(array).value != "values"
+        || program.callTarget(body, array) != null || program.indexed(body, id) != null) return null;
+    def index := unit.child(id, 1);
+    ConstantValue? tag := evaluateConstant(program, body, index, required);
+    if (tag == null) return null;
+    def type := program.expression(body, array).first();
+    if (!type.array() || type.growable()) return null;
+    if (tag.lower.text.startsWith("-") || compareIntegers(tag.lower.text, type.extent()) >= 0) {
+        if (required) program.table.fail(DiagnosticCode.InvalidIndex, "Constant index is outside the enum's case list", unit.node(index).span);
+        return null;
+    }
+    return tag;
+}
+
+fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool required, bool membership) {
+    def table := program.table;
+    def unit := table.unit(program.symbolFor(body));
+    def n := unit.node(id);
+    def k := n.kind;
+    if (k == NodeKind.IntegerLiteral || k == NodeKind.CharacterLiteral || k == NodeKind.StringLiteral) return textValue(n.value);
+    if (k == NodeKind.BooleanLiteral) return booleanValue(n.value == "true");
+    if (k == NodeKind.GroupExpression || k == NodeKind.ExpressionStatement || (k == NodeKind.Block && n.childCount == 1))
+        return evaluateConstant(program, body, unit.child(id, 0), required, membership);
+    def info := program.expression(body, id);
+    if (info.results::size != 1 || !info.fallsThrough || info.receiver) return null;
+    def type := info.first();
+    if (type.nullable() || program.callTarget(body, id) != null || program.projection(body, id) != 0) return null;
+    if (k == NodeKind.FloatLiteral) return realValue(floatingValue(n.value, type.width(0)));
+    if (k == NodeKind.NameExpression || k == NodeKind.ProviderExpression || k == NodeKind.MemberExpression || k == NodeKind.TypeReference) {
+        if (info.target != 0) {
+            def item := table.get(info.target);
+            if (item.kind == SymbolKind.Constant) return program.constant(info.target);
+            if (item.kind == SymbolKind.EnumCase) return textValue(item.ordinal::str);
+            if (item.kind == SymbolKind.Field && k == NodeKind.MemberExpression) return fieldValue(program, body, id, info.target, required);
+        }
+        if (k == NodeKind.ProviderExpression) return providerValue(program, body, id, required);
+        if (!required && type.name == "string") {
+            string? text := program.constantText(body, id);
+            if (text != null) return textValue(text);
+        }
+        return null;
+    }
+    if (k == NodeKind.IfExpression) {
+        usize i = 0;
+        while (i + 1 < n.childCount) {
+            ConstantValue? condition := evaluateConstant(program, body, unit.child(id, i), required);
+            if (condition == null) return null;
+            if (condition.truth()) { i++; break; }
+            i += 2;
+        }
+        if (i >= n.childCount) return null;
+        def selected := unit.childNode(id, i);
+        if (selected.kind == NodeKind.Block && selected.childCount != 1) return null;
+        ConstantValue? arm := evaluateConstant(program, body, unit.child(id, i), required);
+        if (arm == null) return null;
+        return converted(arm, type);
+    }
+    if (k == NodeKind.IndexExpression) return enumIndex(program, body, id, required);
+    if (k == NodeKind.CastExpression) return conversion(program, body, id, type, required);
+    if (program.isRange(type)) return rangeValue(program, body, id, type, required, membership);
+    if (k == NodeKind.BinaryExpression || k == NodeKind.TypeCheck) return binary(program, body, id, type, required);
+    if (k == NodeKind.UnaryExpression) {
+        ConstantValue? operand := evaluateConstant(program, body, unit.child(id, 0), required);
+        if (operand == null || n.value == "+") return operand;
+        if (n.value == "!") return booleanValue(!operand.truth());
+        if (n.value == "-" && type.floating()) return realValue(-operand.lower.real);
+        if (type.integer() && (n.value == "-" || n.value == "~"))
+            return integerOperation(program, body, id, type, "-", if (n.value == "~") "-1" else "0", operand.lower.text, required);
+    }
+    return null;
+}
+
+// The same walk is used for mandatory initializers and speculative
+// storage-path proofs. A failed proof leaves ordinary evaluation intact.
+pub fn<ConstantValue?> evaluateConstant(CheckedProgram program, usize body, NodeId id, bool required, bool membership ?: false) {
+    if (program.table.failed) return null;
+    ConstantValue? value := evaluate(program, body, id, required, membership);
+    if (required && value == null && !program.table.failed)
+        program.table.fail(DiagnosticCode.InvalidConstant, "A constant initializer requires a compile-time value",
+                           program.table.unit(program.symbolFor(body)).node(id).span);
+    return value;
+}

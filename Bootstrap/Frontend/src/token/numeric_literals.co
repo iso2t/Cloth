@@ -46,7 +46,7 @@ const usize MAX_WORDS = 2048;
 const unsigned int<64> WORD_BASE = 4294967296;
 const unsigned int<64> DECIMAL_BASE = 1000000000;
 
-pub fn<string?> integerLiteralValue(string spelling) {
+pub fn<unsigned int<64>[]?> integerWords(string spelling) {
     char[] text := spelling.toChars();
     int radix := if (text::size < 2) 10 else integerLiteralRadix(text[0], text[1]);
     usize i = if (radix == 10) 0 else 2;
@@ -73,6 +73,16 @@ pub fn<string?> integerLiteralValue(string spelling) {
             words.append(carry);
         }
     }
+    return words;
+}
+
+pub fn<string?> integerLiteralValue(string spelling) {
+    unsigned int<64>[]? words := integerWords(spelling);
+    if (words == null) return null;
+    return decimalDigits(words);
+}
+
+pub fn<string> decimalDigits(unsigned int<64>[] words) {
     // Divide out nine decimal digits per pass, padding the lower chunks.
     string result = "";
     while (words::size != 0) {

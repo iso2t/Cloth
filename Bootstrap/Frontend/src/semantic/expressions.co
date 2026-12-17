@@ -6,6 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
 using semantic.body_checker: Body, DeferredWrite, Local;
 using semantic.bodies: checkConstant;
+using semantic.constant_floats: finite, floatingValue;
 using semantic.calls: call, memberType;
 using semantic.checked_program: ExpressionInfo, empty, value;
 using semantic.index_operators: indexed;
@@ -220,11 +221,6 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
 fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] expected) {
     Node n := b.node(id);
     NodeKind k := n.kind;
-    if (b.declaration().kind == SymbolKind.Constant && (k == NodeKind.CallExpression || k == NodeKind.MemberCallExpression
-        || k == NodeKind.ScopedCallExpression || k == NodeKind.NewExpression || k == NodeKind.DeleteExpression)) {
-        b.table.fail(DiagnosticCode.InvalidConstant, "A constant initializer requires a compile-time value", n.span);
-        return empty();
-    }
     if (k == NodeKind.NameExpression || k == NodeKind.CallExpression) return name(b, id, k == NodeKind.CallExpression, hint, expected);
     if (k == NodeKind.TypeExpression && n.value.contains("[")) {
         usize? open := n.value.indexOf("[");
@@ -256,8 +252,11 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
     }
     if (k == NodeKind.IntegerLiteral) return integer(b, id, hint, false);
     if (k == NodeKind.FloatLiteral) {
-        if (hint != null && (hint.payload().floating() || genericBound(b.table, b.context, hint.payload().name) == "float<_>")) return value(hint.payload());
-        return value(plain("float"));
+        ResolvedType type = plain("float");
+        if (hint != null && (hint.payload().floating() || genericBound(b.table, b.context, hint.payload().name) == "float<_>")) type = hint.payload();
+        if (type.floating() && !finite(floatingValue(n.value, type.width(0))))
+            b.table.fail(DiagnosticCode.FloatRange, #"Floating-point literal is outside {type.name}", n.span);
+        return value(type);
     }
     if (k == NodeKind.CharacterLiteral) return value(plain("char"));
     if (k == NodeKind.BooleanLiteral) return value(plain("bool"));

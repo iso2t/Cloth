@@ -1,97 +1,135 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Compiler/src/semantic/storage_path.cpp
+// See Compiler/src/semantic/constants.cpp
 
-using ast.source_unit: NodeId, NodeKind;
-using semantic.bodies: checkConstant;
-using semantic.checked_program: CheckedProgram;
-using semantic.symbol_table: SymbolKind;
-using semantic.types: ResolvedType, lookup;
-using std::strings;
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, SourceUnit;
+using token.token: TokenSpan;
 using token.numeric_literals: integerLiteralValue;
+using semantic.bodies: checkConstant;
+using semantic.body_checker: Body;
+using util.unicode_identifier: sameName;
+using semantic.checked_program: CheckedProgram;
+using semantic.constant_integers: compareIntegers, limit;
+using semantic.constant_values: ConstantValue;
+using semantic.constants: evaluateConstant;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, lookup, namedSymbol;
+using std::strings;
 
-fn<int<64>?> constantValue(CheckedProgram program, usize target) {
-    if (target == 0 || program.table.get(target).kind != SymbolKind.Constant || program.checkState[target - 1] != 2) return null;
-    def declaration := program.table.get(target).declaration;
-    def source := program.table.unit(target);
-    return constantIndex(program, target, source.child(declaration, source.node(declaration).childCount - 1));
+fn<TokenSpan> extentSpan(SourceUnit unit, NodeId site, string name, bool lastOnly ?: false) {
+    def node := unit.node(site);
+    for (def i <- node.firstToken..node.pastToken) {
+        if (unit.token(i).lexeme != "[") continue;
+        usize end = i + 1;
+        string spelling = "";
+        while (end < node.pastToken && unit.token(end).lexeme != "]") {
+            spelling += unit.token(end).lexeme;
+            end++;
+        }
+        if (spelling == name) {
+            if (lastOnly) return unit.token(end - 1).span;
+            TokenSpan span = unit.token(i + 1).span;
+            span.end = unit.token(end - 1).span.end;
+            return span;
+        }
+    }
+    return node.span;
 }
 
-// Extents in a type are stored as source spellings. Resolve a named
-// constant before an array literal or metadata query needs its length.
-pub fn<ResolvedType> resolveExtents(CheckedProgram program, usize context, ResolvedType type) {
+// A nearer value shadows the requested module, type or constant. Do
+// not fall through to a matching spelling in an outer scope.
+fn<usize> extentSymbol(CheckedProgram program, usize context, string name, NodeId site, TokenSpan where, Body? body) {
+    def table := program.table;
+    string root := name.replace("::", ".").split(".")[0];
+    string problem := "An array extent requires a declared integer constant";
+    if (body != null) {
+        usize slot := body.local(root);
+        if (slot != 0) {
+            table.fail(DiagnosticCode.InvalidArray, problem, where, "", body.locals[slot - 1].span);
+            return 0;
+        }
+    } else {
+        for (def p <- program.signature(context).parameters) {
+            def span := table.unit(context).nameSpan(p.node);
+            if (span.start.offset < where.start.offset && sameName(root, p.name)) {
+                table.fail(DiagnosticCode.InvalidArray, problem, where, "", span);
+                return 0;
+            }
+        }
+    }
+    if (root != name) {
+        for (def id <- lookup(table, context, root)) {
+            def symbol := table.get(id);
+            if (symbol.kind == SymbolKind.Constant || (symbol.kind == SymbolKind.Type && name.startsWith(root + "::"))) {
+                table.fail(DiagnosticCode.InvalidArray, #"Array extent '{name}' must name an integer constant", where, "", symbol.span);
+                return 0;
+            }
+        }
+    }
+    usize id := namedSymbol(table, context, name, SymbolKind.Constant);
+    if (id == 0) {
+        table.fail(DiagnosticCode.InvalidArray, #"Array extent '{name}' must name an integer constant", where);
+        return 0;
+    }
+    def symbol := table.get(id);
+    if (!symbol.visible && table.get(symbol.owner).kind == SymbolKind.Type) {
+        usize scope = context;
+        while (scope != 0 && scope != symbol.owner) scope = table.get(scope).owner;
+        if (scope == 0) {
+            table.fail(DiagnosticCode.PrivateClassMember, #"'{symbol.name}' is private",
+                       extentSpan(table.unit(context), site, name, true), "", symbol.span);
+            return 0;
+        }
+    }
+    return id;
+}
+
+// Extents in a type start as source spellings. Resolve them in the
+// declaration's scope, before signature matching or contextual typing.
+pub fn<ResolvedType> resolveExtents(CheckedProgram program, usize context, ResolvedType type, NodeId? site ?: null, Body? body ?: null) {
     if (!type.hasArrayShape()) return type;
+    def table := program.table;
     ResolvedType result = type;
     ResolvedType row = type;
-    while (row.hasArrayShape()) {
+    while (row.hasArrayShape() && !table.failed) {
         def array := row.payload();
         string count := array.extent();
         row = array.element();
-        if (count == "" || count.charAt(0).isDigit()) continue;
-        for (def target <- lookup(program.table, context, count)) {
-            if (program.table.get(target).kind != SymbolKind.Constant) continue;
-            checkConstant(program, target);
-            int<64>? value := constantValue(program, target);
-            if (value != null) result.name = result.name.replace("[" + count + "]", "[" + value::str + "]");
+        if (count == "") continue;
+        if (count.charAt(0).isDigit()) {
+            string digits := integerLiteralValue(count) ?: count;
+            if (digits != count) result.name = result.name.replace("[" + count + "]", "[" + digits + "]");
+            if (digits::size >= 10 && compareIntegers(digits, limit(program.sizeBits, false, true)) > 0)
+                table.fail(DiagnosticCode.InvalidArray, #"Array extent exceeds usize on a {program.sizeBits}-bit target",
+                           extentSpan(table.unit(context), site ?: table.get(context).declaration, count));
+            continue;
+        }
+        def source := site ?: table.get(context).declaration;
+        def where := extentSpan(table.unit(context), source, count);
+        usize target := extentSymbol(program, context, count, source, where, body);
+        if (target == 0) break;
+        def related := table.get(target).span;
+        if (!program.signature(target).value.integer()) {
+            table.fail(DiagnosticCode.InvalidArray, "An array extent requires an integer constant", where, "", related);
             break;
         }
+        checkConstant(program, target, where);
+        ConstantValue? value := program.constant(target);
+        if (value == null) break;
+        string digits := value.lower.text;
+        if (digits.startsWith("-")) table.fail(DiagnosticCode.InvalidArray, "An array extent must be nonnegative", where, "", related);
+        else if (compareIntegers(digits, limit(program.sizeBits, false, true)) > 0)
+            table.fail(DiagnosticCode.InvalidArray, #"Array extent exceeds usize on a {program.sizeBits}-bit target", where);
+        else result.name = result.name.replace("[" + count + "]", "[" + digits + "]");
     }
     return result;
 }
 
 // A proof about a cell and a mutation that can shift it must agree on
-// the coordinate. Only use checked, side-effect-free integer expressions.
-// An unknown value conservatively invalidates every affected coordinate.
+// the coordinate. An unknown or effectful index cannot establish a proof.
 pub fn<int<64>?> constantIndex(CheckedProgram program, usize body, NodeId id) {
-    def unit := program.table.unit(program.symbolFor(body));
-    def n := unit.node(id);
-    if (n.kind == NodeKind.IntegerLiteral) return std::parse<int<64>>(integerLiteralValue(n.value) ?: "");
-    if (n.kind == NodeKind.GroupExpression) return constantIndex(program, body, unit.child(id, 0));
-    if (n.kind == NodeKind.NameExpression) return constantValue(program, program.expression(body, id).target);
-    if (n.kind == NodeKind.ProviderExpression) {
-        NodeId base := unit.child(id, 0);
-        if (n.value == "size" && unit.node(base).kind == NodeKind.CharacterLiteral) return 4;
-        if (n.value != "extent" && n.value != "rank") return null;
-        usize levels = 0;
-        NodeId subject = base;
-        while (unit.node(subject).kind == NodeKind.ProviderExpression && unit.node(subject).value == "element") {
-            levels++;
-            subject = unit.child(subject, 0);
-        }
-        if (unit.node(subject).kind != NodeKind.ProviderExpression || unit.node(subject).value != "type") return null;
-        def info := program.expression(body, unit.child(subject, 0));
-        if (!info.receiver) return null;
-        ResolvedType type = info.first().payload();
-        for (def i <- 0..levels) {
-            if (!type.array()) return null;
-            type = type.element().payload();
-        }
-        if (n.value == "rank") {
-            int<64> rank = 0;
-            while (type.array()) {
-                rank++;
-                type = type.element().payload();
-            }
-            return rank;
-        }
-        usize? count := type.length();
-        if (count != null) return count -> int<64>;
-        return null;
-    }
-    if (n.kind != NodeKind.BinaryExpression || (n.value != "+" && n.value != "-" && n.value != "*")
-        || program.callTarget(body, id) != null) return null;
-    def type := program.expression(body, id).first();
-    if (!type.integer()) return null;
-    int<64>? x := constantIndex(program, body, unit.child(id, 0));
-    int<64>? y := constantIndex(program, body, unit.child(id, 1));
-    if (x == null || y == null) return null;
-    usize bits := type.width(program.sizeBits);
-    if (bits == 0) return null;
-    usize magnitude := if (type.unsignedInteger()) bits else bits - 1;
-    int<64> limit := if (magnitude >= 63) int<64>::max else int<64>::max >> (63 - magnitude);
-    if (x > limit || y > limit) return null;
-    if (n.value == "+" && x <= limit - y) return x + y;
-    if (n.value == "-" && x >= y) return x - y;
-    if (n.value == "*" && (y == 0 || x <= limit / y)) return x * y;
-    return null;
+    ConstantValue? value := evaluateConstant(program, body, id, false);
+    if (value == null || value.lower.text.startsWith("-")) return null;
+    return std::parse<int<64>>(value.lower.text);
 }

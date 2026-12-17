@@ -108,12 +108,29 @@ as ``operator<int<auto>> +()``. The checker records that conversion
 separately so the operand can itself be a call. See the
 `operator and equality rules <../Documentation/language/expressions/Operators.rst#operator-overloads-and-equality>`_.
 
-This is an initial semantic pass. Generic bounds, constant evaluation
-and lifetime checks still differ
+The `constant evaluator <Frontend/src/semantic/constants.co>`_ checks
+all branches of a declaration and evaluates only the selected arm of
+``if`` and the necessary operands of ``&&`` and ``||``. For example, the
+`named constants program <../Tests/Compiler/Driver/Inputs/constants/main.co>`_
+can skip a division by zero or a function call in an unused branch.
+An evaluated call that requires runtime code produces ``C3150``.
+A cyclic dependency between constants or through a function signature
+produces ``C3151``.
+
+The checker resolves `named array dimensions <Frontend/src/semantic/array_indices.co>`_
+before comparing signatures. A dimension can use a later declaration,
+an imported constant or a constant on a type. The
+`string size program <../Tests/Compiler/Driver/Inputs/string-size.co>`_
+uses the Unicode scalar count of a concatenation as a parameter length.
+The `enum constants program <../Tests/Compiler/Driver/enum-constants.co>`_
+uses the case count, a converted tag and a case name to check array reads.
+It also reads payloads from case arguments and header defaults.
+
+Generic bounds, constant evaluation and lifetime checks still differ
 from the native compiler. Identifier lookup recognizes canonically
 equivalent Unicode spellings, but module paths must match the spelling
-on disk. The ``Constrained`` state on numeric bindings and nullable
-matrix rows still require the C++ compiler.
+on disk. The ``Constrained`` state on boxed numbers still requires the
+C++ compiler.
 
 Emit a program
 --------------
@@ -221,6 +238,15 @@ For example, ``const usize ROWS = int[2]?[3]::type::extent;`` gives
 ``ROWS`` the value 2. The
 `metadata constant test <../Tests/Compiler/Driver/type-metadata-constants.co>`_
 uses these values as array dimensions, indices and range bounds.
+
+The `constant lowering pass <Backend/src/lowering/constants.co>`_ uses
+the checked value directly. It preserves the declared integer width,
+rounds floating-point values at the selected precision and keeps the
+upper bound's inclusion flag. The
+`range constants program <../Tests/Compiler/Driver/Inputs/constants/ranges.co>`_
+copies a range, changes the copy and iterates over the original bounds.
+It returns 42. Passing ``overflow`` violates the named constraint and
+produces a runtime error.
 
 `Boxing a number <Backend/src/lowering/number_box.co>`_ preserves the
 primitive type for equality and ``is`` tests. The runtime encodes a plain
@@ -585,7 +611,15 @@ overload and target layout in the exported symbol. Use
 ``--record-extern-interfaces`` to include the interface records Shuttle
 uses for prebuilt objects. Supported signatures include scalar, string
 and read-only byte buffer parameters and scalar, string and scalar-field
-struct results. Public constants still require the C++ compiler.
+struct results.
+
+The interface includes public constants and their values. A change to
+an exported constant can affect a caller even when the library's function
+signatures stay the same. The `module tests <../Tests/Compiler/Driver/Inputs/bootstrap_modules.py>`_
+compare the emitted library and client objects for
+`Build <../Tests/Compiler/Driver/Inputs/constants/Build.co>`_ and
+`Bounds <../Tests/Compiler/Driver/Inputs/constants/Bounds.co>`_
+on each available target width.
 
 Libraries can also accept and return pointers and references to numeric,
 boolean and character storage. The symbol records the order of nullable

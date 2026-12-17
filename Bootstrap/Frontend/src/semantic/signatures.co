@@ -156,6 +156,17 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
         }
         if (table.failed) return info;
     }
+    if (s.kind == SymbolKind.Constant) {
+        def t := info.value;
+        bool enumeration := t.symbol != 0 && !t.array() && !t.borrowed() && table.syntax(t.symbol).kind == NodeKind.EnumDeclaration;
+        bool range := t.range() && t.endpoint().numeric() && (t.symbol == 0 || table.file(table.get(t.symbol).file).standard);
+        if (t.nullable() || !(t.numeric() || t.name == "bool" || t.name == "char" || t.name == "string" || enumeration || range)) {
+            NodeId? site := u.first(s.declaration, NodeKind.TypeReference);
+            table.fail(DiagnosticCode.InvalidConstant,
+                       "A constant requires a concrete integer, float, bool, char, string, enum, or numeric range type",
+                       if (site != null) u.node(site).span else s.span);
+        }
+    }
     if (s.kind == SymbolKind.Operator) info = operatorSignature(table, id, info);
     for (def t <- info.results) {
         if (t.reference() || t.payload().pointer()) {
@@ -230,6 +241,11 @@ pub fn resolveSignatures(CheckedProgram program) {
     usize id = 1;
     while (id <= table.size() && !table.failed) {
         program.add(signature(table, id));
+        id++;
+    }
+    id = 1;
+    while (id <= table.size() && !table.failed) {
+        program.resolveDimensions(id);
         id++;
     }
     id = 1;

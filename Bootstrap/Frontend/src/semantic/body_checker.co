@@ -68,7 +68,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     }
     // Resolve names in the declaration's scope, then apply this body's arguments.
     pub mt<ResolvedType> resolve(NodeId id) =
-        resolveExtents(program, context, program.specializeType(body, resolveType(table, context, id)));
+        resolveExtents(program, context, program.specializeType(body, resolveType(table, context, id)), id, self);
     pub mt<Symbol> declaration() = table.get(context);
     pub mt<TokenSpan> returnSite() = deferredBinding ?: declaration().span;
     pub mt<bool> failed() = table.failed;

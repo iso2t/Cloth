@@ -55,8 +55,6 @@ fn<EnumField> column(FunctionLowering f, usize field) {
     def type := program.signature(field).value;
     def unit := table.unit(field);
     def header := member.declaration;
-    def fallback := unit.child(header, unit.node(header).childCount - 1);
-    usize position = 0;
     usize entry = table.head(member.owner);
     NodeId[] sites = [];
     usize[] bodies = [];
@@ -65,16 +63,8 @@ fn<EnumField> column(FunctionLowering f, usize field) {
         usize target := table.entry(entry).target;
         entry = table.entry(entry).next;
         def item := table.get(target);
-        if (item.kind == SymbolKind.Field && target < field && unit.node(item.declaration).kind == NodeKind.HeaderField)
-            position++;
         if (item.kind != SymbolKind.EnumCase) continue;
-        def node := item.declaration;
-        usize count := unit.node(node).childCount;
-        usize index = 0;
-        while (index < count && unit.node(unit.child(node, index)).kind == NodeKind.Modifier) index++;
-        bool supplied := index + position < count;
-        def value := if (supplied) unit.child(node, index + position) else fallback;
-        usize context := if (supplied) target else field;
+        def context, value := program.enumArgument(field, target);
         sites.append(value);
         bodies.append(context);
         if (!initialized) {

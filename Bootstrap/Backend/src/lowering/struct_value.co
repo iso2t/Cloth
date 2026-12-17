@@ -54,7 +54,7 @@ pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id) {
 pub fn<NodeId> fieldRoot(FunctionLowering f, NodeId id) {
     NodeId root = id;
     while (f.unit.node(root).kind == NodeKind.MemberExpression || f.unit.node(root).kind == NodeKind.GroupExpression) {
-        if (f.classField(root) || f.enumField(root)) break;
+        if (f.classField(root) || f.enumField(root) || f.namedConstant(root)) break;
         root = f.unit.child(root, 0);
     }
     return root;

@@ -31,7 +31,7 @@ pub fn<RangeValue> boundsOf(FunctionLowering f, NodeId id, ResolvedType type) {
     if (f.projection(id) != 0 || f.owner.program.callTarget(f.context, id) != null)
         return unpack(f, expression(f, id), type);
     if (n.kind == NodeKind.GroupExpression) return boundsOf(f, f.unit.child(id, 0), type);
-    if (n.kind == NodeKind.TypeReference) return unpack(f, f.read(id), type);
+    if (n.kind == NodeKind.TypeReference && f.owner.program.expression(f.context, id).target == 0) return unpack(f, f.read(id), type);
     if (n.kind != NodeKind.BinaryExpression || (n.value != ".." && n.value != "..="))
         return unpack(f, expression(f, id), type);
     def m := f.module;

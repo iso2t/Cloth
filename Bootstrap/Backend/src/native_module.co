@@ -3,15 +3,17 @@
 // See Backend/src/backend/function_abi.cpp.
 // Linkage and Shuttle interface records share the same encoding of the checked signature.
 
-using Diagnostics: DiagnosticCode;
-using Frontend: CheckedProgram, NodeKind, ResolvedType, SymbolKind, identifierKey;
+using Frontend: CheckedProgram, ConstantScalar, ConstantValue, NodeKind, ResolvedType, SymbolKind, identifierKey, integerWords;
 using program_lowering: ProgramLowering;
 using std::strings;
+using api: floatBits;
 
-fn<string> component(string name) {
+fn<string> component(string name) = bytesComponent(identifierKey(name));
+
+fn<string> bytesComponent(string name) {
     string digits := "0123456789abcdef";
     string text = "_";
-    for (def byte <- std::encodeUtf8(identifierKey(name))) {
+    for (def byte <- std::encodeUtf8(name)) {
         usize value := byte -> usize;
         text += digits.charAt(value / 16)::str + digits.charAt(value % 16)::str;
     }
@@ -58,7 +60,11 @@ fn<string> borrowSource(usize? index) = if (index == null) "_absent" else #"_fro
 pub fn<bool> exported(CheckedProgram program, usize id) {
     if (id != program.symbolFor(id)) return false;
     def symbol := program.table.get(id);
-    return symbol.kind == SymbolKind.Function && symbol.visible && program.table.file(symbol.file).nativeModule != ""
+    // Static functions inside a type are instantiated by the importing
+    // unit. Only file and namespace functions have an exported ABI.
+    if (symbol.kind != SymbolKind.Function || !symbol.visible) return false;
+    def scope := program.table.get(symbol.owner).kind;
+    return (scope == SymbolKind.File || scope == SymbolKind.Namespace) && program.table.file(symbol.file).nativeModule != ""
         && program.table.syntax(id).kind == NodeKind.FunctionDeclaration && !program.generic(id);
 }
 
@@ -194,10 +200,6 @@ pub fn<usize[]> exports(CheckedProgram program, usize file) {
     for (def i <- 1..=table.size()) {
         def symbol := table.get(i);
         if (symbol.file != file || !symbol.visible) continue;
-        if (symbol.kind == SymbolKind.Constant) {
-            table.fail(DiagnosticCode.UnsupportedFunctionAbi, "Native constant interfaces are not supported yet", symbol.span);
-            return [];
-        }
         if (!exported(program, i)) continue;
         string key = identifierKey(symbol.name);
         usize scope = symbol.owner;
@@ -210,6 +212,44 @@ pub fn<usize[]> exports(CheckedProgram program, usize file) {
         ids.insert(index, i);
     }
     return ids;
+}
+
+// Shuttle compares the value as well as its declared type. Integer words
+// are unsigned magnitudes, even for a negative signed result.
+fn<string> number(ConstantScalar value, ResolvedType type) {
+    if (type.floating()) return "_" + floatBits(value.real)::str;
+    string digits := value.text;
+    string result = if (digits.startsWith("-")) "-" else "+";
+    def words := integerWords(digits.removePrefix("-")) ?: [0];
+    for (def word <- words) result += "_" + word::str;
+    return result;
+}
+
+fn<string> constantSignature(CheckedProgram program, usize id, ConstantValue value) {
+    def table := program.table;
+    string names = "";
+    string path = "const";
+    usize scope = id;
+    while (scope != 0 && table.get(scope).kind != SymbolKind.File) {
+        def symbol := table.get(scope);
+        if (symbol.kind == SymbolKind.Namespace) path += "_ns" + component(symbol.name);
+        else {
+            if (!symbol.visible) return "";
+            names += component(symbol.name);
+        }
+        scope = symbol.owner;
+    }
+    def type := program.signature(id).value;
+    string result = path + names;
+    if (program.isRange(type)) {
+        def endpoint := type.endpoint();
+        result += component("Range") + "_w0" + scalar(endpoint) + number(value.lower, endpoint);
+        return result + (if (value.inclusive) "_closed" else "_open") + number(value.upper, endpoint);
+    }
+    if (type.symbol != 0) result += component(table.get(type.symbol).name) + "_w0";
+    else result += scalar(type);
+    if (type.name == "string") return result + bytesComponent(value.lower.text);
+    return result + number(value.lower, type);
 }
 
 pub fn<string> interfaces(ProgramLowering owner, string target) {
@@ -230,6 +270,14 @@ pub fn<string> interfaces(ProgramLowering owner, string target) {
                 }
             }
             entries.insert(position(entries, entry), entry);
+        }
+        for (def id <- 1..=program.table.size()) {
+            def symbol := program.table.get(id);
+            if (symbol.file != file || !symbol.visible || symbol.kind != SymbolKind.Constant) continue;
+            ConstantValue? value := program.constant(id);
+            if (value == null) continue;
+            string entry := constantSignature(program, id, value);
+            if (entry != "") entries.insert(position(entries, entry), entry);
         }
         string line = name + "\t";
         for (string entry <- entries) line += entry + ";";

@@ -92,6 +92,61 @@ Symbols: main
     ):
         compare(text)
 
+    # Both sides are type checked, but only the selected path must be
+    # evaluable. Compare source labels as well as diagnostic identifiers.
+    compare("""
+        fn<int> read() = 7;
+        const bool ON = true || 1 % 0 == 0;
+        const bool OFF = false && 1 / (2 - 2) == 0;
+        const int VALUE = if (OFF) read() else if (ON) 42 else 2 ** -1;
+        const usize WIDTH = (if (ON) "é\\0" else "oops")::size;
+        fn<int> use(int[WIDTH] row) = row[1];
+    """)
+    compare("""
+        fn<int> read(int?[] row) {
+            string text := "é" + "b";
+            if (row[text::size] == null) return 0;
+            return row["ab"::size];
+        }
+    """)
+    for code, text in (
+        ("C3002", "const Range<int> R = 1..=3; fn f() { R.end++; }"),
+        ("C3005", "const int N = (1.0 / 0.0) -> int;"),
+        ("C3018", "const int N = if (false) 1 else 2 ** -1;"),
+        ("C3020", "const int N = if (true) 42 else missing();"),
+        ("C3028", "const Range<float<16>> R = {0.0, 7e4, true};"),
+        ("C3038", "const int N = -1; fn f(int[N] a) {}"),
+        ("C3038", 'const string N = "2"; fn f(int[N] a) {}'),
+        ("C3038", "const int N = 2; fn f(int N, int[N] a) {}"),
+        ("C3038", "const int N = 3; fn f(int N) { int[N] a = [1, 2, 3]; }"),
+        ("C3039", "typedef<enum> Color { pub Red; } const Color BAD = Color::values[1];"),
+        ("C3048", "const usize WIDTH = bool::type::width;"),
+        ("C3050", "const int ZERO = 2 - 2; const int N = if (false) 0 else 1 / ZERO;"),
+        ("C3050", "const bool FAIL = true && 1 / (3 - 3) == 0;"),
+        ("C3051", "const bool FAIL = false || int::min % -1 == 0;"),
+        ("C3051", "fn<int<8>> value() = int<8>::min % -1;"),
+        ("C3070", "const bool BAD = 1.0 is (0.0 / 0.0)..1.0;"),
+        ("C3082", "typedef<enum> E(pub { int[2] row = [1, 2] }) { pub A; mt change() { row[0]++; } }"),
+        ("C3089", "typedef<struct> Box { const int N = 2; } fn f(int[Box.N] a) {}"),
+        ("C3095", "const int N = E.A.code; typedef<enum> E(pub int code) { pub A; }"),
+        ("C3139", "const Range<float> BAD = 1.0..(1.0 / 0.0);"),
+        ("C3143", 'fn f() { string s = "ab"; usize n { .constraint = 0..=s::size } = 1; }'),
+        ("C3144", "const Range<int> R = 1..3; fn f() { int n { .constraint = R } = 3; }"),
+        ("C3149", "const Range<int> R = 1..=3; fn<int<3>> f(int<3> x) = x << R.end;"),
+        ("C3150", "const Range<int>? R = 1..3;"),
+        ("C3150", 'fn<bool> pick() = true; const usize N = (if (pick()) "ok" else "ok")::size;'),
+        ("C3150", "typedef<enum> E { pub A; pub operator<int> ->() = 42; } const int N = E.A -> int;"),
+        ("C3150", 'typedef<enum> E { pub A; pub operator ::name() -> string = "abc"; } const usize N = E.A::name::size;'),
+        ("C3150", "typedef<enum> E { pub A; pub operator ==(E x) = false; } const bool B = E.A == E.A;"),
+        ("C3151", "const int N = E.A.code; typedef<enum> E(pub int code) { pub A(N); }"),
+        ("C3151", "typedef<enum> E(pub int code = N) { pub A; } const int N = E.A.code;"),
+        ("C3151", "fn f(int[N] a) {} const usize N = int[M]::size; const usize M = N;"),
+        ("C3151", "fn<int> z(int[N] xs) = xs[0]; const int N = z([2]);"),
+    ):
+        compare(text, code, library=stdlib)
+    compare("typedef<enum> E(int n) { A(1 + 2); }", "C3095", exact=False)
+    compare("typedef<enum> E(int<8> n = 127.99 -> float<16> -> int<8>) { A; }", "C3005")
+
     for code, text in (
         ("C3001", "fn f(){def x = 3; def x = 4;}"),
         ("C3002", "fn f(){def x := 3; x = 4;}"),

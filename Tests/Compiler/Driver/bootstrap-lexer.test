@@ -27,6 +27,11 @@
 # RUN: %python "%S/Inputs/bootstrap_driver.py" %cloth "%t.exe" %stdlib
 # RUN: %python "%S/Inputs/bootstrap_borrows.py" %cloth "%t.exe" %stdlib %cc %runtime
 # RUN: %python "%S/Inputs/bootstrap_modules.py" %cloth "%t.exe" "%t.modules" %stdlib
+# RUN: %cc "%t.modules/Build.boot.o" "%t.modules/Build-client.native.o" %runtime -o "%t.const-provider.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.const-provider.exe"
+# RUN: %cc "%t.modules/Bounds.native.o" "%t.modules/Bounds-client.boot.o" %runtime -o "%t.const-client.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.const-client.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: binding constraint violated" 1 "%t.const-client.exe" overflow
 # RUN: %cc "%t.modules/Arithmetic.boot.o" "%t.modules/main.native.o" -o "%t.producer.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.producer.exe"
 # RUN: %cc "%t.modules/Arithmetic.native.o" "%t.modules/callback.boot.o" -o "%t.consumer.exe"
@@ -190,6 +195,20 @@
 # RUN: %cc "%t.lower/growable-struct-receivers.o" %runtime -o "%t.row-receivers.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.row-receivers.exe"
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.row-receivers.exe" reference
+# RUN: %cc "%t.lower/enum-order.o" %runtime -o "%t.enum-order.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.enum-order.exe"
+# RUN: %cc "%t.lower/enum-constants.o" %runtime -o "%t.enum-constants.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.enum-constants.exe"
+# RUN: %cc "%t.lower/float-literal-precision.o" %runtime -o "%t.literal-precision.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.literal-precision.exe"
+# RUN: %cc "%t.lower/string-size.o" -o "%t.string-size.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.string-size.exe"
+# RUN: %cc "%t.lower/string-size-values.o" %runtime -o "%t.string-size-values.exe"
+# RUN: %expect_exit --stdout-line 1 --stdout-line 1 --empty-stderr 42 "%t.string-size-values.exe"
+# RUN: %cc "%t.lower/binding-constraint-scopes.o" %runtime -o "%t.constraint-scopes.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.constraint-scopes.exe" valid
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: binding constraint violated" 1 "%t.constraint-scopes.exe" generic8
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: binding constraint violated" 1 "%t.constraint-scopes.exe" generic16
 # RUN: %cc "%t.lower/type-metadata-constants.o" %runtime -o "%t.metadata-constants.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.metadata-constants.exe"
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: type metadata requires a fixed extent" 1 "%t.metadata-constants.exe" open
