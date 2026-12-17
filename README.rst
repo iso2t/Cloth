@@ -1,6 +1,6 @@
 .. image:: Assets/Logos/SVG/cloth.svg
-	:height: 128px
-	:width: 128px
+	:height: 512px
+	:width: 512px
 	:align: center
 	:alt: Cloth Logo
 
