@@ -160,6 +160,7 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         InvalidStateAttachment("C3131"),
         InvalidVirtualMethod("C3133"),
         UnsatisfiedGenericBound("C3135"),
+        InvalidIntrinsicBinding("C3136"),
         GenericInferenceFailed("C3137"),
         InvalidRangeValue("C3139"),
         DuplicateDeclaration("C3140"),

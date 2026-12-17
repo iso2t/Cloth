@@ -64,6 +64,11 @@
 # RUN: %python -c "from pathlib import Path; assert Path(r'%t.writé.data').read_bytes() == bytes.fromhex('4100ff')"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 %python -B "%S/Inputs/file_write_failure.py" "%t.write.exe"
 # RUN: %python "%S/Inputs/bootstrap_lowering.py" %cloth "%t.exe" "%t.lower" %stdlib
+# RUN: %cc "%t.lower/stdlib-path-directory.o" %runtime -o "%t.directory.exe"
+# RUN: %python -c "from pathlib import Path; p = Path(r'%t.diréctory'); p.mkdir(exist_ok=True); (p / 'café.bin').touch()"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.directory.exe" "%t.diréctory"
+# RUN: %cc "%t.lower/stdlib-path-entries.o" %runtime -o "%t.entries.exe"
+# RUN: %python "%S/Inputs/path_entries.py" "%t.entries.exe"
 # RUN: %cc "%t.lower/guarded-loop.o" %runtime -lm -o "%t.guarded-loop.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.guarded-loop.exe"
 # RUN: %cc "%t.lower/receiver.o" %runtime -lm -o "%t.receiver.exe"

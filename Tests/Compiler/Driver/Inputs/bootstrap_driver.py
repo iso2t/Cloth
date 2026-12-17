@@ -16,13 +16,31 @@ def main():
         binary = root / "installed" / bootstrap.name
         binary.parent.mkdir()
         shutil.copy2(bootstrap, binary)
-        shutil.copytree(stdlib, binary.parent / "lib/cloth/stdlib")
+        bundled = binary.parent / "lib/cloth/stdlib"
         work = root / "unrelated"
         work.mkdir()
 
         def run(driver, *flags):
             result = subprocess.run([driver, *flags], cwd=work, capture_output=True, timeout=30)
             return result.returncode, result.stdout, result.stderr
+
+        # A relocated toolchain can supply modules without a standard prelude.
+        (bundled / "cloth").mkdir(parents=True)
+        (bundled / "cloth/Probe.co").write_text("pub fn bundled() {}")
+        (work / "main.co").write_text("using cloth.Probe: bundled;")
+        assert run(binary, "--src", "main.co") == (0, b"", b"")
+        shutil.copytree(stdlib, bundled, dirs_exist_ok=True)
+
+        # A relative override takes priority. Diagnostics identify the imported file.
+        (work / "override/std").mkdir(parents=True)
+        (work / "override/std/paths.co").write_text(
+            'namespace std { fn<bool> status(string p) = intrinsic "io.path.directory_status"; }'
+        )
+        (work / "main.co").write_text("using std::paths;")
+        flags = ("--stdlib", "override", "--src", "main.co")
+        expected = run(compiler, *flags)
+        assert expected[0] == 1 and expected[2].startswith(b"[C3136]"), expected
+        assert run(binary, *flags) == expected
 
         for flags in (("--help",), ("--version",), ("--help", "--unknown"), ("--print-target", "-o", "x"),
                       ("--target-bits",), ("--emit-object", "x"), ("--src", "app.co", "-o", "x"),

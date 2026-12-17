@@ -9,6 +9,17 @@ interop<C> {
     #include <stdlib.h>
     #ifdef _WIN32
     #include <windows.h>
+    static uintptr_t takeWidePath(wchar_t *path) {
+        if (!path) return 0;
+        int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, NULL, 0, NULL, NULL);
+        char *text = size ? malloc(size) : NULL;
+        if (text && !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, text, size, NULL, NULL)) {
+            free(text);
+            text = NULL;
+        }
+        free(path);
+        return (uintptr_t)text;
+    }
     #elif defined(__APPLE__)
     #include <mach-o/dyld.h>
     #endif
@@ -20,16 +31,7 @@ fn<usize> pathBuffer() = interop<C> {
         wchar_t *path = malloc(capacity * sizeof(*path));
         if (!path) return 0;
         DWORD n = GetModuleFileNameW(NULL, path, capacity);
-        if (n && n < capacity) {
-            int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, NULL, 0, NULL, NULL);
-            char *text = size ? malloc(size) : NULL;
-            if (text && !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, text, size, NULL, NULL)) {
-                free(text);
-                text = NULL;
-            }
-            free(path);
-            return (uintptr_t)text;
-        }
+        if (n && n < capacity) return takeWidePath(path);
         free(path);
         if (!n) break;
     }
@@ -47,15 +49,29 @@ fn<usize> pathBuffer() = interop<C> {
     #endif
 };
 
+fn<usize> resolvedBuffer(final unsigned int<8>[] input) = interop<C> {
+    const char *name = (const char *)input.data;
+    #ifdef _WIN32
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, NULL, 0);
+    wchar_t *path = count ? malloc(count * sizeof(*path)) : NULL;
+    if (!path) return 0;
+    wchar_t *resolved = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, path, count)
+                        ? _wfullpath(NULL, path, 0) : NULL;
+    free(path);
+    return takeWidePath(resolved);
+    #else
+    return (uintptr_t)realpath(name, NULL);
+    #endif
+};
+
 fn<unsigned int<8>> pathByte(usize path, usize index) = interop<C> {
     return ((const unsigned char *)path)[index];
 };
 
 fn releasePath(usize path) = interop<C> { free((void *)path); };
 
-pub fn<string> compilerExecutable() {
-    usize path := pathBuffer();
-    if (path == 0) return "";
+fn<string?> takePath(usize path) {
+    if (path == 0) return null;
     unsigned int<8>[] bytes = [];
     while (true) {
         def next := pathByte(path, bytes::size);
@@ -63,5 +79,13 @@ pub fn<string> compilerExecutable() {
         bytes.append(next);
     }
     releasePath(path);
-    return std::decodeUtf8(bytes) ?: "";
+    return std::decodeUtf8(bytes);
+}
+
+pub fn<string> compilerExecutable() = takePath(pathBuffer()) ?: "";
+
+// Match the absolute filenames in diagnostics for imports from a relative --stdlib.
+pub fn<string> libraryPath(string root) {
+    if (root == "") return "";
+    return takePath(resolvedBuffer(std::encodeUtf8(root + "\0"))) ?: root;
 }

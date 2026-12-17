@@ -72,9 +72,11 @@ Check a program
 ``--check`` (or ``-C``) is silent on success. The
 `import loader <Frontend/src/semantic/imports.co>`_ resolves project
 modules from the entry file's directory. Pass ``--extern NAME=PATH`` for
-each external module. The driver looks in ``lib/cloth/stdlib`` next to the compiler executable.
-Development builds can also find ``Stdlib/StandardLibrary/src`` in the
-checkout. An explicit ``--stdlib DIR`` takes precedence over both.
+each external module. The driver uses ``lib/cloth/stdlib`` next to the
+compiler executable even when that directory has no ``std/prelude.co``.
+If the directory is absent, development builds can find
+``Stdlib/StandardLibrary/src`` in the checkout. An explicit ``--stdlib DIR``
+takes precedence over both.
 
 Each file keeps its own
 `namespace selections <../Documentation/language/source/Namespaces.rst>`_.
@@ -654,6 +656,19 @@ Console output goes through the standard library's Cloth functions and
 the runtime text writers. The `file intrinsics <Backend/src/lowering/file_intrinsics.co>`_
 open, read, write, seek and close files. A failed operation returns the
 corresponding ``FileError`` case.
+
+The `directory query <../Tests/Compiler/Driver/Inputs/stdlib-path-directory.co>`_
+uses ``Path.isDirectory()``. It returns ``true`` for a directory, ``false``
+for a file or a missing path and ``null`` for other lookup errors.
+The `directory listing <../Tests/Compiler/Driver/Inputs/stdlib-path-entries.co>`_
+uses ``Path.entries()`` to read the immediate child names. The runtime
+returns a presence byte alongside the array, so an empty directory
+produces ``[]`` and a failed read produces ``null``.
+
+The `signature checker <Frontend/src/semantic/signatures.co>`_ verifies
+both path bindings in `std/paths.co <../Stdlib/StandardLibrary/src/std/paths.co>`_
+before lowering. It reports ``C3136`` for an invalid or duplicate binding
+even if the program never calls the function.
 
 Compile a library and its client
 --------------------------------

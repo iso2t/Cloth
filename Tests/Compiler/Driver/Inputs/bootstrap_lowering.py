@@ -81,6 +81,7 @@ def main():
         "nullable-growable-array-fields", "bootstrap-classes", "class-array-copy",
         "class-constructor-arguments", "method-dispatch", "active-states", "bootstrap-states",
         "class-lifetime", "stdlib-collections", "stdlib-io", "stdlib-file-write",
+        "stdlib-path-directory", "stdlib-path-entries",
     )
     for name in (
         *object_fixtures, "conditional-values", "while-loops", "do-while-loops", "integer-range-loop",
@@ -337,8 +338,7 @@ def main():
         }
     """)
 
-    # The call to twice is declared before its argument is evaluated. The
-    # unsupported operation in the uncalled function must never be lowered.
+    # Only reachable calls should pull the directory runtime into the module.
     compare("""
         using std::paths;
         using namespace std;
@@ -346,6 +346,18 @@ def main():
         fn<int> plus(int x) = x + 11;
         fn<int> twice(int x) = x + x;
         fn<int> unused(int n) { pathOf("").isDirectory(); return n; }
+    """)
+    assert b"cloth_rt_path_directory_status" not in output.read_bytes()
+    compare("""
+        using std::paths;
+        using namespace std;
+        fn<int> main() = f(42);
+        fn<T> f<T>(T x) { pathOf("").isDirectory(); return x; }
+    """)
+    compare("""
+        using std::paths;
+        using namespace std;
+        fn<int> main() { pathOf("").isDirectory(); return 42; }
     """)
     compare("fn<int> main() = f(42); fn<T> f<T>(T x) { def t = x::type; return x; }")
     compare("fn<int> main() = width(int<42>::type); fn<int> width(typeinfo t) = t::width -> int;")
@@ -505,9 +517,13 @@ def main():
             pub mt<int> add(int x) { n += x; return n; }
         }
     """
-    # Frontend errors and unsupported reachable constructs leave the last
-    # good output intact, including a failure inside a queued callee.
+    # A failed compilation leaves the last good output intact.
     saved = output.read_bytes()
+    source.write_bytes((fixtures / "c-interop/wrong.co").read_bytes())
+    result = run(bootstrap, "--stdlib", stdlib, "--c-include", fixtures / "c-interop",
+                 "--emit", "llvm-ir", source, "-o", output)
+    assert result.returncode == 1 and b"[C4041]" in result.stderr and b"C signature mismatch" in result.stderr, result
+    assert output.read_bytes() == saved
     for text, code in (
         ("fn<int> other() = 42;", "C3034"),
         ("fn<int> main() = 42; fn<int> main(int i) = i;", "C3035"),
@@ -516,12 +532,7 @@ def main():
         ("fn<int,int> main() = 1, 2;", "C3037"),
         ("fn<int,int> pair() = 1, 2; fn main() { def a, b, c = pair(); }", "C3057"),
         ("fn<int> main() = 42; fn<int> unused() = missing();", "C3020"),
-        ("""
-            using std::paths;
-            using namespace std;
-            fn<int> main() = f(42);
-            fn<T> f<T>(T x) { pathOf("").isDirectory(); return x; }
-        """, "C4040"),
+        ('fn<int> status(string p) = intrinsic "io.path.directory_status"; fn main() {}', "C3136"),
         ("fn main() {} fn grow<T>() = grow<T[]>();", "C3115"),
         ("""
             typedef<struct> Box<T> {
@@ -554,11 +565,6 @@ def main():
         ("typedef<struct> P { pub int n; } fn<int> main() { P p = {42}; return p.x; }", "C3079"),
         ("typedef<struct> P { pub int n; } fn<int> main() { P p = {40, 1}; return p.n; }", "C3081"),
         ("typedef<struct> P { pub mt bad() { P p = {}; self = p; } } fn<int> main() = 0;", "C3022"),
-        ("""
-            using std::paths;
-            using namespace std;
-            fn<int> main() { pathOf("").isDirectory(); return 42; }
-        """, "C4040"),
         ("fn<int> main() { int[3] a = [1,2]; return a[0]; }", "C3038"),
         ("fn<int> main() { int[][] a = [[1,2],[3]]; return 0; }", "C3038"),
         ("fn<int> main() { int[]?[] rows = [null, [42], [1, 2]]; return 42; }", "C3038"),
@@ -616,7 +622,7 @@ def main():
         assert output.read_bytes() == saved
         if code in (
             "C3018", "C3022", "C3023", "C3037", "C3038", "C3039", "C3044", "C3049", "C3050", "C3051", "C3057", "C3062",
-            "C3063", "C3064", "C3065", "C3070", "C3071", "C3079", "C3081", "C3107", "C3109", "C3139", "C3149",
+            "C3063", "C3064", "C3065", "C3070", "C3071", "C3079", "C3081", "C3107", "C3109", "C3136", "C3139", "C3149",
         ):
             native = run(compiler, "--stdlib", stdlib, "--kind", "executable", "--src", source)
             assert (native.returncode, native.stderr) == (1, result.stderr), (text, native, result)

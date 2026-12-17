@@ -374,6 +374,27 @@ Symbols: main
     compare("using std::forward; fn<int> use() = f(true) + std::read();", library=library)
     compare("using std::forward: read; fn<int> use() = f(std::read());", library=library)
 
+    # Validate the runtime boundary even when the client never calls either function.
+    status = 'fn<int> status(string p) = intrinsic "io.path.directory_status";'
+    entries = 'fn<string[]?> names(string p) = intrinsic "io.path.read_directory";'
+    paths = library / "std/paths.co"
+    paths.write_text(f"namespace std {{ {status} {entries} }}")
+    compare("using std::paths;", library=library)
+    for declaration in (
+        status.replace("<int>", "<bool?>"),
+        entries.replace("string[]?", "string[]"),
+        entries.replace("string p", "int p"),
+        entries.replace("string p", "string p, int n ?: 1"),
+        status.replace("status(", "status<T>("),
+        status.replace("directory_status", "other"),
+        status.replace("<int>", "<bool>") + "\n" + status.replace("status(", "again("),
+    ):
+        paths.write_text(f"namespace std {{ {declaration} }}")
+        compare("using std::paths;", "C3136", library=library)
+    (library / "std/other.co").write_text(f"namespace std {{ {entries} }}")
+    compare("using std::other;", "C3136", library=library)
+    compare(f"namespace std {{ {entries} }}", "C3136", library=library)
+
     # Keep the physical path for opening and the canonical key for lookup.
     (root / "Cafe\u0301").mkdir()
     (root / "Cafe\u0301/Cafe\u0301.co").write_text("pub fn<int> read() = 42;")

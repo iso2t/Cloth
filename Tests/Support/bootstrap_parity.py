@@ -55,6 +55,12 @@ def execute(options, directory, record):
         elif record["source"] == "Inputs/stdlib-path-join.co":
             (work / "joined paths").mkdir()
             args = ["joined paths"]
+        elif record["source"] in ("Inputs/stdlib-path-directory.co", "Inputs/stdlib-path-entries.co"):
+            # A single file keeps enumeration output independent of filesystem order.
+            folder = work / "café directory"
+            folder.mkdir()
+            (folder / "café.bin").touch()
+            args = [folder.name]
         result = run([exe, *args], work, env=dict(os.environ, TZ="MST7", CLOTH_TEST_TIME="1704076215"))
         files = {p.relative_to(work): p.read_bytes() for p in work.rglob("*") if p.is_file()}
         results.append((result.returncode, result.stdout, result.stderr, files))

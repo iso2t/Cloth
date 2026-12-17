@@ -9,6 +9,7 @@ using semantic.inheritance: checkParents;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
 using semantic.types: ResolvedType, plain, resolveType, sameType, valueType;
 using parser.subs.expression_parser: assignment, precedence;
+using token.token: TokenSpan;
 using util.unicode_identifier: sameName;
 
 fn<bool> clothFunction(SymbolTable table, usize id) {
@@ -257,6 +258,61 @@ fn numberConstraint(CheckedProgram program) {
     program.numberState = target;
 }
 
+typedef<struct> PathBinding { pub usize id, pub string key, pub TokenSpan span; }
+
+// See Analyzer::registerIntrinsics and checkIntrinsicSignature in program_boundaries.cpp.
+// Register even unused declarations. Duplicate bindings take precedence over signature errors.
+fn checkPathBindings(CheckedProgram program) {
+    def table := program.table;
+    PathBinding[] bindings = [];
+    for (def i <- 0..table.size()) {
+        usize id := i + 1;
+        def symbol := table.get(id);
+        if (!callable(symbol.kind)) continue;
+        def u := table.unit(id);
+        NodeId? body := u.first(symbol.declaration, NodeKind.IntrinsicBody);
+        if (body == null) continue;
+        def binding := u.node(body);
+        if (!binding.value.startsWith("\"io.path.")) continue;
+        string key := binding.value.removePrefix("\"").removeSuffix("\"");
+        def span := u.token(binding.pastToken - 1).span;
+        def file := table.file(symbol.file);
+        def owner := table.get(symbol.owner);
+        def info := program.signature(id);
+        bool optional = false;
+        for (def parameter <- info.parameters) if (parameter.optional) optional = true;
+        string problem = "";
+        if (!file.standard) problem = "requires a declaration imported from the selected standard library";
+        else if (key != "io.path.read_directory" && key != "io.path.directory_status") problem = "unknown operation";
+        else if (symbol.kind != SymbolKind.Function || owner.kind != SymbolKind.Namespace || owner.name != "std"
+                 || owner.owner != file.globals || span.source.path != file.directory + "std/paths.co")
+            problem = "requires the registered declaration in std/paths.co within namespace std";
+        else if (info.generics::size != 0 || optional)
+            problem = "requires a concrete function or ordinary method on a final class with required parameters";
+        if (problem != "") {
+            table.fail(DiagnosticCode.InvalidIntrinsicBinding, #"Invalid compiler binding '{key}': {problem}", span, "binding declared here");
+            return;
+        }
+        for (def prior <- bindings) {
+            if (prior.key != key) continue;
+            table.fail(DiagnosticCode.InvalidIntrinsicBinding, #"Compiler binding '{key}' is already declared",
+                       span, "duplicate binding", prior.span, "first declared here");
+            return;
+        }
+        bindings.append({id, key, span});
+    }
+    for (def binding <- bindings) {
+        def info := program.signature(binding.id);
+        string result := if (binding.key == "io.path.read_directory") "string[]?" else "int";
+        if (info.parameters::size == 1 && info.parameters[0].boundType().name == "string"
+            && info.results::size == 1 && info.results[0].name == result) continue;
+        table.fail(DiagnosticCode.InvalidIntrinsicBinding,
+                   #"Invalid compiler binding '{binding.key}': expected parameters (string) and results ({result})",
+                   binding.span, "binding declared here");
+        return;
+    }
+}
+
 pub fn resolveSignatures(CheckedProgram program) {
     SymbolTable table := program.table;
     usize id = 1;
@@ -269,6 +325,7 @@ pub fn resolveSignatures(CheckedProgram program) {
         program.resolveDimensions(id);
         id++;
     }
+    if (!table.failed) checkPathBindings(program);
     id = 1;
     while (id <= table.size() && !table.failed) {
         Symbol s := table.get(id);

@@ -6,7 +6,7 @@ using Frontend: NodeId, ResolvedType;
 using lowering.function: FunctionLowering;
 using lowering.nullable_value: packNullable;
 using lowering.string_value: output;
-using value_types: Scalar;
+using value_types: Scalar, TypeRef;
 
 // ClothCharacterTest reserves 3 for LetterOrDigit. The library implements
 // that predicate itself by combining the two individual tests.
@@ -17,6 +17,17 @@ fn<int<64>> characterTest(string key) {
     if (key == "\"char.is_upper\"") return 4;
     if (key == "\"char.is_lower\"") return 5;
     return -1;
+}
+
+// See FunctionLowering::lowerLibraryIntrinsic in backend/lowering/function.cpp.
+// The runtime returns presence separately so an empty directory stays distinct from null.
+fn returnOptional(FunctionLowering f, string name, TypeRef payload, TypeRef argument) {
+    def m := f.module;
+    def byte := m.integer(8);
+    def slot := m.spill(payload, m.initial(payload));
+    def input := m.spill(argument, m.parameter(0));
+    def present := m.runtime(name, byte, [slot, input]);
+    m.ret(packNullable(f, m.structure([byte, payload]), m.load(slot), present));
 }
 
 // Intrinsics borrow the incoming parameters directly. Only ordinary
@@ -33,12 +44,14 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
             m.runtime("text_write_v2", m.scalar(Scalar.Void), [address, m.constant(byte, 0)]);
         else m.runtime("text_write_error_v2", m.scalar(Scalar.Void), [address]);
         m.ret();
-    } else if (key == "\"text.utf8.decode\"" || key == "\"console.read_line\"") {
-        bool decode := key == "\"text.utf8.decode\"";
-        def slot := m.spill(text, m.initial(text));
-        def argument := m.spill(if (decode) m.descriptor() else text, m.parameter(0));
-        def present := m.runtime(if (decode) "decode_utf8_v2" else "text_input_v2", byte, [slot, argument]);
-        m.ret(packNullable(f, m.structure([byte, text]), m.load(slot), present));
+    } else if (key == "\"text.utf8.decode\"") {
+        returnOptional(f, "decode_utf8_v2", text, m.descriptor());
+    } else if (key == "\"console.read_line\"") {
+        returnOptional(f, "text_input_v2", text, text);
+    } else if (key == "\"io.path.read_directory\"") {
+        returnOptional(f, "path_read_directory_v2", m.descriptor(), text);
+    } else if (key == "\"io.path.directory_status\"") {
+        m.ret(m.runtime("path_directory_status_v2", number, [m.spill(text, m.parameter(0))]));
     } else if (key == "\"char.code_point\"") m.ret(m.parameter(0));
     else if (property >= 0) m.ret(m.runtime("char_test", byte, [m.parameter(0), m.constant(number, property)]));
     else if (key == "\"char.map_case\"") m.ret(m.runtime("char_case", number, [m.parameter(0), m.parameter(1)]));

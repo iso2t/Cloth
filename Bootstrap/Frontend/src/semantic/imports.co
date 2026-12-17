@@ -4,7 +4,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
-using file.compiler_path: compilerExecutable;
+using file.compiler_path: compilerExecutable, libraryPath;
 using file.module_directory: ModuleDirectories;
 using file.source_file: SourceFile, readSource, sameFile, sourceExists;
 using lexer.lexer: Lexer;
@@ -24,7 +24,8 @@ pub fn<string> directory(string path) = if (path == "" || path.endsWith("/")) pa
 
 pub fn<string> defaultLibrary() {
     string root = directoryOf(compilerExecutable());
-    if (root != "" && sourceExists(root + "lib/cloth/stdlib/std/prelude.co")) return root + "lib/cloth/stdlib/";
+    // A bundled library may contain only the modules it provides, without a prelude.
+    if (root != "" && sourceExists(root + "lib/cloth/stdlib", true)) return root + "lib/cloth/stdlib/";
     // Shuttle places development builds below Bootstrap/build/<triple>.
     while (root::size > 1) {
         if (sourceExists(root + "Stdlib/StandardLibrary/src/std/prelude.co")) return root + "Stdlib/StandardLibrary/src/";
@@ -293,7 +294,8 @@ fn<bool> connect(SymbolTable table, Import edge, bool publish, bool pending) {
     return changed;
 }
 
-pub fn loadImports(SymbolTable table, string library, string[] modules, bool record, final SourceModule[] mappings) {
+pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool record, final SourceModule[] mappings) {
+    string library := directory(libraryPath(libraryRoot));
     if (sourceOwner(mappings, "") != null) table.setSourceOwner(0, "");
     usize prelude = 0;
     if (library != "") {
