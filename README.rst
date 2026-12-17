@@ -1,4 +1,4 @@
-.. |icon| image:: Assets/Logos/SVG/cloth.svg
+.. image:: Assets/Logos/SVG/cloth.svg
 	:height: 128px
 	:width: 128px
 	:align: center
