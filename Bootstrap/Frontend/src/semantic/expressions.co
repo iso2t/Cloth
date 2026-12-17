@@ -14,16 +14,23 @@ using semantic.members: member;
 using std::strings;
 using semantic.operators: binary, cast, integer, unary;
 using semantic.statements: conditional;
-using semantic.states: stateFor, stateHost, transition;
+using semantic.states: stateHost, stateTarget, transition;
 using semantic.symbol_table: Symbol, SymbolKind;
 using semantic.types: ResolvedType, baseName, genericBound, genericName, lookup, plain, typeNamed, valueType;
 
 pub fn<ExpressionInfo> expression(Body b, NodeId id, ResolvedType? hint ?: null, final ResolvedType[] expected ?: []) {
     if (b.failed()) return empty();
     ExpressionInfo result = evaluate(b, id, hint, expected);
-    bool narrowed := result.results::size == 1 && result.results[0].nullable() && b.present(id);
-    if (narrowed) result.results[0] = result.results[0].payload();
-    if (!b.failed()) b.program.record(b.body, id, result, narrowed);
+    ResolvedType? storage = null;
+    if (!b.failed() && !result.receiver && result.results::size == 1 && b.narrowed::size != 0) {
+        def declared := result.first();
+        def view := b.readType(id, declared);
+        if (view != declared) {
+            storage = declared;
+            result.results[0] = view;
+        }
+    }
+    if (!b.failed()) b.program.record(b.body, id, result, storage);
     return result;
 }
 
@@ -310,7 +317,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
     if (k == NodeKind.StateTransition) {
         ResolvedType host := stateHost(b, b.child(id, 0), scalar(b, b.child(id, 0)));
         string target := n.value.substring(3, n.value::size);
-        return transition(b, id, host, stateFor(b, host.symbol, target), target);
+        return transition(b, id, host, stateTarget(b, host, target), target);
     }
     if (k == NodeKind.NewExpression && n.value == "") return expression(b, b.child(id, 0), hint);
     if (k == NodeKind.DeleteExpression) {

@@ -14,7 +14,7 @@ using semantic.inheritance: dispatchImplementation;
 using semantic.instances: GenericInstance, TemplateUse, checkDependencies, newReceiver;
 using semantic.imports: SourceModule, loadImports, releaseImports;
 using semantic.signatures: resolveSignatures;
-using semantic.state_tables: StateSelection, classStates, collectContracts, stateImplementation;
+using semantic.state_tables: stateDefinition, StateSelection, classStates, collectContracts, stateImplementation;
 using semantic.symbol_table: SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, genericBound, plain, sameType, typeNamed;
 
@@ -103,7 +103,7 @@ pub typedef<struct> IndexedAccess {
 typedef<struct> Projection { pub usize context, pub NodeId operand, pub usize body; }
 
 pub typedef<struct> Fact {
-    pub usize context, pub NodeId expression, pub ExpressionInfo info, pub bool narrowed;
+    pub usize context, pub NodeId expression, pub ExpressionInfo info, pub ResolvedType? storage;
 }
 
 pub typedef<struct> LoopFlow {
@@ -139,6 +139,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub def<bool> arrayBorrows = false;
     pub def<bool> objectBorrows = false;
     pub def<bool> constraintBorrows = false;
+    pub def<usize> numberState = 0;
     def<TextBinding[]> strings = [];
     def<ConstantBinding[]> constants = [];
     def<BindingRange[]> constraints = [];
@@ -508,6 +509,16 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         return if (view.symbol != 0 && isObject(view)) view else type;
     }
 
+    // A public attachment exposes the same state to Number and class
+    // receivers. Private attachments keep their own tag.
+    pub mt<usize> stateIdentity(usize target) {
+        if (numberState == 0 || target == 0) return target;
+        def selection := table.get(target);
+        if (selection.kind == SymbolKind.StateAttachment && selection.visible
+            && stateDefinition(table, target) == numberState) return numberState;
+        return target;
+    }
+
     pub mt<bool> stateMethod(usize target) {
         def symbol := table.get(target);
         return symbol.kind == SymbolKind.StateMethodContract
@@ -656,8 +667,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         return fields;
     }
 
-    pub mt record(usize context, NodeId id, ExpressionInfo info, bool narrowed ?: false) {
-        facts.append({context, id, info, narrowed});
+    pub mt record(usize context, NodeId id, ExpressionInfo info, ResolvedType? storage ?: null) {
+        facts.append({context, id, info, storage});
     }
     pub mt recordLoop(usize context, NodeId id, bool fallsThrough, bool reachesContinuation) {
         loops.append({context, id, fallsThrough, reachesContinuation});
@@ -737,7 +748,10 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             i--;
             if (facts[i].context != context || facts[i].expression.index != id.index) continue;
             ExpressionInfo result = facts[i].info;
-            if (storage && facts[i].narrowed) result.results[0].name += "?";
+            if (storage) {
+                ResolvedType? declared := facts[i].storage;
+                if (declared != null) result.results[0] = declared;
+            }
             return result;
         }
         return empty();

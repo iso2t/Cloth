@@ -52,9 +52,9 @@ pub fn<ValueRef[]> lowerValues(FunctionLowering f, NodeId id, final ResolvedType
             return [conditional(f, id, true, destinations[0])];
         return [f.referenceArgument(id)];
     }
+    if (destinations::size == 1) return [f.lowerAs(id, destinations[0])];
     def value := expression(f, id);
     if (!f.active() || destinations::size == 0) return [];
-    if (destinations::size == 1) return [f.convert(id, value, destinations[0])];
     def sources := f.owner.program.expression(f.context, id).results;
     ValueRef[] values = [];
     for (def i <- 0..destinations::size) {

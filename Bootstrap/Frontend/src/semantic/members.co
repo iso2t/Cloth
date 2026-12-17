@@ -8,10 +8,11 @@ using semantic.array_indices: constantIndex;
 using semantic.body_checker: Body;
 using semantic.bodies: checkConstant;
 using semantic.calls: call, memberType;
-using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.checked_program: LocalReference, ExpressionInfo, empty, value;
 using semantic.expressions: expression, scalar;
 using semantic.symbol_table: Symbol, SymbolKind;
-using semantic.states: checkStateAccess, stateFor, stateHost, stateMethods;
+using semantic.states: checkStateAccess, stateHost, stateMethods, stateTarget;
+using semantic.operators: numeric;
 using semantic.types: ResolvedType, genericBound, genericParameter, plain, typeNamed, valueType;
 using std::strings;
 
@@ -99,9 +100,15 @@ fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t, bool receiver) {
 pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] destinations) {
     Node n := b.node(id);
     b.fieldReceiver = b.initializing != 0 && n.kind == NodeKind.MemberExpression && b.part(id, 0).kind == NodeKind.NameExpression;
-    ExpressionInfo root := expression(b, b.child(id, 0));
+    ExpressionInfo root = expression(b, b.child(id, 0));
     b.fieldReceiver = false;
     if (b.failed()) return empty();
+    // Metadata observes the declared type, even on a guarded read.
+    if (n.kind == NodeKind.ProviderExpression && n.value == "type" && !root.receiver) {
+        NodeId base := b.child(id, 0);
+        root = b.program.expression(b.body, base, true);
+        b.program.record(b.body, base, root);
+    }
     ResolvedType t = root.first();
     bool guard := n.kind == NodeKind.SafeMemberExpression || n.kind == NodeKind.SafeMemberCallExpression;
     if (guard) {
@@ -176,17 +183,33 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         }
     }
     if (n.kind == NodeKind.ProviderExpression && !root.receiver) {
-        usize active := stateFor(b, stateHost(b, b.child(id, 0), t).symbol, n.value);
+        usize active := stateTarget(b, stateHost(b, b.child(id, 0), t), n.value);
         if (active != 0) {
             checkStateAccess(b, id, b.child(id, 0), active);
             return value({n.value, active}, active, true);
         }
     }
     if (invoke) {
-        if (n.kind == NodeKind.ScopedCallExpression && (!root.receiver || qualifier != 0)
-            && t.symbol != 0 && b.program.isObject(t)) {
-            candidates = stateMethods(b, id, t, qualifier);
-            if (b.failed()) return empty();
+        ResolvedType? literalType = null;
+        if (n.kind == NodeKind.ScopedCallExpression && (!root.receiver || qualifier != 0)) {
+            bool binding := b.program.numberState != 0 && numeric(b, t);
+            if (binding) {
+                if (t.numeric()) literalType = t;
+                t = b.program.signature(b.program.numberState).parents[0];
+            }
+            if (t.symbol != 0 && b.program.isObject(t)) {
+                candidates = stateMethods(b, id, t, qualifier);
+                if (b.failed()) return empty();
+                if (literalType != null) {
+                    NodeId source := if (qualifier == 0) b.child(id, 0) else b.child(b.child(id, 0), 0);
+                    LocalReference? local := b.program.local(b.body, source);
+                    if (local == null || b.program.constraint(b.body, local.declaration) == null) {
+                        b.table.fail(DiagnosticCode.InvalidStateDispatch,
+                            "This numeric binding has no active Constrained state", b.unit.nameSpan(id));
+                        return empty();
+                    }
+                }
+            }
         }
         if (candidates::size == 0) {
             b.table.fail(DiagnosticCode.UnknownMember, #"Unknown method '{n.value}' on {t.name}", b.unit.nameSpan(id));
@@ -195,7 +218,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         usize before := b.narrowed::size;
         NodeId[] proofs = [];
         if (b.program.isStruct(t)) proofs = b.receiverProofs(id);
-        ExpressionInfo result := call(b, id, candidates, 1, t, hint, destinations, qualifier);
+        ExpressionInfo result := call(b, id, candidates, 1, t, hint, destinations, qualifier, literalType);
         if (result.fallsThrough) b.requireReceiverProofs(proofs);
         if (guard) b.restore(before);
         return result;

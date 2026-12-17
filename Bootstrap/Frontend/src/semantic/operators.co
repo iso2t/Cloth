@@ -14,7 +14,7 @@ using semantic.operator_selection: contextBody, nestedEquality, peerHint, projec
 using semantic.checked_program: DeclarationInfo, ExpressionInfo, empty, value;
 using semantic.expressions: expression, scalar;
 using semantic.symbol_table: SymbolKind;
-using semantic.states: checkStateAccess, missingState, stateFor, stateHost, transition;
+using semantic.states: checkStateAccess, missingState, stateFor, stateHost, stateTarget, transition;
 using semantic.storage_borrows: addressType;
 using semantic.types: ResolvedType, baseName, genericBound, genericName, plain, sameType, namedSymbol;
 using std::strings;
@@ -112,7 +112,7 @@ pub fn<ExpressionInfo> integer(Body b, NodeId id, ResolvedType? hint, bool negat
     return value(t);
 }
 
-fn<bool> numeric(Body b, ResolvedType t) {
+pub fn<bool> numeric(Body b, ResolvedType t) {
     if (t.numeric()) return true;
     if (t.symbol != 0 && b.table.syntax(t.symbol).kind == NodeKind.IntrinsicDeclaration)
         return t.name == "Integer" || t.name == "Float";
@@ -155,10 +155,10 @@ pub fn<ExpressionInfo> cast(Body b, NodeId id) {
     ResolvedType? hint = null;
     if (destination.floating()) hint = destination;
     ResolvedType source := scalar(b, b.child(id, 0), hint);
-    if (source.symbol != 0) {
+    if (source.symbol != 0 || b.part(id, 1).value == "Constrained") {
         string name := b.part(id, 1).value;
         def host := stateHost(b, b.child(id, 0), source);
-        usize targetState := stateFor(b, host.symbol, name);
+        usize targetState := stateTarget(b, host, name);
         if (targetState != 0) return transition(b, id, host, targetState, name);
         missingState(b, b.child(id, 0), b.child(id, 1), host, name, true);
         if (b.failed()) return empty();
@@ -427,7 +427,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
             usize slot := b.local(name);
             if (slot == 0) {
                 def host := stateHost(b, first, left);
-                usize chosenState := stateFor(b, host.symbol, name);
+                usize chosenState := stateTarget(b, host, name);
                 if (chosenState != 0) {
                     checkStateAccess(b, second, first, chosenState);
                     return value(plain("bool"), chosenState);

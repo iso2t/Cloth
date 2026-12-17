@@ -6,7 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using semantic.array_indices: constantIndex, resolveExtents;
 using semantic.checked_program: CheckedProgram, CallTarget, DeclarationInfo, matchingResults, sameSignature;
-using semantic.states: StateFacts, changeState, newInstance, stateFor, unknownStates;
+using semantic.states: StateFacts, changeState, newInstance, unknownStates;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, compatible, genericBound, plain, resolveType;
 using std::strings;
@@ -33,6 +33,10 @@ pub typedef<struct> Local {
     pub usize depth, pub string alias;
 }
 
+// A non-null proof and a successful class or interface test have the
+// same lifetime. Keep each test separate so a join retains common views.
+pub typedef<struct> ReadProof { pub string key, pub ResolvedType view; }
+
 pub typedef<struct> Scope { pub usize start, pub usize size; }
 pub typedef<struct> LoopJumps { pub bool breaks, pub bool continues; }
 
@@ -51,7 +55,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub def<bool> fieldReceiver = false;
     pub def<LoopJumps> jumps = {false, false};
     pub def<bool> stopped = false;
-    pub def<string[]> narrowed = [];
+    pub def<ReadProof[]> narrowed = [];
     pub def<usize> sharedWrites = 0;
     def<usize> base = 0;
     def<usize> nextIdentity = 1;
@@ -173,7 +177,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub mt<bool> present(NodeId id, bool captured ?: false) {
         if (narrowed::size == 0) return false;
         string key := path(id, captured);
-        if (key != "") for (def other <- narrowed) if (other == key) return true;
+        if (key != "") for (def other <- narrowed) if (other.key == key) return true;
         return false;
     }
 
@@ -185,7 +189,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         NodeId receiver = child(call, 0);
         if (node(call).kind == NodeKind.SafeMemberCallExpression) {
             string key := path(receiver, true);
-            if (key != "") narrowed.append(key);
+            if (key != "") narrowed.append({key, plain("")});
         }
         while (narrowed::size != 0) {
             if (present(receiver, true)) proofs.append(receiver);
@@ -232,15 +236,15 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             bool parent := binding.alias.startsWith(prefix) || binding.alias.startsWith(key + ".");
             if (alias != key && binding.alias != key && !parent) continue;
             for (def i <- 0..narrowed::size) {
-                if ((alias == key && narrowed[i] == binding.alias) || (alias != key && narrowed[i] == alias)) narrowed[i] = "";
+                if ((alias == key && narrowed[i].key == binding.alias) || (alias != key && narrowed[i].key == alias)) narrowed[i].key = "";
             }
         }
         for (def i <- 0..narrowed::size) {
-            string entry := narrowed[i];
+            string entry := narrowed[i].key;
             // Leave invalidated entries in place so enclosing scope marks stay valid.
             if (!write.cells) {
-                if ((!remains && (entry == key || entry == write.captured)) ||
-                    entry.startsWith(key + ".") || entry.startsWith(prefix)) narrowed[i] = "";
+                if (((!remains || narrowed[i].view.symbol != 0) && (entry == key || entry == write.captured)) ||
+                    entry.startsWith(key + ".") || entry.startsWith(prefix)) narrowed[i].key = "";
                 continue;
             }
             if (!entry.startsWith(prefix)) continue;
@@ -249,7 +253,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
                 int<64>? position := std::parse<int<64>>(suffix.substring(0, suffix.indexOf("]") ?: 0));
                 if (position != null && position < first) continue;
             }
-            narrowed[i] = "";
+            narrowed[i].key = "";
         }
     }
 
@@ -302,27 +306,75 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         }
         if (key == "") return;
         invalidate({key, captured, false, null}, remains);
-        if (remains && !present(id)) narrowed.append(key);
+        if (remains && !present(id)) narrowed.append({key, plain("")});
     }
 
     mt remember(NodeId id) {
         string key := path(id);
-        if (key != "") narrowed.append(key);
+        if (key != "") narrowed.append({key, plain("")});
+    }
+
+    mt rememberView(string key, ResolvedType view) {
+        for (def fact <- narrowed) if (fact.key == key && fact.view == view) return;
+        narrowed.append({key, view});
+        if (table.syntax(view.symbol).kind == NodeKind.InterfaceDeclaration)
+            for (def parent <- program.parentsOf(view)) rememberView(key, parent);
+    }
+
+    // See BodyChecker::readType in Compiler/src/semantic/flow.cpp. Prefer
+    // the most specific class. Interface tests require a unique view
+    // satisfying all surviving contracts. Never unbox a primitive here.
+    pub mt<ResolvedType> readType(NodeId id, ResolvedType declared) {
+        if (narrowed::size == 0) return declared;
+        if (!declared.nullable() && !program.isObject(declared)) return declared;
+        string key := path(id);
+        if (key == "") return declared;
+        ResolvedType result = declared;
+        ResolvedType[] contracts = [];
+        bool nominal := node(id).kind == NodeKind.NameExpression && program.isObject(declared.payload());
+        for (def fact <- narrowed) {
+            if (fact.key != key) continue;
+            result = result.payload();
+            if (!nominal || fact.view.symbol == 0) continue;
+            bool host := result.symbol != 0 && table.syntax(result.symbol).kind == NodeKind.ClassDeclaration;
+            bool contract := table.syntax(fact.view.symbol).kind == NodeKind.InterfaceDeclaration;
+            if (!(host && contract) && accepts(fact.view, declared.payload())) continue;
+            if (contract) contracts.append(fact.view);
+            else if (!host || accepts(result, fact.view)) result = fact.view;
+        }
+        if (contracts::size == 0 || result != declared.payload()) return result;
+        ResolvedType? selected = null;
+        for (def candidate <- contracts) {
+            bool matches = true;
+            for (def other <- contracts) if (!accepts(other, candidate)) matches = false;
+            if (!matches) continue;
+            if (selected != null) return result;
+            selected = candidate;
+        }
+        return selected ?: result;
     }
 
     pub mt narrow(NodeId id, bool truth) {
         Node n := node(id);
         if (n.kind == NodeKind.GroupExpression) narrow(child(id, 0), truth);
         if (n.kind == NodeKind.UnaryExpression && n.value == "!") narrow(child(id, 0), !truth);
-        if (n.kind == NodeKind.TypeCheck && !part(id, 1).value.endsWith("?")) {
-            if (truth) remember(child(id, 0));
-            if (part(id, 0).kind == NodeKind.NameExpression) {
-                usize slot := local(part(id, 0).value);
-                if (slot != 0) {
-                    usize target := stateFor(self, locals[slot - 1].type.symbol, part(id, 1).value);
-                    if (target != 0) changeState(self, slot, target, truth);
-                }
+        if (n.kind == NodeKind.TypeCheck) {
+            NodeId source = child(id, 0);
+            while (node(source).kind == NodeKind.GroupExpression) source = child(source, 0);
+            usize slot := if (node(source).kind == NodeKind.NameExpression) local(node(source).value) else 0;
+            usize target := program.expression(body, id).target;
+            if (target != 0) {
+                def kind := table.get(target).kind;
+                if (slot != 0 && (kind == SymbolKind.State || kind == SymbolKind.StateAttachment))
+                    changeState(self, slot, target, truth);
+                return;
             }
+            def test := program.expression(body, child(id, 1));
+            if (!truth || !test.receiver || test.first().nullable()) return;
+            remember(source);
+            def view := test.first();
+            if (slot != 0 && view.symbol != 0 && program.isObject(view) && program.isObject(locals[slot - 1].type.payload()))
+                rememberView(path(source), view);
         }
         if (n.kind != NodeKind.BinaryExpression) return;
         if ((truth && n.value == "&&") || (!truth && n.value == "||")) {

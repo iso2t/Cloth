@@ -71,13 +71,13 @@ fn<ValueRef> testValue(FunctionLowering f, NodeId id) {
     return value;
 }
 
-pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, ResolvedType? reference ?: null) {
+pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, ResolvedType? destination ?: null) {
     def m := f.module;
     def info := f.owner.program.expression(f.context, id);
     BlockRef end = {0, 0};
     if (info.fallsThrough) end = m.block("if.end");
     ResolvedType[] types = [];
-    if (required && info.fallsThrough) types = if (reference == null) info.results else [reference];
+    if (required && info.fallsThrough) types = if (destination == null) info.results else [destination];
     def exit := resultExit(f, id, types, end);
     if (!f.valid()) return {0, 0};
     usize count := f.unit.node(id).childCount;

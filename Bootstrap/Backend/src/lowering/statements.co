@@ -97,11 +97,14 @@ fn assign(FunctionLowering f, NodeId id) {
             f.bindReference(target, source, n.value == ":=");
             return;
         }
-        def value := expression(f, source);
         // An initializer that always transfers control never binds a local.
-        if (!f.active()) return;
-        if (local == null) f.fail(target, "Expected a local binding");
-        else f.bind(target, local.type, f.convert(source, value, local.type), n.value == ":=");
+        if (local == null) {
+            expression(f, source);
+            if (f.active()) f.fail(target, "Expected a local binding");
+            return;
+        }
+        def value := f.lowerAs(source, local.type);
+        if (f.active()) f.bind(target, local.type, value, n.value == ":=");
         return;
     }
     IndexedAccess? access := f.owner.program.indexed(f.context, target);
@@ -164,8 +167,7 @@ fn assign(FunctionLowering f, NodeId id) {
             if (type.name == "string") value = snapshot(f, target, type, value);
         }
         NodeId source := f.unit.child(id, 1);
-        ValueRef right = expression(f, source);
-        if (n.value != "<<=" && n.value != ">>=") right = f.convert(source, right, type);
+        def right := if (n.value == "<<=" || n.value == ">>=") expression(f, source) else f.lowerAs(source, type);
         if (n.value == "=") value = right;
         else if (type.name == "string" && n.value == "+=") value = joinText(f, id, [value, right]);
         else value = operation(f, id, n.value.removeSuffix("="), type, value, right, f.typeOf(source));

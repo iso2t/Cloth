@@ -474,10 +474,18 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
                     method = declare(target);
                 }
                 classes[index].methods.append(module.functionPointer(method));
+                // The Number contract binds to the host's shared method
+                // slot only through a public attachment of Constrained.
+                bool stateSlot := compatible && scoped;
+                if (stateSlot && program.isNumber(slot.receiver)) {
+                    stateSlot = false;
+                    for (def row <- classes[index].rows)
+                        if (program.stateIdentity(row.selection.symbol) == program.numberState) stateSlot = true;
+                }
                 for (def i <- 0..classes[index].rows::size) {
                     def selection := classes[index].rows[i].selection;
                     FunctionRef body = {0, 0};
-                    if (compatible && scoped && (slot.qualifier == 0 || slot.qualifier == selection.symbol)) {
+                    if (stateSlot && (slot.qualifier == 0 || program.stateIdentity(slot.qualifier) == program.stateIdentity(selection.symbol))) {
                         usize target := program.stateTarget(selection, slot.contract);
                         if (target != 0) body = declare(target);
                     }

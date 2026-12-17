@@ -21,7 +21,7 @@ fn enter(FunctionLowering f, NodeId site, ValueRef handle, StateSelection select
     if (argument != null) {
         stored = f.owner.valueType(f.context, site, type);
         if (!f.active()) return;
-        value = snapshot(f, argument, type, f.convert(argument, expression(f, argument), type));
+        value = snapshot(f, argument, type, f.lowerAs(argument, type));
         if (!f.active()) return;
     } else if (type.name != "void") {
         f.fail(site, "Expected a state payload");
@@ -97,6 +97,12 @@ pub fn<ValueRef> stateExpression(FunctionLowering f, NodeId id, usize target) {
     if (!f.active()) return {0, 0};
     bool direct := directSelf(f, source);
     if (n.kind == NodeKind.TypeCheck) {
+        if (target == f.owner.program.numberState && type.numeric()) {
+            ValueRef? bounds := f.numberBounds(source, type, true);
+            if (bounds == null) return m.constant(m.integer(8), 0);
+            if (m.constantValueOf(bounds)) return m.constant(m.integer(8), 1);
+            return m.integerCast(m.compare("!=", bounds, m.initial(m.pointer()), false), m.integer(8), false);
+        }
         def flag := m.constant(m.integer(8), if (direct) 1 else 0);
         return m.runtime("object_has_state", m.integer(8),
             [handleOf(f, handle, type.nullable()), stateTag(f.owner, target), flag]);

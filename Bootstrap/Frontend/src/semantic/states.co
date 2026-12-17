@@ -8,9 +8,10 @@ using semantic.body_checker: Body, Local;
 using semantic.state_tables: StateSelection, stateDefinition, stateImplementation;
 using semantic.checked_program: ExpressionInfo, empty;
 using semantic.expressions: scalar;
+using semantic.operators: numeric;
 using semantic.symbol_table: Symbol, SymbolKind;
 using parser.subs.type_parser: primitive;
-using semantic.types: ResolvedType, baseName, genericName, typeNamed;
+using semantic.types: ResolvedType, baseName, genericName, namedSymbol, typeNamed;
 using token.token: TokenSpan;
 using util.unicode_identifier: sameName;
 
@@ -21,6 +22,14 @@ pub fn<usize> stateFor(Body b, usize owner, string name) {
         if (s.kind == SymbolKind.State || s.kind == SymbolKind.StateAttachment) return candidate;
     }
     return 0;
+}
+
+pub fn<usize> stateTarget(Body b, ResolvedType host, string name) {
+    usize target := b.program.numberState;
+    if (target != 0 && (b.program.isNumber(host) || numeric(b, host))
+        && (name == "Constrained" || name.endsWith("::Constrained"))
+        && namedSymbol(b.table, b.context, name, SymbolKind.State) == target) return target;
+    return stateFor(b, host.symbol, name);
 }
 
 pub fn<ResolvedType> stateHost(Body b, NodeId receiver, ResolvedType type) {
@@ -183,6 +192,14 @@ pub fn checkPayload(Body b, StateSelection selection, NodeId? argument, TokenSpa
 pub fn<ExpressionInfo> transition(Body b, NodeId id, ResolvedType host, usize target, string name) {
     Node n := b.node(id);
     NodeId use := if (n.kind == NodeKind.CastExpression) b.child(id, 1) else id;
+    if (target != 0 && target == b.program.numberState) {
+        checkStateAccess(b, use, b.child(id, 0), target);
+        if (n.value.startsWith("<-"))
+            b.table.fail(DiagnosticCode.InvalidStateTarget, "The Constrained state belongs to the numeric binding", b.unit.nameSpan(use));
+        else b.table.fail(DiagnosticCode.InvalidStateTarget,
+            "Declare .constraint on the numeric binding to activate this state", n.span);
+        return empty();
+    }
     StateSelection? selection := b.program.selection(host, target);
     if (selection == null) {
         missingState(b, b.child(id, 0), use, host, name, false);

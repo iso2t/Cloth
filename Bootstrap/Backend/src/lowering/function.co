@@ -3,7 +3,7 @@
 // See Documentation/compiler/internals/Backend.rst
 
 using Diagnostics: DiagnosticCode;
-using Frontend: LocalReference, NodeId, NodeKind, ResolvedType, SourceUnit, SymbolKind;
+using Frontend: ConstantValue, LocalReference, NodeId, NodeKind, ResolvedType, SourceUnit, SymbolKind;
 using class_objects: objectData;
 using function_abi: FunctionRef;
 using lowered_module: BlockRef, LoweredModule;
@@ -12,6 +12,8 @@ using lowering.array_access: indexSlot;
 using lowering.array_place: Destination;
 using lowering.array_shape: SlotAddress, tracksShape;
 using lowering.calls: call;
+using lowering.control_flow: conditional;
+using lowering.constants: constantRange;
 using lowering.file_intrinsics: fileIntrinsic;
 using lowering.object_value: fieldSlot, initializeClass, ownershipIntrinsic, readObjectField;
 using lowering.array_storage: assignArray, convertArray, snapshot;
@@ -494,6 +496,18 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         bindings.append({id, slot, immutable, false, null, null, {0, 0}});
     }
 
+    // Box the selected binding inside the branch. After the merge we
+    // would have its numeric value but no longer know its bounds.
+    pub mt<ValueRef> lowerAs(NodeId id, ResolvedType target) {
+        if (owner.program.isNumber(target.payload())) {
+            def kind := unit.node(id).kind;
+            if (kind == NodeKind.GroupExpression) return lowerAs(unit.child(id, 0), target);
+            if (kind == NodeKind.IfExpression && owner.program.expression(context, id).results::size == 1)
+                return conditional(self, id, true, target);
+        }
+        return convert(id, expression(self, id), target);
+    }
+
     pub mt<ValueRef> convert(NodeId id, ValueRef value, ResolvedType target) =
         convertValue(id, value, typeOf(id), target);
 
@@ -543,18 +557,20 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         return module.initial(module.pointer());
     }
 
-    pub mt<ValueRef?> numberBounds(NodeId site, ResolvedType type) {
-        if (constrained::size == 0 || unit.node(site).kind != NodeKind.NameExpression
-            || owner.program.local(context, site) == null) return null;
+    // Only a named binding carries its constraint into a box. An immutable
+    // binding may share the very same LLVM constant as an unconstrained one.
+    pub mt<ValueRef?> numberBounds(NodeId site, ResolvedType type, bool test ?: false) {
+        if (unit.node(site).kind != NodeKind.NameExpression || owner.program.local(context, site) == null) return null;
         Binding? item := lookup(site);
-        if (item == null) return null;
-        for (def cell <- constrained) {
-            if (cell.address.handle != item.value.handle) continue;
-            if (cell.bounds.handle != 0) return cell.bounds;
-            if (module.constantValueOf(cell.range)) return module.constantGlobal("cloth.binding.range", cell.range);
-            return module.spill(module.range(owner.valueType(context, site, type)), cell.range);
+        if (item == null || item.borrow != null) return null;
+        if (!item.direct) {
+            for (def cell <- constrained)
+                if (cell.address.handle == item.value.handle && cell.bounds.handle != 0) return cell.bounds;
         }
-        return null;
+        ConstantValue? bounds := owner.program.constraint(context, item.declaration);
+        if (bounds == null) return null;
+        if (test) return module.constant(module.integer(8), 1);
+        return module.constantGlobal("cloth.binding.range", constantRange(self, site, type, bounds));
     }
 
     // Evaluate the range once. Every writable alias carries the original
@@ -679,7 +695,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             else if (key.startsWith("\"io.file.")) fileIntrinsic(self, intrinsic, key);
             else if (key.startsWith("\"collections.ownership.")) ownershipIntrinsic(self, intrinsic, key);
             else if (key == "\"float.abs\"" || key == "\"integer.leading_zeros\"" || key == "\"integer.trailing_zeros\""
-                || key == "\"numeric.error\"" || key.startsWith("\"math.")) numericIntrinsic(self, intrinsic, key);
+                || key.startsWith("\"numeric.") || key.startsWith("\"math.")) numericIntrinsic(self, intrinsic, key);
             else textIntrinsic(self, intrinsic, key);
             return;
         }

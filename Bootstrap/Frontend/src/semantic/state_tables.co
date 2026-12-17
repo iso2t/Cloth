@@ -91,6 +91,15 @@ pub fn<usize[]> collectContracts(CheckedProgram program, usize owner) {
     ResolvedType? parent := program.classBase(program.signature(owner).value);
     usize[] contracts = [];
     if (parent != null) contracts = program.stateContracts(parent.symbol);
+    if (program.numberState != 0 && program.isNumber(program.signature(owner).value)) {
+        usize method = table.head(program.numberState);
+        while (method != 0) {
+            def entry := table.entry(method);
+            if (table.get(entry.target).kind == SymbolKind.Method) contracts.append(entry.target);
+            method = entry.next;
+        }
+        return contracts;
+    }
     usize index = table.head(owner);
     while (index != 0 && !table.failed) {
         usize target := table.entry(index).target;
@@ -158,6 +167,11 @@ fn<bool> before(string a, string b) {
 pub fn<StateSelection[]> classStates(CheckedProgram program, ResolvedType type) {
     def table := program.table;
     StateSelection[] states = [];
+    if (program.numberState != 0 && program.isNumber(type)) {
+        usize target := program.numberState;
+        states.append({target, target, type, program.signature(target).value, 0, false});
+        return states;
+    }
     ResolvedType? current = type;
     bool selected = false;
     usize depth = 0;

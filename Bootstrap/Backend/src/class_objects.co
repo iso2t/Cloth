@@ -146,7 +146,8 @@ fn describe(FunctionLowering f, NodeId site, usize index) {
     owner.dispatchOrder.append(index - 1);
 }
 
-pub fn<ValueRef> stateTag(ProgramLowering owner, usize selection) {
+pub fn<ValueRef> stateTag(ProgramLowering owner, usize target) {
+    usize selection := owner.program.stateIdentity(target);
     for (def item <- owner.stateTags) if (item.selection == selection) return item.tag;
     def tag := owner.module.newStateTag();
     owner.stateTags.append({selection, tag});

@@ -252,7 +252,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     }
     if (n.kind == NodeKind.CastExpression) {
         NodeId operand := f.unit.child(id, 0);
-        return f.convert(operand, expression(f, operand), f.typeOf(id));
+        return f.lowerAs(operand, f.typeOf(id));
     }
     if (n.kind == NodeKind.FloatLiteral) {
         def type := f.llvmType(id);

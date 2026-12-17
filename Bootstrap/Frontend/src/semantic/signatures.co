@@ -236,6 +236,27 @@ fn checkStorage(CheckedProgram program, usize id, usize[] path, usize field ?: 0
     }
 }
 
+// The runtime stores the payload of std::Constrained in this layout.
+// Check it before making the state available on numeric bindings.
+fn numberConstraint(CheckedProgram program) {
+    def table := program.table;
+    usize owner := program.standardType("Number");
+    if (owner == 0) return;
+    usize target := table.member(table.get(owner).owner, "Constrained", SymbolKind.State);
+    if (target == 0 || table.get(target).file != table.get(owner).file) return;
+    def info := program.signature(target);
+    if (info.parents::size != 1 || !program.isNumber(info.parents[0])) return;
+    def bounds := info.value;
+    ResolvedType[] fields = [];
+    if (program.isStruct(bounds) && !program.generic(bounds.symbol)) fields = program.structFields(target, bounds);
+    if (fields::size != 3 || !program.isNumber(fields[0]) || !program.isNumber(fields[1]) || fields[2].name != "bool") {
+        table.fail(DiagnosticCode.InvalidStatePayload,
+            "The numeric constraint state requires lower and upper Number bounds and a boolean inclusion flag", table.get(target).span);
+        return;
+    }
+    program.numberState = target;
+}
+
 pub fn resolveSignatures(CheckedProgram program) {
     SymbolTable table := program.table;
     usize id = 1;
@@ -256,6 +277,7 @@ pub fn resolveSignatures(CheckedProgram program) {
         if (s.kind == SymbolKind.Type && table.syntax(id).kind == NodeKind.StructDeclaration) checkStorage(program, id, []);
         id++;
     }
+    if (!table.failed) numberConstraint(program);
     // State contracts inherit from a class whose parents must be validated first.
     id = 1;
     while (id <= table.size() && !table.failed) {

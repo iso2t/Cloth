@@ -10,7 +10,9 @@ using value_types: Scalar, ValueRef;
 pub fn numericIntrinsic(FunctionLowering f, NodeId site, string key) {
     def m := f.module;
     def input := m.parameter(0);
-    if (key == "\"numeric.error\"") {
+    if (key == "\"numeric.ordered\"") {
+        m.ret(m.runtime("number_ordered", m.integer(8), [input, m.parameter(1), m.parameter(2)]));
+    } else if (key == "\"numeric.error\"") {
         m.runtime("error_bytes", m.scalar(Scalar.Void), [m.extract(input, 0), m.extract(input, 1)]);
         m.unreachable();
     } else if (key == "\"float.abs\"") m.ret(m.unary("fabs", input));

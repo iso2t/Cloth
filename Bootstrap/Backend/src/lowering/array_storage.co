@@ -181,7 +181,7 @@ pub fn<ValueRef> arrayValue(FunctionLowering f, NodeId id, ResolvedType type, No
         if (count != 0) m.rowsCall("reserve", [dest, word(f, count)], layout);
         for (def i <- 0..count) {
             NodeId item := items[i];
-            def row := f.convert(item, expression(f, item), element);
+            def row := f.lowerAs(item, element);
             if (!f.active()) return {0, 0};
             m.rowsCall("insert", [dest, word(f, i), m.spill(storage, row)], layout);
         }
@@ -190,7 +190,7 @@ pub fn<ValueRef> arrayValue(FunctionLowering f, NodeId id, ResolvedType type, No
     ValueRef[] cells = [];
     for (def i <- 0..count) {
         NodeId item := items[i];
-        def value := if (formatParts) consoleText(f, item) else f.convert(item, expression(f, item), element);
+        def value := if (formatParts) consoleText(f, item) else f.lowerAs(item, element);
         if (!f.active()) return {0, 0};
         cells.append(snapshot(f, item, element, value));
     }

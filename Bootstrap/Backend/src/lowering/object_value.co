@@ -158,7 +158,7 @@ pub fn initializeClass(FunctionLowering f, NodeId declaration) {
         if (n.kind == NodeKind.HeaderField) value = f.parameterValue(id, field);
         else {
             NodeId source := f.unit.child(id, n.childCount - 1);
-            value = f.convert(source, expression(f, source), field);
+            value = f.lowerAs(source, field);
         }
         if (!f.active()) return;
         def slot := objectField(f, id, entry.target, f.objectSelf, true);

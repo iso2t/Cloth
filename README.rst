@@ -1,5 +1,8 @@
-Cloth
-=====
+.. image:: Assets/Logos/SVG/cloth.svg
+	:height: 128px
+	:width: 128px
+	:align: center
+	:alt: Cloth Logo
 
 Cloth is a strongly typed, object-oriented language for systems programming.
 Programmers control object lifetimes through ownership and can use named

@@ -3,7 +3,7 @@
 // See Backend/src/backend/lowering/calls.cpp
 
 using Frontend: CallTarget, LocalReference, NodeId, NodeKind, SymbolKind;
-using class_objects: createObject, objectData;
+using class_objects: createObject, objectData, stateTag;
 using lowering.object_value: directSelf;
 using function_abi: FunctionRef;
 using lowering.array_storage: arrayValue, snapshot, word;
@@ -48,6 +48,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     bool construct := kind == SymbolKind.Constructor;
     bool object := f.owner.objectMethod(target.target);
     bool scoped := f.owner.program.stateMethod(target.target);
+    bool numberState := scoped && f.owner.program.isNumber(f.owner.program.receiver(target.body));
     bool primitive := !method && !object && (kind == SymbolKind.Method || kind == SymbolKind.Operator);
     ValueRef callback = {0, 0};
     if (!method && !primitive && !object && !construct) {
@@ -79,6 +80,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         if (suppliedReceiver != null) args.append(suppliedReceiver);
         else if (implicit) args.append(f.module.parameter(0));
         else if (method) args.append(memberReceiver(f, f.unit.child(id, 0)));
+        else if (numberState) args.append(f.lowerAs(receiver, f.owner.program.receiver(target.body)));
         else args.append(expression(f, receiver));
         if (primitive) {
             def source := f.unit.child(id, 0);
@@ -113,7 +115,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
             items.append(arg);
             if (i + 1 < supplied && target.parameterForArgument[i + 1] == slot) continue;
             value = arrayValue(f, id, type, items, target.formatParts);
-        } else value = f.convert(arg, expression(f, arg), type);
+        } else value = f.lowerAs(arg, type);
         if (!f.active()) return {0, 0};
         args[slot + offset] = snapshot(f, arg, type, value);
     }
@@ -158,10 +160,16 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     }
     if (object && (scoped || f.owner.program.virtualMethod(target.target))) {
         def m := f.module;
-        def view := if (implicit) f.owner.program.receiver(f.context)
+        def view := if (numberState) f.owner.program.receiver(target.body) else if (implicit) f.owner.program.receiver(f.context)
             else f.owner.program.methodView(f.context, receiver, f.typeOf(receiver).payload());
         usize slot := f.owner.methodSlot(view, target.body, target.qualifier);
-        def callee := m.runtime("object_method", m.pointer(), [args[0], word(f, slot), m.constant(m.integer(8), if (direct) 1 else 0)]);
+        ValueRef[] lookup = [args[0], word(f, slot), m.constant(m.integer(8), if (direct) 1 else 0)];
+        if (numberState) {
+            def boxed := f.owner.declare(target.body);
+            lookup.append(stateTag(f.owner, f.owner.program.numberState));
+            lookup.append(m.functionPointer(boxed));
+        }
+        def callee := m.runtime(if (numberState) "number_state_method" else "object_method", m.pointer(), lookup);
         def result := f.owner.resultsType(f.context, id, signature.results);
         f.effects++;
         return f.adopt(id, m.invokeIndirect(result, callee, args));

@@ -365,8 +365,21 @@ fn<usize> constructorFor(Body b, usize contract, ResolvedType receiver, Resolved
     return 0;
 }
 
+// A constrained primitive supplies its width only to literal expressions.
+// A typed candidate keeps its own tag when passed as a Number.
+fn<bool> literalCandidate(Body b, NodeId id) {
+    def n := b.node(id);
+    if (n.kind == NodeKind.IntegerLiteral || n.kind == NodeKind.FloatLiteral) return true;
+    if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.UnaryExpression)
+        return literalCandidate(b, b.child(id, 0));
+    if (n.kind == NodeKind.BinaryExpression)
+        return literalCandidate(b, b.child(id, 0)) && (n.value == "<<" || n.value == ">>" || literalCandidate(b, b.child(id, 1)));
+    return false;
+}
+
 pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, ResolvedType receiver,
-                            ResolvedType? hint ?: null, final ResolvedType[] destinations ?: [], usize qualifier ?: 0) {
+                            ResolvedType? hint ?: null, final ResolvedType[] destinations ?: [], usize qualifier ?: 0,
+                            ResolvedType? literalType ?: null) {
     Node n := b.node(id);
     usize[] choices = [];
     bool constructing := n.kind == NodeKind.NewExpression || n.kind == NodeKind.Initializer || n.kind == NodeKind.ParentType;
@@ -507,6 +520,8 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         // supply a missing type argument for a generic signature.
         if (expected != null && b.node(child).kind == NodeKind.NullLiteral &&
             genericName(b.table, choices[0], baseName(expected.name))) expected = null;
+        if (literalType != null && expected != null && b.program.isNumber(expected) && literalCandidate(b, child))
+            expected = literalType;
         ResolvedType actual := scalar(b, child, expected);
         if (b.failed()) return empty();
         // A terminating argument can still follow a receiver, formatted

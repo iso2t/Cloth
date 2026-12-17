@@ -5,7 +5,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
-using semantic.body_checker: Body, BorrowBinding, Local, Scope;
+using semantic.body_checker: Body, BorrowBinding, Local, ReadProof, Scope;
 using semantic.calls: memberType;
 using semantic.checked_program: ExpressionInfo, empty, value;
 using semantic.expressions: expression, scalar, subscript;
@@ -264,7 +264,7 @@ fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null) {
             if (op != "=" && binding.live) b.program.recordLive(b.body, id);
             if (op != "=" && binding.type.symbol != 0) {
                 bool narrowed := binding.type.nullable() && b.present(id);
-                b.program.record(b.body, id, value(if (narrowed) binding.type.payload() else binding.type), narrowed);
+                b.program.record(b.body, id, value(if (narrowed) binding.type.payload() else binding.type), binding.type);
             }
             if (binding.deferred != null)
                 b.table.fail(DiagnosticCode.BlockAssignment, #"Cannot assign to deferred binding '{n.value}'", n.span, "", binding.span);
@@ -449,14 +449,14 @@ fn<TokenSpan> branchTail(Body b, NodeId arm) {
 
 // A field initialized on the missing edge is present on both exits.
 // Keep the positions of older facts so enclosing scope marks stay valid.
-fn<string[]> commonPresence(string[]? prior, final string[] facts) {
+fn<ReadProof[]> commonPresence(ReadProof[]? prior, final ReadProof[] facts) {
     if (prior == null) return facts;
-    string[] result = prior;
+    ReadProof[] result = prior;
     for (def i <- 0..result::size) {
-        if (result[i] == "") continue;
+        if (result[i].key == "") continue;
         bool found = false;
         for (def key <- facts) if (key == result[i]) { found = true; break; }
-        if (!found) result[i] = "";
+        if (!found) result[i].key = "";
     }
     return result;
 }
@@ -470,7 +470,7 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         return empty();
     }
     usize entry := b.narrowed::size;
-    string[]? common = null;
+    ReadProof[]? common = null;
     Local[] incoming = b.locals;
     BorrowBinding[] addresses := b.borrows;
     BorrowBinding[]? merged = null;
@@ -499,7 +499,7 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         }
         NodeId arm := b.child(id, i);
         Scope saved := b.enter();
-        string[] before := b.narrowed;
+        ReadProof[] before := b.narrowed;
         if (test) b.narrow(conditionId, true);
         def savedJumps := b.jumps;
         ExpressionInfo current := branch(b, arm, required, hint, expected);
