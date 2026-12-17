@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using generic_helpers: identity, repeat;
+
+fn<T> divide<T: Number>(T x, T y) = x / y;
+fn<bool> numeric<T>(T value) = value is Number;
+fn<T> choose<T, U>(T value, U tag, T fallback ?: identity<T>(value)) = fallback;
+fn<T> first<T>(T... items) = items[0];
+fn<T> row<T>(T[] items) = items[0];
+
+typedef<struct> Pair<T> {
+    pub T left, pub T right;
+    pub operator ::str() -> string = #"{left}/{right}";
+
+    pub mt<T> replace(T next ?: right) {
+        T old := left;
+        self.left = next;
+        return old;
+    }
+}
+
+pub fn<int> main() {
+    int<12> narrow := identity<int<12>>(21);
+    if (repeat(narrow, 3) != 21 || identity(narrow) != 21 || repeat(42, 2) != 42) return 1;
+    if (divide<int<8>>(-2, 2) != -1 || divide<unsigned int<8>>(254, 2) != 127) return 2;
+    if (!numeric(narrow) || numeric(false) || numeric<int?>(null)) return 3;
+    if (choose<string, int>(tag=1, value="a" + "b") != "ab" || choose(42, false) != 42) return 4;
+
+    Pair<string> words = {"old" + "!", "new"};
+    if (#"{words}" != "old!/new") return 8;
+    if (words.replace() != "old!" || words.left != "new") return 5;
+    Pair<int>? pair = {42, 0};
+    if ((pair?.replace(7) ?: 0) != 42 || (pair?.left ?: 0) != 7) return 6;
+
+    string[] names = ["a" + "b", "c"];
+    string[] copy = repeat(names, 2);
+    names.clear();
+    if (first(copy) != "ab" || first("x" + "y", "z") != "xy") return 7;
+    int[2][3] grid = [[42, 1, 2], [3, 4, 5]];
+    return row<int[3]>(grid)[0];
+}

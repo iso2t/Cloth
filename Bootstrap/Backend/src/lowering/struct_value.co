@@ -53,8 +53,10 @@ pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id) {
 // root must run only once, even for a read followed by a write.
 pub fn<NodeId> fieldRoot(FunctionLowering f, NodeId id) {
     NodeId root = id;
-    while (f.unit.node(root).kind == NodeKind.MemberExpression || f.unit.node(root).kind == NodeKind.GroupExpression)
+    while (f.unit.node(root).kind == NodeKind.MemberExpression || f.unit.node(root).kind == NodeKind.GroupExpression) {
+        if (f.classField(root)) break;
         root = f.unit.child(root, 0);
+    }
     return root;
 }
 

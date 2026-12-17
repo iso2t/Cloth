@@ -50,8 +50,14 @@ pub final typedef<class> SourceUnit {
     pub mt<Token> token(usize index) = if (index < tokens::size) tokens[index] else end();
     pub mt<Token> end() = tokens[tokens::size - 1];
     pub mt<NodeId> root() = pending[0];
-    pub mt<Node> node(NodeId id) = nodes[id.index];
-    pub mt<NodeId> child(NodeId id, usize index) = edges[nodes[id.index].firstChild + index];
+    pub mt<Node> node(NodeId id) {
+        usize index := id.index;
+        return nodes[index];
+    }
+    pub mt<NodeId> child(NodeId id, usize index) {
+        usize offset := node(id).firstChild + index;
+        return edges[offset];
+    }
 
     pub mt<Node> childNode(NodeId id, usize index) = node(child(id, index));
 
@@ -75,6 +81,7 @@ pub final typedef<class> SourceUnit {
     // points at the parameter, even when both spellings are identical.
     pub mt<TokenSpan> nameSpan(NodeId id) {
         Node item := node(id);
+        if (item.kind == NodeKind.StateTransition) return token(childNode(id, 0).pastToken + 1).span;
         usize index = item.firstToken;
         if (item.kind == NodeKind.OperatorDeclaration) {
             while (index < item.pastToken && token(index).lexeme != "operator") index++;

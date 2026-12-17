@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/lowering/storage_borrows.cpp
+
+using Frontend: NodeId, NodeKind, ResolvedType;
+using lowering.array_access: checkedIndex, elements;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using value_types: Scalar, ValueRef;
+
+pub fn checkElement(FunctionLowering f, ValueRef borrow) {
+    if (borrow.handle == 0) return;
+    def m := f.module;
+    m.runtime("array_check_borrow", m.scalar(Scalar.Void), [m.extract(borrow, 0), m.extract(borrow, 1)]);
+}
+
+// A reference such as char& scalar = scalars[i] aliases the original
+// buffer. Capture its generation before evaluating the index, then check
+// it after the index and again whenever the binding is used.
+pub fn<ValueRef, ValueRef> borrowElement(FunctionLowering f, NodeId source, ResolvedType type) {
+    ValueRef none := {0, 0};
+    if (f.unit.node(source).kind != NodeKind.IndexExpression) {
+        f.fail(source, "Expected a reference to a growable array element");
+        return none, none;
+    }
+    def base := f.unit.child(source, 0);
+    def index := f.unit.child(source, 1);
+    def array := f.typeOf(base);
+    if (f.unit.node(base).kind != NodeKind.NameExpression || !f.mutableLocal(base) || f.receiverRoot(base)
+        || !array.growable() || array.element().name != type.name || !f.owner.flatCell(f.context, source, type)
+        || f.owner.program.isStruct(type)) {
+        f.fail(source, "Expected a scalar element of a local growable array");
+        return none, none;
+    }
+    def m := f.module;
+    def element := f.owner.slotType(f.context, source, type);
+    def buffer := elements(f, expression(f, base), element);
+    def word := m.scalar(Scalar.Size);
+    def generation := m.integer(64);
+    def stamp := m.structure([word, generation]);
+    def pointer := m.pointerWord(buffer.data);
+    def token := m.runtime("array_borrow", generation, [pointer]);
+    def address := m.insert(m.initial(stamp, false), 0, pointer);
+    def borrow := m.insert(address, 1, token);
+    def raw := expression(f, index);
+    if (!f.active()) return none, none;
+    checkElement(f, borrow);
+    def offset := checkedIndex(f, index, raw, buffer.length, f.owner.program.sizeBits);
+    def cell := m.cell(element, buffer.data, offset, true);
+    def record := m.structure([m.pointer(), stamp]);
+    def target := m.insert(m.initial(record, false), 0, cell);
+    def value := m.load(m.spill(record, m.insert(target, 1, borrow)));
+    return m.extract(value, 0), m.extract(value, 1);
+}

@@ -11,7 +11,7 @@ using lowering.array_shape: tracksShape, updateGrowableWitness;
 using lowering.array_storage: snapshot, word;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
-using lowering.rectangular: RowWrite, mutateRows, rowAddress, selectRow;
+using lowering.rectangular: RowWrite, mutateRows, rowAddress;
 using lowering.struct_value: project;
 using value_types: TypeRef, ValueRef;
 
@@ -123,6 +123,7 @@ pub fn<ValueRef?> indexSlot(FunctionLowering f, NodeId id, bool immutableOnly, b
     if (slot == null) return null;
     def offset := fixedOffset(f, index, type.length() ?: 0);
     if (!f.active()) return null;
+    f.checkObjectAccess(base);
     return f.module.cell(f.storageType(base), slot, offset);
 }
 
@@ -185,22 +186,20 @@ pub fn<ValueRef> mutate(FunctionLowering f, NodeId id, Destination? guarded ?: n
     NodeId receiver := f.unit.child(id, 0);
     def array := f.typeOf(receiver).payload();
     string name := f.unit.node(id).value;
-    // Reserving capacity is the only shape-preserving operation allowed
-    // on an embedded row. Its argument may replace the enclosing array.
-    if (name == "reserve" && f.unit.node(receiver).kind == NodeKind.IndexExpression) {
-        RowWrite? row := selectRow(f, receiver);
-        if (!f.active()) return {0, 0};
-        if (row != null) {
-            def capacity := expression(f, f.unit.child(id, 1));
-            if (!f.active()) return {0, 0};
-            def address := rowAddress(f, row);
-            if (array.element().array()) m.rowsCall("reserve", [address, capacity], f.owner.rowLayout(f, id, array));
-            else m.arrayCall("reserve", [address, capacity], f.owner.slotType(f.context, id, array.element()));
-            return {0, 0};
-        }
-    }
     Destination dest := guarded ?: destination(f, receiver, true);
     if (!f.active()) return {0, 0};
+    // Reserving capacity is the only shape-preserving operation allowed
+    // on an embedded row. Its argument may replace the enclosing array.
+    RowWrite? row = dest.row;
+    if (name == "reserve" && row != null) {
+        def capacity := expression(f, f.unit.child(id, 1));
+        if (!f.active()) return {0, 0};
+        if (dest.path::size != 0) row.place = refresh(f, dest);
+        def address := rowAddress(f, row);
+        if (array.element().array()) m.rowsCall("reserve", [address, capacity], f.owner.rowLayout(f, id, array));
+        else m.arrayCall("reserve", [address, capacity], f.owner.slotType(f.context, id, array.element()));
+        return {0, 0};
+    }
     def stored := f.declaredType(receiver);
     ValueRef slot = payloadAddress(f, receiver, dest.place);
     def type := array.element();

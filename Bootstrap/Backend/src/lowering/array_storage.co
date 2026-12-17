@@ -10,6 +10,7 @@ using lowering.array_shape: descriptor, extentEnd, fixedShape;
 using lowering.buffer_ownership: assignStruct;
 using lowering.function: FunctionLowering;
 using lowering.expressions: expression;
+using lowering.text_format: consoleText;
 using value_types: TypeRef, ValueRef;
 
 // A descriptor borrowed from fixed storage lives only as long as its slot.
@@ -54,6 +55,7 @@ pub fn assignArray(FunctionLowering f, NodeId site, ValueRef slot, ResolvedType 
 pub fn<ValueRef> snapshot(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, bool transfer ?: false) {
     if (!f.active()) return value;
     def m := f.module;
+    if (!transfer && type.name == "string" && m.constantValueOf(value)) return value;
     if (f.owner.ownsBuffers(type)) {
         def slot := f.ownStruct(site, type, true, transfer);
         assignStruct(f, site, type, slot, value);
@@ -157,12 +159,18 @@ pub fn<ValueRef> convertArray(FunctionLowering f, NodeId id, ValueRef value, Res
 // Evaluate elements once in source order. Group the constant elements
 // into the initial aggregate before inserting the computed values.
 pub fn<ValueRef> literal(FunctionLowering f, NodeId id) {
+    NodeId[] items = [];
+    for (def i <- 0..f.unit.node(id).childCount) items.append(f.unit.child(id, i));
+    return arrayValue(f, id, f.typeOf(id), items);
+}
+
+// A variadic parameter collects the same values as an array literal.
+pub fn<ValueRef> arrayValue(FunctionLowering f, NodeId id, ResolvedType type, NodeId[] items, bool formatParts ?: false) {
     def m := f.module;
-    def type := f.typeOf(id);
     def element := if (type.dynamicArray()) type.element().openArray() else type.element();
-    f.llvmType(id);
+    f.owner.valueType(f.context, id, type);
     if (!f.active()) return {0, 0};
-    usize count := f.unit.node(id).childCount;
+    usize count := items::size;
     def storage := f.owner.valueType(f.context, id, element);
     if (!f.active()) return {0, 0};
     if (type.dynamicArray() && element.array()) {
@@ -171,7 +179,7 @@ pub fn<ValueRef> literal(FunctionLowering f, NodeId id) {
         m.store(m.insert(fixedShape(f, type), 1, word(f, 0)), dest);
         if (count != 0) m.rowsCall("reserve", [dest, word(f, count)], layout);
         for (def i <- 0..count) {
-            NodeId item := f.unit.child(id, i);
+            NodeId item := items[i];
             def row := f.convert(item, expression(f, item), element);
             if (!f.active()) return {0, 0};
             m.rowsCall("insert", [dest, word(f, i), m.spill(storage, row)], layout);
@@ -180,8 +188,8 @@ pub fn<ValueRef> literal(FunctionLowering f, NodeId id) {
     }
     ValueRef[] cells = [];
     for (def i <- 0..count) {
-        NodeId item := f.unit.child(id, i);
-        def value := f.convert(item, expression(f, item), element);
+        NodeId item := items[i];
+        def value := if (formatParts) consoleText(f, item) else f.convert(item, expression(f, item), element);
         if (!f.active()) return {0, 0};
         cells.append(snapshot(f, item, element, value));
     }

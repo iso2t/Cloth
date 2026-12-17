@@ -4,22 +4,68 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
-using semantic.checked_program: CheckedProgram, matchingResults, sameSignature;
+using semantic.calls: specializeMember;
+using semantic.checked_program: CheckedProgram, DeclarationInfo, matchingResults, sameSignature;
+using semantic.types: ResolvedType;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
 
-fn<usize> implementation(CheckedProgram program, usize type, usize requirement, usize depth ?: 0) {
+fn<DeclarationInfo> methodSignature(CheckedProgram program, ResolvedType type, usize method) {
+    usize owner := program.table.get(method).owner;
+    DeclarationInfo info = program.signature(method);
+    if (!program.generic(owner)) return info;
+    for (def i <- 0..info.parameters::size)
+        info.parameters[i].type = specializeMember(program, type.symbol, info.parameters[i].type, type, owner);
+    for (def i <- 0..info.results::size)
+        info.results[i] = specializeMember(program, type.symbol, info.results[i], type, owner);
+    return info;
+}
+
+fn<bool> matches(CheckedProgram program, usize candidate, usize requirement, ResolvedType? receiver) {
+    if (receiver == null) return sameSignature(program.signature(candidate), program.signature(requirement));
+    def actual := methodSignature(program, receiver, candidate);
+    def contract := methodSignature(program, receiver, requirement);
+    return sameSignature(actual, contract) && matchingResults(actual, contract);
+}
+
+fn<usize> implementation(CheckedProgram program, usize type, usize requirement,
+                         ResolvedType? receiver ?: null, usize depth ?: 0) {
     SymbolTable table := program.table;
     if (depth > table.size()) return 0;
     for (def candidate <- table.find(type, table.get(requirement).name)) {
-        if (table.get(candidate).kind == SymbolKind.Method && sameSignature(program.signature(candidate), program.signature(requirement)))
+        if (table.get(candidate).kind == SymbolKind.Method && matches(program, candidate, requirement, receiver))
             return candidate;
     }
     for (def parent <- program.signature(type).parents) {
-        if (table.syntax(parent).kind != NodeKind.ClassDeclaration) continue;
-        usize inherited := implementation(program, parent, requirement, depth + 1);
+        if (table.syntax(parent.symbol).kind != NodeKind.ClassDeclaration) continue;
+        usize inherited := implementation(program, parent.symbol, requirement, receiver, depth + 1);
         if (inherited != 0) return inherited;
     }
     return 0;
+}
+
+// A class implementation wins over an interface default. Search each
+// derived interface before its parents so redeclared defaults take effect.
+fn<usize> defaultMethod(CheckedProgram program, usize type, usize requirement, ResolvedType receiver, usize depth) {
+    def table := program.table;
+    if (depth > table.size()) return 0;
+    if (table.syntax(type).kind == NodeKind.InterfaceDeclaration) {
+        for (def candidate <- table.find(type, table.get(requirement).name)) {
+            def method := table.get(candidate);
+            if (method.kind == SymbolKind.Method && matches(program, candidate, requirement, receiver)
+                && table.unit(candidate).first(method.declaration, NodeKind.ExpressionBody) != null) return candidate;
+        }
+    }
+    for (def parent <- program.signature(type).parents) {
+        usize result := defaultMethod(program, parent.symbol, requirement, receiver, depth + 1);
+        if (result != 0) return result;
+    }
+    return 0;
+}
+
+pub fn<usize> dispatchImplementation(CheckedProgram program, ResolvedType type, usize requirement) {
+    usize target := implementation(program, type.symbol, requirement, type);
+    if (target != 0) return target;
+    return defaultMethod(program, type.symbol, requirement, type, 0);
 }
 
 fn checkContract(CheckedProgram program, usize type, usize contract, usize[] ancestors) {
@@ -72,7 +118,8 @@ pub fn checkParents(CheckedProgram program, usize type) {
         seen.append(current);
         if (!contract && table.syntax(current).kind == NodeKind.InterfaceDeclaration)
             checkContract(program, type, current, seen);
-        for (def parent <- program.signature(current).parents) {
+        for (def base <- program.signature(current).parents) {
+            usize parent := base.symbol;
             NodeKind kind := table.syntax(parent).kind;
             if (kind != NodeKind.InterfaceDeclaration && (table.syntax(current).kind == NodeKind.InterfaceDeclaration
                 || kind != NodeKind.ClassDeclaration)) {

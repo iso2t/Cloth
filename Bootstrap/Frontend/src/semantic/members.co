@@ -10,7 +10,7 @@ using semantic.calls: call, memberType;
 using semantic.checked_program: ExpressionInfo, empty, value;
 using semantic.expressions: expression, scalar;
 using semantic.symbol_table: Symbol, SymbolKind;
-using semantic.states: checkDispatch, stateFor, stateMethods;
+using semantic.states: checkStateAccess, stateFor, stateHost, stateMethods;
 using semantic.types: ResolvedType, genericBound, genericParameter, plain, typeNamed, valueType;
 using std::strings;
 
@@ -68,7 +68,11 @@ fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
 fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t) {
     string name := b.node(id).value;
     bool enumeration := t.symbol != 0 && !t.array() && b.table.syntax(t.symbol).kind == NodeKind.EnumDeclaration;
-    if (name == "str" || (name == "name" && (enumeration || t.name == "typeinfo"))) return value(plain("string"));
+    if (name == "str") {
+        b.program.useFormatter(b.body, id, t);
+        return value(plain("string"));
+    }
+    if (name == "name" && (enumeration || t.name == "typeinfo")) return value(plain("string"));
     if (name == "size" || (name == "ordinal" && enumeration) || name == "alignment")
         return value(plain("usize"));
     if (name == "type" || (t.name == "typeinfo" && name == "element")) return value(plain("typeinfo"));
@@ -83,9 +87,11 @@ fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t) {
     return empty();
 }
 
-pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint) {
+pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] destinations) {
     Node n := b.node(id);
+    b.fieldReceiver = b.initializing != 0 && n.kind == NodeKind.MemberExpression && b.part(id, 0).kind == NodeKind.NameExpression;
     ExpressionInfo root := expression(b, b.child(id, 0));
+    b.fieldReceiver = false;
     if (b.failed()) return empty();
     ResolvedType t = root.first();
     bool guard := n.kind == NodeKind.SafeMemberExpression || n.kind == NodeKind.SafeMemberCallExpression;
@@ -96,16 +102,31 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint) {
     }
     bool invoke := n.kind == NodeKind.MemberCallExpression || n.kind == NodeKind.SafeMemberCallExpression
         || n.kind == NodeKind.ScopedCallExpression;
+    if (n.kind == NodeKind.ProviderExpression && (n.value == "size" || n.value == "str")
+        && t.payload().name == "string" && (root.receiver || t.nullable())) {
+        if (root.receiver) b.table.fail(DiagnosticCode.InvalidProviderReceiver,
+            #"Provider '{n.value}' is unavailable on this receiver form", b.unit.nameSpan(id));
+        else b.table.fail(DiagnosticCode.NullablePayloadAccess,
+            #"Provider '{n.value}' requires a present value", b.unit.nameSpan(id));
+        return empty();
+    }
+    if (invoke && (t.name == "string?" || t.name == "char?" || t.name == "bool?")) {
+        b.table.fail(DiagnosticCode.UnknownMember, #"Unknown method '{n.value}' on {t.name}", b.unit.nameSpan(id));
+        return empty();
+    }
     if (t.nullable() && (invoke || n.kind == NodeKind.MemberExpression)) {
-        b.table.fail(DiagnosticCode.NullablePayloadAccess, "Use ?. to access a nullable receiver", b.part(id, 0).span);
+        if (n.kind == NodeKind.ScopedCallExpression)
+            b.table.fail(DiagnosticCode.NullablePayloadAccess, "A state call requires a non-null receiver", b.unit.nameSpan(id));
+        else b.table.fail(DiagnosticCode.NullablePayloadAccess, "Use ?. to access a nullable receiver", b.part(id, 0).span);
         return empty();
     }
     if (invoke && t.array()) return arrayMethod(b, id, t);
+    if (invoke) t = b.program.methodView(b.body, b.child(id, 0), t);
     usize owner = t.symbol;
-    if (owner == 0 && !t.array()) owner = b.primitiveOwner(t);
+    if (owner == 0 && !t.array()) owner = b.program.primitiveOwner(t);
     if (owner == 0 && !t.array() && t.name != "") {
         string bound := genericBound(b.table, b.context, t.name);
-        if (bound.endsWith("<_>")) owner = b.primitiveOwner(plain(bound.removeSuffix("<_>")));
+        if (bound.endsWith("<_>")) owner = b.program.primitiveOwner(plain(bound.removeSuffix("<_>")));
         else if (bound != "") owner = typeNamed(b.table, b.context, bound).symbol;
     }
     if (n.kind == NodeKind.NewExpression) {
@@ -122,6 +143,17 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint) {
         }
         return call(b, id, b.table.find(owner, b.table.get(owner).name), 1, t);
     }
+    usize qualifier = 0;
+    if (n.kind == NodeKind.ScopedCallExpression && owner != 0 && b.part(id, 0).kind == NodeKind.ProviderExpression
+        && (b.table.get(owner).kind == SymbolKind.State || b.table.get(owner).kind == SymbolKind.StateAttachment)) {
+        qualifier = owner;
+        NodeId receiver := b.child(b.child(id, 0), 0);
+        t = stateHost(b, receiver, b.program.expression(b.body, receiver).first());
+        owner = t.symbol;
+    } else if (n.kind == NodeKind.ScopedCallExpression && !root.receiver) {
+        t = stateHost(b, b.child(id, 0), t);
+        if (t.symbol != 0) owner = t.symbol;
+    }
     usize[] candidates = b.members(owner, n.value);
     if (owner != 0 && b.table.get(owner).kind == SymbolKind.File) {
         if (n.kind == NodeKind.MemberExpression || n.kind == NodeKind.MemberCallExpression) {
@@ -134,17 +166,18 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint) {
             return empty();
         }
     }
-    if (n.kind == NodeKind.ProviderExpression && candidates::size == 0 && owner != 0 && !root.receiver) {
-        usize active := stateFor(b, owner, n.value);
-        if (active != 0) return value({n.value, active}, active, true);
+    if (n.kind == NodeKind.ProviderExpression && !root.receiver) {
+        usize active := stateFor(b, stateHost(b, b.child(id, 0), t).symbol, n.value);
+        if (active != 0) {
+            checkStateAccess(b, id, b.child(id, 0), active);
+            return value({n.value, active}, active, true);
+        }
     }
     if (invoke) {
-        if (candidates::size == 0 && n.kind == NodeKind.ScopedCallExpression)
-            candidates = stateMethods(b, owner, n.value);
-        if (owner != 0 && b.table.get(owner).kind == SymbolKind.State) {
-            usize host := b.table.get(owner).owner;
-            usize contract := b.table.member(host, n.value, SymbolKind.StateMethodContract);
-            if (contract != 0) candidates = [contract];
+        if (n.kind == NodeKind.ScopedCallExpression && (!root.receiver || qualifier != 0)
+            && t.symbol != 0 && b.program.isObject(t)) {
+            candidates = stateMethods(b, id, t, qualifier);
+            if (b.failed()) return empty();
         }
         if (candidates::size == 0) {
             b.table.fail(DiagnosticCode.UnknownMember, #"Unknown method '{n.value}' on {t.name}", b.unit.nameSpan(id));
@@ -153,10 +186,9 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint) {
         usize before := b.narrowed::size;
         NodeId[] proofs = [];
         if (b.program.isStruct(t)) proofs = b.receiverProofs(id);
-        ExpressionInfo result := call(b, id, candidates, 1, t, hint);
+        ExpressionInfo result := call(b, id, candidates, 1, t, hint, destinations, qualifier);
         if (result.fallsThrough) b.requireReceiverProofs(proofs);
         if (guard) b.restore(before);
-        if (n.kind == NodeKind.ScopedCallExpression) checkDispatch(b, id, result.target);
         return result;
     }
     for (def target <- candidates) {
@@ -165,10 +197,10 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint) {
             if (!b.access(target, id)) return empty();
             if (b.part(id, 0).value == "self") b.initialized(target, id);
             if (s.kind == SymbolKind.Constant) checkConstant(b.program, target, b.unit.nameSpan(id));
-            ResolvedType result := memberType(b, b.program.signature(target).value, t, owner);
+            ResolvedType result := memberType(b, b.program.signature(target).value, t, s.owner);
             return value(valueType(result), target);
         }
-        if (s.kind == SymbolKind.Type || s.kind == SymbolKind.Namespace || s.kind == SymbolKind.State)
+        if (s.kind == SymbolKind.Type || s.kind == SymbolKind.Namespace || s.kind == SymbolKind.State || s.kind == SymbolKind.StateAttachment)
             return value({s.name, target}, target, true);
         if (s.kind == SymbolKind.Operator && n.kind == NodeKind.ProviderExpression)
             return call(b, id, [target], 1, t);

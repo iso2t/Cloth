@@ -11,6 +11,8 @@ using llvm.core: createContext, createModule, createBuilder, disposeCore, dispos
 using llvm.target: configureModule;
 using llvm.target_machine: nativeTriple, createMachine, disposeMachine, writeModule;
 using llvm.analysis: verify;
+using llvm.objects: classStorage, layoutConstant, classTag, classViews, declareDispatch, stateRow, finishDispatch;
+using llvm.text: textConstant, changeReference, scopeTextIndexing;
 using llvm.scalar: scalarBinary, numericCast, realConstant, unary, shift, guard, overflowOp, checkFiniteRange, roundTargetFloat;
 using std::strings;
 
@@ -26,6 +28,22 @@ interop<C> {
         LLVMBasicBlockRef block = LLVMGetInsertBlock(builder);
         if (!block || LLVMGetBasicBlockTerminator(block)) return NULL;
         return LLVMGetBasicBlockParent(block);
+    }
+
+    static LLVMValueRef runtimeCall(LLVMBuilderRef b, LLVMModuleRef m, const char *name,
+                                    LLVMTypeRef result, LLVMValueRef *args, size_t count) {
+        LLVMTypeRef types[8];
+        if (count > 8) return NULL;
+        for (size_t i = 0; i < count; ++i) types[i] = LLVMTypeOf(args[i]);
+        LLVMTypeRef signature = LLVMFunctionType(result, types, (unsigned)count, false);
+        LLVMValueRef routine = LLVMGetNamedFunction(m, name);
+        if (!routine) routine = LLVMAddFunction(m, name, signature);
+        if (LLVMGlobalGetValueType(routine) != signature) return NULL;
+        if (!strcmp(name, "cloth_rt_exit") || !strcmp(name, "cloth_rt_exit_message")) {
+            unsigned kind = LLVMGetEnumAttributeKindForName("noreturn", 8);
+            LLVMAddAttributeAtIndex(routine, LLVMAttributeFunctionIndex, LLVMCreateEnumAttribute(LLVMGetModuleContext(m), kind, 0));
+        }
+        return LLVMBuildCall2(b, signature, routine, args, (unsigned)count, "");
     }
 
     static LLVMTypeRef componentType(LLVMTypeRef t, size_t index) {
@@ -74,6 +92,21 @@ pub fn<bool> verifyIr(usize module) = module != 0 && verify(module);
 
 pub fn<bool> emitModule(usize machine, usize module, string path, bool ir, bool assembly) =
     verifyIr(module) && writeModule(machine, module, path, ir, assembly);
+
+pub fn<usize> namedStorage(usize context, string name, usize refs, usize count) =
+    classStorage(context, std::encodeUtf8("cloth.object." + name + "\0"), refs, count);
+pub fn<usize> storageLayout(usize module, usize type, bool alignment, bool payload) = layoutConstant(module, type, alignment, payload);
+pub fn<usize> typeTag(usize module, string name) = classTag(module, std::encodeUtf8("cloth.type." + name + "\0"));
+pub fn<usize> viewList(usize module, usize refs, usize count) = classViews(module, refs, count);
+pub fn<usize> dispatchTable(usize module) = declareDispatch(module);
+pub fn<usize> stateTag(usize module) = classTag(module, std::encodeUtf8("cloth.state.tag\0"));
+pub fn<usize> stateEntry(usize module, usize tag, usize refs, usize count) = stateRow(module, tag, refs, count);
+pub fn finishTable(usize module, usize table, usize refs, usize count, usize rows, usize length, usize selected) =
+    finishDispatch(module, table, refs, count, rows, length, selected);
+
+pub fn<usize> constText(usize module, string value) = textConstant(module, std::encodeUtf8(value));
+pub fn<bool> buildReference(usize builder, usize owner, bool retain) = changeReference(builder, owner, retain);
+pub fn finishIndexing(usize module, usize builder) = scopeTextIndexing(module, builder);
 
 pub fn<usize> integerType(usize context, usize width) = interop<C> {
     if (!width || width > 65536) return 0;
@@ -336,6 +369,20 @@ pub fn<usize> buildCall(usize builder, usize function, usize arguments, usize co
     return (uintptr_t)LLVMBuildCall2((LLVMBuilderRef)builder, LLVMGlobalGetValueType(fn), fn, args, (unsigned)count, "");
 };
 
+pub fn<usize> buildIndirect(usize builder, usize result, usize function, usize arguments, usize count) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef fn = (LLVMValueRef)function;
+    LLVMValueRef *args = (LLVMValueRef *)arguments;
+    if (!currentFunction(b) || !args || !count || count > UINT32_MAX || count > SIZE_MAX / sizeof(LLVMTypeRef) ||
+        LLVMGetTypeKind(LLVMTypeOf(fn)) != LLVMPointerTypeKind) return 0;
+    LLVMTypeRef *types = malloc(count * sizeof(*types));
+    if (!types) return 0;
+    for (size_t i = 0; i < count; ++i) types[i] = LLVMTypeOf(args[i]);
+    LLVMTypeRef signature = LLVMFunctionType((LLVMTypeRef)result, types, (unsigned)count, false);
+    free(types);
+    return (uintptr_t)LLVMBuildCall2(b, signature, fn, args, (unsigned)count, "");
+};
+
 pub fn<bool> buildReturn(usize builder, usize value) = interop<C> {
     LLVMBuilderRef b = (LLVMBuilderRef)builder;
     LLVMValueRef fn = currentFunction(b);
@@ -356,7 +403,8 @@ pub fn<bool> buildReturn(usize builder, usize value) = interop<C> {
 pub fn<usize> structType(usize context, usize refs, usize count) = interop<C> {
     LLVMContextRef ctx = (LLVMContextRef)context;
     LLVMTypeRef *fields = (LLVMTypeRef *)refs;
-    if (!fields || !count || count > UINT32_MAX) return 0;
+    if (!count) return (uintptr_t)LLVMStructTypeInContext(ctx, NULL, 0, false);
+    if (!fields || count > UINT32_MAX) return 0;
     for (size_t i = 0; i < count; ++i)
         if (LLVMGetTypeContext(fields[i]) != ctx || !LLVMTypeIsSized(fields[i])) return 0;
     return (uintptr_t)LLVMStructTypeInContext(ctx, fields, (unsigned)count, false);
@@ -379,6 +427,15 @@ pub fn<bool> buildBorrowCheck(usize builder, usize owner, usize permission) = in
     if (LLVMGlobalGetValueType(check) != type) return false;
     LLVMBuildCall2(b, type, check, args, 2, "");
     return true;
+};
+
+pub fn<usize> buildPointerWord(usize builder, usize data) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef fn = currentFunction(b);
+    if (!fn || LLVMGetTypeKind(LLVMTypeOf((LLVMValueRef)data)) != LLVMPointerTypeKind) return 0;
+    LLVMModuleRef m = LLVMGetGlobalParent(fn);
+    LLVMTypeRef word = LLVMIntPtrTypeInContext(LLVMGetModuleContext(m), LLVMGetModuleDataLayout(m));
+    return (uintptr_t)LLVMBuildPtrToInt(b, (LLVMValueRef)data, word, "");
 };
 
 pub fn<usize> buildArrayBorrow(usize builder, usize record, usize owner, usize permission, usize data) = interop<C> {
@@ -480,6 +537,27 @@ pub fn<usize> buildElementAddress(usize builder, usize type, usize base, usize o
     return (uintptr_t)LLVMBuildGEP2((LLVMBuilderRef)builder, t, p, indices + buffer, buffer ? 1 : 2, "");
 };
 
+// One allocation backs all elements of a nested field. Emit it just
+// before the outer copy loop, where the object handle is already bound.
+pub fn<usize> buildObjectBacking(usize builder, usize handle, usize bytes, usize alignment, usize entry) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef fn = currentFunction(b);
+    if (!fn) return 0;
+    LLVMModuleRef m = LLVMGetGlobalParent(fn);
+    LLVMBasicBlockRef saved = LLVMGetInsertBlock(b);
+    if (entry) {
+        LLVMBasicBlockRef block = (LLVMBasicBlockRef)entry;
+        LLVMValueRef jump = LLVMGetBasicBlockTerminator(block);
+        if (!jump || LLVMGetBasicBlockParent(block) != fn) return 0;
+        LLVMPositionBuilderBefore(b, jump);
+    }
+    LLVMValueRef args[] = {(LLVMValueRef)handle, (LLVMValueRef)bytes, (LLVMValueRef)alignment};
+    LLVMTypeRef ptr = LLVMPointerTypeInContext(LLVMGetModuleContext(m), 0);
+    LLVMValueRef result = runtimeCall(b, m, "cloth_rt_object_backing", ptr, args, 3);
+    if (entry) LLVMPositionBuilderAtEnd(b, saved);
+    return (uintptr_t)result;
+};
+
 pub fn<usize> buildBackingAddress(usize builder, usize type, usize base, usize refs, usize count) = interop<C> {
     LLVMTypeRef t = (LLVMTypeRef)type;
     LLVMValueRef p = (LLVMValueRef)base, *indices = (LLVMValueRef *)refs;
@@ -513,6 +591,20 @@ pub fn<bool> writePointer(usize builder, usize type, usize address, usize value)
 pub fn<bool> buildArrayGuard(usize builder, usize test, bool length) =
     guard(builder, test, std::encodeUtf8(if (length) "cloth_rt_array_length_mismatch\0" else "cloth_rt_array_index_out_of_bounds\0"));
 
+pub fn<usize> exitString(usize builder, final unsigned int<8>[] bytes, bool path) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    if (!currentFunction(b) || !bytes.size || bytes.data[bytes.size - 1]) return 0;
+    return (uintptr_t)LLVMBuildGlobalStringPtr(b, (const char *)bytes.data, path ? "cloth.exit.file" : "cloth.exit.code");
+};
+
+pub fn<usize> buildRuntimeCall(usize builder, final unsigned int<8>[] name, usize result, usize refs, usize count) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef fn = currentFunction(b);
+    if (!fn || !name.size || name.data[name.size - 1] || (count && !refs)) return 0;
+    return (uintptr_t)runtimeCall(b, LLVMGetGlobalParent(fn), (const char *)name.data,
+                                  (LLVMTypeRef)result, (LLVMValueRef *)refs, count);
+};
+
 // Pass the allocation size and alignment for the target, even when the
 // bootstrap compiler is running on a different architecture.
 fn<bool> callArrayRuntime(usize builder, final unsigned int<8>[] name, usize refs, usize count, usize element) = interop<C> {
@@ -522,7 +614,6 @@ fn<bool> callArrayRuntime(usize builder, final unsigned int<8>[] name, usize ref
     LLVMModuleRef mod = LLVMGetGlobalParent(fn);
     LLVMContextRef ctx = LLVMGetModuleContext(mod);
     LLVMValueRef args[5];
-    LLVMTypeRef types[5];
     for (size_t i = 0; i < count; ++i) args[i] = ((LLVMValueRef *)refs)[i];
     if (element) {
         LLVMTargetDataRef layout = LLVMGetModuleDataLayout(mod);
@@ -531,14 +622,7 @@ fn<bool> callArrayRuntime(usize builder, final unsigned int<8>[] name, usize ref
         args[count++] = LLVMConstInt(word, LLVMABISizeOfType(layout, t), false);
         args[count++] = LLVMConstInt(word, LLVMABIAlignmentOfType(layout, t), false);
     }
-    for (size_t i = 0; i < count; ++i) types[i] = LLVMTypeOf(args[i]);
-    LLVMTypeRef signature = LLVMFunctionType(LLVMVoidTypeInContext(ctx), types, (unsigned)count, false);
-    const char *label = (const char *)name.data;
-    LLVMValueRef routine = LLVMGetNamedFunction(mod, label);
-    if (!routine) routine = LLVMAddFunction(mod, label, signature);
-    if (LLVMGlobalGetValueType(routine) != signature) return false;
-    LLVMBuildCall2(b, signature, routine, args, (unsigned)count, "");
-    return true;
+    return runtimeCall(b, mod, (const char *)name.data, LLVMVoidTypeInContext(ctx), args, count) != NULL;
 };
 
 pub fn<bool> buildArrayCall(usize builder, string operation, usize refs, usize count, usize element) {

@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/lowering/calls.cpp
+
+using Frontend: CallTarget, NodeId, NodeKind, SymbolKind;
+using class_objects: createObject, objectData;
+using lowering.object_value: directSelf;
+using function_abi: FunctionRef;
+using lowering.array_storage: arrayValue, snapshot, word;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.struct_receiver: checkReceiver, memberReceiver;
+using lowering.system_exit: reportExit;
+using value_types: ValueRef;
+
+// Declare free functions before their arguments. A method is declared
+// after its receiver and arguments have been evaluated in source order.
+pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver ?: null) {
+    CallTarget? target := f.owner.program.callTarget(f.context, id);
+    if (target == null || target.target == 0) {
+        f.fail(id, "Expected a resolved function call");
+        return {0, 0};
+    }
+    bool method := f.owner.structMethod(target.target);
+    FunctionRef function = {0, 0};
+    def kind := f.owner.program.table.get(target.target).kind;
+    bool construct := kind == SymbolKind.Constructor;
+    bool object := f.owner.objectMethod(target.target);
+    bool scoped := f.owner.program.stateMethod(target.target);
+    bool primitive := !method && !object && kind == SymbolKind.Method;
+    if (!method && !primitive && !object && !construct) function = f.owner.declare(target.body);
+    if (!f.active()) return {0, 0};
+    def signature := f.owner.program.signature(target.body);
+    usize count := signature.parameters::size;
+    usize offset := if (method || primitive || object) 1 else 0;
+    bool implicit := (method || object) && f.unit.node(id).kind == NodeKind.CallExpression;
+    usize first := target.firstArgument;
+    usize supplied := target.parameterForArgument::size;
+    if (f.unit.node(id).childCount != supplied + first) {
+        f.fail(id, "Expected a checked argument mapping");
+        return {0, 0};
+    }
+    ValueRef[] args = [];
+    NodeId receiver = id;
+    if (offset == 1) {
+        if (!implicit) receiver = f.unit.child(id, 0);
+        if (target.qualifier != 0) receiver = f.unit.child(receiver, 0);
+        if (implicit && f.receiver.handle == 0 && f.objectSelf.handle == 0) {
+            f.fail(id, "Expected an enclosing receiver");
+            return {0, 0};
+        }
+        if (suppliedReceiver != null) args.append(suppliedReceiver);
+        else if (implicit) args.append(f.module.parameter(0));
+        else if (method) args.append(memberReceiver(f, f.unit.child(id, 0)));
+        else args.append(expression(f, receiver));
+        if (primitive) {
+            def source := f.unit.child(id, 0);
+            args[0] = snapshot(f, source, f.typeOf(source).payload(), args[0]);
+        }
+        if (!f.active()) return {0, 0};
+    }
+    bool direct := object && (implicit || directSelf(f, receiver));
+    bool known := object && !implicit && f.owner.program.liveObject(f.context, receiver);
+    // A state lookup checks the handle after the arguments have run.
+    // A provider has no argument phase of its own.
+    if (object && !scoped && !known && f.unit.node(id).kind != NodeKind.ProviderExpression)
+        objectData(f, args[0], direct);
+    usize before := f.effects;
+    for (def i <- 0..count) args.append({0, 0});
+    // Evaluate written arguments in source order and pass them in the
+    // checked order. A single array can bind a variadic parameter directly.
+    NodeId[] items = [];
+    for (def i <- 0..supplied) {
+        usize slot := target.parameterForArgument[i];
+        NodeId arg = f.unit.child(id, i + first);
+        if (f.unit.node(arg).kind == NodeKind.NamedArgument) arg = f.unit.child(arg, 0);
+        def parameter := signature.parameters[slot];
+        def type := parameter.boundType();
+        ValueRef value = {0, 0};
+        if (parameter.variadic && (target.formatParts || items::size != 0 || !f.typeOf(arg).array() || i + 1 < supplied)) {
+            items.append(arg);
+            if (i + 1 < supplied && target.parameterForArgument[i + 1] == slot) continue;
+            value = arrayValue(f, id, type, items, target.formatParts);
+        } else value = f.convert(arg, expression(f, arg), type);
+        if (!f.active()) return {0, 0};
+        args[slot + offset] = snapshot(f, arg, type, value);
+    }
+    // Defaults see earlier parameters, including earlier defaults.
+    for (def i <- 0..count) {
+        if (args[i + offset].handle != 0) continue;
+        def p := signature.parameters[i];
+        if (p.variadic) {
+            def type := p.boundType();
+            args[i + offset] = snapshot(f, id, type, arrayValue(f, id, type, [], target.formatParts));
+        } else if (p.optional) {
+            def helper := f.owner.declare(target.body, null, i);
+            if (!f.active()) return {0, 0};
+            ValueRef[] prefix = [];
+            for (def j <- 0..i + offset) prefix.append(args[j]);
+            args[i + offset] = f.adoptValue(id, p.type, f.module.invoke(helper, prefix));
+        } else {
+            f.fail(id, "Missing a required argument");
+            return {0, 0};
+        }
+    }
+    if (!f.active()) return {0, 0};
+    if (construct) {
+        // A terminating argument must leave no partially constructed object.
+        def handle := if (f.unit.node(id).kind == NodeKind.NewExpression) createObject(f, id) else f.objectSelf;
+        if (!f.active()) return {0, 0};
+        args.insert(0, handle);
+        f.module.invoke(f.owner.declare(target.body), args);
+        f.effects++;
+        return handle;
+    }
+    if (object && (scoped || f.owner.program.virtualMethod(target.target))) {
+        def m := f.module;
+        def view := if (implicit) f.owner.program.receiver(f.context)
+            else f.owner.program.methodView(f.context, receiver, f.typeOf(receiver).payload());
+        usize slot := f.owner.methodSlot(view, target.body, target.qualifier);
+        def callee := m.runtime("object_method", m.pointer(), [args[0], word(f, slot), m.constant(m.integer(8), if (direct) 1 else 0)]);
+        def result := f.owner.resultsType(f.context, id, signature.results);
+        f.effects++;
+        return f.adopt(id, m.invokeIndirect(result, callee, args));
+    }
+    if (object) {
+        if (!known || f.effects != before) {
+            objectData(f, args[0], direct);
+            def op := f.unit.node(id).value;
+            if (kind == SymbolKind.Operator && (op == "==" || op == "!=") && args::size == 2
+                && f.owner.program.isObject(signature.parameters[0].type)) objectData(f, args[1], false);
+        }
+        function = f.owner.declare(target.body);
+    }
+    else if (primitive) function = f.owner.declare(target.body, f.typeOf(f.unit.child(id, 0)).payload());
+    else if (method) {
+        checkReceiver(f, args[0]);
+        function = f.owner.declare(target.body);
+    }
+    if (!f.active()) return {0, 0};
+    bool exits := !f.owner.program.expression(f.context, id).fallsThrough;
+    if (exits && f.owner.program.table.file(f.owner.program.table.get(target.target).file).standard && args::size != 0)
+        reportExit(f, id, args[0]);
+    f.effects++;
+    def result := f.module.invoke(function, args);
+    if (exits) {
+        f.module.unreachable();
+        return {0, 0};
+    }
+    return f.adopt(id, result);
+}

@@ -9,6 +9,9 @@ using parser.subs.type_parser: primitive;
 using semantic.body_checker: Body;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, ExpressionInfo, Parameter, empty, value;
 using semantic.expressions: scalar;
+using semantic.operators: localHint;
+using semantic.state_tables: initialArgument;
+using semantic.states: checkDispatch;
 using semantic.symbol_table: Symbol, SymbolKind, callable;
 using semantic.types: ResolvedType, baseName, genericBound, genericName, plain, resolveType, sameType, typeNamed, valueType;
 using util.unicode_identifier: sameName;
@@ -46,12 +49,19 @@ fn<string[]> argumentsOf(string type) {
     return args;
 }
 
-fn<ResolvedType> substitute(ResolvedType pattern, DeclarationInfo info, ResolvedType[] types) {
+pub fn<ResolvedType> substitute(ResolvedType pattern, DeclarationInfo info, ResolvedType[] types) {
     if (types::size == 0) return pattern;
     string base := baseName(pattern.name);
     for (def i <- 0..info.generics::size) {
         if (i >= types::size || types[i].name == "" || types[i].name == "_" || base != info.generics[i]) continue;
-        return {types[i].name + pattern.name.removePrefix(base), types[i].symbol};
+        string suffix := pattern.name.removePrefix(base);
+        if (types[i].array() && suffix.startsWith("[")) {
+            bool nullable := pattern.nullable();
+            def combined := types[i].withOuterArray(suffix.removeSuffix("?"));
+            if (nullable) return {combined.name + "?", combined.symbol};
+            return combined;
+        }
+        return {types[i].name + suffix, types[i].symbol};
     }
     usize? end := pattern.name.lastIndexOf(">");
     if (end == null) return pattern;
@@ -116,27 +126,40 @@ pub fn<ResolvedType> specializeMember(CheckedProgram program, usize context, Res
     if (pattern.symbol == owner && ((baseName(receiver.name) == table.get(owner).name && !pattern.name.contains("<"))
         || table.syntax(owner).kind == NodeKind.IntrinsicDeclaration))
         return {receiver.name + pattern.name.removePrefix(table.get(owner).name), receiver.symbol};
+    if (!program.generic(owner)) return pattern;
     DeclarationInfo info := program.signature(owner);
-    if (info.generics::size == 0) return pattern;
     ResolvedType[] types = [];
-    for (string arg <- argumentsOf(receiver.name))
+    def view := if (receiver.symbol != owner && receiver.symbol != 0) program.nominalView(receiver, owner) else receiver;
+    for (string arg <- argumentsOf(view.name))
         types.append(typeNamed(table, context, arg));
     return substitute(pattern, info, types);
 }
 
+// Only standard console overloads format each variadic argument as
+// text and optionally reserve the last positional argument for a stream.
+fn<bool> consoleOverload(Body b, usize id) {
+    def s := b.table.get(id);
+    if (s.kind != SymbolKind.Function || !s.visible || !b.table.file(s.file).standard
+        || b.table.get(s.owner).name != "std") return false;
+    return s.name == "print" || s.name == "println" || s.name == "eprint" || s.name == "eprintln" || s.name == "input";
+}
+
 // Match against an independent set of inferred type arguments for each
 // candidate. Negative scores distinguish argument binding from type errors.
-fn<Match> match(Body b, usize id, Argument[] args, ResolvedType[] explicit, ResolvedType receiver, ResolvedType? hint) {
+fn<Match> match(Body b, usize id, Argument[] args, ResolvedType[] explicit, ResolvedType receiver,
+                ResolvedType? hint, final ResolvedType[] destinations) {
     DeclarationInfo info := b.program.signature(id);
     usize owner := b.table.get(id).owner;
     if (explicit::size > info.generics::size) return {-3, [], []};
-    ResolvedType[] types = initialTypes(b, info, explicit, hint);
+    ResolvedType[] types = initialTypes(b, info, explicit, null);
     usize[] mapping = [];
     bool[] used = [];
     for (def i <- 0..info.parameters::size) used.append(false);
     int score = if (info.generics::size == 0) 0 else 2;
+    bool parts := info.parameters::size != 0 && info.parameters[0].variadic && consoleOverload(b, id);
     for (def i <- 0..args::size) {
-        usize slot := parameterIndex(info, args[i].label, i);
+        usize slot := if (parts && info.parameters::size == 2 && i + 1 == args::size) 1
+                      else parameterIndex(info, args[i].label, i);
         if (slot == info.parameters::size) return {-1, [], []};
         Parameter param := info.parameters[slot];
         if (used[slot] && !param.variadic) return {-1, [], []};
@@ -157,22 +180,35 @@ fn<Match> match(Body b, usize id, Argument[] args, ResolvedType[] explicit, Reso
             if (kind == NodeKind.IntegerLiteral || kind == NodeKind.FloatLiteral || p.variadic) continue;
             types = infer(b, memberType(b, p.type, receiver, owner), args[i].type, info, types);
         }
+        types = initialTypes(b, info, types, hint);
     }
     for (def i <- 0..args::size) {
         Parameter param := info.parameters[mapping[i]];
         ResolvedType actual = args[i].type;
+        if (param.variadic && parts) {
+            score += 2;
+            continue;
+        }
         if (param.variadic && actual.array() && i + 1 == args::size && i == mapping[i]) actual = actual.element();
         ResolvedType pattern := memberType(b, param.type, receiver, owner);
         types = infer(b, pattern, actual, info, types);
         ResolvedType expected := substitute(pattern, info, types);
         if (sameType(expected, actual)) continue;
         if (b.accepts(expected, actual)) score++;
-        else if (param.variadic && expected.name == "string" && b.table.file(b.table.get(id).file).standard
-                 && b.table.get(b.table.get(id).owner).name == "std") score += 2;
         else if (actual.integer() && expected.name == "isize" && b.table.file(b.table.get(id).file).standard
                  && b.table.get(id).name == "exit") score++;
         else if (b.node(args[i].node).kind == NodeKind.IntegerLiteral && expected.integer()) score += 2;
         else return {-2, [], []};
+    }
+    // Arguments settle their type parameters first. A destination can supply
+    // a type parameter that appears only in the returned values.
+    if (info.generics::size > 0 && info.results::size > 1 && destinations::size == info.results::size) {
+        for (def i <- 0..destinations::size) {
+            ResolvedType target := destinations[i];
+            if (target.name == "") continue;
+            ResolvedType pattern := memberType(b, info.results[i], receiver, owner);
+            types = infer(b, pattern, if (pattern.nullable()) target else target.payload(), info, types);
+        }
     }
     return {score, types, mapping};
 }
@@ -227,13 +263,73 @@ fn<ResolvedType[]> completeTypes(Body b, NodeId id, usize target, Match chosen, 
     return types;
 }
 
-pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, ResolvedType receiver, ResolvedType? hint ?: null) {
+// Public primitive text methods use positional arguments. Use the
+// library's parameter types for contextual literals and diagnostics.
+// See Compiler/src/semantic/text_methods.cpp.
+fn checkTextCall(Body b, NodeId id, usize start, usize offset, usize arity) {
+    def n := b.node(id);
+    NodeId? label = null;
+    for (def i <- offset..n.childCount) {
+        if (b.part(id, i).kind == NodeKind.NamedArgument) {
+            label = b.child(id, i);
+            break;
+        }
+    }
+    usize count := n.childCount - offset;
+    if (label == null && count == arity && start == offset) return;
+    // Unknown names in the operands take precedence over binding errors.
+    for (def i <- offset..n.childCount) scalar(b, b.child(id, i));
+    if (start != offset) {
+        TokenSpan span = b.unit.token(b.part(id, start).firstToken - 1).span;
+        span.end = b.unit.token(b.part(id, offset - 1).pastToken).span.end;
+        b.table.fail(DiagnosticCode.GenericArity, #"'{n.value}' takes no type arguments", span);
+    } else if (label != null)
+        b.table.fail(DiagnosticCode.InvalidArgumentBinding, #"'{n.value}' takes positional arguments", b.unit.nameSpan(label));
+    else b.table.fail(DiagnosticCode.CallArity, #"No overload of '{n.value}' takes {count} arguments", b.unit.nameSpan(id));
+}
+
+fn<bool> mayCall(SourceUnit unit, NodeId id) {
+    def n := unit.node(id);
+    if (n.kind == NodeKind.CallExpression || n.kind == NodeKind.MemberCallExpression
+        || n.kind == NodeKind.ScopedCallExpression || n.kind == NodeKind.SafeMemberCallExpression
+        || n.kind == NodeKind.NewExpression || n.kind == NodeKind.DeleteExpression) return true;
+    for (def i <- 0..n.childCount) if (mayCall(unit, unit.child(id, i))) return true;
+    return false;
+}
+
+// A base constructor, field initializer or user constructor can publish
+// the handle or delete it through an alias. Check this even when the
+// constructor's declaration follows its first call.
+fn<bool> preservesReceiver(Body b, usize target) {
+    def s := b.table.get(target);
+    def unit := b.table.unit(target);
+    for (def parent <- b.program.signature(s.owner).parents)
+        if (b.table.syntax(parent.symbol).kind == NodeKind.ClassDeclaration) return false;
+    if (!s.primary && mayCall(unit, s.declaration)) return false;
+    usize index = b.table.head(s.owner);
+    while (index != 0) {
+        def entry := b.table.entry(index);
+        index = entry.next;
+        def member := b.table.get(entry.target);
+        if (member.kind == SymbolKind.Field && mayCall(unit, member.declaration)) return false;
+        if ((member.kind == SymbolKind.State || member.kind == SymbolKind.StateAttachment)
+            && unit.modifier(member.declaration, "default")) {
+            NodeId? argument := initialArgument(b.table, entry.target);
+            if (argument != null && mayCall(unit, argument)) return false;
+        }
+    }
+    return true;
+}
+
+pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, ResolvedType receiver,
+                            ResolvedType? hint ?: null, final ResolvedType[] destinations ?: [], usize qualifier ?: 0) {
     Node n := b.node(id);
     usize[] choices = [];
-    bool constructing := n.kind == NodeKind.NewExpression || n.kind == NodeKind.Initializer;
+    bool constructing := n.kind == NodeKind.NewExpression || n.kind == NodeKind.Initializer || n.kind == NodeKind.ParentType;
     for (def target <- candidates) {
         Symbol s := b.table.get(target);
         if (!callable(s.kind)) continue;
+        if (s.kind == SymbolKind.StateMethodContract && n.kind != NodeKind.ScopedCallExpression) continue;
         if (constructing != (s.kind == SymbolKind.Constructor)) continue;
         choices.append(target);
     }
@@ -245,8 +341,23 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     ResolvedType[] explicit = [];
     usize offset = start;
     while (offset < n.childCount && b.part(id, offset).kind == NodeKind.TypeArgument) {
-        explicit.append(resolveType(b.table, b.context, b.child(id, offset)));
+        explicit.append(b.resolve(b.child(id, offset)));
         offset++;
+    }
+    def method := b.table.get(choices[0]);
+    bool text := method.kind == SymbolKind.Method && method.visible && b.table.file(method.file).standard
+        && (receiver.name == "string" || receiver.name == "char" || receiver.name == "bool");
+    if (consoleOverload(b, choices[0])) {
+        for (def i <- offset..n.childCount) {
+            if (b.part(id, i).kind != NodeKind.NamedArgument) continue;
+            b.table.fail(DiagnosticCode.InvalidArgumentBinding, #"'{method.name}' takes positional arguments",
+                         b.unit.nameSpan(b.child(id, i)));
+            return empty();
+        }
+    }
+    if (text) {
+        checkTextCall(b, id, start, offset, b.program.signature(choices[0]).parameters::size);
+        if (b.failed()) return empty();
     }
     // Contextualize literals only if one signature fits this argument count.
     usize[] viable = [];
@@ -272,7 +383,27 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     }
     if (viable::size != 0) choices = viable;
     DeclarationInfo first := b.program.signature(choices[0]);
-    ResolvedType[] initial := initialTypes(b, first, explicit, hint);
+    ResolvedType[] initial = initialTypes(b, first, explicit, hint);
+    // A later typed operand can fix the width of an earlier literal or
+    // nested call. Inspect local declarations without evaluating operands.
+    if (choices::size == 1 && first.generics::size > 0) {
+        for (def i <- offset..n.childCount) {
+            NodeId item := b.child(id, i);
+            bool named := b.node(item).kind == NodeKind.NamedArgument;
+            usize slot := parameterIndex(first, if (named) b.node(item).value else "", i - offset);
+            if (slot >= first.parameters::size || first.parameters[slot].variadic) continue;
+            ResolvedType pattern := first.parameters[slot].type;
+            NodeId operand := if (named) b.child(item, 0) else item;
+            ResolvedType? known := localHint(b, operand);
+            if (known != null) initial = infer(b, pattern, known, first, initial);
+            else if (pattern.array() && b.node(operand).kind == NodeKind.ArrayLiteral) {
+                for (def j <- 0..b.node(operand).childCount) {
+                    ResolvedType? cell := localHint(b, b.child(operand, j));
+                    if (cell != null) initial = infer(b, pattern.element(), cell, first, initial);
+                }
+            }
+        }
+    }
     Argument[] args = [];
     bool named = false;
     for (def i <- offset..n.childCount) {
@@ -310,11 +441,22 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
             if (genericBound(b.table, choices[0], baseName(expected.name)) == "unsigned int<_>") expected = plain("unsigned int[]");
             else expected = null;
         }
+        if (expected != null && expected.range() && first.generics::size > 0 &&
+            genericName(b.table, choices[0], expected.endpoint().name)) {
+            if (genericBound(b.table, choices[0], expected.endpoint().name) == "unsigned int<_>") expected = plain("Range<unsigned int>");
+            else expected = null;
+        }
         if (expected != null && item.kind == NodeKind.IntegerLiteral && first.generics::size > 0
             && genericBound(b.table, choices[0], expected.name) == "unsigned int<_>") expected = plain("unsigned int");
+        // Null can use an already known nullable slot, but cannot
+        // supply a missing type argument for a generic signature.
+        if (expected != null && b.node(child).kind == NodeKind.NullLiteral &&
+            genericName(b.table, choices[0], baseName(expected.name))) expected = null;
         ResolvedType actual := scalar(b, child, expected);
         if (b.failed()) return empty();
-        if (b.stopped) return empty(false);
+        // Constructors and state calls still need the receiver and checked
+        // argument map when a later argument exits before dispatch.
+        if (b.stopped && !constructing && !b.program.stateMethod(choices[0])) return empty(false);
         args.append({child, label, actual});
     }
     usize best = 0;
@@ -322,7 +464,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     bool tied = false;
     bool arity = false;
     for (def target <- choices) {
-        Match candidate := match(b, target, args, explicit, receiver, hint);
+        Match candidate := match(b, target, args, explicit, receiver, hint, destinations);
         if (candidate.score == -2) arity = true;
         if (candidate.score < 0) continue;
         if (best == 0 || candidate.score < chosen.score) {
@@ -332,6 +474,19 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         } else if (candidate.score == chosen.score) tied = true;
     }
     Symbol original := b.table.get(choices[0]);
+    if (best == 0 && text) {
+        for (def i <- 0..args::size) {
+            def actual := args[i].type;
+            bool separator := n.value == "split" && choices::size > 1;
+            def expected := first.parameters[i].type;
+            bool matches := if (separator) actual.name == "char" || actual.name == "string" else b.accepts(expected, actual);
+            if (matches) continue;
+            def required := if (separator) "char or string" else expected.name;
+            b.table.fail(DiagnosticCode.InvalidBuiltinArgument,
+                #"'{n.value}' requires {required}, got {actual.name}", b.node(args[i].node).span);
+            return empty();
+        }
+    }
     if (best == 0) {
         DiagnosticCode code := if (arity) DiagnosticCode.NoMatchingCall else DiagnosticCode.CallArity;
         b.table.fail(code, #"No overload of '{original.name}' accepts these arguments", n.span, "", original.span);
@@ -343,12 +498,43 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         && b.table.get(selected.owner).kind != SymbolKind.Namespace) b.access(best, id);
     if (selected.primary && selected.file != b.declaration().file) b.access(best, id);
     ResolvedType[] types := completeTypes(b, id, best, chosen, start, offset, args);
-    b.program.recordCall(b.context, id, best, chosen.mapping);
-    if (constructing) return value(receiver, best);
-    DeclarationInfo info := b.program.signature(best);
+    if (b.failed()) return empty();
+    usize body := b.program.specialize(b.body, id, best, receiver, types);
+    bool chosenState := b.program.stateMethod(best);
+    if (n.kind == NodeKind.NewExpression || chosenState || (selected.kind == SymbolKind.Method && b.program.virtualMethod(best)))
+        b.program.useDispatch(b.body, id, body, receiver, constructing);
+    DeclarationInfo info := b.program.signature(body);
+    bool parts := info.parameters::size != 0 && info.parameters[0].variadic && consoleOverload(b, best);
+    if (parts) {
+        for (def i <- 0..args::size) {
+            if (chosen.mapping[i] == 0) b.program.useFormatter(b.body, args[i].node, args[i].type);
+        }
+    }
+    b.program.recordCall(b.body, id, best, chosen.mapping, body, offset, parts, qualifier);
+    if (chosenState && b.stopped) return empty(false);
+    if (chosenState) {
+        if (args::size < info.parameters::size) {
+            for (def i <- 0..info.parameters::size) {
+                if (!info.parameters[i].optional) continue;
+                bool supplied = false;
+                for (def written <- chosen.mapping) if (written == i) supplied = true;
+                if (!supplied && mayCall(b.table.unit(best), info.parameters[i].node)) b.unknownEffect();
+            }
+        }
+        checkDispatch(b, id, best, qualifier);
+    }
+    if (constructing) {
+        if (b.stopped) return empty(false);
+        bool fresh := receiver.symbol != 0 && preservesReceiver(b, best);
+        if (!fresh || !selected.primary || args::size != info.parameters::size) b.unknownEffect();
+        if (fresh && n.kind == NodeKind.NewExpression) b.program.recordLive(b.body, id);
+        return value(receiver, best);
+    }
+    b.unknownEffect();
     ResolvedType[] results = [];
     for (ResolvedType result <- info.results) {
-        ResolvedType t := memberType(b, substitute(result, info, types), receiver, selected.owner);
+        ResolvedType t := if (body != best) result
+            else memberType(b, substitute(result, info, types), receiver, selected.owner);
         results.append(valueType(t));
     }
     bool falls = true;

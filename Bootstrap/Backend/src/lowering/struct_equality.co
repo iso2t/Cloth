@@ -10,7 +10,9 @@ using lowering.array_shape: tracksShape;
 using lowering.array_iteration: compareBuffers;
 using lowering.array_storage: snapshot, word;
 using lowering.function: FunctionLowering;
+using lowering.string_value: equalText;
 using lowering.nullable_equality: compareNullable;
+using lowering.object_value: equalObjects;
 using lowering.range_value: equal, unpack;
 using lowering.scalars: operation;
 using lowering.struct_receiver: checkReceiver, pack, rightReceiver;
@@ -84,8 +86,11 @@ fn<ValueRef> compareField(FunctionLowering f, NodeId site, ResolvedType type, Ty
         return m.integerCast(equal(f, start, finish, endpoint), byte, false);
     }
     def right := readSlot(f, site, type, m.field(owner, peer, index));
+    if (f.owner.program.isObject(type.payload()))
+        return m.integerCast(equalObjects(f, left, right, type.nullable(), type.nullable(), true), byte, false);
     if (type.nullable()) return m.integerCast(compareNullable(f, site, type, left, right), byte, false);
     if (f.owner.program.isStruct(type)) return m.integerCast(compareStruct(f, site, type, left, right, false), byte, false);
+    if (type.name == "string") return m.integerCast(equalText(f, left, right), byte, false);
     return operation(f, site, "==", type, left, right, type);
 }
 

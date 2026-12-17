@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+fn<T,T> pair<T>(T first, T second ?: first) = first, second;
+fn<int,int> forward(bool both) = if (both) pair(20, 22) else pair(0);
+fn<T?,U?> empty<T,U>() = null, null;
+
+fn<int[]?,int[]> split(bool present) {
+    int[] data = [42];
+    return if (present) { data, data; } else { null, data; };
+}
+
+typedef<struct> Label {
+    pub string name;
+    pub mt<string,string> words() = name + "x", name + "y";
+}
+
+pub fn<int> main() {
+    def a, b = forward(true);
+    a, b = b, a;
+    if (a != 22 || b != 20) return 1;
+    _, b = forward(false);
+    if (b != 0) return 2;
+    int<8> narrow, float<64> wide = 40, 2.5;
+    if (narrow != 40 || wide != 2.5) return 3;
+    int? number, bool? flag = empty();
+    if (number != null || flag != null) return 4;
+
+    int hits = 0;
+    int low, high = if (true) { hits++; 21; } else 0;
+    if (hits != 1 || low + high != 42) return 5;
+
+    // Each read runs the block again and selects just that binding's result.
+    int reads = 0;
+    int left, int right = {
+        reads++;
+        int current := reads;
+        if (current == 1) return 20, 21;
+        return 30 + current, 40 + current;
+    };
+    if (reads != 0 || left != 20 || right != 42 || left != 33 || reads != 3) return 6;
+
+    // Capture the first value before evaluating the second.
+    int[] live = [42];
+    int[] saved, int tag = live, if (true) { live.clear(); 7; } else 0;
+    if (tag != 7 || live::size != 0 || saved[0] != 42) return 7;
+    int[]? optional, int[] required = split(false);
+    if (optional != null || required[0] != 42) return 8;
+    optional, required = split(true);
+    if (optional == null) return 9;
+    optional.clear();
+
+    Label label = {"a" + "b"};
+    for (def i <- 0..128) {
+        label.words();
+        _, _ = label.words();
+        def _, word := label.words();
+        if (word != "aby") return 10;
+    }
+    return required[0];
+}

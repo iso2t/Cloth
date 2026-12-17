@@ -8,13 +8,17 @@ using semantic.body_checker: Body;
 using semantic.calls: call;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, Parameter;
 using semantic.expressions: scalar;
+using semantic.state_tables: StateSelection, initialArgument, initialKeyword;
+using semantic.states: checkPayload;
 using semantic.statements: block, checkReturn;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
 using semantic.types: ResolvedType, valueType;
 using token.token: TokenSpan;
 
-fn<Body> bodyFor(CheckedProgram program, usize id) =
-    Body::new(program, id, program.table.unit(id), program.table);
+fn<Body> bodyFor(CheckedProgram program, usize body) {
+    usize id := program.symbolFor(body);
+    return Body::new(program, id, program.table.unit(id), program.table, body);
+}
 
 pub fn checkConstant(CheckedProgram program, usize id, TokenSpan? use ?: null) {
     if (program.constantState[id - 1] == 2 || program.table.failed) return;
@@ -28,13 +32,69 @@ pub fn checkConstant(CheckedProgram program, usize id, TokenSpan? use ?: null) {
     NodeId initializer := b.child(s.declaration, b.node(s.declaration).childCount - 1);
     ResolvedType type := program.signature(id).value;
     b.require(type, scalar(b, initializer, type), b.node(initializer).span);
+    if (!b.failed() && type.name == "string") program.recordText(id, s.declaration, initializer);
     b::delete;
     program.constantState[id - 1] = 2;
 }
 
+// Parent arguments and field initializers share the primary constructor's
+// header parameters. Record their calls and reads under that same body.
+fn checkPrimary(Body b, Symbol s) {
+    def receiver := b.program.receiver(b.body);
+    for (def i <- 0..b.node(s.declaration).childCount) {
+        NodeId child := b.child(s.declaration, i);
+        if (b.node(child).kind != NodeKind.ParentType) continue;
+        ResolvedType parent := b.resolve(b.child(child, 0));
+        if (parent.symbol == 0 || b.table.syntax(parent.symbol).kind != NodeKind.ClassDeclaration) continue;
+        b.beforeInitialization = true;
+        call(b, child, b.table.find(parent.symbol, b.table.get(parent.symbol).name), 1, parent);
+        b.beforeInitialization = false;
+        if (b.failed()) return;
+    }
+    usize index = b.table.head(s.owner);
+    while (index != 0 && !b.failed()) {
+        usize target := b.table.entry(index).target;
+        index = b.table.entry(index).next;
+        Symbol member := b.table.get(target);
+        if (member.kind == SymbolKind.Destructor && b.body != b.context)
+            b.program.specialize(b.body, member.declaration, target, receiver, []);
+        if (member.kind != SymbolKind.Field || b.node(member.declaration).kind == NodeKind.HeaderField) continue;
+        b.initializing = target;
+        checkField(b, target);
+    }
+    b.initializing = 0;
+    // Each attachment has its own host. Its methods can refer to other
+    // states of that host, even when the definition names an interface.
+    if (b.failed() || (b.body == b.context && b.program.generic(s.owner))) return;
+    for (def chosenState <- b.program.states(receiver)) {
+        if (chosenState.owner.symbol != s.owner) continue;
+        if (chosenState.initial) b.program.specialize(b.body, s.declaration, chosenState.symbol, receiver, []);
+        if (chosenState.symbol == chosenState.definition && b.body == b.context) continue;
+        usize entry = b.table.head(chosenState.definition);
+        while (entry != 0 && !b.failed()) {
+            usize method := b.table.entry(entry).target;
+            entry = b.table.entry(entry).next;
+            def kind := b.table.get(method).kind;
+            if ((kind == SymbolKind.Method || kind == SymbolKind.StateInitializer) && !b.program.generic(method))
+                b.program.specialize(b.body, s.declaration, method, receiver, []);
+        }
+    }
+}
+
 fn checkCallable(Body b) {
     Symbol s := b.declaration();
-    DeclarationInfo signature := b.program.signature(b.context);
+    if (s.kind == SymbolKind.State || s.kind == SymbolKind.StateAttachment) {
+        StateSelection? selection := b.program.selection(b.program.receiver(b.body), b.context);
+        if (selection != null)
+            checkPayload(b, selection, initialArgument(b.table, b.context), initialKeyword(b.table, b.context));
+        return;
+    }
+    if (b.table.get(s.owner).kind == SymbolKind.State) {
+        def host := b.program.receiver(b.body);
+        StateSelection? selection := b.program.selection(host, s.owner);
+        if (selection != null) b.stateReceiver(host, selection.symbol);
+    }
+    DeclarationInfo signature := b.program.signature(b.body);
     for (def t <- signature.results) b.results.append(b.concrete(t));
     for (Parameter p <- signature.parameters) {
         NodeId? fallback := b.unit.first(p.node, NodeKind.DefaultArgument);
@@ -42,19 +102,21 @@ fn checkCallable(Body b) {
             NodeId expr := b.child(fallback, 0);
             b.require(p.type, scalar(b, expr, p.type), b.node(expr).span);
         }
-        ResolvedType type = b.concrete(valueType(p.type));
-        if (p.variadic) type.name += "[]";
+        ResolvedType type := b.concrete(valueType(p.boundType()));
         b.bind(p.node, type, p.immutable, true);
         if (b.failed()) return;
     }
-    if (s.primary) return;
+    if (s.primary) {
+        checkPrimary(b, s);
+        return;
+    }
     for (def i <- 0..b.node(s.declaration).childCount) {
         NodeId child := b.child(s.declaration, i);
         Node n := b.node(child);
         if (n.kind == NodeKind.ExpressionBody) {
             if (b.results::size == 1 && b.results[0].name == "auto") {
                 ResolvedType inferred := scalar(b, b.child(child, 0));
-                b.program.inferResult(b.context, inferred);
+                b.program.inferResult(b.body, inferred);
             } else checkReturn(b, b.child(child, 0));
         }
         else if (n.kind == NodeKind.Block) {
@@ -62,18 +124,19 @@ fn checkCallable(Body b) {
                 b.table.fail(DiagnosticCode.MissingReturn, "Not every path returns a value", n.span, "", s.span);
         } else if (n.kind == NodeKind.Initializer) {
             usize primary := b.table.member(s.owner, b.table.get(s.owner).name, SymbolKind.Constructor);
-            if (primary != 0) call(b, child, [primary], 0, b.program.signature(s.owner).value);
+            b.beforeInitialization = true;
+            if (primary != 0) call(b, child, [primary], 0, b.program.receiver(b.body));
+            b.beforeInitialization = false;
         }
     }
 }
 
-fn checkField(Body b) {
-    Symbol s := b.declaration();
+fn checkField(Body b, usize target) {
+    Symbol s := b.table.get(target);
     Node declaration := b.node(s.declaration);
-    if (declaration.kind == NodeKind.HeaderField && b.table.syntax(s.owner).kind == NodeKind.ClassDeclaration) return;
     NodeId last := b.child(s.declaration, declaration.childCount - 1);
     if (b.node(last).kind == NodeKind.TypeReference) return;
-    ResolvedType t := b.program.signature(b.context).value;
+    ResolvedType t := b.program.specializeType(b.body, b.program.signature(target).value);
     b.require(t, scalar(b, last, t), b.node(last).span);
 }
 
@@ -124,14 +187,28 @@ pub fn checkBodies(CheckedProgram program) {
     while (id <= table.size() && !table.failed) {
         Symbol s := table.get(id);
         if (s.kind == SymbolKind.Constant) checkConstant(program, id);
-        else if ((callable(s.kind) && s.kind != SymbolKind.Operator) || s.kind == SymbolKind.Destructor || s.kind == SymbolKind.StateInitializer
-                 || s.kind == SymbolKind.Field || s.kind == SymbolKind.EnumCase) {
+        else if ((s.kind == SymbolKind.Method || s.kind == SymbolKind.StateInitializer)
+                 && table.get(s.owner).kind == SymbolKind.State && table.get(table.get(s.owner).owner).kind != SymbolKind.Type) {
+            // Checked separately in each attaching class above.
+        } else if ((callable(s.kind) && s.kind != SymbolKind.Operator) || s.kind == SymbolKind.Destructor || s.kind == SymbolKind.StateInitializer
+                 || s.kind == SymbolKind.Field || s.kind == SymbolKind.EnumCase
+                 || ((s.kind == SymbolKind.State || s.kind == SymbolKind.StateAttachment) && table.unit(id).modifier(s.declaration, "default"))) {
             def b = bodyFor(program, id);
-            if (s.kind == SymbolKind.Field) checkField(b);
+            if (s.kind == SymbolKind.Field) {
+                if (table.syntax(s.owner).kind != NodeKind.ClassDeclaration) checkField(b, id);
+            }
             else if (s.kind == SymbolKind.EnumCase) checkCase(b);
             else checkCallable(b);
             b::delete;
         }
+        id++;
+    }
+    if (!table.failed) program.checkTemplates();
+    // Checking a specialization may enqueue further concrete callees.
+    while (id <= program.bodyCount() && !table.failed) {
+        def instance = bodyFor(program, id);
+        checkCallable(instance);
+        instance::delete;
         id++;
     }
 }

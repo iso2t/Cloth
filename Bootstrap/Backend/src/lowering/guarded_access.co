@@ -8,8 +8,10 @@ using lowering.aggregate_storage: allocateLocal, readSlot;
 using lowering.array_access: mutate;
 using lowering.array_place: Destination, destination, refresh;
 using lowering.array_shape: SlotAddress;
-using lowering.expressions: call, expression;
+using lowering.calls: call;
+using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.object_value: readObjectField;
 using lowering.struct_receiver: StructPlace, pack, structPlace;
 using lowering.struct_value: fieldIndex;
 using value_types: ValueRef;
@@ -39,6 +41,7 @@ fn<ValueRef> memberValue(FunctionLowering f, NodeId member, NodeId source, Value
                          StructPlace? place, Destination? array) {
     def m := f.module;
     if (f.unit.node(member).kind == NodeKind.SafeMemberExpression) {
+        if (f.owner.program.isObject(f.typeOf(source).payload())) return readObjectField(f, member, payload);
         usize index := fieldIndex(f, member);
         if (!f.active()) return {0, 0};
         return m.extract(payload, index);

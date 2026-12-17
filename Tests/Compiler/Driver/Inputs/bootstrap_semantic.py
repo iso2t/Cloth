@@ -84,6 +84,7 @@ Symbols: main
         "fn f(){ int[3]?[2] rows = [null, [0,1], null]; }",
         "typedef<interface> I {pub mt<int> f();} typedef<class> C : I {pub mt<int> f() = 1;}",
         "fn<int,bool> pair() = 42, true; fn<int> f(){int n, bool yes = pair(); return if (yes) n else 0;}",
+        "fn<int> f(){int? n = 3; int a, int b = {n = null; return 1, 2;}; return n + 39;}",
         "fn<T> id<T>(T n) = n; fn<int<64>> f() = id<int<64>>(3000000000);",
         "typedef<enum> E(pub int n = 2) {pub A, pub B(3);} fn<int> f() = E.B.n;",
         "typedef<class> Box(pub int n) { pub mt<int> get() = self.n; } "
@@ -114,20 +115,55 @@ Symbols: main
         ("C3032", "fn<int> f(int? n){if(n == null) return 0; n = null; return n;}"),
         ("C3038", "fn f(){int[2][1] a = [[1],[2,3]];}"),
         ("C3038", "fn f(){int[] a = [1,true];}"),
+        ("C3032", "fn f(){int a, bool b = {return true, 1;};}"),
+        ("C3033", "fn f(){int a, int b = {};}"),
+        ("C3041", "fn f(){def a, b = {return 1, 2;};}"),
+        ("C3042", "fn f(){int a, int b = {return 1, 2;}; a = 1;}"),
         ("C3045", "fn f(){int n = 3; n::size = 4;}"),
         ("C3050", "fn f(){def x = 4 / 0;}"),
         ("C3054", "fn<int,bool> f() = 1;"),
+        ("C3054", "fn f(){int a, int b = {return 1;};}"),
+        ("C3055", "fn<int,int> pair() = 1, 2; fn f(){int x = pair();}"),
+        ("C3055", "typedef<struct> S {pub int n; pub mt<int,int> pair() = n, n;} fn f(S? s){s?.pair();}"),
+        ("C3056", "fn f(bool b){def x, y = if (b) {1, 2;} else {1;};}"),
+        ("C3057", "fn f(){int a, b = 0; a, b = 1, 2, 3;}"),
+        ("C3058", "fn<int,int> pair() = 1, 2; fn f(){int a, b = pair();}"),
+        ("C3061", "fn f(){def x, y = 42, null;}"),
         ("C3061", "fn f(int? n){def x = n;}"),
         ("C3062", "typedef<struct> S {pub int x;} fn<int> f(S? x) = x.x;"),
+        ("C3062", 'fn f(){string? s = "x"; int a, bool b = {s = null; return 1, true;}; '
+                  'a; s = "restored"; b; s::size;}'),
+        ("C3062", 'fn f(){string? s = "x"; int a, bool b = {s = null; return 1, true;}; '
+                  'void nested = {b;}; nested; s::size;}'),
         ("C3065", "fn g(int x) {} fn f(){g(y=42);}"),
         ("C3069", "fn f(){break;}"),
         ("C3080", "typedef<struct> S {S x;}"),
         ("C3089", "typedef<struct> S {int n;} fn f(){S s = {1};}"),
+        ("C3089", "typedef<class> C {def<int> hidden=1; default state Ready;} "
+                  "typedef<state<void>> Ready for C {pub mt<int> read()=self.hidden;}"),
+        ("C3091", "typedef<class> C {def<int> x = read(self);} fn<int> read(C instance) = 1;"),
         ("C3095", "typedef<enum> E(int n) {A;}"),
         ("C3109", "fn<T> id<T>(T n) = n; fn g(){id<int,bool>(1);}"),
         ("C3119", "typedef<interface> I : I {}"),
         ("C3121", "typedef<interface> I {pub mt<int> f();} typedef<class> C : I {pub mt<bool> f()=true;}"),
         ("C3122", "typedef<interface> I {pub mt<int> f();} typedef<class> C : I {}"),
+        ("C3126", "typedef<class> C {default state<void> A; default state<void> B;}"),
+        ("C3127", "typedef<class> C {pub state<int> ::read(); state<void> A {mt<bool> read()=true;}}"),
+        ("C3128", "typedef<class> C {} fn f(C c){c -> Missing(0);}"),
+        ("C3128", "typedef<class> C {pub state<void> Ready;} typedef<class> D {} fn f(D d){d is Ready;}"),
+        ("C3129", "typedef<class> C {default state<int> A;}"),
+        ("C3129", "typedef<class> C {pub state<int> A;} fn f(C c){c -> A(false);}"),
+        ("C3130", "typedef<class> C {pub default state<void> A; pub state<void> B {pub mt<int> read()=1;}} "
+                  "fn f(){def c=C::new(); c::B::read();}"),
+        ("C3130", "typedef<class> C {pub state<void> A {pub mt<int> read()=1;} "
+                  "pub state<void> B {pub mt<int> read()=2;}} fn f(){def c=C::new(); c -> A; c -> B; c::read();}"),
+        ("C3130", "typedef<class> C {pub state<void> A {pub mt<int> read()=1;}} "
+                  "fn f(C c){c <- A; c::A::read();}"),
+        ("C3130", "typedef<interface> Host {} typedef<class> C : Host {pub state Shared; "
+                  "pub state<void> A {pub mt<int> read()=1;} pub state<int> B {pub mt<int> read()=state;}} "
+                  "typedef<state<void>> Shared for Host {pub mt<int> test(){self -> A; self -> B(2); return self::read();}}"),
+        ("C3131", "typedef<state<void>> Bad for int {}"),
+        ("C3131", "typedef<class> A {} typedef<state<void>> Ready for A; typedef<class> B {pub state Ready;}"),
         ("C3135", "fn f<T: int<_>>(T value){} fn g(){f(true);}"),
         ("C3137", "fn f<T>(){} fn g(){f();}"),
         ("C3150", "const int A = f(); fn<int> f() = 2;"),
@@ -150,6 +186,11 @@ Symbols: main
     (root / "helper.clib").write_text("")
     compare("using helper: twice;", "C3099", exact=False)
     compare('using std::console; fn f(){std::println("hi");}', library=stdlib)
+    compare('using std::console; fn f(){std::println(value=42);}', "C3065", library=stdlib)
+    compare("fn grow<T>() = grow<T[]>(); fn f() = grow<int>();", "C3115")
+    compare("fn<T> twice<T>(T value) = value + value;", "C3007")
+    compare("fn<T> constant<T: Number>() = 42;", "C3032", library=stdlib)
+    compare("fn<T> twice<T: Number>(T x) = x + x; fn<int> f() = twice(true);", "C3135", library=stdlib)
 
 
 def main():
@@ -163,7 +204,7 @@ def main():
         "ambiguous-active-states", "argument-binding", "array-shape", "body-overload",
         "constructor-delegation", "invalid-active-state", "invalid-empty-state",
         "deferred-binding", "deleted-alias", "duplicate-member", "enum-payload",
-        "field-initialization", "generic-number", "index-validator", "interface-defaults",
+        "field-initialization", "generic-expansion", "generic-number", "index-validator", "interface-defaults",
         "operator-overrides", "owning-list", "range-endpoint-after-exit", "stdlib-visibility",
         "recursive-storage", "return-position", "typed-locals",
     ):

@@ -3,20 +3,34 @@
 // See Documentation/compiler/internals/Backend.rst
 
 using Frontend: LocalReference, NodeId, NodeKind, ResolvedType, SourceUnit, SymbolKind;
+using class_objects: objectData;
 using function_abi: FunctionRef;
 using lowered_module: BlockRef, LoweredModule;
 using lowering.aggregate_storage: allocateLocal, fieldData, readSlot;
 using lowering.array_access: indexSlot;
 using lowering.array_shape: SlotAddress, tracksShape;
+using lowering.calls: call;
+using lowering.object_value: fieldSlot, initializeClass, readObjectField;
 using lowering.array_storage: assignArray, convertArray, snapshot;
-using lowering.expressions: expression;
+using lowering.results: ResultExit, lowerValues, packResults, resultExit, selectResult, yieldResults;
 using lowering.nullable_value: convertNullable;
 using lowering.struct_value: fieldRoot, project, projectSlot;
 using lowering.statements: block;
+using lowering.storage_borrows: borrowElement, checkElement;
+using lowering.system_exit: exitIntrinsic;
+using lowering.state_value: statePrologue;
+using lowering.text_intrinsics: textIntrinsic;
 using program_lowering: ProgramLowering;
 using value_types: StoragePlace, TypeRef, ValueRef;
 
-typedef<struct> Binding { pub NodeId declaration, pub ValueRef value, pub bool immutable, pub bool direct; }
+typedef<struct> Deferred { pub NodeId block, pub usize index; }
+typedef<struct> Binding {
+    pub NodeId declaration, pub ValueRef value, pub bool immutable, pub bool direct, pub ValueRef borrow,
+    pub Deferred? deferred;
+}
+pub typedef<struct> ObjectAccess {
+    pub NodeId field, pub ValueRef handle, pub bool direct, pub bool live, pub usize effects;
+}
 typedef<struct> BufferOwner {
     pub ValueRef slot, pub bool temporary, pub FunctionRef dispose, pub TypeRef taggedArray;
 }
@@ -29,8 +43,15 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
                                           pub SourceUnit unit, pub LoweredModule module) {
     def<Binding[]> bindings = [];
     def<BufferOwner[]> owners = [];
+    def<ResultExit?> deferredExit = null;
     pub def<LoopBlocks[]> loops = [];
     pub def<GuardValue[]> guards = [];
+    pub def<ResolvedType?> primitive = null;
+    pub def<ValueRef> objectSelf = {0, 0};
+    pub def<ValueRef> statePayload = {0, 0};
+    pub def<bool> liveSelf = false;
+    pub def<usize> effects = 0;
+    def<ObjectAccess[]> accesses = [];
     pub def<ValueRef> receiver = {0, 0};
     pub def<ValueRef> handle = {0, 0};
     pub def<ValueRef> permission = {0, 0};
@@ -38,7 +59,11 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     pub mt<bool> valid() = owner.valid();
     pub mt<bool> active() = valid() && module.current().handle != 0;
     pub mt fail(NodeId id, string message) = owner.unsupported(context, id, message);
-    pub mt<ResolvedType> typeOf(NodeId id) = owner.program.expression(context, id).first();
+    pub mt<ResolvedType> typeOf(NodeId id) {
+        ResolvedType? type := primitive;
+        if (type != null && unit.node(id).kind == NodeKind.NameExpression && unit.node(id).value == "self") return type;
+        return owner.program.expression(context, id).first();
+    }
     pub mt<ResolvedType> declaredType(NodeId id) = owner.program.expression(context, id, true).first();
     pub mt<TypeRef> llvmType(NodeId id) = owner.valueType(context, id, typeOf(id));
     pub mt<TypeRef> storageType(NodeId id) = owner.slotType(context, id, typeOf(id));
@@ -62,13 +87,57 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         permission = module.extract(value, 2);
     }
 
+    pub mt<bool> classField(NodeId id) {
+        def kind := unit.node(id).kind;
+        if (kind != NodeKind.MemberExpression && (kind != NodeKind.NameExpression || objectSelf.handle == 0)) return false;
+        usize target := owner.program.expression(context, id).target;
+        if (target == 0) return false;
+        def symbol := owner.program.table.get(target);
+        return symbol.kind == SymbolKind.Field && owner.program.table.syntax(symbol.owner).kind == NodeKind.ClassDeclaration;
+    }
+
     pub mt<bool> receiverRoot(NodeId id) {
         if (receiver.handle == 0 || unit.node(id).kind != NodeKind.NameExpression) return false;
         usize target := owner.program.expression(context, id).target;
         return unit.node(id).value == "self" || (target != 0 && owner.program.table.get(target).kind == SymbolKind.Field);
     }
 
+    // Keep the handle evaluated for this address. A later argument may
+    // delete the instance or rebind the source name before the store.
+    pub mt captureObject(NodeId id, ValueRef value, bool direct, bool live) =
+        accesses.append({id, value, direct, live, effects});
+
+    pub mt<ObjectAccess?> fieldAccess(NodeId root) {
+        usize i = accesses::size;
+        while (i != 0) {
+            i--;
+            if (accesses[i].field.index == root.index) return accesses[i];
+        }
+        return null;
+    }
+
+    pub mt<bool> checkObjectAccess(NodeId id, bool force ?: false) {
+        if (accesses::size == 0) return false;
+        NodeId root = fieldRoot(self, id);
+        while (unit.node(root).kind == NodeKind.IndexExpression) {
+            def array := unit.child(root, 0);
+            if (typeOf(array).dynamicArray()) return false;
+            root = fieldRoot(self, array);
+        }
+        ObjectAccess? access := fieldAccess(root);
+        if (access == null) return false;
+        if (active() && (force || !access.live || access.effects != effects))
+            objectData(self, access.handle, access.direct);
+        return true;
+    }
+
     pub mt checkReceiverAccess(NodeId id) {
+        if (checkObjectAccess(id) || classField(id)) return;
+        if (unit.node(id).kind == NodeKind.NameExpression && !receiverRoot(id)) {
+            Binding? local := lookup(id);
+            if (local != null) checkElement(self, local.borrow);
+            return;
+        }
         if (receiver.handle == 0) return;
         NodeId root := fieldRoot(self, id);
         if (unit.node(root).kind == NodeKind.IndexExpression) {
@@ -81,7 +150,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         module.checkBorrow(handle, permission);
         if (unit.node(id).value == "self") return {receiver, {0, 0}};
         def field := owner.program.table.get(owner.program.expression(context, id).target);
-        def parent := owner.program.signature(field.owner).value;
+        def parent := owner.program.receiver(context);
         def storage := owner.slotType(context, id, parent);
         def slot := module.field(storage, receiver, field.ordinal);
         def type := declaredType(id);
@@ -93,7 +162,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     pub mt<bool> mutableLocal(NodeId id) {
         NodeId root = fieldRoot(self, id);
         while (unit.node(root).kind == NodeKind.IndexExpression) root = fieldRoot(self, unit.child(root, 0));
-        if (receiverRoot(root)) return true;
+        if (receiverRoot(root) || classField(root)) return true;
         if (unit.node(root).kind != NodeKind.NameExpression) return false;
         Binding? item := lookup(root);
         return item != null && !item.immutable;
@@ -124,7 +193,17 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     }
     pub mt<ValueRef> adopt(NodeId site, ValueRef value) {
         if (!active()) return value;
-        def type := typeOf(site);
+        def types := owner.program.expression(context, site).results;
+        // The callee transfers ownership even for discarded results.
+        for (def i <- 0..types::size) {
+            def type := types[i];
+            if (type.payload().dynamicArray() || owner.ownsBuffers(type))
+                adoptValue(site, type, selectResult(self, value, types::size, i));
+        }
+        return value;
+    }
+    pub mt<ValueRef> adoptValue(NodeId site, ResolvedType type, ValueRef value) {
+        if (!active()) return value;
         if (type.payload().dynamicArray()) module.store(value, ownArray(site, type, true));
         else if (owner.ownsBuffers(type)) module.store(value, ownStruct(site, type, true));
         return value;
@@ -157,20 +236,35 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         return null;
     }
 
+    pub mt<ValueRef> parameterValue(NodeId id, ResolvedType type) {
+        Binding? item := lookup(id);
+        if (item == null) return {0, 0};
+        return if (item.direct) item.value else readSlot(self, id, type, item.value);
+    }
+
     pub mt<ValueRef> read(NodeId id) {
+        if (objectSelf.handle != 0 && unit.node(id).value == "self") return objectSelf;
+        if (classField(id)) return readObjectField(self, id);
         if (receiverRoot(id)) {
             def slot := selfSlot(id);
             if (unit.node(id).value != "self") module.checkBorrow(handle, permission);
             return readSlot(self, id, declaredType(id), slot.operand, slot.witness.handle != 0);
         }
-        if (unit.node(id).value == "self" && owner.program.table.get(context).kind == SymbolKind.Method)
+        if (unit.node(id).value == "self" && primitive != null)
             return module.parameter(0);
         Binding? item := lookup(id);
         if (item == null) return {0, 0};
+        Deferred? lazy := item.deferred;
+        if (lazy != null) return readDeferred(lazy);
+        checkElement(self, item.borrow);
         return if (item.direct) item.value else readSlot(self, id, declaredType(id), item.value);
     }
 
     pub mt<ValueRef?> localSlot(NodeId id, bool immutableOnly ?: false) {
+        if (classField(id)) {
+            if (immutableOnly) return null;
+            return view(id, fieldSlot(self, id), true);
+        }
         if (receiverRoot(id)) {
             if (immutableOnly) return null;
             def slot := selfSlot(id);
@@ -199,6 +293,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     pub mt<ValueRef> address(NodeId id) = place(id).operand;
 
     pub mt<SlotAddress> place(NodeId id) {
+        if (classField(id)) return {fieldSlot(self, id), {0, 0}};
         if (receiverRoot(id)) return selfSlot(id);
         if (unit.node(id).kind == NodeKind.GroupExpression) return place(unit.child(id, 0));
         if (unit.node(id).kind == NodeKind.IndexExpression) {
@@ -219,18 +314,49 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         return {{0, 0}, {0, 0}};
     }
 
+    pub mt bindDeferred(NodeId id, NodeId source, usize index) {
+        Deferred lazy := {source, index};
+        bindings.append({id, {0, 0}, true, true, {0, 0}, lazy});
+    }
+
+    // Each read evaluates the whole block afresh. Restore the enclosing
+    // return destination and discard this evaluation's local bindings.
+    mt<ValueRef> readDeferred(Deferred lazy) {
+        def types := owner.program.expression(context, lazy.block).results;
+        def exit := resultExit(self, lazy.block, types, module.block("deferred.end"));
+        if (!valid()) return {0, 0};
+        ResultExit? outer := deferredExit;
+        usize start := bindings::size;
+        deferredExit = exit;
+        block(self, lazy.block);
+        deferredExit = outer;
+        while (bindings::size > start) bindings.removeAt(bindings::size - 1);
+        if (!valid()) return {0, 0};
+        if (types::size == 0 && active()) module.jump(exit.end);
+        module.position(exit.end);
+        if (types::size == 0) return {0, 0};
+        return selectResult(self, exit.phi, types::size, lazy.index);
+    }
+
+    pub mt bindReference(NodeId id, NodeId source, ResolvedType type, bool immutable) {
+        def cell, borrow = borrowElement(self, source, type);
+        if (!active()) return;
+        bindings.append({id, cell, immutable, false, borrow, null});
+        checkElement(self, borrow);
+    }
+
     pub mt bind(NodeId id, ResolvedType type, ValueRef value, bool immutable ?: false) {
         if (!valid()) return;
         owner.valueType(context, id, type);
         if (!valid()) return;
         if (immutable && !type.payload().array() && !owner.ownsBuffers(type)) {
-            bindings.append({id, value, true, true});
+            bindings.append({id, value, true, true, {0, 0}, null});
             return;
         }
         bool array := type.payload().dynamicArray();
         ValueRef slot := if (array) ownArray(id, type, false) else allocateLocal(self, id, type, value, false);
         if (array) assignArray(self, id, slot, type, value);
-        bindings.append({id, slot, immutable, false});
+        bindings.append({id, slot, immutable, false, {0, 0}, null});
     }
 
     pub mt<ValueRef> convert(NodeId id, ValueRef value, ResolvedType target) =
@@ -239,6 +365,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     pub mt<ValueRef> convertValue(NodeId id, ValueRef value, ResolvedType source, ResolvedType target) {
         if (!active()) return {0, 0};
         if (source.name == target.name) return value;
+        if (owner.program.isObject(source) && owner.program.isObject(target)) return value;
         if (target.nullable()) return convertNullable(self, id, value, source, target);
         if (source.array() && target.array()) return convertArray(self, id, value, source, target);
         if (source.integer() && target.name == "bool") return module.boolean(value);
@@ -253,38 +380,87 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     }
 
     pub mt finishVoid() {
+        ResultExit? exit := deferredExit;
+        if (exit != null) {
+            cleanup(exit.mark, false, false);
+            if (active()) module.jump(exit.end);
+            return;
+        }
         cleanup(0, false, false);
         if (active()) module.ret();
     }
 
-    pub mt finish(NodeId id) {
-        def signature := owner.program.signature(context);
-        ValueRef value := expression(self, id);
+    pub mt finish(NodeId id, ResolvedType? expected ?: null) {
+        ResultExit? exit := deferredExit;
+        ResolvedType[] types = owner.program.signature(context).results;
+        if (exit != null) types = exit.types;
+        else if (expected != null) types = [expected];
+        else if (primitive != null && types::size == 1) types = [owner.resultType(context, primitive)];
+        ValueRef[] values = lowerValues(self, id, types);
         if (!active()) return;
-        if (signature.results::size == 0) finishVoid();
-        else {
-            def type := signature.results[0];
-            ValueRef result := snapshot(self, id, type, convert(id, value, type), true);
-            cleanup(0, false, false);
-            if (active()) module.ret(result);
+        if (exit != null) {
+            yieldResults(self, id, exit, values);
+            return;
         }
+        if (types::size == 0) {
+            finishVoid();
+            return;
+        }
+        // Detach every returned buffer before releasing the callee's locals.
+        for (def i <- 0..types::size) values[i] = snapshot(self, id, types[i], values[i], true);
+        cleanup(0, false, false);
+        if (active()) module.ret(packResults(self, id, types, values));
     }
 
-    pub mt run() {
+    pub mt run(usize? fallback) {
         def info := owner.program.signature(context);
-        def symbol := owner.program.table.get(context);
+        def symbol := owner.program.table.get(owner.program.symbolFor(context));
         bool method := owner.structMethod(context);
-        usize offset := if (method || symbol.kind == SymbolKind.Method) 1 else 0;
-        if (method) unpackReceiver();
-        for (def i <- 0..info.parameters::size) {
-            def parameter := info.parameters[i];
-            bind(parameter.node, parameter.type, module.parameter(i + offset), parameter.immutable);
-        }
         NodeId declaration := symbol.declaration;
         NodeId? intrinsic := unit.first(declaration, NodeKind.IntrinsicBody);
-        if (intrinsic != null && offset == 1 && unit.node(intrinsic).value == "\"char.code_point\"") {
-            module.ret(module.parameter(0));
+        if (fallback == null && intrinsic != null && owner.program.table.file(symbol.file).standard) {
+            def key := unit.node(intrinsic).value;
+            if (key == "\"system.exit\"" || key == "\"system.exit_message\"") exitIntrinsic(self, key == "\"system.exit_message\"");
+            else textIntrinsic(self, intrinsic, key);
             return;
+        }
+        bool object := owner.objectMethod(context) || symbol.kind == SymbolKind.Destructor
+            || (symbol.kind == SymbolKind.Constructor && fallback == null);
+        usize offset := if (method || primitive != null || object) 1 else 0;
+        if (object) {
+            objectSelf = module.parameter(0);
+            liveSelf = symbol.kind == SymbolKind.Destructor || (symbol.kind == SymbolKind.Constructor
+                && owner.program.classBase(owner.program.receiver(context)) == null);
+        }
+        if (fallback == null && symbol.owner != 0 && owner.program.table.get(symbol.owner).kind == SymbolKind.State) {
+            statePrologue(self, declaration, symbol.owner, false);
+            if (!active()) return;
+        }
+        if (method) unpackReceiver();
+        usize count := fallback ?: info.parameters::size;
+        for (def i <- 0..count) {
+            def parameter := info.parameters[i];
+            bind(parameter.node, parameter.boundType(), module.parameter(i + offset), fallback != null || parameter.immutable);
+        }
+        if (fallback != null) {
+            def parameter := info.parameters[fallback];
+            NodeId? value := unit.first(parameter.node, NodeKind.DefaultArgument);
+            if (value == null) fail(parameter.node, "Expected a default argument");
+            else finish(unit.child(value, 0), parameter.type);
+            return;
+        }
+        if (symbol.kind == SymbolKind.State || symbol.kind == SymbolKind.StateAttachment) {
+            statePrologue(self, declaration, owner.program.symbolFor(context), true);
+            return;
+        }
+        if (symbol.primary) {
+            initializeClass(self, declaration);
+            return;
+        }
+        if (symbol.kind == SymbolKind.Constructor) {
+            NodeId? delegation := unit.first(declaration, NodeKind.Initializer);
+            if (delegation != null) call(self, delegation);
+            if (!active()) return;
         }
         NodeId? body := unit.first(declaration, NodeKind.ExpressionBody);
         if (body != null) {

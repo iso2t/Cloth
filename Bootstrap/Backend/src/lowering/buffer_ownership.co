@@ -8,6 +8,7 @@ using lowering.array_cells: assignCells, dropCells;
 using lowering.array_shape: extentEnd;
 using lowering.array_storage: word;
 using lowering.function: FunctionLowering;
+using lowering.string_value: referenceText;
 using value_types: Scalar, StoragePlace, TypeRef, ValueRef;
 
 typedef<enum> CellCleanup { pub None, pub Dispose, pub Transfer; }
@@ -44,6 +45,10 @@ fn visitFixedCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef 
 // helper walks the owned descriptors in declaration order.
 fn visit(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, ValueRef source,
          StoragePlace place, CellCleanup cleanup) {
+    if (type.payload().name == "string") {
+        if (cleanup != CellCleanup.Transfer) referenceText(f, dest, source.handle != 0, type.nullable());
+        return;
+    }
     if (cleanup == CellCleanup.Transfer && type.payload().dynamicArray()) return;
     def m := f.module;
     def storage := f.owner.storageType(f.context, site, type, place);

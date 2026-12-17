@@ -10,26 +10,27 @@ using semantic.calls: memberType;
 using semantic.checked_program: ExpressionInfo, empty, value;
 using semantic.expressions: expression, scalar;
 using semantic.operators: checkIntegerOperation;
+using semantic.states: StateFacts, commonStates;
 using semantic.symbol_table: SymbolKind;
-using semantic.types: ResolvedType, genericName, plain, resolveType, sameType, typeNamed, valueType;
+using semantic.types: ResolvedType, genericName, plain, sameType, typeNamed, valueType;
 using token.token: TokenSpan;
 
 pub fn checkReturn(Body b, NodeId id) {
     Node n := b.node(id);
     ResolvedType? hint = null;
     if (b.results::size == 1) hint = b.results[0];
-    ExpressionInfo info := expression(b, id, hint);
+    ExpressionInfo info := expression(b, id, hint, b.results);
     if (b.failed() || !info.fallsThrough || b.stopped) {
         b.stopped = false;
         return;
     }
     if (b.results::size == 0 && info.results::size != 0) {
-        b.table.fail(DiagnosticCode.ValueInVoid, "This callable declares no results", n.span, "", b.declaration().span);
+        b.table.fail(DiagnosticCode.ValueInVoid, "This callable declares no results", n.span, "", b.returnSite());
         return;
     }
     if (b.results::size != info.results::size) {
         b.table.fail(DiagnosticCode.ResultArity, #"Expected {b.results::size} result(s), found {info.results::size}",
-                     n.span, "", b.declaration().span);
+                     n.span, "", b.returnSite());
         return;
     }
     for (def i <- 0..b.results::size) {
@@ -37,14 +38,53 @@ pub fn checkReturn(Body b, NodeId id) {
         if (b.results::size > 1 && !b.accepts(expected, info.results[i])) {
             TokenSpan where := if (n.kind == NodeKind.ResultList) b.part(id, i).span else n.span;
             b.table.fail(DiagnosticCode.ReturnType, #"Expected {expected.name} for result {i + 1}, found {info.results[i].name}",
-                         where, "", b.declaration().span);
+                         where, "", b.returnSite());
         } else b.require(expected, info.results[i], n.span, true);
+    }
+}
+
+// Check the block once, in its defining scope. Reading any named result
+// applies the whole block's writes, including reads of other deferred names.
+fn bindDeferred(Body b, NodeId id, usize count, NodeId blockId, ResolvedType[] declared) {
+    if (declared::size == 0) {
+        b.table.fail(DiagnosticCode.BlockReturnTypeRequired, "A deferred binding requires a result type", b.node(blockId).span);
+        return;
+    }
+    def saved := b.results;
+    def locals := b.locals;
+    def presence := b.narrowed;
+    def jumps := b.jumps;
+    def loops := b.loops;
+    TokenSpan? outer := b.deferredBinding;
+    def writes := b.writes;
+    b.deferredBinding = b.unit.nameSpan(b.child(id, 0));
+    b.writes = [];
+    b.results = if (declared[0].name == "void") [] else declared;
+    b.loops = 0;
+    if (statement(b, blockId).fallsThrough && b.results::size != 0)
+        b.table.fail(DiagnosticCode.MissingReturn, "Not every path returns a value", b.node(blockId).span, "", b.deferredBinding);
+    if (!b.failed()) b.program.record(b.body, blockId, {b.results, 0, false, true});
+    def effects := b.writes;
+    b.deferredBinding = outer;
+    b.writes = writes;
+    b.results = saved;
+    b.loops = loops;
+    b.jumps = jumps;
+    b.locals = locals;
+    b.narrowed = presence;
+    for (def i <- 0..count) {
+        if (b.failed()) return;
+        NodeId target := b.child(id, i);
+        if (b.node(target).kind == NodeKind.Discard) continue;
+        usize slot := if (declared::size == 1) 0 else i;
+        b.bind(target, declared[slot], true, false, effects);
     }
 }
 
 fn bind(Body b, NodeId id) {
     Node n := b.node(id);
     usize count = 0;
+    NodeId? voidType = null;
     ResolvedType[] declared = [];
     for (def i <- 0..n.childCount - 1) {
         NodeId child := b.child(id, i);
@@ -58,45 +98,51 @@ fn bind(Body b, NodeId id) {
         count++;
         NodeId? annotation := b.unit.first(child, NodeKind.TypeReference);
         if (annotation != null) {
-            ResolvedType t := resolveType(b.table, b.context, annotation);
-            if (t.name == "void") b.table.fail(DiagnosticCode.VoidType, "A binding requires a value type", b.node(annotation).span);
+            ResolvedType t := b.resolve(annotation);
+            if (t.name == "void" && voidType == null) voidType = annotation;
             declared.append(valueType(t));
         }
     }
     if (b.failed()) return;
     NodeId initializer := b.child(id, n.childCount - 1);
     Node source := b.node(initializer);
+    if (voidType != null && (source.kind != NodeKind.DeferredBlock || declared::size != 1)) {
+        b.table.fail(DiagnosticCode.VoidType, "A binding requires a value type", b.node(voidType).span);
+        return;
+    }
+    if (declared::size > 1 && declared::size != count) {
+        b.table.fail(DiagnosticCode.ReceptionAnnotations, "Specify one type per result or one shared type for a scalar", source.span);
+        return;
+    }
+    if (source.kind == NodeKind.DeferredBlock) {
+        bindDeferred(b, id, count, initializer, declared);
+        return;
+    }
     ResolvedType? hint = null;
     if (declared::size == 1) hint = declared[0];
-    ExpressionInfo info = empty();
-    if (source.kind == NodeKind.DeferredBlock) {
-        if (declared::size == 0) {
-            b.table.fail(DiagnosticCode.BlockReturnTypeRequired, "A deferred block requires an explicit return type", source.span);
-            return;
+    ExpressionInfo info := expression(b, initializer, hint, declared);
+    if (b.failed()) return;
+    if (!info.fallsThrough) {
+        // Unreachable statements still resolve the names introduced here.
+        for (def i <- 0..count) {
+            NodeId target := b.child(id, i);
+            if (b.node(target).kind == NodeKind.Discard) continue;
+            usize index := if (declared::size == 1) 0 else i;
+            ResolvedType type := if (declared::size == 0) plain("never") else declared[index];
+            b.bind(target, type, n.value == ":=");
         }
-        ResolvedType[] saved := b.results;
-        usize loops := b.loops;
-        b.results = declared;
-        b.loops = 0;
-        if (statement(b, initializer).fallsThrough)
-            b.table.fail(DiagnosticCode.MissingReturn, "Not every path returns a value", source.span);
-        b.results = saved;
-        b.loops = loops;
-        info = {declared, 0, false, true};
-    } else info = expression(b, initializer, hint);
-    if (b.failed() || !info.fallsThrough) {
-        if (!info.fallsThrough) b.stopped = true;
+        b.stopped = true;
         return;
     }
     usize received := info.results::size;
     if (info.receiver) b.table.fail(DiagnosticCode.TypeReceiverValue, "Expected a value expression", source.span);
     if (received == 0 || (count == 1 && received > 1)) {
         DiagnosticCode code := if (received == 0) DiagnosticCode.VoidValue else DiagnosticCode.MultipleResultsInScalar;
-        b.table.fail(code, "Expected one value", source.span);
+        b.table.fail(code, if (count == 1) "Expected one value" else "Assignment requires a value", source.span);
         return;
     }
     if (received > 1 && count != received) {
-        b.table.fail(DiagnosticCode.ReceptionArity, #"Expected {count} result(s), found {received}", source.span);
+        b.table.fail(DiagnosticCode.ReceptionArity, "Target count does not match result count", source.span);
         return;
     }
     if (declared::size > 0 && declared::size != received) {
@@ -106,8 +152,11 @@ fn bind(Body b, NodeId id) {
     }
     for (def i <- 0..count) {
         NodeId target := b.child(id, i);
-        if (b.node(target).kind == NodeKind.Discard) continue;
         usize index := if (received == 1) 0 else i;
+        if (b.node(target).kind == NodeKind.Discard) {
+            if (declared::size > 0) b.require(declared[index], info.results[index], source.span);
+            continue;
+        }
         ResolvedType t = info.results[index];
         usize? length = null;
         if (t.array()) length = b.arrayLength(initializer, t);
@@ -115,9 +164,12 @@ fn bind(Body b, NodeId id) {
             b.require(declared[index], t, source.span);
             t = declared[index];
         } else if (t.name == "null" || t.nullable()) b.table.fail(DiagnosticCode.ExplicitNullableType,
-            "A nullable value requires an explicit destination type", source.span);
+            "A nullable value requires an explicit destination type",
+            if (source.kind == NodeKind.ResultList) b.part(initializer, index).span else source.span);
         b.bind(target, t, n.value == ":=");
         if (b.failed()) return;
+        if (received == 1 && n.value == ":=" && t.name == "string")
+            b.program.recordText(b.body, target, initializer);
         if (t.nullable()) b.assigned(target, t, info.results[index]);
         if (received == 1 && (t.symbol != 0 || t.array())) b.assignLocal(b.locals::size, initializer, length);
     }
@@ -130,8 +182,10 @@ fn<ResolvedType> writable(Body b, NodeId id) {
         usize slot := b.local(n.value);
         if (slot != 0) {
             Local binding := b.locals[slot - 1];
-            b.program.recordLocal(b.context, id, binding.declaration, binding.type);
-            if (binding.immutable) {
+            b.program.recordLocal(b.body, id, binding.declaration, binding.type);
+            if (binding.deferred != null)
+                b.table.fail(DiagnosticCode.BlockAssignment, #"Cannot assign to deferred binding '{n.value}'", n.span, "", binding.span);
+            else if (binding.immutable) {
                 string what := if (binding.parameter) "final parameter" else "immutable binding";
                 b.table.fail(DiagnosticCode.ImmutableBinding, #"Cannot reassign {what} '{n.value}'",
                     binding.span, what + " declared here", n.span, "reassigned here");
@@ -147,6 +201,8 @@ fn<ResolvedType> writable(Body b, NodeId id) {
     if (target.target != 0 && b.table.get(target.target).kind == SymbolKind.Constant)
         b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot assign to a constant", n.span, "", b.table.get(target.target).span);
     if (target.target != 0 && b.table.get(target.target).kind == SymbolKind.Field) {
+        if (b.initializing != 0) b.table.fail(DiagnosticCode.PartialClassInstance,
+            "Instance fields are read-only during field initialization", n.span);
         def field := b.table.get(target.target);
         def unit := b.table.unit(target.target);
         NodeKind owner := b.table.syntax(field.owner).kind;
@@ -176,19 +232,28 @@ fn assign(Body b, NodeId id) {
     if (b.failed() || b.stopped) return;
     NodeId rhs := b.child(id, n.childCount - 1);
     ResolvedType? hint = null;
-    if (targets::size == 1 && targets[0].name != "") hint = targets[0];
+    for (def target <- targets) {
+        if (target.name != "") { hint = target; break; }
+    }
     if (n.value == "<<=" || n.value == ">>=") hint = null;
-    ExpressionInfo result := expression(b, rhs, hint);
+    ExpressionInfo result := expression(b, rhs, hint, targets);
     if (b.failed()) return;
     if (!result.fallsThrough) {
         b.stopped = true;
         return;
     }
-    if (result.results::size != targets::size && result.results::size != 1) {
-        b.table.fail(DiagnosticCode.ReceptionArity, #"Expected {targets::size} result(s), found {result.results::size}", n.span);
+    bool receiving := targets::size > 1 || b.part(id, 0).kind == NodeKind.Discard;
+    if (result.results::size == 0) {
+        b.table.fail(DiagnosticCode.VoidValue, if (receiving) "Assignment requires a value" else "Expected one value", b.node(rhs).span);
         return;
     }
-    TokenSpan op := b.part(id, 0).span;
+    if (result.results::size != targets::size && result.results::size != 1) {
+        if (receiving) b.table.fail(DiagnosticCode.ReceptionArity, "Target count does not match result count", b.node(rhs).span);
+        else b.table.fail(DiagnosticCode.MultipleResultsInScalar, "Expected one value", b.node(rhs).span);
+        return;
+    }
+    TokenSpan op := if (receiving) b.node(rhs).span else if (n.value == "=") b.part(id, 0).span
+                    else b.unit.token(b.part(id, targets::size - 1).pastToken).span;
     for (def i <- 0..targets::size) {
         usize source := if (result.results::size == 1) 0 else i;
         if (targets[i].name == "") continue;
@@ -228,14 +293,21 @@ fn condition(Body b, NodeId id) {
     if (t.name != "bool" && t.name != "never") b.table.fail(DiagnosticCode.NonBooleanCondition, "A condition must have type bool", b.node(id).span);
 }
 
-fn<ExpressionInfo> branch(Body b, NodeId id, bool required, ResolvedType? hint) {
+fn<ExpressionInfo> branch(Body b, NodeId id, bool required, ResolvedType? hint, final ResolvedType[] expected) {
     NodeKind kind := b.node(id).kind;
     // The conditional owns the arm's scope and merges presence facts
     // from each reachable exit, with or without braces.
-    if (kind == NodeKind.Block) return block(b, id, required, hint, true);
+    if (kind == NodeKind.Block) return block(b, id, required, hint, true, expected);
     if (!required || kind == NodeKind.ReturnStatement || kind == NodeKind.Assignment || kind == NodeKind.BindingDeclaration)
         return statement(b, id);
-    return expression(b, id, hint);
+    return expression(b, id, hint, expected);
+}
+
+fn<TokenSpan> branchTail(Body b, NodeId arm) {
+    def node := b.node(arm);
+    if (node.kind != NodeKind.Block || node.childCount == 0) return node.span;
+    def tail := b.child(arm, node.childCount - 1);
+    return if (b.node(tail).kind == NodeKind.ExpressionStatement) b.part(tail, 0).span else b.node(tail).span;
 }
 
 // A field initialized on the missing edge is present on both exits.
@@ -252,7 +324,8 @@ fn<string[]> commonPresence(string[]? prior, final string[] facts) {
     return result;
 }
 
-pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedType? hint) {
+pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedType? hint,
+                                   final ResolvedType[] expected ?: []) {
     Node n := b.node(id);
     bool otherwise := n.childCount % 2 != 0;
     if (required && !otherwise) {
@@ -263,8 +336,10 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
     string[]? common = null;
     Local[] incoming := b.locals;
     Local[]? selected = null;
+    StateFacts[]? states = null;
     usize[] deleted = [];
     usize[] changedLengths = [];
+    usize[] escaped = [];
     bool falls = false;
     bool reachable = true;
     ExpressionInfo result = empty(false);
@@ -284,18 +359,20 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         string[] before := b.narrowed;
         if (test) b.narrow(conditionId, true);
         def savedJumps := b.jumps;
-        ExpressionInfo current := branch(b, arm, required, hint);
+        ExpressionInfo current := branch(b, arm, required, hint, expected);
         if (!possible) b.jumps = savedJumps;
         if (possible && current.fallsThrough) common = commonPresence(common, b.narrowed);
         b.narrowed = before;
         b.leave(saved);
         if (possible && current.fallsThrough) {
+            if (b.tracksStates) states = commonStates(states, b.locals);
             for (def j <- 0..incoming::size) {
                 if (b.locals[j].deleted && !incoming[j].deleted) deleted.append(j);
+                if (incoming[j].live && !b.locals[j].live) escaped.append(j);
                 if (b.locals[j].length != incoming[j].length) changedLengths.append(j);
             }
         }
-        if (possible && test && b.node(conditionId).kind == NodeKind.BooleanLiteral && i == 1)
+        if (possible && current.fallsThrough && test && b.node(conditionId).kind == NodeKind.BooleanLiteral && i == 1)
             selected = b.locals;
         b.locals = incoming;
         if (test) b.narrow(conditionId, false);
@@ -304,7 +381,8 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
             if (current.results::size == 0) b.table.fail(DiagnosticCode.MissingBranchValue, "A conditional branch requires a value", b.node(arm).span);
             if (!result.fallsThrough) result = current;
             else if (result.results::size != current.results::size)
-                b.table.fail(DiagnosticCode.ResultArity, "Conditional branches have different result counts", b.node(arm).span);
+                b.table.fail(DiagnosticCode.BranchResultArity,
+                             #"Conditional branches produce {result.results::size} and {current.results::size} results", branchTail(b, arm));
             else {
                 for (def j <- 0..result.results::size) {
                     ResolvedType left := result.results[j];
@@ -314,22 +392,33 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
                         if (right.name == "float<64>" || left.name == "float<16>") result.results[j] = right;
                         continue;
                     }
-                    if (hint != null && b.accepts(hint, left) && b.accepts(hint, right)) result.results[j] = hint;
+                    ResolvedType? target = hint;
+                    if (j < expected::size && expected[j].name != "") target = expected[j];
+                    if (target != null && b.accepts(target, left) && b.accepts(target, right)) result.results[j] = target;
                     else if (left.name == "null" && right.name != "null") result.results[j] = {right.payload().name + "?", right.symbol};
                     else if (right.name == "null") result.results[j] = {left.payload().name + "?", left.symbol};
                     else if (b.accepts(right, left) && right.name != "bool") result.results[j] = right;
                     else if (!b.accepts(left, right)) b.table.fail(DiagnosticCode.BranchTypeMismatch,
-                        #"Conditional result {j + 1} has types {left.name} and {right.name}", b.node(arm).span);
+                        #"Conditional result {j + 1} has types {left.name} and {right.name}", branchTail(b, arm));
                 }
             }
         }
         i++;
     }
-    if (!otherwise && reachable) common = commonPresence(common, b.narrowed);
+    if (!otherwise && reachable) {
+        common = commonPresence(common, b.narrowed);
+        if (b.tracksStates) states = commonStates(states, b.locals);
+    }
     if (common != null) b.narrowed = common;
     else b.restore(entry);
     if (selected != null) b.locals = selected;
-    else for (def slot <- changedLengths) b.locals[slot].length = null;
+    else {
+        for (def slot <- changedLengths) b.locals[slot].length = null;
+        if (states != null) {
+            for (def j <- 0..incoming::size) b.locals[j].states = states[j];
+        }
+    }
+    for (def slot <- escaped) b.locals[slot].live = false;
     for (def slot <- deleted) b.locals[slot].deleted = true;
     if (!required) return empty(falls || (!otherwise && reachable));
     result.fallsThrough = falls;
@@ -338,7 +427,8 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
 
 fn<ExpressionInfo> loop(Body b, NodeId id) {
     Node n := b.node(id);
-    // A mutable buffer can change on a back edge or skip the body entirely.
+    // A back edge may see a resized buffer or an object deleted through an alias.
+    b.unknownEffect();
     b.forgetArrayLengths();
     Scope saved := b.enter();
     usize before := b.narrowed::size;
@@ -353,7 +443,7 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
         ResolvedType? expected = null;
         ResolvedType? hint = null;
         if (type != null) {
-            ResolvedType annotation := resolveType(b.table, b.context, type);
+            ResolvedType annotation := b.resolve(type);
             expected = annotation;
             if (b.part(id, 1).kind == NodeKind.ArrayLiteral) hint = {annotation.name + "[]", annotation.symbol};
             else hint = typeNamed(b.table, b.context, "Range<" + annotation.name + ">");
@@ -400,11 +490,12 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
     }
     b.jumps = savedJumps;
     b.leave(saved);
+    b.unknownEffect();
     b.forgetArrayLengths();
     b.restore(before);
     bool falls := !b.stopped && !forever && !sourceExited;
     b.stopped = false;
-    if (!b.failed()) b.program.recordLoop(b.context, id, falls, reachesContinuation);
+    if (!b.failed()) b.program.recordLoop(b.body, id, falls, reachesContinuation);
     return empty(falls);
 }
 
@@ -412,12 +503,14 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
     if (b.failed()) return empty();
     Node n := b.node(id);
     NodeKind k := n.kind;
+    if (k == NodeKind.ReturnStatement && (b.initializing != 0 || b.beforeInitialization))
+        b.table.fail(DiagnosticCode.PartialClassInstance, "'return' cannot leave class initialization", n.span);
     if (k == NodeKind.BindingDeclaration) bind(b, id);
     else if (k == NodeKind.Assignment || k == NodeKind.Update) assign(b, id);
     else if (k == NodeKind.WhileStatement || k == NodeKind.DoWhileStatement || k == NodeKind.ForStatement) return loop(b, id);
     else if (k == NodeKind.IfStatement) {
         ExpressionInfo flow := conditional(b, id, false, null);
-        if (!b.failed()) b.program.record(b.context, id, flow);
+        if (!b.failed()) b.program.record(b.body, id, flow);
         return flow;
     }
     else if (k == NodeKind.BreakStatement || k == NodeKind.ContinueStatement) {
@@ -430,7 +523,7 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
         return empty(false);
     } else if (k == NodeKind.ReturnStatement) {
         if (n.childCount != 0) checkReturn(b, b.child(id, 0));
-        else if (b.results::size > 0) b.table.fail(DiagnosticCode.ReturnValueRequired, "A return value is required", n.span);
+        else if (b.results::size > 0) b.table.fail(DiagnosticCode.ReturnValueRequired, "A return value is required", n.span, "", b.deferredBinding);
         return empty(false);
     } else if (k == NodeKind.Block || k == NodeKind.DeferredBlock) return block(b, id, false, null);
     else if (k == NodeKind.ExpressionStatement) {
@@ -445,7 +538,8 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
     return empty();
 }
 
-pub fn<ExpressionInfo> block(Body b, NodeId id, bool required, ResolvedType? hint, bool outer ?: false) {
+pub fn<ExpressionInfo> block(Body b, NodeId id, bool required, ResolvedType? hint, bool outer ?: false,
+                             final ResolvedType[] expected ?: []) {
     Scope saved = {0, 0};
     if (!outer) saved = b.enter();
     usize before := b.narrowed::size;
@@ -457,10 +551,10 @@ pub fn<ExpressionInfo> block(Body b, NodeId id, bool required, ResolvedType? hin
         def savedJumps := b.jumps;
         NodeId child := b.child(id, i);
         if (required && i + 1 == count && b.node(child).kind == NodeKind.ExpressionStatement)
-            tail = expression(b, b.child(child, 0), hint);
+            tail = expression(b, b.child(child, 0), hint, expected);
         else if (required && i + 1 == count && b.node(child).kind == NodeKind.IfStatement) {
-            tail = conditional(b, child, true, hint);
-            if (!b.failed()) b.program.record(b.context, child, tail);
+            tail = conditional(b, child, true, hint, expected);
+            if (!b.failed()) b.program.record(b.body, child, tail);
         } else tail = statement(b, child);
         if (!falls) b.jumps = savedJumps;
         if (!tail.fallsThrough) falls = false;

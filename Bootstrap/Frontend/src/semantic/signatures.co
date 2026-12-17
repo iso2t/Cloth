@@ -72,7 +72,15 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
         } else if (n.kind == NodeKind.ParentType || n.kind == NodeKind.StateOwner) {
             NodeId? part := u.first(child, NodeKind.TypeReference);
             ResolvedType parent := resolveType(table, id, if (part == null) child else part);
-            if (parent.symbol != 0) info.parents.append(parent.symbol);
+            if (s.kind == SymbolKind.State) {
+                if (parent.symbol == 0 || parent.nullable() || parent.array())
+                    table.fail(DiagnosticCode.InvalidStateAttachment, "Expected a named parent type", s.span);
+                else if (table.syntax(parent.symbol).kind != NodeKind.ClassDeclaration
+                         && table.syntax(parent.symbol).kind != NodeKind.InterfaceDeclaration)
+                    table.fail(DiagnosticCode.InvalidStateAttachment, "A state needs a class or interface host",
+                               s.span, "", table.get(parent.symbol).span);
+            }
+            if (parent.symbol != 0) info.parents.append(parent);
         }
         if (table.failed) return info;
     }
@@ -156,9 +164,16 @@ pub fn resolveSignatures(CheckedProgram program) {
     id = 1;
     while (id <= table.size() && !table.failed) {
         Symbol s := table.get(id);
-        if (callable(s.kind)) overloads(program, id);
+        if (callable(s.kind) && s.kind != SymbolKind.StateMethodContract) overloads(program, id);
         if (s.kind == SymbolKind.Type && program.signature(id).parents::size > 0) checkParents(program, id);
         if (s.kind == SymbolKind.Type && table.syntax(id).kind == NodeKind.StructDeclaration) checkStorage(program, id, []);
+        id++;
+    }
+    // State contracts inherit from a class whose parents must be validated first.
+    id = 1;
+    while (id <= table.size() && !table.failed) {
+        if (table.get(id).kind == SymbolKind.Type && table.syntax(id).kind == NodeKind.ClassDeclaration)
+            program.stateContracts(id);
         id++;
     }
 }

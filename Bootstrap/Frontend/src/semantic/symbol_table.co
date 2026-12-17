@@ -48,11 +48,19 @@ pub final typedef<class> SymbolTable {
     pub mt<usize> size() = symbols::size;
     pub mt<usize> fileCount() = files::size;
     pub mt<SourceScope> file(usize index) = files[index];
-    pub mt<Symbol> get(usize id) = symbols[id - 1];
+    // Compute offsets before indexing. A computed subscript snapshots
+    // the growable array because evaluating it could rebind the field.
+    pub mt<Symbol> get(usize id) {
+        usize index := id - 1;
+        return symbols[index];
+    }
     pub mt<SourceUnit> unit(usize id) = files[get(id).file].unit;
     pub mt<Node> syntax(usize id) = unit(id).node(get(id).declaration);
     pub mt<usize> head(usize scope) = heads[scope - 1];
-    pub mt<Entry> entry(usize index) = entries[index - 1];
+    pub mt<Entry> entry(usize index) {
+        usize offset := index - 1;
+        return entries[offset];
+    }
 
     pub mt fail(DiagnosticCode code, string message, TokenSpan where, string primary ?: "",
                 TokenSpan? related ?: null, string secondary ?: "declared here", string help ?: "") {

@@ -2,26 +2,76 @@
 
 // See Documentation/compiler/internals/Backend.rst
 
-using Frontend: LocalReference, NodeId, NodeKind;
+using Frontend: LocalReference, NodeId, NodeKind, ResolvedType;
 using lowering.aggregate_storage: writeSlot;
 using lowering.array_place: destination, refresh;
 using lowering.array_iteration: arrayLoop;
 using lowering.array_shape: SlotAddress, updateGrowableWitness;
-using lowering.array_storage: assignArray;
+using lowering.array_storage: assignArray, snapshot;
+using lowering.string_value: joinText;
 using lowering.control_flow: conditional, loop, loopJump;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using lowering.ranges: rangeLoop;
 using lowering.rectangular: RowWrite, writeRow;
+using lowering.results: resultSource, selectResult;
 using lowering.scalars: operation, unitValue;
 using value_types: ValueRef;
+
+fn store(FunctionLowering f, NodeId target, ResolvedType type, SlotAddress place, ValueRef value) {
+    f.checkReceiverAccess(target);
+    if (type.payload().dynamicArray()) {
+        assignArray(f, target, place.operand, type, value);
+        updateGrowableWitness(f, type, place);
+    } else writeSlot(f, target, type, place.operand, value, place.witness);
+}
+
+// Capture every source before the first write. A broadcast uses the
+// same snapshot for each target, even when a target aliases its source.
+fn receive(FunctionLowering f, NodeId id, bool bind) {
+    def n := f.unit.node(id);
+    usize count := n.childCount - 1;
+    NodeId source := f.unit.child(id, count);
+    def types := f.owner.program.expression(f.context, source).results;
+    bool deferred := bind && f.unit.node(source).kind == NodeKind.DeferredBlock;
+    ValueRef[] values = [];
+    if (!deferred) {
+        def producer := expression(f, source);
+        if (!f.active()) return;
+        for (def i <- 0..types::size) {
+            def part := selectResult(f, producer, types::size, i);
+            values.append(snapshot(f, source, types[i], part));
+        }
+    }
+    for (def i <- 0..count) {
+        NodeId target := f.unit.child(id, i);
+        if (f.unit.node(target).kind == NodeKind.Discard) continue;
+        usize index := if (types::size == 1) 0 else i;
+        if (deferred) {
+            f.bindDeferred(target, source, index);
+            continue;
+        }
+        LocalReference? local := f.owner.program.local(f.context, target);
+        def type := if (local != null) local.type else f.declaredType(target);
+        def value := f.convertValue(resultSource(f, source, index), values[index], types[index], type);
+        if (!f.active()) return;
+        if (bind) f.bind(target, type, value, n.value == ":=");
+        else store(f, target, type, f.place(target), value);
+    }
+}
 
 fn assign(FunctionLowering f, NodeId id) {
     def n := f.unit.node(id);
     bool bind := n.kind == NodeKind.BindingDeclaration;
     bool update := n.kind == NodeKind.Update;
-    if ((!update && n.childCount != 2) || (update && n.childCount != 1)) {
-        f.fail(id, "Expected a single local binding or assignment");
+    if (!update && (n.childCount > 2 || (bind && f.unit.childNode(id, 1).kind == NodeKind.DeferredBlock))) {
+        for (def i <- 0..n.childCount - 1) {
+            if (f.unit.childNode(id, i).kind == NodeKind.BindingOption) {
+                f.fail(id, "Binding options are unsupported in bootstrap lowering");
+                return;
+            }
+        }
+        receive(f, id, bind);
         return;
     }
     NodeId target := f.unit.child(id, 0);
@@ -31,9 +81,15 @@ fn assign(FunctionLowering f, NodeId id) {
     }
     if (bind) {
         NodeId source := f.unit.child(id, 1);
-        def value := expression(f, source);
-        if (!f.active()) return;
         LocalReference? local := f.owner.program.local(f.context, target);
+        NodeId? annotation := f.unit.first(target, NodeKind.TypeReference);
+        if (local != null && annotation != null && f.unit.node(annotation).value.endsWith("&")) {
+            f.bindReference(target, source, local.type, n.value == ":=");
+            return;
+        }
+        def value := expression(f, source);
+        // An initializer that always transfers control never binds a local.
+        if (!f.active()) return;
         if (local == null) f.fail(target, "Expected a local binding");
         else f.bind(target, local.type, f.convert(source, value, local.type), n.value == ":=");
         return;
@@ -54,23 +110,27 @@ fn assign(FunctionLowering f, NodeId id) {
     if (!f.active()) return;
     if (update) {
         def op := if (n.value == "++") "+" else "-";
-        f.checkReceiverAccess(target);
-        def old := f.module.load(slot);
+        if (!f.classField(target)) f.checkReceiverAccess(target);
+        def old := f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
         value = operation(f, id, op, type, if (payload) f.module.extract(old, 1) else old, unitValue(f, id, type), type);
     } else {
         // A compound assignment observes the old value before evaluating its right operand.
         if (n.value != "=") {
-            if (f.receiverRoot(target)) value = f.read(target);
+            if (f.receiverRoot(target) || (f.classField(target) && kind == NodeKind.NameExpression)) value = f.read(target);
             else {
-                f.checkReceiverAccess(target);
-                value = f.module.load(slot);
+                // Resolving a class field just validated its handle. The
+                // store checks it again after the right operand runs.
+                if (!f.classField(target)) f.checkReceiverAccess(target);
+                value = f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
             }
             if (payload) value = f.module.extract(value, 1);
+            if (type.name == "string") value = snapshot(f, target, type, value);
         }
         NodeId source := f.unit.child(id, 1);
         ValueRef right = expression(f, source);
         if (n.value != "<<=" && n.value != ">>=") right = f.convert(source, right, type);
         if (n.value == "=") value = right;
+        else if (type.name == "string" && n.value == "+=") value = joinText(f, id, [value, right]);
         else value = operation(f, id, n.value.removeSuffix("="), type, value, right, f.typeOf(source));
     }
     if (!f.active()) return;
@@ -82,12 +142,7 @@ fn assign(FunctionLowering f, NodeId id) {
         return;
     }
     SlotAddress place := if (!update || projected) refresh(f, dest) else dest.place;
-    slot = place.operand;
-    f.checkReceiverAccess(target);
-    if (type.payload().dynamicArray()) {
-        assignArray(f, target, slot, type, value);
-        updateGrowableWitness(f, type, place);
-    } else writeSlot(f, target, stored, slot, value, place.witness);
+    store(f, target, stored, place, value);
 }
 
 // Return whether the current insertion point still needs a terminator.

@@ -74,12 +74,25 @@ declaration signatures, expression results and the selected overload
 and parameter mapping for each resolved call. It also records whether
 a loop can exit and whether its body can reach the next iteration.
 
-This is an initial semantic pass. Generic specialization, custom operators,
-state dispatch, constant evaluation and lifetime checks still differ from
-the native compiler. Identifier lookup recognizes canonically equivalent
-Unicode spellings, but module paths must match the spelling on disk.
-The bootstrap can reject valid programs and miss errors such as expanding
-recursive generic calls. Use the native compiler for a complete build.
+For a generic function or a method on a generic struct or class, the checker
+records the declaration, concrete receiver and type arguments. Each
+distinct combination gets its own signature and expression facts.
+Recursive calls reuse the existing signature. The
+`generic instance checks <Frontend/src/semantic/instances.co>`_ also
+follow calls between templates to catch expanding recursion such as
+``grow<T>()`` calling ``grow<T[]>()``, even if nobody calls ``grow``.
+
+The `state checker <Frontend/src/semantic/state_tables.co>`_ matches
+implementations to their host's contracts. It checks the initial payload
+and each transition against the declared type. When the active states
+are known, an unavailable or ambiguous call produces ``C3130``. Otherwise
+the runtime checks the call after evaluating its arguments and defaults.
+
+This is an initial semantic pass. Generic bounds, custom operators,
+constant evaluation and lifetime checks still differ
+from the native compiler. Identifier lookup recognizes canonically
+equivalent Unicode spellings, but module paths must match the spelling
+on disk.
 
 Emit a program
 --------------
@@ -108,17 +121,52 @@ toolchain when it differs. On x86, ``--target-bits 32`` or
 
 The `program lowering pass <Backend/src/program_lowering.co>`_ starts
 with the checked entry point. It declares each reachable function once
-and queues its body. Calls use the overload and parameter order selected
-by the checker. The `function pass <Backend/src/lowering/function.co>`_
+and queues its body. Primitive methods get a separate body for each
+receiver type. The `call lowering pass <Backend/src/lowering/calls.co>`_
+evaluates written arguments in source order, then passes them in
+parameter order to the selected specialization. Omitted arguments use
+helpers that receive the earlier parameters. Variadic arguments are
+collected into an array. The `function pass <Backend/src/lowering/function.co>`_
 tracks bindings by declaration, so an inner binding can shadow an outer
 one. Immutable scalars and ranges use their LLVM values directly.
 Mutable bindings and array storage use slots in the function's entry block.
+
+Functions, methods and conditional expressions can produce
+`multiple results <../Documentation/language/expressions/Calls.rst#return-values-and-bindings>`_.
+For a function declared with ``fn<int,bool>``, use ``int n, bool ok = read();``
+to receive both values or ``def n, _ = read();`` to keep only the first.
+A shared type as in ``int x, y = next();`` expects one value and copies it
+to both bindings. A `deferred binding
+<../Documentation/language/statements/Bindings.rst#deferred-bindings>`_
+such as ``int x, int y = { return readPair(); };`` runs the block on
+every read of either name.
+
+The `result lowering pass <Backend/src/lowering/results.co>`_ packs
+multiple results into one LLVM struct. It captures each value from left
+to right before the first store, so ``a, b = b, a;`` swaps two values.
+Each returned string or array has its own cleanup, including values
+discarded with ``_``.
 
 The `scalar pass <Backend/src/lowering/scalars.co>`_ handles integers,
 floating-point numbers, booleans and characters. It supports arithmetic,
 remainder, powers, comparisons, bitwise operations, shifts, numeric casts,
 compound assignments and postfix updates. Integer types expose ``::min``
 and ``::max``. Booleans and characters support ``.toInt()``.
+
+The `string pass <Backend/src/lowering/string_value.co>`_ stores a UTF-8
+data pointer, a byte length and an optional owner. Literals live in
+read-only globals. Copies of runtime strings retain their owner, so a
+substring can outlive the original binding. This also works for nullable
+strings, struct fields and array elements. The ``::size`` provider counts
+Unicode scalars. For example, ``"é\0😀"::size`` is 3.
+
+Use ``+`` or ``+=`` to concatenate strings and ``==`` or ``!=`` to compare
+their contents. `Interpolation <Backend/src/lowering/text_format.co>`_
+uses the receiver's ``::str`` operator and formats array elements
+recursively. The bootstrap compiles the standard library's
+`string and character methods <../Stdlib/StandardLibrary/src/std/primitive.co>`_
+and lowers their `intrinsics <Backend/src/lowering/text_intrinsics.co>`_
+to runtime calls. For example, ``"é😀".charAt(1)`` returns ``'😀'``.
 
 The `control-flow pass <Backend/src/lowering/control_flow.co>`_ handles
 short-circuit ``&&`` and ``||``, conditional values, ``else if`` chains,
@@ -147,6 +195,33 @@ array, the runtime checks that its buffer is still valid after evaluating
 the arguments. The `default equality operator <Backend/src/lowering/struct_equality.co>`_
 compares fields in order and stops at the first mismatch. A declared
 operator takes precedence.
+
+The `class lowering pass <Backend/src/class_objects.co>`_ represents
+each instance by a 64-bit runtime handle on both target widths.
+``Box<int>::new(42)`` evaluates the arguments and any defaults before
+allocating the instance. The
+`constructor <Backend/src/lowering/object_value.co>`_ initializes the
+base class first, then the fields in declaration order. A secondary
+constructor delegates to the primary constructor on the same handle.
+
+Virtual and interface calls look up a method on the actual instance.
+The declared receiver type selects the overload and its defaults.
+``box::delete`` runs destructors from the derived class back to the base
+and releases managed fields. Copies of the handle still refer to the
+deleted instance. See `object ownership and deletion <../Documentation/language/objects/Ownership.rst>`_.
+
+An instance can have several `named states <../Documentation/language/objects/States.rst>`_.
+The nearest ``default`` in the class hierarchy is visible to field
+initializers. After the fields are ready, the constructor evaluates the
+default payload and runs the state's ``init`` block.
+
+In the `player example <../Tests/Compiler/Driver/Inputs/active-states.co>`_,
+``p -> Playing(41)`` and ``p -> Muted(null)`` activate two implementations
+of ``status``. Use ``p::Playing::status()`` to choose one. After
+``p <- Muted``, ``p::status()`` selects the only remaining implementation.
+The `state lowering pass <Backend/src/lowering/state_value.co>`_ saves
+the payload on entry to a method. A method can leave or replace its own
+state and still read the original payload through ``state``.
 
 `Nullable values <Backend/src/lowering/nullable_value.co>`_ pair a presence
 byte with the payload. An ``int?`` can hold zero or ``null``, and a ``bool?``
@@ -192,8 +267,19 @@ Struct copies also preserve independent array contents. The
 keeps fixed arrays inline in values and gives each stored field its own
 backing cells. The `buffer helpers <Backend/src/lowering/buffer_ownership.co>`_
 copy growable fields before releasing the old destination, even for a
-self-assignment. A struct can mix fixed and growable fields, and a
-fixed array can contain structs that own growable buffers.
+self-assignment.
+
+Fixed and growable arrays can contain structs with their own array fields.
+For example, a ``Row`` in a ``Row[]`` can hold both an ``int[2]`` pair and
+an ``int[]?`` buffer. The `element callbacks <Backend/src/lowering/array_cells.co>`_
+give each inserted row independent storage. A row returned by
+``rows.removeAt(i)`` keeps its contents after ``rows.clear()``.
+
+For an `indexed assignment <Backend/src/lowering/array_place.co>`_ such as
+``rows[i].pair[j] = next()``, the bootstrap evaluates both indices once.
+If ``next()`` resizes ``rows``, the write uses the current buffer and checks
+that row ``i`` still exists. A method call borrows the original receiver.
+If an argument invalidates that receiver, the runtime reports an error.
 
 Each nullable array field has a hidden
 `shape record <Backend/src/lowering/array_shape.co>`_. Assigning ``null``
@@ -203,8 +289,8 @@ remembers them too. For example, if ``rows`` held ``[[]]``, assigning
 Replacing the whole struct with a fresh ``{null}`` lets the next assignment
 establish a new width.
 
-For programs with growable arrays, struct methods, struct equality
-or runtime checks, link the target's
+For programs with string operations, command-line arguments, growable
+arrays, struct methods, struct equality or runtime checks, link the target's
 ``libcloth_runtime.a`` after the object. Floating-point remainder and
 power can also require ``-lm``. The
 `primitive float test <../Tests/Compiler/Driver/Inputs/primitive-floats.co>`_
@@ -261,11 +347,84 @@ returns 42 from a saved copy.
    cc Bootstrap/build/matrix.o "$runtime" -o Bootstrap/build/matrix
    Bootstrap/build/matrix
 
-Use a parameterless ``main`` and direct calls with all arguments supplied.
-Use the native compiler for nullable rows within a matrix or growable
-arrays of structs that contain array fields. Methods on generic structs,
-strings, classes, library emission, ``--extern`` calls and command-line
-arguments to ``main`` also require the native compiler.
+The `managed element test <../Tests/Compiler/Driver/Inputs/managed-array-cells.co>`_
+copies nested buffers, updates a field across a resize and returns 42
+from a pair removed before the array is cleared.
+
+.. code-block:: sh
+
+   "$bootstrap" --src Tests/Compiler/Driver/Inputs/managed-array-cells.co \
+       --emit-object Bootstrap/build/cells.o
+   cc Bootstrap/build/cells.o "$runtime" -o Bootstrap/build/cells
+   Bootstrap/build/cells
+
+The entry point can take no parameters, ``string[] args`` or
+``string[]? args``. Without command-line arguments the array is empty
+and the nullable form receives ``null``. The
+`string test <../Tests/Compiler/Driver/Inputs/bootstrap-strings.co>`_
+returns 42 with no arguments or with the Unicode argument below.
+
+.. code-block:: sh
+
+   "$bootstrap" --src Tests/Compiler/Driver/Inputs/bootstrap-strings.co \
+       --emit-object Bootstrap/build/strings.o
+   cc Bootstrap/build/strings.o "$runtime" -lm -o Bootstrap/build/strings
+   Bootstrap/build/strings
+   Bootstrap/build/strings 'λ😀'
+
+The `generic calls test <../Tests/Compiler/Driver/Inputs/bootstrap-generics.co>`_
+imports a recursive function, calls methods on two specializations of
+``Pair<T>`` and returns 42. The
+`multiple results test <../Tests/Compiler/Driver/Inputs/bootstrap-results.co>`_
+swaps values, reads a deferred pair and checks that clearing one returned
+array leaves the other intact. It also returns 42. The
+`Hello World program <../Tests/Compiler/Driver/Inputs/println.co>`_
+calls ``std::println("Hello, world!")`` and exits with status zero.
+
+.. code-block:: sh
+
+   "$bootstrap" --src Tests/Compiler/Driver/Inputs/bootstrap-generics.co \
+       --emit-object Bootstrap/build/generics.o
+   cc Bootstrap/build/generics.o "$runtime" -lm -o Bootstrap/build/generics
+   Bootstrap/build/generics
+
+   "$bootstrap" --src Tests/Compiler/Driver/Inputs/bootstrap-results.co \
+       --emit-object Bootstrap/build/results.o
+   cc Bootstrap/build/results.o "$runtime" -lm -o Bootstrap/build/results
+   Bootstrap/build/results
+
+   "$bootstrap" --src Tests/Compiler/Driver/Inputs/bootstrap-classes.co \
+       --emit-object Bootstrap/build/classes.o
+   cc Bootstrap/build/classes.o "$runtime" -lm -o Bootstrap/build/classes
+   Bootstrap/build/classes
+
+   "$bootstrap" --src Tests/Compiler/Driver/Inputs/active-states.co \
+       --emit-object Bootstrap/build/states.o
+   cc Bootstrap/build/states.o "$runtime" -lm -o Bootstrap/build/states
+   Bootstrap/build/states
+
+   "$bootstrap" --src Tests/Compiler/Driver/Inputs/println.co \
+       --emit-object Bootstrap/build/hello.o
+   cc Bootstrap/build/hello.o "$runtime" -lm -o Bootstrap/build/hello
+   Bootstrap/build/hello
+
+The `class test <../Tests/Compiler/Driver/Inputs/bootstrap-classes.co>`_
+keeps a string after deleting its box and returns 42. Run
+``Bootstrap/build/classes borrowed field`` to see the runtime reject a
+method call whose argument deletes the object that owns the field.
+The `method dispatch test <../Tests/Compiler/Driver/Inputs/method-dispatch.co>`_
+checks overrides, interface defaults and a generic method.
+The player example returns 42. Run ``Bootstrap/build/states ambiguous``
+to see the runtime reject a call with two active implementations.
+The `state payload test <../Tests/Compiler/Driver/Inputs/bootstrap-states.co>`_
+reads strings from an array after replacing and leaving its state.
+
+Console output goes through the standard library's Cloth functions and
+the runtime text writers. The native compiler also compiles the console
+module's C preamble with Clang, so its LLVM module includes additional
+metadata. Use the native compiler for C interop, the ``Constrained`` state
+on numeric bindings, nullable rows within a matrix, library emission and
+calls into ``--extern`` modules.
 
 Read the tree
 -------------
@@ -353,13 +512,17 @@ check symbol output, imports and diagnostics, then run the checker on its
 own frontend, backend and diagnostics. The
 `lowering tests <../Tests/Compiler/Driver/Inputs/bootstrap_lowering.py>`_
 compare LLVM IR with the native compiler for scalar operations, control
-flow, stored ranges, arrays, struct copies, methods, nullable values
-and guarded access. They also compare selected object files at each
-available x86 target width. The driver test links and executes
-host objects, including programs that trigger runtime errors for division,
+flow, stored ranges, strings, arrays, struct copies, methods, generic
+specializations, multiple results, nullable values and guarded access.
+They also compare selected object files at each available x86 target
+width. The driver test verifies standard output and standard error for
+console calls and executes host objects, including programs that trigger
+runtime errors for division,
 shifts, negative exponents, invalid casts, non-finite range endpoints,
-stalled steps, out-of-bounds indices, array length mismatches and
-invalidated array receivers.
+stalled steps, out-of-bounds indices, invalid substring bounds, array
+length mismatches and invalidated array references. Tracked allocators
+check that the string test releases its text storage and that the multiple
+results test releases both text and array storage before exit.
 
 The backend test compares all three output formats with the native
 compiler, links the object and checks that the program returns 42.

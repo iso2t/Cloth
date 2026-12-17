@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+const string PREFIX = "é" + "\0";
+
+typedef<struct> Label {
+    pub string text, pub string? suffix;
+    pub operator ::str() -> string = text + (suffix ?: "");
+}
+
+fn<usize> count(string text) = text::size;
+fn<string?> trimmed(string? text) = text?.trim();
+
+fn<bool> checkViews() {
+    string text = PREFIX + "😀!";
+    // The arguments and right operands replace the original owner.
+    string kept = text.substring(0, if (true) { text = ""; 3; } else 0);
+    if (kept != "é\0😀" || count(kept) != 3 || kept.charAt(2) != '😀') return false;
+    text = kept + "x";
+    text += if (true) { text = "other"; "!"; } else "";
+    if (text != "é\0😀x!" || text.indexOf("\0😀") != 1 || text.lastIndexOf("y") != null) return false;
+    if (!text.startsWith(PREFIX) || !text.endsWith("x!")) return false;
+    if (text.toChars() != ['é', '\0', '😀', 'x', '!']) return false;
+    if (text.toUpperCase() != "É\0😀X!" || text.replace("x!", "λ") != "é\0😀λ") return false;
+    return trimmed(null) == null && trimmed(" λ ") == "λ";
+}
+
+fn<bool> checkCells() {
+    string[] parts = ("left" + "😀right").split('😀');
+    string[][] rows = [parts, ["", "end"]];
+    string[][] saved = rows;
+    parts.clear();
+    rows[0][0] += "!";
+    rows.clear();
+    string[] first = saved.removeAt(0);
+    if (first != ["left", "right"]) return false;
+    Label[] labels = [{first[0], null}, {first[1], "!"}];
+    Label label = labels.removeAt(1);
+    labels.clear();
+    string?[] values = [null, label::str];
+    return #"{values}" == "[null, right!]" && label != {"right", null};
+}
+
+pub fn<int> main(string[]? args) {
+    if (args != null) {
+        string arg := args[0];
+        args.clear();
+        if (arg == "index") return PREFIX.charAt(2).toInt();
+        if (arg == "reversed") return PREFIX.substring(2, 1)::size -> int;
+        if (arg == "borrow") {
+            char[] chars = arg.toChars();
+            char& first = chars[0];
+            chars.clear();
+            return first.toInt();
+        }
+        return if (arg == "λ😀" && count(arg) == 2) 42 else 1;
+    }
+    string known := PREFIX + "😀";
+    if (known::size != 3 || (known + "é")::size != 5 || count("") != 0) return 2;
+    if (!checkViews()) return 3;
+    if (!checkCells()) return 4;
+    usize n = 42;
+    unsigned int<8> b = 255;
+    if (#"{true} {'λ'} {n} {b} {0.5}" != "true λ 42 255 0.5") return 5;
+    return 42;
+}

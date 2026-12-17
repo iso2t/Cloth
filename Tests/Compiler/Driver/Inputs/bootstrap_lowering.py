@@ -41,6 +41,9 @@ def main():
     # Reuse the native driver's programs, including its tests for binary16
     # rounding, wide integers, nested transfers and range endpoint overflow.
     fixtures = Path(__file__).parent
+    (root / "generic_helpers.co").write_bytes((fixtures / "generic_helpers.co").read_bytes())
+    widths = (fixtures.parent / "generic-numeric-widths.co").read_text(encoding="utf-8")
+    compare(widths, obj="generic-numeric-widths")
     object_fixtures = (
         "primitive-integers", "primitive-floats", "loop-jumps", "stored-integer-range-loop",
         "fixed-array-iteration", "growable-array-traversal", "growable-scalar-arrays",
@@ -51,6 +54,9 @@ def main():
         "nullable-fixed-array-equality", "fixed-array-nullable-equality", "growable-nullable-cells",
         "fixed-array-fields", "nullable-fixed-array-fields", "rectangular-array", "rectangular-array-write",
         "rectangular-array-iteration", "rectangular-array-equality", "growable-rectangular-array",
+        "managed-array-cells", "bootstrap-strings", "bootstrap-generics", "bootstrap-results",
+        "nullable-growable-array-fields", "bootstrap-classes", "class-array-copy",
+        "class-constructor-arguments", "method-dispatch", "active-states", "bootstrap-states",
     )
     for name in (
         *object_fixtures, "conditional-values", "while-loops", "do-while-loops", "integer-range-loop",
@@ -65,15 +71,97 @@ def main():
         obj = name if name in object_fixtures else None
         compare((fixtures / f"{name}.co").read_text(encoding="utf-8"), obj=obj)
 
+    # A default that exits must run before the allocation. The diagnostic
+    # uses the location of exit in the constructor declaration.
+    compare("""
+        using std::system;
+        using namespace std;
+        typedef<class> Ticket { pub Ticket(int n ?: exit(7)) : () {} }
+        fn<int> main() { Ticket::new(); return 0; }
+    """)
+    # The next iteration must check a receiver deleted through an alias.
+    compare("""
+        typedef<class> Item { pub mt<int> read() = 42; }
+        fn erase(Item alias) { alias::delete; }
+        fn<int> main() {
+            def item = Item::new();
+            for (def i <- 0..2) { item.read(); erase(item); }
+            return 0;
+        }
+    """)
+
+    # A branch can leave the function before a payload reaches object_enter.
+    compare("""
+        typedef<class> Box { pub state<int> Loaded; }
+        fn<int> main() {
+            def box = Box::new();
+            box -> Loaded(if (true) { box::delete; return 42; } else 0);
+            box::delete;
+            return 1;
+        }
+    """)
+    compare("""
+        typedef<class> Box { pub state<int> Loaded { pub mt<int> read() = state; } }
+        fn<int> main(string[] args) {
+            def box = Box::new();
+            if (args::size == 0) box -> Loaded(42);
+            int result = box::read();
+            box::delete;
+            return result;
+        }
+    """)
+
     # The call to twice is declared before its argument is evaluated. The
     # unsupported operation in the uncalled function must never be lowered.
     compare("""
         pub fn<int> main() = twice(plus(10));
         fn<int> plus(int x) = x + 11;
         fn<int> twice(int x) = x + x;
-        fn<int> unused(int n) { string message = "unused"; return n; }
+        fn<int> unused(int n) { def t = n::type; return n; }
+    """)
+    compare('fn main() { string s = "x"; }')
+    compare('typedef<struct> P { pub int n, pub string s; } fn<int> main() { P p = {42, "s"}; return p.n; }')
+    compare("""
+        fn<int> main() {
+            string a = "a" + "b";
+            string b = #"{a}{if (true) { a = ""; 1; } else 0}";
+            return if (b == "ab1" && ("é" + "😀")::size == 2) 42 else 0;
+        }
+    """)
+    compare("""
+        fn<int> main() {
+            int[][] grid = [[1, 2], [3, 4]];
+            char[2] letters = ['λ', 'z'];
+            return if (#"{grid} {letters}" == "[[1, 2], [3, 4]] [λ, z]") 42 else 0;
+        }
     """)
     compare("fn<int> main() = f(21) + f(true); fn<int> f(int n) = n; fn<int> f(bool b) = 21;")
+    compare("fn<int> main() = f(); fn<int> f(int i ?: 42) = i;")
+    compare("fn<T> pick<T>(T x, T y ?: x, T z ?: y) = z; fn<int> main() = pick(42);")
+    compare("""
+        fn<bool,bool> flags(int x) = x, 0;
+        fn<int> main() { def a, b = flags(1); return if (a && !b) 42 else 0; }
+    """)
+    compare("""
+        fn<int,int> values(int n) { return n, if (n == 1) { return 2, 40; } else 0; }
+        fn<int> main() { def a, b = values(1); return a + b; }
+    """)
+    compare("""
+        fn<int> main() {
+            int a, int b = 0, if (true) { return 42; } else { return 1; };
+            return a;
+        }
+    """)
+    compare("""
+        fn<int> main() {
+            int n = 40;
+            int value, string _, bool ok = { n++; return n, "a" + "b", true; };
+            void step = { ok; return; };
+            step;
+            return value;
+        }
+    """)
+    compare("fn<int> count(int... args) = args::size -> int; fn<int> main() = count() + 42;")
     compare("fn<int> main() = diff(right=2, left=44); fn<int> diff(int left, int right) = left - right;")
     compare("fn<int> main() { int x = 40; if (x == 40) { int x = 0; x = x + 1; } return x + 2; }")
     compare("fn<int> main() = f(-4); fn<int> f(int n) { if (n > 0) return 0; else return -n + 38; }")
@@ -154,6 +242,7 @@ def main():
             compare("fn<isize> main() = 42;", arch, options)
             compare("fn<isize> main() = f(84, 1); fn<isize> f(isize x, int n) = x >> n;", arch, options)
             if arch != triple:
+                compare(widths, arch, options, obj=f"generic-numeric-widths-{width}")
                 for name in object_fixtures:
                     compare((fixtures / f"{name}.co").read_text(encoding="utf-8"), arch, options, obj=f"{name}-{width}")
 
@@ -180,10 +269,31 @@ def main():
         ("fn<int> main() = 42; fn<int> main(int i) = i;", "C3035"),
         ("fn<int> main(int i) = i;", "C3036"),
         ("fn<bool> main() = true;", "C3037"),
+        ("fn<int,int> main() = 1, 2;", "C3037"),
+        ("fn<int,int> pair() = 1, 2; fn main() { def a, b, c = pair(); }", "C3057"),
         ("fn<int> main() = 42; fn<int> unused() = missing();", "C3020"),
-        ('fn<int> main() = unsupported(42); fn<int> unsupported(int i) { string text = "hello"; return i; }', "C4040"),
-        ("fn<int> main() = f(); fn<int> f(int i ?: 42) = i;", "C4040"),
-        ('fn main() { string s = "x"; }', "C4040"),
+        ("fn<int> main() = unsupported(42); fn<int> unsupported(int i) { def t = i::type; return i; }", "C4040"),
+        ("fn<int> main() = f(42); fn<T> f<T>(T x) { def t = x::type; return x; }", "C4040"),
+        ("fn main() {} fn grow<T>() = grow<T[]>();", "C3115"),
+        ("""
+            typedef<struct> Box<T> {
+                pub int value;
+                pub mt grow() {
+                    Box<T[]> next = {1};
+                    next.grow();
+                }
+            }
+            fn main() { Box<int> box = {1}; box.grow(); }
+        """, "C3115"),
+        ('fn main() { string s = "x"; s += 1; }', "C3007"),
+        ('fn main() { "λ".charAt("x"); }', "C3049"),
+        ('fn main() { "a".split(0); }', "C3049"),
+        ('fn main() { "a".substring(0); }', "C3023"),
+        ('fn main() { "a".charAt(index=0); }', "C3065"),
+        ('fn main() { "a".charAt<int>(0); }', "C3109"),
+        ("fn main() { string? s = null; s.charAt(0); }", "C3071"),
+        ("fn main() { string? s = null; def n = s::size; }", "C3062"),
+        ("fn main() { def n = string::size; }", "C3044"),
         ("fn<int> main() = 2 ** -1;", "C3018"),
         ("fn<int> main() = 3 % 0;", "C3050"),
         ("fn<int> main() = -2147483648 / -1;", "C3051"),
@@ -196,8 +306,7 @@ def main():
         ("typedef<struct> P { pub int n; } fn<int> main() { P p = {42}; return p.x; }", "C3079"),
         ("typedef<struct> P { pub int n; } fn<int> main() { P p = {40, 1}; return p.n; }", "C3081"),
         ("typedef<struct> P { pub mt bad() { P p = {}; self = p; } } fn<int> main() = 0;", "C3022"),
-        ('typedef<struct> P { pub int n, pub string s; } fn<int> main() { P p = {42, "s"}; return p.n; }', "C4040"),
-        ("typedef<struct> P { pub int[] a; } fn<int> main() { P[] a = [{[42]}]; return a[0].a[0]; }", "C4040"),
+        ("fn<int> main() { int[1]?[2] rows = [[1,2]]; return 42; }", "C4040"),
         ("fn<int> main() { int[3] a = [1,2]; return a[0]; }", "C3038"),
         ("fn<int> main() { int[][] a = [[1,2],[3]]; return 0; }", "C3038"),
         ("""
@@ -244,8 +353,8 @@ def main():
         assert result.stderr.startswith(f"[{code}]".encode()), (text, result)
         assert output.read_bytes() == saved
         if code in (
-            "C3018", "C3022", "C3038", "C3039", "C3049", "C3050", "C3051", "C3062", "C3063", "C3064",
-            "C3070", "C3079", "C3081", "C3107", "C3139", "C3149",
+            "C3018", "C3022", "C3023", "C3037", "C3038", "C3039", "C3044", "C3049", "C3050", "C3051", "C3057", "C3062",
+            "C3063", "C3064", "C3065", "C3070", "C3071", "C3079", "C3081", "C3107", "C3109", "C3139", "C3149",
         ):
             native = run(compiler, "--stdlib", stdlib, "--kind", "executable", "--src", source)
             assert (native.returncode, native.stderr) == (1, result.stderr), (text, native, result)
@@ -609,6 +718,26 @@ def main():
             return copy.items[0].cells[0];
         }
     """, obj="copy-row-cells")
+    # The RHS removes the outer cell before the fixed field can be updated.
+    compare("""
+        typedef<struct> Row { pub int[2] pair; }
+        fn<int> main() {
+            Row[] rows = [{[1, 2]}];
+            rows[0].pair[0] = (if (true) { rows.clear(); 9; } else 0);
+            return 1;
+        }
+    """, obj="managed-bounds")
+    # A method borrows the original cell, including its enclosing buffers.
+    compare("""
+        typedef<struct> Row {
+            pub int[2] pair, pub int[] cells;
+            pub mt<int> add(int n) { pair[0] += n; cells.append(pair[0]); return pair[0]; }
+        }
+        fn<int> main() {
+            Row[][] grid = [[{[40, 0], []}]];
+            return grid[0][0].add(if (true) { grid.clear(); 2; } else 0);
+        }
+    """, obj="managed-receiver")
     compare("""
         fn<int> main() {
             int[][] unset = [];

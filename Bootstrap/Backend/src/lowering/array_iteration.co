@@ -12,6 +12,8 @@ using lowering.array_storage: snapshot, word;
 using lowering.control_flow: loopBody;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.object_value: equalObjects;
+using lowering.string_value: equalText;
 using lowering.nullable_equality: compareNullable;
 using lowering.range_value: equalRanges;
 using lowered_module: BlockRef;
@@ -68,6 +70,8 @@ pub fn arrayLoop(FunctionLowering f, NodeId id) {
 
 fn<ValueRef> equalCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef x, ValueRef y) {
     def m := f.module;
+    if (f.owner.program.isObject(type.payload())) return equalObjects(f, x, y, type.nullable(), type.nullable(), true);
+    if (type.name == "string") return equalText(f, x, y);
     if (type.nullable()) return compareNullable(f, site, type, x, y);
     if (type.range()) return equalRanges(f, x, y, type.endpoint());
     if (f.owner.program.isStruct(type)) return compareStruct(f, site, type, x, y, false);

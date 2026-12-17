@@ -15,6 +15,18 @@ using util.unicode_identifier: sameName;
 pub typedef<struct> ResolvedType {
     pub string name, pub usize symbol;
 
+    pub mt<usize> argumentDepth() {
+        usize depth = 0;
+        usize maximum = 0;
+        for (def i <- 0..name::size) {
+            char ch := name.charAt(i);
+            if (ch == '<') {
+                depth++;
+                if (depth > maximum) maximum = depth;
+            } else if (ch == '>' && depth > 0) depth--;
+        }
+        return maximum;
+    }
     pub mt<bool> nullable() = name.endsWith("?");
     pub mt<bool> array() = name.endsWith("]");
     pub mt<bool> growable() = array() && extent() == "";
@@ -48,6 +60,10 @@ pub typedef<struct> ResolvedType {
     pub mt<ResolvedType> payload() = {name.removeSuffix("?"), symbol};
     // Array dimensions run from outside in. In int[3]?[2] it is
     // the row int[2] that is nullable.
+    pub mt<ResolvedType> withOuterArray(string extent) {
+        usize split := dimension();
+        return {name.substring(0, split) + extent + name.substring(split, name::size), symbol};
+    }
     mt<usize> dimension() {
         usize? generic := name.lastIndexOf(">");
         usize start := if (generic == null) 0 else generic + 1;

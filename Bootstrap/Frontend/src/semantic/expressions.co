@@ -4,7 +4,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
-using semantic.body_checker: Body, Local;
+using semantic.body_checker: Body, DeferredWrite, Local;
 using semantic.bodies: checkConstant;
 using semantic.calls: call, memberType;
 using semantic.checked_program: ExpressionInfo, empty, value;
@@ -12,16 +12,16 @@ using semantic.members: member;
 using std::strings;
 using semantic.operators: binary, cast, integer, unary;
 using semantic.statements: conditional;
-using semantic.states: stateFor, transition;
+using semantic.states: stateFor, stateHost, transition;
 using semantic.symbol_table: Symbol, SymbolKind;
-using semantic.types: ResolvedType, genericBound, genericName, lookup, plain, resolveType, typeNamed, valueType;
+using semantic.types: ResolvedType, genericBound, genericName, lookup, plain, typeNamed, valueType;
 
-pub fn<ExpressionInfo> expression(Body b, NodeId id, ResolvedType? hint ?: null) {
+pub fn<ExpressionInfo> expression(Body b, NodeId id, ResolvedType? hint ?: null, final ResolvedType[] expected ?: []) {
     if (b.failed()) return empty();
-    ExpressionInfo result = evaluate(b, id, hint);
+    ExpressionInfo result = evaluate(b, id, hint, expected);
     bool narrowed := result.results::size == 1 && result.results[0].nullable() && b.present(id);
     if (narrowed) result.results[0] = result.results[0].payload();
-    if (!b.failed()) b.program.record(b.context, id, result, narrowed);
+    if (!b.failed()) b.program.record(b.body, id, result, narrowed);
     return result;
 }
 
@@ -41,24 +41,37 @@ pub fn<ResolvedType> scalar(Body b, NodeId id, ResolvedType? hint ?: null) {
     return info.first();
 }
 
-fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint) {
+fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, final ResolvedType[] destinations) {
     Node n := b.node(id);
     if (n.value == "self") {
+        if (b.beforeInitialization || (b.initializing != 0 && !b.fieldReceiver)) {
+            string message := if (b.beforeInitialization) "'self' is unavailable before instance initialization"
+                              else "'self' cannot be used as a value during field initialization";
+            b.table.fail(DiagnosticCode.PartialClassInstance, message, n.span);
+            return empty();
+        }
         usize owner := b.ownerType();
         if (owner == 0) {
             b.table.fail(DiagnosticCode.ReceiverOutsideMethod, "self requires a member body", n.span);
             return empty();
         }
-        return value(b.concrete(b.program.signature(owner).value), owner, b.declaration().kind == SymbolKind.Function);
+        return value(b.concrete(b.program.specializeType(b.body, b.program.signature(owner).value)), owner, b.declaration().kind == SymbolKind.Function);
     }
     usize slot := b.local(n.value);
     if (slot != 0) {
         Local binding := b.locals[slot - 1];
-        b.program.recordLocal(b.context, id, binding.declaration, binding.type);
+        b.program.recordLocal(b.body, id, binding.declaration, binding.type);
         if (invoke && binding.type.name == "function" && binding.type.symbol != 0)
-            return call(b, id, [binding.type.symbol], 0, binding.receiver, hint);
+            return call(b, id, [binding.type.symbol], 0, binding.receiver, hint, destinations);
         if (invoke) b.table.fail(DiagnosticCode.NotCallable, #"Local binding '{n.value}' is not callable",
             b.unit.nameSpan(id), "", binding.span);
+        DeferredWrite[]? writes := binding.deferred;
+        if (writes != null) {
+            b.unknownEffect();
+            b.applyWrites(writes);
+            if (binding.type.name == "void") return empty();
+        }
+        if (binding.live) b.program.recordLive(b.body, id);
         if (binding.deleted) b.table.fail(DiagnosticCode.DeletedClassAccess, "Access to a deleted class instance", n.span);
         if (hint != null && hint.array() && !hint.growable() && binding.type.array()) {
             usize? expected := hint.length();
@@ -68,18 +81,33 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint) {
         }
         return value(binding.type);
     }
-    usize[] group := lookup(b.table, b.context, n.value);
-    if (invoke) return call(b, id, group, 0, plain(""), hint);
+    usize[] group = lookup(b.table, b.context, n.value);
+    if (group::size == 0) {
+        usize host := b.ownerType();
+        if (host != 0 && b.table.syntax(host).kind == NodeKind.ClassDeclaration) {
+            group = b.members(host, n.value);
+            if (group::size != 0) b.access(group[0], id);
+        }
+    }
+    if (invoke) {
+        if (b.initializing != 0 && group::size != 0 && b.table.get(group[0]).kind == SymbolKind.Method)
+            b.table.fail(DiagnosticCode.PartialClassInstance, "Methods on 'self' require a fully initialized instance", b.unit.nameSpan(id));
+        return call(b, id, group, 0, plain(""), hint, destinations);
+    }
     for (def target <- group) {
         Symbol s := b.table.get(target);
         if (s.kind == SymbolKind.Type || s.kind == SymbolKind.State)
             return value({s.name, target}, target, true);
         if (s.kind == SymbolKind.File || s.kind == SymbolKind.Namespace)
             return value({n.value, target}, target, true);
-        if (s.kind == SymbolKind.Field) b.initialized(target, id);
+        if (s.kind == SymbolKind.Field) {
+            b.initialized(target, id);
+            if (s.owner != b.declaration().owner && b.program.generic(s.owner))
+                return value(valueType(memberType(b, b.program.signature(target).value, b.program.receiver(b.body), s.owner)), target);
+        }
         if (s.kind == SymbolKind.Constant) checkConstant(b.program, target, n.span);
         if (s.kind == SymbolKind.Constant || s.kind == SymbolKind.Field || s.kind == SymbolKind.EnumCase)
-            return value(valueType(b.program.signature(target).value), target);
+            return value(valueType(b.program.specializeType(b.body, b.program.signature(target).value)), target);
     }
     usize type := b.table.enclosing(b.context, SymbolKind.Type);
     if (type != 0 && b.table.get(type).name == n.value) return value({n.value, type}, type, true);
@@ -87,7 +115,7 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint) {
         if (b.table.get(target).kind == SymbolKind.Function || b.table.get(target).kind == SymbolKind.Method)
             return value({"function", target}, target);
     }
-    if (genericName(b.table, b.context, n.value)) return value(plain(n.value), 0, true);
+    if (genericName(b.table, b.context, n.value)) return value(b.program.specializeType(b.body, plain(n.value)), 0, true);
     b.unknown(id);
     return empty();
 }
@@ -115,19 +143,16 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
             if (element == null) element = t;
             else if (!b.accepts(element, t))
                 b.table.fail(DiagnosticCode.InvalidArray, #"Array element requires '{element.name}', got '{t.name}'", b.part(id, i).span, "here");
-            // A concrete first row fixes the inner extents of a rectangular
-            // literal. Check later rows with the same shape before lowering.
-            else if (i == 0 && element.growable() && t.length() != null) element = t;
+            // A stored row may have unknown width. The first known
+            // width constrains the whole literal, including earlier rows.
+            else if (element.growable() && t.length() != null) element = t;
         }
         if (hint != null && hint.payload().array() && !hint.payload().dynamicArray())
             return value(hint.payload());
         if (element == null) return empty();
         // An unannotated literal has a fixed outer dimension. Keep the
         // remaining dimensions in their original order for nested rows.
-        usize? row := element.name.indexOf("[");
-        string extent := "[" + n.childCount::str + "]";
-        if (row == null) return value({element.name + extent, element.symbol});
-        return value({element.name.substring(0, row) + extent + element.name.substring(row, element.name::size), element.symbol});
+        return value(element.withOuterArray("[" + n.childCount::str + "]"));
     }
     if (hint == null || hint.symbol == 0 || b.table.syntax(hint.symbol).kind != NodeKind.StructDeclaration) {
         b.table.fail(DiagnosticCode.InvalidStructLiteral, "Struct literal needs a matching struct type and field count", n.span);
@@ -156,7 +181,7 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
     return result;
 }
 
-fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint) {
+fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] expected) {
     Node n := b.node(id);
     NodeKind k := n.kind;
     if (b.declaration().kind == SymbolKind.Constant && (k == NodeKind.CallExpression || k == NodeKind.MemberCallExpression
@@ -164,7 +189,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint) {
         b.table.fail(DiagnosticCode.InvalidConstant, "A constant initializer requires a compile-time value", n.span);
         return empty();
     }
-    if (k == NodeKind.NameExpression || k == NodeKind.CallExpression) return name(b, id, k == NodeKind.CallExpression, hint);
+    if (k == NodeKind.NameExpression || k == NodeKind.CallExpression) return name(b, id, k == NodeKind.CallExpression, hint, expected);
     if (k == NodeKind.TypeExpression && n.value.contains("[")) {
         usize? open := n.value.indexOf("[");
         if (open != null) {
@@ -183,31 +208,41 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint) {
         }
     }
     if (k == NodeKind.TypeExpression || k == NodeKind.TypeReference) {
-        ResolvedType t := resolveType(b.table, b.context, id);
+        ResolvedType t := b.resolve(id);
         return value(t, t.symbol, true);
     }
     if (k == NodeKind.StateExpression) {
         usize owner := b.table.enclosing(b.context, SymbolKind.State);
         if (owner == 0) return empty();
-        return value(b.program.signature(owner).value, owner);
+        def payload := b.program.specializeType(b.body, b.program.signature(owner).value);
+        if (payload.name == "void") b.table.fail(DiagnosticCode.UnknownName, "This state has no payload to read", n.span, "", b.table.get(owner).span);
+        return value(payload, owner);
     }
     if (k == NodeKind.IntegerLiteral) return integer(b, id, hint, false);
     if (k == NodeKind.FloatLiteral) {
-        if (hint != null && (hint.payload().floating() || genericName(b.table, b.context, hint.payload().name))) return value(hint.payload());
+        if (hint != null && (hint.payload().floating() || genericBound(b.table, b.context, hint.payload().name) == "float<_>")) return value(hint.payload());
         return value(plain("float"));
     }
     if (k == NodeKind.CharacterLiteral) return value(plain("char"));
     if (k == NodeKind.BooleanLiteral) return value(plain("bool"));
-    if (k == NodeKind.NullLiteral) return value(plain("null"));
+    if (k == NodeKind.NullLiteral) return value(if (hint != null && hint.nullable()) hint else plain("null"));
     if (k == NodeKind.StringLiteral || k == NodeKind.StringSegment) return value(plain("string"));
     if (k == NodeKind.InterpolatedString) {
-        for (def i <- 0..n.childCount) scalar(b, b.child(id, i));
+        for (def i <- 0..n.childCount) {
+            def part := b.child(id, i);
+            def type := scalar(b, part);
+            if (!b.failed()) b.program.useFormatter(b.body, part, type);
+        }
         return value(plain("string"));
     }
     if (k == NodeKind.ExpressionStatement || k == NodeKind.GroupExpression || k == NodeKind.Interpolation || k == NodeKind.NamedArgument)
-        return expression(b, b.child(id, 0), hint);
+        return expression(b, b.child(id, 0), hint, expected);
     if (k == NodeKind.GuardedAccessExpression) {
         ExpressionInfo result = expression(b, b.child(id, 0), hint);
+        if (result.results::size > 1) {
+            b.table.fail(DiagnosticCode.MultipleResultsInScalar, "Guarded access requires at most one result", b.part(id, 0).span);
+            return empty();
+        }
         for (def i <- 0..result.results::size) {
             if (!result.results[i].nullable()) result.results[i].name += "?";
         }
@@ -220,7 +255,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint) {
             while (b.node(root).kind == NodeKind.IndexExpression) root = b.child(root, 0);
             string name := b.node(root).value;
             if (b.local(name) == 0 && (genericName(b.table, b.context, name) || typeNamed(b.table, b.context, name).symbol != 0))
-                return value(resolveType(b.table, b.context, id), 0, true);
+                return value(b.resolve(id), 0, true);
         }
         ResolvedType array = scalar(b, b.child(id, 0));
         if (!array.array() && array.symbol == 0) {
@@ -239,24 +274,26 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint) {
     if (k == NodeKind.BinaryExpression || k == NodeKind.ElvisExpression || k == NodeKind.TypeCheck)
         return binary(b, id, hint);
     if (k == NodeKind.CastExpression) return cast(b, id);
-    if (k == NodeKind.IfExpression) return conditional(b, id, true, hint);
+    if (k == NodeKind.IfExpression) return conditional(b, id, true, hint, expected);
     if (k == NodeKind.ResultList) {
         ResolvedType[] types = [];
         for (def i <- 0..n.childCount) {
-            ResolvedType? expected = null;
-            if (i < b.results::size) expected = b.results[i];
-            types.append(scalar(b, b.child(id, i), expected));
+            ResolvedType? item = null;
+            if (i < expected::size && expected[i].name != "") item = expected[i];
+            types.append(scalar(b, b.child(id, i), item));
+            if (b.failed()) return empty(false);
         }
-        return {types, 0, false, true};
+        return {types, 0, false, !b.stopped};
     }
     if (k == NodeKind.StateTransition) {
-        ResolvedType host := scalar(b, b.child(id, 0));
+        ResolvedType host := stateHost(b, b.child(id, 0), scalar(b, b.child(id, 0)));
         string target := n.value.substring(3, n.value::size);
         return transition(b, id, host, stateFor(b, host.symbol, target), target);
     }
     if (k == NodeKind.NewExpression && n.value == "") return expression(b, b.child(id, 0), hint);
     if (k == NodeKind.DeleteExpression) {
         ResolvedType t := scalar(b, b.child(id, 0));
+        b.unknownEffect();
         if ((t.symbol == 0 && !genericName(b.table, b.context, t.name) && t.name != "Object") ||
             (t.symbol != 0 && b.table.syntax(t.symbol).kind != NodeKind.ClassDeclaration
              && b.table.syntax(t.symbol).kind != NodeKind.InterfaceDeclaration))
@@ -270,5 +307,5 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint) {
         }
         return empty();
     }
-    return member(b, id, hint);
+    return member(b, id, hint, expected);
 }

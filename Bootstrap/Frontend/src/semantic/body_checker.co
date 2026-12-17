@@ -5,32 +5,45 @@
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, matchingResults, sameSignature;
-using semantic.states: changeState, newInstance, stateFor;
+using semantic.states: StateFacts, changeState, newInstance, stateFor, unknownStates;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
-using semantic.types: ResolvedType, compatible, genericBound, lookup, plain;
+using semantic.types: ResolvedType, compatible, genericBound, lookup, plain, resolveType;
 using std::strings;
 using token.token: TokenSpan;
 using util.unicode_identifier: sameName;
 
+// A deferred block can invalidate facts about a captured name, field or
+// array cell. Paths identify declarations even when a read shadows a name.
+pub typedef<struct> DeferredWrite {
+    pub string key, pub string captured, pub bool cells, pub int<64>? first;
+}
+
 pub typedef<struct> Local {
     pub string name, pub ResolvedType type, pub TokenSpan span,
     pub bool immutable, pub bool parameter, pub bool deleted,
-    pub usize identity, pub usize? length, pub usize? columns, pub bool knownStates, pub usize[] active,
-    pub ResolvedType receiver, pub NodeId declaration;
+    pub usize identity, pub usize? length, pub usize? columns, pub StateFacts states,
+    pub ResolvedType receiver, pub NodeId declaration, pub DeferredWrite[]? deferred, pub bool live;
 }
 
 pub typedef<struct> Scope { pub usize start, pub usize size; }
 pub typedef<struct> LoopJumps { pub bool breaks, pub bool continues; }
 
-pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub SourceUnit unit, pub SymbolTable table) {
+pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub SourceUnit unit, pub SymbolTable table, pub usize body) {
     pub def<Local[]> locals = [];
     pub def<ResolvedType[]> results = [];
+    pub def<TokenSpan?> deferredBinding = null;
+    pub def<DeferredWrite[]> writes = [];
     pub def<usize> loops = 0;
+    pub def<usize> initializing = 0;
+    pub def<bool> beforeInitialization = false;
+    pub def<bool> fieldReceiver = false;
     pub def<LoopJumps> jumps = {false, false};
     pub def<bool> stopped = false;
     pub def<string[]> narrowed = [];
     def<usize> base = 0;
     def<usize> nextIdentity = 1;
+    def<bool> tracksObjects = false;
+    pub def<bool> tracksStates = false;
 
     pub mt<Node> node(NodeId id) = unit.node(id);
     pub mt<NodeId> child(NodeId id, usize i) = unit.child(id, i);
@@ -40,7 +53,10 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         while (node(test).kind == NodeKind.GroupExpression) test = child(test, 0);
         return node(test).kind == NodeKind.BooleanLiteral && (node(test).value == "true") == expected;
     }
+    // Resolve names in the declaration's scope, then apply this body's arguments.
+    pub mt<ResolvedType> resolve(NodeId id) = program.specializeType(body, resolveType(table, context, id));
     pub mt<Symbol> declaration() = table.get(context);
+    pub mt<TokenSpan> returnSite() = deferredBinding ?: declaration().span;
     pub mt<bool> failed() = table.failed;
 
     pub mt requireMutable(NodeId id) {
@@ -68,12 +84,22 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub mt<usize> local(string name) {
         usize i = locals::size;
         while (i != 0) {
-            if (sameName(locals[i - 1].name, name)) return i;
             i--;
+            if (sameName(locals[i].name, name)) return i + 1;
         }
         return 0;
     }
-    pub mt bind(NodeId id, ResolvedType type, bool immutable, bool parameter ?: false) {
+    // State methods have an implicit receiver. Track aliases and tests on
+    // self without recording a source-level parameter for the backend.
+    pub mt stateReceiver(ResolvedType host, usize active) {
+        def s := declaration();
+        locals.append({"self", host, s.span, true, true, false, nextIdentity, null, null,
+                       unknownStates(), plain(""), s.declaration, null, false});
+        nextIdentity++;
+        changeState(self, locals::size, active, true);
+    }
+
+    pub mt bind(NodeId id, ResolvedType type, bool immutable, bool parameter ?: false, DeferredWrite[]? deferred ?: null) {
         string name := node(id).value;
         usize prior := local(name);
         TokenSpan where := unit.nameSpan(id);
@@ -82,8 +108,8 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
                 locals[prior - 1].span, "first declared here", where, "declared again here");
             return;
         }
-        locals.append({name, type, where, immutable, parameter, false, nextIdentity, null, null, false, [], plain(""), id});
-        program.recordLocal(context, id, id, type);
+        locals.append({name, type, where, immutable, parameter, false, nextIdentity, null, null, unknownStates(), plain(""), id, deferred, false});
+        program.recordLocal(body, id, id, type);
         nextIdentity++;
     }
 
@@ -158,12 +184,25 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     // Inserting or removing a cell preserves proofs for earlier indices.
     // Clearing the buffer or shifting at an unknown index invalidates all.
     pub mt forgetCells(NodeId array, int<64>? first ?: null) {
-        if (narrowed::size == 0) return;
+        if (narrowed::size == 0 && deferredBinding == null) return;
         string key := path(array);
-        if (key == "") return;
+        if (key != "") invalidate({key, "", true, first});
+    }
+
+    mt invalidate(DeferredWrite write, bool remains ?: false) {
+        if (deferredBinding != null) writes.append(write);
+        if (narrowed::size == 0) return;
+        string key := write.key;
+        int<64>? first := write.first;
         string prefix := key + "[";
         for (def i <- 0..narrowed::size) {
             string entry := narrowed[i];
+            // Leave invalidated entries in place so enclosing scope marks stay valid.
+            if (!write.cells) {
+                if ((!remains && (entry == key || entry == write.captured)) ||
+                    entry.startsWith(key + ".") || entry.startsWith(prefix)) narrowed[i] = "";
+                continue;
+            }
             if (!entry.startsWith(prefix)) continue;
             if (first != null) {
                 string suffix := entry.substring(prefix::size, entry::size);
@@ -174,8 +213,12 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         }
     }
 
+    pub mt applyWrites(final DeferredWrite[] effects) {
+        for (def effect <- effects) invalidate(effect);
+    }
+
     pub mt assigned(NodeId id, ResolvedType target, ResolvedType actual) {
-        if (narrowed::size == 0 && !target.nullable()) return;
+        if (narrowed::size == 0 && !target.nullable() && deferredBinding == null) return;
         string key := path(id);
         bool remains := target.nullable() && !actual.nullable() && actual.name != "null";
         string captured = "";
@@ -187,12 +230,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             captured = path(child(id, 0)) + "[*]";
         }
         if (key == "") return;
-        // Leave invalidated entries in place so enclosing scope marks remain valid.
-        for (def i <- 0..narrowed::size) {
-            string entry := narrowed[i];
-            if ((!remains && (entry == key || entry == captured)) ||
-                entry.startsWith(key + ".") || entry.startsWith(key + "[")) narrowed[i] = "";
-        }
+        invalidate({key, captured, false, null}, remains);
         if (remains && !present(id)) narrowed.append(key);
     }
 
@@ -205,13 +243,13 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         Node n := node(id);
         if (n.kind == NodeKind.GroupExpression) narrow(child(id, 0), truth);
         if (n.kind == NodeKind.UnaryExpression && n.value == "!") narrow(child(id, 0), !truth);
-        if (n.kind == NodeKind.TypeCheck && truth && !part(id, 1).value.endsWith("?")) {
-            remember(child(id, 0));
+        if (n.kind == NodeKind.TypeCheck && !part(id, 1).value.endsWith("?")) {
+            if (truth) remember(child(id, 0));
             if (part(id, 0).kind == NodeKind.NameExpression) {
                 usize slot := local(part(id, 0).value);
                 if (slot != 0) {
                     usize target := stateFor(self, locals[slot - 1].type.symbol, part(id, 1).value);
-                    if (target != 0) changeState(self, slot, target, true);
+                    if (target != 0) changeState(self, slot, target, truth);
                 }
             }
         }
@@ -266,7 +304,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub mt require(ResolvedType expected, ResolvedType actual, TokenSpan where, bool returning ?: false) {
         if (failed() || accepts(expected, actual)) return;
         string message := #"Expected {expected.name}, found {actual.name}";
-        if (returning) table.fail(DiagnosticCode.ReturnType, message, where, "", declaration().span);
+        if (returning) table.fail(DiagnosticCode.ReturnType, message, where, "", returnSite());
         else table.fail(DiagnosticCode.TypeMismatch, message, where);
     }
 
@@ -275,7 +313,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         if (owner != 0) return owner;
         usize enclosing := table.enclosing(context, SymbolKind.State);
         if (enclosing != 0 && program.signature(enclosing).parents::size > 0)
-            return program.signature(enclosing).parents[0];
+            return program.signature(enclosing).parents[0].symbol;
         return 0;
     }
 
@@ -296,25 +334,39 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         }
     }
 
+    // A call can delete a receiver through another alias. Its identity
+    // is still useful for diagnostics, but subsequent uses need checks.
+    pub mt unknownEffect() {
+        if (!tracksObjects && !tracksStates) return;
+        for (def i <- 0..locals::size) {
+            if (locals[i].live) locals[i].live = false;
+            if (tracksStates) locals[i].states = unknownStates();
+        }
+    }
+
     pub mt assignLocal(usize slot, NodeId source, usize? length) {
         Local binding := locals[slot - 1];
         Node n := node(source);
         if (binding.type.growable()) locals[slot - 1].length = length;
         locals[slot - 1].deleted = false;
+        if (tracksStates) locals[slot - 1].states = unknownStates();
+        bool live := n.kind == NodeKind.NewExpression && program.liveObject(body, source);
+        locals[slot - 1].live = live;
+        if (live) tracksObjects = true;
         locals[slot - 1].identity = nextIdentity;
         nextIdentity++;
         if (binding.type.name == "function" && n.kind == NodeKind.MemberExpression)
-            locals[slot - 1].receiver = program.expression(context, child(source, 0)).first();
+            locals[slot - 1].receiver = program.expression(body, child(source, 0)).first();
         if (n.kind == NodeKind.NameExpression) {
             usize from := local(n.value);
             if (from != 0) {
                 locals[slot - 1].identity = locals[from - 1].identity;
+                locals[slot - 1].live = locals[from - 1].live;
                 locals[slot - 1].receiver = locals[from - 1].receiver;
-                locals[slot - 1].active = locals[from - 1].active;
-                locals[slot - 1].knownStates = locals[from - 1].knownStates;
+                locals[slot - 1].states = locals[from - 1].states;
             }
-        } else if (n.kind == NodeKind.NewExpression && binding.type.symbol != 0 && n.value != "") {
-            newInstance(self, slot, binding.type.symbol);
+        } else if (live && binding.type.symbol != 0 && n.value != "") {
+            newInstance(self, slot, program.expression(body, source).first());
         }
         if (n.kind == NodeKind.ArrayLiteral && binding.type.array() && binding.type.element().payload().array()) {
             usize? columns := binding.columns;
@@ -330,14 +382,14 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     pub mt initialized(usize id, NodeId use) {
         Symbol s := table.get(id);
-        if (s.kind == SymbolKind.Field && declaration().kind == SymbolKind.Field && s.owner == declaration().owner
-            && table.syntax(s.owner).kind == NodeKind.ClassDeclaration && s.ordinal >= declaration().ordinal)
+        if (s.kind == SymbolKind.Field && initializing != 0 && s.owner == declaration().owner
+            && s.ordinal >= table.get(initializing).ordinal)
             table.fail(DiagnosticCode.PartialClassInstance, #"Field '{s.name}' has not been initialized", unit.nameSpan(use), "", s.span);
     }
 
     pub mt<bool> access(usize id, NodeId use) {
         Symbol s := table.get(id);
-        if (s.visible || s.owner == ownerType() || s.owner == declaration().owner) return true;
+        if (s.visible) return true;
         usize ancestor = declaration().owner;
         while (ancestor != 0) {
             if (s.owner == ancestor) return true;
@@ -355,7 +407,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         usize[] found := table.find(owner, name);
         if (found::size != 0) return found;
         for (def parent <- program.signature(owner).parents) {
-            usize[] inherited := members(parent, name, depth + 1);
+            usize[] inherited := members(parent.symbol, name, depth + 1);
             if (inherited::size != 0) return inherited;
         }
         return [];
@@ -368,22 +420,5 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         string family := table.get(t.symbol).name;
         string name := if (family == "Integer") "int" else family.toLowerCase();
         return plain(name + t.name.removePrefix(family));
-    }
-
-    pub mt<usize> primitiveOwner(ResolvedType type) {
-        string family = "";
-        if (type.integer()) family = "Integer";
-        else if (type.floating()) family = "Float";
-        else if (type.name == "char") family = "Char";
-        else if (type.name == "bool") family = "Bool";
-        else if (type.name == "string") family = "String";
-        if (family == "") return 0;
-        for (def i <- 0..table.fileCount()) {
-            if (!table.file(i).standard) continue;
-            usize space := table.member(table.file(i).globals, "std", SymbolKind.Namespace);
-            usize member := table.member(space, family, SymbolKind.Type);
-            if (member != 0) return member;
-        }
-        return 0;
     }
 }

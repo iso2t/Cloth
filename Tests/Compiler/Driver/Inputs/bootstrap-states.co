@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+typedef<class> Box<T>(pub T seed) {
+    pub mt<T> read() = self.seed;
+    pub state<T> ::read();
+    pub default(self.seed) state<T> Ready {
+        mt<T> read() = state;
+    }
+}
+
+typedef<class> Queue {
+    pub def<int> entries = 0;
+    pub state<string[]> Loaded {
+        init { self.entries += 1; }
+        pub mt<string> replace(string next) {
+            self -> Loaded([next]);
+            return state[0];
+        }
+        pub mt<string> pop() {
+            self <- Loaded;
+            return state[0];
+        }
+    }
+}
+
+fn<int> main(string[] args) {
+    def box = Box<string>::new("fort" + "y");
+    def queue = Queue::new();
+    if (args::size == 0) queue -> Loaded([box::read()]);
+    if (box.read() != "forty") return 2;
+    box::delete;
+    string first = queue::replace("t" + "wo");
+    string second = queue::pop();
+    bool valid = queue.entries == 2 && !(queue is Loaded);
+    queue::delete;
+    return if (valid && first == "forty" && second == "two") 42 else 1;
+}

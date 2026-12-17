@@ -6,7 +6,7 @@
 using Frontend: NodeId, NodeKind, ResolvedType;
 using lowering.aggregate_storage: writeSlot;
 using lowering.array_access: checkedIndex, elements;
-using lowering.array_place: Destination, afterArguments;
+using lowering.array_place: Destination, afterArguments, refresh;
 using lowering.array_shape: SlotAddress, updateGrowableWitness;
 using lowering.array_storage: word;
 using lowering.expressions: expression;
@@ -71,7 +71,7 @@ pub fn<ValueRef> rowAddress(FunctionLowering f, RowWrite path, bool rootOnly ?: 
     return slot;
 }
 
-pub fn<RowWrite?> selectRow(FunctionLowering f, NodeId target, SlotAddress? base ?: null) {
+pub fn<RowWrite?> selectRow(FunctionLowering f, NodeId target, Destination base) {
     NodeId root = target;
     NodeId[] indices = [];
     while (f.unit.node(root).kind == NodeKind.IndexExpression) {
@@ -81,7 +81,7 @@ pub fn<RowWrite?> selectRow(FunctionLowering f, NodeId target, SlotAddress? base
     ResolvedType type = f.typeOf(root);
     if (!type.dynamicArray() || !type.element().array()) return null;
     type = type.openArray();
-    RowWrite path = {root, base ?: f.place(root), [], {0, 0}};
+    RowWrite path = {root, base.place, [], {0, 0}};
     usize i = indices::size;
     while (i > 0 && f.active()) {
         i--;
@@ -89,8 +89,10 @@ pub fn<RowWrite?> selectRow(FunctionLowering f, NodeId target, SlotAddress? base
         def raw := expression(f, index);
         if (!f.active()) return null;
         def kind := f.unit.node(index).kind;
-        if (path.cell.handle == 0 || (kind != NodeKind.IntegerLiteral && kind != NodeKind.NameExpression))
+        if (path.cell.handle == 0 || (kind != NodeKind.IntegerLiteral && kind != NodeKind.NameExpression)) {
+            path.place = refresh(f, base);
             path.cell = rowAddress(f, path);
+        }
         type = type.element();
         def element := f.owner.slotType(f.context, target, type);
         def cells := elements(f, f.module.load(path.cell), element);

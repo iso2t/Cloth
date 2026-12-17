@@ -3,10 +3,13 @@
 // See Backend/src/backend/nullable_value.cpp
 // See Backend/src/backend/lowering/expressions.cpp
 
-using Frontend: NodeId, NodeKind, ResolvedType;
+using Frontend: CallTarget, NodeId, NodeKind, ResolvedType;
+using class_objects: objectData;
+using lowering.object_value: directSelf;
 using lowering.array_storage: snapshot;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.string_value: equalText;
 using lowering.range_value: RangeValue, equal, unpack;
 using lowering.scalars: operandType;
 using lowering.struct_equality: compareStruct;
@@ -19,8 +22,8 @@ fn<ValueRef> present(FunctionLowering f, ValueRef value) {
 
 // A user-defined operator may have side effects. Enter its block only
 // when both operands are present, preserving the written operand order.
-fn<ValueRef> compareOptionalStruct(FunctionLowering f, NodeId site, ResolvedType type, ValueRef left, ValueRef right,
-                                    bool negate, bool leftTagged, bool rightTagged) {
+pub fn<ValueRef> compareOptional(FunctionLowering f, NodeId site, ResolvedType type, ValueRef left, ValueRef right,
+                                 bool negate, bool leftTagged, bool rightTagged, CallTarget? method ?: null) {
     def m := f.module;
     def entry := m.current();
     def yes := m.constant(m.integer(1), 1);
@@ -33,7 +36,15 @@ fn<ValueRef> compareOptionalStruct(FunctionLowering f, NodeId site, ResolvedType
     def end := m.block("equality.end");
     m.branch(m.binary("&", a, b, false), both, end);
     m.position(both);
-    def result := compareStruct(f, site, type, x, y, negate);
+    ValueRef result = {0, 0};
+    if (method != null) {
+        objectData(f, x, directSelf(f, f.unit.child(site, 0)));
+        objectData(f, y, false);
+        def value := m.invoke(f.owner.declare(method.body), [x, y]);
+        f.effects++;
+        bool invert := negate && f.owner.program.table.get(method.target).name == "==";
+        result = m.compare(if (invert) "==" else "!=", value, m.constant(m.integer(8), 0), false);
+    } else result = compareStruct(f, site, type, x, y, negate);
     if (!f.active()) return {0, 0};
     def exit := m.jump(end);
     m.position(end);
@@ -57,7 +68,8 @@ pub fn<ValueRef> compareNullable(FunctionLowering f, NodeId site, ResolvedType t
     def m := f.module;
     def payload := type.payload();
     ValueRef same = {0, 0};
-    if (payload.range()) {
+    if (payload.name == "string") same = equalText(f, left, right, true);
+    else if (payload.range()) {
         // Skip finite-endpoint traps when either range is absent.
         ValueRef check = {0, 0};
         if (payload.endpoint().floating()) {
@@ -68,7 +80,7 @@ pub fn<ValueRef> compareNullable(FunctionLowering f, NodeId site, ResolvedType t
         def b := rangePayload(f, payload.endpoint(), right, check);
         same = equal(f, a, b, payload.endpoint());
     } else if (f.owner.program.isStruct(payload)) {
-        return compareOptionalStruct(f, site, payload, left, right, negate, leftTagged, rightTagged);
+        return compareOptional(f, site, payload, left, right, negate, leftTagged, rightTagged);
     } else {
         def y := m.extract(right, 1);
         def x := m.extract(left, 1);

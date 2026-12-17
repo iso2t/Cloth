@@ -132,6 +132,79 @@
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.mixed-fields.exe"
 # RUN: %cc "%t.lower/copy-row-cells.o" %runtime -lm -o "%t.copy-row-cells.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.copy-row-cells.exe"
+# RUN: %cc "%t.lower/managed-array-cells.o" %runtime -o "%t.managed.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.managed.exe"
+# RUN: %cc "%t.lower/nullable-growable-array-fields.o" %runtime -o "%t.nullable-rows.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.nullable-rows.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array length does not match fixed extent" 1 "%t.nullable-rows.exe" change-width
+# RUN: %cc "%t.lower/bootstrap-generics.o" %runtime -lm -o "%t.generics.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.generics.exe"
+# RUN: %cc "%t.lower/generic-numeric-widths.o" %runtime -lm -o "%t.widths.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.widths.exe"
+# RUN: %cc "%t.lower/bootstrap-classes.o" %runtime -lm -o "%t.classes.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.classes.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.classes.exe" expired
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.classes.exe" borrowed field
+# RUN: %cc "%t.lower/class-array-copy.o" %runtime -lm -o "%t.class-copy.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.class-copy.exe"
+# RUN: %cc "%t.lower/class-constructor-arguments.o" %runtime -lm -o "%t.arguments.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array length does not match fixed extent" 1 "%t.arguments.exe"
+# RUN: %cc "%t.lower/method-dispatch.o" %runtime -lm -o "%t.dispatch.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.dispatch.exe"
+# RUN: %cc "%t.lower/bootstrap-states.o" %runtime -lm -o "%t.payload.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.payload.exe"
+# RUN: %cc "%t.lower/active-states.o" %runtime -lm -o "%t.multi.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.multi.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is ambiguous across active states" 1 "%t.multi.exe" ambiguous
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is unavailable in the active state" 1 "%t.multi.exe" inactive
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is unavailable in the active state" 1 "%t.multi.exe" empty
+# RUN: "%t.exe" --stdlib %stdlib --src "%S/Inputs/state-dispatch.co" --emit-object "%t.state.o"
+# RUN: %cc "%t.state.o" %runtime -lm -o "%t.state.exe"
+# RUN: %expect_exit --stdout-line 41 --stdout-line 40 --stdout-line 41 --empty-stderr 42 "%t.state.exe"
+# RUN: %expect_exit --stdout-line 41 --stdout-line 40 --stderr-line "Cloth runtime error: method is unavailable in the active state" 1 "%t.state.exe" missing
+# RUN: "%t.exe" --stdlib %stdlib --src "%S/Inputs/object-initial-state.co" --emit-object "%t.initial.o"
+# RUN: %cc "%t.initial.o" %runtime -lm -o "%t.initial.exe"
+# RUN: %expect_exit --stdout-line "select station" --stdout-line 19 --stdout-line "muted" --empty-stderr 42 "%t.initial.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is unavailable in the active state" 1 "%t.initial.exe" empty
+# RUN: "%t.exe" --stdlib %stdlib --src "%S/Inputs/call-results.co" --emit-object "%t.call-results.o"
+# RUN: %cc "%t.call-results.o" %runtime -lm -o "%t.call-results.exe"
+# RUN: %expect_exit --stdout-line 4 --stdout-line 1 --stdout-line 2 --stdout-line 3 --stdout-line 8 --stdout-line 9 --stdout-line 10 --stdout-line 11 --stdout-line 5 --stdout-line 6 --stdout-line 20 --stdout-line 21 --stdout-line 32 --stdout-line 42 --stdout-line 33 --stdout-line 43 --stdout-line 34 --stdout-line 44 --empty-stderr 42 "%t.call-results.exe"
+# RUN: "%t.exe" --stdlib %stdlib --src "%S/Inputs/class-lifetime.co" --emit-object "%t.class-lifetime.o"
+# RUN: %cc "%t.class-lifetime.o" %runtime -lm -o "%t.class-lifetime.exe"
+# RUN: %expect_exit --stdout-line 7 --stdout-line 8 --stdout-line 9 --stdout-line 10 --stdout-line 42 --stdout-line 11 --empty-stderr 42 "%t.class-lifetime.exe"
+# RUN: "%t.exe" --stdlib %stdlib --src "%S/Inputs/class-lifetime-errors.co" --emit-object "%t.class-lifetime-errors.o"
+# RUN: %cc "%t.class-lifetime-errors.o" %runtime -lm -o "%t.class-lifetime-errors.exe"
+# RUN: %expect_exit --stdout-line 1 --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class-lifetime-errors.exe"
+# RUN: %expect_exit --stdout-line 9 --stderr-line "Cloth runtime error: access to a class instance during destruction" 1 "%t.class-lifetime-errors.exe" a b c d e
+# RUN: %expect_exit --stdout-line 1 --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class-lifetime-errors.exe" a b c d e f g h
+# RUN: %expect_exit --stdout-line 42 --empty-stderr 42 "%t.class-lifetime-errors.exe" a b c d e f g h i j
+# RUN: "%t.exe" --stdlib %stdlib --src "%S/Inputs/println.co" --emit-object "%t.hello.o"
+# RUN: %cc "%t.hello.o" %runtime -lm -o "%t.hello.exe"
+# RUN: %expect_exit --stdout-line "Hello, world!" --empty-stderr 0 "%t.hello.exe"
+# RUN: "%t.exe" --stdlib %stdlib --src "%S/Inputs/bootstrap-console.co" --emit-object "%t.console.o"
+# RUN: %cc "%t.console.o" %runtime -lm -o "%t.console.exe"
+# RUN: %expect_exit --stdout-line "answer = 42" --stderr-line 7 --stderr-line "ready true" 0 "%t.console.exe"
+# RUN: %cc "%t.lower/bootstrap-strings.o" %runtime -lm -o "%t.strings.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.strings.exe" "λ😀"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: string index out of bounds" 1 "%t.strings.exe" index
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid substring bounds" 1 "%t.strings.exe" reversed
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.strings.exe" borrow
+# RUN: %cc -std=c11 -I "%{root}/Runtime/include" -I "%{root}/ThirdParty/utf8proc" -DUTF8PROC_STATIC \
+# RUN:   -include "%S/Inputs/text-allocator.h" -c "%{root}/Runtime/src/text.c" -o "%t.tracked-text.o"
+# RUN: %cc "%t.lower/bootstrap-strings.o" "%t.tracked-text.o" %runtime -lm -o "%t.strings-tracked.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.strings-tracked.exe"
+# RUN: %cc -I "%{root}/Runtime/include" -DCLOTH_TEST_TRACK_ARRAYS -include "%S/Inputs/growable-array-allocator.h" \
+# RUN:   -c "%{root}/Runtime/src/array.c" -o "%t.tracked-array.o"
+# RUN: %cc "%t.lower/managed-array-cells.o" "%t.tracked-array.o" -DCLOTH_TEST_ALLOCATION_BALANCE_ONLY \
+# RUN:   -I "%S/Inputs" -I "%{root}/Runtime/include" "%S/Inputs/growable-array-allocator.c" %runtime -o "%t.managed-tracked.exe"
+# RUN: %expect_exit --stdout-line "Growable array allocations balanced" --empty-stderr 42 "%t.managed-tracked.exe"
+# RUN: %cc "%t.lower/bootstrap-results.o" "%t.tracked-text.o" "%t.tracked-array.o" -DCLOTH_TEST_ALLOCATION_BALANCE_ONLY \
+# RUN:   -I "%S/Inputs" -I "%{root}/Runtime/include" "%S/Inputs/growable-array-allocator.c" %runtime -lm -o "%t.results.exe"
+# RUN: %expect_exit --stdout-line "Growable array allocations balanced" --empty-stderr 42 "%t.results.exe"
+# RUN: %cc "%t.lower/managed-bounds.o" %runtime -o "%t.managed-bounds.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: array index out of bounds" 1 "%t.managed-bounds.exe"
+# RUN: %cc "%t.lower/managed-receiver.o" %runtime -o "%t.managed-receiver.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to an invalidated array element" 1 "%t.managed-receiver.exe"
 # RUN: %cc "%t.lower/empty-width.o" %runtime -lm -o "%t.empty-width.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.empty-width.exe"
 # RUN: %cc "%t.lower/replace-width.o" %runtime -lm -o "%t.replace-width.exe"

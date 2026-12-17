@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/lowering/storage_access.cpp
+// See Backend/src/backend/lowering/assignments.cpp
+
+using Frontend: NodeId, NodeKind;
+using lowering.array_access: Buffer, checkedIndex, elements, fixedOffset;
+using lowering.array_shape: SlotAddress;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.rectangular: RowWrite, rowAddress, selectRow;
+using lowering.struct_value: fieldRoot, projectSlot;
+using value_types: TypeRef, ValueRef;
+
+// An indexed field can move while a later index, argument or RHS runs.
+// Retain the evaluated coordinates from the first movable cell onwards.
+// Each projection also recovers the field's current shape record.
+pub typedef<struct> Projection {
+    pub NodeId index, pub NodeId target, pub ValueRef offset, pub RowWrite? row;
+}
+pub typedef<struct> Destination {
+    pub SlotAddress place, pub SlotAddress anchor, pub Projection[] path, pub RowWrite? row;
+}
+
+fn<SlotAddress> field(FunctionLowering f, NodeId index, NodeId target, ValueRef cell) {
+    if (index.index == target.index) return {cell, {0, 0}};
+    return projectSlot(f, index, target, f.view(index, cell, true), true);
+}
+
+fn<Buffer> writableBuffer(FunctionLowering f, NodeId array, SlotAddress base, TypeRef type) {
+    // Match the owner checks at writable access and at descriptor load.
+    if (!f.checkObjectAccess(array, true)) {
+        f.checkReceiverAccess(array);
+        f.checkReceiverAccess(array);
+    }
+    return elements(f, f.view(array, f.module.load(base.operand)), type);
+}
+
+fn<SlotAddress> project(FunctionLowering f, SlotAddress base, Projection step) {
+    def m := f.module;
+    NodeId id := step.index;
+    NodeId array := f.unit.child(id, 0);
+    ValueRef cell = {0, 0};
+    RowWrite? row = step.row;
+    if (row != null) {
+        row.place = base;
+        cell = rowAddress(f, row);
+    } else if (f.typeOf(array).dynamicArray()) {
+        def type := f.owner.slotType(f.context, id, f.declaredType(id));
+        def data := writableBuffer(f, array, base, type);
+        ValueRef offset = step.offset;
+        if (step.target.index != id.index)
+            offset = checkedIndex(f, f.unit.child(id, 1), offset, data.length, f.owner.program.sizeBits);
+        else m.checkArray(m.compare(">=", offset, data.length, false));
+        cell = m.cell(type, data.data, offset, true);
+    } else cell = m.cell(f.storageType(array), f.view(array, base.operand, true), step.offset);
+    return field(f, id, step.target, cell);
+}
+
+pub fn<SlotAddress> refresh(FunctionLowering f, Destination dest) {
+    if (dest.path::size == 0) return dest.place;
+    SlotAddress current = dest.anchor;
+    for (def step <- dest.path) current = project(f, current, step);
+    return current;
+}
+
+pub fn<Destination> destination(FunctionLowering f, NodeId target, bool read) {
+    NodeId id := fieldRoot(f, target);
+    if (f.unit.node(id).kind != NodeKind.IndexExpression) {
+        def place := f.place(target);
+        return {place, place, [], null};
+    }
+    bool member := id.index != target.index;
+    NodeId array := f.unit.child(id, 0);
+    NodeId index := f.unit.child(id, 1);
+    NodeId root = array;
+    while (f.unit.node(root).kind == NodeKind.IndexExpression) root = f.unit.child(root, 0);
+    bool rows := f.typeOf(root).dynamicArray() && f.typeOf(root).element().array();
+    Destination dest = destination(f, if (rows) root else array, true);
+    if (!f.active()) return dest;
+    def m := f.module;
+    Projection step = {id, target, {0, 0}, null};
+    ValueRef cell = {0, 0};
+    if (rows) {
+        RowWrite? row := selectRow(f, id, dest);
+        if (row == null || !f.active()) return dest;
+        cell = row.cell;
+        if (!member) {
+            dest.row = row;
+            dest.place = {cell, {0, 0}};
+            return dest;
+        }
+        step.row = row;
+    } else if (f.typeOf(array).dynamicArray()) {
+        def raw := expression(f, index);
+        if (!f.active()) return dest;
+        def base := refresh(f, dest);
+        def type := f.owner.slotType(f.context, id, f.declaredType(id));
+        def data := writableBuffer(f, array, base, type);
+        def offset := checkedIndex(f, index, raw, data.length, f.owner.program.sizeBits);
+        if (read || member) cell = m.cell(type, data.data, offset, true);
+        step.offset = if (member) raw else offset;
+    } else {
+        ValueRef base = f.view(array, dest.place.operand, true);
+        step.offset = fixedOffset(f, index, f.typeOf(array).length() ?: 0);
+        if (!f.active()) return dest;
+        f.checkReceiverAccess(array);
+        if (dest.path::size != 0) base = f.view(array, refresh(f, dest).operand, true);
+        cell = m.cell(f.storageType(array), base, step.offset);
+    }
+    dest.place = field(f, id, target, cell);
+    if (dest.path::size != 0 || rows || f.typeOf(array).dynamicArray()) dest.path.append(step);
+    else dest.anchor = dest.place;
+    return dest;
+}
+
+pub fn<ValueRef> payloadAddress(FunctionLowering f, NodeId receiver, SlotAddress place) {
+    def stored := f.declaredType(receiver);
+    if (!stored.nullable()) return place.operand;
+    return f.module.field(f.owner.slotType(f.context, receiver, stored), place.operand, 1);
+}
+
+pub fn<ValueRef> afterArguments(FunctionLowering f, NodeId receiver, Destination dest, ValueRef slot) {
+    f.checkReceiverAccess(receiver);
+    if (dest.path::size == 0) return slot;
+    return payloadAddress(f, receiver, refresh(f, dest));
+}

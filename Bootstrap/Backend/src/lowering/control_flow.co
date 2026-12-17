@@ -4,10 +4,9 @@
 
 using Frontend: LoopFlow, NodeId, NodeKind;
 using lowered_module: BlockRef;
-using lowering.array_storage: assignArray;
-using lowering.buffer_ownership: assignStruct;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.results: ResultExit, lowerValues, resultExit, yieldResults;
 using lowering.statements: statement;
 using value_types: ValueRef;
 
@@ -39,41 +38,30 @@ fn transfer(FunctionLowering f, BlockRef target) {
     else f.module.unreachable();
 }
 
-fn<ValueRef> armValue(FunctionLowering f, NodeId id, NodeId branch) {
+fn<ValueRef[]> armValues(FunctionLowering f, ResultExit exit, NodeId branch) {
     NodeId tail = branch;
     def n := f.unit.node(branch);
     if (n.kind == NodeKind.Block) {
         for (def i <- 0..n.childCount) {
             tail = f.unit.child(branch, i);
-            if (i + 1 < n.childCount && !statement(f, tail)) return {0, 0};
+            if (i + 1 < n.childCount && !statement(f, tail)) return [];
         }
         if (f.unit.node(tail).kind == NodeKind.ExpressionStatement) tail = f.unit.child(tail, 0);
         else if (f.unit.node(tail).kind != NodeKind.IfStatement) {
             statement(f, tail);
-            return {0, 0};
+            return [];
         }
     }
-    ValueRef value := if (f.unit.node(tail).kind == NodeKind.IfStatement) conditional(f, tail, true)
-                      else expression(f, tail);
-    if (!f.active() || !f.owner.program.expression(f.context, id).fallsThrough) return {0, 0};
-    return f.convert(tail, value, f.typeOf(id));
+    return lowerValues(f, tail, exit.types);
 }
 
-fn arm(FunctionLowering f, NodeId id, NodeId branch, bool required, BlockRef end, ValueRef result, ValueRef owner) {
-    usize mark := f.mark();
-    ValueRef value = {0, 0};
-    if (required) value = armValue(f, id, branch);
-    else statement(f, branch);
-    if (owner.handle != 0 && f.active()) {
-        // Copy the selected result out before releasing branch-local arrays.
-        if (f.typeOf(id).payload().dynamicArray()) assignArray(f, id, owner, f.typeOf(id), value);
-        else assignStruct(f, id, f.typeOf(id), owner, value);
-        value = f.module.load(owner);
-    }
-    f.cleanup(mark);
-    if (!f.active()) return;
-    if (result.handle == 0) transfer(f, end);
-    else f.module.incoming(result, value, f.module.jump(end));
+fn arm(FunctionLowering f, NodeId id, NodeId branch, bool required, ResultExit exit) {
+    if (required) {
+        def values := armValues(f, exit, branch);
+        if (f.active() && exit.phi.handle != 0) yieldResults(f, id, exit, values);
+    } else statement(f, branch);
+    f.cleanup(exit.mark);
+    if (f.active()) transfer(f, exit.end);
 }
 
 fn<ValueRef> testValue(FunctionLowering f, NodeId id) {
@@ -85,22 +73,11 @@ fn<ValueRef> testValue(FunctionLowering f, NodeId id) {
 
 pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required) {
     def m := f.module;
+    def info := f.owner.program.expression(f.context, id);
     BlockRef end = {0, 0};
-    ValueRef result = {0, 0};
-    ValueRef owner = {0, 0};
-    if (f.owner.program.expression(f.context, id).fallsThrough) {
-        end = m.block("if.end");
-        if (required) {
-            def type := f.llvmType(id);
-            if (!f.valid()) return {0, 0};
-            if (f.typeOf(id).payload().dynamicArray()) owner = f.ownArray(id, f.typeOf(id), true);
-            else if (f.owner.ownsBuffers(f.typeOf(id))) owner = f.ownStruct(id, f.typeOf(id), true);
-            def saved := m.current();
-            m.position(end);
-            result = m.merge(type);
-            m.position(saved);
-        }
-    }
+    if (info.fallsThrough) end = m.block("if.end");
+    def exit := resultExit(f, id, if (required && info.fallsThrough) info.results else [], end);
+    if (!f.valid()) return {0, 0};
     usize count := f.unit.node(id).childCount;
     usize i = 0;
     while (i + 1 < count) {
@@ -110,17 +87,17 @@ pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required) {
         def no := m.block("if.else");
         m.branch(condition, yes, no);
         m.position(yes);
-        arm(f, id, f.unit.child(id, i + 1), required, end, result, owner);
+        arm(f, id, f.unit.child(id, i + 1), required, exit);
         if (!f.valid()) return {0, 0};
         m.position(no);
         i += 2;
     }
     if (f.active()) {
-        if (i < count) arm(f, id, f.unit.child(id, i), required, end, result, owner);
+        if (i < count) arm(f, id, f.unit.child(id, i), required, exit);
         else transfer(f, end);
     }
     if (f.valid() && end.handle != 0) m.position(end);
-    return result;
+    return exit.phi;
 }
 
 pub fn loopBody(FunctionLowering f, NodeId body, BlockRef next, BlockRef exit) {

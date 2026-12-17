@@ -9,11 +9,13 @@ using api: openModule, closeModule, verifyIr, emitModule, integerType, floatType
            buildOverflow, extractOverflow, buildGuard, buildRangeCheck, buildRoundedFloat, constantZero,
            rangeType, arrayType, descriptorType, initialValue, constantValue, constantIndex, buildInsert, buildExtract,
            buildFieldAddress, buildElementAddress, readPointer, writePointer, buildArrayGuard, buildArrayCall,
-           arrayInitializer, structType, pointerType, buildBorrowCheck, buildArrayBorrow, buildRowLayout, buildRowsCall,
-           buildCellLayout, buildCellBacking, buildCellsCall, buildBackingAddress, freeRefs;
+           arrayInitializer, structType, pointerType, buildBorrowCheck, buildArrayBorrow, buildPointerWord, buildRowLayout, buildRowsCall,
+           buildCellLayout, buildCellBacking, buildCellsCall, buildObjectBacking, buildBackingAddress, buildRuntimeCall, exitString, freeRefs,
+           constText, buildReference, finishIndexing;
 using Diagnostics: DiagnosticCode, error;
 using function_abi: FunctionRef, declare, call, typeRefs, valueRefs;
 using llvm.core: Handles;
+using api: namedStorage, storageLayout, typeTag, viewList, dispatchTable, stateTag, stateEntry, finishTable, buildIndirect;
 using std::strings;
 using value_types: Scalar, TypeRef, ValueRef, scalarType;
 
@@ -97,12 +99,103 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         return checkedType(result, true);
     }
 
+    // A literal null occupies an empty field until its destination
+    // supplies the nullable payload type.
+    pub mt<TypeRef> nullType() = checkedType(if (valid()) structType(h.context, 0, 0) else 0);
     pub mt<TypeRef> pointer() = checkedType(if (valid()) pointerType(h.context) else 0);
+    pub mt<TypeRef> textType() = structure([pointer(), scalar(Scalar.Size), pointer()]);
+    pub mt<ValueRef> textLiteral(string text) =
+        checkedValue(if (valid()) constText(h.module, text) else 0,
+                     "Cannot store string literal in the target address space");
+
+    pub mt referenceText(ValueRef owner, bool retain) {
+        if (!valid() || !owner.belongsTo(h.context) || !buildReference(h.builder, owner.handle, retain))
+            fail("Invalid text owner");
+    }
+
+    pub mt finishTextIndexing() {
+        if (valid()) finishIndexing(h.module, h.builder);
+    }
+
+    pub mt<ValueRef> exitLabel(string text, bool path) =
+        checkedValue(if (valid()) exitString(h.builder, std::encodeUtf8(text + "\0"), path) else 0, "Invalid exit label");
+
+    pub mt<ValueRef> runtime(string name, TypeRef result, final ValueRef[] args) {
+        usize refs := valueRefs(h.context, args);
+        usize handle := if (valid() && result.belongsTo(h.context))
+            buildRuntimeCall(h.builder, std::encodeUtf8("cloth_rt_" + name + "\0"), result.handle, refs, args::size) else 0;
+        freeRefs(refs);
+        return checkedValue(handle, #"Invalid runtime call '{name}'");
+    }
+
+    pub mt<TypeRef> objectStorage(string name, final TypeRef[] fields) {
+        usize refs := typeRefs(h.context, fields);
+        usize result := if (valid()) namedStorage(h.context, name, refs, fields::size) else 0;
+        freeRefs(refs);
+        return checkedType(result, true);
+    }
+
+    pub mt<ValueRef> objectLayout(TypeRef storage, bool alignment, bool payload ?: false) =
+        checkedValue(if (valid() && storage.belongsTo(h.context)) storageLayout(h.module, storage.handle, alignment, payload) else 0,
+                     "Invalid target object layout");
+
+    pub mt<ValueRef> objectTag(string name) =
+        checkedValue(if (valid()) typeTag(h.module, name) else 0, "Invalid class tag");
+
+    pub mt<ValueRef> objectViews(final ValueRef[] tags) {
+        usize refs := valueRefs(h.context, tags);
+        usize result := if (valid()) viewList(h.module, refs, tags::size) else 0;
+        freeRefs(refs);
+        return checkedValue(result, "Invalid object views");
+    }
+
+    pub mt<ValueRef> objectDispatch() =
+        checkedValue(if (valid()) dispatchTable(h.module) else 0, "Invalid class dispatch table");
+
+    pub mt<ValueRef> newStateTag() =
+        checkedValue(if (valid()) stateTag(h.module) else 0, "Invalid state tag");
+
+    pub mt<ValueRef> stateRow(ValueRef tag, final ValueRef[] methods) {
+        usize refs := valueRefs(h.context, methods);
+        usize result := if (valid() && tag.belongsTo(h.context))
+            stateEntry(h.module, tag.handle, refs, methods::size) else 0;
+        freeRefs(refs);
+        return checkedValue(result, "Invalid state methods");
+    }
+
+    pub mt completeDispatch(ValueRef table, final ValueRef[] methods, ValueRef[] rows, usize selected) {
+        rows.append(initial(structure([pointer(), pointer()])));
+        usize refs := valueRefs(h.context, methods);
+        usize values := valueRefs(h.context, rows);
+        if (!valid() || !table.belongsTo(h.context) || (methods::size != 0 && refs == 0)
+            || values == 0 || selected >= rows::size) fail("Invalid method table");
+        else finishTable(h.module, table.handle, refs, methods::size, values, rows::size, selected);
+        freeRefs(values);
+        freeRefs(refs);
+    }
+
+    pub mt<ValueRef> invokeIndirect(TypeRef result, ValueRef function, final ValueRef[] args) {
+        usize refs := valueRefs(h.context, args);
+        usize handle := if (valid() && result.belongsTo(h.context) && function.belongsTo(h.context))
+            buildIndirect(h.builder, result.handle, function.handle, refs, args::size) else 0;
+        freeRefs(refs);
+        return checkedValue(handle, "Invalid indirect call");
+    }
+
+    pub mt<ValueRef> functionPointer(FunctionRef function) {
+        if (function.handle == 0) return initial(pointer());
+        return checkedValue(if (function.belongsTo(h.context)) function.handle else 0, "Invalid callback");
+    }
+
     pub mt<TypeRef> receiverType() = structure([pointer(), integer(64), integer(8)]);
     pub mt checkBorrow(ValueRef owner, ValueRef permission) {
         if (!valid() || !owner.belongsTo(h.context) || !permission.belongsTo(h.context)
             || !buildBorrowCheck(h.builder, owner.handle, permission.handle)) fail("Invalid struct borrow");
     }
+
+    pub mt<ValueRef> pointerWord(ValueRef data) =
+        checkedValue(if (valid() && data.belongsTo(h.context)) buildPointerWord(h.builder, data.handle) else 0,
+                     "Expected a buffer address");
 
     pub mt<ValueRef> borrowArray(ValueRef owner, ValueRef permission, ValueRef data) {
         // Match ClothArrayReceiverBorrow in Runtime/include/cloth/array.h.
@@ -141,6 +234,14 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     pub mt<ValueRef> cell(TypeRef type, ValueRef base, ValueRef index, bool buffer ?: false) =
         checkedValue(if (valid() && type.belongsTo(h.context) && base.belongsTo(h.context) && index.belongsTo(h.context))
                      buildElementAddress(h.builder, type.handle, base.handle, index.handle, buffer) else 0, "Invalid array address");
+    pub mt<ValueRef> objectBacking(ValueRef handle, TypeRef storage, BlockRef entry) {
+        def bytes := objectLayout(storage, false);
+        def alignment := objectLayout(storage, true);
+        return checkedValue(if (valid() && handle.belongsTo(h.context) && (entry.handle == 0 || entry.belongsTo(h.context)))
+            buildObjectBacking(h.builder, handle.handle, bytes.handle, alignment.handle, entry.handle) else 0,
+            "Invalid class field backing");
+    }
+
     pub mt<ValueRef> backingAddress(TypeRef block, ValueRef base, final ValueRef[] indices) {
         usize refs := valueRefs(h.context, indices);
         usize result := if (valid() && block.belongsTo(h.context) && base.belongsTo(h.context) && refs != 0)
