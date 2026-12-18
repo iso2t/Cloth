@@ -135,10 +135,12 @@ fixtures. A sanitizer finding fails the fixture even when it expects a
 Cloth diagnostic. A failure on one runner leaves the other jobs running.
 
 CI runs lit with two workers and a 60-second timeout per fixture.
-The ``Compiler/Driver/bootstrap-lexer.test`` fixture builds the self-hosted
-compiler, rebuilds its libraries, and compares its output with the C++
-compiler's output. Lit times all those commands together, so CI gives
-this fixture 15 minutes in both runs. To use the same limits locally,
+Two fixtures get 15 minutes each in both runs because lit times the build
+and all the comparisons together. ``Backend/bootstrap-llvm.test`` builds
+the LLVM backend and compares IR, assembly, and object files.
+``Compiler/Driver/bootstrap-lexer.test`` builds the self-hosted compiler,
+rebuilds its libraries, and compares its output with the C++ compiler's
+output. To use the same limits locally,
 install ``lit`` and ``psutil`` from ``Tests/Support/requirements-ci.txt``
 and run the following command.
 

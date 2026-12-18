@@ -9,6 +9,7 @@ using api: invokeClang;
 interop<C> {
     #include <llvm-c/Core.h>
     #include <llvm-c/BitReader.h>
+    #include <llvm-c/DebugInfo.h>
     #include <llvm-c/Linker.h>
     #include <errno.h>
     #include <stdbool.h>
@@ -24,7 +25,7 @@ interop<C> {
         if (!*detail) *detail = LLVMGetDiagInfoDescription(info);
     }
 
-    static void mergeBitcode(LLVMModuleRef module, LLVMMemoryBufferRef buffer, char *message, size_t limit) {
+    static void mergeBitcode(LLVMModuleRef module, LLVMMemoryBufferRef buffer, bool generatedAdapter, char *message, size_t limit) {
         LLVMContextRef ctx = LLVMGetModuleContext(module);
         LLVMDiagnosticHandler saved = LLVMContextGetDiagnosticHandler(ctx);
         void *savedData = LLVMContextGetDiagnosticContext(ctx);
@@ -38,9 +39,13 @@ interop<C> {
             snprintf(message, limit, "Clang target '%s' (%s) differs from Cloth target '%s' (%s)",
                      LLVMGetTarget(source), LLVMGetDataLayoutStr(source), LLVMGetTarget(module), LLVMGetDataLayoutStr(module));
             LLVMDisposeModule(source);
-        } else if (LLVMLinkModules2(module, source)) {
-            snprintf(message, limit, "Could not link C bitcode into the Cloth module\n%s", detail ? detail : "");
-        } else message[0] = 0;
+        } else {
+            // Match the native driver, which feeds the adapter to Clang through a temporary file.
+            if (generatedAdapter) LLVMStripModuleDebugInfo(source);
+            if (LLVMLinkModules2(module, source)) {
+                snprintf(message, limit, "Could not link C bitcode into the Cloth module\n%s", detail ? detail : "");
+            } else message[0] = 0;
+        }
         LLVMDisposeMemoryBuffer(buffer);
         LLVMContextSetDiagnosticHandler(ctx, saved, savedData);
         LLVMDisposeMessage(detail);
@@ -147,7 +152,7 @@ pub fn<usize> runClang(final unsigned int<8>[] args, final unsigned int<8>[] sou
         char *bytes = size > 0 ? malloc((size_t)size) : NULL;
         if (bytes && !fseek(output, 0, SEEK_SET) && fread(bytes, 1, size, output) == (size_t)size) {
             LLVMMemoryBufferRef buffer = LLVMCreateMemoryBufferWithMemoryRangeCopy(bytes, size, "cloth-c");
-            mergeBitcode((LLVMModuleRef)module, buffer, message, sizeof(message));
+            mergeBitcode((LLVMModuleRef)module, buffer, source.size != 0, message, sizeof(message));
         } else strcpy(message, "Cannot read Clang bitcode");
         free(bytes);
     } else message[0] = 0;

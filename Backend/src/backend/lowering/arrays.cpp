@@ -269,8 +269,9 @@ namespace backend::detail {
 					LLVMValueRef compatible = LLVMBuildICmp(ir_builder, LLVMIntEQ, aKnown, bKnown, "");
 					if (inferLeft) compatible = LLVMBuildOr(ir_builder, compatible, LLVMBuildNot(ir_builder, aKnown, ""), "");
 					if (inferRight) compatible = LLVMBuildOr(ir_builder, compatible, LLVMBuildNot(ir_builder, bKnown, ""), "");
-					const LLVMValueRef same =
-					    LLVMBuildICmp(ir_builder, LLVMIntEQ, LLVMBuildExtractValue(ir_builder, a, 0, ""), LLVMBuildExtractValue(ir_builder, b, 0, ""), "");
+					const LLVMValueRef bCount = LLVMBuildExtractValue(ir_builder, b, 0, "");
+					const LLVMValueRef aCount = LLVMBuildExtractValue(ir_builder, a, 0, "");
+					const LLVMValueRef same   = LLVMBuildICmp(ir_builder, LLVMIntEQ, aCount, bCount, "");
 					const LLVMValueRef match = LLVMBuildSelect(ir_builder, LLVMBuildAnd(ir_builder, aKnown, bKnown, ""), same, compatible, "");
 					ir_sameLength            = LLVMBuildAnd(ir_builder, ir_sameLength, match, "");
 				}
@@ -315,8 +316,8 @@ namespace backend::detail {
 				const auto         elements   = growable::elements(ir_builder, descriptor);
 				return { .address = elements.data, .present = present, .length = elements.length, .descriptor = descriptor };
 			};
-			ir_equal = equalArrayBuffers(rt_element.nullable() ? rt_element.element() : rt_element, rowAt(ir_leftCell), rowAt(ir_rightCell),
-			                             rt_element.nullable(), info, at);
+			const ArrayBuffer ab_right = rowAt(ir_rightCell), ab_left = rowAt(ir_leftCell);
+			ir_equal = equalArrayBuffers(rt_element.nullable() ? rt_element.element() : rt_element, ab_left, ab_right, rt_element.nullable(), info, at);
 		} else if (cloth::semantic::hasArrayShape(rt_element)) {
 			const cloth::ResolvedType rt_row = rt_element.element();
 			const LLVMTypeRef         ty_row = mf_functions.valueTypes.localType(rt_row);
@@ -332,18 +333,17 @@ namespace backend::detail {
 			    mf_functions.valueTypes.loadLocal(ir_builder, rt_element, ir_leftCell, left.descriptor ? StoragePlace::Slot : StoragePlace::Value);
 			const LLVMValueRef ir_right =
 			    mf_functions.valueTypes.loadLocal(ir_builder, rt_element, ir_rightCell, right.descriptor ? StoragePlace::Slot : StoragePlace::Value);
+			const auto rt_payload = rt_element.nullable() ? rt_element.element() : rt_element;
 			if (info.elementEquality || info.nestedEqualityMayCall)
 				ir_equal = compareValues({ .value = ir_left, .type = rt_element }, { .value = ir_right, .type = rt_element }, cloth::OEqual,
 				                         info.elementEquality ? &*info.elementEquality : nullptr, false, at);
-			else if ((rt_element.nullable() ? rt_element.element() : rt_element) == cloth::ResolvedType(cloth::KString))
+			else if (rt_payload == cloth::ResolvedType(cloth::KString))
 				ir_equal = bl_builtins.equalText(ir_left, ir_right, rt_element.nullable());
-			else if (mf_functions.program.isNumber(rt_element.nullable() ? rt_element.element() : rt_element))
-				ir_equal = equalNumbers({ .handle = handleOrZero(ir_left, rt_element), .directSelf = false },
-				                        { .handle = handleOrZero(ir_right, rt_element), .directSelf = false });
-			else if ((rt_element.nullable() ? rt_element.element() : rt_element).objectReference())
-				ir_equal = equalObjects({ .handle = handleOrZero(ir_left, rt_element), .directSelf = false },
-				                        { .handle = handleOrZero(ir_right, rt_element), .directSelf = false }, rt_element.nullable(), true);
-			else if (const auto *endpoint = mf_functions.program.rangeEndpoint(rt_element))
+			else if (const bool number = mf_functions.program.isNumber(rt_payload); number || rt_payload.objectReference()) {
+				const ObjectAccess rightAccess{ .handle = handleOrZero(ir_right, rt_element) };
+				const ObjectAccess leftAccess{ .handle = handleOrZero(ir_left, rt_element) };
+				ir_equal = number ? equalNumbers(leftAccess, rightAccess) : equalObjects(leftAccess, rightAccess, rt_element.nullable(), true);
+			} else if (const auto *endpoint = mf_functions.program.rangeEndpoint(rt_element))
 				ir_equal = RangeValue::equalPacked(ir_builder, ir_left, ir_right, sl_scalars, *endpoint, rt_element.nullable());
 			else
 				ir_equal = sl_scalars.compare(cloth::OEqual, ir_left, ir_right, rt_element);

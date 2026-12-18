@@ -39,6 +39,7 @@
 #include <file/source_file.hpp>
 #include <llvm-c/BitReader.h>
 #include <llvm-c/Core.h>
+#include <llvm-c/DebugInfo.h>
 #include <llvm-c/Linker.h>
 #include <llvm-c/Types.h>
 #include <semantic/c_interop.hpp>
@@ -289,7 +290,7 @@ namespace backend::detail {
 			}
 		};
 
-		void mergeBitcode (const fs::path &path, LLVMModuleRef destination) {
+		void mergeBitcode (const fs::path &path, LLVMModuleRef destination, bool generatedAdapter) {
 			LLVMMemoryBufferRef buffer = nullptr;
 			char               *error  = nullptr;
 			if (LLVMCreateMemoryBufferWithContentsOfFile(cloth::pathUtf8(path).c_str(), &buffer, &error)) {
@@ -310,6 +311,8 @@ namespace backend::detail {
 				throw cde::ClothDiagnostic(Code::CInteropToolchain,
 				                           std::format("Clang target '{}' ({}) differs from Cloth target '{}' ({})", LLVMGetTarget(source),
 				                                       LLVMGetDataLayoutStr(source), LLVMGetTarget(destination), LLVMGetDataLayoutStr(destination)));
+			// Clang can record the temporary adapter filename even in a NoDebug compile unit.
+			if (generatedAdapter) LLVMStripModuleDebugInfo(source);
 			if (LLVMLinkModules2(destination, owned.release()))
 				throw cde::ClothDiagnostic(Code::CInteropToolchain, "Could not link C bitcode into the Cloth module" + message);
 		}
@@ -396,7 +399,7 @@ namespace backend::detail {
 			if (!quotedDirectory.empty()) args.insert(args.end(), { "-iquote", quotedDirectory });
 			args.push_back(input);
 			runClang(args);
-			if (module) mergeBitcode(scratch.bitcode, module);
+			if (module) mergeBitcode(scratch.bitcode, module, input == scratch.adapter);
 		};
 		for (const auto &[file, symbols] : program.cInteropUnits) {
 			const auto   &unit = program.units.at(file)->getSourceUnit();

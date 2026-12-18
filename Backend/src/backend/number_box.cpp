@@ -31,7 +31,9 @@ namespace backend::detail {
 				LLVMSetAlignment(value, 1);
 				return value;
 			};
-			LLVMBuildRet(builder.get(), scalars.binary(op, load(0), load(1), primitive));
+			const LLVMValueRef right = load(1);
+			const LLVMValueRef left  = load(0);
+			LLVMBuildRet(builder.get(), scalars.binary(op, left, right, primitive));
 			return function;
 		};
 		// ClothOrderedNumberType keeps the original numeric descriptor as its first field.

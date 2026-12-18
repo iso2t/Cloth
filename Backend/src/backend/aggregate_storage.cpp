@@ -160,8 +160,9 @@ namespace backend::detail {
 			// The payload's buffers belong to the slot and remain initialized even when its tag is cleared.
 			LLVMBuildStore(builder, nullable::presence(builder, value), address);
 			const cloth::ResolvedType rt_payload = type.element();
-			storeValue(builder, rt_payload, nullable::payloadAddress(builder, LLVMStructGetTypeAtIndex(ty_stored, 1), address),
-			           nullable::payload(builder, value), place, initialization, sharedShape);
+			const LLVMValueRef        ir_payload = nullable::payload(builder, value);
+			const LLVMValueRef        ir_slot    = nullable::payloadAddress(builder, LLVMStructGetTypeAtIndex(ty_stored, 1), address);
+			storeValue(builder, rt_payload, ir_slot, ir_payload, place, initialization, sharedShape);
 			return;
 		}
 		const cloth::StructLayout &sl_layout = cp_program.structLayouts.at(type);

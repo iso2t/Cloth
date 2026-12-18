@@ -13,8 +13,11 @@ class ClothShTest(ShTest):
         self.bootstrap_timeout = bootstrap_timeout
 
     def execute(self, test, litConfig):
-        # lit times the compiler rebuild and all parity checks as one script.
-        if test.path_in_suite == ("Compiler", "Driver", "bootstrap-lexer.test"):
+        # lit times each bootstrap build and all of its parity checks as one script.
+        if test.path_in_suite in {
+            ("Backend", "bootstrap-llvm.test"),
+            ("Compiler", "Driver", "bootstrap-lexer.test"),
+        }:
             # The worker reuses its configuration for subsequent fixtures.
             litConfig = copy(litConfig)
             litConfig.maxIndividualTestTime = self.bootstrap_timeout
