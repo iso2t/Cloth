@@ -1,5 +1,8 @@
-Cloth
-=====
+.. image:: Assets/Logos/SVG/cloth.svg
+	:height: 256px
+	:width: 256px
+	:align: center
+	:alt: Cloth Logo
 
 Cloth is a strongly typed, object-oriented language for systems programming.
 Programmers control object lifetimes through ownership and can use named
@@ -21,7 +24,7 @@ Contributing
 ------------
 
 * `Explore compiler internals <Compiler/README.rst>`_
-* `Run the bootstrap lexer written in Cloth <Bootstrap/README.rst>`_
+* `Run the bootstrap compiler written in Cloth <Bootstrap/README.rst>`_
 * `Submit a change <Documentation/Welcome.rst#contributing>`_
 * `Run the test suite <Documentation/contributing/Testing.rst>`_
 * `Propose a language change <Documentation/contributing/RFC%20Process.rst>`_

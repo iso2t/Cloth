@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="64" height="64"
+     viewBox="0 0 64 64">
+    <title>Cloth File</title>
+
+    <!-- Document -->
+    <path fill="#FFFFFF"
+          d="M10 0H44L58 14V60
+       Q58 64 54 64H10
+       Q6 64 6 60V4
+       Q6 0 10 0Z"/>
+
+    <!-- Folded corner -->
+    <path fill="#CDD2DA"
+          d="M44 0L58 14H44Z"/>
+
+    <!-- Cloth mark -->
+    <g fill="#FF6200"
+       transform="translate(10.88 12.88) scale(0.66)">
+
+        <!-- C -->
+        <path d="M41.97 15.03
+      A24 24 0 1 0 41.97 48.97
+      L33.49 40.49
+      A12 12 0 1 1 33.49 23.51Z"/>
+
+        <!-- Tilde -->
+        <path d="M39 29
+      C48 19 53 36 63 26
+      V34
+      C54 44 49 27 39 37Z"/>
+    </g>
+</svg>

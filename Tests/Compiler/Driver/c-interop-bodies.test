@@ -8,6 +8,9 @@
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t/direct.exe"
 # RUN: %cloth --kind executable --src "%S/Inputs/c-interop/inline.co" --emit llvm-ir -o "%t/inline.ll"
 # RUN: %filecheck %s --check-prefix=IR --implicit-check-not=unlinked_meter_function < "%t/inline.ll"
+# Clang's generated adapter path changes on every invocation, even without debug info.
+# RUN: %cloth --kind executable --src "%S/Inputs/c-interop/inline.co" --emit llvm-ir -o "%t/repeat.ll"
+# RUN: diff "%t/inline.ll" "%t/repeat.ll"
 # RUN: %llvm_as "%t/inline.ll" -o "%t/inline.bc"
 # RUN: %llc -relocation-model=pic -filetype=obj "%t/inline.bc" -o "%t/from-ir.o"
 # RUN: %cc "%t/from-ir.o" -o "%t/from-ir.exe"

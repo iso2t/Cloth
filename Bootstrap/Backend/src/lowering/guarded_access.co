@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/lowering/control_flow.cpp
+
+using Frontend: NodeId, NodeKind;
+using lowered_module: BlockRef;
+using lowering.aggregate_storage: allocateLocal, fieldData, readSlot;
+using lowering.array_access: mutate;
+using lowering.array_place: Destination, destination, guardedDestination, refresh;
+using lowering.array_shape: SlotAddress;
+using lowering.calls: call;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.object_value: fieldSlot, readObjectField;
+using lowering.struct_receiver: StructPlace, pack, structPlace;
+using lowering.struct_value: fieldIndex;
+using lowering.rectangular: RowWrite, rowAddress;
+using value_types: ValueRef;
+
+// The parser wraps the remaining postfix chain for each guard. The
+// outer guard corresponds to the first safe member in source order.
+fn<NodeId> guardedMember(FunctionLowering f, NodeId id) {
+    NodeId node = id;
+    usize depth = 0;
+    while (f.unit.node(node).kind == NodeKind.GuardedAccessExpression) {
+        depth++;
+        node = f.unit.child(node, 0);
+    }
+    while (f.unit.node(node).childCount != 0) {
+        def kind := f.unit.node(node).kind;
+        if (kind == NodeKind.SafeMemberExpression || kind == NodeKind.SafeMemberCallExpression) {
+            depth--;
+            if (depth == 0) return node;
+        }
+        node = f.unit.child(node, 0);
+    }
+    f.fail(id, "Expected a member in guarded access");
+    return id;
+}
+
+fn<ValueRef> memberValue(FunctionLowering f, NodeId member, NodeId source, ValueRef payload, SlotAddress slot,
+                         StructPlace? place, Destination? array) {
+    def m := f.module;
+    if (f.unit.node(member).kind == NodeKind.SafeMemberExpression) {
+        if (f.owner.program.isObject(f.typeOf(source).payload())) return readObjectField(f, member, payload);
+        usize index := fieldIndex(f, member);
+        if (!f.active()) return {0, 0};
+        return m.extract(payload, index);
+    }
+    def type := f.typeOf(source);
+    def receiver := type.payload();
+    ValueRef address = slot.operand;
+    if (receiver.dynamicArray()) return mutate(f, member, array, payload);
+    if (!f.owner.program.isStruct(receiver)) return call(f, member, payload);
+    if (address.handle != 0 && type.nullable()) address = m.field(f.storageType(source), address, 1);
+    if (address.handle == 0) address = allocateLocal(f, source, receiver, payload);
+    return call(f, member, pack(f, address, place));
+}
+
+pub fn<ValueRef> guardedAccess(FunctionLowering f, NodeId id) {
+    def m := f.module;
+    def member := guardedMember(f, id);
+    if (!f.active()) return {0, 0};
+    NodeId source := f.unit.child(member, 0);
+    def type := f.typeOf(source);
+    SlotAddress slot = {{0, 0}, {0, 0}};
+    ValueRef payload = {0, 0};
+    bool method := f.unit.node(member).kind == NodeKind.SafeMemberCallExpression;
+    def rest := f.unit.child(id, 0);
+    // Both bag?.items.append(x) and bag?.items?.append(x) need the
+    // original field. A method on items[i] also needs its parent's owner.
+    bool field = false;
+    if (!method && f.typeOf(member).payload().dynamicArray()) {
+        def next := if (f.unit.node(rest).kind == NodeKind.GuardedAccessExpression) guardedMember(f, rest) else rest;
+        def kind := f.unit.node(next).kind;
+        field = (kind == NodeKind.SafeMemberCallExpression || kind == NodeKind.MemberCallExpression)
+                && f.unit.child(next, 0).index == member.index;
+    }
+    bool borrow := !method && !field && f.unit.node(rest).kind == NodeKind.MemberCallExpression && f.typeOf(member).array();
+    StructPlace? place = null;
+    Destination? array = null;
+    if (method && type.payload().dynamicArray())
+        for (def item <- f.guards) if (item.member.index == source.index) array = item.destination;
+    if ((method || borrow) && f.owner.program.isStruct(type.payload())) place = structPlace(f, source);
+    if (!f.active()) return {0, 0};
+    if (place != null) {
+        slot.operand = place.address;
+        if (place.owner.handle != 0) m.checkBorrow(place.owner, place.permission);
+        payload = readSlot(f, source, type, slot.operand);
+    } else if (array != null || (((field && f.owner.program.isStruct(type.payload())) || (method && type.payload().dynamicArray()))
+                                  && f.mutableLocal(source))) {
+        def dest := array ?: destination(f, source, true, field);
+        array = dest;
+        if (!f.active()) return {0, 0};
+        if (!f.classField(source)) f.checkReceiverAccess(source);
+        slot = refresh(f, dest);
+        RowWrite? row = dest.row;
+        if (row != null) {
+            if (dest.path::size != 0) row.place = slot;
+            slot.operand = rowAddress(f, row);
+        }
+        payload = f.view(source, readSlot(f, source, f.declaredType(source), slot.operand));
+    } else payload = expression(f, source);
+    if (!f.active()) return {0, 0};
+    def entry := m.current();
+    BlockRef end = {0, 0};
+    if (type.nullable()) {
+        def present := m.block("guard.present");
+        end = m.block("guard.end");
+        m.branch(m.extract(payload, 0), present, end);
+        m.position(present);
+        payload = m.extract(payload, 1);
+    }
+
+    // Reuse the evaluated member inside the continuation. Calls, indices
+    // and nested guards in that continuation run only on the present edge.
+    ValueRef selected = {0, 0};
+    Destination? projected = null;
+    StructPlace? receiver = null;
+    if (field && f.owner.program.isObject(type.payload())) {
+        SlotAddress address := {fieldSlot(f, member, payload), {0, 0}};
+        projected = {address, address, [], null};
+    } else if (field && array != null) projected = guardedDestination(f, member, array);
+    else if (borrow && place != null) {
+        if (place.owner.handle != 0) m.checkBorrow(place.owner, place.permission);
+        def stored := f.declaredType(source);
+        def parent := if (type.nullable()) m.field(f.owner.slotType(f.context, source, stored), place.address, 1) else place.address;
+        def cell := m.field(f.owner.slotType(f.context, source, stored.payload()), parent, fieldIndex(f, member));
+        receiver = {fieldData(f, f.typeOf(member), cell), place.owner, place.permission};
+    } else selected = memberValue(f, member, source, payload, slot, place, array);
+    f.guards.append({member, selected, projected, receiver});
+    def result := f.typeOf(id);
+    ValueRef value = expression(f, rest);
+    f.guards.removeAt(f.guards::size - 1);
+    if (result.name != "void" && f.active()) value = f.convert(rest, value, result);
+    if (!f.valid() || end.handle == 0) return value;
+    def exit := m.current();
+    if (f.active()) m.jump(end);
+    m.position(end);
+    if (result.name == "void") return {0, 0};
+    def absent := m.initial(f.llvmType(id));
+    if (exit.handle == 0) return absent;
+    return m.phi(absent, entry, value, exit);
+}

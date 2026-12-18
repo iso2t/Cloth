@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using api: integerType, pointerType, voidType;
+
+// References are borrowed from a single live LLVM context. Signed and
+// unsigned Cloth integers of the same width share an LLVM type.
+pub typedef<struct> TypeRef {
+    pub usize context, pub usize handle;
+    pub mt<bool> belongsTo(usize owner) = handle != 0 && context == owner;
+}
+
+pub typedef<struct> ValueRef {
+    pub usize context, pub usize handle;
+    pub mt<bool> belongsTo(usize owner) = handle != 0 && context == owner;
+}
+
+pub typedef<enum> Scalar {
+    pub { Void, Boolean, Character, Size, TypeInfo, EnumTag, ObjectReference; }
+}
+
+// Fixed arrays are inline in values and local slots, but a field in a
+// stored struct is a descriptor pointing to separate backing cells.
+pub typedef<enum> StoragePlace { pub Value, pub Slot, pub Embedded; }
+
+// See backend::scalarType. Integer and floating widths are supplied
+// separately because they come from the resolved Cloth type.
+pub fn<usize> scalarType(usize context, usize sizeBits, Scalar kind) {
+    if (kind == Scalar.Void) return voidType(context);
+    if (kind == Scalar.TypeInfo) return pointerType(context);
+    if (kind == Scalar.Size) return integerType(context, sizeBits);
+    if (kind == Scalar.Boolean) return integerType(context, 8);
+    if (kind == Scalar.Character || kind == Scalar.EnumTag) return integerType(context, 32);
+    if (kind == Scalar.ObjectReference) return integerType(context, 64);
+    return 0;
+}

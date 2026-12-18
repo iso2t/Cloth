@@ -406,6 +406,15 @@ wrapper that links a matching compiler runtime. Set ``RUNTIME_CC`` and
 
 Build options take precedence over the corresponding environment variables.
 
+A compiler project can declare one ``bootstrap-seed`` in its root
+``build.k``, as in the `Bootstrap manifest <../Bootstrap/build.k>`_.
+Both ``build`` and ``run`` execute that file as the compiler for the entire
+build. The path is relative to the manifest and must resolve inside
+the project. A dependency's seed has no effect. Use a trusted seed and
+keep it separate from the target outputs. If the seed is missing,
+`install it <../Bootstrap/README.rst#install-the-first-seed>`_ or pass
+``--compiler PATH`` to select another compiler.
+
 .. list-table::
    :header-rows: 1
 
@@ -414,7 +423,7 @@ Build options take precedence over the corresponding environment variables.
      - Value
    * - ``--compiler``
      - ``CLOTHC``
-     - Cloth compiler executable. The default is ``cloth`` on ``PATH`` or beside Shuttle.
+     - Overrides the project's bootstrap seed. Projects without a seed default to ``cloth`` on ``PATH`` or beside Shuttle.
    * - ``--cc``
      - ``CC``
      - GCC-compatible C linker driver for the target. Defaults to ``gcc`` on Windows and ``cc`` elsewhere.

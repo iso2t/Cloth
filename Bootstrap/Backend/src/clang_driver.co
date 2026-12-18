@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/clang_driver.cpp. Clang receives an argument
+// vector, never a shell command. Private streams keep concurrent builds
+// independent and let the driver discard failed output before emission.
+
+using api: invokeClang;
+
+interop<C> {
+    #include <llvm-c/Core.h>
+    #include <llvm-c/BitReader.h>
+    #include <llvm-c/DebugInfo.h>
+    #include <llvm-c/Linker.h>
+    #include <errno.h>
+    #include <stdbool.h>
+    #include <stdint.h>
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <string.h>
+
+    // A bad bitcode file or duplicate definition must reach the driver
+    // instead of terminating the process in LLVM's diagnostic handler.
+    static void linkDiagnostic(LLVMDiagnosticInfoRef info, void *data) {
+        char **detail = data;
+        if (!*detail) *detail = LLVMGetDiagInfoDescription(info);
+    }
+
+    static void mergeBitcode(LLVMModuleRef module, LLVMMemoryBufferRef buffer, bool generatedAdapter, char *message, size_t limit) {
+        LLVMContextRef ctx = LLVMGetModuleContext(module);
+        LLVMDiagnosticHandler saved = LLVMContextGetDiagnosticHandler(ctx);
+        void *savedData = LLVMContextGetDiagnosticContext(ctx);
+        char *detail = NULL;
+        LLVMContextSetDiagnosticHandler(ctx, linkDiagnostic, &detail);
+        LLVMModuleRef source = NULL;
+        if (LLVMParseBitcodeInContext2(ctx, buffer, &source)) {
+            snprintf(message, limit, "Cannot decode Clang bitcode\n%s", detail ? detail : "");
+        } else if (strcmp(LLVMGetTarget(source), LLVMGetTarget(module)) ||
+                   strcmp(LLVMGetDataLayoutStr(source), LLVMGetDataLayoutStr(module))) {
+            snprintf(message, limit, "Clang target '%s' (%s) differs from Cloth target '%s' (%s)",
+                     LLVMGetTarget(source), LLVMGetDataLayoutStr(source), LLVMGetTarget(module), LLVMGetDataLayoutStr(module));
+            LLVMDisposeModule(source);
+        } else {
+            // Match the native driver, which feeds the adapter to Clang through a temporary file.
+            if (generatedAdapter) LLVMStripModuleDebugInfo(source);
+            if (LLVMLinkModules2(module, source)) {
+                snprintf(message, limit, "Could not link C bitcode into the Cloth module\n%s", detail ? detail : "");
+            } else message[0] = 0;
+        }
+        LLVMDisposeMemoryBuffer(buffer);
+        LLVMContextSetDiagnosticHandler(ctx, saved, savedData);
+        LLVMDisposeMessage(detail);
+    }
+
+    #ifdef _WIN32
+    #include <io.h>
+    #include <windows.h>
+
+    // CreateProcess accepts a single UTF-16 command line. Double any
+    // backslashes before a quote, including the closing quote.
+    static int launch(char **argv, FILE *input, FILE *output) {
+        size_t length = 1;
+        for (char **p = argv; *p; ++p) length += 2 * strlen(*p) + 3;
+        char *line = malloc(length);
+        if (!line) return -1;
+        char *next = line;
+        for (char **p = argv; *p; ++p) {
+            *next++ = '"';
+            size_t slashes = 0;
+            for (const char *s = *p;; ++s) {
+                if (*s == '\\') { ++slashes; continue; }
+                if (*s == '"' || !*s) slashes *= 2;
+                memset(next, '\\', slashes);
+                next += slashes;
+                slashes = 0;
+                if (!*s) break;
+                if (*s == '"') *next++ = '\\';
+                *next++ = *s;
+            }
+            *next++ = '"';
+            *next++ = ' ';
+        }
+        *next = 0;
+        int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line, -1, NULL, 0);
+        wchar_t *wide = size ? calloc(size, sizeof(*wide)) : NULL;
+        if (wide) MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line, -1, wide, size);
+        free(line);
+        if (!wide) return -1;
+        STARTUPINFOW start = { .cb = sizeof(start), .dwFlags = STARTF_USESTDHANDLES };
+        start.hStdInput = (HANDLE)_get_osfhandle(_fileno(input));
+        start.hStdOutput = (HANDLE)_get_osfhandle(_fileno(output));
+        start.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        PROCESS_INFORMATION process = {0};
+        BOOL ok = SetHandleInformation(start.hStdInput, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
+            && SetHandleInformation(start.hStdOutput, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
+            && CreateProcessW(NULL, wide, NULL, NULL, TRUE, 0, NULL, NULL, &start, &process);
+        free(wide);
+        if (!ok) return -1;
+        DWORD status = 1;
+        WaitForSingleObject(process.hProcess, INFINITE);
+        GetExitCodeProcess(process.hProcess, &status);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return (int)status;
+    }
+    #else
+    #include <spawn.h>
+    #include <sys/wait.h>
+    #include <unistd.h>
+    extern char **environ;
+
+    static int launch(char **argv, FILE *input, FILE *output) {
+        pid_t pid;
+        posix_spawn_file_actions_t actions;
+        int err = posix_spawn_file_actions_init(&actions);
+        if (err) { errno = err; return -1; }
+        err = posix_spawn_file_actions_adddup2(&actions, fileno(input), STDIN_FILENO);
+        if (!err) err = posix_spawn_file_actions_adddup2(&actions, fileno(output), STDOUT_FILENO);
+        if (!err) err = posix_spawnp(&pid, argv[0], &actions, NULL, argv, environ);
+        posix_spawn_file_actions_destroy(&actions);
+        if (err) { errno = err; return -1; }
+        int status;
+        while (waitpid(pid, &status, 0) < 0) if (errno != EINTR) return -1;
+        return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    }
+    #endif
+}
+
+pub fn<usize> runClang(final unsigned int<8>[] args, final unsigned int<8>[] source, usize module) = interop<C> {
+    const char *driver = getenv("CLOTH_CLANG");
+    if (!driver || !*driver) driver = "clang";
+    char message[1024] = "Could not prepare C compiler input";
+    size_t count = 0;
+    for (size_t i = 0; i < args.size; ++i) if (!args.data[i]) ++count;
+    char **argv = calloc(count + 2, sizeof(*argv));
+    FILE *input = tmpfile(), *output = tmpfile();
+    if (!argv || !input || !output) goto done;
+    argv[0] = (char *)driver;
+    size_t index = 0;
+    for (size_t i = 0; i < count; ++i) {
+        argv[i+1] = (char *)args.data + index;
+        index += strlen(argv[i+1]) + 1;
+    }
+    if (source.size && fwrite(source.data, 1, source.size, input) != source.size) goto done;
+    if (fseek(input, 0, SEEK_SET)) goto done;
+    int status = launch(argv, input, output);
+    if (status < 0) {
+        snprintf(message, sizeof(message), "Could not run C compiler '%s': %s", driver, strerror(errno));
+    } else if (status) {
+        snprintf(message, sizeof(message), "Clang failed while compiling C interop (exit %d)", status);
+    } else if (module) {
+        long size = fseek(output, 0, SEEK_END) ? -1 : ftell(output);
+        char *bytes = size > 0 ? malloc((size_t)size) : NULL;
+        if (bytes && !fseek(output, 0, SEEK_SET) && fread(bytes, 1, size, output) == (size_t)size) {
+            LLVMMemoryBufferRef buffer = LLVMCreateMemoryBufferWithMemoryRangeCopy(bytes, size, "cloth-c");
+            mergeBitcode((LLVMModuleRef)module, buffer, source.size != 0, message, sizeof(message));
+        } else strcpy(message, "Cannot read Clang bitcode");
+        free(bytes);
+    } else message[0] = 0;
+done:
+    if (input) fclose(input);
+    if (output) fclose(output);
+    free(argv);
+    return *message ? (uintptr_t)LLVMCreateMessage(message) : 0;
+};
+
+pub fn<bool> compileC(usize module, string target, final string[] includes, string input, string source ?: "") {
+    string args = "--target=" + target + "\0-x\0c\0-std=gnu11\0";
+    if (!target.contains("windows")) args += "-fPIC\0";
+    for (string path <- includes) args += "-I\0" + path + "\0";
+    args += if (module == 0) "-fsyntax-only\0" else "-emit-llvm\0-c\0-o\0-\0";
+    if (source != "") {
+        string path := input.replace("\\", "/");
+        usize? slash := path.lastIndexOf("/");
+        args += "-iquote\0" + (if (slash == null) "." else path.substring(0, slash + 1)) + "\0-\0";
+    } else {
+        // Even a relative filename beginning with '-' must be an input.
+        args += "--\0" + input + "\0";
+    }
+    return invokeClang(module, args, source);
+}

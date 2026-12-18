@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Compiler/src/semantic/constants.cpp
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, SourceUnit;
+using token.token: TokenSpan;
+using token.numeric_literals: integerLiteralValue;
+using semantic.bodies: checkConstant;
+using semantic.body_checker: Body;
+using util.unicode_identifier: sameName;
+using semantic.checked_program: CheckedProgram;
+using semantic.constant_integers: compareIntegers, limit;
+using semantic.constant_values: ConstantValue;
+using semantic.constants: evaluateConstant;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, lookup, lookupScope, namedSymbol;
+using std::strings;
+
+fn<TokenSpan> extentSpan(SourceUnit unit, NodeId site, string name, bool lastOnly ?: false) {
+    def node := unit.node(site);
+    for (def i <- node.firstToken..node.pastToken) {
+        if (unit.token(i).lexeme != "[") continue;
+        usize end = i + 1;
+        string spelling = "";
+        while (end < node.pastToken && unit.token(end).lexeme != "]") {
+            spelling += unit.token(end).lexeme;
+            end++;
+        }
+        if (spelling == name) {
+            if (lastOnly) return unit.token(end - 1).span;
+            TokenSpan span = unit.token(i + 1).span;
+            span.end = unit.token(end - 1).span.end;
+            return span;
+        }
+    }
+    return node.span;
+}
+
+// A nearer value shadows the requested module, type or constant. Do
+// not fall through to a matching spelling in an outer scope.
+fn<usize> extentSymbol(CheckedProgram program, usize context, string name, NodeId site, TokenSpan where, Body? body) {
+    def table := program.table;
+    string root := name.replace("::", ".").split(".")[0];
+    string problem := "An array extent requires a declared integer constant";
+    if (body != null) {
+        usize slot := body.local(root);
+        if (slot != 0) {
+            table.fail(DiagnosticCode.InvalidArray, problem, where, "", body.locals[slot - 1].span);
+            return 0;
+        }
+    } else {
+        for (def p <- program.signature(context).parameters) {
+            def span := table.unit(context).nameSpan(p.node);
+            if (span.start.offset < where.start.offset && sameName(root, p.name)) {
+                table.fail(DiagnosticCode.InvalidArray, problem, where, "", span);
+                return 0;
+            }
+        }
+    }
+    if (root != name) {
+        for (def id <- lookup(table, context, root)) {
+            def symbol := table.get(id);
+            if (symbol.kind == SymbolKind.Constant || (symbol.kind == SymbolKind.Type && name.startsWith(root + "::"))) {
+                table.fail(DiagnosticCode.InvalidArray, #"Array extent '{name}' must name an integer constant", where, "", symbol.span);
+                return 0;
+            }
+        }
+    }
+    usize id := namedSymbol(table, context, name, SymbolKind.Constant);
+    if (id == 0) {
+        if (name.contains("::") && !name.contains(".")) {
+            string[] path = name.split("::");
+            string key := path[path::size - 1];
+            path.removeAt(path::size - 1);
+            def unit := table.unit(context);
+            usize owner := lookupScope(table, context, path);
+            if (owner == 0) {
+                def node := unit.node(site);
+                for (def i <- node.firstToken..node.pastToken) {
+                    if (unit.token(i).span.start.offset == where.start.offset)
+                        table.fail(DiagnosticCode.UnknownName, #"Unknown namespace or module in '{name}'", unit.token(i).span);
+                }
+            } else table.scopeMembers(owner, key, extentSpan(unit, site, name, true), table.get(owner).file == table.get(context).file);
+            if (table.failed) return 0;
+        }
+        table.fail(DiagnosticCode.InvalidArray, #"Array extent '{name}' must name an integer constant", where);
+        return 0;
+    }
+    def symbol := table.get(id);
+    if (!symbol.visible && table.get(symbol.owner).kind == SymbolKind.Type) {
+        usize scope = context;
+        while (scope != 0 && scope != symbol.owner) scope = table.get(scope).owner;
+        if (scope == 0) {
+            table.fail(DiagnosticCode.PrivateClassMember, #"'{symbol.name}' is private",
+                       extentSpan(table.unit(context), site, name, true), "", symbol.span);
+            return 0;
+        }
+    }
+    return id;
+}
+
+// Extents in a type start as source spellings. Resolve them in the
+// declaration's scope, before signature matching or contextual typing.
+pub fn<ResolvedType> resolveExtents(CheckedProgram program, usize context, ResolvedType type, NodeId? site ?: null, Body? body ?: null) {
+    if (!type.hasArrayShape()) return type;
+    def table := program.table;
+    ResolvedType result = type;
+    ResolvedType row = type;
+    while (row.hasArrayShape() && !table.failed) {
+        def array := row.payload();
+        string count := array.extent();
+        row = array.element();
+        if (count == "") continue;
+        if (count.charAt(0).isDigit()) {
+            string digits := integerLiteralValue(count) ?: count;
+            if (digits != count) result.name = result.name.replace("[" + count + "]", "[" + digits + "]");
+            if (digits::size >= 10 && compareIntegers(digits, limit(program.sizeBits, false, true)) > 0)
+                table.fail(DiagnosticCode.InvalidArray, #"Array extent exceeds usize on a {program.sizeBits}-bit target",
+                           extentSpan(table.unit(context), site ?: table.get(context).declaration, count));
+            continue;
+        }
+        def source := site ?: table.get(context).declaration;
+        def where := extentSpan(table.unit(context), source, count);
+        usize target := extentSymbol(program, context, count, source, where, body);
+        if (target == 0) break;
+        def related := table.get(target).span;
+        if (!program.signature(target).value.integer()) {
+            table.fail(DiagnosticCode.InvalidArray, "An array extent requires an integer constant", where, "", related);
+            break;
+        }
+        checkConstant(program, target, where);
+        ConstantValue? value := program.constant(target);
+        if (value == null) break;
+        string digits := value.lower.text;
+        if (digits.startsWith("-")) table.fail(DiagnosticCode.InvalidArray, "An array extent must be nonnegative", where, "", related);
+        else if (compareIntegers(digits, limit(program.sizeBits, false, true)) > 0)
+            table.fail(DiagnosticCode.InvalidArray, #"Array extent exceeds usize on a {program.sizeBits}-bit target", where);
+        else result.name = result.name.replace("[" + count + "]", "[" + digits + "]");
+    }
+    return result;
+}
+
+// A proof about a cell and a mutation that can shift it must agree on
+// the coordinate. An unknown or effectful index cannot establish a proof.
+pub fn<int<64>?> constantIndex(CheckedProgram program, usize body, NodeId id) {
+    ConstantValue? value := evaluateConstant(program, body, id, false);
+    if (value == null || value.lower.text.startsWith("-")) return null;
+    return std::parse<int<64>>(value.lower.text);
+}

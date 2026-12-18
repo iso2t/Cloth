@@ -124,14 +124,29 @@ Homebrew GCC, and Windows Server 2025 (x64) with MinGW. Each job builds
 the compiler and unit-test executable with ``make -j2 test-build``, then
 runs ``make -k test``. On macOS, CI uses ``gmake`` and targets
 ``arm64-apple-macosx15.0.0`` so Cloth and Clang use the same triple
-for C interop. Backend tests exercise both pointer widths on x86 and
-the native width on ARM64.
+for C interop. On Windows, Make reserves 16 MiB of stack for the compiler,
+the native test executable, and the bootstrap tests that link LLVM.
+Backend tests exercise both pointer widths on x86 and the native width
+on ARM64.
 
 Both Ubuntu jobs also build the compiler in ``build/ubsan`` with
 UndefinedBehaviorSanitizer enabled for C and C++ and rerun the CLI
 fixtures. A sanitizer finding fails the fixture even when it expects a
-Cloth diagnostic. Lit uses two workers and a 60-second timeout per fixture.
-A failure on one runner leaves the other jobs running.
+Cloth diagnostic. A failure on one runner leaves the other jobs running.
+
+CI runs lit with two workers and a 60-second timeout per fixture.
+Two fixtures get 15 minutes each in both runs because lit times the build
+and all the comparisons together. ``Backend/bootstrap-llvm.test`` builds
+the LLVM backend and compares IR, assembly, and object files.
+``Compiler/Driver/bootstrap-lexer.test`` builds the self-hosted compiler,
+rebuilds its libraries, and compares its output with the C++ compiler's
+output. To use the same limits locally,
+install ``lit`` and ``psutil`` from ``Tests/Support/requirements-ci.txt``
+and run the following command.
+
+.. code-block:: console
+
+   make lit-all LIT_OPTS="-j2 --order=lexical --timeout=60 -D bootstrap_timeout=900"
 
 The job summary shows each runner's executed count, elapsed time, result
 codes, and slowest case. A missing report or a runner with zero executed

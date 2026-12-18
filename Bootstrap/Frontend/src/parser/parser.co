@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using ast.source_unit: NodeKind, SourceUnit;
+using parser.cursor: Mark, Parser;
+using parser.subs.declaration_parser: parseItems;
+using parser.subs.import_parser: parseImport;
+using token.token: TokenType;
+
+pub fn<bool> parse(SourceUnit unit) {
+    def p = Parser::new(unit);
+    Mark start := p.mark();
+    while (p.at("using") || (p.at("pub") && p.at("using", 1))) parseImport(p);
+    if (p.at("interop")) {
+        Mark preamble := p.mark();
+        p.interopTag();
+        p.require(TokenType.CBlock, "a braced C preamble");
+        p.finish(preamble, NodeKind.CPreamble);
+    }
+    parseItems(p);
+    p.finish(start, NodeKind.SourceUnit);
+    bool ok := !p.failed;
+    p::delete;
+    return ok;
+}

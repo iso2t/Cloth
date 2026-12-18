@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.body_checker: Body, Local;
+using semantic.state_tables: StateSelection, stateDefinition, stateImplementation;
+using semantic.checked_program: ExpressionInfo, empty;
+using semantic.expressions: scalar;
+using semantic.operators: numeric;
+using semantic.symbol_table: Symbol, SymbolKind;
+using parser.subs.type_parser: primitive;
+using semantic.types: ResolvedType, baseName, genericName, namedSymbol, typeNamed;
+using token.token: TokenSpan;
+using util.unicode_identifier: sameName;
+
+pub fn<usize> stateFor(Body b, usize owner, string name) {
+    if (owner == 0) return 0;
+    for (def candidate <- b.members(owner, name)) {
+        Symbol s := b.table.get(candidate);
+        if (s.kind == SymbolKind.State || s.kind == SymbolKind.StateAttachment) return candidate;
+    }
+    return 0;
+}
+
+pub fn<usize> stateTarget(Body b, ResolvedType host, string name, usize definition ?: 0) {
+    usize target := b.program.numberState;
+    if (target != 0 && name == b.table.get(target).name && (b.program.isNumber(host) || numeric(b, host))
+        && (if (definition != 0) definition else namedSymbol(b.table, b.context, name, SymbolKind.State)) == target) return target;
+    usize selection := stateFor(b, host.symbol, name);
+    if (selection != 0 && definition != 0 && stateDefinition(b.table, selection) != definition) return 0;
+    return selection;
+}
+
+// A qualified state test picks a definition in the named scope, then
+// looks up that particular attachment on the receiver.
+pub fn<usize> qualifiedState(Body b, NodeId receiver, NodeId use, ResolvedType host, usize definition) {
+    def n := b.node(use);
+    usize selection := stateTarget(b, host, n.value, definition);
+    if (selection == 0) b.table.fail(DiagnosticCode.InvalidStateTarget,
+        #"{host.name} does not support state '{n.value}'", b.unit.nameSpan(use));
+    else checkStateAccess(b, use, receiver, selection);
+    return selection;
+}
+
+pub fn<ResolvedType> stateHost(Body b, NodeId receiver, ResolvedType type) {
+    if (b.node(receiver).kind == NodeKind.NameExpression && b.node(receiver).value == "self"
+        && b.table.enclosing(b.context, SymbolKind.State) != 0) return b.program.receiver(b.body);
+    return type.payload();
+}
+
+// A name in a cast or type test can denote either a type or a state.
+// Diagnose an unsupported state only when there is no type to resolve.
+fn<bool> stateNameInScope(Body b, string name) {
+    usize scope = b.table.get(b.context).owner;
+    while (scope != 0) {
+        def space := b.table.get(scope);
+        if (space.kind == SymbolKind.File || space.kind == SymbolKind.Namespace) {
+            usize index = b.table.head(scope);
+            while (index != 0) {
+                usize item := b.table.entry(index).target;
+                index = b.table.entry(index).next;
+                def symbol := b.table.get(item);
+                if (symbol.kind == SymbolKind.State && sameName(symbol.name, name)) return true;
+                if (symbol.kind == SymbolKind.Type && b.table.syntax(item).kind == NodeKind.ClassDeclaration
+                    && stateFor(b, item, name) != 0) return true;
+            }
+        }
+        scope = space.owner;
+    }
+    return false;
+}
+
+pub fn missingState(Body b, NodeId receiver, NodeId use, ResolvedType host, string name, bool allowType) {
+    if (allowType) {
+        def base := baseName(name);
+        if (!b.program.isObject(host) || primitive(base) || base == "Object"
+            || genericName(b.table, b.context, base) || typeNamed(b.table, b.context, name).symbol != 0) return;
+    }
+    usize enclosing := b.table.enclosing(b.context, SymbolKind.State);
+    bool attached := b.node(receiver).value == "self" && enclosing != 0
+        && b.table.get(b.table.get(enclosing).owner).kind != SymbolKind.Type;
+    if (attached || stateNameInScope(b, name))
+        b.table.fail(DiagnosticCode.InvalidStateTarget, #"{host.name} does not support state '{name}'", b.unit.nameSpan(use));
+    else if (!allowType)
+        b.table.fail(DiagnosticCode.InvalidStateTarget, #"Unknown state '{name}'", b.unit.nameSpan(use));
+}
+
+pub fn checkStateAccess(Body b, NodeId use, NodeId receiver, usize target) {
+    if (b.program.expression(b.body, receiver).first().nullable()) {
+        b.table.fail(DiagnosticCode.NullablePayloadAccess, "A state operation requires a non-null receiver", b.unit.nameSpan(use));
+        return;
+    }
+    if (b.node(receiver).value == "self" && b.table.enclosing(b.context, SymbolKind.State) == stateDefinition(b.table, target)) return;
+    b.access(target, use);
+}
+
+// Filter by qualifier before overload resolution, even for an unknown receiver.
+pub fn<usize[]> stateMethods(Body b, NodeId id, ResolvedType host, usize qualifier) {
+    string name := b.node(id).value;
+    usize[] result = [];
+    usize definition = 0;
+    if (qualifier != 0) definition = stateDefinition(b.table, qualifier);
+    bool found = false;
+    for (def contract <- b.program.stateContracts(host.symbol)) {
+        if (!sameName(b.table.get(contract).name, name)) continue;
+        found = true;
+        if (qualifier == 0 || stateImplementation(b.program, definition, contract) != 0) result.append(contract);
+    }
+    if (!found) b.table.fail(DiagnosticCode.InvalidStateTarget, #"Unknown state method '{name}'", b.unit.nameSpan(id));
+    else if (result::size == 0) {
+        def chosenState := b.table.get(qualifier);
+        b.table.fail(DiagnosticCode.InvalidStateDispatch, #"State '{chosenState.name}' does not implement '{name}'",
+                     b.unit.nameSpan(id), "", chosenState.span);
+    }
+    return result;
+}
+
+// A new object can have a complete set of active states. On a parameter
+// we may know only the effect of a particular transition or test.
+pub typedef<struct> StateFacts {
+    pub bool closed, pub usize[] active, pub usize[] inactive;
+}
+
+pub fn<StateFacts> unknownStates() = {false, [], []};
+
+fn<usize[]> membership(usize[] states, usize target, bool present) {
+    for (def i <- 0..states::size) {
+        if (states[i] != target) continue;
+        if (!present) states.removeAt(i);
+        return states;
+    }
+    if (present) states.append(target);
+    return states;
+}
+
+// Locals that refer to the same class instance share state changes.
+pub fn changeState(Body b, usize slot, usize target, bool entering) {
+    if (slot == 0 || target == 0) return;
+    b.tracksStates = true;
+    usize identity := b.locals[slot - 1].identity;
+    for (def i <- 0..b.locals::size) {
+        if (b.locals[i].identity != identity) continue;
+        StateFacts facts = b.locals[i].states;
+        facts.active = membership(facts.active, target, entering);
+        if (!facts.closed) facts.inactive = membership(facts.inactive, target, !entering);
+        b.locals[i].states = facts;
+    }
+}
+
+pub fn newInstance(Body b, usize slot, ResolvedType owner) {
+    def states := b.program.states(owner);
+    if (states::size == 0 && (owner.symbol == 0 || b.program.stateContracts(owner.symbol)::size == 0)) return;
+    b.tracksStates = true;
+    b.locals[slot - 1].states.closed = true;
+    for (def chosenState <- states) {
+        if (!chosenState.initial) continue;
+        if (chosenState.initializer != 0) b.unknownEffect();
+        else changeState(b, slot, chosenState.symbol, true);
+    }
+}
+
+fn<usize[]> commonMembers(final usize[] a, final usize[] b) {
+    if (a == b) return a;
+    usize[] common = [];
+    for (def x <- a) for (def y <- b) if (x == y) common.append(x);
+    return common;
+}
+
+// Keep only memberships established on every path that reaches the join.
+// If the paths disagree, select the remaining providers at runtime.
+pub fn<StateFacts[]> commonStates(StateFacts[]? prior, final Local[] path) {
+    StateFacts[] result = [];
+    for (def i <- 0..path::size) {
+        StateFacts facts = path[i].states;
+        if (prior != null) {
+            def other := prior[i];
+            def active := commonMembers(facts.active, other.active);
+            facts.closed = facts.closed && other.closed && active::size == facts.active::size && active::size == other.active::size;
+            facts.active = active;
+            facts.inactive = commonMembers(facts.inactive, other.inactive);
+        }
+        result.append(facts);
+    }
+    return result;
+}
+
+pub fn checkPayload(Body b, StateSelection selection, NodeId? argument, TokenSpan where) {
+    def expected := selection.payload;
+    def target := b.table.get(selection.symbol);
+    if (expected.name == "void") {
+        if (argument != null) b.table.fail(DiagnosticCode.InvalidStatePayload, "This state takes no payload",
+                                            b.node(argument).span, "", target.span);
+    } else if (argument == null) {
+        b.table.fail(DiagnosticCode.InvalidStatePayload, #"Missing state payload of type {expected.name}", where, "", target.span);
+    } else {
+        def actual := scalar(b, argument, expected);
+        if (!b.stopped && !b.accepts(expected, actual)) b.table.fail(DiagnosticCode.InvalidStatePayload,
+            #"State '{target.name}' expects payload {expected.name}, received {actual.name}", b.node(argument).span, "", target.span);
+    }
+}
+
+pub fn<ExpressionInfo> transition(Body b, NodeId id, ResolvedType host, usize target, string name) {
+    Node n := b.node(id);
+    NodeId use := if (n.kind == NodeKind.CastExpression) b.child(id, 1) else id;
+    if (target != 0 && target == b.program.numberState) {
+        checkStateAccess(b, use, b.child(id, 0), target);
+        if (n.value.startsWith("<-"))
+            b.table.fail(DiagnosticCode.InvalidStateTarget, "The Constrained state belongs to the numeric binding", b.unit.nameSpan(use));
+        else b.table.fail(DiagnosticCode.InvalidStateTarget,
+            "Declare .constraint on the numeric binding to activate this state", n.span);
+        return empty();
+    }
+    StateSelection? selection := b.program.selection(host, target);
+    if (selection == null) {
+        missingState(b, b.child(id, 0), use, host, name, false);
+        return empty();
+    }
+    checkStateAccess(b, use, b.child(id, 0), target);
+    bool entering := !n.value.startsWith("<-");
+    if (entering && !b.failed()) {
+        NodeId? argument = null;
+        if (n.kind == NodeKind.StateTransition && n.childCount > 1) argument = b.child(id, 1);
+        checkPayload(b, selection, argument, n.span);
+    }
+    if (!b.stopped) {
+        if (entering && selection.initializer != 0) b.unknownEffect();
+        else if (b.part(id, 0).kind == NodeKind.NameExpression) changeState(b, b.local(b.part(id, 0).value), target, entering);
+    }
+    return {[], target, false, !b.stopped};
+}
+
+// Evaluate arguments first. An argument can change the receiver's active states.
+pub fn checkDispatch(Body b, NodeId id, usize contract, usize qualifier) {
+    if (b.failed()) return;
+    Node receiver := if (qualifier == 0) b.part(id, 0) else b.part(b.child(id, 0), 0);
+    if (receiver.kind != NodeKind.NameExpression) return;
+    usize slot := b.local(receiver.value);
+    if (slot == 0) return;
+    StateFacts instance := b.locals[slot - 1].states;
+    string name := b.node(id).value;
+    usize matches = 0;
+    for (def active <- instance.active) {
+        if (qualifier != 0 && active != qualifier) continue;
+        if (stateImplementation(b.program, stateDefinition(b.table, active), contract) != 0) matches++;
+    }
+    if (matches > 1) b.table.fail(DiagnosticCode.InvalidStateDispatch,
+        #"Multiple active states implement '{name}'. Qualify the call with a state name",
+        b.unit.nameSpan(id), "", b.table.get(contract).span);
+    if (matches != 0) return;
+    if (!instance.closed) {
+        bool inactive = false;
+        for (def target <- instance.inactive) if (target == qualifier) inactive = true;
+        if (!inactive) return;
+    }
+    if (instance.closed && instance.active::size == 0) b.table.fail(DiagnosticCode.InvalidStateDispatch,
+        #"Cannot call '{name}' on an object with no active state", b.unit.nameSpan(id), "", b.table.get(contract).span);
+    else if (qualifier != 0) {
+        def chosenState := b.table.get(qualifier);
+        b.table.fail(DiagnosticCode.InvalidStateDispatch, #"State '{chosenState.name}' is inactive",
+                     b.unit.nameSpan(id), "", chosenState.span);
+    } else if (instance.active::size == 1) {
+        Symbol active := b.table.get(instance.active[0]);
+        b.table.fail(DiagnosticCode.InvalidStateDispatch, #"State '{active.name}' does not implement '{name}'",
+                     b.unit.nameSpan(id), "", active.span);
+    } else b.table.fail(DiagnosticCode.InvalidStateDispatch, #"No active state implements '{name}'",
+                        b.unit.nameSpan(id), "", b.table.get(contract).span);
+}

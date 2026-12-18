@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/Bindings.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeKind;
+using parser.cursor: Mark, Parser;
+using parser.subs.expression_parser: continueExpression, finishResults, parseExpression, parseResults, parseStructLiteral;
+using parser.subs.statement_parser: parseBlock;
+using parser.subs.type_parser: named, parseType, typedTargetEnd;
+using token.token: TokenSpan, TokenType;
+
+pub fn<bool> receiving(Parser p, usize i, bool write) =
+    p.isToken(TokenType.Identifier, i) || p.at("_", i) || (write && p.at("self", i));
+
+pub fn<bool> startsBinding(Parser p) {
+    if (p.at("def")) return true;
+    usize start = 0;
+    usize past = typedTargetEnd(p);
+    if (past == 0) return false;
+    while (true) {
+        // A * b, A & b and A < B > c can also be expressions.
+        if (past != 0) {
+            string before := p.peek(past - 2).lexeme;
+            if (!named(p, start) || (before != ">" && before != "*" && before != "**" && before != "&")) return true;
+        } else {
+            if (!receiving(p, start, false)) return false;
+            past = start + 1;
+        }
+        if (!p.at(",", past)) return p.at("=", past) || p.at(":=", past) || (start == 0 && p.at("{", past));
+        start = past + 1;
+        past = typedTargetEnd(p, start);
+    }
+}
+
+pub fn bindingType(Parser p) {
+    if (p.take("def")) {
+        if (p.at("<")) p.expected("a name after 'def' or an explicit type before the name");
+    } else parseType(p, NodeKind.TypeReference, true);
+}
+
+// Hide a newline-separated option from both postfix and type lookahead.
+// An assignment inside a nested block still belongs to that block.
+fn<usize> nextOption(Parser p) {
+    usize depth = 0;
+    usize i = 0;
+    while (!p.isToken(TokenType.EndOfFile, i)) {
+        if (p.at("(", i) || p.at("[", i) || p.at("{", i) || p.isToken(TokenType.InterpolationStart, i)) depth++;
+        else if (p.at(")", i) || p.at("]", i) || p.at("}", i) || p.isToken(TokenType.InterpolationEnd, i)) {
+            if (depth == 0) break;
+            depth--;
+        } else if (depth == 0 && i > 0 && p.at(".", i) && p.isToken(TokenType.Identifier, i + 1)
+            && p.at("=", i + 2) && p.peek(i - 1).span.end.line < p.peek(i).span.start.line)
+            return p.mark().token + i;
+        i++;
+    }
+    return usize::max;
+}
+
+fn options(Parser p) {
+    p.expect("{");
+    while (!p.failed) {
+        Mark start := p.mark();
+        if (p.isToken(TokenType.Identifier)) {
+            TokenSpan where = p.peek().span;
+            where.end = where.start;
+            p.fail(DiagnosticCode.ExpectedToken, "Expected '.' before a binding option name", where,
+                #"Write '.{p.peek().lexeme}' here.");
+            return;
+        }
+        p.expect(".");
+        string name := p.identifier("a binding option name");
+        p.expect("=");
+        usize saved := p.optionBoundary;
+        p.optionBoundary = nextOption(p);
+        parseExpression(p);
+        p.optionBoundary = saved;
+        p.finish(start, NodeKind.BindingOption, name);
+        if (p.take("}")) return;
+        if (p.peek().span.start.line <= p.previous().span.end.line)
+            p.expected("a newline between binding options or '}'");
+    }
+}
+
+// A binding can start with a struct literal or a deferred block. Try the
+// literal grammar first, so commas in calls and type arguments stay nested.
+fn braceInitializer(Parser p, bool inferred, bool namedType) {
+    if (inferred || namedType) {
+        Mark start := p.mark();
+        bool savedTrial := p.tentative;
+        bool savedReturn := p.bindingReturn;
+        p.tentative = true;
+        p.bindingReturn = false;
+        parseStructLiteral(p);
+        bool literal := !p.failed && (p.last().childCount > 1 || (namedType && !p.bindingReturn));
+        p.tentative = savedTrial;
+        p.bindingReturn = savedReturn;
+        if (literal) {
+            continueExpression(p, start);
+            finishResults(p, start);
+            return;
+        }
+        p.rewind(start);
+    }
+    parseBlock(p, NodeKind.DeferredBlock);
+}
+
+pub fn parseBinding(Parser p) {
+    Mark start := p.mark();
+    bool inferred := p.at("def");
+    bool namedType = named(p);
+    bindingType(p);
+    // Box<int[]> can take a struct literal. Only an outer array suffix
+    // rules one out, as in Box<int>[].
+    if (namedType && !p.failed && p.last().value.removeSuffix("?").endsWith("]")) namedType = false;
+    usize count = 0;
+    bool discard = false;
+    do {
+        Mark target := if (count == 0) start else p.mark();
+        if (count > 0 && !inferred && typedTargetEnd(p) != 0) bindingType(p);
+        if (!receiving(p, 0, false)) p.expected("a binding or assignment target name or '_'");
+        discard = p.at("_");
+        string name := p.advance().lexeme;
+        p.finish(target, if (discard) NodeKind.Discard else NodeKind.BindingTarget, name);
+        count++;
+    } while (p.take(","));
+    if (count == 1 && !discard && p.at("{")) options(p);
+    if (!p.at("=") && !p.at(":=")) p.expected("'=' or ':='");
+    string op := p.advance().lexeme;
+    if (p.at("{")) braceInitializer(p, inferred, namedType);
+    else parseResults(p);
+    p.finish(start, NodeKind.BindingDeclaration, op);
+}

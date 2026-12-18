@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: ConstantValue, CallTarget, IndexedAccess, NodeId, NodeKind, ResolvedType, SymbolKind;
+using lowering.array_access: mutate, readIndex;
+using lowering.array_iteration: arrayComparison;
+using lowering.array_storage: arraySize, literal, snapshot, word;
+using lowering.calls: call;
+using lowering.control_flow: conditional, logical;
+using lowering.enum_value: enumName, readEnumField;
+using lowering.type_metadata: metadata, query;
+using lowering.constants: constant;
+using lowering.function: FunctionLowering;
+using lowering.index_operators: indexed;
+using lowering.state_value: stateExpression;
+using lowering.guarded_access: guardedAccess;
+using lowering.operator_value: projectOperand, reverseOperator, unaryOperator;
+using lowering.object_value: deleteObject, objectComparison, readObjectField;
+using lowering.nullable_value: fallback, typeTest;
+using lowering.nullable_equality: liftedEquality, nullableEquality;
+using lowering.results: resultList;
+using lowering.range_value: rangeComparison, rangeValue;
+using lowering.string_value: scalarCount, equalText, joinText;
+using lowering.text_format: formatExpression, interpolate;
+using lowering.struct_value: readField, structLiteral;
+using lowering.struct_receiver: rightReceiver;
+using lowering.struct_equality: compareStruct;
+using lowering.scalars: numericLimit, operandType, operation;
+using value_types: Scalar, TypeRef, ValueRef;
+
+fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
+    CallTarget? selected := f.owner.program.callTarget(f.context, id);
+    if (selected != null) {
+        ValueRef result = {0, 0};
+        if (op == "==" || op == "!=" || op == "===") {
+            def a := f.typeOf(f.unit.child(id, 0));
+            def b := f.typeOf(f.unit.child(id, 1));
+            bool reverse := rightReceiver(f, selected.target);
+            if ((if (reverse) b else a).nullable() || ((if (reverse) a else b).nullable()
+                && !f.owner.program.signature(selected.body).parameters[0].type.nullable()))
+                return liftedEquality(f, id, selected, op == "!=");
+        }
+        if (rightReceiver(f, selected.target)) {
+            NodeId left := f.unit.child(id, 0);
+            result = reverseOperator(f, id, selected, f.typeOf(left), expression(f, left));
+        } else result = call(f, id);
+        if (op == "!=" && f.active() && f.owner.program.table.get(selected.target).name == "==") {
+            def byte := f.module.integer(8);
+            return f.module.integerCast(f.module.compare("==", result, f.module.constant(byte, 0), false), byte, false);
+        }
+        return result;
+    }
+    if (op == "&&" || op == "||") return logical(f, id, op == "&&");
+    NodeId a := f.unit.child(id, 0);
+    NodeId b := f.unit.child(id, 1);
+    if (op == ".." || op == "..=") {
+        if (f.owner.program.isRange(f.typeOf(id))) return rangeValue(f, id);
+        // A terminating endpoint leaves no range value to construct.
+        if (!f.owner.program.expression(f.context, id).fallsThrough) {
+            expression(f, a);
+            return expression(f, b);
+        }
+    }
+    if (op == "===" || op == "==" || op == "!=") {
+        def program := f.owner.program;
+        def x := f.typeOf(a).payload();
+        def y := f.typeOf(b).payload();
+        if ((program.isObject(x) && program.isObject(y)) || (program.isNumber(x) && y.numeric())
+            || (program.isNumber(y) && x.numeric())) return objectComparison(f, a, b, op);
+    }
+    if (op == "===") return nullableEquality(f, id, a, b, false);
+    if ((op == "==" || op == "!=") && f.typeOf(a).payload().array() && f.typeOf(b).payload().array())
+        return arrayComparison(f, a, b, op == "!=");
+    if ((op == "==" || op == "!=") && (f.typeOf(a).nullable() || f.typeOf(b).nullable()
+        || f.typeOf(a).name == "null" || f.typeOf(b).name == "null"))
+        return nullableEquality(f, id, a, b, op == "!=");
+    if (f.typeOf(a).name == "string" && (op == "+" || op == "==" || op == "!=")) {
+        def left := snapshot(f, a, f.typeOf(a), expression(f, a));
+        if (!f.active()) return {0, 0};
+        def right := expression(f, b);
+        if (!f.active()) return {0, 0};
+        if (op == "+") return joinText(f, id, [left, right]);
+        def same := equalText(f, left, right);
+        return f.module.integerCast(if (op == "!=") f.module.unary("~", same) else same, f.module.integer(8), false);
+    }
+    if (f.owner.program.isRange(f.typeOf(a)) || f.owner.program.isRange(f.typeOf(b))) return rangeComparison(f, id, if (op == "is") ":" else op);
+    if ((op == "==" || op == "!=") && f.owner.program.isStruct(f.typeOf(a))) {
+        def left := snapshot(f, a, f.typeOf(a), expression(f, a));
+        if (!f.active()) return {0, 0};
+        def right := expression(f, b);
+        if (!f.active()) return {0, 0};
+        def result := compareStruct(f, id, f.typeOf(a), left, right, op == "!=");
+        if (!f.active()) return {0, 0};
+        return f.module.integerCast(result, f.module.integer(8), false);
+    }
+    if (op != "+" && op != "-" && op != "*" && op != "/" && op != "%" && op != "**"
+        && op != "&" && op != "|" && op != "^" && op != "<<" && op != ">>"
+        && op != "==" && op != "!=" && op != "<" && op != "<=" && op != ">" && op != ">=") {
+        f.fail(id, #"Cannot lower binary operator '{op}'");
+        return {0, 0};
+    }
+    bool shift := op == "<<" || op == ">>";
+    ResolvedType type := if (shift) f.typeOf(a) else operandType(f.typeOf(a), f.typeOf(b),
+                                                               f.unit.node(a).kind == NodeKind.IntegerLiteral);
+    ValueRef left = expression(f, a);
+    if (!f.active()) return {0, 0};
+    // Comparisons evaluate both operands before choosing their common
+    // representation. Arithmetic converts the left operand immediately.
+    bool compare := op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=";
+    if (!compare) left = f.convert(a, left, type);
+    ValueRef right = expression(f, b);
+    if (!f.active()) return {0, 0};
+    if (compare) left = f.convert(a, left, type);
+    if (!shift) right = f.convert(b, right, type);
+    return operation(f, id, op, type, left, right, f.typeOf(b));
+}
+
+pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
+    if (!f.active()) return {0, 0};
+    usize projection := f.projection(id);
+    if (projection != 0) return projectOperand(f, id, projection);
+    def n := f.unit.node(id);
+    // A terminating operand has no value to cast, test or use as a
+    // receiver. Emit its control flow before requesting an LLVM type.
+    if (n.kind == NodeKind.UnaryExpression || n.kind == NodeKind.CastExpression || n.kind == NodeKind.TypeCheck
+        || n.kind == NodeKind.MemberExpression || n.kind == NodeKind.MemberCallExpression
+        || n.kind == NodeKind.ProviderExpression || n.kind == NodeKind.ScopedCallExpression) {
+        def operand := f.unit.child(id, 0);
+        if (!f.owner.program.expression(f.context, operand).fallsThrough) return expression(f, operand);
+    }
+    if (n.kind == NodeKind.NameExpression || n.kind == NodeKind.ProviderExpression
+        || n.kind == NodeKind.MemberExpression || n.kind == NodeKind.TypeReference) {
+        usize target := f.owner.program.expression(f.context, id).target;
+        if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.Function
+            && f.typeOf(id).name == "function" && f.owner.program.local(f.context, id) == null) {
+            CallTarget? selected := f.owner.program.callTarget(f.context, id);
+            return f.module.functionPointer(f.owner.declare(if (selected == null) target else selected.body));
+        }
+        if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.Constant) {
+            ConstantValue? value := f.owner.program.constant(target);
+            if (value != null) return constant(f, id, value);
+            f.fail(id, "Expected a checked constant");
+            return {0, 0};
+        }
+    }
+    if (n.kind == NodeKind.UnaryExpression || n.kind == NodeKind.CastExpression || n.kind == NodeKind.TypeCheck) {
+        CallTarget? selected := f.owner.program.callTarget(f.context, id);
+        if (selected != null) {
+            if (selected.parameterForArgument::size != 0) return binary(f, id, n.value);
+            return unaryOperator(f, f.unit.child(id, 0), selected.body);
+        }
+    }
+    if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.ExpressionStatement)
+        return expression(f, f.unit.child(id, 0));
+    if (n.kind == NodeKind.InterpolatedString) return interpolate(f, id);
+    if (n.kind == NodeKind.ProviderExpression) {
+        if (f.owner.program.callTarget(f.context, id) != null) return call(f, id);
+        def base := f.unit.child(id, 0);
+        if (n.value == "str") return formatExpression(f, base);
+        if (n.value == "type") {
+            if (!f.owner.program.expression(f.context, base).receiver) expression(f, base);
+            if (!f.active()) return {0, 0};
+            return metadata(f, f.typeOf(base));
+        }
+        if (f.typeOf(base).name == "typeinfo") return query(f, id, base, n.value);
+        if (n.value == "values") {
+            def tag := f.module.scalar(Scalar.EnumTag);
+            usize count := f.typeOf(id).length() ?: 0;
+            ValueRef[] values = [];
+            for (def i <- 0..count) values.append(f.module.constant(tag, i -> int<64>));
+            return f.module.initialArray(tag, values);
+        }
+        if (n.value == "name") {
+            def type := f.typeOf(base);
+            if (type.symbol != 0 && f.owner.program.table.syntax(type.symbol).kind == NodeKind.EnumDeclaration) {
+                def tag := expression(f, base);
+                if (!f.active()) return {0, 0};
+                return enumName(f, type.symbol, tag);
+            }
+        }
+    }
+    if (n.kind == NodeKind.StringLiteral || n.kind == NodeKind.StringSegment) return f.module.textLiteral(n.value);
+    if (n.kind == NodeKind.ArrayLiteral) return literal(f, id);
+    if (n.kind == NodeKind.NullLiteral) return f.module.initial(f.llvmType(id));
+    if (n.kind == NodeKind.ResultList) return resultList(f, id);
+    if (n.kind == NodeKind.NewExpression) {
+        if (n.value != "") return call(f, id);
+        // A non-returning initializer never creates a cell.
+        if (!f.owner.program.expression(f.context, id).fallsThrough) return expression(f, f.unit.child(id, 0));
+    }
+    if (n.kind == NodeKind.DeleteExpression) return deleteObject(f, id);
+    if (n.kind == NodeKind.StateExpression) return f.view(id, f.statePayload);
+    if (n.kind == NodeKind.TypeCheck || n.kind == NodeKind.StateTransition || n.kind == NodeKind.CastExpression) {
+        usize target := f.owner.program.expression(f.context, id).target;
+        if (target != 0) {
+            def kind := f.owner.program.table.get(target).kind;
+            if (kind == SymbolKind.State || kind == SymbolKind.StateAttachment) return stateExpression(f, id, target);
+        }
+    }
+    if (n.kind == NodeKind.ElvisExpression) {
+        if (f.owner.program.callTarget(f.context, id) != null) return binary(f, id, n.value);
+        return fallback(f, id);
+    }
+    if (n.kind == NodeKind.GuardedAccessExpression) return guardedAccess(f, id);
+    if (n.kind == NodeKind.SafeMemberExpression || n.kind == NodeKind.SafeMemberCallExpression) {
+        for (def guard <- f.guards) if (guard.member.index == id.index) return guard.value;
+        f.fail(id, "Expected a guarded receiver");
+        return {0, 0};
+    }
+    if (n.kind == NodeKind.IndexExpression) {
+        IndexedAccess? access := f.owner.program.indexed(f.context, id);
+        if (access != null) return f.view(id, indexed(f, access));
+        return f.view(id, readIndex(f, id));
+    }
+    if (n.kind == NodeKind.MemberCallExpression && f.typeOf(f.unit.child(id, 0)).dynamicArray()) return mutate(f, id);
+    if (n.kind == NodeKind.ProviderExpression && n.value == "size") {
+        def base := f.unit.child(id, 0);
+        def type := f.typeOf(base);
+        if (type.payload().numeric() || type.payload().name == "bool" || type.payload().name == "char") {
+            if (!f.owner.program.expression(f.context, base).receiver) expression(f, base);
+            if (!f.active()) return {0, 0};
+            return f.module.objectLayout(f.llvmType(base), false);
+        }
+        if (type.array()) return arraySize(f, base);
+        if (type.name == "string") {
+            def value := expression(f, base);
+            if (!f.active()) return {0, 0};
+            string? text := f.owner.program.constantText(f.context, base);
+            if (text != null) return word(f, text::size);
+            return scalarCount(f, value);
+        }
+    }
+    if (n.kind == NodeKind.CallExpression || n.kind == NodeKind.MemberCallExpression
+        || n.kind == NodeKind.ScopedCallExpression) {
+        def result := call(f, id);
+        return if (f.returnsReference(id)) f.readIndirect(id, result) else result;
+    }
+    if (n.kind == NodeKind.NameExpression || n.kind == NodeKind.MemberExpression || n.kind == NodeKind.ProviderExpression) {
+        usize target := f.owner.program.expression(f.context, id).target;
+        if (f.enumField(id)) return f.view(id, readEnumField(f, id, target));
+        if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.EnumCase)
+            return f.module.constant(f.module.scalar(Scalar.EnumTag), f.owner.program.table.get(target).ordinal -> int<64>);
+    }
+    if (n.kind == NodeKind.IfExpression || n.kind == NodeKind.IfStatement) return conditional(f, id, true);
+    if (n.kind == NodeKind.BinaryExpression) return binary(f, id, n.value);
+    if (n.kind == NodeKind.TypeCheck && f.owner.program.expression(f.context, f.unit.child(id, 1)).receiver)
+        return typeTest(f, id);
+    if (n.kind == NodeKind.TypeCheck && n.value == "is" && f.owner.program.isRange(f.typeOf(f.unit.child(id, 1))))
+        return rangeComparison(f, id, ":");
+    if (n.kind == NodeKind.NameExpression) return f.view(id, f.read(id));
+    if (n.kind == NodeKind.StructLiteral) return if (f.owner.program.isRange(f.typeOf(id))) rangeValue(f, id) else structLiteral(f, id);
+    if (n.kind == NodeKind.MemberExpression) return f.view(id, if (f.classField(id)) readObjectField(f, id) else readField(f, id));
+    if (n.kind == NodeKind.ProviderExpression && (n.value == "min" || n.value == "max") && f.typeOf(id).numeric()) {
+        def base := f.unit.child(id, 0);
+        if (!f.owner.program.expression(f.context, base).receiver) expression(f, base);
+        if (!f.active()) return {0, 0};
+        return numericLimit(f, id, n.value == "max");
+    }
+    if (n.kind == NodeKind.CastExpression) {
+        NodeId operand := f.unit.child(id, 0);
+        if (f.typeOf(id).name == "void") {
+            expression(f, operand);
+            return {0, 0};
+        }
+        return f.lowerAs(operand, f.typeOf(id));
+    }
+    if (n.kind == NodeKind.FloatLiteral) {
+        def type := f.llvmType(id);
+        if (!f.valid()) return {0, 0};
+        return f.module.real(type, n.value);
+    }
+    if (n.kind == NodeKind.IntegerLiteral || n.kind == NodeKind.CharacterLiteral || n.kind == NodeKind.BooleanLiteral) {
+        TypeRef type := f.llvmType(id);
+        if (!f.valid()) return {0, 0};
+        if (n.kind == NodeKind.BooleanLiteral) return f.module.constant(type, if (n.value == "true") 1 else 0);
+        return f.module.decimal(type, n.value);
+    }
+    if (n.kind == NodeKind.UnaryExpression && n.value == "&") return f.referenceArgument(f.unit.child(id, 0));
+    if (n.kind == NodeKind.UnaryExpression && n.value == "*")
+        return f.readIndirect(id, expression(f, f.unit.child(id, 0)));
+    if (n.kind == NodeKind.UnaryExpression && (n.value == "-" || n.value == "+" || n.value == "!" || n.value == "~")) {
+        NodeId child := f.unit.child(id, 0);
+        if (n.value == "+") return expression(f, child);
+        // The checker validates a negated literal as one signed value.
+        TypeRef type := f.llvmType(id);
+        if (!f.valid()) return {0, 0};
+        def operand := f.unit.node(child);
+        ValueRef value := if (n.value == "-" && operand.kind == NodeKind.IntegerLiteral) f.module.decimal(type, operand.value)
+                          else expression(f, child);
+        if (!f.active()) return {0, 0};
+        return f.module.unary(n.value, value);
+    }
+    f.fail(id, "Unsupported expression in bootstrap lowering");
+    return {0, 0};
+}

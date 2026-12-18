@@ -15,13 +15,24 @@ def tool_path(path):
 
 
 suite = Path(__file__).resolve().parent
+params = lit_config.params
 config.name = "Cloth"
-config.test_format = lit.formats.ShTest(execute_external=False)
+bootstrap_timeout = params.get("bootstrap_timeout")
+if bootstrap_timeout is not None:
+    if not bootstrap_timeout.isdecimal() or int(bootstrap_timeout) == 0:
+        lit_config.fatal("bootstrap_timeout must be a positive number of seconds.")
+
+    # Worker processes must be able to import the test format by name.
+    sys.path.insert(0, str(suite / "Support"))
+    from cloth_lit import ClothShTest
+
+    config.test_format = ClothShTest(int(bootstrap_timeout))
+else:
+    config.test_format = lit.formats.ShTest(execute_external=False)
 config.suffixes = [".co", ".clib", ".test"]
 config.excludes = ["Inputs", "Unit", "Support"]
 config.test_source_root = str(suite)
 
-params = lit_config.params
 if not all(key in params for key in ("exec_root", "cloth", "filecheck", "runtime")):
     lit_config.fatal("Run the suite from the repository root with 'make test' or 'mingw32-make test'.")
 if "case" in params:
@@ -41,6 +52,13 @@ elif shutil.which("clang"):
 # Use the compiler's configured targets even when the Python interpreter has a different architecture.
 compiler = params["cloth"]
 native_triple = subprocess.check_output([compiler, "--print-target"], text=True).strip()
+if "CLOTH_TEST_LLVM_LIBS" in os.environ:
+    config.available_features.add("llvm-c")
+    config.substitutions.extend([
+        ("%llvm_includes", os.environ["CLOTH_TEST_LLVM_INCLUDES"]),
+        ("%llvm_linker", os.environ["CLOTH_TEST_LLVM_LINKER"]),
+        ("%llvm_libs", os.environ["CLOTH_TEST_LLVM_LIBS"]),
+    ])
 machine = native_triple.split("-", 1)[0]
 if machine in {"amd64", "x86_64", "x86", "i386", "i486", "i586", "i686"}:
     config.available_features.add("x86")
@@ -52,6 +70,7 @@ for bits in (32, 64):
     target = subprocess.run([compiler, "--print-target", "--target-bits", str(bits)], capture_output=True, text=True)
     if target.returncode == 0:
         config.available_features.add(f"target-{bits}")
+        config.substitutions.append((f"%triple_{bits}", target.stdout.strip()))
         if target.stdout.strip() == native_triple:
             native_bits = bits
 if native_bits is None:
@@ -69,6 +88,7 @@ config.substitutions.extend([
     ("%runtime", "-I " + tool_path(suite.parent / "Runtime/include") + " " + tool_path(params["runtime"]) + (
         " -lshell32" if sys.platform == "win32" else "")),
     ("%host_os", sys.platform),
+    ("%native_triple", native_triple),
     ("%native_bits", str(native_bits)),
     ("%expect_exit", tool_path(sys.executable) + " " + tool_path(suite / "Support" / "expect_exit.py")),
 ])

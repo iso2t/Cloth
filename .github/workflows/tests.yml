@@ -27,7 +27,8 @@ jobs:
             # Preserve the UCRT64 DLL search path for the linker and test binaries.
             shell: pwsh
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Ubuntu also rebuilds and reruns the suite with UBSan.
+    timeout-minutes: ${{ startsWith(matrix.os, 'ubuntu-') && 60 || 30 }}
     defaults:
       run:
         shell: ${{ matrix.shell }}
@@ -94,7 +95,7 @@ jobs:
       - name: Run the full suite
         env:
           LIT_OPTS: >-
-            -j2 --order=lexical --timeout=60
+            -j2 --order=lexical --timeout=60 -D bootstrap_timeout=900
             --output=build/Tests/reports/lit.json
             --xunit-xml-output=build/Tests/reports/lit.xml
           GTEST_OUTPUT: xml:build/Tests/reports/unit.xml
@@ -105,7 +106,7 @@ jobs:
           # Cloth itself returns 1 for an expected diagnostic.
           UBSAN_OPTIONS: exitcode=86
           LIT_OPTS: >-
-            -j2 --order=lexical --timeout=60
+            -j2 --order=lexical --timeout=60 -D bootstrap_timeout=900
             --output=build/Tests/reports/ubsan-lit.json
             --xunit-xml-output=build/Tests/reports/ubsan-lit.xml
         run: |

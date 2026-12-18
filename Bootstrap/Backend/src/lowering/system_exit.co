@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/lowering/{calls,function}.cpp
+
+using Diagnostics: DiagnosticCode;
+using Frontend: NodeId;
+using lowering.array_storage: word;
+using lowering.function: FunctionLowering;
+using value_types: Scalar, ValueRef;
+
+// Embed the original source line while the caller's file is available.
+// The runtime decides whether a nonzero status needs a diagnostic.
+pub fn reportExit(FunctionLowering f, NodeId site, ValueRef code) {
+    def m := f.module;
+    def status := m.integerCast(code, m.integer(), true);
+    if (m.isZero(status)) return;
+    def span := f.unit.nameSpan(site);
+    def source := span.source;
+    usize start := span.start.offset - (span.start.column - 1);
+    usize end = start;
+    while (end < source.contents::size && source.contents[end] != 10 && source.contents[end] != 13) end++;
+    def line := m.textLiteral(source.slice(start, end));
+    def number := m.exitLabel(DiagnosticCode.NonzeroExit.code, false);
+    def file := m.exitLabel(source.path, true);
+    m.runtime("report_exit_at", m.scalar(Scalar.Void),
+        [status, number, file, m.extract(line, 0), m.extract(line, 1),
+         word(f, span.start.line), word(f, span.start.column - 1), word(f, span.end.column - 1)]);
+}
+
+pub fn exitIntrinsic(FunctionLowering f, bool message) {
+    def m := f.module;
+    def status := m.integerCast(m.parameter(0), m.integer(), true);
+    if (message) {
+        def argument := m.parameter(1);
+        def payload := m.extract(argument, 1);
+        def present := m.compare("!=", m.extract(argument, 0), m.constant(m.integer(8), 0), false);
+        def text := m.select(present, payload, m.initial(m.textType()));
+        m.runtime("exit_message", m.scalar(Scalar.Void), [status, m.extract(text, 0), m.extract(text, 1)]);
+    } else m.runtime("exit", m.scalar(Scalar.Void), [status]);
+    m.unreachable();
+}

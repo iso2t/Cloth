@@ -569,14 +569,16 @@ namespace backend::detail {
 				if (source.nullable()) destination.suffixes.emplace_back(cloth::NullableSuffix{});
 				return handleOrZero(convertValue(value, source, destination, at), destination);
 			};
-			return equalResult(equalNumbers({ .handle = handle(lhs, leftType, *binary.left), .directSelf = directLeft },
-			                                { .handle = handle(rhs, rightType, *binary.right), .directSelf = directRight }));
+			const ObjectAccess rightAccess{ .handle = handle(rhs, rightType, *binary.right), .directSelf = directRight };
+			const ObjectAccess leftAccess{ .handle = handle(lhs, leftType, *binary.left), .directSelf = directLeft };
+			return equalResult(equalNumbers(leftAccess, rightAccess));
 		}
 		if (leftPayload.objectReference() && rightPayload.objectReference()) {
 			const bool optional = leftType.nullable() || rightType.nullable();
 			const bool check    = (op != cloth::OIdentity || info.checkedIdentity) && (info.receiverChecks.atAccess || optional);
-			return equalResult(equalObjects({ .handle = handleOrZero(lhs, leftType), .directSelf = directLeft },
-			                                { .handle = handleOrZero(rhs, rightType), .directSelf = directRight }, optional, check));
+			const ObjectAccess rightAccess{ .handle = handleOrZero(rhs, rightType), .directSelf = directRight };
+			const ObjectAccess leftAccess{ .handle = handleOrZero(lhs, leftType), .directSelf = directLeft };
+			return equalResult(equalObjects(leftAccess, rightAccess, optional, check));
 		}
 		if (info.booleanEquality || info.comparisonType) {
 			const cloth::ResolvedType type = info.comparisonType.value_or(cloth::ResolvedType(cloth::KBoolean));
@@ -816,8 +818,9 @@ namespace backend::detail {
 			if (nullable) {
 				const LLVMBasicBlockRef present = appendBlock("objects.present");
 				done                            = appendBlock("objects.compared");
-				const LLVMValueRef both =
-				    LLVMBuildAnd(ir_builder, LLVMBuildIsNotNull(ir_builder, left.handle, ""), LLVMBuildIsNotNull(ir_builder, right.handle, ""), "");
+				const LLVMValueRef rightPresent = LLVMBuildIsNotNull(ir_builder, right.handle, "");
+				const LLVMValueRef leftPresent  = LLVMBuildIsNotNull(ir_builder, left.handle, "");
+				const LLVMValueRef both         = LLVMBuildAnd(ir_builder, leftPresent, rightPresent, "");
 				LLVMBuildCondBr(ir_builder, both, present, done);
 				LLVMPositionBuilderAtEnd(ir_builder, present);
 			}

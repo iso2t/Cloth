@@ -1,0 +1,522 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using api: openModule, closeModule, verifyIr, emitModule, integerType, wordBufferType, floatType,
+           beginFunction, getParam, buildAlloca, buildStore, buildLoad, constInt, decimalInt,
+           buildBinary, buildIntegerCast, buildBoolean, buildReturn, appendBlock,
+           positionBlock, deleteBlock, buildCondition, buildJump, buildPhi,
+           insertionBlock, buildUnreachable, startPhi, addIncoming,
+           constReal, foldedReal, buildNumericCast, buildUnary, buildShift, buildPredicate, buildSelect,
+           buildOverflow, extractOverflow, buildGuard, buildDivisorCheck, buildRangeCheck, buildRoundedFloat, constantZero,
+           rangeType, arrayType, descriptorType, initialValue, constantValue, constantIndex, buildInsert, buildExtract,
+           buildFieldAddress, buildElementAddress, readPointer, writePointer, buildArrayGuard, buildArrayCall,
+           arrayInitializer, structType, pointerType, buildBorrowCheck, buildArrayBorrow, buildPointerWord, buildRowLayout, buildRowsCall,
+           buildCellLayout, buildCellBacking, buildCellsCall, buildObjectBacking, buildBackingAddress, buildRuntimeCall, exitString, freeRefs,
+           constText, buildReference, writeInterfaces, finishIndexing, errorMessage, declareHeapCallback;
+using Diagnostics: DiagnosticCode, error;
+using Frontend: CheckedProgram;
+using c_interop: compileInterop;
+using function_abi: FunctionRef, declare, call, typeRefs, valueRefs;
+using llvm.core: Handles;
+using api: generateBuffer, bufferData, bufferSize, releaseBuffer, structFits;
+using api: enumElement, constantTable, namedStorage, storageLayout, structOffset, typeTag, viewList, dispatchTable, stateTag, stateEntry, finishTable, buildIndirect;
+using std::strings;
+using value_types: Scalar, TypeRef, ValueRef, scalarType;
+
+pub final typedef<class> OutputBuffer(usize handle, bool ir) {
+    pub mt<usize> data() = bufferData(handle, ir);
+    pub mt<usize> size() = bufferSize(handle, ir);
+    pub ~OutputBuffer { releaseBuffer(handle, ir); }
+}
+
+pub fn<OutputBuffer?> emitBuffer(usize machine, usize module, bool ir, bool assembly) {
+    usize handle := generateBuffer(machine, module, ir, assembly);
+    if (handle == 0) {
+        error(DiagnosticCode.LlvmEmission.code, if (ir) "LLVM could not print the module" else "LLVM code emission failed");
+        return null;
+    }
+    if (bufferSize(handle, ir) == 0) {
+        releaseBuffer(handle, ir);
+        error(DiagnosticCode.LlvmEmission.code, "LLVM returned empty output");
+        return null;
+    }
+    return OutputBuffer::new(handle, ir);
+}
+
+pub typedef<enum> EmitKind { pub LlvmIr, pub Assembly, pub Object; }
+pub typedef<struct> BlockRef {
+    pub usize context, pub usize handle;
+    pub mt<bool> belongsTo(usize owner) = handle != 0 && context == owner;
+}
+
+// The module owns its context, machine, builder and every reference
+// returned here. Stop emitting after the first failed lowering operation.
+pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
+    def<Handles> h = openModule(triple, sizeBits);
+    def<bool> failed = false;
+    def<ValueRef[]> entries = [];
+    def<bool> imports = false;
+
+    pub ~LoweredModule { closeModule(h.context, h.machine, h.module, h.builder); }
+
+    pub mt<bool> valid() = h.module != 0 && !failed;
+    pub mt<bool> verify() = valid() && verifyIr(h.module);
+    pub mt<OutputBuffer?> output(EmitKind kind) {
+        if (!verify()) return null;
+        return emitBuffer(h.machine, h.module, kind == EmitKind.LlvmIr, kind == EmitKind.Assembly);
+    }
+    pub mt<bool> emit(EmitKind kind, string path) = valid() &&
+        emitModule(h.machine, h.module, path, kind == EmitKind.LlvmIr, kind == EmitKind.Assembly);
+
+    mt fail(string message) {
+        if (valid()) error(DiagnosticCode.UnsupportedLowering.code, message);
+        failed = true;
+    }
+
+    mt<TypeRef> checkedType(usize handle, bool aggregate ?: false) {
+        if (handle == 0) fail(if (aggregate) "Unsupported aggregate type" else "Unsupported scalar type or width");
+        return {h.context, handle};
+    }
+
+    pub mt<TypeRef> integer(usize width ?: 32) =
+        checkedType(if (valid()) integerType(h.context, width) else 0);
+    pub mt<TypeRef> wordBuffer(usize words) =
+        checkedType(if (valid()) wordBufferType(h.context, words) else 0);
+    pub mt<TypeRef> floating(usize width ?: 32) =
+        checkedType(if (valid()) floatType(h.context, width) else 0);
+    pub mt<TypeRef> scalar(Scalar kind) =
+        checkedType(if (valid()) scalarType(h.context, sizeBits, kind) else 0);
+
+    pub mt<FunctionRef> declareFunction(string name, TypeRef result, TypeRef[] parameters, bool exported ?: false, bool imported ?: false) {
+        usize handle := if (valid()) declare(h, name, result, parameters, exported) else 0;
+        if (valid() && handle == 0) {
+            error(DiagnosticCode.UnsupportedFunctionAbi.code, #"Cannot declare function '{name}' with this signature");
+            failed = true;
+        }
+        if (imported) imports = true;
+        else if (exported && valid()) entries.append({h.context, handle});
+        return {h.context, handle};
+    }
+
+    pub mt begin(FunctionRef function) {
+        if (!valid() || !function.belongsTo(h.context) || !beginFunction(h.context, h.builder, function.handle))
+            fail("Expected an undefined function in this module");
+    }
+
+    mt<ValueRef> checkedValue(usize handle, string message) {
+        if (handle == 0) fail(message);
+        return {h.context, handle};
+    }
+
+    pub mt<ValueRef> parameter(usize index) =
+        checkedValue(if (valid()) getParam(h.builder, index) else 0, "Invalid parameter index");
+
+    pub mt<ValueRef> allocate(TypeRef type, bool initialize ?: false, bool atEntry ?: true) =
+        checkedValue(if (valid() && type.belongsTo(h.context)) buildAlloca(h.builder, type.handle, initialize, atEntry) else 0,
+                     "Cannot allocate a slot of this type");
+
+    pub mt store(ValueRef value, ValueRef slot) {
+        if (!valid() || !value.belongsTo(h.context) || !slot.belongsTo(h.context)
+            || !buildStore(h.builder, value.handle, slot.handle)) fail("Invalid store to a local slot");
+    }
+
+    pub mt<ValueRef> load(ValueRef slot) =
+        checkedValue(if (valid() && slot.belongsTo(h.context)) buildLoad(h.builder, slot.handle) else 0,
+                     "Expected a local slot");
+
+    pub mt<TypeRef> structure(final TypeRef[] fields) {
+        // Empty Cloth structs still occupy a byte in storage.
+        if (fields::size == 0) return structure([integer(8)]);
+        usize refs := typeRefs(h.context, fields);
+        usize result := if (valid()) structType(h.context, refs, fields::size) else 0;
+        freeRefs(refs);
+        return checkedType(result, true);
+    }
+
+    // A literal null occupies an empty field until its destination
+    // supplies the nullable payload type.
+    pub mt<TypeRef> nullType() = checkedType(if (valid()) structType(h.context, 0, 0) else 0);
+    pub mt<TypeRef> pointer() = checkedType(if (valid()) pointerType(h.context) else 0);
+    pub mt<TypeRef> textType() = structure([pointer(), scalar(Scalar.Size), pointer()]);
+    pub mt<ValueRef> textLiteral(string text) =
+        checkedValue(if (valid()) constText(h.module, text) else 0,
+                     "Cannot store string literal in the target address space");
+
+    pub mt referenceText(ValueRef owner, bool retain) {
+        if (!valid() || !owner.belongsTo(h.context) || !buildReference(h.builder, owner.handle, retain))
+            fail("Invalid text owner");
+    }
+
+    pub mt<bool> linkInterop(CheckedProgram program, final string[] includes, final string[] sources, final FunctionRef[] functions) =
+        valid() && compileInterop(program, triple, includes, sources, h.module, functions);
+
+    pub mt<string> target() = triple;
+
+    pub mt<bool> fitsStruct(TypeRef type, usize limit) =
+        valid() && type.belongsTo(h.context) && structFits(h.module, type.handle, limit);
+
+    pub mt<usize> fieldOffset(TypeRef type, usize index) =
+        if (valid() && type.belongsTo(h.context)) structOffset(h.module, type.handle, index) else 0;
+
+    pub mt recordInterfaces(string data) {
+        if (valid() && !writeInterfaces(h.module, data)) fail("Cannot record native interfaces");
+    }
+
+    pub mt finishTextIndexing() {
+        if (!valid() || entries::size == 0) return;
+        usize refs := valueRefs(h.context, entries);
+        if (refs == 0) fail("Invalid native entry point");
+        else finishIndexing(h.module, h.builder, refs, entries::size, imports);
+        freeRefs(refs);
+    }
+
+    pub mt<ValueRef> errorLabel(string message) =
+        checkedValue(if (valid()) errorMessage(h.builder, std::encodeUtf8(message + "\0")) else 0, "Cannot build runtime error");
+
+    pub mt<ValueRef> constraintLabel() = errorLabel("binding constraint violated");
+
+    pub mt<ValueRef> exitLabel(string text, bool path) =
+        checkedValue(if (valid()) exitString(h.builder, std::encodeUtf8(text + "\0"), path) else 0, "Invalid exit label");
+
+    pub mt<ValueRef> runtime(string name, TypeRef result, final ValueRef[] args) =
+        nativeCall("cloth_rt_" + name, result, args);
+
+    pub mt<ValueRef> nativeCall(string name, TypeRef result, final ValueRef[] args) {
+        usize refs := valueRefs(h.context, args);
+        usize handle := if (valid() && result.belongsTo(h.context))
+            buildRuntimeCall(h.builder, std::encodeUtf8(name + "\0"), result.handle, refs, args::size) else 0;
+        freeRefs(refs);
+        return checkedValue(handle, #"Invalid runtime call '{name}'");
+    }
+
+    pub mt<TypeRef> objectStorage(string name, final TypeRef[] fields) {
+        usize refs := typeRefs(h.context, fields);
+        usize result := if (valid()) namedStorage(h.context, name, refs, fields::size) else 0;
+        freeRefs(refs);
+        return checkedType(result, true);
+    }
+
+    pub mt<ValueRef> objectLayout(TypeRef storage, bool alignment, bool payload ?: false) =
+        checkedValue(if (valid() && storage.belongsTo(h.context)) storageLayout(h.module, storage.handle, alignment, payload) else 0,
+                     "Invalid target object layout");
+
+    pub mt<ValueRef> objectTag(string name) =
+        checkedValue(if (valid()) typeTag(h.module, name) else 0, "Invalid class tag");
+
+    pub mt<ValueRef> objectViews(final ValueRef[] tags) {
+        usize refs := valueRefs(h.context, tags);
+        usize result := if (valid()) viewList(h.module, refs, tags::size) else 0;
+        freeRefs(refs);
+        return checkedValue(result, "Invalid object views");
+    }
+
+    pub mt<ValueRef> objectDispatch() =
+        checkedValue(if (valid()) dispatchTable(h.module) else 0, "Invalid class dispatch table");
+
+    pub mt<ValueRef> newStateTag() =
+        checkedValue(if (valid()) stateTag(h.module) else 0, "Invalid state tag");
+
+    pub mt<ValueRef> stateRow(ValueRef tag, final ValueRef[] methods) {
+        usize refs := valueRefs(h.context, methods);
+        usize result := if (valid() && tag.belongsTo(h.context))
+            stateEntry(h.module, tag.handle, refs, methods::size) else 0;
+        freeRefs(refs);
+        return checkedValue(result, "Invalid state methods");
+    }
+
+    pub mt completeDispatch(ValueRef table, final ValueRef[] methods, ValueRef[] rows, usize selected) {
+        rows.append(initial(structure([pointer(), pointer()])));
+        usize refs := valueRefs(h.context, methods);
+        usize values := valueRefs(h.context, rows);
+        if (!valid() || !table.belongsTo(h.context) || (methods::size != 0 && refs == 0)
+            || values == 0 || selected >= rows::size) fail("Invalid method table");
+        else finishTable(h.module, table.handle, refs, methods::size, values, rows::size, selected);
+        freeRefs(values);
+        freeRefs(refs);
+    }
+
+    pub mt<ValueRef> invokeIndirect(TypeRef result, ValueRef function, final ValueRef[] args) {
+        usize refs := valueRefs(h.context, args);
+        usize handle := if (valid() && result.belongsTo(h.context) && function.belongsTo(h.context))
+            buildIndirect(h.builder, result.handle, function.handle, refs, args::size) else 0;
+        freeRefs(refs);
+        return checkedValue(handle, "Invalid indirect call");
+    }
+
+    pub mt<ValueRef> functionPointer(FunctionRef function) {
+        if (function.handle == 0) return initial(pointer());
+        return checkedValue(if (function.belongsTo(h.context)) function.handle else 0, "Invalid callback");
+    }
+
+    pub mt<TypeRef> heapType() = structure([pointer(), integer(64), pointer()]);
+    pub mt<FunctionRef> heapCallback(bool error ?: false) {
+        usize handle := if (valid()) declareHeapCallback(h.module, error) else 0;
+        if (handle == 0) fail("Invalid heap callback signature");
+        return {h.context, handle};
+    }
+
+    pub mt<TypeRef> receiverType() = structure([pointer(), integer(64), integer(8)]);
+    pub mt checkBorrow(ValueRef owner, ValueRef permission) {
+        if (!valid() || !owner.belongsTo(h.context) || !permission.belongsTo(h.context)
+            || !buildBorrowCheck(h.builder, owner.handle, permission.handle)) fail("Invalid struct borrow");
+    }
+
+    pub mt<ValueRef> pointerWord(ValueRef data) =
+        checkedValue(if (valid() && data.belongsTo(h.context)) buildPointerWord(h.builder, data.handle) else 0,
+                     "Expected a buffer address");
+
+    pub mt<ValueRef> borrowArray(ValueRef owner, ValueRef permission, ValueRef data) {
+        // Match ClothArrayReceiverBorrow in Runtime/include/cloth/array.h.
+        def record := allocate(structure([integer(64), integer(64), integer(sizeBits), pointer(), integer(8)]));
+        bool ok := valid() && owner.belongsTo(h.context) && permission.belongsTo(h.context) && data.belongsTo(h.context);
+        return checkedValue(if (ok) buildArrayBorrow(h.builder, record.handle, owner.handle, permission.handle, data.handle)
+                            else 0, "Invalid array receiver borrow");
+    }
+
+    pub mt<TypeRef> range(TypeRef endpoint) =
+        checkedType(if (valid() && endpoint.belongsTo(h.context)) rangeType(endpoint.handle) else 0, true);
+    pub mt<TypeRef> array(TypeRef element, usize length) =
+        checkedType(if (valid() && element.belongsTo(h.context)) arrayType(element.handle, length) else 0, true);
+    pub mt<TypeRef> descriptor() = checkedType(if (valid()) descriptorType(h.context, sizeBits) else 0, true);
+
+    pub mt<ValueRef> initial(TypeRef type, bool zero ?: true) =
+        checkedValue(if (valid() && type.belongsTo(h.context)) initialValue(type.handle, zero) else 0, "Invalid initial value");
+    pub mt<bool> constantValueOf(ValueRef value) = valid() && value.belongsTo(h.context) && constantValue(value.handle);
+    pub mt<ValueRef> initialArray(TypeRef element, final ValueRef[] values) {
+        usize refs := valueRefs(h.context, values);
+        usize result := if (valid() && element.belongsTo(h.context)) arrayInitializer(element.handle, refs, values::size) else 0;
+        freeRefs(refs);
+        return checkedValue(result, "Invalid array initializer");
+    }
+    pub mt<ValueRef> constantGlobal(string name, ValueRef initial, bool unnamed ?: true, bool internal ?: false) =
+        checkedValue(if (valid() && initial.belongsTo(h.context)) constantTable(h.module, name, initial.handle, unnamed, internal) else 0,
+                     "Invalid constant global");
+    pub mt<ValueRef> enumCell(ValueRef table, ValueRef index) =
+        checkedValue(if (valid() && table.belongsTo(h.context) && index.belongsTo(h.context))
+                     enumElement(h.builder, table.handle, index.handle) else 0, "Invalid enum field index");
+    pub mt<usize> knownIndex(ValueRef value, usize length) =
+        if (valid() && value.belongsTo(h.context)) constantIndex(value.handle, length) else length;
+    pub mt<ValueRef> extract(ValueRef aggregate, usize index) =
+        checkedValue(if (valid() && aggregate.belongsTo(h.context)) buildExtract(h.builder, aggregate.handle, index) else 0,
+                     "Invalid aggregate field");
+    pub mt<ValueRef> insert(ValueRef aggregate, usize index, ValueRef value) =
+        checkedValue(if (valid() && aggregate.belongsTo(h.context) && value.belongsTo(h.context))
+                     buildInsert(h.builder, aggregate.handle, index, value.handle) else 0, "Invalid aggregate insertion");
+    pub mt<ValueRef> field(TypeRef type, ValueRef base, usize index) =
+        checkedValue(if (valid() && type.belongsTo(h.context) && base.belongsTo(h.context))
+                     buildFieldAddress(h.builder, type.handle, base.handle, index) else 0, "Invalid field address");
+    pub mt<ValueRef> cell(TypeRef type, ValueRef base, ValueRef index, bool buffer ?: false) =
+        checkedValue(if (valid() && type.belongsTo(h.context) && base.belongsTo(h.context) && index.belongsTo(h.context))
+                     buildElementAddress(h.builder, type.handle, base.handle, index.handle, buffer) else 0, "Invalid array address");
+    pub mt<ValueRef> objectBacking(ValueRef handle, TypeRef storage, BlockRef entry) {
+        def bytes := objectLayout(storage, false);
+        def alignment := objectLayout(storage, true);
+        return checkedValue(if (valid() && handle.belongsTo(h.context) && (entry.handle == 0 || entry.belongsTo(h.context)))
+            buildObjectBacking(h.builder, handle.handle, bytes.handle, alignment.handle, entry.handle) else 0,
+            "Invalid class field backing");
+    }
+
+    pub mt<ValueRef> backingAddress(TypeRef block, ValueRef base, final ValueRef[] indices) {
+        usize refs := valueRefs(h.context, indices);
+        usize result := if (valid() && block.belongsTo(h.context) && base.belongsTo(h.context) && refs != 0)
+                        buildBackingAddress(h.builder, block.handle, base.handle, refs, indices::size) else 0;
+        freeRefs(refs);
+        return checkedValue(result, "Invalid array backing address");
+    }
+    pub mt<ValueRef> loadBuffer(TypeRef type, ValueRef base, bool unaligned ?: false) =
+        checkedValue(if (valid() && type.belongsTo(h.context) && base.belongsTo(h.context))
+                     readPointer(h.builder, type.handle, base.handle, unaligned) else 0, "Invalid array buffer");
+    pub mt storeBuffer(TypeRef type, ValueRef base, ValueRef value) {
+        if (!valid() || !type.belongsTo(h.context) || !base.belongsTo(h.context) || !value.belongsTo(h.context)
+            || !writePointer(h.builder, type.handle, base.handle, value.handle)) fail("Invalid buffer store");
+    }
+    pub mt checkArray(ValueRef condition, bool length ?: false) {
+        if (!valid() || !condition.belongsTo(h.context) || !buildArrayGuard(h.builder, condition.handle, length))
+            fail("Invalid array check");
+    }
+    pub mt arrayCall(string operation, ValueRef[] args, TypeRef? element ?: null) {
+        if (!valid()) return;
+        usize refs := valueRefs(h.context, args);
+        if (refs == 0 || (element != null && !element.belongsTo(h.context)) ||
+            !buildArrayCall(h.builder, operation, refs, args::size, if (element == null) 0 else element.handle))
+            fail("Invalid array runtime call");
+        freeRefs(refs);
+    }
+
+    pub mt<ValueRef> cellLayout(TypeRef type, FunctionRef first, FunctionRef second, bool values) =
+        checkedValue(if (valid() && type.belongsTo(h.context) && first.belongsTo(h.context) && second.belongsTo(h.context))
+                     buildCellLayout(h.module, type.handle, first.handle, second.handle, values) else 0, "Invalid cell layout");
+
+    pub mt<ValueRef> cellBacking(ValueRef owner, TypeRef buffer) =
+        checkedValue(if (valid() && owner.belongsTo(h.context) && buffer.belongsTo(h.context))
+                     buildCellBacking(h.builder, owner.handle, buffer.handle) else 0, "Invalid array cell backing");
+
+    pub mt cellsCall(string operation, final ValueRef[] args) {
+        if (!valid()) return;
+        usize refs := valueRefs(h.context, args);
+        if (refs == 0 || !buildCellsCall(h.builder, operation, refs, args::size)) fail("Invalid cell runtime call");
+        freeRefs(refs);
+    }
+
+    pub mt<ValueRef> rowLayout(usize rank, TypeRef leaf, ValueRef operations, ValueRef dimensions) =
+        checkedValue(if (valid() && leaf.belongsTo(h.context) && (operations.handle == 0 || operations.belongsTo(h.context))
+                         && (dimensions.handle == 0 || dimensions.belongsTo(h.context)))
+                     buildRowLayout(h.module, rank, leaf.handle, operations.handle, dimensions.handle) else 0,
+                     "Invalid row layout");
+
+    pub mt rowsCall(string operation, ValueRef[] args, ValueRef layout) {
+        if (!valid()) return;
+        args.append(layout);
+        usize refs := valueRefs(h.context, args);
+        if (refs == 0 || !buildRowsCall(h.builder, operation, refs, args::size)) fail("Invalid row runtime call");
+        freeRefs(refs);
+    }
+
+    pub mt<ValueRef> spill(TypeRef type, ValueRef value) {
+        def slot := allocate(type);
+        store(value, slot);
+        return slot;
+    }
+
+    pub mt<ValueRef> constant(TypeRef type, int<64> number) =
+        checkedValue(if (valid() && type.belongsTo(h.context)) constInt(type.handle, number) else 0,
+                     "Expected an integer type for a constant");
+
+    pub mt<ValueRef> decimal(TypeRef type, string digits) =
+        checkedValue(if (valid() && type.belongsTo(h.context)) decimalInt(type.handle, std::encodeUtf8(digits)) else 0,
+                     "Expected an integer literal");
+
+    pub mt<ValueRef> realValue(TypeRef type, float<64> value) =
+        checkedValue(if (valid() && type.belongsTo(h.context)) foldedReal(type.handle, value) else 0,
+                     "Expected a floating-point constant");
+
+    pub mt<ValueRef> real(TypeRef type, string text) =
+        checkedValue(if (valid() && type.belongsTo(h.context)) constReal(type.handle, text) else 0,
+                     "Expected a floating-point literal");
+
+    pub mt<ValueRef> numericCast(ValueRef value, TypeRef type, bool sign) =
+        checkedValue(if (valid() && value.belongsTo(h.context) && type.belongsTo(h.context))
+                     buildNumericCast(h.builder, value.handle, type.handle, sign) else 0, "Invalid floating-point conversion");
+
+    pub mt<ValueRef> integerCast(ValueRef value, TypeRef type, bool sign) =
+        checkedValue(if (valid() && value.belongsTo(h.context) && type.belongsTo(h.context))
+                     buildIntegerCast(h.builder, value.handle, type.handle, sign) else 0, "Invalid integer conversion");
+
+    pub mt<ValueRef> boolean(ValueRef value) =
+        checkedValue(if (valid() && value.belongsTo(h.context)) buildBoolean(h.builder, value.handle) else 0,
+                     "Expected an integer condition");
+
+    pub mt<ValueRef> binary(string op, ValueRef left, ValueRef right, bool sign) =
+        checkedValue(if (valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
+                     buildBinary(h.builder, op, left.handle, right.handle, sign) else 0, #"Invalid scalar operation '{op}'");
+
+    pub mt<ValueRef> unary(string op, ValueRef value) =
+        checkedValue(if (valid() && value.belongsTo(h.context)) buildUnary(h.builder, op, value.handle) else 0,
+                     #"Invalid unary operation '{op}'");
+
+    pub mt<ValueRef> shift(ValueRef value, ValueRef count, bool right, bool sign, bool signedCount) =
+        checkedValue(if (valid() && value.belongsTo(h.context) && count.belongsTo(h.context))
+                     buildShift(h.builder, value.handle, count.handle, right, sign, signedCount) else 0, "Invalid shift");
+
+    // Comparisons used directly by control flow keep LLVM's i1 result.
+    pub mt<ValueRef> compare(string op, ValueRef left, ValueRef right, bool sign) =
+        checkedValue(if (valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
+                     buildPredicate(h.builder, op, left.handle, right.handle, sign) else 0, "Invalid comparison");
+
+    pub mt<ValueRef> select(ValueRef condition, ValueRef yes, ValueRef no) =
+        checkedValue(if (valid() && condition.belongsTo(h.context) && yes.belongsTo(h.context) && no.belongsTo(h.context))
+                     buildSelect(h.builder, condition.handle, yes.handle, no.handle) else 0, "Invalid selection");
+
+    pub mt guardDivisor(ValueRef left, ValueRef right, bool sign) {
+        if (!valid() || !left.belongsTo(h.context) || !right.belongsTo(h.context)
+            || !buildDivisorCheck(h.builder, left.handle, right.handle, sign)) fail("Invalid range division");
+    }
+
+    pub mt<ValueRef, ValueRef> checkedStep(string op, ValueRef left, ValueRef right, bool sign) {
+        usize pair := if (valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
+                       buildOverflow(h.builder, op, left.handle, right.handle, sign) else 0;
+        if (pair == 0) {
+            fail("Invalid range update");
+            return {0, 0}, {0, 0};
+        }
+        ValueRef next := checkedValue(extractOverflow(h.builder, pair, false), "Invalid range counter");
+        ValueRef fits := checkedValue(extractOverflow(h.builder, pair, true), "Invalid range overflow flag");
+        return next, fits;
+    }
+
+    pub mt<bool> isZero(ValueRef value) = valid() && value.belongsTo(h.context) && constantZero(value.handle);
+
+    pub mt<ValueRef> roundFloat(ValueRef value) =
+        checkedValue(if (valid() && value.belongsTo(h.context)) buildRoundedFloat(h.builder, value.handle) else 0,
+                     "Invalid floating-point operand");
+
+    pub mt finiteRange(ValueRef first, ValueRef? last ?: null) {
+        if (!valid() || !first.belongsTo(h.context) || (last != null && !last.belongsTo(h.context))
+            || !buildRangeCheck(h.builder, first.handle, if (last == null) 0 else last.handle))
+            fail("Invalid floating-point range");
+    }
+
+    pub mt guard(ValueRef condition, bool range) {
+        if (!valid() || !condition.belongsTo(h.context) || !buildGuard(h.builder, condition.handle, range))
+            fail("Invalid runtime check");
+    }
+
+    pub mt<ValueRef> add(ValueRef left, ValueRef right) = binary("+", left, right, true);
+
+    pub mt<BlockRef> block(string name) {
+        usize block := if (valid()) appendBlock(h.builder, std::encodeUtf8(name + "\0")) else 0;
+        if (block == 0) fail("Cannot append a block outside a function");
+        return {h.context, block};
+    }
+
+    pub mt position(BlockRef block) {
+        if (valid() && block.belongsTo(h.context)) positionBlock(h.builder, block.handle);
+        else fail("Invalid insertion block");
+    }
+
+    pub mt<BlockRef> current() = {h.context, if (valid()) insertionBlock(h.builder) else 0};
+
+    pub mt unreachable() {
+        if (current().handle != 0) buildUnreachable(h.builder);
+    }
+
+    pub mt discardBlock(BlockRef block) {
+        if (valid() && block.belongsTo(h.context)) deleteBlock(block.handle);
+        else fail("Invalid unused block");
+    }
+
+    pub mt branch(ValueRef condition, BlockRef yes, BlockRef no) {
+        if (!valid() || !condition.belongsTo(h.context) || !yes.belongsTo(h.context) || !no.belongsTo(h.context)
+            || !buildCondition(h.builder, condition.handle, yes.handle, no.handle)) fail("Invalid conditional branch");
+    }
+
+    pub mt<BlockRef> jump(BlockRef destination) {
+        usize from := if (valid() && destination.belongsTo(h.context)) buildJump(h.builder, destination.handle) else 0;
+        if (from == 0) fail("Invalid branch to a merge block");
+        return {h.context, from};
+    }
+
+    pub mt<ValueRef> phi(ValueRef a, BlockRef left, ValueRef b, BlockRef right) =
+        checkedValue(if (valid() && a.belongsTo(h.context) && left.belongsTo(h.context)
+                         && b.belongsTo(h.context) && right.belongsTo(h.context))
+                     buildPhi(h.builder, a.handle, left.handle, b.handle, right.handle) else 0, "Invalid conditional result");
+
+    pub mt<ValueRef> merge(TypeRef type) =
+        checkedValue(if (valid() && type.belongsTo(h.context)) startPhi(h.builder, type.handle) else 0, "Invalid phi type");
+
+    pub mt incoming(ValueRef phi, ValueRef value, BlockRef predecessor) {
+        if (!valid() || !phi.belongsTo(h.context) || !value.belongsTo(h.context) || !predecessor.belongsTo(h.context)
+            || !addIncoming(phi.handle, value.handle, predecessor.handle)) fail("Invalid incoming value");
+    }
+
+    pub mt<ValueRef> invoke(FunctionRef function, ValueRef[] arguments) =
+        checkedValue(if (valid()) call(h, function, arguments) else 0, "Invalid function call");
+
+    pub mt ret(ValueRef value) {
+        if (!valid() || !value.belongsTo(h.context) || !buildReturn(h.builder, value.handle))
+            fail("Return value does not match the current function");
+    }
+
+    pub mt ret() {
+        if (!valid() || !buildReturn(h.builder, 0)) fail("Expected a function returning void");
+    }
+}

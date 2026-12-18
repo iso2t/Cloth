@@ -323,7 +323,7 @@ uint8_t clothRtTextInput (ClothText *result, const ClothText *prompt) {
 
 static size_t decimalDigits (unsigned char *digits, size_t pos, unsigned char *magnitude, size_t used) {
 	// Long division needs room for the remainder and the next input byte.
-#if defined(__SIZEOF_INT128__)
+#if defined(__SIZEOF_INT128__) && !defined(CLOTH_FORCE_DECIMAL_FALLBACK)
 	typedef __uint128_t Wide;
 	typedef uint64_t    Chunk;
 	const Chunk         base        = UINT64_C(10000000000000000000);

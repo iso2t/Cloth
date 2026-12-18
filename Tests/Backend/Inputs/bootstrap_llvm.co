@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Backend: LoweredModule, EmitKind, Scalar, TypeRef;
+
+// Construct the same program as bootstrap_add.co through the library ABI.
+fn build(LoweredModule m, string mode) {
+    def i := m.integer();
+    def entry := m.declareFunction("main", i, [], true);
+    if (mode == "unterminated") {
+        m.begin(entry);
+        return;
+    }
+    def plus := m.declareFunction("cloth.plus", i, [i, i]);
+    m.begin(entry);
+    def first := m.constant(i, 40);
+    if (mode == "arity") {
+        m.invoke(plus, [first]);
+        return;
+    }
+    m.ret(m.invoke(plus, [first, m.constant(i, 2)]));
+    m.begin(plus);
+    def x := m.allocate(i);
+    m.store(m.parameter(0), x);
+    def y := m.allocate(i);
+    m.store(m.parameter(1), y);
+    m.ret(m.add(m.load(x), m.load(y)));
+}
+
+fn types(LoweredModule m) {
+    TypeRef[] params := [
+        m.scalar(Scalar.Boolean), m.scalar(Scalar.Character), m.scalar(Scalar.Size),
+        m.scalar(Scalar.TypeInfo), m.scalar(Scalar.EnumTag), m.scalar(Scalar.ObjectReference),
+        m.floating(16), m.floating(), m.floating(64), m.integer(1), m.integer(17), m.integer(65536)
+    ];
+    def nothing := m.scalar(Scalar.Void);
+    m.declareFunction("types", nothing, params, true);
+    def empty := m.declareFunction("empty", nothing, [], true);
+    m.begin(empty);
+    m.ret();
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size != 4) return 2;
+    usize bits = if (args[1] == "32") 32 else 64;
+    string mode := args[2];
+    if (mode == "layout") bits = if (bits == 32) 64 else 32;
+    def m := LoweredModule::new(args[0], bits);
+    if (m.valid()) {
+        if (mode == "types") types(m);
+        else if (mode == "width") m.integer(65537);
+        else if (mode == "foreign") {
+            def other := LoweredModule::new(args[0], bits);
+            m.declareFunction("foreign", other.integer(), [], true);
+            other::delete;
+        } else build(m, mode);
+    }
+    EmitKind kind := if (mode == "object") EmitKind.Object else if (mode == "assembly") EmitKind.Assembly else EmitKind.LlvmIr;
+    bool success := m.emit(kind, args[3]);
+    m::delete;
+    return if (success) 0 else 1;
+}

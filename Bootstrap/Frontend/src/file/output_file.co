@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Compiler/src/file/output_file.cpp and atomic_file.cpp
+
+using Diagnostics: DiagnosticCode, error;
+using std::strings;
+
+interop<C> {
+    #include <errno.h>
+    #include <stdint.h>
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <string.h>
+    #include <sys/stat.h>
+    #ifdef _WIN32
+    #include <wchar.h>
+    #include <windows.h>
+    typedef wchar_t PathChar;
+    #else
+    #include <unistd.h>
+    typedef char PathChar;
+    #endif
+
+    static int checkDestination(const PathChar *path) {
+        #ifdef _WIN32
+        struct _stat64 info;
+        if (!_wstat64(path, &info)) return (info.st_mode & _S_IFMT) == _S_IFREG ? 0 : -1;
+        #else
+        struct stat info;
+        if (!stat(path, &info)) return S_ISREG(info.st_mode) ? 0 : -1;
+        #endif
+        return errno == ENOENT ? 0 : errno;
+    }
+
+    // A short sibling also works at the filename length limit. Its
+    // leading character always differs from that of the destination.
+    static int publish(const PathChar *path, const void *bytes, size_t length) {
+        size_t base = 0;
+        for (size_t i = 0; path[i]; ++i) {
+            if (path[i] == '/') base = i + 1;
+            #ifdef _WIN32
+            if (path[i] == '\\' || (i == 1 && path[i] == ':')) base = i + 1;
+            #endif
+        }
+        PathChar *temp = calloc(base + 24, sizeof(*temp));
+        if (!temp) return ENOMEM;
+        memcpy(temp, path, base * sizeof(*temp));
+        #ifdef _WIN32
+        unsigned nonce = GetCurrentProcessId();
+        #else
+        unsigned nonce = (unsigned)getpid();
+        #endif
+        FILE *file;
+        do {
+            #ifdef _WIN32
+            swprintf(temp + base, 24, path[base] == '.' ? L"cloth-%08x.tmp" : L".cloth-%08x.tmp", nonce++);
+            file = _wfopen(temp, L"wbx");
+            #else
+            snprintf(temp + base, 24, path[base] == '.' ? "cloth-%08x.tmp" : ".cloth-%08x.tmp", nonce++);
+            file = fopen(temp, "wbx");
+            #endif
+        } while (!file && errno == EEXIST);
+        int failure = file ? 0 : errno;
+        if (file) {
+            errno = 0;
+            if (fwrite(bytes, 1, length, file) != length || ferror(file)) failure = errno ? errno : EIO;
+            if (fclose(file) && !failure) failure = errno ? errno : EIO;
+            #ifdef _WIN32
+            if (!failure && !MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING)) failure = EACCES;
+            if (failure) _wremove(temp);
+            #else
+            if (!failure && rename(temp, path)) failure = errno;
+            if (failure) remove(temp);
+            #endif
+        }
+        free(temp);
+        return failure;
+    }
+}
+
+fn<int> outputFile(final unsigned int<8>[] path, usize data, usize length) = interop<C> {
+    #ifdef _WIN32
+    const char *name = (const char *)path.data;
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, NULL, 0);
+    if (!count) return EINVAL;
+    wchar_t *native = calloc(count, sizeof(*native));
+    if (!native) return ENOMEM;
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, native, count)) {
+        free(native);
+        return EINVAL;
+    }
+    #else
+    const char *native = (const char *)path.data;
+    #endif
+    int result = data ? publish(native, (const void *)data, length) : checkDestination(native);
+    #ifdef _WIN32
+    free(native);
+    #endif
+    return result;
+};
+
+fn<unsigned int<8>> errorByte(int code, usize index) = interop<C> {
+    return (unsigned char)strerror(code)[index];
+};
+
+fn<bool> result(string path, int code) {
+    if (code == 0) return true;
+    if (code == -1) error(DiagnosticCode.OutputIo.code, #"Expected a regular file for output '{path}'");
+    else {
+        unsigned int<8>[] bytes = [];
+        while (true) {
+            def byte := errorByte(code, bytes::size);
+            if (byte == 0) break;
+            bytes.append(byte);
+        }
+        string reason := std::decodeUtf8(bytes) ?: "I/O error";
+        error(DiagnosticCode.OutputIo.code, #"Could not write output file '{path}' ({reason})");
+    }
+    return false;
+}
+
+pub fn<bool> checkOutput(string path) = result(path, outputFile(std::encodeUtf8(path + "\0"), 0, 0));
+
+pub fn<bool> publishFile(string path, usize data, usize length) =
+    result(path, outputFile(std::encodeUtf8(path + "\0"), data, length));

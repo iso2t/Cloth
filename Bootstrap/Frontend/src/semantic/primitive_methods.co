@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Compiler/src/semantic/numeric_methods.cpp and text_methods.cpp.
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.calls: memberType;
+using semantic.constant_integers: compareIntegers, limit;
+using semantic.constant_values: ConstantValue, compare;
+using semantic.constants: evaluateConstant;
+using semantic.symbol_table: SymbolKind;
+using semantic.operators: numericPeer, takesPrecision;
+using semantic.types: ResolvedType, plain;
+
+typedef<struct> Signature { pub string result, pub string first, pub string second; }
+
+// The library may add overloads with the same name. Only the declared
+// signatures below carry the language's positional and operand checks.
+fn<Signature?> signature(ResolvedType receiver, string name) {
+    if (receiver.numeric()) {
+        if (name == "abs") return {receiver.name, "", ""};
+        if (name == "signum") return {"int", "", ""};
+        if (name == "clamp") return {receiver.name, receiver.name, receiver.name};
+        if (!receiver.integer()) return null;
+        if (name == "leadingZeros" || name == "trailingZeros") return {"usize", "", ""};
+        if (name == "toStringRadix") return {"string", "int", ""};
+        return null;
+    }
+    if (name == "toInt" && (receiver.name == "char" || receiver.name == "bool")) return {"int", "", ""};
+    if ((name == "toUpperCase" || name == "toLowerCase") && (receiver.name == "char" || receiver.name == "string"))
+        return {receiver.name, "", ""};
+    if (receiver.name == "char" && (name == "isWhitespace" || name == "isLetter" || name == "isDigit"
+        || name == "isLetterOrDigit" || name == "isUpperCase" || name == "isLowerCase")) return {"bool", "", ""};
+    if (receiver.name != "string") return null;
+    if (name == "substring") return {"string", "usize", "usize"};
+    if (name == "replace" || name == "replaceFirst") return {"string", "string", "string"};
+    if (name == "isEmpty" || name == "isBlank") return {"bool", "", ""};
+    if (name == "trim" || name == "trimStart" || name == "trimEnd") return {"string", "", ""};
+    if (name == "toChars") return {"char[]", "", ""};
+    if (name == "charAt") return {"char", "usize", ""};
+    if (name == "split") return {"string[]", "string", ""};
+    if (name == "contains" || name == "startsWith" || name == "endsWith") return {"bool", "string", ""};
+    if (name == "indexOf" || name == "lastIndexOf") return {"usize?", "string", ""};
+    if (name == "removePrefix" || name == "removeSuffix") return {"string", "string", ""};
+    return null;
+}
+
+pub fn<bool> textMethod(ResolvedType receiver, string name) =
+    !receiver.numeric() && signature(receiver, name) != null;
+
+// A terminating receiver has no type. Check the arguments using an
+// available library declaration, without emitting a call on this path.
+pub fn<ResolvedType?> nonReturningReceiver(Body b, NodeId id) {
+    def n := b.node(id);
+    if (n.value == "clamp" && n.childCount == 3 && b.part(id, 1).kind != NodeKind.NamedArgument
+        && b.part(id, 2).kind != NodeKind.NamedArgument) {
+        // A typed bound fixes the width even if the first bound is a literal.
+        ResolvedType? hint = numericPeer(b, b.child(id, 1), false);
+        if (hint == null) hint = numericPeer(b, b.child(id, 2), false);
+        if (hint == null && (takesPrecision(b, b.child(id, 1)) || takesPrecision(b, b.child(id, 2)))) hint = plain("float");
+        if (hint != null && b.table.member(b.program.primitiveOwner(hint), n.value, SymbolKind.Method) != 0) return hint;
+    }
+    for (def family <- ["int", "float", "bool", "string", "char"]) {
+        def type := plain(family);
+        if (signature(type, n.value) != null && b.table.member(b.program.primitiveOwner(type), n.value, SymbolKind.Method) != 0)
+            return type;
+    }
+    return null;
+}
+
+pub fn<bool> primitiveMethod(Body b, usize target, ResolvedType receiver) {
+    def method := b.table.get(target);
+    if (method.kind != SymbolKind.Method || !method.visible || !b.table.file(method.file).standard
+        || b.table.syntax(method.owner).kind != NodeKind.IntrinsicDeclaration) return false;
+    Signature? expected := signature(receiver, method.name);
+    if (expected == null) return false;
+    def info := b.program.signature(target);
+    if (info.generics::size != 0 || info.results::size != 1 || info.parameters::size > 2) return false;
+    for (def p <- info.parameters) if (p.optional || p.variadic) return false;
+    def result := memberType(b, info.results[0], receiver, method.owner);
+    string first := if (info.parameters::size > 0) memberType(b, info.parameters[0].type, receiver, method.owner).name else "";
+    string second := if (info.parameters::size > 1) memberType(b, info.parameters[1].type, receiver, method.owner).name else "";
+    return result.name == expected.result && second == expected.second
+        && (first == expected.first || (method.name == "split" && first == "char"));
+}
+
+// Fold checked expressions at their own widths. Unknown values keep the
+// runtime checks provided by the selected method.
+pub fn checkNumericMethod(Body b, NodeId id, ResolvedType receiver) {
+    string name := b.node(id).value;
+    def where := b.unit.nameSpan(id);
+    if (name == "abs" && receiver.integer() && !receiver.unsignedInteger()) {
+        ConstantValue? value := evaluateConstant(b.program, b.body, b.child(id, 0), false);
+        usize width := receiver.width(b.program.sizeBits);
+        if (value != null && width != 0 && value.lower.text == limit(width, true, false))
+            b.table.fail(DiagnosticCode.IntegerAbsOverflow, #"The absolute value of the minimum integer exceeds {receiver.name}", where);
+    } else if (name == "signum" && receiver.floating()) {
+        ConstantValue? value := evaluateConstant(b.program, b.body, b.child(id, 0), false);
+        if (value != null && value.lower.real != value.lower.real)
+            b.table.fail(DiagnosticCode.FloatSignumNan, "NaN has no signum", where);
+    } else if (name == "toStringRadix") {
+        def argument := b.child(id, 1);
+        ConstantValue? radix := evaluateConstant(b.program, b.body, argument, false);
+        if (radix != null && (compareIntegers(radix.lower.text, "2") < 0 || compareIntegers(radix.lower.text, "36") > 0))
+            b.table.fail(DiagnosticCode.InvalidIntegerRadix, "An integer formatting radix must be between 2 and 36", b.node(argument).span);
+    } else if (name == "clamp") {
+        ConstantValue? low := evaluateConstant(b.program, b.body, b.child(id, 1), false);
+        ConstantValue? high := evaluateConstant(b.program, b.body, b.child(id, 2), false);
+        bool reversed := low != null && high != null && compare(">", low.lower, high.lower, receiver);
+        if (receiver.integer() && reversed)
+            b.table.fail(DiagnosticCode.InvalidClampBounds, "The minimum clamp bound exceeds the maximum", where);
+        if (receiver.floating() && (reversed || (low != null && low.lower.real != low.lower.real)
+            || (high != null && high.lower.real != high.lower.real)))
+            b.table.fail(DiagnosticCode.InvalidFloatClampBounds, "Floating clamp bounds must be ordered and cannot be NaN", where);
+    }
+}

@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/function_abi.cpp.
+// Linkage and Shuttle interface records share the same encoding of the checked signature.
+
+using Frontend: CheckedProgram, ConstantScalar, ConstantValue, NodeKind, ResolvedType, SymbolKind, identifierKey, integerWords;
+using program_lowering: ProgramLowering;
+using std::strings;
+using api: floatBits;
+
+fn<string> component(string name) = bytesComponent(identifierKey(name));
+
+fn<string> bytesComponent(string name) {
+    string digits := "0123456789abcdef";
+    string text = "_";
+    for (def byte <- std::encodeUtf8(name)) {
+        usize value := byte -> usize;
+        text += digits.charAt(value / 16)::str + digits.charAt(value % 16)::str;
+    }
+    return text;
+}
+
+fn<string> scalar(ResolvedType type) {
+    def leaf := type.payload();
+    if (leaf.symbol != 0 || (!leaf.numeric() && leaf.name != "string" && leaf.name != "bool" && leaf.name != "char")) return "";
+    string name := leaf.name.split("<")[0];
+    string result = component(name);
+    if (name == "string") result += "_text2";
+    // The ABI spells size types with width zero on either target.
+    result += #"_w{leaf.width(0)}";
+    if (type.nullable()) result += "_q";
+    return result;
+}
+
+// See appendExportBorrow in Backend/src/backend/function_abi.cpp.
+// Version 2 carries optional numeric bounds. Encode each suffix from
+// the scalar outwards, including the const qualifier of each pointer.
+fn<string> borrow(ResolvedType type) {
+    string suffixes = "";
+    if (type.reference()) {
+        suffixes = component("&");
+        type.name = type.name.removeSuffix("&");
+    }
+    while (type.nullable() || type.pointer()) {
+        if (type.nullable()) {
+            suffixes = component("?") + suffixes;
+            type = type.payload();
+        } else {
+            suffixes = component(if (type.readOnlyPointer()) " const*" else "*") + suffixes;
+            type = type.pointed();
+        }
+    }
+    string leaf := scalar(type);
+    if (leaf == "" || type.name == "string") return "";
+    return "_borrow2" + leaf + suffixes;
+}
+
+fn<string> borrowSource(usize? index) = if (index == null) "_absent" else #"_from{index}";
+
+pub fn<bool> exported(CheckedProgram program, usize id) {
+    if (id != program.symbolFor(id)) return false;
+    def symbol := program.table.get(id);
+    // Static functions inside a type are instantiated by the importing
+    // unit. Only file and namespace functions have an exported ABI.
+    if (symbol.kind != SymbolKind.Function || !symbol.visible) return false;
+    def scope := program.table.get(symbol.owner).kind;
+    return (scope == SymbolKind.File || scope == SymbolKind.Namespace) && program.table.file(symbol.file).nativeModule != ""
+        && program.table.syntax(id).kind == NodeKind.FunctionDeclaration && !program.generic(id);
+}
+
+// Generic arguments are part of the type identity even when the fields
+// don't store them. The native ABI writes suffixes from the element out.
+fn<string> typeArgument(ResolvedType type) {
+    string suffixes = "";
+    while (type.nullable() || type.array()) {
+        if (type.nullable()) {
+            suffixes = component("?") + suffixes;
+            type = type.payload();
+        } else {
+            suffixes = component("[" + type.extent() + "]") + suffixes;
+            type = type.element();
+        }
+    }
+    if (scalar(type) == "") return "";
+    return component(type.name.split("<")[0]) + #"_w{type.width(0)}" + suffixes + "_args0";
+}
+
+fn<string> structResult(ProgramLowering owner, usize id, ResolvedType result) {
+    def program := owner.program;
+    def table := program.table;
+    def type := result.payload();
+    if (!program.isStruct(type)) return "";
+    def declaration := table.get(type.symbol);
+    def fields := program.structFields(id, type);
+    for (def field <- fields) if (scalar(field) == "" || field.payload().name == "string") return "";
+
+    string name = "_struct";
+    usize scope = declaration.owner;
+    while (scope != 0 && table.get(scope).kind == SymbolKind.Namespace) {
+        name += "_ns" + component(table.get(scope).name);
+        scope = table.get(scope).owner;
+    }
+    string module := table.file(declaration.file).nativeModule;
+    if (module != "") name += "_module" + component(module);
+    while (scope != 0 && table.get(scope).kind != SymbolKind.File) {
+        name += "_in" + component(table.get(scope).name);
+        scope = table.get(scope).owner;
+    }
+    name += component(declaration.name) + "_w0";
+    if (result.nullable()) name += component("?");
+    def args := program.structArguments(id, type);
+    name += #"_args{args::size}";
+    for (def arg <- args) {
+        string argument := typeArgument(arg);
+        if (argument == "") return "";
+        name += argument;
+    }
+
+    // Target padding and field offsets are part of the linking contract.
+    def layout := owner.valueType(id, table.get(id).declaration, type);
+    if (!owner.valid()) return "";
+    def m := owner.module;
+    usize size := m.knownIndex(m.objectLayout(layout, false), usize::max);
+    usize alignment := m.knownIndex(m.objectLayout(layout, true), usize::max);
+    name += #"_size{size}_align{alignment}";
+    usize item = table.head(type.symbol);
+    usize index = 0;
+    while (item != 0) {
+        def entry := table.entry(item);
+        item = entry.next;
+        def field := table.get(entry.target);
+        if (field.kind != SymbolKind.Field) continue;
+        name += component(field.name) + scalar(fields[index]) + #"_o{m.fieldOffset(layout, index)}";
+        index++;
+    }
+    return name + "_end";
+}
+
+pub fn<string> exportName(ProgramLowering owner, usize id, bool heap) {
+    def program := owner.program;
+    def table := program.table;
+    def symbol := table.get(id);
+    string name = if (heap) "cloth_heap_v1" else "cloth_v1";
+    name += component(table.file(symbol.file).nativeModule);
+    usize scope = symbol.owner;
+    while (scope != 0 && table.get(scope).kind == SymbolKind.Namespace) {
+        name += "_ns" + component(table.get(scope).name);
+        scope = table.get(scope).owner;
+    }
+    name += component(symbol.name);
+    def info := program.signature(id);
+    for (def i <- 0..info.parameters::size) {
+        def p := info.parameters[i];
+        if (p.immutable && p.boundType().name == "unsigned int<8>[]") name += "_bytes";
+        else {
+            def type := p.boundType();
+            string part := if (type.borrowed()) borrow(type) else scalar(type);
+            if (part == "") return "";
+            name += part;
+            if (type.reference() && p.immutable) name += "_ro";
+        }
+        if (program.heap.required(id, i)) name += "_take";
+    }
+    name += "_r";
+    if (program.heap.returnsCell(id)) name += "_cell";
+    for (def result <- info.results) {
+        if (result.borrowed()) {
+            string part := borrow(result);
+            if (part == "") return "";
+            name += part + borrowSource(info.borrowResultSource);
+            continue;
+        }
+        string part = scalar(result);
+        if (part == "") part = structResult(owner, id, result);
+        if (part == "") return "";
+        name += part;
+    }
+    return name;
+}
+
+fn<bool> before(string left, string right) {
+    for (def i <- 0..left::size) {
+        if (i == right::size) return false;
+        int a := left.charAt(i).toInt();
+        int b := right.charAt(i).toInt();
+        if (a != b) return a < b;
+    }
+    return left::size < right::size;
+}
+
+fn<usize> position(final string[] names, string name) {
+    usize i = names::size;
+    while (i != 0 && before(name, names[i - 1])) i--;
+    return i;
+}
+
+// The native driver walks each namespace in name order. Keep overloads
+// in declaration order, independent of the sorted interface record.
+pub fn<usize[]> exports(CheckedProgram program, usize file) {
+    string[] keys = [];
+    usize[] ids = [];
+    def table := program.table;
+    for (def i <- 1..=table.size()) {
+        def symbol := table.get(i);
+        if (symbol.file != file || !symbol.visible) continue;
+        if (!exported(program, i)) continue;
+        string key = identifierKey(symbol.name);
+        usize scope = symbol.owner;
+        while (scope != 0 && table.get(scope).kind == SymbolKind.Namespace) {
+            key = identifierKey(table.get(scope).name) + "\0" + key;
+            scope = table.get(scope).owner;
+        }
+        usize index := position(keys, key);
+        keys.insert(index, key);
+        ids.insert(index, i);
+    }
+    return ids;
+}
+
+// Shuttle compares the value as well as its declared type. Integer words
+// are unsigned magnitudes, even for a negative signed result.
+fn<string> number(ConstantScalar value, ResolvedType type) {
+    if (type.floating()) return "_" + floatBits(value.real)::str;
+    string digits := value.text;
+    string result = if (digits.startsWith("-")) "-" else "+";
+    def words := integerWords(digits.removePrefix("-")) ?: [0];
+    for (def word <- words) result += "_" + word::str;
+    return result;
+}
+
+fn<string> constantSignature(CheckedProgram program, usize id, ConstantValue value) {
+    def table := program.table;
+    string names = "";
+    string path = "const";
+    usize scope = id;
+    while (scope != 0 && table.get(scope).kind != SymbolKind.File) {
+        def symbol := table.get(scope);
+        if (symbol.kind == SymbolKind.Namespace) path += "_ns" + component(symbol.name);
+        else {
+            if (!symbol.visible) return "";
+            names += component(symbol.name);
+        }
+        scope = symbol.owner;
+    }
+    def type := program.signature(id).value;
+    string result = path + names;
+    if (program.isRange(type)) {
+        def endpoint := type.endpoint();
+        result += component("Range") + "_w0" + scalar(endpoint) + number(value.lower, endpoint);
+        return result + (if (value.inclusive) "_closed" else "_open") + number(value.upper, endpoint);
+    }
+    if (type.symbol != 0) result += component(table.get(type.symbol).name) + "_w0";
+    else result += scalar(type);
+    if (type.name == "string") return result + bytesComponent(value.lower.text);
+    return result + number(value.lower, type);
+}
+
+pub fn<string> interfaces(ProgramLowering owner, string target) {
+    def program := owner.program;
+    string[] lines = [];
+    for (def file <- 0..program.table.fileCount()) {
+        string name := program.table.file(file).nativeModule;
+        if (name == "") continue;
+        string[] entries = [];
+        for (def id <- exports(program, file)) {
+            string entry = exportName(owner, id, owner.program.heap.required(id));
+            if (entry == "") entry = "unsupported";
+            for (def p <- program.signature(id).parameters) {
+                entry += component(p.name);
+                if (p.optional) {
+                    entry += "?";
+                    if (p.type.payload().pointer()) entry += borrowSource(p.pointerDefaultSource);
+                }
+            }
+            entries.insert(position(entries, entry), entry);
+        }
+        for (def id <- 1..=program.table.size()) {
+            def symbol := program.table.get(id);
+            if (symbol.file != file || !symbol.visible || symbol.kind != SymbolKind.Constant) continue;
+            ConstantValue? value := program.constant(id);
+            if (value == null) continue;
+            string entry := constantSignature(program, id, value);
+            if (entry != "") entries.insert(position(entries, entry), entry);
+        }
+        string line = name + "\t";
+        for (string entry <- entries) line += entry + ";";
+        lines.insert(position(lines, line), line);
+    }
+    string data = "cloth-interface-v2\n" + target + "\n" + program.table.file(0).nativeModule + "\n";
+    for (def line <- lines) data += line + "\n";
+    return data;
+}

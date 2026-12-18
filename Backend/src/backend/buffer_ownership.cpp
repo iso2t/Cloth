@@ -64,9 +64,11 @@ namespace backend::detail {
 			return growable_array::assign(builder, mod_module, target, elements.data, elements.length, cellLayout(type.element()), operations);
 		}
 		const auto field = [&] (const cloth::ResolvedType &member, unsigned index, StoragePlace memberPlace) {
-			if (cleanup != CellCleanup::None ? !flatCell(member) : ownsBuffers(member))
-				visitBuffers(builder, member, LLVMBuildStructGEP2(builder, stored, target, index, ""),
-				             source ? LLVMBuildStructGEP2(builder, stored, source, index, "") : nullptr, memberPlace, cleanup);
+			if (cleanup != CellCleanup::None ? !flatCell(member) : ownsBuffers(member)) {
+				const LLVMValueRef from = source ? LLVMBuildStructGEP2(builder, stored, source, index, "") : nullptr;
+				const LLVMValueRef to   = LLVMBuildStructGEP2(builder, stored, target, index, "");
+				visitBuffers(builder, member, to, from, memberPlace, cleanup);
+			}
 		};
 		if (type.nullable()) return field(type.element(), 1, place);
 		if (const auto count = type.arrayExtent()) {
@@ -106,9 +108,9 @@ namespace backend::detail {
 		LLVMBasicBlockRef  from  = start;
 		LLVMAddIncoming(index, &zero, &from, 1);
 		LLVMValueRef indices[] = { zero, index };
-		visitBuffers(builder, element, LLVMBuildGEP2(builder, cells, target, indices, 2, ""),
-		             source ? LLVMBuildGEP2(builder, cells, source, indices, 2, "") : nullptr,
-		             place == StoragePlace::Value ? place : arrayElementPlace(element), cleanup);
+		const LLVMValueRef sourceCell = source ? LLVMBuildGEP2(builder, cells, source, indices, 2, "") : nullptr;
+		const LLVMValueRef targetCell = LLVMBuildGEP2(builder, cells, target, indices, 2, "");
+		visitBuffers(builder, element, targetCell, sourceCell, place == StoragePlace::Value ? place : arrayElementPlace(element), cleanup);
 		LLVMValueRef next = LLVMBuildAdd(builder, index, LLVMConstInt(word, 1, false), "");
 		from              = LLVMGetInsertBlock(builder);
 		LLVMAddIncoming(index, &next, &from, 1);

@@ -302,9 +302,9 @@ namespace backend::detail {
 			const LLVMTypeRef word    = LLVMTypeOf(offsets.front());
 			LLVMValueRef      indices = LLVMGetUndef(LLVMArrayType2(word, offsets.size()));
 			for (unsigned i = 0; i < offsets.size(); ++i) indices = LLVMBuildInsertValue(ir_builder, indices, offsets[i], i, "");
+			const LLVMValueRef layout = mf_functions.valueTypes.rowLayout(baseType);
 			rows::call(ir_builder, mf_functions.module, "cloth_rt_rows_set_layout",
-			           { rowAddress(*root, {}), storeInEntrySlot(indices), LLVMConstInt(word, offsets.size(), false), storeInEntrySlot(result) },
-			           mf_functions.valueTypes.rowLayout(baseType));
+			           { rowAddress(*root, {}), storeInEntrySlot(indices), LLVMConstInt(word, offsets.size(), false), storeInEntrySlot(result) }, layout);
 			if (root->witness) {
 				const SlotAddress field = root->address();
 				mf_functions.valueTypes.updateGrowableWitness(ir_builder, root->type, field.operand, field.witness);

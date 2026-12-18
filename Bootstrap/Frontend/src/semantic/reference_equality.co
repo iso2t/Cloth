@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Compiler/src/semantic/types.cpp and Backend/src/backend/dispatch.cpp
+
+using ast.source_unit: NodeKind;
+using semantic.calls: specializeMember;
+using semantic.checked_program: CheckedProgram;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, sameType;
+
+pub typedef<struct> ReferenceEquality {
+    pub usize method, pub ResolvedType owner, pub ResolvedType parameter;
+}
+
+fn<bool> accepts(CheckedProgram program, ResolvedType expected, ResolvedType actual) {
+    if (actual.nullable() && !expected.nullable()) return false;
+    def type := expected.payload();
+    if (type.name == "Object") return true;
+    return type.symbol != 0 && !type.array() && sameType(program.nominalView(actual.payload(), type.symbol), type);
+}
+
+pub fn<bool> moreSpecific(CheckedProgram program, ReferenceEquality method, ReferenceEquality other) =
+    accepts(program, other.owner, method.owner) && accepts(program, other.parameter, method.parameter)
+    && (!accepts(program, method.owner, other.owner) || !accepts(program, method.parameter, other.parameter));
+
+// Only public, left-receiver operators that can accept their own class
+// participate in dispatch through an erased reference.
+pub fn<ReferenceEquality[]> referenceEquality(CheckedProgram program, ResolvedType type, string op) {
+    def table := program.table;
+    ReferenceEquality[] result = [];
+    ResolvedType? view = type;
+    usize depth = 0;
+    while (view != null && view.symbol != 0 && depth <= table.size()) {
+        ResolvedType owner := view;
+        for (def target <- table.find(owner.symbol, op)) {
+            def symbol := table.get(target);
+            if (symbol.kind != SymbolKind.Operator || !symbol.visible || table.rightReceiver(target)) continue;
+            def info := program.signature(target);
+            if (info.value.name != "" || info.parameters::size != 1) continue;
+            def peer := specializeMember(program, type.symbol, info.parameters[0].type, owner, owner.symbol);
+            if (!accepts(program, peer, type)) continue;
+            ReferenceEquality candidate := {target, owner, peer};
+            usize index = 0;
+            while (index < result::size && !moreSpecific(program, candidate, result[index])) index++;
+            result.insert(index, candidate);
+        }
+        view = program.classBase(owner);
+        depth++;
+    }
+    return result;
+}
+
+pub fn<bool> classEqualityMayCall(CheckedProgram program, ResolvedType view, string op) {
+    if (op == "===" || !program.isObject(view)) return false;
+    def table := program.table;
+    for (def id <- 1..=table.size()) {
+        def member := table.get(id);
+        if (member.kind != SymbolKind.Operator || !member.visible || (member.name != op && member.name != "==")) continue;
+        if (table.syntax(member.owner).kind != NodeKind.ClassDeclaration) continue;
+        if (view.name != "Object" && !program.inherits(member.owner, view.symbol) && !program.inherits(view.symbol, member.owner)) continue;
+        def owner := if (view.symbol == member.owner) view else program.signature(member.owner).value;
+        if (referenceEquality(program, owner, member.name)::size != 0) return true;
+    }
+    return false;
+}

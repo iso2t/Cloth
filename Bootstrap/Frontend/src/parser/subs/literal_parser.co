@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/source/Source.rst
+
+using ast.source_unit: NodeKind;
+using parser.cursor: Mark, Parser;
+using parser.subs.expression_parser: parseExpression;
+using token.token: Token, TokenType;
+
+fn<char> escape(char ch) {
+    if (ch == 'n') return '\n';
+    if (ch == 'r') return '\r';
+    if (ch == 't') return '\t';
+    if (ch == '0') return '\0';
+    return ch;
+}
+
+pub fn parseCharacter(Parser p) {
+    Mark start := p.mark();
+    string text := p.advance().lexeme;
+    char ch := if (text.charAt(1) == '\\') escape(text.charAt(2)) else text.charAt(1);
+    p.finish(start, NodeKind.CharacterLiteral, ch.toInt()::str);
+}
+
+fn<string> decode(string text) {
+    if (text.indexOf("\\") == null) return text;
+    string result = "";
+    usize i = 0;
+    while (i < text::size) {
+        char ch = text.charAt(i);
+        i++;
+        if (ch == '\\') {
+            ch = escape(text.charAt(i));
+            i++;
+        }
+        result += ch::str;
+    }
+    return result;
+}
+
+pub fn<bool> stringAhead(Parser p) = p.isToken(TokenType.StringLiteral)
+    || p.isToken(TokenType.RawStringLiteral) || p.isToken(TokenType.InterpolationStart);
+
+// Adjacent fragments form one literal. An interpolation flushes the current
+// text segment, including an empty segment between adjacent expressions.
+pub fn parseString(Parser p) {
+    Mark start := p.mark();
+    Mark segment = start;
+    string text = "";
+    bool interpolated = false;
+    while (stringAhead(p)) {
+        Token t := p.advance();
+        if (t.type == TokenType.RawStringLiteral) text += t.lexeme.substring(3, t.lexeme::size - 3);
+        else if (t.type == TokenType.StringLiteral) text += decode(t.lexeme.substring(1, t.lexeme::size - 1));
+        else {
+            interpolated = true;
+            while (!p.failed) {
+                string part := p.require(TokenType.StringSegment, "string text");
+                text += decode(part.replace("{{", "{").replace("}}", "}"));
+                if (p.isToken(TokenType.InterpolationEnd)) break;
+                p.finish(segment, NodeKind.StringSegment, text);
+                text = "";
+                Mark hole := p.mark();
+                p.require(TokenType.InterpolationOpen, "'{' before an interpolated expression");
+                parseExpression(p);
+                p.require(TokenType.InterpolationClose, "'}' after an interpolated expression");
+                p.finish(hole, NodeKind.Interpolation);
+                segment = p.mark();
+            }
+            p.advance();
+        }
+    }
+    if (interpolated) {
+        p.finish(segment, NodeKind.StringSegment, text);
+        p.finish(start, NodeKind.InterpolatedString);
+    } else p.finish(start, NodeKind.StringLiteral, text);
+}

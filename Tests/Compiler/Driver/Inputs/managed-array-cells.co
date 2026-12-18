@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+typedef<struct> Row { pub int[2] pair, pub int[]? cells; }
+typedef<struct> Batch { pub Row?[2] fixed, pub Row[] rows; }
+typedef<struct> Pair {
+    pub int[2] values;
+    pub operator ==(Pair other) -> bool = values == other.values;
+}
+
+fn<Row[]> copyRows(Row[] rows) {
+    rows.reserve(8);
+    rows.insert(0, rows[0]);
+    return rows;
+}
+
+fn<bool> nested(Row row) {
+    Batch[] groups = [{[row, null], [row]}];
+    groups.append(groups[0]);
+    Batch saved := groups.removeAt(0);
+    groups[0].fixed[0] = null;
+    groups[0].rows.append(if (true) { groups.reserve(16); row; } else row);
+    if (groups[0].rows::size != 2 || saved.rows::size != 1) return false;
+    groups.clear();
+    Row? first := saved.fixed[0];
+    if (first == null || first.cells != [42]) return false;
+    Row?[] optional = [null, row];
+    Row?[] copy := optional;
+    optional[1] = null;
+    optional.clear();
+    return copy[0] == null && copy[1] != null && copy[1].cells == [42];
+}
+
+fn<bool> matrix(Row row) {
+    Row[][] grid = [[row, {[3, 4], null}]];
+    Row[1][2] fixed := grid;
+    Row[][] saved = fixed;
+    grid[0][0] = if (true) { grid.reserve(16); grid[0].reserve(8); grid[0][1]; } else row;
+    grid[0][1].pair[1] = 9;
+    Row[] removed := grid.removeAt(0);
+    saved[0][0].cells = null;
+    return removed[0].pair == [3, 4] && removed[1].pair == [3, 9] && fixed[0][0].cells == [42];
+}
+
+pub fn<int> main() {
+    Row row = {[1, 2], [42]};
+    if (!nested(row) || !matrix(row)) return 1;
+    Row[] rows = [row];
+    Row[] saved := copyRows(rows);
+    rows[0].cells?.append(7);
+    if (rows[0].cells != [42, 7] || row.cells != [42]) return 2;
+    Row[2] fixed := saved;
+    rows = fixed;
+    int count = 0;
+    rows[if (true) { count += 1; 0; } else 1].pair[1] += (if (true) { rows = saved; rows.reserve(24); 6; } else 0);
+    if (count != 1 || rows[0].pair != [1, 8] || fixed[0].pair != [1, 2]) return 3;
+    Pair[] pairs = [{[40, 2]}];
+    pairs.append(pairs[0]);
+    Pair[2] expected := pairs;
+    pairs[0].values[0]++;
+    if (pairs == expected || expected[0].values[0] != 40) return 4;
+    Pair removed := pairs.removeAt(1);
+    pairs.clear();
+    return removed.values[0] + removed.values[1];
+}

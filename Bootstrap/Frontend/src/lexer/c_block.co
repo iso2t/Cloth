@@ -4,7 +4,15 @@
 
 using file.source_file: SourceFile;
 
-typedef<enum> Mode { pub { Code, LineComment, BlockComment, String, Character; } }
+typedef<enum> Mode {
+    pub {
+        Code,
+        LineComment,
+        BlockComment,
+        String,
+        Character;
+    }
+}
 
 // C splices physical lines before it recognizes quotes and comments. Keep
 // physical indices so the emitted token still covers the original source.

@@ -50,9 +50,11 @@ namespace backend::detail {
 	LLVMValueRef RangeValue::equalPacked (LLVMBuilderRef builder, LLVMValueRef left, LLVMValueRef right, const ScalarLowering &scalars,
 	                                      const cloth::ResolvedType &endpoint, bool isNullable) {
 		LLVMValueRef bothPresent = nullptr;
-		if (isNullable && endpoint.floating())
-			bothPresent =
-			    LLVMBuildAnd(builder, scalars.predicate(nullable::presence(builder, left)), scalars.predicate(nullable::presence(builder, right)), "");
+		if (isNullable && endpoint.floating()) {
+			const LLVMValueRef rightPresent = scalars.predicate(nullable::presence(builder, right));
+			const LLVMValueRef leftPresent  = scalars.predicate(nullable::presence(builder, left));
+			bothPresent                     = LLVMBuildAnd(builder, leftPresent, rightPresent, "");
+		}
 		const auto read = [&] (LLVMValueRef value) {
 			if (isNullable) value = nullable::payload(builder, value);
 			// Presence alone decides equality if either range is absent. Its payload can be poison.

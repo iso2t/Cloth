@@ -95,12 +95,13 @@ namespace backend::detail {
 			LLVMValueRef args[]  = { magnitude, LLVMConstNull(LLVMInt1TypeInContext(context)) };
 			const auto   leading = LLVMBuildCall2(builder, LLVMGlobalGetValueType(ctlz), ctlz, args, 2, "");
 			const auto   excess  = integerConstant(wide, LLVMGetIntTypeWidth(wide) - 63);
-			const auto   shift =
-			    LLVMBuildSelect(builder, LLVMBuildICmp(builder, LLVMIntULT, leading, excess, ""), LLVMBuildSub(builder, excess, leading, ""), zero, "");
+			const auto   distance  = LLVMBuildSub(builder, excess, leading, "");
+			const auto   shift     = LLVMBuildSelect(builder, LLVMBuildICmp(builder, LLVMIntULT, leading, excess, ""), distance, zero, "");
 			const auto high      = LLVMBuildLShr(builder, magnitude, shift, "");
 			const auto discarded = LLVMBuildICmp(builder, LLVMIntNE, LLVMBuildShl(builder, high, shift, ""), magnitude, "");
 			const auto i64       = LLVMInt64TypeInContext(context);
-			const auto rounded   = LLVMBuildOr(builder, LLVMBuildTrunc(builder, high, i64, ""), LLVMBuildZExt(builder, discarded, i64, ""), "");
+			const auto   sticky    = LLVMBuildZExt(builder, discarded, i64, "");
+			const auto   rounded   = LLVMBuildOr(builder, LLVMBuildTrunc(builder, high, i64, ""), sticky, "");
 
 			// Scaling by an exact power of two restores the exponent without rounding the significand again.
 			const bool single   = LLVMGetTypeKind(target) == LLVMFloatTypeKind;
@@ -311,8 +312,8 @@ namespace backend::detail {
 		const LLVMValueRef ir_small = LLVMBuildFMul(ir_builder, LLVMBuildUIToFP(ir_builder, ir_fraction, ty_float, ""), LLVMConstReal(ty_float, 0x1p-24), "");
 		LLVMValueRef       ir_result =
 		    LLVMBuildSelect(ir_builder, LLVMBuildICmp(ir_builder, LLVMIntUGE, ir_abs, integerConstant(ty_i32, 0x7c00), ""), ir_special, ir_normal, "");
-		ir_result = LLVMBuildSelect(ir_builder, LLVMBuildICmp(ir_builder, LLVMIntULT, ir_abs, integerConstant(ty_i32, 0x400), ""),
-		                            LLVMBuildBitCast(ir_builder, ir_small, ty_i32, ""), ir_result, "");
+		const LLVMValueRef ir_smallBits = LLVMBuildBitCast(ir_builder, ir_small, ty_i32, "");
+		ir_result = LLVMBuildSelect(ir_builder, LLVMBuildICmp(ir_builder, LLVMIntULT, ir_abs, integerConstant(ty_i32, 0x400), ""), ir_smallBits, ir_result, "");
 		return LLVMBuildBitCast(ir_builder, LLVMBuildOr(ir_builder, ir_sign, ir_result, ""), ty_float, "");
 	}
 
@@ -344,8 +345,9 @@ namespace backend::detail {
 		ir_abs              = LLVMBuildSelect(ir_builder, ir_tiny, integerConstant(ty_i64, 0), ir_abs, "");
 		ir_abs              = LLVMBuildSelect(ir_builder, LLVMBuildICmp(ir_builder, LLVMIntUGT, ir_exp, integerConstant(ty_i64, 1023 + 15), ""),
 		                                      integerConstant(ty_i64, 0x7c00), ir_abs, "");
+		const LLVMValueRef ir_hasFraction = predicate(ir_fraction);
 		const LLVMValueRef ir_nan =
-		    LLVMBuildAnd(ir_builder, LLVMBuildICmp(ir_builder, LLVMIntEQ, ir_exp, integerConstant(ty_i64, 0x7ff), ""), predicate(ir_fraction), "");
+		    LLVMBuildAnd(ir_builder, LLVMBuildICmp(ir_builder, LLVMIntEQ, ir_exp, integerConstant(ty_i64, 0x7ff), ""), ir_hasFraction, "");
 		ir_abs                         = LLVMBuildSelect(ir_builder, ir_nan, integerConstant(ty_i64, 0x7e00), ir_abs, "");
 		const LLVMValueRef ir_halfBits = LLVMBuildTrunc(ir_builder, LLVMBuildOr(ir_builder, ir_sign, ir_abs, ""), LLVMInt16TypeInContext(ctx_context), "");
 		return LLVMBuildBitCast(ir_builder, ir_halfBits, LLVMHalfTypeInContext(ctx_context), "");
@@ -541,14 +543,15 @@ namespace backend::detail {
 		const LLVMValueRef ir_fractionBits = integerConstant(ty_i64, 52);
 		const LLVMValueRef ir_exp    = LLVMBuildAnd(ir_builder, LLVMBuildLShr(ir_builder, ir_bits, ir_fractionBits, ""), integerConstant(ty_i64, 0x7ff), "");
 		const LLVMValueRef ir_limit  = integerConstant(ty_i64, 1023 + 52);
-		const LLVMValueRef ir_shift  = LLVMBuildSelect(ir_builder, LLVMBuildICmp(ir_builder, LLVMIntUGT, ir_exp, ir_limit, ""),
-		                                               LLVMBuildSub(ir_builder, ir_exp, ir_limit, ""), LLVMConstNull(ty_i64), "");
+		const LLVMValueRef ir_excess       = LLVMBuildSub(ir_builder, ir_exp, ir_limit, "");
+		const LLVMValueRef ir_shift =
+		    LLVMBuildSelect(ir_builder, LLVMBuildICmp(ir_builder, LLVMIntUGT, ir_exp, ir_limit, ""), ir_excess, LLVMConstNull(ty_i64), "");
 		const LLVMValueRef ir_scaled = LLVMBuildSub(ir_builder, ir_bits, LLVMBuildShl(ir_builder, ir_shift, ir_fractionBits, ""), "");
 		const LLVMValueRef ir_int    = LLVMBuildFPToSI(ir_builder, LLVMBuildBitCast(ir_builder, ir_scaled, ty_double, ""), ty_i64, "");
 		// Every finite binary64 value fits in a signed 1025-bit integer.
 		const LLVMTypeRef  ty_work = LLVMIntTypeInContext(ctx_context, std::min(u_width, 1025u));
-		const LLVMValueRef ir_result =
-		    LLVMBuildShl(ir_builder, LLVMBuildSExt(ir_builder, ir_int, ty_work, ""), LLVMBuildZExt(ir_builder, ir_shift, ty_work, ""), "");
+		const LLVMValueRef ir_distance = LLVMBuildZExt(ir_builder, ir_shift, ty_work, "");
+		const LLVMValueRef ir_result   = LLVMBuildShl(ir_builder, LLVMBuildSExt(ir_builder, ir_int, ty_work, ""), ir_distance, "");
 		return LLVMBuildIntCast2(ir_builder, ir_result, target, !isUnsigned, "");
 	}
 
@@ -610,8 +613,10 @@ namespace backend::detail {
 		LLVMBuildCondBr(ir_builder, predicate(ir_remaining), bb_step, bb_end);
 		LLVMPositionBuilderAtEnd(ir_builder, bb_step);
 		// Repeated squaring uses wrapping multiplication at the checked width.
-		LLVMValueRef ir_nextProduct = LLVMBuildSelect(ir_builder, predicate(LLVMBuildAnd(ir_builder, ir_remaining, ir_one, "")),
-		                                              LLVMBuildMul(ir_builder, ir_product, ir_factor, ""), ir_product, "");
+		// Sequence builder calls explicitly so C++ argument evaluation order cannot change the bootstrap IR.
+		const LLVMValueRef ir_multiplied  = LLVMBuildMul(ir_builder, ir_product, ir_factor, "");
+		const LLVMValueRef ir_odd         = predicate(LLVMBuildAnd(ir_builder, ir_remaining, ir_one, ""));
+		LLVMValueRef       ir_nextProduct = LLVMBuildSelect(ir_builder, ir_odd, ir_multiplied, ir_product, "");
 		LLVMValueRef ir_nextFactor  = LLVMBuildMul(ir_builder, ir_factor, ir_factor, "");
 		// Shifting an i1 by one is poison. Its only remaining exponent bit has just been consumed.
 		LLVMValueRef ir_nextExponent = LLVMGetIntTypeWidth(ty_integer) == 1 ? ir_zero : LLVMBuildLShr(ir_builder, ir_remaining, ir_one, "");
@@ -626,8 +631,9 @@ namespace backend::detail {
 	LLVMValueRef ScalarLowering::compare (cloth::Operator op, LLVMValueRef left, LLVMValueRef right, const cloth::ResolvedType &operandType) const {
 		if (operandType.nullable()) {
 			if (op != cloth::OEqual && op != cloth::ONotEqual) throw std::logic_error("Invalid nullable scalar comparison");
-			const LLVMValueRef ir_payloadsEqual =
-			    compare(cloth::OEqual, nullable::payload(ir_builder, left), nullable::payload(ir_builder, right), operandType.element());
+			const LLVMValueRef ir_rightPayload  = nullable::payload(ir_builder, right);
+			const LLVMValueRef ir_leftPayload   = nullable::payload(ir_builder, left);
+			const LLVMValueRef ir_payloadsEqual = compare(cloth::OEqual, ir_leftPayload, ir_rightPayload, operandType.element());
 			const LLVMValueRef ir_equal = nullable::equal(ir_builder, left, right, ir_payloadsEqual);
 			return op == cloth::ONotEqual ? LLVMBuildNot(ir_builder, ir_equal, "") : ir_equal;
 		}

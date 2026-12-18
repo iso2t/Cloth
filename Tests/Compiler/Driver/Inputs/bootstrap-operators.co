@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+typedef<struct> Counter {
+    pub int n;
+    pub operator ++() { n++; }
+    pub operator +(int step) -> Counter = {n + step};
+    pub operator -(int start, self) = start - n;
+    pub operator<int> ->() = n;
+    pub operator<int> is() = n > 0;
+}
+
+typedef<struct> Slot {
+    pub Counter stored;
+    operator []?(int index) = index == 0;
+    pub operator [](int index) -> Counter = stored;
+    pub operator []=(int index, Counter item) { stored = item; }
+    pub operator []=(int index, bool reset) { if (reset) stored = {0}; }
+}
+
+typedef<enum> Offset(pub int first, pub int second = 1, pub string label = "small") {
+    pub Small(1), pub Large(3, 2, "large");
+    pub operator ::str() = label;
+    pub operator -(int start, self) = start - self.first - self.second;
+}
+
+typedef<struct> Scale {
+    pub operator<int<auto>> +() = 2 -> int<auto>;
+    pub operator +(bool enabled, self) = if (enabled) 42 else 0;
+}
+
+typedef<struct> Key<T> {
+    pub T value;
+    pub operator ==(Key<T> other) -> bool = value == other.value;
+}
+
+pub fn<int> main() {
+    Slot slot = {{0}};
+    slot[0] = true;
+    Counter initial = {40};
+    slot[0] = initial;
+    slot[0]++;
+    slot[0] += 1;
+    if (slot[0].n != 42) return 1;
+    Counter[1] cells = [initial];
+    cells[0] += 2;
+    Counter? maybe = initial;
+    maybe += 2;
+    if (cells[0].n != 42 || maybe.n != 42) return 2;
+    Counter count = slot[0];
+    if (!(count is int) || (count -> int) != 42 || 84 - count != 42) return 3;
+    if (44 - Offset.Small != 42 || 47 - Offset.Large != 42) return 4;
+    if (Offset.Small::str != "small" || #"{Offset.Large}" != "large") return 5;
+    int delta = 84;
+    delta -= count;
+    if (delta != 42) return 6;
+    Scale scale = {};
+    int<9> narrow = 40;
+    int<15> wide = 40;
+    if (scale + narrow != 42 || wide + scale != 42 || 1 + scale != 42) return 7;
+    Key<int>[2] a = [{1}, {2}];
+    Key<int>[2] b = [{1}, {2}];
+    return if (a == b) 42 else 8;
+}

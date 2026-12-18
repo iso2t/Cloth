@@ -170,8 +170,9 @@ namespace backend::detail {
 	LLVMValueRef BuiltinLowering::equalText (LLVMValueRef left, LLVMValueRef right, bool optional) {
 		const auto content = [&] (LLVMValueRef value) {
 			if (!optional) return value;
-			return LLVMBuildSelect(ir_builder, sl_scalars.predicate(nullable::presence(ir_builder, value)), nullable::payload(ir_builder, value),
-			                       LLVMConstNull(string_value::type(mod_module)), "");
+			const LLVMValueRef payload = nullable::payload(ir_builder, value);
+			const LLVMValueRef present = sl_scalars.predicate(nullable::presence(ir_builder, value));
+			return LLVMBuildSelect(ir_builder, present, payload, LLVMConstNull(string_value::type(mod_module)), "");
 		};
 		const LLVMValueRef same      = call(CLOTH_RT_SYMBOL(text_matches), LLVMInt8TypeInContext(LLVMGetModuleContext(mod_module)),
 		                                    { address(content(left)), address(content(right)), number(32, CLOTH_BOTH) });

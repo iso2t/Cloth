@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Calls.rst
+
+using ast.source_unit: NodeKind;
+using parser.cursor: Mark, Parser;
+using parser.subs.expression_parser: parseExpression, parseResults;
+using parser.subs.statement_parser: parseBlock, parseStatement;
+using parser.subs.type_parser: parseType, parseTypeParameters;
+using token.token: TokenType;
+
+pub fn parseParameter(Parser p, Mark start, bool field ?: false) {
+    bool wrapped := field && p.at("def");
+    if (wrapped || p.at("final")) p.leaf(NodeKind.Modifier);
+    if (wrapped) p.expect("<");
+    parseType(p, NodeKind.TypeReference, !wrapped);
+    if (wrapped) p.expect(">");
+    if (p.at("...")) p.leaf(NodeKind.Modifier);
+    string name := p.identifier(if (wrapped) "a field parameter name" else "a parameter name");
+    if (p.at("?:")) {
+        Mark fallback := p.mark();
+        p.advance();
+        parseExpression(p);
+        p.finish(fallback, NodeKind.DefaultArgument);
+    }
+    p.finish(start, if (field) NodeKind.HeaderField else NodeKind.Parameter, name);
+}
+
+pub fn parseParameters(Parser p, bool rightReceiver ?: false) {
+    p.expect("(");
+    if (p.take(")")) return;
+    while (!p.failed) {
+        if (rightReceiver && p.at("self") && p.at(")", 1)) p.leaf(NodeKind.Parameter);
+        else parseParameter(p, p.mark());
+        if (p.take(")")) return;
+        p.expect(",");
+    }
+}
+
+fn<bool> returnsVoid(Parser p, bool storage) {
+    if (!p.take("<")) return true;
+    string first := parseType(p, NodeKind.ReturnType, storage);
+    bool empty := first == "void" && !p.at(",");
+    while (p.take(",")) parseType(p, NodeKind.ReturnType, storage);
+    p.expect(">");
+    return empty;
+}
+
+fn interfaceBody(Parser p) {
+    Mark body := p.mark();
+    if (p.take("=")) {
+        if (!p.take("default")) p.expected("'default' after '=' in an interface method");
+        if (p.at("{")) {
+            parseBlock(p);
+            return;
+        }
+        if (!p.take("(")) p.expected("a parenthesized expression or a block after 'default'");
+        parseResults(p);
+        p.expect(")");
+        p.finish(body, NodeKind.ExpressionBody);
+    } else if (p.at("{")) p.expected("'= default' before an interface method body");
+    p.semicolon("interface method");
+}
+
+fn parseBody(Parser p, string what, bool statement, bool intrinsic) {
+    if (p.at("{")) {
+        parseBlock(p);
+        return;
+    }
+    Mark body := p.mark();
+    if (!p.take("=")) {
+        p.expected("a " + what + " body ('{' or '=')");
+        return;
+    }
+    if (what == "function" && p.at("interop")) {
+        p.interopTag();
+        string symbol = "";
+        if (p.isToken(TokenType.CBlock)) p.advance();
+        else {
+            if (!p.take("(")) p.expected("a braced C body or a parenthesized C function name");
+            symbol = p.require(TokenType.StringLiteral, "a C function name");
+            p.expect(")");
+        }
+        p.finish(body, NodeKind.InteropBody, symbol);
+    } else if (intrinsic && p.at("intrinsic") && p.isToken(TokenType.StringLiteral, 1)) {
+        p.advance();
+        string binding := p.advance().lexeme;
+        p.finish(body, NodeKind.IntrinsicBody, binding);
+    } else if (statement) {
+        bool expression := parseStatement(p, false, true);
+        p.finishBody(body, if (expression) NodeKind.ExpressionBody else NodeKind.Block, "");
+        if (p.previous().lexeme == ";") return;
+    } else {
+        parseResults(p);
+        p.finish(body, NodeKind.ExpressionBody);
+    }
+    p.semicolon(what);
+}
+
+pub fn parseFunction(Parser p, Mark start, bool contract ?: false, bool intrinsic ?: false) {
+    bool function := p.at("fn");
+    string what := if (function) "function" else "method";
+    p.advance();
+    bool empty := returnsVoid(p, function);
+    string name := p.identifier("a " + what + " name");
+    parseTypeParameters(p);
+    parseParameters(p);
+    if (contract) interfaceBody(p);
+    else parseBody(p, what, empty, function || intrinsic);
+    p.finishBody(start, if (function) NodeKind.FunctionDeclaration else NodeKind.MethodDeclaration, name);
+}
+
+fn<string> operatorName(Parser p) {
+    if (p.take("::")) return "::" + p.identifier("an operator provider name");
+    if (!p.isToken(TokenType.Operator) && !p.at("is") && !p.at("foreach")) p.expected("an operator");
+    string op := p.peekOperator();
+    p.consumeOperator(op);
+    if (op != "[") return op;
+    p.expect("]");
+    if (p.take("?")) return "[]?";
+    if (p.take("=")) return "[]=";
+    return "[]";
+}
+
+pub fn parseOperator(Parser p, Mark start, bool intrinsic) {
+    p.expect("operator");
+    if (p.at("<") && !p.at("(", 1)) {
+        p.advance();
+        p.allowAutoWidth = true;
+        string selector := parseType(p);
+        p.allowAutoWidth = selector.endsWith("<auto>");
+        p.expect(">");
+    }
+    string op := operatorName(p);
+    parseParameters(p, true);
+    if (p.take("->")) parseType(p, NodeKind.ReturnType);
+    parseBody(p, "operator", op == "[]=" || op == "++" || op == "--", intrinsic);
+    p.allowAutoWidth = false;
+    p.finishBody(start, NodeKind.OperatorDeclaration, op);
+}

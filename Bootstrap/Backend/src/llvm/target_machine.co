@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Diagnostics: DiagnosticCode, error;
+using llvm.core: takeMessage;
+using llvm.target: initializeNative;
+using std::strings;
+
+interop<C> {
+    #include <llvm-c/Core.h>
+    #include <llvm-c/TargetMachine.h>
+    #include <errno.h>
+    #include <stddef.h>
+    #include <stdint.h>
+    #include <stdio.h>
+    #include <string.h>
+    #ifdef _WIN32
+    #include <stdlib.h>
+    #include <windows.h>
+    #endif
+
+    // Standalone consumers link only LLVM. Darwin needs a definition even
+    // when no toolchain provider is linked. The driver overrides this one.
+    __attribute__((weak)) const char *cloth_bootstrap_toolchain_triple(void) { return NULL; }
+}
+
+fn<usize> defaultTriple() = interop<C> {
+    const char *triple = cloth_bootstrap_toolchain_triple();
+    if (triple) return (uintptr_t)LLVMNormalizeTargetTriple(triple);
+    return (uintptr_t)LLVMGetDefaultTargetTriple();
+};
+
+pub fn<string> nativeTriple(usize bits) {
+    string triple := takeMessage(defaultTriple());
+    string arch := triple.split("-")[0];
+    bool x64 := arch == "x86_64" || arch == "amd64";
+    bool x86 := arch == "i386" || arch == "i486" || arch == "i586" || arch == "i686" || arch == "x86";
+    if (x64 && bits == 32) return "i686" + triple.removePrefix(arch);
+    if (x86 && bits == 64) return "x86_64" + triple.removePrefix(arch);
+    return triple;
+}
+
+fn<usize> newMachine(final unsigned int<8>[] triple) = interop<C> {
+    char *name = LLVMNormalizeTargetTriple((const char *)triple.data);
+    LLVMTargetRef target = NULL;
+    LLVMTargetMachineRef machine = NULL;
+    char *message = NULL;
+    if (!LLVMGetTargetFromTriple(name, &target, &message))
+        machine = LLVMCreateTargetMachine(target, name, "", "", LLVMCodeGenLevelNone, LLVMRelocPIC, LLVMCodeModelDefault);
+    LLVMDisposeMessage(message);
+    LLVMDisposeMessage(name);
+    return (uintptr_t)machine;
+};
+
+pub fn<usize> createMachine(string triple) {
+    if (!initializeNative()) {
+        error(DiagnosticCode.LlvmInitialization.code, "LLVM could not initialize the native target and assembly printer");
+        return 0;
+    }
+    if (triple == "" || triple.contains("\0")) {
+        error(DiagnosticCode.LlvmTarget.code, "Expected a nonempty target triple without null bytes");
+        return 0;
+    }
+    usize machine := newMachine(std::encodeUtf8(triple + "\0"));
+    if (machine == 0) error(DiagnosticCode.LlvmTarget.code, #"LLVM could not create a target machine for '{triple}'");
+    return machine;
+}
+
+pub fn disposeMachine(usize machine) = interop<C> {
+    if (machine) LLVMDisposeTargetMachine((LLVMTargetMachineRef)machine);
+};
+
+// LLVMPrintModuleToFile translates LF to CRLF on Windows. Preserve the
+// exact bytes from the same LLVM buffer that the driver publishes.
+fn<usize> writeBytes(final unsigned int<8>[] path, usize data, usize length) = interop<C> {
+    const char *name = (const char *)path.data;
+    #ifdef _WIN32
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, NULL, 0);
+    if (!count) return (uintptr_t)LLVMCreateMessage("Invalid UTF-8 output path");
+    wchar_t *wide = calloc(count, sizeof(*wide));
+    if (!wide) return (uintptr_t)LLVMCreateMessage("Could not allocate output path");
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, wide, count)) {
+        free(wide);
+        return (uintptr_t)LLVMCreateMessage("Invalid UTF-8 output path");
+    }
+    FILE *file = _wfopen(wide, L"wb");
+    free(wide);
+    #else
+    FILE *file = fopen(name, "wb");
+    #endif
+    if (!file) return (uintptr_t)LLVMCreateMessage(strerror(errno));
+    int failed = fwrite((const void *)data, 1, length, file) != length || ferror(file);
+    if (fclose(file) || failed) return (uintptr_t)LLVMCreateMessage("Could not write output");
+    return 0;
+};
+
+pub fn<bool> writeModule(string path, usize data, usize length) {
+    if (path == "" || path.contains("\0")) {
+        error(DiagnosticCode.LlvmEmission.code, "Expected a nonempty output path without null bytes");
+        return false;
+    }
+    usize failure := writeBytes(std::encodeUtf8(path + "\0"), data, length);
+    if (failure == 0) return true;
+    error(DiagnosticCode.LlvmEmission.code, "LLVM code emission failed\n" + takeMessage(failure));
+    return false;
+}

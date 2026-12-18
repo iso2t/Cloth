@@ -2,6 +2,26 @@
 
 // See Documentation/language/source/Source.rst
 
+interop<C> {
+    #define UTF8PROC_STATIC
+    #include <utf8proc/utf8proc.h>
+}
+
+// Unicode Nd ranges are ordered sets of ten, sometimes adjacent.
+fn<int> unicodeDigit(int scalar) = interop<C> {
+    int first = scalar;
+    while (utf8proc_category(first - 1) == UTF8PROC_CATEGORY_ND) --first;
+    return (scalar - first) % 10;
+};
+
+fn<int> digitValue(char ch) {
+    int scalar := ch.toInt();
+    if (scalar >= 128) return unicodeDigit(scalar);
+    if (scalar >= 'a'.toInt() && scalar <= 'f'.toInt()) return scalar - 'a'.toInt() + 10;
+    if (scalar >= 'A'.toInt() && scalar <= 'F'.toInt()) return scalar - 'A'.toInt() + 10;
+    return scalar - '0'.toInt();
+}
+
 pub fn<int> integerLiteralRadix(char first, char second) {
     if (first == '0') {
         if (second == 'x') return 16;
@@ -18,4 +38,87 @@ pub fn<bool> radixDigit(char ch, int radix) {
     if (value >= '0'.toInt() && value <= '9'.toInt()) return value - '0'.toInt() < radix;
     return radix == 16 && ((value >= 'a'.toInt() && value <= 'f'.toInt()) ||
                            (value >= 'A'.toInt() && value <= 'F'.toInt()));
+}
+
+// Match the native compiler's 65,536-bit limit without narrowing the value
+// to a host integer. Keep little-endian 32-bit words until formatting.
+const usize MAX_WORDS = 2048;
+const unsigned int<64> WORD_BASE = 4294967296;
+const unsigned int<64> DECIMAL_BASE = 1000000000;
+
+pub fn<unsigned int<64>[]?> integerWords(string spelling) {
+    char[] text := spelling.toChars();
+    int radix := if (text::size < 2) 10 else integerLiteralRadix(text[0], text[1]);
+    usize i = if (radix == 10) 0 else 2;
+    usize end = text::size;
+    if (radix == 10 && (text[end - 1] == 'i' || text[end - 1] == 'I')) end--;
+    unsigned int<64>[] words = [0];
+    while (i < end) {
+        unsigned int<64> scale = 1;
+        unsigned int<64> carry = 0;
+        while (i < end && scale <= WORD_BASE / 16) {
+            char ch := text[i];
+            i++;
+            if (ch == '_') continue;
+            scale *= radix -> unsigned int<64>;
+            carry = carry * (radix -> unsigned int<64>) + (digitValue(ch) -> unsigned int<64>);
+        }
+        for (def j <- 0..words::size) {
+            carry += words[j] * scale;
+            words[j] = carry % WORD_BASE;
+            carry /= WORD_BASE;
+        }
+        if (carry > 0) {
+            if (words::size == MAX_WORDS) return null;
+            words.append(carry);
+        }
+    }
+    return words;
+}
+
+pub fn<string?> integerLiteralValue(string spelling) {
+    unsigned int<64>[]? words := integerWords(spelling);
+    if (words == null) return null;
+    return decimalDigits(words);
+}
+
+pub fn<string> decimalDigits(unsigned int<64>[] words) {
+    // Divide out nine decimal digits per pass, padding the lower chunks.
+    string result = "";
+    while (words::size != 0) {
+        unsigned int<64> carry = 0;
+        usize j = words::size;
+        while (j != 0) {
+            j--;
+            carry = carry * WORD_BASE + words[j];
+            words[j] = carry / DECIMAL_BASE;
+            carry %= DECIMAL_BASE;
+        }
+        while (words::size > 0 && words[words::size - 1] == 0) words.removeAt(words::size - 1);
+        string part := carry::str;
+        if (words::size != 0) result = "000000000".substring(0, 9 - part::size) + part + result;
+        else result = part + result;
+    }
+    return result;
+}
+
+// The lexer has already checked separators, suffixes and exponent digits.
+pub fn<string> floatingLiteralText(string spelling) {
+    string result = "";
+    bool point = false;
+    bool exponent = false;
+    for (char ch <- spelling.toChars()) {
+        if (ch == '_' || ch == 'f' || ch == 'F') continue;
+        if (ch == '.') point = true;
+        if (ch == 'e' || ch == 'E') {
+            if (!point) result += ".0";
+            else if (result.endsWith(".")) result += "0";
+            exponent = true;
+        }
+        if (ch.toInt() >= 128) result += digitValue(ch)::str;
+        else result += ch::str;
+    }
+    if (!point && !exponent) result += ".0";
+    else if (result.endsWith(".")) result += "0";
+    return result;
 }

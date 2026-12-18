@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+pub fn<int> main() = plus(40, 2);
+fn<int> plus(int x, int y) = x + y;

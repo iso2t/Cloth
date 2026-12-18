@@ -92,8 +92,9 @@ namespace backend::detail::array_descriptor {
 		LLVMValueRef       shape      = LLVMConstNull(type);
 		// Copy the outer length and inner extents. All allocation and shared-shape pointers stay null.
 		for (unsigned i = 1; i < end; ++i) shape = LLVMBuildInsertValue(builder, shape, LLVMBuildExtractValue(builder, descriptor, i, ""), i, "");
-		return LLVMBuildSelect(builder, LLVMBuildIsNotNull(builder, nullable::presence(builder, nullableArray), ""), nullable::pack(builder, shape), previous,
-		                       "");
+		const LLVMValueRef witness = nullable::pack(builder, shape);
+		const LLVMValueRef present = LLVMBuildIsNotNull(builder, nullable::presence(builder, nullableArray), "");
+		return LLVMBuildSelect(builder, present, witness, previous, "");
 	}
 
 	LLVMValueRef sharedShape (LLVMModuleRef module, LLVMValueRef fixedWitness) {

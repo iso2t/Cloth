@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+typedef<struct> Counter {
+    pub int value;
+    pub mt<int> add(int amount) { value += amount; return value; }
+}
+
+typedef<class> Box<T>(pub T label) {
+    pub def<Counter> count = {40};
+    pub mt<T> read() = label;
+}
+
+typedef<interface> Identity<T> { pub mt<T> echo(T item); }
+typedef<class> Base<T>(pub T value) { pub mt<T> read() = value; }
+typedef<class> Answer : Base<int>(42), Identity<int> {
+    pub mt<int> echo(int n) = n;
+    pub operator ==(Answer other) -> bool = value == other.value;
+}
+
+fn<bool> same(Answer? a, Answer? b) = a == b;
+
+typedef<class> Expired {
+    pub Expired(int tag) : () { erase(self); }
+    pub mt<int> read() = 0;
+}
+
+fn erase(Expired instance) { instance::delete; }
+fn<int> destroy(Box<string> box) { box::delete; return 2; }
+
+pub fn<int> main(string[] args) {
+    if (args::size == 1) return Expired::new(0).read();
+    def box = Box<string>::new("4" + "2");
+    if (args::size == 2) return box.count.add(destroy(box));
+    string label := box.read();
+    int result := box.count.add(2);
+    box::delete;
+    def a = Answer::new();
+    def b = Answer::new();
+    Identity<int> view := a;
+    bool equal := same(a, b) && a == b && !(a === b) && !same(a, null);
+    int expected := view.echo(b.read());
+    a::delete;
+    b::delete;
+    return if (label == "42" && equal && result == expected) result else 1;
+}

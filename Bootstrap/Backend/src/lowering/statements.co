@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: ConstantValue, CallTarget, IndexedAccess, LocalReference, NodeId, NodeKind, ResolvedType;
+using lowering.aggregate_storage: allocateLocal, readSlot, writeSlot;
+using lowering.array_place: Destination, destination, refresh;
+using lowering.array_iteration: arrayLoop;
+using lowering.array_shape: SlotAddress, updateGrowableWitness;
+using lowering.array_storage: assignArray, snapshot;
+using lowering.string_value: joinText;
+using lowering.constants: constant;
+using lowering.control_flow: conditional, loop, loopJump;
+using lowering.expressions: expression;
+using lowering.heap_cells: lowerCell;
+using lowering.function: FunctionLowering;
+using lowering.index_operators: indexed, updateOperator;
+using lowering.struct_receiver: memberReceiver, pack;
+using lowering.ranges: rangeLoop;
+using lowering.rectangular: RowWrite, writeRow;
+using lowering.results: resultSource, selectResult;
+using lowering.scalars: operation, unitValue;
+using value_types: ValueRef;
+
+fn store(FunctionLowering f, NodeId target, ResolvedType type, SlotAddress place, ValueRef value) {
+    f.checkStore(target, type, place.operand, value);
+    if (type.payload().dynamicArray()) {
+        assignArray(f, target, place.operand, type, value);
+        updateGrowableWitness(f, type, place);
+    } else writeSlot(f, target, type, place.operand, value, place.witness);
+}
+
+// Capture every source before the first write. A broadcast uses the
+// same snapshot for each target, even when a target aliases its source.
+fn receive(FunctionLowering f, NodeId id, bool bind) {
+    def n := f.unit.node(id);
+    usize count := n.childCount - 1;
+    NodeId source := f.unit.child(id, count);
+    def types := f.owner.program.expression(f.context, source).results;
+    bool deferred := bind && f.unit.node(source).kind == NodeKind.DeferredBlock;
+    ValueRef[] values = [];
+    if (!deferred) {
+        def producer := expression(f, source);
+        if (!f.active()) return;
+        for (def i <- 0..types::size) {
+            def part := selectResult(f, producer, types::size, i);
+            values.append(snapshot(f, source, types[i], part));
+        }
+    }
+    for (def i <- 0..count) {
+        NodeId target := f.unit.child(id, i);
+        if (f.unit.node(target).kind == NodeKind.Discard) continue;
+        usize index := if (types::size == 1) 0 else i;
+        if (deferred) {
+            f.bindDeferred(target, source, index);
+            continue;
+        }
+        LocalReference? local := f.owner.program.local(f.context, target);
+        def type := if (local != null) local.type else f.declaredType(target);
+        def value := f.convertValue(resultSource(f, source, index), values[index], types[index], type);
+        if (!f.active()) return;
+        if (bind) f.bind(target, type, value, n.value == ":=");
+        else {
+            def place := f.place(target);
+            f.checkReceiverAccess(target);
+            store(f, target, type, place, value);
+        }
+    }
+}
+
+// As in readValue, validate the borrow before reloading the address
+// of a projected field. Reloading can itself read its owner's buffer.
+fn<ValueRef> readAddress(FunctionLowering f, NodeId target, Destination dest, bool projected) {
+    // A direct growable element was checked by the buffer load itself.
+    if (!projected && f.unit.node(target).kind == NodeKind.IndexExpression) return dest.place.operand;
+    f.checkBorrowAccess(target);
+    return if (projected) refresh(f, dest).operand else dest.place.operand;
+}
+
+fn assign(FunctionLowering f, NodeId id) {
+    def n := f.unit.node(id);
+    bool bind := n.kind == NodeKind.BindingDeclaration;
+    bool update := n.kind == NodeKind.Update;
+    if (bind && f.owner.program.heap.supplies(f.context, f.unit.ungroup(f.unit.child(id, n.childCount - 1)))) {
+        def name := f.unit.child(id, 0);
+        def site := f.unit.ungroup(f.unit.child(id, n.childCount - 1));
+        LocalReference? local := f.owner.program.local(f.context, name);
+        if (local == null) { f.fail(site, "Expected a heap binding"); return; }
+        def cell := lowerCell(f, site, local.type, name);
+        if (f.active()) f.bindCell(name, local.type, cell, n.value == ":=");
+        return;
+    }
+    if (bind && n.childCount == 3 && f.unit.childNode(id, 1).kind == NodeKind.BindingOption) {
+        NodeId target := f.unit.child(id, 0);
+        NodeId source := f.unit.child(id, 2);
+        LocalReference? local := f.owner.program.local(f.context, target);
+        if (local == null) { f.fail(target, "Expected a constrained binding"); return; }
+        ConstantValue? bounds := f.owner.program.constraint(f.context, target);
+        if (bounds == null) { f.fail(target, "Expected checked constraint bounds"); return; }
+        def range := constant(f, f.unit.child(f.unit.child(id, 1), 0), bounds);
+        def value := f.convert(source, expression(f, source), local.type);
+        if (f.active()) f.bindRange(target, local.type, value, range, n.value == ":=");
+        return;
+    }
+    if (!update && (n.childCount > 2 || (bind && f.unit.childNode(id, 1).kind == NodeKind.DeferredBlock))) {
+        receive(f, id, bind);
+        return;
+    }
+    NodeId target := f.unit.child(id, 0);
+    if (!update && f.unit.node(target).kind == NodeKind.Discard) {
+        expression(f, f.unit.child(id, 1));
+        return;
+    }
+    if (bind) {
+        NodeId source := f.unit.child(id, 1);
+        LocalReference? local := f.owner.program.local(f.context, target);
+        NodeId? annotation := f.unit.first(target, NodeKind.TypeReference);
+        if (local != null && annotation != null && f.unit.node(annotation).value.endsWith("&")) {
+            f.bindReference(target, source, n.value == ":=");
+            return;
+        }
+        // An initializer that always transfers control never binds a local.
+        if (local == null) {
+            expression(f, source);
+            if (f.active()) f.fail(target, "Expected a local binding");
+            return;
+        }
+        def value := f.lowerAs(source, local.type);
+        if (f.active()) f.bind(target, local.type, value, n.value == ":=");
+        return;
+    }
+    IndexedAccess? access := f.owner.program.indexed(f.context, target);
+    if (access != null) {
+        indexed(f, access, id);
+        return;
+    }
+    // A terminating receiver is evaluated as a value. No writable
+    // destination, later index or right-hand side is reached.
+    def kind := f.unit.node(target).kind;
+    if (kind == NodeKind.IndexExpression || kind == NodeKind.MemberExpression) {
+        def base := f.unit.child(target, 0);
+        if (!f.owner.program.expression(f.context, base).fallsThrough) {
+            expression(f, base);
+            return;
+        }
+    }
+    CallTarget? custom := f.owner.program.callTarget(f.context, id);
+    if (custom != null && f.owner.program.table.get(custom.target).name == n.value) {
+        def type := f.typeOf(target);
+        def receiver := if (f.owner.program.isStruct(type)) memberReceiver(f, target) else expression(f, target);
+        if (f.active()) updateOperator(f, id, custom, type, receiver);
+        return;
+    }
+    LocalReference? local := f.owner.program.local(f.context, target);
+    def dest := destination(f, target, n.value != "=");
+    ValueRef slot = dest.place.operand;
+    if (!f.active()) return;
+    def stored := if (local == null) f.declaredType(target) else local.type;
+    bool payload := stored.nullable() && (update || n.value != "=");
+    def type := if (payload) stored.payload() else stored;
+    ValueRef value = {0, 0};
+    if (!update && n.value == "=" && (kind == NodeKind.UnaryExpression || f.returnsReference(target))) f.checkReceiverAccess(target);
+    bool projected := kind == NodeKind.MemberExpression ||
+                      (kind == NodeKind.IndexExpression && !f.typeOf(f.unit.child(target, 0)).dynamicArray() && dest.row == null);
+    if (custom != null) {
+        bool borrow := f.owner.program.isStruct(type) && !f.owner.program.table.rightReceiver(custom.target);
+        ValueRef receiver = {0, 0};
+        if (borrow && local != null) receiver = pack(f, f.view(target, slot, true));
+        else {
+            // A binary fallback on a field or element operates on the old
+            // value. The right operand can replace the containing storage.
+            slot = readAddress(f, target, dest, projected);
+            if (!f.active()) return;
+            def old := f.view(target, readSlot(f, target, stored, slot));
+            receiver = if (borrow) pack(f, allocateLocal(f, target, type, old)) else old;
+        }
+        if (!f.active()) return;
+        value = updateOperator(f, id, custom, type, receiver);
+        value = f.convertValue(target, value, f.owner.program.signature(custom.body).results[0], type);
+    } else if (update) {
+        def op := if (n.value == "++") "+" else "-";
+        slot = readAddress(f, target, dest, projected);
+        if (!f.active()) return;
+        def old := f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
+        value = operation(f, id, op, type, if (payload) f.module.extract(old, 1) else old, unitValue(f, id, type), type);
+    } else {
+        // A compound assignment observes the old value before evaluating its right operand.
+        if (n.value != "=") {
+            if (f.receiverRoot(target) || (f.classField(target) && kind == NodeKind.NameExpression)) value = f.read(target);
+            else {
+                // Resolving a class field just validated its handle. The
+                // store checks it again after the right operand runs.
+                slot = readAddress(f, target, dest, projected);
+                if (!f.active()) return;
+                value = f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
+            }
+            if (payload) value = f.module.extract(value, 1);
+            if (type.name == "string") value = snapshot(f, target, type, value);
+        }
+        NodeId source := f.unit.child(id, 1);
+        def right := if (n.value == "<<=" || n.value == ">>=") expression(f, source) else f.lowerAs(source, type);
+        if (n.value == "=") value = right;
+        else if (type.name == "string" && n.value == "+=") value = joinText(f, id, [value, right]);
+        else value = operation(f, id, n.value.removeSuffix("="), type, value, right, f.typeOf(source));
+    }
+    if (!f.active()) return;
+    if (payload) value = f.convertValue(target, value, type, stored);
+    RowWrite? path = dest.row;
+    if (!update && path != null) {
+        if (dest.path::size != 0) path.place = refresh(f, dest);
+        writeRow(f, target, path, value);
+        return;
+    }
+    // Validate the captured owner before resolving the address again.
+    // A direct growable element is checked by the buffer reload itself.
+    // A bare field increment has no separate field-write operation.
+    bool element := kind == NodeKind.IndexExpression && !projected;
+    if (!element && !(update && kind == NodeKind.NameExpression && f.classField(target)))
+        f.checkReceiverAccess(target);
+    SlotAddress place := if (!update || projected) refresh(f, dest) else dest.place;
+    store(f, target, stored, place, value);
+}
+
+// Return whether the current insertion point still needs a terminator.
+pub fn<bool> statement(FunctionLowering f, NodeId id) {
+    def n := f.unit.node(id);
+    if (n.kind == NodeKind.ReturnStatement) {
+        if (n.childCount == 0) f.finishVoid();
+        else f.finish(f.unit.child(id, 0));
+        return false;
+    }
+    if (n.kind == NodeKind.Block) return block(f, id);
+    usize mark := f.mark();
+    if (n.kind == NodeKind.IfStatement) conditional(f, id, false);
+    else if (n.kind == NodeKind.WhileStatement || n.kind == NodeKind.DoWhileStatement || n.kind == NodeKind.ForStatement) {
+        // Borrow sites in conditions, step expressions and deferred reads
+        // can repeat even when no break/continue target has been installed.
+        f.loopDepth++;
+        if (n.kind != NodeKind.ForStatement) loop(f, id);
+        else if (!f.owner.program.expression(f.context, f.unit.child(id, 1)).fallsThrough) expression(f, f.unit.child(id, 1));
+        else if (f.typeOf(f.unit.child(id, 1)).array() || f.owner.program.callTarget(f.context, id) != null) arrayLoop(f, id);
+        else rangeLoop(f, id);
+        f.loopDepth--;
+    } else if (n.kind == NodeKind.BreakStatement || n.kind == NodeKind.ContinueStatement) loopJump(f, id);
+    else if (n.kind == NodeKind.BindingDeclaration || n.kind == NodeKind.Assignment || n.kind == NodeKind.Update) assign(f, id);
+    else if (n.kind == NodeKind.ExpressionStatement) expression(f, f.unit.child(id, 0));
+    else f.fail(id, "Unsupported statement in bootstrap lowering");
+    f.cleanup(mark, true);
+    return f.active();
+}
+
+pub fn<bool> block(FunctionLowering f, NodeId id) {
+    usize mark := f.mark();
+    for (def i <- 0..f.unit.node(id).childCount) {
+        if (!f.active() || !statement(f, f.unit.child(id, i))) break;
+    }
+    f.cleanup(mark);
+    return f.active();
+}

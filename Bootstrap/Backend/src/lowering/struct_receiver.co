@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/lowering/calls.cpp
+// See Backend/src/backend/lowering/storage_access.cpp
+
+using Frontend: NodeId, NodeKind, ResolvedType;
+using lowering.aggregate_storage: allocateLocal, fieldData;
+using lowering.array_access: checkedIndex, elements, fixedOffset;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering, ObjectAccess;
+using lowering.storage_borrows: BorrowedSlot;
+using lowering.struct_value: fieldRoot, project;
+using value_types: ValueRef;
+
+pub fn<bool> rightReceiver(FunctionLowering f, usize target) = f.owner.program.table.rightReceiver(target);
+
+// Keep the address and owner together until the method is called. A
+// guard must read the tag before it can select the payload's address.
+pub typedef<struct> StructPlace {
+    pub ValueRef address, pub ValueRef owner, pub ValueRef permission;
+}
+
+pub fn<ValueRef> pack(FunctionLowering f, ValueRef slot, StructPlace? place ?: null) {
+    if (!f.active()) return {0, 0};
+    def m := f.module;
+    def handle := if (place != null && place.owner.handle != 0) place.owner else m.constant(m.integer(64), 0);
+    def permission := if (place != null && place.owner.handle != 0) place.permission else m.constant(m.integer(8), 0);
+    ValueRef result = m.insert(m.initial(m.receiverType(), false), 0, slot);
+    result = m.insert(result, 1, handle);
+    return m.insert(result, 2, permission);
+}
+
+pub fn checkReceiver(FunctionLowering f, ValueRef receiver) {
+    if (!f.active()) return;
+    def m := f.module;
+    m.checkBorrow(m.extract(receiver, 1), m.extract(receiver, 2));
+}
+
+fn<ValueRef> temporaryReceiver(FunctionLowering f, NodeId site, ValueRef value) {
+    if (!f.active()) return {0, 0};
+    def slot := allocateLocal(f, site, f.typeOf(site), value);
+    return pack(f, slot);
+}
+
+// A receiver borrows the original cell throughout the call. Each open
+// dimension captures its parent so moving an outer buffer also invalidates
+// calls through an inner row or an array field.
+fn<StructPlace?> arrayReceiver(FunctionLowering f, NodeId id, NodeId root) {
+    NodeId base = root;
+    NodeId[] indices = [];
+    while (f.unit.node(base).kind == NodeKind.IndexExpression) {
+        indices.append(f.unit.child(base, 1));
+        base = f.unit.child(base, 0);
+    }
+    StructPlace? source := structPlace(f, base);
+    if (source == null || !f.active()) return null;
+    def m := f.module;
+    ValueRef slot = source.address;
+    ValueRef owner = source.owner;
+    ValueRef permission = source.permission;
+    ResolvedType type = f.typeOf(base);
+    bool dynamic := type.dynamicArray();
+    if (dynamic) {
+        type = type.openArray();
+        if (owner.handle != 0 && !f.checkObjectAccess(base, true)) m.checkBorrow(owner, permission);
+    }
+    usize i = indices::size;
+    while (i != 0) {
+        i--;
+        def index := indices[i];
+        if (type.nullable()) {
+            slot = m.field(f.owner.slotType(f.context, root, type, true), slot, 1);
+            type = type.payload();
+            if (!dynamic) slot = fieldData(f, type, slot);
+        }
+        if (dynamic) {
+            def element := f.owner.slotType(f.context, root, type.element());
+            def cells := elements(f, m.load(slot), element);
+            def parent := if (owner.handle != 0) owner else m.constant(m.integer(64), 0);
+            def access := if (permission.handle != 0) permission else m.constant(m.integer(8), 0);
+            owner = m.borrowArray(parent, access, cells.data);
+            permission = m.constant(m.integer(8), 3); // ClothBorrowArrayReceiver
+            def coordinate := expression(f, index);
+            if (!f.active()) return null;
+            m.checkBorrow(owner, permission);
+            def offset := checkedIndex(f, index, coordinate, cells.length, f.owner.program.sizeBits);
+            slot = m.cell(element, cells.data, offset, true);
+        } else {
+            def offset := fixedOffset(f, index, type.length() ?: 0);
+            if (!f.active()) return null;
+            if (owner.handle != 0) m.checkBorrow(owner, permission);
+            slot = m.cell(f.owner.slotType(f.context, root, type), slot, offset);
+        }
+        type = type.element();
+    }
+    def cell := f.view(root, slot, true);
+    if (id.index == root.index) return {cell, owner, permission};
+    def field := project(f, root, id, cell, true);
+    return {f.view(id, field, true), owner, permission};
+}
+
+pub fn<StructPlace?> structPlace(FunctionLowering f, NodeId id) {
+    NodeId root := fieldRoot(f, id);
+    if (f.unit.node(root).kind == NodeKind.SafeMemberExpression) {
+        for (def guard <- f.guards) if (guard.member.index == root.index) return guard.receiver;
+    }
+    if (f.unit.node(root).kind == NodeKind.IndexExpression) {
+        if (f.owner.program.indexed(f.context, root) != null) return null;
+        return arrayReceiver(f, id, root);
+    }
+    if (!f.mutableLocal(root)) return null;
+    def slot := f.view(id, f.address(id), true);
+    if (f.receiverRoot(root)) return {slot, f.handle, f.permission};
+    if (f.unit.node(root).kind == NodeKind.NameExpression && !f.classField(root)) {
+        BorrowedSlot? cell := f.heapBorrow(root);
+        if (cell != null) return {slot, cell.owner, cell.permission};
+    }
+    ObjectAccess? access := f.fieldAccess(root);
+    if (access != null) return {slot, access.handle, f.module.constant(f.module.integer(8), if (access.direct) 1 else 0)};
+    return {slot, {0, 0}, {0, 0}};
+}
+
+pub fn<ValueRef> memberReceiver(FunctionLowering f, NodeId id) {
+    if (f.projection(id) != 0) return temporaryReceiver(f, id, expression(f, id));
+    StructPlace? place := structPlace(f, id);
+    if (!f.active()) return {0, 0};
+    if (place != null) return pack(f, place.address, place);
+    return temporaryReceiver(f, id, expression(f, id));
+}

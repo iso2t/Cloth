@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Backend/src/backend/nullable_value.cpp
+// See Backend/src/backend/lowering/control_flow.cpp
+
+using Frontend: NodeId, ResolvedType;
+using class_objects: typeTag;
+using lowering.object_value: directSelf, handleOf;
+using lowering.number_box: numberIs;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using value_types: TypeRef, ValueRef;
+
+pub fn<ValueRef> typeTest(FunctionLowering f, NodeId id) {
+    def m := f.module;
+    NodeId operand := f.unit.child(id, 0);
+    def source := f.typeOf(operand);
+    def target := f.typeOf(f.unit.child(id, 1));
+    def value := expression(f, operand);
+    if (!f.active()) return {0, 0};
+    def byte := m.integer(8);
+    bool number := f.owner.program.isNumber(source.payload());
+    if (number || (f.owner.program.isObject(source.payload()) && f.owner.program.isObject(target.payload()))) {
+        def handle := handleOf(f, value, source.nullable());
+        def direct := m.constant(byte, if (directSelf(f, operand)) 1 else 0);
+        def test := if (number) numberIs(f, handle, target.payload(), directSelf(f, operand))
+                    else m.runtime("object_is", byte, [handle, typeTag(f.owner, target.payload()), direct]);
+        if (!source.nullable()) return test;
+        def present := m.compare("!=", m.extract(value, 0), m.constant(byte, 0), false);
+        return m.select(present, test, m.constant(byte, if (target.nullable()) 1 else 0));
+    }
+    bool same := (source.payload().name == target.payload().name && source.payload().symbol == target.payload().symbol)
+        || (f.owner.program.isNumber(target.payload()) && source.payload().numeric());
+    def match := m.constant(byte, if (same) 1 else 0);
+    def absent := m.constant(byte, if (target.nullable()) 1 else 0);
+    if (source.name == "null") return absent;
+    if (!source.nullable()) return match;
+    def present := m.compare("!=", m.extract(value, 0), m.constant(byte, 0), false);
+    return m.select(present, match, absent);
+}
+
+// The first byte distinguishes a present zero from null. Keep the tag
+// independent of the payload, including for empty aggregates.
+pub fn<ValueRef> packNullable(FunctionLowering f, TypeRef type, ValueRef value, ValueRef? tag ?: null) {
+    if (!f.active()) return {0, 0};
+    def m := f.module;
+    ValueRef result = m.insert(m.initial(type), 0, m.constant(m.integer(8), 1));
+    if (tag != null) result = m.insert(result, 0, tag);
+    return m.insert(result, 1, value);
+}
+
+pub fn<ValueRef> convertNullable(FunctionLowering f, NodeId id, ValueRef value, ResolvedType source, ResolvedType target) {
+    def m := f.module;
+    def type := f.owner.valueType(f.context, id, target);
+    if (!f.active()) return {0, 0};
+    if (source.name == "null") return m.initial(type);
+    def dest := target.payload();
+    if (!source.nullable()) return packNullable(f, type, f.convertValue(id, value, source, dest));
+    def from := source.payload();
+    def tag := m.extract(value, 0);
+    if (from.array() && dest.array()) {
+        // Only a present array has an extent to check or cells to borrow.
+        def entry := m.current();
+        def present := m.block("array.present");
+        def end := m.block("array.converted");
+        m.branch(tag, present, end);
+        m.position(present);
+        def array := f.convertValue(id, m.extract(value, 1), from, dest);
+        if (!f.active()) return {0, 0};
+        def wrapped := packNullable(f, type, array);
+        def exit := m.jump(end);
+        m.position(end);
+        return m.phi(m.initial(type), entry, wrapped, exit);
+    }
+    ValueRef payload = m.extract(value, 1);
+    // A checked cast must never trap on the payload of an absent value.
+    if (from.floating() && dest.integer()) {
+        def present := m.compare("!=", tag, m.constant(m.integer(8), 0), false);
+        payload = m.select(present, payload, m.initial(f.owner.valueType(f.context, id, from)));
+    }
+    return packNullable(f, type, f.convertValue(id, payload, from, dest), tag);
+}
+
+// Only evaluate the fallback on the missing edge. A fallback that
+// returns or jumps contributes no value to the merge.
+pub fn<ValueRef> fallback(FunctionLowering f, NodeId id) {
+    NodeId a := f.unit.child(id, 0);
+    NodeId b := f.unit.child(id, 1);
+    def left := f.typeOf(a);
+    def result := f.typeOf(id);
+    if (left.name == "null") return f.lowerAs(b, result);
+    def value := expression(f, a);
+    if (!f.active()) return {0, 0};
+    if (!left.nullable()) return f.convert(a, value, result);
+    def m := f.module;
+    def present := if (result.nullable()) value else m.extract(value, 1);
+    def entry := m.current();
+    def missing := m.block("nullable.fallback");
+    def end := m.block("nullable.end");
+    m.branch(m.extract(value, 0), end, missing);
+    m.position(missing);
+    def other := f.lowerAs(b, result);
+    if (!f.valid()) return {0, 0};
+    if (!f.active()) {
+        m.position(end);
+        return present;
+    }
+    def exit := m.jump(end);
+    m.position(end);
+    return m.phi(present, entry, other, exit);
+}

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::Display;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -85,6 +85,7 @@ pub struct Dependency {
 
 pub struct Manifest {
     pub name: String,
+    pub bootstrap_seed: Option<PathBuf>,
     pub default_target: Option<String>,
     pub targets: BTreeMap<String, Target>,
     pub includes: BTreeSet<PathBuf>,
@@ -482,6 +483,7 @@ impl Manifest {
             source.property(node, "version")?;
             let mut manifest = Self {
                 name: name.to_owned(),
+                bootstrap_seed: None,
                 default_target: None,
                 targets: BTreeMap::new(),
                 includes: BTreeSet::new(),
@@ -491,6 +493,19 @@ impl Manifest {
             for child in node.iter_children() {
                 let offset = child.span().offset();
                 match child.name().value() {
+                    "bootstrap-seed" => {
+                        let seed = Path::new(source.argument(child, &[], false)?);
+                        let relative = seed
+                            .components()
+                            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+                        if !relative || seed.file_name().is_none() {
+                            return Err(source
+                                .error(offset, "bootstrap-seed requires a project-relative file"));
+                        }
+                        if manifest.bootstrap_seed.replace(seed.to_owned()).is_some() {
+                            return Err(source.error(offset, "duplicate bootstrap-seed"));
+                        }
+                    }
                     "include" => {
                         let dir = source.argument(child, &[], false)?;
                         if !filename(dir) {

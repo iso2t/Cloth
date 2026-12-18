@@ -10,10 +10,40 @@ using std::console;
 interop<C> {
     #define UTF8PROC_STATIC
     #include <utf8proc/utf8proc.h>
+    #include <stdint.h>
     #include <sys/stat.h>
     #ifdef _WIN32
     #include <windows.h>
     #include <stdlib.h>
+    static wchar_t *widePath(const char *path) {
+        int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+        if (!count) return NULL;
+        wchar_t *wide = calloc(count, sizeof(*wide));
+        if (wide && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, count)) {
+            free(wide);
+            return NULL;
+        }
+        return wide;
+    }
+    static bool fileIdentity(const char *path, BY_HANDLE_FILE_INFORMATION *identity) {
+        wchar_t *wide = widePath(path);
+        if (!wide) return false;
+        HANDLE file = CreateFileW(wide, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  NULL, OPEN_EXISTING, 0, NULL);
+        free(wide);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        bool ok = GetFileInformationByHandle(file, identity);
+        CloseHandle(file);
+        return ok;
+    }
+    struct SourceDirectory {
+        HANDLE handle;
+        WIN32_FIND_DATAW item;
+        char text[3 * MAX_PATH + 1];
+        bool ready;
+    };
+    #else
+    #include <dirent.h>
     #endif
 }
 
@@ -43,23 +73,107 @@ fn<bool> windowsPaths() = interop<C> {
     #endif
 };
 
-// Check before opening so that a named pipe cannot block the driver.
-fn<bool> regularFile(final unsigned int<8>[] path) = interop<C> {
+pub fn<bool> sourceExists(string path, bool folder ?: false) = matchesKind(std::encodeUtf8(path + "\0"), folder);
+
+// Different spellings, symbolic links and hard links can name the same input.
+pub fn<bool> sameFile(string a, string b) = a == b ||
+    sameIdentity(std::encodeUtf8(a + "\0"), std::encodeUtf8(b + "\0"));
+
+fn<bool> sameIdentity(final unsigned int<8>[] a, final unsigned int<8>[] b) = interop<C> {
     #ifdef _WIN32
-    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path.data, -1, NULL, 0);
-    if (!count) return false;
-    wchar_t *wide = calloc(count, sizeof(*wide));
-    if (!wide) return false;
-    struct _stat64 info;
-    bool regular = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path.data, -1, wide, count)
-                   && !_wstat64(wide, &info) && (info.st_mode & _S_IFMT) == _S_IFREG;
-    free(wide);
-    return regular;
+    BY_HANDLE_FILE_INFORMATION x, y;
+    return fileIdentity((const char *)a.data, &x) && fileIdentity((const char *)b.data, &y) &&
+           x.dwVolumeSerialNumber == y.dwVolumeSerialNumber &&
+           x.nFileIndexHigh == y.nFileIndexHigh && x.nFileIndexLow == y.nFileIndexLow;
     #else
-    struct stat info;
-    return !stat((const char *)path.data, &info) && S_ISREG(info.st_mode);
+    struct stat x, y;
+    return !stat((const char *)a.data, &x) && !stat((const char *)b.data, &y) &&
+           x.st_dev == y.st_dev && x.st_ino == y.st_ino;
     #endif
 };
+
+// Check before opening so that a named pipe cannot block the driver.
+fn<bool> matchesKind(final unsigned int<8>[] path, bool folder) = interop<C> {
+    #ifdef _WIN32
+    wchar_t *wide = widePath((const char *)path.data);
+    if (!wide) return false;
+    struct _stat64 info;
+    bool match = !_wstat64(wide, &info) && (info.st_mode & _S_IFMT) == (folder ? _S_IFDIR : _S_IFREG);
+    free(wide);
+    return match;
+    #else
+    struct stat info;
+    return !stat((const char *)path.data, &info) && (folder ? S_ISDIR(info.st_mode) : S_ISREG(info.st_mode));
+    #endif
+};
+
+// An unrelated native name may not be valid Unicode. Decode one entry at
+// a time so such a name cannot hide a valid module in the same directory.
+fn<usize> openDirectory(final unsigned int<8>[] path) = interop<C> {
+    #ifdef _WIN32
+    wchar_t *pattern = widePath((const char *)path.data);
+    if (!pattern) return 0;
+    struct SourceDirectory *dir = calloc(1, sizeof(*dir));
+    if (dir) dir->handle = FindFirstFileW(pattern, &dir->item);
+    free(pattern);
+    if (!dir || dir->handle == INVALID_HANDLE_VALUE) { free(dir); return 0; }
+    dir->ready = true;
+    return (uintptr_t)dir;
+    #else
+    return (uintptr_t)opendir((const char *)path.data);
+    #endif
+};
+
+fn<usize> nextName(usize handle) = interop<C> {
+    #ifdef _WIN32
+    struct SourceDirectory *dir = (struct SourceDirectory *)handle;
+    while (dir->ready) {
+        int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, dir->item.cFileName, -1,
+                                    dir->text, sizeof(dir->text), NULL, NULL);
+        dir->ready = FindNextFileW(dir->handle, &dir->item) != 0;
+        if (n) return (uintptr_t)dir->text;
+    }
+    return 0;
+    #else
+    struct dirent *entry = readdir((DIR *)handle);
+    return entry ? (uintptr_t)entry->d_name : 0;
+    #endif
+};
+
+fn<unsigned int<8>> nameByte(usize name, usize index) = interop<C> {
+    return ((const unsigned char *)name)[index];
+};
+
+fn closeDirectory(usize handle) = interop<C> {
+    #ifdef _WIN32
+    struct SourceDirectory *dir = (struct SourceDirectory *)handle;
+    FindClose(dir->handle);
+    free(dir);
+    #else
+    closedir((DIR *)handle);
+    #endif
+};
+
+pub fn<string[]?> directoryNames(string parent) {
+    string path := if (parent == "") "./" else parent;
+    usize handle := openDirectory(std::encodeUtf8(path + (if (windowsPaths()) "*" else "") + "\0"));
+    if (handle == 0) return null;
+    string[] names = [];
+    while (true) {
+        usize entry := nextName(handle);
+        if (entry == 0) break;
+        unsigned int<8>[] bytes = [];
+        while (true) {
+            def byte := nameByte(entry, bytes::size);
+            if (byte == 0) break;
+            bytes.append(byte);
+        }
+        string? name := std::decodeUtf8(bytes);
+        if (name != null && name != "." && name != "..") names.append(name);
+    }
+    closeDirectory(handle);
+    return names;
+}
 
 // Only used after decodeUtf8 fails. Report the first byte of the invalid scalar.
 fn<usize> validPrefix(final unsigned int<8>[] bytes) = interop<C> {
@@ -74,8 +188,10 @@ fn<usize> validPrefix(final unsigned int<8>[] bytes) = interop<C> {
     return at;
 };
 
+pub fn<string> normalizeSeparators(string path) = if (windowsPaths()) path.replace("\\", "/") else path;
+
 fn<string, string> splitName(string path) {
-    string normalized := if (windowsPaths()) path.replace("\\", "/") else path;
+    string normalized := normalizeSeparators(path);
     usize? slash := normalized.lastIndexOf("/");
     string file := if (slash == null) normalized else normalized.substring(slash + 1, normalized::size);
     usize? dot := file.lastIndexOf(".");
@@ -95,7 +211,7 @@ pub fn<SourceFile?> readSource(string path) {
         std::eprintln(#"Unsupported extension for source file '{path}' (expected .co or .clib)");
         return null;
     }
-    if (!regularFile(std::encodeUtf8(path + "\0"))) {
+    if (!sourceExists(path)) {
         error(DiagnosticCode.SourceRead.code, #"Could not open source file '{path}': expected a regular file");
         return null;
     }

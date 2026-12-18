@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::console;
+using namespace std;
+
+pub fn main() {
+    int? absent = null;
+    std::print("answer");
+    println(" = ", absent, 42);
+    println<int>(7, ConsoleStream.Stderr);
+    eprintln("ready ", true);
+}

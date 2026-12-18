@@ -304,12 +304,13 @@ namespace backend::detail {
 			const LLVMValueRef table     = LLVMConstArray2(tag, tags.data(), tags.size());
 			LLVMValueRef       indices[] = { bl_builtins.number(32, 0), status };
 			const LLVMValueRef address   = LLVMBuildGEP2(ir_builder, LLVMTypeOf(table), storeInEntrySlot(table), indices, 2, "");
-			const LLVMValueRef error =
-			    nullable::pack(ir_builder, LLVMBuildLoad2(ir_builder, tag, address, ""), sl_scalars.boolean(LLVMBuildIsNotNull(ir_builder, status, "")));
+			const LLVMValueRef        failed    = sl_scalars.boolean(LLVMBuildIsNotNull(ir_builder, status, ""));
+			const LLVMValueRef        error     = nullable::pack(ir_builder, LLVMBuildLoad2(ir_builder, tag, address, ""), failed);
 			std::vector<LLVMValueRef> results;
-			if (reading)
-				results.push_back(
-				    nullable::pack(ir_builder, LLVMBuildLoad2(ir_builder, descriptor, bytes, ""), sl_scalars.boolean(LLVMBuildIsNull(ir_builder, status, ""))));
+			if (reading) {
+				const LLVMValueRef success = sl_scalars.boolean(LLVMBuildIsNull(ir_builder, status, ""));
+				results.push_back(nullable::pack(ir_builder, LLVMBuildLoad2(ir_builder, descriptor, bytes, ""), success));
+			}
 			results.push_back(error);
 			al_arrays.releaseSince({});
 			LLVMBuildRet(ir_builder, packResults(ir_builder, results));

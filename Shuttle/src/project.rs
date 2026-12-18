@@ -489,6 +489,12 @@ impl Graph {
         Ok((graph, index))
     }
 
+    // Only the root manifest can choose a compiler for the entire graph.
+    pub fn bootstrap_seed(&self, root: usize) -> Option<&Path> {
+        let package = &self.packages[&self.projects[root].manifest];
+        package.manifest.bootstrap_seed.as_deref()
+    }
+
     fn plan(&mut self, package: &Rc<Package>, unit: Unit, action: Action) -> Result<usize> {
         let publish = matches!(unit, Unit::Target(_));
         let index = self.visit(package, unit)?;

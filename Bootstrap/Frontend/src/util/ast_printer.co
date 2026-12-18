@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using util.pstream: quoteLexeme;
+using std::console;
+
+typedef<struct> Visit { pub NodeId id, pub usize depth; }
+
+// Long left-associative expressions can build deep trees without deep
+// parser recursion. Traverse those trees without using the call stack.
+pub fn printAst(SourceUnit unit) {
+    Visit[] work = [{unit.root(), 0}];
+    string spaces = "";
+    while (work::size > 0) {
+        Visit next := work.removeAt(work::size - 1);
+        Node n := unit.node(next.id);
+        usize width := next.depth * 2;
+        if (spaces::size < width) spaces += "  ";
+        string indent := spaces.substring(0, width);
+        bool text := n.kind == NodeKind.StringLiteral || n.kind == NodeKind.StringSegment;
+        string value := if (text) quoteLexeme(n.value) else n.value;
+        string label := if (value == "") "" else ": " + value;
+        std::println(#"{indent}{n.kind::name}{label} [{n.span::str}]");
+        usize i = n.childCount;
+        while (i > 0) {
+            i--;
+            work.append({unit.child(next.id, i), next.depth + 1});
+        }
+    }
+}
