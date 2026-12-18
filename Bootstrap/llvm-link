@@ -1,15 +1,35 @@
-#!/bin/sh
+#!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-# Shuttle passes the staged Cloth and runtime objects as linker arguments.
-set -eu
-config=${LLVM_CONFIG:-llvm-config}
-libs=$("$config" --libs --system-libs core analysis native bitreader linker)
-cxx=${CXX:-c++}
-# Match Backend/Kbuild. LLVM's own build triple may use another ABI spelling.
-triple=$("$cxx" -dumpmachine)
-# Keep the same stack reserve as the compiler and tests linked by Make.
-case "$triple" in
-    *-mingw*|*-windows-gnu*) set -- "$@" -Wl,--stack,16777216 ;;
-esac
-exec "$cxx" "$@" -L"$("$config" --libdir)" $libs \
-    -DCLOTH_TOOLCHAIN_TRIPLE="\"$triple\"" -x c "$(dirname "$0")/toolchain.c"
+
+"""Link Shuttle's staged compiler objects against the selected LLVM SDK."""
+
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+
+
+def llvm(*args):
+    return subprocess.check_output([os.environ.get("LLVM_CONFIG", "llvm-config"), *args], text=True).strip()
+
+
+def main():
+    cxx = os.environ.get("CXX", "g++" if os.name == "nt" else "c++")
+    # The SDK host and the configured Cloth target can differ, especially on macOS.
+    target = os.environ.get("CLOTH_BOOTSTRAP_TARGET") or subprocess.check_output([cxx, "-dumpmachine"], text=True).strip()
+    libdir = llvm("--libdir")
+    if "-msvc" in llvm("--host-target"):
+        libs = [str(Path(libdir) / "LLVM-C.lib")]
+    else:
+        flags = llvm("--libs", "--system-libs", "core", "analysis", "native", "object", "bitreader", "linker")
+        libs = ["-L" + libdir, *shlex.split(flags.replace("\\", "/") if os.name == "nt" else flags)]
+    if "mingw" in target or "windows" in target:
+        # Reserve the same stack as Make and keep the PE timestamp stable across rebuilds.
+        libs.extend(["-Wl,--stack,16777216", "-Wl,--no-insert-timestamp"])
+    source = Path(__file__).resolve().with_name("toolchain.c")
+    return subprocess.call([cxx, *sys.argv[1:], *libs, f'-DCLOTH_TOOLCHAIN_TRIPLE="{target}"', "-x", "c", source])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

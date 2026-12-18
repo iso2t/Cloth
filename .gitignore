@@ -14,3 +14,4 @@ build/
 /Documentation/audits/
 /.venv/
 /Tests/Support/__pycache__/
+/Bootstrap/__pycache__/

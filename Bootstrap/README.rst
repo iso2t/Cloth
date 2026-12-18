@@ -17,13 +17,13 @@ leaving the seed in place. On a fresh checkout, `install the first seed
 <#install-the-first-seed>`_ before building.
 
 Build `Shuttle from this checkout <../Shuttle/README.rst>`_ so it recognizes
-``bootstrap-seed``. You also need Clang and the LLVM development libraries.
-From the repository root on Unix, pass the
-`LLVM linker driver <llvm-link>`_ to Shuttle with ``--cc``. It reads
-``LLVM_CONFIG`` and ``CXX``, defaulting to ``llvm-config`` and ``c++``.
-The linker builds `toolchain.c <toolchain.c>`_ with the target reported
-by ``CXX -dumpmachine`` so the new compiler can use the toolchain's target
-even when LLVM was built for a different host.
+``bootstrap-seed``. You also need Python 3.11 or newer, Clang and the LLVM
+development libraries. Pass the `LLVM linker driver <llvm-link>`_ to Shuttle
+with ``--cc``. On Windows use ``Bootstrap/llvm-link.cmd`` and put Python and the
+MSYS2 UCRT64 tools on ``PATH``. The driver reads ``LLVM_CONFIG`` and ``CXX``.
+It builds `toolchain.c <toolchain.c>`_ for ``CLOTH_BOOTSTRAP_TARGET`` when set
+and otherwise uses ``CXX -dumpmachine``. For example, the macOS CI build uses
+``arm64-apple-macosx15.0.0``.
 Leave ``CLOTHC`` unset to use the seed. To select a different compiler
 for a single build, pass ``--compiler PATH``.
 
@@ -1071,45 +1071,76 @@ directly to exercise the LLVM bindings in isolation.
 Install the first seed
 ----------------------
 
-The seed lives in the ignored build directory. Copy a trusted
-``Bootstrap/build/self-host`` directory for your host, including its
-``lib/cloth`` directory, or create one on Linux using the commands below.
-Shuttle reports a missing seed if the directory has been cleaned.
+A seed is a host-specific ZIP containing the Cloth compiler, its runtime
+archive, standard library sources and license notices. A fresh checkout
+can use this ZIP to rebuild the compiler without the C++ implementation. The ZIP
+also contains ``seed.json`` with the source revision, target, compiler and
+LLVM versions, host and SHA-256 of each file.
 
-To start from the `C++ compiler <../Documentation/building/Building.rst>`_,
-build it and the runtime with ``make BUILD_DIR=build-linux``. The example
-below selects that compiler once. It rebuilds with the new Cloth compiler
-and installs the second binary only if the two match. Start in the
-repository root with ``CLOTHC``, ``CLOTH_RUNTIME_DIR`` and ``CLOTH_STDLIB`` unset.
+Choose a trusted archive for your operating system, processor, ABI and LLVM
+major version. Install the matching LLVM SDK and Clang, a C compiler and a
+C++ linker driver. The host must provide compatible shared libraries, including
+the LLVM library used to build the seed. Set ``LLVM_CONFIG``, ``CLOTH_CLANG``,
+``CC`` and ``CXX`` if these tools are outside the default search path.
+
+From the repository root, set ``archive`` to the ZIP path and ``checksum`` to
+its expected SHA-256 from a trusted source. The installer runs the bundled
+compiler, so verify who supplied the checksum. On Windows use ``python``
+instead of ``python3``.
 
 .. code-block:: sh
 
-   export C_INCLUDE_PATH="$(llvm-config --includedir)${C_INCLUDE_PATH:+:$C_INCLUDE_PATH}"
-   (
-       set -eu
-       seed="$PWD/Bootstrap/build/self-host"
-       test ! -e "$seed" || { echo "Seed directory already exists" >&2; exit 1; }
-       compiler="$PWD/build-linux/cloth"
-       stdlib="$PWD/Stdlib/StandardLibrary/src"
-       first=$(shuttle build --manifest-path Bootstrap --cc Bootstrap/llvm-link \
-           --compiler "$compiler" --stdlib "$stdlib")
-       stage=$(mktemp -d "$PWD/Bootstrap/build/seed.XXXXXXXX")
-       cp "$first" "$stage/Bootstrap"
-       host=$("$stage/Bootstrap" --print-target)
-       runtime="build-linux/lib/cloth/$("$compiler" --print-target)/libcloth_runtime.a"
-       mkdir -p "$stage/lib/cloth/$host"
-       cp "$runtime" "$stage/lib/cloth/$host/"
-       cp -R "$stdlib" "$stage/lib/cloth/stdlib"
-       rebuilt=$(shuttle build --manifest-path Bootstrap --cc Bootstrap/llvm-link \
-           --compiler "$stage/Bootstrap")
-       cmp "$stage/Bootstrap" "$rebuilt"
-       cp "$rebuilt" "$stage/Bootstrap"
-       mv "$stage" "$seed"
-   )
+   python3 Bootstrap/seed.py install "$archive" --sha256 "$checksum"
+
+The `installer <seed.py>`_ checks the archive and its members, then compiles,
+links and runs a program using the bundled libraries. Only a successful
+install creates ``Bootstrap/build/self-host``. The installer leaves any
+existing seed untouched. Use ``--destination DIR`` to test a separate copy.
+Shuttle uses the path declared in ``build.k`` by default.
+
+Build a seed archive
+--------------------
+
+To create the first archive from source, build
+`Shuttle <../Shuttle/README.rst>`_ from this revision and put it on ``PATH``,
+or pass ``--shuttle PATH``. Build the
+`reference compiler and runtime <../Documentation/building/Building.rst>`_
+once. On Linux, for example, run these commands from the repository root.
+
+.. code-block:: sh
+
+   make -j2 BUILD_DIR=build-linux
+   python3 Bootstrap/seed.py package --compiler build-linux/cloth
+
+For subsequent builds, omit ``--compiler`` to start with the installed seed.
+The starter supplies the runtime for its reported target. Use a starter
+with a runtime compatible with this checkout. The first build uses the
+checkout's standard library. The second build uses the first compiler
+with the bundled runtime and library. Both executables must be byte-identical
+before the tool writes a ZIP and a ``.zip.sha256`` file to
+``Bootstrap/build/seeds`` or the directory given by ``--output``.
+
+The manual `Bootstrap seeds workflow <../.github/workflows/bootstrap-seeds.yml>`_
+runs on Ubuntu x64, Ubuntu ARM64, macOS ARM64 and Windows x64. Each job
+installs the archive in a second checkout at the same revision, rebuilds
+from that seed and compares the executable. Each successful job keeps
+the ZIP and checksum as a GitHub Actions artifact for 14 days. Extract the
+outer Actions artifact to get the seed ZIP. The workflow creates no release.
 
 Rebuild the compiler with itself
 --------------------------------
 
+To check a seed against the same revision and toolchain, use the following
+command. It selects the installed compiler via ``build.k``, ignores
+``CLOTHC``, ``CLOTH_STDLIB`` and ``CLOTH_RUNTIME_DIR``, then compares the new
+executable with the original seed. A different compiler revision or linker
+may legitimately produce different bytes.
+
+.. code-block:: sh
+
+   python3 Bootstrap/seed.py verify
+
+For a longer comparison on Linux, follow the individual stages below.
 The installed seed builds stage 1. Each following stage uses the preceding
 compiler and the same library sources and runtime. On Linux, the two
 ``cmp`` commands check that all three executables are byte-identical.
