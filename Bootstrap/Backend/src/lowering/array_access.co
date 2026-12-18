@@ -187,7 +187,10 @@ pub fn<ValueRef> readIndex(FunctionLowering f, NodeId id, NodeId? field ?: null)
         }
     }
     if (field != null && type.dynamicArray()) return project(f, id, field, f.view(id, readSlot(f, id, storedCell, cell)), false);
-    if (field != null) cell = project(f, id, field, f.view(id, cell, true), true);
+    if (field != null) {
+        cell = project(f, id, field, f.view(id, cell, true), true);
+        f.checkBorrowAccess(base);
+    }
     if (!f.active()) return {0, 0};
     NodeId site := field ?: id;
     def stored := f.declaredType(site);

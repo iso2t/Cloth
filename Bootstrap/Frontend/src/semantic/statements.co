@@ -575,7 +575,6 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
     BorrowBinding[]? merged = null;
     Local[]? selected = null;
     StateFacts[]? states = null;
-    usize[] deleted = [];
     usize[] changedLengths = [];
     usize[] escaped = [];
     bool falls = false;
@@ -621,7 +620,6 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         if (possible && current.fallsThrough) {
             if (b.tracksStates) states = commonStates(states, b.locals);
             for (def j <- 0..incoming::size) {
-                if (b.locals[j].deleted && !incoming[j].deleted) deleted.append(j);
                 if (incoming[j].live && !b.locals[j].live) escaped.append(j);
                 if (b.locals[j].length != incoming[j].length) changedLengths.append(j);
             }
@@ -660,8 +658,8 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
                     if (target != null && b.accepts(target, left) && b.accepts(target, right)) result.results[j] = target;
                     else if (left.name == "null" && right.name != "null") result.results[j] = {right.payload().name + "?", right.symbol};
                     else if (right.name == "null") result.results[j] = {left.payload().name + "?", left.symbol};
-                    else if (b.accepts(right, left) && right.name != "bool") result.results[j] = right;
-                    else if (!b.accepts(left, right)) b.table.fail(DiagnosticCode.BranchTypeMismatch,
+                    else if (!b.program.isObject(right.payload()) && b.accepts(right, left) && right.name != "bool") result.results[j] = right;
+                    else if (b.program.isObject(left.payload()) || !b.accepts(left, right)) b.table.fail(DiagnosticCode.BranchTypeMismatch,
                         #"Conditional result {j + 1} has types {left.name} and {right.name}", branchTail(b, arm));
                 }
             }
@@ -686,7 +684,6 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         }
     }
     for (def slot <- escaped) b.locals[slot].live = false;
-    for (def slot <- deleted) b.locals[slot].deleted = true;
     if (!required) return empty(falls || (!otherwise && reachable));
     if (commonText != null) b.program.rememberText(b.body, id, commonText);
     // Each arm boxes into the requested Number view. In particular, a

@@ -16,14 +16,16 @@ using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, sameType;
 using std::strings;
 
-// The native AST discards grouping parentheses. Attribute an arithmetic
-// error to the operand itself, including the start of a chained cast.
+// The native AST discards grouping parentheses. Use the first and last
+// operands for the boundaries of a compound expression.
 pub fn<TokenSpan> operandSpan(SourceUnit unit, NodeId id) {
     def n := unit.node(id);
     if (n.kind == NodeKind.GroupExpression) return operandSpan(unit, unit.child(id, 0));
     TokenSpan span = n.span;
     if (n.kind == NodeKind.CastExpression || n.kind == NodeKind.BinaryExpression)
         span.start = operandSpan(unit, unit.child(id, 0)).start;
+    if (n.kind == NodeKind.UnaryExpression || n.kind == NodeKind.BinaryExpression)
+        span.end = operandSpan(unit, unit.child(id, n.childCount - 1)).end;
     return span;
 }
 

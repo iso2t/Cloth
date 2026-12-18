@@ -136,7 +136,6 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
             if (binding.type.name == "void") return empty();
         }
         if (binding.live) b.program.recordLive(b.body, id);
-        if (binding.deleted) b.table.fail(DiagnosticCode.DeletedClassAccess, "Access to a deleted class instance", n.span);
         if (hint != null && hint.array() && !hint.growable() && binding.type.array()) {
             usize? expected := hint.length();
             usize? length := b.arrayLength(id, binding.type);
@@ -386,19 +385,11 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
         return value(payload.first());
     }
     if (k == NodeKind.DeleteExpression) {
-        ResolvedType t := scalar(b, b.child(id, 0));
+        ResolvedType t := scalar(b, b.child(id, 0)).payload();
         b.unknownEffect();
-        if ((t.symbol == 0 && !genericName(b.table, b.context, t.name) && t.name != "Object") ||
-            (t.symbol != 0 && b.table.syntax(t.symbol).kind != NodeKind.ClassDeclaration
-             && b.table.syntax(t.symbol).kind != NodeKind.InterfaceDeclaration))
+        if (!b.program.isObject(t) && !genericName(b.table, b.context, t.name))
             b.table.fail(DiagnosticCode.InvalidClassLifecycle, "delete requires a class instance", n.span);
-        if (b.part(id, 0).kind == NodeKind.NameExpression) {
-            usize slot := b.local(b.part(id, 0).value);
-            if (slot != 0 && !t.nullable()) {
-                usize identity := b.locals[slot - 1].identity;
-                for (def i <- 0..b.locals::size) if (b.locals[i].identity == identity) b.locals[i].deleted = true;
-            }
-        }
+        b.program.noteObjectEffect(b.body);
         return empty();
     }
     return member(b, id, hint, expected);

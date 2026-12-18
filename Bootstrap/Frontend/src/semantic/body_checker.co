@@ -29,7 +29,7 @@ pub typedef<struct> ReturnedBorrow { pub NodeId site, pub Origin target; }
 
 pub typedef<struct> Local {
     pub string name, pub ResolvedType type, pub TokenSpan span,
-    pub bool immutable, pub bool parameter, pub bool deleted,
+    pub bool immutable, pub bool parameter,
     pub usize identity, pub usize? length, pub usize? columns, pub StateFacts states,
     pub ResolvedType receiver, pub NodeId declaration, pub DeferredWrite[]? deferred, pub bool live;
     pub usize depth, pub string alias;
@@ -104,29 +104,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         return node(test).kind == NodeKind.BooleanLiteral && (node(test).value == "true") == expected;
     }
 
-    // See BodyChecker::splitTest and logical. A short-circuit expression
-    // can reach just one outcome even when its first operand is unknown.
-    // This only selects paths. Lowering still evaluates the operands.
-    pub mt<bool?> testTruth(NodeId id) {
-        if (failed()) return null;
-        def test := unit.ungroup(id);
-        def n := node(test);
-        if (n.kind == NodeKind.BooleanLiteral) return n.value == "true";
-        if ((n.kind == NodeKind.UnaryExpression && n.value == "!") ||
-            (n.kind == NodeKind.BinaryExpression && (n.value == "&&" || n.value == "||"))) {
-            if (program.expression(body, test).target != 0 || program.projection(body, test) != 0) return null;
-            bool? left := testTruth(child(test, 0));
-            if (n.value == "!") return if (left != null) !left else null;
-            bool skip := n.value == "||";
-            if (left != null && left == skip) return skip;
-            def rhs := child(test, 1);
-            if (!program.expression(body, rhs).fallsThrough) return skip;
-            bool? right := testTruth(rhs);
-            if (left != null || (right != null && right == skip)) return right;
-            return null;
-        }
-        return program.knownCondition(body, test);
-    }
+    pub mt<bool?> testTruth(NodeId id) = program.testTruth(body, id);
     // Resolve names in the declaration's scope, then apply this body's arguments.
     pub mt<ResolvedType> resolve(NodeId id) {
         def type := program.specializeType(body, resolveType(table, context, id));
@@ -171,7 +149,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     // self without recording a source-level parameter for the backend.
     pub mt stateReceiver(ResolvedType host, usize active) {
         def s := declaration();
-        locals.append({"self", host, s.span, true, true, false, nextIdentity, null, null,
+        locals.append({"self", host, s.span, true, true, nextIdentity, null, null,
                        unknownStates(), plain(""), s.declaration, null, false, 1, ""});
         nextIdentity++;
         changeState(self, locals::size, active, true);
@@ -186,7 +164,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
                 locals[prior - 1].span, "first declared here", where, "declared again here");
             return;
         }
-        locals.append({name, type, where, immutable, parameter, false, nextIdentity, null, null, unknownStates(), plain(""), id, deferred, false, base + 1, ""});
+        locals.append({name, type, where, immutable, parameter, nextIdentity, null, null, unknownStates(), plain(""), id, deferred, false, base + 1, ""});
         program.recordLocal(body, id, id, type);
         nextIdentity++;
     }
@@ -666,7 +644,6 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         Local binding := locals[slot - 1];
         Node n := node(source);
         if (binding.type.growable()) locals[slot - 1].length = length;
-        locals[slot - 1].deleted = false;
         if (tracksStates) locals[slot - 1].states = unknownStates();
         bool live := n.kind == NodeKind.NewExpression && program.liveObject(body, source);
         locals[slot - 1].live = live;
@@ -729,24 +706,18 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
                    node(site).span, "", current.span);
     }
 
-    pub mt<bool> accessible(usize id) {
-        Symbol s := table.get(id);
-        if (s.visible) return true;
-        usize ancestor = declaration().owner;
-        while (ancestor != 0) {
-            if (s.owner == ancestor) return true;
-            ancestor = table.get(ancestor).owner;
-        }
-        return s.file == declaration().file && (table.get(s.owner).kind == SymbolKind.File
-            || table.get(s.owner).kind == SymbolKind.Namespace);
-    }
+    pub mt<bool> accessible(usize id) = table.accessible(context, id);
 
     pub mt<bool> access(usize id, NodeId use) {
         if (accessible(id)) return true;
         Symbol s := table.get(id);
         if (table.get(s.owner).kind == SymbolKind.File || table.get(s.owner).kind == SymbolKind.Namespace) {
             table.fail(DiagnosticCode.ImportPrivateName, #"'{s.name}' is private", unit.nameSpan(use), "", s.span);
-        } else table.fail(DiagnosticCode.PrivateClassMember, #"'{s.name}' is private", unit.nameSpan(use), "", s.span);
+        } else {
+            def site := node(use);
+            bool call := site.kind == NodeKind.MemberCallExpression || site.kind == NodeKind.SafeMemberCallExpression;
+            table.fail(DiagnosticCode.PrivateClassMember, #"'{s.name}' is private", if (call) site.span else unit.nameSpan(use), "", s.span);
+        }
         return false;
     }
 
@@ -765,8 +736,8 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     // Call sites substitute the receiver's actual signedness and width.
     pub mt<ResolvedType> concrete(ResolvedType t) {
         if (t.symbol == 0 || table.syntax(t.symbol).kind != NodeKind.IntrinsicDeclaration) return t;
-        string family := table.get(t.symbol).name;
+        string family := table.familyName(t.symbol);
         string name := if (family == "Integer") "int" else family.toLowerCase();
-        return plain(name + t.name.removePrefix(family));
+        return plain(name + t.name.removePrefix(table.get(t.symbol).name));
     }
 }

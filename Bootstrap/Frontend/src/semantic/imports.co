@@ -54,13 +54,16 @@ fn<string?> sourceOwner(final SourceModule[] mappings, string name) {
     return null;
 }
 
-fn<usize> load(SymbolTable table, string requested, string root, bool standard, string? owner ?: null) {
+fn<usize> load(SymbolTable table, string requested, string root, string libraryPath, string? owner ?: null) {
     string path := resolvedPath(requested);
     for (def i <- 0..table.fileCount()) {
         SourceScope file := table.file(i);
         if (file.sourceOwner != owner) continue;
         string prior := file.unit.end().span.source.path;
-        if (prior == path || (i == 0 && resolvedPath(prior) == path)) return file.globals;
+        if (prior == path || (i == 0 && resolvedPath(prior) == path)) {
+            if (libraryPath != "") table.markLibrary(i, libraryPath);
+            return file.globals;
+        }
     }
     SourceFile? source = readSource(path);
     if (source == null) {
@@ -83,7 +86,8 @@ fn<usize> load(SymbolTable table, string requested, string root, bool standard, 
         table.failed = true;
         return 0;
     }
-    usize result := table.collect(unit, root, standard);
+    usize result := table.collect(unit, root);
+    if (libraryPath != "") table.markLibrary(table.get(result).file, libraryPath);
     if (owner != null) table.setSourceOwner(table.get(result).file, owner);
     return result;
 }
@@ -137,16 +141,21 @@ fn<usize> locate(SymbolTable table, SourceScope file, NodeId id, TokenSpan span,
                 return 0;
             }
             string name := mapping.substring(0, split);
-            usize root := load(table, path, directoryOf(path), false, sourceOwner(mappings, name));
+            usize root := load(table, path, directoryOf(path), "", sourceOwner(mappings, name));
             if (!table.failed) table.nameModule(table.get(root).file, name);
             return root;
         }
     }
-    string[] parts := module.replace(".", "/").split("/");
+    string relative := module.replace(".", "/");
+    string[] parts := relative.split("/");
+    // A bare entry filename and ./file.co have the same source root.
+    // If it is also the library root, search it once as a library.
+    string root := if (file.directory == "") "." else file.directory;
+    bool libraryOnly := standard || (library != "" && (root == library || directory(resolvedPath(root)) == library));
     string[] roots := [file.directory, library];
     for (def index <- 0..roots::size) {
-        if ((index == 0 && standard) || (index == 1 && library == "")) continue;
-        if (module == "std" && (index == 1 || file.standard)) continue;
+        if (index == 0 && libraryOnly) continue;
+        if (index == 1 && (library == "" || module == "std")) continue;
         string parent = roots[index];
         bool missing = false;
         string ambiguous := "Multiple filesystem entries have the same normalized module name";
@@ -177,10 +186,10 @@ fn<usize> locate(SymbolTable table, SourceScope file, NodeId id, TokenSpan span,
             table.fail(DiagnosticCode.AmbiguousImportSource, #"Module '{module}' matches both '{path}' and '{registered}'", span);
             return 0;
         }
-        bool shared := index == 1 || file.standard;
-        return load(table, path, roots[index], shared, if (shared) null else file.sourceOwner);
+        if (index == 1) return load(table, path, library, relative + (if (object != "") ".co" else ".clib"));
+        return load(table, path, file.directory, "", file.sourceOwner);
     }
-    if (registered != "") return load(table, registered, file.directory, false, file.sourceOwner);
+    if (registered != "") return load(table, registered, file.directory, "", file.sourceOwner);
     string message := if (module == "std") "Import a standard library component such as 'using std::math;'"
                       else #"Cannot find source for '{n.value}'";
     table.fail(DiagnosticCode.ImportedSourceNotFound, message, span);
@@ -302,13 +311,22 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
     if (sourceOwner(mappings, "") != null) table.setSourceOwner(0, "");
     usize prelude = 0;
     if (library != "") {
+        if (resolvedPath(table.file(0).unit.end().span.source.path) == library + "std/console.co")
+            table.markLibrary(0, "std/console.co");
         string[] defaults := ["std/numeric.co", "std/primitive.co", "std/range.co", "std/prelude.co"];
         for (def source <- defaults) {
             if (!sourceExists(library + source)) continue;
-            usize loaded := load(table, library + source, library, true);
+            usize loaded := load(table, library + source, library, source);
             if (table.failed) return;
             // Bind before imports can add names to this scope. The loaded
             // file can also be the entry source being checked directly.
+            if (source == "std/numeric.co") {
+                usize space := table.member(loaded, "std", SymbolKind.Namespace);
+                usize number := table.member(space, "Number", SymbolKind.Type, true);
+                if (number != 0 && table.syntax(number).kind == NodeKind.InterfaceDeclaration
+                    && table.unit(number).first(table.get(number).declaration, NodeKind.TypeParameter) == null)
+                    table.numberInterface = number;
+            }
             if (source == "std/range.co") {
                 usize space := table.member(loaded, "std", SymbolKind.Namespace);
                 usize range := table.member(space, "Range", SymbolKind.Type, true);
@@ -328,7 +346,7 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
             usize split := mapping.indexOf("=") ?: 0;
             string path := mapping.substring(split + 1, mapping::size);
             string name := mapping.substring(0, split);
-            usize root := load(table, path, directoryOf(path), false, sourceOwner(mappings, name));
+            usize root := load(table, path, directoryOf(path), "", sourceOwner(mappings, name));
             if (table.failed) return;
             table.nameModule(table.get(root).file, name);
         }

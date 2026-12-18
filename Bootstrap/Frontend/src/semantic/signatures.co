@@ -7,6 +7,8 @@ using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using semantic.calls: argumentsOf, specializeMember;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, Parameter, sameSignature;
 using semantic.inheritance: checkParents;
+using semantic.intrinsic_bindings: checkIntrinsicSignature, primitiveParent, registerIntrinsics;
+using semantic.public_surface: checkPublicSurface;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
 using semantic.types: ResolvedType, numericWidthBound, plain, resolveType, sameType, typeNamed, valueType;
 using std::strings;
@@ -99,7 +101,7 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
     Symbol s := table.get(id);
     SourceUnit u := table.unit(id);
     Node declaration := u.node(s.declaration);
-    DeclarationInfo info = {plain(""), [], [], [], [], null};
+    DeclarationInfo info = {plain(""), [], [], [], [], null, ""};
     if (s.kind == SymbolKind.File || s.kind == SymbolKind.Namespace) return info;
     if (s.kind == SymbolKind.Type) info.value = {s.name, id};
     if (s.kind == SymbolKind.EnumCase) info.value = {table.get(s.owner).name, s.owner};
@@ -153,7 +155,8 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
                 table.fail(DiagnosticCode.VoidType, "A value needs a non-void type", n.span);
         } else if (n.kind == NodeKind.ParentType || n.kind == NodeKind.StateOwner) {
             NodeId? part := u.first(child, NodeKind.TypeReference);
-            ResolvedType parent := resolveType(table, id, if (part == null) child else part);
+            ResolvedType parent := if (declaration.kind == NodeKind.IntrinsicDeclaration) primitiveParent(table, id, child)
+                else resolveType(table, id, if (part == null) child else part);
             if (s.kind == SymbolKind.State) {
                 if (parent.symbol == 0 || parent.nullable() || parent.array())
                     table.fail(DiagnosticCode.InvalidStateAttachment, "Expected a named parent type", s.span);
@@ -223,28 +226,6 @@ fn overloads(CheckedProgram program, usize id) {
         DiagnosticCode code := if (s.kind == SymbolKind.Function) DiagnosticCode.DuplicateFunction else DiagnosticCode.DuplicateMethod;
         table.fail(code, #"Duplicate signature for '{s.name}'", s.span, "", other.span);
         return;
-    }
-}
-
-fn checkStorage(CheckedProgram program, usize id, usize[] path, usize field ?: 0) {
-    SymbolTable table := program.table;
-    for (def previous <- path) {
-        if (previous == id) {
-            Symbol s := table.get(id);
-            table.fail(DiagnosticCode.RecursiveStruct, #"Recursive storage in struct '{s.name}'", table.get(field).span, "", s.span);
-            return;
-        }
-    }
-    usize[] next = path;
-    next.append(id);
-    usize index = table.head(id);
-    while (index != 0 && !table.failed) {
-        usize member := table.entry(index).target;
-        index = table.entry(index).next;
-        if (table.get(member).kind != SymbolKind.Field) continue;
-        ResolvedType t := program.signature(member).value;
-        if (t.symbol != 0 && !t.name.contains("*") && !t.name.contains("[]") && table.syntax(t.symbol).kind == NodeKind.StructDeclaration)
-            checkStorage(program, t.symbol, next, member);
     }
 }
 
@@ -318,7 +299,7 @@ pub fn checkRangeSignature(CheckedProgram program, usize scope, DeclarationInfo 
 // Check it before making the state available on numeric bindings.
 fn numberConstraint(CheckedProgram program) {
     def table := program.table;
-    usize owner := program.standardType("Number");
+    usize owner := table.numberInterface;
     if (owner == 0) return;
     usize target := table.member(table.get(owner).owner, "Constrained", SymbolKind.State);
     if (target == 0 || table.get(target).file != table.get(owner).file) return;
@@ -335,66 +316,19 @@ fn numberConstraint(CheckedProgram program) {
     program.numberState = target;
 }
 
-typedef<struct> PathBinding { pub usize id, pub string key, pub TokenSpan span; }
-
-// See Analyzer::registerIntrinsics and checkIntrinsicSignature in program_boundaries.cpp.
-// Register even unused declarations. Duplicate bindings take precedence over signature errors.
-fn checkPathBindings(CheckedProgram program) {
-    def table := program.table;
-    PathBinding[] bindings = [];
-    for (def i <- 0..table.size()) {
-        usize id := i + 1;
-        def symbol := table.get(id);
-        if (!callable(symbol.kind)) continue;
-        def u := table.unit(id);
-        NodeId? body := u.first(symbol.declaration, NodeKind.IntrinsicBody);
-        if (body == null) continue;
-        def binding := u.node(body);
-        if (!binding.value.startsWith("\"io.path.")) continue;
-        string key := binding.value.removePrefix("\"").removeSuffix("\"");
-        def span := u.token(binding.pastToken - 1).span;
-        def file := table.file(symbol.file);
-        def owner := table.get(symbol.owner);
-        def info := program.signature(id);
-        bool optional = false;
-        for (def parameter <- info.parameters) if (parameter.optional) optional = true;
-        string problem = "";
-        if (!file.standard) problem = "requires a declaration imported from the selected standard library";
-        else if (key != "io.path.read_directory" && key != "io.path.directory_status") problem = "unknown operation";
-        else if (symbol.kind != SymbolKind.Function || owner.kind != SymbolKind.Namespace || owner.name != "std"
-                 || owner.owner != file.globals || span.source.path != file.directory + "std/paths.co")
-            problem = "requires the registered declaration in std/paths.co within namespace std";
-        else if (info.generics::size != 0 || optional)
-            problem = "requires a concrete function or ordinary method on a final class with required parameters";
-        if (problem != "") {
-            table.fail(DiagnosticCode.InvalidIntrinsicBinding, #"Invalid compiler binding '{key}': {problem}", span, "binding declared here");
-            return;
-        }
-        for (def prior <- bindings) {
-            if (prior.key != key) continue;
-            table.fail(DiagnosticCode.InvalidIntrinsicBinding, #"Compiler binding '{key}' is already declared",
-                       span, "duplicate binding", prior.span, "first declared here");
-            return;
-        }
-        bindings.append({id, key, span});
-    }
-    for (def binding <- bindings) {
-        def info := program.signature(binding.id);
-        string result := if (binding.key == "io.path.read_directory") "string[]?" else "int";
-        if (info.parameters::size == 1 && info.parameters[0].boundType().name == "string"
-            && info.results::size == 1 && info.results[0].name == result) continue;
-        table.fail(DiagnosticCode.InvalidIntrinsicBinding,
-                   #"Invalid compiler binding '{binding.key}': expected parameters (string) and results ({result})",
-                   binding.span, "binding declared here");
-        return;
-    }
-}
-
 pub fn resolveSignatures(CheckedProgram program) {
     SymbolTable table := program.table;
+    def bindings := registerIntrinsics(table);
+    usize next = 0;
     usize id = 1;
     while (id <= table.size() && !table.failed) {
-        program.add(signature(table, id));
+        DeclarationInfo info = signature(table, id);
+        if (!table.failed && next < bindings::size && bindings[next].id == id) {
+            checkIntrinsicSignature(table, bindings[next], info);
+            info.intrinsic = bindings[next].key;
+            next++;
+        }
+        program.add(info);
         id++;
     }
     id = 1;
@@ -403,15 +337,14 @@ pub fn resolveSignatures(CheckedProgram program) {
         id++;
     }
     if (!table.failed) checkRangeLayout(program);
-    if (!table.failed) checkPathBindings(program);
     id = 1;
     while (id <= table.size() && !table.failed) {
         Symbol s := table.get(id);
         checkRangeSignature(program, id, program.signature(id), s.span);
         if (table.failed) return;
         if (callable(s.kind) && s.kind != SymbolKind.StateMethodContract) overloads(program, id);
-        if (s.kind == SymbolKind.Type && program.signature(id).parents::size > 0) checkParents(program, id);
-        if (s.kind == SymbolKind.Type && table.syntax(id).kind == NodeKind.StructDeclaration) checkStorage(program, id, []);
+        if (s.kind == SymbolKind.Type && (program.signature(id).parents::size > 0
+            || table.syntax(id).kind == NodeKind.ClassDeclaration)) checkParents(program, id);
         id++;
     }
     if (!table.failed) numberConstraint(program);
@@ -422,4 +355,5 @@ pub fn resolveSignatures(CheckedProgram program) {
             program.stateContracts(id);
         id++;
     }
+    if (!table.failed) checkPublicSurface(program);
 }

@@ -124,8 +124,10 @@ pub fn<ExpressionInfo> integer(Body b, NodeId id, ResolvedType? hint, bool negat
 
 pub fn<bool> numeric(Body b, ResolvedType t) {
     if (t.numeric()) return true;
-    if (t.symbol != 0 && b.table.syntax(t.symbol).kind == NodeKind.IntrinsicDeclaration)
-        return t.name == "Integer" || t.name == "Float";
+    if (t.symbol != 0 && b.table.syntax(t.symbol).kind == NodeKind.IntrinsicDeclaration) {
+        string family := b.table.familyName(t.symbol);
+        return (family == "Integer" || family == "Float") && t.name == b.table.get(t.symbol).name;
+    }
     if (t.symbol != 0 || t.array()) return false;
     string bound := b.program.parameterBound(b.context, t.name).removeSuffix("?");
     return bound == "Number" || numericWidthBound(bound);
@@ -329,9 +331,7 @@ fn<ExpressionInfo> rangeLiteral(Body b, NodeId id, ResolvedType? endpoint, Diagn
         if (loop) {
             // The loop diagnostic covers the written range, independent
             // of which endpoint supplied the type hint.
-            TokenSpan span = operandSpan(b.unit, id);
-            span.end = operandSpan(b.unit, b.child(id, 1)).end;
-            b.table.fail(code, "A range loop requires endpoints of one numeric type", span);
+            b.table.fail(code, "A range loop requires endpoints of one numeric type", operandSpan(b.unit, id));
         } else b.table.fail(code, "Range endpoints require one exact numeric type", b.node(if (badFirst) first else second).span);
         return empty();
     }

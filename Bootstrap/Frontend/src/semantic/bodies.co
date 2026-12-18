@@ -7,10 +7,11 @@ using semantic.c_interop: checkCBinding;
 using ast.source_unit: Node, NodeId, NodeKind;
 using semantic.body_checker: Body;
 using semantic.calls: call;
-using semantic.constants: evaluateConstant, converted;
+using semantic.constants: evaluateConstant, converted, operandSpan;
 using semantic.constant_values: ConstantValue;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, Parameter;
 using semantic.expressions: scalar;
+using semantic.public_surface: checkOperatorResult;
 using semantic.reference_equality: referenceEquality;
 using semantic.state_tables: StateSelection, initialArgument, initialKeyword;
 using semantic.states: checkPayload;
@@ -97,6 +98,7 @@ fn checkPrimary(Body b, Symbol s) {
 
 fn checkCallable(Body b) {
     Symbol s := b.declaration();
+    if (s.kind == SymbolKind.Destructor) b.program.noteObjectEffect(b.body);
     if (s.kind == SymbolKind.State || s.kind == SymbolKind.StateAttachment) {
         StateSelection? selection := b.program.selection(b.program.receiver(b.body), b.context);
         if (selection != null)
@@ -147,7 +149,10 @@ fn checkCallable(Body b) {
                 if (inferred.name == "null" || inferred.name == "never")
                     b.table.fail(DiagnosticCode.InvalidOperatorDeclaration, "An operator needs an inferable result type",
                                  b.part(child, 0).span, "", s.span);
-                else b.program.inferResult(b.body, inferred);
+                else {
+                    b.program.inferResult(b.body, inferred);
+                    if (b.body == b.context) checkOperatorResult(b.table, b.context, inferred);
+                }
             } else checkReturn(b, b.child(child, 0));
         }
         else if (n.kind == NodeKind.Block) {
@@ -169,21 +174,35 @@ fn payloadError(Body b, usize field, NodeId site, string why, DiagnosticCode cod
     def item := b.declaration();
     def column := b.table.get(field);
     def owner := b.table.get(column.owner);
-    string subject := if (item.kind == SymbolKind.EnumCase) #"Case '{item.name}'" else "Default";
+    bool supplied := item.kind == SymbolKind.EnumCase;
+    string subject := if (supplied) #"Case '{item.name}'" else "Default";
     NodeId? annotation := b.unit.first(column.declaration, NodeKind.TypeReference);
-    b.table.fail(code, #"{subject} for '{owner.name}.{column.name}' {why}", b.node(site).span, why,
-                 if (annotation == null) column.span else b.node(annotation).span, "payload field type declared here");
+    b.table.fail(code, #"{subject} for '{owner.name}.{column.name}' {why}", operandSpan(b.unit, site), why,
+                 if (annotation == null) column.span else b.node(annotation).span, "payload field type declared here",
+                 third = if (supplied) item.span else null, thirdLabel = "enum case declared here");
 }
 
+fn<bool> payloadName(NodeKind kind) =
+    kind == NodeKind.NameExpression || kind == NodeKind.MemberExpression || kind == NodeKind.ProviderExpression;
+
+// See enumConstant in Compiler/src/semantic/values.cpp. A unary operator
+// can apply directly to a number, a boolean or a declaration name.
 fn payloadOperand(Body b, usize field, NodeId site, bool checked) {
     if (b.failed()) return;
+    site = b.unit.ungroup(site);
     def n := b.node(site);
     def k := n.kind;
-    if (k == NodeKind.GroupExpression || k == NodeKind.CastExpression || k == NodeKind.UnaryExpression)
+    if (k == NodeKind.CastExpression)
         payloadOperand(b, field, b.child(site, 0), checked);
-    else if (k == NodeKind.ArrayLiteral || k == NodeKind.StructLiteral) {
+    else if (k == NodeKind.UnaryExpression) {
+        def operand := b.unit.ungroup(b.child(site, 0));
+        def kind := b.node(operand).kind;
+        if (payloadName(kind)) payloadOperand(b, field, operand, checked);
+        else if (kind != NodeKind.IntegerLiteral && kind != NodeKind.FloatLiteral && kind != NodeKind.BooleanLiteral)
+            payloadError(b, field, site, "requires a constant literal or explicit cast");
+    } else if (k == NodeKind.ArrayLiteral || k == NodeKind.StructLiteral) {
         for (def i <- 0..n.childCount) payloadOperand(b, field, b.child(site, i), checked);
-    } else if (k == NodeKind.NameExpression || k == NodeKind.MemberExpression || k == NodeKind.ProviderExpression) {
+    } else if (payloadName(k)) {
         if (!checked) return;
         usize target := b.program.expression(b.body, site).target;
         if (target == 0 || (b.table.get(target).kind != SymbolKind.Constant && b.table.get(target).kind != SymbolKind.EnumCase))
@@ -207,7 +226,7 @@ fn checkPayloadValue(Body b, usize field, NodeId site) {
     def expected := b.program.signature(field).value;
     def actual := scalar(b, site, expected);
     if (!b.accepts(expected, actual))
-        payloadError(b, field, site, #"requires {expected.name}, found {actual.name}");
+        payloadError(b, field, site, #"requires {expected.spelling()}, found {actual.spelling()}");
     payloadOperand(b, field, site, true);
 }
 
@@ -240,22 +259,31 @@ fn checkCase(Body b) {
     usize count := b.node(item.declaration).childCount;
     usize i = 0;
     while (i < count && b.part(item.declaration, i).kind == NodeKind.Modifier) i++;
+    // BodyChecker rejects surplus arguments before checking any value.
+    usize[] fields = [];
     usize entry = b.table.head(item.owner);
-    while (entry != 0 && !b.failed()) {
+    while (entry != 0) {
         usize id := b.table.entry(entry).target;
         entry = b.table.entry(entry).next;
         Symbol field := b.table.get(id);
-        if (field.kind != SymbolKind.Field || b.node(field.declaration).kind != NodeKind.HeaderField) continue;
+        if (field.kind == SymbolKind.Field && b.node(field.declaration).kind == NodeKind.HeaderField) fields.append(id);
+    }
+    if (count - i > fields::size) {
+        b.table.fail(DiagnosticCode.InvalidEnumMember, "Too many enum payload values", item.span);
+        return;
+    }
+    for (def id <- fields) {
         if (i == count) {
+            Symbol field := b.table.get(id);
             Node header := b.node(field.declaration);
             if (b.part(field.declaration, header.childCount - 1).kind != NodeKind.TypeReference) continue;
             b.table.fail(DiagnosticCode.InvalidEnumMember, "Missing enum payload value", item.span, "", field.span);
             return;
         }
         checkPayloadValue(b, id, b.child(item.declaration, i));
+        if (b.failed()) return;
         i++;
     }
-    if (i < count) b.table.fail(DiagnosticCode.InvalidEnumMember, "Too many enum payload values", item.span);
 }
 
 // A borrowed result's source is part of the public signature. Resolve it

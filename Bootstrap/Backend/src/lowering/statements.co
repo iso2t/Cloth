@@ -4,7 +4,7 @@
 
 using Frontend: ConstantValue, CallTarget, IndexedAccess, LocalReference, NodeId, NodeKind, ResolvedType;
 using lowering.aggregate_storage: allocateLocal, readSlot, writeSlot;
-using lowering.array_place: destination, refresh;
+using lowering.array_place: Destination, destination, refresh;
 using lowering.array_iteration: arrayLoop;
 using lowering.array_shape: SlotAddress, updateGrowableWitness;
 using lowering.array_storage: assignArray, snapshot;
@@ -66,6 +66,15 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
             store(f, target, type, place, value);
         }
     }
+}
+
+// As in readValue, validate the borrow before reloading the address
+// of a projected field. Reloading can itself read its owner's buffer.
+fn<ValueRef> readAddress(FunctionLowering f, NodeId target, Destination dest, bool projected) {
+    // A direct growable element was checked by the buffer load itself.
+    if (!projected && f.unit.node(target).kind == NodeKind.IndexExpression) return dest.place.operand;
+    f.checkBorrowAccess(target);
+    return if (projected) refresh(f, dest).operand else dest.place.operand;
 }
 
 fn assign(FunctionLowering f, NodeId id) {
@@ -153,9 +162,6 @@ fn assign(FunctionLowering f, NodeId id) {
     if (!update && n.value == "=" && (kind == NodeKind.UnaryExpression || f.returnsReference(target))) f.checkReceiverAccess(target);
     bool projected := kind == NodeKind.MemberExpression ||
                       (kind == NodeKind.IndexExpression && !f.typeOf(f.unit.child(target, 0)).dynamicArray() && dest.row == null);
-    if ((update || n.value != "=") && projected && dest.path::size != 0)
-        slot = refresh(f, dest).operand;
-    if (!f.active()) return;
     if (custom != null) {
         bool borrow := f.owner.program.isStruct(type) && !f.owner.program.table.rightReceiver(custom.target);
         ValueRef receiver = {0, 0};
@@ -163,7 +169,8 @@ fn assign(FunctionLowering f, NodeId id) {
         else {
             // A binary fallback on a field or element operates on the old
             // value. The right operand can replace the containing storage.
-            f.checkBorrowAccess(target);
+            slot = readAddress(f, target, dest, projected);
+            if (!f.active()) return;
             def old := f.view(target, readSlot(f, target, stored, slot));
             receiver = if (borrow) pack(f, allocateLocal(f, target, type, old)) else old;
         }
@@ -172,7 +179,8 @@ fn assign(FunctionLowering f, NodeId id) {
         value = f.convertValue(target, value, f.owner.program.signature(custom.body).results[0], type);
     } else if (update) {
         def op := if (n.value == "++") "+" else "-";
-        f.checkBorrowAccess(target);
+        slot = readAddress(f, target, dest, projected);
+        if (!f.active()) return;
         def old := f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
         value = operation(f, id, op, type, if (payload) f.module.extract(old, 1) else old, unitValue(f, id, type), type);
     } else {
@@ -182,7 +190,8 @@ fn assign(FunctionLowering f, NodeId id) {
             else {
                 // Resolving a class field just validated its handle. The
                 // store checks it again after the right operand runs.
-                f.checkBorrowAccess(target);
+                slot = readAddress(f, target, dest, projected);
+                if (!f.active()) return;
                 value = f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
             }
             if (payload) value = f.module.extract(value, 1);

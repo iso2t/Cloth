@@ -63,8 +63,7 @@ pub fn<usize> formatRenderer(CheckedProgram program, usize target) {
     def table := program.table;
     def symbol := table.get(target);
     def file := table.file(symbol.file);
-    if (!file.standard || !symbol.visible || symbol.kind != SymbolKind.Function
-        || symbol.span.source.path != file.directory + "std/format.co") return 0;
+    if (!symbol.visible || symbol.kind != SymbolKind.Function || !table.libraryFile(symbol.file, "std/format.co")) return 0;
     def owner := table.get(symbol.owner);
     if (owner.kind != SymbolKind.Namespace || owner.name != "std" || owner.owner != file.globals) return 0;
     def info := program.signature(target);

@@ -42,6 +42,18 @@ def main():
         assert expected[0] == 1 and expected[2].startswith(b"[C3136]"), expected
         assert run(binary, *flags) == expected
 
+        # With a shared source and library root, Other is a library module
+        # but cannot supply an intrinsic reserved for std/strings.co.
+        (work / "Other.co").write_text(
+            'namespace std { pub fn<string?> decode(unsigned int<8>[] data) = intrinsic "text.utf8.decode"; }'
+        )
+        (work / "main.co").write_text("using Other::std: decode;")
+        for source in ("main.co", "./main.co"):
+            flags = ("--stdlib", ".", "--src", source)
+            expected = run(compiler, *flags)
+            assert expected[0] == 1 and b"registered declaration in std/strings.co" in expected[2], expected
+            assert run(binary, *flags) == expected
+
         for flags in (("--help",), ("--version",), ("--help", "--unknown"), ("--print-target", "-o", "x"),
                       ("--target-bits",), ("--emit-object", "x"), ("--src", "app.co", "-o", "x"),
                       ("--extern", "X=a", "--extern", "X=b"), ("--module-name", "foo", "--kind", "executable"),

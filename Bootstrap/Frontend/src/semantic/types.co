@@ -7,6 +7,7 @@ using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using parser.subs.type_parser: primitive;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
 using std::strings;
+using token.token: TokenSpan;
 using token.numeric_literals: integerLiteralValue, integerWords;
 using util.unicode_identifier: sameName;
 
@@ -239,7 +240,7 @@ pub fn<usize> lookupScope(SymbolTable table, usize context, final string[] path)
     return scope;
 }
 
-pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKind kind) {
+pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKind kind, TokenSpan? use ?: null) {
     if (kind == SymbolKind.Type && name == "self") {
         usize type := table.enclosing(scope, SymbolKind.Type);
         if (type != 0) return type;
@@ -251,7 +252,8 @@ pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKin
         return 0;
     }
     string[] parts = name.split("::");
-    string[] path := parts[parts::size - 1].split(".");
+    string local := parts[parts::size - 1];
+    string[] path := local.split(".");
     usize owner = scope;
     bool qualified := parts::size > 1;
     if (qualified) {
@@ -267,22 +269,31 @@ pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKin
                 Symbol s := table.get(id);
                 bool prefix := s.kind == SymbolKind.Type || s.kind == SymbolKind.State;
                 if (if (i + 1 < path::size) prefix else s.kind == kind) {
+                    if (use != null && !table.isScope(s.owner) && !table.accessible(scope, id)) {
+                        table.fail(if (s.kind == SymbolKind.Type) DiagnosticCode.PrivateNestedType else DiagnosticCode.PrivateClassMember,
+                                   #"'{s.name}' is private", use, "", s.span);
+                        return 0;
+                    }
                     if (s.file == table.get(scope).file || s.visible) target = id;
                 }
             }
             if (qualified || i != 0) break;
             owner = table.get(owner).owner;
         }
-        if (target == 0) return 0;
+        if (target == 0) {
+            if (i != 0 && use != null)
+                table.fail(DiagnosticCode.UnsupportedType, #"Unknown nested type '{local}'", use);
+            return 0;
+        }
         owner = target;
     }
     return owner;
 }
 
-pub fn<ResolvedType> typeNamed(SymbolTable table, usize scope, string name) {
+pub fn<ResolvedType> typeNamed(SymbolTable table, usize scope, string name, TokenSpan? use ?: null) {
     string base := baseName(name);
     if (primitive(base) || name == "" || name == "null") return plain(name);
-    usize id := typeSymbol(table, scope, base);
+    usize id := namedSymbol(table, scope, base, SymbolKind.Type, use);
     if (id == 0) return plain(name);
     string suffix := name.removePrefix("const ").removePrefix(base);
     return {table.get(id).name + suffix, id};
@@ -324,7 +335,8 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
         return plain(name.replace("int<32>", "int").replace("float<32>", "float"));
     }
     if (base != "self" && genericName(table, scope, base)) return plain(name);
-    ResolvedType result := typeNamed(table, scope, name);
+    ResolvedType result := typeNamed(table, scope, name, n.span);
+    if (table.failed) return result;
     string shortName = base;
     if (base.contains("::")) {
         string[] parts = base.split("::");
@@ -348,10 +360,16 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
     }
     // Text and boolean families have one concrete representation. Only
     // numeric self parameters need to wait for the receiver's width.
-    if (base == "self" && result.symbol != 0 && table.syntax(result.symbol).kind == NodeKind.IntrinsicDeclaration) {
-        string family := table.get(result.symbol).name;
+    if (result.symbol != 0 && table.syntax(result.symbol).kind == NodeKind.IntrinsicDeclaration) {
+        string family := table.familyName(result.symbol);
+        if (base != "self") {
+            table.fail(DiagnosticCode.UnsupportedType,
+                       "A primitive family requires a concrete " + family.toLowerCase() + " type here",
+                       n.span, "", table.get(result.symbol).span);
+            return result;
+        }
         if (family == "String" || family == "Bool" || family == "Char")
-            return plain(family.toLowerCase() + result.name.removePrefix(family));
+            return plain(family.toLowerCase() + result.name.removePrefix(table.get(result.symbol).name));
     }
     usize count = 0;
     for (def i <- 0..n.childCount) {

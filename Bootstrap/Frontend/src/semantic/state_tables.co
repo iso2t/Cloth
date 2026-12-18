@@ -9,7 +9,7 @@ using semantic.checked_program: CheckedProgram, matchingResults, sameSignature;
 using semantic.symbol_table: SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, lookup;
 using token.token: TokenSpan;
-using util.unicode_identifier: sameName;
+using util.unicode_identifier: nameBefore, sameName;
 
 // The attachment owns the tag and the default expression. Several hosts
 // can share a definition without sharing either of those identities.
@@ -154,14 +154,6 @@ pub fn<usize[]> collectContracts(CheckedProgram program, usize owner) {
     return contracts;
 }
 
-fn<bool> before(string a, string b) {
-    for (def i <- 0..a::size) {
-        if (i == b::size) return false;
-        if (a.charAt(i) != b.charAt(i)) return a.charAt(i).toInt() < b.charAt(i).toInt();
-    }
-    return a::size < b::size;
-}
-
 // Visit the most derived class first to pick the nearest default. The
 // native dispatch table stores the resulting rows in state name order.
 pub fn<StateSelection[]> classStates(CheckedProgram program, ResolvedType type) {
@@ -190,7 +182,7 @@ pub fn<StateSelection[]> classStates(CheckedProgram program, ResolvedType type) 
             def payload := specializeMember(program, host.symbol, program.signature(definition).value, host, host.symbol);
             usize initializer := table.member(definition, "init", SymbolKind.StateInitializer);
             usize position = 0;
-            while (position < states::size && before(table.get(states[position].symbol).name, member.name)) position++;
+            while (position < states::size && nameBefore(table.get(states[position].symbol).name, member.name)) position++;
             states.insert(position, {entry.target, definition, host, payload, initializer, initial});
         }
         current = program.classBase(host);

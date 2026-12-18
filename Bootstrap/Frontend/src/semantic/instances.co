@@ -61,20 +61,32 @@ pub typedef<struct> GenericInstance {
             usize level := 1 + t.argumentDepth();
             if (level > nesting) nesting = level;
         }
-        if (depth <= 64 && count < 4096 && nesting <= 256) return;
-        DiagnosticCode code = DiagnosticCode.GenericSubstitutionNesting;
-        string message = "Generic type argument nesting limit exceeded (256)";
-        if (nesting <= 256 && depth > 64) {
-            code = if (symbolic) DiagnosticCode.GenericTemplateDependencyLimit else DiagnosticCode.GenericDependencyLimit;
-            message = if (symbolic) "Generic template analysis dependency limit exceeded (64)"
-                      else "Generic instantiation dependency limit exceeded (64)";
-        } else if (nesting <= 256) {
-            code = if (symbolic) DiagnosticCode.GenericTemplateInstanceLimit else DiagnosticCode.GenericInstanceLimit;
-            message = if (symbolic) "Too many symbolic generic instances (4096)" else "Too many distinct generic instances (4096)";
-        }
-        table.fail(code, message, site, "this application exceeds the generic resource limit",
-                   table.get(symbol).span, "generic template declared here");
+        checkGenericLimit(table, symbol, site, depth, count, nesting, symbolic);
     }
+}
+
+// Callable instances and specialized struct fields share the same expansion limits.
+pub fn checkGenericLimit(SymbolTable table, usize symbol, TokenSpan site, usize depth, usize count,
+                         usize nesting, bool symbolic, usize root ?: 0) {
+    if (depth <= 64 && count < 4096 && nesting <= 256) return;
+    DiagnosticCode code = DiagnosticCode.GenericSubstitutionNesting;
+    string message = "Generic type argument nesting limit exceeded (256)";
+    if (nesting <= 256 && depth > 64) {
+        code = if (symbolic) DiagnosticCode.GenericTemplateDependencyLimit else DiagnosticCode.GenericDependencyLimit;
+        message = if (symbolic) "Generic template analysis dependency limit exceeded (64)"
+                  else "Generic instantiation dependency limit exceeded (64)";
+    } else if (nesting <= 256) {
+        code = if (symbolic) DiagnosticCode.GenericTemplateInstanceLimit else DiagnosticCode.GenericInstanceLimit;
+        message = if (symbolic) "Too many symbolic generic instances (4096)" else "Too many distinct generic instances (4096)";
+    }
+    TokenSpan? origin = null;
+    string label = "";
+    if (root != 0 && root != symbol) {
+        origin = table.get(root).span;
+        label = #"dependency 1: '{table.get(root).name}' required here";
+    }
+    table.fail(code, message, site, "this application exceeds the generic resource limit",
+               table.get(symbol).span, "generic template declared here", third = origin, thirdLabel = label);
 }
 
 // Record substitutions while checking each template once. Replaying

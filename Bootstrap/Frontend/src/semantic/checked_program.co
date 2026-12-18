@@ -5,6 +5,7 @@
 using ast.source_unit: NodeId, NodeKind;
 using Diagnostics: DiagnosticCode;
 using semantic.heap_ownership: HeapFacts, resolveHeap;
+using semantic.heap_lifetime: checkLifetime;
 using semantic.bodies: checkBodies;
 using semantic.constants: evaluateConstant;
 using semantic.constant_values: ConstantBinding, ConstantValue;
@@ -15,6 +16,7 @@ using semantic.inheritance: dispatchImplementation;
 using semantic.instances: GenericInstance, TemplateUse, applicationSpan, checkDependencies, newReceiver;
 using semantic.imports: SourceModule, loadImports, releaseImports;
 using semantic.signatures: checkRangeSignature, resolveSignatures;
+using semantic.struct_storage: checkStorage;
 using semantic.state_tables: stateDefinition, StateSelection, classStates, collectContracts, stateImplementation;
 using semantic.symbol_table: SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, genericBound, plain, sameType, typeNamed;
@@ -31,6 +33,7 @@ pub typedef<struct> DeclarationInfo {
     pub ResolvedType value, pub Parameter[] parameters, pub ResolvedType[] results,
     pub string[] generics, pub ResolvedType[] parents;
     pub usize? borrowResultSource;
+    pub string intrinsic;
 
     pub mt<bool> borrowedResult() = results::size == 1 && results[0].borrowed();
 
@@ -137,6 +140,7 @@ typedef<struct> ConditionBinding { pub usize context, pub NodeId declaration, pu
 // in discovery order, with distinct signatures and facts for the same AST.
 pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub def<HeapFacts> heap = HeapFacts::new();
+    def<usize[]> objectBodies = [];
     def<DeclarationInfo[]> declarations = [];
     def<GenericInstance[]> instances = [];
     def<TemplateUse[]> uses = [];
@@ -188,10 +192,18 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         if (!table.failed) resolveSignatures(self);
         if (!table.failed && executable) checkEntry();
         if (!table.failed) checkBodies(self);
+        if (!table.failed) checkStorage(self);
         if (!table.failed && heap.active()) resolveHeap(self, facts);
+        if (!table.failed) checkLifetime(self, objectBodies);
     }
 
     pub ~CheckedProgram { heap::delete; releaseImports(table); }
+
+    // Appending can create a cycle or a second owner without any delete.
+    pub mt noteObjectEffect(usize body) {
+        for (def item <- objectBodies) if (item == body) return;
+        objectBodies.append(body);
+    }
 
     mt checkEntry() {
         def file := table.file(0);
@@ -387,7 +399,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         ResolvedType leaf = type.payload();
         while (leaf.array()) leaf = leaf.element().payload();
         string family := leaf.primitiveFamily();
-        if (family != "") return table.member(standardType(family), "str", SymbolKind.Operator) != 0;
+        if (family != "") return table.member(table.familySymbol(family), "str", SymbolKind.Operator) != 0;
         if (leaf.symbol == 0) return !leaf.borrowed() && leaf.name != "void";
         return isObject(leaf) || table.syntax(leaf.symbol).kind == NodeKind.EnumDeclaration
             || table.member(leaf.symbol, "str", SymbolKind.Operator) != 0;
@@ -490,6 +502,30 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         return if (result != null) result.truth() else null;
     }
 
+    // See BodyChecker::splitTest and logical. Both body checking and
+    // lifetime analysis must follow the same short-circuit paths.
+    pub mt<bool?> testTruth(usize body, NodeId id) {
+        if (table.failed) return null;
+        def unit := table.unit(symbolFor(body));
+        def test := unit.ungroup(id);
+        def n := unit.node(test);
+        if (n.kind == NodeKind.BooleanLiteral) return n.value == "true";
+        if ((n.kind == NodeKind.UnaryExpression && n.value == "!") ||
+            (n.kind == NodeKind.BinaryExpression && (n.value == "&&" || n.value == "||"))) {
+            if (expression(body, test).target != 0 || projection(body, test) != 0) return null;
+            bool? left := testTruth(body, unit.child(test, 0));
+            if (n.value == "!") return if (left != null) !left else null;
+            bool skip := n.value == "||";
+            if (left != null && left == skip) return skip;
+            def rhs := unit.child(test, 1);
+            if (!expression(body, rhs).fallsThrough) return skip;
+            bool? right := testTruth(body, rhs);
+            if (left != null || (right != null && right == skip)) return right;
+            return null;
+        }
+        return knownCondition(body, test);
+    }
+
     pub mt<string?> constantText(usize context, NodeId id) {
         def unit := table.unit(symbolFor(context));
         def n := unit.node(id);
@@ -537,17 +573,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
 
     pub mt<usize> primitiveOwner(ResolvedType type) {
         string family := type.primitiveFamily();
-        return if (family == "") 0 else standardType(family);
-    }
-
-    pub mt<usize> standardType(string family) {
-        for (def i <- 0..table.fileCount()) {
-            if (!table.file(i).standard) continue;
-            usize space := table.member(table.file(i).globals, "std", SymbolKind.Namespace);
-            usize member := table.member(space, family, SymbolKind.Type);
-            if (member != 0) return member;
-        }
-        return 0;
+        return if (family == "") 0 else table.familySymbol(family);
     }
 
     pub mt<bool> generic(usize id) {
@@ -559,8 +585,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         usize index := id - 1;
         return declarations[index];
     }
-    pub mt<bool> isNumber(ResolvedType type) = type.name == "Number" && type.symbol != 0 &&
-        table.file(table.get(type.symbol).file).standard;
+    pub mt<bool> isNumber(ResolvedType type) = type.name == "Number" && type.symbol != 0 && type.symbol == table.numberInterface;
 
     // The range operators always construct std::Range, even if a user
     // declaration with the same name is visible at the call site.
@@ -663,9 +688,10 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt<bool> virtualMethod(usize target) {
         def s := table.get(target);
         if (s.kind != SymbolKind.Method) return false;
+        // A private interface helper is called directly by its own defaults.
+        if (table.syntax(s.owner).kind == NodeKind.InterfaceDeclaration) return s.visible;
         def unit := table.unit(target);
-        return table.syntax(s.owner).kind == NodeKind.InterfaceDeclaration
-            || unit.modifier(s.declaration, "virtual") || unit.modifier(s.declaration, "override");
+        return unit.modifier(s.declaration, "virtual") || unit.modifier(s.declaration, "override");
     }
 
     // A virtual call and the concrete receiver can be discovered in either

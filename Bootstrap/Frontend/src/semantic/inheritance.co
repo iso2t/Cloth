@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// See Documentation/compiler/internals/Frontend.rst
+// See Compiler/src/semantic/dispatch.cpp
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
 using semantic.calls: specializeMember;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, matchingResults, sameSignature;
-using semantic.types: ResolvedType;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
+using semantic.types: ResolvedType;
+using util.unicode_identifier: canonicalName, nameBefore, sameName;
 
 fn<DeclarationInfo> methodSignature(CheckedProgram program, ResolvedType type, usize method) {
     usize owner := program.table.get(method).owner;
@@ -20,122 +21,281 @@ fn<DeclarationInfo> methodSignature(CheckedProgram program, ResolvedType type, u
     return info;
 }
 
-fn<bool> matches(CheckedProgram program, usize candidate, usize requirement, ResolvedType? receiver) {
-    if (receiver == null) return sameSignature(program.signature(candidate), program.signature(requirement));
-    def actual := methodSignature(program, receiver, candidate);
-    def contract := methodSignature(program, receiver, requirement);
-    return sameSignature(actual, contract) && matchingResults(actual, contract);
+// Parent interfaces contribute their methods before the child. Visit a
+// shared ancestor just once, preserving the written order of siblings.
+typedef<struct> Visit {
+    pub ResolvedType type, pub bool finish;
 }
 
-fn<usize> implementation(CheckedProgram program, usize type, usize requirement,
-                         ResolvedType? receiver ?: null, usize depth ?: 0) {
+fn<usize[]> interfaces(CheckedProgram program, ResolvedType receiver) {
     SymbolTable table := program.table;
+    bool contract := table.syntax(receiver.symbol).kind == NodeKind.InterfaceDeclaration;
+    Visit[] pending = [{receiver, false}];
+    ResolvedType[] seen = [];
+    usize[] result = [];
+    while (pending::size > 0 && !table.failed) {
+        def visit := pending.removeAt(pending::size - 1);
+        usize current := visit.type.symbol;
+        if (visit.finish) {
+            result.append(current);
+            continue;
+        }
+        bool visited = false;
+        for (def old <- seen) {
+            if (old.symbol != current) continue;
+            if (old.name != visit.type.name && table.syntax(current).kind == NodeKind.InterfaceDeclaration)
+                table.fail(DiagnosticCode.ConflictingInterfaceApplication,
+                           #"Conflicting applications of {old.name} and {visit.type.name}",
+                           table.get(receiver.symbol).span, "", table.get(current).span);
+            visited = true;
+            break;
+        }
+        if (visited) continue;
+        seen.append(visit.type);
+        bool isInterface := table.syntax(current).kind == NodeKind.InterfaceDeclaration;
+        if (isInterface) pending.append({visit.type, true});
+        def parents := program.parentsOf(visit.type);
+        usize i = parents::size;
+        while (i != 0) {
+            i--;
+            usize parent := parents[i].symbol;
+            NodeKind kind := table.syntax(parent).kind;
+            if (kind != NodeKind.InterfaceDeclaration && (isInterface || kind != NodeKind.ClassDeclaration)) {
+                table.fail(DiagnosticCode.InvalidInterfaceHeader, "Invalid parent type", table.get(current).span,
+                           "", table.get(parent).span);
+                return [];
+            }
+            if (contract && parent == receiver.symbol) {
+                Symbol s := table.get(parent);
+                NodeId? clause := table.unit(current).first(table.get(current).declaration, NodeKind.ParentType);
+                if (clause != null) table.fail(DiagnosticCode.InterfaceInheritanceCycle,
+                    #"Interface inheritance cycle involving '{s.name}'", table.unit(current).node(clause).span,
+                    "parent closes this cycle", s.span, "interface declared here");
+                return [];
+            }
+            pending.append({parents[i], false});
+        }
+    }
+    return result;
+}
+
+fn<bool> hasDefault(SymbolTable table, usize id) {
+    def unit := table.unit(id);
+    def declaration := table.get(id).declaration;
+    return unit.first(declaration, NodeKind.ExpressionBody) != null || unit.first(declaration, NodeKind.Block) != null;
+}
+
+// A redeclaration shadows the inherited contract. Only a new body
+// replaces a default, so an abstract redeclaration can still be diagnosed.
+fn<usize[]> mostDerived(CheckedProgram program, final usize[] group, bool bodies) {
+    def table := program.table;
+    usize[] result = [];
+    for (def id <- group) {
+        if (bodies && !hasDefault(table, id)) continue;
+        usize owner := table.get(id).owner;
+        usize i = result::size;
+        while (i != 0) {
+            i--;
+            usize ancestor := table.get(result[i]).owner;
+            if (ancestor != owner && program.inherits(owner, ancestor)) result.removeAt(i);
+        }
+        result.append(id);
+    }
+    return result;
+}
+
+fn<usize> implementation(CheckedProgram program, ResolvedType receiver, usize type, usize requirement,
+                         bool checkResults, usize depth ?: 0) {
+    def table := program.table;
     if (depth > table.size()) return 0;
+    def contract := methodSignature(program, receiver, requirement);
     for (def candidate <- table.find(type, table.get(requirement).name)) {
-        if (table.get(candidate).kind == SymbolKind.Method && matches(program, candidate, requirement, receiver))
-            return candidate;
+        def method := table.get(candidate);
+        if (method.kind != SymbolKind.Method) continue;
+        def actual := methodSignature(program, receiver, candidate);
+        if (sameSignature(actual, contract) && (!checkResults || matchingResults(actual, contract))) return candidate;
     }
     for (def parent <- program.signature(type).parents) {
         if (table.syntax(parent.symbol).kind != NodeKind.ClassDeclaration) continue;
-        usize inherited := implementation(program, parent.symbol, requirement, receiver, depth + 1);
+        usize inherited := implementation(program, receiver, parent.symbol, requirement, checkResults, depth + 1);
         if (inherited != 0) return inherited;
     }
     return 0;
 }
 
-// A class implementation wins over an interface default. Search each
-// derived interface before its parents so redeclared defaults take effect.
-fn<usize> defaultMethod(CheckedProgram program, usize type, usize requirement, ResolvedType receiver, usize depth) {
-    def table := program.table;
-    if (depth > table.size()) return 0;
-    if (table.syntax(type).kind == NodeKind.InterfaceDeclaration) {
-        for (def candidate <- table.find(type, table.get(requirement).name)) {
-            def method := table.get(candidate);
-            if (method.kind == SymbolKind.Method && matches(program, candidate, requirement, receiver)
-                && table.unit(candidate).first(method.declaration, NodeKind.ExpressionBody) != null) return candidate;
-        }
-    }
-    for (def parent <- program.signature(type).parents) {
-        usize result := defaultMethod(program, parent.symbol, requirement, receiver, depth + 1);
-        if (result != 0) return result;
-    }
-    return 0;
-}
-
 pub fn<usize> dispatchImplementation(CheckedProgram program, ResolvedType type, usize requirement) {
-    usize target := implementation(program, type.symbol, requirement, type);
-    if (target != 0) return target;
-    return defaultMethod(program, type.symbol, requirement, type, 0);
-}
-
-fn checkContract(CheckedProgram program, usize type, usize contract, usize[] ancestors) {
-    SymbolTable table := program.table;
-    // Applied generic interfaces need their specialized signatures first.
-    if (program.signature(contract).generics::size != 0) return;
-    usize entry = table.head(contract);
-    while (entry != 0 && !table.failed) {
-        usize required := table.entry(entry).target;
-        entry = table.entry(entry).next;
-        Symbol method := table.get(required);
-        if (method.kind != SymbolKind.Method) continue;
-        usize actual := implementation(program, type, required);
-        if (actual == 0) {
-            if (table.unit(required).first(method.declaration, NodeKind.ExpressionBody) != null) {
-                for (def other <- ancestors) {
-                    if (table.syntax(other).kind != NodeKind.InterfaceDeclaration || program.inherits(contract, other)
-                        || program.inherits(other, contract)) continue;
-                    for (def previous <- table.find(other, method.name)) {
-                        if (table.get(previous).kind != SymbolKind.Method
-                            || table.unit(previous).first(table.get(previous).declaration, NodeKind.ExpressionBody) == null
-                            || !sameSignature(program.signature(previous), program.signature(required))) continue;
-                        table.fail(DiagnosticCode.ConflictingInterfaceDefaults, #"Conflicting interface defaults for '{method.name}'",
-                                   table.get(type).span, "", method.span, "first declaration");
-                    }
-                }
-                continue;
-            }
-            table.fail(DiagnosticCode.MissingInterfaceImplementation, #"Missing implementation of '{method.name}'",
-                       table.get(type).span, "", method.span);
-        } else if (!table.get(actual).visible || !matchingResults(program.signature(actual), program.signature(required))) {
-            table.fail(DiagnosticCode.IncompatibleInterfaceRequirement,
-                       "Interface implementation requires pub and matching ordered result types",
-                       table.get(actual).span, "", method.span);
+    def table := program.table;
+    usize target := implementation(program, type, type.symbol, requirement, true);
+    if (target != 0 && (table.get(target).visible ||
+        table.syntax(table.get(requirement).owner).kind != NodeKind.InterfaceDeclaration)) return target;
+    def contract := methodSignature(program, type, requirement);
+    usize[] group = [];
+    for (def owner <- interfaces(program, type)) {
+        for (def candidate <- table.find(owner, table.get(requirement).name, true)) {
+            if (table.get(candidate).kind != SymbolKind.Method) continue;
+            def actual := methodSignature(program, type, candidate);
+            if (sameSignature(actual, contract) && matchingResults(actual, contract)) group.append(candidate);
         }
     }
+    def defaults := mostDerived(program, group, true);
+    return if (defaults::size == 1) defaults[0] else 0;
 }
 
-// Visit each ancestor once per concrete type, even for diamond inheritance.
-pub fn checkParents(CheckedProgram program, usize type) {
-    SymbolTable table := program.table;
-    bool contract := table.syntax(type).kind == NodeKind.InterfaceDeclaration;
-    usize[] pending = [type];
-    usize[] seen = [];
-    while (pending::size > 0 && !table.failed) {
-        usize current := pending.removeAt(pending::size - 1);
-        bool visited = false;
-        for (def old <- seen) if (old == current) visited = true;
-        if (visited) continue;
-        seen.append(current);
-        if (!contract && table.syntax(current).kind == NodeKind.InterfaceDeclaration)
-            checkContract(program, type, current, seen);
-        for (def base <- program.signature(current).parents) {
-            usize parent := base.symbol;
-            NodeKind kind := table.syntax(parent).kind;
-            if (kind != NodeKind.InterfaceDeclaration && (table.syntax(current).kind == NodeKind.InterfaceDeclaration
-                || kind != NodeKind.ClassDeclaration)) {
-                table.fail(DiagnosticCode.InvalidInterfaceHeader, "Invalid parent type", table.get(current).span,
-                           "", table.get(parent).span);
-                return;
-            }
-            if (contract && parent == type) {
-                Symbol s := table.get(type);
-                NodeId? clause := table.unit(current).first(table.get(current).declaration, NodeKind.ParentType);
-                if (clause != null) table.fail(DiagnosticCode.InterfaceInheritanceCycle,
-                    #"Interface inheritance cycle involving '{s.name}'", table.unit(current).node(clause).span,
-                    "parent closes this cycle", s.span, "interface declared here");
-                return;
-            }
-            pending.append(parent);
+fn conflict(SymbolTable table, DiagnosticCode code, string message, usize type, usize first, usize other) {
+    table.fail(code, message, table.get(type).span, "", table.get(first).span, "first declaration",
+               third = table.get(other).span, thirdLabel = "other declaration");
+}
+
+fn checkRedeclaration(CheckedProgram program, ResolvedType type, final usize[] contracts, final usize[] defaults) {
+    def table := program.table;
+    def method := table.get(contracts[0]);
+    def contract := methodSignature(program, type, contracts[0]);
+    for (def id <- table.find(type.symbol, method.name)) {
+        def candidate := table.get(id);
+        if (candidate.kind == SymbolKind.Method && !candidate.visible &&
+            sameSignature(contract, methodSignature(program, type, id)))
+            table.fail(DiagnosticCode.IncompatibleInterfaceRequirement, "An inherited public requirement must remain accessible",
+                       candidate.span, "", method.span);
+    }
+    for (def i <- 1..contracts::size) {
+        def other := methodSignature(program, type, contracts[i]);
+        for (def j <- 0..contract.parameters::size) {
+            def a := contract.parameters[j];
+            def b := other.parameters[j];
+            if (a.optional || b.optional || !sameName(a.name, b.name))
+                conflict(table, DiagnosticCode.IncompatibleInterfaceRequirement,
+                         #"Redeclare '{method.name}' to select its argument labels and defaults",
+                         type.symbol, contracts[0], contracts[i]);
         }
+    }
+    if (method.owner == type.symbol && !hasDefault(table, contracts[0]) && defaults::size != 0)
+        table.fail(DiagnosticCode.IncompatibleInterfaceRequirement, "An inherited default needs a replacement body",
+                   method.span, "", table.get(defaults[0]).span);
+}
+
+fn checkContract(CheckedProgram program, ResolvedType type, final usize[] group) {
+    def table := program.table;
+    def first := methodSignature(program, type, group[0]);
+    for (def i <- 1..group::size) {
+        if (!matchingResults(first, methodSignature(program, type, group[i]))) {
+            conflict(table, DiagnosticCode.IncompatibleInterfaceRequirement,
+                     #"Incompatible interface requirements for '{table.get(group[0]).name}'",
+                     type.symbol, group[0], group[i]);
+            return;
+        }
+    }
+    def contracts := mostDerived(program, group, false);
+    def defaults := mostDerived(program, group, true);
+    if (table.syntax(type.symbol).kind == NodeKind.InterfaceDeclaration) {
+        checkRedeclaration(program, type, contracts, defaults);
+        return;
+    }
+    def method := table.get(contracts[0]);
+    usize actual := implementation(program, type, type.symbol, contracts[0], false);
+    if (actual != 0) {
+        def body := table.get(actual);
+        bool local := body.owner == type.symbol;
+        if (local || body.visible) {
+            bool replaces := table.unit(actual).modifier(body.declaration, "override");
+            if (!body.visible || !matchingResults(first, methodSignature(program, type, actual)))
+                table.fail(if (replaces) DiagnosticCode.InvalidInterfaceOverride else DiagnosticCode.IncompatibleInterfaceRequirement,
+                           "Interface implementation requires pub and matching ordered result types", body.span, "", method.span);
+            else if (local && defaults::size != 0 && !replaces)
+                table.fail(DiagnosticCode.InvalidInterfaceOverride, "Replacing an interface default requires override",
+                           body.span, "", table.get(defaults[0]).span);
+            return;
+        }
+    }
+    if (defaults::size > 1)
+        conflict(table, DiagnosticCode.ConflictingInterfaceDefaults, #"Conflicting interface defaults for '{method.name}'",
+                 type.symbol, defaults[0], defaults[1]);
+    else if (defaults::size == 0)
+        table.fail(DiagnosticCode.MissingInterfaceImplementation, #"Missing implementation of '{method.name}'",
+                   table.get(type.symbol).span, "", method.span);
+}
+
+typedef<struct> MethodGroup {
+    pub string name, pub DeclarationInfo signature, pub usize[] methods;
+}
+
+// An override keeps the original virtual method's contract, even through
+// intermediate overrides that rename its parameters.
+fn checkClassMethod(CheckedProgram program, ResolvedType receiver, usize id, final MethodGroup[] groups) {
+    def table := program.table;
+    def method := table.get(id);
+    def unit := table.unit(id);
+    bool replaces := unit.modifier(method.declaration, "override");
+    def actual := program.signature(id);
+    usize root = 0;
+    usize named = 0;
+    ResolvedType? parent = program.classBase(receiver);
+    usize depth = 0;
+    while (parent != null && depth < table.size()) {
+        for (def candidate <- table.find(parent.symbol, method.name)) {
+            def base := table.get(candidate);
+            if (base.kind != SymbolKind.Method) continue;
+            if (named == 0) named = candidate;
+            if (table.unit(candidate).modifier(base.declaration, "virtual")
+                && sameSignature(methodSignature(program, receiver, candidate), actual)) root = candidate;
+        }
+        parent = program.classBase(parent);
+        depth++;
+    }
+    if (root != 0) {
+        def original := table.get(root);
+        string problem = "";
+        if (!replaces) problem = #"Overriding '{method.name}' requires override";
+        else if (!method.visible) problem = #"Override of '{method.name}' requires pub";
+        else if (!matchingResults(methodSignature(program, receiver, root), actual))
+            problem = #"Override of '{method.name}' has different ordered result types";
+        else for (def p <- actual.parameters)
+            if (p.optional) problem = "Declare argument defaults on the original virtual method";
+        if (problem != "") table.fail(DiagnosticCode.InvalidVirtualMethod, problem, method.span, "", original.span);
+        return;
+    }
+    if (!method.visible && unit.modifier(method.declaration, "virtual"))
+        table.fail(DiagnosticCode.InvalidVirtualMethod, "A virtual method requires pub", method.span);
+    if (!replaces) return;
+    // A class can also override a matching interface requirement.
+    for (def group <- groups)
+        if (sameName(group.name, method.name) && sameSignature(group.signature, actual)) return;
+    table.fail(if (program.generic(id)) DiagnosticCode.InvalidVirtualMethod else DiagnosticCode.InvalidInterfaceOverride,
+               #"No matching virtual method or interface requirement for '{method.name}'",
+               method.span, "", if (named == 0) null else table.get(named).span);
+}
+
+// Merge public requirements by name and parameter types before deciding
+// whether a concrete class needs to supply its own implementation.
+pub fn checkParents(CheckedProgram program, usize type) {
+    def table := program.table;
+    def receiver := program.signature(type).value;
+    MethodGroup[] groups = [];
+    for (def owner <- interfaces(program, receiver)) {
+        usize entry = table.head(owner);
+        while (entry != 0 && !table.failed) {
+            usize id := table.entry(entry).target;
+            entry = table.entry(entry).next;
+            def method := table.get(id);
+            if (method.kind != SymbolKind.Method || !method.visible) continue;
+            def info := methodSignature(program, receiver, id);
+            string name := canonicalName(method.name);
+            usize i = 0;
+            while (i < groups::size && nameBefore(groups[i].name, name)) i++;
+            while (i < groups::size && groups[i].name == name && !sameSignature(groups[i].signature, info)) i++;
+            if (i == groups::size || groups[i].name != name) groups.insert(i, {name, info, [id]});
+            else groups[i].methods.append(id);
+        }
+    }
+    if (table.syntax(type).kind == NodeKind.ClassDeclaration) {
+        usize entry = table.head(type);
+        while (entry != 0 && !table.failed) {
+            def item := table.entry(entry);
+            if (table.get(item.target).kind == SymbolKind.Method) checkClassMethod(program, receiver, item.target, groups);
+            entry = item.next;
+        }
+    }
+    for (def group <- groups) {
+        if (table.failed) return;
+        checkContract(program, receiver, group.methods);
     }
 }

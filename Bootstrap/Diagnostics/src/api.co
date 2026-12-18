@@ -6,7 +6,9 @@ using std::strings;
 interop<C> {
     #define MU_API
     #include <cde/render.h>
+    #include <stdint.h>
     #include <stdio.h>
+    #include <stdlib.h>
 
     static int writeReport(void *output, const char *text, size_t length) {
         return fwrite(text, 1, length, output) == length ? MU_OK : MU_ERRFILE;
@@ -153,10 +155,13 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         GenericSubstitutionNesting("C3114"),
         GenericTemplateDependencyLimit("C3115"),
         GenericTemplateInstanceLimit("C3116"),
+        PrivateGenericSignature("C3117"),
         InvalidInterfaceHeader("C3118"),
         InterfaceInheritanceCycle("C3119"),
+        ConflictingInterfaceApplication("C3120"),
         IncompatibleInterfaceRequirement("C3121"),
         MissingInterfaceImplementation("C3122"),
+        InvalidInterfaceOverride("C3123"),
         ConflictingInterfaceDefaults("C3124"),
         InvalidGuardedReceiver("C3125"),
         InvalidStateDeclaration("C3126"),
@@ -165,11 +170,13 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         InvalidStatePayload("C3129"),
         InvalidStateDispatch("C3130"),
         InvalidStateAttachment("C3131"),
+        PrivateNestedType("C3132"),
         InvalidVirtualMethod("C3133"),
         InvalidGenericBound("C3134"),
         UnsatisfiedGenericBound("C3135"),
         InvalidIntrinsicBinding("C3136"),
         GenericInferenceFailed("C3137"),
+        InvalidCollectionOwnership("C3138"),
         InvalidRangeValue("C3139"),
         DuplicateDeclaration("C3140"),
         UnknownBindingOption("C3141"),
@@ -199,70 +206,124 @@ pub typedef<enum> DiagnosticCode(pub string code) {
 pub fn error(string code, string message) = std::eprintln(#"[{code}] Error: {message}");
 
 // The packaged runtime already contains the CDE renderer and Musubi.
+fn<usize> allocateLabels(usize count) = interop<C> {
+    return (uintptr_t)calloc(count, sizeof(CdeLabel));
+};
+
+fn setSpan(usize storage, usize index, usize start, usize end) = interop<C> {
+    CdeLabel *label = &((CdeLabel *)storage)[index];
+    label->start = start;
+    label->end = end;
+};
+
 fn<bool> render(final unsigned int<8>[] code, final unsigned int<8>[] message,
                 final unsigned int<8>[] path, final unsigned int<8>[] text,
-                usize start, usize end, final unsigned int<8>[] help,
-                usize otherStart, usize otherEnd, final unsigned int<8>[] related,
+                usize storage, usize count, final unsigned int<8>[] help, final unsigned int<8>[] related,
                 final unsigned int<8>[] primary, final unsigned int<8>[] otherPath,
-                final unsigned int<8>[] otherText, usize thirdStart, usize thirdEnd,
-                final unsigned int<8>[] third) = interop<C> {
-    const CdeSource sources[] = {
+                final unsigned int<8>[] otherText, final unsigned int<8>[] third,
+                final unsigned int<8>[] thirdPath, final unsigned int<8>[] thirdText, bool shared) = interop<C> {
+    CdeSource sources[3] = {
         { .name = mu_lslice((const char *)path.data, path.size),
-          .text = mu_lslice((const char *)text.data, text.size) },
-        { .name = mu_lslice((const char *)otherPath.data, otherPath.size),
-          .text = mu_lslice((const char *)otherText.data, otherText.size) }
+          .text = mu_lslice((const char *)text.data, text.size) }
     };
-    const CdeLabel labels[] = {
-        { .start = start, .end = end, .text = mu_lslice((const char *)primary.data, primary.size) },
-        { .source = otherPath.size ? 1 : 0, .start = otherStart, .end = otherEnd,
-          .text = mu_lslice((const char *)related.data, related.size) },
-        { .start = thirdStart, .end = thirdEnd, .text = mu_lslice((const char *)third.data, third.size) }
-    };
+    size_t sourceCount = 1;
+    CdeLabel *labels = (CdeLabel *)storage;
+    for (size_t i = 0; i < count; ++i) {
+        labels[i].text = mu_lslice((const char *)related.data, related.size);
+    }
+    labels[0].text = mu_lslice((const char *)primary.data, primary.size);
+    if (count > 1 && otherPath.size) {
+        labels[1].source = sourceCount;
+        sources[sourceCount++] = (CdeSource){
+            .name = mu_lslice((const char *)otherPath.data, otherPath.size),
+            .text = mu_lslice((const char *)otherText.data, otherText.size)
+        };
+    }
+    if (count > 2 && third.size) {
+        labels[2].text = mu_lslice((const char *)third.data, third.size);
+        if (shared) labels[2].source = labels[1].source;
+        else if (thirdPath.size) {
+            labels[2].source = sourceCount;
+            sources[sourceCount++] = (CdeSource){
+                .name = mu_lslice((const char *)thirdPath.data, thirdPath.size),
+                .text = mu_lslice((const char *)thirdText.data, thirdText.size)
+            };
+        }
+    }
     const CdeReport report = {
         .level = MU_ERROR, .levelName = mu_literal("Error"),
         .code = mu_lslice((const char *)code.data, code.size),
         .message = mu_lslice((const char *)message.data, message.size),
         .help = mu_lslice((const char *)help.data, help.size),
-        .sources = sources, .sourceCount = otherPath.size ? 2 : 1, .labels = labels, .labelCount = third.size ? 3 : related.size ? 2 : 1
+        .sources = sources, .sourceCount = sourceCount, .labels = labels, .labelCount = count
     };
-    return cdeRenderReport(&report, true, writeReport, stderr);
+    bool written = cdeRenderReport(&report, true, writeReport, stderr);
+    free(labels);
+    return written;
 };
 
-fn<unsigned int<8>[], usize, usize, usize, usize> displaySource(final unsigned int<8>[] source, usize start, usize end,
-                                                               usize otherStart, usize otherEnd) {
+fn<unsigned int<8>[], usize[]> displaySource(final unsigned int<8>[] source, final usize[] offsets) {
     // Normalize the display copy only. Both bytes of CRLF map to one display newline.
     unsigned int<8>[] text = [];
     text.reserve(source::size);
-    usize first = start;
-    usize last = end;
-    usize otherFirst = otherStart;
-    usize otherLast = otherEnd;
+    usize[] adjusted = offsets;
     for (def i <- 0..source::size) {
         if (source[i] == 13 && i + 1 < source::size && source[i + 1] == 10) {
-            if (i < start) first--;
-            if (i < end) last--;
-            if (i < otherStart) otherFirst--;
-            if (i < otherEnd) otherLast--;
+            for (def j <- 0..offsets::size) if (i < offsets[j]) adjusted[j]--;
         } else if (source[i] == 13) text.append(10);
         else text.append(source[i]);
     }
-    return text, first, last, otherFirst, otherLast;
+    return text, adjusted;
 }
 
 pub fn report(string code, string message, string path, final unsigned int<8>[] source,
               usize start, usize end, string help ?: "",
               usize otherStart ?: 0, usize otherEnd ?: 0, string label ?: "", string primary ?: "here",
               string otherPath ?: "", final unsigned int<8>[] otherSource ?: [],
-              usize thirdStart ?: 0, usize thirdEnd ?: 0, string third ?: "") {
-    def text, first, last, otherFirst, otherLast = displaySource(source, start, end, otherStart, otherEnd);
-    unsigned int<8>[] otherText = [];
-    if (otherPath != "") {
-        // A declaration in an imported module has its own byte offsets.
-        otherText, otherFirst, otherLast, _, _ = displaySource(otherSource, otherStart, otherEnd, 0, 0);
+              usize thirdStart ?: 0, usize thirdEnd ?: 0, string third ?: "",
+              string thirdPath ?: "", final unsigned int<8>[] thirdSource ?: [], final unsigned int<8>[] relatedSpans ?: []) {
+    // Related labels in the same file can share text across any number
+    // of sites, for example a delete in every arm of a conditional.
+    usize[] offsets = [start, end];
+    if (relatedSpans::size != 0 && relatedSpans::size % 16 == 0 && otherPath == "" && third == "") {
+        // Each range is a pair of little-endian 64-bit offsets.
+        for (def i <- 0..(relatedSpans::size / 8)) {
+            unsigned int<64> value = 0;
+            for (def j <- 0..8) value = (value << 8) | (relatedSpans[8 * i + 7 - (j -> usize)] -> unsigned int<64>);
+            offsets.append(value -> usize);
+        }
+    } else if (label != "" || third != "" || otherPath != "") {
+        offsets.append(otherStart);
+        offsets.append(otherEnd);
     }
-    if (third != "") _, thirdStart, thirdEnd, _, _ = displaySource(source, thirdStart, thirdEnd, 0, 0);
-    if (!render(std::encodeUtf8(code), std::encodeUtf8(message), std::encodeUtf8(path), text, first, last,
-                std::encodeUtf8(help), otherFirst, otherLast, std::encodeUtf8(label), std::encodeUtf8(primary),
-                std::encodeUtf8(otherPath), otherText, thirdStart, thirdEnd, std::encodeUtf8(third)))
+    if (third != "") {
+        offsets.append(thirdStart);
+        offsets.append(thirdEnd);
+    }
+    def text, adjusted = displaySource(source, offsets);
+    unsigned int<8>[] otherText = [];
+    unsigned int<8>[] thirdText = [];
+    bool shared := third != "" && otherPath != "" && otherPath == thirdPath;
+    if (otherPath != "") {
+        // Normalize both declarations together when they share an imported file.
+        usize[] external = [otherStart, otherEnd];
+        if (shared) { external.append(thirdStart); external.append(thirdEnd); }
+        otherText, external = displaySource(otherSource, external);
+        for (def i <- 0..external::size) adjusted[2 + i] = external[i];
+    }
+    if (third != "" && thirdPath != "" && !shared) {
+        usize[] external = [];
+        thirdText, external = displaySource(thirdSource, [thirdStart, thirdEnd]);
+        adjusted[4] = external[0];
+        adjusted[5] = external[1];
+    }
+    usize count := adjusted::size / 2;
+    usize storage := allocateLabels(count);
+    if (storage == 0) { error(code, message); return; }
+    for (def i <- 0..count) setSpan(storage, i, adjusted[2 * i], adjusted[2 * i + 1]);
+    if (!render(std::encodeUtf8(code), std::encodeUtf8(message), std::encodeUtf8(path), text, storage, count,
+                std::encodeUtf8(help), std::encodeUtf8(label), std::encodeUtf8(primary),
+                std::encodeUtf8(otherPath), otherText, std::encodeUtf8(third),
+                std::encodeUtf8(thirdPath), thirdText, shared))
         error(code, message);
 }

@@ -9,6 +9,7 @@ using parser.subs.type_parser: primitive;
 using semantic.body_checker: Body, NumericArgument, Origin;
 using semantic.bodies: checkBorrowContract;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, ExpressionInfo, Parameter, empty, value;
+using semantic.collection_ownership: ListOperation, listOperation;
 using semantic.heap_ownership: consumeOwner, memoryOperation, acceptsHeap, heapArgument;
 using semantic.expressions: scalar;
 using semantic.format: checkFormat, formatList, formatRenderer;
@@ -221,12 +222,12 @@ pub fn<ResolvedType> specializeMember(CheckedProgram program, usize context, Res
 
 // Only standard console overloads format each variadic argument as
 // text and optionally reserve the last positional argument for a stream.
-fn<bool> consoleOverload(Body b, usize id) {
-    def s := b.table.get(id);
-    def file := b.table.file(s.file);
-    if (s.kind != SymbolKind.Function || !s.visible || !file.standard || s.span.source.path != file.directory + "std/console.co"
-        || b.table.get(s.owner).name != "std" || b.table.get(s.owner).owner != file.globals) return false;
-    def info := b.program.signature(id);
+pub fn<bool> consoleOverload(CheckedProgram program, usize id) {
+    def s := program.table.get(id);
+    def file := program.table.file(s.file);
+    if (s.kind != SymbolKind.Function || !s.visible || !program.table.libraryFile(s.file, "std/console.co")
+        || program.table.get(s.owner).name != "std" || program.table.get(s.owner).owner != file.globals) return false;
+    def info := program.signature(id);
     if (info.parameters::size > 0 && info.parameters[0].variadic && info.parameters[0].type.name != "string") return false;
     return s.name == "print" || s.name == "println" || s.name == "eprint" || s.name == "eprintln" || s.name == "input";
 }
@@ -234,7 +235,7 @@ fn<bool> consoleOverload(Body b, usize id) {
 // Match against an independent set of inferred type arguments for each
 // candidate. Negative scores distinguish argument binding from type errors.
 fn<bool> consoleParts(Body b, usize target, DeclarationInfo info) =
-    info.parameters::size > 0 && info.parameters[0].variadic && info.parameters[0].type.name == "string" && consoleOverload(b, target);
+    info.parameters::size > 0 && info.parameters[0].variadic && info.parameters[0].type.name == "string" && consoleOverload(b.program, target);
 
 // Direct binding wins regardless of the number of conversions. Formatting
 // console parts comes last, preferring a supplied stream over printing it.
@@ -548,19 +549,6 @@ fn<bool> simpleDelegation(Body b, usize target) {
     return primary != 0 && unit.node(args).childCount == b.program.signature(primary).parameters::size;
 }
 
-// See Compiler/src/semantic/lifetime_ownership.cpp. The owning list's
-// non-destructive operations preserve existing handles. Identify the
-// library implementation by its cleanup intrinsic, never by name alone.
-fn<bool> preservesListObjects(Body b, Symbol method) {
-    if (method.kind != SymbolKind.Method || !b.table.file(method.file).standard) return false;
-    if (method.name != "append" && method.name != "get" && method.name != "removeAt" && method.name != "size") return false;
-    usize cleanup := b.table.member(method.owner, "setCleanup", SymbolKind.Method);
-    if (cleanup == 0) return false;
-    def unit := b.table.unit(cleanup);
-    NodeId? key := unit.first(b.table.get(cleanup).declaration, NodeKind.IntrinsicBody);
-    return key != null && unit.node(key).value == "\"collections.ownership.set_cleanup\"";
-}
-
 // Match a constructor by the parameter types promised by the bound.
 // Its implementation may rename parameters or supply different defaults.
 fn<usize> constructorFor(Body b, usize contract, ResolvedType receiver, ResolvedType[] arguments ?: []) {
@@ -666,7 +654,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
             if (!primitiveMethod(b, target, receiver)) { canonical = false; break; }
         }
     }
-    bool console := consoleOverload(b, choices[0]);
+    bool console := consoleOverload(b.program, choices[0]);
     if (console) {
         for (def i <- offset..n.childCount) {
             if (b.part(id, i).kind != NodeKind.NamedArgument) continue;
@@ -1000,7 +988,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         if (type.borrowed()) b.argumentWrites(type, parameter.immutable, args[i].storage, args[i].pointee);
     }
     bool parts := chosen.collection != null && consoleParts(b, best, info);
-    if (consoleOverload(b, best)) {
+    if (consoleOverload(b.program, best)) {
         for (def i <- 0..args::size) {
             if (chosen.mapping[i] != 0 || info.parameters[0].type.name == "ConsoleStream") continue;
             def type := args[i].type;
@@ -1011,8 +999,10 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         }
     }
     bool fresh := constructing && receiver.symbol != 0 && preservesReceiver(b, best);
+    ListOperation operation := listOperation(b.program, best);
+    if (operation == ListOperation.Append || operation == ListOperation.Clear) b.program.noteObjectEffect(b.body);
     bool preserves := if (constructing) fresh && args::size == info.parameters::size && simpleDelegation(b, best)
-                      else preservesListObjects(b, selected);
+                      else operation != ListOperation.Ordinary && operation != ListOperation.Clear;
     b.program.recordCall(b.body, id, best, chosen.mapping, body, offset, parts, qualifier, defaults, preserves, chosen.collection);
     // A reference result still identifies the storage targeted by an
     // assignment, even if evaluating its arguments never reaches the write.
@@ -1040,13 +1030,6 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
             else memberType(b, substitute(result, info, types), receiver, selected.owner);
         results.append(valueType(t));
     }
-    bool falls = true;
-    if (b.table.file(selected.file).standard) {
-        NodeId? intrinsic := b.table.unit(best).first(selected.declaration, NodeKind.IntrinsicBody);
-        if (intrinsic != null) {
-            string binding := b.table.unit(best).node(intrinsic).value;
-            falls = binding != "\"system.exit\"" && binding != "\"system.exit_message\"";
-        }
-    }
+    bool falls := info.intrinsic != "system.exit" && info.intrinsic != "system.exit_message";
     return {results, best, false, falls && !b.stopped};
 }

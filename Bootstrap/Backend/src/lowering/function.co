@@ -224,8 +224,9 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         if (receiver.handle == 0 && cells::size == 0) return;
         NodeId root := fieldRoot(self, id);
         if (unit.node(root).kind == NodeKind.IndexExpression) {
-            NodeId base := unit.child(root, 0);
-            if (!typeOf(base).dynamicArray()) checkBorrowAccess(base);
+            // An address projected through an indexed element retains
+            // its owner's borrow even when the buffer can move.
+            checkBorrowAccess(unit.child(root, 0));
         } else if (receiverRoot(root)) module.checkBorrow(handle, permission);
         else checkCell(root);
     }

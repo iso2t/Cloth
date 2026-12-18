@@ -39,6 +39,15 @@ pub fn<bool> sameName(string a, string b) {
     return equalNormalized(std::encodeUtf8(a), std::encodeUtf8(b));
 }
 
+// The native dispatch tables order name keys lexicographically.
+pub fn<bool> nameBefore(string a, string b) {
+    for (def i <- 0..a::size) {
+        if (i == b::size) return false;
+        if (a.charAt(i) != b.charAt(i)) return a.charAt(i).toInt() < b.charAt(i).toInt();
+    }
+    return a::size < b::size;
+}
+
 fn<usize> compose(final unsigned int<8>[] name) = interop<C> {
     return (uintptr_t)utf8proc_NFC(name.data);
 };

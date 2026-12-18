@@ -8,7 +8,6 @@ using semantic.body_checker: Body;
 using semantic.checked_program: CallTarget, CheckedProgram, ExpressionInfo, Fact, LocalReference, empty, value;
 using semantic.constant_values: ConstantValue;
 using semantic.expressions: scalar;
-using semantic.heap_lifetime: checkLifetime;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, sameType;
 using token.token: TokenSpan;
@@ -68,14 +67,9 @@ pub fn<bool> acceptsHeap(CheckedProgram program, usize target) {
 }
 
 pub fn<string> memoryOperation(Body b, usize target) {
-    def symbol := b.table.get(target);
-    if (symbol.kind != SymbolKind.Function || !b.table.file(symbol.file).standard) return "";
-    def unit := b.table.unit(target);
-    NodeId? intrinsic := unit.first(symbol.declaration, NodeKind.IntrinsicBody);
-    if (intrinsic == null) return "";
-    def key := unit.node(intrinsic).value;
-    if (key == "\"memory.move\"") return "move";
-    if (key == "\"memory.free\"") return "free";
+    def key := b.program.signature(target).intrinsic;
+    if (key == "memory.move") return "move";
+    if (key == "memory.free") return "free";
     return "";
 }
 
@@ -308,5 +302,4 @@ pub fn resolveHeap(CheckedProgram program, final Fact[] facts) {
             "Call a function that consumes a heap parameter directly", source(program, fact.context).node(fact.expression).span,
             "", req.use);
     }
-    if (!program.table.failed) checkLifetime(program);
 }

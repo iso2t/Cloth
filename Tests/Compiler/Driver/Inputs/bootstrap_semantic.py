@@ -109,6 +109,119 @@ Symbols: main
     compare("typedef<class> C(pub def<int?> x) { pub C() : (42) {} } fn clear(C c) { c.x = null; } "
             "fn<int> f(C c) { c.x = 4; clear(c); return c.x + 1; }", "C3062")
 
+    # A copied handle keeps its instance. Diagnose the access and all
+    # deletion sites only if every path that reaches it deleted the object.
+    item = """\
+typedef<class> Item(pub def<int> value) {
+    pub mt<int> get() = value;
+    pub mt<int> plus(int n) = value + n;
+}
+fn<int> read(Item item, Item other, bool flag) {
+"""
+    for body in (
+        "item::delete; def copy = (item); return (copy).value;",
+        "def a, b = item, other; a, b = b, a; item::delete; return b.get();",
+        "def a, b = item; a::delete; b::delete; return 0;",
+        "Item? alias = item; item::delete; return alias?.value ?: 0;",
+        "def a = item; def b = item; if (flag) { a = other; b = other; } a::delete; return b.value;",
+        "def a = if (flag) item else item; item::delete; a.value = 1; return 0;",
+        "if (flag) return 1; else item::delete; return item.value;",
+        "do { item::delete; break; } while (true); return item.value;",
+        "int destroy = { item::delete; return 0; }; destroy; return item.value;",
+        "Item a, Item b = { return item, other; }; b::delete; return other.value;",
+        "def p = &item.value; def old = item; item = other; old::delete; return *p;",
+        "int& n = item.value; item::delete; n = 1; return 0;",
+        "item::delete; if (item == other) return 0; return 1;",
+        "return item.plus(if (true) { item::delete; item = other; 1; } else 0);",
+        "item.value = if (true) { item::delete; 1; } else 0; return 0;",
+    ):
+        compare(item + body + "\n}", "C3092")
+    branches = item + """\
+    if (flag) item::delete;
+    else if (other.value == 1) item::delete;
+    else item::delete;
+    return item.value;
+}
+"""
+    compare(branches.replace("\n", "\r\n"), "C3092")
+    for body in (
+        "item::delete; def copy = item; if (copy === item) return 1; return 0;",
+        "def alias = item; item::delete; alias = other; return alias.value;",
+        "def alias = item; if (flag) alias = other; item::delete; return alias.value;",
+        "if (flag) { item::delete; return 1; } return item.value;",
+        "if (false == 1) item::delete; return item.value;",
+        "item::delete; if (false && item.value == 1) return 1; return 0;",
+        "item::delete; int? n = 1; return n ?: item.value;",
+        "Item a, Item b = { return item, other; }; b::delete; return item.value;",
+        "def p = &item.value; p = &other.value; item::delete; return *p;",
+        "int destroy = { item::delete; return 0; }; return item.value;",
+        "item.value = if (true) { other::delete; item = other; 1; } else 0; return 0;",
+    ):
+        compare(item + body + "\n}")
+
+    compare("typedef<class> C(pub int n) { ~C { def copy = self.n; } }")
+    compare("typedef<class> C(pub int n) { ~C { def alias = self; def copy = alias.n; } }", "C3092")
+    compare("typedef<class> C { ~C { self::delete; } }", "C3092")
+    compare("typedef<class> C { pub operator +=(int n) {} } fn f(C c) { c::delete; c += 1; }", "C3092")
+    compare("typedef<class> Flag { pub operator<bool> &&() = true; } "
+            "fn<bool> f(Flag p) { p::delete; return true && p; }", "C3092")
+    compare("typedef<class> C { pub state<int> ::read(); pub state<int> On { mt<int> read() = state; } } "
+            "fn<int> f(C c) { c::delete; return c::read(); }", "C3092")
+    compare("using std::console; typedef<class> C {} fn f(C c) { c::delete; std::print(c); }",
+            "C3092", library=stdlib)
+
+    # Match the acquisition label as well as the invalid operation. A
+    # definite owner can survive a join without a single acquisition site.
+    owning = """\
+using std::collections;
+using namespace std;
+fn opaque(OwningList<Object> list) { list.removeAt(0); }
+fn test(OwningList<Object> list, OwningList<Object> other, Object item, bool flag, usize index) {
+"""
+    for body in (
+        "def alias = item;\n(list).append(item);\nalias::delete;",
+        "list.append(value = item); other.append(item);",
+        "list.append(list);",
+        "list.append(other); other.append(list);",
+        "if (flag) list.append(item); else other.append(item); item::delete;",
+        "list.clear(); list.append(item); list.get(0)::delete;",
+        "list[index]::delete;",
+        "for (def held <- list) held::delete;",
+        "list.clear(); list.append(item); other.append(list.removeAt(0)); item::delete;",
+        "def a = OwningList<Object>::new; def b = OwningList<Object>::new; "
+        "a.append(item); b.clear(); item::delete;",
+        "OwningList<Object>? target = list; target?.append(item); item::delete;",
+    ):
+        compare(owning + body + "\n}", "C3138", library=stdlib)
+    for body in (
+        "item::delete; list.append((item));",
+        "list.append(item); list.clear(); item::delete;",
+        "def inner = OwningList<Object>::new; def outer = OwningList<Object>::new; "
+        "outer.append(inner); inner.append(item); outer::delete; item::delete;",
+    ):
+        compare(owning + body + "\n}", "C3092", library=stdlib)
+    for body in (
+        "list.append(item); list.removeAt(index); item::delete;",
+        "list.append(item); if (flag) list.removeAt(0); item::delete;",
+        "list.append(item); opaque(list); item::delete;",
+        "for (def held <- list) { list.removeAt(0); held::delete; }",
+        "OwningList<Object>? target = if (flag) list else null; target?.append(item); item::delete;",
+        "Object? alias = item; list.append(item); alias = null; alias::delete;",
+    ):
+        compare(owning + body + "\n}", library=stdlib)
+    # The conditional needs an explicit common type before the lifetime
+    # pass can merge the two different, definitely owned handles.
+    choice = owning + "list.append(item); other.append(list); "
+    use = " a = if (flag) item else list; a::delete; }"
+    compare(choice + "def" + use, "C3016", library=stdlib)
+    compare(choice + "Object" + use, "C3138", library=stdlib)
+    overloads = Path(__file__).resolve().parents[2] / "Semantic/Inputs/collection/standard"
+    compare(owning + "list.append(item); list.append(0 -> usize); item::delete; }", library=overloads)
+    compare("typedef<class> OwningList { pub mt append(Object item) {} } "
+            "fn f(OwningList list, Object item) { list.append(item); item::delete; }")
+    compare("fn mutate() { int[]? items = [1]; int arg = { items = null; return 1; }; "
+            "if (items != null) items.append(arg); }", "C3062")
+
     # Match the use site and the operations on all paths reaching it.
     memory = "using std::memory; using namespace std; "
     for text in (
@@ -325,7 +438,22 @@ Symbols: main
         ("C3151", "fn<int> z(int[N] xs) = xs[0]; const int N = z([2]);"),
     ):
         compare(text, code, library=stdlib)
-    compare("typedef<enum> E(int n) { A(1 + 2); }", "C3095", exact=False)
+    # A supplied payload points back to its case. A header default has
+    # no case label, even when a constant first reads it through a case.
+    for text in (
+        "typedef<enum> E(int n) { A(1 + 2); }",
+        "typedef<enum> E(int n) { A(-(1 + 2)); }",
+        "typedef<enum> E(int n) { A(-(1 -> int)); }",
+        "typedef<enum> E(int n) { A(true, 2); }",
+        "typedef<enum> E(pub int n = 1) { pub { A, B(((false))); } }",
+        "typedef<enum> Café (\r\n    pub int clé\r\n) { pub Été(3), 測試(false); }",
+        "typedef<struct> Pair<T,U> { pub T a; pub U b; } typedef<enum> E(Pair<int,bool> n) { A(1); }",
+        "const int N = E.A.code; typedef<enum> E(pub int code) { pub A(false); }",
+        "const int N = E.A.code; typedef<enum> E(pub int code = false) { pub A; }",
+    ):
+        compare(text, "C3095")
+    compare("const int N = 5; typedef<enum> E(int n = N) { A(-N), B; }")
+    compare("typedef<enum> E(int<8> n) { A(127.99 -> float<16> -> int<8>); }", "C3005")
     compare("typedef<enum> E(int<8> n = 127.99 -> float<16> -> int<8>) { A; }", "C3005")
 
     for code, text in (
@@ -426,6 +554,115 @@ Symbols: main
         ("C3151", "const int A = B; const int B = A;"),
     ):
         compare(text, code)
+
+    # Reusing a template is legal until the same specialization occurs
+    # twice on one field path. Class handles terminate the path.
+    cell = "typedef<struct> Cell<T> { T value; }\n"
+    wrap = "typedef<struct> Wrap<T> { T data; }\n"
+    compare(cell + "typedef<struct> Pair { Cell<Cell<int>> left, Cell<Cell<int>> right; }")
+    compare(cell + "typedef<class> Node { def<Cell<Node>?> next = null; }\n"
+            "typedef<struct> Root { Cell<Node> head; }")
+    compare(cell + "typedef<struct> Loop { Cell<Loop?[]> link; }", "C3080")
+    compare("typedef<struct> Loop { Loop[] next; }", "C3080")
+    compare(wrap + "typedef<struct> Cell<T, U = Wrap<T>> { U value; }\n"
+            "typedef<struct> Item { Cell<Item> link; }", "C3080")
+    compare("typedef<struct> Expands<T> { Expands<T[]> next; }", "C3115")
+    compare(cell + "typedef<struct> Expands<T> { Expands<Cell<T>> next; }", "C3115")
+    compare("typedef<struct> Loop { Loop next; }\nfn bad() { missing(); }", "C3020")
+
+    # Each module supplies its own private Item. Compare the entire
+    # diagnostic so the closing field and the template label must agree.
+    (root / "layouts.co").write_text("pub " + cell + "pub " + wrap)
+    header = "using layouts: Cell, Wrap;\ntypedef<struct> Item { "
+    first = root / "first.co"
+    first.write_text(header + "Cell<Wrap<Item>> firstBack; }")
+    (root / "second.co").write_text(header + "Cell<Wrap<Item>> secondBack; }")
+    entry = "using layouts: *;\nusing first: *;\nusing second: *;"
+    compare(entry, "C3080")
+    compare("using layouts: *;\nusing second: *;\nusing first: *;", "C3080")
+    first.write_text(header + "Cell<Wrap<Item>?> firstBack; }")
+    compare(entry, "C3080")
+    first.write_text(header + "int value; }\ntypedef<struct> Host { Cell<Wrap<Item>> item; }")
+    compare(entry, "C3080")
+
+    # Public signatures expose their type arguments and enclosing types.
+    # Compare every label, including the pub keyword that exported a block.
+    hidden = "typedef<class> Hidden {}\npub typedef<class> Box<T> {}\n"
+    for declaration in (
+        "pub { fn ok() {} fn<Hidden> leak() = Hidden::new; }",
+        "pub { typedef<class> Api(Hidden value); }",
+        "pub typedef<class> Api { pub { mt<Hidden> read() = Hidden::new; } }",
+        "typedef<class> Other {} pub fn<Hidden> leak(Other value) = Hidden::new;",
+        "pub fn use(Box<Box<Hidden>>[] values) {}",
+        "pub fn f<T: Hidden>(T x) {}",
+        "pub fn f<T: new(Box<Hidden> value)>(T x) {}",
+        "pub typedef<class> Api<T = Hidden> {}",
+        "pub typedef<class> Child : Hidden {}",
+        "pub typedef<class> Api { pub def<Hidden?> field = null; }",
+        "pub typedef<class> Api { pub state<Hidden> ::read(); }",
+        "pub typedef<class> Api { default state<void> Idle { pub mt<Hidden> leak(Hidden item) = item; } }",
+        "pub typedef<class> Api { pub state Open; } typedef<state<Hidden>> Open for Api;",
+        "pub typedef<struct> Value { pub operator +(int n) = Hidden::new; }",
+    ):
+        compare(hidden + declaration, "C3117")
+    compare(hidden + "pub typedef<class> Api { mt<Hidden> keep(Hidden x) = x; }")
+    compare(hidden + "typedef<class> Api { pub mt<Hidden> keep(Hidden x) = x; }")
+    compare(hidden + "pub fn<Hidden> id<Hidden>(Hidden value) = value;")
+    compare(hidden + "pub fn f(Hidden x) {} pub fn f(Hidden y) {}", "C3019")
+    catalog = ("pub typedef<class> Catalog { typedef<class> Secret { pub typedef<class> Leaf {} } "
+               "mt<Secret> keep(Secret item) = item; }\n")
+    compare(catalog)
+    compare(catalog + "fn use(Catalog.Secret item) {}", "C3132")
+    compare(catalog + "fn use() { Catalog.Secret::new; }", "C3132")
+    compare(catalog + "fn<typeinfo> read() = Catalog.Secret.Leaf::type;", "C3132")
+    compare(catalog + "fn use(Catalog.Missing item) {}", "C3012")
+
+    # A virtual method keeps its original contract through intermediate overrides.
+    virtual = "typedef<class> Base { pub virtual mt<int, bool> go(int n) = n, true; }\n"
+    for method in ("pub mt<int, bool> go(int n) = n, true", "override mt<int, bool> go(int n) = n, true",
+                   "pub override mt<int, bool> go(int n ?: 7) = n, true"):
+        compare(virtual + "typedef<class> Child : Base { " + method + "; }", "C3133")
+    compare(virtual + "typedef<class> Mid : Base { pub override mt<int, bool> go(int m) = m, true; }\n"
+            "typedef<class> Child : Mid { pub override mt<int> go(int n) = n; }", "C3133")
+    compare(virtual + "typedef<class> Child : Base { pub override mt<int, bool> go(bool b) = 1, b; }", "C3123")
+    compare("typedef<class> Base { virtual mt go() {} }", "C3133")
+    compare("typedef<class> Base<T> { pub virtual mt<T> get(T x) = x; } "
+            "typedef<class> Child : Base<int> { pub override mt<int> get(int value) = value; }")
+
+    # A conflict names the first two surviving bodies in parent order.
+    left = "typedef<interface> Left { pub mt<int> pick() = default (1); }\n"
+    right = "typedef<interface> Right { pub mt<int> pick() = default { return 2; } }\n"
+    both = "typedef<class> Both : Left, Right {}\n"
+    compare(left + right + "typedef<class> Both : Right, Left {}", "C3124")
+    compare(left + right + "typedef<interface> Child : Left { pub mt<int> pick() = default (3); }\n"
+            "typedef<class> Both : Left, Right, Child {}", "C3124")
+    compare(left + right + "typedef<interface> Child : Left, Right { pub mt<int> pick() = default (3); }\n"
+            "typedef<class> Both : Left, Right, Child {}")
+    compare(left + right + "typedef<class> Both : Left, Right { pub mt<int> pick() = 3; }", "C3123")
+    compare(left + right + "typedef<class> Both : Left, Right { pub override mt<int> pick() = 3; }")
+    compare(left + "typedef<interface> Child : Left { pub mt<int> pick(); }", "C3121")
+    compare(left + "typedef<interface> Right { pub mt<bool> pick(); }\n" + both, "C3121")
+    compare(left + "typedef<interface> Right { mt<int> pick() = default (2); }\n" + both)
+    compare(left + "typedef<interface> Right { pub mt<int> pick(int n) = default (n); }\n" + both)
+    compare("typedef<interface> A { pub mt<int> z(); pub mt<int> a(); } typedef<class> C : A {}", "C3122")
+    compare("typedef<interface> A { pub mt<int> f(int a); } typedef<interface> B { pub mt<int> f(int b); } "
+            "typedef<interface> C : A, B {}", "C3121")
+    compare("typedef<interface> A<T> {} typedef<interface> B : A<int> {} typedef<class> C : B, A<bool> {}", "C3120")
+    generic = ("typedef<interface> A<T> { pub mt<int> pick(T x) = default (1); }\n"
+               "typedef<interface> B { pub mt<int> pick(int x) = default (2); }\n")
+    compare(generic + "typedef<class> C : A<int>, B {}", "C3124")
+    compare(generic + "typedef<class> C : A<bool>, B {}")
+
+    # Each imported declaration needs its own CRLF offset adjustment.
+    first = ("// café\r\n\r\npub " + left).encode()
+    second = ("// Right\r\n\r\n\r\npub " + right).encode()
+    (root / "left.co").write_bytes(first)
+    (root / "right.co").write_bytes(second)
+    (root / "pair.co").write_bytes(first + second)
+    compare("using left: Left; using right: Right;\n" + both, "C3124")
+    compare("using pair: Left, Right;\n" + both, "C3124")
+    compare("using left: Left;\n" + right + both, "C3124")
+    compare("using right: Right;\n" + left + both, "C3124")
 
     (root / "helper.co").write_text("pub fn<int> twice(int n) = 2 * n; fn<int> hidden() = 1;")
     (root / "api.clib").write_text("pub using helper: twice;")
@@ -596,6 +833,43 @@ Symbols: main
     compare("using std::other;", "C3136", library=library)
     compare(f"namespace std {{ {entries} }}", "C3136", library=library)
 
+    # Family identity comes from the binding, even if both the type and
+    # method have different names from those in the shipped library.
+    numeric = library / "std/numeric.co"
+    real = ('pub typedef<intrinsic "primitive.float"> Real : Number { '
+            'pub mt<self> magnitude() = intrinsic "float.abs"; }')
+    numeric.write_text(f"namespace std {{ pub typedef<interface> Number {{}} {real} }}")
+    compare("fn<float<64>> f(float<64> n) = n.magnitude();", library=library)
+    compare("using std::numeric; fn f(std::Real? n) {}", "C3012", library=library)
+    numeric.write_text(f"namespace std {{ pub typedef<struct> Number {{}} {real} }}")
+    compare("fn f() {}", "C3136", library=library)
+    numeric.write_text(f"namespace std {{ {real} {real.replace('Real', 'Other')} }}")
+    compare("fn f() {}", "C3136", library=library)  # Duplicate family precedes the missing parent.
+    numeric.write_text("")
+    (library / "std/primitive.co").write_text("""
+        namespace std { pub typedef<intrinsic "primitive.char"> Glyph {
+            pub mt<self> change(bool upper) = intrinsic "char.map_case";
+        } }
+    """)
+    compare("fn<char> f(char c) = c.change(true);", library=library)
+
+    # Check unused generic bindings, including the exact signature in the diagnostic.
+    move = 'pub fn<U> transfer<U>(U value) = intrinsic "memory.move";'
+    scalar = 'fn<string> scalar<U>(string spec, usize index, U value) = intrinsic "format.scalar";'
+    for module, declaration, code in (
+        ("memory", move, None),
+        ("memory", move.removeprefix("pub "), "C3136"),
+        ("memory", move.replace("transfer<U>", "transfer<U : Object>"), "C3136"),
+        ("memory", move.replace("transfer<U>", "transfer<U = int>"), "C3136"),
+        ("memory", move.replace("fn<U>", "fn<U?>"), "C3136"),
+        ("memory", 'pub fn release<U>(U value) = intrinsic "memory.free";', None),
+        ("format", scalar, None),
+        ("format", scalar.replace("U value", "U? value"), "C3136"),
+        ("format", scalar.replace("usize index", "int index"), "C3136"),
+    ):
+        (library / f"std/{module}.co").write_text(f"namespace std {{ {declaration} }}")
+        compare(f"using std::{module};", code, library=library)
+
     # Keep the physical path for opening and the canonical key for lookup.
     (root / "Cafe\u0301").mkdir()
     (root / "Cafe\u0301/Cafe\u0301.co").write_text("pub fn<int> read() = 42;")
@@ -619,16 +893,13 @@ def main():
         "field-initialization", "generic-expansion", "generic-number", "index-validator", "integer-storage", "interface-defaults",
         "operator-overrides", "owning-list", "range-endpoint-after-exit", "stdlib-visibility",
         "recursive-storage", "return-position", "typed-locals",
+        "Inputs/dispatch/client", "Inputs/dispatch/meter", "Inputs/dispatch/private_nested",
+        "Inputs/dispatch/bad_client", "Inputs/dispatch/bounds", "Inputs/dispatch/wrong_override",
     ):
         args = ("--stdlib", stdlib, "--src", fixtures / f"{name}.co")
         expected = run(compiler, *args)
         actual = run(bootstrap, "--check", *args)
-        if name in ("deleted-alias", "enum-payload", "interface-defaults"):
-            # These diagnostics have extra or differently located secondary labels.
-            assert expected[:2] == actual[:2] == (1, b""), (name, expected, actual)
-            assert expected[2].splitlines()[0] == actual[2].splitlines()[0], (name, expected, actual)
-        else:
-            assert expected == actual, (name, expected, actual)
+        assert expected == actual, (name, expected, actual)
 
     frontend = Path(root) / "Frontend/src/main.co"
     modules = []

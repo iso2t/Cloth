@@ -263,6 +263,22 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
             ResolvedType result := memberType(b, b.program.signature(target).value, t, s.owner);
             return value(valueType(result), target);
         }
+        if (s.kind == SymbolKind.Type && !b.accessible(target)) {
+            // The parser represents a dotted expression as several member
+            // nodes. Label the complete nested type before ::new or ::type.
+            def where = n.span;
+            usize next = n.pastToken;
+            usize nested = target;
+            while (b.unit.token(next).lexeme == ".") {
+                def part := b.unit.token(next + 1);
+                nested = b.table.member(nested, part.lexeme, SymbolKind.Type);
+                if (nested == 0) break;
+                where.end = part.span.end;
+                next += 2;
+            }
+            b.table.fail(DiagnosticCode.PrivateNestedType, #"'{s.name}' is private", where, "", s.span);
+            return empty();
+        }
         if (s.kind == SymbolKind.Type || s.kind == SymbolKind.Namespace || s.kind == SymbolKind.State || s.kind == SymbolKind.StateAttachment)
             return value({s.name, target}, target, true);
         if (s.kind == SymbolKind.Operator && n.kind == NodeKind.ProviderExpression)

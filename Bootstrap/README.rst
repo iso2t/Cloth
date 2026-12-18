@@ -97,6 +97,15 @@ matches each path component by its normalized Unicode spelling and keeps
 the original filename for opening the source. If two files match the
 same normalized name, the compiler reports ``C3099``.
 
+Before resolving types, the
+`intrinsic checker <Frontend/src/semantic/intrinsic_bindings.co>`_
+registers the primitive families and operations declared by the selected
+standard library. It checks the module, namespace and owner of each
+binding, including unused declarations. For example, the
+`binding tests <../Tests/Compiler/Semantic/intrinsic-bindings.test>`_
+declare ``text.utf8.decode`` twice in ``std/strings.co``. The checker reports
+``C3136`` and points to both declarations before checking their signatures.
+
 The `signature pass <Frontend/src/semantic/signatures.co>`_ resolves
 types and checks overloads before the
 `body checker <Frontend/src/semantic/bodies.co>`_ checks initializers,
@@ -105,6 +114,14 @@ local bindings, expressions and control flow. The
 declaration signatures, expression results and the selected overload
 and parameter mapping for each resolved call. It also records whether
 a loop can exit and whether its body can reach the next iteration.
+
+The `public signature checker <Frontend/src/semantic/public_surface.co>`_
+checks the types exposed by a public declaration, including type arguments
+and generic bounds. In the
+`public block test <../Tests/Compiler/Semantic/public-blocks.test>`_,
+``fn<Hidden> leak()`` returns a private class. The checker reports
+``C3117`` at the return type and marks both the class declaration and
+the ``pub`` keyword that made the function public.
 
 The `numeric inference examples <../Tests/Compiler/Driver/generic-numeric-widths.co>`_
 use ``int<_>``, ``unsigned int<_>`` and ``float<_>`` as type parameter bounds.
@@ -135,6 +152,16 @@ Recursive calls reuse the existing signature. The
 `generic instance checks <Frontend/src/semantic/instances.co>`_ also
 follow calls between templates to catch expanding recursion such as
 ``grow<T>()`` calling ``grow<T[]>()``, even if nobody calls ``grow``.
+
+After body checking, the `struct storage checker
+<Frontend/src/semantic/struct_storage.co>`_ follows fields with their type
+arguments substituted. In ``Cell<Cell<int>>``, the inner cell holds an integer
+and the path ends. In the `recursive storage test
+<../Tests/Compiler/Semantic/recursive-storage-modules.test>`_, each module
+declares a private ``Item`` with a field of type ``Cell<Wrap<Item>>``.
+Following the fields leads back to the same cell. The checker keeps the
+two ``Item`` declarations distinct and reports ``C3080`` at the field in the
+first imported module.
 
 When a type argument is a function, the checker compares its parameter
 and result types. In the `callback array example
@@ -524,7 +551,15 @@ also checks that deleting the owner in the first subscript stops the
 write before the second subscript runs.
 
 Virtual and interface calls look up a method on the actual instance.
-The declared receiver type selects the overload and its defaults.
+The declared receiver type selects the overload and its argument defaults.
+The `inheritance checker <Frontend/src/semantic/inheritance.co>`_ groups
+public interface methods by name and parameter types. A more specific
+interface can replace an inherited default body. A class can provide its
+own implementation with ``override``. In the
+`conflicting defaults example <../Tests/Compiler/Semantic/interface-defaults.co>`_,
+neither interface replaces the other's ``choose`` method. The checker
+reports ``C3124`` at ``Both`` and marks both method declarations.
+
 When a base class or interface hides a concrete equality operator,
 `reference equality <Backend/src/lowering/reference_equality.co>`_
 checks the runtime types of both operands. It selects the most specific
@@ -532,7 +567,24 @@ applicable overload and falls back to handle identity. Two absent
 nullable values compare equal without invoking an operator.
 ``box::delete`` runs destructors from the derived class back to the base
 and releases managed fields. Copies of the handle still refer to the
-deleted instance. See `object ownership and deletion <../Documentation/language/objects/Ownership.rst>`_.
+deleted instance. Reassigning one copy leaves the others unchanged.
+
+In the `deleted alias example <../Tests/Compiler/Semantic/deleted-alias.co>`_,
+the `class lifetime checker <Frontend/src/semantic/object_lifetime.co>`_
+reports ``C3092`` at ``alias.value`` and marks the ``delete`` in
+``item::delete``. When every path reaching an access deletes the instance,
+the diagnostic marks each deletion site. If only some paths delete it,
+the runtime checks the instance on access. See
+`object ownership and deletion <../Documentation/language/objects/Ownership.rst>`_.
+
+The `owning list checker <Frontend/src/semantic/collection_ownership.co>`_
+tracks the object through copies of its handle. In the
+`ownership example <../Tests/Compiler/Semantic/ownership-flow.test>`_,
+``list.append(item)`` gives the list ownership of the object that
+``alias`` refers to. The checker reports ``C3138`` at ``alias::delete``
+and marks the call to ``append``. If two branches give the object to
+different lists, deletion is still invalid, but there is no single
+call to mark. Removing an entry with ``removeAt`` releases that object.
 
 An instance can have several `named states <../Documentation/language/objects/States.rst>`_.
 The nearest ``default`` in the class hierarchy is visible to field

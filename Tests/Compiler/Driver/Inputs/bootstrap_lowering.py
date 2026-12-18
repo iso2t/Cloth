@@ -102,6 +102,29 @@ def main():
         obj = name if name in object_fixtures else None
         compare(fixture_source(name), obj=obj)
 
+    # Both views dispatch to Better even with Base listed first. Its private
+    # helper must be called directly, even when Example defines the same name.
+    compare("""
+        typedef<interface> Base { pub mt<int> pick() = default (1); }
+        typedef<interface> Better : Base {
+            mt<int> answer() = default (42);
+            pub mt<int> pick() = default { return self.answer(); }
+        }
+        typedef<interface> Needs { pub mt<int> pick(); }
+        typedef<class> Example : Base, Better, Needs {
+            pub Example(int tag) : () {}
+            pub mt<int> answer() = 0;
+        }
+        fn<int> fromBase(Base value) = value.pick();
+        fn<int> fromNeeds(Needs value) = value.pick();
+        pub fn<int> main() {
+            Example item := Example::new(0);
+            int result := if (fromBase(item) == 42) fromNeeds(item) else 0;
+            item::delete;
+            return result;
+        }
+    """, obj="interface-defaults")
+
     # Only plus and twice share a specialization of keep.
     compare("""
         fn<int> plus(int n) = n + 1;
@@ -160,6 +183,27 @@ def main():
         using std::format;
         fn<int> main() = if (std::format("%i:%s", ([1, "β"])) == "1:β") 42 else 1;
     """)
+
+    # The owning list checker mutates an array inside an indexed struct
+    # field. Validate the enclosing struct borrow before each reload.
+    compare("""
+        typedef<struct> Row { pub int[] items, pub int total; }
+        typedef<struct> Table {
+            pub Row[] rows;
+            pub mt edit(usize i) {
+                rows[i].items = [];
+                rows[i].items.append(40);
+                rows[i].items[0] += 1;
+                rows[i].total += rows[i].items.removeAt(0);
+                rows[i].total++;
+            }
+        }
+        pub fn<int> main() {
+            Table table = {[{[], 0}]};
+            table.edit(0);
+            return table.rows[0].total;
+        }
+    """, obj="projected-borrow")
 
     # Validate the owner before reloading a nested cell. A call can
     # invalidate both the owner and a proof about its nullable field.
@@ -402,6 +446,17 @@ def main():
         typedef<class> Ticket { pub Ticket(int n ?: exit(7)) : () {} }
         fn<int> main() { Ticket::new(); return 0; }
     """)
+    # Only one path deletes the receiver. The field read still needs its runtime check.
+    compare("""
+        typedef<class> Item(pub int value);
+        fn<int> read(Item item, bool remove) {
+            def alias = item;
+            if (remove) item::delete;
+            return alias.value;
+        }
+        pub fn<int> main(string[] args) = read(Item::new(42), args::size != 0);
+    """, obj="conditional-delete")
+
     # The next iteration must check a receiver deleted through an alias.
     compare("""
         typedef<class> Item { pub mt<int> read() = 42; }
