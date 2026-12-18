@@ -48,7 +48,53 @@ fn checked(command: &mut Command) -> Result<()> {
     Ok(())
 }
 
-fn compiler(options: &Options) -> Command {
+struct Toolchain {
+    compiler: PathBuf,
+    linker: PathBuf,
+    runtime: PathBuf,
+    stdlib: Option<PathBuf>,
+    bits: Option<String>,
+}
+
+impl Toolchain {
+    fn resolve(options: Options, graph: &Graph, root: usize) -> Result<Self> {
+        let compiler = match (options.compiler, graph.bootstrap_seed(root)) {
+            (Some(path), _) => find_compiler(&path)?,
+            (None, Some(relative)) => {
+                let directory = graph.projects[root].manifest.parent().unwrap();
+                let path = directory.join(relative);
+                let seed = executable(&path).ok_or_else(|| {
+                    format!(
+                        "missing bootstrap seed '{}'. Install the seed or pass --compiler PATH",
+                        path.display()
+                    )
+                })?;
+                let seed = dunce::canonicalize(seed)?;
+                if !seed.starts_with(directory) {
+                    return Err(format!(
+                        "bootstrap seed '{}' resolves outside the project",
+                        path.display()
+                    )
+                    .into());
+                }
+                seed
+            }
+            (None, None) => find_compiler(Path::new("cloth"))?,
+        };
+        let runtime = options
+            .runtime
+            .unwrap_or_else(|| compiler.parent().unwrap().join("lib/cloth"));
+        Ok(Self {
+            compiler,
+            linker: options.linker,
+            runtime,
+            stdlib: options.stdlib,
+            bits: options.bits,
+        })
+    }
+}
+
+fn compiler(options: &Toolchain) -> Command {
     let mut command = Command::new(&options.compiler);
     if let Some(bits) = &options.bits {
         command.args(["--target-bits", bits]);
@@ -95,7 +141,7 @@ fn register_sources(
 }
 
 fn compile(
-    options: &Options,
+    options: &Toolchain,
     graph: &Graph,
     index: usize,
     scratch: &Path,
@@ -140,11 +186,12 @@ fn compile(
     checked(command.arg("--emit-object").arg(output))
 }
 
-fn target(options: &Options) -> Result<String> {
+fn target(options: &Toolchain) -> Result<String> {
     let output = compiler(options)
         .arg("--print-target")
         .stderr(process::Stdio::inherit())
-        .output()?;
+        .output()
+        .map_err(|err| format!("{}: {err}", options.compiler.display()))?;
     if !output.status.success() {
         return Err("the Cloth compiler could not identify its target".into());
     }
@@ -258,18 +305,14 @@ impl LibraryInput<'_> {
 }
 
 fn link<'a>(
-    options: &Options,
+    options: &Toolchain,
     target: &str,
     libraries: &[LibraryInput],
     archives: impl Iterator<Item = &'a PathBuf>,
     entry: &Path,
     output: &Path,
 ) -> Result<()> {
-    let root = options
-        .runtime
-        .clone()
-        .unwrap_or_else(|| options.compiler.parent().unwrap().join("lib/cloth"));
-    let archive = root.join(target).join("libcloth_runtime.a");
+    let archive = options.runtime.join(target).join("libcloth_runtime.a");
     if !archive.is_file() {
         return Err(format!(
             "runtime for {target} was not found at {}",
@@ -330,7 +373,7 @@ pub fn project(mut options: Options, action: Action) -> Result<Artifact> {
         Some(path) => path,
     };
     let (graph, root) = Graph::load(&manifest, options.target.as_deref(), action)?;
-    options.compiler = find_compiler(&options.compiler)?;
+    let options = Toolchain::resolve(options, &graph, root)?;
     let target = target(&options)?;
     let selected = &graph.projects[root];
     let path = selected.artifact(&target);
@@ -342,6 +385,8 @@ pub fn project(mut options: Options, action: Action) -> Result<Artifact> {
         action == Action::Run || selected.kind == Kind::Executable,
         &staging.path,
     )?;
+    // Publishing a target must never replace the compiler that built it.
+    native_inputs.insert(options.compiler.clone());
     let mut api_sources = graph.sources.clone();
     for &index in &graph.sources {
         api_sources.extend(graph.projects[index].dependencies.iter().filter_map(

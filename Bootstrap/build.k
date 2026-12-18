@@ -1,4 +1,5 @@
 project "Bootstrap" version="0.1.0" {
+    bootstrap-seed "build/self-host/Bootstrap"
     include "Backend"
     include "Runtime"
     include "Diagnostics"

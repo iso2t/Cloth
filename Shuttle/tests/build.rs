@@ -427,6 +427,110 @@ fn build_finds_the_nearest_project_unless_given_a_manifest_path() {
 }
 
 #[test]
+fn bootstrap_seed_is_selected_by_the_root_project_only() {
+    let work = Directory::new("compiler seed");
+    let root = &work.0;
+    write(
+        root,
+        "build.k",
+        r#"project Compiler {
+            bootstrap-seed "build/self-host/Compiler"
+            dependency Support path="support"
+            target library entry="src/api.co" { uses Support }
+        }"#,
+    );
+    write(
+        root,
+        "src/api.co",
+        "using Support: answer; pub fn<int> test() = answer();",
+    );
+    write(
+        root,
+        "support/build.k",
+        r#"project Support {
+            bootstrap-seed "missing"
+            target library entry="src/api.co"
+        }"#,
+    );
+    write(root, "support/src/api.co", "pub fn<int> answer() = 42;");
+
+    let build = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_shuttle"));
+        command
+            .current_dir(root.join("src"))
+            .arg("build")
+            .env_remove("CLOTHC");
+        command
+    };
+    failure(build().output().unwrap(), "missing bootstrap seed");
+    let compiler = compiler_path();
+    let expected = artifact(build().env("CLOTHC", &compiler));
+    let overridden = artifact(
+        build()
+            .env("CLOTHC", "./missing")
+            .arg("--compiler")
+            .arg(&compiler),
+    );
+    assert_eq!(expected, overridden);
+
+    let seed = root
+        .join("build/self-host/Compiler")
+        .with_extension(env::consts::EXE_EXTENSION);
+    fs::create_dir_all(seed.parent().unwrap()).unwrap();
+    fs::copy(&compiler, &seed).unwrap();
+    let original = fs::read(&expected).unwrap();
+    // Resolve the seed relative to build.k, even when invoked from src/.
+    let rebuilt = artifact(&mut build());
+    assert_eq!(original, fs::read(rebuilt).unwrap());
+    failure(
+        build().env("CLOTHC", "./missing").output().unwrap(),
+        "cannot find Cloth compiler",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn run_rejects_a_seed_outside_the_project_or_in_the_publish_location() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let work = Directory::new("seed location");
+    let project = work.0.join("app");
+    write(&project, "src/main.co", "pub fn<int> main() = 0;");
+    write(
+        &project,
+        "build.k",
+        r#"project app {
+            bootstrap-seed "seed"
+            target executable entry="src/main.co"
+        }"#,
+    );
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_shuttle"))
+            .current_dir(&work.0)
+            .args(["run", "app"])
+            .env_remove("CLOTHC")
+            .output()
+            .unwrap()
+    };
+    let seed = project.join("seed");
+    symlink(env!("CARGO_BIN_EXE_shuttle"), &seed).unwrap();
+    failure(run(), "resolves outside the project");
+    fs::remove_file(&seed).unwrap();
+
+    write(
+        &project,
+        "build/seed-test/app",
+        "#!/bin/sh\necho seed-test\n",
+    );
+    let artifact = project.join("build/seed-test/app");
+    fs::set_permissions(&artifact, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(&artifact, &seed).unwrap();
+    let original = fs::read(&artifact).unwrap();
+    failure(run(), "output would overwrite a project input");
+    assert_eq!(original, fs::read(artifact).unwrap());
+}
+
+#[test]
 fn run_reports_explicit_exits_after_the_programs_diagnostics() {
     let work = Directory::new("exit status");
     let app = &work.0;
@@ -2275,6 +2379,14 @@ fn manifest_errors_identify_the_declaration_before_building() {
     write(&work.0, "outside.co", "pub fn<int> main() = 1;\n");
     write(&work.0, "Reserved/module.k", "\n  module \"_\"\n");
     let cases = [
+        (
+            "bootstrap-seed \"../other\"",
+            "build.k:2:5: bootstrap-seed requires a project-relative file",
+        ),
+        (
+            "bootstrap-seed \"one\"\n    bootstrap-seed \"two\"",
+            "build.k:3:5: duplicate bootstrap-seed",
+        ),
         (
             "targt \"executable\"",
             "build.k:2:5: unknown project node 'targt'",

@@ -58,7 +58,7 @@ enum Action {
 struct Options {
     manifest: Option<PathBuf>,
     target: Option<String>,
-    compiler: PathBuf,
+    compiler: Option<PathBuf>,
     linker: PathBuf,
     runtime: Option<PathBuf>,
     stdlib: Option<PathBuf>,
@@ -77,7 +77,7 @@ impl Options {
         let mut options = Self {
             manifest: None,
             target: None,
-            compiler: env::var_os("CLOTHC").map_or_else(|| "cloth".into(), PathBuf::from),
+            compiler: env::var_os("CLOTHC").map(PathBuf::from),
             linker: env::var_os("CC").map_or_else(
                 || {
                     if cfg!(windows) {
@@ -109,7 +109,7 @@ impl Options {
                         return Err("shuttle run accepts one executable target".into());
                     }
                 }
-                Some("--compiler") => options.compiler = value()?.into(),
+                Some("--compiler") => options.compiler = Some(value()?.into()),
                 Some("--cc") => options.linker = value()?.into(),
                 Some("--stdlib") => options.stdlib = Some(value()?.into()),
                 Some("--runtime-dir") => options.runtime = Some(value()?.into()),

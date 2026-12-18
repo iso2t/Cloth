@@ -9,16 +9,25 @@ check the file and its imports, or emit native code for a library or
 executable. It can build its own three libraries and compiler driver.
 The C++ compiler is still the reference for program and diagnostic parity.
 
-With `Shuttle <../Shuttle/README.rst>`_, the native Cloth compiler, its
-runtime, Clang and the LLVM development libraries installed, run the
-following commands from the repository root. On Unix, pass the
+The `project manifest <build.k>`_ selects the self-hosted compiler at
+``Bootstrap/build/self-host/Bootstrap`` as the seed for both ``shuttle build``
+and ``shuttle run``. The seed supplies its own runtime and standard library.
+Shuttle writes the new compiler to ``Bootstrap/build/<target>/Bootstrap``,
+leaving the seed in place. On a fresh checkout, `install the first seed
+<#install-the-first-seed>`_ before building.
+
+Build `Shuttle from this checkout <../Shuttle/README.rst>`_ so it recognizes
+``bootstrap-seed``. You also need Clang and the LLVM development libraries.
+From the repository root on Unix, pass the
 `LLVM linker driver <llvm-link>`_ to Shuttle with ``--cc``. It reads
 ``LLVM_CONFIG`` and ``CXX``, defaulting to ``llvm-config`` and ``c++``.
-If Clang cannot find ``llvm-c/Core.h``, add the directory printed by
-``llvm-config --includedir`` to ``C_INCLUDE_PATH``.
+Leave ``CLOTHC`` unset to use the seed. To select a different compiler
+for a single build, pass ``--compiler PATH``.
 
 .. code-block:: sh
 
+   export C_INCLUDE_PATH="$(llvm-config --includedir)${C_INCLUDE_PATH:+:$C_INCLUDE_PATH}"
+   shuttle build --manifest-path Bootstrap --cc Bootstrap/llvm-link
    shuttle run Bootstrap --cc Bootstrap/llvm-link -- Frontend/src/main.co
    shuttle run Bootstrap --cc Bootstrap/llvm-link -- -P Frontend/src/lexer/lexer.co
    shuttle run Bootstrap --cc Bootstrap/llvm-link -- -S Frontend/src/lexer/lexer.co
@@ -1055,38 +1064,67 @@ to build the equivalent of `a small Cloth program
 <../Tests/Backend/Inputs/bootstrap_add.co>`_. It constructs the functions
 directly to exercise the LLVM bindings in isolation.
 
-Rebuild the compiler with itself
---------------------------------
+Install the first seed
+----------------------
 
-On Linux, start with the executable built by the C++ compiler (stage 1).
-Build the same sources with stage 1 and then with stage 2. The first
-``cmp`` compares the compiler built by C++ with the one built by Cloth.
-The second checks that another rebuild reproduces the same binary.
-Keep the source paths, runtime, Clang, LLVM and linker the same for each
-build. This check still uses Shuttle, the native runtime and LLVM.
+The seed lives in the ignored build directory. Copy a trusted
+``Bootstrap/build/self-host`` directory for your host, including its
+``lib/cloth`` directory, or create one on Linux using the commands below.
+Shuttle reports a missing seed if the directory has been cleaned.
 
-The example assumes a native build in ``build-linux``. LLVM and the C++
-driver can spell the same host target differently. The temporary runtime
-directory lets Shuttle find the host archive under Bootstrap's triple.
-Run these commands from the repository root.
+To start from the `C++ compiler <../Documentation/building/Building.rst>`_,
+build it and the runtime with ``make BUILD_DIR=build-linux``. The example
+below selects that compiler once. It rebuilds with the new Cloth compiler
+and installs the second binary only if the two match. Start in the
+repository root with ``CLOTHC``, ``CLOTH_RUNTIME_DIR`` and ``CLOTH_STDLIB`` unset.
 
 .. code-block:: sh
 
-   compiler="$PWD/build-linux/cloth"
-   stdlib="$PWD/Stdlib/StandardLibrary/src"
-   runtime="$PWD/build-linux/lib/cloth/$("$compiler" --print-target)/libcloth_runtime.a"
    export C_INCLUDE_PATH="$(llvm-config --includedir)${C_INCLUDE_PATH:+:$C_INCLUDE_PATH}"
+   (
+       set -eu
+       seed="$PWD/Bootstrap/build/self-host"
+       test ! -e "$seed" || { echo "Seed directory already exists" >&2; exit 1; }
+       compiler="$PWD/build-linux/cloth"
+       stdlib="$PWD/Stdlib/StandardLibrary/src"
+       first=$(shuttle build --manifest-path Bootstrap --cc Bootstrap/llvm-link \
+           --compiler "$compiler" --stdlib "$stdlib")
+       stage=$(mktemp -d "$PWD/Bootstrap/build/seed.XXXXXXXX")
+       cp "$first" "$stage/Bootstrap"
+       host=$("$stage/Bootstrap" --print-target)
+       runtime="build-linux/lib/cloth/$("$compiler" --print-target)/libcloth_runtime.a"
+       mkdir -p "$stage/lib/cloth/$host"
+       cp "$runtime" "$stage/lib/cloth/$host/"
+       cp -R "$stdlib" "$stage/lib/cloth/stdlib"
+       rebuilt=$(shuttle build --manifest-path Bootstrap --cc Bootstrap/llvm-link \
+           --compiler "$stage/Bootstrap")
+       cmp "$stage/Bootstrap" "$rebuilt"
+       cp "$rebuilt" "$stage/Bootstrap"
+       mv "$stage" "$seed"
+   )
+
+Rebuild the compiler with itself
+--------------------------------
+
+The installed seed builds stage 1. Each following stage uses the preceding
+compiler and the same library sources and runtime. On Linux, the two
+``cmp`` commands check that all three executables are byte-identical.
+Keep Clang, LLVM, the linker and the source paths fixed across builds.
+Run these commands from the repository root with no toolchain overrides.
+
+.. code-block:: sh
+
+   export C_INCLUDE_PATH="$(llvm-config --includedir)${C_INCLUDE_PATH:+:$C_INCLUDE_PATH}"
+   seed="$PWD/Bootstrap/build/self-host"
+   runtime_dir="$seed/lib/cloth"
+   stdlib="$runtime_dir/stdlib"
    scratch=$(mktemp -d)
-   bootstrap=$(shuttle build --manifest-path Bootstrap --cc Bootstrap/llvm-link \
-       --compiler "$compiler" --stdlib "$stdlib")
-   cp "$bootstrap" "$scratch/stage1"
-   host=$("$scratch/stage1" --print-target)
-   mkdir -p "$scratch/runtime/$host"
-   cp "$runtime" "$scratch/runtime/$host/"
+   bootstrap=$(shuttle build --manifest-path Bootstrap --cc Bootstrap/llvm-link) || exit 1
+   cp "$bootstrap" "$scratch/stage1" || exit 1
    for stage in 2 3; do
        previous="$scratch/stage$((stage - 1))"
        built=$(shuttle build --manifest-path Bootstrap --cc Bootstrap/llvm-link \
-           --compiler "$previous" --stdlib "$stdlib" --runtime-dir "$scratch/runtime") || exit 1
+           --compiler "$previous" --stdlib "$stdlib" --runtime-dir "$runtime_dir") || exit 1
        cp "$built" "$scratch/stage$stage" || exit 1
    done
    cmp "$scratch/stage1" "$scratch/stage2" || exit 1
@@ -1104,13 +1142,15 @@ and runs host programs and compares exit status, stdout, stderr and files
 written. Each input gets one invocation per compiler. The lit suite below
 exercises additional argument combinations and expected failures.
 
-With the variables from the self-build above, run the comparison for
-both x86 widths. Omit both ``--target-bits`` options to check only the host.
+This optional comparison uses the C++ driver in ``build-linux`` and the
+variables from the self-build above. Omit both ``--target-bits`` options
+to check only the host.
 
 .. code-block:: sh
 
-   python3 Tests/Support/bootstrap_parity.py --compiler "$compiler" \
-       --bootstrap "$scratch/stage3" --runtime "$runtime" \
+   runtime="$runtime_dir/$("$scratch/stage3" --print-target)/libcloth_runtime.a"
+   python3 Tests/Support/bootstrap_parity.py --compiler "$PWD/build-linux/cloth" \
+       --bootstrap "$scratch/stage3" --runtime "$runtime" --stdlib "$stdlib" \
        --target-bits 64 --target-bits 32 --strict --json "$scratch/parity.json"
 
 With ``--strict``, any unsupported reference program or byte difference
@@ -1145,6 +1185,8 @@ Run it directly with the installed bootstrap and the host runtime.
 
 .. code-block:: sh
 
+   bootstrap="$PWD/Bootstrap/build/self-host/Bootstrap"
+   runtime="$(dirname "$bootstrap")/lib/cloth/$("$bootstrap" --print-target)/libcloth_runtime.a"
    python3 Tests/Support/run_lit.py --single "$bootstrap" Tests/Compiler/Driver/heap-ownership.test \
        --runtime "$runtime" --llvm-bindir "$(llvm-config --bindir)" --cc cc
 
