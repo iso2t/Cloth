@@ -6,7 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using file.compiler_path: compilerExecutable, resolvedPath;
 using file.module_directory: ModuleDirectories;
-using file.source_file: SourceFile, readSource, sameFile, sourceExists;
+using file.source_file: SourceFile, normalizeSeparators, readSource, sameFile, sourceExists;
 using lexer.lexer: Lexer;
 using parser.parser: parse;
 using semantic.symbol_table: Entry, SourceScope, Symbol, SymbolKind, SymbolTable;
@@ -14,13 +14,18 @@ using token.token: TokenSpan;
 using util.unicode_identifier: sameName;
 
 pub fn<string> directoryOf(string path) {
-    string normalized := path.replace("\\", "/");
+    string normalized := normalizeSeparators(path);
     usize? pos := normalized.lastIndexOf("/");
     if (pos == null) return "";
     return normalized.substring(0, pos + 1);
 }
 
-pub fn<string> directory(string path) = if (path == "" || path.endsWith("/")) path else path + "/";
+// _wfullpath preserves a trailing backslash for "./" but not for ".".
+// Use the same spelling for both roots without changing diagnostic paths.
+pub fn<string> directory(string path) {
+    string normalized := normalizeSeparators(path);
+    return if (normalized == "" || normalized.endsWith("/")) normalized else normalized + "/";
+}
 
 pub fn<string> defaultLibrary() {
     string root = directoryOf(compilerExecutable());
@@ -311,7 +316,7 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
     if (sourceOwner(mappings, "") != null) table.setSourceOwner(0, "");
     usize prelude = 0;
     if (library != "") {
-        if (resolvedPath(table.file(0).unit.end().span.source.path) == library + "std/console.co")
+        if (normalizeSeparators(resolvedPath(table.file(0).unit.end().span.source.path)) == library + "std/console.co")
             table.markLibrary(0, "std/console.co");
         string[] defaults := ["std/numeric.co", "std/primitive.co", "std/range.co", "std/prelude.co"];
         for (def source <- defaults) {

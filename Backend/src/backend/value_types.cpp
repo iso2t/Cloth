@@ -132,13 +132,17 @@ namespace backend::detail {
 		const std::optional<cloth::StorageLayout> opt_data = cp_program.arrayDataLayout(type, *opt_count);
 		if (!opt_data) return nullptr;
 		const LLVMTargetDataRef td_target      = LLVMGetModuleDataLayout(mod_module);
+		const std::uint64_t     u64_stride     = LLVMABISizeOfType(td_target, ty_stored);
 		const std::uint64_t     u64_valueBytes = LLVMABISizeOfType(td_target, ty_element);
 		// Each field path owns a separate block across all outer dimensions. Its physical cells can be larger than the SSA snapshot.
 		const std::uint64_t u64_backing = rt_element.array() ? arrayTypes(rt_element)->backingBytes : backingBytes(rt_element);
-		const std::uint64_t u64_largest = std::max(u64_backing, u64_valueBytes);
+		const std::uint64_t u64_largest = std::max({ u64_backing, u64_stride, u64_valueBytes });
 		if (u64_largest && *opt_count > cp_program.layout.maximumSize() / u64_largest) return nullptr;
 		const LLVMTypeRef          ty_buffer = LLVMArrayType2(ty_stored, *opt_count);
 		const cloth::StorageLayout sl_actual{ .size = LLVMABISizeOfType(td_target, ty_buffer), .alignment = LLVMABIAlignmentOfType(td_target, ty_buffer) };
+		// LLVM 18 can wrap the size in bits even when the byte count fits.
+		// Reject an unrepresentable buffer before comparing the two ABIs.
+		if (sl_actual.size != u64_stride * *opt_count) return nullptr;
 		if (sl_actual != *opt_data)
 			throw cde::ClothDiagnostic(
 			    cde::DiagnosticCode::AbiLayout,

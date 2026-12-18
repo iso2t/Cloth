@@ -188,8 +188,10 @@ fn<usize> validPrefix(final unsigned int<8>[] bytes) = interop<C> {
     return at;
 };
 
+pub fn<string> normalizeSeparators(string path) = if (windowsPaths()) path.replace("\\", "/") else path;
+
 fn<string, string> splitName(string path) {
-    string normalized := if (windowsPaths()) path.replace("\\", "/") else path;
+    string normalized := normalizeSeparators(path);
     usize? slash := normalized.lastIndexOf("/");
     string file := if (slash == null) normalized else normalized.substring(slash + 1, normalized::size);
     usize? dot := file.lastIndexOf(".");

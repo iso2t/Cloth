@@ -24,6 +24,12 @@ def main():
             result = subprocess.run([driver, *flags], cwd=work, capture_output=True, timeout=30)
             return result.returncode, result.stdout, result.stderr
 
+        def compare(*flags):
+            expected = run(compiler, *flags)
+            actual = run(binary, *flags)
+            assert actual == expected, (flags, expected, actual)
+            return expected
+
         # A relocated toolchain can supply modules without a standard prelude.
         (bundled / "cloth").mkdir(parents=True)
         (bundled / "cloth/Probe.co").write_text("pub fn bundled() {}")
@@ -37,10 +43,8 @@ def main():
             'namespace std { fn<bool> status(string p) = intrinsic "io.path.directory_status"; }'
         )
         (work / "main.co").write_text("using std::paths;")
-        flags = ("--stdlib", "override", "--src", "main.co")
-        expected = run(compiler, *flags)
+        expected = compare("--stdlib", "override", "--src", "main.co")
         assert expected[0] == 1 and expected[2].startswith(b"[C3136]"), expected
-        assert run(binary, *flags) == expected
 
         # With a shared source and library root, Other is a library module
         # but cannot supply an intrinsic reserved for std/strings.co.
@@ -48,17 +52,18 @@ def main():
             'namespace std { pub fn<string?> decode(unsigned int<8>[] data) = intrinsic "text.utf8.decode"; }'
         )
         (work / "main.co").write_text("using Other::std: decode;")
-        for source in ("main.co", "./main.co"):
-            flags = ("--stdlib", ".", "--src", source)
-            expected = run(compiler, *flags)
+        sources = ["main.co", "./main.co"]
+        if sys.platform == "win32":
+            sources.append(r".\main.co")
+        for source in sources:
+            expected = compare("--stdlib", ".", "--src", source)
             assert expected[0] == 1 and b"registered declaration in std/strings.co" in expected[2], expected
-            assert run(binary, *flags) == expected
 
         for flags in (("--help",), ("--version",), ("--help", "--unknown"), ("--print-target",), ("--print-target", "-o", "x"),
                       ("--target-bits",), ("--emit-object", "x"), ("--src", "app.co", "-o", "x"),
                       ("--extern", "X=a", "--extern", "X=b"), ("--module-name", "foo", "--kind", "executable"),
                       ("--source-module", "X.Raw=a", "--src", "app.co"), ("--source-module", "oops")):
-            assert run(binary, *flags) == run(compiler, *flags), flags
+            compare(*flags)
 
         (work / "app.co").write_text("using Generated: word; pub fn<int> main() = word().charAt(0).toInt();")
         (work / "value.co").write_text('pub fn<string> word() = "*";')
@@ -94,8 +99,8 @@ def main():
             def array(extent):
                 return f"typedef<enum> Mode(pub int{extent}? values = null) {{ pub On; }}"
 
-            # Each field fits on its own. The two inline fields of the
-            # struct together exceed the target's address space.
+            # Two half-address-space arrays overflow together. LLVM 18 can
+            # already wrap a single 64-bit target's field size in bits.
             extent = "[536870912]" if width == "32" else "[2147483648][1073741824]"
             combined = (f"typedef<struct> Batch {{ pub int{extent}? first, pub int{extent}? last; }} "
                         "typedef<enum> Mode(pub Batch values = {null, null}) { pub On; }")
@@ -106,6 +111,12 @@ def main():
                 (array("[0][2]"), True),
             ]
             if width == "64":
+                # Exercise aggregate overflow even on LLVM versions that
+                # reject the larger individual buffers above.
+                fields = ", ".join(f"pub int<8>[{1 << 60}]? part{i}" for i in range(16))
+                values = ", ".join(["null"] * 16)
+                cases.append((f"typedef<struct> Batch {{ {fields}; }} "
+                              f"typedef<enum> Mode(pub Batch values = {{{values}}}) {{ pub On; }}", False))
                 cases.append((array("[0x100000000]"), True))  # An extent can use the high word of usize.
             for declaration, fits in cases:
                 module.write_text(declaration + "\npub fn<int> read() { Mode.On.values; return 42; }")
@@ -123,17 +134,15 @@ def main():
                     continue
                 for kind in ("llvm-ir", "assembly", "object"):
                     emit = (*args, "--emit", kind, "-o", prior.name)
-                    expected = run(compiler, *emit)
+                    expected = compare(*emit)
                     assert expected[:2] == (1, b"") and expected[2].startswith(b"[C4040]"), expected
                     assert b"value.co:2:" in expected[2] and b"unsupported enum payload field" in expected[2]
-                    assert run(binary, *emit) == expected
                     assert prior.read_bytes() == b"previous object" and set(work.iterdir()) == contents
 
         app.write_text("pub fn<int> main() = 42;")
         for output in ("missing/answer.o", "override", "app.co"):
             args = (*flags, "--emit-object", output)
-            expected = run(compiler, *args)
-            assert expected[0] == 1 and run(binary, *args) == expected
+            assert compare(*args)[0] == 1
         subprocess.run([sys.executable, Path(__file__).with_name("fail_object_write.py"), binary, app, prior],
                        check=True, timeout=30)
 

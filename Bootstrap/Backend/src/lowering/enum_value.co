@@ -67,6 +67,11 @@ fn<usize?> backingBytes(FunctionLowering f, NodeId use, ResolvedType type, usize
         usize size := m.knownIndex(m.objectLayout(value, false), usize::max);
         usize largest := if (stride > nested) stride else nested;
         if ((largest != 0 && count > limit / largest) || (size != 0 && count > limit / size)) return null;
+        // LLVM can wrap the size in bits even when the byte count fits.
+        // Check both layouts before an enclosing field uses the result.
+        if (m.knownIndex(m.objectLayout(m.array(stored, count), false), usize::max) != stride * count) return null;
+        if (stored.handle != value.handle &&
+            m.knownIndex(m.objectLayout(m.array(value, count), false), usize::max) != size * count) return null;
         backing = largest * count;
     } else if (f.owner.program.isStruct(payload) && !f.owner.program.isRange(payload)) {
         for (def field <- f.owner.program.structFields(f.context, payload)) {
