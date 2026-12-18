@@ -17,7 +17,9 @@ ifneq ($(filter default undefined,$(origin CC)),)
 CC := gcc
 endif
 exe_suffix := .exe
-driver_ldflags := -municode
+# Deep expressions and self-compilation exceed MinGW's default 2 MiB stack.
+compiler_stack_ldflags := -Wl,--stack,16777216
+driver_ldflags := -municode $(compiler_stack_ldflags)
 make_dir = powershell.exe -NoProfile -Command "[void][System.IO.Directory]::CreateDirectory('$(@D)')"
 run_path = $(subst /,\,$(abspath $<))
 else

@@ -3,6 +3,7 @@
 // See Documentation/compiler/internals/Backend.rst
 
 pub using lowered_module: LoweredModule, EmitKind, OutputBuffer;
+using lowered_module: emitBuffer;
 pub using program_lowering: ProgramLowering;
 pub using c_interop: checkInterop;
 pub using value_types: Scalar, TypeRef, ValueRef;
@@ -112,8 +113,14 @@ pub fn closeModule(usize context, usize machine, usize module, usize builder) {
 
 pub fn<bool> verifyIr(usize module) = module != 0 && verify(module);
 
-pub fn<bool> emitModule(usize machine, usize module, string path, bool ir, bool assembly) =
-    verifyIr(module) && writeModule(machine, module, path, ir, assembly);
+pub fn<bool> emitModule(usize machine, usize module, string path, bool ir, bool assembly) {
+    if (!verifyIr(module)) return false;
+    OutputBuffer? buffer := emitBuffer(machine, module, ir, assembly);
+    if (buffer == null) return false;
+    bool ok := writeModule(path, buffer.data(), buffer.size());
+    buffer::delete;
+    return ok;
+}
 
 // The driver publishes a complete buffer. Keep LLVM's storage alive
 // through the write without copying the output into a Cloth array.

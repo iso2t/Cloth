@@ -28,7 +28,7 @@ pub final typedef<class> OutputBuffer(usize handle, bool ir) {
     pub ~OutputBuffer { releaseBuffer(handle, ir); }
 }
 
-fn<OutputBuffer?> emitBuffer(usize machine, usize module, bool ir, bool assembly) {
+pub fn<OutputBuffer?> emitBuffer(usize machine, usize module, bool ir, bool assembly) {
     usize handle := generateBuffer(machine, module, ir, assembly);
     if (handle == 0) {
         error(DiagnosticCode.LlvmEmission.code, if (ir) "LLVM could not print the module" else "LLVM code emission failed");

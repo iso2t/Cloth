@@ -14,7 +14,8 @@
 # RUN:   %{deps} %llvm_includes --emit-object "%t.backend.o"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%{root}/Bootstrap/Frontend/src/main.co" \
 # RUN:   %{deps} --extern "Backend=%{back}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.o"
-# RUN: %llvm_linker "%t.o" "%t.front.o" "%t.backend.o" "%t.diag.o" %runtime %llvm_libs -o "%t.exe"
+# RUN: %cc -DCLOTH_TOOLCHAIN_TRIPLE='"%native_triple"' -c "%{root}/Bootstrap/toolchain.c" -o "%t.toolchain.o"
+# RUN: %llvm_linker "%t.o" "%t.front.o" "%t.backend.o" "%t.diag.o" "%t.toolchain.o" %runtime %llvm_libs -o "%t.exe"
 # Rebuild the compiler's three library objects with the new compiler.
 # DEFINE: %{boot} = "%t.exe" --stdlib %stdlib --target %native_triple
 # RUN: %{boot} --kind library --module-name Diagnostics --src "%{api}" \

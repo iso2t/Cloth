@@ -8,21 +8,24 @@ using std::strings;
 interop<C> {
     #include <llvm-c/Core.h>
     #include <llvm-c/TargetMachine.h>
+    #include <errno.h>
     #include <stddef.h>
     #include <stdint.h>
-    // Standalone users of the backend can link directly against LLVM.
-    #if defined(__APPLE__)
-    extern const char *cloth_bootstrap_toolchain_triple(void) __attribute__((weak_import));
-    #elif defined(__ELF__)
-    extern const char *cloth_bootstrap_toolchain_triple(void) __attribute__((weak));
+    #include <stdio.h>
+    #include <string.h>
+    #ifdef _WIN32
+    #include <stdlib.h>
+    #include <windows.h>
     #endif
+
+    // Standalone consumers link only LLVM. Darwin needs a definition even
+    // when no toolchain provider is linked. The driver overrides this one.
+    __attribute__((weak)) const char *cloth_bootstrap_toolchain_triple(void) { return NULL; }
 }
 
 fn<usize> defaultTriple() = interop<C> {
-    #if defined(__ELF__) || defined(__APPLE__)
-    if (cloth_bootstrap_toolchain_triple)
-        return (uintptr_t)LLVMNormalizeTargetTriple(cloth_bootstrap_toolchain_triple());
-    #endif
+    const char *triple = cloth_bootstrap_toolchain_triple();
+    if (triple) return (uintptr_t)LLVMNormalizeTargetTriple(triple);
     return (uintptr_t)LLVMGetDefaultTargetTriple();
 };
 
@@ -66,25 +69,36 @@ pub fn disposeMachine(usize machine) = interop<C> {
     if (machine) LLVMDisposeTargetMachine((LLVMTargetMachineRef)machine);
 };
 
-fn<usize> emitFile(usize machine, usize module, final unsigned int<8>[] path, bool ir, bool assembly) = interop<C> {
-    char *message = NULL;
-    LLVMBool failed;
-    if (ir)
-        failed = LLVMPrintModuleToFile((LLVMModuleRef)module, (const char *)path.data, &message);
-    else
-        failed = LLVMTargetMachineEmitToFile((LLVMTargetMachineRef)machine, (LLVMModuleRef)module,
-                                             (const char *)path.data, assembly ? LLVMAssemblyFile : LLVMObjectFile, &message);
-    if (failed) return (uintptr_t)(message ? message : LLVMCreateMessage("Could not write output"));
-    LLVMDisposeMessage(message);
+// LLVMPrintModuleToFile translates LF to CRLF on Windows. Preserve the
+// exact bytes from the same LLVM buffer that the driver publishes.
+fn<usize> writeBytes(final unsigned int<8>[] path, usize data, usize length) = interop<C> {
+    const char *name = (const char *)path.data;
+    #ifdef _WIN32
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, NULL, 0);
+    if (!count) return (uintptr_t)LLVMCreateMessage("Invalid UTF-8 output path");
+    wchar_t *wide = calloc(count, sizeof(*wide));
+    if (!wide) return (uintptr_t)LLVMCreateMessage("Could not allocate output path");
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, wide, count)) {
+        free(wide);
+        return (uintptr_t)LLVMCreateMessage("Invalid UTF-8 output path");
+    }
+    FILE *file = _wfopen(wide, L"wb");
+    free(wide);
+    #else
+    FILE *file = fopen(name, "wb");
+    #endif
+    if (!file) return (uintptr_t)LLVMCreateMessage(strerror(errno));
+    int failed = fwrite((const void *)data, 1, length, file) != length || ferror(file);
+    if (fclose(file) || failed) return (uintptr_t)LLVMCreateMessage("Could not write output");
     return 0;
 };
 
-pub fn<bool> writeModule(usize machine, usize module, string path, bool ir, bool assembly) {
+pub fn<bool> writeModule(string path, usize data, usize length) {
     if (path == "" || path.contains("\0")) {
         error(DiagnosticCode.LlvmEmission.code, "Expected a nonempty output path without null bytes");
         return false;
     }
-    usize failure := emitFile(machine, module, std::encodeUtf8(path + "\0"), ir, assembly);
+    usize failure := writeBytes(std::encodeUtf8(path + "\0"), data, length);
     if (failure == 0) return true;
     error(DiagnosticCode.LlvmEmission.code, "LLVM code emission failed\n" + takeMessage(failure));
     return false;

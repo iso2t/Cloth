@@ -15,13 +15,24 @@ def tool_path(path):
 
 
 suite = Path(__file__).resolve().parent
+params = lit_config.params
 config.name = "Cloth"
-config.test_format = lit.formats.ShTest(execute_external=False)
+bootstrap_timeout = params.get("bootstrap_timeout")
+if bootstrap_timeout is not None:
+    if not bootstrap_timeout.isdecimal() or int(bootstrap_timeout) == 0:
+        lit_config.fatal("bootstrap_timeout must be a positive number of seconds.")
+
+    # Worker processes must be able to import the test format by name.
+    sys.path.insert(0, str(suite / "Support"))
+    from cloth_lit import ClothShTest
+
+    config.test_format = ClothShTest(int(bootstrap_timeout))
+else:
+    config.test_format = lit.formats.ShTest(execute_external=False)
 config.suffixes = [".co", ".clib", ".test"]
 config.excludes = ["Inputs", "Unit", "Support"]
 config.test_source_root = str(suite)
 
-params = lit_config.params
 if not all(key in params for key in ("exec_root", "cloth", "filecheck", "runtime")):
     lit_config.fatal("Run the suite from the repository root with 'make test' or 'mingw32-make test'.")
 if "case" in params:

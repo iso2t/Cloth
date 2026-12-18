@@ -54,7 +54,7 @@ def main():
             assert expected[0] == 1 and b"registered declaration in std/strings.co" in expected[2], expected
             assert run(binary, *flags) == expected
 
-        for flags in (("--help",), ("--version",), ("--help", "--unknown"), ("--print-target", "-o", "x"),
+        for flags in (("--help",), ("--version",), ("--help", "--unknown"), ("--print-target",), ("--print-target", "-o", "x"),
                       ("--target-bits",), ("--emit-object", "x"), ("--src", "app.co", "-o", "x"),
                       ("--extern", "X=a", "--extern", "X=b"), ("--module-name", "foo", "--kind", "executable"),
                       ("--source-module", "X.Raw=a", "--src", "app.co"), ("--source-module", "oops")):

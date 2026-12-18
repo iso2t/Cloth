@@ -5,7 +5,7 @@
 // RUN: %cc "%t.o" %runtime -o "%t.exe"
 // RUN: %expect_exit --stdout-file "%t.expected" --empty-stderr 0 "%t.exe"
 // Exercise the nine-digit fallback even on hosts with 128-bit integers.
-// RUN: %cc -std=c11 -U__SIZEOF_INT128__ -I "%S/../../../Runtime/include" -I "%S/../../../ThirdParty/utf8proc" -DUTF8PROC_STATIC -c "%S/../../../Runtime/src/text.c" -o "%t.text.o"
+// RUN: %cc -std=c11 -DCLOTH_FORCE_DECIMAL_FALLBACK -I "%S/../../../Runtime/include" -I "%S/../../../ThirdParty/utf8proc" -DUTF8PROC_STATIC -c "%S/../../../Runtime/src/text.c" -o "%t.text.o"
 // RUN: %cc "%t.o" "%t.text.o" %runtime -o "%t.fallback.exe"
 // RUN: %expect_exit --stdout-file "%t.expected" --empty-stderr 0 "%t.fallback.exe"
 

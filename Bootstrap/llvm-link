@@ -7,6 +7,9 @@ libs=$("$config" --libs --system-libs core analysis native bitreader linker)
 cxx=${CXX:-c++}
 # Match Backend/Kbuild. LLVM's own build triple may use another ABI spelling.
 triple=$("$cxx" -dumpmachine)
-exec "$cxx" "$@" -L"$("$config" --libdir)" $libs -DCLOTH_TOOLCHAIN_TRIPLE="\"$triple\"" -x c - <<'C'
-const char *cloth_bootstrap_toolchain_triple(void) { return CLOTH_TOOLCHAIN_TRIPLE; }
-C
+# Keep the same stack reserve as the compiler and tests linked by Make.
+case "$triple" in
+    *-mingw*|*-windows-gnu*) set -- "$@" -Wl,--stack,16777216 ;;
+esac
+exec "$cxx" "$@" -L"$("$config" --libdir)" $libs \
+    -DCLOTH_TOOLCHAIN_TRIPLE="\"$triple\"" -x c "$(dirname "$0")/toolchain.c"

@@ -75,7 +75,7 @@ $(unit_runtime_objects): $(unit_obj_dir)/Runtime/%.o: Runtime/src/%.c Makefile T
 
 $(unit_program): $(unit_objects) $(gtest_objects) $(unit_cloth_objects) Makefile Tests/Makefile Compiler/Kbuild Diagnostics/Kbuild Backend/Kbuild
 	@$(make_dir)
-	$(CXX) $(LDFLAGS) $(unit_objects) $(gtest_objects) $(unit_cloth_objects) $(gtest_thread_flags) $(backend_ldlibs) $(LDLIBS) -o "$@"
+	$(CXX) $(LDFLAGS) $(compiler_stack_ldflags) $(unit_objects) $(gtest_objects) $(unit_cloth_objects) $(gtest_thread_flags) $(backend_ldlibs) $(LDLIBS) -o "$@"
 
 -include $(unit_objects:.o=.d) $(unit_runtime_objects:.o=.d) $(gtest_objects:.o=.d)
 
@@ -102,7 +102,7 @@ test-file: test_file_flag := --single
 
 # Compile and link the bootstrap LLVM bindings against the same SDK as Cloth.
 lit-all test-driver test-file: export CLOTH_TEST_LLVM_INCLUDES := --c-include "$(llvm_includedir)" --c-include "$(call llvm_query,--prefix)/include"
-lit-all test-driver test-file: export CLOTH_TEST_LLVM_LINKER := $(CXX) $(LDFLAGS)
+lit-all test-driver test-file: export CLOTH_TEST_LLVM_LINKER := $(CXX) $(LDFLAGS) $(compiler_stack_ldflags)
 lit-all test-driver test-file: export CLOTH_TEST_LLVM_LIBS := $(backend_ldlibs) $(LDLIBS)
 
 lit-all test-driver test-file: $(runtime_archive)

@@ -21,6 +21,9 @@ Build `Shuttle from this checkout <../Shuttle/README.rst>`_ so it recognizes
 From the repository root on Unix, pass the
 `LLVM linker driver <llvm-link>`_ to Shuttle with ``--cc``. It reads
 ``LLVM_CONFIG`` and ``CXX``, defaulting to ``llvm-config`` and ``c++``.
+The linker builds `toolchain.c <toolchain.c>`_ with the target reported
+by ``CXX -dumpmachine`` so the new compiler can use the toolchain's target
+even when LLVM was built for a different host.
 Leave ``CLOTHC`` unset to use the seed. To select a different compiler
 for a single build, pass ``--compiler PATH``.
 
@@ -1047,7 +1050,8 @@ syntax types to Backend. The driver owns the program and keeps all
 source units alive until lowering finishes. The
 `backend test <../Tests/Backend/bootstrap-llvm.test>`_ shows how to
 compile a separate consumer and link Diagnostics, the Cloth runtime
-and LLVM.
+and LLVM. Without ``toolchain.c``, a standalone consumer that calls
+``targetTriple`` gets LLVM's default target.
 
 Create a `LoweredModule <Backend/src/lowered_module.co>`_ with the
 triple from ``cloth --print-target`` and the pointer width used for

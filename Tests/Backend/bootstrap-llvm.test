@@ -18,6 +18,8 @@
 # RUN: %{build} ir "%t.ll"
 # RUN: %{native} --emit llvm-ir -o "%t.native.ll"
 # RUN: diff "%t.native.ll" "%t.ll"
+# RUN: %{build} ir "%t.計算.ll"
+# RUN: diff "%t.native.ll" "%t.計算.ll"
 # RUN: %llvm_as "%t.ll" -o "%t.bc"
 # RUN: %{build} assembly "%t.s"
 # RUN: %{native} --emit assembly -o "%t.native.s"
