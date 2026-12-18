@@ -2,7 +2,7 @@
 
 // See Documentation/compiler/internals/Backend.rst
 
-pub using lowered_module: LoweredModule, EmitKind;
+pub using lowered_module: LoweredModule, EmitKind, OutputBuffer;
 pub using program_lowering: ProgramLowering;
 pub using c_interop: checkInterop;
 pub using value_types: Scalar, TypeRef, ValueRef;
@@ -23,6 +23,7 @@ using std::strings;
 interop<C> {
     #include <llvm-c/Core.h>
     #include <llvm-c/Target.h>
+    #include <llvm-c/TargetMachine.h>
     #include <stdbool.h>
     #include <stdint.h>
     #include <stdlib.h>
@@ -66,6 +67,8 @@ interop<C> {
     }
 
     static LLVMTypeRef componentType(LLVMTypeRef t, size_t index) {
+        // Unlike LLVMArrayType2, insertvalue and extractvalue take an unsigned index.
+        if (index > UINT32_MAX) return NULL;
         if (LLVMGetTypeKind(t) == LLVMArrayTypeKind && index < LLVMGetArrayLength2(t)) return LLVMGetElementType(t);
         if (LLVMGetTypeKind(t) == LLVMStructTypeKind && index < LLVMCountStructElementTypes(t))
             return LLVMStructGetTypeAtIndex(t, (unsigned)index);
@@ -112,9 +115,54 @@ pub fn<bool> verifyIr(usize module) = module != 0 && verify(module);
 pub fn<bool> emitModule(usize machine, usize module, string path, bool ir, bool assembly) =
     verifyIr(module) && writeModule(machine, module, path, ir, assembly);
 
+// The driver publishes a complete buffer. Keep LLVM's storage alive
+// through the write without copying the output into a Cloth array.
+pub fn<usize> generateBuffer(usize machine, usize module, bool ir, bool assembly) = interop<C> {
+    if (ir) return (uintptr_t)LLVMPrintModuleToString((LLVMModuleRef)module);
+    char *message = NULL;
+    LLVMMemoryBufferRef buffer = NULL;
+    LLVMBool failed = LLVMTargetMachineEmitToMemoryBuffer((LLVMTargetMachineRef)machine, (LLVMModuleRef)module,
+        assembly ? LLVMAssemblyFile : LLVMObjectFile, &message, &buffer);
+    LLVMDisposeMessage(message);
+    if (!failed) return (uintptr_t)buffer;
+    if (buffer) LLVMDisposeMemoryBuffer(buffer);
+    return 0;
+};
+
+pub fn<usize> bufferData(usize handle, bool ir) = interop<C> {
+    return ir ? handle : (uintptr_t)LLVMGetBufferStart((LLVMMemoryBufferRef)handle);
+};
+
+pub fn<usize> bufferSize(usize handle, bool ir) = interop<C> {
+    return ir ? strlen((const char *)handle) : LLVMGetBufferSize((LLVMMemoryBufferRef)handle);
+};
+
+pub fn releaseBuffer(usize handle, bool ir) = interop<C> {
+    if (ir) LLVMDisposeMessage((char *)handle);
+    else LLVMDisposeMemoryBuffer((LLVMMemoryBufferRef)handle);
+};
+
 pub fn<usize> namedStorage(usize context, string name, usize refs, usize count) =
     classStorage(context, std::encodeUtf8("cloth.object." + name + "\0"), refs, count);
 pub fn<usize> storageLayout(usize module, usize type, bool alignment, bool payload) = layoutConstant(module, type, alignment, payload);
+// After validating each field, check LLVM's actual layout including
+// hidden shape fields and padding. A wrapped offset or final size can
+// otherwise make an oversized struct look small on a 64-bit target.
+pub fn<bool> structFits(usize module, usize type, usize limit) = interop<C> {
+    LLVMTypeRef t = (LLVMTypeRef)type;
+    if (LLVMGetTypeKind(t) != LLVMStructTypeKind || !LLVMTypeIsSized(t)) return false;
+    LLVMTargetDataRef data = LLVMGetModuleDataLayout((LLVMModuleRef)module);
+    uint64_t end = 0;
+    for (unsigned i = 0, count = LLVMCountStructElementTypes(t); i < count; ++i) {
+        uint64_t offset = LLVMOffsetOfElement(data, t, i);
+        uint64_t size = LLVMABISizeOfType(data, LLVMStructGetTypeAtIndex(t, i));
+        if (offset < end || offset > limit || size > limit - offset) return false;
+        end = offset + size;
+    }
+    uint64_t size = LLVMABISizeOfType(data, t);
+    return end <= size && size <= limit;
+};
+
 pub fn<usize> structOffset(usize module, usize type, usize index) = interop<C> {
     LLVMTypeRef t = (LLVMTypeRef)type;
     if (LLVMGetTypeKind(t) != LLVMStructTypeKind || index >= LLVMCountStructElementTypes(t)) return 0;
@@ -530,7 +578,7 @@ pub fn<usize> rangeType(usize endpoint) = interop<C> {
 
 pub fn<usize> arrayType(usize element, usize length) = interop<C> {
     LLVMTypeRef t = (LLVMTypeRef)element;
-    if (!LLVMTypeIsSized(t) || length > UINT32_MAX) return 0;
+    if (!LLVMTypeIsSized(t)) return 0;
     return (uintptr_t)LLVMArrayType2(t, length);
 };
 

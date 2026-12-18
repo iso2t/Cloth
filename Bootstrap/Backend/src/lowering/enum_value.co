@@ -2,8 +2,10 @@
 
 // See Backend/src/backend/enum_payloads.cpp
 
+using Diagnostics: DiagnosticCode;
 using Frontend: NodeId, NodeKind, ResolvedType, SymbolKind;
 using program_lowering: EnumField;
+using lowering.array_shape: tracksShape;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using value_types: Scalar, ValueRef;
@@ -45,14 +47,63 @@ fn<bool> needsInitializer(FunctionLowering f, usize body, NodeId site, ResolvedT
     return false;
 }
 
+// Check each dimension before asking LLVM for the size of its array.
+// A value contains inline fields, while stored structs can own separate
+// buffers. Each buffer must fit independently across all outer dimensions.
+fn<usize?> backingBytes(FunctionLowering f, NodeId use, ResolvedType type, usize limit) {
+    def m := f.module;
+    def payload := type.payload();
+    usize backing = 0;
+    if (payload.array() && !payload.dynamicArray()) {
+        usize? count := payload.length();
+        if (count == null) return null;
+        def element := payload.element();
+        usize? nested := backingBytes(f, use, element, limit);
+        if (nested == null) return null;
+        def stored := f.owner.slotType(f.context, use, element, tracksShape(element));
+        def value := f.owner.valueType(f.context, use, element);
+        if (!f.valid()) return null;
+        usize stride := m.knownIndex(m.objectLayout(stored, false), usize::max);
+        usize size := m.knownIndex(m.objectLayout(value, false), usize::max);
+        usize largest := if (stride > nested) stride else nested;
+        if ((largest != 0 && count > limit / largest) || (size != 0 && count > limit / size)) return null;
+        backing = largest * count;
+    } else if (f.owner.program.isStruct(payload) && !f.owner.program.isRange(payload)) {
+        for (def field <- f.owner.program.structFields(f.context, payload)) {
+            usize? nested := backingBytes(f, use, field, limit);
+            if (nested == null) return null;
+            if (nested > backing) backing = nested;
+        }
+        if (!m.fitsStruct(f.owner.valueType(f.context, use, payload), limit)) return null;
+    }
+    if (type.nullable()) {
+        // The presence byte takes a full alignment unit in each layout.
+        def value := f.owner.valueType(f.context, use, payload);
+        def slot := f.owner.slotType(f.context, use, payload);
+        if (!f.valid()) return null;
+        for (def layout <- [value, slot]) {
+            usize size := m.knownIndex(m.objectLayout(layout, false), usize::max);
+            usize alignment := m.knownIndex(m.objectLayout(layout, true), usize::max);
+            if (size > limit - alignment) return null;
+        }
+    }
+    return backing;
+}
+
 // Each field has one constant column, indexed by the unsigned case tag.
 // Case arguments and header defaults were checked in different bodies.
-fn<EnumField> column(FunctionLowering f, usize field) {
+fn<EnumField> column(FunctionLowering f, NodeId use, usize field) {
     for (def cached <- f.owner.enumFields) if (cached.symbol == field) return cached;
     def program := f.owner.program;
     def table := program.table;
     def member := table.get(field);
     def type := program.signature(field).value;
+    usize limit := if (program.sizeBits == 32) 4294967295 else usize::max;
+    if (backingBytes(f, use, type, limit) == null) {
+        table.fail(DiagnosticCode.UnsupportedLowering, #"LLVM lowering does not support enum payload type '{type.spelling()}'",
+                   f.unit.node(use).span, "unsupported enum payload field");
+        return {field, {0, 0}, false};
+    }
     def unit := table.unit(field);
     def header := member.declaration;
     usize entry = table.head(member.owner);
@@ -80,6 +131,7 @@ fn<EnumField> column(FunctionLowering f, usize field) {
         if (initialized) values.append(f.owner.enumInitializer(bodies[i], site, type, name));
         else {
             def body = FunctionLowering::new(f.owner, bodies[i], unit, f.module);
+            body.constantPayload = true;
             def initial := body.convert(site, expression(body, site), type);
             if (body.valid() && !f.module.constantValueOf(initial))
                 body.fail(site, "LLVM lowering requires a constant value for this enum payload");
@@ -99,7 +151,7 @@ pub fn<ValueRef> readEnumField(FunctionLowering f, NodeId id, usize field) {
     def m := f.module;
     def tag := if (f.unit.node(id).kind == NodeKind.NameExpression) m.parameter(0) else expression(f, f.unit.child(id, 0));
     if (!f.active()) return {0, 0};
-    def table := column(f, field);
+    def table := column(f, id, field);
     if (!f.active()) return {0, 0};
     def offset := m.integerCast(tag, m.scalar(Scalar.Size), false);
     // Narrowing projects the payload after reading the full column cell.

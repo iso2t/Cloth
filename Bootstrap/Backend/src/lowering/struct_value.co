@@ -38,7 +38,9 @@ pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id) {
         def field := snapshot(f, item, fields[i], value);
         if (!f.active()) return {0, 0};
         result = f.module.insert(result, i, field);
-        if (tracksShape(fields[i])) {
+        // An enum constant has no previous array shape. The field's
+        // nullable tag supplies its current presence when it is copied.
+        if (!f.constantPayload && tracksShape(fields[i])) {
             def index := f.owner.witness(type, i);
             def shape := if (fields[i].payload().dynamicArray())
                 growableWitness(f, fields[i], field, f.module.initial(f.owner.valueType(f.context, item, fields[i])))

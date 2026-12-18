@@ -43,7 +43,7 @@ pub fn<ValueRef> metadata(FunctionLowering f, ResolvedType type) {
     }
     def m := f.module;
     def subject := type.payload();
-    ValueRef record = m.insert(m.initial(recordType(f)), 0, m.textLiteral(type.name));
+    ValueRef record = m.insert(m.initial(recordType(f)), 0, m.textLiteral(type.spelling()));
     if (subject.array()) record = m.insert(record, 1, metadata(f, subject.element()));
     for (usize i <- 2..9) record = m.insert(record, i, property(f, subject, i));
     def address := m.constantGlobal("cloth.type", record, false);
@@ -73,7 +73,6 @@ pub fn<ValueRef> query(FunctionLowering f, NodeId id, NodeId base, string name) 
     ResolvedType? known := represented(f, base);
     def address := expression(f, base);
     if (!f.active()) return {0, 0};
-    if (name == "name") return m.loadBuffer(m.textType(), address);
     usize index := if (name == "element") 1 else if (name == "rank") 2 else if (name == "extent") 3
                    else if (name == "width") 4 else if (name == "isarray") 5 else if (name == "hasextent") 6
                    else if (name == "isunsigned") 7 else if (name == "isnumeric") 8 else 0;

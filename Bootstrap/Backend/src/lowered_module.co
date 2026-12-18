@@ -17,9 +17,30 @@ using Frontend: CheckedProgram;
 using c_interop: compileInterop;
 using function_abi: FunctionRef, declare, call, typeRefs, valueRefs;
 using llvm.core: Handles;
+using api: generateBuffer, bufferData, bufferSize, releaseBuffer, structFits;
 using api: enumElement, constantTable, namedStorage, storageLayout, structOffset, typeTag, viewList, dispatchTable, stateTag, stateEntry, finishTable, buildIndirect;
 using std::strings;
 using value_types: Scalar, TypeRef, ValueRef, scalarType;
+
+pub final typedef<class> OutputBuffer(usize handle, bool ir) {
+    pub mt<usize> data() = bufferData(handle, ir);
+    pub mt<usize> size() = bufferSize(handle, ir);
+    pub ~OutputBuffer { releaseBuffer(handle, ir); }
+}
+
+fn<OutputBuffer?> emitBuffer(usize machine, usize module, bool ir, bool assembly) {
+    usize handle := generateBuffer(machine, module, ir, assembly);
+    if (handle == 0) {
+        error(DiagnosticCode.LlvmEmission.code, if (ir) "LLVM could not print the module" else "LLVM code emission failed");
+        return null;
+    }
+    if (bufferSize(handle, ir) == 0) {
+        releaseBuffer(handle, ir);
+        error(DiagnosticCode.LlvmEmission.code, "LLVM returned empty output");
+        return null;
+    }
+    return OutputBuffer::new(handle, ir);
+}
 
 pub typedef<enum> EmitKind { pub LlvmIr, pub Assembly, pub Object; }
 pub typedef<struct> BlockRef {
@@ -39,6 +60,10 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
 
     pub mt<bool> valid() = h.module != 0 && !failed;
     pub mt<bool> verify() = valid() && verifyIr(h.module);
+    pub mt<OutputBuffer?> output(EmitKind kind) {
+        if (!verify()) return null;
+        return emitBuffer(h.machine, h.module, kind == EmitKind.LlvmIr, kind == EmitKind.Assembly);
+    }
     pub mt<bool> emit(EmitKind kind, string path) = valid() &&
         emitModule(h.machine, h.module, path, kind == EmitKind.LlvmIr, kind == EmitKind.Assembly);
 
@@ -125,6 +150,9 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         valid() && compileInterop(program, triple, includes, sources, h.module, functions);
 
     pub mt<string> target() = triple;
+
+    pub mt<bool> fitsStruct(TypeRef type, usize limit) =
+        valid() && type.belongsTo(h.context) && structFits(h.module, type.handle, limit);
 
     pub mt<usize> fieldOffset(TypeRef type, usize index) =
         if (valid() && type.belongsTo(h.context)) structOffset(h.module, type.handle, index) else 0;

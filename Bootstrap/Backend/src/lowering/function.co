@@ -61,6 +61,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
                                           pub SourceUnit unit, pub LoweredModule module) {
     def<Binding[]> bindings = [];
     def<bool> inDefault = false;
+    pub def<bool> constantPayload = false;
     // An indirect assignment captures its target before the right hand side.
     def<Binding[]> indirect = [];
     def<BufferOwner[]> owners = [];

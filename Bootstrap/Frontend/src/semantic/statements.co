@@ -42,7 +42,8 @@ pub fn checkReturn(Body b, NodeId id) {
         return;
     }
     if (b.results::size != info.results::size) {
-        b.table.fail(DiagnosticCode.ResultArity, #"Expected {b.results::size} result(s), found {info.results::size}",
+        DiagnosticCode code := if (b.results::size == 1 && info.results::size == 0) DiagnosticCode.ReturnType else DiagnosticCode.ResultArity;
+        b.table.fail(code, #"Expected {b.results::size} result(s), found {info.results::size}",
                      n.span, "", b.returnSite());
         return;
     }
@@ -400,6 +401,7 @@ fn assign(Body b, NodeId id) {
     Node n := b.node(id);
     if (n.kind == NodeKind.Update) {
         def stored := writable(b, b.child(id, 0), n.value);
+        if (b.failed() || b.stopped) return;
         def type := if (b.present(b.child(id, 0))) stored.payload() else stored;
         if (hasReceiver(type)) {
             for (def candidate <- b.members(type.symbol, n.value)) {

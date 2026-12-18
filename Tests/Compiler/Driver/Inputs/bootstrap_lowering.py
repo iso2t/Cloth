@@ -52,6 +52,7 @@ def main():
         "type-metadata-constants", "enum-constants", "float-literal-precision",
         "number-type-tests", "number-class-equality", "stdlib-memory", "stdlib-random",
         "fixed-array-owner-checks", "queue-iteration", "deque-iteration",
+        "growable-function-arrays", "stdlib-map",
     )
 
     def fixture_source(name):
@@ -67,18 +68,19 @@ def main():
         "bootstrap-range-steps", "float-range-endpoints", "additive-integer-range-loop-values",
         "multiplicative-integer-range-loop-values", "division-integer-range-loop-values",
         "remainder-integer-range-loop-values",
-        "enum-comparisons", "enum-payload-narrowing", "nullable-enum-values", "value-type-tests",
+        "enum-comparisons", "enum-payload-narrowing", "enum-aggregate-copy", "nullable-enum-values", "value-type-tests",
         "fixed-array-iteration-values", "growable-scalar-array-values", "stdlib-text", "stdlib-input",
         "stdlib-format", "stdlib-console",
         "fixed-array-iteration", "growable-array-traversal", "growable-scalar-arrays",
-        "immutable-struct", "mutable-struct", "nested-struct", "array-of-structs",
+        "immutable-struct", "mutable-struct", "nested-struct", "array-of-structs", "array-of-struct-values",
         "nullable-integer", "nullable-float", "nullable-boolean", "nullable-character",
         "nullable-struct", "guarded-struct-field", "struct-range-fields", "struct-range-field-values",
         "nullable-integer-range", "nullable-integer-range-equality", "nullable-fixed-array",
         "nullable-fixed-array-equality", "fixed-array-nullable-equality", "growable-nullable-cells",
         "fixed-array-fields", "nullable-fixed-array-fields", "rectangular-array", "rectangular-array-write",
         "rectangular-array-iteration", "rectangular-array-equality", "growable-rectangular-array",
-        "rectangular-array-values", "rectangular-array-equality-values", "nullable-array-rows",
+        "rectangular-array-values", "rectangular-array-write-values", "rectangular-array-equality-values",
+        "nullable-array-rows",
         "nullable-array-row-values", "growable-nullable-rows", "guarded-array-mutations",
         "growable-struct-cells", "enum-growable-payload",
         "managed-array-cells", "mixed-array-fields", "bootstrap-strings", "bootstrap-generics", "bootstrap-results",
@@ -99,6 +101,33 @@ def main():
     ):
         obj = name if name in object_fixtures else None
         compare(fixture_source(name), obj=obj)
+
+    # Only plus and twice share a specialization of keep.
+    compare("""
+        fn<int> plus(int n) = n + 1;
+        fn<int> twice(int value) = value * 2;
+        fn<bool> positive(int n) = n > 0;
+        fn<int> number(bool flag) = if (flag) 42 else 0;
+        fn<T> keep<T>(T fnValue) = fnValue;
+        pub fn<int> main() {
+            def a := keep(plus);
+            def b := keep(twice);
+            def c := keep(positive);
+            def d := keep(number);
+            return d(c(a(0)) && b(21) == 42 && a(21) == 22);
+        }
+    """, obj="callback-signatures")
+    compare("""
+        typedef<class> Pair<A, B>(pub A first, pub B second) {}
+        pub fn<int> main() {
+            def inner := Pair<int, bool>::new(42, true);
+            def outer := Pair<string, Pair<int, bool>>::new("a", inner);
+            bool same := outer::type::str == "Pair<string, Pair<int, bool>>";
+            outer::delete;
+            inner::delete;
+            return if (same) 42 else 1;
+        }
+    """, obj="nested-type-name")
 
     # Compare the full 65,536-bit specializations without running the
     # target's wide integer legalization for every IR comparison.
@@ -333,6 +362,26 @@ def main():
             return result;
         }
     """, obj="guarded-array-fields")
+
+    # Keep argument order through an exit. The body, later arguments
+    # and default would all require an unrepresentable enum field.
+    compare("""
+        using std::system;
+        using std::console;
+        using namespace std;
+        typedef<enum> Mode(pub int[0xffffffff][0xffffffff]? values = null) { pub On; }
+        fn<int> mark(int n) { println(n); return n; }
+        fn<int> read() = if (Mode.On.values == null) 42 else 0;
+        fn<int> pick(int a, int b, int c, int d ?: read()) = read();
+        pub fn<int> main() = pick(c = mark(1), a = exit(0), b = read());
+    """, obj="exiting-argument")
+    compare("""
+        using std::system;
+        using std::console;
+        using namespace std;
+        fn<int> first() { println(2); return 19; }
+        pub fn<int> main() = exit(first(), exit(0));
+    """, obj="nested-exit")
 
     # A default that exits must run before the allocation. The diagnostic
     # uses the location of exit in the constructor declaration.
@@ -822,6 +871,16 @@ def main():
         typedef<struct> P { pub int a; pub operator ==(P other, self) = a > other.a; }
         fn<int> main() { P x = {40}; P y = {42}; return if (x == y) 42 else 0; }
     """)
+    # The middle index exits before the last index or update can run.
+    compare("""
+        fn<int> index() = 0;
+        fn<int> update(bool stop) {
+            int[1][1][1] grid = [[[1]]];
+            grid[index()][if (stop) { return 42; } else { return 7; }][index()]++;
+        }
+        fn<int> main() = update(true);
+    """, obj="exiting-array-update")
+
     # Mutable fixed-array fields need independent storage in every cell.
     compare("""
         typedef<struct> Row { pub int[2] cells; }
@@ -894,7 +953,12 @@ def main():
     # narrowing, guarded side effects and ownership across call boundaries.
     compare("""
         fn<int?> truncate(final float? x) = x -> int?;
+        fn<float?> widen(int x) = x -> float?;
+        fn<int, int> bump(int& n) { n++; return n, n; }
         fn<int> main() {
+            int seed = 39;
+            bump(seed) -> void;
+            if (widen(seed) != 40.0) return 0;
             int? missing = truncate(null);
             if (missing != null) return 0;
             int? value = truncate(40.5);

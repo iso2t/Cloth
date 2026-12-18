@@ -62,16 +62,20 @@ fn<ValueRef> initializeArray(FunctionLowering f, NodeId site, ResolvedType type,
 // memory and in a value. A loop keeps the generated code size constant.
 fn copyBuffer(FunctionLowering f, NodeId site, ResolvedType type, ValueRef cells, ValueRef values,
               bool store, bool initialize, Dimension[] dimensions, Backing storage ?: {false, {0, 0}}, ValueRef? bounds ?: null) {
-    usize count := type.length() ?: 0;
-    if (count == 0 || !f.active()) return;
+    if (!f.active()) return;
     def m := f.module;
+    // An empty inner dimension leaves no cells to convert, even when
+    // the outer array still has rows to iterate over.
+    def buffer := f.owner.slotType(f.context, site, type);
+    if (m.isZero(m.objectLayout(buffer, false))) return;
+    usize count := type.length() ?: 0;
     def body := m.block("array.copy.cell");
     def end := m.block("array.copy.done");
     def entry := m.jump(body);
     m.position(body);
     def index := m.merge(m.integer(f.owner.program.sizeBits));
     m.incoming(index, word(f, 0), entry);
-    def cell := m.cell(f.owner.slotType(f.context, site, type), cells, index);
+    def cell := m.cell(buffer, cells, index);
     def value := m.cell(f.owner.valueType(f.context, site, type), values, index);
     if (initialize && !storage.cell) dimensions.append({count, index, entry});
     def element := type.element();

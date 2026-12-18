@@ -171,13 +171,12 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
             for (def i <- 0..count) values.append(f.module.constant(tag, i -> int<64>));
             return f.module.initialArray(tag, values);
         }
-        if (n.value == "name" || n.value == "ordinal") {
+        if (n.value == "name") {
             def type := f.typeOf(base);
             if (type.symbol != 0 && f.owner.program.table.syntax(type.symbol).kind == NodeKind.EnumDeclaration) {
                 def tag := expression(f, base);
                 if (!f.active()) return {0, 0};
-                if (n.value == "name") return enumName(f, type.symbol, tag);
-                return f.module.integerCast(tag, f.module.scalar(Scalar.Size), false);
+                return enumName(f, type.symbol, tag);
             }
         }
     }
@@ -263,6 +262,10 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     }
     if (n.kind == NodeKind.CastExpression) {
         NodeId operand := f.unit.child(id, 0);
+        if (f.typeOf(id).name == "void") {
+            expression(f, operand);
+            return {0, 0};
+        }
         return f.lowerAs(operand, f.typeOf(id));
     }
     if (n.kind == NodeKind.FloatLiteral) {

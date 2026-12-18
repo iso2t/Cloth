@@ -136,6 +136,12 @@ Recursive calls reuse the existing signature. The
 follow calls between templates to catch expanding recursion such as
 ``grow<T>()`` calling ``grow<T[]>()``, even if nobody calls ``grow``.
 
+When a type argument is a function, the checker compares its parameter
+and result types. In the `callback array example
+<../Tests/Compiler/Driver/growable-function-arrays.co>`_,
+``last(twice, addOne)`` and ``last(saved)`` share one specialization.
+The first call returns ``addOne`` and the second returns ``twice``.
+
 The `state checker <Frontend/src/semantic/state_tables.co>`_ matches
 implementations to their host's contracts. It checks the initial payload
 and each transition against the declared type. When the active states
@@ -209,6 +215,13 @@ the driver use the LLVM default. Pass
 toolchain when it differs. On x86, ``--target-bits 32`` or
 ``--target-bits 64`` selects the pointer width.
 
+The driver checks the destination against the entry file, imports and C
+sources before lowering. LLVM generates the output in memory. The
+`output writer <Frontend/src/file/output_file.co>`_ writes a temporary file
+in the destination directory and replaces the destination only after the
+write and close succeed. A failed write reports ``C0013`` and leaves any
+previous output intact.
+
 The `program lowering pass <Backend/src/program_lowering.co>`_ starts
 with the checked entry point or the library's exported functions.
 It declares each reachable function once
@@ -220,6 +233,11 @@ helpers that receive the earlier parameters. For ``T::new()``, the
 `constructor bound <../Tests/Compiler/Driver/Inputs/generic-specialization.co>`_
 supplies the argument names and defaults. The concrete class supplies
 the constructor body.
+
+In the `argument order test <../Tests/Compiler/Driver/call-results.test>`_,
+``pick(c = mark(1), a = exit(7), b = mark(3))`` prints 1 and exits with
+status 7. The checker still verifies the type of ``mark(3)``. At runtime
+the exit skips that argument, the omitted default and the body of ``pick``.
 
 In the `variadic example <../Tests/Compiler/Driver/Inputs/variadic_parameters/main.co>`_,
 ``sum(1, 2)`` and ``sum([1, 2])`` both pass one array to ``sum(int... numbers)``.
@@ -312,7 +330,9 @@ The `result lowering pass <Backend/src/lowering/results.co>`_ packs
 multiple results into one LLVM struct. It captures each value from left
 to right before the first store, so ``a, b = b, a;`` swaps two values.
 Each returned string or array has its own cleanup, including values
-discarded with ``_``.
+discarded with ``_``. Writing ``read() -> void`` runs the call and discards
+all its results. Returning a void call from a function that promises
+one result reports ``C3032`` at the call.
 
 The `scalar pass <Backend/src/lowering/scalars.co>`_ handles integers,
 floating-point numbers, booleans and characters. It supports arithmetic,
@@ -322,11 +342,19 @@ types expose ``::min`` and ``::max``. Numeric methods such as ``.smaller()``
 and ``.clamp()`` use the receiver's width and signedness for each
 ``self`` parameter. Booleans and characters support ``.toInt()``.
 
+The `primitive method checker <Frontend/src/semantic/primitive_methods.co>`_
+uses the selected library signature. For example, ``n.toStringRadix(36 + 1)``
+reports ``C3074`` because the integer argument must be between 2 and 36.
+A `replacement library <../Tests/Compiler/Driver/numeric-methods.test>`_
+can add a string overload with its own parameter names. The radix check
+applies only to the integer overload.
+
 The `type metadata pass <Backend/src/lowering/type_metadata.co>`_ gives
 each type a shared record. For example, ``int<42>::type::width`` is 42.
 A function receiving a ``typeinfo`` value can read the same field at
 runtime. Asking for the width of a nonnumeric type through that
-parameter raises a runtime error.
+parameter raises a runtime error. For a generic class, ``value::type::str``
+uses the same spacing as the LLVM type name, as in ``Map<int, int>``.
 
 The bootstrap can use a fixed extent or rank in a named constant.
 For example, ``const usize ROWS = int[2]?[3]::type::extent;`` gives
@@ -375,11 +403,22 @@ Unicode scalars. For example, ``"é\0😀"::size`` is 3.
 Use ``+`` or ``+=`` to concatenate strings and ``==`` or ``!=`` to compare
 their contents. `Interpolation <Backend/src/lowering/text_format.co>`_
 uses the receiver's ``::str`` operator and formats array elements
-recursively. An enum without a custom ``::str`` uses its case name.
+recursively. If a `partial standard library <../Tests/Compiler/Driver/primitive-text.test>`_
+omits the boolean formatter, ``print(true)`` reports ``C3049`` even when
+the console module is available. An enum without a custom ``::str`` uses
+its case name.
 An integer cast reads the unsigned case tag. The same tag selects an
 `enum field <Backend/src/lowering/enum_value.co>`_ from a constant table.
 Fields containing growable arrays or boxed numbers use initializer
-functions so each read gets its own value. The bootstrap compiles the standard library's
+functions so each read gets its own value.
+
+The backend checks a field's layout when it first lowers a read. In the
+`oversized payload test <../Tests/Compiler/Driver/emit-object-errors.test>`_,
+each extent fits in ``usize``, but the full array exceeds the target address
+space. Checking the declaration succeeds. Emitting code for
+``Mode.On.values`` reports ``C4040`` at that expression.
+
+The bootstrap compiles the standard library's
 `string and character methods <../Stdlib/StandardLibrary/src/std/primitive.co>`_
 and lowers their `intrinsics <Backend/src/lowering/text_intrinsics.co>`_
 to runtime calls. For example, ``"é😀".charAt(1)`` returns ``'😀'``.
@@ -495,6 +534,12 @@ tag. `Nullable equality <Backend/src/lowering/nullable_equality.co>`_
 treats two absent values as equal and calls a struct's equality operator
 only when both operands are present.
 
+For ``float? x``, ``x -> int?`` converts a present value and preserves
+``null``. Casting directly to ``int`` requires a check such as
+``if (x != null) x -> int else 0``. Without that check, the
+`nullable cast test <../Tests/Compiler/Driver/nullable-float.test>`_
+reports ``C3062`` at the cast.
+
 `Guarded access <Backend/src/lowering/guarded_access.co>`_ evaluates
 the receiver once. In ``sample?.read(index()) ?: 7``, an absent sample
 skips both calls. The fallback runs only if the guarded result is absent.
@@ -565,11 +610,22 @@ an ``int[]?`` buffer. The `element callbacks <Backend/src/lowering/array_cells.c
 give each inserted row independent storage. A row returned by
 ``rows.removeAt(i)`` keeps its contents after ``rows.clear()``.
 
+In the `array of structs example
+<../Tests/Compiler/Driver/Inputs/array-of-struct-values.co>`_,
+``Row[2][0]`` still has two rows. Iteration visits both rows, but the
+`aggregate storage pass <Backend/src/lowering/aggregate_storage.co>`_
+can skip the copy loop because neither row contains a cell.
+
 For an `indexed assignment <Backend/src/lowering/array_place.co>`_ such as
 ``rows[i].pair[j] = next()``, the bootstrap evaluates both indices once.
 If ``next()`` resizes ``rows``, the write uses the current buffer and checks
 that row ``i`` still exists. A method call borrows the original receiver.
 If an argument invalidates that receiver, the runtime reports an error.
+
+If an index returns from the function, evaluation stops there. The
+`rectangular array example
+<../Tests/Compiler/Driver/Inputs/rectangular-array-write-values.co>`_
+prints 1 through 7 and returns 42 before either call marked 99 can run.
 
 Each nullable array field has a hidden
 `shape record <Backend/src/lowering/array_shape.co>`_. Assigning ``null``
@@ -578,6 +634,12 @@ remembers them too. For example, if ``rows`` held ``[[]]``, assigning
 ``[[42]]`` after setting the field to ``null`` fails the width check.
 Replacing the whole struct with a fresh ``{null}`` lets the next assignment
 establish a new width.
+
+In the `enum constant example
+<../Tests/Compiler/Driver/Inputs/enum-aggregate-copy.co>`_,
+``Inventory.Full.batch.cells`` starts with an empty shape record.
+The first copy reads the field's nullable tag to tell whether the
+array is present.
 
 For programs with string operations, command-line arguments, growable
 arrays, struct methods, struct equality or runtime checks, link the target's
@@ -976,11 +1038,12 @@ both x86 widths. Omit both ``--target-bits`` options to check only the host.
 
    python3 Tests/Support/bootstrap_parity.py --compiler "$compiler" \
        --bootstrap "$scratch/stage3" --runtime "$runtime" \
-       --target-bits 64 --target-bits 32 --json "$scratch/parity.json"
+       --target-bits 64 --target-bits 32 --strict --json "$scratch/parity.json"
 
-The report lists unsupported cases separately. The command fails on a
-tool failure, a crash or a runtime mismatch. Add ``--strict`` to fail on
-unsupported reference programs or any byte difference as well.
+With ``--strict``, any unsupported reference program or byte difference
+fails the comparison. Omit it to list these differences without failing
+the command. A tool failure, crash or runtime mismatch always fails the
+comparison.
 
 Run the tests
 -------------

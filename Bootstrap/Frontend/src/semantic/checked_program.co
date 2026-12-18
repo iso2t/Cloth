@@ -357,18 +357,30 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
 
     pub mt checkTemplates() = checkDependencies(self, uses);
 
+    // Function values keep the source declaration for calls. Their
+    // type, including when used as a generic argument, is structural.
+    pub mt<bool> sameFunctionType(usize left, usize right) {
+        if (left == 0 || right == 0 || table.get(symbolFor(left)).kind != SymbolKind.Function
+            || table.get(symbolFor(right)).kind != SymbolKind.Function) return false;
+        def a := signature(left);
+        def b := signature(right);
+        return sameSignature(a, b) && matchingResults(a, b);
+    }
+
     pub mt<usize> findBody(usize target, ResolvedType owner, ResolvedType[] types) {
         for (def i <- 0..instances::size) {
-            if (instances[i].matches(target, owner, types)) return table.size() + i + 1;
+            if (instances[i].matches(self, target, owner, types)) return table.size() + i + 1;
         }
         return target;
     }
 
-    // Formatting a user-defined value calls its ::str operator implicitly. Array
-    // formatting uses the same operator for each present leaf.
+    // Resolve the formatter on the present leaf, including for arrays.
+    // Primitive families only have the operators supplied by the library.
     pub mt<bool> printable(ResolvedType type) {
         ResolvedType leaf = type.payload();
         while (leaf.array()) leaf = leaf.element().payload();
+        string family := leaf.primitiveFamily();
+        if (family != "") return table.member(standardType(family), "str", SymbolKind.Operator) != 0;
         if (leaf.symbol == 0) return !leaf.borrowed() && leaf.name != "void";
         return isObject(leaf) || table.syntax(leaf.symbol).kind == NodeKind.EnumDeclaration
             || table.member(leaf.symbol, "str", SymbolKind.Operator) != 0;
@@ -517,12 +529,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     }
 
     pub mt<usize> primitiveOwner(ResolvedType type) {
-        string family = "";
-        if (type.integer()) family = "Integer";
-        else if (type.floating()) family = "Float";
-        else if (type.name == "char") family = "Char";
-        else if (type.name == "bool") family = "Bool";
-        else if (type.name == "string") family = "String";
+        string family := type.primitiveFamily();
         return if (family == "") 0 else standardType(family);
     }
 

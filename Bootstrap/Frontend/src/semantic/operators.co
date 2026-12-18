@@ -162,8 +162,11 @@ pub fn<ExpressionInfo> unary(Body b, NodeId id, ResolvedType? hint) {
 
 pub fn<ExpressionInfo> cast(Body b, NodeId id) {
     ResolvedType destination := plain(b.part(id, 1).value);
+    if (destination.name == "void") return empty(expression(b, b.child(id, 0)).fallsThrough);
     ResolvedType? hint = null;
-    if (destination.floating()) hint = destination;
+    // Only a literal takes its precision from the cast. Computed values
+    // have already rounded at their own width.
+    if (destination.payload().floating() && takesPrecision(b, b.child(id, 0))) hint = destination.payload();
     ResolvedType source := scalar(b, b.child(id, 0), hint);
     if (source.symbol != 0 || (b.program.numberState != 0 && b.part(id, 1).value == b.table.get(b.program.numberState).name)) {
         string name := b.part(id, 1).value;
@@ -182,13 +185,15 @@ pub fn<ExpressionInfo> cast(Body b, NodeId id) {
         b.unknownEffect();
         return value(b.program.signature(conversion).results[0], method);
     }
-    if (source.symbol != 0 && !source.payload().array() && b.table.syntax(source.symbol).kind == NodeKind.EnumDeclaration
-        && target.payload().integer())
-        return value(target);
-    if (source.nullable() && target.nullable() && numeric(b, source.payload()) && numeric(b, target.payload())) return value(target);
-    if (b.accepts(target, source) || (source.name != "bool" && b.accepts(source, target)) || (numeric(b, source) && numeric(b, target))
-        || (source.integer() && target.name == "bool")
-        || (source.symbol != 0 && target.symbol != 0)) return value(target);
+    if ((source.nullable() || source.name == "null") && !target.nullable()) {
+        b.table.fail(DiagnosticCode.NullablePayloadAccess, "A nullable value needs a null check before casting", b.node(id).span);
+        return empty();
+    }
+    def from := source.payload();
+    def to := target.payload();
+    bool tag := from.symbol != 0 && !from.array() && b.table.syntax(from.symbol).kind == NodeKind.EnumDeclaration
+        && (sameType(from, to) || to.name == "int");
+    if (tag || b.accepts(target, source) || (numeric(b, from) && numeric(b, to))) return value(target);
     b.table.fail(DiagnosticCode.InvalidCast, #"Cannot cast {source.name} to {target.name}", b.node(id).span);
     return empty();
 }
@@ -254,7 +259,7 @@ fn<bool> numericLiteral(Body b, NodeId id) {
 // literal supplies no precision, and a null fallback inherits the
 // surrounding context. The integer width is independent of promotion
 // to float in a mixed expression.
-fn<ResolvedType?> numericPeer(Body b, NodeId id, bool integerOnly) {
+pub fn<ResolvedType?> numericPeer(Body b, NodeId id, bool integerOnly) {
     def n := b.node(id);
     if (n.kind == NodeKind.GroupExpression || (n.kind == NodeKind.UnaryExpression && (n.value == "+" || n.value == "-")))
         return numericPeer(b, b.child(id, 0), integerOnly);
@@ -282,7 +287,7 @@ fn<ResolvedType?> numericPeer(Body b, NodeId id, bool integerOnly) {
     return type.payload();
 }
 
-fn<bool> takesPrecision(Body b, NodeId id) {
+pub fn<bool> takesPrecision(Body b, NodeId id) {
     def n := b.node(id);
     if (n.kind == NodeKind.GroupExpression || (n.kind == NodeKind.UnaryExpression && (n.value == "+" || n.value == "-")))
         return takesPrecision(b, b.child(id, 0));
@@ -383,6 +388,14 @@ fn<usize> qualifiedTest(Body b, NodeId use) {
 }
 
 fn<ExpressionInfo> typeTest(Body b, NodeId id, ResolvedType left, ResolvedType target) {
+    if (left.name == "null") {
+        b.table.fail(DiagnosticCode.ExplicitNullableType, "A type test needs a typed operand", b.part(id, 0).span);
+        return empty();
+    }
+    if (target.name == "void") {
+        b.table.fail(DiagnosticCode.VoidType, "The target of 'is' must be a value type", b.part(id, 1).span);
+        return empty();
+    }
     b.program.record(b.body, b.child(id, 1), value(target, 0, true));
     usize test := contextBody(b, id, b.node(id).value, left, target, true);
     if (test == 0) return value(plain("bool"));

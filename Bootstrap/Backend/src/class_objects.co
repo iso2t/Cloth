@@ -52,7 +52,7 @@ fn<usize> layout(FunctionLowering f, NodeId site, ResolvedType type) {
         slots.append(owner.slotType(f.context, site, types[item.ordinal]));
         if (!f.valid()) return 0;
     }
-    def storage := f.module.objectStorage(type.name, slots);
+    def storage := f.module.objectStorage(type.spelling(), slots);
     owner.classes.append({type, storage, base, types, destructor, {0, 0}, {0, 0}, {0, 0}, {0, 0}, [], []});
     return owner.classes::size;
 }
@@ -61,7 +61,7 @@ pub fn<ValueRef> typeTag(ProgramLowering owner, ResolvedType type) {
     for (def item <- owner.tags) {
         if (item.type.symbol == type.symbol && item.type.name == type.name) return item.tag;
     }
-    def tag := owner.module.objectTag(type.name);
+    def tag := owner.module.objectTag(type.spelling());
     owner.tags.append({type, tag});
     return tag;
 }

@@ -320,7 +320,10 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
         for (def i <- 0..n.childCount) {
             def part := b.child(id, i);
             def type := scalar(b, part);
-            if (!b.failed()) b.program.useFormatter(b.body, part, type);
+            if (b.failed() || b.node(part).kind != NodeKind.Interpolation || type.name == "never") continue;
+            if (!b.program.printable(type))
+                b.table.fail(DiagnosticCode.UnsupportedInterpolationType, #"No text conversion for {type.name}", b.part(part, 0).span);
+            else b.program.useFormatter(b.body, part, type);
         }
         return value(plain("string"));
     }

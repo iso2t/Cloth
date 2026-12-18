@@ -65,6 +65,66 @@ def main():
                 assert contents == reference
             (work / "app.ll").unlink()
 
+        # A field needs a layout at its use, even in another source file.
+        # Rejection must leave an existing output and its directory intact.
+        app = work / "app.co"
+        module = work / "value.co"
+        app.write_text("using value: read; pub fn<int> main() = read();")
+        flags = ("--kind", "executable", "--src", "app.co")
+        prior = work / "previous.o"
+        prior.write_bytes(b"previous object")
+        contents = set(work.iterdir())
+        for width in ("32", "64"):
+            target_flags = ("--target-bits", width)
+            status, target, _ = run(compiler, "--print-target", *target_flags)
+            if status:
+                continue
+            def array(extent):
+                return f"typedef<enum> Mode(pub int{extent}? values = null) {{ pub On; }}"
+
+            # Each field fits on its own. The two inline fields of the
+            # struct together exceed the target's address space.
+            extent = "[536870912]" if width == "32" else "[2147483648][1073741824]"
+            combined = (f"typedef<struct> Batch {{ pub int{extent}? first, pub int{extent}? last; }} "
+                        "typedef<enum> Mode(pub Batch values = {null, null}) { pub On; }")
+            cases = [
+                (combined, False),
+                (array("[0xffffffff][0xffffffff]"), False),
+                (array("[1073741823]"), width == "64"),  # The nullable tag and padding add four bytes.
+                (array("[0][2]"), True),
+            ]
+            if width == "64":
+                cases.append((array("[0x100000000]"), True))  # An extent can use the high word of usize.
+            for declaration, fits in cases:
+                module.write_text(declaration + "\npub fn<int> read() { Mode.On.values; return 42; }")
+                args = (*flags, *target_flags)
+                assert run(binary, *args) == (0, b"", b"")
+                if fits:
+                    emit = (*args, "--emit", "llvm-ir", "-o", "ok.ll")
+                    output = work / "ok.ll"
+                    assert run(compiler, *emit) == (0, b"", b"")
+                    reference = output.read_bytes()
+                    output.unlink()
+                    assert run(binary, "--target", target.decode().strip(), *emit) == (0, b"", b"")
+                    assert output.read_bytes() == reference
+                    output.unlink()
+                    continue
+                for kind in ("llvm-ir", "assembly", "object"):
+                    emit = (*args, "--emit", kind, "-o", prior.name)
+                    expected = run(compiler, *emit)
+                    assert expected[:2] == (1, b"") and expected[2].startswith(b"[C4040]"), expected
+                    assert b"value.co:2:" in expected[2] and b"unsupported enum payload field" in expected[2]
+                    assert run(binary, *emit) == expected
+                    assert prior.read_bytes() == b"previous object" and set(work.iterdir()) == contents
+
+        app.write_text("pub fn<int> main() = 42;")
+        for output in ("missing/answer.o", "override", "app.co"):
+            args = (*flags, "--emit-object", output)
+            expected = run(compiler, *args)
+            assert expected[0] == 1 and run(binary, *args) == expected
+        subprocess.run([sys.executable, Path(__file__).with_name("fail_object_write.py"), binary, app, prior],
+                       check=True, timeout=30)
+
 
 if __name__ == "__main__":
     main()

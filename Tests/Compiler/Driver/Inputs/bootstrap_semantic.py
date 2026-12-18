@@ -34,6 +34,14 @@ def check_sources(compiler, bootstrap, root, stdlib):
         else:
             assert expected[2].splitlines()[0] == actual[2].splitlines()[0], (text, expected, actual)
 
+    compare("fn f() { 1 is void; }", "C3029")
+    compare("fn f() { null is int; }", "C3061")
+    compare('using std::system; fn f(int a, int b) {} fn g() { f(std::exit(0), "later"); }',
+            "C3024", library=stdlib)
+    compare("using std::system; fn f(int& n) {} fn g() { f(std::exit(0)); }", "C3146", library=stdlib)
+    compare("typedef<enum> Mode { pub On; } fn f() { Mode.On::ordinal; }", "C3043")
+    compare("fn f() { int::type::name; }", "C3043")
+
     # Neither the missing dependency nor the unresolved call affects collection.
     write("""\
 using missing: name;
@@ -124,6 +132,16 @@ Symbols: main
             "C3144", library=stdlib)
     compare(memory + "fn<int?> pass(int? v) = move(v); fn f() { int? x = new(1); int?& r = x; "
             "int? y = pass(move(x)); if (r != null) { y = null; int n = r + 1; } }", "C3062", library=stdlib)
+
+    # Only a present payload can be cast to a non-nullable type. Discard
+    # accepts any result count, but a single-result return requires a value.
+    compare("fn<char> read(final char? value) = value -> char;", "C3062")
+    compare("fn<int> read(final float? value) = value -> int;", "C3062")
+    compare("fn<int> read() = null -> int;", "C3062")
+    compare("fn<int> read(final float? n) = if (n != null) n -> int else 0;")
+    compare("fn f(int? n) = n -> void;")
+    compare("fn<int> f() = touch(); fn<void> touch() {}", "C3032")
+    compare("fn<int, int> f() = touch(); fn<void> touch() {}", "C3054")
 
     # A write uses the original destination even if its RHS redirects p.
     cells = "int? a = null; int? other = null; def p = &a; "
@@ -365,6 +383,43 @@ Symbols: main
     compare("using helper: twice;", "C3099", exact=False)
     compare('using std::console; fn f(){std::println("hi");}', library=stdlib)
     compare('using std::console; fn f(){std::println(value=42);}', "C3065", library=stdlib)
+    for code, text in (
+        ("C3072", "fn f() { int<128>::min.abs(); }"),
+        ("C3073", "fn f(int<12> n) { n.clamp(3, 1 + 1); }"),
+        ("C3074", "fn f(int n) { n.toStringRadix(36 + 1); }"),
+        ("C3075", "fn f() { (0.0 / 0.0).signum(); }"),
+        ("C3076", "fn f(float n) { n.clamp(n, 0.0 / 0.0); }"),
+        ("C3076", "fn f(float n) { n.clamp(2.0, 1.0); }"),
+        ("C3049", 'fn f(int n) { n.toStringRadix("x"); }'),
+        ("C3065", "fn f(int n) { n.clamp(low = 1, high = 2); }"),
+        ("C3044", "fn<string> f() = int::str;"),
+        ("C3062", "fn<string> f(int? n) = n::str;"),
+        ("C3062", "fn f(int? n) { n.abs(); }"),
+        ("C3020", "using std::system; fn f() { std::exit(0).abs(missing); }"),
+        ("C3071", "using std::system; fn f() { std::exit(0).unknown(); }"),
+        ("C3024", "using std::system; fn f() { std::exit(std::exit(0), true); }"),
+    ):
+        compare(text, code, library=stdlib)
+    compare("fn f(int n) { n.toStringRadix(2); n.toStringRadix(36); n.toStringRadix(n); }", library=stdlib)
+    compare("using std::system; fn<int> f(int<129> upper) { std::exit(0).clamp(0, upper); }", library=stdlib)
+
+    # A replacement library can add ordinary labelled overloads and omit
+    # the primitive formatter, including for nullable array elements.
+    partial = root / "partial"
+    (partial / "std").mkdir(parents=True)
+    (partial / "std/console.co").write_bytes((Path(stdlib) / "std/console.co").read_bytes())
+    (partial / "std/primitive.co").write_text("""
+        namespace std { pub typedef<intrinsic "primitive.string"> String {
+            pub mt<bool> contains(self other) = false;
+            pub mt<bool> contains(int i) = true;
+        } }
+    """)
+    compare('fn<bool> f(string s) = s.contains(i = 1);', library=partial)
+    compare('fn<bool> f(string s) = s.contains(other = "x");', "C3065", library=partial)
+    compare('fn<string> f(int n) = n::str;', "C3043", library=partial)
+    compare('fn<string> f(char?[] a) = #"{a}";', "C3040", library=partial)
+    compare('using std::console; fn f(bool b) { std::print(b); }', "C3049", library=partial)
+
     compare("fn take(int[] xs) {} fn take(int... xs) {}", "C3019")
     compare("fn count<T>(T... values) {} fn f() = count();", "C3137")
     (root / "Packs.co").write_text("""

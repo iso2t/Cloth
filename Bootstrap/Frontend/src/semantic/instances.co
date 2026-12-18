@@ -13,11 +13,12 @@ using token.token: TokenSpan;
 pub typedef<struct> GenericInstance {
     pub usize symbol, pub ResolvedType receiver, pub ResolvedType[] arguments, pub usize depth, pub usize scope;
 
-    pub mt<bool> matches(usize target, ResolvedType owner, ResolvedType[] types) {
+    pub mt<bool> matches(CheckedProgram program, usize target, ResolvedType owner, ResolvedType[] types) {
         if (symbol != target || receiver.name != owner.name || receiver.symbol != owner.symbol
             || arguments::size != types::size) return false;
         for (def i <- 0..types::size) {
-            if (arguments[i].name != types[i].name || arguments[i].symbol != types[i].symbol) return false;
+            if (arguments[i].name != types[i].name) return false;
+            if (arguments[i].symbol != types[i].symbol && !program.sameFunctionType(arguments[i].symbol, types[i].symbol)) return false;
         }
         return true;
     }
@@ -88,8 +89,8 @@ pub fn<bool> newReceiver(final GenericInstance[] queue, ResolvedType owner) {
     return true;
 }
 
-fn<bool> seen(final GenericInstance[] queue, usize target, ResolvedType receiver, ResolvedType[] types) {
-    for (def item <- queue) if (item.matches(target, receiver, types)) return true;
+fn<bool> seen(CheckedProgram program, final GenericInstance[] queue, usize target, ResolvedType receiver, ResolvedType[] types) {
+    for (def item <- queue) if (item.matches(program, target, receiver, types)) return true;
     return false;
 }
 
@@ -99,7 +100,7 @@ pub fn checkDependencies(CheckedProgram program, TemplateUse[] uses) {
     for (def edge <- uses) {
         ResolvedType[] arguments = [];
         for (def name <- program.signature(edge.caller).generics) arguments.append(plain(name));
-        if (seen(queue, edge.caller, plain(""), arguments)) continue;
+        if (seen(program, queue, edge.caller, plain(""), arguments)) continue;
         usize depth := if (arguments::size == 0) 0 else 1;
         queue.append({edge.caller, plain(""), arguments, depth, edge.caller});
         charged += depth;
@@ -113,7 +114,7 @@ pub fn checkDependencies(CheckedProgram program, TemplateUse[] uses) {
             ResolvedType receiver := current.apply(program, edge.receiver);
             ResolvedType[] types = [];
             for (def t <- edge.arguments) types.append(current.apply(program, t));
-            if (seen(queue, edge.target, receiver, types)) continue;
+            if (seen(program, queue, edge.target, receiver, types)) continue;
             bool charge := types::size != 0 || newReceiver(queue, receiver);
             usize depth = current.depth;
             if (charge) depth++;

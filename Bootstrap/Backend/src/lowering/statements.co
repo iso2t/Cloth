@@ -125,6 +125,16 @@ fn assign(FunctionLowering f, NodeId id) {
         indexed(f, access, id);
         return;
     }
+    // A terminating receiver is evaluated as a value. No writable
+    // destination, later index or right-hand side is reached.
+    def kind := f.unit.node(target).kind;
+    if (kind == NodeKind.IndexExpression || kind == NodeKind.MemberExpression) {
+        def base := f.unit.child(target, 0);
+        if (!f.owner.program.expression(f.context, base).fallsThrough) {
+            expression(f, base);
+            return;
+        }
+    }
     CallTarget? custom := f.owner.program.callTarget(f.context, id);
     if (custom != null && f.owner.program.table.get(custom.target).name == n.value) {
         def type := f.typeOf(target);
@@ -140,7 +150,6 @@ fn assign(FunctionLowering f, NodeId id) {
     bool payload := stored.nullable() && (update || n.value != "=");
     def type := if (payload) stored.payload() else stored;
     ValueRef value = {0, 0};
-    def kind := f.unit.node(target).kind;
     if (!update && n.value == "=" && (kind == NodeKind.UnaryExpression || f.returnsReference(target))) f.checkReceiverAccess(target);
     bool projected := kind == NodeKind.MemberExpression ||
                       (kind == NodeKind.IndexExpression && !f.typeOf(f.unit.child(target, 0)).dynamicArray() && dest.row == null);

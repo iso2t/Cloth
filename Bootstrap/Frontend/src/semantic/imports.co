@@ -4,7 +4,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
-using file.compiler_path: compilerExecutable, libraryPath;
+using file.compiler_path: compilerExecutable, resolvedPath;
 using file.module_directory: ModuleDirectories;
 using file.source_file: SourceFile, readSource, sameFile, sourceExists;
 using lexer.lexer: Lexer;
@@ -54,10 +54,13 @@ fn<string?> sourceOwner(final SourceModule[] mappings, string name) {
     return null;
 }
 
-fn<usize> load(SymbolTable table, string path, string root, bool standard, string? owner ?: null) {
+fn<usize> load(SymbolTable table, string requested, string root, bool standard, string? owner ?: null) {
+    string path := resolvedPath(requested);
     for (def i <- 0..table.fileCount()) {
         SourceScope file := table.file(i);
-        if (file.sourceOwner == owner && file.unit.end().span.source.path == path) return file.globals;
+        if (file.sourceOwner != owner) continue;
+        string prior := file.unit.end().span.source.path;
+        if (prior == path || (i == 0 && resolvedPath(prior) == path)) return file.globals;
     }
     SourceFile? source = readSource(path);
     if (source == null) {
@@ -295,7 +298,7 @@ fn<bool> connect(SymbolTable table, Import edge, bool publish, bool pending) {
 }
 
 pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool record, final SourceModule[] mappings) {
-    string library := directory(libraryPath(libraryRoot));
+    string library := directory(resolvedPath(libraryRoot));
     if (sourceOwner(mappings, "") != null) table.setSourceOwner(0, "");
     usize prelude = 0;
     if (library != "") {

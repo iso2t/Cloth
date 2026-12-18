@@ -13,6 +13,7 @@ using semantic.heap_ownership: consumeOwner, memoryOperation, acceptsHeap, heapA
 using semantic.expressions: scalar;
 using semantic.format: checkFormat, formatList, formatRenderer;
 using semantic.operators: localHint;
+using semantic.primitive_methods: checkNumericMethod, primitiveMethod;
 using semantic.state_tables: initialArgument;
 using semantic.states: checkDispatch;
 using semantic.symbol_table: Symbol, SymbolKind, callable;
@@ -351,7 +352,12 @@ fn<Match> matchPlacement(Body b, NodeId site, usize id, Argument[] args, Resolve
             // the presence proof. Match the type of the captured slot.
             def stored := b.program.expression(b.body, b.unit.ungroup(args[i].node), true).first();
             if (!valid || (!param.immutable && !writable) || !sameType(valueType(expected), stored)) {
-                if (onlyChoice) requireReference(b, args[i].node, valueType(expected), param.immutable);
+                if (onlyChoice) {
+                    string requirement := if (param.immutable) "A read-only reference requires addressable storage matching "
+                                          else "A writable reference requires writable storage matching ";
+                    b.table.fail(DiagnosticCode.InvalidStorageReference, requirement + expected.spelling(), b.node(args[i].node).span,
+                                 "", b.table.unit(id).nameSpan(param.node));
+                }
                 return {-2, [], [], null};
             }
             continue;
@@ -467,10 +473,7 @@ fn<ResolvedType[]> completeTypes(Body b, NodeId id, usize target, Match chosen, 
     return types;
 }
 
-// Public primitive text methods use positional arguments. Use the
-// library's parameter types for contextual literals and diagnostics.
-// See Compiler/src/semantic/text_methods.cpp.
-fn checkTextCall(Body b, NodeId id, usize start, usize offset, usize arity) {
+fn checkPositionalArguments(Body b, NodeId id, usize start, usize offset, usize arity, bool checked) {
     def n := b.node(id);
     NodeId? label = null;
     for (def i <- offset..n.childCount) {
@@ -482,7 +485,7 @@ fn checkTextCall(Body b, NodeId id, usize start, usize offset, usize arity) {
     usize count := n.childCount - offset;
     if (label == null && count == arity && start == offset) return;
     // Unknown names in the operands take precedence over binding errors.
-    for (def i <- offset..n.childCount) scalar(b, b.child(id, i));
+    if (!checked) for (def i <- offset..n.childCount) scalar(b, b.child(id, i));
     if (start != offset) {
         TokenSpan span = b.unit.token(b.part(id, start).firstToken - 1).span;
         span.end = b.unit.token(b.part(id, offset - 1).pastToken).span.end;
@@ -653,8 +656,16 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         b.table.fail(DiagnosticCode.CallArity, #"No overload of '{n.value}' takes {n.childCount - offset} arguments", b.unit.nameSpan(id));
         return empty();
     }
-    bool text := method.kind == SymbolKind.Method && method.visible && b.table.file(method.file).standard
-        && (receiver.name == "string" || receiver.name == "char" || receiver.name == "bool");
+    bool family := (n.kind == NodeKind.MemberCallExpression || n.kind == NodeKind.SafeMemberCallExpression)
+        && receiver.primitiveFamily() != "";
+    // Mixed overload sets bind normally before we inspect the selected
+    // signature. Both standard split overloads have the same arity.
+    bool canonical = family && (!receiver.numeric() || choices::size == 1);
+    if (canonical) {
+        for (def target <- choices) {
+            if (!primitiveMethod(b, target, receiver)) { canonical = false; break; }
+        }
+    }
     bool console := consoleOverload(b, choices[0]);
     if (console) {
         for (def i <- offset..n.childCount) {
@@ -664,8 +675,8 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
             return empty();
         }
     }
-    if (text) {
-        checkTextCall(b, id, start, offset, b.program.signature(choices[0]).parameters::size);
+    if (canonical) {
+        checkPositionalArguments(b, id, start, offset, b.program.signature(choices[0]).parameters::size, false);
         if (b.failed()) return empty();
     }
     // Contextualize literals only if one signature fits this argument count.
@@ -768,6 +779,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     Origin[] addresses = [];
     Origin[] values = [];
     bool named = false;
+    bool stopped = b.stopped;
     for (def i <- offset..n.childCount) {
         NodeId child = b.child(id, i);
         Node item := b.node(child);
@@ -857,16 +869,15 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         b.heapDestination = b.unit.ungroup(child);
         bool list := renderer != 0 && explicit::size == 0 && slot == 1 && n.childCount == offset + 2
             && b.node(b.unit.ungroup(child)).kind == NodeKind.ArrayLiteral && b.node(b.unit.ungroup(child)).childCount != 0;
+        // An exit prevents dispatch, but overload resolution still needs
+        // every argument. Check later operands on their own path.
+        b.stopped = false;
         ResolvedType actual := if (list) formatList(b, child) else scalar(b, child, expected);
+        if (b.stopped) stopped = true;
         b.heapDestination = outer;
         if (contextual && expected != null && !b.accepts(expected, actual)) b.rejectNumericArgument();
         b.numericArgument = previous;
         if (b.failed()) return empty();
-        // A terminating argument can still follow a receiver, formatted
-        // console arguments, or other operands needing the argument map.
-        bool reference := first.results::size == 1 && first.results[0].reference();
-        if (b.stopped && !console && positions == null && !constructing && !reference && !b.program.stateMethod(choices[0]) && !b.program.heap.active())
-            return empty(false);
         // Later arguments can redirect a pointer. Save both the slot
         // and its contents until overload resolution selects the parameter.
         if (mayBorrow) {
@@ -876,6 +887,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         args.append({child, label, actual, if (mayReference) b.path(child) else "",
                      if (actual.payload().pointer()) b.pointerValue(child) else ""});
     }
+    b.stopped = stopped;
     if (renderer != 0 && explicit::size == 0) {
         if (checkFormat(b, id, offset, renderer)) return if (b.stopped) empty(false) else value(plain("string"));
         if (b.failed()) return empty();
@@ -912,17 +924,16 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
             }
         }
     }
-    Symbol original := b.table.get(choices[0]);
     if (best == 0 && transfer != null) {
         b.table.fail(DiagnosticCode.InvalidHeapOwnership, "A heap cell requires a direct Cloth value parameter with the same payload type",
                      b.node(transfer).span);
         return empty();
     }
-    if (best == 0 && text) {
+    if (best == 0 && canonical) {
         for (def i <- 0..args::size) {
             def actual := args[i].type;
             bool separator := n.value == "split" && choices::size > 1;
-            def expected := first.parameters[i].type;
+            def expected := memberType(b, first.parameters[i].type, receiver, method.owner);
             bool matches := if (separator) actual.name == "char" || actual.name == "string" else b.accepts(expected, actual);
             if (matches) continue;
             def required := if (separator) "char or string" else expected.name;
@@ -933,10 +944,11 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     }
     if (best == 0) {
         DiagnosticCode code := if (arity) DiagnosticCode.NoMatchingCall else DiagnosticCode.CallArity;
-        b.table.fail(code, #"No overload of '{original.name}' accepts these arguments", n.span, "", original.span);
+        // The related label names the original group, before filtering by arity.
+        b.table.fail(code, #"No overload of '{method.name}' accepts these arguments", n.span, "", method.span);
         return empty();
     }
-    if (tied) b.table.fail(DiagnosticCode.AmbiguousCall, #"Ambiguous call to '{original.name}'", n.span);
+    if (tied) b.table.fail(DiagnosticCode.AmbiguousCall, #"Ambiguous call to '{method.name}'", n.span);
     usize defaults = 0;
     if (constructing && b.table.syntax(best).kind == NodeKind.ConstructorBound) {
         if (receiver.symbol == 0) return value(receiver);
@@ -949,6 +961,12 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         }
     }
     Symbol selected := b.table.get(best);
+    if (canonical || (family && primitiveMethod(b, best, receiver))) {
+        if (!canonical) checkPositionalArguments(b, id, start, offset, b.program.signature(best).parameters::size, true);
+        if (!b.failed() && receiver.numeric() && b.program.expression(b.body, b.child(id, 0)).fallsThrough)
+            checkNumericMethod(b, id, receiver);
+        if (b.failed()) return empty();
+    }
     if (selected.kind == SymbolKind.Method || selected.kind == SymbolKind.Operator)
         b.checkValidator(id, if (n.kind == NodeKind.CallExpression) null else b.child(id, 0));
     if (!selected.primary && selected.owner != 0 && b.table.get(selected.owner).kind != SymbolKind.File
@@ -996,7 +1014,9 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     bool preserves := if (constructing) fresh && args::size == info.parameters::size && simpleDelegation(b, best)
                       else preservesListObjects(b, selected);
     b.program.recordCall(b.body, id, best, chosen.mapping, body, offset, parts, qualifier, defaults, preserves, chosen.collection);
-    if ((chosenState || console || positions != null) && b.stopped) return empty(false);
+    // A reference result still identifies the storage targeted by an
+    // assignment, even if evaluating its arguments never reaches the write.
+    if (b.stopped && (chosenState || console || positions != null || constructing)) return empty(false);
     if (chosenState) {
         if (args::size < info.parameters::size) {
             for (def i <- 0..info.parameters::size) {
@@ -1009,7 +1029,6 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         checkDispatch(b, id, best, qualifier);
     }
     if (constructing) {
-        if (b.stopped) return empty(false);
         if (!preserves) b.unknownEffect();
         if (fresh && n.kind == NodeKind.NewExpression) b.program.recordLive(b.body, id);
         return value(receiver, best);

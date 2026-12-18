@@ -84,8 +84,8 @@ fn<string?> takePath(usize path) {
 
 pub fn<string> compilerExecutable() = takePath(pathBuffer()) ?: "";
 
-// Match the absolute filenames in diagnostics for imports from a relative --stdlib.
-pub fn<string> libraryPath(string root) {
-    if (root == "") return "";
-    return takePath(resolvedBuffer(std::encodeUtf8(root + "\0"))) ?: root;
+// Imported sources use their resolved filenames in diagnostics.
+pub fn<string> resolvedPath(string path) {
+    if (path == "") return "";
+    return takePath(resolvedBuffer(std::encodeUtf8(path + "\0"))) ?: path;
 }

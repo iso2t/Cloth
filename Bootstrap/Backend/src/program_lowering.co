@@ -456,7 +456,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         }
         def function := module.declareFunction("cloth.format.type", module.textType(), [module.integer(64)]);
         module.begin(function);
-        module.ret(module.textLiteral(type.name));
+        module.ret(module.textLiteral(type.spelling()));
         return function;
     }
 

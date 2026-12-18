@@ -5,7 +5,7 @@
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using semantic.array_indices: constantIndex, resolveExtents;
-using semantic.checked_program: CheckedProgram, CallTarget, DeclarationInfo, matchingResults, sameSignature;
+using semantic.checked_program: CheckedProgram, CallTarget;
 using semantic.constant_values: ConstantScalar;
 using semantic.states: StateFacts, changeState, newInstance, unknownStates;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
@@ -562,11 +562,8 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub mt<bool> accepts(ResolvedType expected, ResolvedType actual) {
         if (compatible(expected, actual)) return true;
         if (actual.name == "null" && genericBound(table, context, expected.name).endsWith("?")) return true;
-        if (expected.name == "function" && actual.name == "function" && expected.symbol != 0 && actual.symbol != 0) {
-            DeclarationInfo a := program.signature(expected.symbol);
-            DeclarationInfo b := program.signature(actual.symbol);
-            return sameSignature(a, b) && matchingResults(a, b);
-        }
+        if (expected.name == "function" && actual.name == "function")
+            return program.sameFunctionType(expected.symbol, actual.symbol);
         if (actual.symbol == 0 && (expected.name == "Number" || expected.name == "Object" || expected.symbol != 0)) {
             string bound := genericBound(table, context, actual.name);
             if (bound != "" && (bound == expected.name || (expected.name == "Number" && bound.endsWith("<_>")))) return true;

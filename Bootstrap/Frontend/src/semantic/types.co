@@ -7,13 +7,17 @@ using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using parser.subs.type_parser: primitive;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
 using std::strings;
-using token.numeric_literals: integerLiteralValue;
+using token.numeric_literals: integerLiteralValue, integerWords;
 using util.unicode_identifier: sameName;
 
 // Nominal types retain the declaring symbol even when a caller uses a
 // different import path. Builtins have no declaration.
 pub typedef<struct> ResolvedType {
     pub string name, pub usize symbol;
+
+    // Keep compact names for lookup. ResolvedType::spelling in the
+    // native compiler separates type arguments with a comma and space.
+    pub mt<string> spelling() = name.replace(",", ", ");
 
     pub mt<usize> argumentDepth() {
         usize depth = 0;
@@ -74,8 +78,12 @@ pub typedef<struct> ResolvedType {
     }
     pub mt<usize?> length() {
         if (!array() || growable()) return null;
-        int<64>? count := std::parse<int<64>>(integerLiteralValue(extent()) ?: "");
-        if (count == null || count > 4294967295) return null;
+        // Extents are target usize values. Keep both 32-bit words on
+        // a 64-bit host, including the high bit of an unsigned extent.
+        unsigned int<64>[]? words := integerWords(extent());
+        if (words == null || words::size > 2) return null;
+        def count := if (words::size == 1) words[0] else words[0] | (words[1] << 32);
+        if (count > (usize::max -> unsigned int<64>)) return null;
         return count -> usize;
     }
     pub mt<bool> range() = name.startsWith("Range<") && name.endsWith(">");
@@ -128,6 +136,15 @@ pub typedef<struct> ResolvedType {
     pub mt<bool> floating() = name == "float" || (name.startsWith("float<") && name.endsWith(">"));
     pub mt<bool> numeric() = integer() || floating();
     pub mt<bool> unsignedInteger() = name == "usize" || name.startsWith("unsigned int");
+
+    pub mt<string> primitiveFamily() {
+        if (integer()) return "Integer";
+        if (floating()) return "Float";
+        if (name == "char") return "Char";
+        if (name == "bool") return "Bool";
+        if (name == "string") return "String";
+        return "";
+    }
 
     // See numericOperationType in Compiler/src/semantic/expressions.cpp.
     // An integer contributes float precision to mixed arithmetic.
@@ -328,6 +345,13 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
     if (result.symbol == 0 && base != "Object") {
         table.fail(DiagnosticCode.UnsupportedType, #"Unknown type '{shortName}'", n.span);
         return result;
+    }
+    // Text and boolean families have one concrete representation. Only
+    // numeric self parameters need to wait for the receiver's width.
+    if (base == "self" && result.symbol != 0 && table.syntax(result.symbol).kind == NodeKind.IntrinsicDeclaration) {
+        string family := table.get(result.symbol).name;
+        if (family == "String" || family == "Bool" || family == "Char")
+            return plain(family.toLowerCase() + result.name.removePrefix(family));
     }
     usize count = 0;
     for (def i <- 0..n.childCount) {

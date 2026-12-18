@@ -79,7 +79,7 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
         def spec := m.spill(text, m.parameter(0));
         def index := m.parameter(1);
         def value := m.parameter(2);
-        def name := m.spill(text, m.textLiteral(type.name));
+        def name := m.spill(text, m.textLiteral(type.spelling()));
         if (type.name == "char") m.ret(output(f, "format_char_field", text, [spec, index, name, value]));
         else if (type.integer()) {
             def source := m.spill(f.owner.valueType(f.context, site, type), value);
