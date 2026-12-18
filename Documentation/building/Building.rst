@@ -3,6 +3,11 @@
 How To Build
 ============
 
+To build the compiler written in Cloth from a published seed, follow the
+`release installation and bootstrap instructions
+<../../Bootstrap/README.rst#install-the-first-seed>`_. The default Make
+target below builds the C++ reference compiler.
+
 The native compiler uses GNU Make, a C++ compiler that accepts ``-std=c++26``,
 a C compiler for its bundled libraries, and the LLVM development headers and
 libraries with native target support. Make queries ``llvm-config`` from

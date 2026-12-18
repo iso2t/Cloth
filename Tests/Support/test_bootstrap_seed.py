@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-"""Exercise the seed archive format without building a compiler."""
+"""Exercise release installation and staged rebuilds without network or a compiler."""
 
 from contextlib import redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import sys
@@ -21,7 +21,7 @@ class SeedTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         self.metadata = dict(format=1, host=seed.host(), target="test-unknown-linux-gnu",
                              version="cloth test", llvm="18.1.8", revision="a" * 40)
         self.stage = self.root / "source"
@@ -42,6 +42,108 @@ class SeedTests(unittest.TestCase):
         self.assertEqual(name, archive.name)
         self.assertEqual(sha, seed.digest(archive))
         return SimpleNamespace(archive=archive, sha256=sha, destination=self.dest)
+
+    def release(self):
+        inner = self.pack()
+        asset = self.root / "release.zip"
+        with zipfile.ZipFile(asset, "w") as bundle:
+            for path in (inner.archive, inner.archive.with_suffix(".zip.sha256")):
+                bundle.write(path, path.name)
+        pin = dict(asset=asset.name, sha256=seed.digest(asset),
+                   seed=inner.archive.name, seed_sha256=inner.sha256)
+        release = dict(tag="test-release", revision=self.metadata["revision"], hosts={seed.host(): pin})
+        self.enterContext(patch.object(seed, "RELEASE", self.root / "seeds.json"))
+        return SimpleNamespace(archive=asset, destination=self.dest), release
+
+    def test_download_pinned_host_once(self):
+        args, release = self.release()
+        seed.RELEASE.write_text(json.dumps(release))
+        data = args.archive.read_bytes()
+        args.archive = None
+        with patch.object(seed, "urlopen", return_value=BytesIO(data)) as download:
+            seed.fetch(args)
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                seed.fetch(args)
+        download.assert_called_once_with(
+            "https://github.com/iso2t/Cloth/releases/download/test-release/release.zip", timeout=60)
+        self.smoke.assert_called_once()
+        self.assertTrue((self.dest / seed.COMPILER).is_file())
+
+    def test_unsupported_host_does_not_download(self):
+        args, release = self.release()
+        seed.RELEASE.write_text(json.dumps(release))
+        args.archive = None
+        with patch.object(seed, "host", return_value="unknown"), patch.object(seed, "urlopen") as download:
+            with self.assertRaisesRegex(ValueError, "no pinned seed"):
+                seed.fetch(args)
+        download.assert_not_called()
+        self.smoke.assert_not_called()
+
+    def test_release_checks_both_pins_and_revision_before_execution(self):
+        args, release = self.release()
+        pin = release["hosts"][seed.host()]
+        for record, key, error in ((pin, "sha256", "SHA-256 mismatch"),
+                                   (pin, "seed_sha256", "SHA-256 mismatch"),
+                                   (release, "revision", "pinned revision"),
+                                   (pin, "seed", "unexpected release asset")):
+            with self.subTest(key=key), patch.dict(record, {key: "0" * 64}):
+                seed.RELEASE.write_text(json.dumps(release))
+                with self.assertRaisesRegex(ValueError, error):
+                    seed.fetch(args)
+                self.assertFalse(self.dest.exists())
+        self.smoke.assert_not_called()
+
+    def test_single_stage_builds_once_and_leaves_seed_untouched(self):
+        built = self.root / "first"
+        built.write_bytes(b"new compiler")
+        command = ["seed.py", "rebuild", "--single-stage", "--runtime", str(self.stage / self.runtime),
+                   "--output", str(self.dest)]
+        with patch.object(sys, "argv", command), patch.object(seed, "SEED", self.stage), \
+                patch.object(seed, "output", return_value=self.metadata["target"]), \
+                patch.object(seed, "build", return_value=built) as build:
+            seed.main()
+        build.assert_called_once_with("shuttle", None, self.metadata["target"],
+                                      self.dest / seed.STDLIB, self.dest / "lib/cloth")
+        self.assertEqual((self.dest / seed.COMPILER).read_bytes(), built.read_bytes())
+        self.assertEqual((self.stage / seed.COMPILER).read_bytes(), seed.COMPILER.encode())
+
+    def test_rebuild_uses_current_libraries_and_compares_new_stages(self):
+        archive = self.root / "current.a"
+        archive.write_bytes(b"updated runtime")
+        args = SimpleNamespace(shuttle="shuttle", output=self.dest, runtime=archive, single_stage=False)
+        built = self.root / "built"
+        built.write_bytes(b"new compiler")
+        with patch.object(seed, "SEED", self.stage), \
+                patch.object(seed, "output", return_value=self.metadata["target"]), \
+                patch.object(seed, "build", return_value=built) as build:
+            seed.rebuild(args)
+        first, second = build.call_args_list
+        self.assertEqual(first.args, ("shuttle", None, self.metadata["target"],
+                                      self.dest / seed.STDLIB, self.dest / "lib/cloth"))
+        self.assertEqual(second.args[1].parent, self.dest)
+        self.assertFalse(second.args[1].exists())
+        self.assertEqual((self.dest / self.runtime).read_bytes(), archive.read_bytes())
+        self.assertEqual((self.dest / seed.COMPILER).read_bytes(), built.read_bytes())
+        self.assertEqual((self.stage / seed.COMPILER).read_bytes(), seed.COMPILER.encode())
+
+    def test_rebuild_preserves_installed_seed_and_previous_compiler(self):
+        previous = self.dest / seed.COMPILER
+        self.dest.mkdir()
+        previous.write_bytes(b"previous")
+        starter = self.stage / seed.COMPILER
+        args = SimpleNamespace(shuttle="shuttle", output=self.stage, runtime=self.stage / self.runtime,
+                               single_stage=False)
+        with patch.object(seed, "SEED", self.stage), \
+                patch.object(seed, "output", return_value=self.metadata["target"]), \
+                patch.object(seed, "build", side_effect=[starter, previous]) as build:
+            with self.assertRaisesRegex(ValueError, "separate"):
+                seed.rebuild(args)
+            build.assert_not_called()
+            args.output = self.dest
+            with self.assertRaisesRegex(ValueError, "executables differ"):
+                seed.rebuild(args)
+        self.assertEqual(previous.read_bytes(), b"previous")
+        self.assertEqual(starter.read_bytes(), seed.COMPILER.encode())
 
     def test_reproducible_round_trip_and_no_overwrite(self):
         args = self.pack()

@@ -81,19 +81,32 @@ $(unit_program): $(unit_objects) $(gtest_objects) $(unit_cloth_objects) Makefile
 
 .PHONY: test test-build test-driver test-lexer test-parser test-diagnostics test-file test-unit test-shuttle
 .PHONY: lit-all lit-lexer lit-diagnostics unit-all unit-lexer unit-diagnostics
+.PHONY: test-bootstrap lit-bootstrap test-bootstrap-shuttle
 
 test-build: $(program) $(unit_program)
 test: lit-all unit-all test-shuttle
+test_compiler := $(program)
 
-test-shuttle: export CLOTHC := $(abspath $(program))
+# Both suites share the same build and use its compiler and libraries.
+test-bootstrap: lit-bootstrap test-bootstrap-shuttle
+lit-bootstrap test-bootstrap-shuttle: test_compiler := $(bootstrap_program)
+lit-bootstrap test-bootstrap-shuttle: bootstrap
+ifeq ($(BOOTSTRAP_QUICK),1)
+# These two fixtures rebuild the compiler or its LLVM backend.
+lit-bootstrap: override export LIT_OPTS := $(LIT_OPTS) --filter-out=(Backend/bootstrap-llvm|Compiler/Driver/bootstrap-lexer)[.]test$$
+endif
+
+test-bootstrap-shuttle: export CARGO_TARGET_DIR := $(abspath $(shuttle_dir))
 test-shuttle: export CARGO_TARGET_DIR ?= $(abspath $(BUILD_DIR)/Tests/shuttle)
-test-shuttle: export LIBCLANG_PATH ?= $(if $(filter Windows_NT,$(OS)),$(call llvm_query,--bindir),$(llvm_libdir))
+test-shuttle test-bootstrap-shuttle: export CLOTHC = $(abspath $(test_compiler))
+test-shuttle test-bootstrap-shuttle: export LIBCLANG_PATH ?= $(if $(filter Windows_NT,$(OS)),$(call llvm_query,--bindir),$(llvm_libdir))
 test-shuttle: $(program) runtime
+test-shuttle test-bootstrap-shuttle:
 	cargo test --locked --manifest-path Shuttle/Cargo.toml
 test-lexer: lit-lexer unit-lexer
 test-diagnostics: lit-diagnostics unit-diagnostics
 
-lit-all: test_input := Tests
+lit-all lit-bootstrap: test_input := Tests
 test-driver: test_input := Tests/Compiler/Driver
 lit-lexer: test_input := Tests/Compiler/Lexer
 lit-diagnostics: test_input := Tests/Diagnostics
@@ -101,13 +114,15 @@ test-file: test_input = $(CASE)
 test-file: test_file_flag := --single
 
 # Compile and link the bootstrap LLVM bindings against the same SDK as Cloth.
-lit-all test-driver test-file: export CLOTH_TEST_LLVM_INCLUDES := --c-include "$(llvm_includedir)" --c-include "$(call llvm_query,--prefix)/include"
-lit-all test-driver test-file: export CLOTH_TEST_LLVM_LINKER := $(CXX) $(LDFLAGS) $(compiler_stack_ldflags)
-lit-all test-driver test-file: export CLOTH_TEST_LLVM_LIBS := $(backend_ldlibs) $(LDLIBS)
+lit_link_tests := lit-all lit-bootstrap test-driver test-file
+$(lit_link_tests): export CLOTH_TEST_LLVM_INCLUDES := --c-include "$(llvm_includedir)" --c-include "$(call llvm_query,--prefix)/include"
+$(lit_link_tests): export CLOTH_TEST_LLVM_LINKER := $(CXX) $(LDFLAGS) $(compiler_stack_ldflags)
+$(lit_link_tests): export CLOTH_TEST_LLVM_LIBS := $(backend_ldlibs) $(LDLIBS)
 
-lit-all test-driver test-file: $(runtime_archive)
+$(lit_link_tests): $(runtime_archive)
 lit-all lit-lexer lit-diagnostics test-driver test-file: $(program)
-	@"$(PYTHON)" Tests/Support/run_lit.py $(test_file_flag) "$(program)" "$(test_input)" \
+$(lit_link_tests) lit-lexer lit-diagnostics:
+	@"$(PYTHON)" Tests/Support/run_lit.py $(test_file_flag) "$(test_compiler)" "$(test_input)" \
 		--runtime "$(runtime_archive)" --llvm-bindir "$(call llvm_query,--bindir)" --cc $(CC) $(LDFLAGS)
 
 unit-all: unit_filter := *

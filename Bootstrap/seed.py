@@ -4,6 +4,7 @@
 """Build or install a self-hosted Cloth compiler for the current host."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -14,12 +15,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from urllib.request import urlopen
 import zipfile
 
 
 PROJECT = Path(__file__).resolve().parent
 ROOT = PROJECT.parent
 SEED = PROJECT / "build/self-host"
+RELEASE = PROJECT / "seeds.json"
 COMPILER = "Bootstrap.exe" if os.name == "nt" else "Bootstrap"
 LINKER = PROJECT / ("llvm-link.cmd" if os.name == "nt" else "llvm-link")
 STDLIB = "lib/cloth/stdlib"
@@ -54,7 +57,7 @@ def runtime(target):
     return f"lib/cloth/{target}/libcloth_runtime.a"
 
 
-def build(shuttle, compiler, target, stdlib=None):
+def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
     # Keep Shuttle's project graph, native includes and runtime lookup authoritative.
     env = os.environ.copy()
     for name in ("CLOTHC", "CLOTH_RUNTIME_DIR", "CLOTH_STDLIB"):
@@ -69,6 +72,8 @@ def build(shuttle, compiler, target, stdlib=None):
         args.extend(["--compiler", compiler])
     if stdlib:
         args.extend(["--stdlib", stdlib])
+    if runtime_dir:
+        args.extend(["--runtime-dir", runtime_dir])
     built = Path(output(*args, env=env))
     if output(built, "--print-target") != target:
         raise ValueError(f"rebuilt compiler does not target {target}")
@@ -102,6 +107,43 @@ def write_package(stage, metadata, directory):
     return archive
 
 
+def build_stages(shuttle, compiler, target, stage, *, single_stage=False):
+    print(f"Building stage 1 with {compiler or SEED / COMPILER}", flush=True)
+    first = build(shuttle, compiler, target, stage / STDLIB, stage / "lib/cloth")
+    # Shuttle reuses the same output path. Keep stage 1 alongside the freshly
+    # built libraries so it can discover both of them during the second build.
+    with tempfile.NamedTemporaryFile(dir=stage, suffix=Path(COMPILER).suffix, delete=False) as tmp:
+        saved = Path(tmp.name)
+    try:
+        shutil.copy2(first, saved)
+        if not single_stage:
+            print("Rebuilding with stage 1 and its bundled libraries", flush=True)
+            second = build(shuttle, saved, target)
+            checksum = digest(second)
+            if digest(saved) != checksum:
+                raise ValueError("stage 1 and stage 2 executables differ")
+            print(f"Verified {target} stage 1 and stage 2: {checksum}")
+        saved.replace(stage / COMPILER)
+    finally:
+        saved.unlink(missing_ok=True)
+
+
+def rebuild(args):
+    stage = args.output.resolve()
+    if stage == SEED.resolve():
+        raise ValueError("rebuild output must be separate from the installed seed")
+    if not (SEED / COMPILER).is_file():
+        raise ValueError(f"missing {SEED / COMPILER}. Run {Path(sys.executable).name} Bootstrap/seed.py fetch first.")
+    target = output(SEED / COMPILER, "--print-target")
+    # The C toolchain's triple can differ from the release compiler's triple.
+    archive = stage / runtime(target)
+    if archive != args.runtime.resolve():
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(args.runtime, archive)
+    build_stages(args.shuttle, None, target, stage, single_stage=args.single_stage)
+    print(f"Built {stage / COMPILER}")
+
+
 def package(args):
     compiler = args.compiler.resolve() if args.compiler else SEED / COMPILER
     target = output(compiler, "--print-target")
@@ -126,14 +168,7 @@ def package(args):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, dest)
 
-        print(f"Building stage 1 with {compiler}", flush=True)
-        first = build(args.shuttle, compiler if args.compiler else None, target, stdlib)
-        shutil.copy2(first, stage / COMPILER)
-        print("Rebuilding with stage 1 and its bundled libraries", flush=True)
-        second = build(args.shuttle, stage / COMPILER, target)
-        if digest(stage / COMPILER) != digest(second):
-            raise ValueError("stage 1 and stage 2 executables differ")
-        shutil.copy2(second, stage / COMPILER)
+        build_stages(args.shuttle, compiler if args.compiler else None, target, stage)
         metadata["version"] = output(stage / COMPILER, "--version")
         write_package(stage, metadata, args.output)
 
@@ -190,23 +225,66 @@ def smoke_test(stage, metadata, work):
         raise ValueError("seed smoke test produced unexpected output")
 
 
-def install(args):
-    dest = args.destination.absolute()
+def destination(path):
+    dest = path.absolute()
     if dest.exists() or dest.is_symlink():
         raise ValueError(f"seed destination already exists: {dest}")
+    return dest
+
+
+@contextmanager
+def checked_zip(archive, sha256):
     # Check the trusted digest before interpreting or executing anything in the archive.
-    with args.archive.open("rb") as source:
-        if hashlib.file_digest(source, "sha256").hexdigest() != args.sha256.lower():
-            raise ValueError(f"SHA-256 mismatch for {args.archive}")
+    with archive.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != sha256.lower():
+            raise ValueError(f"SHA-256 mismatch for {archive}")
+        with zipfile.ZipFile(source) as bundle:
+            yield bundle
+
+
+def install_archive(dest, archive, sha256, revision=None):
+    with checked_zip(archive, sha256) as bundle:
         dest.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
             stage = Path(tmp) / "seed"
-            with zipfile.ZipFile(source) as bundle:
-                metadata = unpack(bundle, stage)
+            metadata = unpack(bundle, stage)
+            if revision and metadata["revision"] != revision:
+                raise ValueError(f"seed does not match pinned revision {revision}")
             with tempfile.TemporaryDirectory() as work:
                 smoke_test(stage, metadata, Path(work))
             stage.rename(dest)
     print(f"Installed {metadata['version']} for {metadata['target']} at {dest}")
+
+
+def install(args):
+    install_archive(destination(args.destination), args.archive, args.sha256)
+
+
+def fetch(args):
+    dest = destination(args.destination)
+    release = json.loads(RELEASE.read_text(encoding="utf-8"))
+    pin = release["hosts"].get(host())
+    if not pin:
+        raise ValueError(f"no pinned seed for {host()} in {RELEASE}")
+    with tempfile.TemporaryDirectory() as tmp:
+        asset = args.archive
+        if asset is None:
+            url = f"https://github.com/iso2t/Cloth/releases/download/{release['tag']}/{pin['asset']}"
+            print(f"Fetching {url}", flush=True)
+            asset = Path(tmp) / pin["asset"]
+            with urlopen(url, timeout=60) as response, asset.open("xb") as out:
+                shutil.copyfileobj(response, out)
+
+        # The release assets are Actions ZIPs. Trust the pins in this checkout,
+        # including the inner digest, independently of the bundled checksum file.
+        archive = Path(tmp) / "seed.zip"
+        name = pin["seed"]
+        with checked_zip(asset, pin["sha256"]) as bundle:
+            if sorted(bundle.namelist()) != [name, name + ".sha256"]:
+                raise ValueError(f"unexpected release asset contents for {name}")
+            with bundle.open(name) as source, archive.open("xb") as out:
+                shutil.copyfileobj(source, out)
+        install_archive(dest, archive, pin["seed_sha256"], release["revision"])
 
 
 def verify(args):
@@ -228,6 +306,16 @@ def main():
     pack.add_argument("--shuttle", default="shuttle")
     pack.add_argument("--output", type=Path, default=PROJECT / "build/seeds")
     pack.set_defaults(action=package)
+    builder = commands.add_parser("rebuild", help="rebuild from the installed seed and compare stages by default")
+    builder.add_argument("--single-stage", action="store_true", help="stop after the first build")
+    builder.add_argument("--shuttle", default="shuttle")
+    builder.add_argument("--runtime", type=Path, required=True, help="freshly built C runtime archive")
+    builder.add_argument("--output", type=Path, required=True, help="build directory containing the current stdlib")
+    builder.set_defaults(action=rebuild)
+    fetcher = commands.add_parser("fetch", help="download and install the pinned release seed for this host")
+    fetcher.add_argument("--archive", type=Path, help="use a local copy of the outer release ZIP")
+    fetcher.add_argument("--destination", type=Path, default=SEED)
+    fetcher.set_defaults(action=fetch)
     unpacker = commands.add_parser("install", help="verify, test and install a trusted seed")
     unpacker.add_argument("archive", type=Path)
     unpacker.add_argument("--sha256", required=True, help="expected SHA-256 of the archive")

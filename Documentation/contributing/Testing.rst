@@ -28,6 +28,10 @@ GoogleTest checks compiler data structures through their C++ interfaces.
      - ``make test-unit``
    * - Shuttle project builds and linking
      - ``make test-shuttle``
+   * - Pull request checks with the release seed
+     - ``make -j2 test-bootstrap BOOTSTRAP_QUICK=1``
+   * - Self-hosted compiler and Shuttle
+     - ``make -j2 test-bootstrap``
    * - Whole suite
      - ``make test``
 
@@ -36,6 +40,13 @@ Shuttle's tests link separately built libraries and run a Stdlib consumer
 with the packaged native runtime. Use ``SHUTTLE_TEST_TARGET_BITS=32``
 with a matching C linker and a built 32-bit archive to exercise that
 width. See `target and tool selection <../../Shuttle/README.rst#target-and-tool-selection>`_.
+
+For ``test-bootstrap``, `install the pinned release seed
+<../../Bootstrap/README.rst#install-the-first-seed>`_ once. By default,
+Make builds the compiler twice, compares the executables, and runs all lit
+fixtures and Shuttle tests with the verified compiler. ``BOOTSTRAP_QUICK=1``
+builds the compiler once and skips the two bootstrap fixtures listed below.
+The C++ unit tests run under ``make test``.
 
 The lexer and diagnostics targets run both kinds of tests. The driver
 target runs CLI fixtures. The parser target runs C++ assertions on the
@@ -118,23 +129,36 @@ the expected streams or diagnostic along with that status.
 Continuous integration
 ----------------------
 
-On each push and pull request, GitHub Actions runs the whole suite on
-Ubuntu 24.04 (x64 and ARM64) with GCC, macOS 15 (Apple silicon) with
-Homebrew GCC, and Windows Server 2025 (x64) with MinGW. Each job builds
-the compiler and unit-test executable with ``make -j2 test-build``, then
-runs ``make -k test``. On macOS, CI uses ``gmake`` and targets
+The `Tests workflow <../../.github/workflows/tests.yml>`_ runs on Ubuntu
+24.04 (x64 and ARM64) with GCC, macOS 15 (Apple silicon) with Homebrew GCC,
+and Windows Server 2025 (x64) with MinGW.
+
+Pull requests run the seed verification tests, install the pinned release
+in a clean checkout and run ``make -j2 -k test-bootstrap BOOTSTRAP_QUICK=1``.
+A new push to the same pull request cancels its previous run. Branch pushes
+only trigger a separate run on ``master``.
+
+Pushes to ``master`` and manual runs of **Tests** run the full two-stage
+``test-bootstrap`` target and the C++ reference jobs. The release builds
+allow 180 seconds per lit fixture and one hour for each bootstrap fixture.
+The ``bootstrap-results-<runner-label>-<attempt>`` artifact retains the
+build and test log, lit reports and failed run directories for 14 days.
+
+Each reference job builds the compiler and unit-test executable with
+``make -j2 test-build``, then runs ``make -k test``. On macOS, CI uses
+``gmake`` and targets
 ``arm64-apple-macosx15.0.0`` so Cloth and Clang use the same triple
 for C interop. On Windows, Make reserves 16 MiB of stack for the compiler,
 the native test executable, and the bootstrap tests that link LLVM.
 Backend tests exercise both pointer widths on x86 and the native width
 on ARM64.
 
-Both Ubuntu jobs also build the compiler in ``build/ubsan`` with
+Both Ubuntu reference jobs also build the compiler in ``build/ubsan`` with
 UndefinedBehaviorSanitizer enabled for C and C++ and rerun the CLI
 fixtures. A sanitizer finding fails the fixture even when it expects a
 Cloth diagnostic. A failure on one runner leaves the other jobs running.
 
-CI runs lit with two workers and a 60-second timeout per fixture.
+The reference jobs run lit with two workers and a 60-second timeout per fixture.
 Two fixtures get 15 minutes each in both runs because lit times the build
 and all the comparisons together. ``Backend/bootstrap-llvm.test`` builds
 the LLVM backend and compares IR, assembly, and object files.
@@ -156,7 +180,6 @@ GoogleTest XML, and any failed lit run directories for 14 days. To rerun
 a lit failure, prefix the path after ``Cloth ::`` with ``Tests/`` and pass
 it to ``test-file``.
 Use GoogleTest's ``Suite.Case`` name with ``test-unit``.
-See the `test workflow <../../.github/workflows/tests.yml>`_.
 
 Checking shard coverage
 ~~~~~~~~~~~~~~~~~~~~~~~
