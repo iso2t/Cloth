@@ -45,6 +45,9 @@ pub final typedef<class> SymbolTable {
     def<usize[]> tails = [];
     def<usize[]> ordinals = [];
     def<usize[]> constructorBounds = [];
+    // Only the public struct declared by the library's std/range.co
+    // supplies the type of a built-in range expression.
+    pub def<usize> rangeStruct = 0;
     pub def<bool> failed = false;
 
     pub mt<usize> size() = symbols::size;

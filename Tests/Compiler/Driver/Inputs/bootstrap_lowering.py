@@ -219,6 +219,17 @@ def main():
     """
     compare(guarded_loop, obj="guarded-loop")
 
+    # Reachability does not remove the effects of a test. The integer
+    # storage fixture's check() has no trailing return on either target.
+    storage = (fixtures.parents[1] / "Semantic/integer-storage.co").read_text(encoding="utf-8") + """
+        fn<bool> step(int& n) { n++; return false; }
+        pub fn<int> main() {
+            int n = 40;
+            if (step(n) || true) return n + check();
+        }
+    """
+    compare(storage, obj="integer-storage")
+
     # Mix pending transfers with ordinary arguments. An interrupted call
     # leaves its cells with the caller. A completed call forwards the
     # original array and its borrows, even through a conditional return.
@@ -594,6 +605,7 @@ def main():
                 compare(wide_step, arch, options)
                 compare(receiver, arch, options, obj=f"receiver-{width}")
                 compare(guarded_loop, arch, options, obj=f"guarded-loop-{width}")
+                compare(storage, arch, options, obj=f"integer-storage-{width}")
                 for name in object_fixtures:
                     compare(fixture_source(name), arch, options, obj=f"{name}-{width}")
 

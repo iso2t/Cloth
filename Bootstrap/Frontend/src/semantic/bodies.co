@@ -313,6 +313,7 @@ pub fn checkBodies(CheckedProgram program) {
         def instance = bodyFor(program, id);
         checkCallable(instance);
         instance::delete;
+        if (!table.failed) program.checkInstanceSignature(id);
         id++;
     }
 }

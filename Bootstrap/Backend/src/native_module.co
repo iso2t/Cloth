@@ -89,7 +89,7 @@ fn<string> structResult(ProgramLowering owner, usize id, ResolvedType result) {
     def program := owner.program;
     def table := program.table;
     def type := result.payload();
-    if (!program.isStruct(type) || type.range()) return "";
+    if (!program.isStruct(type)) return "";
     def declaration := table.get(type.symbol);
     def fields := program.structFields(id, type);
     for (def field <- fields) if (scalar(field) == "" || field.payload().name == "string") return "";

@@ -77,27 +77,29 @@ fn<ConstantValue?> metadata(CheckedProgram program, usize body, NodeId id, bool 
 
 // See Compiler/src/semantic/storage_layout.cpp. A nullable primitive has
 // a presence byte padded to the alignment of the payload.
-fn<usize> scalarLayout(ResolvedType type, usize bits, bool alignment) {
+fn<usize> scalarSize(ResolvedType type, usize bits) {
     def payload := type.payload();
     usize width := if (payload.name == "bool") 8 else if (payload.name == "char") 32 else payload.width(bits);
     usize align := if (width <= 8) 1 else if (width <= 16) 2 else if (width <= 32) 4
                    else if (width <= 64) bits / 8 else 16;
-    if (alignment) return align;
     usize bytes := (width + 7) / 8;
     return ((bytes + align - 1) / align) * align + (if (type.nullable()) align else 0);
 }
 
-pub fn<ConstantValue?> providerValue(CheckedProgram program, usize body, NodeId id, bool required) {
+pub fn<ConstantValue?> providerValue(CheckedProgram program, usize body, NodeId id, bool required, bool testing) {
     def unit := program.table.unit(program.symbolFor(body));
     string name := unit.node(id).value;
     def base := unit.child(id, 0);
     def info := program.expression(body, base);
     def type := info.first();
     if (type.name == "typeinfo") return metadata(program, body, id, required);
-    if (name == "size" && type.array() && !type.growable() && (info.receiver ||
+    // A fixed extent or scalar layout is known even if reading the
+    // receiver has effects. Required initializers still check that read.
+    if (name == "size" && type.array() && !type.growable() && (testing || info.receiver ||
         (unit.node(base).kind == NodeKind.ProviderExpression && unit.node(base).value == "values"
          && program.callTarget(body, base) == null))) return textValue(type.extent());
-    if (!info.receiver) {
+    bool scalar := type.payload().numeric() || type.payload().name == "bool" || type.payload().name == "char";
+    if (!info.receiver && !(testing && scalar)) {
         ConstantValue? operand := evaluateConstant(program, body, base, required);
         if (operand == null) return null;
         if (name == "size" && type.name == "string") return textValue(operand.lower.text::size::str);
@@ -109,8 +111,7 @@ pub fn<ConstantValue?> providerValue(CheckedProgram program, usize body, NodeId 
             }
         }
     }
-    if ((name == "size" || name == "alignment") && (type.payload().numeric() || type.payload().name == "bool"
-        || type.payload().name == "char")) return textValue(scalarLayout(type, program.sizeBits, name == "alignment")::str);
+    if (name == "size" && scalar) return textValue(scalarSize(type, program.sizeBits)::str);
     if ((name == "min" || name == "max") && type.numeric()) {
         usize width := type.width(program.sizeBits);
         if (width == 0) return null;

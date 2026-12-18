@@ -307,6 +307,13 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
             if (!sourceExists(library + source)) continue;
             usize loaded := load(table, library + source, library, true);
             if (table.failed) return;
+            // Bind before imports can add names to this scope. The loaded
+            // file can also be the entry source being checked directly.
+            if (source == "std/range.co") {
+                usize space := table.member(loaded, "std", SymbolKind.Namespace);
+                usize range := table.member(space, "Range", SymbolKind.Type, true);
+                if (range != 0 && table.syntax(range).kind == NodeKind.StructDeclaration) table.rangeStruct = range;
+            }
             if (source == "std/prelude.co") {
                 prelude = loaded;
                 table.markLocal(table.get(loaded).file);

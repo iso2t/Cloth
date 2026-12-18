@@ -4,10 +4,12 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using semantic.calls: argumentsOf, specializeMember;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, Parameter, sameSignature;
 using semantic.inheritance: checkParents;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
-using semantic.types: ResolvedType, numericWidthBound, plain, resolveType, sameType, valueType;
+using semantic.types: ResolvedType, numericWidthBound, plain, resolveType, sameType, typeNamed, valueType;
+using std::strings;
 using parser.subs.expression_parser: assignment, precedence;
 using token.token: TokenSpan;
 using util.unicode_identifier: sameName;
@@ -169,7 +171,7 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
     if (s.kind == SymbolKind.Constant) {
         def t := info.value;
         bool enumeration := t.symbol != 0 && !t.array() && !t.borrowed() && table.syntax(t.symbol).kind == NodeKind.EnumDeclaration;
-        bool range := t.range() && t.endpoint().numeric() && (t.symbol == 0 || table.file(table.get(t.symbol).file).standard);
+        bool range := t.symbol != 0 && t.symbol == table.rangeStruct && t.range() && t.endpoint().numeric();
         if (t.nullable() || !(t.numeric() || t.name == "bool" || t.name == "char" || t.name == "string" || enumeration || range)) {
             NodeId? site := u.first(s.declaration, NodeKind.TypeReference);
             table.fail(DiagnosticCode.InvalidConstant,
@@ -244,6 +246,72 @@ fn checkStorage(CheckedProgram program, usize id, usize[] path, usize field ?: 0
         if (t.symbol != 0 && !t.name.contains("*") && !t.name.contains("[]") && table.syntax(t.symbol).kind == NodeKind.StructDeclaration)
             checkStorage(program, t.symbol, next, member);
     }
+}
+
+// Range construction, membership and iteration address these fields by
+// position. Validate the declaration even if no range is constructed.
+fn checkRangeLayout(CheckedProgram program) {
+    def table := program.table;
+    usize range := table.rangeStruct;
+    if (range == 0) return;
+    def parameters := program.signature(range).generics;
+    string[] names = [];
+    string[] types = [];
+    usize entry = table.head(range);
+    while (entry != 0) {
+        usize id := table.entry(entry).target;
+        entry = table.entry(entry).next;
+        def field := table.get(id);
+        if (field.kind != SymbolKind.Field) continue;
+        names.append(field.name);
+        types.append(program.signature(id).value.name);
+    }
+    if (parameters::size != 1 || names != ["start", "end", "inclusive"] || types != [parameters[0], parameters[0], "bool"])
+        table.fail(DiagnosticCode.InvalidRangeValue,
+                   "std::Range<T> requires fields T start, T end, and bool inclusive in that order", table.get(range).span);
+}
+
+// See Analyzer::checkBounds in Compiler/src/semantic/generic_bounds.cpp.
+// Number is a valid bound on an open parameter, but a concrete class
+// implementing Number cannot supply the scalar fields of a range.
+fn checkEndpoint(CheckedProgram program, usize scope, string endpoint, TokenSpan where) {
+    if (plain(endpoint).numeric()) return;
+    string bound := program.parameterBound(scope, endpoint);
+    if (numericWidthBound(bound) || (bound != "" && program.isNumber(typeNamed(program.table, scope, bound)))) return;
+    program.table.fail(DiagnosticCode.InvalidRangeValue, "Range endpoints must be numeric", where);
+}
+
+pub fn checkRangeType(CheckedProgram program, usize scope, ResolvedType type, TokenSpan where) {
+    def table := program.table;
+    if (table.failed || table.rangeStruct == 0 || type.symbol == 0 || !type.name.contains("<")) return;
+    // Test declaration identity independent of nullable and array suffixes.
+    if (type.symbol == table.rangeStruct) {
+        def args := argumentsOf(type.name);
+        if (args::size == 1) checkEndpoint(program, scope, args[0], where);
+        return;
+    }
+    if (type.name.contains("Range<"))
+        for (def arg <- program.structArguments(scope, type)) checkRangeType(program, scope, arg, where);
+    if (!program.generic(type.symbol)) return;
+    // A concrete owner also substitutes the type parameters of its fields.
+    usize entry = table.head(type.symbol);
+    while (entry != 0 && !table.failed) {
+        usize id := table.entry(entry).target;
+        entry = table.entry(entry).next;
+        if (table.get(id).kind != SymbolKind.Field) continue;
+        def field := program.signature(id).value;
+        if (field.symbol == table.rangeStruct)
+            checkRangeType(program, scope, specializeMember(program, scope, field, type, type.symbol), table.get(id).span);
+    }
+}
+
+pub fn checkRangeSignature(CheckedProgram program, usize scope, DeclarationInfo info, TokenSpan where) {
+    // The struct's own signature stores the bare name and parameters separately.
+    if (scope == program.table.rangeStruct) checkEndpoint(program, scope, info.generics[0], where);
+    for (def p <- info.parameters) checkRangeType(program, scope, p.type, where);
+    for (def result <- info.results) checkRangeType(program, scope, result, where);
+    for (def parent <- info.parents) checkRangeType(program, scope, parent, where);
+    checkRangeType(program, scope, info.value, where);
 }
 
 // The runtime stores the payload of std::Constrained in this layout.
@@ -334,10 +402,13 @@ pub fn resolveSignatures(CheckedProgram program) {
         program.resolveDimensions(id);
         id++;
     }
+    if (!table.failed) checkRangeLayout(program);
     if (!table.failed) checkPathBindings(program);
     id = 1;
     while (id <= table.size() && !table.failed) {
         Symbol s := table.get(id);
+        checkRangeSignature(program, id, program.signature(id), s.span);
+        if (table.failed) return;
         if (callable(s.kind) && s.kind != SymbolKind.StateMethodContract) overloads(program, id);
         if (s.kind == SymbolKind.Type && program.signature(id).parents::size > 0) checkParents(program, id);
         if (s.kind == SymbolKind.Type && table.syntax(id).kind == NodeKind.StructDeclaration) checkStorage(program, id, []);

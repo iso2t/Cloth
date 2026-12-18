@@ -198,6 +198,66 @@ Symbols: main
     ):
         compare(text, code, library=stdlib)
 
+    # A concrete Number implementation need not be a numeric scalar.
+    # Check both application spans and the first error in a specialized body.
+    credit = "typedef<class> Credit : Number {} "
+    absent = credit + "fn<Range<T>?> absent<T: Number>(T n) = null; "
+    for call in ("absent(n)", "absent<Credit>(n)"):
+        compare(absent + "fn f(Credit n) { " + call + "; }", "C3139", library=stdlib)
+    compare(absent + "fn f() { absent(1); }", library=stdlib)
+    compare("using std::range; " + credit + "fn f(Credit n) { std::range(n, n); }", "C3139", library=stdlib)
+    compare(credit + "typedef<struct> Wrap<T: Number> { pub Range<T>? bounds; } fn f(Wrap<Credit> w) {}",
+            "C3139", library=stdlib)
+    compare("fn f(Range<string>?[] bounds) {}", "C3139", library=stdlib)
+    compare("fn f() { Range<bool>? bounds = null; }", "C3139", library=stdlib)
+    compare("fn f(range<int> bounds) {}", "C3012", library=stdlib)
+    compare("fn<Range<float>> bad() = 1.0 .. (1.0 / 0.0);", "C3139", library=stdlib)
+    compare("fn<Range<float>> bad() = {0.0 / 0.0, 1.0, false};", "C3139", library=stdlib)
+    compare("fn<Range<float<16>>> bad() = {0.0, 256.0 * 256.0, true};", "C3139", library=stdlib)
+    for membership in ("n is (0.0 .. (1.0 / 0.0))", "n == (0.0 .. (1.0 / 0.0))", "(0.0 .. (1.0 / 0.0)) != n"):
+        compare(f"fn<bool> bad(float n) = {membership};", "C3070", library=stdlib)
+
+    # Neither spelling nor field order alone identifies the standard type.
+    shadow = "typedef<struct> Range<T> { pub T start, pub T end, pub bool inclusive; }"
+    compare(shadow + " fn f(Range<int> r) { for (def n <- r; n++) {} }", "C3068", library=stdlib)
+    ranges = root / "ranges"
+    (ranges / "std").mkdir(parents=True)
+    compare("namespace std { pub " + shadow + " } fn f() { def r = 1..2; }", "C3012", library=ranges)
+    library_type = ranges / "std/range.co"
+    library_type.write_text("namespace std { pub " + shadow + " }", encoding="utf-8")
+    compare("fn f() {}", "C3139", library=ranges)
+    library_type.write_text(
+        "namespace std { pub typedef<struct> Range<T> { pub T end, pub T start, pub bool inclusive; } }",
+        encoding="utf-8")
+    compare("fn f() {}", "C3139", library=ranges)
+
+    # A known test can remove a fallthrough path. Both arms still type-check.
+    for text in (
+        "fn<int> f(int<12>[3] a) { if (a::size == 3) return 1; }",
+        "fn<int> f(int<12> x) { if (x::size == 2) return 1; }",
+        "fn<int> f() { bool ok := 2 + 2 == 4; if (!(!ok)) return 1; }",
+        "fn<int> f(bool b) { if (b || true) return 1; }",
+        "fn<int> f(bool b) { if (b) return 0; else if (1 < 2) return 1; }",
+        "fn<int> f(int? x) { if (x != null || false) return x; return 0; }",
+        "fn<int> f(int? x) { if (true && x == null) return 0; return x; }",
+        "fn<int> f() { while (1 == 1) { if (1 == 2) break; } }",
+        "fn<int> f(int? x) { if (x == null) return 0; do { int y = x; x = null; } while (1 == 2); return 0; }",
+        "using std::system; fn<int> f(bool b) { if (b || std::exit(1)) return 1; }",
+    ):
+        compare(text, library=stdlib)
+    for text in (
+        "fn<int> f() { if ((int<12>::size - 1) == false) return 1; }",
+        "fn<int> f(bool b) { if (b && true) return 1; }",
+        "fn<int> f() { bool ok = true; if (ok) return 1; }",
+        "fn<int> f() { bool ok := true && true; if (ok) return 1; }",
+        "fn<int> f() { if (2 is 1..3) return 1; }",
+        "fn<int> f() { if (if (true) true else false) return 1; }",
+    ):
+        compare(text, "C3033", library=stdlib)
+    compare("fn<int> f() { if (1 == 1) return 1; else { int bad = true; } }", "C3003", library=stdlib)
+    compare("fn<int> f(int? x) { if (x != null || true) return x; return 0; }", "C3032", library=stdlib)
+    compare("fn f() { int<12>::alignment; }", "C3043", library=stdlib)
+
     # Check both the step result and the operator's own diagnostic span.
     for code, text in (
         ("C3003", "typedef<struct> Step { pub operator +(int n, self) -> int<8> = 1; } "
@@ -556,7 +616,7 @@ def main():
         "ambiguous-active-states", "argument-binding", "array-shape", "body-overload",
         "constructor-delegation", "invalid-active-state", "invalid-empty-state",
         "deferred-binding", "deleted-alias", "duplicate-member", "enum-payload",
-        "field-initialization", "generic-expansion", "generic-number", "index-validator", "interface-defaults",
+        "field-initialization", "generic-expansion", "generic-number", "index-validator", "integer-storage", "interface-defaults",
         "operator-overrides", "owning-list", "range-endpoint-after-exit", "stdlib-visibility",
         "recursive-storage", "return-position", "typed-locals",
     ):

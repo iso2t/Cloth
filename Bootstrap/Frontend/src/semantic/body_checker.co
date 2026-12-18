@@ -7,6 +7,7 @@ using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using semantic.array_indices: constantIndex, resolveExtents;
 using semantic.checked_program: CheckedProgram, CallTarget;
 using semantic.constant_values: ConstantScalar;
+using semantic.signatures: checkRangeType;
 using semantic.states: StateFacts, changeState, newInstance, unknownStates;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, compatible, genericBound, plain, resolveType, valueType;
@@ -102,9 +103,36 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         NodeId test := unit.ungroup(id);
         return node(test).kind == NodeKind.BooleanLiteral && (node(test).value == "true") == expected;
     }
+
+    // See BodyChecker::splitTest and logical. A short-circuit expression
+    // can reach just one outcome even when its first operand is unknown.
+    // This only selects paths. Lowering still evaluates the operands.
+    pub mt<bool?> testTruth(NodeId id) {
+        if (failed()) return null;
+        def test := unit.ungroup(id);
+        def n := node(test);
+        if (n.kind == NodeKind.BooleanLiteral) return n.value == "true";
+        if ((n.kind == NodeKind.UnaryExpression && n.value == "!") ||
+            (n.kind == NodeKind.BinaryExpression && (n.value == "&&" || n.value == "||"))) {
+            if (program.expression(body, test).target != 0 || program.projection(body, test) != 0) return null;
+            bool? left := testTruth(child(test, 0));
+            if (n.value == "!") return if (left != null) !left else null;
+            bool skip := n.value == "||";
+            if (left != null && left == skip) return skip;
+            def rhs := child(test, 1);
+            if (!program.expression(body, rhs).fallsThrough) return skip;
+            bool? right := testTruth(rhs);
+            if (left != null || (right != null && right == skip)) return right;
+            return null;
+        }
+        return program.knownCondition(body, test);
+    }
     // Resolve names in the declaration's scope, then apply this body's arguments.
-    pub mt<ResolvedType> resolve(NodeId id) =
-        resolveExtents(program, context, program.specializeType(body, resolveType(table, context, id)), id, self);
+    pub mt<ResolvedType> resolve(NodeId id) {
+        def type := program.specializeType(body, resolveType(table, context, id));
+        checkRangeType(program, context, type, node(id).span);
+        return resolveExtents(program, context, type, id, self);
+    }
     pub mt<Symbol> declaration() = table.get(context);
     pub mt<TokenSpan> returnSite() = deferredBinding ?: declaration().span;
     pub mt<bool> failed() = table.failed;
@@ -529,9 +557,23 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
                 rememberView(path(source), view);
         }
         if (n.kind != NodeKind.BinaryExpression) return;
-        if ((truth && n.value == "&&") || (!truth && n.value == "||")) {
-            narrow(child(id, 0), truth);
-            narrow(child(id, 1), truth);
+        if (n.value == "&&" || n.value == "||") {
+            def left := child(id, 0);
+            def right := child(id, 1);
+            bool both := n.value == "&&";
+            if (truth == both) {
+                narrow(left, truth);
+                narrow(right, truth);
+            } else {
+                // Only one edge can reach this outcome when the other
+                // edge is known to produce the opposite value.
+                bool? first := testTruth(left);
+                if (first != null && first == both) narrow(right, truth);
+                else {
+                    bool? second := testTruth(right);
+                    if ((second != null && second == both) || !program.expression(body, right).fallsThrough) narrow(left, truth);
+                }
+            }
         }
         if (n.value != (if (truth) "!=" else "==")) return;
         if (part(id, 1).kind == NodeKind.NullLiteral) remember(child(id, 0));

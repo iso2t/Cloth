@@ -47,6 +47,15 @@ def main():
         return path
 
     callback = source("callback", "using Arithmetic : seed; fn<int> main() { def f = seed; return f(42); }")
+    intervals = source("Intervals", "using std::range; pub fn<Range<int>> interval() = std::range(12, 16, true);")
+    interval_client = source("interval-client", """
+        using Intervals: interval;
+        pub fn<int> main() {
+            int sum = 0;
+            for (def n <- interval(); n += 2) sum += n;
+            return sum;
+        }
+    """)
     geometry = fixtures / "namespace-blocks"
     # Opening the parent keeps the complete child and the extra selection.
     # A private overload is invisible when taking a callback.
@@ -106,6 +115,9 @@ def main():
         compare("variadic", fixtures / "variadic_parameters/main.co", bits=bits)
         compare("type-functions", fixtures.parent / "type-functions.co", bits=bits)
         compare("merged", merged, bits=bits)
+        compare("Intervals", intervals, library="Intervals", bits=bits)
+        compare("interval-client", interval_client, "--extern", f"Intervals={intervals}",
+                "--record-extern-interfaces", bits=bits)
         for module, client in (("Build", "main"), ("Bounds", "ranges")):
             api = constants / f"{module}.co"
             path = constants / f"{client}.co"

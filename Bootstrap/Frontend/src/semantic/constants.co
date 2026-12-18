@@ -33,17 +33,31 @@ pub fn<bool> nonFiniteOperand(CheckedProgram program, usize body, NodeId id) {
     return value != null && !finite(value.lower.real);
 }
 
+// Conditional expressions and floating exponentiation are first evaluated
+// in required constant mode, after ordinary range checking.
+fn<bool> knownBound(SourceUnit unit, NodeId id) {
+    if (unit.node(id).kind == NodeKind.GroupExpression) return knownBound(unit, unit.child(id, 0));
+    return unit.node(id).kind != NodeKind.IfExpression && unit.node(id).value != "**";
+}
+
+pub fn checkFiniteRangeBound(Body b, NodeId id, DiagnosticCode code) {
+    // A constant initializer only checks the branch actually evaluated.
+    if (b.failed() || b.stopped || b.declaration().kind == SymbolKind.Constant) return;
+    if (knownBound(b.unit, id) && nonFiniteOperand(b.program, b.body, id))
+        b.table.fail(code, "A floating range requires finite values", operandSpan(b.unit, id));
+}
+
 pub fn<ConstantValue> converted(ConstantValue value, ResolvedType target) {
     if (target.name == "bool") return booleanValue(value.truth());
     if (target.floating()) return realValue(asFloat(value.lower, target.width(0)));
     return value;
 }
 
-fn<ConstantValue?> conversion(CheckedProgram program, usize body, NodeId id, ResolvedType type, bool required, Body? flow) {
+fn<ConstantValue?> conversion(CheckedProgram program, usize body, NodeId id, ResolvedType type, bool required, Body? flow, bool testing) {
     def unit := program.table.unit(program.symbolFor(body));
     def base := unit.child(id, 0);
     def source := program.expression(body, base).first();
-    ConstantValue? operand := evaluateConstant(program, body, base, required, false, flow);
+    ConstantValue? operand := evaluateConstant(program, body, base, required, false, flow, testing);
     if (operand == null || sameType(source, type)) return operand;
     if (type.name == "bool" || type.floating()) return converted(operand, type);
     if (!type.integer()) return null;
@@ -86,13 +100,20 @@ fn<ConstantValue?> integerOperation(CheckedProgram program, usize body, NodeId i
     return textValue(arithmetic(op, x, y, width, sign));
 }
 
-fn<ConstantValue?> binary(CheckedProgram program, usize body, NodeId id, ResolvedType type, bool required, Body? flow) {
+fn<ConstantValue?> binary(CheckedProgram program, usize body, NodeId id, ResolvedType type, bool required, Body? flow, bool testing) {
     def unit := program.table.unit(program.symbolFor(body));
     string op := unit.node(id).value;
     def a := unit.child(id, 0);
     def b := unit.child(id, 1);
     def left := program.expression(body, a).first();
     def right := program.expression(body, b).first();
+    // checkNumeric records numeric comparisons and integer truth equality.
+    // Logical operators split paths, but do not produce a constant binding.
+    if (testing) {
+        if (op == "&&" || op == "||" || (op == "**" && type.floating())) return null;
+        if (type.name == "bool" && !((left.numeric() && right.numeric()) ||
+            ((left.integer() || left.name == "bool") && (right.integer() || right.name == "bool")))) return null;
+    }
     if (left.name == "typeinfo" && right.name == "typeinfo" && (op == "==" || op == "!=")) {
         ResolvedType? first := representedType(program, body, a, required);
         ResolvedType? second := representedType(program, body, b, required);
@@ -100,7 +121,7 @@ fn<ConstantValue?> binary(CheckedProgram program, usize body, NodeId id, Resolve
         return booleanValue(sameType(first, second) == (op == "=="));
     }
     bool membership := (program.isRange(left) != program.isRange(right));
-    ConstantValue? x := evaluateConstant(program, body, a, required, membership, flow);
+    ConstantValue? x := evaluateConstant(program, body, a, required, membership, flow, testing);
     if (x == null) return null;
     if (op == "&&" && !x.truth()) return booleanValue(false);
     if (op == "||" && x.truth()) return booleanValue(true);
@@ -109,7 +130,7 @@ fn<ConstantValue?> binary(CheckedProgram program, usize body, NodeId id, Resolve
         bool primitive := left.numeric() && program.isNumber(target);
         return booleanValue(primitive || sameType(left, target));
     }
-    ConstantValue? y := evaluateConstant(program, body, b, required, membership, flow);
+    ConstantValue? y := evaluateConstant(program, body, b, required, membership, flow, testing);
     if (y == null) return null;
     if (op == "&&" || op == "||") return booleanValue(y.truth());
     if (program.isRange(left) || program.isRange(right))
@@ -146,12 +167,7 @@ fn<ConstantValue?> rangeValue(CheckedProgram program, usize body, NodeId id, Res
         if (value == null) return null;
         def number := converted(value, endpoint).lower;
         if (endpoint.floating() && !finite(number.real)) {
-            NodeId source = bound;
-            while (unit.node(source).kind == NodeKind.GroupExpression) source = unit.child(source, 0);
-            // Floating exponentiation is first evaluated in required
-            // constant mode, after ordinary membership checking.
-            bool known := unit.node(source).kind != NodeKind.IfExpression && unit.node(source).value != "**";
-            def code := if (membership && known && n.kind == NodeKind.BinaryExpression)
+            def code := if (membership && knownBound(unit, bound) && n.kind == NodeKind.BinaryExpression)
                         DiagnosticCode.InvalidRangeMembership else DiagnosticCode.InvalidRangeValue;
             if (required) program.table.fail(code, "A floating range requires finite values", operandSpan(unit, bound));
             return null;
@@ -212,7 +228,7 @@ fn<ConstantValue?> enumIndex(CheckedProgram program, usize body, NodeId id, bool
     return tag;
 }
 
-fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool required, bool membership, Body? flow) {
+fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool required, bool membership, Body? flow, bool testing) {
     def table := program.table;
     def unit := table.unit(program.symbolFor(body));
     def n := unit.node(id);
@@ -220,11 +236,18 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
     if (k == NodeKind.IntegerLiteral || k == NodeKind.CharacterLiteral || k == NodeKind.StringLiteral) return textValue(n.value);
     if (k == NodeKind.BooleanLiteral) return booleanValue(n.value == "true");
     if (k == NodeKind.GroupExpression || k == NodeKind.ExpressionStatement || (k == NodeKind.Block && n.childCount == 1))
-        return evaluateConstant(program, body, unit.child(id, 0), required, membership, flow);
+        return evaluateConstant(program, body, unit.child(id, 0), required, membership, flow, testing);
     def info := program.expression(body, id);
     if (info.results::size != 1 || !info.fallsThrough || info.receiver) return null;
     def type := info.first();
-    if (type.nullable() || program.callTarget(body, id) != null || program.projection(body, id) != 0) return null;
+    if (testing) {
+        // Only ordinary numeric facts reach splitTest. User operators
+        // name a callable in the checked expression, even for built-in results.
+        if (k == NodeKind.IfExpression || k == NodeKind.TypeCheck) return null;
+        if (info.target != 0 && (k == NodeKind.UnaryExpression || k == NodeKind.BinaryExpression ||
+            k == NodeKind.CastExpression)) return null;
+    } else if (program.callTarget(body, id) != null) return null;
+    if (type.nullable() || program.projection(body, id) != 0) return null;
     if (k == NodeKind.FloatLiteral) return realValue(floatingValue(n.value, type.width(0)));
     if (k == NodeKind.NameExpression || k == NodeKind.ProviderExpression || k == NodeKind.MemberExpression || k == NodeKind.TypeReference) {
         if (info.target != 0) {
@@ -233,7 +256,11 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
             if (item.kind == SymbolKind.EnumCase) return textValue(item.ordinal::str);
             if (item.kind == SymbolKind.Field && k == NodeKind.MemberExpression) return fieldValue(program, body, id, info.target, required);
         }
-        if (k == NodeKind.ProviderExpression) return providerValue(program, body, id, required);
+        if (k == NodeKind.ProviderExpression) return providerValue(program, body, id, required, testing);
+        if (testing && k == NodeKind.NameExpression && type.name == "bool") {
+            bool? truth := program.localTruth(body, id);
+            if (truth != null) return booleanValue(truth);
+        }
         // Only constraint candidates may read flow-sensitive numeric values.
         if (flow != null && k == NodeKind.NameExpression && type.numeric()) {
             LocalReference? local := program.local(body, id);
@@ -264,11 +291,11 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
         return converted(arm, type);
     }
     if (k == NodeKind.IndexExpression) return enumIndex(program, body, id, required);
-    if (k == NodeKind.CastExpression) return conversion(program, body, id, type, required, flow);
+    if (k == NodeKind.CastExpression) return conversion(program, body, id, type, required, flow, testing);
     if (program.isRange(type)) return rangeValue(program, body, id, type, required, membership);
-    if (k == NodeKind.BinaryExpression || k == NodeKind.TypeCheck) return binary(program, body, id, type, required, flow);
+    if (k == NodeKind.BinaryExpression || k == NodeKind.TypeCheck) return binary(program, body, id, type, required, flow, testing);
     if (k == NodeKind.UnaryExpression) {
-        ConstantValue? operand := evaluateConstant(program, body, unit.child(id, 0), required, false, flow);
+        ConstantValue? operand := evaluateConstant(program, body, unit.child(id, 0), required, false, flow, testing);
         if (operand == null || n.value == "+") return operand;
         if (n.value == "!") return booleanValue(!operand.truth());
         if (n.value == "-" && type.floating()) return realValue(-operand.lower.real);
@@ -280,9 +307,10 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
 
 // The same walk is used for mandatory initializers and speculative
 // storage-path proofs. A failed proof leaves ordinary evaluation intact.
-pub fn<ConstantValue?> evaluateConstant(CheckedProgram program, usize body, NodeId id, bool required, bool membership ?: false, Body? flow ?: null) {
+pub fn<ConstantValue?> evaluateConstant(CheckedProgram program, usize body, NodeId id, bool required, bool membership ?: false,
+                                        Body? flow ?: null, bool testing ?: false) {
     if (program.table.failed) return null;
-    ConstantValue? value := evaluate(program, body, id, required, membership, flow);
+    ConstantValue? value := evaluate(program, body, id, required, membership, flow, testing);
     if (required && value == null && !program.table.failed)
         program.table.fail(DiagnosticCode.InvalidConstant, "A constant initializer requires a compile-time value",
                            program.table.unit(program.symbolFor(body)).node(id).span);

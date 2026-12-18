@@ -434,6 +434,15 @@ source order. If the first returns from the function, the second
 endpoint and the loop body are skipped. Range syntax constructs the
 standard ``Range`` even inside a namespace that declares its own ``Range``.
 
+When checking whether a function returns on every path, Bootstrap uses
+known numeric comparisons and the possible outcomes of ``&&`` and ``||``.
+In the `integer storage example <../Tests/Compiler/Semantic/integer-storage.co>`_,
+``int<12>::size`` is the storage size in bytes (2), while
+``int<12>[3]::size`` is the number of elements (3). Both comparisons in
+``check()`` are true, so the function needs no trailing return.
+Both arms must still type-check, and ``step(n) || true`` still calls
+``step(n)`` once.
+
 In ``n += step``, the loop saves ``n`` after the body runs and then
 evaluates ``step`` once. An
 `overloaded operator <../Tests/Compiler/Driver/Inputs/bootstrap-range-steps.co>`_
@@ -455,6 +464,18 @@ endpoints and a byte-sized flag. For example, ``def r = 1..4`` excludes
 4 until ``r.inclusive = true``. You can read and update ``r.start`` and
 ``r.end``, test membership with ``x : r`` or ``x is r``, compare ranges
 for equality and pass them to and from functions.
+
+The built-in range operators use the public ``std::Range<T>`` declared in
+``std/range.co``. Its fields must be ``T start``, ``T end`` and ``bool inclusive``
+in that order. A generic function can use ``T: Number``, but each concrete
+endpoint must be a numeric scalar. A class that implements ``Number``
+doesn't qualify. The checker also rejects a floating endpoint it can
+prove is infinite or NaN, as in ``1.0 .. (1.0 / 0.0)``.
+
+A separately compiled library can return a range by value. In the
+`interval example <../Tests/Compiler/Driver/stdlib-range.test>`_,
+the library returns ``std::range(12, 16, true)``. The caller steps by two
+and sums 12, 14 and 16 to get 42.
 
 The `struct pass <Backend/src/lowering/struct_value.co>`_ uses the checker's
 field order for positional literals, nested reads and writes. You can pass

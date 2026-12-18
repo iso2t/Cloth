@@ -9,6 +9,7 @@ using semantic.bodies: checkConstant;
 using semantic.constant_floats: finite, floatingValue;
 using semantic.calls: call, memberType;
 using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.constants: checkFiniteRangeBound;
 using semantic.index_operators: indexed;
 using semantic.members: member;
 using std::strings;
@@ -260,6 +261,8 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
             ResolvedType actual := scalar(b, b.child(id, field), expected);
             if (b.stopped) falls = false;
             b.require(expected, actual, b.part(id, field).span);
+            if (expected.floating() && b.program.isRange(hint.payload()))
+                checkFiniteRangeBound(b, b.child(id, field), DiagnosticCode.InvalidRangeValue);
         }
         field++;
     }

@@ -10,8 +10,26 @@ using semantic.symbol_table: SymbolTable;
 using semantic.types: ResolvedType, plain;
 using token.token: TokenSpan;
 
+// An explicit type argument list owns the diagnostic. Inferred arguments
+// use the whole expression that requested the specialization.
+pub fn<TokenSpan> applicationSpan(SymbolTable table, usize caller, NodeId site) {
+    def unit := table.unit(caller);
+    TokenSpan where = unit.node(site).span;
+    for (def i <- 0..unit.node(site).childCount) {
+        def arg := unit.childNode(site, i);
+        if (arg.kind != NodeKind.TypeArgument) continue;
+        where.start = unit.token(arg.firstToken - 1).span.start;
+        usize end = i;
+        while (end + 1 < unit.node(site).childCount && unit.childNode(site, end + 1).kind == NodeKind.TypeArgument) end++;
+        where.end = unit.token(unit.childNode(site, end).pastToken).span.end;
+        break;
+    }
+    return where;
+}
+
 pub typedef<struct> GenericInstance {
-    pub usize symbol, pub ResolvedType receiver, pub ResolvedType[] arguments, pub usize depth, pub usize scope;
+    pub usize symbol, pub ResolvedType receiver, pub ResolvedType[] arguments,
+    pub usize depth, pub usize scope, pub TokenSpan site;
 
     pub mt<bool> matches(CheckedProgram program, usize target, ResolvedType owner, ResolvedType[] types) {
         if (symbol != target || receiver.name != owner.name || receiver.symbol != owner.symbol
@@ -37,24 +55,13 @@ pub typedef<struct> GenericInstance {
         return substitute(result, program.signature(symbol), arguments);
     }
 
-    pub mt checkLimit(SymbolTable table, usize caller, NodeId site, usize count, bool symbolic) {
+    pub mt checkLimit(SymbolTable table, usize count, bool symbolic) {
         usize nesting = receiver.argumentDepth();
         for (def t <- arguments) {
             usize level := 1 + t.argumentDepth();
             if (level > nesting) nesting = level;
         }
         if (depth <= 64 && count < 4096 && nesting <= 256) return;
-        def unit := table.unit(caller);
-        TokenSpan where = unit.node(site).span;
-        for (def i <- 0..unit.node(site).childCount) {
-            def arg := unit.childNode(site, i);
-            if (arg.kind != NodeKind.TypeArgument) continue;
-            where.start = unit.token(arg.firstToken - 1).span.start;
-            usize end = i;
-            while (end + 1 < unit.node(site).childCount && unit.childNode(site, end + 1).kind == NodeKind.TypeArgument) end++;
-            where.end = unit.token(unit.childNode(site, end).pastToken).span.end;
-            break;
-        }
         DiagnosticCode code = DiagnosticCode.GenericSubstitutionNesting;
         string message = "Generic type argument nesting limit exceeded (256)";
         if (nesting <= 256 && depth > 64) {
@@ -65,7 +72,7 @@ pub typedef<struct> GenericInstance {
             code = if (symbolic) DiagnosticCode.GenericTemplateInstanceLimit else DiagnosticCode.GenericInstanceLimit;
             message = if (symbolic) "Too many symbolic generic instances (4096)" else "Too many distinct generic instances (4096)";
         }
-        table.fail(code, message, where, "this application exceeds the generic resource limit",
+        table.fail(code, message, site, "this application exceeds the generic resource limit",
                    table.get(symbol).span, "generic template declared here");
     }
 }
@@ -102,7 +109,7 @@ pub fn checkDependencies(CheckedProgram program, TemplateUse[] uses) {
         for (def name <- program.signature(edge.caller).generics) arguments.append(plain(name));
         if (seen(program, queue, edge.caller, plain(""), arguments)) continue;
         usize depth := if (arguments::size == 0) 0 else 1;
-        queue.append({edge.caller, plain(""), arguments, depth, edge.caller});
+        queue.append({edge.caller, plain(""), arguments, depth, edge.caller, program.table.get(edge.caller).span});
         charged += depth;
     }
     usize next = 0;
@@ -118,8 +125,8 @@ pub fn checkDependencies(CheckedProgram program, TemplateUse[] uses) {
             bool charge := types::size != 0 || newReceiver(queue, receiver);
             usize depth = current.depth;
             if (charge) depth++;
-            GenericInstance item := {edge.target, receiver, types, depth, edge.caller};
-            item.checkLimit(program.table, edge.caller, edge.site, if (charge) charged else 0, true);
+            GenericInstance item := {edge.target, receiver, types, depth, edge.caller, applicationSpan(program.table, edge.caller, edge.site)};
+            item.checkLimit(program.table, if (charge) charged else 0, true);
             if (program.table.failed) return;
             if (charge) charged++;
             queue.append(item);

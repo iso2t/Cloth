@@ -12,9 +12,9 @@ using semantic.array_indices: resolveExtents;
 using semantic.c_interop: CBinding;
 using semantic.calls: argumentsOf, specializeMember;
 using semantic.inheritance: dispatchImplementation;
-using semantic.instances: GenericInstance, TemplateUse, checkDependencies, newReceiver;
+using semantic.instances: GenericInstance, TemplateUse, applicationSpan, checkDependencies, newReceiver;
 using semantic.imports: SourceModule, loadImports, releaseImports;
-using semantic.signatures: resolveSignatures;
+using semantic.signatures: checkRangeSignature, resolveSignatures;
 using semantic.state_tables: stateDefinition, StateSelection, classStates, collectContracts, stateImplementation;
 using semantic.symbol_table: SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, genericBound, plain, sameType, typeNamed;
@@ -131,7 +131,7 @@ pub typedef<struct> LocalReference {
 typedef<struct> AddressUse { pub usize context, pub NodeId declaration, pub bool primaryDefault; }
 
 typedef<struct> TextBinding { pub usize context, pub NodeId declaration, pub string text; }
-typedef<struct> ConditionBinding { pub usize context, pub NodeId declaration, pub NodeId initializer; }
+typedef<struct> ConditionBinding { pub usize context, pub NodeId declaration, pub bool truth; }
 
 // Ordinary body IDs match the symbol arena. Specializations follow it
 // in discovery order, with distinct signatures and facts for the same AST.
@@ -357,6 +357,13 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
 
     pub mt checkTemplates() = checkDependencies(self, uses);
 
+    // As in Analyzer::completeInstance, a failing expression in the body
+    // takes precedence over a bound on its newly substituted signature.
+    pub mt checkInstanceSignature(usize body) {
+        def instance := instances[body - table.size() - 1];
+        checkRangeSignature(self, instance.symbol, signature(body), instance.site);
+    }
+
     // Function values keep the source declaration for calls. Their
     // type, including when used as a generic argument, is structural.
     pub mt<bool> sameFunctionType(usize left, usize right) {
@@ -436,8 +443,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         // A receiver's type arguments can name declarations that are only
         // visible at the application site (for example OwningList<Item>).
         usize lookup := applicationScope(caller);
-        GenericInstance instance := {target, concrete, types, depth, lookup};
-        instance.checkLimit(table, origin, site, if (charge) charged else 0, false);
+        GenericInstance instance := {target, concrete, types, depth, lookup, applicationSpan(table, origin, site)};
+        instance.checkLimit(table, if (charge) charged else 0, false);
         if (table.failed) return target;
         if (charge) charged++;
         instances.append(instance);
@@ -462,24 +469,24 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
 
     pub mt rememberText(usize context, NodeId id, string text) = strings.append({context, id, text});
 
-    pub mt recordCondition(usize context, NodeId declaration, NodeId initializer) =
-        conditions.append({context, declaration, initializer});
+    // Like Binding::constantTruth, this fact belongs to the immutable
+    // declaration in one body, independent of later shadowing.
+    pub mt recordCondition(usize context, NodeId declaration, NodeId initializer) {
+        bool? truth := knownCondition(context, initializer);
+        if (truth != null) conditions.append({context, declaration, truth});
+    }
 
-    // Follow immutable aliases only when deciding which text reaches a
-    // join. The condition and its effects are still emitted normally.
-    mt<bool?> knownCondition(usize context, NodeId id) {
-        def unit := table.unit(symbolFor(context));
-        def test := unit.ungroup(id);
-        if (unit.node(test).kind == NodeKind.NameExpression) {
-            LocalReference? binding := local(context, test);
-            if (binding != null) {
-                for (def item <- conditions)
-                    if (item.context == context && item.declaration.index == binding.declaration.index)
-                        return knownCondition(context, item.initializer);
-                return null;
-            }
-        }
-        ConstantValue? result := evaluateConstant(self, context, test, false);
+    pub mt<bool?> localTruth(usize context, NodeId id) {
+        if (conditions::size == 0) return null;
+        LocalReference? binding := local(context, id);
+        if (binding != null)
+            for (def item <- conditions)
+                if (item.context == context && item.declaration.index == binding.declaration.index) return item.truth;
+        return null;
+    }
+
+    pub mt<bool?> knownCondition(usize context, NodeId id) {
+        ConstantValue? result := evaluateConstant(self, context, id, false, testing = true);
         return if (result != null) result.truth() else null;
     }
 
@@ -557,10 +564,10 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
 
     // The range operators always construct std::Range, even if a user
     // declaration with the same name is visible at the call site.
-    pub mt<ResolvedType> rangeOf(ResolvedType endpoint) = {"Range<" + endpoint.name + ">", standardType("Range")};
+    pub mt<ResolvedType> rangeOf(ResolvedType endpoint) = {"Range<" + endpoint.name + ">", table.rangeStruct};
 
-    pub mt<bool> isRange(ResolvedType type) = type.range() &&
-        (type.symbol == 0 || table.file(table.get(type.symbol).file).standard);
+    pub mt<bool> isRange(ResolvedType type) =
+        table.rangeStruct != 0 && type.symbol == table.rangeStruct && type.range();
 
     pub mt<bool> isStruct(ResolvedType type) = type.symbol != 0 && !type.array() && !type.nullable()
         && !type.name.endsWith("*") && !type.name.endsWith("&") && table.syntax(type.symbol).kind == NodeKind.StructDeclaration;

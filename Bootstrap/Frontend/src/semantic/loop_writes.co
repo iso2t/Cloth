@@ -123,6 +123,17 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
     }
 }
 
+// Only a test built entirely from literals and operators is independent
+// of the reads, writes and declarations in a do body.
+pub fn<bool> literalTest(Body b, NodeId id) {
+    def n := b.node(id);
+    if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.UnaryExpression)
+        return literalTest(b, b.child(id, 0));
+    if (n.kind == NodeKind.BinaryExpression)
+        return literalTest(b, b.child(id, 0)) && literalTest(b, b.child(id, 1));
+    return n.kind == NodeKind.BooleanLiteral || n.kind == NodeKind.IntegerLiteral || n.kind == NodeKind.FloatLiteral;
+}
+
 // A do body can finish without ever reaching its trailing condition.
 // Walk backwards so a continue bypasses later breaks and returns.
 fn<bool> reachesTest(Body b, NodeId id, bool next) {
@@ -151,8 +162,7 @@ fn<bool> reachesTest(Body b, NodeId id, bool next) {
 pub fn loopPresence(Body b, NodeId id) {
     if (b.narrowed::size == 0) return;
     def n := b.node(id);
-    if (n.kind == NodeKind.DoWhileStatement &&
-        (b.literalBool(b.child(id, 1), false) || !reachesTest(b, b.child(id, 0), true))) return;
+    if (n.kind == NodeKind.DoWhileStatement && !reachesTest(b, b.child(id, 0), true)) return;
     // The iteration source is evaluated once. The binding is already
     // in scope when the repeated body and step are checked.
     usize start := if (n.kind == NodeKind.ForStatement) 2 else 0;

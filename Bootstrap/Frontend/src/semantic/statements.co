@@ -9,13 +9,13 @@ using semantic.body_checker: Body, BorrowBinding, Local, ReadProof, Scope;
 using semantic.calls: memberType;
 using semantic.checked_program: ExpressionInfo, LocalReference, empty, value;
 using semantic.heap_ownership: heapBinding, heapReturn, returnSites;
-using semantic.loop_writes: loopPresence;
+using semantic.loop_writes: literalTest, loopPresence;
 using semantic.expressions: expression, scalar, subscript;
 using semantic.constants: converted, evaluateConstant, nonFiniteOperand, numericOperation, operandSpan;
 using semantic.constant_floats: finite;
 using semantic.constant_values: ConstantScalar, ConstantValue, compare, rangeMatch, scalarValue, textValue;
 using semantic.operator_selection: binaryTarget, hasReceiver, peerHint, project, selectedBinary;
-using semantic.operators: binary, checkIntegerOperation, integerOperand, loopSource;
+using semantic.operators: binary, checkIntegerOperation, integerOperand, rangeSource;
 using semantic.storage_borrows: finishArm, requireReference, bindAddress, checkAddressWrite, checkAddressReturn;
 using semantic.states: StateFacts, commonStates;
 using semantic.symbol_table: SymbolKind;
@@ -114,9 +114,9 @@ fn checkConstraint(Body b, NodeId target, NodeId option, ResolvedType type) {
         return;
     }
     def range := b.program.rangeOf(type);
-    def actual := scalar(b, site, range);
-    if (b.failed()) return;
     bool literal := n.kind == NodeKind.BinaryExpression && (n.value == ".." || n.value == "..=");
+    def actual := rangeSource(b, site, range, DiagnosticCode.InvalidBindingConstraint);
+    if (b.failed()) return;
     usize symbol := b.program.expression(b.body, site).target;
     if (!literal && (symbol == 0 || b.table.get(symbol).kind != SymbolKind.Constant || !sameType(range, actual))) {
         b.table.fail(DiagnosticCode.InvalidBindingConstraint,
@@ -319,7 +319,7 @@ fn bind(Body b, NodeId id) {
         }
         if (received == 1 && n.value == ":=" && t.name == "string")
             b.program.recordText(b.body, target, initializer);
-        if (received == 1 && n.value == ":=" && t.name == "bool")
+        if (received == 1 && !reference && n.value == ":=" && t.name == "bool")
             b.program.recordCondition(b.body, target, initializer);
         if (t.nullable() && b.path(target) == target.index::str) b.assigned(target, t, info.results[index]);
         if (pointee != "") b.recordPointer(b.path(target), pointee);
@@ -592,8 +592,15 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
             // The test runs on both edges. Its calls can invalidate
             // receiver and state facts even if the true arm returns.
             if (reachable) incoming = b.locals;
-            if (b.literalBool(conditionId, true)) reachable = false;
-            if (b.literalBool(conditionId, false)) possible = false;
+            bool? truth := b.testTruth(conditionId);
+            if (b.stopped) {
+                reachable = false;
+                possible = false;
+                b.stopped = false;
+            } else if (truth != null) {
+                if (truth) reachable = false;
+                else possible = false;
+            }
             i++;
         }
         NodeId arm := b.child(id, i);
@@ -619,7 +626,7 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
                 if (b.locals[j].length != incoming[j].length) changedLengths.append(j);
             }
         }
-        if (possible && current.fallsThrough && test && b.node(conditionId).kind == NodeKind.BooleanLiteral && i == 1)
+        if (possible && current.fallsThrough && test && !reachable && i == 1)
             selected = b.locals;
         b.locals = incoming;
         if (test) b.narrow(conditionId, false);
@@ -719,9 +726,18 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
     Node n := b.node(id);
     // A for source runs just once, before the first back edge. Keep its
     // liveness facts until the source has been checked.
+    bool checkedTest = false;
+    bool? repeat = null;
     if (n.kind != NodeKind.ForStatement) {
         b.unknownEffect();
-        loopPresence(b, id);
+        // If a do loop cannot repeat, its own writes cannot invalidate a
+        // proof on entry. Only check a closed test early, and only once.
+        if (n.kind == NodeKind.DoWhileStatement && b.narrowed::size != 0 && literalTest(b, b.child(id, 1))) {
+            condition(b, b.child(id, 1));
+            repeat = b.testTruth(b.child(id, 1));
+            checkedTest = true;
+        }
+        if (repeat == null || repeat) loopPresence(b, id);
         b.forgetArrayLengths();
     }
     Scope saved := b.enter();
@@ -742,7 +758,7 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
             if (b.part(id, 1).kind == NodeKind.ArrayLiteral) hint = {annotation.name + "[]", annotation.symbol};
             else hint = b.program.rangeOf(annotation);
         }
-        ResolvedType source := loopSource(b, b.child(id, 1), hint);
+        ResolvedType source := rangeSource(b, b.child(id, 1), hint, DiagnosticCode.InvalidForLoop);
         sourceExited = b.stopped || source.name == "never";
         b.unknownEffect();
         b.forgetArrayLengths();
@@ -791,13 +807,14 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
     } else {
         reachesContinuation = statement(b, b.child(id, 0)).fallsThrough || b.jumps.continues;
         if (!reachesContinuation && !b.jumps.breaks) sourceExited = true;
-        condition(b, b.child(id, 1));
+        if (!checkedTest) condition(b, b.child(id, 1));
     }
     b.loops--;
     bool forever = false;
     if (n.kind != NodeKind.ForStatement) {
         NodeId test := b.child(id, if (n.kind == NodeKind.WhileStatement) 0 else 1);
-        forever = b.literalBool(test, true) && !b.jumps.breaks;
+        if (!checkedTest) repeat = b.testTruth(test);
+        forever = repeat != null && repeat && !b.jumps.breaks;
     }
     b.jumps = savedJumps;
     b.leave(saved);

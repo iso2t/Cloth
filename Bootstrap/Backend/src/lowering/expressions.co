@@ -214,19 +214,16 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
         return f.view(id, readIndex(f, id));
     }
     if (n.kind == NodeKind.MemberCallExpression && f.typeOf(f.unit.child(id, 0)).dynamicArray()) return mutate(f, id);
-    if (n.kind == NodeKind.ProviderExpression && (n.value == "size" || n.value == "alignment")) {
+    if (n.kind == NodeKind.ProviderExpression && n.value == "size") {
         def base := f.unit.child(id, 0);
         def type := f.typeOf(base);
         if (type.payload().numeric() || type.payload().name == "bool" || type.payload().name == "char") {
             if (!f.owner.program.expression(f.context, base).receiver) expression(f, base);
             if (!f.active()) return {0, 0};
-            return f.module.objectLayout(f.llvmType(base), n.value == "alignment");
+            return f.module.objectLayout(f.llvmType(base), false);
         }
-    }
-    if (n.kind == NodeKind.ProviderExpression && n.value == "size") {
-        def base := f.unit.child(id, 0);
-        if (f.typeOf(base).array()) return arraySize(f, base);
-        if (f.typeOf(base).name == "string") {
+        if (type.array()) return arraySize(f, base);
+        if (type.name == "string") {
             def value := expression(f, base);
             if (!f.active()) return {0, 0};
             string? text := f.owner.program.constantText(f.context, base);

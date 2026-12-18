@@ -77,7 +77,7 @@ fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t, bool receiver) {
         return value(plain("string"));
     }
     if (name == "name" && enumeration) return value(plain("string"));
-    if (name == "size" || name == "alignment") return value(plain("usize"));
+    if (name == "size") return value(plain("usize"));
     if (name == "type" || (t.name == "typeinfo" && name == "element")) return value(plain("typeinfo"));
     if (t.name == "typeinfo") {
         if (name == "extent" || name == "rank" || name == "width") return value(plain("usize"));

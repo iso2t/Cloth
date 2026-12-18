@@ -7,7 +7,7 @@ using ast.source_unit: Node, NodeId, NodeKind;
 using semantic.body_checker: Body;
 using semantic.bodies: checkConstant;
 using semantic.calls: call;
-using semantic.constants: evaluateConstant, nonFiniteOperand, operandSpan;
+using semantic.constants: checkFiniteRangeBound, evaluateConstant, nonFiniteOperand, operandSpan;
 using semantic.constant_values: ConstantValue;
 using semantic.reference_equality: classEqualityMayCall;
 using semantic.operator_selection: contextBody, nestedEquality, peerHint, project, selectedBinary;
@@ -335,6 +335,15 @@ fn<ExpressionInfo> rangeLiteral(Body b, NodeId id, ResolvedType? endpoint, Diagn
         } else b.table.fail(code, "Range endpoints require one exact numeric type", b.node(if (badFirst) first else second).span);
         return empty();
     }
+    if (!loop && t.floating()) {
+        checkFiniteRangeBound(b, b.child(id, 0), code);
+        checkFiniteRangeBound(b, b.child(id, 1), code);
+        if (b.failed()) return empty();
+    }
+    if (b.table.rangeStruct == 0) {
+        b.table.fail(DiagnosticCode.UnsupportedType, "Numeric ranges require std::Range from std/range.co", operation(b, id));
+        return empty();
+    }
     return value(b.program.rangeOf(t));
 }
 
@@ -352,11 +361,13 @@ fn<ExpressionInfo> checkedBounds(Body b, NodeId id, ResolvedType? endpoint, Diag
     return info;
 }
 
-pub fn<ResolvedType> loopSource(Body b, NodeId id, ResolvedType? hint) {
+// A literal inherits the diagnostic of the operation consuming its bounds.
+// A stored range is checked like any other value expression.
+pub fn<ResolvedType> rangeSource(Body b, NodeId id, ResolvedType? hint, DiagnosticCode code) {
     if (!bounds(operand(b, id))) return scalar(b, id, hint);
     ResolvedType? endpoint = null;
     if (hint != null && b.program.isRange(hint)) endpoint = hint.endpoint();
-    def info := checkedBounds(b, id, endpoint, DiagnosticCode.InvalidForLoop);
+    def info := checkedBounds(b, id, endpoint, code);
     return if (info.fallsThrough) info.first() else plain("never");
 }
 
@@ -424,6 +435,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         return rangeLiteral(b, id, endpoint, DiagnosticCode.InvalidRangeValue);
     }
     ResolvedType? evaluated = null;
+    bool leftMembership = false;
     usize qualified = 0;
     if (n.kind == NodeKind.TypeCheck && b.node(second).kind == NodeKind.ProviderExpression) {
         qualified = qualifiedTest(b, second);
@@ -442,6 +454,9 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
                 }
             }
         }
+        // Equality against a number is membership in either operand order.
+        leftMembership = !membership && bounds(operand(b, first))
+            && (numericLiteral(b, second) || (peer != null && peer.numeric()));
         // A literal member can take its width from a computed range.
         // Retain the checked operand so calls and indices are visited once.
         bool index := rhs.kind == NodeKind.IndexExpression && !indexedType;
@@ -495,7 +510,8 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         && b.node(first).kind == NodeKind.NameExpression && b.node(first).value == "self"
         && stateFor(b, b.ownerType(), b.node(second).value) != 0;
     if (fieldTest) b.fieldReceiver = true;
-    ResolvedType left = scalar(b, first, leftHint);
+    ResolvedType left = if (leftMembership) rangeSource(b, first, leftHint, DiagnosticCode.InvalidRangeMembership)
+                        else scalar(b, first, leftHint);
     if (fieldTest) b.fieldReceiver = false;
     if (op == "?:" || b.node(second).kind == NodeKind.NullLiteral) left = b.declaredType(first, left);
     if (b.failed()) return empty();
@@ -585,14 +601,18 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     bool logical := op == "&&" || op == "||";
     def savedJumps := b.jumps;
     if (logical) b.narrow(first, op == "&&");
-    ResolvedType right = if (evaluated == null) scalar(b, second, rightHint) else evaluated;
+    ResolvedType right = if (evaluated != null) evaluated
+                         else if ((op == "==" || op == "!=") && left.numeric() && bounds(rhs))
+                             rangeSource(b, second, rightHint, DiagnosticCode.InvalidRangeMembership)
+                         else scalar(b, second, rightHint);
     if (left.name == "null") right = b.declaredType(second, right);
     b.restore(before);
     if (b.failed()) return empty();
     if (logical) {
         // Only a known left operand can force evaluation of a transferring right side.
-        if (b.literalBool(first, op == "||")) b.jumps = savedJumps;
-        if (right.name == "never" && !b.literalBool(first, op == "&&")) {
+        bool? truth := b.testTruth(first);
+        if (truth != null && truth == (op == "||")) b.jumps = savedJumps;
+        if (right.name == "never" && (truth == null || truth != (op == "&&"))) {
             b.stopped = false;
             right = plain("bool");
         }
