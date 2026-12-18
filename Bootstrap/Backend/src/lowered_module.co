@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using api: openModule, closeModule, verifyIr, emitModule, integerType, floatType,
+using api: openModule, closeModule, verifyIr, emitModule, integerType, wordBufferType, floatType,
            beginFunction, getParam, buildAlloca, buildStore, buildLoad, constInt, decimalInt,
            buildBinary, buildIntegerCast, buildBoolean, buildReturn, appendBlock,
            positionBlock, deleteBlock, buildCondition, buildJump, buildPhi,
            insertionBlock, buildUnreachable, startPhi, addIncoming,
            constReal, foldedReal, buildNumericCast, buildUnary, buildShift, buildPredicate, buildSelect,
-           buildOverflow, extractOverflow, buildGuard, buildRangeCheck, buildRoundedFloat, constantZero,
+           buildOverflow, extractOverflow, buildGuard, buildDivisorCheck, buildRangeCheck, buildRoundedFloat, constantZero,
            rangeType, arrayType, descriptorType, initialValue, constantValue, constantIndex, buildInsert, buildExtract,
            buildFieldAddress, buildElementAddress, readPointer, writePointer, buildArrayGuard, buildArrayCall,
            arrayInitializer, structType, pointerType, buildBorrowCheck, buildArrayBorrow, buildPointerWord, buildRowLayout, buildRowsCall,
@@ -54,6 +54,8 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
 
     pub mt<TypeRef> integer(usize width ?: 32) =
         checkedType(if (valid()) integerType(h.context, width) else 0);
+    pub mt<TypeRef> wordBuffer(usize words) =
+        checkedType(if (valid()) wordBufferType(h.context, words) else 0);
     pub mt<TypeRef> floating(usize width ?: 32) =
         checkedType(if (valid()) floatType(h.context, width) else 0);
     pub mt<TypeRef> scalar(Scalar kind) =
@@ -395,6 +397,11 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     pub mt<ValueRef> select(ValueRef condition, ValueRef yes, ValueRef no) =
         checkedValue(if (valid() && condition.belongsTo(h.context) && yes.belongsTo(h.context) && no.belongsTo(h.context))
                      buildSelect(h.builder, condition.handle, yes.handle, no.handle) else 0, "Invalid selection");
+
+    pub mt guardDivisor(ValueRef left, ValueRef right, bool sign) {
+        if (!valid() || !left.belongsTo(h.context) || !right.belongsTo(h.context)
+            || !buildDivisorCheck(h.builder, left.handle, right.handle, sign)) fail("Invalid range division");
+    }
 
     pub mt<ValueRef, ValueRef> checkedStep(string op, ValueRef left, ValueRef right, bool sign) {
         usize pair := if (valid() && left.belongsTo(h.context) && right.belongsTo(h.context))

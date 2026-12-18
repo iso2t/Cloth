@@ -7,7 +7,7 @@ using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, Parameter, sameSignature;
 using semantic.inheritance: checkParents;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
-using semantic.types: ResolvedType, plain, resolveType, sameType, valueType;
+using semantic.types: ResolvedType, numericWidthBound, plain, resolveType, sameType, valueType;
 using parser.subs.expression_parser: assignment, precedence;
 using token.token: TokenSpan;
 using util.unicode_identifier: sameName;
@@ -130,13 +130,20 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
                 if (sameName(name, n.value)) table.fail(DiagnosticCode.InvalidGenericParameter, "Duplicate type parameter", u.nameSpan(child));
             }
             info.generics.append(n.value);
+            usize bounds = 0;
+            NodeId? width = null;
             for (def j <- 0..n.childCount) {
                 NodeId part := u.child(child, j);
                 Node bound := u.node(part);
+                if (bound.kind == NodeKind.ConstructorBound || (bound.kind == NodeKind.TypeBound && bound.value != "operator ==")) bounds++;
+                if (bound.kind == NodeKind.TypeBound && numericWidthBound(bound.value) && width == null) width = part;
                 if (bound.kind == NodeKind.ConstructorBound) table.addConstructorBound(id, part);
                 if (bound.kind == NodeKind.DefaultType || (bound.kind == NodeKind.TypeBound
-                    && bound.value != "operator ==" && !bound.value.endsWith("<_>"))) resolveType(table, id, part);
+                    && bound.value != "operator ==" && !numericWidthBound(bound.value))) resolveType(table, id, part);
             }
+            if (bounds > 1 && width != null)
+                table.fail(DiagnosticCode.InvalidGenericBound, u.node(width).value + " must be the only type bound",
+                           u.node(width).span, "", u.nameSpan(child));
         } else if (n.kind == NodeKind.TypeReference && (s.kind == SymbolKind.Field || s.kind == SymbolKind.Constant
                    || s.kind == SymbolKind.State || s.kind == SymbolKind.Operator)) {
             info.value = resolveType(table, id, child);
@@ -157,6 +164,8 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
         }
         if (table.failed) return info;
     }
+    if (declaration.kind == NodeKind.HeaderField && u.modifier(s.declaration, "..."))
+        info.value = info.value.withOuterArray("[]");
     if (s.kind == SymbolKind.Constant) {
         def t := info.value;
         bool enumeration := t.symbol != 0 && !t.array() && !t.borrowed() && table.syntax(t.symbol).kind == NodeKind.EnumDeclaration;

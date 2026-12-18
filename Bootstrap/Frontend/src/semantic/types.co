@@ -129,6 +129,15 @@ pub typedef<struct> ResolvedType {
     pub mt<bool> numeric() = integer() || floating();
     pub mt<bool> unsignedInteger() = name == "usize" || name.startsWith("unsigned int");
 
+    // See numericOperationType in Compiler/src/semantic/expressions.cpp.
+    // An integer contributes float precision to mixed arithmetic.
+    pub mt<ResolvedType> numericOperationType(ResolvedType right) {
+        if (name == right.name || (!floating() && !right.floating())) return self;
+        if (name == "float<64>") return self;
+        if (right.name == "float<64>") return right;
+        return plain("float");
+    }
+
     pub mt<usize> width(usize sizeBits) {
         if (name == "usize" || name == "isize") return sizeBits;
         if (!numeric()) return 0;
@@ -177,9 +186,16 @@ pub fn<string> genericBound(SymbolTable table, usize scope, string name) {
     usize owner, NodeId? parameter = genericParameter(table, scope, name);
     if (parameter == null) return "";
     SourceUnit u := table.unit(owner);
-    NodeId? bound := u.first(parameter, NodeKind.TypeBound);
-    return if (bound == null) "" else u.node(bound).value;
+    // Equality may precede the type bound, and supplies no numeric family.
+    for (def i <- 0..u.node(parameter).childCount) {
+        def bound := u.childNode(parameter, i);
+        if (bound.kind == NodeKind.TypeBound && bound.value != "operator ==") return bound.value;
+    }
+    return "";
 }
+
+pub fn<bool> numericWidthBound(string bound) =
+    bound == "int<_>" || bound == "unsigned int<_>" || bound == "float<_>";
 
 pub fn<usize[]> lookup(SymbolTable table, usize scope, string name) {
     usize owner = scope;

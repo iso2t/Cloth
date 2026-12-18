@@ -168,6 +168,16 @@ pub fn<ValueRef> literal(FunctionLowering f, NodeId id) {
 // A variadic parameter collects the same values as an array literal.
 pub fn<ValueRef> arrayValue(FunctionLowering f, NodeId id, ResolvedType type, NodeId[] items, bool formatParts ?: false) {
     def m := f.module;
+    // A group that exits cannot materialize an array or retain its cells.
+    for (def item <- items) {
+        if (f.owner.program.expression(f.context, item).fallsThrough) continue;
+        for (def operand <- items) {
+            if (formatParts) consoleText(f, operand);
+            else expression(f, operand);
+            if (!f.active()) break;
+        }
+        return {0, 0};
+    }
     def element := if (type.dynamicArray()) type.element().openArray() else type.element();
     f.owner.valueType(f.context, id, type);
     if (!f.active()) return {0, 0};

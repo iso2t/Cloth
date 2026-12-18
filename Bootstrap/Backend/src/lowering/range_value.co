@@ -60,8 +60,9 @@ pub fn<ValueRef> rangeValue(FunctionLowering f, NodeId id) {
     def storage := f.llvmType(id);
     if (!f.active()) return {0, 0};
     def m := f.module;
-    ValueRef result = m.initial(storage, false);
-    if (f.unit.node(id).kind == NodeKind.StructLiteral) {
+    bool literal := f.unit.node(id).kind == NodeKind.StructLiteral;
+    ValueRef result = m.initial(storage, literal);
+    if (literal) {
         if (f.unit.node(id).childCount != 3) {
             f.fail(id, "Expected start, end and inclusive fields");
             return {0, 0};

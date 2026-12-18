@@ -445,6 +445,16 @@ pub fn<usize> scalarBinary(usize builder, final unsigned int<8>[] name, usize le
     return (uintptr_t)(predicate ? test : boolean(b, test));
 };
 
+// Word-based range division needs the same checks as scalar div/rem.
+pub fn<bool> checkDivisor(usize builder, usize left, usize right, bool sign) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef x = (LLVMValueRef)left, y = (LLVMValueRef)right;
+    if (!ownerModule(b) || LLVMTypeOf(x) != LLVMTypeOf(y) || LLVMGetTypeKind(LLVMTypeOf(x)) != LLVMIntegerTypeKind)
+        return false;
+    guardDivisor(b, x, y, sign);
+    return true;
+};
+
 pub fn<usize> shift(usize builder, usize value, usize count, bool right, bool sign, bool signedCount) = interop<C> {
     LLVMBuilderRef b = (LLVMBuilderRef)builder;
     LLVMValueRef x = (LLVMValueRef)value, y = (LLVMValueRef)count;

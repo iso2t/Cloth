@@ -17,8 +17,8 @@ DRIVER = ROOT / "Tests/Compiler/Driver"
 FORMATS = ("llvm-ir", "assembly", "object")
 
 
-def run(args, directory, **kwargs):
-    return subprocess.run(args, cwd=directory, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, **kwargs)
+def run(args, directory, *, timeout=30, **kwargs):
+    return subprocess.run(args, cwd=directory, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, **kwargs)
 
 
 def reason(result):
@@ -52,6 +52,8 @@ def execute(options, directory, record):
             args = ["é.data", "missing"]
         elif record["source"] == "Inputs/stdlib-file-write.co":
             args = ["writé.data"]
+        elif record["source"] == "Inputs/stdlib-console.co":
+            args = ["parts"]
         elif record["source"] == "Inputs/stdlib-path-join.co":
             (work / "joined paths").mkdir()
             args = ["joined paths"]
@@ -84,7 +86,10 @@ def compare(options, path, target, triple, host):
             for fmt in FORMATS:
                 left = directory / f"native.{fmt}"
                 right = directory / f"bootstrap.{fmt}"
-                reference = run([*native, "--emit", fmt, "-o", left], directory)
+                # Legalizing 65,536-bit arithmetic on i686 can take longer
+                # than the ordinary limit. Give both compilers the same time.
+                timeout = 120 if path == DRIVER / "stdlib-random-wide.co" and fmt != "llvm-ir" else 30
+                reference = run([*native, "--emit", fmt, "-o", left], directory, timeout=timeout)
                 if reference.returncode:
                     # Many driver inputs are helpers, negative cases, or
                     # require project-specific flags. Never count a crash
@@ -92,7 +97,7 @@ def compare(options, path, target, triple, host):
                     tool_failure = b"[C4041]" in reference.stderr and b"C signature mismatch" not in reference.stderr
                     excluded = fmt == "llvm-ir" and reference.returncode == 1 and not tool_failure
                     return dict(record, status="excluded" if excluded else "reference failure", reason=reason(reference))
-                actual = run([*bootstrap, "--emit", fmt, "-o", right], directory)
+                actual = run([*bootstrap, "--emit", fmt, "-o", right], directory, timeout=timeout)
                 if actual.returncode:
                     if actual.returncode != 1:
                         return dict(record, status="compiler failure", reason=reason(actual))

@@ -121,7 +121,8 @@ fn checkCallable(Body b) {
         if (fallback != null) {
             NodeId expr := b.child(fallback, 0);
             b.inDefault = true;
-            b.require(p.type, scalar(b, expr, p.type), b.node(expr).span);
+            def expected := p.boundType();
+            b.require(expected, scalar(b, expr, expected), b.node(expr).span);
             b.inDefault = false;
             if (!b.failed() && !b.stopped && p.type.payload().pointer()) checkAddressReturn(b, expr, p.type, i);
             // An explicit argument bypasses even a non-returning default.

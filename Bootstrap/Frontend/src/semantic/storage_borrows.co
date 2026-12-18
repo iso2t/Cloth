@@ -18,7 +18,7 @@ pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
             def binding := b.locals[index - 1];
             if (binding.deferred != null) return false, false;
             if (record) {
-                b.program.noteAddress(b.body, id);
+                b.program.noteAddress(b.body, id, b.inDefault);
                 if (write && !binding.immutable) for (def local <- b.constrained)
                     if (binding.declaration.index == local) b.program.constraintBorrows = true;
             }
@@ -72,7 +72,7 @@ pub fn<ResolvedType> addressType(Body b, NodeId id, ResolvedType type) {
 
 pub fn requireReference(Body b, NodeId id, ResolvedType expected, bool immutable) {
     def valid, writable := storage(b, id, true, !immutable);
-    def actual := b.declaredType(id, b.program.expression(b.body, id, true).first());
+    def actual := b.program.expression(b.body, b.unit.ungroup(id), true).first();
     if (valid && (immutable || writable) && sameType(expected, actual)) return;
     string what := if (immutable) "A read-only reference requires storage" else "A writable reference requires writable storage";
     b.table.fail(DiagnosticCode.InvalidStorageReference, #"{what} matching {expected.name}&", b.node(id).span);

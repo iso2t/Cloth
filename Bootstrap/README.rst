@@ -24,7 +24,12 @@ If Clang cannot find ``llvm-c/Core.h``, add the directory printed by
    shuttle run Bootstrap --cc Bootstrap/llvm-link -- -S Frontend/src/lexer/lexer.co
    shuttle run Bootstrap --cc Bootstrap/llvm-link -- --check \
        --extern Diagnostics=Diagnostics/src/api.co --extern Frontend=Frontend/src/api.co \
-       --extern Backend=Backend/src/api.co --c-include ../ThirdParty Frontend/src/main.co
+       --extern Backend=Backend/src/api.co --c-include ../ThirdParty \
+       --c-include ../Runtime/include Frontend/src/main.co
+
+The `Frontend manifest <Frontend/module.k>`_ supplies the C include
+directories when Shuttle builds the compiler. The last command passes
+them again so the new compiler can check its own source.
 
 Shuttle runs the executable in ``Bootstrap/``. To read a file elsewhere,
 pass an absolute path or a path relative to that directory. For example,
@@ -100,6 +105,21 @@ local bindings, expressions and control flow. The
 declaration signatures, expression results and the selected overload
 and parameter mapping for each resolved call. It also records whether
 a loop can exit and whether its body can reach the next iteration.
+
+The `numeric inference examples <../Tests/Compiler/Driver/generic-numeric-widths.co>`_
+use ``int<_>``, ``unsigned int<_>`` and ``float<_>`` as type parameter bounds.
+A typed argument supplies the width for a literal in the same call.
+For example, ``sum(2, typed)`` takes two 12-bit unsigned integers when
+``typed`` has type ``unsigned int<12>``. A compatible result type can also
+supply the width. In ``unsigned int<97> wide = keep(1 << 80);``, the
+compiler performs the shift at 97 bits. The count keeps its own type.
+
+The `random number tests <../Tests/Compiler/Driver/stdlib-random.co>`_
+exercise both scalar and range overloads. In
+``float<64>? sample = rng.nextFloat();``, the call produces a 64-bit float
+and assignment wraps it in a nullable value. The
+`wide integer test <../Tests/Compiler/Driver/stdlib-random-wide.co>`_
+checks a seeded stream by combining 1,024 words into one 65,536-bit integer.
 
 The checker examines `writes inside a loop <Frontend/src/semantic/loop_writes.co>`_
 before checking a repeated condition. For example, in
@@ -196,11 +216,25 @@ and queues its body. Primitive methods get a separate body for each
 receiver type. The `call lowering pass <Backend/src/lowering/calls.co>`_
 evaluates written arguments in source order, then passes them in
 parameter order to the selected specialization. Omitted arguments use
-helpers that receive the earlier parameters. Variadic arguments are
-collected into an array. In a generic call such as ``T::new()``, the
+helpers that receive the earlier parameters. For ``T::new()``, the
 `constructor bound <../Tests/Compiler/Driver/Inputs/generic-specialization.co>`_
 supplies the argument names and defaults. The concrete class supplies
 the constructor body.
+
+In the `variadic example <../Tests/Compiler/Driver/Inputs/variadic_parameters/main.co>`_,
+``sum(1, 2)`` and ``sum([1, 2])`` both pass one array to ``sum(int... numbers)``.
+The `call checker <Frontend/src/semantic/calls.co>`_ prefers a matching
+direct call. It can collect the remaining positional arguments into a
+final variadic parameter. An omitted parameter uses its default when
+available, so ``defaults()`` returns 42 and ``defaults([])`` returns zero.
+Pass the whole array when naming the argument, calling through a
+function value or supplying a variadic parameter that comes before
+another parameter. For example, ``add([10, 11, 12], 33)`` returns true.
+
+The `type function example <../Tests/Compiler/Driver/type-functions.co>`_
+stores ``Box<int>.of`` in a local variable. The function value retains
+the specialization of ``Box``, so calling it with 41 produces a
+``Box<int>`` whose ``get()`` method returns 41.
 
 The `function pass <Backend/src/lowering/function.co>`_
 tracks bindings by declaration, so an inner binding can shadow an outer
@@ -230,12 +264,27 @@ and ``def p = &n;`` lets ``*p`` read or write the original slot. A nullable
 slot retains its presence tag when borrowed, even inside a branch that
 has already checked the value. Returning the address of a local is an error.
 
+An assignment such as ``*p = value;`` selects its destination before
+evaluating ``value``. If that evaluation redirects ``p``, the write still
+updates the original slot. The `nullable storage example
+<../Tests/Compiler/Driver/Inputs/storage_refs/nullable_storage.co>`_
+reads both slots after such a write. When two branches give a pointer
+different targets, the checker keeps only facts true on both paths.
+
 The `storage lowering pass <Backend/src/lowering/storage_borrows.co>`_
 uses a plain address when that is sufficient. It can also carry an
 object handle, an array generation or a pointer to the original numeric
 bounds. A write through a reference result checks those bounds before
 storing. Access through an invalidated array element or a deleted
 instance reports a runtime error.
+
+For a direct update to a constrained binding, the checker uses the
+last known value when it can prove the result. In the `read-only
+pointer example <../Tests/Compiler/Driver/Inputs/storage_refs/read_only_pointers.co>`_,
+``bounded += 2;`` takes the value from 40 to 42, the inclusive upper
+bound. The generated code needs no range check for that update.
+A known violation produces ``C3144``. If another write could have
+changed the value, the generated code checks the range at runtime.
 
 Compile and run the `pointer argument example
 <../Tests/Compiler/Driver/Inputs/storage_refs/pointer_parameters.co>`_
@@ -345,6 +394,22 @@ in either order. For example, ``for (def i <- 8..0; i -= 2)`` visits
 source order. If the first returns from the function, the second
 endpoint and the loop body are skipped. Range syntax constructs the
 standard ``Range`` even inside a namespace that declares its own ``Range``.
+
+In ``n += step``, the loop saves ``n`` after the body runs and then
+evaluates ``step`` once. An
+`overloaded operator <../Tests/Compiler/Driver/Inputs/bootstrap-range-steps.co>`_
+such as ``operator +(int left, self)`` returns the next counter value.
+A built-in integer addition, subtraction or multiplication stops the loop
+on overflow. For counters wider than the target word, multiplication,
+division and remainder use the runtime's 32-bit word operations. If the
+counter stays unchanged and the loop would repeat, the runtime reports
+that the update made no progress.
+
+When an operand always transfers control, the compiler emits its effects
+and skips operations that need its value. In the
+`early return example <../Tests/Compiler/Driver/Inputs/operand-exits.co>`_,
+both branches return from ``typeTest`` before the ``is`` test or ``.toInt()``
+can run.
 
 `Stored ranges <Backend/src/lowering/range_value.co>`_ have two numeric
 endpoints and a byte-sized flag. For example, ``def r = 1..4`` excludes
@@ -652,8 +717,23 @@ The `operator test <../Tests/Compiler/Driver/Inputs/bootstrap-operators.co>`_
 updates a counter through a custom index, subtracts an enum value from
 an integer and compares arrays of generic keys. It returns 42.
 
-Console output goes through the standard library's Cloth functions and
-the runtime text writers. The `file intrinsics <Backend/src/lowering/file_intrinsics.co>`_
+The `console example <../Tests/Compiler/Driver/Inputs/stdlib-console.co>`_
+prints an array as one value. For a call with several parts, the compiler
+formats each part once and passes the resulting strings to the standard
+library. An explicit ``ConsoleStream`` selects the output stream.
+
+The `format checker <Frontend/src/semantic/format.co>`_ reads known
+``std::format`` patterns with the runtime's
+`format scanner <../Runtime/include/cloth/format_spec.h>`_. It reports
+``C3152`` for invalid specifiers, incorrect argument counts and incompatible
+types when it can determine them at compile time. The runtime checks
+dynamic patterns and array lengths. In the
+`format example <../Tests/Compiler/Driver/Inputs/stdlib-format.co>`_,
+values of one type use the ordinary variadic function. For mixed types
+such as ``std::format("%i %s", 42, "ok")``, the compiler specializes
+``formatValue`` for each field.
+
+The `file intrinsics <Backend/src/lowering/file_intrinsics.co>`_
 open, read, write, seek and close files. A failed operation returns the
 corresponding ``FileError`` case.
 

@@ -104,6 +104,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
     ExpressionInfo root = expression(b, b.child(id, 0), qualifier = scoped);
     b.fieldReceiver = false;
     if (b.failed()) return empty();
+    if (!root.fallsThrough) return empty(false);
     // Metadata observes the declared type, even on a guarded read.
     if (n.kind == NodeKind.ProviderExpression && n.value == "type" && !root.receiver) {
         NodeId base := b.child(id, 0);
@@ -232,7 +233,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
             return value({s.name, target}, target, true);
         if (s.kind == SymbolKind.Operator && n.kind == NodeKind.ProviderExpression)
             return call(b, id, [target], 1, t);
-        if (s.kind == SymbolKind.Function) return functionValue(b, id, candidates);
+        if (s.kind == SymbolKind.Function) return functionValue(b, id, candidates, t);
         if (s.kind == SymbolKind.Method) return value({"function", target}, target);
     }
     if (n.kind == NodeKind.ProviderExpression) return provider(b, id, t, root.receiver);

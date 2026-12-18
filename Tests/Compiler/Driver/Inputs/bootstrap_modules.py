@@ -103,6 +103,8 @@ def main():
         compare("namespace-api", geometry / "Geometry.co", library="Geometry", bits=bits)
         compare("namespace-client", geometry / "main.co", "--extern", f"Geometry={geometry / 'Geometry.co'}", bits=bits)
         compare("qualified-imports", fixtures / "qualified-imports/main.co", bits=bits)
+        compare("variadic", fixtures / "variadic_parameters/main.co", bits=bits)
+        compare("type-functions", fixtures.parent / "type-functions.co", bits=bits)
         compare("merged", merged, bits=bits)
         for module, client in (("Build", "main"), ("Bounds", "ranges")):
             api = constants / f"{module}.co"

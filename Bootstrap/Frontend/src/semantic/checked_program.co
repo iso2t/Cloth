@@ -58,7 +58,7 @@ pub fn<bool> sameSignature(DeclarationInfo a, DeclarationInfo b) {
     for (def i <- 0..a.parameters::size) {
         Parameter x := a.parameters[i];
         Parameter y := b.parameters[i];
-        if (x.variadic != y.variadic || parameterKey(a, x.type.name) != parameterKey(b, y.type.name)) return false;
+        if (parameterKey(a, x.boundType().name) != parameterKey(b, y.boundType().name)) return false;
         if (x.type.symbol != y.type.symbol) return false;
     }
     return true;
@@ -88,13 +88,21 @@ pub typedef<struct> CallTarget {
     pub usize context, pub NodeId expression, pub usize target, pub usize[] parameterForArgument,
     pub usize body, pub usize firstArgument, pub bool formatParts, pub usize qualifier, pub usize defaults;
     pub bool preservesObjects;
+    // Only the selected trailing collection (or console parts) needs packing.
+    pub usize? collection;
+}
+
+// Mixed format calls retain source evaluation order, including a named
+// pattern written after the values. Only reachable fields need renderers.
+pub typedef<struct> FormatCall {
+    pub usize context, pub NodeId site, pub NodeId[] operands, pub usize pattern, pub usize[] renderers;
 }
 
 typedef<struct> StateContracts { pub usize host, pub usize[] methods; }
 
 typedef<struct> DispatchUse { pub usize caller, pub NodeId site, pub usize contract; }
 
-typedef<struct> LiveObject { pub usize context, pub NodeId node; }
+typedef<struct> BodySite { pub usize context, pub NodeId node; }
 typedef<struct> BindingRange { pub usize context, pub NodeId declaration, pub ConstantValue bounds, pub NodeId option; }
 typedef<struct> ElementEquality { pub ResolvedType type, pub usize body, pub bool mayCall; }
 
@@ -118,7 +126,12 @@ pub typedef<struct> LocalReference {
     pub usize context, pub NodeId use, pub NodeId declaration, pub ResolvedType type;
 }
 
+// See ModuleFunctions::bodyFacts. Primary constructor defaults belong to
+// the callable. Its field initializers and parent calls belong to the type.
+typedef<struct> AddressUse { pub usize context, pub NodeId declaration, pub bool primaryDefault; }
+
 typedef<struct> TextBinding { pub usize context, pub NodeId declaration, pub string text; }
+typedef<struct> ConditionBinding { pub usize context, pub NodeId declaration, pub NodeId initializer; }
 
 // Ordinary body IDs match the symbol arena. Specializations follow it
 // in discovery order, with distinct signatures and facts for the same AST.
@@ -129,7 +142,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     def<TemplateUse[]> uses = [];
     def<usize> charged = 0;
     def<Fact[]> facts = [];
-    def<LiveObject[]> liveObjects = [];
+    def<BodySite[]> liveObjects = [];
     def<ElementEquality[]> comparisons = [];
     def<Projection[]> projections = [];
     pub def<IndexedAccess[]> indices = [];
@@ -138,16 +151,19 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     def<DispatchUse[]> dispatchUses = [];
     def<LoopFlow[]> loops = [];
     def<LocalReference[]> locals = [];
-    def<LocalReference[]> addressed = [];
+    def<AddressUse[]> addressed = [];
     pub def<bool> arrayBorrows = false;
     pub def<bool> objectBorrows = false;
     pub def<bool> constraintBorrows = false;
     pub def<usize> numberState = 0;
     def<TextBinding[]> strings = [];
+    def<ConditionBinding[]> conditions = [];
     def<ConstantBinding[]> constants = [];
     def<BindingRange[]> constraints = [];
-    def<LiveObject[]> activePayloads = [];
+    def<BodySite[]> provenStores = [];
+    def<BodySite[]> activePayloads = [];
     pub def<CallTarget[]> calls = [];
+    pub def<FormatCall[]> formats = [];
     pub def<CBinding[]> cBindings = [];
     // Constants and functions returning borrows are checked on demand.
     // An in-progress declaration cannot supply its own contract.
@@ -257,6 +273,13 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     }
     pub mt leavePayload() { activePayloads.removeAt(activePayloads::size - 1); }
 
+    pub mt proveStore(usize context, NodeId node) = provenStores.append({context, node});
+
+    pub mt<bool> provenStore(usize context, NodeId node) {
+        for (def site <- provenStores) if (site.context == context && site.node.index == node.index) return true;
+        return false;
+    }
+
     pub mt recordConstraint(usize context, NodeId declaration, ConstantValue bounds, NodeId option) =
         constraints.append({context, declaration, bounds, option});
     pub mt<NodeId?> constraintSite(usize context, NodeId declaration) {
@@ -343,6 +366,14 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
 
     // Formatting a user-defined value calls its ::str operator implicitly. Array
     // formatting uses the same operator for each present leaf.
+    pub mt<bool> printable(ResolvedType type) {
+        ResolvedType leaf = type.payload();
+        while (leaf.array()) leaf = leaf.element().payload();
+        if (leaf.symbol == 0) return !leaf.borrowed() && leaf.name != "void";
+        return isObject(leaf) || table.syntax(leaf.symbol).kind == NodeKind.EnumDeclaration
+            || table.member(leaf.symbol, "str", SymbolKind.Operator) != 0;
+    }
+
     pub mt useFormatter(usize caller, NodeId site, ResolvedType type) {
         if (type.symbol == 0 || declarations[type.symbol - 1].generics::size == 0) return;
         ResolvedType leaf = type.payload();
@@ -419,6 +450,27 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
 
     pub mt rememberText(usize context, NodeId id, string text) = strings.append({context, id, text});
 
+    pub mt recordCondition(usize context, NodeId declaration, NodeId initializer) =
+        conditions.append({context, declaration, initializer});
+
+    // Follow immutable aliases only when deciding which text reaches a
+    // join. The condition and its effects are still emitted normally.
+    mt<bool?> knownCondition(usize context, NodeId id) {
+        def unit := table.unit(symbolFor(context));
+        def test := unit.ungroup(id);
+        if (unit.node(test).kind == NodeKind.NameExpression) {
+            LocalReference? binding := local(context, test);
+            if (binding != null) {
+                for (def item <- conditions)
+                    if (item.context == context && item.declaration.index == binding.declaration.index)
+                        return knownCondition(context, item.initializer);
+                return null;
+            }
+        }
+        ConstantValue? result := evaluateConstant(self, context, test, false);
+        return if (result != null) result.truth() else null;
+    }
+
     pub mt<string?> constantText(usize context, NodeId id) {
         def unit := table.unit(symbolFor(context));
         def n := unit.node(id);
@@ -440,6 +492,14 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         if (n.kind == NodeKind.IfExpression) {
             for (def item <- strings)
                 if (item.context == context && item.declaration.index == id.index) return item.text;
+            usize i = 0;
+            while (i + 1 < n.childCount) {
+                bool? condition := knownCondition(context, unit.child(id, i));
+                if (condition == null) return null;
+                if (condition) return constantText(context, unit.child(id, i + 1));
+                i += 2;
+            }
+            if (i < n.childCount) return constantText(context, unit.child(id, i));
         }
         if (n.kind != NodeKind.NameExpression && n.kind != NodeKind.ProviderExpression && n.kind != NodeKind.MemberExpression) return null;
         usize target := expression(context, id).target;
@@ -563,6 +623,27 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         usize target := stateImplementation(self, chosenState.definition, symbolFor(contract));
         if (target == 0) return 0;
         return stateBody(target, chosenState.owner, contract);
+    }
+
+    // Overrides may rename their type parameters. Their bounds come
+    // from the corresponding slot in the virtual declaration.
+    pub mt<string> parameterBound(usize scope, string name, usize depth ?: 0) {
+        def bound := genericBound(table, scope, name);
+        if (bound != "" || depth >= table.size()) return bound;
+        def method := table.get(scope);
+        if (method.kind != SymbolKind.Method || !table.unit(scope).modifier(method.declaration, "override")) return "";
+        def info := signature(scope);
+        for (def slot <- 0..info.generics::size) {
+            if (info.generics[slot] != name) continue;
+            for (def parent <- signature(method.owner).parents) {
+                for (def target <- table.find(parent.symbol, method.name)) {
+                    if (!virtualMethod(target)) continue;
+                    def base := signature(target);
+                    if (sameSignature(info, base)) return parameterBound(target, base.generics[slot], depth + 1);
+                }
+            }
+        }
+        return "";
     }
 
     pub mt<bool> virtualMethod(usize target) {
@@ -718,9 +799,9 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
 
     pub mt recordCall(usize context, NodeId id, usize target, usize[] mapping, usize body,
                       usize first ?: 1, bool formatParts ?: false, usize qualifier ?: 0, usize defaults ?: 0,
-                      bool preservesObjects ?: false) {
+                      bool preservesObjects ?: false, usize? collection ?: null) {
         calls.append({context, id, target, mapping, body, first, formatParts, qualifier,
-                      if (defaults == 0) body else defaults, preservesObjects});
+                      if (defaults == 0) body else defaults, preservesObjects, collection});
     }
     pub mt<bool> terminatingDefault(usize context, usize index) {
         def unit := table.unit(symbolFor(context));
@@ -734,12 +815,20 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         }
         return null;
     }
-    pub mt noteAddress(usize context, NodeId id) {
-        LocalReference? binding := local(context, id);
-        if (binding != null && !needsSlot(context, binding.declaration)) addressed.append(binding);
+
+    pub mt<FormatCall?> formatCall(usize context, NodeId id) {
+        for (def call <- formats) if (call.context == context && call.site.index == id.index) return call;
+        return null;
     }
-    pub mt<bool> needsSlot(usize context, NodeId declaration) {
-        for (def item <- addressed) if (item.context == context && item.declaration.index == declaration.index) return true;
+    pub mt noteAddress(usize context, NodeId id, bool inDefault) {
+        LocalReference? binding := local(context, id);
+        if (binding != null && !needsSlot(context, binding.declaration, inDefault))
+            addressed.append({context, binding.declaration, inDefault && table.get(symbolFor(context)).primary});
+    }
+    pub mt<bool> needsSlot(usize context, NodeId declaration, bool inDefault ?: false) {
+        bool primaryDefault := inDefault && table.get(symbolFor(context)).primary;
+        for (def item <- addressed)
+            if (item.context == context && item.declaration.index == declaration.index && item.primaryDefault == primaryDefault) return true;
         return false;
     }
     pub mt recordLocal(usize context, NodeId use, NodeId declaration, ResolvedType type) {

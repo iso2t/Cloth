@@ -26,12 +26,12 @@
 # LOCAL: [C3152] Error: format argument 1 for %.2f has type string
 
 # Only arms that can reach the formatter contribute to a known pattern.
-# RUN: echo 'using std::format; fn<string> bad() = std::format(if (true) "%i" else "%s", "oops");' > "%t.co"
+# RUN: echo 'using std::format; fn<string> bad() = std::format(if (true) "%i" else "%%s", "oops");' > "%t.co"
 # RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=BRANCH
 # BRANCH: [C3152] Error: format argument 1 for %i has type string
-# RUN: echo 'using std::format; fn<string> bad() { bool text := 1 + 1 < 2; return std::format(if (text) "%s" else "%i", "oops"); }' > "%t.co"
+# RUN: echo 'using std::format; fn<string> bad() { bool text := 1 + 1 < 2; return std::format(if (text) "%%s" else "%i", "oops"); }' > "%t.co"
 # RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=BRANCH
-# RUN: echo 'using std::format; fn<string> bad() = std::format(if (2.5 == 2.5) "%i" else "%s", "oops");' > "%t.co"
+# RUN: echo 'using std::format; fn<string> bad() = std::format(if (2.5 == 2.5) "%i" else "%%s", "oops");' > "%t.co"
 # RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=BRANCH
 # RUN: echo 'using std::format; fn<string> bad(bool flag) = std::format(if (flag) { return "done"; } else "%i", "oops");' > "%t.co"
 # RUN: not %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s" --check-prefix=BRANCH

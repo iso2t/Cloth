@@ -5,6 +5,7 @@
 using Frontend: NodeId, NodeKind;
 using class_objects: objectData;
 using lowering.array_access: checkedIndex, elements, fixedOffset;
+using lowering.array_storage: word;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering, ObjectAccess;
 using lowering.object_value: fieldSlot;
@@ -166,17 +167,26 @@ pub fn<ValueRef> captureAddress(FunctionLowering f, NodeId id) {
     // Repeated fixed subscripts must leave prior iterations' addresses
     // valid. Keep one descriptor per coordinate for a dynamic selection.
     if (origin.dimensions::size == 0) return m.spill(type, data);
-    TypeRef[] layouts = [type];
+    // A zero extent takes the bounds-error path before this record is read.
+    for (def dim <- origin.dimensions) if (dim.count == 0) return m.spill(type, data);
+    usize limit := if (program.sizeBits == 32) 4294967295 else usize::max;
+    usize capacity = limit / m.knownIndex(m.objectLayout(type, false), usize::max);
+    TypeRef layout = type;
     usize i = origin.dimensions::size;
     while (i != 0) {
         i--;
-        layouts.append(m.array(layouts[layouts::size - 1], origin.dimensions[i].count));
+        usize count := origin.dimensions[i].count;
+        if (count > capacity) {
+            f.fail(id, "Fixed-array borrow records exceed the target address space");
+            return {0, 0};
+        }
+        capacity /= count;
+        layout = m.array(layout, count);
     }
-    ValueRef address = f.fixedRecords(origin.root, origin.path, layouts[layouts::size - 1]);
-    for (def dim <- origin.dimensions) {
-        address = m.cell(layouts[layouts::size - 1 - i], address, dim.index);
-        i++;
-    }
-    m.store(data, address);
+    def records := f.fixedRecords(origin.root, origin.path, layout);
+    ValueRef[] indices = [word(f, 0)];
+    for (def dim <- origin.dimensions) indices.append(dim.index);
+    def address := m.backingAddress(layout, records, indices);
+    m.storeBuffer(type, address, data);
     return address;
 }

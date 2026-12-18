@@ -121,12 +121,22 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     usize projection := f.projection(id);
     if (projection != 0) return projectOperand(f, id, projection);
     def n := f.unit.node(id);
+    // A terminating operand has no value to cast, test or use as a
+    // receiver. Emit its control flow before requesting an LLVM type.
+    if (n.kind == NodeKind.UnaryExpression || n.kind == NodeKind.CastExpression || n.kind == NodeKind.TypeCheck
+        || n.kind == NodeKind.MemberExpression || n.kind == NodeKind.MemberCallExpression
+        || n.kind == NodeKind.ProviderExpression || n.kind == NodeKind.ScopedCallExpression) {
+        def operand := f.unit.child(id, 0);
+        if (!f.owner.program.expression(f.context, operand).fallsThrough) return expression(f, operand);
+    }
     if (n.kind == NodeKind.NameExpression || n.kind == NodeKind.ProviderExpression
         || n.kind == NodeKind.MemberExpression || n.kind == NodeKind.TypeReference) {
         usize target := f.owner.program.expression(f.context, id).target;
         if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.Function
-            && f.typeOf(id).name == "function" && f.owner.program.local(f.context, id) == null)
-            return f.module.functionPointer(f.owner.declare(target));
+            && f.typeOf(id).name == "function" && f.owner.program.local(f.context, id) == null) {
+            CallTarget? selected := f.owner.program.callTarget(f.context, id);
+            return f.module.functionPointer(f.owner.declare(if (selected == null) target else selected.body));
+        }
         if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.Constant) {
             ConstantValue? value := f.owner.program.constant(target);
             if (value != null) return constant(f, id, value);

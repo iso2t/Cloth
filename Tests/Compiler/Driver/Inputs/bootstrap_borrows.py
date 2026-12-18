@@ -9,9 +9,11 @@ import tempfile
 
 
 FIXTURES = Path(__file__).parent / "storage_refs"
-EXACT = ("references", "pointers", "pointer_parameters", "nullable_pointers", "aliasing", "pointer_results",
-         "fixed_array_borrows", "fixed_array_field_borrows", "fixed_struct_field_borrows", "array_borrows",
-         "reference_results", "reference_result_writes", "constrained_borrows")
+PROGRAMS = ("references", "pointers", "pointer_parameters", "nullable_pointers", "aliasing", "pointer_results",
+            "fixed_array_borrows", "fixed_array_field_borrows", "fixed_struct_field_borrows", "array_borrows",
+            "reference_results", "reference_result_writes", "constrained_borrows", "nullable_storage",
+            "fixed_matrix_borrows", "fixed_row_cell_borrows", "read_only_pointers", "read_only_references",
+            "class_borrows", "class-header-fields")
 LIBRARIES = {
     "helpers": ("references",),
     "pointer_helpers": ("pointer_parameters",),
@@ -20,7 +22,9 @@ LIBRARIES = {
     "read_only_helpers": ("read_only_references",),
     "read_only_pointer_helpers": ("read_only_pointers",),
     "pointer_results_api": ("pointer_results",),
-    "reference_results_api": ("reference_results", "reference_result_writes", "fixed_array_borrows"),
+    "reference_results_api": ("reference_results", "reference_result_writes", "fixed_array_borrows",
+                              "fixed_array_field_borrows", "fixed_struct_field_borrows",
+                              "fixed_matrix_borrows", "fixed_row_cell_borrows"),
     "constrained_borrows_api": ("constrained_borrows",),
     "Contracts": ("caller",),
 }
@@ -37,6 +41,8 @@ pub fn<int&> refAgain(int& left, int& right) = refPick(right, left);
 pub fn<int&> refPick(int& left, int& right) = right;
 pub fn<int> through(final int& n, const int* view ?: &n) = *view;
 pub fn<int> nested(final const int* const* slot) = **slot;
+pub fn write(int* const* slot) { **slot = 42; }
+pub fn set(int& slot, int value) { slot = value; }
 pub fn<int*> saved(int* p) {
     int n = 1;
     def q = p;
@@ -44,8 +50,32 @@ pub fn<int*> saved(int* p) {
 }
 """
 CALLER = """
-using Contracts: viaNamed, viaDefault, viaOverride, chain, pick, absent, refAgain, refPick, through, nested;
-pub fn<int> main() {
+using Contracts: viaNamed, viaDefault, viaOverride, chain, pick, absent, refAgain, refPick, through, nested, write, set;
+pub fn<int> main(string[] args) {
+    int bounded { .constraint = 0..=42 } = 40;
+    def target := &bounded;
+    int other = 0;
+    def spare := &other;
+    write(&spare);
+    bounded += 2;
+    if (*target != 42 || other != 42) return 3;
+    if (args::size != 0) {
+        bounded = 40;
+        def selected = &bounded;
+        if (args[0] == "redirect") {
+            set(*selected, if (true) { selected = &other; 42; } else 0);
+            bounded++;
+        } else if (args[0] == "merged") {
+            if (args::size == 2) selected = &other;
+            int& alias = *selected;
+            alias = 42;
+            bounded++;
+        } else {
+            write(&target);
+            bounded++;
+        }
+        return 4;
+    }
     int a = 1;
     int b = 36;
     *viaNamed(&a, &b) += 2;
@@ -59,6 +89,7 @@ pub fn<int> main() {
 }
 """
 MODES = {
+    "caller": "nested-write redirect merged",
     "pointer_results": "array owner",
     "reference_results": "constraint array field default-value default-alias",
     "reference_result_writes": "constraint assign increment decrement redirect-constraint array field operator-owner default argument",
@@ -174,12 +205,10 @@ def check(root, compiler, bootstrap, stdlib, cc, *runtime):
                     extra = ["--target", target.decode().strip()] if tag else []
                     subprocess.run([driver, *extra, *flags, "--emit", kind, "-o", output], check=True, timeout=60)
                     outputs.append(output)
-                if library or name in EXACT or name == "caller":
-                    assert outputs[0].read_bytes() == outputs[1].read_bytes(), (name, dependency, target, kind)
+                assert outputs[0].read_bytes() == outputs[1].read_bytes(), (name, dependency, target, kind)
             return outputs
 
-        for name in (*EXACT, "nullable_storage", "fixed_matrix_borrows", "fixed_row_cell_borrows",
-                     "read_only_pointers", "read_only_references", "class_borrows", "class-header-fields"):
+        for name in PROGRAMS:
             native, boot = build(name)
             if not width:
                 assert exercise(name, native) == exercise(name, boot), name

@@ -9,18 +9,18 @@
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Diagnostics --src "%{api}" \
 # RUN:   --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.diag.o"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Frontend --src "%{front}" \
-# RUN:   --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --emit-object "%t.front.o"
+# RUN:   --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.front.o"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Backend --src "%{back}" \
 # RUN:   %{deps} %llvm_includes --emit-object "%t.backend.o"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%{root}/Bootstrap/Frontend/src/main.co" \
-# RUN:   %{deps} --extern "Backend=%{back}" --c-include "%{root}/ThirdParty" --emit-object "%t.o"
+# RUN:   %{deps} --extern "Backend=%{back}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.o"
 # RUN: %llvm_linker "%t.o" "%t.front.o" "%t.backend.o" "%t.diag.o" %runtime %llvm_libs -o "%t.exe"
 # Rebuild the compiler's three library objects with the new compiler.
 # DEFINE: %{boot} = "%t.exe" --stdlib %stdlib --target %native_triple
 # RUN: %{boot} --kind library --module-name Diagnostics --src "%{api}" \
 # RUN:   --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.self.diag.o"
 # RUN: %{boot} --kind library --module-name Frontend --src "%{front}" \
-# RUN:   --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --emit-object "%t.self.front.o"
+# RUN:   --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.self.front.o"
 # RUN: %{boot} --kind library --module-name Backend --src "%{back}" \
 # RUN:   %{deps} %llvm_includes --emit-object "%t.self.backend.o"
 # RUN: %python -c "from pathlib import Path; assert all(Path(r'%t.' + name).read_bytes() == Path(r'%t.self.' + name).read_bytes() for name in ('diag.o', 'front.o', 'backend.o'))"
@@ -33,6 +33,10 @@
 # RUN: %expect_exit --empty-stdout --empty-stderr 36 "%t.namespace-client.exe"
 # RUN: %cc "%t.modules/qualified-imports.boot.o" %runtime -lm -o "%t.qualified-imports.exe"
 # RUN: %expect_exit --stdout-line 3 --empty-stderr 0 "%t.qualified-imports.exe"
+# RUN: %cc "%t.modules/variadic.boot.o" %runtime -lm -o "%t.variadic.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 10 "%t.variadic.exe"
+# RUN: %cc "%t.modules/type-functions.boot.o" %runtime -lm -o "%t.type-functions.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.type-functions.exe"
 # RUN: %cc "%t.modules/merged.boot.o" %runtime -lm -o "%t.merged.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.merged.exe"
 # RUN: %cc "%t.modules/HeapApi.boot.o" "%t.modules/heap-borrows.native.o" %runtime -lm -o "%t.heap-provider.exe"
@@ -64,6 +68,12 @@
 # RUN: %python -c "from pathlib import Path; assert Path(r'%t.writé.data').read_bytes() == bytes.fromhex('4100ff')"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 %python -B "%S/Inputs/file_write_failure.py" "%t.write.exe"
 # RUN: %python "%S/Inputs/bootstrap_lowering.py" %cloth "%t.exe" "%t.lower" %stdlib
+# RUN: %cc "%t.lower/stdlib-format.o" %runtime -lm -o "%t.format.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.format.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: format argument 2 for %.2f has type string" 1 "%t.format.exe" mixed
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: format requires 1 argument, received 2" 1 "%t.format.exe" stored
+# RUN: %cc "%t.lower/stdlib-console.o" %runtime -lm -o "%t.parts.exe"
+# RUN: %expect_exit --stdout-line "values=12 true!" --stdout-line "[a, b]" --stdout-line "words=[a, b]" --stderr-line selected-err1 --stderr-line short-err2 0 "%t.parts.exe" parts
 # RUN: %cc "%t.lower/stdlib-path-directory.o" %runtime -o "%t.directory.exe"
 # RUN: %python -c "from pathlib import Path; p = Path(r'%t.diréctory'); p.mkdir(exist_ok=True); (p / 'café.bin').touch()"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.directory.exe" "%t.diréctory"
@@ -274,6 +284,15 @@
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.generics.exe"
 # RUN: %cc "%t.lower/generic-numeric-widths.o" %runtime -lm -o "%t.widths.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.widths.exe"
+# RUN: %cc "%t.lower/operand-exits.o" -o "%t.operand-exits.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.operand-exits.exe"
+# RUN: %cc "%t.lower/stdlib-random.o" %runtime -lm -o "%t.random.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.random.exe"
+# RUN: %expect_exit 1 "%t.random.exe" empty > "%t.random.out" 2> "%t.random.err"
+# RUN: %filecheck "%S/stdlib-random.co" --check-prefix=EMPTY --input-file "%t.random.out"
+# RUN: %filecheck "%S/stdlib-random.co" --check-prefix=ERROR --input-file "%t.random.err"
+# RUN: %expect_exit 1 "%t.random.exe" probability > "%t.random.out" 2> "%t.random.err"
+# RUN: %filecheck "%S/stdlib-random.co" --check-prefix=PROBABILITY --input-file "%t.random.out"
 # RUN: %cc "%t.lower/bootstrap-classes.o" %runtime -lm -o "%t.classes.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.classes.exe"
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.classes.exe" expired
@@ -388,6 +407,10 @@
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.bounds.exe"
 # RUN: %cc "%t.lower/ranges.o" %runtime -lm -o "%t.ranges.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.ranges.exe"
+# RUN: %cc "%t.lower/bootstrap-range-steps.o" %runtime -lm -o "%t.range-steps.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.range-steps.exe"
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: range counter update made no progress" 1 "%t.range-steps.exe" stall
+# RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: floating range step must be finite" 1 "%t.range-steps.exe" infinite
 # RUN: %cc "%t.lower/cleanup.o" %runtime -lm -o "%t.cleanup.exe"
 # RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.cleanup.exe"
 # RUN: %cc "%t.lower/choose.o" %runtime -lm -o "%t.choose.exe"

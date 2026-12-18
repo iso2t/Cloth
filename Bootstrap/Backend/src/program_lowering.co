@@ -379,7 +379,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             parameters.append(module.pointer());
             parameters.append(module.pointer());
         }
-        TypeRef result := if (fallback != null) valueType(id, symbol.declaration, info.parameters[fallback].type)
+        TypeRef result := if (fallback != null) valueType(id, symbol.declaration, info.parameters[fallback].boundType())
                           else if (program.heap.returnsCell(id)) module.heapType()
                           else if (primitive != null && info.results::size == 1) valueType(id, symbol.declaration, resultType(id, primitive))
                           else resultsType(id, symbol.declaration, info.results);

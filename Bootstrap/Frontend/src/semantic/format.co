@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Compiler/src/semantic/format.cpp
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: CheckedProgram, ExpressionInfo, value;
+using semantic.expressions: scalar;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, baseName, genericName, plain, sameType;
+using std::strings;
+
+interop<C> {
+    #include <cloth/format_spec.h>
+}
+
+// The shared scanner consumes UTF-8 byte offsets, including embedded NULs.
+// On failure its error string has static storage.
+fn<usize> readSpec(final unsigned int<8>[] bytes, usize start, bool message) = interop<C> {
+    size_t end = start + 1;
+    ClothFormatSpec spec;
+    const char *error = clothReadFormatSpec((const char *)bytes.data, bytes.size, &end, &spec);
+    if (message) return (size_t)error;
+    return error ? 0 : end;
+};
+
+fn<unsigned int<8>> errorByte(usize message, usize index) = interop<C> {
+    return ((const unsigned char *)message)[index];
+};
+
+fn<string[]> fields(Body b, NodeId pattern, string text) {
+    def bytes := std::encodeUtf8(text);
+    string[] result = [];
+    usize i = 0;
+    while (i < bytes::size) {
+        if (bytes[i] != 37) { i++; continue; }
+        usize start := i;
+        i = readSpec(bytes, start, false);
+        if (i == 0) {
+            def error := readSpec(bytes, start, true);
+            unsigned int<8>[] message = [];
+            while (true) {
+                def ch := errorByte(error, message::size);
+                if (ch == 0) break;
+                message.append(ch);
+            }
+            def reason := std::decodeUtf8(message) ?: "";
+            b.table.fail(DiagnosticCode.InvalidFormat, #"format at byte {start}: {reason}", b.node(pattern).span);
+            return [];
+        }
+        if (bytes[i - 1] == 37) continue;
+        unsigned int<8>[] spec = [];
+        for (def j <- start..i) spec.append(bytes[j]);
+        result.append(std::decodeUtf8(spec) ?: "");
+    }
+    return result;
+}
+
+// Recognize the standard declaration and its private helper together.
+// A user-defined function with the same name is an ordinary call.
+pub fn<usize> formatRenderer(CheckedProgram program, usize target) {
+    def table := program.table;
+    def symbol := table.get(target);
+    def file := table.file(symbol.file);
+    if (!file.standard || !symbol.visible || symbol.kind != SymbolKind.Function
+        || symbol.span.source.path != file.directory + "std/format.co") return 0;
+    def owner := table.get(symbol.owner);
+    if (owner.kind != SymbolKind.Namespace || owner.name != "std" || owner.owner != file.globals) return 0;
+    def info := program.signature(target);
+    if (info.generics::size != 1 || info.parameters::size != 2 || info.parameters[0].type.name != "string"
+        || !info.parameters[1].variadic || info.parameters[1].type.name != info.generics[0]
+        || info.results::size != 1 || info.results[0].name != "string") return 0;
+    for (def id <- table.find(symbol.owner, "formatValue")) {
+        def helper := table.get(id);
+        if (helper.file != symbol.file || helper.kind != SymbolKind.Function) continue;
+        def render := program.signature(id);
+        if (render.generics::size == 1 && render.parameters::size == 3 && render.parameters[0].boundType().name == "string"
+            && render.parameters[1].boundType().name == "usize" && render.parameters[2].boundType().name == render.generics[0]
+            && render.results::size == 1 && render.results[0].name == "string") return id;
+    }
+    return 0;
+}
+
+// A bracketed list can hold unrelated types. Check its elements once
+// before deciding whether it is an ordinary homogeneous array.
+pub fn<ResolvedType> formatList(Body b, NodeId argument) {
+    def list := b.unit.ungroup(argument);
+    def n := b.node(list);
+    ResolvedType element = plain("");
+    bool uniform = true;
+    for (def i <- 0..n.childCount) {
+        def type := scalar(b, b.child(list, i));
+        if (b.failed()) return plain("");
+        if (i == 0) element = type;
+        else if (!sameType(element, type)) uniform = false;
+    }
+    def array := element.withOuterArray("[" + n.childCount::str + "]");
+    if (uniform && !b.stopped) {
+        NodeId node = argument;
+        while (node.index != list.index) {
+            b.program.record(b.body, node, value(array));
+            node = b.child(node, 0);
+        }
+        b.program.record(b.body, list, value(array));
+    }
+    return array;
+}
+
+fn<bool> fits(Body b, ResolvedType type, string spec) {
+    if (genericName(b.table, b.context, baseName(type.name))) return true;
+    def conversion := spec.charAt(spec::size - 1);
+    if (conversion == 's') return b.program.printable(type);
+    if (conversion == 'c') return type.name == "char";
+    if (conversion == 'u') return type.integer() && type.unsignedInteger();
+    if (conversion == 'i' || conversion == 'd' || conversion == 'o' || conversion == 'x'
+        || conversion == 'X' || conversion == 'b') return type.integer();
+    return type.floating();
+}
+
+// Return true when each field requires a separate formatValue<T>.
+// Homogeneous values and stored arrays use the usual variadic function.
+pub fn<bool> checkFormat(Body b, NodeId site, usize offset, usize renderer, ResolvedType? explicit ?: null,
+                         bool collectOne ?: false, bool inferElement ?: true) {
+    def n := b.node(site);
+    usize count := n.childCount - offset;
+    if (count == 0) return false;
+    usize patternSlot = 0;
+    for (def i <- 0..count) {
+        def part := b.part(site, offset + i);
+        if (part.kind == NodeKind.NamedArgument && part.value == "pattern") patternSlot = i;
+    }
+    NodeId[] operands = [];
+    ResolvedType[] types = [];
+    usize patternIndex = 0;
+    bool spread = false;
+    for (def i <- 0..count) {
+        NodeId arg = b.child(site, offset + i);
+        def item := b.node(arg);
+        if (item.kind == NodeKind.NamedArgument) {
+            if (i == patternSlot && item.value != "pattern") return false;
+            if (i != patternSlot && (item.value != "values" || count != 2)) return false;
+            arg = b.child(arg, 0);
+        }
+        if (i == patternSlot) {
+            patternIndex = operands::size;
+            if (b.program.expression(b.body, arg).first().name != "string") return false;
+        } else {
+            def list := b.unit.ungroup(arg);
+            if (count == 2 && !collectOne && b.node(list).kind == NodeKind.ArrayLiteral) {
+                for (def j <- 0..b.node(list).childCount) {
+                    def element := b.child(list, j);
+                    operands.append(element);
+                    types.append(b.program.expression(b.body, element).first());
+                }
+                continue;
+            }
+            def type := b.program.expression(b.body, arg).first();
+            spread = count == 2 && !collectOne && type.array();
+            if (!spread && item.kind == NodeKind.NamedArgument) return false;
+            if (count == 2 && inferElement && genericName(b.table, b.context, type.name)) return false;
+            types.append(type);
+        }
+        operands.append(arg);
+    }
+    def pattern := operands[patternIndex];
+    string? text := b.program.constantText(b.body, pattern);
+    if (text != null) {
+        def specs := fields(b, pattern, text);
+        if (b.failed()) return false;
+        usize? size := if (spread) types[0].length() else types::size;
+        if (size != null && size != specs::size) {
+            string suffix := if (specs::size == 1) "" else "s";
+            b.table.fail(DiagnosticCode.InvalidFormat,
+                         #"format requires {specs::size} argument{suffix}, received {size}", b.node(pattern).span);
+            return false;
+        }
+        for (def i <- 0..specs::size) {
+            usize index := if (spread) 0 else i;
+            def arg := operands[if (index < patternIndex) index else index + 1];
+            if (!b.program.expression(b.body, arg).fallsThrough) continue;
+            def type := explicit ?: (if (spread) types[index].element() else types[index]);
+            if (!fits(b, type, specs[i])) {
+                b.table.fail(DiagnosticCode.InvalidFormat, #"format argument {i + 1} for {specs[i]} has type {type.name}", b.node(arg).span);
+                return false;
+            }
+        }
+    }
+    if (spread || explicit != null || types::size == 0) return false;
+    bool mixed = types[0].name == "null" || b.stopped;
+    for (def type <- types) if (!sameType(types[0], type)) mixed = true;
+    if (!mixed) return false;
+    usize[] instances = [];
+    for (def i <- 0..operands::size) {
+        def operand := operands[i];
+        def info := b.program.expression(b.body, operand);
+        if (!info.fallsThrough) break;
+        if (i == patternIndex) continue;
+        def type := if (info.first().name == "null") plain("string?") else info.first();
+        instances.append(b.program.specialize(b.body, operand, renderer, plain(""), [type]));
+    }
+    b.program.formats.append({b.body, site, operands, patternIndex, instances});
+    if (!b.stopped) b.unknownEffect();
+    return true;
+}

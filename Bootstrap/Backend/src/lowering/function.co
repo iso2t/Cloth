@@ -525,7 +525,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         if (!valid()) return;
         owner.valueType(context, id, type);
         if (!valid()) return;
-        if (immutable && !owner.program.needsSlot(context, id) && !type.payload().array() && !owner.ownsBuffers(type)) {
+        if (immutable && !owner.program.needsSlot(context, id, inDefault) && !type.payload().array() && !owner.ownsBuffers(type)) {
             bindings.append({id, value, true, true, null, null, {0, 0}});
             return;
         }
@@ -692,7 +692,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         bind(id, type, value, immutable);
         if (!active() || immutable) return;
         ValueRef bounds = {0, 0};
-        if (owner.program.constraintBorrows && owner.program.needsSlot(context, id)) {
+        if (owner.program.constraintBorrows && owner.program.needsSlot(context, id, inDefault)) {
             bounds = if (module.constantValueOf(range)) module.constantGlobal("cloth.binding.range", range)
                      else module.spill(module.range(owner.valueType(context, id, type)), range);
         }
@@ -724,7 +724,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         for (def cell <- constrained) {
             if (cell.address.handle != slot.handle) continue;
             if (cell.range.handle != 0) {
-                enforceRange(type, value, cell.range);
+                if (!owner.program.provenStore(context, target)) enforceRange(type, value, cell.range);
                 return;
             }
             def m := module;
@@ -860,7 +860,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             def parameter := info.parameters[fallback];
             NodeId? value := unit.first(parameter.node, NodeKind.DefaultArgument);
             if (value == null) fail(parameter.node, "Expected a default argument");
-            else finish(unit.child(value, 0), parameter.type);
+            else finish(unit.child(value, 0), parameter.boundType());
             return;
         }
         if (symbol.kind == SymbolKind.State || symbol.kind == SymbolKind.StateAttachment) {

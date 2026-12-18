@@ -76,7 +76,7 @@ pub fn<ExpressionInfo> subscript(Body b, NodeId id, string op, NodeId? rhs ?: nu
 
 // A callback needs one concrete signature. Keep the declaration as its
 // identity even when the caller reached it through an imported scope.
-pub fn<ExpressionInfo> functionValue(Body b, NodeId id, final usize[] group) {
+pub fn<ExpressionInfo> functionValue(Body b, NodeId id, final usize[] group, ResolvedType? owner ?: null) {
     usize target = 0;
     usize count = 0;
     for (def item <- group) {
@@ -97,6 +97,10 @@ pub fn<ExpressionInfo> functionValue(Body b, NodeId id, final usize[] group) {
         if (message == "" && signature.borrowedResult()) message = "Call a function with a borrowed result directly";
     }
     if (message != "") b.table.fail(DiagnosticCode.FunctionValue, message, b.unit.nameSpan(id), "", b.table.get(target).span);
+    else if (b.program.generic(b.table.get(target).owner)) {
+        def body := b.program.specialize(b.body, id, target, owner ?: b.program.receiver(b.body), []);
+        b.program.recordCall(b.body, id, target, [], body);
+    }
     return value({"function", target}, target);
 }
 
@@ -121,7 +125,7 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
         Local binding := b.locals[slot - 1];
         b.program.recordLocal(b.body, id, binding.declaration, binding.type);
         if (invoke && binding.type.name == "function" && binding.type.symbol != 0)
-            return call(b, id, [binding.type.symbol], 0, binding.receiver, hint, destinations);
+            return call(b, id, [binding.type.symbol], 0, binding.receiver, hint, destinations, indirect = true);
         if (invoke) b.table.fail(DiagnosticCode.NotCallable, #"Local binding '{n.value}' is not callable",
             b.unit.nameSpan(id), "", binding.span);
         DeferredWrite[]? writes := binding.deferred;
@@ -152,8 +156,14 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
         if (b.initializing != 0 && group::size != 0 && b.table.get(group[0]).kind == SymbolKind.Method)
             b.table.fail(DiagnosticCode.PartialClassInstance, "Methods on 'self' require a fully initialized instance", b.unit.nameSpan(id));
         ResolvedType receiver = plain("");
-        if (group::size != 0 && b.table.get(group[0]).kind == SymbolKind.Method)
-            receiver = b.program.receiver(b.body);
+        if (group::size != 0) {
+            def callee := b.table.get(group[0]);
+            // A type function has no self argument, but its signature
+            // still uses the enclosing type's generic arguments.
+            if (callee.kind == SymbolKind.Method || (callee.kind == SymbolKind.Function &&
+                callee.owner == b.declaration().owner && b.program.generic(callee.owner)))
+                receiver = b.program.receiver(b.body);
+        }
         return call(b, id, group, 0, receiver, hint, destinations);
     }
     for (def target <- group) {
@@ -295,7 +305,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
     if (k == NodeKind.IntegerLiteral) return integer(b, id, hint, false);
     if (k == NodeKind.FloatLiteral) {
         ResolvedType type = plain("float");
-        if (hint != null && (hint.payload().floating() || genericBound(b.table, b.context, hint.payload().name) == "float<_>")) type = hint.payload();
+        if (hint != null && (hint.payload().floating() || b.program.parameterBound(b.context, hint.payload().name) == "float<_>")) type = hint.payload();
         if (type.floating() && !finite(floatingValue(n.value, type.width(0)))) {
             if (b.numericArgument != null) b.rejectNumericArgument();
             else b.table.fail(DiagnosticCode.FloatRange, #"Floating-point literal is outside {type.name}", n.span);

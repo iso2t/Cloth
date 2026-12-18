@@ -50,7 +50,7 @@ def main():
         "integer-decimal", "struct-default-equality",
         "array-slot-presence", "rectangular-empty-equality", "growable-struct-receivers",
         "type-metadata-constants", "enum-constants", "float-literal-precision",
-        "number-type-tests", "number-class-equality", "stdlib-memory",
+        "number-type-tests", "number-class-equality", "stdlib-memory", "stdlib-random",
         "fixed-array-owner-checks", "queue-iteration", "deque-iteration",
     )
 
@@ -62,10 +62,14 @@ def main():
         *driver_fixtures, "bootstrap-operators", "logical-context",
         "string-size", "string-size-values", "binding-constraint-scopes",
         "binding-constraint-state", "boxed-number", "stdlib-namespace",
-        "primitive-integers", "primitive-floats", "loop-jumps", "stored-integer-range-loop",
+        "primitive-integers", "primitive-floats", "loop-jumps", "operand-exits", "stored-integer-range-loop",
         "primitive-integer", "numeric-methods", "integer-range-loop-values", "stdlib-range",
+        "bootstrap-range-steps", "float-range-endpoints", "additive-integer-range-loop-values",
+        "multiplicative-integer-range-loop-values", "division-integer-range-loop-values",
+        "remainder-integer-range-loop-values",
         "enum-comparisons", "enum-payload-narrowing", "nullable-enum-values", "value-type-tests",
         "fixed-array-iteration-values", "growable-scalar-array-values", "stdlib-text", "stdlib-input",
+        "stdlib-format", "stdlib-console",
         "fixed-array-iteration", "growable-array-traversal", "growable-scalar-arrays",
         "immutable-struct", "mutable-struct", "nested-struct", "array-of-structs",
         "nullable-integer", "nullable-float", "nullable-boolean", "nullable-character",
@@ -95,6 +99,38 @@ def main():
     ):
         obj = name if name in object_fixtures else None
         compare(fixture_source(name), obj=obj)
+
+    # Compare the full 65,536-bit specializations without running the
+    # target's wide integer legalization for every IR comparison.
+    wide = (fixtures.parent / "stdlib-random-wide.co").read_text(encoding="utf-8")
+    compare(wide)
+    # Only the product buffer can exceed the source integer width limit.
+    wide_step = """
+        fn<int> main() {
+            int visits = 0;
+            for (int<65536> n <- 1..=4; n *= 2) visits++;
+            return visits;
+        }
+    """
+    compare(wide_step)
+
+    # A direct overload still wins when each argument needs a conversion.
+    compare("""
+        fn<int> take(bool a, bool b, bool c, bool d, bool e, bool f) = 42;
+        fn<int> take(int... numbers) = 3;
+        fn<int> main() = take(1, 2, 3, 4, 5, 6);
+    """)
+    compare("""
+        fn<int> size(int[2]... rows) = rows::size -> int;
+        fn<int> main() {
+            int[2] row = [1, 2];
+            return size() + size(row) * 10 + size([row, row]);
+        }
+    """)
+    compare("""
+        using std::format;
+        fn<int> main() = if (std::format("%i:%s", ([1, "β"])) == "1:β") 42 else 1;
+    """)
 
     # Validate the owner before reloading a nested cell. A call can
     # invalidate both the owner and a proof about its nullable field.
@@ -486,6 +522,14 @@ def main():
     compare("fn<int> main() { int s = 0; for (int<8> i <- 125..=127) s++; return s; }")
     compare("fn<int> main() { int s = 0; for (def i <- 1..9; i <<= 1) s += i; return s; }")
     compare("""
+        fn<float> promote(float<16> a, int b) = (a + b) + (b + a);
+        fn<int> main() {
+            int visits = 0;
+            for (float n <- 0.0..=2.0; n += 1) visits++;
+            return if (visits == 3 && promote(0.5, 1) == 3.0) 42 else 3;
+        }
+    """)
+    compare("""
         fn<int> main() = f(1.0, 3.0);
         fn<int> f(float x, float y) { int s = 0; for (def i <- x..y; i += 0.5) s++; return s; }
     """)
@@ -497,6 +541,8 @@ def main():
             compare("fn<isize> main() = 42;", arch, options)
             compare("fn<isize> main() = f(84, 1); fn<isize> f(isize x, int n) = x >> n;", arch, options)
             if arch != triple:
+                compare(wide, arch, options)
+                compare(wide_step, arch, options)
                 compare(receiver, arch, options, obj=f"receiver-{width}")
                 compare(guarded_loop, arch, options, obj=f"guarded-loop-{width}")
                 for name in object_fixtures:

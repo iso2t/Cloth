@@ -125,6 +125,31 @@ Symbols: main
     compare(memory + "fn<int?> pass(int? v) = move(v); fn f() { int? x = new(1); int?& r = x; "
             "int? y = pass(move(x)); if (r != null) { y = null; int n = r + 1; } }", "C3062", library=stdlib)
 
+    # A write uses the original destination even if its RHS redirects p.
+    cells = "int? a = null; int? other = null; def p = &a; "
+    store = "*p = if (b) { p = &other; 42; } else 0; "
+    compare("fn<int> f(bool b) { " + cells + store + "return a; }")
+    compare("fn<int> f(bool b) { " + cells + store + "return *p; }", "C3032")
+    clear = "fn clear(int?* const* slot) { **slot = null; } "
+    present = "int? a = 42; int? other = null; def p = &a; def q = &other; "
+    compare(clear + "fn<int> f() { " + present + "clear(&q); return *p; }")
+    compare(clear + "fn<int> f() { " + present + "clear(&p); return a; }", "C3032")
+    compare("fn reset(int?& x, int n) { x = null; } fn<int> f() { " + present +
+            "reset(*p, if (true) { p = q; 1; } else 0); return a; }", "C3032")
+    compare("fn<int> f(bool b) { " + present +
+            "if (b) p = q; if (*p == null) return 0; *q = null; return *p; }", "C3032")
+    compare("fn<int> f(bool b) { " + present +
+            "if (b) p = q; int?& alias = *p; alias = null; return a; }", "C3032")
+    for mutation in ("*p = null;", "int?& r = a; r = null;", "def r = &a; *r = null;", "clear(&p);"):
+        compare(clear + "fn f(bool b) { " + present + "while (b) { int value = *p; " + mutation + " } }", "C3003")
+
+    bounded = "fn f(bool b) { int n { .constraint = 0..=42 } = 40; def p := &n; "
+    for update in ("n += 3;", "n = n + 3;", "n += 2; n++;", "if (b) n = 42; else n = 42; n++;"):
+        compare(bounded + update + " }", "C3144", library=stdlib)
+    compare(bounded + "if (b) n = 42; n++; }", library=stdlib)
+    compare(bounded + "int? other = 1; other++; int copy = other; }", library=stdlib)
+    compare("fn f() { float v { .constraint = 0.0..=42.0 } = 40.0; v += 3.0; }", "C3144", library=stdlib)
+
     # Number keeps the declared type for metadata. A successful test
     # gives a class or interface view only on paths that prove it.
     amount = "typedef<class> Amount(pub int n) : Number { pub Amount(int v, int tag) : (v) {} } "
@@ -152,6 +177,21 @@ Symbols: main
         ("C3024", "fn<bool> check() { int<8> n { .constraint = 0..4 } := 1; return n::accepts(128); }"),
         ("C3024", "fn<bool> check() { float<16> n { .constraint = 0.0..4.0 } := 1.0; return n::accepts(1); }"),
         ("C3065", "fn<bool> check() { int n { .constraint = 0..4 } := 1; return n::accepts(bad = 2); }"),
+    ):
+        compare(text, code, library=stdlib)
+
+    # Check both the step result and the operator's own diagnostic span.
+    for code, text in (
+        ("C3003", "typedef<struct> Step { pub operator +(int n, self) -> int<8> = 1; } "
+                  "fn f(Step s) { for (int n <- 0..3; n += s) {} }"),
+        ("C3003", "fn f() { for (float<16> n <- 0.0..4.0; n += 1) {} }"),
+        ("C3007", "fn f() { for (int n <- 0..3; n += true) {} }"),
+        ("C3062", "fn f(Range<int>? r) { for (int n <- r; n++) {} }"),
+        ("C3068", "fn f(Range<int> r) { for (float n <- r; n++) {} }"),
+        ("C3068", "fn f(int end) { for (int<8> n <- (0..end)) {} }"),
+        ("C3068", "fn f() { for (float n <- 0.0..(1.0 / 0.0)) {} }"),
+        ("C3068", "fn f(int[] xs) { for (int n <- xs; n += 1) {} }"),
+        ("C3068", "fn f() { for (float n <- 0.0..=1.0; n += 1.0 / 0.0) {} }"),
     ):
         compare(text, code, library=stdlib)
 
@@ -325,10 +365,56 @@ Symbols: main
     compare("using helper: twice;", "C3099", exact=False)
     compare('using std::console; fn f(){std::println("hi");}', library=stdlib)
     compare('using std::console; fn f(){std::println(value=42);}', "C3065", library=stdlib)
+    compare("fn take(int[] xs) {} fn take(int... xs) {}", "C3019")
+    compare("fn count<T>(T... values) {} fn f() = count();", "C3137")
+    (root / "Packs.co").write_text("""
+        pub fn add(int... numbers, int expected) {}
+        pub fn sum(int... numbers) {}
+    """)
+    compare("using Packs: add; fn f() = add(1, 2, expected = 3);", "C3065")
+    compare("using Packs: sum; fn f() { int[] xs = [1]; sum(xs, 4); }", "C3038")
+    compare("using Packs: sum; fn f() = sum(numbers = 7);", "C3003")
+    compare("using Packs: sum; fn f() { def callback := sum; callback(1, 2); }", "C3023")
+    for args in ('"λ😀%q", 42', '"%s %.2f", ["ok", 42]', '"%% %i", [1, 2]'):
+        compare(f"using std::format; fn<string> bad() = std::format({args});", "C3152", library=stdlib)
+    compare("""
+        using std::format;
+        fn<string> bad() {
+            bool text := 1 + 1 < 2;
+            return std::format(if (text) "%s" else "%i", "oops");
+        }
+    """, "C3152", library=stdlib)
     compare("fn grow<T>() = grow<T[]>(); fn f() = grow<int>();", "C3115")
     compare("fn<T> twice<T>(T value) = value + value;", "C3007")
     compare("fn<T> constant<T: Number>() = 42;", "C3032", library=stdlib)
     compare("fn<T> twice<T: Number>(T x) = x + x; fn<int> f() = twice(true);", "C3135", library=stdlib)
+
+    # A width-bound parameter stays present even in a nullable destination.
+    # Typed arguments determine the width before literal or result context.
+    compare("""
+        fn<T> sample<T: unsigned int<_> = unsigned int>(T n ?: 42) = n;
+        fn<T> sample<T: unsigned int<_>>(Range<T> bounds) = bounds.end;
+        fn<U?> forward<U: operator == & unsigned int<_>>(U n) = sample(n);
+        fn<unsigned int<12>?> literal() = sample(42);
+        fn<usize?> inferred() = sample();
+        fn<bool> truth() = sample(1);
+        fn<unsigned int<12>> upper(unsigned int<12> n) = sample(1..n);
+        fn<T> shift<T: int<_>, S: unsigned int<_>>(T value, S count) {
+            value >>= count;
+            return value;
+        }
+    """, library=stdlib)
+    compare("fn f<T: int<_> & new()>() {}", "C3134")
+    compare("fn f<T: unsigned int<_> & float<_>>() {}", "C3134")
+    compare("fn<T> shift<T: int<_>>(T n, float count) { n >>= count; return n; }", "C3007")
+    compare("fn<T> add<T: int<_>, U: int<_>>(T n, U x) = n + x;", "C3007")
+    keep = "fn<T> keep<T: unsigned int<_>>(T n) = n; "
+    compare(keep + "fn<S> wrong<S: int<_>>(S n) = keep(n);", "C3135")
+    compare(keep + "fn f(usize? n) { keep(n); }", "C3135")
+    compare(keep + "fn f() { unsigned int<8> n = keep(256); }", "C3024")
+    compare("fn<T, T> pair<T: int<_>>() = 1, 2; fn<int<8>?, int<16>> f() = pair();", "C3137")
+    compare("fn<T> sum<T: unsigned int<_>>(T n, T m) = n + m; "
+            "fn f(usize n, unsigned int<8> m) { sum(n, m); }", "C3137")
 
     (root / "Names.co").write_text("""
         namespace outer::inner {
@@ -433,7 +519,8 @@ def main():
     modules = []
     for name in ("Diagnostics", "Frontend", "Backend"):
         modules.extend(("--extern", f"{name}={Path(root) / name / 'src/api.co'}"))
-    result = run(bootstrap, "-C", "--stdlib", stdlib, "--c-include", Path(root).parent / "ThirdParty", *modules, frontend)
+    result = run(bootstrap, "-C", "--stdlib", stdlib, "--c-include", Path(root).parent / "ThirdParty",
+                 "--c-include", Path(root).parent / "Runtime/include", *modules, frontend)
     assert result == (0, b"", b""), result
 
 

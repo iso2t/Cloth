@@ -3,22 +3,50 @@
 // See Backend/src/backend/lowering/control_flow.cpp
 // See Backend/src/backend/scalar_lowering.cpp
 
-using Frontend: LocalReference, LoopFlow, NodeId, NodeKind, ResolvedType;
+using Frontend: CallTarget, LocalReference, LoopFlow, NodeId, NodeKind, ResolvedType;
 using lowered_module: BlockRef;
 using lowering.control_flow: loopBody;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.operator_value: reverseOperator;
 using lowering.range_value: boundsOf, withinEnd;
 using lowering.scalars: operation, unitValue;
-using value_types: ValueRef;
+using value_types: Scalar, ValueRef;
 
 typedef<struct> Bounds {
     pub ValueRef lower, pub ValueRef upper, pub ValueRef finish;
     pub ValueRef inclusive, pub bool explicitStep;
 }
 
-// Capture the counter before evaluating an explicit step. Arithmetic steps
-// stop on overflow, while ordinary assignments and bitwise steps may wrap.
+// The runtime operates on whole 32-bit words. Keep twice the counter
+// width for products so a round trip through the counter detects overflow.
+fn<ValueRef, ValueRef> wideStep(FunctionLowering f, string op, usize width, ValueRef left, ValueRef right, bool sign) {
+    def m := f.module;
+    bool product := op == "*";
+    if (!product) m.guardDivisor(left, right, sign);
+    usize words := ((if (product) 2 * width else width) + 31) / 32;
+    def buffer := m.wordBuffer(words);
+    def a := m.spill(buffer, m.integerCast(left, buffer, sign));
+    def b := m.spill(buffer, m.integerCast(right, buffer, sign));
+    def result := m.allocate(buffer);
+    def count := m.constant(m.integer(), words -> int<64>);
+    def counter := m.integer(width);
+    if (product) {
+        m.runtime("mul_words", m.scalar(Scalar.Void), [result, a, b, count]);
+        def exact := m.load(result);
+        def next := m.integerCast(exact, counter, sign);
+        return next, m.compare("==", exact, m.integerCast(next, buffer, sign), sign);
+    }
+    // divmod replaces the dividend with the quotient and writes the remainder separately.
+    def signedFlag := m.constant(m.integer(), if (sign) 1 else 0);
+    m.runtime("divmod_words", m.scalar(Scalar.Void), [a, b, result, count, signedFlag]);
+    def value := m.load(if (op == "%") result else a);
+    return m.integerCast(value, counter, sign), m.constant(m.integer(1), 1);
+}
+
+// Capture the counter before evaluating an explicit step. Overloads and
+// bitwise operations compute the next value, while built-in arithmetic
+// supplies an amount and stops on overflow.
 fn advance(FunctionLowering f, NodeId id, ResolvedType type, Bounds bounds, ValueRef counter,
            BlockRef body, BlockRef exit) {
     def m := f.module;
@@ -26,19 +54,26 @@ fn advance(FunctionLowering f, NodeId id, ResolvedType type, Bounds bounds, Valu
     bool sign := !type.unsignedInteger();
     string op = "++";
     ValueRef amount = {0, 0};
-    ResolvedType operand = type;
     if (bounds.explicitStep) {
         NodeId step := f.unit.child(id, 2);
         op = f.unit.node(step).value;
         if (f.unit.node(step).kind == NodeKind.Assignment) {
             NodeId rhs := f.unit.child(step, 1);
             usize mark := f.mark();
-            amount = expression(f, rhs);
+            CallTarget? custom := f.owner.program.callTarget(f.context, step);
+            if (custom != null) {
+                amount = reverseOperator(f, step, custom, type, current);
+                op = "=";
+            } else if (op == "<<=" || op == ">>=" || op == "&=" || op == "|=" || op == "^=") {
+                def right := if (op == "<<=" || op == ">>=") expression(f, rhs) else f.lowerAs(rhs, type);
+                amount = operation(f, step, op.removeSuffix("="), type, current, right, f.typeOf(rhs));
+                op = "=";
+            } else {
+                amount = f.lowerAs(rhs, type);
+                if (op != "=") op = op.removeSuffix("=");
+            }
             f.cleanup(mark, true);
             if (!f.active()) return;
-            if (op == "<<=" || op == ">>=") operand = f.typeOf(rhs);
-            else amount = f.convert(rhs, amount, type);
-            if (op != "=") op = op.removeSuffix("=");
         }
     }
     bool unit := op == "++" || op == "--";
@@ -50,13 +85,16 @@ fn advance(FunctionLowering f, NodeId id, ResolvedType type, Bounds bounds, Valu
         m.finiteRange(amount);
     }
     ValueRef next = amount;
+    usize width := type.width(f.owner.program.sizeBits);
     if (unit) {
         bool up := op == "++";
         next = m.binary(if (up) "+" else "-", current, amount, sign);
         if (type.integer()) fits = m.compare(if (up) ">" else "<", next, current, sign);
+    } else if (type.integer() && width > f.owner.program.sizeBits && (op == "*" || op == "/" || op == "%")) {
+        next, fits = wideStep(f, op, width, current, amount, sign);
     } else if (type.integer() && (op == "+" || op == "-" || op == "*")) {
         next, fits = m.checkedStep(op, current, amount, sign);
-    } else if (op != "=") next = operation(f, id, op, type, current, amount, operand);
+    } else if (op != "=") next = operation(f, id, op, type, current, amount, type);
     if (!f.active()) return;
     def above := m.compare("<=", bounds.lower, next, sign);
     def below := if (bounds.explicitStep) m.compare("<=", next, bounds.upper, sign)

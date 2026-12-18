@@ -100,12 +100,8 @@ fn<ValueRef> power(FunctionLowering f, NodeId id, ResolvedType type, ValueRef ba
 
 pub fn<ResolvedType> operandType(ResolvedType left, ResolvedType right, bool literalLeft) {
     if (right.name == "bool" && left.integer()) return right;
-    if (left.floating() && right.floating()) {
-        if (left.name == "float<64>" || right.name == "float<16>") return left;
-        return right;
-    }
-    if (right.floating() || (literalLeft && right.integer())) return right;
-    return left;
+    if (literalLeft && right.integer()) return right;
+    return left.numericOperationType(right);
 }
 
 // The shift count retains its own width and signedness until checked.

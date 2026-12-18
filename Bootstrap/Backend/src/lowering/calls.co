@@ -2,7 +2,7 @@
 
 // See Backend/src/backend/lowering/calls.cpp
 
-using Frontend: CallTarget, LocalReference, NodeId, NodeKind, SymbolKind;
+using Frontend: CallTarget, FormatCall, LocalReference, NodeId, NodeKind, ResolvedType, SymbolKind;
 using class_objects: createObject, objectData, stateTag;
 using lowering.object_value: directSelf;
 using function_abi: FunctionRef;
@@ -11,6 +11,7 @@ using lowering.expressions: expression;
 using lowering.heap_cells: lowerCell, copiedCell, readResult;
 using lowering.function: FunctionLowering;
 using lowering.struct_receiver: checkReceiver, memberReceiver;
+using lowering.string_value: joinText, output;
 using lowering.system_exit: reportExit;
 using value_types: ValueRef;
 
@@ -37,6 +38,43 @@ fn<bool> reachesCall(FunctionLowering f, NodeId id, CallTarget target) {
     return true;
 }
 
+fn<ValueRef> part(FunctionLowering f, ValueRef data, usize index) {
+    def m := f.module;
+    def text := m.textType();
+    return m.loadBuffer(text, m.cell(text, data, word(f, index), true));
+}
+
+// See FunctionLowering::lowerFormatCall. The runtime splits the pattern
+// only after every operand has completed, in the order it was written.
+fn<ValueRef> formatCall(FunctionLowering f, FormatCall pack) {
+    def m := f.module;
+    def program := f.owner.program;
+    ResolvedType text := {"string", 0};
+    ValueRef pattern = {0, 0};
+    ValueRef[] values = [];
+    for (def i <- 0..pack.operands::size) {
+        def operand := pack.operands[i];
+        if (!program.expression(f.context, operand).fallsThrough) return expression(f, operand);
+        def type := if (i == pack.pattern) text else program.signature(pack.renderers[values::size]).parameters[2].type;
+        def value := snapshot(f, operand, type, f.lowerAs(operand, type));
+        if (!f.active()) return {0, 0};
+        if (i == pack.pattern) pattern = value;
+        else values.append(value);
+    }
+    def parsed := output(f, "format_parts", m.descriptor(), [m.spill(m.textType(), pattern), word(f, values::size)]);
+    def parts := f.adoptValue(pack.site, {"string[]", 0}, parsed);
+    def data := m.extract(parts, 0);
+    m.extract(parts, 1);
+    ValueRef[] rendered = [part(f, data, 0)];
+    for (def i <- 0..values::size) {
+        def helper := f.owner.declare(pack.renderers[i]);
+        def field := m.invoke(helper, [part(f, data, 2 * i + 1), word(f, i + 1), values[i]]);
+        rendered.append(f.adoptValue(pack.site, text, field));
+        rendered.append(part(f, data, 2 * i + 2));
+    }
+    return joinText(f, pack.site, rendered);
+}
+
 pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver ?: null, bool takeCell ?: false) {
     def ownership := f.owner.program.heap;
     if (ownership.consumed(f.context, id) != null) {
@@ -45,6 +83,8 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     }
     CallTarget? target := f.owner.program.callTarget(f.context, id);
     if (target == null || target.target == 0) {
+        FormatCall? pack := f.owner.program.formatCall(f.context, id);
+        if (pack != null) return formatCall(f, pack);
         f.fail(id, "Expected a resolved function call");
         return {0, 0};
     }
@@ -141,10 +181,11 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
             continue;
         }
         ValueRef value = {0, 0};
-        if (parameter.variadic && (target.formatParts || items::size != 0 || !f.typeOf(arg).array() || i + 1 < supplied)) {
+        if (target.collection == slot) {
             items.append(arg);
             if (i + 1 < supplied && target.parameterForArgument[i + 1] == slot) continue;
-            value = arrayValue(f, id, type, items, target.formatParts);
+            def fixed := parameter.type.withOuterArray("[" + items::size::str + "]");
+            value = f.convertValue(id, arrayValue(f, id, fixed, items, target.formatParts), fixed, type);
         } else value = f.lowerAs(arg, type);
         if (!f.active()) return {0, 0};
         args[slot + offset] = if (heap && !type.borrowed()) copiedCell(f, arg, type, value) else snapshot(f, arg, type, value);
@@ -153,9 +194,10 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     for (def i <- 0..count) {
         if (args[i + offset].handle != 0) continue;
         def p := signature.parameters[i];
-        if (p.variadic) {
+        if (target.collection == i) {
             def type := p.boundType();
-            def value := arrayValue(f, id, type, [], target.formatParts);
+            def fixed := p.type.withOuterArray("[0]");
+            def value := f.convertValue(id, arrayValue(f, id, fixed, [], target.formatParts), fixed, type);
             args[i + offset] = if (heap) copiedCell(f, id, type, value) else snapshot(f, id, type, value);
         } else if (f.owner.program.signature(target.defaults).parameters[i].optional) {
             bool heapPrefix := heap && i != 0;
@@ -176,8 +218,9 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
                 if (signature.results::size == 0) return {0, 0};
                 return f.module.initial(f.owner.resultsType(f.context, id, signature.results), false);
             }
-            def adopted := f.adoptValue(id, p.type, value);
-            args[i + offset] = if (heap && !p.type.borrowed()) copiedCell(f, id, p.type, adopted) else adopted;
+            def type := p.boundType();
+            def adopted := f.adoptValue(id, type, value);
+            args[i + offset] = if (heap && !type.borrowed()) copiedCell(f, id, type, adopted) else adopted;
         } else {
             f.fail(id, "Missing a required argument");
             return {0, 0};

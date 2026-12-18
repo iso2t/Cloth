@@ -17,7 +17,7 @@ using llvm.target_machine: nativeTriple, createMachine, disposeMachine, writeMod
 using llvm.analysis: verify;
 using llvm.objects: globalConstant, classStorage, layoutConstant, classTag, classViews, declareDispatch, stateRow, finishDispatch;
 using llvm.text: textConstant, changeReference, recordInterfaces, scopeTextIndexing;
-using llvm.scalar: scalarBinary, numericCast, realConstant, unary, shift, guard, overflowOp, checkFiniteRange, roundTargetFloat;
+using llvm.scalar: scalarBinary, numericCast, realConstant, unary, shift, guard, overflowOp, checkDivisor, checkFiniteRange, roundTargetFloat;
 using std::strings;
 
 interop<C> {
@@ -146,8 +146,15 @@ pub fn<bool> writeInterfaces(usize module, string text) = recordInterfaces(modul
 pub fn finishIndexing(usize module, usize builder, usize refs, usize count, bool imports) =
     scopeTextIndexing(module, builder, refs, count, imports);
 
-pub fn<usize> integerType(usize context, usize width) = interop<C> {
-    if (!width || width > 65536) return 0;
+pub fn<usize> integerType(usize context, usize width) =
+    if (width <= 65536) buildIntegerType(context, width) else 0;
+
+// A range product can occupy twice the maximum source integer width.
+pub fn<usize> wordBufferType(usize context, usize words) =
+    if (words <= 2 * 65536 / 32) buildIntegerType(context, words * 32) else 0;
+
+fn<usize> buildIntegerType(usize context, usize width) = interop<C> {
+    if (!width) return 0;
     return (uintptr_t)LLVMIntTypeInContext((LLVMContextRef)context, (unsigned)width);
 };
 
@@ -316,6 +323,9 @@ pub fn<usize> buildRoundedFloat(usize builder, usize value) = roundTargetFloat(b
 
 pub fn<bool> buildGuard(usize builder, usize test, bool range) =
     guard(builder, test, std::encodeUtf8(if (range) "cloth_rt_stalled_range\0" else "cloth_rt_negative_integer_exponent\0"));
+
+pub fn<bool> buildDivisorCheck(usize builder, usize left, usize right, bool sign) =
+    checkDivisor(builder, left, right, sign);
 
 pub fn<usize> buildOverflow(usize builder, string op, usize left, usize right, bool sign) {
     if (op != "+" && op != "-" && op != "*") return 0;
