@@ -74,8 +74,8 @@ pub fn requireReference(Body b, NodeId id, ResolvedType expected, bool immutable
     def valid, writable := storage(b, id, true, !immutable);
     def actual := b.program.expression(b.body, b.unit.ungroup(id), true).first();
     if (valid && (immutable || writable) && sameType(expected, actual)) return;
-    string what := if (immutable) "A read-only reference requires storage" else "A writable reference requires writable storage";
-    b.table.fail(DiagnosticCode.InvalidStorageReference, #"{what} matching {expected.name}&", b.node(id).span);
+    string what := if (immutable) "A read-only reference requires addressable storage" else "A writable reference requires writable storage";
+    b.table.fail(DiagnosticCode.InvalidStorageReference, #"{what} of exactly {expected.spelling()}", b.node(id).span);
 }
 
 // Keep the lifetime of the pointed-to slot separate from that of the
@@ -170,6 +170,10 @@ pub fn checkAddressWrite(Body b, NodeId destination, NodeId source) {
 
 pub fn checkAddressReturn(Body b, NodeId id, ResolvedType type, usize? parameter ?: null) {
     def n := b.node(id);
+    if (!type.borrowed()) {
+        b.table.fail(DiagnosticCode.PointerLifetime, "This expression does not accept a borrowed pointer", n.span);
+        return;
+    }
     if (type.reference() && n.kind != NodeKind.IfExpression && n.kind != NodeKind.IfStatement) {
         ResolvedType value := {type.name.removeSuffix("&"), type.symbol};
         requireReference(b, id, value, false);
@@ -179,7 +183,7 @@ pub fn checkAddressReturn(Body b, NodeId id, ResolvedType type, usize? parameter
     if (result.depth != 0) {
         b.table.fail(DiagnosticCode.PointerLifetime,
                      "This address must come from the same caller pointer or reference parameter on every path",
-                     n.span, "address escapes here", b.returnSite());
+                     n.span, "", b.returnSite());
         return;
     }
     if (result.caller == 0) return;

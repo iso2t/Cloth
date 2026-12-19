@@ -26,6 +26,13 @@ typedef<struct> Other {
     pub operator<int?> ?:() -> int { calls++; return 42; }
 }
 
+// Both a cast literal and a literal beside a cast need the selected width.
+typedef<enum> Offset {
+    pub Two;
+    pub operator<int<auto>> +() = 1 + (1 -> int<auto>);
+    pub operator<float<auto>> +() = 2.0 -> float<auto>;
+}
+
 fn<int> count(int& calls) { calls++; return 42; }
 fn<int> choose(int? n) {
     Other peer = {0};
@@ -51,5 +58,9 @@ pub fn<int> main() {
     if ((value ?: peer) != 42 || peer.calls != 1 || value.calls != 4) return 7;
     if (choose(7) != 7) return 8;
     if (choose(null) != 43) return 9;
+    int<9> narrow = 40;
+    float<16> half = 40.0;
+    float<64> wide = 40.0;
+    if (narrow + Offset.Two != 42 || Offset.Two + half != 42.0 || wide + Offset.Two != 42.0) return 10;
     return 42;
 }

@@ -244,8 +244,9 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
             if (bounds::size != 0) return call(b, id, bounds, 1, t);
         }
         if (owner == 0 || b.table.syntax(owner).kind != NodeKind.ClassDeclaration) {
-            b.table.fail(DiagnosticCode.InvalidClassLifecycle,
-                         if (t.name == "Object") "No constructor declared for Object" else "new requires a class type", n.span);
+            if (parameter != null || t.name == "Object")
+                b.table.fail(DiagnosticCode.InvalidClassLifecycle, "No constructor declared for " + t.spelling(), n.span);
+            else b.table.fail(DiagnosticCode.InvalidClassLifecycle, "Construction requires a class type", b.node(base).span);
             return empty();
         }
         return call(b, id, b.table.find(owner, b.table.get(owner).name), 1, t);

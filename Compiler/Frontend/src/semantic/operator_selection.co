@@ -2,6 +2,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind;
+using semantic.bodies: checkInstance;
 using semantic.body_checker: Body;
 using semantic.calls: memberType;
 using semantic.checked_program: ExpressionInfo, empty, value;
@@ -19,7 +20,7 @@ fn<bool> moreSpecific(Body b, Match a, Match other) {
         && (!b.accepts(a.left, other.left) || !b.accepts(a.right, other.right));
 }
 
-fn<usize> best(Body b, NodeId site, string op, final Match[] matches) {
+fn<usize> best(Body b, NodeId site, string op, final Match[] matches, usize field ?: 0) {
     usize selected = 0;
     usize inaccessible = 0;
     bool ordinary = false;
@@ -46,7 +47,7 @@ fn<usize> best(Body b, NodeId site, string op, final Match[] matches) {
         }
         selected = candidate.target;
     }
-    if (selected == 0 && inaccessible != 0) b.access(inaccessible, site);
+    if (selected == 0 && inaccessible != 0) b.access(inaccessible, site, field);
     return selected;
 }
 
@@ -69,7 +70,7 @@ pub fn<ResolvedType?> peerHint(Body b, ResolvedType receiver, string op, bool re
 }
 
 // Match both receiver positions against the original operand order.
-pub fn<usize> binaryTarget(Body b, NodeId site, string op, ResolvedType left, ResolvedType right) {
+pub fn<usize> binaryTarget(Body b, NodeId site, string op, ResolvedType left, ResolvedType right, usize field ?: 0) {
     if (!hasReceiver(left) && !hasReceiver(right)) return 0;
     Match[] matches = [];
     for (def i <- 0..2) {
@@ -91,18 +92,18 @@ pub fn<usize> binaryTarget(Body b, NodeId site, string op, ResolvedType left, Re
             else matches.append({candidate, rank, owner, parameter});
         }
     }
-    return best(b, site, op, matches);
+    return best(b, site, op, matches, field);
 }
 
 // Derived equality compares array leaves and struct fields after both
 // operands have been evaluated. Resolve each concrete comparison once.
-pub fn<bool> nestedEquality(Body b, NodeId site, ResolvedType type, usize depth ?: 0) {
+pub fn<bool> nestedEquality(Body b, NodeId site, ResolvedType type, usize depth ?: 0, usize field ?: 0) {
     ResolvedType leaf = type.payload();
     while (leaf.array()) leaf = leaf.element().payload();
     if (b.failed() || b.program.isRange(leaf) || (leaf.symbol == 0 && leaf.name != "Object")) return false;
     bool? cached := b.program.equalityEffects(leaf);
     if (cached != null) return cached;
-    usize target := binaryTarget(b, site, "==", leaf, leaf);
+    usize target := binaryTarget(b, site, "==", leaf, leaf, field);
     usize body = 0;
     bool effects = false;
     if (target != 0) {
@@ -110,8 +111,16 @@ pub fn<bool> nestedEquality(Body b, NodeId site, ResolvedType type, usize depth 
         effects = true;
     } else if (b.program.isStruct(leaf)) {
         if (depth > b.table.size()) return false;
-        for (def field <- b.program.structFields(b.body, leaf))
-            if (nestedEquality(b, site, field, depth + 1)) effects = true;
+        // Keep the expression as the specialization site, but report a
+        // private equality operator at the field that requires it.
+        usize entry = b.table.head(leaf.symbol);
+        while (entry != 0 && !b.failed()) {
+            def item := b.table.entry(entry);
+            entry = item.next;
+            if (b.table.get(item.target).kind != SymbolKind.Field) continue;
+            def component := memberType(b, b.program.signature(item.target).value, leaf, leaf.symbol);
+            if (nestedEquality(b, site, component, depth + 1, item.target)) effects = true;
+        }
     } else effects = classEqualityMayCall(b.program, leaf, "==");
     b.program.recordEquality(leaf, body, effects);
     return effects;
@@ -164,7 +173,11 @@ pub fn<usize> contextBody(Body b, NodeId site, string op, ResolvedType receiver,
     if (target == 0) return 0;
     ResolvedType[] args = [];
     if (b.program.signature(target).value.name.contains("<auto>")) args.append(peer);
-    return b.program.specialize(b.body, site, target, receiver, args);
+    usize body := b.program.specialize(b.body, site, target, receiver, args);
+    // The caller needs the projection's concrete type to resolve the binary operation.
+    if (body != target && b.program.signature(body).results[0].name == "auto")
+        checkInstance(b.program, body);
+    return body;
 }
 
 pub fn<ResolvedType> project(Body b, NodeId operand, string op, ResolvedType receiver, ResolvedType peer) {

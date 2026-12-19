@@ -873,7 +873,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     pub mt<bool> accessible(usize id) = table.accessible(context, id);
 
-    pub mt<bool> access(usize id, NodeId use) {
+    pub mt<bool> access(usize id, NodeId use, usize field ?: 0) {
         if (accessible(id)) return true;
         Symbol s := table.get(id);
         if (table.get(s.owner).kind == SymbolKind.File || table.get(s.owner).kind == SymbolKind.Namespace) {
@@ -881,7 +881,8 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         } else {
             def site := node(use);
             bool call := site.kind == NodeKind.MemberCallExpression || site.kind == NodeKind.SafeMemberCallExpression;
-            table.fail(DiagnosticCode.PrivateClassMember, #"'{s.name}' is private", if (call) site.span else unit.nameSpan(use), "", s.span);
+            TokenSpan where := if (field != 0) table.get(field).span else if (call) site.span else unit.nameSpan(use);
+            table.fail(DiagnosticCode.PrivateClassMember, #"'{s.name}' is private", where, "", s.span);
         }
         return false;
     }
@@ -900,6 +901,8 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     // The body of a primitive family is checked against its scalar type.
     // Call sites substitute the receiver's actual signedness and width.
     pub mt<ResolvedType> concrete(ResolvedType t) {
+        if (body == context && t.name.contains("<auto>") && declaration().kind == SymbolKind.Operator)
+            return t.widestCapture(program.signature(context).value);
         if (t.symbol == 0 || table.syntax(t.symbol).kind != NodeKind.IntrinsicDeclaration) return t;
         string family := table.familyName(t.symbol);
         string name := if (family == "Integer") "int" else family.toLowerCase();

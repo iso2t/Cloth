@@ -14,11 +14,11 @@ using semantic.index_operators: indexed;
 using semantic.inheritance: classMethods;
 using semantic.members: member;
 using std::strings;
-using semantic.operators: binary, cast, integer, unary;
+using semantic.operators: binary, cast, integer, localHint, numericPeer, unary;
 using semantic.statements: conditional;
 using semantic.states: stateHost, stateTarget, transition;
 using semantic.symbol_table: Symbol, SymbolKind;
-using semantic.types: ResolvedType, baseName, genericBound, genericName, lookup, plain, typeNamed, valueType;
+using semantic.types: ResolvedType, baseName, genericBound, genericName, lookup, plain, sameType, typeNamed, valueType;
 using util.unicode_identifier: sameName;
 
 pub fn<ExpressionInfo> expression(Body b, NodeId id, ResolvedType? hint ?: null, final ResolvedType[] expected ?: [],
@@ -239,6 +239,50 @@ fn<ResolvedType> refineShape(ResolvedType expected, ResolvedType actual) {
     return result;
 }
 
+// Gather evidence without evaluating calls or applying writes twice.
+// An integer literal takes its width from a typed sibling. In particular
+// a row of just integer literals cannot fix the shape of a later typed row.
+fn<ResolvedType?> elementHint(Body b, NodeId id) {
+    def part := b.unit.ungroup(id);
+    def n := b.node(part);
+    if (n.kind == NodeKind.NameExpression) return localHint(b, part);
+    if (n.kind == NodeKind.NullLiteral) return plain("null");
+    if (n.kind == NodeKind.FloatLiteral) return plain("float");
+    if (n.kind == NodeKind.BooleanLiteral) return plain("bool");
+    if (n.kind == NodeKind.StringLiteral) return plain("string");
+    if (n.kind == NodeKind.CharacterLiteral) return plain("char");
+    if (n.kind == NodeKind.UnaryExpression && (n.value == "+" || n.value == "-")) return elementHint(b, b.child(part, 0));
+    if (n.kind == NodeKind.CastExpression || (n.kind == NodeKind.BinaryExpression &&
+        (n.value == "+" || n.value == "-" || n.value == "*" || n.value == "/" || n.value == "%"
+         || n.value == "**" || n.value == "<<" || n.value == ">>"))) return numericPeer(b, part, false);
+    if (n.kind == NodeKind.ArrayLiteral) {
+        ResolvedType? inner := arrayElementHint(b, part);
+        if (inner != null) return inner.withOuterArray("[" + n.childCount::str + "]");
+    }
+    return null;
+}
+
+fn<ResolvedType?> arrayElementHint(Body b, NodeId id) {
+    ResolvedType? common = null;
+    for (def i <- 0..b.node(id).childCount) {
+        def child := b.child(id, i);
+        ResolvedType? next := elementHint(b, child);
+        if (b.failed()) return null;
+        if (next == null) continue;
+        if (common == null) common = next;
+        else if (!sameType(common, next)) {
+            def merged := refineShape(common, next);
+            if (!sameType(merged, refineShape(next, common))) {
+                b.table.fail(DiagnosticCode.InvalidArray, #"Incompatible element types {common.spelling()} and {next.spelling()}",
+                             b.node(child).span);
+                return null;
+            }
+            common = merged;
+        }
+    }
+    return common;
+}
+
 fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
     Node n := b.node(id);
     if (n.kind == NodeKind.ArrayLiteral) {
@@ -251,6 +295,10 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
                 return empty();
             }
             element = array.element();
+        } else {
+            element = arrayElementHint(b, id);
+            if (element != null && element.name == "null") b.checkInferred(element, n.span);
+            if (b.failed()) return empty();
         }
         if (element == null && n.childCount == 0) {
             b.table.fail(DiagnosticCode.InvalidArray, "Array literal needs an element type", n.span);

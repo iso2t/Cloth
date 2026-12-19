@@ -34,14 +34,15 @@ fn<Parameter> parameter(SymbolTable table, usize scope, NodeId id) {
     bool immutable := u.modifier(id, "final") || (n.kind == NodeKind.HeaderField && !u.modifier(id, "def"));
     bool optional := u.first(id, NodeKind.DefaultArgument) != null;
     bool variadic := u.modifier(id, "...");
-    if (t.reference() || t.payload().pointer()) {
+    if (type != null && t.borrowed()) {
+        def where := u.node(type).span;
         if (variadic) table.fail(DiagnosticCode.InvalidStorageReference, "A variadic array cannot store a borrowed address", n.span);
         else if (!clothFunction(table, scope)) table.fail(DiagnosticCode.InvalidStorageReference,
-            "Pointer and reference parameters require an ordinary Cloth function", n.span);
+            "Pointer and reference parameters require an ordinary Cloth function", where);
         else if (t.reference() && optional) table.fail(DiagnosticCode.InvalidStorageReference,
-            "A reference parameter requires an explicit argument", n.span);
+            "A reference parameter requires an explicit argument", where);
         else if (t.reference() && !immutable && valueType(t).pointer()) table.fail(DiagnosticCode.InvalidStorageReference,
-            "A writable pointer reference parameter requires a nullable pointer slot", n.span);
+            "A writable pointer reference parameter requires a nullable pointer slot", where);
     }
     return {n.value, t, id, immutable, optional, variadic, null};
 }

@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# A parameter error highlights just the declared type, excluding final and the default.
+# RUN: echo 'fn f(int x, final int& v ?: x) {}' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PARAM --input-file "%t.err"
+# PARAM: [C3146] Error: A reference parameter requires an explicit argument
+# PARAM: .co:1:19
+# PARAM: | ^^|^
+
+# An escaping address carries the explanation at the return expression.
+# RUN: echo 'fn<int*> run() { int n = 1; return &n; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=ESCAPE --input-file "%t.err"
+# ESCAPE: [C3147] Error: This address must come from the same caller pointer or reference parameter on every path
+# ESCAPE: .co:1:36
+# ESCAPE: This address must come from the same caller pointer or reference parameter on every path
+# ESCAPE: declared here
+
+# The arm loses its local storage before the function returns.
+# RUN: echo 'fn<int*> bad(bool b, int* p) = if (b) { int local = 0; &local; } else p;' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=ARM --input-file "%t.err"
+# ARM: [C3147] Error: The borrowed storage must outlive this branch
+# ARM: .co:1:56
+# ARM: | ^^^|^^
+
+# Point at the rejected pointer argument, including its read-only qualifier.
+# RUN: echo 'fn write(int* p) {} fn bad(const int* p) { write(p); }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=POINTER --input-file "%t.err"
+# POINTER: [C3024] Error: A pointer argument requires a parameter accepting const int*
+# POINTER: .co:1:50
+# POINTER: declared here
+
+# An ambiguous call identifies the first declaration in the overload group.
+# RUN: echo 'fn f(int<8> x) {}' > "%t.co"
+# RUN: echo 'fn f(int<16> x) {}' >> "%t.co"
+# RUN: echo 'fn run() = f(1);' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=OVERLOAD --input-file "%t.err"
+# OVERLOAD: [C3025] Error: Ambiguous call to 'f'
+# OVERLOAD: .co:3:12
+# OVERLOAD: 1 | fn f(int<8> x)
+# OVERLOAD: declared here
+# OVERLOAD: 3 | fn run() = f(1)
+
+# The qualified reference closes the cycle during name resolution.
+# RUN: echo 'const int A = B; const int B = Box.C; typedef<struct> Box { pub const int C = A; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CYCLE --input-file "%t.err"
+# CYCLE: [C3151] Error: Cyclic initializer for constant 'C'
+# CYCLE: .co:1:36
+# CYCLE: declared here
+
+# A constraint points to the runtime operand within a grouped expression.
+# RUN: echo 'fn f(float power) { float n { .constraint = 0.0..=(2.0 ** power) } = 1.0; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=BOUND --input-file "%t.err"
+# BOUND: [C3143] Error: A constraint endpoint must be a compile-time numeric constant
+# BOUND: .co:1:59
+# BOUND: | ^^|^^
+
+# A metadata query still evaluates its receiver.
+# RUN: echo 'fn<typeinfo> read() = int[3]::type; const usize N = read()::extent;' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=QUERY --input-file "%t.err"
+# QUERY: [C3150] Error: A constant initializer requires a compile-time value
+# QUERY: .co:1:53
+# QUERY: | ^^^|^^
+
+# Derived equality needs access to the field's operator.
+# RUN: echo 'typedef<struct> Hidden { operator ==(Hidden rhs) = true; }' > "%t.co"
+# RUN: echo 'typedef<struct> Wrapper { Hidden key; }' >> "%t.co"
+# RUN: echo 'fn<bool> f(Wrapper a) = a == a;' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=FIELD --input-file "%t.err"
+# FIELD: [C3089] Error: '==' is private
+# FIELD: .co:2:34
+# FIELD: declared here
+# FIELD: 2 | typedef<struct> Wrapper { Hidden key; }
+# FIELD: | ^|^
+
+# Check a generic receiver's captured width before a concrete use.
+# RUN: echo 'typedef<class> Gauge<T> { pub operator<int<auto>> +() -> int<auto> = false; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=WIDTH --input-file "%t.err"
+# WIDTH: [C3032] Error: Expected int<65536>, found bool
+# WIDTH: .co:1:70
+# WIDTH: declared here
+
+# A typed row sets the shape for a preceding row of integer literals.
+# RUN: echo 'fn f(int<64> n) { def rows = [[1], [2,n]]; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=ROW --input-file "%t.err"
+# ROW: [C3038] Error: Array literal length does not match int<64>[2]
+# ROW: .co:1:31
+# ROW: | ^|^
+
+# A floating literal has its own natural width in an inferred array.
+# RUN: echo 'fn f(float<64> wide) { def vals = [1.0,wide]; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=FLOAT --input-file "%t.err"
+# FLOAT: [C3038] Error: Incompatible element types float and float<64>
+# FLOAT: .co:1:40
+
+# The shift count is typed independently of the left operand.
+# RUN: echo 'fn<int> f(int x, int? n) = x << n;' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=SHIFT --input-file "%t.err"
+# SHIFT: [C3062] Error: Access to int? requires proof that its payload is present
+# SHIFT: .co:1:33

@@ -18,7 +18,7 @@ using semantic.states: checkPayload;
 using semantic.statements: block, checkReturn;
 using semantic.storage_borrows: checkAddressReturn;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
-using semantic.types: ResolvedType, lookup, plain, valueType;
+using semantic.types: ResolvedType, baseName, lookup, plain, typeSymbol, valueType;
 using std::strings;
 using token.token: TokenSpan;
 
@@ -205,7 +205,7 @@ fn checkCallable(Body b) {
                                  b.part(child, 0).span, "", s.span);
                 else {
                     b.program.inferResult(b.body, inferred);
-                    if (b.body == b.context) checkOperatorResult(b.table, b.context, inferred);
+                    if (b.body == b.context || !b.program.generic(s.owner)) checkOperatorResult(b.table, b.context, inferred);
                 }
             } else checkReturn(b, b.child(child, 0));
         }
@@ -366,8 +366,56 @@ pub fn checkBorrowContract(CheckedProgram program, usize id, TokenSpan use) {
     program.checkState[id - 1] = 2;
 }
 
+// Binding a type-qualified constant reads its value during name
+// resolution. Follow those dependencies before evaluating initializers
+// in source order so a cycle points at the use that closes it.
+fn bindConstantMembers(CheckedProgram program, usize context, NodeId id) {
+    def table := program.table;
+    def unit := table.unit(context);
+    def node := unit.node(id);
+    if (node.kind == NodeKind.MemberExpression) {
+        def base := unit.node(unit.ungroup(unit.child(id, 0)));
+        if (base.kind == NodeKind.NameExpression || base.kind == NodeKind.TypeExpression) {
+            usize owner := typeSymbol(table, context, baseName(base.value));
+            if (owner != 0) {
+                usize member := table.member(owner, node.value, SymbolKind.Constant);
+                if (member != 0 && table.accessible(context, member)) checkConstant(program, member, unit.nameSpan(id));
+            }
+        }
+    }
+    for (def i <- 0..node.childCount) {
+        if (table.failed) return;
+        bindConstantMembers(program, context, unit.child(id, i));
+    }
+}
+
+// A selected operand context can need its inferred result immediately.
+// Keep the checked facts on that instance and skip it when the queue catches up.
+pub fn checkInstance(CheckedProgram program, usize id) {
+    if (program.table.failed || program.checkState[id - 1] == 2) return;
+    if (program.checkState[id - 1] == 1) {
+        program.table.fail(DiagnosticCode.InvalidOperatorDeclaration,
+                           "A recursive operand context needs an explicit result type", program.table.get(program.symbolFor(id)).span);
+        return;
+    }
+    program.checkState[id - 1] = 1;
+    def instance = bodyFor(program, id);
+    checkCallable(instance);
+    instance::delete;
+    if (!program.table.failed) program.checkInstanceSignature(id);
+    program.checkState[id - 1] = 2;
+}
+
 pub fn checkBodies(CheckedProgram program) {
     SymbolTable table := program.table;
+    for (usize index <- 0..table.size()) {
+        usize symbol := index + 1;
+        def item := table.get(symbol);
+        if (item.kind != SymbolKind.Constant) continue;
+        def unit := table.unit(symbol);
+        bindConstantMembers(program, symbol, unit.child(item.declaration, unit.node(item.declaration).childCount - 1));
+        if (table.failed) return;
+    }
     // Operand-context operators may infer a result used by an earlier caller.
     usize id = 1;
     while (id <= table.size() && !table.failed) {
@@ -402,10 +450,7 @@ pub fn checkBodies(CheckedProgram program) {
     if (!table.failed) program.checkTemplates();
     // Checking a specialization may enqueue further concrete callees.
     while (id <= program.bodyCount() && !table.failed) {
-        def instance = bodyFor(program, id);
-        checkCallable(instance);
-        instance::delete;
-        if (!table.failed) program.checkInstanceSignature(id);
+        checkInstance(program, id);
         id++;
     }
 }

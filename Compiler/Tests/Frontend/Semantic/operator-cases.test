@@ -1,6 +1,31 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 # RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
 
+# Infer the result of the selected method independently at each width.
+EXPECT: OK
+typedef<class> Gauge {
+    mt<int<8>> pick(int<8> x) = x;
+    mt<T> pick<T>(T x) = x;
+    pub operator<int<auto>> +() = pick(1 -> int<auto>);
+}
+fn<int<8>> narrow(Gauge g, int<8> n) = g + n;
+fn<int<16>> wide(Gauge g, int<16> n) = n + g;
+fn<int<8>> again(Gauge g, int<8> n) = n + g;
+
+EXPECT: OK
+typedef<enum> Scale { pub One, pub Two; pub operator<float<auto>> +() = 2.0 -> float<auto>; }
+fn<float<16>> half(Scale s, float<16> n) = s + n;
+fn<float<64>> wide(Scale s, float<64> n) = n + s;
+
+# The selector captures the peer width. The result still comes from the expression.
+EXPECT: C3008
+typedef<struct> Scale { pub operator<int<auto>> +() = 2 -> int<32>; }
+fn<int<32>> add(Scale s, int<9> n) = s + n;
+
+EXPECT: C3093
+typedef<struct> Scale { pub operator<int<auto>> +() = self + (1 -> int<auto>); }
+fn<int> add(Scale s) = s + 1;
+
 # Checks Width Template Names And Only Types Selected Bodies
 EXPECT: C3020
 typedef<class> Gauge { pub operator<int<auto>> +() -> int<auto> { int n = "x"; return missing; } }

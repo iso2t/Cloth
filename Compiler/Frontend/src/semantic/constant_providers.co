@@ -27,7 +27,11 @@ pub fn<usize> enumCase(CheckedProgram program, usize owner, string ordinal) {
 pub fn<ResolvedType?> representedType(CheckedProgram program, usize body, NodeId id, bool required) {
     def unit := program.table.unit(program.symbolFor(body));
     def n := unit.node(id);
-    if (program.callTarget(body, id) != null) return null;
+    if (program.callTarget(body, id) != null) {
+        // A runtime call is the non-constant operand of a metadata query.
+        if (required) evaluateConstant(program, body, id, true);
+        return null;
+    }
     if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.CastExpression)
         return representedType(program, body, unit.child(id, 0), required);
     if (n.kind != NodeKind.ProviderExpression) return null;

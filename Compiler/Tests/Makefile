@@ -19,9 +19,10 @@ test-bootstrap: test
 test-seed:
 	"$(PYTHON)" $(test_root)/Support/test_bootstrap_seed.py
 
-# Include outstanding semantic differences when measuring compatibility.
+# A reference compiler is optional. Both processes see the same source path.
 test-parity: $(program)
-	"$(PYTHON)" $(test_root)/Support/semantic_cases.py "$(program)" "$(stdlib_source)" --include-pending
+	"$(PYTHON)" $(test_root)/Support/semantic_cases.py "$(program)" "$(stdlib_source)" \
+		--include-pending $(if $(PARITY_REFERENCE),--reference "$(PARITY_REFERENCE)")
 
 test-shuttle: export CLOTHC := $(abspath $(program))
 test-shuttle: export CARGO_TARGET_DIR := $(abspath $(shuttle_dir))

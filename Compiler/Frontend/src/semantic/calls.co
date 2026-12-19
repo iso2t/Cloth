@@ -312,7 +312,7 @@ fn<Match> match(Body b, NodeId site, usize offset, usize id, usize inferredClass
     if (result.score >= 0 || !tail || b.failed()) return result;
     Placement? packed := place(b, site, offset, id, info, true, onlyChoice);
     if (packed == null || packed.collection == null) {
-        if (onlyChoice && direct != null && result.score == -2)
+        if (onlyChoice && direct != null && (result.score == -2 || result.score == -5))
             return matchPlacement(b, site, id, scope, info, args, explicit, receiver, hint, destinations, true, direct, false);
         return result;
     }
@@ -354,11 +354,11 @@ fn<Match> matchPlacement(Body b, NodeId site, usize id, usize scope, Declaration
         def actual := args[i].type;
         if (!actual.payload().pointer()) continue;
         def formal := info.parameters[mapping[i]].type;
-        if (valueType(formal).payload().pointer()) continue;
-        if (onlyChoice)
-            b.table.fail(DiagnosticCode.NoMatchingCall, "A pointer argument requires a parameter accepting " + actual.spelling(),
-                         b.node(args[i].node).span, "", b.table.get(id).span);
-        return {-2, [], [], null};
+        if (formal.reference()) {
+            def stored := b.program.expression(b.body, b.unit.ungroup(args[i].node), true).first();
+            if (sameType(valueType(formal), actual) || sameType(valueType(formal), stored)) continue;
+        } else if (formal.payload().pointer() && b.accepts(formal, actual)) continue;
+        return {-5, [], [i], null};
     }
     if (info.generics::size != 0) {
         // Match typed arguments first. Contextual literals have already
@@ -1073,10 +1073,14 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     bool tied = false;
     bool different = false;
     NodeId? transfer = null;
+    usize? pointer = null;
     bool arity = false;
     for (def target <- choices) {
         Match candidate := match(b, id, offset, target, inferredClass, args, explicit, receiver, hint, destinations, choices::size == 1, indirect);
         if (b.failed()) return empty();
+        // If every placement rejects a pointer, the last surviving
+        // candidate identifies the argument that exhausted the group.
+        if (candidate.score == -5 && (pointer == null || candidate.mapping[0] > pointer)) pointer = candidate.mapping[0];
         if (candidate.score == -4) transfer = args[candidate.mapping[0]].node;
         if (candidate.score == -2) arity = true;
         if (candidate.score < 0) continue;
@@ -1104,6 +1108,12 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
                      b.node(transfer).span);
         return empty();
     }
+    if (best == 0 && !arity && pointer != null) {
+        def arg := args[pointer];
+        b.table.fail(DiagnosticCode.NoMatchingCall, "A pointer argument requires a parameter accepting " + arg.type.spelling(),
+                     b.node(arg.node).span, "", method.span);
+        return empty();
+    }
     if (best == 0 && canonical) {
         for (def i <- 0..args::size) {
             def actual := args[i].type;
@@ -1123,7 +1133,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         b.table.fail(code, #"No overload of '{method.name}' accepts these arguments", n.span, "", method.span);
         return empty();
     }
-    if (tied) b.table.fail(DiagnosticCode.AmbiguousCall, #"Ambiguous call to '{method.name}'", n.span);
+    if (tied) b.table.fail(DiagnosticCode.AmbiguousCall, #"Ambiguous call to '{method.name}'", n.span, "", method.span);
     usize defaults = 0;
     if (constructing && b.table.syntax(best).kind == NodeKind.ConstructorBound) {
         if (receiver.symbol == 0) return value(receiver);

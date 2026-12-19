@@ -92,7 +92,7 @@ pub fn checkIntegerOperation(Body b, string op, ResolvedType left, ResolvedType 
         if (width != 0 && (count.startsWith("-") || tooLarge(count, width::str, false))) {
             if (b.numericArgument != null) b.rejectNumericArgument(true);
             else b.table.fail(DiagnosticCode.ShiftCountOutOfRange,
-                              #"Shift count must be between 0 and {width - 1} for {left.name}", b.node(rhs).span);
+                              #"Shift count must be between 0 and {width - 1} for {left.name}", operandSpan(b.unit, rhs));
         }
     } else if (op == "**") {
         if (count.startsWith("-")) {
@@ -139,6 +139,11 @@ pub fn<bool> numeric(Body b, ResolvedType t) {
     return numericWidthBound(bound) || (bound != "" && b.program.isNumber(typeNamed(b.table, b.context, bound)));
 }
 
+fn missingPayload(Body b, NodeId id, ResolvedType type) {
+    b.table.fail(DiagnosticCode.NullablePayloadAccess, #"Access to {type.name} requires proof that its payload is present",
+                 operandSpan(b.unit, id));
+}
+
 pub fn<ExpressionInfo> unary(Body b, NodeId id, ResolvedType? hint) {
     Node n := b.node(id);
     NodeId child := b.child(id, 0);
@@ -155,14 +160,16 @@ pub fn<ExpressionInfo> unary(Body b, NodeId id, ResolvedType? hint) {
     if (n.value == "&") return value(addressType(b, child, t));
     if (n.value == "*") {
         if (t.pointer()) return value(t.pointed());
-        if (t.nullable() && t.payload().pointer())
-            b.table.fail(DiagnosticCode.NullablePayloadAccess, #"Access to {t.name} requires proof that its payload is present",
-                         b.node(child).span);
+        if (t.nullable() && t.payload().pointer()) missingPayload(b, child, t);
         else b.table.fail(DiagnosticCode.InvalidStorageReference, "Dereference requires a pointer operand", n.span);
         return empty();
     }
+    if (t.nullable()) {
+        missingPayload(b, child, t);
+        return empty();
+    }
     if (n.value == "!" && t.name == "bool") return value(t);
-    if (n.value == "~" && t.floating()) {
+    if (n.value == "~" && !integerOperand(b, t)) {
         b.table.fail(DiagnosticCode.UnaryOperand, "Operator '~' requires an integer operand", n.span);
         return empty();
     }
@@ -171,8 +178,16 @@ pub fn<ExpressionInfo> unary(Body b, NodeId id, ResolvedType? hint) {
     return empty();
 }
 
+// Literal hints are needed before the cast operand is evaluated. Use the
+// selected width here too, so the literal never reaches lowering as <auto>.
+fn<ResolvedType> castHint(Body b, NodeId id) {
+    def type := plain(b.part(id, 1).value);
+    if (type.name.contains("<auto>")) return b.program.specializeType(b.body, type);
+    return type;
+}
+
 pub fn<ExpressionInfo> cast(Body b, NodeId id) {
-    ResolvedType destination := plain(b.part(id, 1).value);
+    ResolvedType destination := castHint(b, id);
     if (destination.name == "void") return empty(expression(b, b.child(id, 0)).fallsThrough);
     ResolvedType? hint = null;
     // Only a literal takes its precision from the cast. Computed values
@@ -286,7 +301,7 @@ pub fn<ResolvedType?> numericPeer(Body b, NodeId id, bool integerOnly) {
         return result;
     }
     ResolvedType? type = null;
-    if (n.kind == NodeKind.CastExpression) type = plain(b.part(id, 1).value);
+    if (n.kind == NodeKind.CastExpression) type = castHint(b, id);
     if (n.kind == NodeKind.NameExpression) {
         type = localHint(b, id);
         if (type == null) {
@@ -685,11 +700,9 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         }
     }
     if (op == "&&" || op == "||") {
-        if (left.nullable() || right.nullable()) {
-            def type := if (left.nullable()) left else right;
-            b.table.fail(DiagnosticCode.NullablePayloadAccess, #"Access to {type.name} requires proof that its payload is present",
-                         b.node(if (left.nullable()) first else second).span);
-        } else if (left.name != "bool" || right.name != "bool")
+        if (left.nullable()) missingPayload(b, first, left);
+        else if (right.nullable()) missingPayload(b, second, right);
+        else if (left.name != "bool" || right.name != "bool")
             b.table.fail(DiagnosticCode.BinaryOperands, #"Operator '{op}' requires bool operands", where);
         return value(plain("bool"));
     }
@@ -738,13 +751,15 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         return value(plain("bool"));
     }
     if (op == "+" && left.name == "string" && right.name == "string") return value(left);
+    // A shift has two independently typed operands. Other arithmetic
+    // needs a common type and reports a missing payload at the operator.
+    bool shift := op == "<<" || op == ">>";
     if (left.nullable() || right.nullable()) {
-        b.table.fail(DiagnosticCode.NullablePayloadAccess, "This operation requires a present value", where);
+        if (!shift) b.table.fail(DiagnosticCode.NullablePayloadAccess, "This operation requires a present value", where);
+        else if (left.nullable()) missingPayload(b, first, left);
+        else missingPayload(b, second, right);
         return empty();
     }
-    // Arithmetic on two independent type parameters has no common
-    // width. A shift is different because its count has its own type.
-    bool shift := op == "<<" || op == ">>";
     bool bits := shift || op == "&" || op == "|" || op == "^";
     bool valid := if (bits) integerOperand(b, left) && integerOperand(b, right) else numeric(b, left) && numeric(b, right);
     if (!valid || (!shift && !sameType(left, right) && ((!left.numeric() && genericName(b.table, b.context, left.name))

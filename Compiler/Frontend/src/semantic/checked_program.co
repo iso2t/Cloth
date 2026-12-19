@@ -169,8 +169,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub def<CallTarget[]> calls = [];
     pub def<FormatCall[]> formats = [];
     pub def<CBinding[]> cBindings = [];
-    // Constants and functions returning borrows are checked on demand.
-    // An in-progress declaration cannot supply its own contract.
+    // Constants, borrow contracts and inferred operator results are checked on demand.
     pub def<usize[]> checkState = [];
     def<usize[]> dimensionState = [];
     pub def<usize> entryPoint = 0;
@@ -435,8 +434,11 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         // A numeric method's self type includes the width and signedness.
         // Check its body with the same type used to select the overload.
         bool numeric := member && owner.numeric() && table.syntax(parent).kind == NodeKind.IntrinsicDeclaration;
-        if (member && !numeric && table.syntax(parent).kind != NodeKind.StructDeclaration && table.syntax(parent).kind != NodeKind.ClassDeclaration
-            && table.syntax(parent).kind != NodeKind.InterfaceDeclaration) return target;
+        // A captured width is an implicit type argument even for an enum.
+        bool capture := types::size == 1 && table.get(target).kind == SymbolKind.Operator;
+        if (member && !numeric && !capture && table.syntax(parent).kind != NodeKind.StructDeclaration
+            && table.syntax(parent).kind != NodeKind.ClassDeclaration && table.syntax(parent).kind != NodeKind.InterfaceDeclaration)
+            return target;
         bool genericOwner := member && (attached || generic(parent));
         if (!numeric && !genericOwner && types::size == 0) return target;
         usize origin := symbolFor(caller);
@@ -447,7 +449,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             if (concrete.symbol != parent) concrete = nominalView(concrete, parent);
             if (concrete.symbol == 0) return target;
         }
-        if (caller == origin && (declarations[origin - 1].generics::size != 0 ||
+        // A width on a non-generic receiver is already concrete inside a template.
+        if (caller == origin && (!capture || genericOwner) && (declarations[origin - 1].generics::size != 0 ||
             (scope != 0 && declarations[scope - 1].generics::size != 0))) {
             // Explicit generic types are instantiated before the call
             // that uses them, each at its own source range.
@@ -486,7 +489,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             info.parameters[i].type = specializeType(body, info.parameters[i].type);
         for (def i <- 0..info.results::size)
             info.results[i] = specializeType(body, info.results[i]);
-        declarations.append(info);
+        add(info);
         return body;
     }
 

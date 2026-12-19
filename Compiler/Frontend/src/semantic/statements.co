@@ -16,7 +16,7 @@ using semantic.constant_floats: finite;
 using semantic.constant_values: ConstantScalar, ConstantValue, compare, rangeMatch, scalarValue, textValue;
 using semantic.operator_selection: binaryTarget, hasReceiver, peerHint, project, selectedBinary;
 using semantic.operators: binary, checkIntegerOperation, integerOperand, rangeSource;
-using semantic.storage_borrows: finishArm, requireReference, bindAddress, checkAddressWrite, checkAddressReturn;
+using semantic.storage_borrows: finishArm, origin, requireReference, bindAddress, checkAddressWrite, checkAddressReturn;
 using semantic.states: StateFacts, commonStates;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, genericBound, genericName, plain, sameType, typeNamed, valueType;
@@ -103,6 +103,26 @@ fn bindDeferred(Body b, NodeId id, usize count, NodeId blockId, ResolvedType[] d
     }
 }
 
+// Once an endpoint fails to fold, find the first operand that needs a
+// runtime value. A query on a named local can describe its declared type.
+fn<NodeId> runtimeOperand(Body b, NodeId id) {
+    def part := b.unit.ungroup(id);
+    def n := b.node(part);
+    if (n.kind == NodeKind.ProviderExpression) {
+        def receiver := b.child(part, 0);
+        if (b.node(receiver).kind != NodeKind.NameExpression && !b.program.expression(b.body, receiver).receiver
+            && evaluateConstant(b.program, b.body, receiver, false) == null)
+            return runtimeOperand(b, receiver);
+    } else if (n.kind == NodeKind.UnaryExpression || n.kind == NodeKind.CastExpression || n.kind == NodeKind.BinaryExpression) {
+        usize count := if (n.kind == NodeKind.BinaryExpression) 2 else 1;
+        for (def i <- 0..count) {
+            def child := b.child(part, i);
+            if (evaluateConstant(b.program, b.body, child, false) == null) return runtimeOperand(b, child);
+        }
+    }
+    return part;
+}
+
 // The concrete instance owns the
 // bounds, so T::min and T::max may differ between uses of one template.
 fn checkConstraint(Body b, NodeId target, NodeId option, ResolvedType type) {
@@ -138,7 +158,8 @@ fn checkConstraint(Body b, NodeId target, NodeId option, ResolvedType type) {
                 }
             }
         }
-        b.table.fail(DiagnosticCode.InvalidBindingConstraint, "A constraint endpoint must be a compile-time numeric constant", b.node(bad).span);
+        b.table.fail(DiagnosticCode.InvalidBindingConstraint, "A constraint endpoint must be a compile-time numeric constant",
+                     operandSpan(b.unit, runtimeOperand(b, bad)));
         return;
     }
     if (!compare(if (bounds.inclusive) "<=" else "<", bounds.lower, bounds.upper, type)) {
@@ -199,6 +220,7 @@ fn bind(Body b, NodeId id) {
     Node n := b.node(id);
     usize count = 0;
     NodeId? voidType = null;
+    NodeId? borrowed = null;
     ResolvedType[] declared = [];
     for (def i <- 0..n.childCount - 1) {
         NodeId child := b.child(id, i);
@@ -219,10 +241,15 @@ fn bind(Body b, NodeId id) {
         if (annotation != null) {
             ResolvedType t := b.resolve(annotation);
             if (t.name == "void" && voidType == null) voidType = annotation;
+            if (t.borrowed() && borrowed == null) borrowed = annotation;
             declared.append(valueType(t));
         }
     }
     if (b.failed()) return;
+    if (count > 1 && borrowed != null) {
+        b.table.fail(DiagnosticCode.InvalidStorageReference, "Bind one storage address at a time", b.node(borrowed).span);
+        return;
+    }
     NodeId initializer := b.child(id, n.childCount - 1);
     Node source := b.node(initializer);
     if (voidType != null && (source.kind != NodeKind.DeferredBlock || declared::size != 1)) {
@@ -301,15 +328,11 @@ fn bind(Body b, NodeId id) {
         } else b.checkInferred(t,
             if (source.kind == NodeKind.ResultList) b.part(initializer, index).span else source.span);
         NodeId? annotation := b.unit.first(target, NodeKind.TypeReference);
-        if (annotation != null && b.node(annotation).value.endsWith("&")) {
-            if (count != 1) {
-                b.table.fail(DiagnosticCode.InvalidStorageReference, "Bind each reference separately", n.span);
-                return;
-            }
+        bool reference := annotation != null && b.node(annotation).value.endsWith("&");
+        if (reference) {
             requireReference(b, initializer, t, n.value == ":=");
             if (b.failed()) return;
         }
-        bool reference := annotation != null && b.node(annotation).value.endsWith("&");
         if (!reference && count == 1) heapBinding(b, id, target, b.unit.ungroup(initializer), t);
         if (reference || t.payload().pointer()) bindAddress(b, target, initializer, reference);
         string alias := if (reference) b.path(initializer) else "";
@@ -379,7 +402,10 @@ fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null) {
             def item := b.table.get(symbol);
             if (item.kind == SymbolKind.EnumCase || (item.kind == SymbolKind.Field
                 && b.table.syntax(item.owner).kind == NodeKind.EnumDeclaration)) {
-                b.table.fail(DiagnosticCode.InvalidFieldTarget, "Enum cases and payload fields are read-only", n.span, "", item.span);
+                string message := "Enum cases and payload fields are read-only";
+                if (b.node(root).kind == NodeKind.MemberExpression)
+                    b.table.fail(DiagnosticCode.InvalidFieldTarget, message, b.unit.nameSpan(root));
+                else b.table.fail(DiagnosticCode.InvalidFieldTarget, message, n.span, "", item.span);
                 break;
             }
         }
@@ -388,7 +414,7 @@ fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null) {
         root = b.child(root, 0);
     }
     if (target.target != 0 && b.table.get(target.target).kind == SymbolKind.Constant)
-        b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot assign to a constant", n.span, "", b.table.get(target.target).span);
+        b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot assign to a constant", b.unit.nameSpan(id), "", b.table.get(target.target).span);
     if (target.target != 0 && b.table.get(target.target).kind == SymbolKind.Field) {
         if (n.kind == NodeKind.MemberExpression) {
             usize base := b.program.expression(b.body, b.child(id, 0)).target;
@@ -423,9 +449,11 @@ fn assign(Body b, NodeId id) {
                 return;
             }
         }
-        if (!type.numeric() && !genericName(b.table, b.context, type.name))
-            b.table.fail(DiagnosticCode.UnaryOperand, "Update needs a numeric binding or a matching operator",
-                         b.unit.token(b.part(id, 0).pastToken).span);
+        if (!type.numeric() && !genericName(b.table, b.context, type.name)) {
+            string message := if (b.part(id, 0).kind == NodeKind.NameExpression) "Update needs a numeric binding or a matching operator"
+                              else "Update needs a numeric target";
+            b.table.fail(DiagnosticCode.UnaryOperand, message, b.unit.token(b.part(id, 0).pastToken).span);
+        }
         numericUpdate(b, id, stored);
         return;
     }
@@ -648,6 +676,15 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         // as expression() does for a direct call that never returns.
         if (required && !current.fallsThrough && (b.node(arm).kind == NodeKind.Block || b.node(arm).kind == NodeKind.ReturnStatement))
             b.program.record(b.body, arm, current);
+        // Check the borrow before leaving the arm, while local storage
+        // still has its original lifetime and the tail has its own span.
+        if (required && current.fallsThrough && current.results::size == 1 && current.results[0].payload().pointer()
+            && b.node(arm).kind == NodeKind.Block && !b.failed()) {
+            def tail := branchTail(b, arm);
+            if (origin(b, tail, false).depth > saved.size)
+                b.table.fail(DiagnosticCode.PointerLifetime, "The borrowed storage must outlive this branch",
+                             b.part(arm, b.node(arm).childCount - 1).span);
+        }
         // Check the writable slot while arm-local bindings still exist.
         if (required && current.fallsThrough && expected::size == 1 && expected[0].reference() && !b.failed()) {
             def tail := b.unit.ungroup(branchTail(b, arm));

@@ -39,10 +39,10 @@ Checking semantic compatibility
 -------------------------------
 
 Run ``make test-parity`` to check every semantic example against the
-expectations preserved from the previous compiler. It needs only the
-current compiler. The first count shows how often the compiler accepted
-or rejected a program as expected. The second count includes the output
-checks below. A failure in either check makes the command fail.
+expectations preserved from the previous compiler. By default it needs
+only the current compiler. The first count shows how often the compiler
+accepted or rejected a program as expected. The second count includes
+the output checks below. A failure in either check makes the command fail.
 
 Each ``*-cases.test`` file under `Frontend/Semantic
 <../../Compiler/Tests/Frontend/Semantic/>`_ groups independent programs.
@@ -53,11 +53,25 @@ source filename, a line number and a column number. The optional ``bare``
 suffix selects an empty library directory.
 
 Each lit fixture can check many examples. These counts describe the
-examples in this suite. Exact coordinates, highlighted spans and message
-wording need separate output checks. See the
-`generic expansion test
-<../../Compiler/Tests/Frontend/Semantic/generic-expansion.co>`_ for an
-example that checks the position and labels of a diagnostic.
+examples in this suite. A matching code and a source location still
+allow differences in wording, coordinates, highlights and related labels.
+The `diagnostic output tests
+<../../Compiler/Tests/Frontend/Semantic/diagnostic-output.test>`_ use
+FileCheck to verify these details for selected examples.
+
+To compare the complete output of two builds, set ``PARITY_REFERENCE``
+to the path of a saved compiler executable.
+
+.. code-block:: console
+
+   make test-parity PARITY_REFERENCE=/path/to/previous/cloth
+
+Both compilers read the same temporary file and use the same standard
+library setting for each example. The third count reports how often the
+exit status, standard output and standard error match byte for byte.
+A difference fails the command and prints the fixture name, case line
+and either the exit statuses or a diff of the first differing stream.
+The fixture expectations still apply when the two compilers agree.
 
 Ordinary lit runs check the ``EXPECT`` examples. ``PENDING`` marks a
 known difference that runs only with ``make test-parity``. For example,

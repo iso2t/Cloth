@@ -11,6 +11,8 @@ using token.token: TokenSpan;
 using token.numeric_literals: integerLiteralValue, integerWords;
 using util.unicode_identifier: sameName;
 
+const int MAX_INTEGER_BITS = 65536;
+
 // Nominal types retain the declaring symbol even when a caller uses a
 // different import path. Builtins have no declaration.
 pub typedef<struct> ResolvedType {
@@ -19,6 +21,13 @@ pub typedef<struct> ResolvedType {
     // Keep compact names for lookup. Display names separate
     // type arguments with a comma and space.
     pub mt<string> spelling() = name.replace(",", ", ");
+
+    // An open class must validate a captured-width operator before any
+    // concrete receiver exists. Use the widest width in its selector family.
+    pub mt<ResolvedType> widestCapture(ResolvedType selector) {
+        string width := if (selector.integer()) MAX_INTEGER_BITS::str else "64";
+        return {name.replace("<auto>", "<" + width + ">"), symbol};
+    }
 
     pub mt<usize> argumentDepth() {
         usize depth = 0;
@@ -338,7 +347,7 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
             string width := name.substring(open + 1, close);
             if (width != "auto") {
                 int? bits := std::parse<int>(integerLiteralValue(width) ?: "");
-                if (bits == null || bits < 1 || bits > 65536 || (base == "float" && bits != 16 && bits != 32 && bits != 64))
+                if (bits == null || bits < 1 || bits > MAX_INTEGER_BITS || (base == "float" && bits != 16 && bits != 32 && bits != 64))
                     table.fail(DiagnosticCode.UnsupportedWidth, "Unsupported numeric width", n.span);
             }
         }

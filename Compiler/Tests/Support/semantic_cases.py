@@ -3,6 +3,7 @@
 """Check independent source snippets against their expected status and diagnostic."""
 
 import argparse
+import difflib
 from pathlib import Path
 import re
 import subprocess
@@ -35,11 +36,15 @@ def cases(fixture):
         yield start, *match.groups(), "\n".join(lines[start:index])
 
 
-def check(compiler, stdlib, path, source, expected):
-    path.write_bytes(source.encode())
+def run(compiler, stdlib, path):
     try:
-        result = subprocess.run([compiler, "--stdlib", stdlib, "--src", path], capture_output=True, timeout=10)
+        return subprocess.run([compiler, "--stdlib", stdlib, "--src", path], capture_output=True, timeout=10)
     except subprocess.TimeoutExpired:
+        return None
+
+
+def check(result, path, expected):
+    if result is None:
         return False, "compiler timed out"
     status_matches = result.returncode == (0 if expected == "OK" else 1)
     if status_matches and not result.stdout:
@@ -54,16 +59,39 @@ def check(compiler, stdlib, path, source, expected):
     return status_matches, output[0] if output else f"exit {result.returncode}"
 
 
+def difference(reference, result):
+    if reference is None:
+        return "reference compiler timed out"
+    if result is None:
+        return "compiler timed out"
+    if reference.returncode != result.returncode:
+        return f"reference exited {reference.returncode}, compiler exited {result.returncode}"
+    for stream in ("stdout", "stderr"):
+        before, after = getattr(reference, stream), getattr(result, stream)
+        if before != after:
+            # Decode only for the failure report. Whitespace and line endings
+            # are part of the comparison, including the last newline.
+            diff = difflib.unified_diff(
+                before.decode(errors="backslashreplace").splitlines(keepends=True),
+                after.decode(errors="backslashreplace").splitlines(keepends=True),
+                fromfile=f"reference {stream}", tofile=f"compiler {stream}", n=1,
+            )
+            return "".join(diff)
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
     parser.add_argument("stdlib", type=Path)
     parser.add_argument("fixtures", nargs="*", type=Path)
     parser.add_argument("--include-pending", action="store_true")
+    parser.add_argument("--reference", type=Path, help="compare exit status and both output streams with this compiler")
     args = parser.parse_args()
-    checked = failed = pending = correct_status = 0
+    checked = failed = pending = correct_status = matched = identical = 0
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
+        path = root / "entry.co"
         for fixture in args.fixtures or fixtures():
             for line, mode, expected, bare, source in cases(fixture):
                 if mode == "PENDING":
@@ -72,13 +100,26 @@ def main():
                         continue
                 checked += 1
                 library = root if bare else args.stdlib
-                status_matches, error = check(args.compiler, library, root / "entry.co", source, expected)
+                path.write_bytes(source.encode())
+                result = run(args.compiler, library, path)
+                status_matches, error = check(result, path, expected)
                 correct_status += status_matches
+                matched += error is None
                 if error:
                     print(f"{fixture.name}:{line}: expected {expected}, got {error}")
+                diff = None
+                if args.reference:
+                    # Use the same input path since the renderer prints it.
+                    diff = difference(run(args.reference, library, path), result)
+                    identical += diff is None
+                    if diff:
+                        print(f"{fixture.name}:{line}: reference mismatch\n{diff}")
+                if error or diff:
                     failed += 1
     print(f"{correct_status}/{checked} matched the expected exit status")
-    print(f"{checked - failed}/{checked} also matched silent success or the expected diagnostic code with a source location")
+    print(f"{matched}/{checked} also matched silent success or the expected diagnostic code with a source location")
+    if args.reference:
+        print(f"{identical}/{checked} matched the reference exit status and both output streams byte for byte")
     summary = f"{checked} checked, {failed} failed, {pending} pending"
     if pending:
         summary += " included" if args.include_pending else " skipped"
