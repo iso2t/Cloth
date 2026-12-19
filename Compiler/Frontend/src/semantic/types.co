@@ -208,17 +208,26 @@ pub fn<string> genericBound(SymbolTable table, usize scope, string name) {
         def bound := u.childNode(parameter, i);
         if (bound.kind == NodeKind.TypeBound && bound.value != "operator ==") return bound.value;
     }
-    return "";
+    // A constructor contract always supplies a non-null class handle.
+    return if (table.constructorsFor(owner, parameter)::size != 0) "Object" else "";
 }
 
 pub fn<bool> numericWidthBound(string bound) =
     bound == "int<_>" || bound == "unsigned int<_>" || bound == "float<_>";
 
-pub fn<usize[]> lookup(SymbolTable table, usize scope, string name) {
+pub fn<usize[]> lookup(SymbolTable table, usize scope, string name, bool skipInstance ?: false) {
     usize owner = scope;
     while (owner != 0) {
         usize[] group := table.find(owner, name);
-        if (group::size > 0) return group;
+        if (group::size != 0) {
+            if (!skipInstance || table.get(owner).kind != SymbolKind.Type) return group;
+            usize[] visible = [];
+            for (def id <- group) {
+                def kind := table.get(id).kind;
+                if (kind != SymbolKind.Method && kind != SymbolKind.Field) visible.append(id);
+            }
+            if (visible::size != 0) return visible;
+        }
         owner = table.get(owner).owner;
     }
     return [];
@@ -318,6 +327,8 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
     if (base == "_") return plain("_");
     if (name.removePrefix("const ").startsWith("unsigned ") && base != "int")
         table.fail(DiagnosticCode.InvalidUnsigned, "Only int can be unsigned", n.span);
+    if (base == "void" && name.contains("?"))
+        table.fail(DiagnosticCode.InvalidNullableType, "void has no value and cannot be nullable", n.span);
     if (primitive(base)) {
         usize? open := name.indexOf("<");
         usize? close := name.indexOf(">");
@@ -419,8 +430,6 @@ pub fn<bool> compatible(ResolvedType expected, ResolvedType actual) {
         return sameType(a, b) || (a.payload().array() && b.payload().array() && compatible(a, b));
     }
     if (expected.name.endsWith("&") && expected.name.removeSuffix("&") == actual.name) return true;
-    if (expected.name == "Number" && actual.numeric()) return true;
-    if (expected.name == "Object" && actual.symbol != 0) return true;
     return false;
 }
 

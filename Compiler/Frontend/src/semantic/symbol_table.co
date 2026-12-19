@@ -131,7 +131,8 @@ pub final typedef<class> SymbolTable {
                if (thirdExternal && third != null) third.source.contents else []);
     }
 
-    pub mt failRelated(DiagnosticCode code, string message, TokenSpan where, string label, final TokenSpan[] sites) {
+    pub mt failRelated(DiagnosticCode code, string message, TokenSpan where, string label, final TokenSpan[] sites,
+                       string primary ?: "", bool distinctLabels ?: false) {
         if (failed) return;
         failed = true;
         // The Diagnostics library ABI accepts a read-only byte buffer.
@@ -147,7 +148,8 @@ pub final typedef<class> SymbolTable {
             }
         }
         report(code.code, message, where.source.path, where.source.contents, where.start.offset, where.end.offset,
-               label = label, primary = message, relatedSpans = offsets);
+               label = label, primary = (if (primary == "") message else primary),
+               relatedSpans = offsets, distinctLabels = distinctLabels);
     }
 
     pub mt<usize[]> find(usize scope, string name, bool visibleOnly ?: false) {

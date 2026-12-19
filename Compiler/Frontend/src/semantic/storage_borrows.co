@@ -18,7 +18,7 @@ pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
             def binding := b.locals[index - 1];
             if (binding.deferred != null) return false, false;
             if (record) {
-                b.program.noteAddress(b.body, id, b.inDefault);
+                b.program.noteAddress(b.body, id, b.inDefault());
                 if (write && !binding.immutable) for (def local <- b.constrained)
                     if (binding.declaration.index == local) b.program.constraintBorrows = true;
             }
@@ -67,7 +67,7 @@ pub fn<ResolvedType> addressType(Body b, NodeId id, ResolvedType type) {
     def t := stored.payload();
     if (!valid || (!t.pointer() && !t.numeric() && t.name != "char" && t.name != "bool" && !b.program.isObject(t)))
         b.table.fail(DiagnosticCode.InvalidStorageReference, "Taking an address requires a stored scalar, class handle, or pointer", b.node(id).span);
-    return stored.address(writable && !b.inDefault);
+    return stored.address(writable && !b.inDefault());
 }
 
 pub fn requireReference(Body b, NodeId id, ResolvedType expected, bool immutable) {
@@ -118,8 +118,12 @@ pub fn<Origin> origin(Body b, NodeId id, bool address) {
     if (n.kind == NodeKind.Block && n.childCount != 0) return origin(b, b.child(id, n.childCount - 1), address);
     if (n.kind == NodeKind.IfExpression || n.kind == NodeKind.IfStatement) {
         Origin result = {0, 0, 0};
-        for (def i <- 0..n.childCount)
-            if (i % 2 == 1 || i + 1 == n.childCount) result = common(result, origin(b, b.child(id, i), address));
+        for (def i <- 0..n.childCount) {
+            if (i % 2 == 0 && i + 1 < n.childCount) continue;
+            def arm := b.child(id, i);
+            if (b.program.expression(b.body, arm).fallsThrough)
+                result = common(result, origin(b, arm, address));
+        }
         return result;
     }
     if (n.kind == NodeKind.UnaryExpression && n.value == "&") return origin(b, b.child(id, 0), true);

@@ -234,11 +234,24 @@ pub fn<ExpressionInfo> transition(Body b, NodeId id, ResolvedType host, usize ta
 // Evaluate arguments first. An argument can change the receiver's active states.
 pub fn checkDispatch(Body b, NodeId id, usize contract, usize qualifier) {
     if (b.failed()) return;
-    Node receiver := if (qualifier == 0) b.part(id, 0) else b.part(b.child(id, 0), 0);
-    if (receiver.kind != NodeKind.NameExpression) return;
-    usize slot := b.local(receiver.value);
-    if (slot == 0) return;
-    StateFacts instance := b.locals[slot - 1].states;
+    NodeId source := b.unit.ungroup(if (qualifier == 0) b.child(id, 0) else b.child(b.child(id, 0), 0));
+    Node receiver := b.node(source);
+    StateFacts instance = unknownStates();
+    if (receiver.kind == NodeKind.NameExpression) {
+        usize slot := b.local(receiver.value);
+        if (slot == 0) return;
+        instance = b.locals[slot - 1].states;
+    } else if (receiver.kind == NodeKind.NewExpression) {
+        def type := b.program.expression(b.body, source).first();
+        def states := b.program.states(type);
+        if (states::size != 0 && !b.program.liveObject(b.body, source)) return;
+        instance.closed = true;
+        for (def chosen <- states) {
+            if (!chosen.initial) continue;
+            if (chosen.initializer != 0) return;
+            instance.active.append(chosen.symbol);
+        }
+    } else return;
     string name := b.node(id).value;
     usize matches = 0;
     for (def active <- instance.active) {

@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# Duplicating arguments can reach a fixed point. Replaying the same nested
+# arguments must recognize an existing instance.
+# RUN: echo 'typedef<class> Pair<A,B> {}' > "%t.co"
+# RUN: echo 'fn fold<A,B,C>() = fold<Pair<B,B>,Pair<C,C>,int>();' >> "%t.co"
+# RUN: echo 'fn use() = fold<bool,int,bool>();' >> "%t.co"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --src "%t.co"
+
+# A cycle through a second template still grows on each round trip.
+# RUN: echo 'typedef<class> Pair<A,B> {}' > "%t.co"
+# RUN: echo 'fn left<T>() = right<Pair<T,T>>(); fn right<T>() = left<T>();' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=DEPENDENCY --input-file "%t.err"
+# DEPENDENCY: [C3115] Error: Generic template analysis dependency limit exceeded (64)
+# DEPENDENCY: dependency 2: 'right' required here
+# DEPENDENCY-NOT: dependency 3:
+
+# Five levels per step reach the type nesting limit first.
+# RUN: echo 'typedef<class> Pair<A,B> {}' > "%t.co"
+# RUN: echo 'fn grow<T>() = grow<Pair<T,Pair<T,Pair<T,Pair<T,Pair<T,T>>>>>>();' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=NESTING --input-file "%t.err"
+# NESTING: [C3114] Error: Generic type argument nesting limit exceeded (256)
+# NESTING: .co:2:21
+# NESTING: generic template declared here
+# NESTING: this application exceeds the generic resource limit
+# NESTING: dependency 2: 'grow' required here
+# NESTING: dependency 1: 'grow' required here

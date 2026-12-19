@@ -80,14 +80,14 @@ EXPECT: C3020
 fn f(int n ?: caller) {}
 fn test(int caller) = f();
 
-PENDING: C3066
+EXPECT: C3066
 fn f(int n ?: if (true) { return 1; } else { 2; }) {}
 
-PENDING: C3066
+EXPECT: C3066
 fn f(int[] n, int x ?: if (true) { n[0] = 1;
  n[0]; } else { 0; }) {}
 
-PENDING: C3066
+EXPECT: C3066
 fn f(int n, int x ?: if (true) { int edit = { n++;
  return n; };
  edit; } else { 0; }) {}
@@ -106,7 +106,7 @@ fn<int, bool> f(int<64> x, bool flag ?: true) = 2, flag;
 fn<int> use() = f(1);
 
 # Binds Omitted Base Arguments In Open And Closed Classes
-PENDING: C3118
+EXPECT: C3118
 typedef<interface> View {}
 typedef<class> Child : View();
 
@@ -132,7 +132,7 @@ fn<int, bool> f() { return 1, 2.0; }
 EXPECT: C3004
 fn<int, int<8>> f() = if (true) { return 1, 2; } else { return 3, 4; }, 128;
 
-PENDING: C3031
+EXPECT: C3031
 fn f(bool b) = if (b) { 1, true; } else { 2, false; };
 
 EXPECT: C3026
@@ -395,7 +395,7 @@ fn use<X>(X value) {}
 fn wrap<T>(T value){use([[value]]);}
 fn nullable(int? value){use([value]);}
 
-PENDING: C3061
+EXPECT: C3061
 fn wrap<T>(T value){def local=[value];}
 
 PENDING: C3137
@@ -417,7 +417,7 @@ PENDING: C3071
 typedef<class> C {pub mt f(){self.absent(x=other,x=2);}}
 
 # Enforces Receivers And Visibility For Type Functions
-PENDING: C3084
+EXPECT: C3084
 typedef<class> A { fn<self> bad() = self; }
 
 PENDING: C3084
@@ -426,7 +426,7 @@ fn<self> bad() = 1;
 PENDING: C3111
 typedef<class> A<T> { mt<self<int>> bad() = self; }
 
-PENDING: C3020
+EXPECT: C3020
 typedef<class> A(def<int> n) { fn<int> bad() = n; }
 
 EXPECT: C2007
@@ -453,7 +453,7 @@ typedef<class> Seed<S> : Grow<int> {}
 typedef<class> Grow<T> : Grow<T[]> {}
 
 # Checks Inherited Overloads And Generic Bounds
-PENDING: OK
+EXPECT: OK
 typedef<interface> Readable { pub mt<int> read(); }
 typedef<class> Base(int seed) : Readable {
     pub Base() : (0) {}
@@ -473,7 +473,7 @@ typedef<interface> I {}
 fn<T> constrained<T:I>(T x) = x;
 fn<int> wrong() = constrained(1);
 
-PENDING: C3088 bare
+EXPECT: C3088 bare
 typedef<class> A : B;
 typedef<class> B : A;
 
@@ -537,7 +537,7 @@ EXPECT: C3140
 typedef<class> Box(int value, pub { int value });
 
 # Checks The Receiver During Constructor Defaults And Delegation
-PENDING: C3091
+EXPECT: C3091
 typedef<class> C(def<int> x ?: self.x);
 
 EXPECT: C3091
@@ -547,10 +547,10 @@ EXPECT: C3091
 typedef<class> Base(int x);
 typedef<class> C(def<int> x) : Base(self.x);
 
-PENDING: C3066
+EXPECT: C3066
 typedef<class> C(def<int> x ?: if (true) { return; } else { 1; });
 
-PENDING: OK
+EXPECT: OK
 fn<int> seed() = 1;
 typedef<class> C(def<int> x ?: seed()) { mt<bool> seed() = false; }
 
@@ -578,17 +578,17 @@ EXPECT: C3091
 typedef<class> C { def<int> a = 1;
 def<int> b = if (true) { a = 2; a; } else { 0; }; }
 
-PENDING: C3091
+EXPECT: C3091
 typedef<class> C(def<int[1]> a) { def<int> x = if (true) { self.a[0] = 9; self.a[0]; } else { 0; }; }
 
-PENDING: C3091
+EXPECT: C3091
 typedef<struct> S { pub mt<int> read() = 1; }
 typedef<class> C(def<S> s) { def<int> x = self.s.read(); }
 
 EXPECT: C3091
 typedef<class> C { def<int> x = if (true) { return; } else { 0; }; }
 
-PENDING: OK
+EXPECT: OK
 typedef<class> C {
     default state<void> Ready {}
     def<bool> ready = self is Ready;
@@ -607,7 +607,7 @@ EXPECT: C3062
 fn<int> bad(int? n) = n -> int;
 
 # Infers Class Arguments And Resolves Bound Constructors
-PENDING: OK
+EXPECT: OK
 typedef<class> Cell<T>(def<T> item, int unused) {
     pub Cell(T value) : (value, 0) {}
 }
@@ -615,7 +615,7 @@ fn<T> construct<T: new(int value)>(int value) = T::new(value);
 fn<Cell<int>> inferred() = Cell::new(5);
 fn<Cell<int>> factory() = construct<Cell<int>>(5);
 
-PENDING: C3135
+EXPECT: C3135
 typedef<class> Hidden { Hidden(int value) : () {} }
 fn<T> make<T: new(int value)>() = T::new(1);
 fn<Hidden> run() = make<Hidden>();

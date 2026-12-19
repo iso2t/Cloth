@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+using std::system;
+
+// Only the continuing arm contributes a slot to the merge.
+fn<int&> select(int& n, bool early, bool stop) =
+    if (early) { return n; } else if (stop) std::exit(1) else n;
+
+fn<int> read(int? n) {
+    def item = n ?: if (true) { return 0; } else { 1; };
+    return n;
+}
+
+pub fn<int> main() {
+    int n = 0;
+    select(n, true, false) = 40;
+    select(n, false, false) += 2;
+    return read(n) + read(null);
+}

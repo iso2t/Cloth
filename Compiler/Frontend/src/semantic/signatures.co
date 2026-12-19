@@ -7,6 +7,7 @@ using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using semantic.calls: argumentsOf, specializeMember;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, Parameter, sameSignature;
 using semantic.inheritance: checkParents;
+using semantic.generic_bounds: checkParameters, checkMemberOverloads;
 using semantic.intrinsic_bindings: checkIntrinsicSignature, primitiveParent, registerIntrinsics;
 using semantic.public_surface: checkPublicSurface;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
@@ -102,7 +103,10 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
     Node declaration := u.node(s.declaration);
     DeclarationInfo info = {plain(""), [], [], [], [], null, ""};
     if (s.kind == SymbolKind.File || s.kind == SymbolKind.Namespace) return info;
-    if (s.kind == SymbolKind.Type) info.value = {s.name, id};
+    if (s.kind == SymbolKind.Type) {
+        if (s.name == "Object") table.fail(DiagnosticCode.InvalidClassMember, "Object is the built-in class root", s.span);
+        info.value = {s.name, id};
+    }
     if (s.kind == SymbolKind.EnumCase) info.value = {table.get(s.owner).name, s.owner};
     if (s.primary) {
         usize index = table.head(s.owner);
@@ -156,6 +160,15 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
             NodeId? part := u.first(child, NodeKind.TypeReference);
             ResolvedType parent := if (declaration.kind == NodeKind.IntrinsicDeclaration) primitiveParent(table, id, child)
                 else resolveType(table, id, if (part == null) child else part);
+            if (n.kind == NodeKind.ParentType && part != null) {
+                def clause = n.span;
+                clause.start = u.token(n.firstToken - 1).span.start;
+                if (parent.name == "Object" && n.childCount > 1)
+                    table.fail(DiagnosticCode.InvalidClassMember, "Object takes no base arguments", clause);
+                if (parent.symbol != 0 && table.syntax(parent.symbol).kind == NodeKind.InterfaceDeclaration
+                    && n.pastToken > u.node(part).pastToken)
+                    table.fail(DiagnosticCode.InvalidInterfaceHeader, "An interface clause takes no constructor arguments", clause, "", table.get(parent.symbol).span);
+            }
             if (s.kind == SymbolKind.State) {
                 if (parent.symbol == 0 || parent.nullable() || parent.array())
                     table.fail(DiagnosticCode.InvalidStateAttachment, "Expected a named parent type", s.span);
@@ -260,18 +273,21 @@ fn checkEndpoint(CheckedProgram program, usize scope, string endpoint, TokenSpan
     program.table.fail(DiagnosticCode.InvalidRangeValue, "Range endpoints must be numeric", where);
 }
 
-pub fn checkRangeType(CheckedProgram program, usize scope, ResolvedType type, TokenSpan where) {
+pub fn checkAppliedType(CheckedProgram program, usize scope, ResolvedType type, TokenSpan where) {
     def table := program.table;
-    if (table.failed || table.rangeStruct == 0 || type.symbol == 0 || !type.name.contains("<")) return;
+    if (table.failed || type.symbol == 0 || !type.name.contains("<")) return;
+    checkMemberOverloads(program, scope, type, where);
+    if (table.failed) return;
     // Test declaration identity independent of nullable and array suffixes.
     if (type.symbol == table.rangeStruct) {
         def args := argumentsOf(type.name);
         if (args::size == 1) checkEndpoint(program, scope, args[0], where);
         return;
     }
-    if (type.name.contains("Range<"))
-        for (def arg <- program.structArguments(scope, type)) checkRangeType(program, scope, arg, where);
     if (!program.generic(type.symbol)) return;
+    if (type.argumentDepth() > 1)
+        for (def arg <- program.structArguments(scope, type)) checkAppliedType(program, scope, arg, where);
+    if (table.rangeStruct == 0) return;
     // A concrete owner also substitutes the type parameters of its fields.
     usize entry = table.head(type.symbol);
     while (entry != 0 && !table.failed) {
@@ -280,17 +296,25 @@ pub fn checkRangeType(CheckedProgram program, usize scope, ResolvedType type, To
         if (table.get(id).kind != SymbolKind.Field) continue;
         def field := program.signature(id).value;
         if (field.symbol == table.rangeStruct)
-            checkRangeType(program, scope, specializeMember(program, scope, field, type, type.symbol), table.get(id).span);
+            checkAppliedType(program, scope, specializeMember(program, scope, field, type, type.symbol), table.get(id).span);
     }
 }
 
-pub fn checkRangeSignature(CheckedProgram program, usize scope, DeclarationInfo info, TokenSpan where) {
+pub fn checkSignatureTypes(CheckedProgram program, usize scope, DeclarationInfo info, TokenSpan where) {
     // The struct's own signature stores the bare name and parameters separately.
     if (scope == program.table.rangeStruct) checkEndpoint(program, scope, info.generics[0], where);
-    for (def p <- info.parameters) checkRangeType(program, scope, p.type, where);
-    for (def result <- info.results) checkRangeType(program, scope, result, where);
-    for (def parent <- info.parents) checkRangeType(program, scope, parent, where);
-    checkRangeType(program, scope, info.value, where);
+    for (def p <- info.parameters) {
+        TokenSpan site = where;
+        if (p.type.symbol != 0 && p.type.name.contains("<") && where.source === program.table.get(scope).span.source) {
+            def u := program.table.unit(scope);
+            NodeId? annotation := u.first(p.node, NodeKind.TypeReference);
+            if (annotation != null) site = u.node(annotation).span;
+        }
+        checkAppliedType(program, scope, p.type, site);
+    }
+    for (def result <- info.results) checkAppliedType(program, scope, result, where);
+    for (def parent <- info.parents) checkAppliedType(program, scope, parent, where);
+    checkAppliedType(program, scope, info.value, where);
 }
 
 // The runtime stores the payload of std::Constrained in this layout.
@@ -338,11 +362,16 @@ pub fn resolveSignatures(CheckedProgram program) {
     id = 1;
     while (id <= table.size() && !table.failed) {
         Symbol s := table.get(id);
-        checkRangeSignature(program, id, program.signature(id), s.span);
+        checkSignatureTypes(program, id, program.signature(id), s.span);
         if (table.failed) return;
         if (callable(s.kind) && s.kind != SymbolKind.StateMethodContract) overloads(program, id);
         if (s.kind == SymbolKind.Type && (program.signature(id).parents::size > 0
             || table.syntax(id).kind == NodeKind.ClassDeclaration)) checkParents(program, id);
+        id++;
+    }
+    id = 1;
+    while (id <= table.size() && !table.failed) {
+        if (program.generic(id)) checkParameters(program, id);
         id++;
     }
     if (!table.failed) numberConstraint(program);

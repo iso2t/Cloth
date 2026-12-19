@@ -96,6 +96,18 @@ fn checkPrimary(Body b, Symbol s) {
     }
 }
 
+// Void equals bodies also admit a single statement. A complete
+// conditional with value-producing arms is a result expression.
+fn<bool> valueArm(Body b, NodeId id) {
+    def n := b.node(id);
+    if (n.kind == NodeKind.Block && n.childCount != 0) return valueArm(b, b.child(id, n.childCount - 1));
+    if (n.kind == NodeKind.ExpressionStatement) return b.program.expression(b.body, b.child(id, 0)).results::size != 0;
+    if (n.kind != NodeKind.IfStatement || n.childCount % 2 == 0) return false;
+    for (def i <- 0..n.childCount)
+        if ((i % 2 == 1 || i + 1 == n.childCount) && !valueArm(b, b.child(id, i))) return false;
+    return true;
+}
+
 fn checkCallable(Body b) {
     Symbol s := b.declaration();
     if (s.kind == SymbolKind.Destructor) b.program.noteObjectEffect(b.body);
@@ -122,10 +134,12 @@ fn checkCallable(Body b) {
         NodeId? fallback := b.unit.first(p.node, NodeKind.DefaultArgument);
         if (fallback != null) {
             NodeId expr := b.child(fallback, 0);
-            b.inDefault = true;
+            b.defaultParameter = p.node;
+            b.beforeInitialization = s.kind == SymbolKind.Constructor;
             def expected := p.boundType();
             b.require(expected, scalar(b, expr, expected), b.node(expr).span);
-            b.inDefault = false;
+            b.defaultParameter = null;
+            b.beforeInitialization = false;
             if (!b.failed() && !b.stopped && p.type.payload().pointer()) checkAddressReturn(b, expr, p.type, i);
             // An explicit argument bypasses even a non-returning default.
             b.stopped = false;
@@ -158,6 +172,9 @@ fn checkCallable(Body b) {
         else if (n.kind == NodeKind.Block) {
             if (block(b, child, false, null, true).fallsThrough && b.results::size > 0)
                 b.table.fail(DiagnosticCode.MissingReturn, "Not every path returns a value", n.span, "", s.span);
+            if (!b.failed() && b.results::size == 0 && n.childCount == 1 && b.unit.token(n.firstToken).lexeme == "="
+                && b.part(child, 0).kind == NodeKind.IfStatement && valueArm(b, b.child(child, 0)))
+                b.table.fail(DiagnosticCode.ValueInVoid, "This callable declares no results", b.part(child, 0).span, "", s.span);
         } else if (n.kind == NodeKind.Initializer) {
             usize primary := b.table.member(s.owner, b.table.get(s.owner).name, SymbolKind.Constructor);
             b.beforeInitialization = true;
@@ -289,6 +306,13 @@ fn checkCase(Body b) {
 // A borrowed result's source is part of the public signature. Resolve it
 // before checking a caller, even for later declarations and imported APIs.
 pub fn checkBorrowContract(CheckedProgram program, usize id, TokenSpan use) {
+    // Borrow sources and checkState belong to the declaration. A generic
+    // result that becomes a pointer during substitution has no such source.
+    if (!program.signature(id).borrowedResult()) {
+        program.table.fail(DiagnosticCode.PointerLifetime, "An inferred result has no declared borrow contract",
+                           use, "", program.table.get(id).span);
+        return;
+    }
     if (program.checkState[id - 1] == 2 || program.table.failed) return;
     if (program.checkState[id - 1] == 1) {
         program.table.fail(DiagnosticCode.PointerLifetime, "Cannot infer a borrowed result through a recursive call",

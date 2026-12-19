@@ -40,6 +40,16 @@ fn<LoopLocal> loopBinding(Body b, NodeId id, NodeId target, final LoopLocal[] hi
 fn collect(Body b, NodeId id, LoopLocal[] hidden) {
     def n := b.node(id);
     if (n.kind == NodeKind.DeferredBlock) return;
+    if (n.kind == NodeKind.TypeCheck && b.part(id, 1).kind == NodeKind.TypeReference) {
+        // The parser also uses a type reference for a named range operand.
+        string name := b.part(id, 1).value;
+        usize slot = b.local(name);
+        for (def item <- hidden) if (sameName(item.name, name)) slot = 0;
+        if (slot != 0) {
+            DeferredWrite[]? writes := b.locals[slot - 1].deferred;
+            if (writes != null) b.applyWrites(writes);
+        }
+    }
     if (n.kind == NodeKind.NameExpression) {
         usize slot := outerLocal(b, id, hidden);
         if (slot != 0) {

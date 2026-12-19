@@ -8,7 +8,7 @@ fn reset(int& n) { n = 9; n = 1; } fn run() { int n { .constraint = 0..3 } = 1; 
 EXPECT: C3146
 fn run() { int n = 1; int copy, int& alias = n, n; }
 
-PENDING: C3146
+EXPECT: C3146
 fn run() { for (int& n <- [1, 2]) {} }
 
 EXPECT: C3002
@@ -53,7 +53,7 @@ EXPECT: C3147
 fn<int*> run() { int n = 1; return &n; }
 
 # Direct Calls Require The Declared Pointer Type
-PENDING: C3024
+EXPECT: C3024
 fn<T> keep<T>(T x) = x; fn run() { int n = 1; def p = keep(&n); }
 
 EXPECT: C3002
@@ -69,7 +69,7 @@ fn store(int** slot) { *slot = &**slot; **slot = 7; } fn relay(int** slot) { sto
 EXPECT: OK
 fn<int*> same(int* p) = p;
 
-PENDING: C3147
+EXPECT: C3147
 fn<T> stop<T>(int* p) { while (true) {} } fn run(int* p) { int* q = stop(p); }
 
 EXPECT: C3147
@@ -107,7 +107,7 @@ fn<int*> bad(int[] a) = &a[0];
 EXPECT: OK
 fn<int&> cell(int** pp) = **pp; fn<int&> outer(int* p, int* q ?: p) = *q; fn<int&> saved(int* p) { int& n = outer(p); int local = 0; p = &local; return n; }
 
-PENDING: OK
+EXPECT: OK
 using std::system; fn<int?&> whole(int?& x) { if (x != null) return x; return x; } fn<int&> early(int& n, bool b) = if (b) { return n; } else if (b) std::exit(1) else n;
 
 EXPECT: C3062
@@ -151,16 +151,16 @@ fn take(int*?& p) { p = null; } fn<int*?> bad(int*? p, bool b) { int n = 0; p = 
 EXPECT: OK
 fn<int> read(int* p, int* q ?: p, int n ?: *q) = n;
 
-PENDING: C3066
+EXPECT: C3066
 fn clear(int* p) { *p = 0; } fn bad(int* p, int n ?: if (true) { clear(p); 1; } else 0) {}
 
-PENDING: C3066
+EXPECT: C3066
 fn bad(int* p, int n ?: if (true) { def q = p; *q = 0; 1; } else 0) {}
 
 EXPECT: C3003
 fn bad(int value, int* p ?: &value) {}
 
-PENDING: C3146
+EXPECT: C3146
 fn bump(int& n) { n++; } fn bad(int* p, int n ?: if (true) { bump(*p); 1; } else 0) {}
 
 # Dereference Requires Presence At The Point Of Use
@@ -220,10 +220,10 @@ fn retain(int*?& p) { if (p != null) p = &*p; } fn<int> run(int*?* pp) { if (*pp
 EXPECT: C3024
 fn need(int* p) {} fn bad(int*? p) { need(p); }
 
-PENDING: C3024
+EXPECT: C3024
 fn<T> keep<T>(T x) = x; fn bad(int*? p) { int*? copy = keep(p); }
 
-PENDING: C3147
+EXPECT: C3147
 fn bad(int*? p) { int*? saved = { return p; }; }
 
 EXPECT: C3147
@@ -232,7 +232,7 @@ fn bad(int*? p) { def items = [p]; }
 EXPECT: OK
 fn<int*?> same(int*? p) = p;
 
-PENDING: C3147
+EXPECT: C3147
 fn<T> stop<T>() { while (true) {} } fn bad() { int*? p = stop(); }
 
 EXPECT: C3146
@@ -315,7 +315,7 @@ fn bad(int n, const int* p ?: &n) {}
 EXPECT: C3147
 fn bad(int* p, int* const* pp ?: &p) {}
 
-PENDING: C3066
+EXPECT: C3066
 fn<int> edit(int* const* pp) { **pp = 2; return 0; } fn bad(int* const* pp, int n ?: edit(pp)) {}
 
 # Qualifiers Survive Resolution And Spelling
@@ -330,7 +330,7 @@ typedef<class> Bucket(pub def<int[]> a); fn<int> bad(Bucket b) { def p = &b.a[0]
 EXPECT: C3062
 typedef<struct> Pair { pub int? x, pub int? y; } fn clear(int?& n) { n = null; } fn<int> run(Pair[] rows, bool flag) { def x := &rows[0].x; def y := &rows[0].y; def p := if (flag) x else y; if (*p == null) return 0; clear(rows[0].x); return *p + 1; }
 
-PENDING: C3062
+EXPECT: C3062
 typedef<struct> Row { pub int?[] cells; } fn<int> run(Row[] rows) { int?& n = rows[1].cells[0]; rows.removeAt(0); if (rows[0].cells[0] == null) return 0; n = null; return rows[0].cells[0] + 1; }
 
 EXPECT: C3062

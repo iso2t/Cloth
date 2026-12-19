@@ -4,7 +4,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
-using semantic.body_checker: Body;
+using semantic.body_checker: Body, DeferredWrite;
 using semantic.bodies: checkConstant;
 using semantic.calls: call;
 using semantic.constants: checkFiniteRangeBound, evaluateConstant, nonFiniteOperand, operandSpan;
@@ -16,7 +16,7 @@ using semantic.expressions: expression, scalar;
 using semantic.symbol_table: SymbolKind;
 using semantic.states: checkStateAccess, missingState, qualifiedState, stateFor, stateHost, stateTarget, transition;
 using semantic.storage_borrows: addressType;
-using semantic.types: ResolvedType, baseName, checkTypeArguments, genericBound, genericName, lookupScope, numericWidthBound, plain, sameType, namedSymbol;
+using semantic.types: ResolvedType, baseName, checkTypeArguments, genericBound, genericName, lookupScope, numericWidthBound, plain, sameType, namedSymbol, typeNamed;
 using std::strings;
 using token.token: TokenSpan;
 
@@ -130,7 +130,7 @@ pub fn<bool> numeric(Body b, ResolvedType t) {
     }
     if (t.symbol != 0 || t.array()) return false;
     string bound := b.program.parameterBound(b.context, t.name).removeSuffix("?");
-    return bound == "Number" || numericWidthBound(bound);
+    return numericWidthBound(bound) || (bound != "" && b.program.isNumber(typeNamed(b.table, b.context, bound)));
 }
 
 pub fn<ExpressionInfo> unary(Body b, NodeId id, ResolvedType? hint) {
@@ -515,7 +515,11 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     if (fieldTest) b.fieldReceiver = false;
     if (op == "?:" || b.node(second).kind == NodeKind.NullLiteral) left = b.declaredType(first, left);
     if (b.failed()) return empty();
-    if (left.name == "never") return empty(false);
+    if (left.name == "never") {
+        if (n.kind == NodeKind.TypeCheck && b.node(second).kind == NodeKind.TypeReference && b.node(second).value.startsWith("void"))
+            typeTest(b, id, left, b.resolve(second));
+        return empty(false);
+    }
     if (membership) {
         ResolvedType right = plain("");
         if (qualified != 0) {
@@ -542,6 +546,11 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
             }
             def binding := b.locals[slot - 1];
             right = binding.type;
+            DeferredWrite[]? writes := binding.deferred;
+            if (writes != null) {
+                b.unknownEffect();
+                b.applyWrites(writes);
+            }
             b.program.recordLocal(b.body, second, binding.declaration, right);
             b.program.record(b.body, second, value(right));
         } else if (bounds(operand(b, second))) {
@@ -564,10 +573,24 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     }
     TokenSpan where := operation(b, id);
     if (op == "?:") {
-        if (left.name == "null") return expression(b, second, hint);
+        if (left.name == "null") {
+            def result := expression(b, second, hint);
+            if (result.first().name == "null") b.table.fail(DiagnosticCode.ExplicitNullableType,
+                "The fallback must supply a nullable payload type", n.span);
+            return result;
+        }
         ResolvedType? expected = peerHint(b, left, op);
         if (expected == null && left.nullable()) expected = left.payload();
+        def incoming := b.narrowed;
         ResolvedType other := scalar(b, second, expected);
+        // With a terminating fallback only the present edge continues.
+        // The writes in the fallback are confined to the exiting path.
+        if (left.nullable() && b.stopped && !b.failed()) {
+            b.stopped = false;
+            b.narrowed = incoming;
+            b.remember(first);
+            return value(left.payload());
+        }
         ExpressionInfo? selected := selectedBinary(b, id, op, left, other);
         if (selected != null) return selected;
         ResolvedType fallback := project(b, second, op, other, left);
@@ -596,6 +619,17 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     if (left.symbol != 0 && !left.array()) {
         ResolvedType? parameter := peerHint(b, left, op);
         if (parameter != null) rightHint = parameter;
+    }
+    // A context operator projects the left operand before evaluating
+    // its peer. It can change a field that the right expression reads.
+    if (left.symbol != 0 && b.narrowed::size != 0) {
+        for (def candidate <- b.members(left.symbol, op)) {
+            if (b.table.get(candidate).kind != SymbolKind.Operator) continue;
+            if (b.program.signature(candidate).value.name != "") {
+                b.unknownEffect();
+                break;
+            }
+        }
     }
     usize before := b.narrowed::size;
     bool logical := op == "&&" || op == "||";
@@ -650,6 +684,10 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
                 b.table.fail(DiagnosticCode.IncomparableTypes, #"Cannot compare {left.name} with {right.name}", where);
             return value(plain("bool"));
         }
+        if (op != "===" && ((left.nullable() && b.program.isRange(left.payload()) && right.numeric())
+            || (right.nullable() && b.program.isRange(right.payload()) && left.numeric())))
+            b.table.fail(DiagnosticCode.NullablePayloadAccess, "Range membership requires a present range",
+                         b.node(if (left.nullable()) first else second).span);
         if (op != "===" && b.program.isRange(left) && !b.program.isRange(right.payload())) checkMember(b, second, right, left);
         if (op != "===" && b.program.isRange(right) && !b.program.isRange(left.payload())) checkMember(b, first, left, right);
         if (mixed || (op == "===" && (left.numeric() || left.name == "bool" || left.name == "char")))
@@ -670,7 +708,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         }
         bool reference := (a.symbol != 0 && b.table.syntax(a.symbol).kind == NodeKind.ClassDeclaration)
             || (other.symbol != 0 && b.table.syntax(other.symbol).kind == NodeKind.ClassDeclaration);
-        if (op != "===" && ((b.program.isStruct(a) && sameType(a, other) && nestedEquality(b, id, a))
+        if (op != "===" && ((a.symbol == 0 && genericName(b.table, b.context, a.name)) || (b.program.isStruct(a) && sameType(a, other) && nestedEquality(b, id, a))
             || classEqualityMayCall(b.program, a, op))) b.unknownEffect();
         if (!b.accepts(left, right) && !b.accepts(right, left) && !b.accepts(a, other) && !b.accepts(other, a)
             && !(numeric(b, a) && numeric(b, other)) && !(reference && (left.name == "null" || right.name == "null"))

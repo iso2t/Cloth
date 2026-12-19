@@ -11,6 +11,7 @@ using semantic.calls: call, memberType;
 using semantic.checked_program: ExpressionInfo, empty, value;
 using semantic.constants: checkFiniteRangeBound;
 using semantic.index_operators: indexed;
+using semantic.inheritance: classMethods;
 using semantic.members: member;
 using std::strings;
 using semantic.operators: binary, cast, integer, unary;
@@ -23,6 +24,10 @@ pub fn<ExpressionInfo> expression(Body b, NodeId id, ResolvedType? hint ?: null,
                                   bool qualifier ?: false) {
     if (b.failed()) return empty();
     ExpressionInfo result = evaluate(b, id, hint, expected);
+    if (!qualifier && result.receiver && b.node(id).kind == NodeKind.NameExpression && b.node(id).value == "self") {
+        b.table.fail(DiagnosticCode.ReceiverOutsideMethod, "self requires a member body", b.node(id).span);
+        return empty();
+    }
     if (!qualifier && result.receiver && b.table.isScope(result.target)) {
         string name := b.node(id).value;
         if (b.table.syntax(result.target).kind == NodeKind.NamespaceDeclaration)
@@ -68,7 +73,10 @@ pub fn<ExpressionInfo> subscript(Body b, NodeId id, string op, NodeId? rhs ?: nu
         if (bound.endsWith("]")) array = typeNamed(b.table, b.context, bound);
     }
     if (!array.array() && array.symbol != 0 && !array.nullable()) return indexed(b, id, array, op, rhs);
+    NodeId[] proofs = [];
+    if (b.selectsDestination(id)) proofs = b.receiverProofs(id, true);
     ResolvedType index := scalar(b, b.child(id, 1));
+    b.requireReceiverProofs(proofs, true);
     if (index.name == "never" || array.name == "never") return empty(false);
     if (!array.array() || !index.integer()) b.table.fail(DiagnosticCode.InvalidIndex,
         "Indexing requires an array and an integer index", n.span);
@@ -133,6 +141,7 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
         if (writes != null) {
             b.unknownEffect();
             b.applyWrites(writes);
+            b.forgetMutableMetadata();
             if (binding.type.name == "void") return empty();
         }
         if (binding.live) b.program.recordLive(b.body, id);
@@ -144,8 +153,17 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
         }
         return value(binding.type);
     }
-    usize[] group = lookup(b.table, b.context, n.value);
-    if (group::size == 0) {
+    // Constructor defaults and delegation run before there is a self
+    // on which to call a method. A lexical function can still be visible.
+    bool skipInstance := b.beforeInitialization || b.declaration().kind == SymbolKind.Function;
+    usize[] group = [];
+    if (invoke && !skipInstance) {
+        def receiver := b.program.receiver(b.body);
+        if (receiver.symbol != 0 && b.table.syntax(receiver.symbol).kind == NodeKind.ClassDeclaration)
+            group = classMethods(b.program, receiver, n.value);
+    }
+    if (group::size == 0) group = lookup(b.table, b.context, n.value, skipInstance);
+    if (group::size == 0 && !skipInstance) {
         usize host := b.ownerType();
         if (host != 0 && b.table.syntax(host).kind == NodeKind.ClassDeclaration) {
             group = b.members(host, n.value);

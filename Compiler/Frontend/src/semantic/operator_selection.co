@@ -130,6 +130,8 @@ pub fn<ExpressionInfo?> selectedBinary(Body b, NodeId site, string op, ResolvedT
     if (target == 0 || b.failed()) return null;
     bool reverse := b.table.rightReceiver(target);
     def receiver := if (reverse) right.payload() else left.payload();
+    if (b.defaultRoot(b.child(site, if (reverse) 1 else 0)))
+        b.defaultError(b.unit.token(b.part(site, 0).pastToken).span, "A default cannot invoke an operator on a read-only receiver");
     b.checkValidator(site, b.child(site, if (reverse) 1 else 0));
     usize body := b.program.specialize(b.body, site, target, receiver, []);
     b.program.recordCall(b.body, site, target, [0], body);

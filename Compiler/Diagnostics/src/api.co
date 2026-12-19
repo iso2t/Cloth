@@ -110,6 +110,7 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         BranchResultArity("C3056"),
         ReceptionArity("C3057"),
         ReceptionAnnotations("C3058"),
+        InvalidNullableType("C3059"),
         ExplicitNullableType("C3061"),
         NullablePayloadAccess("C3062"),
         InvalidElvis("C3063"),
@@ -222,15 +223,25 @@ fn<bool> render(final unsigned int<8>[] code, final unsigned int<8>[] message,
                 usize storage, usize count, final unsigned int<8>[] help, final unsigned int<8>[] related,
                 final unsigned int<8>[] primary, final unsigned int<8>[] otherPath,
                 final unsigned int<8>[] otherText, final unsigned int<8>[] third,
-                final unsigned int<8>[] thirdPath, final unsigned int<8>[] thirdText, bool shared) = interop<C> {
+                final unsigned int<8>[] thirdPath, final unsigned int<8>[] thirdText, bool shared,
+                bool distinctLabels) = interop<C> {
     CdeSource sources[3] = {
         { .name = mu_lslice((const char *)path.data, path.size),
           .text = mu_lslice((const char *)text.data, text.size) }
     };
     size_t sourceCount = 1;
     CdeLabel *labels = (CdeLabel *)storage;
-    for (size_t i = 0; i < count; ++i) {
-        labels[i].text = mu_lslice((const char *)related.data, related.size);
+    const char *captions = (const char *)related.data;
+    size_t start = 0;
+    for (size_t i = 1; i < count; ++i) {
+        if (!distinctLabels || start >= related.size) {
+            labels[i].text = mu_lslice(captions, related.size);
+            continue;
+        }
+        size_t end = start;
+        while (end < related.size && captions[end] != '\n') ++end;
+        labels[i].text = mu_lslice(captions + start, end - start);
+        start = end + 1;
     }
     labels[0].text = mu_lslice((const char *)primary.data, primary.size);
     if (count > 1 && otherPath.size) {
@@ -282,9 +293,10 @@ pub fn report(string code, string message, string path, final unsigned int<8>[] 
               usize otherStart ?: 0, usize otherEnd ?: 0, string label ?: "", string primary ?: "here",
               string otherPath ?: "", final unsigned int<8>[] otherSource ?: [],
               usize thirdStart ?: 0, usize thirdEnd ?: 0, string third ?: "",
-              string thirdPath ?: "", final unsigned int<8>[] thirdSource ?: [], final unsigned int<8>[] relatedSpans ?: []) {
-    // Related labels in the same file can share text across any number
-    // of sites, for example a delete in every arm of a conditional.
+              string thirdPath ?: "", final unsigned int<8>[] thirdSource ?: [], final unsigned int<8>[] relatedSpans ?: [],
+              bool distinctLabels ?: false) {
+    // Same-file ranges share one caption, or take one line per range
+    // when a diagnostic traces a sequence of different dependencies.
     usize[] offsets = [start, end];
     if (relatedSpans::size != 0 && relatedSpans::size % 16 == 0 && otherPath == "" && third == "") {
         // Each range is a pair of little-endian 64-bit offsets.
@@ -325,6 +337,6 @@ pub fn report(string code, string message, string path, final unsigned int<8>[] 
     if (!render(std::encodeUtf8(code), std::encodeUtf8(message), std::encodeUtf8(path), text, storage, count,
                 std::encodeUtf8(help), std::encodeUtf8(label), std::encodeUtf8(primary),
                 std::encodeUtf8(otherPath), otherText, std::encodeUtf8(third),
-                std::encodeUtf8(thirdPath), thirdText, shared))
+                std::encodeUtf8(thirdPath), thirdText, shared, distinctLabels))
         error(code, message);
 }

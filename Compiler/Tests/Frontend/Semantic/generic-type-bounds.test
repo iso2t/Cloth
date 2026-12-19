@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# A bound checks the inherited type arguments on defaults and calls.
+EXPECT: OK
+typedef<interface> View<T> {}
+typedef<class> Item : View<bool> {}
+fn read<T: View<bool> = Item>() {}
+fn run() { read<Item>(); }
+
+EXPECT: C3135
+typedef<interface> View<T> {}
+typedef<class> Item : View<bool> {}
+fn read<T: View<int> = Item>() {}
+
+EXPECT: C3135
+typedef<interface> View<T> {}
+typedef<class> Item : View<bool> {}
+fn read<T: View<int>>() {}
+fn run() { read<Item>(); }
+
+# Array bounds constrain both the element type and the extents.
+EXPECT: C3135
+fn read<T: int[] = bool[]>() {}
+
+EXPECT: C3135
+fn read<T: int[] = int[1]>() {}
+
+# Applying an inner type can make two constructor signatures identical.
+EXPECT: C3088
+typedef<class> Box<T> {
+    Box(T item) : () {}
+    Box(int item) : () {}
+}
+typedef<class> Holder<U> {}
+fn use(Holder<Box<int>> value) {}
+
+# An unconstrained parameter cannot forward a constructor guarantee.
+EXPECT: C3135
+fn<T> build<T: new(int n)>() = T::new(1);
+fn<U> forward<U>() = build<U>();
+
+# A constructor with a different parameter type does not prove the bound.
+EXPECT: C3135
+fn<T> build<T: new(bool flag)>() = T::new(true);
+fn<U> forward<U: new(int n)>() = build<U>();
+
+# Inference fills written holes without changing explicit arguments.
+EXPECT: OK
+typedef<class> Pair<T, U>(T a, U b);
+fn<Pair<bool, int>> pair() = Pair<bool, _>::new(true, 3);

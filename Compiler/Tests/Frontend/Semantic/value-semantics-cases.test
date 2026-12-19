@@ -286,24 +286,24 @@ fn<bool> f(float<16> x) = x == (0.0 .. (50000.0 * 2.0));
 PENDING: C3004
 fn<bool> f(int<8> low) = (low..true) == 128;
 
-PENDING: C3016
+EXPECT: C3016
 fn<bool> f(float<16> x) = (if(true) 1.0 else x) == 0.0..1.5;
 
 EXPECT: C3004
 fn accept(bool ok) {}
 fn f(Range<int<8>> r) { accept(r != 128); }
 
-PENDING: C3062
+EXPECT: C3062
 fn<bool> f(Range<int<8>>? r) = 1 == r;
 
 # Nullable Fallbacks Carry The Destination Into Each Branch
-PENDING: C3061
+EXPECT: C3061
 fn f(bool flag) { def x = [if(flag) { null; } else { 3; }]; }
 
 PENDING: C3063
 fn f(int? x) { x ?: true; }
 
-PENDING: C3061
+EXPECT: C3061
 fn f() { null ?: null; }
 
 # Range Compound Steps Retain Their Typed Update
@@ -474,13 +474,13 @@ fn<int> read(int?[] a) {
 EXPECT: C3038
 fn run() { int[][] a = [[1,2]]; a = [[3]]; }
 
-PENDING: C3038
+EXPECT: C3038
 fn run() { int[][] a = [[1,2]]; a[0] = [3]; }
 
 EXPECT: C3038
 fn run() { int[][] a = [[1,2],[3]]; }
 
-PENDING: C3038
+EXPECT: C3038
 fn run() { int[][] a = [[1,2]]; int[][] b = a; b = [[3]]; }
 
 EXPECT: OK
@@ -488,7 +488,7 @@ fn<int[][]> make() = [[1,2]];
 fn run() { def a = make(); a = [[3]]; }
 
 # Array Mutations Use The Retained Element Shape
-PENDING: C3038
+EXPECT: C3038
 fn f() { int[][] rows = [[1,2]]; rows.clear(); rows.append([3]); }
 
 EXPECT: C3107
@@ -501,13 +501,13 @@ fn f(int[][] rows) { rows[0].clear(); }
 EXPECT: C3044
 fn<usize> bad() = string::size;
 
-PENDING: C3044
+EXPECT: C3044
 fn<usize> bad() = int[]::size;
 
-PENDING: C3062
+EXPECT: C3062
 fn<int> bad(int? n) = n::max;
 
-PENDING: C3048
+EXPECT: C3048
 fn<typeinfo> bad() = int::type::element;
 
 EXPECT: C3139
@@ -557,10 +557,10 @@ fn<bool> f(int? value) = value is void;
 EXPECT: C3029
 fn<bool> f<T>(T value) = value is void;
 
-PENDING: C3029
+EXPECT: C3029
 fn f() { (if (true) { return; } else { return; }) is void; }
 
-PENDING: C3059
+EXPECT: C3059
 fn<bool> f() = 1 is void?;
 
 EXPECT: C3026
@@ -570,27 +570,27 @@ EXPECT: OK
 fn<void> discard(int value) { value -> void; } fn<bool> f() = void::type is typeinfo;
 
 # Metadata Validates Known Types And Preserves Symbolic Array Elements
-PENDING: C3059
+EXPECT: C3059
 fn f() { void?::type; }
 
 EXPECT: C3061
 fn f() { null::type; }
 
-PENDING: C3048
+EXPECT: C3048
 fn f<T>() { T::type::width; }
 
-PENDING: C3048
+EXPECT: C3048
 fn pick(bool b) {}
 fn f() { def d = bool::type; pick(d::width); }
 
 # Metadata Tracks Continuing Paths And Deferred Reads
-PENDING: C3048
+EXPECT: C3048
 fn f() { (null ?: bool::type)::width; }
 
-PENDING: C3048
+EXPECT: C3048
 fn f() { def d := bool::type; usize read = { return d::width; }; }
 
-PENDING: C3048
+EXPECT: C3048
 fn f() { def d = bool::type; do { d::width; } while (false); }
 
 EXPECT: OK
@@ -601,10 +601,10 @@ fn repeat(bool flag) { def d = bool::type; do { d::width; } while (flag); }
 fn iterate() { def d = bool::type; for (def i <- [1, 2]) { d::width; } d::width; }
 
 # Metadata Flows Through Bindings And Continuing Branches
-PENDING: C3048
+EXPECT: C3048
 fn<typeinfo> bad() { def d = int::type; return d::element; }
 
-PENDING: C3048
+EXPECT: C3048
 fn<typeinfo> bad(bool flag) { def d = int[1]::type; d = if (flag) { int::type; } else { int::type; }; return d::element; }
 
 EXPECT: C3062
@@ -616,7 +616,7 @@ typedef<struct> S {}
 fn<string> value(S s) = #"{s}";
 
 # Read Only Defaults Reject User Formatters At The Receiver
-PENDING: C3066
+EXPECT: C3066
 typedef<struct> Item { pub operator ::str() = "item"; }
 fn format(Item item, string s ?: item::str) {}
 

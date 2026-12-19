@@ -14,7 +14,7 @@ EXPECT: C3083
 typedef<class> Box<T> { mt read<U>(T v, U u) {}
  mt read<V>(T v, V u) {} }
 
-PENDING: C3083
+EXPECT: C3083
 typedef<class> Box<T> { mt read(T v) {}
  mt read(int v) {} }
 fn use(Box<int> b) {}
@@ -89,7 +89,7 @@ PENDING: C3137
 fn f<T>(T v) {}
 fn use() { f(null); }
 
-PENDING: C3137
+EXPECT: C3137
 fn f<T>(T[] v) {}
 fn use() { f([]); }
 
@@ -106,44 +106,44 @@ fn f<T>(T a,T b) {}
 fn use(int<8> n) { f(128,n); }
 
 # Uses Nominal Views And Only Infers Written Placeholders
-PENDING: C3024
+EXPECT: C3024
 fn pick<T,U=int>(T a,U b) {}
 fn use(int<8> n) { pick<bool>(true,n); }
 
-PENDING: C3109
+EXPECT: C3109
 fn pick<T,U>(T a,U b) {}
 fn use() { pick<bool>(true,1); }
 
-PENDING: C3137
+EXPECT: C3137
 typedef<class> Box<T> {}
 fn<Box<int>> use() = Box::new();
 
 # Checks Declared And Substituted Bounds Before Use
-PENDING: C3134
+EXPECT: C3134
 typedef<interface> I {}
 fn f<T:I & I>() {}
 
-PENDING: C3134
+EXPECT: C3134
 fn f<T:new(int a) & new(int<32> b)>() {}
 
-PENDING: C3108
+EXPECT: C3108
 typedef<class> Box<T> { mt f<T>(T x) {} }
 
-PENDING: C3111
+EXPECT: C3111
 fn f<T=T>() {}
 
-PENDING: C3111
+EXPECT: C3111
 typedef<struct> Box<T> { T value; }
 fn f<T=Box<U>,U=int>() {}
 
-PENDING: C3111
+EXPECT: C3111
 typedef<class> Box<T=Box<>> {}
 
-PENDING: C3134
+EXPECT: C3134
 typedef<class> Box<T> {}
 fn f<T:Box<T>[]>() {}
 
-PENDING: C3120
+EXPECT: C3120
 typedef<interface> I<T> {}
 typedef<interface> J : I<int> {}
 fn f<T:J & I<bool>>() {}
@@ -155,10 +155,10 @@ fn f<U:I>(U a,int b ?: 0) {}
 fn use() { f(1); }
 
 # Equality Bound Checks Type Arguments And Forwards The Requirement
-PENDING: C3134
+EXPECT: C3134
 fn f<T: operator == & operator ==>() {}
 
-PENDING: C3062
+EXPECT: C3062
 typedef<class> Box { pub def<string?> name = "ok"; }
 fn<usize> f<T>(T a,T b,Box box) { if (box.name == null) return 0; bool result = a == b; return box.name::size; }
 
@@ -168,7 +168,7 @@ typedef<class> Child : Base { pub override mt<bool> eq<U>(U a, U b) = a == b; }
 fn<bool> use(Child child) = child.eq("cloth", "cloth");
 
 # Checks Concrete Equality When Specializing An Unbounded Comparison
-PENDING: C3135
+EXPECT: C3135
 typedef<struct> Key {
     operator ==(Key other) = true;
     pub typedef<struct> Box<T> { T value; }
@@ -180,12 +180,12 @@ fn use(Key.Box<Key> value) { accept(value); }
 EXPECT: C3012 bare
 fn f<T:Number>() {}
 
-PENDING: C3135
+EXPECT: C3135
 typedef<interface> Number {}
 fn f<T:Number>() {}
 fn use() { f<int>(); }
 
-PENDING: C3007
+EXPECT: C3007
 typedef<interface> Number {}
 fn<T> f<T:Number>(T v) = v+v;
 
@@ -200,12 +200,12 @@ fn<bool> use() = read(1);
 EXPECT: C3090
 fn f(int n) { n::new(); }
 
-PENDING: OK
+EXPECT: OK
 typedef<class> Item(int seed) {}
 fn<Item> f(int Item) = Item::new(1);
 
 # Constructor Only Bounds Supply The Object View
-PENDING: OK
+EXPECT: OK
 fn<Object> forward<U: Object>(U obj) = obj;
 fn<Object> erase<T: new()>(T item) = item;
 fn<Object> next<T: new(int n)>(T item) = forward(item);
@@ -228,7 +228,7 @@ fn make<T: new()>() {}
 fn run() { make<S>(); }
 
 # Binds Guaranteed Construction To Its Declared Labels And Defaults
-PENDING: OK
+EXPECT: OK
 typedef<class> Hidden {
     Hidden(int n) : () {}
     pub mt<Hidden> build() = outer<Hidden>();
@@ -255,14 +255,14 @@ fn<T> unused<T>() = T::new();
 EXPECT: OK
 fn<bool> eq<T>(T[] a, T[] b) = a == b;
 
-PENDING: C3043
+EXPECT: C3043
 fn<usize> bytes<T>(T? item) = item::size;
 
-PENDING: C3135
+EXPECT: C3135
 typedef<class> Base {}
 fn unused<T: Base = int>() {}
 
-PENDING: C3134
+EXPECT: C3134
 fn unused<T: int>() {}
 
 EXPECT: OK
@@ -301,18 +301,18 @@ fn use(Holder<int> item) {}
 EXPECT: C3115
 fn grow<T>() = grow<T[]>();
 
-PENDING: C3115
+EXPECT: C3115
 typedef<class> Pair<A,B> {}
 fn grow<T>() = grow<Pair<T,T>>();
 
-PENDING: C3115
+EXPECT: C3115
 typedef<class> Expands<T>(def<Expands<T[]>?> next ?: null);
 
-PENDING: C3115
+EXPECT: C3115
 typedef<class> Expands<T: Expands<Expands<T>>> {}
 
 # Checks For Member Signatures That Coincide After Substitution
-PENDING: C3088
+EXPECT: C3088
 typedef<class> Box<T> {
     Box(T item) : () {}
     Box(int item) : () {}

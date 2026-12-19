@@ -19,6 +19,33 @@ fn<DeclarationInfo> methodSignature(CheckedProgram program, ResolvedType type, u
     return info;
 }
 
+// An override replaces one virtual slot. Other overloads on the base
+// class remain callable, and the original slot supplies labels and defaults.
+pub fn<usize[]> classMethods(CheckedProgram program, ResolvedType receiver, string name) {
+    def table := program.table;
+    usize[] methods = [];
+    ResolvedType? current = receiver;
+    usize depth = 0;
+    while (current != null && depth < table.size()) {
+        usize inherited := methods::size;
+        for (def candidate <- table.find(current.symbol, name)) {
+            def method := table.get(candidate);
+            if (method.kind != SymbolKind.Method) continue;
+            bool existing = false;
+            for (def i <- 0..inherited) {
+                if (!sameSignature(methodSignature(program, receiver, methods[i]), methodSignature(program, receiver, candidate))) continue;
+                if (table.unit(candidate).modifier(method.declaration, "virtual")) methods[i] = candidate;
+                existing = true;
+                break;
+            }
+            if (!existing) methods.append(candidate);
+        }
+        current = program.classBase(current);
+        depth++;
+    }
+    return methods;
+}
+
 // Parent interfaces contribute their methods before the child. Visit a
 // shared ancestor just once, preserving the written order of siblings.
 typedef<struct> Visit {
@@ -61,6 +88,13 @@ fn<usize[]> interfaces(CheckedProgram program, ResolvedType receiver) {
             if (kind != NodeKind.InterfaceDeclaration && (isInterface || kind != NodeKind.ClassDeclaration)) {
                 table.fail(DiagnosticCode.InvalidInterfaceHeader, "Invalid parent type", table.get(current).span,
                            "", table.get(parent).span);
+                return [];
+            }
+            if (!contract && parent == receiver.symbol && !program.generic(parent)) {
+                def symbol := table.get(parent);
+                NodeId? clause := table.unit(parent).first(symbol.declaration, NodeKind.ParentType);
+                table.fail(DiagnosticCode.InvalidClassMember, #"Inheritance cycle involving '{symbol.name}'",
+                           if (clause == null) symbol.span else table.unit(parent).node(clause).span, "class member here");
                 return [];
             }
             if (contract && parent == receiver.symbol) {

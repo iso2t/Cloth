@@ -6,6 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
 using semantic.array_indices: constantIndex;
 using semantic.body_checker: Body;
+using semantic.inheritance: classMethods;
 using semantic.bodies: checkConstant;
 using semantic.calls: call, memberType;
 using semantic.checked_program: LocalReference, ExpressionInfo, empty, value;
@@ -14,7 +15,7 @@ using semantic.symbol_table: Symbol, SymbolKind;
 using semantic.states: checkStateAccess, stateHost, stateMethods, stateTarget;
 using semantic.operators: numeric;
 using semantic.primitive_methods: nonReturningReceiver, textMethod;
-using semantic.types: ResolvedType, genericBound, genericParameter, plain, typeNamed, valueType;
+using semantic.types: ResolvedType, genericBound, genericName, genericParameter, numericWidthBound, plain, typeNamed, valueType;
 using std::strings;
 
 fn<usize?> arrayArity(string name) {
@@ -32,7 +33,12 @@ fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
         b.table.fail(DiagnosticCode.UnknownMember, #"Unknown method '{name}' on {array.name}", b.unit.nameSpan(id));
         return empty();
     }
-    b.requireMutable(b.child(id, 0));
+    def base := b.child(id, 0);
+    b.requireMutable(base);
+    usize field := b.program.expression(b.body, b.unit.ungroup(base)).target;
+    if (field != 0 && b.table.get(field).kind == SymbolKind.Field && !b.table.writableField(field))
+        b.table.fail(DiagnosticCode.ImmutableBinding, #"Cannot modify final field '{b.table.get(field).name}'",
+                     b.node(base).span, "", b.table.get(field).span);
     if (!array.growable()) {
         b.table.fail(DiagnosticCode.InvalidArrayMutation, "Changing array storage requires a growable array", b.unit.nameSpan(id));
         return empty();
@@ -51,6 +57,7 @@ fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
         bool item := name == "append" || (name == "insert" && i == 2);
         ResolvedType expected := if (item) array.element() else plain("usize");
         ResolvedType actual := scalar(b, b.child(id, i), expected);
+        if (item && actual.array()) b.checkRow(base, b.child(id, i), actual);
         if (!b.stopped && !b.accepts(expected, actual))
             b.table.fail(DiagnosticCode.InvalidBuiltinArgument,
                          #"'{name}' requires {expected.name}, got {actual.name}", b.part(id, i).span);
@@ -77,13 +84,35 @@ fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t, bool receiver) {
         return value(plain("string"));
     }
     if (name == "name" && enumeration) return value(plain("string"));
-    if (name == "size") return value(plain("usize"));
-    if (name == "type" || (t.name == "typeinfo" && name == "element")) return value(plain("typeinfo"));
+    if (name == "size" && (!genericName(b.table, b.context, t.payload().name)
+        || numericWidthBound(b.program.parameterBound(b.context, t.payload().name)))) {
+        if (receiver && t.payload().growable())
+            b.table.fail(DiagnosticCode.InvalidProviderReceiver, "Provider 'size' is unavailable on this receiver form", b.unit.nameSpan(id));
+        else if (t.nullable() && t.payload().array())
+            b.table.fail(DiagnosticCode.NullablePayloadAccess, "Provider 'size' requires a present value", b.unit.nameSpan(id));
+        return value(plain("usize"));
+    }
+    if (name == "type") return value(plain("typeinfo"));
     if (t.name == "typeinfo") {
+        ResolvedType? known := b.representedType(b.child(id, 0));
+        if (known != null) {
+            def type := known.payload();
+            string need = "";
+            if (name == "element" && !type.array()) need = "an array type";
+            if (name == "extent" && (!type.array() || type.growable())) need = "an array type with a statically known outer extent";
+            if (name == "width" && !type.numeric() && !numericWidthBound(b.program.parameterBound(b.context, type.name)))
+                need = "an integer or floating-point type";
+            if (need != "") b.table.fail(DiagnosticCode.InvalidMetadataAccess,
+                #"Type metadata ::{name} requires {need}, got '{type.spelling()}'", b.unit.nameSpan(id));
+        }
+        if (name == "element") return value(plain("typeinfo"));
         if (name == "extent" || name == "rank" || name == "width") return value(plain("usize"));
         if (name.startsWith("is") || name == "hasextent") return value(plain("bool"));
     }
-    if (name == "min" || name == "max") return value(t);
+    if (name == "min" || name == "max") {
+        if (t.nullable()) b.table.fail(DiagnosticCode.NullablePayloadAccess, #"Provider '{name}' requires a present value", b.unit.nameSpan(id));
+        return value(t);
+    }
     if (name == "values" && enumeration) {
         if (!receiver) {
             b.table.fail(DiagnosticCode.InvalidProviderReceiver, "Provider 'values' is unavailable on this receiver form", b.unit.nameSpan(id));
@@ -119,8 +148,17 @@ fn unknownMethod(Body b, NodeId id, string receiver) {
 pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] destinations) {
     Node n := b.node(id);
     b.fieldReceiver = b.initializing != 0 && n.kind == NodeKind.MemberExpression && b.part(id, 0).kind == NodeKind.NameExpression;
-    bool scoped := n.kind == NodeKind.ProviderExpression || n.kind == NodeKind.ScopedCallExpression;
-    ExpressionInfo root = expression(b, b.child(id, 0), qualifier = scoped);
+    bool scoped := n.kind == NodeKind.ProviderExpression || n.kind == NodeKind.ScopedCallExpression || n.kind == NodeKind.NewExpression;
+    NodeId base := b.child(id, 0);
+    ExpressionInfo root = empty();
+    // The left side of ::new names a type even if a local has that name.
+    if (n.kind == NodeKind.NewExpression && b.node(base).kind == NodeKind.NameExpression && b.node(base).value != "self") {
+        string name := b.node(base).value;
+        def type := if (genericName(b.table, b.context, name)) b.program.specializeType(b.body, plain(name))
+                     else typeNamed(b.table, b.context, name, b.node(base).span);
+        root = value(type, type.symbol, true);
+        b.program.record(b.body, base, root);
+    } else root = expression(b, base, qualifier = scoped);
     b.fieldReceiver = false;
     if (b.failed()) return empty();
     if (!root.fallsThrough) {
@@ -134,7 +172,6 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
     }
     // Metadata observes the declared type, even on a guarded read.
     if (n.kind == NodeKind.ProviderExpression && n.value == "type" && !root.receiver) {
-        NodeId base := b.child(id, 0);
         NodeId source := b.unit.ungroup(base);
         root = b.program.expression(b.body, source, true);
         if (source.index != base.index) b.program.record(b.body, source, root);
@@ -175,6 +212,12 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         return empty();
     }
     if (invoke && t.array()) return arrayMethod(b, id, t);
+    if (invoke && t.symbol != 0 && !root.receiver) {
+        if (b.initializing != 0 && b.instanceStorage(b.child(id, 0)))
+            b.table.fail(DiagnosticCode.PartialClassInstance, "A method on a stored field requires a fully initialized instance", b.part(id, 0).span);
+        if (b.defaultRoot(b.child(id, 0)))
+            b.defaultError(b.unit.nameSpan(id), "A default cannot call a method on a read-only receiver");
+    }
     if (invoke) t = b.program.methodView(b.body, b.child(id, 0), t);
     // A nominal array keeps its leaf's symbol for type identity. Its
     // providers still belong to the array, including recursive ::str.
@@ -192,7 +235,8 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
             if (bounds::size != 0) return call(b, id, bounds, 1, t);
         }
         if (owner == 0 || b.table.syntax(owner).kind != NodeKind.ClassDeclaration) {
-            b.table.fail(DiagnosticCode.InvalidClassLifecycle, "new requires a class type", n.span);
+            b.table.fail(DiagnosticCode.InvalidClassLifecycle,
+                         if (t.name == "Object") "No constructor declared for Object" else "new requires a class type", n.span);
             return empty();
         }
         return call(b, id, b.table.find(owner, b.table.get(owner).name), 1, t);
@@ -212,7 +256,11 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
     if (root.receiver && b.table.isScope(owner)) {
         candidates = b.table.scopeMembers(owner, n.value, b.unit.nameSpan(id), b.table.get(owner).file == b.declaration().file);
         if (b.failed()) return empty();
-    } else candidates = b.members(owner, n.value);
+    } else {
+        if (invoke && !root.receiver && !scoped && t.symbol != 0 && b.table.syntax(t.symbol).kind == NodeKind.ClassDeclaration)
+            candidates = classMethods(b.program, t, n.value);
+        if (candidates::size == 0) candidates = b.members(owner, n.value);
+    }
     if (n.kind == NodeKind.ProviderExpression && !root.receiver) {
         usize active := stateTarget(b, stateHost(b, b.child(id, 0), t), n.value);
         if (active != 0) {
@@ -281,8 +329,11 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         }
         if (s.kind == SymbolKind.Type || s.kind == SymbolKind.Namespace || s.kind == SymbolKind.State || s.kind == SymbolKind.StateAttachment)
             return value({s.name, target}, target, true);
-        if (s.kind == SymbolKind.Operator && n.kind == NodeKind.ProviderExpression)
+        if (s.kind == SymbolKind.Operator && n.kind == NodeKind.ProviderExpression) {
+            if (b.defaultRoot(b.child(id, 0)) && n.value == "str")
+                b.defaultError(b.part(id, 0).span, "A default cannot call a formatter through a read-only receiver");
             return call(b, id, [target], 1, t);
+        }
         if (s.kind == SymbolKind.Function) return functionValue(b, id, candidates, t);
         if (s.kind == SymbolKind.Method) return value({"function", target}, target);
     }

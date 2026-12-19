@@ -48,6 +48,12 @@ pub fn<ValueRef[]> lowerValues(FunctionLowering f, NodeId id, final ResolvedType
         def kind := f.unit.node(id).kind;
         if (kind == NodeKind.IfExpression || kind == NodeKind.IfStatement)
             return [conditional(f, id, true, destinations[0])];
+        // A terminating arm runs its effects without contributing an
+        // address to the conditional result.
+        if (!f.owner.program.expression(f.context, id).fallsThrough) {
+            expression(f, id);
+            return [];
+        }
         return [f.referenceArgument(id)];
     }
     if (destinations::size == 1) return [f.lowerAs(id, destinations[0])];

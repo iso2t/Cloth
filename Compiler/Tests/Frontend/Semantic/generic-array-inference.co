@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// An empty literal contributes no element type. The selected type must
+// reach lowering even when it came from a later argument or a default.
+fn<T> first<T>(T[] items, T item) {
+    items.append(item);
+    return items[0];
+}
+
+fn<T> forward<T>(T item) = first<T>([], item);
+fn<int> count<T=int>(T[] items) = items::size -> int;
+
+pub fn<int> main() = first([], 42) + forward(2) + count([]);
+
+// RUN: %cloth --kind executable --src "%/s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 44 "%t.exe"

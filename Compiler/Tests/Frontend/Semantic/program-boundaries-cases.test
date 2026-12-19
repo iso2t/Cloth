@@ -6,18 +6,18 @@ EXPECT: C3032
 fn<int> broken() = true;
 
 # Ownership Object Is The Built In Reference Root
-PENDING: C3088
+EXPECT: C3088
 typedef<class> Object;
 
-PENDING: C3090
+EXPECT: C3090
 fn<Object> make() = Object::new;
 
-PENDING: C3088
+EXPECT: C3088
 typedef<class> Child : Object(1);
 
 EXPECT: C3032
 fn<Object> box(int n) = n;
 
-PENDING: C3032
+EXPECT: C3032
 typedef<struct> Item {}
 fn<Object> box(Item v) = v;

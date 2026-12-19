@@ -76,6 +76,7 @@ fn bindDeferred(Body b, NodeId id, usize count, NodeId blockId, ResolvedType[] d
     TokenSpan? outer := b.deferredBinding;
     def writes := b.writes;
     b.deferredBinding = b.unit.nameSpan(b.child(id, 0));
+    b.forgetMutableMetadata();
     // A deferred read can run after the captured storage changes.
     for (def i <- 0..b.narrowed::size)
         if (!b.narrowed[i].presence()) b.narrowed[i].key = "";
@@ -233,6 +234,12 @@ fn bind(Body b, NodeId id) {
         return;
     }
     if (source.kind == NodeKind.DeferredBlock) {
+        for (def type <- declared) {
+            if (type.borrowed()) {
+                b.table.fail(DiagnosticCode.PointerLifetime, "A local address requires an eager initializer", n.span);
+                return;
+            }
+        }
         bindDeferred(b, id, count, initializer, declared);
         return;
     }
@@ -291,8 +298,7 @@ fn bind(Body b, NodeId id) {
                 def sourceId := b.unit.ungroup(initializer);
                 constraintWrite(b, target, target, sourceId, t, constraintOperand(b, sourceId));
             }
-        } else if (t.name == "null" || t.nullable()) b.table.fail(DiagnosticCode.ExplicitNullableType,
-            "A nullable value requires an explicit destination type",
+        } else b.checkInferred(t,
             if (source.kind == NodeKind.ResultList) b.part(initializer, index).span else source.span);
         NodeId? annotation := b.unit.first(target, NodeKind.TypeReference);
         if (annotation != null && b.node(annotation).value.endsWith("&")) {
@@ -311,7 +317,7 @@ fn bind(Body b, NodeId id) {
         b.bind(target, t, n.value == ":=");
         if (b.failed()) return;
         if (reference) {
-            b.program.noteAddress(b.body, target, b.inDefault);
+            b.program.noteAddress(b.body, target, b.inDefault());
             b.locals[b.locals::size - 1].alias = alias;
             LocalReference? sourceLocal := b.program.local(b.body, initializer);
             if (sourceLocal != null && b.program.heap.owner(b.body, sourceLocal.declaration, true))
@@ -323,13 +329,14 @@ fn bind(Body b, NodeId id) {
             b.program.recordCondition(b.body, target, initializer);
         if (t.nullable() && b.path(target) == target.index::str) b.assigned(target, t, info.results[index]);
         if (pointee != "") b.recordPointer(b.path(target), pointee);
-        if (received == 1 && (t.symbol != 0 || t.array())) b.assignLocal(b.locals::size, initializer, length);
+        if (received == 1 && (t.symbol != 0 || t.array() || t.name == "typeinfo")) b.assignLocal(b.locals::size, initializer, length);
     }
 }
 
 fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null) {
     Node n := b.node(id);
     if (n.kind == NodeKind.Discard) return plain("");
+    if (b.defaultRoot(id)) b.defaultError(n.span, "Parameter defaults can only read the receiver and earlier parameters");
     if (n.kind == NodeKind.NameExpression) {
         usize slot := b.local(n.value);
         if (slot != 0) {
@@ -351,7 +358,10 @@ fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null) {
         }
     }
     if (n.kind == NodeKind.IndexExpression || n.kind == NodeKind.MemberExpression) b.requireMutable(id);
+    NodeId? saved := b.writeDestination;
+    b.writeDestination = id;
     ExpressionInfo target := if (n.kind == NodeKind.IndexExpression) subscript(b, id, op, rhs) else expression(b, id);
+    b.writeDestination = saved;
     if (n.kind == NodeKind.IndexExpression && !b.failed()) b.program.record(b.body, id, target);
     if (n.kind == NodeKind.UnaryExpression && n.value == "*" &&
         b.program.expression(b.body, b.child(id, 0)).first().readOnlyPointer())
@@ -467,6 +477,7 @@ fn assign(Body b, NodeId id) {
         ResolvedType actual = result.results[source];
         if (n.value == "=") {
             b.require(t, actual, op);
+            if (indexedWrite && t.array()) b.checkRow(b.child(b.child(id, i), 0), rhs, actual);
             if (!b.failed() && t.payload().pointer()) checkAddressWrite(b, b.child(id, i), rhs);
             string pointee := if (t.payload().pointer() && result.results::size == 1) b.pointerValue(rhs) else "";
             ConstantValue? candidate = null;
@@ -539,11 +550,11 @@ fn<ExpressionInfo> branch(Body b, NodeId id, bool required, ResolvedType? hint, 
     return expression(b, id, hint, expected);
 }
 
-fn<TokenSpan> branchTail(Body b, NodeId arm) {
+fn<NodeId> branchTail(Body b, NodeId arm) {
     def node := b.node(arm);
-    if (node.kind != NodeKind.Block || node.childCount == 0) return node.span;
+    if (node.kind != NodeKind.Block || node.childCount == 0) return arm;
     def tail := b.child(arm, node.childCount - 1);
-    return if (b.node(tail).kind == NodeKind.ExpressionStatement) b.part(tail, 0).span else b.node(tail).span;
+    return if (b.node(tail).kind == NodeKind.ExpressionStatement) b.child(tail, 0) else tail;
 }
 
 // A field initialized on the missing edge is present on both exits.
@@ -556,6 +567,18 @@ fn<ReadProof[]> commonPresence(ReadProof[]? prior, final ReadProof[] facts) {
         bool found = false;
         for (def key <- facts) if (key == result[i]) { found = true; break; }
         if (!found) result[i].key = "";
+    }
+    return result;
+}
+
+// A local still describes a known type only if all paths reaching
+// the join agree. Returning arms contribute neither locals nor values.
+fn<ResolvedType?[]> commonMetadata(ResolvedType?[]? prior, final Local[] path) {
+    ResolvedType?[] result = [];
+    for (def i <- 0..path::size) {
+        ResolvedType? subject := path[i].represented;
+        if (prior != null && prior[i] != subject) result.append(null);
+        else result.append(subject);
     }
     return result;
 }
@@ -580,6 +603,8 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
     bool falls = false;
     bool reachable = true;
     string? commonText = null;
+    ResolvedType? commonType = null;
+    ResolvedType?[]? metadata = null;
     ExpressionInfo result = empty(false);
     usize i = 0;
     while (i < n.childCount && !b.failed()) {
@@ -608,8 +633,26 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         if (test) b.narrow(conditionId, true);
         def savedJumps := b.jumps;
         ExpressionInfo current := branch(b, arm, required, hint, expected);
+        // A terminating block has no tail address. Save its flow just
+        // as expression() does for a direct call that never returns.
+        if (required && !current.fallsThrough && (b.node(arm).kind == NodeKind.Block || b.node(arm).kind == NodeKind.ReturnStatement))
+            b.program.record(b.body, arm, current);
+        // Check the writable slot while arm-local bindings still exist.
+        if (required && current.fallsThrough && expected::size == 1 && expected[0].reference() && !b.failed()) {
+            def tail := b.unit.ungroup(branchTail(b, arm));
+            def kind := b.node(tail).kind;
+            if (kind != NodeKind.IfExpression && kind != NodeKind.IfStatement)
+                requireReference(b, tail, valueType(expected[0]), false);
+        }
         if (!possible) b.jumps = savedJumps;
-        if (possible && current.fallsThrough) common = commonPresence(common, b.narrowed);
+        if (possible && current.fallsThrough) {
+            common = commonPresence(common, b.narrowed);
+            if (required && current.first().name == "typeinfo") {
+                ResolvedType? subject := b.representedType(arm);
+                if (!falls) commonType = subject;
+                else if (commonType != subject) commonType = null;
+            }
+        }
         if (addresses::size != 0) {
             bool exits := possible && current.fallsThrough;
             def values := finishArm(b, addresses, merged, exits);
@@ -619,6 +662,7 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         b.leave(saved);
         if (possible && current.fallsThrough) {
             if (b.tracksStates) states = commonStates(states, b.locals);
+            if (b.tracksMetadata) metadata = commonMetadata(metadata, b.locals);
             for (def j <- 0..incoming::size) {
                 if (incoming[j].live && !b.locals[j].live) escaped.append(j);
                 if (b.locals[j].length != incoming[j].length) changedLengths.append(j);
@@ -643,16 +687,12 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
             if (!result.fallsThrough) result = current;
             else if (result.results::size != current.results::size)
                 b.table.fail(DiagnosticCode.BranchResultArity,
-                             #"Conditional branches produce {result.results::size} and {current.results::size} results", branchTail(b, arm));
+                             #"Conditional branches produce {result.results::size} and {current.results::size} results", b.node(branchTail(b, arm)).span);
             else {
                 for (def j <- 0..result.results::size) {
                     ResolvedType left := result.results[j];
                     ResolvedType right := current.results[j];
                     if (sameType(left, right)) continue;
-                    if (left.floating() && right.floating()) {
-                        if (right.name == "float<64>" || left.name == "float<16>") result.results[j] = right;
-                        continue;
-                    }
                     ResolvedType? target = hint;
                     if (j < expected::size && expected[j].name != "") target = expected[j];
                     if (target != null && b.accepts(target, left) && b.accepts(target, right)) result.results[j] = target;
@@ -660,7 +700,7 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
                     else if (right.name == "null") result.results[j] = {left.payload().name + "?", left.symbol};
                     else if (!b.program.isObject(right.payload()) && b.accepts(right, left) && right.name != "bool") result.results[j] = right;
                     else if (b.program.isObject(left.payload()) || !b.accepts(left, right)) b.table.fail(DiagnosticCode.BranchTypeMismatch,
-                        #"Conditional result {j + 1} has types {left.name} and {right.name}", branchTail(b, arm));
+                        #"Conditional result {j + 1} has types {left.name} and {right.name}", b.node(branchTail(b, arm)).span);
                 }
             }
         }
@@ -669,6 +709,7 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
     if (!otherwise && reachable) {
         common = commonPresence(common, b.narrowed);
         if (b.tracksStates) states = commonStates(states, b.locals);
+        if (b.tracksMetadata) metadata = commonMetadata(metadata, b.locals);
     }
     if (merged != null) {
         def values := finishArm(b, addresses, merged, !otherwise && reachable);
@@ -682,10 +723,14 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         if (states != null) {
             for (def j <- 0..incoming::size) b.locals[j].states = states[j];
         }
+        if (metadata != null) {
+            for (def j <- 0..incoming::size) b.locals[j].represented = metadata[j];
+        }
     }
     for (def slot <- escaped) b.locals[slot].live = false;
     if (!required) return empty(falls || (!otherwise && reachable));
     if (commonText != null) b.program.rememberText(b.body, id, commonText);
+    if (commonType != null) b.metadata.append({id, commonType});
     // Each arm boxes into the requested Number view. In particular, a
     // nullable destination keeps its presence tag at the merge.
     if (hint != null && b.program.isNumber(hint.payload()) && result.results::size == 1 && b.accepts(hint, result.first()))
@@ -729,7 +774,7 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
         b.unknownEffect();
         // If a do loop cannot repeat, its own writes cannot invalidate a
         // proof on entry. Only check a closed test early, and only once.
-        if (n.kind == NodeKind.DoWhileStatement && b.narrowed::size != 0 && literalTest(b, b.child(id, 1))) {
+        if (n.kind == NodeKind.DoWhileStatement && literalTest(b, b.child(id, 1))) {
             condition(b, b.child(id, 1));
             repeat = b.testTruth(b.child(id, 1));
             checkedTest = true;
@@ -737,9 +782,10 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
         if (repeat == null || repeat) loopPresence(b, id);
         b.forgetArrayLengths();
     }
+    if (repeat == null || repeat) b.forgetMutableMetadata();
     Scope saved := b.enter();
     usize before := b.narrowed::size;
-    def savedJumps := b.jumps;
+    def savedJumps = b.jumps;
     b.jumps = {false, false};
     b.loops++;
     bool sourceExited = false;
@@ -751,6 +797,8 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
         ResolvedType? hint = null;
         if (type != null) {
             ResolvedType annotation := b.resolve(type);
+            if (annotation.borrowed())
+                b.table.fail(DiagnosticCode.InvalidStorageReference, "Iteration binds an element value", b.node(target).span);
             expected = annotation;
             if (b.part(id, 1).kind == NodeKind.ArrayLiteral) hint = {annotation.name + "[]", annotation.symbol};
             else hint = b.program.rangeOf(annotation);
@@ -793,6 +841,7 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
             b.require(expected, element, b.node(target).span);
             element = expected;
         }
+        if (type == null) b.checkInferred(element, b.part(id, 1).span);
         b.bind(target, element, false);
         loopPresence(b, id);
         if (n.childCount == 4) rangeStep(b, b.child(id, 2), element);
@@ -804,7 +853,17 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
     } else {
         reachesContinuation = statement(b, b.child(id, 0)).fallsThrough || b.jumps.continues;
         if (!reachesContinuation && !b.jumps.breaks) sourceExited = true;
-        if (!checkedTest) condition(b, b.child(id, 1));
+        if (!checkedTest) {
+            // A jump in the trailing condition belongs to the enclosing
+            // loop. Only jumps in the body target this do-while.
+            def inner := b.jumps;
+            b.jumps = savedJumps;
+            b.loops--;
+            condition(b, b.child(id, 1));
+            b.loops++;
+            savedJumps = b.jumps;
+            b.jumps = inner;
+        }
     }
     b.loops--;
     bool forever = false;
@@ -828,7 +887,9 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
     if (b.failed()) return empty();
     Node n := b.node(id);
     NodeKind k := n.kind;
-    if (k == NodeKind.ReturnStatement && (b.initializing != 0 || b.beforeInitialization))
+    if (k == NodeKind.ReturnStatement && b.inDefault() && b.deferredBinding == null)
+        b.defaultError(n.span, "'return' cannot leave a parameter default");
+    if (k == NodeKind.ReturnStatement && b.deferredBinding == null && (b.initializing != 0 || b.beforeInitialization))
         b.table.fail(DiagnosticCode.PartialClassInstance, "'return' cannot leave class initialization", n.span);
     if (k == NodeKind.BindingDeclaration) bind(b, id);
     else if (k == NodeKind.Assignment || k == NodeKind.Update) assign(b, id);

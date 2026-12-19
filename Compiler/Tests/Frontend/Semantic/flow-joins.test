@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# A known metadata value must agree on every continuing path.
+EXPECT: OK
+fn mixed(bool flag) { def d = bool::type; if (flag) d = int::type; d::width; }
+fn same(bool flag) { def d = bool::type; if (flag) d = int::type; else d = int::type; d::width; }
+
+EXPECT: C3048
+fn same(bool flag) { def d = int::type; if (flag) d = bool::type; else d = bool::type; d::width; }
+
+EXPECT: C3048
+fn early(bool flag) { def d = if (flag) { return; } else { bool::type; }; d::width; }
+
+# Removing a later element preserves a local array's earlier indices.
+# Shared object fields may be mutated through another handle.
+EXPECT: OK
+fn<int> local(int?[] a) { if (a[0] == null) return 1; a.removeAt(1); return a[0]; }
+
+EXPECT: C3032
+typedef<class> Box(pub def<int?[]> a);
+fn<int> shared(Box x, Box y) { if (x.a[0] == null) return 1; y.a.removeAt(1); return x.a[0]; }
+
+# A deferred read can yield a different value after a terminating fallback.
+EXPECT: C3032
+using std::system;
+fn<int> read(int? n) { int? item = { return n; }; int value = item ?: std::exit(1); return item; }
+
+# Every continuing arm must supply writable storage from the same caller.
+EXPECT: C3146
+fn<int&> read(final int& n, bool flag) = if (flag) n else n;
+
+EXPECT: C3147
+fn<int&> choose(int& a, int& b, bool flag) = if (flag) { return a; } else b;

@@ -14,11 +14,11 @@ fn<int> f(bool skip, int? v) { do { if (skip) break; v = 1; } while (v == null);
 EXPECT: C3062
 fn f(int? v) { if (v != null) { do { def a = v+1; v = null; } while (true); } }
 
-PENDING: C3033
+EXPECT: C3033
 fn<int> f() { while (true) { do continue; while (if (true) { break; } else { false; }); } }
 
 # Checks Loop Reads Against Writes Even On Unreachable Paths
-PENDING: C3003
+EXPECT: C3003
 fn f(bool? flag) { Range<int> clear = { flag = null; return 1..3; }; if (flag != null) { while (false) { bool plain = flag; bool member = 1 is clear; } } }
 
 EXPECT: C3003
@@ -51,7 +51,7 @@ fn<int> f(int? x) { if (x is Number) return x; return 7; }
 EXPECT: C3032
 fn<int> f(int? x) { if (x is int?) return x; return 7; }
 
-PENDING: C3032
+EXPECT: C3032
 fn<int> f<T>(int? x) { if (x is T) return x; return 7; }
 
 EXPECT: C3032
@@ -67,7 +67,7 @@ fn<int> f(int?[] a, usize i) { if (a[i] is int) return a[i]; return 0; }
 EXPECT: C3032
 fn<int> f(int? x) { if (x is int) { x = null; return x; } return 0; }
 
-PENDING: C3032
+EXPECT: C3032
 fn<int> f(int? x) { int? read = { return x; }; if (read is int) return read; return 0; }
 
 # Keeps Indexed Field Proofs Only For Stable Storage
@@ -84,30 +84,30 @@ fn<int> f(int?[] a, usize i) { if (a[i] != null) return a[i] + 1; return 0; }
 EXPECT: C3062
 fn<int> f(int?[] a) { usize i = { a[0] = null; return 0; }; if (a[i::min] != null) return a[0] + 1; return 0; }
 
-PENDING: C3062
+EXPECT: C3062
 typedef<class> Box(pub def<int?[]> a); fn<int> f(Box x, Box y) { if (x.a[1] == null) return 0; y.a[1] = null; return x.a[1] + 1; }
 
-PENDING: C3062
+EXPECT: C3062
 typedef<class> Bag { pub operator [](usize i) -> int? = null; } fn<int> f(Bag b) { if (b[1] != null) return b[1] + 1; return 0; }
 
 EXPECT: C3062
 fn f(int[]?[] a) { usize capacity = { a[1] = null; return 8; }; if (a[1] != null) a[1].reserve(capacity); }
 
 # Keeps Checks For Array Slots Before A Shift
-PENDING: C3062
+EXPECT: C3062
 typedef<class> Box(pub def<int?[]> a); fn<int> f(Box x, Box y) { if (x.a[1] == null) return 0; y.a.removeAt(0); return x.a[1] + 1; }
 
 # Requires Present Storage While Selecting An Indexed Write
-PENDING: C3062
+EXPECT: C3062
 fn f(int[][]? a) { int i = { a = null; return 0; }; if (a != null) a[i][0] = 1; }
 
-PENDING: C3062
+EXPECT: C3062
 fn f(int[][]? a) { if (a != null) a[if (true) { a = null; 0; } else 0][if (true) { a = [[1]]; 0; } else 0]++; }
 
-PENDING: C3062
+EXPECT: C3062
 fn f(int[]?[] a) { int i = { a[0] = null; return 0; }; if (a[0] != null) a[0][i]++; }
 
-PENDING: C3062
+EXPECT: C3062
 typedef<struct> S { pub int n; } fn f(S[1]? a) { int i = { a = null; return 0; }; if (a != null) a[i].n++; }
 
 EXPECT: OK
@@ -123,7 +123,7 @@ EXPECT: OK
 fn f(int[]? a) { if (a != null) a[0] += (if (true) { a = [1]; 2; } else 0); }
 
 # Carries Presence Through Guards And Exiting Fallbacks
-PENDING: OK
+EXPECT: OK
 fn<int> f(int? v) { def n = v ?: if (true) { return 0; } else { 1; }; return v; }
 
 EXPECT: C3032
@@ -136,10 +136,10 @@ fn f(int? item) { def copy = item; }
 EXPECT: C3061
 fn f(int? item) { def first, second = item; }
 
-PENDING: C3061
+EXPECT: C3061
 fn f(int?[] items) { for (def item <- items) {} }
 
-PENDING: C3061
+EXPECT: C3061
 fn<T[]> f<T>(T[] items) { def copy = items; return copy; }
 
 EXPECT: OK
@@ -160,7 +160,7 @@ fn<int> restore(C c) { c -> Ready; return 1; }
 fn<int> test(C c) { c -> Other; return c::run(c); }
 
 # Rejects State Calls On Proven Empty Receivers
-PENDING: C3130
+EXPECT: C3130
 typedef<class> Device(int id) { pub Device() : (1) {} pub state<int> ::read(); }
 fn<int> test() = Device::new()::read();
 
@@ -218,17 +218,17 @@ typedef<class> Cell { pub mt set(int n) {} }
 fn f(Cell? cell) { int arg = { cell = null; return 1; }; if (cell != null) cell.set(arg); }
 
 # Checks The Original Storage Of Guarded Array Mutations
-PENDING: C3002
+EXPECT: C3002
 fn f(final int[]? a) { a?.append(1); }
 
-PENDING: C3002
+EXPECT: C3002
 fn f() { int[]? a := []; a?.reserve(8); }
 
-PENDING: C3002
+EXPECT: C3002
 typedef<class> Box(pub final int[]? a);
 fn f(Box b) { b.a?.clear(); }
 
-PENDING: C3002
+EXPECT: C3002
 typedef<struct> Bag { pub int[]? a; }
 fn f(final Bag? b) { b?.a?.clear(); }
 
@@ -238,6 +238,6 @@ fn f(int[]?[] rows) { rows[0]?.clear(); }
 EXPECT: C3062
 fn f(int[]? a) { int n = { a = null; return 1; }; a?.append(n); }
 
-PENDING: C3062
+EXPECT: C3062
 typedef<struct> Bag { pub int[]? a; }
 fn f(Bag? b) { int n = { b = null; return 1; }; b?.a?.append(n); }

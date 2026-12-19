@@ -41,13 +41,13 @@ EXPECT: OK
 typedef<class> Word { pub operator<string> ==() = "x"; }
 fn<bool> f(Word w) { string rhs = { w::delete; return "x"; }; return w == rhs; }
 
-PENDING: C3062
+EXPECT: C3062
 typedef<class> Box { pub def<string?> name = "x"; }
 typedef<class> Clear { pub operator<usize> ==() -> usize = 0; }
 fn<bool> f(Box b, Clear c) { if (b.name != null) return c == b.name::size; return false; }
 
 # Short Circuits Only The Built In Logical Operations
-PENDING: C3066
+EXPECT: C3066
 typedef<class> P { pub operator &&(bool b) = b; }
 fn f(P p, bool x ?: p && true) {}
 

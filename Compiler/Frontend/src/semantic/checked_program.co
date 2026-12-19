@@ -15,7 +15,7 @@ using semantic.calls: argumentsOf, specializeMember;
 using semantic.inheritance: dispatchImplementation;
 using semantic.instances: GenericInstance, TemplateUse, applicationSpan, checkDependencies, newReceiver;
 using semantic.imports: SourceModule, loadImports, releaseImports;
-using semantic.signatures: checkRangeSignature, resolveSignatures;
+using semantic.signatures: checkSignatureTypes, resolveSignatures;
 using semantic.struct_storage: checkStorage;
 using semantic.state_tables: stateDefinition, StateSelection, classStates, collectContracts, stateImplementation;
 using semantic.symbol_table: SymbolKind, SymbolTable;
@@ -367,13 +367,19 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         return instances[body - table.size() - 1].apply(self, type);
     }
 
+    pub mt templateType(usize origin, NodeId site, ResolvedType type) {
+        if (type.symbol == 0 || table.get(type.symbol).kind != SymbolKind.Type || !generic(type.symbol)) return;
+        def nested := structArguments(origin, type);
+        if (nested::size != 0) uses.append({origin, site, type.symbol, plain(""), nested});
+    }
+
     pub mt checkTemplates() = checkDependencies(self, uses);
 
     // A failing expression in the body
     // takes precedence over a bound on its newly substituted signature.
     pub mt checkInstanceSignature(usize body) {
         def instance := instances[body - table.size() - 1];
-        checkRangeSignature(self, instance.symbol, signature(body), instance.site);
+        checkSignatureTypes(self, instance.symbol, signature(body), instance.site);
     }
 
     // Function values keep the source declaration for calls. Their
@@ -443,6 +449,18 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         }
         if (caller == origin && (declarations[origin - 1].generics::size != 0 ||
             (scope != 0 && declarations[scope - 1].generics::size != 0))) {
+            // Explicit generic types are instantiated before the call
+            // that uses them, each at its own source range.
+            def unit := table.unit(origin);
+            usize index = 0;
+            for (def i <- 0..unit.node(site).childCount) {
+                if (index == types::size) break;
+                def argument := unit.child(site, i);
+                if (unit.node(argument).kind != NodeKind.TypeArgument) continue;
+                def type := types[index];
+                index++;
+                templateType(origin, argument, type);
+            }
             uses.append({origin, site, target, concrete, types});
             return target;
         }
@@ -455,8 +473,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         // A receiver's type arguments can name declarations that are only
         // visible at the application site (for example OwningList<Item>).
         usize lookup := applicationScope(caller);
-        GenericInstance instance := {target, concrete, types, depth, lookup, applicationSpan(table, origin, site)};
-        instance.checkLimit(table, if (charge) charged else 0, false);
+        GenericInstance instance := {target, concrete, types, depth, lookup, applicationSpan(table, origin, site), 0};
+        instance.checkLimit(table, if (charge) charged else 0);
         if (table.failed) return target;
         if (charge) charged++;
         instances.append(instance);

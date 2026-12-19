@@ -95,7 +95,7 @@ pub fn<ExpressionInfo> consumeOwner(Body b, NodeId id, usize offset, usize targe
             def params := b.program.signature(b.body).parameters;
             for (def i <- 0..params::size) {
                 if (params[i].node.index != name.index || params[i].boundType().borrowed()) continue;
-                if (b.inDefault) b.table.fail(DiagnosticCode.InvalidParameterDefault, "A default can only read an earlier parameter",
+                if (b.inDefault()) b.table.fail(DiagnosticCode.InvalidParameterDefault, "A default can only read an earlier parameter",
                                               b.node(id).span, "", binding.span);
                 if (!heap.required(b.body, i)) heap.requirements.append({b.body, i, b.unit.nameSpan(id)});
                 owner = true;
