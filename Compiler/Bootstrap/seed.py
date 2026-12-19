@@ -80,17 +80,32 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
         includes.append(env["C_INCLUDE_PATH"])
     env["C_INCLUDE_PATH"] = os.pathsep.join(dict.fromkeys(includes))
     env["CLOTH_BOOTSTRAP_TARGET"] = target
-    args = [shuttle, "build", "--manifest-path", PROJECT, "--cc", LINKER]
-    if compiler:
-        args.extend(["--compiler", compiler])
+
+    def compile_driver(tool, *targets):
+        args = [shuttle, "build", *targets, "--manifest-path", PROJECT, "--cc", LINKER]
+        if tool:
+            args.extend(["--compiler", tool])
+        if stdlib:
+            args.extend(["--stdlib", stdlib])
+        if runtime_dir:
+            args.extend(["--runtime-dir", runtime_dir])
+        built = Path(output(*args, env=env))
+        if output(built, "--print-target") != target:
+            raise ValueError(f"rebuilt compiler does not target {target}")
+        return built
+
+    # A seed predating quantified comparisons can still build the parser
+    # and backend with the small, seed-compatible entry point. Only the
+    # normal executable participates in the two-stage comparison.
     if stdlib:
-        args.extend(["--stdlib", stdlib])
-    if runtime_dir:
-        args.extend(["--runtime-dir", runtime_dir])
-    built = Path(output(*args, env=env))
-    if output(built, "--print-target") != target:
-        raise ValueError(f"rebuilt compiler does not target {target}")
-    return built
+        probe = subprocess.run([compiler or SEED / COMPILER, "-P", "--src", PROJECT / "Frontend/src/main.co"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if probe.returncode == 1:
+            print("Building a driver for the new syntax with the older seed", flush=True)
+            compiler = compile_driver(compiler, "seed-driver")
+        else:
+            probe.check_returncode()
+    return compile_driver(compiler)
 
 
 def write_package(stage, metadata, directory):

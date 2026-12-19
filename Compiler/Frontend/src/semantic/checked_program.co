@@ -541,6 +541,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         def test := unit.ungroup(id);
         def n := unit.node(test);
         if (n.kind == NodeKind.BooleanLiteral) return n.value == Keyword.KTrue;
+        if (n.kind == NodeKind.QuantifiedComparison) return testTruth(body, unit.child(test, 1));
         if ((n.kind == NodeKind.UnaryExpression && n.value == Operator.ONot) ||
             (n.kind == NodeKind.BinaryExpression && isLogical(n.value))) {
             if (expression(body, test).target != 0 || projection(body, test) != 0) return null;
@@ -958,6 +959,12 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         if (entry == 0) return null;
         usize offset := entry - 1;
         return locals[offset];
+    }
+    // The source expression is the declaration of the implicit temporary.
+    // Follow this link for provenance only. A read must not rerun the source.
+    pub mt<NodeId> comparisonSource(usize context, NodeId use) {
+        LocalReference? binding := local(context, use);
+        return if (binding == null) use else binding.declaration;
     }
     // A presence proof changes the read type. The same place still
     // stores a tag and payload when it is assigned to or addressed.

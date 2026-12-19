@@ -237,6 +237,8 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
     def k := n.kind;
     if (k == NodeKind.IntegerLiteral || k == NodeKind.CharacterLiteral || k == NodeKind.StringLiteral) return textValue(n.value);
     if (k == NodeKind.BooleanLiteral) return booleanValue(n.value == Keyword.KTrue);
+    if (k == NodeKind.QuantifiedComparison)
+        return evaluateConstant(program, body, unit.child(id, 1), required, membership, flow, testing);
     if (k == NodeKind.GroupExpression || k == NodeKind.ExpressionStatement || (k == NodeKind.Block && n.childCount == 1))
         return evaluateConstant(program, body, unit.child(id, 0), required, membership, flow, testing);
     def info := program.expression(body, id);
@@ -251,7 +253,13 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
     } else if (program.callTarget(body, id) != null) return null;
     if (type.nullable() || program.projection(body, id) != 0) return null;
     if (k == NodeKind.FloatLiteral) return realValue(floatingValue(n.value, type.width(0)));
-    if (k == NodeKind.NameExpression || k == NodeKind.ProviderExpression || k == NodeKind.MemberExpression || k == NodeKind.TypeReference) {
+    if (k == NodeKind.ComparisonSubject) {
+        LocalReference? source := program.local(body, id);
+        if (source == null) return null;
+        return evaluateConstant(program, body, source.declaration, required, membership, flow, testing);
+    }
+    if (k == NodeKind.NameExpression || k == NodeKind.ProviderExpression || k == NodeKind.MemberExpression
+        || k == NodeKind.InferredCase || k == NodeKind.TypeReference) {
         if (info.target != 0) {
             def item := table.get(info.target);
             if (item.kind == SymbolKind.Constant) return program.constant(info.target);

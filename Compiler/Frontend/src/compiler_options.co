@@ -11,19 +11,34 @@ using util.unicode_identifier: canonicalName, identifierStart, identifierContinu
 // Only the explicit lexer modes use the special lexer exit codes.
 pub typedef<enum> Mode(pub isize status) {
     pub {
-        Tokens(0), Tree(0), Symbols(0), Check(0), SilentScan(0xD00001), PrintScan(0xD00002),
-        Help(0), Version(0), PrintTarget(0);
+        Tokens(0), 
+        Tree(0), 
+        Symbols(0), 
+        Check(0), 
+        SilentScan(0xD00001), 
+        PrintScan(0xD00002),
+        Help(0), 
+        Version(0), 
+        PrintTarget(0);
     }
 }
 
 pub typedef<struct> COptions {
     pub {
-        Mode mode, string path;
-        string library, string moduleName, string[] modules, SourceModule[] sourceModules;
-        bool executable, bool record;
-        string[] includes, string[] sources;
-        usize bits, string triple;
-        EmitKind? format, string output;
+        Mode mode, 
+        string path;
+        string library, 
+        string moduleName, 
+        string[] modules, 
+        SourceModule[] sourceModules;
+        bool executable, 
+        bool record;
+        string[] includes, 
+        string[] sources;
+        usize bits, 
+        string triple;
+        EmitKind? format, 
+        string output;
     }
 
     pub mt<bool> hasCInputs() = includes::size != 0 || sources::size != 0;

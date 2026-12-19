@@ -29,6 +29,7 @@ pub fn ownershipIntrinsic(FunctionLowering f, NodeId id, string key) {
 }
 
 pub fn<bool> directSelf(FunctionLowering f, NodeId id) {
+    if (f.unit.node(id).kind == NodeKind.ComparisonSubject) id = f.owner.program.comparisonSource(f.context, id);
     if (f.unit.node(id).kind == NodeKind.GroupExpression) return directSelf(f, f.unit.child(id, 0));
     return f.unit.node(id).kind == NodeKind.NameExpression && f.unit.node(id).value == Keyword.KSelf;
 }

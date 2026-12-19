@@ -1072,6 +1072,12 @@ and C runtime to Shuttle. Its intermediate executable goes under
 ``Compiler/build/<target>/``. The `linker driver <Bootstrap/llvm-link>`_
 links against the selected LLVM installation and embeds the target triple.
 
+When an older seed cannot parse the quantified comparisons in
+`main.co <Frontend/src/main.co>`_, the seed tool first builds the
+``seed-driver`` target. This entry point uses the current parser and
+backend to compile the full driver. Both comparison stages below use
+the full entry point. The installed seed stays in place.
+
 Rebuild the compiler with itself
 --------------------------------
 

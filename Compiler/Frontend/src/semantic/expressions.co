@@ -14,7 +14,7 @@ using semantic.index_operators: indexed;
 using semantic.inheritance: classMethods;
 using semantic.members: member;
 using std::strings;
-using semantic.operators: binary, cast, integer, localHint, numericPeer, unary;
+using semantic.operators: binary, cast, integer, localHint, numericPeer, subjectHint, unary;
 using semantic.statements: conditional;
 using semantic.states: stateHost, stateTarget, transition;
 using semantic.symbol_table: Symbol, SymbolKind;
@@ -359,9 +359,44 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
     return result;
 }
 
+fn<ExpressionInfo> quantified(Body b, NodeId id) {
+    def source := b.child(id, 0);
+    def tests := b.child(id, 1);
+    def type := scalar(b, source, subjectHint(b, source, tests));
+    if (b.failed() || b.stopped) return empty(false);
+    usize before := b.narrowed::size;
+    if (type.nullable() || b.node(id).value == Keyword.KIs) b.watchSubject(source);
+    def outer := b.comparisonSubject;
+    b.comparisonSubject = source;
+    def result := expression(b, tests);
+    b.comparisonSubject = outer;
+    b.finishSubject(before);
+    return result;
+}
+
 fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] expected) {
     Node n := b.node(id);
     NodeKind k := n.kind;
+    if (k == NodeKind.QuantifiedComparison) return quantified(b, id);
+    if (k == NodeKind.ComparisonSubject) {
+        def type := b.program.expression(b.body, b.comparisonSubject).first();
+        b.program.recordLocal(b.body, id, b.comparisonSubject, type);
+        return value(type);
+    }
+    if (k == NodeKind.InferredCase) {
+        if (hint == null || hint.symbol == 0 || hint.array() || hint.borrowed()
+            || b.table.syntax(hint.symbol).kind != NodeKind.EnumDeclaration) {
+            b.table.fail(DiagnosticCode.InvalidEnumMember, "A leading '.' requires an enum on the left", n.span);
+            return empty();
+        }
+        usize target := b.table.member(hint.symbol, n.value, SymbolKind.EnumCase);
+        if (target == 0) {
+            b.table.fail(DiagnosticCode.InvalidEnumMember, #"Unknown case '{n.value}' on {hint.name}", b.unit.nameSpan(id));
+            return empty();
+        }
+        if (!b.access(target, id)) return empty();
+        return value(hint, target);
+    }
     if (k == NodeKind.NameExpression || k == NodeKind.CallExpression) return name(b, id, k == NodeKind.CallExpression, hint, expected);
     if (k == NodeKind.TypeExpression && n.value.contains(Operator.OBracketOpen.spelling)) {
         usize? open := n.value.indexOf(Operator.OBracketOpen.spelling);

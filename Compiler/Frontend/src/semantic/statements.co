@@ -180,7 +180,7 @@ fn constraintWrite(Body b, NodeId declaration, NodeId target, NodeId site, Resol
     if (bounds == null) return;
     def number := converted(value, type);
     if (rangeMatch(bounds, number, b.program.rangeOf(type), type)) {
-        b.narrowed.append({b.storageKey(declaration), plain(""), false, "", number.lower});
+        b.narrowed.append({b.storageKey(declaration), plain(""), false, "", number.lower, null});
         b.program.proveStore(b.body, target);
         return;
     }

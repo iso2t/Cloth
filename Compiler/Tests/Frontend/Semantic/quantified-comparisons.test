@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# DEFINE: %{reject} = %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+
+# RUN: echo 'fn bad(int x) = x == |();' > "%t.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=EMPTY < "%t.err"
+# RUN: echo 'fn bad(int x) = x == &(1,);' > "%t.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=EMPTY < "%t.err"
+# EMPTY: [C2000] Error: Expected a comparison alternative
+
+# RUN: echo 'fn bad(int x) = x == |(1);' > "%t.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=SINGLE < "%t.err"
+# SINGLE: [C2000] Error: Expected at least two comparison alternatives
+
+# RUN: echo 'fn bad(int x) = x + |(1, 2);' > "%t.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=POSITION < "%t.err"
+# POSITION: [C2006] Error: Unexpected token '|'
+
+# Even a statically skipped alternative must type check.
+# RUN: echo 'fn<bool> bad() = 42 == |(42, "bad");' > "%t.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=TYPE < "%t.err"
+# TYPE: [C3009] Error: Cannot compare int with string
+# TYPE: .co:1:30
+
+# RUN: echo 'fn<bool> bad(int x) = x == |(1, .Tree);' > "%t.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=CONTEXT < "%t.err"
+# CONTEXT: [C3095] Error: A leading '.' requires an enum on the left
+
+# RUN: echo 'typedef<enum> Mode { pub Tree, Hidden; } fn<bool> bad(Mode m) = m == |(.Tree, .Hidden);' > "%t.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=PRIVATE < "%t.err"
+# PRIVATE: [C3089] Error: 'Hidden' is private
+
+# RUN: echo 'typedef<enum> Mode { pub Tree; } fn<bool> bad(Mode m) = m != &(.Tree, .Typo);' > "%t.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=UNKNOWN < "%t.err"
+# UNKNOWN: [C3095] Error: Unknown case 'Typo' on Mode
+
+# The comparison is about the captured value. A write invalidates the proof for n.
+# RUN: echo 'fn<int> clear(int?& n) { n = null; return 0; }' > "%t.co"
+# RUN: echo 'fn<int> bad(int? n) { if (n != &(null, clear(n))) return n; return 0; }' >> "%t.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=WRITE < "%t.err"
+# WRITE: [C3032] Error: Expected int, found int?
+
+# RUN: echo 'typedef<class> Item {} fn<bool> bad(Item item) { item::delete; return item is |(Item, int); }' > "%t.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=DELETED < "%t.err"
+# DELETED: [C3092] Error: Access to a deleted class instance

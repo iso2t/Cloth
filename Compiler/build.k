@@ -6,5 +6,8 @@ project "cloth" version="0.1.0" {
     target "executable" entry="Frontend/src/main.co" {
         uses "Backend"
     }
+    target "executable" name="seed-driver" entry="Frontend/src/seed_driver.co" {
+        uses "Backend"
+    }
     target "library" name="backend" module="Backend"
 }

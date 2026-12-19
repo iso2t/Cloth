@@ -1,108 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using ast.source_unit: SourceUnit;
 using compiler_options: COptions, Mode, parseOptions, printHelp;
-using Diagnostics: DiagnosticCode, error;
-using file.output_file: checkOutput, publishFile;
-using file.source_file: SourceFile, readSource, sameFile;
-using lexer.lexer: Lexer;
-using parser.parser: parse;
-using semantic.checked_program: CheckedProgram;
-using semantic.imports: directoryOf;
-using semantic.symbol_table: SymbolTable;
+using driver: runDriver;
 using std::console;
-using util.symbol_printer: printSymbols;
-using util.ast_printer: printAst;
-using util.pstream: printLexer;
-using Backend: EmitKind, LoweredModule, OutputBuffer, ProgramLowering, checkInterop;
 
 const string NAME = "cloth";
 const string VERSION = "0.0.2";
-
-fn<bool> emitProgram(CheckedProgram program, final COptions options, EmitKind format, SourceFile source) {
-    string output = options.output;
-    if (output == "") {
-        string suffix := if (format == EmitKind.LlvmIr) "ll" else if (format == EmitKind.Assembly) "s" else "o";
-        output = options.path.substring(0, options.path::size - source.extension.suffix::size) + suffix;
-    }
-    if (!checkOutput(output)) return false;
-    for (def i <- 0..program.table.fileCount()) {
-        string input := program.table.file(i).unit.end().span.source.path;
-        if (sameFile(input, output)) {
-            error(DiagnosticCode.OutputOverwritesSource.code, #"Output '{output}' would overwrite source file '{input}'");
-            return false;
-        }
-    }
-    for (string input <- options.sources) {
-        if (sameFile(input, output)) {
-            error(DiagnosticCode.OutputOverwritesSource.code, #"Output would overwrite C source '{input}'");
-            return false;
-        }
-    }
-    string target := options.target();
-    if (target == "") return false;
-    def module = LoweredModule::new(target, program.sizeBits);
-    def lowering = ProgramLowering::new(program, module);
-    bool ok = false;
-    if (lowering.run(options.includes, options.sources, options.record)) {
-        OutputBuffer? buffer := module.output(format);
-        if (buffer != null) {
-            ok = publishFile(output, buffer.data(), buffer.size());
-            buffer::delete;
-        }
-    }
-    lowering::delete;
-    module::delete;
-    return ok;
-}
 
 pub fn<isize> main(string[] args) {
     COptions? options := parseOptions(args);
     if (options == null) return 1;
     Mode mode := options.mode;
-    if (mode == Mode.Help) {
+    if (mode == .Help) {
         printHelp();
         return 0;
     }
-    if (mode == Mode.Version) {
+    if (mode == .Version) {
         std::println(NAME + " " + VERSION);
         return 0;
     }
-    if (mode == Mode.PrintTarget) {
-        string target := options.target();
-        if (target == "") return 1;
-        std::println(target);
-        return 0;
-    }
-    SourceFile? source = readSource(options.path);
-    if (source == null) return 1;
-    def lexer = Lexer::new(source);
-    bool ok = lexer.scan();
-    if (ok && (mode == Mode.Tree || mode == Mode.Symbols || mode == Mode.Check)) {
-        def unit = SourceUnit::new(lexer.getTokens());
-        ok = parse(unit);
-        if (ok && mode == Mode.Tree) printAst(unit);
-        else if (ok) {
-            def table = SymbolTable::new();
-            usize root := table.collect(unit, directoryOf(options.path));
-            if (!table.failed && mode == Mode.Symbols) printSymbols(table, root);
-            if (!table.failed && mode == Mode.Check) {
-                if (options.moduleName != "") table.nameModule(0, options.moduleName);
-                def program = CheckedProgram::new(table, options.library, options.modules, options.bits,
-                                                  options.executable, options.record, options.sourceModules);
-                if (!table.failed) {
-                    EmitKind? format := options.format;
-                    if (format != null) ok = emitProgram(program, options, format, source);
-                    else ok = checkInterop(program, options.triple, options.includes, options.sources);
-                }
-                program::delete;
-            }
-            ok = ok && !table.failed;
-            table::delete;
-        }
-        unit::delete;
-    } else if (ok && mode != Mode.SilentScan) printLexer(lexer.getTokens());
-    lexer::delete;
-    source::delete;
-    return if (ok) mode.status else 1;
+    return runDriver(options, mode == |(.Tree, .Symbols, .Check));
 }

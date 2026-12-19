@@ -127,6 +127,19 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     usize projection := f.projection(id);
     if (projection != 0) return projectOperand(f, id, projection);
     def n := f.unit.node(id);
+    if (n.kind == NodeKind.ComparisonSubject) return f.comparisonSubject;
+    if (n.kind == NodeKind.QuantifiedComparison) {
+        def source := f.unit.child(id, 0);
+        def operand := expression(f, source);
+        if (!f.active()) return {0, 0};
+        // A later alternative can change the storage behind a borrowed
+        // descriptor. Keep the original value alive across all branches.
+        def outer := f.comparisonSubject;
+        f.comparisonSubject = snapshot(f, source, f.typeOf(source), operand);
+        def result := expression(f, f.unit.child(id, 1));
+        f.comparisonSubject = outer;
+        return result;
+    }
     // A terminating operand has no value to cast, test or use as a
     // receiver. Emit its control flow before requesting an LLVM type.
     if (n.kind == NodeKind.UnaryExpression || n.kind == NodeKind.CastExpression || n.kind == NodeKind.TypeCheck
@@ -243,7 +256,8 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
         def result := call(f, id);
         return if (f.returnsReference(id)) f.readIndirect(id, result) else result;
     }
-    if (n.kind == NodeKind.NameExpression || n.kind == NodeKind.MemberExpression || n.kind == NodeKind.ProviderExpression) {
+    if (n.kind == NodeKind.NameExpression || n.kind == NodeKind.MemberExpression || n.kind == NodeKind.ProviderExpression
+        || n.kind == NodeKind.InferredCase) {
         usize target := f.owner.program.expression(f.context, id).target;
         if (f.enumField(id)) return f.view(id, readEnumField(f, id, target));
         if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.EnumCase)

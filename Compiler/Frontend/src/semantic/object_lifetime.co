@@ -125,6 +125,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     }
 
     mt<Handle?> handle(final Handle[] handles, NodeId id) {
+        if (unit.node(id).kind == NodeKind.ComparisonSubject) id = program.comparisonSource(body, id);
         def source := unit.ungroup(id);
         def n := unit.node(source);
         if (n.kind == NodeKind.Block && n.childCount > 0)

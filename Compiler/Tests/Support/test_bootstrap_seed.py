@@ -231,6 +231,41 @@ class SeedTests(unittest.TestCase):
         with patch.object(seed, "urlopen", side_effect=missing), self.assertRaisesRegex(ValueError, "original prerelease"):
             seed.fetch(args)
 
+    def test_only_older_seeds_need_the_compatibility_driver(self):
+        target = self.metadata["target"]
+        library = self.stage / seed.STDLIB
+        runtime = self.stage / "lib/cloth"
+        bridge = self.root / "seed-driver"
+        driver = self.root / "cloth"
+        previous = self.root / "previous"
+        for compiler, status in ((None, 1), (previous, 1), (previous, 0)):
+            builds = []
+
+            def output(*args, **kwargs):
+                if args[0] == seed.LLVM_CONFIG:
+                    return str(self.root)
+                if args[1] == "--print-target":
+                    return target
+                builds.append(args)
+                return str(bridge if args[2] == "seed-driver" else driver)
+
+            with self.subTest(compiler=compiler, status=status), patch.object(seed, "output", side_effect=output), \
+                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], status)) as probe:
+                self.assertEqual(seed.build("shuttle", compiler, target, library, runtime), driver)
+                self.assertEqual(probe.call_args.args[0][0], compiler or seed.SEED / seed.COMPILER)
+                self.assertEqual(len(builds), 1 + status)
+                if status:
+                    self.assertEqual(builds[0][2], "seed-driver")
+                    if compiler is None:
+                        self.assertNotIn("--compiler", builds[0])
+                    else:
+                        self.assertIn(compiler, builds[0])
+                self.assertNotIn("seed-driver", builds[-1])
+                self.assertIn(bridge if status else compiler, builds[-1])
+                for args in builds:
+                    self.assertIn(library, args)
+                    self.assertIn(runtime, args)
+
     def test_single_stage_builds_once_and_leaves_seed_untouched(self):
         built = self.root / "first"
         built.write_bytes(b"new compiler")

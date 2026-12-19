@@ -44,8 +44,9 @@ pub typedef<struct> HeapSource { pub NodeId destination, pub string root; }
 // present even when its two incoming targets differ.
 pub typedef<struct> ReadProof {
     pub string key, pub ResolvedType view, pub bool shared, pub string pointee, pub ConstantScalar? number;
+    pub NodeId? capture;
 
-    pub mt<bool> presence() = pointee == "" && number == null;
+    pub mt<bool> presence() = pointee == "" && number == null && capture == null;
 }
 
 pub typedef<struct> CallSite { pub TokenSpan site, pub usize method, pub NodeId? inference; }
@@ -60,6 +61,8 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub def<HeapSource[]> heapRoots = [];
     pub def<NodeId?> heapDestination = null;
     pub def<NodeId?> writeDestination = null;
+    pub def<NodeId> comparisonSubject = {0};
+    def<NodeId[]> stableSubjects = [];
     pub def<NodeId[]> returnTails = [];
 
     pub mt<bool> receivesCell(NodeId id) {
@@ -143,6 +146,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     pub mt<NodeId> storageRoot(NodeId id) {
         NodeId root = id;
+        if (node(root).kind == NodeKind.ComparisonSubject) root = comparisonSubject;
         while (node(root).kind == NodeKind.GroupExpression || node(root).kind == NodeKind.IndexExpression
                || node(root).kind == NodeKind.MemberExpression || node(root).kind == NodeKind.SafeMemberExpression
                || node(root).kind == NodeKind.CastExpression) root = child(root, 0);
@@ -249,7 +253,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     }
 
     pub mt recordPointer(string key, string target) {
-        if (target != "" && directSlot(key)) narrowed.append({key, plain(""), false, target, null});
+        if (target != "" && directSlot(key)) narrowed.append({key, plain(""), false, target, null, null});
     }
 
     pub mt<ConstantScalar?> constrainedValue(string key) {
@@ -339,7 +343,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         NodeId receiver = child(call, 0);
         if (node(call).kind == NodeKind.SafeMemberCallExpression) {
             string key := path(receiver, true);
-            if (key != "") narrowed.append({key, plain(""), sharedAddress(receiver, true), "", null});
+            if (key != "") narrowed.append({key, plain(""), sharedAddress(receiver, true), "", null, null});
         }
         while (narrowed::size != 0) {
             if (forWrite && program.isObject(program.expression(body, receiver).first())) break;
@@ -349,7 +353,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             receiver = unit.ungroup(child(receiver, 0));
             if (kind == NodeKind.SafeMemberExpression && !present(receiver, true)) {
                 string guard := path(receiver, true);
-                if (guard != "") narrowed.append({guard, plain(""), sharedAddress(receiver, true), "", null});
+                if (guard != "") narrowed.append({guard, plain(""), sharedAddress(receiver, true), "", null, null});
             }
         }
         return proofs;
@@ -563,17 +567,41 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         }
         if (key == "") return;
         invalidate({key, captured, false, null}, remains);
-        if (remains && (destination != "" || !present(id))) narrowed.append({key, plain(""), sharedAddress(id, true), "", null});
+        if (remains && (destination != "" || !present(id))) narrowed.append({key, plain(""), sharedAddress(id, true), "", null, null});
     }
 
     pub mt remember(NodeId id) {
         string key := path(id);
-        if (key != "") narrowed.append({key, plain(""), sharedAddress(id, true), "", null});
+        if (key != "") narrowed.append({key, plain(""), sharedAddress(id, true), "", null, null});
+    }
+
+    // A test on a snapshot only proves something about its original slot
+    // while the slot is unchanged. Track it through ordinary write invalidation
+    // without making a nullable slot present just by reading it.
+    pub mt watchSubject(NodeId source) {
+        string key := path(source);
+        if (key != "") narrowed.append({key, plain(""), sharedAddress(source, true), "", null, source});
+    }
+
+    pub mt finishSubject(usize before) {
+        if (before < narrowed::size) {
+            NodeId? source := narrowed[before].capture;
+            if (source != null && narrowed[before].key != "") stableSubjects.append(source);
+            restore(before);
+        }
+    }
+
+    mt<NodeId> testedSource(NodeId id) {
+        if (node(id).kind != NodeKind.ComparisonSubject) return id;
+        def source := program.comparisonSource(body, id);
+        for (def fact <- narrowed) if (fact.capture == source && fact.key != "") return source;
+        for (def stable <- stableSubjects) if (stable == source) return source;
+        return id;
     }
 
     mt rememberView(string key, ResolvedType view) {
         for (def fact <- narrowed) if (fact.key == key && fact.view == view) return;
-        narrowed.append({key, view, false, "", null});
+        narrowed.append({key, view, false, "", null, null});
         if (table.syntax(view.symbol).kind == NodeKind.InterfaceDeclaration)
             for (def parent <- program.parentsOf(view)) rememberView(key, parent);
     }
@@ -614,9 +642,10 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub mt narrow(NodeId id, bool truth) {
         Node n := node(id);
         if (n.kind == NodeKind.GroupExpression) narrow(child(id, 0), truth);
+        if (n.kind == NodeKind.QuantifiedComparison) narrow(child(id, 1), truth);
         if (n.kind == NodeKind.UnaryExpression && n.value == Operator.ONot) narrow(child(id, 0), !truth);
         if (n.kind == NodeKind.TypeCheck) {
-            NodeId source := unit.ungroup(child(id, 0));
+            NodeId source := unit.ungroup(testedSource(child(id, 0)));
             usize slot := if (node(source).kind == NodeKind.NameExpression) local(node(source).value) else 0;
             usize target := program.expression(body, id).target;
             if (target != 0) {
@@ -653,7 +682,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             }
         }
         if (n.value != (if (truth) Operator.ONotEqual else Operator.OEqual)) return;
-        if (part(id, 1).kind == NodeKind.NullLiteral) remember(child(id, 0));
+        if (part(id, 1).kind == NodeKind.NullLiteral) remember(testedSource(child(id, 0)));
         if (part(id, 0).kind == NodeKind.NullLiteral) remember(child(id, 1));
     }
 
@@ -664,6 +693,8 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     // Some uses (assignment targets and explicit null handling) need the
     // declared type even when a read currently yields its payload.
     pub mt<ResolvedType> declaredType(NodeId id, ResolvedType t) {
+        if (node(id).kind == NodeKind.ComparisonSubject)
+            return program.expression(body, comparisonSubject, true).first();
         if (t.nullable() || !present(id)) return t;
         if (node(id).kind == NodeKind.NameExpression) {
             usize slot := local(node(id).value);

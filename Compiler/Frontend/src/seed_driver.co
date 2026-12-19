@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// Only older seeds build this entry point. Shuttle needs --print-target
+// and checked compilation to build the full driver with the new parser.
+using compiler_options: COptions, Mode, parseOptions;
+using driver: runDriver;
+
+pub fn<isize> main(string[] args) {
+    COptions? options := parseOptions(args);
+    if (options == null) return 1;
+    return runDriver(options, options.mode == Mode.Check);
+}

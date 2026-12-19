@@ -76,6 +76,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     pub def<LoopBlocks[]> loops = [];
     pub def<usize> loopDepth = 0;
     pub def<GuardValue[]> guards = [];
+    pub def<ValueRef> comparisonSubject = {0, 0};
     pub def<ResolvedType?> primitive = null;
     pub def<ValueRef> objectSelf = {0, 0};
     pub def<NodeId?> projecting = null;
@@ -656,6 +657,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     // Only a named binding carries its constraint into a box. An immutable
     // binding may share the very same LLVM constant as an unconstrained one.
     mt<Binding?> numericBinding(NodeId id) {
+        if (unit.node(id).kind == NodeKind.ComparisonSubject) id = owner.program.comparisonSource(context, id);
         NodeId site := unit.ungroup(id);
         if (unit.node(site).kind != NodeKind.NameExpression || owner.program.local(context, site) == null) return null;
         Binding? item := lookup(site);

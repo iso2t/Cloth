@@ -27,6 +27,7 @@ pub fn<usize> enumCase(CheckedProgram program, usize owner, string ordinal) {
 // cannot become a constant just because its result type is known.
 pub fn<ResolvedType?> representedType(CheckedProgram program, usize body, NodeId id, bool required) {
     def unit := program.table.unit(program.symbolFor(body));
+    if (unit.node(id).kind == NodeKind.ComparisonSubject) id = program.comparisonSource(body, id);
     def n := unit.node(id);
     if (program.callTarget(body, id) != null) {
         // A runtime call is the non-constant operand of a metadata query.

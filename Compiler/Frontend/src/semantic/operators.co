@@ -230,6 +230,7 @@ pub fn<ExpressionInfo> cast(Body b, NodeId id) {
 
 fn<TokenSpan> operation(Body b, NodeId id) {
     Node left := b.part(id, 0);
+    if (left.kind == NodeKind.ComparisonSubject) return b.part(id, 1).span;
     TokenSpan span = b.unit.token(left.pastToken).span;
     if (b.node(id).value == Operator.OShiftRight || b.node(id).value == Operator.OShiftRightEqual)
         span.end = b.unit.token(left.pastToken + 1).span.end;
@@ -258,6 +259,24 @@ fn<ResolvedType> comparisonRows(Body b, ResolvedType type, final NodeId[] rows) 
 
 fn<ResolvedType> comparisonHint(Body b, NodeId id, ResolvedType peer) =
     comparisonRows(b, peer.payload(), [id]);
+
+// Pick a single type for the captured value without evaluating an
+// alternative early. A typed local can supply the shape of a literal.
+pub fn<ResolvedType?> subjectHint(Body b, NodeId source, NodeId tests) {
+    def kind := operand(b, source).kind;
+    if (numericLiteral(b, source)) return numericPeer(b, tests, !takesPrecision(b, source));
+    if (kind != NodeKind.ArrayLiteral && kind != NodeKind.StructLiteral && kind != NodeKind.IfExpression)
+        return null;
+    if (isLogical(b.node(tests).value)) {
+        ResolvedType? first := subjectHint(b, source, b.child(tests, 0));
+        if (first != null) return first;
+        return subjectHint(b, source, b.child(tests, 1));
+    }
+    if (!isEquality(b.node(tests).value)) return null;
+    ResolvedType? peer := localHint(b, b.child(tests, 1));
+    if (peer == null) return null;
+    return comparisonHint(b, source, peer);
+}
 
 fn<bool> bounds(Node n) = n.kind == NodeKind.BinaryExpression && isRangeOperator(n.value);
 
@@ -667,6 +686,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         ResolvedType? parameter := peerHint(b, left, op);
         if (parameter != null) rightHint = parameter;
     }
+    if (rhs.kind == NodeKind.InferredCase) rightHint = left.payload();
     // A context operator projects the left operand before evaluating
     // its peer. It can change a field that the right expression reads.
     if (left.symbol != 0 && b.narrowed::size != 0) {
