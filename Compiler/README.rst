@@ -1030,25 +1030,38 @@ directly to exercise the LLVM bindings in isolation.
 Install the first seed
 ----------------------
 
-Run ``make seed`` to install the release without compiling the project.
-A normal ``make`` does this automatically. The `seed tool <Bootstrap/seed.py>`_
-checks the outer release asset and inner ZIP against the `pinned hashes
-<Bootstrap/seeds.json>`_. It checks the packaged files, revision, host
-and LLVM version, then compiles, links and runs a small program before
-installing the seed at ``Compiler/build/self-host/``.
+On a fresh checkout, ``make`` installs the seed from the `latest full release
+<https://github.com/iso2t/Cloth/releases>`_. Run ``make seed`` to
+install or update just the seed. Subsequent builds reuse it offline.
 
-For offline installation, use ``make seed SEED_ARCHIVE=/path/to/asset.zip``
-with the original release asset. For a separately built seed, use the
-inner ZIP and its trusted SHA-256 digest.
+The `seed tool <Bootstrap/seed.py>`_ downloads the release's ``seeds.json``
+and its attestation. It uses `GitHub CLI
+<https://cli.github.com/manual/gh_attestation_verify>`_ to verify that the
+Bootstrap seeds workflow on ``master`` signed the manifest at the stated
+commit. It checks the release ZIP and inner ZIP against the signed hashes,
+checks the packaged files, revision, host and LLVM version, then compiles,
+links and runs a small program before installing at ``Compiler/build/self-host/``.
+The executable is named ``Bootstrap`` (``Bootstrap.exe`` on Windows).
+
+An update keeps the old installation in place until these checks pass and
+prints its backup path on success. Move a locally built seed aside before
+switching to a release. If GitHub has no full release yet, fresh installs
+use the `original prerelease manifest <Bootstrap/seeds.json>`_. A missing
+asset or failed signature check stops installation.
+
+For an offline installation, bring the release ZIP for this host and
+an independently verified copy of the corresponding release manifest.
+The original prerelease ZIP can use the manifest in the checkout.
+
+.. code-block:: sh
+
+   make seed SEED_ARCHIVE=/path/to/asset.zip SEED_MANIFEST=/path/to/seeds.json
+
+For a separately built seed, use the inner ZIP and its trusted SHA-256 digest.
 
 .. code-block:: sh
 
    python3 Compiler/Bootstrap/seed.py install /path/to/seed.zip --sha256 "$sha256"
-
-The version 1 archive keeps the internal executable name ``Bootstrap``
-(``Bootstrap.exe`` on Windows). Make reuses an installed seed. To change
-versions, move the entire installed directory aside before installing
-the replacement.
 
 Build from the release
 ----------------------
@@ -1077,10 +1090,17 @@ standard library, licenses and file hashes. Look in ``build/seeds/`` for
 the inner ZIP and its ``.sha256`` sidecar. The manifest identifies the
 current Git commit. Use a clean revision for distribution.
 
-The manual `Bootstrap seeds workflow <../.github/workflows/bootstrap-seeds.yml>`_
-builds each host archive, installs it into a second checkout of the same
-revision and runs ``python Compiler/Bootstrap/seed.py verify`` with the
-freshly built Shuttle. Verification rebuilds the compiler using the
-installed libraries and compares it with the packaged executable. The
-workflow uploads artifacts for review. Publishing a release and updating
-`Bootstrap/seeds.json <Bootstrap/seeds.json>`_ are separate steps.
+Publish a seed release
+----------------------
+
+Open `Bootstrap seeds <https://github.com/iso2t/Cloth/actions/workflows/bootstrap-seeds.yml>`_,
+choose **Run workflow** on ``master`` and enter a new release tag. Leave the
+tag blank to build and verify the archives without publishing.
+
+The `workflow <../.github/workflows/bootstrap-seeds.yml>`_ builds both stages
+for each host, installs each archive in a fresh checkout of the same commit
+and runs ``python Compiler/Bootstrap/seed.py verify`` with the freshly built
+Shuttle. The rebuild must match the packaged executable byte for byte.
+After all four hosts pass, the publish job generates and signs ``seeds.json``
+and publishes the archives, manifest and attestation as the latest release.
+The checkout's original prerelease manifest stays unchanged.

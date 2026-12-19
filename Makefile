@@ -38,10 +38,17 @@ all: $(program)
 run: $(program)
 	"$(abspath $(program))" --kind library --stdlib "$(stdlib_source)" --src "$(stdlib_source)/Library.co"
 
-# Never replace an existing local seed. The installer checks both archive digests.
+# Explicitly requesting a seed checks for updates. Incremental builds stay offline.
 seed: $(seed)
+ifdef SEED_ARCHIVE
+seed_options := --archive "$(SEED_ARCHIVE)" $(if $(SEED_MANIFEST),--manifest "$(SEED_MANIFEST)")
+else ifneq ($(filter seed,$(MAKECMDGOALS)),)
+.PHONY: check-release
+$(seed): check-release
+seed_options := --update
+endif
 $(seed):
-	"$(PYTHON)" $(seed_tool) fetch $(if $(SEED_ARCHIVE),--archive "$(SEED_ARCHIVE)")
+	"$(PYTHON)" $(seed_tool) fetch $(seed_options)
 
 shuttle_inputs := Shuttle/Cargo.toml Shuttle/Cargo.lock $(wildcard Shuttle/src/*.rs)
 $(shuttle): $(shuttle_inputs)
