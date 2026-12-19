@@ -37,7 +37,7 @@ EXPECT: C3121
 typedef<interface> I { pub mt<int> f(); }
 typedef<interface> J : I { mt<int> f() = default (1); }
 
-PENDING: C3121
+EXPECT: C3121
 typedef<interface> A { pub mt<T> make<T: new(int x)>(); }
 typedef<interface> B { pub mt<U> make<U: new(int y)>(); }
 typedef<class> C : A, B { pub override mt<V> make<V>() = V::new(1); }

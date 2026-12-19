@@ -41,7 +41,7 @@ fn<T> keep<T>(T value) = value; fn<string> use(int n) = keep(n);
 EXPECT: C3032
 fn<T?> read<T>() = null; fn<string?> use() = read<int>();
 
-PENDING: C3025
+EXPECT: C3025
 fn<T?> read<T>() = null; fn take(int? n) {} fn take(bool? b) {} fn use() { take(read()); }
 
 # Nullable Destinations Infer The Payload For Present Results
@@ -85,7 +85,7 @@ EXPECT: C3135
 fn<T> keep<T: float<_>>(T n) = n; fn f() { keep(42); }
 
 # Reports Conflicting Evidence At Both Arguments And The Declaration
-PENDING: C3137
+EXPECT: C3137
 fn f<T>(T v) {}
 fn use() { f(null); }
 
@@ -93,15 +93,15 @@ EXPECT: C3137
 fn f<T>(T[] v) {}
 fn use() { f([]); }
 
-PENDING: C3024
+EXPECT: C3024
 fn f<T>(T v) {}
 fn use() { f(2147483648); }
 
-PENDING: C3024
+EXPECT: C3024
 fn f<T>(T v) {}
 fn use() { f([2147483648]); }
 
-PENDING: C3024
+EXPECT: C3024
 fn f<T>(T a,T b) {}
 fn use(int<8> n) { f(128,n); }
 

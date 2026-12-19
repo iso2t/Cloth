@@ -46,7 +46,7 @@ pub typedef<struct> ReadProof {
     pub mt<bool> presence() = pointee == "" && number == null;
 }
 
-pub typedef<struct> NumericArgument { pub TokenSpan site, pub usize method; }
+pub typedef<struct> CallSite { pub TokenSpan site, pub usize method, pub NodeId? inference; }
 
 pub typedef<struct> Scope { pub usize start, pub usize size; }
 pub typedef<struct> LoopJumps { pub bool breaks, pub bool continues; }
@@ -69,7 +69,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     pub def<ReturnedBorrow[]> returnedBorrows = [];
     pub def<usize[]> constrained = [];
-    pub def<NumericArgument?> numericArgument = null;
+    pub def<CallSite?> numericArgument = null;
 
     pub def<ResolvedType[]> results = [];
     pub def<TokenSpan?> deferredBinding = null;
@@ -91,9 +91,19 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     // A literal that cannot inhabit the receiver's numeric type rules
     // out the candidate before binding the argument as a Number.
-    pub mt rejectNumericArgument() {
-        NumericArgument? argument := numericArgument;
+    pub mt rejectNumericArgument(bool operation ?: false) {
+        CallSite? argument := numericArgument;
         if (argument == null) return;
+        // An invalid operation cannot supply a type for an open parameter.
+        // A literal outside its contextual width rejects the overload itself.
+        NodeId? parameter := argument.inference;
+        if (operation && parameter != null) {
+            def source := table.unit(argument.method);
+            string name := source.node(parameter).value;
+            table.fail(DiagnosticCode.GenericInferenceFailed, #"Cannot infer type argument '{name}'",
+                       argument.site, "", source.nameSpan(parameter));
+            return;
+        }
         def method := table.get(argument.method);
         table.fail(DiagnosticCode.NoMatchingCall, #"No overload of '{method.name}' accepts these arguments",
                    argument.site, "", method.span);

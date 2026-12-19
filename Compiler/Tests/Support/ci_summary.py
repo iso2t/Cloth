@@ -52,9 +52,10 @@ def main(directory):
 
     snippets = Counter(mode for path in semantic_cases.fixtures()
                        for _, mode, *_ in semantic_cases.cases(path))
-    if snippets["PENDING"]:
-        lines.extend(["", f"The semantic fixtures cover {snippets['EXPECT']} active examples. "
-                      f"`make test-parity` also checks {snippets['PENDING']} pending examples."])
+    lines.extend(["", f"The semantic compatibility fixtures contain {snippets['EXPECT']} active examples "
+                  f"and {snippets['PENDING']} pending examples. Each lit test can check multiple examples. "
+                  "`make test-parity` includes pending examples and checks exit status, diagnostic codes "
+                  "and the presence of source locations."])
 
     if errors:
         lines.extend(["", *errors])

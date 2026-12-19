@@ -38,7 +38,7 @@ const int<8> N = 128;
 EXPECT: C3150
 const int[] N = [1, 2];
 
-PENDING: C3020
+EXPECT: C3020
 typedef<class> Box(int value) { const int BAD = value; }
 
 # Enforces Constant Scope And Immutability
@@ -69,11 +69,11 @@ EXPECT: C2010
 using Tools: café, café;
 
 # Checks Defaults Even When Every Call Supplies The Argument
-PENDING: C3066
+EXPECT: C3066
 fn f(int n ?: n) {}
 fn test() = f(2);
 
-PENDING: C3066
+EXPECT: C3066
 fn f(int n ?: later, int later) {}
 
 EXPECT: C3020
@@ -96,7 +96,7 @@ EXPECT: OK
 fn f(int n, int x ?: if (true) { int read = { return n; };
  read; } else { 0; }) { n++; }
 
-PENDING: C3065
+EXPECT: C3065
 fn f(int n ?: 1, int required) {}
 fn use() = f();
 
@@ -283,7 +283,7 @@ fn<int> use() { void later = { return; }; later; }
 EXPECT: C3026
 fn use() { void later = {}; def value = later; }
 
-PENDING: C3024
+EXPECT: C3024
 fn take(int n) {}
 fn use() { void later = {}; take(later); }
 
@@ -374,7 +374,7 @@ EXPECT: OK
 using std::collections; using namespace std; fn f(List<int> xs) { for (bool n <- xs) {} }
 
 # Labels The Assigned Value For Array And Field Writes
-PENDING: C3038
+EXPECT: C3038
 fn f(final int[] items) { items[0] = false; }
 
 EXPECT: C3004
@@ -398,7 +398,7 @@ fn nullable(int? value){use([value]);}
 EXPECT: C3061
 fn wrap<T>(T value){def local=[value];}
 
-PENDING: C3137
+EXPECT: C3137
 fn use<X>(X value) {}
 fn f(){use([]);}
 
@@ -413,17 +413,17 @@ using std::system; fn f(){std::exit<int>(missing);}
 EXPECT: C3020
 fn f(int n){n.absent(x=other,x=2);}
 
-PENDING: C3071
+EXPECT: C3071
 typedef<class> C {pub mt f(){self.absent(x=other,x=2);}}
 
 # Enforces Receivers And Visibility For Type Functions
 EXPECT: C3084
 typedef<class> A { fn<self> bad() = self; }
 
-PENDING: C3084
+EXPECT: C3084
 fn<self> bad() = 1;
 
-PENDING: C3111
+EXPECT: C3111
 typedef<class> A<T> { mt<self<int>> bad() = self; }
 
 EXPECT: C3020
@@ -441,14 +441,14 @@ typedef<class> A { pub virtual fn f() {} }
 EXPECT: C3019
 typedef<class> A { fn f() {} fn f() {} }
 
-PENDING: C3145
+EXPECT: C3145
 typedef<struct> A { fn f() = interop<C>("f"); }
 
 EXPECT: C3148
 typedef<struct> A { pub fn<int> fresh() = new(7); } fn f() { def callback = A.fresh; }
 
 # Reports The Base Clause Of The Repeated Class Application
-PENDING: C3112 bare
+EXPECT: C3112 bare
 typedef<class> Seed<S> : Grow<int> {}
 typedef<class> Grow<T> : Grow<T[]> {}
 

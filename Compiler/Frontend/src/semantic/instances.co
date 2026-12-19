@@ -5,7 +5,7 @@ using ast.source_unit: NodeId, NodeKind;
 using semantic.calls: argumentsOf, specializeMember, substitute;
 using semantic.checked_program: CheckedProgram;
 using semantic.symbol_table: SymbolTable;
-using semantic.types: ResolvedType, plain;
+using semantic.types: ResolvedType, baseName, genericName, plain;
 using token.token: TokenSpan;
 
 // An explicit type argument list owns the diagnostic. Inferred arguments
@@ -32,7 +32,7 @@ pub typedef<struct> GenericInstance {
     pub usize symbol, pub ResolvedType receiver, pub ResolvedType[] arguments,
     pub usize depth, pub usize scope, pub TokenSpan site;
     // One-based index in the symbolic worklist. Roots have no parent.
-    pub usize parent;
+    pub usize parent, pub bool symbolic;
 
     pub mt<bool> matches(CheckedProgram program, usize target, ResolvedType owner, ResolvedType[] types) {
         if (symbol != target || receiver.name != owner.name || receiver.symbol != owner.symbol
@@ -64,7 +64,7 @@ pub typedef<struct> GenericInstance {
             usize level := 1 + t.argumentDepth();
             if (level > nesting) nesting = level;
         }
-        checkGenericLimit(table, symbol, site, depth, count, nesting, false);
+        checkGenericLimit(table, symbol, site, depth, count, nesting, symbolic);
     }
 }
 
@@ -79,7 +79,7 @@ fn dependencyTrace(SymbolTable table, DiagnosticCode code, string message, Token
     usize cursor = parent;
     while (cursor != 0) {
         def step := queue[cursor - 1];
-        if (step.arguments::size != 0) path.append(cursor - 1);
+        if (step.arguments::size != 0 || table.get(step.symbol).primary) path.append(cursor - 1);
         cursor = step.parent;
     }
     TokenSpan[] sites = [declaration];
@@ -191,6 +191,14 @@ final typedef<class> TemplateTypes {
     }
 }
 
+fn<bool> usesParameter(SymbolTable table, usize caller, string type) {
+    if (genericName(table, caller, baseName(type))) return true;
+    for (def argument <- argumentsOf(type)) {
+        if (usesParameter(table, caller, argument)) return true;
+    }
+    return false;
+}
+
 pub fn checkDependencies(CheckedProgram program, TemplateUse[] uses) {
     GenericInstance[] queue = [];
     usize charged = 0;
@@ -198,8 +206,10 @@ pub fn checkDependencies(CheckedProgram program, TemplateUse[] uses) {
         ResolvedType[] arguments = [];
         for (def name <- program.signature(edge.caller).generics) arguments.append(plain(name));
         if (seen(program, queue, edge.caller, plain(""), arguments)) continue;
-        usize depth := if (arguments::size == 0) 0 else 1;
-        queue.append({edge.caller, plain(""), arguments, depth, edge.caller, program.table.get(edge.caller).span, 0});
+        def root := program.table.get(edge.caller);
+        // A primary constructor carries the type arguments of its class.
+        usize depth := if (arguments::size == 0 && !root.primary) 0 else 1;
+        queue.append({edge.caller, plain(""), arguments, depth, edge.caller, root.span, 0, true});
         charged += depth;
     }
     def pool = TemplateTypes::new();
@@ -220,9 +230,13 @@ pub fn checkDependencies(CheckedProgram program, TemplateUse[] uses) {
             bool charge := types::size != 0 || newReceiver(queue, receiver);
             usize depth = current.depth;
             if (charge) depth++;
+            // A parent clause can instantiate a concrete class even inside
+            // an open template. Its descendants then have concrete arguments.
+            bool symbolic := current.symbolic && (program.table.unit(edge.caller).node(edge.site).kind != NodeKind.ParentType
+                || usesParameter(program.table, edge.caller, edge.receiver.name));
             GenericInstance item := {edge.target, receiver, types, depth, edge.caller,
-                                     applicationSpan(program.table, edge.caller, edge.site), next};
-            checkGenericLimit(program.table, item.symbol, item.site, depth, if (charge) charged else 0, nesting, true,
+                                     applicationSpan(program.table, edge.caller, edge.site), next, symbolic};
+            checkGenericLimit(program.table, item.symbol, item.site, depth, if (charge) charged else 0, nesting, symbolic,
                               queue = queue, parent = next);
             if (program.table.failed) break;
             if (charge) charged++;

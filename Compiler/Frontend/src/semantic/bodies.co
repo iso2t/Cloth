@@ -18,7 +18,8 @@ using semantic.states: checkPayload;
 using semantic.statements: block, checkReturn;
 using semantic.storage_borrows: checkAddressReturn;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
-using semantic.types: ResolvedType, valueType;
+using semantic.types: ResolvedType, lookup, plain, valueType;
+using std::strings;
 using token.token: TokenSpan;
 
 fn<Body> bodyFor(CheckedProgram program, usize body) {
@@ -108,6 +109,40 @@ fn<bool> valueArm(Body b, NodeId id) {
     return true;
 }
 
+// The result of a captured-width operator depends on the selected
+// operand. Resolve its lexical names now and type-check the selected
+// specialization once the width is known.
+fn checkOperatorNames(Body b, NodeId id) {
+    if (b.failed()) return;
+    def n := b.node(id);
+    if (n.kind == NodeKind.NameExpression || n.kind == NodeKind.CallExpression) {
+        if (n.value != "self" && b.local(n.value) == 0 && lookup(b.table, b.context, n.value)::size == 0
+            && b.members(b.ownerType(), n.value)::size == 0) b.unknown(id);
+    }
+    if (n.kind == NodeKind.BindingDeclaration) {
+        for (def i <- 0..n.childCount) checkOperatorNames(b, b.child(id, i));
+        for (def i <- 0..n.childCount) {
+            if (b.part(id, i).kind == NodeKind.BindingTarget) b.bind(b.child(id, i), plain(""), false);
+        }
+        return;
+    }
+    if (n.kind == NodeKind.ForStatement) {
+        checkOperatorNames(b, b.child(id, 1));
+        def scope := b.enter();
+        b.bind(b.child(id, 0), plain(""), false);
+        for (def i <- 2..n.childCount) checkOperatorNames(b, b.child(id, i));
+        b.leave(scope);
+        return;
+    }
+    if (n.kind == NodeKind.Block) {
+        def scope := b.enter();
+        for (def i <- 0..n.childCount) checkOperatorNames(b, b.child(id, i));
+        b.leave(scope);
+        return;
+    }
+    for (def i <- 0..n.childCount) checkOperatorNames(b, b.child(id, i));
+}
+
 fn checkCallable(Body b) {
     Symbol s := b.declaration();
     if (s.kind == SymbolKind.Destructor) b.program.noteObjectEffect(b.body);
@@ -157,6 +192,11 @@ fn checkCallable(Body b) {
     for (def i <- 0..b.node(s.declaration).childCount) {
         NodeId child := b.child(s.declaration, i);
         Node n := b.node(child);
+        if (s.kind == SymbolKind.Operator && b.body == b.context && signature.value.name.contains("<auto>")
+            && (n.kind == NodeKind.ExpressionBody || n.kind == NodeKind.Block)) {
+            checkOperatorNames(b, child);
+            if (b.failed() || !b.program.generic(s.owner)) return;
+        }
         if (n.kind == NodeKind.ExpressionBody) {
             if (b.results::size == 1 && b.results[0].name == "auto") {
                 ResolvedType inferred := scalar(b, b.child(child, 0));

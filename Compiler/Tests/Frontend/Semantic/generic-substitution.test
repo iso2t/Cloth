@@ -16,6 +16,18 @@
 # DEPENDENCY: dependency 2: 'right' required here
 # DEPENDENCY-NOT: dependency 3:
 
+# A concrete parent inside an open class starts an instantiation chain.
+# RUN: echo 'typedef<class> Seed<S> : Grow<int> {}' > "%t.co"
+# RUN: echo 'typedef<class> Grow<T> : Grow<T[]> {}' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PARENT --input-file "%t.err"
+# PARENT: [C3112] Error: Generic instantiation dependency limit exceeded (64)
+# PARENT: .co:2:26
+# PARENT: dependency 2: 'Grow' required here
+# PARENT: dependency 1: 'Seed' required here
+# PARENT: this application exceeds the generic resource limit
+# PARENT: generic template declared here
+
 # Five levels per step reach the type nesting limit first.
 # RUN: echo 'typedef<class> Pair<A,B> {}' > "%t.co"
 # RUN: echo 'fn grow<T>() = grow<Pair<T,Pair<T,Pair<T,Pair<T,Pair<T,T>>>>>>();' >> "%t.co"

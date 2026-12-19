@@ -8,7 +8,7 @@ using semantic.array_indices: constantIndex;
 using semantic.body_checker: Body;
 using semantic.inheritance: classMethods;
 using semantic.bodies: checkConstant;
-using semantic.calls: call, memberType;
+using semantic.calls: call, checkPositionalArguments, memberType;
 using semantic.checked_program: LocalReference, ExpressionInfo, empty, value;
 using semantic.expressions: expression, functionValue, scalar;
 using semantic.symbol_table: Symbol, SymbolKind;
@@ -31,6 +31,15 @@ fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
     usize? arity := arrayArity(name);
     if (arity == null) {
         b.table.fail(DiagnosticCode.UnknownMember, #"Unknown method '{name}' on {array.name}", b.unit.nameSpan(id));
+        return empty();
+    }
+    usize offset = 1;
+    while (offset < n.childCount && b.part(id, offset).kind == NodeKind.TypeArgument) {
+        b.resolve(b.child(id, offset));
+        offset++;
+    }
+    if (offset != 1) {
+        checkPositionalArguments(b, id, 1, offset, arity, false);
         return empty();
     }
     def base := b.child(id, 0);
@@ -291,7 +300,11 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
             }
         }
         if (candidates::size == 0) {
-            unknownMethod(b, id, t.name);
+            def source := b.node(b.unit.ungroup(base));
+            if (source.kind == NodeKind.NameExpression && source.value == "self" && !root.receiver)
+                b.table.fail(DiagnosticCode.UnknownMember, #"Type '{t.spelling()}' has no member method '{n.value}'",
+                             b.unit.nameSpan(id), "here");
+            else unknownMethod(b, id, t.name);
             return empty();
         }
         usize before := b.narrowed::size;

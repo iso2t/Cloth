@@ -357,7 +357,8 @@ fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null) {
             return binding.type;
         }
     }
-    if (n.kind == NodeKind.IndexExpression || n.kind == NodeKind.MemberExpression) b.requireMutable(id);
+    // For a direct cell store, validate the value before checking mutability.
+    if ((n.kind == NodeKind.IndexExpression && rhs == null) || n.kind == NodeKind.MemberExpression) b.requireMutable(id);
     NodeId? saved := b.writeDestination;
     b.writeDestination = id;
     ExpressionInfo target := if (n.kind == NodeKind.IndexExpression) subscript(b, id, op, rhs) else expression(b, id);
@@ -435,7 +436,10 @@ fn assign(Body b, NodeId id) {
         targets.append(writable(b, b.child(id, i), n.value, if (indexedWrite) rhs else null));
     if (b.failed() || b.stopped) return;
     // A custom setter has already checked its value as the second argument.
-    if (indexedWrite && b.program.indexed(b.body, b.child(id, 0)) != null) return;
+    if (indexedWrite && b.program.indexed(b.body, b.child(id, 0)) != null) {
+        b.requireMutable(b.child(id, 0));
+        return;
+    }
     ResolvedType? hint = null;
     for (def target <- targets) {
         if (target.name != "") { hint = target; break; }
@@ -476,8 +480,15 @@ fn assign(Body b, NodeId id) {
         ResolvedType t := targets[i];
         ResolvedType actual = result.results[source];
         if (n.value == "=") {
-            b.require(t, actual, op);
-            if (indexedWrite && t.array()) b.checkRow(b.child(b.child(id, i), 0), rhs, actual);
+            if (indexedWrite) {
+                if (!b.accepts(t, actual)) {
+                    b.table.fail(DiagnosticCode.InvalidArray, #"Array element requires '{t.name}', got '{actual.name}'",
+                                 b.node(rhs).span, "here");
+                    return;
+                }
+                if (t.array()) b.checkRow(b.child(b.child(id, i), 0), rhs, actual);
+                b.requireMutable(b.child(id, i));
+            } else b.require(t, actual, op);
             if (!b.failed() && t.payload().pointer()) checkAddressWrite(b, b.child(id, i), rhs);
             string pointee := if (t.payload().pointer() && result.results::size == 1) b.pointerValue(rhs) else "";
             ConstantValue? candidate = null;
@@ -797,6 +808,8 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
         ResolvedType? hint = null;
         if (type != null) {
             ResolvedType annotation := b.resolve(type);
+            if (annotation.name == "void")
+                b.table.fail(DiagnosticCode.InvalidForLoop, "An iteration binding requires a value type", b.node(target).span);
             if (annotation.borrowed())
                 b.table.fail(DiagnosticCode.InvalidStorageReference, "Iteration binds an element value", b.node(target).span);
             expected = annotation;
@@ -838,7 +851,8 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
         }
         else b.table.fail(DiagnosticCode.InvalidForLoop, "Expected a range, array, or collection with an iteration operator", b.part(id, 1).span);
         if (expected != null) {
-            b.require(expected, element, b.node(target).span);
+            if (!b.accepts(expected, element))
+                b.table.fail(DiagnosticCode.InvalidForLoop, #"Expected {expected.name}, found {element.name}", b.node(target).span);
             element = expected;
         }
         if (type == null) b.checkInferred(element, b.part(id, 1).span);

@@ -473,7 +473,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         // A receiver's type arguments can name declarations that are only
         // visible at the application site (for example OwningList<Item>).
         usize lookup := applicationScope(caller);
-        GenericInstance instance := {target, concrete, types, depth, lookup, applicationSpan(table, origin, site), 0};
+        GenericInstance instance := {target, concrete, types, depth, lookup, applicationSpan(table, origin, site), 0, false};
         instance.checkLimit(table, if (charge) charged else 0);
         if (table.failed) return target;
         if (charge) charged++;

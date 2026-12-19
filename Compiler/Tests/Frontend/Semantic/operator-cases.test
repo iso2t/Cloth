@@ -2,7 +2,7 @@
 # RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
 
 # Checks Width Template Names And Only Types Selected Bodies
-PENDING: C3020
+EXPECT: C3020
 typedef<class> Gauge { pub operator<int<auto>> +() -> int<auto> { int n = "x"; return missing; } }
 
 EXPECT: C3032

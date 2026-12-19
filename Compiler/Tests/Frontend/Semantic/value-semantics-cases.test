@@ -145,7 +145,7 @@ EXPECT: C3082
 typedef<enum> E(pub def<int> legacy) { A(1); mt change() { legacy++; } }
 
 # Overload Trials Check Constant Arithmetic At Each Parameter Width
-PENDING: C3024
+EXPECT: C3024
 fn take(int<8> n) {}
 fn f() { take(-128 % -1); }
 
@@ -179,7 +179,7 @@ fn<bool> f(float<16> n) = (null ?: 7e4) == n;
 EXPECT: C3032
 fn<float<64>> f(float x) = x + 1.0;
 
-PENDING: C3004
+EXPECT: C3004
 fn<float<64>> f(int<8> x) = (128 + x) + 1.0;
 
 # Floating Arithmetic Uses The Promoted Operand Width
@@ -227,7 +227,7 @@ fn<bool> f(int n) = n : 16;
 EXPECT: C3070
 fn<bool> f(int<8> n, Range<int<16>> r) = n : r;
 
-PENDING: C3062
+EXPECT: C3062
 fn<bool> f(Range<int>? r) = 16 : r;
 
 # Is Selects Inline Membership Without Changing Named Type Tests
@@ -240,7 +240,7 @@ fn<bool> f(Range<int> a, Range<int> b) = a is b;
 EXPECT: C3070
 fn<bool> f(int n) = n is 0.0..1.0;
 
-PENDING: C3062
+EXPECT: C3062
 fn<bool> f(Range<int>? r) = 42 is r;
 
 # Range Constants Preserve Endpoint Types And Are Read Only
@@ -283,7 +283,7 @@ fn<bool> f(float<16> x, float<64> high) = (x..1.0) == (0.0..high);
 EXPECT: C3070
 fn<bool> f(float<16> x) = x == (0.0 .. (50000.0 * 2.0));
 
-PENDING: C3004
+EXPECT: C3004
 fn<bool> f(int<8> low) = (low..true) == 128;
 
 EXPECT: C3016
@@ -300,7 +300,7 @@ fn<bool> f(Range<int<8>>? r) = 1 == r;
 EXPECT: C3061
 fn f(bool flag) { def x = [if(flag) { null; } else { 3; }]; }
 
-PENDING: C3063
+EXPECT: C3063
 fn f(int? x) { x ?: true; }
 
 EXPECT: C3061
@@ -522,18 +522,18 @@ fn<Range<float<16>>> bad() = {0.0, 256.0 * 256.0, true};
 EXPECT: C3068
 fn bad() { for (def n <- (0.0/0.0) .. 1.0) {} }
 
-PENDING: C3068
+EXPECT: C3068
 fn bad(int[] values) { for (float n <- values) {} }
 
-PENDING: C3068
+EXPECT: C3068
 fn bad(int[] values) { for (void n <- values) {} }
 
 # Provider Defaults Use Only Values Already In Scope
-PENDING: C3066
+EXPECT: C3066
 typedef<class> Point {}
 fn f(int Point ?: Point) {}
 
-PENDING: C3066
+EXPECT: C3066
 typedef<class> Point {}
 fn f(int d ?: Point, int Point) {}
 
@@ -641,6 +641,6 @@ EXPECT: C3093
 typedef<class> C { def<int> n = 0;
 operator []?(int i) -> bool { n++; return true; } }
 
-PENDING: C3093
+EXPECT: C3093
 typedef<struct> Snapshot<T> { T[] slots; }
 typedef<class> Fake { pub operator foreach() -> Snapshot<int> = { [] }; }

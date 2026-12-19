@@ -38,16 +38,26 @@ two stages byte for byte and run the full suite.
 Checking semantic compatibility
 -------------------------------
 
-Run ``make test-parity`` to compare the compiler's exit status and
-diagnostics with the expectations preserved from the previous compiler.
-This target runs every snippet and returns a nonzero status while
-differences remain. It needs only the current compiler.
+Run ``make test-parity`` to check every semantic example against the
+expectations preserved from the previous compiler. It needs only the
+current compiler. The first count shows how often the compiler accepted
+or rejected a program as expected. The second count includes the output
+checks below. A failure in either check makes the command fail.
 
 Each ``*-cases.test`` file under `Frontend/Semantic
 <../../Compiler/Tests/Frontend/Semantic/>`_ groups independent programs.
 A blank line separates cases. ``EXPECT: OK`` requires a successful silent
-check. ``EXPECT: C3144`` requires an error with that code and a source
-location. The optional ``bare`` suffix selects an empty library directory.
+check. ``EXPECT: C3144`` requires exit status 1, empty standard output and
+a diagnostic starting with that code. The diagnostic must include the
+source filename, a line number and a column number. The optional ``bare``
+suffix selects an empty library directory.
+
+Each lit fixture can check many examples. These counts describe the
+examples in this suite. Exact coordinates, highlighted spans and message
+wording need separate output checks. See the
+`generic expansion test
+<../../Compiler/Tests/Frontend/Semantic/generic-expansion.co>`_ for an
+example that checks the position and labels of a diagnostic.
 
 Ordinary lit runs check the ``EXPECT`` examples. ``PENDING`` marks a
 known difference that runs only with ``make test-parity``. For example,

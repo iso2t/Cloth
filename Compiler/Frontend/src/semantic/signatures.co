@@ -93,6 +93,14 @@ fn<DeclarationInfo> operatorSignature(SymbolTable table, usize id, DeclarationIn
             problem = "requires an explicit result type";
         else info.results.append(plain("auto"));
     }
+    if (op == "foreach") {
+        def result := if (info.results::size == 1) info.results[0] else plain("");
+        if (arity != 0 || result.symbol == 0 || !table.libraryFile(table.get(result.symbol).file, "std/collections.co")
+            || !result.name.startsWith("Snapshot<") || !result.name.endsWith(">")) {
+            table.fail(DiagnosticCode.InvalidOperatorDeclaration,
+                       "Collection iteration requires a parameterless operator returning the standard library Snapshot", node.span);
+        }
+    }
     if (problem != "") table.fail(DiagnosticCode.InvalidOperatorDeclaration, #"Operator '{op}' {problem}", node.span);
     return info;
 }

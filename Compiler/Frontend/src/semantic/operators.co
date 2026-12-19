@@ -89,12 +89,16 @@ pub fn checkIntegerOperation(Body b, string op, ResolvedType left, ResolvedType 
     if (count == "") return;
     if (op == "<<" || op == ">>") {
         usize width := left.width(b.program.sizeBits);
-        if (width != 0 && (count.startsWith("-") || tooLarge(count, width::str, false)))
-            b.table.fail(DiagnosticCode.ShiftCountOutOfRange,
-                         #"Shift count must be between 0 and {width - 1} for {left.name}", b.node(rhs).span);
+        if (width != 0 && (count.startsWith("-") || tooLarge(count, width::str, false))) {
+            if (b.numericArgument != null) b.rejectNumericArgument(true);
+            else b.table.fail(DiagnosticCode.ShiftCountOutOfRange,
+                              #"Shift count must be between 0 and {width - 1} for {left.name}", b.node(rhs).span);
+        }
     } else if (op == "**") {
-        if (count.startsWith("-")) b.table.fail(DiagnosticCode.NegativeExponent,
-            "An integer exponent must be nonnegative", b.node(rhs).span);
+        if (count.startsWith("-")) {
+            if (b.numericArgument != null) b.rejectNumericArgument(true);
+            else b.table.fail(DiagnosticCode.NegativeExponent, "An integer exponent must be nonnegative", b.node(rhs).span);
+        }
     } else if (count == "0") {
         b.table.fail(DiagnosticCode.IntegerZeroDivisor, "Integer divisor is zero", b.node(rhs).span);
     } else if (count == "-1" && !left.unsignedInteger()) {
@@ -102,8 +106,10 @@ pub fn checkIntegerOperation(Body b, string op, ResolvedType left, ResolvedType 
         def operand := b.node(lhs);
         bool minimum := operand.kind == NodeKind.ProviderExpression && operand.value == "min"
             && b.program.callTarget(b.body, lhs) == null;
-        if (minimum || (a.startsWith("-") && !fits(a.removePrefix("-"), left.name, false, b.program.sizeBits)))
-            b.table.fail(DiagnosticCode.IntegerDivisionOverflow, "Signed division exceeds the result type", where);
+        if (minimum || (a.startsWith("-") && !fits(a.removePrefix("-"), left.name, false, b.program.sizeBits))) {
+            if (b.numericArgument != null) b.rejectNumericArgument(true);
+            else b.table.fail(DiagnosticCode.IntegerDivisionOverflow, "Signed division exceeds the result type", where);
+        }
     }
 }
 
@@ -149,7 +155,10 @@ pub fn<ExpressionInfo> unary(Body b, NodeId id, ResolvedType? hint) {
     if (n.value == "&") return value(addressType(b, child, t));
     if (n.value == "*") {
         if (t.pointer()) return value(t.pointed());
-        b.table.fail(DiagnosticCode.InvalidStorageReference, "Dereference requires a pointer operand", n.span);
+        if (t.nullable() && t.payload().pointer())
+            b.table.fail(DiagnosticCode.NullablePayloadAccess, #"Access to {t.name} requires proof that its payload is present",
+                         b.node(child).span);
+        else b.table.fail(DiagnosticCode.InvalidStorageReference, "Dereference requires a pointer operand", n.span);
         return empty();
     }
     if (n.value == "!" && t.name == "bool") return value(t);
@@ -457,6 +466,15 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         // Equality against a number is membership in either operand order.
         leftMembership = !membership && bounds(operand(b, first))
             && (numericLiteral(b, second) || (peer != null && peer.numeric()));
+        // A typed bound constrains the literal member even if the other
+        // bound later turns out to have an incompatible type.
+        if (leftMembership && numericLiteral(b, second)) {
+            ResolvedType? endpoint := numericPeer(b, first, false);
+            if (endpoint != null) {
+                evaluated = scalar(b, second, endpoint);
+                if (b.failed()) return empty();
+            }
+        }
         // A literal member can take its width from a computed range.
         // Retain the checked operand so calls and indices are visited once.
         bool index := rhs.kind == NodeKind.IndexExpression && !indexedType;
@@ -495,12 +513,12 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     }
     if (!membership && (compare || op == "+" || op == "-" || op == "*" || op == "/" || op == "%" || op == "**")) {
         bool integerOnly := operand(b, first).kind == NodeKind.IntegerLiteral;
-        if ((integerOnly && compare) || takesPrecision(b, first)) {
+        if (integerOnly || takesPrecision(b, first)) {
             ResolvedType? peer := numericPeer(b, second, integerOnly);
             if (peer != null && (integerOnly || peer.floating())) {
                 // Without a floating destination, arithmetic starts at
                 // float and can widen. Comparisons take the peer width.
-                if (!compare && (hint == null || !hint.payload().floating()) && peer.width(0) == 16)
+                if (!integerOnly && !compare && (hint == null || !hint.payload().floating()) && peer.width(0) == 16)
                     leftHint = plain("float");
                 else leftHint = peer;
             }
@@ -565,7 +583,9 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         if (b.failed()) return empty();
         ExpressionInfo? selected := selectedBinary(b, id, op, left, right);
         if (selected != null) return selected;
-        if (b.program.isRange(left) || left.name == "null" || !b.program.isRange(right))
+        if (right.nullable() && b.program.isRange(right.payload()))
+            b.table.fail(DiagnosticCode.NullablePayloadAccess, "Range membership requires a present range", b.node(second).span);
+        else if (b.program.isRange(left) || left.name == "null" || !b.program.isRange(right))
             b.table.fail(DiagnosticCode.InvalidRangeMembership,
                          #"Operator '{op}' requires a numeric value on the left and a range on the right", operation(b, id));
         else checkMember(b, first, left, right);
@@ -596,12 +616,9 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         ResolvedType fallback := project(b, second, op, other, left);
         left = project(b, first, op, left, other);
         if (!left.nullable()) b.table.fail(DiagnosticCode.InvalidElvis, "Left operand of ?: must be nullable", where);
-        if (fallback.nullable() || fallback.name == "null") {
-            b.require(left, fallback, b.node(second).span);
-            return value(left);
-        }
-        b.require(left.payload(), fallback, b.node(second).span);
-        return value(left.payload());
+        if (!b.accepts(left, fallback))
+            b.table.fail(DiagnosticCode.InvalidElvis, #"Fallback requires {left.payload().name} or {left.name}", b.node(second).span);
+        return value(if (fallback.nullable() || fallback.name == "null") left else left.payload());
     }
     ResolvedType? rightHint = null;
     if (left.payload().numeric() || left.payload().array()
@@ -668,7 +685,11 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         }
     }
     if (op == "&&" || op == "||") {
-        if (left.name != "bool" || right.name != "bool")
+        if (left.nullable() || right.nullable()) {
+            def type := if (left.nullable()) left else right;
+            b.table.fail(DiagnosticCode.NullablePayloadAccess, #"Access to {type.name} requires proof that its payload is present",
+                         b.node(if (left.nullable()) first else second).span);
+        } else if (left.name != "bool" || right.name != "bool")
             b.table.fail(DiagnosticCode.BinaryOperands, #"Operator '{op}' requires bool operands", where);
         return value(plain("bool"));
     }

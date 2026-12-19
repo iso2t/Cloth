@@ -5,7 +5,7 @@ using ast.source_unit: NodeId, NodeKind;
 using semantic.calls: specializeMember;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, matchingResults, sameSignature;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
-using semantic.types: ResolvedType;
+using semantic.types: ResolvedType, genericParameter;
 using util.unicode_identifier: canonicalName, nameBefore, sameName;
 
 fn<DeclarationInfo> methodSignature(CheckedProgram program, ResolvedType type, usize method) {
@@ -205,6 +205,43 @@ fn checkRedeclaration(CheckedProgram program, ResolvedType type, final usize[] c
                    method.span, "", table.get(defaults[0]).span);
 }
 
+// An override inherits one set of constructor guarantees. Labels must
+// agree across interfaces. A default belongs to its declaring guarantee.
+fn<bool> sameGuarantees(CheckedProgram program, usize first, usize other) {
+    if (first == other) return true;
+    def table := program.table;
+    def left := program.signature(first).generics;
+    def right := program.signature(other).generics;
+    for (def i <- 0..left::size) {
+        usize a, NodeId? x = genericParameter(table, first, left[i]);
+        usize b, NodeId? y = genericParameter(table, other, right[i]);
+        if (x == null || y == null) continue;
+        def required := table.constructorsFor(a, x);
+        def remaining = table.constructorsFor(b, y);
+        if (required::size != remaining::size) return false;
+        for (def bound <- required) {
+            def one = program.signature(bound);
+            one.generics = left;
+            bool matched = false;
+            for (def j <- 0..remaining::size) {
+                def two = program.signature(remaining[j]);
+                two.generics = right;
+                if (!sameSignature(one, two)) continue;
+                for (def k <- 0..one.parameters::size) {
+                    def p := one.parameters[k];
+                    def q := two.parameters[k];
+                    if (p.optional || q.optional || !sameName(p.name, q.name)) return false;
+                }
+                remaining.removeAt(j);
+                matched = true;
+                break;
+            }
+            if (!matched) return false;
+        }
+    }
+    return true;
+}
+
 fn checkContract(CheckedProgram program, ResolvedType type, final usize[] group) {
     def table := program.table;
     def first := methodSignature(program, type, group[0]);
@@ -232,7 +269,13 @@ fn checkContract(CheckedProgram program, ResolvedType type, final usize[] group)
             if (!body.visible || !matchingResults(first, methodSignature(program, type, actual)))
                 table.fail(if (replaces) DiagnosticCode.InvalidInterfaceOverride else DiagnosticCode.IncompatibleInterfaceRequirement,
                            "Interface implementation requires pub and matching ordered result types", body.span, "", method.span);
-            else if (local && defaults::size != 0 && !replaces)
+            else if (local && replaces && first.generics::size != 0) {
+                for (def other <- group) {
+                    if (!sameGuarantees(program, contracts[0], other))
+                        conflict(table, DiagnosticCode.IncompatibleInterfaceRequirement,
+                                 "Constructor guarantee labels or defaults differ", type.symbol, contracts[0], other);
+                }
+            } else if (local && defaults::size != 0 && !replaces)
                 table.fail(DiagnosticCode.InvalidInterfaceOverride, "Replacing an interface default requires override",
                            body.span, "", table.get(defaults[0]).span);
             return;

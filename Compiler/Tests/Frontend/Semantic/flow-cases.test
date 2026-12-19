@@ -26,7 +26,7 @@ typedef<class> Gate { pub operator &&(bool rhs) -> bool = true; }
 fn f(Gate gate, bool? flag) { if (flag != null) { do { bool plain = flag; flag = true; } while (gate && false); } }
 
 # Requires Presence For Builtin Postfix Updates
-PENDING: C3062
+EXPECT: C3062
 fn f(bool? flag) { if (flag != null) { while (false && flag) flag = null; } }
 
 # Uses Binding And Field Identity And Invalidates Resolved Writes

@@ -40,15 +40,18 @@ def check(compiler, stdlib, path, source, expected):
     try:
         result = subprocess.run([compiler, "--stdlib", stdlib, "--src", path], capture_output=True, timeout=10)
     except subprocess.TimeoutExpired:
-        return "compiler timed out"
-    if expected == "OK":
-        if result.returncode == 0 and not result.stdout and not result.stderr:
-            return None
-    elif (result.returncode == 1 and not result.stdout
-          and result.stderr.startswith(f"[{expected}] Error:".encode()) and path.name.encode() in result.stderr):
-        return None
+        return False, "compiler timed out"
+    status_matches = result.returncode == (0 if expected == "OK" else 1)
+    if status_matches and not result.stdout:
+        if expected == "OK":
+            if not result.stderr:
+                return True, None
+        elif result.stderr.startswith(f"[{expected}] Error:".encode()):
+            if re.search(re.escape(path.name.encode()) + rb":[0-9]+:[0-9]+", result.stderr):
+                return True, None
+            return True, f"{expected} without a source filename, line and column"
     output = (result.stderr or result.stdout).decode(errors="replace").splitlines()
-    return output[0] if output else f"exit {result.returncode}"
+    return status_matches, output[0] if output else f"exit {result.returncode}"
 
 
 def main():
@@ -58,20 +61,28 @@ def main():
     parser.add_argument("fixtures", nargs="*", type=Path)
     parser.add_argument("--include-pending", action="store_true")
     args = parser.parse_args()
-    checked = failed = pending = 0
+    checked = failed = pending = correct_status = 0
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         for fixture in args.fixtures or fixtures():
             for line, mode, expected, bare, source in cases(fixture):
-                if mode == "PENDING" and not args.include_pending:
+                if mode == "PENDING":
                     pending += 1
-                    continue
+                    if not args.include_pending:
+                        continue
                 checked += 1
-                error = check(args.compiler, root if bare else args.stdlib, root / "entry.co", source, expected)
+                library = root if bare else args.stdlib
+                status_matches, error = check(args.compiler, library, root / "entry.co", source, expected)
+                correct_status += status_matches
                 if error:
                     print(f"{fixture.name}:{line}: expected {expected}, got {error}")
                     failed += 1
-    print(f"{checked} checked, {failed} failed, {pending} pending")
+    print(f"{correct_status}/{checked} matched the expected exit status")
+    print(f"{checked - failed}/{checked} also matched silent success or the expected diagnostic code with a source location")
+    summary = f"{checked} checked, {failed} failed, {pending} pending"
+    if pending:
+        summary += " included" if args.include_pending else " skipped"
+    print(summary)
     return int(not checked or failed > 0)
 
 

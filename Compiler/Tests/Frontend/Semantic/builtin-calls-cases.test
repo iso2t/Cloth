@@ -52,5 +52,5 @@ EXPECT: OK
 typedef<class> C(pub def<int> exit) { pub mt<int> value() = exit; }
 
 # Report The Invalid Operand Or Call Contract
-PENDING: C3109
+EXPECT: C3109
 fn f(int[] items) { items.append<int>(1); }

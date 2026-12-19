@@ -4,7 +4,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
-using semantic.body_checker: Body, DeferredWrite, Local;
+using semantic.body_checker: Body, CallSite, DeferredWrite, Local;
 using semantic.bodies: checkConstant;
 using semantic.constant_floats: finite, floatingValue;
 using semantic.calls: call, memberType;
@@ -19,6 +19,7 @@ using semantic.statements: conditional;
 using semantic.states: stateHost, stateTarget, transition;
 using semantic.symbol_table: Symbol, SymbolKind;
 using semantic.types: ResolvedType, baseName, genericBound, genericName, lookup, plain, typeNamed, valueType;
+using util.unicode_identifier: sameName;
 
 pub fn<ExpressionInfo> expression(Body b, NodeId id, ResolvedType? hint ?: null, final ResolvedType[] expected ?: [],
                                   bool qualifier ?: false) {
@@ -49,7 +50,7 @@ pub fn<ExpressionInfo> expression(Body b, NodeId id, ResolvedType? hint ?: null,
     return result;
 }
 
-pub fn<ResolvedType> scalar(Body b, NodeId id, ResolvedType? hint ?: null) {
+pub fn<ResolvedType> scalar(Body b, NodeId id, ResolvedType? hint ?: null, CallSite? argument ?: null) {
     ExpressionInfo info := expression(b, id, hint);
     if (!info.fallsThrough) {
         b.stopped = true;
@@ -57,7 +58,11 @@ pub fn<ResolvedType> scalar(Body b, NodeId id, ResolvedType? hint ?: null) {
     }
     if (!b.failed()) {
         if (info.receiver) b.table.fail(DiagnosticCode.TypeReceiverValue, "Expected a value expression", b.node(id).span);
-        if (info.results::size != 1) {
+        if (info.results::size == 0 && argument != null) {
+            def target := b.table.get(argument.method);
+            b.table.fail(DiagnosticCode.NoMatchingCall, #"No overload of '{target.name}' accepts an argument that produces no value",
+                         argument.site, "", target.span);
+        } else if (info.results::size != 1) {
             DiagnosticCode code := if (info.results::size == 0) DiagnosticCode.VoidValue else DiagnosticCode.MultipleResultsInScalar;
             b.table.fail(code, "Expected one value", b.node(id).span);
         }
@@ -153,9 +158,20 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
         }
         return value(binding.type);
     }
+    // A parameter name hides an outer declaration even before its
+    // value is available. Earlier parameters and locals resolved above.
+    if (b.inDefault()) {
+        for (def parameter <- b.program.signature(b.body).parameters) {
+            if (!sameName(parameter.name, n.value)) continue;
+            b.table.fail(DiagnosticCode.InvalidParameterDefault, "A default can only read earlier parameters",
+                         b.unit.nameSpan(id), "", b.unit.nameSpan(parameter.node));
+            return empty();
+        }
+    }
     // Constructor defaults and delegation run before there is a self
     // on which to call a method. A lexical function can still be visible.
-    bool skipInstance := b.beforeInitialization || b.declaration().kind == SymbolKind.Function;
+    bool skipInstance := b.beforeInitialization || b.declaration().kind == SymbolKind.Function
+                         || b.declaration().kind == SymbolKind.Constant;
     usize[] group = [];
     if (invoke && !skipInstance) {
         def receiver := b.program.receiver(b.body);

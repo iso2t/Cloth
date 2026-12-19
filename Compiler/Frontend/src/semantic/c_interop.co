@@ -58,6 +58,10 @@ pub fn checkCBinding(CheckedProgram program, usize id, NodeId body) {
     def symbol := table.get(id);
     def unit := table.unit(id);
     def node := unit.node(body);
+    if (!table.isScope(symbol.owner)) {
+        table.fail(DiagnosticCode.InvalidCBinding, "Declare a C binding at file scope", unit.token(node.firstToken).span);
+        return;
+    }
     string name = "";
     if (node.value != "") {
         name = node.value.removePrefix("\"").removeSuffix("\"");

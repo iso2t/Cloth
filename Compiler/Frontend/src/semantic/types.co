@@ -347,6 +347,13 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
     if (base != "self" && genericName(table, scope, base)) return plain(name);
     ResolvedType result := typeNamed(table, scope, name, n.span);
     if (table.failed) return result;
+    if (base == "self") {
+        if (result.symbol == 0) table.fail(DiagnosticCode.ReceiverOutsideMethod,
+            "The type 'self' requires an enclosing type or state host", n.span);
+        else if (n.value.contains("<")) table.fail(DiagnosticCode.InvalidGenericArgument,
+            "The receiver type already includes its type arguments", n.span);
+        if (table.failed) return result;
+    }
     string shortName = base;
     if (base.contains("::")) {
         string[] parts = base.split("::");
