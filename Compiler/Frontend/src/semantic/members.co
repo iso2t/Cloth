@@ -14,7 +14,6 @@ using semantic.expressions: expression, functionValue, scalar;
 using semantic.symbol_table: Symbol, SymbolKind;
 using semantic.states: checkStateAccess, stateHost, stateMethods, stateTarget;
 using semantic.operators: numeric;
-using semantic.primitive_methods: nonReturningReceiver, textMethod;
 using semantic.types: ResolvedType, genericBound, genericName, genericParameter, numericWidthBound, plain, typeNamed, valueType;
 using std::strings;
 using token.token: Keyword, Operator;
@@ -176,7 +175,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
     if (b.failed()) return empty();
     if (!root.fallsThrough) {
         if (n.kind == NodeKind.MemberCallExpression) {
-            ResolvedType? type := nonReturningReceiver(b, id);
+            ResolvedType? type := b.program.primitives.nonReturningReceiver(b, id);
             if (type != null) call(b, id, b.members(b.program.primitiveOwner(type), n.value), 1, type, hint, destinations);
             else if (arrayArity(n.value) != null) arrayMethod(b, id, plain(Keyword.KInteger.spelling + ARRAY_SUFFIX));
             else unknownMethod(b, id, "a non-returning receiver");
@@ -212,7 +211,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         return empty();
     }
     if (n.kind == NodeKind.MemberCallExpression && t.nullable() && t.payload().primitiveFamily() != ""
-        && (textMethod(t.payload(), n.value)
+        && (b.program.primitives.textMethod(t.payload(), n.value)
             || b.table.member(b.program.primitiveOwner(t.payload()), n.value, SymbolKind.Method) == 0)) {
         unknownMethod(b, id, t.name);
         return empty();

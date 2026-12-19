@@ -15,7 +15,7 @@ using semantic.heap_ownership: consumeOwner, memoryOperation, acceptsHeap, heapA
 using semantic.expressions: scalar;
 using semantic.format: checkFormat, formatList, formatRenderer;
 using semantic.operators: localHint;
-using semantic.primitive_methods: checkNumericMethod, primitiveMethod;
+using semantic.primitives.primitive_methods: PrimitiveMethods, PrimitiveSignature;
 using semantic.state_tables: initialArgument;
 using semantic.states: checkDispatch;
 using semantic.symbol_table: Symbol, SymbolKind, callable;
@@ -821,16 +821,11 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         b.table.fail(DiagnosticCode.CallArity, #"No overload of '{n.value}' takes {n.childCount - offset} arguments", b.unit.nameSpan(id));
         return empty();
     }
-    bool family := n.kind == |(.MemberCallExpression, .SafeMemberCallExpression)
-        && receiver.primitiveFamily() != "";
-    // Mixed overload sets bind normally before we inspect the selected
-    // signature. Both standard split overloads have the same arity.
-    bool canonical = family && (!receiver.numeric() || choices::size == 1);
-    if (canonical) {
-        for (def target <- choices) {
-            if (!primitiveMethod(b, target, receiver)) { canonical = false; break; }
-        }
-    }
+    PrimitiveMethods? methods := if (n.kind == |(.MemberCallExpression, .SafeMemberCallExpression))
+        b.program.primitives.lookup(receiver) else null;
+    PrimitiveSignature? contract := methods?.signature(receiver, method.name);
+    // Mixed overload sets bind normally before checking the selected declaration.
+    bool canonical := contract != null && contract.matchesAll(b, choices, receiver);
     bool console := consoleOverload(b.program, choices[0]);
     if (console) {
         for (def i <- offset..n.childCount) {
@@ -1125,15 +1120,12 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
                      b.node(arg.node).span, "", method.span);
         return empty();
     }
-    if (best == 0 && canonical) {
+    if (best == 0 && canonical && contract != null) {
         for (def i <- 0..args::size) {
             def actual := args[i].type;
-            bool separator := n.value == "split" && choices::size > 1;
             def expected := memberType(b, first.parameters[i].type, receiver, method.owner);
-            bool matches := if (separator) actual.name == |(Keyword.KCharacter, Keyword.KString)
-                            else b.accepts(expected, actual);
-            if (matches) continue;
-            def required := if (separator) "char or string" else expected.name;
+            string? required := contract.mismatch(b, expected, actual, choices::size > 1);
+            if (required == null) continue;
             b.table.fail(DiagnosticCode.InvalidBuiltinArgument,
                 #"'{n.value}' requires {required}, got {actual.name}", b.node(args[i].node).span);
             return empty();
@@ -1158,10 +1150,10 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         }
     }
     Symbol selected := b.table.get(best);
-    if (canonical || (family && primitiveMethod(b, best, receiver))) {
+    if (methods != null && contract != null && (canonical || contract.matches(b, best, receiver))) {
         if (!canonical) checkPositionalArguments(b, id, start, offset, b.program.signature(best).parameters::size, true);
-        if (!b.failed() && receiver.numeric() && b.program.expression(b.body, b.child(id, 0)).fallsThrough)
-            checkNumericMethod(b, id, receiver);
+        if (!b.failed() && b.program.expression(b.body, b.child(id, 0)).fallsThrough)
+            methods.check(b, id, receiver);
         if (b.failed()) return empty();
     }
     if (selected.kind == |(.Method, .Operator))

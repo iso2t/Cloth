@@ -5,6 +5,57 @@
 EXPECT: OK
 fn<int> f(int n) = n + int::max;
 
+# Shared numeric methods retain the receiver's width and signedness.
+EXPECT: OK
+fn<unsigned int<129>> wide(unsigned int<129> n) = n.abs().clamp(0, n);
+fn<float<16>> half(float<16> n) = n.abs().clamp(0.0, n);
+fn<int> sign(int<12> n) = n.signum();
+
+EXPECT: C3072
+fn f() { int<129>::min.abs(); }
+
+EXPECT: C3073
+fn f(int<12> n) { n.clamp(3, 1 + 1); }
+
+EXPECT: C3074
+fn f(usize n) { n.toStringRadix(36 + 1); }
+
+EXPECT: C3075
+fn f() { (0.0 / 0.0).signum(); }
+
+# A single known NaN is enough, even when the other bound is unknown.
+EXPECT: C3076
+fn f(float<16> n) { n.clamp(0.0 / 0.0, n); }
+
+EXPECT: C3076
+fn f(float<64> n) { n.clamp(n, 0.0 / 0.0); }
+
+EXPECT: C3076
+fn f(float? n) { n?.clamp(2.0, 1.0); }
+
+# A terminating receiver still checks argument types, but never runs the method.
+EXPECT: OK
+using std::system;
+fn wide(int<129> upper) { std::exit(0).clamp(0, upper); }
+fn stopped() { std::exit(0).toStringRadix(37); }
+
+EXPECT: C3049
+using std::system;
+fn stopped() { std::exit(0).toStringRadix("bad"); }
+
+# Nullable text and numeric receivers have distinct diagnostics.
+EXPECT: C3071
+fn f(bool? flag) { flag.toInt(); }
+
+EXPECT: C3071
+fn f(char? ch) { ch.toUpperCase(); }
+
+EXPECT: C3071
+fn f(string? text) { text.trim(); }
+
+EXPECT: C3062
+fn f(int? n) { n.abs(); }
+
 # Lexical Declarations Shadow The Whole Builtin Group
 EXPECT: OK
 typedef<class> C { pub mt<string> abs() = "ok"; }

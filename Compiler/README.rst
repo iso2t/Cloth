@@ -350,7 +350,7 @@ types expose ``::min`` and ``::max``. Numeric methods such as ``.smaller()``
 and ``.clamp()`` use the receiver's width and signedness for each
 ``self`` parameter. Booleans and characters support ``.toInt()``.
 
-The `primitive method checker <Frontend/src/semantic/primitive_methods.co>`_
+The `primitive method checker <Frontend/src/semantic/primitives/primitive_methods.co>`_
 uses the selected library signature. For example, ``n.toStringRadix(36 + 1)``
 reports ``C3074`` because the integer argument must be between 2 and 36.
 A `replacement library <Tests/Frontend/Driver/numeric-methods.test>`_
