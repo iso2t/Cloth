@@ -18,7 +18,7 @@ pub fn<bool> owningList(SymbolTable table, usize symbol) = symbol != 0 && symbol
 pub fn<ListOperation> listOperation(CheckedProgram program, usize target) {
     if (target == 0) return ListOperation.Ordinary;
     def method := program.table.get(target);
-    if ((method.kind != SymbolKind.Method && method.kind != SymbolKind.Operator)
+    if (method.kind != &(.Method, .Operator)
         || !owningList(program.table, method.owner)) return ListOperation.Ordinary;
     def info := program.signature(target);
     def generics := program.signature(method.owner).generics;
@@ -29,7 +29,7 @@ pub fn<ListOperation> listOperation(CheckedProgram program, usize target) {
     usize results := info.results::size;
     string name := method.name;
     if (count == 1 && results == 1 && info.parameters[0].type.name == Keyword.KUsize && info.results[0].name == item) {
-        if (name == "get" || name == Operator.OIndexRead) return ListOperation.Get;
+        if (name == |("get", Operator.OIndexRead)) return ListOperation.Get;
         if (name == "removeAt") return ListOperation.Remove;
     }
     if (name == "append" && count == 1 && results == 0 && info.parameters[0].type.name == item) return ListOperation.Append;
@@ -53,7 +53,7 @@ fn<bool> distinct(final usize[] allocations, usize a, usize b) =
 fn<TokenSpan> callSpan(SourceUnit unit, NodeId id) {
     def n := unit.node(id);
     TokenSpan where = n.span;
-    if (n.kind == NodeKind.MemberCallExpression || n.kind == NodeKind.SafeMemberCallExpression)
+    if (n.kind == |(.MemberCallExpression, .SafeMemberCallExpression))
         where.start = unit.node(unit.ungroup(unit.child(id, 0))).span.start;
     return where;
 }

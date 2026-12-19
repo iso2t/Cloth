@@ -37,7 +37,7 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
     def number := m.integer();
     def text := m.textType();
     def property := characterTest(key);
-    if (key == "\"console.write\"" || key == "\"console.write_error\"") {
+    if (key == |("\"console.write\"", "\"console.write_error\"")) {
         def address := m.spill(text, m.parameter(0));
         if (key == "\"console.write\"")
             m.runtime("text_write_v2", m.scalar(Scalar.Void), [address, m.constant(byte, 0)]);
@@ -92,7 +92,7 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
             m.runtime("format_type_error", m.scalar(Scalar.Void), [spec, index, name]);
             m.ret(m.initial(text));
         }
-    } else if (key == "\"string.encode_chars\"" || key == "\"string.concat_parts\"" || key == "\"format.join\"") {
+    } else if (key == |("\"string.encode_chars\"", "\"string.concat_parts\"", "\"format.join\"")) {
         def parts := m.parameter(0);
         def routine := if (key == "\"string.encode_chars\"") "text_from_chars_v2" else "text_join_v2";
         m.ret(output(f, routine, text, [m.extract(parts, 0), m.extract(parts, 1)]));
@@ -109,7 +109,7 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
         def index := m.runtime("text_find_v2", size, [source, needle, m.parameter(2)]);
         def found := m.integerCast(m.compare(Operator.ONotEqual, index, m.constant(size, -1), false), byte, false);
         m.ret(packNullable(f, m.structure([byte, size]), index, found));
-    } else if (key == "\"integer.to_string_radix\"" || key == "\"float.format\"") {
+    } else if (key == |("\"integer.to_string_radix\"", "\"float.format\"")) {
         ResolvedType? type := f.primitive;
         if (type == null) {
             f.fail(site, "Expected a numeric receiver for formatting");

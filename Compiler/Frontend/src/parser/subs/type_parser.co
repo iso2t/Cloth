@@ -10,9 +10,8 @@ using token.token: Keyword, Operator, Token, TokenType;
 using token.type_spellings: EQUALITY_BOUND;
 
 pub fn<bool> primitive(string name) =
-    name == Keyword.KInteger || name == Keyword.KFloat || name == Keyword.KString
-        || name == Keyword.KBoolean || name == Keyword.KCharacter
-    || name == Keyword.KVoid || name == Keyword.KTypeinfo || name == Keyword.KUsize || name == Keyword.KIsize;
+    name == |(Keyword.KInteger, Keyword.KFloat, Keyword.KString, Keyword.KBoolean, Keyword.KCharacter,
+              Keyword.KVoid, Keyword.KTypeinfo, Keyword.KUsize, Keyword.KIsize);
 
 pub fn<bool> named(Parser p, usize i ?: 0) = p.isToken(TokenType.Identifier, i) || p.at(Keyword.KSelf, i);
 
@@ -34,9 +33,9 @@ fn<usize> angleEnd(Parser p, usize start) {
         string s := t.lexeme;
         if (s == Operator.OLess) depth++;
         else if (s == Operator.OGreater) depth--;
-        else if (t.type != TokenType.Identifier && t.type != TokenType.Keyword && t.type != TokenType.IntegerLiteral
-            && s != Operator.OComma && s != Operator.ODot && s != Operator.OColonColon && s != Operator.OQuestion
-            && s != Operator.OBracketOpen && s != Operator.OBracketClose && s != Operator.OUnderscore) return 0;
+        else if (t.type != &(.Identifier, .Keyword, .IntegerLiteral)
+            && s != &(Operator.OComma, Operator.ODot, Operator.OColonColon, Operator.OQuestion,
+                      Operator.OBracketOpen, Operator.OBracketClose, Operator.OUnderscore)) return 0;
         i++;
     }
     return i;

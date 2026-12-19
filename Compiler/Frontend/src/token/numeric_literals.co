@@ -53,7 +53,7 @@ pub fn<unsigned int<64>[]?> integerWords(string spelling) {
     int radix := if (text::size < 2) 10 else integerLiteralRadix(text[0], text[1]);
     usize i = if (radix == 10) 0 else 2;
     usize end = text::size;
-    if (radix == 10 && (text[end - 1] == 'i' || text[end - 1] == 'I')) end--;
+    if (radix == 10 && text[end - 1] == |('i', 'I')) end--;
     unsigned int<64>[] words = [0];
     while (i < end) {
         unsigned int<64> scale = 1;
@@ -110,9 +110,9 @@ pub fn<string> floatingLiteralText(string spelling) {
     bool point = false;
     bool exponent = false;
     for (char ch <- spelling.toChars()) {
-        if (ch == Operator.OUnderscore || ch == 'f' || ch == 'F') continue;
+        if (ch == |(Operator.OUnderscore, 'f', 'F')) continue;
         if (ch == '.') point = true;
-        if (ch == 'e' || ch == 'E') {
+        if (ch == |('e', 'E')) {
             if (!point) result += ".0";
             else if (result.endsWith(".")) result += "0";
             exponent = true;

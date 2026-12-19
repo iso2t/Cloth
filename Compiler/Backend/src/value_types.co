@@ -29,7 +29,7 @@ pub fn<usize> scalarType(usize context, usize sizeBits, Scalar kind) {
     if (kind == Scalar.TypeInfo) return pointerType(context);
     if (kind == Scalar.Size) return integerType(context, sizeBits);
     if (kind == Scalar.Boolean) return integerType(context, 8);
-    if (kind == Scalar.Character || kind == Scalar.EnumTag) return integerType(context, 32);
+    if (kind == |(.Character, .EnumTag)) return integerType(context, 32);
     if (kind == Scalar.ObjectReference) return integerType(context, 64);
     return 0;
 }

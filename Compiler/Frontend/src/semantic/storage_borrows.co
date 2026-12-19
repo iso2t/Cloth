@@ -46,7 +46,7 @@ pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
         def pointer := b.program.expression(b.body, b.child(id, 0)).first();
         return pointer.pointer(), !pointer.readOnlyPointer();
     }
-    if (n.kind == NodeKind.IndexExpression || n.kind == NodeKind.MemberExpression) {
+    if (n.kind == |(.IndexExpression, .MemberExpression)) {
         def base := b.child(id, 0);
         def type := b.program.expression(b.body, base).first();
         if (n.kind == NodeKind.IndexExpression && !type.array()) return false, false;
@@ -66,8 +66,8 @@ pub fn<ResolvedType> addressType(Body b, NodeId id, ResolvedType type) {
     def stored := b.declaredType(id, type);
     def valid, writable := storage(b, id, true);
     def t := stored.payload();
-    if (!valid || (!t.pointer() && !t.numeric() && t.name != Keyword.KCharacter
-        && t.name != Keyword.KBoolean && !b.program.isObject(t)))
+    if (!valid || (!t.pointer() && !t.numeric()
+        && t.name != &(Keyword.KCharacter, Keyword.KBoolean) && !b.program.isObject(t)))
         b.table.fail(DiagnosticCode.InvalidStorageReference, "Taking an address requires a stored scalar, class handle, or pointer", b.node(id).span);
     return stored.address(writable && !b.inDefault());
 }
@@ -115,10 +115,10 @@ pub fn<BorrowBinding[]> finishArm(Body b, final BorrowBinding[] before, BorrowBi
 pub fn<Origin> origin(Body b, NodeId id, bool address) {
     def n := b.node(id);
     if (n.kind == NodeKind.NullLiteral) return {0, 0, 0};
-    if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.ExpressionStatement || n.kind == NodeKind.NamedArgument)
+    if (n.kind == |(.GroupExpression, .ExpressionStatement, .NamedArgument))
         return origin(b, b.child(id, 0), address);
     if (n.kind == NodeKind.Block && n.childCount != 0) return origin(b, b.child(id, n.childCount - 1), address);
-    if (n.kind == NodeKind.IfExpression || n.kind == NodeKind.IfStatement) {
+    if (n.kind == |(.IfExpression, .IfStatement)) {
         Origin result = {0, 0, 0};
         for (def i <- 0..n.childCount) {
             if (i % 2 == 0 && i + 1 < n.childCount) continue;
@@ -133,7 +133,7 @@ pub fn<Origin> origin(Body b, NodeId id, bool address) {
         def slot := origin(b, b.child(id, 0), false);
         return if (address) slot else pointee(b, slot);
     }
-    if (n.kind == NodeKind.IndexExpression || n.kind == NodeKind.MemberExpression) return origin(b, b.child(id, 0), true);
+    if (n.kind == |(.IndexExpression, .MemberExpression)) return origin(b, b.child(id, 0), true);
     if (n.kind == NodeKind.NameExpression) {
         LocalReference? local := b.program.local(b.body, id);
         if (local == null) return {1, 0, 0};
@@ -176,7 +176,7 @@ pub fn checkAddressReturn(Body b, NodeId id, ResolvedType type, usize? parameter
         b.table.fail(DiagnosticCode.PointerLifetime, "This expression does not accept a borrowed pointer", n.span);
         return;
     }
-    if (type.reference() && n.kind != NodeKind.IfExpression && n.kind != NodeKind.IfStatement) {
+    if (type.reference() && n.kind != &(.IfExpression, .IfStatement)) {
         ResolvedType value := {type.name.removeSuffix(Operator.OAmpersand.spelling), type.symbol};
         requireReference(b, id, value, false);
         if (b.failed()) return;

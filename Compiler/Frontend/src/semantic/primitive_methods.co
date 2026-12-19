@@ -23,32 +23,32 @@ fn<Signature?> signature(ResolvedType receiver, string name) {
         if (name == "signum") return {Keyword.KInteger.spelling, "", ""};
         if (name == "clamp") return {receiver.name, receiver.name, receiver.name};
         if (!receiver.integer()) return null;
-        if (name == "leadingZeros" || name == "trailingZeros") return {Keyword.KUsize.spelling, "", ""};
+        if (name == |("leadingZeros", "trailingZeros")) return {Keyword.KUsize.spelling, "", ""};
         if (name == "toStringRadix") return {Keyword.KString.spelling, Keyword.KInteger.spelling, ""};
         return null;
     }
-    if (name == "toInt" && (receiver.name == Keyword.KCharacter || receiver.name == Keyword.KBoolean))
+    if (name == "toInt" && receiver.name == |(Keyword.KCharacter, Keyword.KBoolean))
         return {Keyword.KInteger.spelling, "", ""};
-    if ((name == "toUpperCase" || name == "toLowerCase")
-        && (receiver.name == Keyword.KCharacter || receiver.name == Keyword.KString))
+    if (name == |("toUpperCase", "toLowerCase")
+        && receiver.name == |(Keyword.KCharacter, Keyword.KString))
         return {receiver.name, "", ""};
-    if (receiver.name == Keyword.KCharacter && (name == "isWhitespace" || name == "isLetter" || name == "isDigit"
-        || name == "isLetterOrDigit" || name == "isUpperCase"
-        || name == "isLowerCase")) return {Keyword.KBoolean.spelling, "", ""};
+    if (receiver.name == Keyword.KCharacter
+        && name == |("isWhitespace", "isLetter", "isDigit", "isLetterOrDigit", "isUpperCase", "isLowerCase"))
+        return {Keyword.KBoolean.spelling, "", ""};
     if (receiver.name != Keyword.KString) return null;
     if (name == "substring") return {Keyword.KString.spelling, Keyword.KUsize.spelling, Keyword.KUsize.spelling};
-    if (name == "replace" || name == "replaceFirst")
+    if (name == |("replace", "replaceFirst"))
         return {Keyword.KString.spelling, Keyword.KString.spelling, Keyword.KString.spelling};
-    if (name == "isEmpty" || name == "isBlank") return {Keyword.KBoolean.spelling, "", ""};
-    if (name == "trim" || name == "trimStart" || name == "trimEnd") return {Keyword.KString.spelling, "", ""};
+    if (name == |("isEmpty", "isBlank")) return {Keyword.KBoolean.spelling, "", ""};
+    if (name == |("trim", "trimStart", "trimEnd")) return {Keyword.KString.spelling, "", ""};
     if (name == "toChars") return {CHAR_ARRAY, "", ""};
     if (name == "charAt") return {Keyword.KCharacter.spelling, Keyword.KUsize.spelling, ""};
     if (name == "split") return {STRING_ARRAY, Keyword.KString.spelling, ""};
-    if (name == "contains" || name == "startsWith" || name == "endsWith")
+    if (name == |("contains", "startsWith", "endsWith"))
         return {Keyword.KBoolean.spelling, Keyword.KString.spelling, ""};
-    if (name == "indexOf" || name == "lastIndexOf")
+    if (name == |("indexOf", "lastIndexOf"))
         return {Keyword.KUsize.spelling + Operator.OQuestion.spelling, Keyword.KString.spelling, ""};
-    if (name == "removePrefix" || name == "removeSuffix")
+    if (name == |("removePrefix", "removeSuffix"))
         return {Keyword.KString.spelling, Keyword.KString.spelling, ""};
     return null;
 }

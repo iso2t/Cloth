@@ -22,8 +22,8 @@ fn<string> bytesComponent(string name) {
 
 fn<string> scalar(ResolvedType type) {
     def leaf := type.payload();
-    if (leaf.symbol != 0 || (!leaf.numeric() && leaf.name != Keyword.KString
-        && leaf.name != Keyword.KBoolean && leaf.name != Keyword.KCharacter)) return "";
+    if (leaf.symbol != 0 || (!leaf.numeric()
+        && leaf.name != &(Keyword.KString, Keyword.KBoolean, Keyword.KCharacter))) return "";
     string name := leaf.name.split(Operator.OLess.spelling)[0];
     string result = component(name);
     if (name == Keyword.KString) result += "_text2";
@@ -64,7 +64,7 @@ pub fn<bool> exported(CheckedProgram program, usize id) {
     // unit. Only file and namespace functions have an exported ABI.
     if (symbol.kind != SymbolKind.Function || !symbol.visible) return false;
     def scope := program.table.get(symbol.owner).kind;
-    return (scope == SymbolKind.File || scope == SymbolKind.Namespace) && program.table.file(symbol.file).nativeModule != ""
+    return scope == |(.File, .Namespace) && program.table.file(symbol.file).nativeModule != ""
         && program.table.syntax(id).kind == NodeKind.FunctionDeclaration && !program.generic(id);
 }
 

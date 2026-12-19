@@ -18,7 +18,7 @@ pub fn<string> quoteLexeme(string lexeme) {
     quoted.reserve(bytes::size + 2);
     for (def byte <- bytes) {
         if (byte >= 0x20 && byte < 0x7F) {
-            if (byte == QUOTE || byte == BACKSLASH) quoted.append(BACKSLASH);
+            if (byte == |(QUOTE, BACKSLASH)) quoted.append(BACKSLASH);
             quoted.append(byte);
             continue;
         }

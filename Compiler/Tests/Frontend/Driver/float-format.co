@@ -35,6 +35,6 @@ pub fn<int> main() {
     float<64> infinity := 1.0 / zero;
     if (#"{zero} {-zero} {infinity} {-infinity}" != "0 -0 inf -inf") return 5;
     string nan := #"{zero / zero}";
-    if (nan != "nan" && nan != "-nan") return 6;
+    if (nan != &("nan", "-nan")) return 6;
     return 0;
 }

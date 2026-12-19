@@ -90,9 +90,9 @@ fn advance(FunctionLowering f, NodeId id, ResolvedType type, Bounds bounds, Valu
         next = m.binary(if (up) Operator.OPlus else Operator.OMinus, current, amount, sign);
         if (type.integer()) fits = m.compare(if (up) Operator.OGreater else Operator.OLess, next, current, sign);
     } else if (type.integer() && width > f.owner.program.sizeBits
-        && (op == Operator.OMul || op == Operator.ODiv || op == Operator.OMod)) {
+        && op == |(Operator.OMul, Operator.ODiv, Operator.OMod)) {
         next, fits = wideStep(f, op, width, current, amount, sign);
-    } else if (type.integer() && (op == Operator.OPlus || op == Operator.OMinus || op == Operator.OMul)) {
+    } else if (type.integer() && op == |(Operator.OPlus, Operator.OMinus, Operator.OMul)) {
         next, fits = m.checkedStep(op, current, amount, sign);
     } else if (op != Operator.OAssign) next = operation(f, id, op, type, current, amount, type);
     if (!f.active()) return;
@@ -108,7 +108,7 @@ fn advance(FunctionLowering f, NodeId id, ResolvedType type, Bounds bounds, Valu
     def repeat := m.binary(Operator.OAmpersand, fits, inside, false);
     if (!unit || type.floating()) {
         ValueRef unchanged = {0, 0};
-        if (type.integer() && (op == Operator.OPlus || op == Operator.OMinus)) {
+        if (type.integer() && op == |(Operator.OPlus, Operator.OMinus)) {
             def storage := f.owner.valueType(f.context, id, type);
             unchanged = m.compare(Operator.OEqual, amount, m.constant(storage, 0), sign);
         } else unchanged = m.compare(Operator.OEqual, current, next, sign);

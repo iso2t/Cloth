@@ -70,6 +70,60 @@ def runtime(target):
     return f"lib/cloth/{target}/libcloth_runtime.a"
 
 
+# Only the temporary seed driver needs the old spelling. Restrict expansion
+# to flat lists and the compiler's side-effect-free reads. Duplicating
+# an arbitrary expression would change its evaluation.
+QUOTED = r'''(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')'''
+ATOM = rf"(?:{QUOTED}|-?[\w.:]+)"
+ITEM = re.compile(rf"{ATOM}(?: \+ {ATOM})?")
+ACCESSOR = r"(?:at|declaration|get|node|operand|payload|peek|syntax|token)\((?:[\w.]+(?:, \w+| \+ \d+)?)?\)"
+READ = rf"(?:\w+\.)*(?:{ACCESSOR}|\w+(?:\[\w+(?: - \d+)?\])?)(?:\.\w+|::size)*"
+GROUP = re.compile(
+    rf"//[^\n]*|/\*[\s\S]*?\*/|{QUOTED}|"
+    # Anchor the whole read so that 'a + b' cannot expand just 'b'.
+    rf"(?P<prefix>(?:\A|\breturn\b|\belse\b|[(),=]|&&|\|\|)\s*)"
+    rf"(?P<left>{READ}) (?P<op>==|!=) (?P<join>[|&])\("
+    rf"(?P<items>{ITEM.pattern}(?:,\s*{ITEM.pattern})+)\)"
+)
+
+
+def seed_source(source, enums):
+    def expand(match):
+        if not match["left"]:
+            return match[0]
+        items = ITEM.findall(match["items"])
+        if items[0].startswith("."):
+            owners = [name for name, cases in enums.items() if set(items) <= cases]
+            if len(owners) != 1:
+                raise ValueError(f"qualify ambiguous enum cases for the older seed: {match[0]}")
+            items = [owners[0] + item for item in items]
+        join = " || " if match["join"] == "|" else " && "
+        expanded = join.join(f"{match['left']} {match['op']} {item}" for item in items)
+        return f"{match['prefix']}({expanded})"
+
+    return GROUP.sub(expand, source)
+
+
+def seed_project(project, stdlib):
+    shutil.copyfile(PROJECT / "build.k", project / "build.k")
+    for name in ("Frontend", "Backend", "Diagnostics", "Runtime/include", "ThirdParty"):
+        shutil.copytree(PROJECT / name, project / name)
+    library = shutil.copytree(stdlib, project / "stdlib")
+    sources = {}
+    enums = {}
+    for path in project.rglob("*"):
+        if path.suffix not in (".co", ".clib") or path == project / "Frontend/src/main.co":
+            continue
+        source = sources[path] = path.read_text(encoding="utf-8")
+        # A shorthand group must identify a single plain enum in the compiler.
+        for name, body in re.findall(r"typedef<enum>\s+(\w+)\s*\{\s*pub\s*\{([\w,\s]+);", source):
+            enums[name] = {"." + case.strip() for case in body.split(",")}
+    for path, source in sources.items():
+        if "|(" in source or "&(" in source:
+            path.write_text(seed_source(source, enums), encoding="utf-8")
+    return library
+
+
 def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
     # Keep Shuttle's project graph, native includes and runtime lookup authoritative.
     env = os.environ.copy()
@@ -80,17 +134,34 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
         includes.append(env["C_INCLUDE_PATH"])
     env["C_INCLUDE_PATH"] = os.pathsep.join(dict.fromkeys(includes))
     env["CLOTH_BOOTSTRAP_TARGET"] = target
-    args = [shuttle, "build", "--manifest-path", PROJECT, "--cc", LINKER]
-    if compiler:
-        args.extend(["--compiler", compiler])
+
+    def compile_driver(tool, *targets, project=PROJECT, library=stdlib):
+        args = [shuttle, "build", *targets, "--manifest-path", project, "--cc", LINKER]
+        if tool:
+            args.extend(["--compiler", tool])
+        if library:
+            args.extend(["--stdlib", library])
+        if runtime_dir:
+            args.extend(["--runtime-dir", runtime_dir])
+        built = Path(output(*args, env=env))
+        if output(built, "--print-target") != target:
+            raise ValueError(f"rebuilt compiler does not target {target}")
+        return built
+
+    # Both compared stages compile the unmodified sources.
     if stdlib:
-        args.extend(["--stdlib", stdlib])
-    if runtime_dir:
-        args.extend(["--runtime-dir", runtime_dir])
-    built = Path(output(*args, env=env))
-    if output(built, "--print-target") != target:
-        raise ValueError(f"rebuilt compiler does not target {target}")
-    return built
+        seed = compiler or SEED / COMPILER
+        probe = subprocess.run([seed, "-P", "--src", PROJECT / "Frontend/src/main.co"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if probe.returncode == 1:
+            print("Building a driver for the new syntax with the older seed", flush=True)
+            with tempfile.TemporaryDirectory(dir=stdlib.parent) as tmp:
+                project = Path(tmp)
+                library = seed_project(project, stdlib)
+                bridge = compile_driver(seed, "seed-driver", project=project, library=library)
+                return compile_driver(bridge)
+        probe.check_returncode()
+    return compile_driver(compiler)
 
 
 def write_package(stage, metadata, directory):

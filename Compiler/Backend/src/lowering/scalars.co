@@ -13,7 +13,7 @@ pub fn numericIntrinsic(FunctionLowering f, NodeId site, string key) {
         m.runtime("error_bytes", m.scalar(Scalar.Void), [m.extract(input, 0), m.extract(input, 1)]);
         m.unreachable();
     } else if (key == "\"float.abs\"") m.ret(m.unary("fabs", input));
-    else if (key == "\"integer.leading_zeros\"" || key == "\"integer.trailing_zeros\"") {
+    else if (key == |("\"integer.leading_zeros\"", "\"integer.trailing_zeros\"")) {
         ResolvedType? type := f.primitive;
         if (type == null) {
             f.fail(site, "Expected an integer receiver");
@@ -28,7 +28,7 @@ pub fn numericIntrinsic(FunctionLowering f, NodeId site, string key) {
             def direction := m.constant(m.integer(8), if (leading) 1 else 0);
             m.ret(m.runtime("integer_zeros", size, [source, bits, direction]));
         } else m.ret(m.integerCast(m.unary(if (leading) "ctlz" else "cttz", input), size, false));
-    } else if (key == "\"math.sin\"" || key == "\"math.cos\"" || key == "\"math.tan\"" || key == "\"math.atan2\"") {
+    } else if (key == |("\"math.sin\"", "\"math.cos\"", "\"math.tan\"", "\"math.atan2\"")) {
         ValueRef[] args = [input];
         if (key == "\"math.atan2\"") args.append(m.parameter(1));
         string name := key.substring(6, key::size - 1);

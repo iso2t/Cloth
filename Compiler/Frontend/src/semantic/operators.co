@@ -35,7 +35,7 @@ fn<bool> tooLarge(string digits, string limit, bool inclusive) {
 fn<bool> fits(string digits, string type, bool negative, usize sizeBits) {
     bool natural := type.startsWith(Keyword.KUnsigned.spelling) || type == Keyword.KUsize;
     if (natural && negative && digits != "0") return false;
-    int bits = if (type == Keyword.KIsize || type == Keyword.KUsize) sizeBits -> int else 32;
+    int bits = if (type == |(Keyword.KIsize, Keyword.KUsize)) sizeBits -> int else 32;
     usize? open := type.indexOf(Operator.OLess.spelling);
     if (open != null) bits = std::parse<int>(type.substring(open + 1, type::size - 1)) ?: 32;
     if (!natural) bits--;
@@ -57,9 +57,9 @@ fn<string> signedLiteral(Body b, NodeId id) {
     Node n := b.node(id);
     if (n.kind == NodeKind.IntegerLiteral) return n.value;
     if (n.kind == NodeKind.GroupExpression) return signedLiteral(b, b.child(id, 0));
-    if (n.kind == NodeKind.UnaryExpression && (n.value == Operator.OPlus || n.value == Operator.OMinus)) {
+    if (n.kind == NodeKind.UnaryExpression && n.value == |(Operator.OPlus, Operator.OMinus)) {
         string digits := signedLiteral(b, b.child(id, 0));
-        if (digits == "" || digits == "0" || n.value == Operator.OPlus) return digits;
+        if (digits == |("", "0") || n.value == Operator.OPlus) return digits;
         return if (digits.startsWith("-")) digits.removePrefix("-") else "-" + digits;
     }
     return "";
@@ -69,7 +69,7 @@ pub fn<bool> integerOperand(Body b, ResolvedType t) {
     if (t.integer()) return true;
     if (t.symbol != 0 || t.numeric() || t.array() || t.nullable()) return false;
     def bound := b.program.parameterBound(b.context, t.name);
-    return bound == INT_BOUND || bound == UNSIGNED_INT_BOUND;
+    return bound == |(INT_BOUND, UNSIGNED_INT_BOUND);
 }
 
 pub fn checkIntegerOperation(Body b, string op, ResolvedType left, ResolvedType right, NodeId lhs, NodeId rhs, TokenSpan where) {
@@ -79,7 +79,7 @@ pub fn checkIntegerOperation(Body b, string op, ResolvedType left, ResolvedType 
         return;
     }
     if (!left.integer()) return;
-    if (op != Operator.ODiv && op != Operator.OMod && op != Operator.OMulMul && !isShift(op)) return;
+    if (op != &(Operator.ODiv, Operator.OMod, Operator.OMulMul) && !isShift(op)) return;
     // Initializers are type checked in full. Invalid arithmetic is
     // diagnosed by the evaluator only along the selected path.
     if (b.declaration().kind == SymbolKind.Constant) return;
@@ -121,7 +121,7 @@ pub fn<ExpressionInfo> integer(Body b, NodeId id, ResolvedType? hint, bool negat
     if (hint != null && hint.payload().integer()) t = hint.payload();
     if (hint != null && hint.symbol == 0 && !hint.payload().integer()) {
         string bound := b.program.parameterBound(b.context, hint.payload().name);
-        if (bound == INT_BOUND || bound == UNSIGNED_INT_BOUND) return value(hint.payload());
+        if (bound == |(INT_BOUND, UNSIGNED_INT_BOUND)) return value(hint.payload());
     }
     if (!fits(n.value, t.name, negative, b.program.sizeBits)) {
         if (b.numericArgument != null) b.rejectNumericArgument();
@@ -134,7 +134,7 @@ pub fn<bool> numeric(Body b, ResolvedType t) {
     if (t.numeric()) return true;
     if (t.symbol != 0 && b.table.syntax(t.symbol).kind == NodeKind.IntrinsicDeclaration) {
         string family := b.table.familyName(t.symbol);
-        return (family == "Integer" || family == "Float") && t.name == b.table.get(t.symbol).name;
+        return family == |("Integer", "Float") && t.name == b.table.get(t.symbol).name;
     }
     if (t.symbol != 0 || t.array()) return false;
     string bound := b.program.parameterBound(b.context, t.name).removeSuffix(Operator.OQuestion.spelling);
@@ -176,7 +176,7 @@ pub fn<ExpressionInfo> unary(Body b, NodeId id, ResolvedType? hint) {
         b.table.fail(DiagnosticCode.UnaryOperand, "Operator '~' requires an integer operand", n.span);
         return empty();
     }
-    if ((n.value == Operator.OPlus || n.value == Operator.OMinus || n.value == Operator.OTilde) && numeric(b, t))
+    if (n.value == |(Operator.OPlus, Operator.OMinus, Operator.OTilde) && numeric(b, t))
         return value(t);
     b.table.fail(DiagnosticCode.UnaryOperand, "Invalid unary operand", n.span);
     return empty();
@@ -230,8 +230,9 @@ pub fn<ExpressionInfo> cast(Body b, NodeId id) {
 
 fn<TokenSpan> operation(Body b, NodeId id) {
     Node left := b.part(id, 0);
+    if (left.kind == NodeKind.ComparisonSubject) return b.part(id, 1).span;
     TokenSpan span = b.unit.token(left.pastToken).span;
-    if (b.node(id).value == Operator.OShiftRight || b.node(id).value == Operator.OShiftRightEqual)
+    if (b.node(id).value == |(Operator.OShiftRight, Operator.OShiftRightEqual))
         span.end = b.unit.token(left.pastToken + 1).span.end;
     return span;
 }
@@ -259,6 +260,24 @@ fn<ResolvedType> comparisonRows(Body b, ResolvedType type, final NodeId[] rows) 
 fn<ResolvedType> comparisonHint(Body b, NodeId id, ResolvedType peer) =
     comparisonRows(b, peer.payload(), [id]);
 
+// Pick a single type for the captured value without evaluating an
+// alternative early. A typed local can supply the shape of a literal.
+pub fn<ResolvedType?> subjectHint(Body b, NodeId source, NodeId tests) {
+    def kind := operand(b, source).kind;
+    if (numericLiteral(b, source)) return numericPeer(b, tests, !takesPrecision(b, source));
+    if (kind != &(.ArrayLiteral, .StructLiteral, .IfExpression))
+        return null;
+    if (isLogical(b.node(tests).value)) {
+        ResolvedType? first := subjectHint(b, source, b.child(tests, 0));
+        if (first != null) return first;
+        return subjectHint(b, source, b.child(tests, 1));
+    }
+    if (!isEquality(b.node(tests).value)) return null;
+    ResolvedType? peer := localHint(b, b.child(tests, 1));
+    if (peer == null) return null;
+    return comparisonHint(b, source, peer);
+}
+
 fn<bool> bounds(Node n) = n.kind == NodeKind.BinaryExpression && isRangeOperator(n.value);
 
 // Inspect only declarations when looking ahead. Checking the peer early
@@ -266,7 +285,7 @@ fn<bool> bounds(Node n) = n.kind == NodeKind.BinaryExpression && isRangeOperator
 pub fn<ResolvedType?> localHint(Body b, NodeId id) {
     Node n := b.node(id);
     if (n.kind == NodeKind.GroupExpression) return localHint(b, b.child(id, 0));
-    if (n.kind != NodeKind.NameExpression && n.kind != NodeKind.TypeReference) return null;
+    if (n.kind != &(.NameExpression, .TypeReference)) return null;
     usize slot := b.local(n.value);
     if (slot == 0) return null;
     def type := b.locals[slot - 1].type;
@@ -280,11 +299,11 @@ fn<Node> operand(Body b, NodeId id) {
 fn<bool> numericLiteral(Body b, NodeId id) {
     Node n := b.node(id);
     if (n.kind == NodeKind.GroupExpression || (n.kind == NodeKind.UnaryExpression
-        && (n.value == Operator.OPlus || n.value == Operator.OMinus)))
+        && n.value == |(Operator.OPlus, Operator.OMinus)))
         return numericLiteral(b, b.child(id, 0));
     if (n.kind == NodeKind.BinaryExpression && isShift(n.value))
         return numericLiteral(b, b.child(id, 0)) && numericLiteral(b, b.child(id, 1));
-    return n.kind == NodeKind.IntegerLiteral || n.kind == NodeKind.FloatLiteral;
+    return n.kind == |(.IntegerLiteral, .FloatLiteral);
 }
 
 // Inspect declared widths without evaluating the peer early. A bare
@@ -294,9 +313,9 @@ fn<bool> numericLiteral(Body b, NodeId id) {
 pub fn<ResolvedType?> numericPeer(Body b, NodeId id, bool integerOnly) {
     def n := b.node(id);
     if (n.kind == NodeKind.GroupExpression || (n.kind == NodeKind.UnaryExpression
-        && (n.value == Operator.OPlus || n.value == Operator.OMinus)))
+        && n.value == |(Operator.OPlus, Operator.OMinus)))
         return numericPeer(b, b.child(id, 0), integerOnly);
-    if (n.kind == NodeKind.BinaryExpression || n.kind == NodeKind.ElvisExpression || n.kind == NodeKind.IfExpression) {
+    if (n.kind == |(.BinaryExpression, .ElvisExpression, .IfExpression)) {
         ResolvedType? result = null;
         for (def i <- 0..n.childCount) {
             if (n.kind == NodeKind.IfExpression && i % 2 == 0 && i + 1 < n.childCount) continue;
@@ -323,7 +342,7 @@ pub fn<ResolvedType?> numericPeer(Body b, NodeId id, bool integerOnly) {
 pub fn<bool> takesPrecision(Body b, NodeId id) {
     def n := b.node(id);
     if (n.kind == NodeKind.GroupExpression || (n.kind == NodeKind.UnaryExpression
-        && (n.value == Operator.OPlus || n.value == Operator.OMinus)))
+        && n.value == |(Operator.OPlus, Operator.OMinus)))
         return takesPrecision(b, b.child(id, 0));
     if (n.kind == NodeKind.ElvisExpression && b.part(id, 0).kind == NodeKind.NullLiteral)
         return takesPrecision(b, b.child(id, 1));
@@ -464,7 +483,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     NodeId second := b.child(id, 1);
     bool compare := isComparison(op);
     ResolvedType? leftHint = hint;
-    bool membership := op == Keyword.KIs || op == Operator.OColon;
+    bool membership := op == |(Keyword.KIs, Operator.OColon);
     def rhs := operand(b, second);
     bool indexedType := rhs.kind == NodeKind.IndexExpression && rhs.value != "" && b.local(baseName(rhs.value)) == 0;
     if (compare || membership) leftHint = null;
@@ -482,7 +501,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     }
     if (membership || isEquality(op)) {
         ResolvedType? peer = localHint(b, second);
-        if (peer == null && (rhs.kind == NodeKind.TypeReference || rhs.kind == NodeKind.NameExpression)) {
+        if (peer == null && rhs.kind == |(.TypeReference, .NameExpression)) {
             usize constant := namedSymbol(b.table, b.context, rhs.value, SymbolKind.Constant);
             if (constant != 0) {
                 peer = b.program.signature(constant).value;
@@ -509,8 +528,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         // Retain the checked operand so calls and indices are visited once.
         bool index := rhs.kind == NodeKind.IndexExpression && !indexedType;
         if (qualified == 0 && numericLiteral(b, first) && (bounds(rhs) || index
-            || rhs.kind == NodeKind.CallExpression || rhs.kind == NodeKind.MemberExpression
-            || rhs.kind == NodeKind.ProviderExpression)) {
+            || rhs.kind == |(.CallExpression, .MemberExpression, .ProviderExpression))) {
             if (bounds(rhs)) {
                 def info := checkedBounds(b, second, null, DiagnosticCode.InvalidRangeMembership);
                 if (b.failed() || !info.fallsThrough) return info;
@@ -522,8 +540,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         else if (peer != null && peer.numeric() && bounds(operand(b, first)))
             leftHint = b.program.rangeOf(peer);
     }
-    if (compare && (operand(b, first).kind == NodeKind.ArrayLiteral || operand(b, first).kind == NodeKind.StructLiteral
-        || operand(b, first).kind == NodeKind.IfExpression)
+    if (compare && operand(b, first).kind == |(.ArrayLiteral, .StructLiteral, .IfExpression)
         && b.node(second).kind == NodeKind.NameExpression) {
         usize slot := b.local(b.node(second).value);
         if (slot != 0) leftHint = comparisonHint(b, first, b.locals[slot - 1].type);
@@ -541,8 +558,8 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
             if (parameter != null) leftHint = parameter;
         }
     }
-    bool arithmetic := op == Operator.OPlus || op == Operator.OMinus || op == Operator.OMul
-        || op == Operator.ODiv || op == Operator.OMod || op == Operator.OMulMul;
+    bool arithmetic := op == |(Operator.OPlus, Operator.OMinus, Operator.OMul,
+                               Operator.ODiv, Operator.OMod, Operator.OMulMul);
     bool inferredArithmetic := arithmetic && (hint == null || !hint.payload().floating());
     if (compare || arithmetic) {
         bool integerOnly := operand(b, first).kind == NodeKind.IntegerLiteral;
@@ -667,6 +684,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         ResolvedType? parameter := peerHint(b, left, op);
         if (parameter != null) rightHint = parameter;
     }
+    if (rhs.kind == NodeKind.InferredCase) rightHint = left.payload();
     // A context operator projects the left operand before evaluating
     // its peer. It can change a field that the right expression reads.
     if (left.symbol != 0 && b.narrowed::size != 0) {
@@ -742,7 +760,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         if (op != Operator.OIdentity && b.program.isRange(right) && !b.program.isRange(left.payload()))
             checkMember(b, first, left, right);
         if (mixed || (op == Operator.OIdentity && (left.numeric()
-            || left.name == Keyword.KBoolean || left.name == Keyword.KCharacter)))
+            || left.name == |(Keyword.KBoolean, Keyword.KCharacter))))
             b.table.fail(DiagnosticCode.IncomparableTypes, #"Cannot compare {left.name} with {right.name}", where);
         ResolvedType a := left.payload();
         ResolvedType other := right.payload();

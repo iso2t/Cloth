@@ -22,6 +22,17 @@ original token for a label and the lookup key for name comparisons.
 See the `source unit <../../../Compiler/Frontend/src/ast/source_unit.co>`_
 and `diagnostic label conventions <../../../Compiler/Diagnostics/README.rst>`_.
 
+A ``QuantifiedComparison`` stores the source expression once. Its second
+child combines ordinary comparison sites with short-circuit ``||`` or
+``&&`` nodes. Each site reads a ``ComparisonSubject`` linked to the original
+expression in the local reference table. This gives each comparison its own
+overload and operand contexts. Lowering saves the value before the first
+test and restores the enclosing subject after a nested comparison.
+A write to the original slot can invalidate a presence proof about that
+slot while leaving the captured value unchanged. See the
+`parser fixture <../../../Compiler/Tests/Frontend/Parser/quantified-comparisons.co>`_
+and `checking examples <../../../Compiler/Tests/Frontend/Semantic/quantified-comparisons.test>`_.
+
 Declaration collection builds a ``SymbolTable`` for each file, including
 the scopes of types and states. Overloads share a name and retain their
 own signatures. The checker follows imports from the entry file. It reuses

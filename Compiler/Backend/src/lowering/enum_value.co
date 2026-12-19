@@ -31,7 +31,7 @@ fn<bool> needsInitializer(FunctionLowering f, usize body, NodeId site, ResolvedT
     if (n.kind == NodeKind.NullLiteral) return false;
     def payload := type.payload();
     if (f.owner.program.isNumber(payload) || payload.dynamicArray()) return true;
-    if (n.kind == NodeKind.CastExpression || n.kind == NodeKind.GroupExpression)
+    if (n.kind == |(.CastExpression, .GroupExpression))
         return needsInitializer(f, body, f.unit.child(site, 0), type);
     if (n.kind == NodeKind.ArrayLiteral && payload.array()) {
         for (def i <- 0..n.childCount)

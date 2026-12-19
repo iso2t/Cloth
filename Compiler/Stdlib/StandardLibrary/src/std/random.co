@@ -49,7 +49,7 @@ namespace std {
 
         pub mt<bool> nextBool<T: float<_>>(T probability) {
             if (!(0.0 <= probability && probability <= 1.0)) std::exit(1, "Probability must be between 0 and 1.");
-            if (probability == 0.0 || probability == 1.0) return probability == 1.0;
+            if (probability == |(0.0, 1.0)) return probability == 1.0;
             return nextFloat<float<64>>() < (probability -> float<64>);
         }
 

@@ -134,7 +134,7 @@ fn<unsigned int<64>[]> shift(final unsigned int<64>[] a, usize count, bool right
 }
 
 pub fn<string> arithmetic(string op, string x, string y, usize width, bool sign) {
-    if (op == Operator.ODiv || op == Operator.OMod) {
+    if (op == |(Operator.ODiv, Operator.OMod)) {
         def a := pattern(x.removePrefix("-"), width);
         def b := pattern(y.removePrefix("-"), width);
         def result := divide(a, b, op == Operator.OMod);

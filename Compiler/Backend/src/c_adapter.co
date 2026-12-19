@@ -72,7 +72,7 @@ fn<string> inlineBody(CheckedProgram program, CBinding b, string adapter, bool e
             bool taken = true;
             while (taken) {
                 taken = false;
-                for (def other <- params) if (other.name == arg || other.name == arg + "_size") taken = true;
+                for (def other <- params) if (other.name == |(arg, arg + "_size")) taken = true;
                 if (taken) arg += "_";
             }
             args += CType.Bytes.spelling + #"{arg}, __SIZE_TYPE__ {arg}_size\n";

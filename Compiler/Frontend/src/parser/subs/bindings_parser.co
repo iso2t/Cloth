@@ -22,8 +22,8 @@ pub fn<bool> startsBinding(Parser p) {
         // A * b, A & b and A < B > c can also be expressions.
         if (past != 0) {
             string before := p.peek(past - 2).lexeme;
-            if (!named(p, start) || (before != Operator.OGreater && before != Operator.OMul
-                && before != Operator.OMulMul && before != Operator.OAmpersand)) return true;
+            if (!named(p, start)
+                || before != &(Operator.OGreater, Operator.OMul, Operator.OMulMul, Operator.OAmpersand)) return true;
         } else {
             if (!receiving(p, start, false)) return false;
             past = start + 1;

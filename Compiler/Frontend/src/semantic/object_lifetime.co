@@ -50,7 +50,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
 
     pub mt<Handle[]> initial(NodeId declaration) {
         def kind := program.table.get(program.symbolFor(body)).kind;
-        if (kind != SymbolKind.Destructor && kind != SymbolKind.Method && kind != SymbolKind.Operator && kind != SymbolKind.Constructor)
+        if (kind != &(.Destructor, .Method, .Operator, .Constructor))
             return [];
         receiverKey = declaration;
         def instance := fresh(declaration);
@@ -66,7 +66,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         def target := program.expression(body, id).target;
         if (target == 0) return handles;
         def kind := program.table.get(target).kind;
-        if (kind == SymbolKind.Field || kind == SymbolKind.Method) {
+        if (kind == |(.Field, .Method)) {
             Handle? selfHandle := lookup(handles, key);
             if (selfHandle != null) check(selfHandle, unit.nameSpan(id), true);
         }
@@ -125,6 +125,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     }
 
     mt<Handle?> handle(final Handle[] handles, NodeId id) {
+        if (unit.node(id).kind == NodeKind.ComparisonSubject) id = program.comparisonSource(body, id);
         def source := unit.ungroup(id);
         def n := unit.node(source);
         if (n.kind == NodeKind.Block && n.childCount > 0)
@@ -150,7 +151,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OAmpersand)
             return owner(handles, unit.child(place, 0));
         if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul) return owner(handles, unit.child(place, 0));
-        if (n.kind == NodeKind.MemberExpression || n.kind == NodeKind.IndexExpression) {
+        if (n.kind == |(.MemberExpression, .IndexExpression)) {
             def base := unit.child(place, 0);
             if (program.isObject(program.expression(body, base).first())) return handle(handles, base);
             return owner(handles, base);
@@ -275,7 +276,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         if (k == NodeKind.Parameter) return assign(handles, id);
         if (handles::size != 0 && program.projection(body, id) != 0) access(handles, id);
         if (n.childCount == 0) return handles;
-        if (k == NodeKind.Assignment || k == NodeKind.Update) {
+        if (k == |(.Assignment, .Update)) {
             // A later operand can delete the object that owns a place.
             usize count := if (k == NodeKind.Update) 1 else n.childCount - 1;
             for (def i <- 0..count) checkWrite(handles, unit.child(id, i), n.value != Operator.OAssign);
@@ -284,7 +285,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         }
         if (handles::size == 0) return handles;
         NodeId receiver = unit.ungroup(unit.child(id, 0));
-        if (k == NodeKind.MemberExpression || k == NodeKind.SafeMemberExpression || k == NodeKind.DeleteExpression) {
+        if (k == |(.MemberExpression, .SafeMemberExpression, .DeleteExpression)) {
             Handle? h := handle(handles, receiver);
             if (h == null) return handles;
             TokenSpan where = unit.node(receiver).span;
@@ -295,13 +296,13 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
                 for (def i <- 0..handles::size)
                     if (handles[i].identity == h.identity) handles[i].deletions.append(n.pastToken - 1);
             }
-        } else if (k == NodeKind.CallExpression || k == NodeKind.MemberCallExpression ||
-                   k == NodeKind.SafeMemberCallExpression || k == NodeKind.ScopedCallExpression) {
+        } else if (k == |(.CallExpression, .MemberCallExpression,
+                          .SafeMemberCallExpression, .ScopedCallExpression)) {
             CallTarget? call := program.callTarget(body, id);
             if (call != null) {
                 checkArguments(handles, id, call);
                 if (call.qualifier != 0) receiver = unit.ungroup(unit.child(receiver, 0));
-                if (k == NodeKind.MemberCallExpression || k == NodeKind.SafeMemberCallExpression || program.stateMethod(call.target))
+                if (k == |(.MemberCallExpression, .SafeMemberCallExpression) || program.stateMethod(call.target))
                     access(handles, receiver);
             }
         } else if (k == NodeKind.BinaryExpression && isEquality(n.value)) {
@@ -313,7 +314,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
                 access(handles, receiver);
                 access(handles, right);
             }
-        } else if (k == NodeKind.BinaryExpression || k == NodeKind.ElvisExpression || k == NodeKind.CastExpression) {
+        } else if (k == |(.BinaryExpression, .ElvisExpression, .CastExpression)) {
             def target := program.expression(body, id).target;
             if (target != 0) access(handles, if (program.table.rightReceiver(target)) unit.child(id, 1) else receiver);
         } else if (k == NodeKind.UnaryExpression) {
@@ -321,8 +322,8 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
                 Handle? h := if (n.value == Operator.OMul) owner(handles, receiver) else handle(handles, receiver);
                 if (h != null) check(h, n.span);
             }
-        } else if (k == NodeKind.TypeCheck || k == NodeKind.StateTransition || k == NodeKind.Interpolation
-            || k == NodeKind.IndexExpression || (k == NodeKind.ProviderExpression && n.value == "str")) {
+        } else if (k == |(.TypeCheck, .StateTransition, .Interpolation, .IndexExpression)
+                   || (k == NodeKind.ProviderExpression && n.value == "str")) {
             access(handles, receiver);
         }
         return handles;
@@ -472,8 +473,8 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
             if (indexed.getter != 0 && listOperation(program, program.symbolFor(indexed.getter)) == ListOperation.Get)
                 return listCall(path, id, unit.child(id, 0), ListOperation.Get, 1);
             path.lists = {[], []};
-        } else if (k == NodeKind.NewExpression || k == NodeKind.CallExpression || k == NodeKind.MemberCallExpression
-                   || k == NodeKind.SafeMemberCallExpression || k == NodeKind.ScopedCallExpression) {
+        } else if (k == |(.NewExpression, .CallExpression, .MemberCallExpression,
+                          .SafeMemberCallExpression, .ScopedCallExpression)) {
             CallTarget? call := program.callTarget(body, id);
             if (call == null) return path;
             ListOperation operation := listOperation(program, call.target);
@@ -489,7 +490,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
                 if (call.preservesObjects && call.parameterForArgument::size == 0 && owningList(program.table, symbol))
                     path.lists.reset(allocated.identity);
             }
-        } else if (k == NodeKind.BinaryExpression || k == NodeKind.UnaryExpression || k == NodeKind.CastExpression) {
+        } else if (k == |(.BinaryExpression, .UnaryExpression, .CastExpression)) {
             if (program.expression(body, id).target != 0) path.lists = {[], []};
             else if (isEquality(n.value)) {
                 def type := program.expression(body, unit.child(id, 0)).first().payload();

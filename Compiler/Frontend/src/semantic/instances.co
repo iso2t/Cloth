@@ -15,8 +15,8 @@ pub fn<TokenSpan> applicationSpan(SymbolTable table, usize caller, NodeId site) 
     def unit := table.unit(caller);
     TokenSpan where = unit.node(site).span;
     def kind := unit.node(site).kind;
-    if (kind == NodeKind.TypeArgument || kind == NodeKind.TypeBound) return where;
-    if (kind == NodeKind.FieldDeclaration || kind == NodeKind.HeaderField) return unit.nameSpan(site);
+    if (kind == |(.TypeArgument, .TypeBound)) return where;
+    if (kind == |(.FieldDeclaration, .HeaderField)) return unit.nameSpan(site);
     for (def i <- 0..unit.node(site).childCount) {
         def arg := unit.childNode(site, i);
         if (arg.kind != NodeKind.TypeArgument) continue;
@@ -119,7 +119,7 @@ pub fn checkGenericLimit(SymbolTable table, usize symbol, TokenSpan site, usize 
     }
     TokenSpan? origin = null;
     string label = "";
-    if (root != 0 && root != symbol) {
+    if (root != &(0, symbol)) {
         origin = table.get(root).span;
         label = #"dependency 1: '{table.get(root).name}' required here";
     }

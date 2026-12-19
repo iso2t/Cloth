@@ -10,37 +10,70 @@ using util.unicode_identifier: asciiName, sameName;
 
 pub typedef<enum> SymbolKind {
     pub {
-        File, Namespace, Type, Function, Constant, Field, Method, Operator,
-        Constructor, Destructor, EnumCase, State, StateAttachment, StateMethodContract, StateInitializer;
+        File, 
+        Namespace, 
+        Type, 
+        Function, 
+        Constant, 
+        Field, 
+        Method, 
+        Operator,
+        Constructor, 
+        Destructor, 
+        EnumCase, 
+        State, 
+        StateAttachment, 
+        StateMethodContract, 
+        StateInitializer;
     }
 }
 
 pub fn<bool> callable(SymbolKind kind) =
-    kind == SymbolKind.Function || kind == SymbolKind.Method || kind == SymbolKind.Operator
-    || kind == SymbolKind.Constructor || kind == SymbolKind.StateMethodContract;
+    kind == |(.Function, .Method, .Operator, .Constructor, .StateMethodContract);
 
 pub typedef<struct> Symbol {
-    pub SymbolKind kind, pub string name, pub TokenSpan span,
-    pub usize file, pub usize owner, pub NodeId declaration,
-    pub bool visible, pub NodeId? publicBlock, pub bool primary, pub usize ordinal;
+    pub SymbolKind kind, 
+    pub string name, 
+    pub TokenSpan span,
+    pub usize file, 
+    pub usize owner, 
+    pub NodeId declaration,
+    pub bool visible, 
+    pub NodeId? publicBlock, 
+    pub bool primary, 
+    pub usize ordinal;
 }
 
 pub typedef<struct> SourceScope {
-    pub SourceUnit unit, pub usize globals, pub string directory, pub bool standard;
-    pub string nativeModule, pub bool local, pub string? sourceOwner;
+    pub SourceUnit unit, 
+    pub usize globals, 
+    pub string directory, 
+    pub bool standard;
+    pub string nativeModule, 
+    pub bool local, 
+    pub string? sourceOwner;
     pub string[] libraryPaths;
 }
 
-typedef<struct> PrimitiveFamily { pub string name, pub usize symbol; }
+typedef<struct> PrimitiveFamily { 
+    pub string name, 
+    pub usize symbol; 
+}
 
 // Imports add a name to a scope without copying its declaration or members.
 pub typedef<struct> Entry {
-    pub string name, pub usize target, pub bool exported, pub bool local, pub bool ascii, pub usize next;
+    pub string name, 
+    pub usize target, 
+    pub bool exported, 
+    pub bool local, 
+    pub bool ascii, 
+    pub usize next;
 }
 
 // Symbol and entry indices are one-based. Zero denotes no owner or lookup
 // result. Each file starts a separate tree of scopes in the same arena.
 pub final typedef<class> SymbolTable {
+
     def<Symbol[]> symbols = [];
     def<SourceScope[]> files = [];
     def<Entry[]> entries = [];
@@ -51,47 +84,64 @@ pub final typedef<class> SymbolTable {
     def<PrimitiveFamily[]> primitives = [];
     pub def<usize> numberInterface = 0;
     pub def<usize> owningList = 0;
+
     // Only the public struct declared by the library's std/range.co
     // supplies the type of a built-in range expression.
     pub def<usize> rangeStruct = 0;
     pub def<bool> failed = false;
 
     pub mt<usize> size() = symbols::size;
+
     pub mt<usize> fileCount() = files::size;
+
     pub mt<SourceScope> file(usize index) = files[index];
+
     pub mt nameModule(usize index, string name) { files[index].nativeModule = name; }
+
     pub mt setSourceOwner(usize index, string owner) { files[index].sourceOwner = owner; }
+
     pub mt markLocal(usize index) { files[index].local = true; }
+
     // A canonical source can be reached by more than one import path.
     pub mt markLibrary(usize index, string path) {
         if (libraryFile(index, path)) return;
         files[index].standard = true;
         files[index].libraryPaths.append(path);
     }
+
     pub mt<bool> libraryFile(usize index, string path) {
         for (def candidate <- files[index].libraryPaths) if (candidate == path) return true;
         return false;
     }
-    pub mt registerFamily(string name, usize id) { primitives.append({name, id}); }
+
+    pub mt registerFamily(string name, usize id) { 
+        primitives.append({name, id}); 
+    }
+
     pub mt<usize> familySymbol(string name) {
         for (def family <- primitives) if (family.name == name) return family.symbol;
         return 0;
     }
+
     pub mt<string> familyName(usize id) {
         for (def family <- primitives) if (family.symbol == id) return family.name;
         return "";
     }
+
     // Compute offsets before indexing. A computed subscript snapshots
     // the growable array because evaluating it could rebind the field.
     pub mt<Symbol> get(usize id) {
         usize index := id - 1;
         return symbols[index];
     }
+
     pub mt<SourceUnit> unit(usize id) {
         usize index := get(id).file;
         return files[index].unit;
     }
+
     pub mt<Node> syntax(usize id) = unit(id).node(get(id).declaration);
+
     pub mt<bool> writableField(usize id) {
         def field := get(id);
         def source := unit(id);
@@ -100,6 +150,7 @@ pub final typedef<class> SymbolTable {
         return owner != NodeKind.ClassDeclaration || syntax(id).kind != NodeKind.HeaderField
             || source.modifier(field.declaration, Keyword.KDef);
     }
+
     pub mt<bool> rightReceiver(usize id) {
         def source := unit(id);
         def declaration := get(id).declaration;
@@ -109,10 +160,12 @@ pub final typedef<class> SymbolTable {
         }
         return false;
     }
+
     pub mt<usize> head(usize scope) {
         usize index := scope - 1;
         return heads[index];
     }
+
     pub mt<Entry> entry(usize index) {
         usize offset := index - 1;
         return entries[offset];
@@ -179,7 +232,7 @@ pub final typedef<class> SymbolTable {
     }
 
     pub mt<bool> isScope(usize id) = id != 0 &&
-        (get(id).kind == SymbolKind.File || get(id).kind == SymbolKind.Namespace);
+        get(id).kind == |(.File, .Namespace);
 
     // File and namespace declarations are private to their file. Nested
     // declarations are private to the enclosing type or state.
@@ -317,7 +370,7 @@ pub final typedef<class> SymbolTable {
         usize ordinal = 0;
         // Enum payload fields must not advance the case ordinal.
         if (kind == SymbolKind.EnumCase || (kind == SymbolKind.Field &&
-            (syntax(owner).kind == NodeKind.ClassDeclaration || syntax(owner).kind == NodeKind.StructDeclaration))) {
+            syntax(owner).kind == |(.ClassDeclaration, .StructDeclaration))) {
             ordinal = ordinals[owner - 1];
             ordinals[owner - 1]++;
         }
@@ -367,7 +420,7 @@ pub final typedef<class> SymbolTable {
                 if (failed) return;
                 if (n.kind == NodeKind.ClassDeclaration)
                     declare(item, id, SymbolKind.Constructor, name, where, group, true);
-                if (kind == SymbolKind.Type || kind == SymbolKind.State) collectItems(item, id, null);
+                if (kind == |(.Type, .State)) collectItems(item, id, null);
             }
         }
     }
@@ -376,9 +429,9 @@ pub final typedef<class> SymbolTable {
 fn<SymbolKind> declarationKind(NodeKind k) {
     if (k == NodeKind.FunctionDeclaration) return SymbolKind.Function;
     if (k == NodeKind.ConstantDeclaration) return SymbolKind.Constant;
-    if (k == NodeKind.ClassDeclaration || k == NodeKind.StructDeclaration || k == NodeKind.InterfaceDeclaration
-        || k == NodeKind.EnumDeclaration || k == NodeKind.IntrinsicDeclaration) return SymbolKind.Type;
-    if (k == NodeKind.FieldDeclaration || k == NodeKind.HeaderField) return SymbolKind.Field;
+    if (k == |(.ClassDeclaration, .StructDeclaration, .InterfaceDeclaration,
+               .EnumDeclaration, .IntrinsicDeclaration)) return SymbolKind.Type;
+    if (k == |(.FieldDeclaration, .HeaderField)) return SymbolKind.Field;
     if (k == NodeKind.MethodDeclaration) return SymbolKind.Method;
     if (k == NodeKind.OperatorDeclaration) return SymbolKind.Operator;
     if (k == NodeKind.ConstructorDeclaration) return SymbolKind.Constructor;

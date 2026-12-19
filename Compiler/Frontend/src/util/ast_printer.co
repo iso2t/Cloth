@@ -17,7 +17,7 @@ pub fn printAst(SourceUnit unit) {
         usize width := next.depth * 2;
         if (spaces::size < width) spaces += "  ";
         string indent := spaces.substring(0, width);
-        bool text := n.kind == NodeKind.StringLiteral || n.kind == NodeKind.StringSegment;
+        bool text := n.kind == |(NodeKind.StringLiteral, NodeKind.StringSegment);
         string value := if (text) quoteLexeme(n.value) else n.value;
         string label := if (value == "") "" else ": " + value;
         std::println(#"{indent}{n.kind::name}{label} [{n.span::str}]");

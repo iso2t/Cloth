@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+fn<bool> parse() = ok && mode == |(.Tree, Mode.Symbols) || done;
+// CHECK-LABEL: FunctionDeclaration: parse
+// CHECK: BinaryExpression: ||
+// CHECK-NEXT: BinaryExpression: &&
+// CHECK-NEXT: NameExpression: ok
+// CHECK-NEXT: QuantifiedComparison: ==
+// CHECK-NEXT: NameExpression: mode
+// CHECK-NEXT: BinaryExpression: ||
+// CHECK-NEXT: BinaryExpression: ==
+// CHECK-NEXT: ComparisonSubject
+// CHECK-NEXT: InferredCase: Tree
+// CHECK-NEXT: BinaryExpression: ==
+// CHECK-NEXT: ComparisonSubject
+// CHECK-NEXT: MemberExpression: Symbols
+// CHECK-NEXT: NameExpression: Mode
+// CHECK-NEXT: NameExpression: done
+
+fn<bool> nested() = read() is &(Readable, |(Writable, Pair<int, int>));
+// CHECK-LABEL: FunctionDeclaration: nested
+// CHECK: QuantifiedComparison: is
+// CHECK-NEXT: CallExpression: read
+// CHECK-NEXT: BinaryExpression: &&
+// CHECK-NEXT: TypeCheck: is
+// CHECK-NEXT: ComparisonSubject
+// CHECK-NEXT: TypeReference: Readable
+// CHECK-NEXT: BinaryExpression: ||
+// CHECK: TypeReference: Writable
+// CHECK: TypeReference: Pair<int,int>
+
+// A comma inside the call does not turn address-of into a quantifier.
+fn<bool> address() = ptr == &(get(x, y));
+// CHECK-LABEL: FunctionDeclaration: address
+// CHECK: BinaryExpression: ==
+// CHECK-NEXT: NameExpression: ptr
+// CHECK-NEXT: UnaryExpression: &
+// CHECK-NEXT: GroupExpression
+// CHECK-NEXT: CallExpression: get
+
+fn<bool> bits() = (a | b) == &(a & mask, b | mask);
+// CHECK-LABEL: FunctionDeclaration: bits
+// CHECK: QuantifiedComparison: ==
+// CHECK-NEXT: GroupExpression
+// CHECK-NEXT: BinaryExpression: |
+// CHECK: BinaryExpression: &&
+// CHECK: BinaryExpression: &
+// CHECK: BinaryExpression: |
