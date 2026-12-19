@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<class> Cell<T>(pub def<T> item, int unused) {
+    pub Cell(T value) : (value, 0) {}
+}
+
+// A constructor bound preserves the caller's access to this private
+// constructor. Argument labels come from the bound at the call site.
+typedef<class> Hidden(pub def<int> value, int unused) {
+    Hidden(int n) : (n, 0) {}
+    pub fn<Hidden> make() = forward<Hidden>();
+}
+
+fn<T> forward<T: new(int value)>() = build<T>();
+fn<T> build<T: new(int count)>() = T::new(count = 7);
+fn<Cell<int>> inferred() = Cell::new(28);
+
+pub fn<int> main() {
+    def first = inferred();
+    def second = build<Cell<int>>();
+    return first.item + second.item + Hidden.make().value;
+}

@@ -80,7 +80,7 @@ to standard error and exits with status 0.
        return 0;
    }
 
-The `console driver test <../../../Tests/Compiler/Driver/stdlib-console.test>`_
+The `console driver test <../../../Compiler/Tests/Frontend/Driver/stdlib-console.test>`_
 checks the two output streams independently.
 
 ``input(prompt)`` accepts any printable value, formats it once, and flushes
@@ -143,8 +143,8 @@ For example, ``std::format<bool>("%s", 2)`` returns ``"true"``, and using
 ``"%i"`` here produces a compile-time error. A dynamic pattern or array length
 is checked at runtime. A type mismatch reports the argument position,
 specifier and type. See the `format module
-<../../../Stdlib/StandardLibrary/src/std/format.co>`_ and the
-`formatting tests <../../../Tests/Compiler/Driver/stdlib-format.test>`_.
+<../../../Compiler/Stdlib/StandardLibrary/src/std/format.co>`_ and the
+`formatting tests <../../../Compiler/Tests/Frontend/Driver/stdlib-format.test>`_.
 
 Ending the process
 ------------------
@@ -170,10 +170,10 @@ the message with a newline, include one in the string. An empty string
 or ``null`` writes zero bytes. If the output stream reports a write or flush error,
 the runtime reports it on standard error and exits with status 1.
 
-See the `system module <../../../Stdlib/StandardLibrary/src/std/system.co>`_,
+See the `system module <../../../Compiler/Stdlib/StandardLibrary/src/std/system.co>`_,
 `message example
-<../../../Tests/Compiler/Driver/Inputs/process-exit-message.co>`_ and `process exit tests
-<../../../Tests/Compiler/Driver/process-exit.test>`_. The `object-file guide
+<../../../Compiler/Tests/Frontend/Driver/Inputs/process-exit-message.co>`_ and `process exit tests
+<../../../Compiler/Tests/Frontend/Driver/process-exit.test>`_. The `object-file guide
 <../../compiler/driver/Objects.rst#runtime-dependencies>`_ lists the runtime
 sources for linking.
 
@@ -227,8 +227,8 @@ Its ``clamp`` and ``signum`` are written in Cloth. Its ``abs`` uses the
 native floating-point absolute value, which turns negative zero into
 positive zero. For both families, ``value::str``, printing, and string
 interpolation use the family's formatter. See the `numeric declarations
-<../../../Stdlib/StandardLibrary/src/std/numeric.co>`_ and the
-`native examples <../../../Tests/Compiler/Driver/Inputs/numeric-methods.co>`_.
+<../../../Compiler/Stdlib/StandardLibrary/src/std/numeric.co>`_ and the
+`native examples <../../../Compiler/Tests/Frontend/Driver/Inputs/numeric-methods.co>`_.
 
 The default float formatter writes the fewest significant decimal digits
 that round back to the stored value at its original width. For example,
@@ -237,7 +237,7 @@ that round back to the stored value at its original width. For example,
 All widths use scientific notation for decimal exponents below -4. At the
 upper end, scientific notation starts at exponent 5 for ``float<16>``, 9
 for ``float<32>``, and 17 for ``float<64>``. See the
-`float formatting examples <../../../Tests/Compiler/Driver/float-format.co>`_.
+`float formatting examples <../../../Compiler/Tests/Frontend/Driver/float-format.co>`_.
 
 Character and string methods
 ----------------------------
@@ -275,7 +275,7 @@ Strings share immutable UTF-8 storage. A nonempty substring keeps the
 original bytes alive after the source variable is reassigned or leaves
 scope. The runtime frees dynamically produced bytes when their last
 reference is released. See the `streaming input example
-<../../../Tests/Compiler/Driver/string-lifetime.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/string-lifetime.co>`_.
 
 Indices and substring bounds count Unicode scalar values. The substring
 includes the start and stops before the end. A missing search result is
@@ -284,12 +284,12 @@ An empty separator splits before the first scalar, between adjacent
 scalars, and after the last. With an empty search string, ``replace()``
 inserts the replacement at each of those positions and ``replaceFirst()``
 inserts it at the beginning. See the `Cloth implementations
-<../../../Stdlib/StandardLibrary/src/std/primitive.co>`_ and
-`native examples <../../../Tests/Compiler/Driver/Inputs/primitive-text.co>`_.
+<../../../Compiler/Stdlib/StandardLibrary/src/std/primitive.co>`_ and
+`native examples <../../../Compiler/Tests/Frontend/Driver/Inputs/primitive-text.co>`_.
 
 For a call on a nullable receiver, see `Member access
 <Access.rst>`_. The `built-in call tests
-<../../../Tests/Compiler/Semantic/Unit/builtin_calls_test.cpp>`_ exercise
+<../../../Compiler/Tests/Frontend/Driver/primitive-text.test>`_ exercise
 the source signatures. For the forms that generate native code, see
 `Source checks and native code
 <../../compiler/driver/Objects.rst#source-checks-and-native-code>`_.
@@ -304,4 +304,4 @@ An empty string produces an empty array. An embedded ``\0`` contributes
 one zero byte, so ``std::encodeUtf8("A\0é")`` returns ``[0x41, 0x00, 0xC3, 0xA9]``.
 ``std::decodeUtf8(bytes)`` returns a ``string?`` and yields ``null`` for malformed
 UTF-8. See the `native round-trip example
-<../../../Tests/Compiler/Driver/utf8-encoding.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/utf8-encoding.co>`_.

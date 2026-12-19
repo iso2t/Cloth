@@ -8,7 +8,7 @@ Cloth writes to standard error and exits with status 1. The report gives
 a stable Cloth code, a message and, when source is available, the location
 that triggered it. A second label can point into another file, such as an
 imported declaration. The numeric part of a code identifies its entry
-in the `diagnostic code registry <../../../Diagnostics/include/cde/diagnostic_code.hpp>`_.
+in the `diagnostic code registry <../../../Compiler/Diagnostics/src/api.co>`_.
 
 Omitting a required option value, such as the path after ``--src``, reports
 ``C0002``. An unsupported value for ``--kind``, ``--emit``, or ``--target-bits``
@@ -54,7 +54,7 @@ built ``cloth`` executable.
 
 .. code-block:: sh
 
-   cloth --src Tests/Compiler/Semantic/argument-binding.co
+   cloth --src Compiler/Tests/Frontend/Semantic/argument-binding.co
 
 The first line reads ``[C3065] Error: Parameter 'start' is supplied twice``.
 The fixture includes a license header, so ``argument-binding.co:4:23``
@@ -69,7 +69,7 @@ For example, this version passes 3 for ``start`` and 2 for ``count``.
 
 With a repeated import such as ``using shapes: Point, Point;``, ``C2010``
 marks the second ``Point`` and labels the first selection. See the
-`import diagnostic <../../../Tests/Diagnostics/repeated-import.test>`_.
+`import diagnostic <../../../Compiler/Tests/Diagnostics/repeated-import.test>`_.
 Use `lexer mode <../Flags.rst#lexer-modes>`_ to inspect the tokens when a
 literal or a statement boundary is in doubt. A lexer-only run stops
 before parsing the file.
@@ -84,13 +84,13 @@ type. The same diagnostic appears with ``--emit-object``.
 Some errors depend on the target's storage limits. For example, both
 dimensions of ``int[0xffffffff][0xffffffff]?`` fit a 32-bit ``usize``,
 but the array exceeds even a 64-bit address space. In the `object
-emission tests <../../../Tests/Compiler/Driver/emit-object-errors.test>`_,
+emission tests <../../../Compiler/Tests/Frontend/Driver/emit-object-errors.test>`_,
 source checking accepts the declaration. Object emission reports
 ``C4040`` where the program reads the oversized enum field. See
 `Emitting and linking object files <Objects.rst>`_.
 
 A runtime error comes from the linked program. In the `division example
-<../../../Tests/Compiler/Driver/zero-divisor.test>`_, the program prints
+<../../../Compiler/Tests/Frontend/Driver/zero-divisor.test>`_, the program prints
 ``84`` and ``2``, then writes ``Cloth runtime error: integer division by zero``
 to standard error and exits with status 1. If the C linker reports an
 undefined ``cloth_rt_`` symbol before an executable exists, match the

@@ -6,10 +6,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const API: &str = include_str!("../../Tests/Compiler/Driver/Inputs/native-library/api.co");
-const MAIN: &str = include_str!("../../Tests/Compiler/Driver/Inputs/native-library/main.co");
-const OFFSETS: &str = include_str!("../../Tests/Compiler/Driver/Inputs/native-library/offsets.co");
-const COLLECTIONS: &str = include_str!("../../Tests/Compiler/Driver/Inputs/stdlib-collections.co");
+const API: &str = include_str!("../../Compiler/Tests/Frontend/Driver/Inputs/native-library/api.co");
+const MAIN: &str = include_str!("../../Compiler/Tests/Frontend/Driver/Inputs/native-library/main.co");
+const OFFSETS: &str = include_str!("../../Compiler/Tests/Frontend/Driver/Inputs/native-library/offsets.co");
+const COLLECTIONS: &str = include_str!("../../Compiler/Tests/Frontend/Driver/Inputs/stdlib-collections.co");
 
 struct Directory(PathBuf);
 
@@ -1252,13 +1252,13 @@ fn generated_byte_borrows_check_the_header_and_survive_prebuilt_distribution() {
         }
     }"#;
     write(&meter, "build.k", manifest);
-    let header = include_str!("../../Tests/Compiler/Driver/Inputs/c-interop/bytes.h");
+    let header = include_str!("../../Compiler/Tests/Frontend/Driver/Inputs/c-interop/bytes.h");
     let extra = "typedef const meter_byte *byte_view;\nstatic inline int pair(byte_view first, meter_count n, int tag, const meter_byte second[], size_t m) { return n == 3 && m == 1 && first[1] == 255 && second[0] == 11 && tag == 2; }\n";
     write(&meter, "vendor/bytes.h", &format!("{header}{extra}"));
     write(
         &meter,
         "vendor/bytes.c",
-        include_str!("../../Tests/Compiler/Driver/Inputs/c-interop/bytes.c"),
+        include_str!("../../Compiler/Tests/Frontend/Driver/Inputs/c-interop/bytes.c"),
     );
     let consumer = "project app {\ndependency MeterRaw path=\"../meter\"\ntarget executable entry=\"src/main.co\" { uses MeterRaw }\n}";
     write(&app, "build.k", consumer);
@@ -2192,7 +2192,7 @@ fn collections_project_links_the_packaged_runtime() {
     let stdlib = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
-        .join("Stdlib/StandardLibrary/src");
+        .join("Compiler/Stdlib/StandardLibrary/src");
     let path = artifact(build(&work.0).arg("--stdlib").arg(stdlib));
     assert!(
         path.canonicalize()
@@ -2209,7 +2209,7 @@ fn trigonometry_runs_on_the_selected_target() {
     write(
         &work.0,
         "src/main.co",
-        include_str!("../../Tests/Compiler/Driver/stdlib-math-trig.co"),
+        include_str!("../../Compiler/Tests/Frontend/Driver/stdlib-math-trig.co"),
     );
     run(&artifact(&mut build(&work.0)), 0, "");
 }

@@ -1,0 +1,639 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Rejects Invalid Constant Initializers Even When Unused
+EXPECT: C3150
+fn<int> read() = 1; const int A = read();
+
+EXPECT: C3150
+fn<int> read() = 1; const int A = read()::max;
+
+EXPECT: C3151
+const int A = B; const int B = Box.C; typedef<struct> Box { pub const int C = A; }
+
+EXPECT: C3151
+const int N = N;
+
+EXPECT: C3050
+const int Z = 0; const int N = 1 / Z;
+
+EXPECT: C3050
+const bool A = true && (1 / (2 - 2) == 0);
+
+EXPECT: C3050
+const bool A = false || (1 / (2 - 2) == 0);
+
+EXPECT: C3020
+const bool A = false && missing;
+
+EXPECT: C3007
+const bool A = true || "wrong";
+
+EXPECT: C3018
+const int N = 2 ** (1 - 2);
+
+EXPECT: C3004
+const int<8> N = 128;
+
+EXPECT: C3150
+const int[] N = [1, 2];
+
+EXPECT: C3020
+typedef<class> Box(int value) { const int BAD = value; }
+
+# Enforces Constant Scope And Immutability
+EXPECT: C3002
+const int N = 1; fn update() { N = 2; }
+
+EXPECT: C3002
+typedef<struct> Box { pub const int N = 1; } fn update() { Box.N++; }
+
+EXPECT: C3089
+typedef<class> Box { const int N = 1; } fn<int> read() = Box.N;
+
+EXPECT: C3146
+const int N = 1; fn use() { def p = &N; }
+
+EXPECT: C3140
+const int N = 1; fn<int> N() = 2;
+
+EXPECT: C3140
+typedef<struct> Box { int N; const int N = 1; }
+
+# Distinguishes Missing Else From An Empty Else Block
+EXPECT: OK
+fn choose(bool flag) { if (flag) {} else {} }
+
+# Unicode Diagnostics Preserve Written Names And Byte Spans
+EXPECT: C2010
+using Tools: café, café;
+
+# Checks Defaults Even When Every Call Supplies The Argument
+EXPECT: C3066
+fn f(int n ?: n) {}
+fn test() = f(2);
+
+EXPECT: C3066
+fn f(int n ?: later, int later) {}
+
+EXPECT: C3020
+fn f(int n ?: caller) {}
+fn test(int caller) = f();
+
+EXPECT: C3066
+fn f(int n ?: if (true) { return 1; } else { 2; }) {}
+
+EXPECT: C3066
+fn f(int[] n, int x ?: if (true) { n[0] = 1;
+ n[0]; } else { 0; }) {}
+
+EXPECT: C3066
+fn f(int n, int x ?: if (true) { int edit = { n++;
+ return n; };
+ edit; } else { 0; }) {}
+
+EXPECT: OK
+fn f(int n, int x ?: if (true) { int read = { return n; };
+ read; } else { 0; }) { n++; }
+
+EXPECT: C3065
+fn f(int n ?: 1, int required) {}
+fn use() = f();
+
+EXPECT: C3025
+fn<int> f(int<8> x) = 1;
+fn<int, bool> f(int<64> x, bool flag ?: true) = 2, flag;
+fn<int> use() = f(1);
+
+# Binds Omitted Base Arguments In Open And Closed Classes
+EXPECT: C3118
+typedef<interface> View {}
+typedef<class> Child : View();
+
+# Checks Arity And Every Result Slot Even After An Exit
+EXPECT: C3054
+fn<int, bool> f() = 1;
+
+EXPECT: C3056
+fn<int, bool> f(bool b) = if (b) { 1, true; } else { 2; };
+
+EXPECT: OK
+fn<int, bool> f(bool b) = if (b) { 1, true; } else { 2, 3; };
+
+EXPECT: OK
+fn<int, bool> f() { return 1, 2; }
+
+EXPECT: C3016
+fn<int, bool> f() = if (true) { 1, true; } else { 2, 3.0; };
+
+EXPECT: C3032
+fn<int, bool> f() { return 1, 2.0; }
+
+EXPECT: C3004
+fn<int, int<8>> f() = if (true) { return 1, 2; } else { return 3, 4; }, 128;
+
+EXPECT: C3031
+fn f(bool b) = if (b) { 1, true; } else { 2, false; };
+
+EXPECT: C3026
+fn noop() {}
+fn f() { def a, b = noop(); }
+
+EXPECT: C3055
+fn<int, bool> pair() = 1, true;
+fn f() { def x = pair(); }
+
+EXPECT: OK
+fn<int> f(bool flag) { int a, int b = if (flag) { return 1; } else { return 2; };
+ return a + b; }
+
+EXPECT: OK
+fn<int> f(bool flag, int x) { x = if (flag) { return 1; } else { return 2; }; }
+
+# Commits Only The Selected Overload In Written Order
+EXPECT: C3024
+fn use(int x, int<8> n) {}
+fn f(int? x) { if (x != null) { use(n = if (true) { x = null;
+ 1; } else { 2; }, x = x); } }
+
+EXPECT: C3004
+fn use(int<8> x) {}
+fn use(int<64> x) {}
+fn<int<8>> f(bool b) { use(if (b) { return 128; } else { 1; });
+ return 2; }
+
+# Keeps Guarded And Exited Argument Paths Distinct
+EXPECT: C3055
+typedef<class> C { pub mt<int, bool> pair() = 1, true; }
+fn f(C? c) { c?.pair(); }
+
+EXPECT: C3033
+fn sink(int x) {}
+fn<int> f(bool b) { while (true) { sink(if (b) { break; } else { 3; }); } }
+
+# Matches Exact Contextual Optional And Generic Arguments
+EXPECT: OK
+fn<int> take(int x) = x;
+fn<bool> take(int<8> x) = true;
+fn<int> withDefault(int step ?: 1, int x) = step + x;
+fn<T> first<T>(T[] values) = values[0];
+fn<int> entry() = withDefault(take(first([42])));
+fn<bool> narrow() = take(1 -> int<8>);
+
+EXPECT: C3019
+fn f(int x) {}
+fn<int> f(int y) = 1;
+
+EXPECT: C3025
+fn f(int<8> x) {}
+fn f(int<16> x) {}
+fn run() = f(1);
+
+EXPECT: C3024
+fn f(int x) {}
+fn run() = f(true);
+
+EXPECT: C3023
+fn f(int x) {}
+fn run() = f();
+
+EXPECT: C3065
+fn f(int x,int y) {}
+fn run() = f(y=1,2);
+
+EXPECT: C3020
+fn<int> run() = missing();
+
+# Checks Bodies Scopes Assignments And All Return Paths
+EXPECT: OK
+fn<int,int> pair(int x) = x,x;
+fn<int> run(int n) {
+    int a, int b = pair(n);
+    if (a > 0) { return b; } else { return a; }
+}
+
+EXPECT: C3033
+fn<int> run(bool condition) { if (condition) { return 1; } }
+
+EXPECT: C3020
+fn<int> run() { return 42; return missing; }
+
+EXPECT: C3032
+fn<int> run() = true;
+
+EXPECT: C3020
+fn run() { def local = later;
+def later = 1; }
+
+EXPECT: C3020
+fn run() { if (true) { def x = 1; }
+def y = x; }
+
+EXPECT: C3002
+fn run(final int x) { x = 2; }
+
+EXPECT: C3002
+fn run() { def x := 1;
+x++; }
+
+EXPECT: C3003
+fn run() { int x = true; }
+
+EXPECT: C3014
+fn run() { if (1) {} }
+
+EXPECT: C3069
+fn run() { break; }
+
+EXPECT: C3012
+fn<Missing> run() = 1;
+
+# Reads Outer Bindings In Shadowing Initializers
+EXPECT: OK
+fn<int> read(int[] cells, bool grouped) {
+    if (grouped) {
+        int cells, int next = cells[0], cells[1];
+        return cells + next;
+    } else {
+        int cells = cells[0];
+        return cells;
+    }
+}
+
+# Checks Inferred Function Local Signatures
+EXPECT: C3027
+fn<T> identity<T>(T x) = x; fn use() { def f = identity; }
+
+# Checks Deferred Returns And Produces No Value For Void Reads
+EXPECT: C3041
+fn use() { def later = { return 1; }; }
+
+EXPECT: C3031
+fn use() { void later = { return 1; }; }
+
+EXPECT: C3030
+fn use() { int later = { return; }; }
+
+EXPECT: C3033
+fn use() { int later = {}; }
+
+EXPECT: C3033
+fn<int> use() { void later = { return; }; later; }
+
+EXPECT: C3026
+fn use() { void later = {}; def value = later; }
+
+EXPECT: C3024
+fn take(int n) {}
+fn use() { void later = {}; take(later); }
+
+# Records Each Named Deferred Result By Position
+EXPECT: C3042
+fn f(){int a, bool b={return 1,true;};b=false;}
+
+EXPECT: C3032
+fn f(){int a, bool b={return true,1;};}
+
+EXPECT: OK
+fn f(){int a, bool b=1,true;b=false;}
+
+# Enforces Member Visibility And Specializes Receiver Types
+EXPECT: OK
+pub typedef<class> Box<T>(def<T> item) {
+    pub mt<T> get() = self.item;
+    mt<T> other(Box<T> box) = box.item;
+}
+fn<int> use(Box<int> box) = box.get();
+
+EXPECT: C3089
+pub typedef<struct> S { int x; }
+fn<int> leak(S s) = s.x;
+
+EXPECT: C3089
+typedef<class> C { mt<int> read() = 1; }
+fn<int> leak(C c) = c.read();
+
+EXPECT: C3089
+pub typedef<enum> E { pub A, B; }
+fn<E> leak() = E.B;
+
+EXPECT: C3132
+pub typedef<class> C { typedef<struct> Hidden {} }
+fn use(C.Hidden h) {}
+
+EXPECT: C3089
+typedef<class> C { pub mt<int> pick(bool x) = 1;
+mt<int> pick(int x) = x; }
+fn<int> leak(C c) = c.pick(2);
+
+# Checks Field Writes Nullable Guards Loops And Multi Result Assignments
+EXPECT: OK
+typedef<struct> Point { pub int x; }
+fn<int,int> pair(int n) = n, n;
+fn<int> sum(Point? point, int[] items) {
+    if (point == null) return 0;
+    def total = point.x;
+    for (def n <- items) total += n;
+    def a,b = pair(total);
+    a,b = pair(b);
+    while (a > 0) { a--; }
+    return b;
+}
+
+EXPECT: C3002
+fn run(final int[] items) { items[0] = 1; }
+
+EXPECT: C3082
+typedef<enum> E { pub First; }
+fn run() { E.First = E.First; }
+
+EXPECT: C3032
+fn<int> bad(int? n) { if (n != null) { n = null;
+return n; }
+return 0; }
+
+EXPECT: C3057
+fn<int,int> pair() = 1, 2;
+fn run() { def a,b,c = pair(); }
+
+# Labels Range Counter Annotations That Differ From The Endpoint
+EXPECT: C3068
+fn f(Range<unsigned int<8>> xs) { for (int<8> n <- xs) {} }
+
+# Applies Exact Counter Types Only To Range Iteration
+EXPECT: OK
+typedef<struct> Cursor { pub operator ..(int last) -> int[] = [0, last]; }
+fn f(Range<int<8>> bounds, int[] values, Cursor cursor) {
+    for (int<8> n <- bounds) {}
+    for (def n <- bounds) { int<8> copy = n; }
+    for (bool n <- cursor..2) {}
+    for (int? n <- values) {}
+}
+
+EXPECT: OK
+using std::collections; using namespace std; fn f(List<int> xs) { for (bool n <- xs) {} }
+
+# Labels The Assigned Value For Array And Field Writes
+EXPECT: C3038
+fn f(final int[] items) { items[0] = false; }
+
+EXPECT: C3004
+fn f(int<8>[] items) { items[0] = 128; }
+
+EXPECT: C3039
+fn f(int[] items) { items[false] = false; }
+
+EXPECT: OK
+fn f(int<8>[] items) { items[0] = 127; }
+
+# Infers Array Arguments Before Charging Generic Dependencies
+EXPECT: OK
+typedef<class> Branch<T>(T[] seed){pub mt grow(T v){Branch::new([v]);}}
+
+EXPECT: OK
+fn use<X>(X value) {}
+fn wrap<T>(T value){use([[value]]);}
+fn nullable(int? value){use([value]);}
+
+EXPECT: C3061
+fn wrap<T>(T value){def local=[value];}
+
+EXPECT: C3137
+fn use<X>(X value) {}
+fn f(){use([]);}
+
+# Resolves Body Names In Declaration Order Before Checking Operands
+EXPECT: C3007
+fn z(){true+false;}
+fn a(){bool x=0;}
+
+EXPECT: C3109
+using std::system; fn f(){std::exit<int>(missing);}
+
+EXPECT: C3020
+fn f(int n){n.absent(x=other,x=2);}
+
+EXPECT: C3071
+typedef<class> C {pub mt f(){self.absent(x=other,x=2);}}
+
+# Enforces Receivers And Visibility For Type Functions
+EXPECT: C3084
+typedef<class> A { fn<self> bad() = self; }
+
+EXPECT: C3084
+fn<self> bad() = 1;
+
+EXPECT: C3111
+typedef<class> A<T> { mt<self<int>> bad() = self; }
+
+EXPECT: C3020
+typedef<class> A(def<int> n) { fn<int> bad() = n; }
+
+EXPECT: C2007
+typedef<interface> I { fn f() {} }
+
+EXPECT: C2007
+typedef<class> A { state<void> On { fn f() {} } }
+
+EXPECT: C2000
+typedef<class> A { pub virtual fn f() {} }
+
+EXPECT: C3019
+typedef<class> A { fn f() {} fn f() {} }
+
+EXPECT: C3145
+typedef<struct> A { fn f() = interop<C>("f"); }
+
+EXPECT: C3148
+typedef<struct> A { pub fn<int> fresh() = new(7); } fn f() { def callback = A.fresh; }
+
+# Reports The Base Clause Of The Repeated Class Application
+EXPECT: C3112 bare
+typedef<class> Seed<S> : Grow<int> {}
+typedef<class> Grow<T> : Grow<T[]> {}
+
+# Checks Inherited Overloads And Generic Bounds
+EXPECT: OK
+typedef<interface> Readable { pub mt<int> read(); }
+typedef<class> Base(int seed) : Readable {
+    pub Base() : (0) {}
+    pub virtual mt<int> read() = 1;
+    pub mt<int> read(int x) = x;
+}
+typedef<class> Derived : Base { pub override mt<int> read() = 2; }
+fn<int> through<T: Readable>(T x) = x.read();
+fn<int> check(Derived d) = through(d) + d.read(3) + d.read();
+
+EXPECT: C3019
+fn<T> choose<T>(T x) = x;
+fn<U> choose<U>(U y) = y;
+
+EXPECT: C3135
+typedef<interface> I {}
+fn<T> constrained<T:I>(T x) = x;
+fn<int> wrong() = constrained(1);
+
+EXPECT: C3088 bare
+typedef<class> A : B;
+typedef<class> B : A;
+
+EXPECT: C3122
+typedef<interface> I { pub mt<int> get(); }
+typedef<class> C : I;
+
+EXPECT: C3121
+typedef<interface> I { pub mt<int> get(); }
+typedef<class> C : I { mt<int> get() = 0; }
+
+EXPECT: C3121
+typedef<interface> I { pub mt<int> get(); }
+typedef<class> C : I { pub mt<bool> get() = true; }
+
+# Checks Operators Constructors And State Payloads
+EXPECT: OK
+typedef<class> Counter(def<int> n) {
+    pub Counter() : (0) {}
+    pub operator +(int delta) = self.n + delta;
+    operator []?(int i) = true;
+    pub operator []=(int i, int value) { self.n = value; }
+    pub default(0) state On;
+    pub state<void> ::clear();
+}
+typedef<state<int>> On for Counter { pub mt clear() { self -> On(1); } }
+fn<int> work() {
+    def c = Counter::new();
+    c[0] = 3;
+    c -> On(2);
+    c::clear();
+    return c + 2;
+}
+
+EXPECT: OK
+typedef<class> Box(int x);
+fn<Box> make() = Box::new(1);
+
+EXPECT: C3117
+typedef<class> Hidden;
+pub { typedef<class> Box(Hidden value); }
+
+EXPECT: C3131
+typedef<class> Lamp { state Missing; }
+
+EXPECT: C3129
+typedef<class> C { pub default(0) state<int> On {} }
+fn bad(C c) { c -> On(); }
+
+# Class Header Fields Are Final And Private By Default
+EXPECT: C3002
+typedef<class> Box(int value) { mt change() { value += 1; } }
+
+EXPECT: C3002
+typedef<class> Box(int value) { Box() : (0) { self.value = 1; } }
+
+EXPECT: C3140
+typedef<class> Box(int value) { def<int> value = 1; }
+
+EXPECT: C3140
+typedef<class> Box(int value, pub { int value });
+
+# Checks The Receiver During Constructor Defaults And Delegation
+EXPECT: C3091
+typedef<class> C(def<int> x ?: self.x);
+
+EXPECT: C3091
+typedef<class> C(def<int> x) { C(float y) : (self.x) {} }
+
+EXPECT: C3091
+typedef<class> Base(int x);
+typedef<class> C(def<int> x) : Base(self.x);
+
+EXPECT: C3066
+typedef<class> C(def<int> x ?: if (true) { return; } else { 1; });
+
+EXPECT: OK
+fn<int> seed() = 1;
+typedef<class> C(def<int> x ?: seed()) { mt<bool> seed() = false; }
+
+# Restricts Uses Of The Instance During Field Initialization
+EXPECT: C3091
+typedef<class> C { def<int> a = b;
+def<int> b = 1; }
+
+EXPECT: C3091
+typedef<class> C { def<int> a = self.a; }
+
+EXPECT: C3091
+fn<int> take(C c) = 1;
+typedef<class> C { def<int> x = take(self); }
+
+EXPECT: C3091
+typedef<class> C { def<int> a = read();
+mt<int> read() = 1; }
+
+EXPECT: C3091
+typedef<class> C { def<int> a = self.read();
+mt<int> read() = 1; }
+
+EXPECT: C3091
+typedef<class> C { def<int> a = 1;
+def<int> b = if (true) { a = 2; a; } else { 0; }; }
+
+EXPECT: C3091
+typedef<class> C(def<int[1]> a) { def<int> x = if (true) { self.a[0] = 9; self.a[0]; } else { 0; }; }
+
+EXPECT: C3091
+typedef<struct> S { pub mt<int> read() = 1; }
+typedef<class> C(def<S> s) { def<int> x = self.s.read(); }
+
+EXPECT: C3091
+typedef<class> C { def<int> x = if (true) { return; } else { 0; }; }
+
+EXPECT: OK
+typedef<class> C {
+    default state<void> Ready {}
+    def<bool> ready = self is Ready;
+    def<int> first = if (true) { int local := { return 1; }; local; } else { 0; };
+}
+
+# Resolves Updates And Distinguishes State Type And Value Tests
+EXPECT: C3089
+typedef<class> C { default state<void> Hidden {} }
+fn<bool> bad(C c) = c is Hidden;
+
+EXPECT: C3070
+fn<bool> bad(int n) = 3 is n;
+
+EXPECT: C3062
+fn<int> bad(int? n) = n -> int;
+
+# Infers Class Arguments And Resolves Bound Constructors
+EXPECT: OK
+typedef<class> Cell<T>(def<T> item, int unused) {
+    pub Cell(T value) : (value, 0) {}
+}
+fn<T> construct<T: new(int value)>(int value) = T::new(value);
+fn<Cell<int>> inferred() = Cell::new(5);
+fn<Cell<int>> factory() = construct<Cell<int>>(5);
+
+EXPECT: C3135
+typedef<class> Hidden { Hidden(int value) : () {} }
+fn<T> make<T: new(int value)>() = T::new(1);
+fn<Hidden> run() = make<Hidden>();
+
+# Checks Grouped Bindings And Their Declared Types
+EXPECT: OK
+fn<int> private() {
+    int<8> a,b = 1;
+    a,b = 2;
+    def x, y = a, b;
+    while (true) {
+        return (x + y) -> int;
+        break;
+    }
+}
+
+EXPECT: C3058
+fn run() { int a, int b = 1; }
+
+EXPECT: C3058
+fn run() { int a,b = 1, 2; }

@@ -13,7 +13,7 @@ The standard library prelude brings ``Number`` into scope.
    fn<T> twice<T: Number>(T value) = value + value;
    fn<int<8>> narrow(int<8> value) = twice(value);
 
-The `numeric bound example <../../../Tests/Compiler/Semantic/generic-number.co>`_
+The `numeric bound example <../../../Compiler/Tests/Frontend/Semantic/generic-number.co>`_
 also calls ``twice`` with unsigned integers, floats and a class that supplies ``+``.
 
 The same function can be compiled to a native object for several types.
@@ -21,7 +21,7 @@ For example, ``twice<int<12>>(21)`` returns 42, and
 ``twice<unsigned int<8>>(150)`` returns 44 after eight-bit addition.
 A class that implements the ``Number`` interface can supply
 its own ``+`` for the same call. For a complete executable, see the
-`linked specialization example <../../../Tests/Compiler/Driver/Inputs/generic-specialization.co>`_.
+`linked specialization example <../../../Compiler/Tests/Frontend/Driver/Inputs/generic-specialization.co>`_.
 
 Arguments and inference
 -----------------------
@@ -50,7 +50,7 @@ its payload type. For example, given a ``std::Random`` instance ``rng``,
 ``float<64>? sample = rng.nextFloat();`` infers ``T = float<64>`` and stores
 the result in ``sample``. A type parameter that allows null can still
 infer the full nullable type. See the
-`random number examples <../../../Tests/Compiler/Driver/stdlib-random.co>`_.
+`random number examples <../../../Compiler/Tests/Frontend/Driver/stdlib-random.co>`_.
 
 For a parameter bounded by ``int<_>``, ``unsigned int<_>``, or ``float<_>``,
 numeric literals alone leave the width open. A compatible destination
@@ -74,7 +74,7 @@ width through an array or range literal. For example, given
 ``unsigned int<8> n = first([keep(42)]);`` selects eight bits for both calls.
 An explicit type argument or a typed input fixes the inner call's width.
 See the `nested numeric calls
-<../../../Tests/Compiler/Driver/generic-numeric-widths.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/generic-numeric-widths.co>`_.
 
 Write ``twice<int<8>>(1)`` to choose a type explicitly. Keep the opening
 angle bracket next to the name and the closing one next to the call's
@@ -146,7 +146,7 @@ keeps the input width.
 
    fn<T> unsignedRight<T: unsigned int<_>>(T n, int bit) = n >> bit;
 
-In the `bitwise example <../../../Tests/Compiler/Driver/integer-bitwise.co>`_,
+In the `bitwise example <../../../Compiler/Tests/Frontend/Driver/integer-bitwise.co>`_,
 ``unsignedRight(unsigned int<97>::max, 96)`` returns 1.
 
 Use ``T: float<_>`` for ``float<16>``, ``float`` (also written ``float<32>``),
@@ -158,7 +158,7 @@ of ``T``.
    fn<T> addHalf<T: float<_>>(T n) = n + 0.5;
 
 All three numeric width bounds allow ``operator ==`` alongside them.
-See the `numeric width examples <../../../Tests/Compiler/Driver/generic-numeric-widths.co>`_.
+See the `numeric width examples <../../../Compiler/Tests/Frontend/Driver/generic-numeric-widths.co>`_.
 
 Nullable and array bounds describe the whole type argument. With
 ``T: Number?``, ``int?`` qualifies and ``int`` does not. Inside the body,
@@ -170,6 +170,6 @@ The compiler checks generic declarations even when they have no caller.
 A recursive call with the same type arguments can reuse the instance.
 Repeatedly growing the arguments, as in ``grow<T[]>()`` inside ``grow<T>``,
 can exceed the dependency limit. See the `expanding recursion example
-<../../../Tests/Compiler/Semantic/generic-expansion.co>`_ and the
+<../../../Compiler/Tests/Frontend/Semantic/generic-expansion.co>`_ and the
 `inference and constructor-bound tests
-<../../../Tests/Compiler/Semantic/Unit/generic_instances_test.cpp>`_.
+<../../../Compiler/Tests/Frontend/Driver/generic-specialization.test>`_.

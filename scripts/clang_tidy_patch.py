@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-"""Run clang-tidy on Cloth's C++ code and C runtime."""
+"""Run clang-tidy on Cloth's C runtime, renderer and bootstrap helper."""
 
 import argparse
 import json
@@ -14,11 +14,10 @@ import sys
 import tempfile
 
 
-CPP_SOURCE_SUFFIXES = (".cpp", ".cc", ".cxx", ".C")
-SOURCE_SUFFIXES = (*CPP_SOURCE_SUFFIXES, ".c")
-HEADER_SUFFIXES = (".hpp", ".h")
-PROJECT_PATTERNS = [*(f"*{suffix}" for suffix in (*CPP_SOURCE_SUFFIXES, ".hpp")),
-                    "Runtime/*.c", "Runtime/*.h", ":(top,exclude)ThirdParty/**", ":(top,exclude)build/**"]
+SOURCE_SUFFIXES = (".c",)
+HEADER_SUFFIXES = (".h",)
+PROJECT_PATTERNS = ["Compiler/Runtime/*.c", "Compiler/Runtime/*.h", "Compiler/Diagnostics/*.c",
+                    "Compiler/Diagnostics/*.h", "Compiler/Bootstrap/toolchain.c"]
 DIAGNOSTIC = re.compile(rb"^(?:(.+?):\d+:\d+: )?(warning|error|fatal error|remark): ")
 
 
@@ -69,13 +68,18 @@ def compilation_database(root, build_dir, work):
     recipes = subprocess.check_output([make, "-Bn", "test-build"], cwd=root, text=True)
     entries = []
     # Cloth's object recipes all end in -c "$<" -o "$@". Keep the command
-    # verbatim so LLVM interprets the response file, defines and quoting.
+    # verbatim so LLVM interprets the defines and quoting.
     for command in recipes.splitlines():
         match = re.search(r' -c "([^"]+)" -o "[^"]+"$', command)
         if match:
             entries.append({"directory": str(root), "file": match[1], "command": command})
     if not entries:
         raise ValueError("Make produced no compile commands. Supply a compilation database with -p.")
+    # llvm-link compiles the target helper at link time, outside Make's C recipes.
+    helper = "Compiler/Bootstrap/toolchain.c"
+    entries.append({"directory": str(root), "file": helper,
+                    "arguments": [os.environ.get("CC", "cc"), "-std=c11",
+                                  '-DCLOTH_TOOLCHAIN_TRIPLE="host"', "-c", helper]})
     database = work / "compile_commands.json"
     database.write_text(json.dumps(entries), encoding="utf-8")
     return database
@@ -194,7 +198,7 @@ def apply_selected_fixes(export, before, root, work, tidy):
 
     replacements = {}
     withheld = 0
-    # C++ replacement text such as "NO" must stay a string even when a YAML
+    # C replacement text such as "NO" must stay a string even when a YAML
     # reader would otherwise interpret the scalar as a boolean or a number.
     loader = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
     for diagnostic in yaml.load(export.read_bytes(), Loader=loader)["Diagnostics"]:
@@ -308,7 +312,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--all", dest="all_files", action="store_true",
-                       help="check all project C++ files and runtime C files, including untracked files")
+                       help="check all project C files, including untracked files")
     scope.add_argument("--base", help="compare from the merge base with this ref (default: origin/HEAD, then HEAD)")
     parser.add_argument("-p", "--build-dir", type=Path, help="directory containing compile_commands.json")
     parser.add_argument("--fix", action="store_true", help="apply suggested fixes and check for remaining findings")

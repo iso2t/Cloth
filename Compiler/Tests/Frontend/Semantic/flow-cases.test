@@ -1,0 +1,243 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Joins Break Continue And Zero Trip Paths At The Correct Point
+EXPECT: C3014
+fn test(bool skip, bool? flag) { do { if (skip) continue; flag = true; } while (flag); }
+
+EXPECT: C3032
+fn<int> f(int? v) { while (false) v = 2; return v; }
+
+EXPECT: C3032
+fn<int> f(bool skip, int? v) { do { if (skip) break; v = 1; } while (v == null); return v; }
+
+EXPECT: C3062
+fn f(int? v) { if (v != null) { do { def a = v+1; v = null; } while (true); } }
+
+EXPECT: C3033
+fn<int> f() { while (true) { do continue; while (if (true) { break; } else { false; }); } }
+
+# Checks Loop Reads Against Writes Even On Unreachable Paths
+EXPECT: C3003
+fn f(bool? flag) { Range<int> clear = { flag = null; return 1..3; }; if (flag != null) { while (false) { bool plain = flag; bool member = 1 is clear; } } }
+
+EXPECT: C3003
+typedef<class> Gate { pub operator &&(bool rhs) -> bool = true; }
+fn f(Gate gate, bool? flag) { if (flag != null) { do { bool plain = flag; flag = true; } while (gate && false); } }
+
+# Requires Presence For Builtin Postfix Updates
+EXPECT: C3062
+fn f(bool? flag) { if (flag != null) { while (false && flag) flag = null; } }
+
+# Uses Binding And Field Identity And Invalidates Resolved Writes
+EXPECT: OK
+fn f(bool flag, int? value) { if (value != null) { if (flag) { int? value = null; } def v = value + 1; } }
+
+EXPECT: C3032
+fn<int> f(int? value) { int clear = { value = null; return 1; }; if (value != null) { clear; return value; } return 0; }
+
+EXPECT: OK
+typedef<class> Base(int seed) { pub Base() : (0) {} }
+typedef<class> Child : Base { pub mt<int> read() = 1; }
+fn<int> test(Base? value) { if (value is Child) return value.read(); return 0; }
+
+# Built In Type Tests Prove Presence Only For Non Nullable Targets
+EXPECT: OK
+fn<int> f(int? x) { if (x is int) return x; return 7; }
+
+EXPECT: OK
+fn<int> f(int? x) { if (x is Number) return x; return 7; }
+
+EXPECT: C3032
+fn<int> f(int? x) { if (x is int?) return x; return 7; }
+
+EXPECT: C3032
+fn<int> f<T>(int? x) { if (x is T) return x; return 7; }
+
+EXPECT: C3032
+fn<int> f(int? x) { if (x is int) return 7; return x; }
+
+EXPECT: C3071
+typedef<class> Other { pub mt<int> read() = 1; } typedef<class> Matcher { pub operator<Other> is() = true; } fn<int> f(Matcher x) { if (x is Other) return x.read(); return 0; }
+
+# Type Test Presence Requires Stable And Unchanged Storage
+EXPECT: C3032
+fn<int> f(int?[] a, usize i) { if (a[i] is int) return a[i]; return 0; }
+
+EXPECT: C3032
+fn<int> f(int? x) { if (x is int) { x = null; return x; } return 0; }
+
+EXPECT: C3032
+fn<int> f(int? x) { int? read = { return x; }; if (read is int) return read; return 0; }
+
+# Keeps Indexed Field Proofs Only For Stable Storage
+EXPECT: C3107
+fn f(int[]?[] a) { if (a[0] != null) a[0].append(1); }
+
+# Narrows The Checked Array Slot Until Its Storage Can Change
+EXPECT: C3062
+fn<int> f(int?[] a) { if (a[1] != null) return a[0] + 1; return 0; }
+
+EXPECT: C3062
+fn<int> f(int?[] a, usize i) { if (a[i] != null) return a[i] + 1; return 0; }
+
+EXPECT: C3062
+fn<int> f(int?[] a) { usize i = { a[0] = null; return 0; }; if (a[i::min] != null) return a[0] + 1; return 0; }
+
+EXPECT: C3062
+typedef<class> Box(pub def<int?[]> a); fn<int> f(Box x, Box y) { if (x.a[1] == null) return 0; y.a[1] = null; return x.a[1] + 1; }
+
+EXPECT: C3062
+typedef<class> Bag { pub operator [](usize i) -> int? = null; } fn<int> f(Bag b) { if (b[1] != null) return b[1] + 1; return 0; }
+
+EXPECT: C3062
+fn f(int[]?[] a) { usize capacity = { a[1] = null; return 8; }; if (a[1] != null) a[1].reserve(capacity); }
+
+# Keeps Checks For Array Slots Before A Shift
+EXPECT: C3062
+typedef<class> Box(pub def<int?[]> a); fn<int> f(Box x, Box y) { if (x.a[1] == null) return 0; y.a.removeAt(0); return x.a[1] + 1; }
+
+# Requires Present Storage While Selecting An Indexed Write
+EXPECT: C3062
+fn f(int[][]? a) { int i = { a = null; return 0; }; if (a != null) a[i][0] = 1; }
+
+EXPECT: C3062
+fn f(int[][]? a) { if (a != null) a[if (true) { a = null; 0; } else 0][if (true) { a = [[1]]; 0; } else 0]++; }
+
+EXPECT: C3062
+fn f(int[]?[] a) { int i = { a[0] = null; return 0; }; if (a[0] != null) a[0][i]++; }
+
+EXPECT: C3062
+typedef<struct> S { pub int n; } fn f(S[1]? a) { int i = { a = null; return 0; }; if (a != null) a[i].n++; }
+
+EXPECT: OK
+fn f(int[]?[] a) { int i = { a[1] = null; return 0; }; if (a[0] != null) a[0][i]++; }
+
+EXPECT: OK
+fn f(int[] a, int[]? b) { int i = { b = null; return 0; }; if (b != null) a[b[i]]++; }
+
+EXPECT: OK
+typedef<class> Box(pub def<int[]> a); fn f(Box? b) { int i = { b = null; return 0; }; if (b != null) b.a[i]++; }
+
+EXPECT: OK
+fn f(int[]? a) { if (a != null) a[0] += (if (true) { a = [1]; 2; } else 0); }
+
+# Carries Presence Through Guards And Exiting Fallbacks
+EXPECT: OK
+fn<int> f(int? v) { def n = v ?: if (true) { return 0; } else { 1; }; return v; }
+
+EXPECT: C3032
+fn<int> f(int? v) { def n = v ?: 0; return v; }
+
+# Infers Bindings Only When Their Types Have Known Nullability
+EXPECT: C3061
+fn f(int? item) { def copy = item; }
+
+EXPECT: C3061
+fn f(int? item) { def first, second = item; }
+
+EXPECT: C3061
+fn f(int?[] items) { for (def item <- items) {} }
+
+EXPECT: C3061
+fn<T[]> f<T>(T[] items) { def copy = items; return copy; }
+
+EXPECT: OK
+fn<int> f(int? item) { if (item == null) return 0; def copy = item; return copy; }
+
+EXPECT: OK
+typedef<class> Base {}
+fn<T> f<T:Base>(T source) { def copy = source; return copy; }
+
+# Resolves State Dispatch After Its Operands And Defaults
+EXPECT: OK
+typedef<class> C {
+    pub state<int> ::run(C item, int n ?: restore(item));
+    pub default state<void> Ready { mt<int> run(C item, int n) = n; }
+    pub state<void> Other {}
+}
+fn<int> restore(C c) { c -> Ready; return 1; }
+fn<int> test(C c) { c -> Other; return c::run(c); }
+
+# Rejects State Calls On Proven Empty Receivers
+EXPECT: C3130
+typedef<class> Device(int id) { pub Device() : (1) {} pub state<int> ::read(); }
+fn<int> test() = Device::new()::read();
+
+# Captures Receivers And Restricts Destructor Privileges
+EXPECT: OK
+typedef<class> C (pub def<int> n) { ~C { def copy = self.n; } }
+
+EXPECT: C3092
+typedef<class> C { ~C { self::delete; } }
+
+EXPECT: C3092
+typedef<class> C (pub def<int> n) { ~C { def alias = self; def copy = alias.n; } }
+
+EXPECT: OK
+fn f() { C? empty = null; empty::delete; empty::delete; }
+typedef<class> C {}
+
+# Writes Prove Presence Only At Stable Locations
+EXPECT: OK
+fn<int> f(int?[] a) { a[0] = 41; a[0] += 1; return a[0]; }
+
+EXPECT: C3032
+fn<int> f(int?[] a, usize i) { a[i] = 42; return a[i]; }
+
+EXPECT: C3032
+fn<int> f(int?[] a) { a[0] = 42; a[0] = null; return a[0]; }
+
+EXPECT: C3032
+fn<int> f(int?[] a) { a[0] = 42; a.insert(0, null); return a[0]; }
+
+EXPECT: C3032
+fn<int> f(int?[] a) { int?& r = a[0]; a[0] = 42; r = null; return a[0]; }
+
+# Requires Stored Arrays To Stay Present Through Mutation Arguments
+EXPECT: C3062
+typedef<class> Box { pub def<int[]?> items = [1]; }
+fn f(Box box, Box alias) { int arg = { alias.items = null; return 1; }; if (box.items != null) box.items.append(arg); }
+
+EXPECT: C3062
+typedef<struct> Row { pub int[] items; }
+fn f(Row? row) { int arg = { row = null; return 1; }; if (row != null) row.items.append(arg); }
+
+EXPECT: OK
+fn f() { int[]? a = [1]; int[]? b = [2]; int arg = { b = null; return 1; }; if (a != null) a.append(arg); }
+
+EXPECT: OK
+fn f(int[]? a) { if (a != null) a.append(if (true) { return; } else { 1; }); }
+
+EXPECT: C3062
+typedef<struct> Cell { pub mt set(int n) {} }
+fn f(Cell? cell) { int arg = { cell = null; return 1; }; if (cell != null) cell.set(arg); }
+
+EXPECT: OK
+typedef<class> Cell { pub mt set(int n) {} }
+fn f(Cell? cell) { int arg = { cell = null; return 1; }; if (cell != null) cell.set(arg); }
+
+# Checks The Original Storage Of Guarded Array Mutations
+EXPECT: C3002
+fn f(final int[]? a) { a?.append(1); }
+
+EXPECT: C3002
+fn f() { int[]? a := []; a?.reserve(8); }
+
+EXPECT: C3002
+typedef<class> Box(pub final int[]? a);
+fn f(Box b) { b.a?.clear(); }
+
+EXPECT: C3002
+typedef<struct> Bag { pub int[]? a; }
+fn f(final Bag? b) { b?.a?.clear(); }
+
+EXPECT: C3107
+fn f(int[]?[] rows) { rows[0]?.clear(); }
+
+EXPECT: C3062
+fn f(int[]? a) { int n = { a = null; return 1; }; a?.append(n); }
+
+EXPECT: C3062
+typedef<struct> Bag { pub int[]? a; }
+fn f(Bag? b) { int n = { b = null; return 1; }; b?.a?.append(n); }

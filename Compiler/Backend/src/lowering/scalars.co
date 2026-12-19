@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Frontend: NodeId, ResolvedType;
+using lowering.function: FunctionLowering;
+using value_types: Scalar, ValueRef;
+
+pub fn numericIntrinsic(FunctionLowering f, NodeId site, string key) {
+    def m := f.module;
+    def input := m.parameter(0);
+    if (key == "\"numeric.ordered\"") {
+        m.ret(m.runtime("number_ordered", m.integer(8), [input, m.parameter(1), m.parameter(2)]));
+    } else if (key == "\"numeric.error\"") {
+        m.runtime("error_bytes", m.scalar(Scalar.Void), [m.extract(input, 0), m.extract(input, 1)]);
+        m.unreachable();
+    } else if (key == "\"float.abs\"") m.ret(m.unary("fabs", input));
+    else if (key == "\"integer.leading_zeros\"" || key == "\"integer.trailing_zeros\"") {
+        ResolvedType? type := f.primitive;
+        if (type == null) {
+            f.fail(site, "Expected an integer receiver");
+            return;
+        }
+        bool leading := key == "\"integer.leading_zeros\"";
+        usize width := type.width(f.owner.program.sizeBits);
+        def size := m.scalar(Scalar.Size);
+        if (width > 64) {
+            def source := m.spill(m.integer(width), input);
+            def bits := m.constant(m.integer(), width -> int<64>);
+            def direction := m.constant(m.integer(8), if (leading) 1 else 0);
+            m.ret(m.runtime("integer_zeros", size, [source, bits, direction]));
+        } else m.ret(m.integerCast(m.unary(if (leading) "ctlz" else "cttz", input), size, false));
+    } else if (key == "\"math.sin\"" || key == "\"math.cos\"" || key == "\"math.tan\"" || key == "\"math.atan2\"") {
+        ValueRef[] args = [input];
+        if (key == "\"math.atan2\"") args.append(m.parameter(1));
+        string name := key.substring(6, key::size - 1);
+        m.ret(m.roundFloat(m.nativeCall(name, m.floating(64), args)));
+    } else f.fail(site, #"Unsupported numeric intrinsic {key}");
+}
+
+pub fn<ValueRef> numericLimit(FunctionLowering f, NodeId site, bool maximum) {
+    def type := f.typeOf(site);
+    def storage := f.llvmType(site);
+    if (!f.valid()) return {0, 0};
+    def m := f.module;
+    if (type.floating()) {
+        usize width := type.width(f.owner.program.sizeBits);
+        string limit := if (width == 16) "65504.0" else if (width == 32) "3.4028234663852886e38" else "1.7976931348623157e308";
+        return m.real(storage, if (maximum) limit else "-" + limit);
+    }
+    if (type.unsignedInteger()) return m.constant(storage, if (maximum) -1 else 0);
+    def count := m.constant(m.integer(), (type.width(f.owner.program.sizeBits) - 1) -> int<64>);
+    def minimum := m.shift(m.constant(storage, 1), count, false, true, false);
+    return if (maximum) m.unary("~", minimum) else minimum;
+}
+
+pub fn<ValueRef> unitValue(FunctionLowering f, NodeId site, ResolvedType type) {
+    def storage := f.owner.valueType(f.context, site, type);
+    if (!f.valid()) return {0, 0};
+    if (type.floating()) return f.module.real(storage, "1.0");
+    return f.module.constant(storage, 1);
+}
+
+// Repeated squaring wraps at the checked width. All three phi nodes
+// receive the original values and then the values from the same backedge.
+fn<ValueRef> power(FunctionLowering f, NodeId id, ResolvedType type, ValueRef base, ValueRef exponent) {
+    def m := f.module;
+    def storage := f.owner.valueType(f.context, id, type);
+    if (!f.valid()) return {0, 0};
+    def zero := m.constant(storage, 0);
+    def one := m.constant(storage, 1);
+    if (!type.unsignedInteger()) m.guard(m.compare("<", exponent, zero, true), false);
+    def loop := m.block("pow.loop");
+    def step := m.block("pow.step");
+    def end := m.block("pow.end");
+    def start := m.jump(loop);
+    m.position(loop);
+    def product := m.merge(storage);
+    def factor := m.merge(storage);
+    def remaining := m.merge(storage);
+    m.incoming(product, one, start);
+    m.incoming(factor, base, start);
+    m.incoming(remaining, exponent, start);
+    m.branch(remaining, step, end);
+    m.position(step);
+    def multiplied := m.binary("*", product, factor, false);
+    def odd := m.compare("!=", m.binary("&", remaining, one, false), zero, false);
+    def next := m.select(odd, multiplied, product);
+    def square := m.binary("*", factor, factor, false);
+    // The only bit of an i1 exponent has already been consumed.
+    def rest := if (type.width(f.owner.program.sizeBits) == 1) zero else m.shift(remaining, one, true, false, false);
+    def back := m.jump(loop);
+    m.incoming(product, next, back);
+    m.incoming(factor, square, back);
+    m.incoming(remaining, rest, back);
+    m.position(end);
+    return product;
+}
+
+pub fn<ResolvedType> operandType(ResolvedType left, ResolvedType right, bool literalLeft) {
+    if (right.name == "bool" && left.integer()) return right;
+    if (literalLeft && right.integer()) return right;
+    return left.numericOperationType(right);
+}
+
+// The shift count retains its own width and signedness until checked.
+pub fn<ValueRef> operation(FunctionLowering f, NodeId site, string op, ResolvedType type,
+                          ValueRef left, ValueRef right, ResolvedType rightType) {
+    if (!f.active()) return {0, 0};
+    def m := f.module;
+    bool sign := !type.unsignedInteger();
+    if (op == "<<" || op == ">>") return m.shift(left, right, op == ">>", sign, !rightType.unsignedInteger());
+    if (op == "**" && type.integer()) return power(f, site, type, left, right);
+    if (type.name == "bool" && (op == "==" || op == "!=")) {
+        def zero := m.constant(m.integer(8), 0);
+        def a := m.compare("!=", left, zero, false);
+        def b := m.compare("!=", right, zero, false);
+        return m.binary(op, a, b, false);
+    }
+    return m.binary(op, left, right, sign);
+}

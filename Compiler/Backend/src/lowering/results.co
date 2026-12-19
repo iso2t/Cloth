@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Frontend: NodeId, NodeKind, ResolvedType;
+using lowered_module: BlockRef;
+using lowering.array_storage: assignArray, snapshot;
+using lowering.buffer_ownership: assignStruct;
+using lowering.control_flow: conditional;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using value_types: ValueRef;
+
+// A struct returned as one result is still one value. Only the checked
+// result count determines whether to construct or extract an aggregate.
+pub fn<ValueRef> packResults(FunctionLowering f, NodeId site, final ResolvedType[] types, final ValueRef[] values) {
+    if (!f.active() || values::size == 0) return {0, 0};
+    if (values::size == 1) return values[0];
+    def type := f.owner.resultsType(f.context, site, types);
+    if (!f.active()) return {0, 0};
+    ValueRef packed = f.module.initial(type, false);
+    for (def i <- 0..values::size) packed = f.module.insert(packed, i, values[i]);
+    return packed;
+}
+
+pub fn<ValueRef> selectResult(FunctionLowering f, ValueRef value, usize count, usize index) =
+    if (count == 1) value else f.module.extract(value, index);
+
+pub fn<NodeId> resultSource(FunctionLowering f, NodeId id, usize index) =
+    if (f.unit.node(id).kind == NodeKind.ResultList) f.unit.child(id, index) else id;
+
+pub fn<ValueRef> resultList(FunctionLowering f, NodeId id) {
+    ValueRef[] values = [];
+    ResolvedType[] types = [];
+    for (def i <- 0..f.unit.node(id).childCount) {
+        NodeId item := f.unit.child(id, i);
+        def value := expression(f, item);
+        if (!f.active()) return {0, 0};
+        // A later operand can change storage used by an earlier one.
+        def type := f.typeOf(item);
+        types.append(type);
+        values.append(snapshot(f, item, type, value));
+    }
+    return packResults(f, id, types, values);
+}
+
+// Evaluate the producer once, then apply each destination's conversion.
+pub fn<ValueRef[]> lowerValues(FunctionLowering f, NodeId id, final ResolvedType[] destinations) {
+    if (destinations::size == 1 && destinations[0].reference()) {
+        def kind := f.unit.node(id).kind;
+        if (kind == NodeKind.IfExpression || kind == NodeKind.IfStatement)
+            return [conditional(f, id, true, destinations[0])];
+        // A terminating arm runs its effects without contributing an
+        // address to the conditional result.
+        if (!f.owner.program.expression(f.context, id).fallsThrough) {
+            expression(f, id);
+            return [];
+        }
+        return [f.referenceArgument(id)];
+    }
+    if (destinations::size == 1) return [f.lowerAs(id, destinations[0])];
+    def value := expression(f, id);
+    if (!f.active() || destinations::size == 0) return [];
+    def sources := f.owner.program.expression(f.context, id).results;
+    ValueRef[] values = [];
+    for (def i <- 0..destinations::size) {
+        usize slot := if (sources::size == 1) 0 else i;
+        def part := selectResult(f, value, sources::size, slot);
+        values.append(f.convertValue(resultSource(f, id, slot), part, sources[slot], destinations[i]));
+    }
+    return values;
+}
+
+// Conditional arms and returns from a deferred block share a merge
+// point. Every managed result needs its own owner outside the arms.
+pub typedef<struct> ResultExit {
+    pub ResolvedType[] types, pub BlockRef end, pub ValueRef phi,
+    pub ValueRef[] buffers, pub usize mark;
+}
+
+pub fn<ResultExit> resultExit(FunctionLowering f, NodeId site, ResolvedType[] types, BlockRef end) {
+    def m := f.module;
+    ValueRef[] buffers = [];
+    ValueRef phi = {0, 0};
+    if (types::size != 0) {
+        def result := f.owner.resultsType(f.context, site, types);
+        if (f.valid()) {
+            for (def type <- types) {
+                if (type.payload().dynamicArray()) buffers.append(f.ownArray(site, type, true));
+                else if (f.owner.ownsBuffers(type)) buffers.append(f.ownStruct(site, type, true));
+                else buffers.append({0, 0});
+            }
+            def saved := m.current();
+            m.position(end);
+            phi = m.merge(result);
+            m.position(saved);
+        }
+    }
+    return {types, end, phi, buffers, f.mark()};
+}
+
+pub fn yieldResults(FunctionLowering f, NodeId site, ResultExit exit, ValueRef[] values) {
+    for (def i <- 0..values::size) {
+        def slot := exit.buffers[i];
+        if (slot.handle == 0) continue;
+        def type := exit.types[i];
+        if (type.payload().dynamicArray()) assignArray(f, site, slot, type, values[i]);
+        else assignStruct(f, site, type, slot, values[i]);
+        values[i] = f.module.load(slot);
+    }
+    def packed := packResults(f, site, exit.types, values);
+    // Release only this edge. Other paths can still use the same owners.
+    f.cleanup(exit.mark, false, false);
+    if (!f.active()) return;
+    def from := f.module.jump(exit.end);
+    if (exit.phi.handle != 0) f.module.incoming(exit.phi, packed, from);
+}

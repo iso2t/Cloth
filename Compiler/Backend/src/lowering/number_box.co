@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Frontend: NodeId, ResolvedType;
+using lowered_module: BlockRef;
+using class_objects: stateTag, typeTag;
+using lowering.array_storage: word;
+using lowering.function: FunctionLowering;
+using lowering.nullable_value: packNullable;
+using lowering.object_value: handleOf;
+using lowering.range_value: unpackBounds;
+using value_types: TypeRef, ValueRef;
+
+pub typedef<struct> NumberType { pub string name, pub ValueRef descriptor; }
+
+// The runtime stores canonical bytes. A callback cannot assume that the
+// payload is aligned for the primitive it contains.
+fn<ValueRef> comparison(FunctionLowering f, ResolvedType type, TypeRef storage, bool equal) {
+    def m := f.module;
+    def saved := m.current();
+    string name := if (equal) "cloth.number.equal" else "cloth.number.less";
+    def function := m.declareFunction(name, m.integer(8), [m.pointer(), m.pointer()]);
+    m.begin(function);
+    def right := m.loadBuffer(storage, m.parameter(1), true);
+    def left := m.loadBuffer(storage, m.parameter(0), true);
+    m.ret(m.binary(if (equal) "==" else "<", left, right, !type.unsignedInteger()));
+    m.position(saved);
+    return m.functionPointer(function);
+}
+
+fn<ValueRef> descriptor(FunctionLowering f, NodeId site, ResolvedType type, ResolvedType number, usize bytes) {
+    for (def item <- f.owner.numberTypes) if (item.name == type.name) return item.descriptor;
+    def m := f.module;
+    def storage := f.owner.valueType(f.context, site, type);
+    def pointer := m.pointer();
+    def empty := m.initial(pointer);
+    def equal := if (type.floating()) comparison(f, type, storage, true) else empty;
+    def views := m.initialArray(pointer, [typeTag(f.owner, type), typeTag(f.owner, number), empty]);
+    def record := m.structure([m.array(pointer, 3), m.integer(f.owner.program.sizeBits), pointer]);
+    ValueRef value = m.insert(m.initial(record), 0, views);
+    value = m.insert(value, 1, word(f, bytes));
+    value = m.insert(value, 2, equal);
+    def ordered := m.insert(m.initial(m.structure([record, pointer])), 0, value);
+    def result := m.constantGlobal("cloth.number.type", m.insert(ordered, 1, comparison(f, type, storage, false)), false, true);
+    f.owner.numberTypes.append({type.name, result});
+    return result;
+}
+
+fn<ValueRef> box(FunctionLowering f, NodeId site, ValueRef input, ResolvedType source, ResolvedType target, bool constrain) {
+    def m := f.module;
+    def type := source.payload();
+    def byte := m.integer(8);
+    def tag := if (source.nullable()) m.extract(input, 0) else m.constant(byte, 1);
+    ValueRef value = if (source.nullable()) m.extract(input, 1) else input;
+    if (type.name == "int") {
+        // Zero is reserved for absence. All 32-bit int patterns fit in
+        // the handle range below the first allocated object generation.
+        def handle := m.integer(64);
+        value = m.binary("+", m.integerCast(value, handle, false), m.constant(handle, 1), false);
+        if (source.nullable()) value = m.select(m.compare("!=", tag, m.constant(byte, 0), false), value, m.constant(handle, 0));
+    } else {
+        usize bits := type.width(f.owner.program.sizeBits);
+        usize bytes := (bits + 7) / 8;
+        if (type.floating()) value = m.unary("bits", value);
+        def storage := m.integer(bytes * 8);
+        if (bits % 8 != 0) value = m.integerCast(value, storage, false);
+        def data := m.spill(storage, value);
+        def layout := descriptor(f, site, type, target.payload(), bytes);
+        value = m.runtime("number_box_ordered", m.integer(64), [layout, data, tag]);
+    }
+    if (constrain && f.owner.program.numberState != 0) {
+        ValueRef? bounds := f.numberBounds(site, type);
+        if (bounds != null) value = constrainBox(f, site, value, type, target.payload(), bounds);
+    }
+    if (!target.nullable()) return value;
+    return packNullable(f, f.owner.valueType(f.context, site, target), value, tag);
+}
+
+// A borrowed numeric cell can carry bounds supplied by a different module.
+// Box its endpoints without applying the same constraint recursively.
+fn<ValueRef> constrainBox(FunctionLowering f, NodeId site, ValueRef value, ResolvedType type, ResolvedType number, ValueRef bounds) {
+    def m := f.module;
+    usize selection := f.owner.program.numberState;
+    def before := m.current();
+    BlockRef merge = {0, 0};
+    if (!m.constantValueOf(bounds)) {
+        merge = m.block("number.boxed");
+        def active := m.block("number.constrained");
+        m.branch(m.compare("!=", bounds, m.initial(m.pointer()), false), active, merge);
+        m.position(active);
+    }
+    def range := m.loadBuffer(m.range(f.owner.valueType(f.context, site, type)), bounds);
+    def limits := unpackBounds(f, range);
+    def tag := stateTag(f.owner, selection);
+    def start := box(f, site, limits.start, type, number, false);
+    def finish := box(f, site, limits.finish, type, number, false);
+    def inclusive := m.integerCast(limits.inclusive, m.integer(8), false);
+    def result := m.runtime("number_constrain", m.integer(64), [value, tag, start, finish, inclusive]);
+    if (merge.handle == 0) return result;
+    def end := m.jump(merge);
+    m.position(merge);
+    return m.phi(value, before, result, end);
+}
+
+pub fn<ValueRef> boxNumber(FunctionLowering f, NodeId site, ValueRef input, ResolvedType source, ResolvedType target) =
+    box(f, site, input, source, target, true);
+
+pub fn<ValueRef> numberIs(FunctionLowering f, ValueRef handle, ResolvedType target, bool direct) {
+    def m := f.module;
+    def byte := m.integer(8);
+    bool acceptsInt := target.name == "int" || f.owner.program.isNumber(target);
+    return m.runtime("number_is", byte, [handle, typeTag(f.owner, target), m.constant(byte, if (acceptsInt) 1 else 0),
+                                       m.constant(byte, if (direct) 1 else 0)]);
+}
+
+pub fn<ValueRef> equalNumbers(FunctionLowering f, ValueRef x, ValueRef y, bool leftNullable, bool rightNullable,
+                              bool directLeft ?: false, bool directRight ?: false) {
+    def m := f.module;
+    def byte := m.integer(8);
+    def left := handleOf(f, x, leftNullable);
+    def right := handleOf(f, y, rightNullable);
+    def result := m.runtime("number_equal", byte, [left, right, m.constant(byte, if (directLeft) 1 else 0),
+                                                 m.constant(byte, if (directRight) 1 else 0)]);
+    return m.compare("!=", result, m.constant(byte, 0), false);
+}

@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+interop<C> {
+    #include <llvm-c/Core.h>
+    #include <llvm-c/Target.h>
+    #include <limits.h>
+    #include <stdbool.h>
+    #include <stdint.h>
+    #include <stdlib.h>
+    #include <string.h>
+
+    // LLVM 18 takes an unsigned length. Pack full chunks without
+    // terminators, then let LLVM append one NUL to the final chunk.
+    static LLVMValueRef literalBytes(LLVMContextRef ctx, const char *data, size_t size) {
+        if (size < UINT_MAX) return LLVMConstStringInContext(ctx, data, (unsigned)size, false);
+        size_t count = size / UINT_MAX + 1;
+        if (count > UINT_MAX || count > SIZE_MAX / sizeof(LLVMValueRef)) return NULL;
+        LLVMValueRef *parts = malloc(count * sizeof(*parts));
+        if (!parts) return NULL;
+        for (size_t i = 0; i + 1 < count; ++i) {
+            parts[i] = LLVMConstStringInContext(ctx, data, UINT_MAX, true);
+            data += UINT_MAX;
+            size -= UINT_MAX;
+        }
+        parts[count - 1] = LLVMConstStringInContext(ctx, data, (unsigned)size, false);
+        LLVMValueRef bytes = LLVMConstStructInContext(ctx, parts, (unsigned)count, true);
+        free(parts);
+        return bytes;
+    }
+}
+
+pub fn<usize> textConstant(usize module, final unsigned int<8>[] bytes) = interop<C> {
+    LLVMModuleRef m = (LLVMModuleRef)module;
+    LLVMContextRef ctx = LLVMGetModuleContext(m);
+    LLVMTypeRef word = LLVMIntPtrTypeInContext(ctx, LLVMGetModuleDataLayout(m));
+    if (bytes.size >= LLVMConstIntGetZExtValue(LLVMConstAllOnes(word))) return 0;
+    LLVMValueRef data = literalBytes(ctx, bytes.size ? (const char *)bytes.data : "", bytes.size);
+    if (!data) return 0;
+    LLVMValueRef global = LLVMAddGlobal(m, LLVMTypeOf(data), "cloth.string.data");
+    LLVMSetInitializer(global, data);
+    LLVMSetGlobalConstant(global, true);
+    LLVMSetLinkage(global, LLVMPrivateLinkage);
+    LLVMSetUnnamedAddress(global, LLVMGlobalUnnamedAddr);
+    LLVMValueRef fields[] = { global, LLVMConstInt(word, bytes.size, false), LLVMConstNull(LLVMTypeOf(global)) };
+    return (uintptr_t)LLVMConstStructInContext(ctx, fields, 3, false);
+};
+
+// ClothTextOwner starts with the reference callback of the allocating runtime.
+pub fn<bool> changeReference(usize builder, usize owner, bool retain) = interop<C> {
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    LLVMValueRef value = (LLVMValueRef)owner;
+    LLVMBasicBlockRef block = LLVMGetInsertBlock(b);
+    if (!block || LLVMGetBasicBlockTerminator(block) || LLVMGetTypeKind(LLVMTypeOf(value)) != LLVMPointerTypeKind) return false;
+    LLVMContextRef ctx = LLVMGetTypeContext(LLVMTypeOf(value));
+    LLVMTypeRef types[] = { LLVMTypeOf(value), LLVMInt32TypeInContext(ctx) };
+    LLVMTypeRef signature = LLVMFunctionType(LLVMVoidTypeInContext(ctx), types, 2, false);
+    LLVMValueRef args[] = { value, retain ? LLVMConstInt(types[1], 1, false) : LLVMConstAllOnes(types[1]) };
+    LLVMBuildCall2(b, signature, LLVMBuildLoad2(b, types[0], value, ""), args, 2, "");
+    return true;
+};
+
+// Shuttle reads this section from the object. Retain it through llvm.used
+// because it has no callers or references in the generated program.
+pub fn<bool> recordInterfaces(usize module, final unsigned int<8>[] bytes) = interop<C> {
+    LLVMModuleRef m = (LLVMModuleRef)module;
+    LLVMValueRef data = literalBytes(LLVMGetModuleContext(m), (const char *)bytes.data, bytes.size);
+    if (!data) return false;
+    LLVMValueRef global = LLVMAddGlobal(m, LLVMTypeOf(data), "cloth.interfaces");
+    LLVMSetInitializer(global, data);
+    LLVMSetGlobalConstant(global, true);
+    LLVMSetLinkage(global, LLVMPrivateLinkage);
+    LLVMSetAlignment(global, 1);
+    LLVMSetSection(global, strstr(LLVMGetDataLayoutStr(m), "m:o") ? "__DATA,__clapi" : ".clapi");
+    LLVMValueRef values = LLVMConstArray2(LLVMTypeOf(global), &global, 1);
+    LLVMValueRef used = LLVMAddGlobal(m, LLVMTypeOf(values), "llvm.used");
+    LLVMSetLinkage(used, LLVMAppendingLinkage);
+    LLVMSetInitializer(used, values);
+    LLVMSetSection(used, "llvm.metadata");
+    return true;
+};
+
+// The runtime can cache character offsets for the duration of a call
+// into Cloth. Only wrap Cloth entries, never companion C definitions.
+pub fn scopeTextIndexing(usize module, usize builder, usize functions, usize count, bool imports) = interop<C> {
+    LLVMModuleRef m = (LLVMModuleRef)module;
+    LLVMBuilderRef b = (LLVMBuilderRef)builder;
+    if (!count || (!imports && !LLVMGetNamedFunction(m, "cloth_rt_text_at_v2"))) return;
+    LLVMContextRef ctx = LLVMGetModuleContext(m);
+    LLVMTypeRef flag = LLVMInt8TypeInContext(ctx);
+    LLVMTypeRef signature = LLVMFunctionType(flag, &flag, 1, false);
+    LLVMValueRef set = LLVMAddFunction(m, "cloth_rt_set_text_indexing", signature);
+    LLVMSetLinkage(set, LLVMLinkOnceAnyLinkage);
+    LLVMPositionBuilderAtEnd(b, LLVMAppendBasicBlockInContext(ctx, set, "entry"));
+    LLVMBuildRet(b, LLVMConstNull(flag));
+    LLVMValueRef enabled = LLVMConstInt(flag, 1, false);
+    for (size_t i = 0; i < count; ++i) {
+        LLVMValueRef entry = ((LLVMValueRef *)functions)[i];
+        LLVMPositionBuilderBefore(b, LLVMGetFirstInstruction(LLVMGetEntryBasicBlock(entry)));
+        LLVMValueRef previous = LLVMBuildCall2(b, signature, set, &enabled, 1, "");
+        for (LLVMBasicBlockRef block = LLVMGetFirstBasicBlock(entry); block; block = LLVMGetNextBasicBlock(block)) {
+            LLVMValueRef term = LLVMGetBasicBlockTerminator(block);
+            if (term && LLVMIsAReturnInst(term)) {
+                LLVMPositionBuilderBefore(b, term);
+                LLVMBuildCall2(b, signature, set, &previous, 1, "");
+            }
+        }
+    }
+};

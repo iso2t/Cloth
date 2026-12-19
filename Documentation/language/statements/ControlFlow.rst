@@ -33,7 +33,7 @@ Use braced arms for multiple results, with a semicolon inside each arm.
 
 Only the selected branch is evaluated. A division in the other branch
 is skipped, as in the `conditional expressions example
-<../../../Tests/Compiler/Driver/Inputs/conditional-values.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/conditional-values.co>`_.
 
 While and do/while loops
 ------------------------
@@ -53,8 +53,8 @@ of a ``do`` loop with a semicolon. Use ``{}`` for an empty loop body.
 The first loop leaves ``count`` at zero. The second increments it once.
 A ``return`` from the body leaves the function immediately and skips the
 next condition check. See the `while examples
-<../../../Tests/Compiler/Driver/Inputs/while-loops.co>`_ and the
-`do/while examples <../../../Tests/Compiler/Driver/Inputs/do-while-loops.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/while-loops.co>`_ and the
+`do/while examples <../../../Compiler/Tests/Frontend/Driver/Inputs/do-while-loops.co>`_.
 
 Integer ranges
 --------------
@@ -77,19 +77,19 @@ expression or the fallback of ``?:``, with or without an explicit step.
    for (int n <- 13..16) total += n;
 
 The loop adds 13, 14, and 15. Using ``13..=15`` gives the same sum, 42.
-See the `half-open example <../../../Tests/Compiler/Driver/Inputs/integer-range-loop.co>`_
-and the `inclusive example <../../../Tests/Compiler/Driver/Inputs/inclusive-integer-range-loop.co>`_.
+See the `half-open example <../../../Compiler/Tests/Frontend/Driver/Inputs/integer-range-loop.co>`_
+and the `inclusive example <../../../Compiler/Tests/Frontend/Driver/Inputs/inclusive-integer-range-loop.co>`_.
 
 Each ``for`` loop declares its own counter. In ``for (def i <- 2..=n)``,
 the first endpoint sets the starting value to 2. If ``n`` is 5, the loop
 visits 2, 3, 4, and 5. If ``n`` is less than 2, the loop skips the body.
-The `factorial function <../../../Stdlib/StandardLibrary/src/std/math.co>`_
+The `factorial function <../../../Compiler/Stdlib/StandardLibrary/src/std/math.co>`_
 uses this behavior to return 1 for both 0 and 1.
 
 A local captures both endpoints and whether the end is included. Each
 loop over the local starts again at the captured start, even if a variable
 used to compute an endpoint has since changed. In the `stored range example
-<../../../Tests/Compiler/Driver/Inputs/stored-integer-range-loop.co>`_,
+<../../../Compiler/Tests/Frontend/Driver/Inputs/stored-integer-range-loop.co>`_,
 ``def numbers := 13..16`` gives a sum of 42. Changing the initializer to
 ``13..=16`` includes 16 and gives 58.
 
@@ -107,7 +107,7 @@ loop counter. For example, if ``bounds`` holds ``12..=16``, then
 ``using std::range;``, the call ``std::range(12, 16, inclusive = true)``
 can supply the same loop bounds. The loop evaluates its source once before
 iteration. See the `stored range step examples
-<../../../Tests/Compiler/Driver/stored-range-steps.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/stored-range-steps.co>`_.
 
 The body can be a single statement or a braced block. The step runs after
 the body or on ``continue``, using the counter value the body left behind.
@@ -121,28 +121,28 @@ Each example adds the values it visits and returns 42.
    * - Example
      - Range and step
      - Values visited
-   * - `Increment <../../../Tests/Compiler/Driver/Inputs/increment-integer-range-loop.co>`_
+   * - `Increment <../../../Compiler/Tests/Frontend/Driver/Inputs/increment-integer-range-loop.co>`_
      - ``13..=15; n++``
      - 13, 14, 15
-   * - `Decrement <../../../Tests/Compiler/Driver/Inputs/decrement-integer-range-loop.co>`_
+   * - `Decrement <../../../Compiler/Tests/Frontend/Driver/Inputs/decrement-integer-range-loop.co>`_
      - ``15..=13; n--``
      - 15, 14, 13
-   * - `Addition <../../../Tests/Compiler/Driver/Inputs/additive-integer-range-loop.co>`_
+   * - `Addition <../../../Compiler/Tests/Frontend/Driver/Inputs/additive-integer-range-loop.co>`_
      - ``12..=16; n += 2``
      - 12, 14, 16
-   * - `Subtraction <../../../Tests/Compiler/Driver/Inputs/subtractive-integer-range-loop.co>`_
+   * - `Subtraction <../../../Compiler/Tests/Frontend/Driver/Inputs/subtractive-integer-range-loop.co>`_
      - ``16..=12; n -= 2``
      - 16, 14, 12
-   * - `Multiplication <../../../Tests/Compiler/Driver/Inputs/multiplicative-integer-range-loop.co>`_
+   * - `Multiplication <../../../Compiler/Tests/Frontend/Driver/Inputs/multiplicative-integer-range-loop.co>`_
      - ``6..=24; n *= 2``
      - 6, 12, 24
-   * - `Division <../../../Tests/Compiler/Driver/Inputs/division-integer-range-loop.co>`_
+   * - `Division <../../../Compiler/Tests/Frontend/Driver/Inputs/division-integer-range-loop.co>`_
      - ``24..=6; n /= 2``
      - 24, 12, 6
-   * - `Remainder <../../../Tests/Compiler/Driver/Inputs/remainder-integer-range-loop.co>`_
+   * - `Remainder <../../../Compiler/Tests/Frontend/Driver/Inputs/remainder-integer-range-loop.co>`_
      - ``35..=7; n %= 14``
      - 35, 7 (the body breaks at 7)
-   * - `Assignment <../../../Tests/Compiler/Driver/Inputs/assignment-integer-range-loop.co>`_
+   * - `Assignment <../../../Compiler/Tests/Frontend/Driver/Inputs/assignment-integer-range-loop.co>`_
      - ``32..=2; n = n / 4``
      - 32, 8, 2
 
@@ -157,7 +157,7 @@ supply a numeric endpoint or step amount. The usual overflow checks
 apply to built-in arithmetic on that amount. If a binary overload
 computes the next counter, the loop uses its result just as it would
 for an assignment. See the `range context examples
-<../../../Tests/Compiler/Driver/range-construction-context.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/range-construction-context.co>`_.
 
 Bitwise steps accept ``&=``, ``|=``, ``^=``, ``<<=``, and ``>>=``. For example,
 ``8..1; n >>= 1`` visits 8, 4, and 2. For
@@ -212,7 +212,7 @@ or NaN. If the result equals the current counter and would start another
 iteration, the runtime reports ``range counter update made no progress``.
 For example, adding one to 16777216.0 rounds back to 16777216.0 in a
 ``float<32>`` counter. See the `floating-point loop examples
-<../../../Tests/Compiler/Driver/float-range-loop.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/float-range-loop.co>`_.
 
 .. _fixed-size-array-iteration:
 
@@ -232,18 +232,18 @@ advances to the next element.
    for (def digit <- digits) result = result * 10 + digit;
 
 The loop reads 4 and then 2, leaving ``result`` equal to 42. See the
-`array iteration example <../../../Tests/Compiler/Driver/Inputs/fixed-array-iteration.co>`_.
+`array iteration example <../../../Compiler/Tests/Frontend/Driver/Inputs/fixed-array-iteration.co>`_.
 
 For a growable array, the loop captures both the length and
 the values. In the `growable array example
-<../../../Tests/Compiler/Driver/Inputs/growable-array-traversal.co>`_,
+<../../../Compiler/Tests/Frontend/Driver/Inputs/growable-array-traversal.co>`_,
 the body clears its source on the first visit. It still visits 13, 14,
 and 15 and returns their sum, 42. Appending during traversal also
 leaves the set of captured elements unchanged.
 
 For a rectangular array, ``for (def row <- rows)`` visits one row per
 iteration. In the `row iteration example
-<../../../Tests/Compiler/Driver/Inputs/rectangular-array-iteration.co>`_,
+<../../../Compiler/Tests/Frontend/Driver/Inputs/rectangular-array-iteration.co>`_,
 the last cells hold 20 and 22. The loop adds them to get 42 and sets
 ``row[2] = 0`` on each visit. The source rows still hold 20 and 22.
 A loop over ``int[2][0]`` visits two empty rows. A loop over
@@ -277,7 +277,7 @@ A loop over a ``Map<K, V>`` captures key-value pairs in insertion order.
 Use ``for (def entry <- map)`` and read ``entry.key`` and ``entry.value``.
 Updating a value keeps its position. Removing a key and inserting it
 again places it last. Changes made during the loop appear in the next
-snapshot. See the `Map iteration example <../../../Tests/Compiler/Driver/stdlib-map.co>`_.
+snapshot. See the `Map iteration example <../../../Compiler/Tests/Frontend/Driver/stdlib-map.co>`_.
 
 .. code-block:: text
 
@@ -292,7 +292,7 @@ snapshot. See the `Map iteration example <../../../Tests/Compiler/Driver/stdlib-
 For a ``List<int>``, ``for (def value <- values)`` infers ``int``.
 For a ``List<int?>``, the binding needs the explicit ``int?`` shown above.
 The fallback contributes zero to the sum for each absent value. See the `sum example
-<../../../Tests/Compiler/Semantic/Inputs/collection/sum-present.co>`_.
+<../../../Compiler/Tests/Frontend/Semantic/Inputs/collection/sum-present.co>`_.
 
 Each iteration binds a writable copy of the element. Reassigning that
 binding leaves the collection entry alone. When the elements are class
@@ -302,7 +302,7 @@ To allow iteration outside the declaring type, give the collection a
 ``pub operator foreach() -> Snapshot<T>``. The operator takes no
 parameters. Import ``Snapshot`` from ``std::collections`` in
 the configured standard library. To build a snapshot in traversal order,
-see the `custom collection example <../../../Tests/Compiler/Driver/Inputs/stdlib-collections.co>`_.
+see the `custom collection example <../../../Compiler/Tests/Frontend/Driver/Inputs/stdlib-collections.co>`_.
 
 For the loop sources accepted by ``--emit-object``, see the `object-file
 guide <../../compiler/driver/Objects.rst#loop-sources>`_.
@@ -321,11 +321,11 @@ Both jumps require an enclosing loop body. A jump in a nested loop's
 condition or iteration source targets the surrounding loop. For example,
 a ``break`` in the trailing condition of an inner ``do`` loop exits the
 outer loop. See the examples of `jumps in loop conditions
-<../../../Tests/Compiler/Driver/Inputs/loop-jumps.co>`_ and `jumps in array
-iteration sources <../../../Tests/Compiler/Driver/Inputs/fixed-array-iteration-values.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/loop-jumps.co>`_ and `jumps in array
+iteration sources <../../../Compiler/Tests/Frontend/Driver/Inputs/fixed-array-iteration-values.co>`_.
 
 Scalar operators evaluate their operands in source order. If an operand
 executes ``break``, ``continue``, ``return``, or a call to ``std::exit``,
 earlier side effects are preserved. Execution skips the remaining operands
 and the enclosing operation. See the `operand examples
-<../../../Tests/Compiler/Driver/Inputs/operand-exits.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/operand-exits.co>`_.

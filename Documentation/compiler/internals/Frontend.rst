@@ -7,7 +7,7 @@ An imported call such as ``identity(42)`` crosses two file scopes. The
 frontend finds the public declaration, checks its signature and records
 which parameter receives ``42``. The backend gets that decision along with
 the syntax tree. The `two-file example
-<../../../Tests/Compiler/Driver/Inputs/imported-calls/>`_ exercises the
+<../../../Compiler/Tests/Frontend/Driver/Inputs/imported-calls/>`_ exercises the
 handoff with a real object file.
 
 Source and declarations
@@ -19,8 +19,8 @@ identifiers. Parsing builds a ``SourceUnit`` with header imports,
 declarations, and the end-of-file span. Spans keep the source available
 for diagnostics, including reports about an imported file. Use the
 original token for a label and the lookup key for name comparisons.
-See the `source unit <../../../Compiler/include/ast/source_unit.hpp>`_
-and `diagnostic label conventions <../../../Diagnostics/README.rst>`_.
+See the `source unit <../../../Compiler/Frontend/src/ast/source_unit.co>`_
+and `diagnostic label conventions <../../../Compiler/Diagnostics/README.rst>`_.
 
 Declaration collection builds a ``SymbolTable`` for each file, including
 the scopes of types and states. Overloads share a name and retain their
@@ -34,8 +34,8 @@ file has no binding for it. See the
 `prelude lookup rules <../../language/source/Namespaces.rst#standard-library-prelude>`_.
 Resolving signatures across these scopes before checking bodies
 allows a call to a later declaration and mutually recursive functions.
-See `symbol collection <../../../Compiler/src/semantic/symbol_table.cpp>`_
-and `import resolution <../../../Compiler/src/semantic/imports.cpp>`_.
+See `symbol collection <../../../Compiler/Frontend/src/semantic/symbol_table.co>`_
+and `import resolution <../../../Compiler/Frontend/src/semantic/imports.co>`_.
 
 Bodies, defaults, and instances
 -------------------------------
@@ -54,20 +54,20 @@ instances. A separately declared state can likewise have different
 member selections for each class that attaches it. Use the facts for the
 instance or attachment being examined. For example, ``value::type``
 in a generic function has one syntax node. Each instance records its
-receiver type in its own ``BodyFacts::providers`` table. Lifetime analysis
+receiver type in the facts for its own body context. Lifetime analysis
 and lowering read the selection from the body they are processing.
-See `generic instance checking <../../../Compiler/src/semantic/instances.cpp>`_
+See `generic instance checking <../../../Compiler/Frontend/src/semantic/instances.co>`_
 and the `provider specialization test
-<../../../Tests/Compiler/Semantic/Unit/generic_instances_test.cpp>`_.
+<../../../Compiler/Tests/Frontend/Driver/generic-specialization.test>`_.
 
 The checked program
 -------------------
 
-``CheckedProgram`` owns the file symbol tables and the declarations they
-reference. Its maps use syntax nodes and symbols as keys. Keep these
-objects alive at stable addresses while reading the maps. The program
-also carries the selected target layout, struct layouts, dispatch tables,
-and the entry point when checking an executable.
+``CheckedProgram`` holds the symbol table, resolved signatures, body
+contexts and generic instances. A ``Fact`` identifies an expression by its
+``NodeId`` and context so different instantiations can share the syntax.
+Keep the source units alive through lowering. The program also records
+the target pointer width and the entry point when checking an executable.
 
 ``ExpressionInfo`` describes ordered results and whether evaluation
 can fall through. A ``void`` call can continue with no value, while
@@ -77,8 +77,8 @@ a loop jump, the operation chosen for a ``for``, and any receiver checks
 needed after evaluating arguments or an assignment's right-hand side.
 These distinctions determine which side effects can reach the next
 operation. See the `checked program definitions
-<../../../Compiler/include/semantic/checked_program.hpp>`_ and the
-`body-checking tests <../../../Tests/Compiler/Semantic/Unit/checked_program_test.cpp>`_.
+<../../../Compiler/Frontend/src/semantic/checked_program.co>`_ and the
+`body-checking tests <../../../Compiler/Tests/Frontend/Semantic/body-overload.co>`_.
 
 Library intrinsics
 ------------------
@@ -88,7 +88,7 @@ as ``= intrinsic "text.utf8.decode"``. Registration checks the component
 path under the configured standard library root, the enclosing ``std``
 namespace, and the declaration's kind and signature.
 Copying the spelling into an application does not register a new intrinsic.
-The `program boundary checks <../../../Compiler/src/semantic/program_boundaries.cpp>`_
+The `program boundary checks <../../../Compiler/Frontend/src/semantic/checked_program.co>`_
 also select the entry point for executable checking. For what the selected
 program can emit, see `Lowering a checked program <Backend.rst>`_.
 
@@ -102,17 +102,17 @@ through body checking and native code generation. The checker diagnoses
 invalid constant arguments at the call site for matching library overloads.
 A primitive method or formatter is available only when its backing declaration
 supplies that member. See the
-`numeric declarations <../../../Stdlib/StandardLibrary/src/std/numeric.co>`_
-and `text and boolean declarations <../../../Stdlib/StandardLibrary/src/std/primitive.co>`_.
+`numeric declarations <../../../Compiler/Stdlib/StandardLibrary/src/std/numeric.co>`_
+and `text and boolean declarations <../../../Compiler/Stdlib/StandardLibrary/src/std/primitive.co>`_.
 
 Numeric range expressions use the public ``std::Range<T>`` struct from the
-configured `range module <../../../Stdlib/StandardLibrary/src/std/range.co>`_.
+configured `range module <../../../Compiler/Stdlib/StandardLibrary/src/std/range.co>`_.
 The checker recognizes that declaration by identity for range membership
 and iteration. It verifies the types and order of the fields that native
 range operations read.
 
 ``using std::console;`` loads
-`std/console.co <../../../Stdlib/StandardLibrary/src/std/console.co>`_.
+`std/console.co <../../../Compiler/Stdlib/StandardLibrary/src/std/console.co>`_.
 Calls to the imported functions use ordinary lexical lookup. The checker diagnoses an
 unprintable argument at the call site and specializes the generic body
 with the inferred payload type. The console module binds its two I/O

@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId;
+using semantic.checked_program: CheckedProgram;
+using semantic.types: ResolvedType;
+
+pub typedef<enum> CType(pub string spelling) {
+    pub {
+        Void("void"), Bool("_Bool"), Size("__SIZE_TYPE__"), Bytes("const __UINT8_TYPE__ *"),
+        Int8("__INT8_TYPE__"), Uint8("__UINT8_TYPE__"), Int16("__INT16_TYPE__"), Uint16("__UINT16_TYPE__"),
+        Int32("__INT32_TYPE__"), Uint32("__UINT32_TYPE__"), Int64("__INT64_TYPE__"), Uint64("__UINT64_TYPE__"),
+        Float32("float"), Float64("double");
+    }
+}
+
+pub typedef<struct> CBinding {
+    pub usize symbol, pub NodeId body, pub string name, pub CType[] parameters, pub CType result;
+    pub mt<bool> uses(CType type) {
+        if (result == type) return true;
+        for (def p <- parameters) if (p == type) return true;
+        return false;
+    }
+}
+
+fn<CType?> classify(ResolvedType type) {
+    if (type.symbol != 0) return null;
+    if (type.name == "bool") return CType.Bool;
+    if (type.name == "usize") return CType.Size;
+    if (type.name == "unsigned int<8>[]") return CType.Bytes;
+    if (type.name == "isize" || !type.numeric()) return null;
+    usize width := type.width(0);
+    if (type.floating()) {
+        if (width == 32) return CType.Float32;
+        if (width == 64) return CType.Float64;
+        return null;
+    }
+    bool positive := type.unsignedInteger();
+    if (width == 8) return if (positive) CType.Uint8 else CType.Int8;
+    if (width == 16) return if (positive) CType.Uint16 else CType.Int16;
+    if (width == 32) return if (positive) CType.Uint32 else CType.Int32;
+    if (width == 64) return if (positive) CType.Uint64 else CType.Int64;
+    return null;
+}
+
+fn<bool> identifier(string name) {
+    if (name == "") return false;
+    for (def i <- 0..name::size) {
+        int ch := name.charAt(i).toInt();
+        if (ch == 95 || (ch >= 97 && ch <= 122) || (ch >= 65 && ch <= 90)) continue;
+        if (i == 0 || ch < 48 || ch > 57) return false;
+    }
+    return true;
+}
+
+pub fn checkCBinding(CheckedProgram program, usize id, NodeId body) {
+    def table := program.table;
+    def symbol := table.get(id);
+    def unit := table.unit(id);
+    def node := unit.node(body);
+    if (!table.isScope(symbol.owner)) {
+        table.fail(DiagnosticCode.InvalidCBinding, "Declare a C binding at file scope", unit.token(node.firstToken).span);
+        return;
+    }
+    string name = "";
+    if (node.value != "") {
+        name = node.value.removePrefix("\"").removeSuffix("\"");
+        if (!identifier(name)) {
+            table.fail(DiagnosticCode.InvalidCBinding, "Expected a C function identifier", unit.token(node.pastToken - 2).span);
+            return;
+        }
+    }
+    def info := program.signature(id);
+    bool concrete = info.generics::size == 0;
+    for (def p <- info.parameters) if (p.optional) concrete = false;
+    if (!concrete) {
+        table.fail(DiagnosticCode.InvalidCBinding, "A C binding requires a concrete function with required parameters", symbol.span);
+        return;
+    }
+    CType[] parameters = [];
+    for (def p <- info.parameters) {
+        CType? type := classify(p.boundType());
+        if (type == null || (type == CType.Bytes && !p.immutable)) {
+            table.fail(DiagnosticCode.InvalidCBinding,
+                       "C parameters require a supported scalar or a read-only byte buffer declared 'final unsigned int<8>[]'",
+                       unit.node(p.node).span);
+            return;
+        }
+        parameters.append(type);
+    }
+    CType result = CType.Void;
+    if (info.results::size != 0) {
+        CType? type := classify(info.results[0]);
+        if (info.results::size != 1 || type == null || type == CType.Bytes) {
+            table.fail(DiagnosticCode.InvalidCBinding, "A C binding returns one supported scalar or void", symbol.span);
+            return;
+        }
+        result = type;
+    }
+    if (table.file(symbol.file).local) program.cBindings.append({id, body, name, parameters, result});
+}

@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# A valid element still requires a mutable destination.
+EXPECT: C3002
+fn write(final int[] items) { items[0] = 42; }
+
+# Null and [] provide no evidence, but a default can supply the missing type.
+EXPECT: OK
+fn take<T=int?>(T x) {}
+fn collect<T=int[]>(T xs) {}
+fn use() { take(null); collect([]); }
+
+EXPECT: C3024
+fn take<T=int>(T x) {}
+fn use() { take(null); }
+
+# Only one overload can receive the nullable result.
+EXPECT: OK
+fn<T?> read<T>() = null;
+fn take(int? x) {}
+fn take(bool x) {}
+fn use() { take(read()); }
+
+# A concrete argument supplies a width. An open parameter needs evidence.
+EXPECT: C3024
+fn take(int<8> x) {}
+fn use() { take(1 << 8); }
+
+EXPECT: C3137
+fn take<T>(T x) {}
+fn use() { take(1 << 32); }
+
+EXPECT: C3050
+fn take(int<8> x) {}
+fn use() { take(1 / 0); }
+
+# Constructor labels agree across renamed type parameters. Defaults belong
+# to their declarations even when the expressions have identical text.
+EXPECT: OK
+typedef<interface> A { pub mt<T> make<T: new(int x)>(); }
+typedef<interface> B { pub mt<U> make<U: new(int x)>(); }
+typedef<class> C : A, B { pub override mt<V> make<V>() { while (true) {} } }
+
+EXPECT: C3121
+typedef<interface> A { pub mt<T> make<T: new(int x ?: 1)>(); }
+typedef<interface> B { pub mt<U> make<U: new(int x ?: 1)>(); }
+typedef<class> C : A, B { pub override mt<V> make<V>() { while (true) {} } }
+
+# Resolve names immediately. Check width-dependent types on selection.
+EXPECT: OK
+typedef<class> Gauge {
+    pub operator<int<auto>> +() -> int<auto> { int n = "x"; return n; }
+}
+
+EXPECT: C3003
+typedef<class> Gauge {
+    pub operator<int<auto>> +() -> int<auto> { int n = "x"; return n; }
+}
+fn<int> use(Gauge g) = g + 1;
+
+EXPECT: C3020
+typedef<class> Gauge {
+    pub operator<int<auto>> +() -> int<auto> { if (true) { int n = 1; } return n; }
+}

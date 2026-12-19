@@ -97,8 +97,8 @@ this function returns ``Hello Ada! It is Thursday.`` for ``"Ada"`` and
 A raw fragment keeps its braces and backslashes literally. A comma starts
 a new argument with its own quoting rules. To concatenate string expressions,
 use ``+``, as in ``"Hello " + name``. See the
-`runnable string example <../../../Tests/Compiler/Driver/adjacent-strings.co>`_.
+`runnable string example <../../../Compiler/Tests/Frontend/Driver/adjacent-strings.co>`_.
 
-The `lexer examples <../../../Tests/Compiler/Lexer/Unit/token_test.cpp>`_
+The `lexer examples <../../../Compiler/Tests/Frontend/Lexer/lexer-modes.co>`_
 cover escapes and interpolation delimiters. To inspect a file's tokens
 and source positions, use `lexer mode <../../compiler/Flags.rst#lexer-modes>`_.

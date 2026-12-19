@@ -87,7 +87,7 @@ Here ``READY`` is true and ``VALUE`` is 42. Both zero divisors are skipped.
 Changing ``true`` to ``false`` makes the remainder run and reports ``C3050``.
 An unknown name or a type mismatch in a skipped expression still fails
 the check. See the `runnable constant example
-<../../../Tests/Compiler/Driver/Inputs/constants/main.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/constants/main.co>`_.
 
 For a range constant, give ``Range<T>`` a concrete integer or floating-point
 endpoint type. Both the range syntax and a brace initializer work.
@@ -101,8 +101,8 @@ endpoint type. Both the range syntax and a brace initializer work.
 ``HAS_LAST`` is true. You can read ``start``, ``end``, and ``inclusive`` in
 other constants. The fields of a constant are read-only. Assign the range
 to a mutable local to change a copy. See the `exported ranges
-<../../../Tests/Compiler/Driver/Inputs/constants/Bounds.co>`_ and the
-`program that imports them <../../../Tests/Compiler/Driver/Inputs/constants/ranges.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/constants/Bounds.co>`_ and the
+`program that imports them <../../../Compiler/Tests/Frontend/Driver/Inputs/constants/ranges.co>`_.
 
 A call to an ordinary function requires a runtime binding. Inside a
 function, ``string version := readVersion();`` captures its result in an
@@ -137,7 +137,7 @@ overload of ``next``. The zero-argument overload is private to the file.
 The member block exposes the constructor and ``read``. A caller can
 write ``answer(Counter::new(41))`` to get 42. The field ``value`` is
 private to the class. See the
-`module and interface example <../../../Tests/Compiler/Semantic/Inputs/modules/counters.co>`_.
+`module and interface example <../../../Compiler/Tests/Frontend/Semantic/Inputs/modules/counters.co>`_.
 
 Declarations keep their order and belong to the enclosing file, namespace, or type.
 Each child takes its usual terminator. The block ends at its closing

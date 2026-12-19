@@ -18,17 +18,17 @@ Assigning a fixed-size array copies its elements. In this example,
 
 The program returns 42. The ``:=`` makes ``saved`` immutable. The ``=``
 in the declaration of ``values`` allows its elements to be updated. See
-the `complete example <../../../Tests/Compiler/Driver/Inputs/fixed-array-write.co>`_.
+the `complete example <../../../Compiler/Tests/Frontend/Driver/Inputs/fixed-array-write.co>`_.
 
 When an element is a class reference, copying the array copies the
 reference. The corresponding cells refer to the same instance, so
 ``copy[0] === items[0]`` is true immediately after the copy. Replacing
 ``items[0]`` with another instance leaves ``copy[0]`` pointing to the
 first one. See the `class array copy example
-<../../../Tests/Compiler/Driver/Inputs/class-array-copy.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/class-array-copy.co>`_.
 
 Borrowing fixed-size array elements
-----------------------------------
+-----------------------------------
 
 A scalar cell in a fixed-size local array can supply a reference or
 pointer. Each index is evaluated once and checked against its dimension.
@@ -57,7 +57,7 @@ array. An array passed by value has its own cells in the callee.
 The array local must be non-nullable and eagerly bound. Its cells can
 hold numbers, booleans, characters, class handles, and nullable forms
 of these types. See the `fixed-array borrow example
-<../../../Tests/Compiler/Driver/Inputs/storage_refs/fixed_array_borrows.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/fixed_array_borrows.co>`_.
 
 When a one-dimensional array holds structs, you can borrow a stored
 scalar field of a struct. The field stays at the same address when you
@@ -82,7 +82,7 @@ This returns 42. You can also take ``&rows[i].value`` or pass
 nested inline fields such as ``rows[i].left.value``. An immutable array
 supplies a read-only borrow. If a replacement can clear a nullable
 field, check it again before reading its payload. See the `struct field
-borrow example <../../../Tests/Compiler/Driver/Inputs/storage_refs/fixed_struct_field_borrows.co>`_.
+borrow example <../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/fixed_struct_field_borrows.co>`_.
 
 Borrowing a multidimensional cell
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -118,13 +118,13 @@ argument such as ``bump(grid[row][col]);``, and higher dimensions such
 as ``cube[plane][row][col]``. An immutable local lends a read-only cell.
 If the cell holds a nullable value, check the borrowed value again after
 a write that could clear it. See the `multidimensional borrow example
-<../../../Tests/Compiler/Driver/Inputs/storage_refs/fixed_matrix_borrows.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/fixed_matrix_borrows.co>`_.
 
 Fixed-size array fields
 -----------------------
 
 Copying a struct also copies the elements of its fixed-size array fields.
-In the `array field example <../../../Tests/Compiler/Driver/Inputs/fixed-array-fields.co>`_,
+In the `array field example <../../../Compiler/Tests/Frontend/Driver/Inputs/fixed-array-fields.co>`_,
 ``sample.cells[1] = 7`` updates the original struct. Its earlier copy
 still holds 42 in that cell. Assigning a whole array to the field also
 copies its elements. A rectangular field keeps the same row and column
@@ -157,17 +157,17 @@ and checked against the field's bounds. A borrow lasts at most as long
 as the owning local, and an immutable struct supplies a read-only borrow.
 If the cell holds a nullable scalar, check its presence again after a
 replacement that can clear it. See the `array field borrow example
-<../../../Tests/Compiler/Driver/Inputs/storage_refs/fixed_array_field_borrows.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/fixed_array_field_borrows.co>`_.
 
 A nullable field such as ``int<12>[2][2]? rows`` can hold a two-by-two
 array or ``null``. Clearing ``sample.rows`` leaves an earlier struct
 copy's cells available. Reassigning a two-by-two array makes the field
 present again. A present array of empty rows also survives a copy and
 passes a presence check. See the `nullable array field example
-<../../../Tests/Compiler/Driver/Inputs/nullable-fixed-array-fields.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/nullable-fixed-array-fields.co>`_.
 
 A fixed-size array of structs copies the fields of every element. In the
-`array of structs example <../../../Tests/Compiler/Driver/Inputs/array-of-structs.co>`_,
+`array of structs example <../../../Compiler/Tests/Frontend/Driver/Inputs/array-of-structs.co>`_,
 ``Row[1] saved := rows`` copies the row and its two cells. Replacing
 ``rows[0]`` makes ``rows[0].cells[1]`` read 7 while
 ``saved[0].cells[1]`` still reads 42. You can also update a single cell
@@ -210,7 +210,7 @@ non-nullable and one-dimensional. The borrow lasts at most as long as
 the owning local. An immutable local supplies a read-only borrow. For a
 nullable cell, check the borrowed value again after a write that can
 clear it. See the `nested cell borrow example
-<../../../Tests/Compiler/Driver/Inputs/storage_refs/fixed_row_cell_borrows.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/fixed_row_cell_borrows.co>`_.
 
 Rank and extents
 ----------------
@@ -240,10 +240,10 @@ Copying ``int[][]`` copies every row. After ``def saved := rows;``,
 a write to ``rows[1][1]`` leaves ``saved[1][1]``
 at its original value. Reading a row into a separate array local also
 copies its cells. See the `runnable growable matrix example
-<../../../Tests/Compiler/Driver/Inputs/growable-rectangular-array.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/growable-rectangular-array.co>`_.
 
 Use one index per dimension. In the `rectangular array example
-<../../../Tests/Compiler/Driver/Inputs/rectangular-array.co>`_, the second
+<../../../Compiler/Tests/Frontend/Driver/Inputs/rectangular-array.co>`_, the second
 row is ``[4, 5, 42]``, so ``rows[1][2]`` returns 42. Cloth checks the row
 index before evaluating the column index. If the selected row is empty,
 every column index is out of bounds.
@@ -259,7 +259,7 @@ An ``int[2]?`` local can hold ``null`` or a pair of integers. Assigning
 ``[0, 0]`` makes the pair present. Inside ``if (pair != null)``, you can
 read either cell and update it if ``pair`` is mutable. Copying the local
 preserves its presence and cells. In the `nullable array example
-<../../../Tests/Compiler/Driver/Inputs/nullable-fixed-array.co>`_, clearing
+<../../../Compiler/Tests/Frontend/Driver/Inputs/nullable-fixed-array.co>`_, clearing
 the original leaves the copy present with both zeros.
 
 A present empty array also passes a presence check. Its length is zero,
@@ -269,13 +269,13 @@ A struct can hold a nullable growable array. If ``row.cells`` holds
 ``[42]`` when you copy ``row``, assigning ``row.cells = null`` leaves
 the copy's field present with one element, ``42``. Assigning ``[]``
 to the field makes it present with length zero. See the `growable
-field example <../../../Tests/Compiler/Driver/Inputs/nullable-growable-array-fields.co>`_.
+field example <../../../Compiler/Tests/Frontend/Driver/Inputs/nullable-growable-array-fields.co>`_.
 
 A fixed-size array can hold nullable rows. For example, ``int[3]?[2]``
 holds three rows, each either ``null`` or a pair of integers. Assigning
 ``rows[i] = null`` clears that row. Assigning a pair makes it present
 again. A copy keeps the presence and cells of every row. In the
-`nullable row example <../../../Tests/Compiler/Driver/Inputs/nullable-array-rows.co>`_,
+`nullable row example <../../../Compiler/Tests/Frontend/Driver/Inputs/nullable-array-rows.co>`_,
 the second row in the saved array still holds 42 after the original row
 is cleared.
 
@@ -284,7 +284,7 @@ present row of any length. Appending ``[]`` establishes an inner length
 of zero. Later present rows must have that length, even after ``clear()``.
 ``removeAt`` returns the selected row with its presence and cells intact.
 See the `growable nullable row example
-<../../../Tests/Compiler/Driver/Inputs/growable-nullable-rows.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/growable-nullable-rows.co>`_.
 
 After ``if (rows[1] != null)``, the branch can read ``rows[1][0]``
 directly. A named integer constant can identify the same slot.
@@ -297,7 +297,7 @@ removing a row at a known index greater than 1 also leaves this slot
 in place. Check it again if the operation can replace or shift the row,
 including when the position is unknown. The same rule applies to nullable
 cells. See the `array slot example
-<../../../Tests/Compiler/Driver/array-slot-presence.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/array-slot-presence.co>`_.
 
 For a runtime index, bind ``int[2]? row := rows[i]`` and test
 ``row != null`` before indexing it. To visit each row, write
@@ -313,7 +313,7 @@ In ``int[] values = [1, 2]`` the declared type allows growth.
 ``def values = [1, 2]`` infers a fixed two-element array.
 
 In the `growable integer example
-<../../../Tests/Compiler/Driver/Inputs/growable-array.co>`_, ``values``
+<../../../Compiler/Tests/Frontend/Driver/Inputs/growable-array.co>`_, ``values``
 starts with one element, 7. After ``values.append(42)`` its
 ``::size`` is two and ``values[1]`` returns 42. To start empty,
 write ``int[] values = []``. Calling ``values.reserve(8)`` reserves
@@ -322,21 +322,21 @@ room for at least eight elements and leaves the current length intact.
 The same operations work on booleans, characters, and floats. For
 example, inserting ``'\0'`` between two characters increases the length
 by one, and ``removeAt`` returns that character. See the `growable scalar
-array example <../../../Tests/Compiler/Driver/Inputs/growable-scalar-arrays.co>`_.
+array example <../../../Compiler/Tests/Frontend/Driver/Inputs/growable-scalar-arrays.co>`_.
 
 In ``int?[] values = [null, 0]``, both cells count toward the length.
 Removing the first returns ``null``. Removing the second returns a
 present zero, so ``?:`` keeps the zero. Copying the array preserves
 each cell's presence. Use an explicitly nullable binding such as
 ``for (int? value <- values)`` when iterating. See the `nullable cell
-example <../../../Tests/Compiler/Driver/Inputs/growable-nullable-cells.co>`_.
+example <../../../Compiler/Tests/Frontend/Driver/Inputs/growable-nullable-cells.co>`_.
 
 If a growable array holds structs, their array fields copy recursively.
 For example, after ``Row[] saved := rows``, changing
 ``rows[0].pair[0]`` or clearing ``rows[0].cells`` leaves the corresponding
 fields in ``saved`` intact. A row returned by ``removeAt`` keeps its field
 values after the original array is cleared. See the `struct cell example
-<../../../Tests/Compiler/Driver/Inputs/growable-struct-cells.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/growable-struct-cells.co>`_.
 
 A struct method on a mutable cell, such as ``counters[i].add(2)``,
 updates the stored struct. The same applies to an overloaded operator
@@ -344,7 +344,7 @@ and to a guarded call on a present nullable cell. The receiver index is
 evaluated once. If an index, argument, or method invalidates a borrowed
 buffer, the next access through that receiver reports
 ``Cloth runtime error: access to an invalidated array element``. See the
-`struct receiver example <../../../Tests/Compiler/Driver/growable-struct-receivers.co>`_.
+`struct receiver example <../../../Compiler/Tests/Frontend/Driver/growable-struct-receivers.co>`_.
 
 Assigning one growable array to another copies its elements. Appending
 or changing a cell in either array leaves the other copy intact. A
@@ -379,7 +379,7 @@ element. You can clear an empty array and insert or append again.
 five operations require writable growable storage.
 
 In the `insertion and removal example
-<../../../Tests/Compiler/Driver/Inputs/growable-array-mutations.co>`_,
+<../../../Compiler/Tests/Frontend/Driver/Inputs/growable-array-mutations.co>`_,
 inserting 42 into ``[7, 9]`` at index one gives ``[7, 42, 9]``.
 ``removeAt(1)`` returns 42 and leaves ``[7, 9]``. The program clears the
 array and appends the saved 42 to it.
@@ -388,7 +388,7 @@ For an array of rows, inserting or appending a row must preserve the
 established inner shape. Clearing the outer array preserves that shape.
 An indexed row such as ``rows[0]`` can reserve capacity, but its length
 cannot change independently of the other rows. See the `array mutation tests
-<../../../Tests/Compiler/Semantic/Unit/value_semantics_test.cpp>`_.
+<../../../Compiler/Tests/Frontend/Driver/growable-array-mutations.test>`_.
 
 Borrowing growable array elements
 ---------------------------------
@@ -438,7 +438,7 @@ An element address can be used in the block where it was captured and
 forwarded to direct calls. The validity check follows the borrow into the
 callee and runs again before a write whose right-hand side could change
 the array. See the `runnable examples
-<../../../Tests/Compiler/Driver/Inputs/storage_refs/array_borrows.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/array_borrows.co>`_.
 
 Indexing and updates
 --------------------
@@ -461,7 +461,7 @@ side, then writes the result to the same slot. Numeric elements support
 Integer elements also support bitwise updates. For example,
 ``items[next()] ^= mask`` toggles the selected bits at the index returned
 by the single call to ``next()``. See the
-`runnable indexed update <../../../Tests/Compiler/Driver/integer-bitwise.co>`_.
+`runnable indexed update <../../../Compiler/Tests/Frontend/Driver/integer-bitwise.co>`_.
 
 For a growable array, the selected index survives a change in storage
 during the right-hand side. If ``values[i] += expression`` reserves more
@@ -470,19 +470,19 @@ the saved cell value and writes at index ``i`` in the current array.
 If the replacement is too short, the write reports an out-of-bounds
 error. An indexed read uses the array value captured before evaluating
 its index. See the `growable array updates
-<../../../Tests/Compiler/Driver/Inputs/growable-array-values.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/growable-array-values.co>`_.
 
 For ``rows[r][c] = value``, Cloth evaluates and checks ``r`` first, then
 ``c``, and evaluates ``value`` only after both indices are in bounds. In
 the `nested assignment example
-<../../../Tests/Compiler/Driver/Inputs/rectangular-array-write.co>`_,
+<../../../Compiler/Tests/Frontend/Driver/Inputs/rectangular-array-write.co>`_,
 ``rows[1][2] = 7`` changes one cell. The earlier copy still holds 42 at
 ``saved[1][2]``, and the program returns 7.
 
 The expression ``values[index()] += 2`` calls ``index()`` once. In the
 65-bit example the call prints one line containing ``1``, and the update
 changes the selected element from 40 to 42. See the `indexed update
-example <../../../Tests/Compiler/Driver/Inputs/fixed-array-update.co>`_.
+example <../../../Compiler/Tests/Frontend/Driver/Inputs/fixed-array-update.co>`_.
 
 For comparison with ``==`` and ``!=``, see `Array equality
 <../expressions/Operators.rst#array-equality>`_. For the values a

@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+fn<int> power() = -2 ** 2;
+// CHECK-LABEL: FunctionDeclaration: power
+// CHECK: UnaryExpression: -
+// CHECK-NEXT: BinaryExpression: **
+
+fn<bool> check() = n is low + 1..=high << 1 && ready;
+// CHECK-LABEL: FunctionDeclaration: check
+// CHECK: BinaryExpression: &&
+// CHECK-NEXT: BinaryExpression: is
+// CHECK-NEXT: NameExpression: n
+// CHECK-NEXT: BinaryExpression: ..=
+// CHECK-NEXT: BinaryExpression: +
+// CHECK: BinaryExpression: <<
+// CHECK: NameExpression: ready
+
+fn probe() {
+    left < middle > right, tail;
+    a & b;
+    n -> int & mask;
+}
+// CHECK-LABEL: FunctionDeclaration: probe
+// CHECK: ResultList
+// CHECK-NEXT: BinaryExpression: >
+// CHECK-NEXT: BinaryExpression: <
+// CHECK: NameExpression: tail
+// CHECK: BinaryExpression: &
+// CHECK-NEXT: NameExpression: a
+// CHECK-NEXT: NameExpression: b
+// CHECK: BinaryExpression: &
+// CHECK-NEXT: CastExpression: ->
+// CHECK: NameExpression: mask

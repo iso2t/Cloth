@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Resolves Independent Defaults With An Explicit Class Implementation
+EXPECT: C3121
+typedef<interface> A { pub mt<int> read(int a); }
+typedef<interface> B { pub mt<int> read(int b); }
+typedef<interface> C : A, B {}
+
+EXPECT: C3121
+typedef<interface> A { pub mt<int> read() = default (1); }
+typedef<interface> B : A { pub mt<int> read(); }
+
+EXPECT: C3121
+typedef<interface> A { pub mt<int, bool> pair(); }
+typedef<interface> B : A { pub mt<bool, int> pair(); }
+
+EXPECT: C3120
+typedef<interface> A<T> {}
+typedef<interface> B : A<int> {}
+typedef<class> C : B, A<bool> {}
+
+# Preserves Private Helpers And Checks Shared Constructor Contracts
+EXPECT: OK
+typedef<interface> I {
+    mt<int> secret() = default (2);
+    pub mt<int> visible() = default (self.secret());
+}
+typedef<class> C : I {}
+fn<int> run(I i) = i.visible();
+
+EXPECT: C3089
+typedef<interface> I { mt<int> secret() = default (2); }
+fn<int> leak(I i) = i.secret();
+
+EXPECT: C3121
+typedef<interface> I { pub mt<int> f(); }
+typedef<interface> J : I { mt<int> f() = default (1); }
+
+EXPECT: C3121
+typedef<interface> A { pub mt<T> make<T: new(int x)>(); }
+typedef<interface> B { pub mt<U> make<U: new(int y)>(); }
+typedef<class> C : A, B { pub override mt<V> make<V>() = V::new(1); }
+
+# Preserves The Root Virtual Contract Across Three Class Levels
+EXPECT: C3133
+typedef<class> C { virtual mt f() {} }
+
+# Rejects Mismatched State Contracts And Payloads
+EXPECT: C3020
+typedef<class> C { default state<void> Ready { mt<int> read() = state; } }
+
+EXPECT: C3127
+typedef<class> C { default state<void> A { pub mt<int> f(int x) = x; }
+ state<void> B { pub mt<int> f(int y) = y; } }
+
+EXPECT: C3127
+typedef<class> C { pub state<int> ::f();
+ default state<void> A { mt<bool> f() = true; } }
+
+EXPECT: C3127
+typedef<class> C { default state<void> Ready { mt<int> f(int x ?: 1) = x; } }
+
+EXPECT: C3126
+typedef<class> C { default state<void> A {}
+ default state<void> B {} }
+
+EXPECT: C3126
+typedef<class> Base(int tag) { pub Base() : (0) {} default state<void> Ready; }
+typedef<class> Child : Base { state<void> Ready; }
+
+EXPECT: C3131
+typedef<state<void>> Bad for int {}
+
+EXPECT: C3131
+typedef<class> Host {}
+typedef<state<void>> Ready for Host;
+typedef<class> Other { state Ready; }

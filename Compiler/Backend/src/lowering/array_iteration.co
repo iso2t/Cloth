@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Backend.rst
+
+using Frontend: CallTarget, LocalReference, LoopFlow, NodeId, NodeKind, ResolvedType;
+using lowering.aggregate_storage: readSlot;
+using lowering.array_access: Buffer, arrayBuffer, elements, valueBuffer;
+using lowering.array_shape: extentEnd;
+using lowering.struct_equality: compareStruct;
+using lowering.array_storage: snapshot, word;
+using lowering.control_flow: loopBody;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.object_value: equalObjects;
+using lowering.operator_value: unaryOperator;
+using lowering.string_value: equalText;
+using lowering.nullable_equality: compareNullable, nestedComparison;
+using lowering.range_value: equalRanges;
+using lowered_module: BlockRef;
+using value_types: TypeRef, ValueRef;
+
+pub fn arrayLoop(FunctionLowering f, NodeId id) {
+    def m := f.module;
+    NodeId target := f.unit.child(id, 0);
+    NodeId source := f.unit.child(id, 1);
+    ResolvedType type = f.typeOf(source);
+    LocalReference? binding := f.owner.program.local(f.context, target);
+    LoopFlow? flow := f.owner.program.loopFlow(f.context, id);
+    if (binding == null || flow == null || f.unit.node(id).childCount != 3) {
+        f.fail(id, "Expected an array loop without an explicit step");
+        return;
+    }
+    if (!type.dynamicArray() && type.length() == 0) {
+        expression(f, source);
+        return;
+    }
+    // Capture before the body can replace, grow or modify the source.
+    CallTarget? iteration := f.owner.program.callTarget(f.context, id);
+    Buffer buffer = {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}};
+    if (iteration == null) buffer = arrayBuffer(f, source, true);
+    else {
+        // std::Snapshot<T> owns its slots for the lifetime of the loop.
+        def container := f.owner.program.signature(iteration.body).results[0];
+        def fields := f.owner.program.structFields(f.context, container);
+        if (fields::size != 1 || !fields[0].dynamicArray()) {
+            f.fail(source, "Expected a snapshot with an array of slots");
+            return;
+        }
+        type = fields[0];
+        def result := unaryOperator(f, source, iteration.body);
+        if (!f.active()) return;
+        buffer = valueBuffer(f, source, type, m.extract(result, 0), true);
+    }
+    if (!f.active()) return;
+    def entry := m.current();
+    def body := m.block("for.body");
+    BlockRef next = {0, 0};
+    if (flow.reachesContinuation) next = m.block("for.next");
+    def end := m.block("loop.end");
+    if (type.dynamicArray()) m.branch(buffer.length, body, end);
+    else m.jump(body);
+    m.position(body);
+    def offset := m.merge(m.integer(f.owner.program.sizeBits));
+    m.incoming(offset, word(f, 0), entry);
+    def cell := m.cell(buffer.storage, buffer.data, offset);
+    ResolvedType element = if (type.dynamicArray()) type.element().openArray() else type.element();
+    ValueRef value = if (type.dynamicArray()) readSlot(f, source, element, cell) else m.load(cell);
+    if (!f.active()) return;
+    if (iteration != null) {
+        def fields := f.owner.program.structFields(f.context, element);
+        if (fields::size != 1) {
+            f.fail(source, "Expected a snapshot slot containing one value");
+            return;
+        }
+        element = fields[0];
+        value = m.extract(value, 0);
+    }
+    value = f.convertValue(target, value, element, binding.type);
+    if (!f.active()) return;
+    f.bind(target, binding.type, value);
+    loopBody(f, f.unit.child(id, 2), next, end);
+    if (!f.valid()) return;
+    if (flow.reachesContinuation) {
+        m.position(next);
+        def step := m.binary("+", offset, word(f, 1), false);
+        m.incoming(offset, step, next);
+        m.branch(m.compare("<", step, buffer.length, false), body, end);
+    }
+    m.position(end);
+}
+
+fn<ValueRef> equalCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef x, ValueRef y) {
+    def m := f.module;
+    ValueRef? custom := nestedComparison(f, site, type, x, y);
+    if (custom != null) return custom;
+    if (f.owner.program.isObject(type.payload())) return equalObjects(f, x, y, type.nullable(), type.nullable(), true);
+    if (type.name == "string") return equalText(f, x, y);
+    if (type.nullable()) return compareNullable(f, site, type, x, y);
+    if (f.owner.program.isRange(type)) return equalRanges(f, x, y, type.endpoint());
+    if (f.owner.program.isStruct(type)) return compareStruct(f, site, type, x, y, false);
+    if (type.name == "bool") {
+        def zero := m.constant(m.integer(8), 0);
+        def a := m.compare("!=", x, zero, false);
+        def b := m.compare("!=", y, zero, false);
+        return m.compare("==", a, b, false);
+    }
+    return m.compare("==", x, y, !type.unsignedInteger());
+}
+
+fn<bool> implicitShape(FunctionLowering f, NodeId id) {
+    if (f.unit.node(id).kind != NodeKind.ArrayLiteral) return false;
+    for (def i <- 0..f.unit.node(id).childCount) {
+        def item := f.unit.child(id, i);
+        if (f.unit.node(item).kind != NodeKind.NullLiteral && !implicitShape(f, item)) return false;
+    }
+    return true;
+}
+
+fn<Buffer> comparisonBuffer(FunctionLowering f, NodeId id, bool capture, bool cells, bool rows) {
+    def type := f.typeOf(id);
+    def open := type.payload().openArray();
+    if (!rows || open.name == type.payload().name) return arrayBuffer(f, id, capture, cells);
+    ResolvedType target = open;
+    if (type.nullable()) target.name += "?";
+    ValueRef value = f.convert(id, expression(f, id), target);
+    if (capture && cells) value = snapshot(f, id, target, value);
+    return valueBuffer(f, id, target, value, cells);
+}
+
+// A user operator on the leaf or one of its fields can mutate either
+// operand. In that case both buffers must survive the comparison.
+fn<bool> equalityMayCall(FunctionLowering f, ResolvedType type) {
+    ResolvedType leaf = type.payload();
+    while (leaf.array()) leaf = leaf.element().payload();
+    return f.owner.program.equalityEffects(leaf) ?: false;
+}
+
+fn<ValueRef> equalBuffers(FunctionLowering f, NodeId a, NodeId b) {
+    def m := f.module;
+    def left := f.typeOf(a).payload();
+    def right := f.typeOf(b).payload();
+    bool optional := f.typeOf(a).nullable() || f.typeOf(b).nullable();
+    if (left.openArray().name != right.openArray().name) {
+        f.fail(a, "Expected arrays with comparable elements");
+        return {0, 0};
+    }
+    bool dynamic := left.dynamicArray() || right.dynamicArray();
+    bool rows := dynamic && left.element().hasArrayShape();
+    bool mismatch := !dynamic && f.owner.valueType(f.context, a, left).handle != f.owner.valueType(f.context, b, right).handle;
+    bool cells := !mismatch && left.length() != 0 && right.length() != 0;
+    bool capture := equalityMayCall(f, left);
+    def x := comparisonBuffer(f, a, capture || f.projection(b) != 0 || f.unit.node(b).kind != NodeKind.NameExpression, cells, rows);
+    if (!f.active()) return {0, 0};
+    def y := comparisonBuffer(f, b, capture, cells, rows);
+    if (!f.active()) return {0, 0};
+    if (mismatch) return m.unary("~", m.binary("|", x.present, y.present, false));
+    return compareBuffers(f, a, left.element(), x, y, dynamic, cells, optional, rows && implicitShape(f, a), rows && implicitShape(f, b));
+}
+
+// Stored dimensions must agree on both knownness and count. An empty
+// literal can instead infer its unknown dimensions from its peer.
+fn<ValueRef> sameDimensions(FunctionLowering f, ResolvedType row, Buffer x, Buffer y, bool inferLeft, bool inferRight) {
+    def m := f.module;
+    ValueRef same = m.compare("==", x.length, y.length, false);
+    if (!row.hasArrayShape()) return same;
+    for (def i <- 2..(extentEnd(row) + 1)) {
+        def a := m.extract(x.descriptor, i);
+        def b := m.extract(y.descriptor, i);
+        def first := m.extract(a, 1);
+        def second := m.extract(b, 1);
+        ValueRef compatible = m.compare("==", first, second, false);
+        if (inferLeft) compatible = m.binary("|", compatible, m.unary("~", first), false);
+        if (inferRight) compatible = m.binary("|", compatible, m.unary("~", second), false);
+        def right := m.extract(b, 0);
+        def length := m.compare("==", m.extract(a, 0), right, false);
+        def match := m.select(m.binary("&", first, second, false), length, compatible);
+        same = m.binary("&", same, match, false);
+    }
+    return same;
+}
+
+// A nullable row interrupts a contiguous run of fixed dimensions.
+// Its tag controls entry into the nested comparison, even at width zero.
+fn<Buffer> rowBuffer(FunctionLowering f, NodeId site, ResolvedType cell, ValueRef slot, bool dynamic) {
+    def m := f.module;
+    def row := cell.payload();
+    def storage := f.owner.valueType(f.context, site, row);
+    def byte := m.integer(8);
+    if (!dynamic) {
+        def payload := m.field(f.owner.valueType(f.context, site, cell), slot, 1);
+        def present := m.compare("!=", m.loadBuffer(byte, slot), m.constant(byte, 0), false);
+        return {payload, word(f, row.length() ?: 0), storage, present, {0, 0}};
+    }
+    def value := m.load(slot);
+    def payload := if (cell.nullable()) m.extract(value, 1) else value;
+    def present := if (cell.nullable()) m.compare("!=", m.extract(value, 0), m.constant(byte, 0), false)
+                   else m.constant(m.integer(1), 1);
+    Buffer result = elements(f, payload, f.owner.valueType(f.context, site, row.element()));
+    result.present = present;
+    return result;
+}
+
+pub fn<ValueRef> compareBuffers(FunctionLowering f, NodeId site, ResolvedType element, Buffer x, Buffer y,
+                                bool dynamic, bool cells, bool optional ?: false, bool inferLeft ?: false, bool inferRight ?: false) {
+    def m := f.module;
+    ValueRef skipped = m.compare("==", x.present, y.present, false);
+    ValueRef enter = {0, 0};
+    if (optional) enter = m.binary("&", x.present, y.present, false);
+    ValueRef length = x.length;
+    ResolvedType cell = element;
+    TypeRef storage = x.storage;
+    if (dynamic) {
+        cell = element.openArray();
+        storage = m.array(f.owner.valueType(f.context, site, cell), 0);
+        def sameLength := sameDimensions(f, cell, x, y, inferLeft, inferRight);
+        skipped = if (optional) m.select(enter, sameLength, skipped) else sameLength;
+        if (!cells) return skipped;
+        def nonempty := m.compare("!=", x.length, word(f, 0), false);
+        def available := m.binary("&", sameLength, nonempty, false);
+        enter = if (optional) m.binary("&", enter, available, false) else available;
+    } else if (cell.array()) {
+        // Fixed dimensions are contiguous and share one scalar stride.
+        if (!cells) return skipped;
+        usize count = m.knownIndex(length, usize::max);
+        while (cell.array()) {
+            count *= cell.length() ?: 0;
+            cell = cell.element();
+        }
+        if (count == 0) return skipped;
+        length = word(f, count);
+        storage = m.array(f.owner.valueType(f.context, site, cell), count);
+    }
+    if (!cells) return skipped;
+    def entry := m.current();
+    def body := m.block("array.equal.element");
+    def end := m.block("array.equal.end");
+    if (enter.handle != 0) m.branch(enter, body, end);
+    else m.jump(body);
+    m.position(body);
+    def index := m.merge(m.integer(f.owner.program.sizeBits));
+    // A fixed operand holds inline values. Growable buffers use stored
+    // slots, whose stride can differ even when comparing the same type.
+    def slots := if (dynamic) m.array(f.owner.slotType(f.context, site, cell), 0) else storage;
+    def first := m.cell(if (x.descriptor.handle != 0) slots else storage, x.data, index);
+    def second := m.cell(if (y.descriptor.handle != 0) slots else storage, y.data, index);
+    ValueRef same = {0, 0};
+    if (dynamic && cell.hasArrayShape()) {
+        def right := rowBuffer(f, site, cell, second, true);
+        def left := rowBuffer(f, site, cell, first, true);
+        same = compareBuffers(f, site, cell.payload().element(), left, right, true, true, cell.nullable(), inferLeft, inferRight);
+    } else if (cell.hasArrayShape()) {
+        def left := rowBuffer(f, site, cell, first, false);
+        def right := rowBuffer(f, site, cell, second, false);
+        def row := cell.payload();
+        same = compareBuffers(f, site, row.element(), left, right, false, row.length() != 0, true);
+    } else {
+        def a := if (x.descriptor.handle != 0) readSlot(f, site, cell, first) else m.load(first);
+        def b := if (y.descriptor.handle != 0) readSlot(f, site, cell, second) else m.load(second);
+        same = equalCells(f, site, cell, a, b);
+    }
+    if (!f.active()) return {0, 0};
+    def step := m.binary("+", index, word(f, 1), false);
+    def more := m.compare("!=", step, length, false);
+    def back := m.current();
+    m.incoming(index, word(f, 0), entry);
+    m.incoming(index, step, back);
+    m.branch(m.binary("&", same, more, false), body, end);
+    m.position(end);
+    return if (enter.handle != 0) m.phi(skipped, entry, same, back) else same;
+}
+
+pub fn<ValueRef> arrayComparison(FunctionLowering f, NodeId a, NodeId b, bool negate) {
+    def test := equalBuffers(f, a, b);
+    if (!f.active()) return {0, 0};
+    def m := f.module;
+    return m.integerCast(if (negate) m.unary("~", test) else test, m.integer(8), false);
+}

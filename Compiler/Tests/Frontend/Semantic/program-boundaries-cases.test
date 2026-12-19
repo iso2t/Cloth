@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Entry Belongs To The Executable And Bodies Are Always Checked
+EXPECT: C3032
+fn<int> broken() = true;
+
+# Ownership Object Is The Built In Reference Root
+EXPECT: C3088
+typedef<class> Object;
+
+EXPECT: C3090
+fn<Object> make() = Object::new;
+
+EXPECT: C3088
+typedef<class> Child : Object(1);
+
+EXPECT: C3032
+fn<Object> box(int n) = n;
+
+EXPECT: C3032
+typedef<struct> Item {}
+fn<Object> box(Item v) = v;

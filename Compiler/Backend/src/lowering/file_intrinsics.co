@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Frontend: NodeId, SymbolKind;
+using lowering.function: FunctionLowering;
+using lowering.nullable_value: packNullable;
+using lowering.results: packResults;
+using value_types: Scalar, ValueRef;
+
+pub fn fileIntrinsic(FunctionLowering f, NodeId site, string key) {
+    def m := f.module;
+    def program := f.owner.program;
+    def results := program.signature(f.context).results;
+    def word := m.integer();
+    def tag := m.scalar(Scalar.EnumTag);
+    def byte := m.integer(8);
+    def handle := m.parameter(0);
+    string op := key.removePrefix("\"io.file.").removeSuffix("\"");
+    usize count = 7;
+    ValueRef data = {0, 0};
+    ValueRef status = {0, 0};
+    if (op == "read") {
+        data = m.spill(m.descriptor(), m.initial(m.descriptor()));
+        status = m.runtime("file_read", word, [handle, m.parameter(1), data]);
+    } else if (op == "open" || op == "open_write") {
+        status = m.runtime("file_" + op + "_v2", word, [handle, m.spill(m.textType(), m.parameter(1))]);
+    } else if (op == "write") {
+        count = 9;
+        status = m.runtime("file_write", word, [handle, m.spill(m.descriptor(), m.parameter(1))]);
+    } else if (op == "seek") {
+        count = 8;
+        status = m.runtime("file_seek", word, [handle, m.parameter(1)]);
+    } else if (op == "close" || op == "close_checked") {
+        if (op == "close_checked") count = 9;
+        status = m.runtime("file_" + op, word, [handle]);
+    } else {
+        f.fail(site, #"Unsupported file intrinsic {key}");
+        return;
+    }
+    // The runtime status is stable even if the library reorders FileError.
+    string[] names := ["InvalidPath", "NotFound", "PermissionDenied", "OpenFailed", "AlreadyOpen",
+                       "NotOpen", "ReadFailed", "SeekFailed", "WriteFailed"];
+    def owner := results[results::size - 1].symbol;
+    ValueRef[] tags = [m.constant(tag, 0)];
+    for (def i <- 0..count) {
+        usize member := program.table.member(owner, names[i], SymbolKind.EnumCase);
+        if (member == 0) {
+            f.fail(site, #"Missing FileError case '{names[i]}'");
+            return;
+        }
+        tags.append(m.constant(tag, program.table.get(member).ordinal -> int<64>));
+    }
+    def array := m.array(tag, tags::size);
+    def address := m.cell(array, m.spill(array, m.initialArray(tag, tags)), status);
+    def failed := m.boolean(status);
+    def error := packNullable(f, m.structure([byte, tag]), m.loadBuffer(tag, address), failed);
+    if (op != "read") {
+        m.ret(error);
+        return;
+    }
+    def success := m.integerCast(m.compare("==", status, m.constant(word, 0), false), byte, false);
+    def bytes := packNullable(f, m.structure([byte, m.descriptor()]), m.load(data), success);
+    m.ret(packResults(f, site, results, [bytes, error]));
+}

@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<struct> Text {
+    pub string text;
+    pub int calls;
+    pub operator<string> +() -> string { calls++; return text; }
+    pub operator<Text> +() -> string { calls++; return text; }
+}
+
+typedef<struct> Maybe {
+    pub int? value;
+    pub int calls;
+    pub operator<int> ?:() -> int? { calls++; return value; }
+    pub operator<Other> ?:() -> int? { calls++; return value; }
+}
+
+typedef<struct> Other {
+    pub int calls;
+    pub operator<Maybe> ?:() -> int { calls++; return 42; }
+    pub operator<int?> ?:() -> int { calls++; return 42; }
+}
+
+// Both a cast literal and a literal beside a cast need the selected width.
+typedef<enum> Offset {
+    pub Two;
+    pub operator<int<auto>> +() = 1 + (1 -> int<auto>);
+    pub operator<float<auto>> +() = 2.0 -> float<auto>;
+}
+
+// The cast captures the peer width. The inferred sum can be wider.
+typedef<enum> Scale {
+    pub One, pub Two;
+    pub operator<float<auto>> +() = 1.0 + (1.0 -> float<auto>);
+    pub operator<float<auto>> -() = (1.0 -> float<auto>) + 16777216.0;
+}
+
+fn<int> count(int& calls) { calls++; return 42; }
+fn<int> choose(int? n) {
+    Other peer = {0};
+    int result = n ?: peer;
+    return result + peer.calls;
+}
+
+pub fn<int> main() {
+    Text a = {"a", 0};
+    Text b = {"b", 0};
+    if (a + b != "ab" || a.calls != 1 || b.calls != 1) return 1;
+    if ("a" + b != "ab" || b.calls != 2) return 2;
+    string joined = a + (if (a.calls == 2) { a.text = "changed"; "b"; } else "wrong");
+    if (joined != "ab" || a.text != "changed" || a.calls != 2) return 3;
+
+    int calls = 0;
+    Maybe value = {0, 0};
+    Other peer = {0};
+    if ((value ?: count(calls)) != 0 || calls != 0 || value.calls != 1) return 4;
+    if ((value ?: peer) != 0 || peer.calls != 0 || value.calls != 2) return 5;
+    value.value = null;
+    if ((value ?: count(calls)) != 42 || calls != 1 || value.calls != 3) return 6;
+    if ((value ?: peer) != 42 || peer.calls != 1 || value.calls != 4) return 7;
+    if (choose(7) != 7) return 8;
+    if (choose(null) != 43) return 9;
+    int<9> narrow = 40;
+    float<16> half = 40.0;
+    float<64> wide = 40.0;
+    if (narrow + Offset.Two != 42 || Offset.Two + half != 42.0 || wide + Offset.Two != 42.0) return 10;
+    if (Scale.One + half != 42.0 || wide + Scale.Two != 42.0) return 11;
+
+    half = 8192.0;
+    def sum = Scale.One + half;
+    if (!(sum is float<32>) || sum != 8194.0) return 12;
+
+    // Adding one to 2^24 rounds away at 32 bits and survives at 64 bits.
+    half = 0.0;
+    wide = 0.0;
+    def single = Scale.Two - half;
+    def precise = Scale.Two - wide;
+    if (!(single is float<32>) || single != 16777216.0) return 13;
+    if (!(precise is float<64>) || precise != 16777217.0) return 14;
+    return 42;
+}

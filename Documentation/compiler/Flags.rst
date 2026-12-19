@@ -35,7 +35,7 @@ standard library root.
 By default, Cloth finds the library in ``lib/cloth/stdlib`` relative to
 the compiler executable. Use ``--stdlib PATH`` to select the directory
 containing ``std/console.co`` and ``std/collections.co``, such as
-``Stdlib/StandardLibrary/src`` in the checkout. The selected library also supplies the
+``Compiler/Stdlib/StandardLibrary/src`` in the checkout. The selected library also supplies the
 declaration for `collection iteration
 <../language/statements/ControlFlow.rst#collection-iteration>`_.
 

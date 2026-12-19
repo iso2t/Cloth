@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Generics.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.calls: specializeMember;
+using semantic.checked_program: CheckedProgram, DeclarationInfo, sameSignature;
+using semantic.symbol_table: SymbolKind, SymbolTable;
+using semantic.types: ResolvedType, baseName, genericParameter, numericWidthBound, resolveType, sameType, typeNamed;
+using token.token: TokenSpan;
+
+// Check the complete written type, including arguments of nested types.
+// A default can refer to parameters in an outer scope and earlier peers.
+fn checkDefault(SymbolTable table, usize owner, NodeId parameter, NodeId id, usize position) {
+    def unit := table.unit(owner);
+    def n := unit.node(id);
+    string name := baseName(n.value);
+    usize scope, NodeId? referenced = genericParameter(table, owner, name);
+    if (scope == owner && referenced != null && unit.node(referenced).firstToken >= unit.node(parameter).firstToken) {
+        table.fail(DiagnosticCode.InvalidGenericArgument, "A default can only use earlier type parameters",
+                   n.span, "", unit.nameSpan(parameter));
+        return;
+    }
+    if (table.get(owner).kind == SymbolKind.Type && typeNamed(table, owner, name).symbol == owner && n.childCount <= position)
+        table.fail(DiagnosticCode.InvalidGenericArgument, "Cyclic type argument default", n.span, "", unit.nameSpan(parameter));
+    for (def i <- 0..n.childCount) {
+        def child := unit.child(id, i);
+        if (unit.node(child).kind == NodeKind.TypeArgument) checkDefault(table, owner, parameter, child, position);
+    }
+}
+
+fn<bool> mentions(SymbolTable table, usize owner, NodeId id, string name) {
+    def unit := table.unit(owner);
+    def n := unit.node(id);
+    if (baseName(n.value) == name) return true;
+    for (def i <- 0..n.childCount) {
+        def child := unit.child(id, i);
+        if (unit.node(child).kind == NodeKind.TypeArgument && mentions(table, owner, child, name)) return true;
+    }
+    return false;
+}
+
+// Different paths through bounds may reach the same interface. Its
+// arguments must agree after the intermediate parents are specialized.
+fn checkViews(CheckedProgram program, usize owner, NodeId parameter, ResolvedType[] bounds, TokenSpan[] sites) {
+    def table := program.table;
+    def unit := table.unit(owner);
+    ResolvedType[] views = bounds;
+    TokenSpan[] origins = sites;
+    usize next = 0;
+    while (next < views::size && !table.failed) {
+        def view := views[next];
+        bool seen = false;
+        for (def i <- 0..next) {
+            if (views[i].symbol != view.symbol) continue;
+            seen = true;
+            if (views[i].name != view.name && table.syntax(view.symbol).kind == NodeKind.InterfaceDeclaration) {
+                bool earlier := origins[i].start.offset < origins[next].start.offset;
+                usize first := if (earlier) i else next;
+                usize last := if (earlier) next else i;
+                table.fail(DiagnosticCode.ConflictingInterfaceApplication,
+                           #"Conflicting interface applications for '{unit.node(parameter).value}'",
+                           origins[last], "requires " + views[last].spelling(), origins[first], "requires " + views[first].spelling());
+            }
+            break;
+        }
+        if (!seen) for (def parent <- program.parentsOf(view)) {
+            views.append(parent);
+            origins.append(origins[next]);
+        }
+        next++;
+    }
+}
+
+// A derived struct equality is only available if each field also has
+// built-in equality or a single accessible equality overload.
+pub fn<bool> equalityBound(CheckedProgram program, usize scope, ResolvedType type) {
+    def table := program.table;
+    ResolvedType[] pending = [type];
+    ResolvedType[] seen = [];
+    usize next = 0;
+    while (next < pending::size) {
+        ResolvedType leaf = pending[next].payload();
+        next++;
+        while (leaf.array()) leaf = leaf.element().payload();
+        if (leaf.name == "function") return false;
+        if (leaf.symbol == 0 || program.isRange(leaf)) continue;
+        // Multiple fields can lead to the same concrete comparison.
+        bool known = false;
+        for (def prior <- seen) if (sameType(prior, leaf)) { known = true; break; }
+        if (known) continue;
+        seen.append(leaf);
+        usize matches = 0;
+        for (def op <- table.find(leaf.symbol, "==")) {
+            if (table.get(op).kind != SymbolKind.Operator) continue;
+            def info := program.signature(op);
+            if (info.parameters::size != 1 || info.value.name != "") continue;
+            def peer := specializeMember(program, scope, info.parameters[0].type, leaf, leaf.symbol);
+            if (!sameType(peer, leaf)) continue;
+            if (!table.get(op).visible) return false;
+            matches++;
+        }
+        if (matches > 1) return false;
+        if (matches == 0 && program.isStruct(leaf)) {
+            // Stay within the instantiation budget while checking open
+            // declarations whose storage has yet to be validated.
+            if (seen::size > 4096 || leaf.argumentDepth() > 256) return false;
+            for (def field <- program.structFields(scope, leaf)) pending.append(field);
+        }
+    }
+    return true;
+}
+
+// Defaults and supplied arguments obey the same bound. An array
+// bound fixes its full shape. A nominal bound fixes the arguments
+// on the inherited view, even when the class itself is not generic.
+pub fn<bool> matchesTypeBound(CheckedProgram program, ResolvedType actual, ResolvedType required) {
+    if (required.nullable() != actual.nullable()) return false;
+    def type := actual.payload();
+    def bound := required.payload();
+    if (bound.name == "float<_>") return type.floating();
+    if (bound.name == "int<_>") return type.integer() && !type.unsignedInteger();
+    if (bound.name == "unsigned int<_>") return type.integer() && type.unsignedInteger();
+    if (bound.array()) {
+        if (sameType(type, bound)) return true;
+        if (program.table.numberInterface == 0 || bound.symbol != program.table.numberInterface) return false;
+        ResolvedType leaf = type;
+        while (leaf.array()) leaf = leaf.element().payload();
+        if (type.name.removePrefix(leaf.name) != bound.name.removePrefix("Number")) return false;
+        return matchesTypeBound(program, leaf, {"Number", bound.symbol});
+    }
+    if (program.isNumber(bound) && type.numeric()) return true;
+    if (!program.isObject(type)) return false;
+    if (bound.name == "Object") return true;
+    return bound.symbol != 0 && sameType(program.nominalView(type, bound.symbol), bound);
+}
+
+fn checkParameter(CheckedProgram program, usize owner, NodeId parameter, usize position) {
+    def table := program.table;
+    def unit := table.unit(owner);
+    def item := unit.node(parameter);
+    usize enclosing := table.get(owner).owner;
+    if (enclosing != 0 && table.get(enclosing).kind == SymbolKind.Type) {
+        usize scope, NodeId? outer = genericParameter(table, enclosing, item.value);
+        if (outer != null) table.fail(DiagnosticCode.InvalidGenericParameter,
+            "Type parameter already declared by the enclosing type", unit.nameSpan(parameter), "", table.unit(scope).nameSpan(outer));
+    }
+    def constructors := table.constructorsFor(owner, parameter);
+    for (def i <- 0..constructors::size) {
+        for (def j <- 0..i) if (sameSignature(program.signature(constructors[i]), program.signature(constructors[j])))
+            table.fail(DiagnosticCode.InvalidGenericBound, "Duplicate constructor bound",
+                       table.syntax(constructors[i]).span, "", table.get(constructors[j]).span);
+    }
+    ResolvedType[] nominal = [];
+    TokenSpan[] sites = [];
+    NodeId? equality = null;
+    NodeId? fallback = null;
+    for (def i <- 0..item.childCount) {
+        if (table.failed) return;
+        def part := unit.child(parameter, i);
+        def node := unit.node(part);
+        if (node.kind == NodeKind.DefaultType) {
+            checkDefault(table, owner, parameter, part, position);
+            fallback = part;
+            continue;
+        }
+        if (node.kind != NodeKind.TypeBound || numericWidthBound(node.value)) continue;
+        if (node.value == "operator ==") {
+            if (equality != null)
+                table.fail(DiagnosticCode.InvalidGenericBound, "Duplicate equality bound", node.span, "", unit.token(unit.node(equality).pastToken - 1).span);
+            equality = part;
+            continue;
+        }
+        def type := resolveType(table, owner, part).payload();
+        if (table.failed) return;
+        if (type.array()) {
+            if (mentions(table, owner, part, item.value))
+                table.fail(DiagnosticCode.InvalidGenericBound, "Cyclic array bound", node.span, "", unit.nameSpan(parameter));
+        } else if (!program.isObject(type)) {
+            table.fail(DiagnosticCode.InvalidGenericBound, "Expected a class, interface, or array bound", node.span, "", unit.nameSpan(parameter));
+        } else if (type.symbol != 0) {
+            for (def j <- 0..nominal::size)
+                if (sameType(nominal[j], type)) table.fail(DiagnosticCode.InvalidGenericBound, #"Duplicate bound '{type.name}'",
+                                                         node.span, "", sites[j]);
+            nominal.append(type);
+            sites.append(node.span);
+        }
+        program.templateType(owner, part, type);
+    }
+    if (table.failed) return;
+    if (nominal::size > 1) checkViews(program, owner, parameter, nominal, sites);
+    if (fallback == null || table.failed) return;
+    def actual := resolveType(table, owner, fallback);
+    def source, _ = genericParameter(table, owner, baseName(actual.name));
+    if (source != 0) return;
+    for (def i <- 0..item.childCount) {
+        def bound := unit.childNode(parameter, i);
+        if (bound.kind != NodeKind.TypeBound) continue;
+        def name := bound.value;
+        if (name == "operator ==") {
+            if (equalityBound(program, owner, actual)) continue;
+        } else {
+            def required := if (numericWidthBound(name)) typeNamed(table, owner, name) else resolveType(table, owner, unit.child(parameter, i));
+            def scope, _ = genericParameter(table, owner, baseName(required.name));
+            if (scope != 0 || matchesTypeBound(program, actual, required)) continue;
+        }
+        table.fail(DiagnosticCode.UnsatisfiedGenericBound, #"{actual.name} does not satisfy the bounds of '{item.value}'",
+                   unit.node(fallback).span, "type argument here", bound.span,
+                   if (name == "operator ==") "requires built-in equality or an unambiguous public ==" else "unsatisfied bound");
+    }
+}
+
+pub fn checkParameters(CheckedProgram program, usize owner) {
+    def table := program.table;
+    def unit := table.unit(owner);
+    def symbol := table.get(owner);
+    usize position = 0;
+    for (def i <- 0..unit.node(symbol.declaration).childCount) {
+        if (table.failed) return;
+        def child := unit.child(symbol.declaration, i);
+        if (unit.node(child).kind != NodeKind.TypeParameter) continue;
+        checkParameter(program, owner, child, position);
+        position++;
+    }
+    if (symbol.kind != SymbolKind.Type) return;
+    usize index = table.head(owner);
+    while (index != 0 && !table.failed) {
+        usize field := table.entry(index).target;
+        index = table.entry(index).next;
+        if (table.get(field).kind == SymbolKind.Field)
+            program.templateType(owner, table.get(field).declaration, program.signature(field).value);
+    }
+}
+
+// Compare overloads in the applied type. Distinct declarations such
+// as read(T) and read(int) collide only when T is actually int.
+fn<DeclarationInfo> appliedSignature(CheckedProgram program, usize scope, ResolvedType type, usize member) {
+    DeclarationInfo info = program.signature(member);
+    for (def i <- 0..info.parameters::size)
+        info.parameters[i].type = specializeMember(program, scope, info.parameters[i].type, type, type.symbol);
+    return info;
+}
+
+pub fn checkMemberOverloads(CheckedProgram program, usize scope, ResolvedType type, TokenSpan where) {
+    def table := program.table;
+    if (type.symbol == 0 || !type.name.contains("<") || !program.generic(type.symbol)) return;
+    usize entry = table.head(type.symbol);
+    while (entry != 0 && !table.failed) {
+        usize current := table.entry(entry).target;
+        entry = table.entry(entry).next;
+        def symbol := table.get(current);
+        if (symbol.kind != SymbolKind.Method && symbol.kind != SymbolKind.Constructor) continue;
+        for (def prior <- table.find(type.symbol, symbol.name)) {
+            if (prior == current) break;
+            if (table.get(prior).kind != symbol.kind) continue;
+            if (!sameSignature(appliedSignature(program, scope, type, current), appliedSignature(program, scope, type, prior))) continue;
+            DiagnosticCode code := if (symbol.kind == SymbolKind.Constructor) DiagnosticCode.InvalidClassMember else DiagnosticCode.DuplicateMethod;
+            string message := #"Duplicate signature for '{symbol.name}'";
+            table.fail(code, message, where, "instantiated here", symbol.span, message,
+                       third = table.get(prior).span, thirdLabel = "previous declaration");
+            return;
+        }
+    }
+}

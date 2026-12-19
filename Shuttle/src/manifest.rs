@@ -335,7 +335,7 @@ impl Source<'_> {
     }
 }
 
-// Compiler/src/token/token.cpp defines the reserved keywords. The lexer also
+// Compiler/Frontend/src/token/token.co defines the reserved keywords. The lexer also
 // treats a lone underscore as a discard token.
 const RESERVED: &[&str] = &[
     "_",

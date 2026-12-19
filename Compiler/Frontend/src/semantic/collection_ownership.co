@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind, SourceUnit;
+using semantic.checked_program: CheckedProgram;
+using semantic.symbol_table: SymbolKind, SymbolTable;
+using token.token: TokenSpan;
+
+pub typedef<enum> ListOperation {
+    pub { Ordinary, Append, Get, Remove, Size, Clear, Foreach; }
+}
+
+// The cleanup intrinsic identifies the library class. Match the original
+// signature so a different overload of append remains an ordinary call.
+pub fn<bool> owningList(SymbolTable table, usize symbol) = symbol != 0 && symbol == table.owningList;
+
+pub fn<ListOperation> listOperation(CheckedProgram program, usize target) {
+    if (target == 0) return ListOperation.Ordinary;
+    def method := program.table.get(target);
+    if ((method.kind != SymbolKind.Method && method.kind != SymbolKind.Operator)
+        || !owningList(program.table, method.owner)) return ListOperation.Ordinary;
+    def info := program.signature(target);
+    def generics := program.signature(method.owner).generics;
+    if (generics::size != 1 || info.generics::size != 0) return ListOperation.Ordinary;
+    for (def p <- info.parameters) if (p.optional) return ListOperation.Ordinary;
+    string item := generics[0];
+    usize count := info.parameters::size;
+    usize results := info.results::size;
+    string name := method.name;
+    if (count == 1 && results == 1 && info.parameters[0].type.name == "usize" && info.results[0].name == item) {
+        if (name == "get" || name == "[]") return ListOperation.Get;
+        if (name == "removeAt") return ListOperation.Remove;
+    }
+    if (name == "append" && count == 1 && results == 0 && info.parameters[0].type.name == item) return ListOperation.Append;
+    if (name == "size" && count == 0 && results == 1 && info.results[0].name == "usize") return ListOperation.Size;
+    if (name == "clear" && count == 0 && results == 0) return ListOperation.Clear;
+    if (name == "foreach" && count == 0 && results == 1 && info.results[0].name == "Snapshot<" + item + ">")
+        return ListOperation.Foreach;
+    return ListOperation.Ordinary;
+}
+
+pub typedef<struct> Ownership { pub usize item, pub usize list, pub NodeId? acquired; }
+pub typedef<struct> ListOrder { pub usize list, pub usize[] items; }
+
+// Distinct parameters may refer to the same allocation. A fresh allocation
+// on each side proves that mutating one list cannot change the other.
+fn<bool> distinct(final usize[] allocations, usize a, usize b) =
+    a != b && allocations[a] != 0 && allocations[b] != 0;
+
+fn<TokenSpan> callSpan(SourceUnit unit, NodeId id) {
+    def n := unit.node(id);
+    TokenSpan where = n.span;
+    if (n.kind == NodeKind.MemberCallExpression || n.kind == NodeKind.SafeMemberCallExpression)
+        where.start = unit.node(unit.ungroup(unit.child(id, 0))).span.start;
+    return where;
+}
+
+pub fn ownershipError(SymbolTable table, SourceUnit unit, string message, TokenSpan where, Ownership? owner) {
+    TokenSpan? origin = null;
+    if (owner != null) {
+        NodeId? site := owner.acquired;
+        if (site != null) origin = callSpan(unit, site);
+    }
+    table.fail(DiagnosticCode.InvalidCollectionOwnership, message, where, "invalid ownership operation",
+               origin, "ownership acquired here");
+}
+
+// Ownership can be definite even when the list's order is unknown.
+// Both are keyed by object identity, so copies and rebindings of a local
+// need no special handling.
+pub typedef<struct> ListFacts {
+    pub Ownership[] owners, pub ListOrder[] orders;
+
+    pub mt<Ownership?> owner(usize item) {
+        for (def entry <- owners) if (entry.item == item) return entry;
+        return null;
+    }
+
+    pub mt<usize[]?> order(usize list) {
+        for (def entry <- orders) if (entry.list == list) return entry.items;
+        return null;
+    }
+
+    pub mt reset(usize list) {
+        if (list == 0) return;
+        for (def i <- 0..orders::size) {
+            if (orders[i].list == list) { orders[i].items = []; return; }
+        }
+        orders.append({list, []});
+    }
+
+    // A join keeps the acquisition label only when both paths agree.
+    pub mt mergeOwner(usize item, Ownership? left, Ownership? right) {
+        if (left == null || right == null) return;
+        NodeId? a := left.acquired;
+        NodeId? b := right.acquired;
+        NodeId? site = null;
+        if (a != null && b != null && a.index == b.index) site = a;
+        owners.append({item, if (left.list == right.list) left.list else 0, site});
+    }
+
+    pub mt<ListFacts> common(ListFacts other) {
+        ListFacts result = {[], []};
+        for (def o <- owners) result.mergeOwner(o.item, o, other.owner(o.item));
+        for (def entry <- orders) {
+            usize[]? items := other.order(entry.list);
+            if (items != null && items == entry.items) result.orders.append(entry);
+        }
+        return result;
+    }
+
+    mt forgetOrders(usize list, final usize[] allocations) {
+        usize i = orders::size;
+        while (i != 0) {
+            i--;
+            usize other := orders[i].list;
+            if (list != other && !distinct(allocations, list, other)) orders.removeAt(i);
+        }
+    }
+
+    pub mt acquire(SymbolTable table, SourceUnit unit, NodeId call, usize list, usize item, final usize[] allocations) {
+        if (item != 0) {
+            Ownership? prior := owner(item);
+            if (prior != null) {
+                ownershipError(table, unit, "This object already belongs to an owning list", callSpan(unit, call), prior);
+                return;
+            }
+            usize ancestor = list;
+            while (ancestor != 0) {
+                if (ancestor == item) {
+                    ownershipError(table, unit, "This insertion would create an ownership cycle", callSpan(unit, call), owner(list));
+                    return;
+                }
+                Ownership? parent := owner(ancestor);
+                if (parent == null) break;
+                ancestor = parent.list;
+            }
+            owners.append({item, list, call});
+        }
+        forgetOrders(list, allocations);
+        for (def i <- 0..orders::size) {
+            if (orders[i].list != list) continue;
+            if (item == 0) orders.removeAt(i);
+            else orders[i].items.append(item);
+            break;
+        }
+    }
+
+    // A dynamic index or an alias may select any entry. Release only
+    // the known element when the order and index prove which one it was.
+    pub mt<usize> release(usize list, usize? index, final usize[] allocations) {
+        forgetOrders(list, allocations);
+        usize removed = 0;
+        usize[] remaining = [];
+        for (def i <- 0..orders::size) {
+            if (orders[i].list != list) continue;
+            if (index != null && index < orders[i].items::size) {
+                removed = orders[i].items[index];
+                orders[i].items.removeAt(index);
+                remaining = orders[i].items;
+            } else orders.removeAt(i);
+            break;
+        }
+        usize i = owners::size;
+        while (i != 0) {
+            i--;
+            def o := owners[i];
+            if (distinct(allocations, o.list, list)) continue;
+            if (removed != 0) {
+                if (distinct(allocations, o.item, removed)) continue;
+                bool retained = false;
+                for (def item <- remaining) if (item == o.item) { retained = true; break; }
+                if (retained) continue;
+            }
+            owners.removeAt(i);
+        }
+        return removed;
+    }
+}

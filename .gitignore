@@ -13,5 +13,5 @@ build/
 .zed/
 /Documentation/audits/
 /.venv/
-/Tests/Support/__pycache__/
-/Bootstrap/__pycache__/
+/Compiler/Tests/Support/__pycache__/
+/Compiler/Bootstrap/__pycache__/

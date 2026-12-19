@@ -39,18 +39,10 @@ ExperimentalAutoDetectBinPacking: false
 FixNamespaceComments: false
 IncludeBlocks: Regroup
 IncludeCategories:
-  - Regex: '^<Compiler/'
+  - Regex: '^<(cloth|cde)/'
     Priority: 1
-  - Regex: '^<Diagnostics/'
-    Priority: 2
-  - Regex: '^<Backend/'
-    Priority: 3
-  - Regex: '^<Runtime/'
-    Priority: 4
-  - Regex: '^<([a-z0-9_]+|[a-z0-9_/]+\.h)>'
-    Priority: 5
   - Regex: '^<'
-    Priority: 6
+    Priority: 2
 
 IncludeIsMainRegex: '(Test)?$'
 IndentCaseLabels: true

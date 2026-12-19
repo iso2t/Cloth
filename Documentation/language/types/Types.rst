@@ -5,7 +5,7 @@ Primitive and nullable types
 
 Use ``int?`` when an integer can be absent. Zero is a present value.
 The `nullable integer example
-<../../../Tests/Compiler/Driver/Inputs/nullable-integer.co>`_ returns 42
+<../../../Compiler/Tests/Frontend/Driver/Inputs/nullable-integer.co>`_ returns 42
 after assigning ``null`` to ``value``.
 
 .. code-block:: text
@@ -74,7 +74,7 @@ whose fields are all zero.
 An empty range is also a present value. With ``Range<int>? bounds = 13..13``,
 ``bounds != null`` is true even though a loop over those bounds visits no
 integers. Assigning ``null`` makes the range absent. See the
-`nullable range example <../../../Tests/Compiler/Driver/Inputs/nullable-integer-range.co>`_.
+`nullable range example <../../../Compiler/Tests/Frontend/Driver/Inputs/nullable-integer-range.co>`_.
 
 Use ``value ?: fallback`` to supply a value when the left operand is
 absent. For evaluation order, see `Evaluation and updates

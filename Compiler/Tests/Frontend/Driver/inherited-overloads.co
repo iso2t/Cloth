@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+fn<int> seed() = 30;
+
+// The constructor default calls the free function before self exists.
+typedef<class> Base(def<int> x ?: seed()) {
+    mt<bool> seed() = false;
+    pub virtual mt<int> read() = 1;
+    pub mt<int> read(int n) = x + n;
+}
+
+typedef<class> Derived : Base {
+    pub override mt<int> read() = 2;
+}
+
+// The local shadows the class in value expressions. Both the inherited
+// overload and the overridden method are callable on the new instance.
+fn<int> run(int Derived) {
+    def instance = Derived::new();
+    return instance.read(Derived) + instance.read();
+}
+
+pub fn<int> main() = run(10);

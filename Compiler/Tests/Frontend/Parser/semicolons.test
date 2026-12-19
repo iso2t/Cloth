@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %cloth --kind executable --src "%S/Inputs/semicolon_entry.co" --stdlib %stdlib
+# RUN: %expect_exit --empty-stdout 1 %cloth -P --src "%S/Inputs/missing-terminator.co" 2> "%t.err"
+# RUN: %filecheck "%s" < "%t.err"
+# CHECK: [C2013] Error: Expected ';' after return statement
+# CHECK: missing-terminator.co:4:14
+# CHECK: return café // trailing comment

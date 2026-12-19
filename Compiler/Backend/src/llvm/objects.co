@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+interop<C> {
+    #include <llvm-c/Core.h>
+    #include <llvm-c/Target.h>
+    #include <stdbool.h>
+    #include <stdint.h>
+
+    static LLVMValueRef objectConstant(LLVMModuleRef module, const char *name, LLVMValueRef value) {
+        LLVMValueRef global = LLVMAddGlobal(module, LLVMTypeOf(value), name);
+        LLVMSetInitializer(global, value);
+        LLVMSetLinkage(global, LLVMInternalLinkage);
+        LLVMSetGlobalConstant(global, true);
+        return global;
+    }
+
+    static LLVMValueRef methodArray(LLVMModuleRef module, LLVMValueRef *methods, size_t count) {
+        LLVMTypeRef ptr = LLVMPointerTypeInContext(LLVMGetModuleContext(module), 0);
+        if (!count) return LLVMConstNull(ptr);
+        return objectConstant(module, "cloth.methods", LLVMConstArray2(ptr, methods, count));
+    }
+}
+
+pub fn<usize> globalConstant(usize module, final unsigned int<8>[] name, usize initial, bool unnamed, bool internal) = interop<C> {
+    LLVMValueRef value = (LLVMValueRef)initial;
+    if (!name.size || name.data[name.size - 1] || !LLVMIsConstant(value)) return 0;
+    LLVMValueRef table = objectConstant((LLVMModuleRef)module, (const char *)name.data, value);
+    if (!internal) LLVMSetLinkage(table, LLVMPrivateLinkage);
+    if (unnamed) LLVMSetUnnamedAddress(table, LLVMGlobalUnnamedAddr);
+    return (uintptr_t)table;
+};
+
+pub fn<usize> classStorage(usize context, final unsigned int<8>[] name, usize refs, usize count) = interop<C> {
+    LLVMContextRef ctx = (LLVMContextRef)context;
+    LLVMTypeRef *fields = (LLVMTypeRef *)refs;
+    if (!name.size || name.data[name.size - 1] || (count && !fields) || count > UINT32_MAX) return 0;
+    for (size_t i = 0; i < count; ++i)
+        if (LLVMGetTypeContext(fields[i]) != ctx || !LLVMTypeIsSized(fields[i])) return 0;
+    LLVMTypeRef type = LLVMStructCreateNamed(ctx, (const char *)name.data);
+    LLVMStructSetBody(type, fields, (unsigned)count, false);
+    return (uintptr_t)type;
+};
+
+// The runtime allocates target storage, even when the compiler runs
+// on a host with a different pointer width.
+pub fn<usize> layoutConstant(usize module, usize storage, bool alignment, bool payload) = interop<C> {
+    LLVMModuleRef m = (LLVMModuleRef)module;
+    LLVMTypeRef type = (LLVMTypeRef)storage;
+    LLVMTargetDataRef data = LLVMGetModuleDataLayout(m);
+    LLVMTypeRef word = LLVMIntPtrTypeInContext(LLVMGetModuleContext(m), data);
+    if (!LLVMTypeIsSized(type)) return 0;
+    uint64_t value = alignment ? LLVMABIAlignmentOfType(data, type) : LLVMABISizeOfType(data, type);
+    if (payload && !value) value = 1;
+    if (LLVMGetIntTypeWidth(word) < 64 && value > UINT32_MAX) return 0;
+    return (uintptr_t)LLVMConstInt(word, value, false);
+};
+
+pub fn<usize> classTag(usize module, final unsigned int<8>[] name) = interop<C> {
+    LLVMModuleRef m = (LLVMModuleRef)module;
+    if (!name.size || name.data[name.size - 1]) return 0;
+    LLVMTypeRef byte = LLVMInt8TypeInContext(LLVMGetModuleContext(m));
+    return (uintptr_t)objectConstant(m, (const char *)name.data, LLVMConstNull(byte));
+};
+
+pub fn<usize> classViews(usize module, usize refs, usize count) = interop<C> {
+    LLVMModuleRef m = (LLVMModuleRef)module;
+    if (!count || !refs || count > UINT32_MAX) return 0;
+    LLVMTypeRef ptr = LLVMPointerTypeInContext(LLVMGetModuleContext(m), 0);
+    LLVMValueRef *views = (LLVMValueRef *)refs;
+    for (size_t i = 0; i < count; ++i)
+        if (LLVMTypeOf(views[i]) != ptr || !LLVMIsConstant(views[i])) return 0;
+    return (uintptr_t)objectConstant(m, "cloth.object.views", LLVMConstArray2(ptr, views, count));
+};
+
+pub fn<usize> declareDispatch(usize module) = interop<C> {
+    LLVMModuleRef m = (LLVMModuleRef)module;
+    LLVMContextRef ctx = LLVMGetModuleContext(m);
+    LLVMTypeRef ptr = LLVMPointerTypeInContext(ctx, 0);
+    LLVMTypeRef fields[] = {ptr, ptr, ptr};
+    LLVMTypeRef type = LLVMStructTypeInContext(ctx, fields, 3, false);
+    return (uintptr_t)objectConstant(m, "cloth.dispatch", LLVMConstNull(type));
+};
+
+pub fn<usize> stateRow(usize module, usize tag, usize refs, usize count) = interop<C> {
+    LLVMModuleRef m = (LLVMModuleRef)module;
+    if (!tag || (count && !refs)) return 0;
+    LLVMValueRef fields[] = {(LLVMValueRef)tag, methodArray(m, (LLVMValueRef *)refs, count)};
+    return (uintptr_t)LLVMConstStructInContext(LLVMGetModuleContext(m), fields, 2, false);
+};
+
+// The final row is the sentinel. A one-based selection of zero means
+// the object starts with no active state.
+pub fn finishDispatch(usize module, usize dispatch, usize refs, usize count,
+                      usize rows, usize length, usize selected) = interop<C> {
+    LLVMModuleRef m = (LLVMModuleRef)module;
+    LLVMContextRef ctx = LLVMGetModuleContext(m);
+    LLVMValueRef *items = (LLVMValueRef *)rows;
+    LLVMValueRef list = LLVMConstArray2(LLVMTypeOf(items[0]), items, length);
+    LLVMValueRef states = objectConstant(m, "cloth.states", list);
+    LLVMValueRef initial = LLVMConstNull(LLVMPointerTypeInContext(ctx, 0));
+    if (selected) {
+        LLVMTypeRef i32 = LLVMInt32TypeInContext(ctx);
+        LLVMValueRef path[] = {LLVMConstNull(i32), LLVMConstInt(i32, selected - 1, false)};
+        initial = LLVMConstInBoundsGEP2(LLVMTypeOf(list), states, path, 2);
+    }
+    LLVMValueRef entries[] = {methodArray(m, (LLVMValueRef *)refs, count), states, initial};
+    LLVMSetInitializer((LLVMValueRef)dispatch, LLVMConstStructInContext(ctx, entries, 3, false));
+};

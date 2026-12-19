@@ -52,7 +52,7 @@ as ``1..4``, and ``std::range(1, 4, inclusive = true)`` gives ``1..=4``.
 The factory infers ``T`` from its arguments. With two integer literals,
 write ``std::range<int<8>>(1, 4)`` to request eight-bit endpoints.
 The public fields are ``start``, ``end``, and ``inclusive``. See the
-`range declaration <../../../Stdlib/StandardLibrary/src/std/range.co>`_.
+`range declaration <../../../Compiler/Stdlib/StandardLibrary/src/std/range.co>`_.
 
 .. code-block:: text
 
@@ -68,14 +68,14 @@ and ``0.5 : 0.0..=0.5`` true. A NaN member always tests false.
 Reversed bounds contain no values. The value
 and endpoints must have the same numeric type. A numeric literal takes
 its type from its context. See the `runnable membership example
-<../../../Tests/Compiler/Driver/Inputs/integer-range-membership.co>`_ and
+<../../../Compiler/Tests/Frontend/Driver/Inputs/integer-range-membership.co>`_ and
 `endpoint types supported by native code
 <../../compiler/driver/Objects.rst#range-membership-and-comparison>`_.
 
 You can also write ``value is range``. Both ``is`` and ``:`` take the
 number on the left and the range on the right. In ``n is low + 1..high``,
 the first endpoint is ``low + 1``. See the `membership examples
-<../../../Tests/Compiler/Driver/range-is-membership.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/range-is-membership.co>`_.
 
 Comparing a number and a range with ``==`` tests membership in either operand order.
 ``!=`` negates the result. Membership evaluates its operands once, from
@@ -99,12 +99,12 @@ ends, and inclusion of the end all match. A copy of ``13..16`` compares
 equal to the original. ``(13..16) != (13..=16)`` is true because the
 inclusion flags differ. ``(13..16) != (13..=15)`` is also true because
 the ends differ. See the `runnable range equality example
-<../../../Tests/Compiler/Driver/Inputs/integer-range-equality.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/integer-range-equality.co>`_.
 
 Floating-point endpoints use equality at their declared precision.
 For example, ``-0.0..1.0`` equals ``0.0..1.0``. Changing the latter
 to ``0.0..=1.0`` makes the ranges unequal. See the `floating-point
-range comparisons <../../../Tests/Compiler/Driver/float-range-equality.co>`_.
+range comparisons <../../../Compiler/Tests/Frontend/Driver/float-range-equality.co>`_.
 
 Two absent ranges compare equal. If exactly one range is present, the
 ranges compare unequal. When both are present, Cloth checks the endpoints
@@ -112,7 +112,7 @@ for finiteness if they are floats, then compares the bounds and end inclusion
 flags. A present ``0..0`` therefore compares equal
 to another ``0..0`` and unequal to an absent range. ``!=`` gives the
 opposite result in each case. See the
-`nullable range equality example <../../../Tests/Compiler/Driver/Inputs/nullable-integer-range-equality.co>`_.
+`nullable range equality example <../../../Compiler/Tests/Frontend/Driver/Inputs/nullable-integer-range-equality.co>`_.
 
 Integer arithmetic
 ------------------
@@ -122,7 +122,7 @@ operand width. Adding 1 to an ``int<12>`` with value 2047 produces
 -2048 on both target widths. Unary ``~`` flips every bit at that width.
 Integer comparisons use the signedness and width of the checked operand
 type. See the `integer examples
-<../../../Tests/Compiler/Driver/Inputs/primitive-integers.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/primitive-integers.co>`_.
 
 Bitwise AND (``&``) keeps bits set in both operands, OR (``|``) keeps bits
 set in either operand, and XOR (``^``) keeps bits set in exactly one.
@@ -135,7 +135,7 @@ evaluated once, from left to right, even when the first is zero.
 Write ``(flags & mask) == mask`` to test whether all the selected bits
 are set. A cast binds more tightly than ``&``, so ``n -> int & mask``
 means ``(n -> int) & mask``. See the
-`runnable bitwise AND example <../../../Tests/Compiler/Driver/integer-bitwise-and.co>`_.
+`runnable bitwise AND example <../../../Compiler/Tests/Frontend/Driver/integer-bitwise-and.co>`_.
 
 A left shift (``<<``) fills the low bits with zeros and discards bits past
 the declared width. A right shift (``>>``) copies the sign bit for signed
@@ -161,7 +161,7 @@ width, and checks a computed count at runtime before narrowing it.
 ``flags |= mask`` to set the selected bits, ``flags &= ~mask`` to clear
 them, or ``flags ^= mask`` to toggle them. Use ``<<=`` and ``>>=`` to
 shift in place. See the
-`runnable bitwise examples <../../../Tests/Compiler/Driver/integer-bitwise.co>`_.
+`runnable bitwise examples <../../../Compiler/Tests/Frontend/Driver/integer-bitwise.co>`_.
 
 Signed division truncates toward zero. A nonzero remainder has the
 sign of the dividend, so ``-7 / 3`` gives -2 and ``-7 % 3`` gives -1.
@@ -208,7 +208,7 @@ Converting a wide integer to a float rounds to the destination precision
 on both target widths. For example, ``int<97>::min`` converts exactly to
 ``float<64>`` because its magnitude is a power of two. Adding one to that
 integer before the cast gives the same floating-point result. See the
-`wide conversion examples <../../../Tests/Compiler/Driver/wide-float-conversions.co>`_.
+`wide conversion examples <../../../Compiler/Tests/Frontend/Driver/wide-float-conversions.co>`_.
 
 A cast such as ``x -> int<8>`` uses the width of the destination. A
 floating-point operand is truncated toward zero before the integer
@@ -216,7 +216,7 @@ range check. Converting ``-128.75`` to ``int<8>`` gives -128.
 Converting ``-129.0`` to the same type reports
 ``Cloth runtime error: invalid float-to-integer cast (NaN or out of range)``.
 The same error applies to NaN and either infinity. See the
-`float-to-integer examples <../../../Tests/Compiler/Driver/float-to-integer.test>`_.
+`float-to-integer examples <../../../Compiler/Tests/Frontend/Driver/float-to-integer.test>`_.
 
 In arithmetic, Cloth uses the promoted type of a nested operation to
 choose the precision of an adjacent floating literal. Given a
@@ -226,7 +226,7 @@ choose the precision of an adjacent floating literal. Given a
 In an inferred sum, a floating literal uses 32 bits with a 16-bit or
 32-bit operand and 64 bits with a 64-bit operand. If ``d`` is zero,
 ``def x = d + 16777217.0;`` preserves ``16777217.0`` exactly.
-``def y = h + 1.0;`` infers ``float<32>``. Writing
+Both ``h + 1.0`` and ``1.0 + h`` infer ``float<32>``. Writing
 ``float<16> y = h + 1.0;`` selects 16-bit arithmetic.
 
 Casting a floating literal directly to ``float<64>`` also rounds it at
@@ -243,7 +243,7 @@ payload precision to the fallback.
 An explicit cast to ``float`` rounds the literal to ``16777216.0``, so
 ``n == (16777217.0 -> float)`` is false. Equality with a nullable float
 uses the payload's precision. See the `floating-point examples
-<../../../Tests/Compiler/Driver/float-literal-precision.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/float-literal-precision.co>`_.
 
 Positive and negative zero compare equal. Ordered comparisons with NaN are false,
 and NaN compares unequal to itself. The same rules apply to the
@@ -277,12 +277,20 @@ Each selected context runs immediately after Cloth evaluates its operand.
 For example, if ``view`` declares ``operator<Range<int>> ==()`` and
 ``bounds`` is a ``Range<int>``, both ``view == bounds`` and ``bounds == view``
 call the operator once and compare the two ranges. See the
-`range equality example <../../../Tests/Compiler/Driver/range-equality-context.co>`_.
+`range equality example <../../../Compiler/Tests/Frontend/Driver/range-equality-context.co>`_.
 
-An integer context can use ``int<auto>`` to take its width from the other
-operand. For example, ``operator<int<auto>> +() -> int<auto>`` can supply
-a value at the width requested by a typed integer peer. See the
-`operator context tests <../../../Tests/Compiler/Semantic/Unit/operator_test.cpp>`_.
+An operand context can use ``int<auto>`` or ``float<auto>`` to take its
+width from the other operand. In the
+`generic function example <../../../Compiler/Tests/Frontend/Driver/generic-numeric-widths.co>`_,
+``addGauge<T>`` adds a ``Gauge`` to an ``int<9>``. The integer supplies the
+9-bit width even when the caller chooses a different ``T`` for the third argument.
+
+When an operator omits its result type, Cloth infers it from the body
+after choosing the width. In the
+`operator context tests <../../../Compiler/Tests/Frontend/Driver/operator-context-values.co>`_,
+``Scale`` supplies ``1.0 + (1.0 -> float<auto>)``. With a ``float<16>``
+operand, the cast uses 16 bits and the sum uses 32 bits. With a
+``float<64>`` operand, both use 64 bits.
 
 Evaluation and updates
 ----------------------
@@ -293,7 +301,7 @@ an operand context supplies a boolean. Skipping the right operand skips its
 context as well. In ``a ?: b``, the fallback and its operand context run only
 when the left value is absent. A present ``false``, ``0.0``, or ``'\0'`` skips
 the fallback. The `operand context examples
-<../../../Tests/Compiler/Driver/operator-context-values.co>`_ show how
+<../../../Compiler/Tests/Frontend/Driver/operator-context-values.co>`_ show how
 string concatenation captures its left value and how a context can supply
 a nullable value to ``?:``.
 
@@ -308,7 +316,7 @@ declare ``operator []=(Index i, T value)`` and a bounds validator
 validator can be private and must be read-only. The write captures the
 receiver and index, checks the index before evaluating the new value,
 and checks it again before storing. See the `List implementation
-<../../../Stdlib/StandardLibrary/src/std/collections.co>`_.
+<../../../Compiler/Stdlib/StandardLibrary/src/std/collections.co>`_.
 
 A compound update on a user-defined collection requires a getter and
 setter that share the same bounds validator. A dedicated update on a
@@ -316,7 +324,7 @@ class element captures the handle returned by the getter and applies
 the update to that object. A by-value update writes the changed element
 back through the setter. If the right-hand side makes the captured index
 invalid, the second check stops that write. See the `executable indexed
-update example <../../../Tests/Compiler/Driver/Inputs/operator-dispatch.co>`_.
+update example <../../../Compiler/Tests/Frontend/Driver/Inputs/operator-dispatch.co>`_.
 For built-in arrays, see `Indexing and updates
 <../types/Arrays.rst#indexing-and-updates>`_.
 
@@ -354,14 +362,14 @@ value invalidates the check. Neither ``text is string?`` nor a custom
 For a present class or interface reference, the test uses the instance's
 runtime type. For example, ``value is Item?`` accepts an absent value,
 an ``Item``, or an instance of a subclass of ``Item``. See the `native
-type test example <../../../Tests/Compiler/Driver/Inputs/value-type-tests.co>`_.
+type test example <../../../Compiler/Tests/Frontend/Driver/Inputs/value-type-tests.co>`_.
 
 A ``Number`` or ``Number?`` binding can hold an instance of a class that
 implements ``Number``. After ``value is Amount`` succeeds, you can read
 its public fields and update mutable ones through ``value``. A successful test
 against another interface lets you call its methods. Reassigning the
 binding ends that access. See the `Number type tests
-<../../../Tests/Compiler/Driver/number-type-tests.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/number-type-tests.co>`_.
 
 Default equality
 ----------------
@@ -397,7 +405,7 @@ An overload taking a different type can coexist with the same-type default.
 A matching private operator used outside its owner or a pair of equally
 specific matches produces the usual access or ambiguity error. Distinct
 struct types need an applicable operator to compare with each other.
-See the `runnable struct comparisons <../../../Tests/Compiler/Driver/struct-default-equality.co>`_.
+See the `runnable struct comparisons <../../../Compiler/Tests/Frontend/Driver/struct-default-equality.co>`_.
 
 For direct ``!=``, an applicable inequality overload takes precedence.
 Otherwise Cloth negates ``==``, including field-by-field equality.
@@ -414,7 +422,7 @@ equally specific overloads, the runtime reports an ambiguous comparison
 before calling either body. If no applicable comparison exists, the
 references compare by identity.
 The built-in identity operator ``===`` compares class and interface references.
-The `equality example <../../../Tests/Compiler/Driver/Inputs/equality-dispatch.co>`_
+The `equality example <../../../Compiler/Tests/Frontend/Driver/Inputs/equality-dispatch.co>`_
 compares two distinct objects with the same stored value through an
 interface and uses the same rule for array elements.
 
@@ -423,7 +431,7 @@ apply. For example, two distinct instances of ``Amount`` can compare equal
 by their stored value through ``Number`` or as elements of ``Number[]``.
 A class instance compares unequal to a boxed primitive. Two boxed
 primitives use their concrete type and value. See the
-`Number comparison example <../../../Tests/Compiler/Driver/number-class-equality.co>`_.
+`Number comparison example <../../../Compiler/Tests/Frontend/Driver/number-class-equality.co>`_.
 
 Array equality
 --------------
@@ -438,7 +446,7 @@ themselves are nullable, two absent arrays compare equal. An absent
 array compares unequal to any present array, including an empty array
 or one containing only zeros. A plain array is always present. The
 `nullable array comparison example
-<../../../Tests/Compiler/Driver/Inputs/nullable-fixed-array-equality.co>`_
+<../../../Compiler/Tests/Frontend/Driver/Inputs/nullable-fixed-array-equality.co>`_
 shows all four combinations of presence.
 
 Two present arrays of different lengths compare unequal. For fixed-size
@@ -458,17 +466,17 @@ An empty or all-null array literal in a comparison takes any missing
 dimensions from the other operand. Thus ``rows == []`` tests whether
 ``rows`` is present and empty, even if its width is known. Comparing
 with a stored array checks both shapes. See the
-`empty array comparisons <../../../Tests/Compiler/Driver/rectangular-empty-equality.co>`_.
+`empty array comparisons <../../../Compiler/Tests/Frontend/Driver/rectangular-empty-equality.co>`_.
 
 One-dimensional growable and fixed-size arrays can compare equal when
 their element type, length, and values match. Reserving more capacity leaves
 equality intact. If the right operand changes the left array, the
 comparison uses the left value captured before that change. See the
 `growable array comparisons
-<../../../Tests/Compiler/Driver/Inputs/growable-array-traversal-values.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/growable-array-traversal-values.co>`_.
 
 In the `rectangular array example
-<../../../Tests/Compiler/Driver/Inputs/rectangular-array-equality.co>`_,
+<../../../Compiler/Tests/Frontend/Driver/Inputs/rectangular-array-equality.co>`_,
 a two-by-three array equals its copy until the last cell changes.
 A three-by-two array holding the copy's six values in the same order
 compares unequal to the copy.
@@ -476,12 +484,12 @@ compares unequal to the copy.
 For nullable elements, two absent values compare equal. If only one element
 is present, the pair compares unequal. When both are present, their payloads
 use the element type's equality rule. In the `nullable integer array example
-<../../../Tests/Compiler/Driver/Inputs/fixed-array-nullable-equality.co>`_,
+<../../../Compiler/Tests/Frontend/Driver/Inputs/fixed-array-nullable-equality.co>`_,
 ``[0, null]`` equals its copy. Swapping the positions of zero and null
 makes the arrays unequal.
 The same rule applies to growable cells, including nullable enums and
 numeric ranges. See the `growable nullable comparisons
-<../../../Tests/Compiler/Driver/Inputs/growable-nullable-cell-values.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/growable-nullable-cell-values.co>`_.
 
 For arrays of nullable rows, comparison tests each row's presence
 before its cells. An absent row compares unequal to a present empty row
@@ -489,17 +497,17 @@ or a present row containing only zeros. Declared inner extents still
 count when every row is absent. For example, present ``int[2]?[0]`` and
 ``int[2]?[2]`` arrays compare unequal even when both hold
 ``[null, null]``. See the `nullable row comparisons
-<../../../Tests/Compiler/Driver/Inputs/nullable-array-row-values.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/nullable-array-row-values.co>`_.
 
 Numeric range elements compare by start, end, and end inclusion. Changing
 one element from ``13..15`` to ``13..=15`` makes the arrays unequal. In an
 array with nullable range elements, ``null`` and the present empty range
 ``0..0`` also compare unequal. The `range array example
-<../../../Tests/Compiler/Driver/Inputs/fixed-array-range-equality.co>`_
+<../../../Compiler/Tests/Frontend/Driver/Inputs/fixed-array-range-equality.co>`_
 shows both cases.
 
 Integer elements compare at their declared width. In the `65-bit example
-<../../../Tests/Compiler/Driver/Inputs/fixed-array-equality.co>`_, a copy
+<../../../Compiler/Tests/Frontend/Driver/Inputs/fixed-array-equality.co>`_, a copy
 initially compares equal. Setting the highest bit in the original's second
 element makes the arrays unequal, and the program returns 42.
 
@@ -510,6 +518,6 @@ identical payloads and still compare unequal.
 Floating-point elements compare at their stored precision. Positive and
 negative zero compare equal at 16, 32, and 64 bits. An array containing NaN
 compares unequal even to itself. See the `fixed-size
-<../../../Tests/Compiler/Driver/Inputs/fixed-array-scalar-equality.co>`_ and
+<../../../Compiler/Tests/Frontend/Driver/Inputs/fixed-array-scalar-equality.co>`_ and
 `growable floating-point examples
-<../../../Tests/Compiler/Driver/Inputs/growable-scalar-array-values.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/growable-scalar-array-values.co>`_.

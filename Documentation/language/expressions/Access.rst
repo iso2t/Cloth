@@ -26,7 +26,7 @@ known to be present also establishes presence. For example, after
 ``item.count`` can be read directly as 42. Check again after a write
 that might store null or a call that can change the location.
 See the `nullable access examples
-<../../../Tests/Compiler/Semantic/Unit/flow_test.cpp>`_.
+<../../../Compiler/Tests/Frontend/Driver/nullable-struct.test>`_.
 
 Guarded field reads
 -------------------
@@ -35,11 +35,11 @@ Use ``sample?.value ?: 7`` to read an integer field from a nullable
 struct. The receiver is evaluated once. A present field holding 42 or 0
 returns that value. If ``sample`` is null, the field read is skipped and
 the fallback supplies 7. See the `guarded field example
-<../../../Tests/Compiler/Driver/Inputs/guarded-struct-field.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/guarded-struct-field.co>`_.
 
 If the field itself can be null, its absence also selects the fallback.
 In ``maybe?.sample?.value``, each guard checks its own receiver. The
-`nested example <../../../Tests/Compiler/Driver/Inputs/guarded-struct-field-values.co>`_
+`nested example <../../../Compiler/Tests/Frontend/Driver/Inputs/guarded-struct-field-values.co>`_
 also shows when a fallback with a side effect runs.
 
 Data providers
@@ -62,7 +62,7 @@ determines what the answer measures.
   size 5. In ``"é\0😀"``, the accented letter, embedded NUL, and emoji
   each count once. A combining mark also counts separately from its base
   letter. See the `string size example
-  <../../../Tests/Compiler/Driver/Inputs/string-size-values.co>`_.
+  <../../../Compiler/Tests/Frontend/Driver/Inputs/string-size-values.co>`_.
 * ``int<8>::min`` and ``int<8>::max`` give -128 and 127. Integers and floats
   supply both limits. Querying a nullable numeric value this way requires
   its payload to be present.
@@ -83,7 +83,7 @@ gives 1. A query such as ``read()::max`` still requires the call to run.
 The compiler can count scalars in string literals, named string constants,
 and concatenations of constant strings. You can use the result as a named
 array extent, a constraint bound, or a constant array index. In this
-`runnable example <../../../Tests/Compiler/Driver/Inputs/string-size.co>`_,
+`runnable example <../../../Compiler/Tests/Frontend/Driver/Inputs/string-size.co>`_,
 the embedded NUL counts toward the four elements of ``items``.
 
 .. code-block:: text
@@ -113,7 +113,7 @@ statically known outer extent. The two queries above give 2 and 3.
 ``::isnumeric`` and ``::isunsigned`` are boolean queries. ``::width`` gives
 the bit width of an integer or float as a ``usize``. For examples of invalid
 receiver types, see the `provider tests
-<../../../Tests/Compiler/Semantic/Unit/value_semantics_test.cpp>`_.
+<../../../Compiler/Tests/Frontend/Driver/type-metadata-constants.co>`_.
 
 A constant initializer can compare descriptors of known types and use
 their boolean and numeric queries. It can also use the storage size of
@@ -130,4 +130,4 @@ You can use the same count directly in a numeric constraint or a constant
 array index. A null check on ``row[int[0]::type::extent]`` also covers
 ``row[0]`` until a write can change the cell. Likewise, ``row['x'::size]``
 and ``row[4]`` refer to the same cell. See the `metadata examples
-<../../../Tests/Compiler/Driver/type-metadata-constants.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/type-metadata-constants.co>`_.

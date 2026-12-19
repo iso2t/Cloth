@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Builtins.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind;
+using semantic.array_indices: constantIndex;
+using semantic.body_checker: Body;
+using semantic.inheritance: classMethods;
+using semantic.bodies: checkConstant;
+using semantic.calls: call, checkPositionalArguments, memberType;
+using semantic.checked_program: LocalReference, ExpressionInfo, empty, value;
+using semantic.expressions: expression, functionValue, scalar;
+using semantic.symbol_table: Symbol, SymbolKind;
+using semantic.states: checkStateAccess, stateHost, stateMethods, stateTarget;
+using semantic.operators: numeric;
+using semantic.primitive_methods: nonReturningReceiver, textMethod;
+using semantic.types: ResolvedType, genericBound, genericName, genericParameter, numericWidthBound, plain, typeNamed, valueType;
+using std::strings;
+
+fn<usize?> arrayArity(string name) {
+    if (name == "clear") return 0;
+    if (name == "insert") return 2;
+    if (name == "append" || name == "removeAt" || name == "reserve") return 1;
+    return null;
+}
+
+fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
+    Node n := b.node(id);
+    string name := n.value;
+    usize? arity := arrayArity(name);
+    if (arity == null) {
+        b.table.fail(DiagnosticCode.UnknownMember, #"Unknown method '{name}' on {array.name}", b.unit.nameSpan(id));
+        return empty();
+    }
+    usize offset = 1;
+    while (offset < n.childCount && b.part(id, offset).kind == NodeKind.TypeArgument) {
+        b.resolve(b.child(id, offset));
+        offset++;
+    }
+    if (offset != 1) {
+        checkPositionalArguments(b, id, 1, offset, arity, false);
+        return empty();
+    }
+    def base := b.child(id, 0);
+    b.requireMutable(base);
+    usize field := b.program.expression(b.body, b.unit.ungroup(base)).target;
+    if (field != 0 && b.table.get(field).kind == SymbolKind.Field && !b.table.writableField(field))
+        b.table.fail(DiagnosticCode.ImmutableBinding, #"Cannot modify final field '{b.table.get(field).name}'",
+                     b.node(base).span, "", b.table.get(field).span);
+    if (!array.growable()) {
+        b.table.fail(DiagnosticCode.InvalidArrayMutation, "Changing array storage requires a growable array", b.unit.nameSpan(id));
+        return empty();
+    }
+    if (name != "reserve" && b.part(id, 0).kind == NodeKind.IndexExpression) {
+        b.table.fail(DiagnosticCode.InvalidArrayMutation, "An embedded row must retain its rectangular shape", b.part(id, 0).span);
+        return empty();
+    }
+    if (n.childCount != arity + 1) {
+        b.table.fail(DiagnosticCode.CallArity, #"No overload of '{name}' accepts these arguments", n.span);
+        return empty();
+    }
+    usize before := b.narrowed::size;
+    def proofs := b.receiverProofs(id);
+    for (def i <- 1..n.childCount) {
+        bool item := name == "append" || (name == "insert" && i == 2);
+        ResolvedType expected := if (item) array.element() else plain("usize");
+        ResolvedType actual := scalar(b, b.child(id, i), expected);
+        if (item && actual.array()) b.checkRow(base, b.child(id, i), actual);
+        if (!b.stopped && !b.accepts(expected, actual))
+            b.table.fail(DiagnosticCode.InvalidBuiltinArgument,
+                         #"'{name}' requires {expected.name}, got {actual.name}", b.part(id, i).span);
+    }
+    b.requireReceiverProofs(proofs);
+    if (n.kind == NodeKind.SafeMemberCallExpression) b.restore(before);
+    if (b.failed() || b.stopped) return empty(false);
+    if (name == "clear") b.forgetCells(b.child(id, 0));
+    if (name == "insert" || name == "removeAt")
+        b.forgetCells(b.child(id, 0), constantIndex(b.program, b.body, b.child(id, 1)));
+    if (name != "reserve" && b.part(id, 0).kind == NodeKind.NameExpression) {
+        usize slot := b.local(b.part(id, 0).value);
+        if (slot != 0) b.locals[slot - 1].length = if (name == "clear") 0 else null;
+    }
+    if (name == "removeAt") return value(array.element());
+    return empty();
+}
+
+fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t, bool receiver) {
+    string name := b.node(id).value;
+    bool enumeration := t.symbol != 0 && !t.array() && b.table.syntax(t.symbol).kind == NodeKind.EnumDeclaration;
+    if (name == "str" && b.program.printable(t)) {
+        b.program.useFormatter(b.body, id, t);
+        return value(plain("string"));
+    }
+    if (name == "name" && enumeration) return value(plain("string"));
+    if (name == "size" && (!genericName(b.table, b.context, t.payload().name)
+        || numericWidthBound(b.program.parameterBound(b.context, t.payload().name)))) {
+        if (receiver && t.payload().growable())
+            b.table.fail(DiagnosticCode.InvalidProviderReceiver, "Provider 'size' is unavailable on this receiver form", b.unit.nameSpan(id));
+        else if (t.nullable() && t.payload().array())
+            b.table.fail(DiagnosticCode.NullablePayloadAccess, "Provider 'size' requires a present value", b.unit.nameSpan(id));
+        return value(plain("usize"));
+    }
+    if (name == "type") return value(plain("typeinfo"));
+    if (t.name == "typeinfo") {
+        ResolvedType? known := b.representedType(b.child(id, 0));
+        if (known != null) {
+            def type := known.payload();
+            string need = "";
+            if (name == "element" && !type.array()) need = "an array type";
+            if (name == "extent" && (!type.array() || type.growable())) need = "an array type with a statically known outer extent";
+            if (name == "width" && !type.numeric() && !numericWidthBound(b.program.parameterBound(b.context, type.name)))
+                need = "an integer or floating-point type";
+            if (need != "") b.table.fail(DiagnosticCode.InvalidMetadataAccess,
+                #"Type metadata ::{name} requires {need}, got '{type.spelling()}'", b.unit.nameSpan(id));
+        }
+        if (name == "element") return value(plain("typeinfo"));
+        if (name == "extent" || name == "rank" || name == "width") return value(plain("usize"));
+        if (name.startsWith("is") || name == "hasextent") return value(plain("bool"));
+    }
+    if (name == "min" || name == "max") {
+        if (t.nullable()) b.table.fail(DiagnosticCode.NullablePayloadAccess, #"Provider '{name}' requires a present value", b.unit.nameSpan(id));
+        return value(t);
+    }
+    if (name == "values" && enumeration) {
+        if (!receiver) {
+            b.table.fail(DiagnosticCode.InvalidProviderReceiver, "Provider 'values' is unavailable on this receiver form", b.unit.nameSpan(id));
+            return empty();
+        }
+        usize count = 0;
+        usize item = b.table.head(t.symbol);
+        while (item != 0) {
+            def entry := b.table.entry(item);
+            if (b.table.get(entry.target).kind == SymbolKind.EnumCase) count++;
+            item = entry.next;
+        }
+        return value(t.withOuterArray(#"[{count}]"));
+    }
+    // Numeric bodies are checked at a representative width before specialization.
+    def base := b.node(b.unit.ungroup(b.child(id, 0)));
+    bool genericSelf := t.numeric() && b.body == b.context && base.kind == NodeKind.NameExpression && base.value == "self";
+    string type := if (genericSelf) "self" else t.name;
+    b.table.fail(DiagnosticCode.UnknownProvider, #"Unknown provider '{name}' on {type}", b.unit.nameSpan(id));
+    return empty();
+}
+
+fn unknownMethod(Body b, NodeId id, string receiver) {
+    def n := b.node(id);
+    for (def i <- 1..n.childCount) {
+        if (b.part(id, i).kind == NodeKind.TypeArgument) b.resolve(b.child(id, i));
+        else scalar(b, b.child(id, i));
+        if (b.failed()) return;
+    }
+    b.table.fail(DiagnosticCode.UnknownMember, #"Unknown method '{n.value}' on {receiver}", b.unit.nameSpan(id));
+}
+
+pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] destinations) {
+    Node n := b.node(id);
+    b.fieldReceiver = b.initializing != 0 && n.kind == NodeKind.MemberExpression && b.part(id, 0).kind == NodeKind.NameExpression;
+    bool scoped := n.kind == NodeKind.ProviderExpression || n.kind == NodeKind.ScopedCallExpression || n.kind == NodeKind.NewExpression;
+    NodeId base := b.child(id, 0);
+    ExpressionInfo root = empty();
+    // The left side of ::new names a type even if a local has that name.
+    if (n.kind == NodeKind.NewExpression && b.node(base).kind == NodeKind.NameExpression && b.node(base).value != "self") {
+        string name := b.node(base).value;
+        def type := if (genericName(b.table, b.context, name)) b.program.specializeType(b.body, plain(name))
+                     else typeNamed(b.table, b.context, name, b.node(base).span);
+        root = value(type, type.symbol, true);
+        b.program.record(b.body, base, root);
+    } else root = expression(b, base, qualifier = scoped);
+    b.fieldReceiver = false;
+    if (b.failed()) return empty();
+    if (!root.fallsThrough) {
+        if (n.kind == NodeKind.MemberCallExpression) {
+            ResolvedType? type := nonReturningReceiver(b, id);
+            if (type != null) call(b, id, b.members(b.program.primitiveOwner(type), n.value), 1, type, hint, destinations);
+            else if (arrayArity(n.value) != null) arrayMethod(b, id, plain("int[]"));
+            else unknownMethod(b, id, "a non-returning receiver");
+        }
+        return empty(false);
+    }
+    // Metadata observes the declared type, even on a guarded read.
+    if (n.kind == NodeKind.ProviderExpression && n.value == "type" && !root.receiver) {
+        NodeId source := b.unit.ungroup(base);
+        root = b.program.expression(b.body, source, true);
+        if (source.index != base.index) b.program.record(b.body, source, root);
+        b.program.record(b.body, base, root);
+    }
+    ResolvedType t = root.first();
+    bool guard := n.kind == NodeKind.SafeMemberExpression || n.kind == NodeKind.SafeMemberCallExpression;
+    if (guard) {
+        t = b.declaredType(b.child(id, 0), t);
+        if (!t.nullable()) b.table.fail(DiagnosticCode.InvalidGuardedReceiver, "Guarded access requires a nullable receiver", n.span);
+        t = t.payload();
+    }
+    bool invoke := n.kind == NodeKind.MemberCallExpression || n.kind == NodeKind.SafeMemberCallExpression
+        || n.kind == NodeKind.ScopedCallExpression;
+    if (n.kind == NodeKind.ProviderExpression && t.name == "null") {
+        b.table.fail(DiagnosticCode.ExplicitNullableType, "A provider needs a typed receiver", b.part(id, 0).span, "no payload type");
+        return empty();
+    }
+    if (n.kind == NodeKind.ProviderExpression && (root.receiver || t.nullable())
+        && ((n.value == "size" && t.payload().name == "string") || (n.value == "str" && b.program.printable(t)))) {
+        if (root.receiver) b.table.fail(DiagnosticCode.InvalidProviderReceiver,
+            #"Provider '{n.value}' is unavailable on this receiver form", b.unit.nameSpan(id));
+        else b.table.fail(DiagnosticCode.NullablePayloadAccess,
+            #"Provider '{n.value}' requires a present value", b.unit.nameSpan(id));
+        return empty();
+    }
+    if (n.kind == NodeKind.MemberCallExpression && t.nullable() && t.payload().primitiveFamily() != ""
+        && (textMethod(t.payload(), n.value)
+            || b.table.member(b.program.primitiveOwner(t.payload()), n.value, SymbolKind.Method) == 0)) {
+        unknownMethod(b, id, t.name);
+        return empty();
+    }
+    if (t.nullable() && (invoke || n.kind == NodeKind.MemberExpression)) {
+        if (n.kind == NodeKind.ScopedCallExpression)
+            b.table.fail(DiagnosticCode.NullablePayloadAccess, "A state call requires a non-null receiver", b.unit.nameSpan(id));
+        else if (invoke) b.table.fail(DiagnosticCode.NullablePayloadAccess, "Use ?. to call a member of a nullable receiver", n.span);
+        else b.table.fail(DiagnosticCode.NullablePayloadAccess, "Use ?. to access a nullable receiver", b.part(id, 0).span);
+        return empty();
+    }
+    if (invoke && t.array()) return arrayMethod(b, id, t);
+    if (invoke && t.symbol != 0 && !root.receiver) {
+        if (b.initializing != 0 && b.instanceStorage(b.child(id, 0)))
+            b.table.fail(DiagnosticCode.PartialClassInstance, "A method on a stored field requires a fully initialized instance", b.part(id, 0).span);
+        if (b.defaultRoot(b.child(id, 0)))
+            b.defaultError(b.unit.nameSpan(id), "A default cannot call a method on a read-only receiver");
+    }
+    if (invoke) t = b.program.methodView(b.body, b.child(id, 0), t);
+    // A nominal array keeps its leaf's symbol for type identity. Its
+    // providers still belong to the array, including recursive ::str.
+    usize owner = if (t.hasArrayShape()) 0 else t.symbol;
+    if (owner == 0 && !t.array()) owner = b.program.primitiveOwner(t);
+    if (owner == 0 && !t.array() && t.name != "") {
+        string bound := genericBound(b.table, b.context, t.name);
+        if (bound.endsWith("<_>")) owner = b.program.primitiveOwner(plain(bound.removeSuffix("<_>")));
+        else if (bound != "") owner = typeNamed(b.table, b.context, bound).symbol;
+    }
+    if (n.kind == NodeKind.NewExpression) {
+        usize scope, NodeId? parameter = genericParameter(b.table, b.context, b.part(id, 0).value);
+        if (parameter != null) {
+            def bounds := b.table.constructorsFor(scope, parameter);
+            if (bounds::size != 0) return call(b, id, bounds, 1, t);
+        }
+        if (owner == 0 || b.table.syntax(owner).kind != NodeKind.ClassDeclaration) {
+            if (parameter != null || t.name == "Object")
+                b.table.fail(DiagnosticCode.InvalidClassLifecycle, "No constructor declared for " + t.spelling(), n.span);
+            else b.table.fail(DiagnosticCode.InvalidClassLifecycle, "Construction requires a class type", b.node(base).span);
+            return empty();
+        }
+        return call(b, id, b.table.find(owner, b.table.get(owner).name), 1, t);
+    }
+    usize qualifier = 0;
+    if (n.kind == NodeKind.ScopedCallExpression && owner != 0 && b.part(id, 0).kind == NodeKind.ProviderExpression
+        && (b.table.get(owner).kind == SymbolKind.State || b.table.get(owner).kind == SymbolKind.StateAttachment)) {
+        qualifier = owner;
+        NodeId receiver := b.child(b.child(id, 0), 0);
+        t = stateHost(b, receiver, b.program.expression(b.body, receiver).first());
+        owner = t.symbol;
+    } else if (n.kind == NodeKind.ScopedCallExpression && !root.receiver) {
+        t = stateHost(b, b.child(id, 0), t);
+        if (t.symbol != 0) owner = t.symbol;
+    }
+    usize[] candidates = [];
+    if (root.receiver && b.table.isScope(owner)) {
+        candidates = b.table.scopeMembers(owner, n.value, b.unit.nameSpan(id), b.table.get(owner).file == b.declaration().file);
+        if (b.failed()) return empty();
+    } else {
+        if (invoke && !root.receiver && !scoped && t.symbol != 0 && b.table.syntax(t.symbol).kind == NodeKind.ClassDeclaration)
+            candidates = classMethods(b.program, t, n.value);
+        if (candidates::size == 0) candidates = b.members(owner, n.value);
+    }
+    if (n.kind == NodeKind.ProviderExpression && !root.receiver) {
+        usize active := stateTarget(b, stateHost(b, b.child(id, 0), t), n.value);
+        if (active != 0) {
+            checkStateAccess(b, id, b.child(id, 0), active);
+            return value({n.value, active}, active, true);
+        }
+    }
+    if (invoke) {
+        ResolvedType? literalType = null;
+        if (n.kind == NodeKind.ScopedCallExpression && (!root.receiver || qualifier != 0)) {
+            bool binding := b.program.numberState != 0 && numeric(b, t);
+            if (binding) {
+                if (t.numeric()) literalType = t;
+                t = b.program.signature(b.program.numberState).parents[0];
+            }
+            if (t.symbol != 0 && b.program.isObject(t)) {
+                candidates = stateMethods(b, id, t, qualifier);
+                if (b.failed()) return empty();
+                if (literalType != null) {
+                    NodeId source := if (qualifier == 0) b.child(id, 0) else b.child(b.child(id, 0), 0);
+                    LocalReference? local := b.program.local(b.body, b.unit.ungroup(source));
+                    if (local == null || b.program.constraint(b.body, local.declaration) == null) {
+                        b.table.fail(DiagnosticCode.InvalidStateDispatch,
+                            "This numeric binding has no active Constrained state", b.unit.nameSpan(id));
+                        return empty();
+                    }
+                }
+            }
+        }
+        if (candidates::size == 0) {
+            def source := b.node(b.unit.ungroup(base));
+            if (source.kind == NodeKind.NameExpression && source.value == "self" && !root.receiver)
+                b.table.fail(DiagnosticCode.UnknownMember, #"Type '{t.spelling()}' has no member method '{n.value}'",
+                             b.unit.nameSpan(id), "here");
+            else unknownMethod(b, id, t.name);
+            return empty();
+        }
+        usize before := b.narrowed::size;
+        NodeId[] proofs = [];
+        if (b.program.isStruct(t)) proofs = b.receiverProofs(id);
+        ExpressionInfo result := call(b, id, candidates, 1, t, hint, destinations, qualifier, literalType);
+        if (result.fallsThrough) b.requireReceiverProofs(proofs);
+        if (guard) b.restore(before);
+        return result;
+    }
+    for (def target <- candidates) {
+        Symbol s := b.table.get(target);
+        if (s.kind == SymbolKind.Field || s.kind == SymbolKind.EnumCase || s.kind == SymbolKind.Constant) {
+            if (!b.access(target, id)) return empty();
+            if (b.part(id, 0).value == "self") b.initialized(target, id);
+            if (s.kind == SymbolKind.Constant) checkConstant(b.program, target, b.unit.nameSpan(id));
+            ResolvedType result := memberType(b, b.program.signature(target).value, t, s.owner);
+            return value(valueType(result), target);
+        }
+        if (s.kind == SymbolKind.Type && !b.accessible(target)) {
+            // The parser represents a dotted expression as several member
+            // nodes. Label the complete nested type before ::new or ::type.
+            def where = n.span;
+            usize next = n.pastToken;
+            usize nested = target;
+            while (b.unit.token(next).lexeme == ".") {
+                def part := b.unit.token(next + 1);
+                nested = b.table.member(nested, part.lexeme, SymbolKind.Type);
+                if (nested == 0) break;
+                where.end = part.span.end;
+                next += 2;
+            }
+            b.table.fail(DiagnosticCode.PrivateNestedType, #"'{s.name}' is private", where, "", s.span);
+            return empty();
+        }
+        if (s.kind == SymbolKind.Type || s.kind == SymbolKind.Namespace || s.kind == SymbolKind.State || s.kind == SymbolKind.StateAttachment)
+            return value({s.name, target}, target, true);
+        if (s.kind == SymbolKind.Operator && n.kind == NodeKind.ProviderExpression) {
+            if (b.defaultRoot(b.child(id, 0)) && n.value == "str")
+                b.defaultError(b.part(id, 0).span, "A default cannot call a formatter through a read-only receiver");
+            return call(b, id, [target], 1, t);
+        }
+        if (s.kind == SymbolKind.Function) return functionValue(b, id, candidates, t);
+        if (s.kind == SymbolKind.Method) return value({"function", target}, target);
+    }
+    if (n.kind == NodeKind.ProviderExpression) return provider(b, id, t, root.receiver);
+    DiagnosticCode code = DiagnosticCode.InvalidStructField;
+    if (t.symbol != 0 && b.table.syntax(t.symbol).kind == NodeKind.EnumDeclaration)
+        code = DiagnosticCode.InvalidEnumMember;
+    else if (b.program.isObject(t))
+        code = if (t.symbol == 0 || b.table.syntax(t.symbol).kind == NodeKind.ClassDeclaration)
+               DiagnosticCode.InvalidClassMember else DiagnosticCode.UnknownMember;
+    b.table.fail(code, #"Unknown member '{n.value}' on {t.name}", b.unit.nameSpan(id));
+    return empty();
+}

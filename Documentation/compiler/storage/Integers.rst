@@ -23,4 +23,4 @@ storage layout <Aggregates.rst#struct-fields>`_.
 
 The compiler calculates integer alignment, array stride, and struct field
 positions in the `storage layout implementation
-<../../../Compiler/src/semantic/storage_layout.cpp>`_.
+<../../../Compiler/Backend/src/lowered_module.co>`_.

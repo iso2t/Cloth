@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Primitive Methods Require Their Library Declarations
+EXPECT: OK
+fn<int> f(int n) = n + int::max;
+
+# Lexical Declarations Shadow The Whole Builtin Group
+EXPECT: OK
+typedef<class> C { pub mt<string> abs() = "ok"; }
+fn<string> f(C item) = item.abs();
+
+EXPECT: OK
+typedef<class> C(pub def<int> print) { pub mt<int> f() = print; }
+
+EXPECT: OK
+typedef<class> C { pub mt<int> print(int n) = n;
+pub mt<int> f() { print(2); return self.print(1); } }
+
+EXPECT: C3021
+fn f(int print) { print(1); }
+
+EXPECT: OK
+fn println(bool b) {}
+fn f() { println(3); }
+
+EXPECT: C3024
+fn println(bool b) {}
+fn f() { println(3.0); }
+
+EXPECT: C3023
+fn println(bool b) {}
+fn f() { println(); }
+
+EXPECT: C3020
+fn f() { def x = print; }
+
+EXPECT: C3020
+fn f() { print = 1; }
+
+EXPECT: C3020
+fn f() { input++; }
+
+EXPECT: C3033
+fn exit(int i) {}
+fn<int> f() { exit(1); }
+
+EXPECT: OK
+typedef<class> C { pub mt<int> exit() = 7; pub mt<int> value() = exit(); }
+
+EXPECT: OK
+typedef<class> C(pub def<int> exit) { pub mt<int> value() = exit; }
+
+# Report The Invalid Operand Or Call Contract
+EXPECT: C3109
+fn f(int[] items) { items.append<int>(1); }
