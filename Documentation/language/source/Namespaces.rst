@@ -78,7 +78,7 @@ If two selections bind different declarations to the same qualified name,
 or opening a namespace brings a name into conflict at file scope, the
 compiler reports ``C3104``. Listing a name twice in one selection reports
 ``C2010``. See the `namespace selection tests
-<../../../Tests/Compiler/Semantic/namespace-selections.test>`_.
+<../../../Compiler/Tests/Frontend/Semantic/namespace-selections.test>`_.
 
 Namespace blocks
 ----------------
@@ -107,8 +107,8 @@ another file can write
 ``using Geometry::geometry::grid: advance;`` and call
 ``geometry::grid::advance(3)``. Add ``using namespace geometry::grid;``
 to call ``advance(3)`` directly. See the `namespace block example
-<../../../Tests/Compiler/Driver/Inputs/namespace-blocks/Geometry.co>`_
-and `its caller <../../../Tests/Compiler/Driver/Inputs/namespace-blocks/main.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/namespace-blocks/Geometry.co>`_
+and `its caller <../../../Compiler/Tests/Frontend/Driver/Inputs/namespace-blocks/main.co>`_.
 
 Importing a module
 ------------------
@@ -130,7 +130,7 @@ itself, and ``using samples.Tools: LIMIT;`` binds the file-level constant
 declarations. Two whole modules need distinct qualifiers in the same
 file. Local bindings take precedence for provider and state-method access.
 See the `qualified module example
-<../../../Tests/Compiler/Driver/Inputs/qualified-imports/main.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/qualified-imports/main.co>`_.
 
 Public imports
 --------------
@@ -166,7 +166,7 @@ Import each component a file uses. For example, calling ``std::println``
 requires ``using std::console;``. Standard library components resolve their
 own imports from the selected library root. A project can therefore use
 its own ``math.co`` alongside ``std::math``. See the
-`standard library guide <../../../Stdlib/README.rst>`_.
+`standard library guide <../../../Compiler/Stdlib/README.rst>`_.
 
 Standard library prelude
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -178,4 +178,4 @@ prelude selects ``Number`` and ``Constrained`` from ``std::numeric`` and
 ``Range`` from ``std::range``. It opens ``std`` in the prelude itself, so
 types such as ``Range<int>`` and bounds such as ``T: Number`` are available
 throughout a program. See the `prelude source
-<../../../Stdlib/StandardLibrary/src/std/prelude.co>`_.
+<../../../Compiler/Stdlib/StandardLibrary/src/std/prelude.co>`_.

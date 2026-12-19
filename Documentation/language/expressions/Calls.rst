@@ -54,7 +54,7 @@ An ``mt`` receives an instance as ``self``. In a type annotation, the
 same lowercase keyword names the enclosing type with its type arguments.
 In a state method it names the host type. A type function can use this
 spelling in its signature and in ``self::new(...)``. See the
-`receiver type example <../../../Tests/Compiler/Driver/self-type.co>`_.
+`receiver type example <../../../Compiler/Tests/Frontend/Driver/self-type.co>`_.
 
 .. code-block:: text
 
@@ -71,7 +71,7 @@ spelling in its signature and in ``self::new(...)``. See the
 The factory calls the primary constructor. A caller that imports ``Action``
 can write ``Action.fromCode(7)`` or ``Action::new(7)``. A function on a generic type uses
 the owner's type arguments, as in ``Box<int>.of(41)``. See the
-`runnable type function example <../../../Tests/Compiler/Driver/type-functions.co>`_.
+`runnable type function example <../../../Compiler/Tests/Frontend/Driver/type-functions.co>`_.
 
 Passing heap ownership
 ----------------------
@@ -110,7 +110,7 @@ consuming operation inside the function. Call such a function directly
 by name. Arguments evaluate in written order. If a later argument
 returns or jumps out of the call, Cloth releases each pending cell.
 See the `separately compiled call examples
-<../../../Tests/Compiler/Driver/Inputs/heap-ownership-calls.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/heap-ownership-calls.co>`_.
 
 Returning heap ownership
 ------------------------
@@ -150,7 +150,7 @@ In a value expression such as ``fresh() + 1``, Cloth reads the payload and
 releases the temporary cell at the end of the statement. A standalone
 ``fresh();`` also releases its result. Call functions that return ownership
 directly by name. See the `separately compiled return examples
-<../../../Tests/Compiler/Driver/Inputs/heap-ownership-returns.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/heap-ownership-returns.co>`_.
 
 Reference parameters
 --------------------
@@ -209,7 +209,7 @@ forward ``view`` to another read-only parameter or pass ``&view`` as a
 ``const int*``. Assigning to ``view`` or passing it to a writable
 reference produces a compile error. See the
 `runnable read-only reference example
-<../../../Tests/Compiler/Driver/Inputs/storage_refs/read_only_references.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/read_only_references.co>`_.
 
 A writable ``int?&`` parameter can fill or clear the caller's nullable
 slot. After the call, check presence again before reading the payload.
@@ -305,7 +305,7 @@ imports. With ``int** slot``, a callee can write the scalar through
 proof that the target lives long enough. The compiler rejects the
 address of a callee local and a borrow from an independently supplied
 parameter there. See the `runnable pointer parameter example
-<../../../Tests/Compiler/Driver/Inputs/storage_refs/pointer_parameters.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/pointer_parameters.co>`_.
 
 A parameter of type ``T*?`` accepts a matching pointer, a matching
 nullable pointer, or ``null``. Check for presence before dereferencing.
@@ -323,7 +323,7 @@ Assigning ``p = null;`` clears the callee's copy. A write through
 ``*p`` on the present branch updates the caller's target. An optional
 parameter can default to ``null`` or to an earlier pointer of a compatible
 type. See the `runnable nullable pointer example
-<../../../Tests/Compiler/Driver/Inputs/storage_refs/nullable_pointers.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/nullable_pointers.co>`_.
 
 An ``int?*`` parameter takes the address of a nullable integer. A callee
 can write ``*p = null;`` even with ``final int?* p``, so a call through
@@ -331,7 +331,7 @@ that pointer also invalidates a presence check on its target.
 A parameter of type ``int*?&`` can clear the caller's pointer itself.
 Check the pointer again before dereferencing it. See the
 `runnable nullable storage example
-<../../../Tests/Compiler/Driver/Inputs/storage_refs/nullable_storage.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/nullable_storage.co>`_.
 
 Read-only pointer parameters
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -370,7 +370,7 @@ A conversion can drop write access at the outer pointer layer. The
 type stored in that slot must match exactly, so passing an ``int**``
 to a ``const int**`` parameter is an error. See the
 `runnable read-only pointer example
-<../../../Tests/Compiler/Driver/Inputs/storage_refs/read_only_pointers.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/read_only_pointers.co>`_.
 
 Returning a borrowed pointer
 ----------------------------
@@ -407,7 +407,7 @@ its default back to the earlier argument it borrows.
 A caller can pass a stored field or array cell to ``same``. The returned
 pointer retains the original deletion or array invalidation checks, including
 across a native library boundary. See the `imported pointer-result example
-<../../../Tests/Compiler/Driver/Inputs/storage_refs/pointer_results.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/pointer_results.co>`_.
 
 Returning a borrowed reference
 ------------------------------
@@ -448,7 +448,7 @@ A reference returned from an ``if`` expression takes its slot from the
 selected arm. Stored fields and growable array cells passed by the caller
 retain their deletion and invalidation checks, including across a native
 library call. See the `runnable reference-result example
-<../../../Tests/Compiler/Driver/Inputs/storage_refs/reference_results.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/reference_results.co>`_.
 
 Writing through a reference result
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -484,7 +484,7 @@ original slot. Deleting the object that owns a field or invalidating a
 borrowed array element during the right-hand side causes the store to
 fail. For a function returning ``T*``, use an explicit dereference such
 as ``*address(count) = 2;``. See the `runnable direct-write example
-<../../../Tests/Compiler/Driver/Inputs/storage_refs/reference_result_writes.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/reference_result_writes.co>`_.
 
 Storing a named function
 ------------------------
@@ -511,7 +511,7 @@ evaluating the arguments.
 Calls through a function value take all arguments positionally, including
 parameters that have defaults on the original declaration. Zero, one, and
 multiple results work just as they do for a direct call. See the
-`native function-local example <../../../Tests/Compiler/Driver/function-locals.co>`_.
+`native function-local example <../../../Compiler/Tests/Frontend/Driver/function-locals.co>`_.
 
 Binding arguments
 -----------------
@@ -580,7 +580,7 @@ Overloads that bind the written arguments directly take priority over those
 that collect elements. ``T...`` and ``T[]`` denote the same parameter type
 for overload declarations. Calls through a function value take one array
 for that parameter. See the `runnable variadic example
-<../../../Tests/Compiler/Driver/Inputs/variadic_parameters/main.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/variadic_parameters/main.co>`_.
 
 Return values and bindings
 --------------------------
@@ -642,7 +642,7 @@ Use ``def<Type> name`` to declare a mutable header field, with the same
 visibility choices. If a body field previously copied a same-named
 parameter, declare that field once in the header. See the
 `runnable constructor example
-<../../../Tests/Compiler/Driver/class-header-fields.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/class-header-fields.co>`_.
 
 A secondary constructor delegates to the primary constructor of its own class.
 Both operate on the same instance. The primary constructor runs the

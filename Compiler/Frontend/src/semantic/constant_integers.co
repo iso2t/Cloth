@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::strings;
+using token.numeric_literals: integerWords, decimalDigits;
+
+// The lexer and the checker share 32-bit limbs in little-endian order.
+// Carry fits in the upper half of each word, even for a multiply-add.
+// Inside an operation use two's complement modulo 2^width. At the
+// declaration boundary keep canonical signed digits for LLVM and extents.
+const unsigned int<64> MASK = 4294967295;
+
+fn<unsigned int<64>[]> zeros(usize width) {
+    unsigned int<64>[] words = [];
+    for (def i <- 0..((width + 31) / 32)) words.append(0);
+    return words;
+}
+
+fn<unsigned int<64>[]> negate(unsigned int<64>[] words) {
+    unsigned int<64> carry = 1;
+    for (def i <- 0..words::size) {
+        carry += MASK ^ words[i];
+        words[i] = carry & MASK;
+        carry >>= 32;
+    }
+    return words;
+}
+
+fn<unsigned int<64>[]> pattern(string digits, usize width) {
+    unsigned int<64>[] words = integerWords(digits.removePrefix("-")) ?: [0];
+    usize count := (width + 31) / 32;
+    while (words::size < count) words.append(0);
+    while (words::size > count) words.removeAt(words::size - 1);
+    return if (digits.startsWith("-")) negate(words) else words;
+}
+
+fn<string> number(unsigned int<64>[] words, usize width, bool sign) {
+    usize last := words::size - 1;
+    usize bit := (width - 1) % 32;
+    unsigned int<64> one := 1;
+    bool negative := sign && (words[last] & (one << bit)) != 0;
+    if (negative) words = negate(words);
+    words[last] &= MASK >> (31 - bit);
+    return (if (negative) "-" else "") + decimalDigits(words);
+}
+
+pub fn<string> wrap(string digits, usize width, bool sign) = number(pattern(digits, width), width, sign);
+
+pub fn<string> limit(usize width, bool sign, bool maximum) {
+    def words = zeros(width);
+    if (sign) words[words::size - 1] = 1 << ((width - 1) % 32);
+    if (maximum) {
+        for (def i <- 0..words::size) words[i] ^= MASK;
+    }
+    return number(words, width, sign);
+}
+
+pub fn<int> compareIntegers(string x, string y) {
+    if (x == y) return 0;
+    if (x.startsWith("-") != y.startsWith("-")) return if (x.startsWith("-")) -1 else 1;
+    int order := if (x.startsWith("-")) -1 else 1;
+    if (x::size != y::size) return if (x::size < y::size) -order else order;
+    char[] a := x.toChars();
+    char[] b := y.toChars();
+    for (def i <- 0..a::size) {
+        if (a[i] != b[i]) return if (a[i].toInt() < b[i].toInt()) -order else order;
+    }
+    return 0;
+}
+
+fn<unsigned int<64>[]> product(final unsigned int<64>[] a, final unsigned int<64>[] b) {
+    def result = zeros(a::size * 32);
+    for (def i <- 0..a::size) {
+        if (a[i] == 0) continue;
+        unsigned int<64> carry = 0;
+        for (def j <- 0..(a::size - i)) {
+            carry += a[i] * b[j] + result[i + j];
+            result[i + j] = carry & MASK;
+            carry >>= 32;
+        }
+    }
+    return result;
+}
+
+fn<unsigned int<64>[]> power(unsigned int<64>[] factor, final unsigned int<64>[] exponent) {
+    def result = zeros(factor::size * 32);
+    result[0] = 1;
+    usize count = exponent::size * 32;
+    while (count > 0 && (exponent[(count - 1) / 32] >> ((count - 1) % 32)) == 0) count--;
+    for (def i <- 0..count) {
+        if (((exponent[i / 32] >> (i % 32)) & 1) != 0) result = product(result, factor);
+        if (i + 1 < count) factor = product(factor, factor);
+    }
+    return result;
+}
+
+// Long division on magnitudes. The caller has checked zero and min / -1.
+fn<unsigned int<64>[]> divide(final unsigned int<64>[] a, final unsigned int<64>[] b, bool remainder) {
+    def quotient = zeros(a::size * 32);
+    def rest = zeros(a::size * 32);
+    usize bits = a::size * 32;
+    while (bits > 0) {
+        bits--;
+        unsigned int<64> carry = (a[bits / 32] >> (bits % 32)) & 1;
+        for (def i <- 0..rest::size) {
+            carry += rest[i] << 1;
+            rest[i] = carry & MASK;
+            carry >>= 32;
+        }
+        usize j = rest::size;
+        while (j > 0 && rest[j - 1] == b[j - 1]) j--;
+        if (j > 0 && rest[j - 1] < b[j - 1]) continue;
+        quotient[bits / 32] |= 1 << (bits % 32);
+        unsigned int<64> borrow = 0;
+        for (def i <- 0..rest::size) {
+            unsigned int<64> sub := b[i] + borrow;
+            borrow = if (rest[i] < sub) 1 else 0;
+            rest[i] = (rest[i] - sub) & MASK;
+        }
+    }
+    return if (remainder) rest else quotient;
+}
+
+fn<unsigned int<64>[]> shift(final unsigned int<64>[] a, usize count, bool right, bool negative) {
+    usize bits := a::size * 32;
+    def result = zeros(bits);
+    for (def i <- 0..bits) {
+        if (!right && i < count) continue;
+        usize source := if (right) i + count else i - count;
+        if (if (source >= bits) negative else ((a[source / 32] >> (source % 32)) & 1) != 0)
+            result[i / 32] |= 1 << (i % 32);
+    }
+    return result;
+}
+
+pub fn<string> arithmetic(string op, string x, string y, usize width, bool sign) {
+    if (op == "/" || op == "%") {
+        def a := pattern(x.removePrefix("-"), width);
+        def b := pattern(y.removePrefix("-"), width);
+        def result := divide(a, b, op == "%");
+        bool negative := x.startsWith("-") != (op == "/" && y.startsWith("-"));
+        return number(if (negative) negate(result) else result, width, sign);
+    }
+    def a = pattern(x, width);
+    if (op == "<<" || op == ">>") {
+        int count := std::parse<int>(y) ?: 0;
+        return number(shift(a, count -> usize, op == ">>", x.startsWith("-")), width, sign);
+    }
+    def b := pattern(y, width);
+    if (op == "**") return number(power(a, b), width, sign);
+    if (op == "*") return number(product(a, b), width, sign);
+    unsigned int<64> carry = if (op == "-") 1 else 0;
+    for (def i <- 0..a::size) {
+        if (op == "&") a[i] &= b[i];
+        else if (op == "|") a[i] |= b[i];
+        else if (op == "^") a[i] ^= b[i];
+        else {
+            carry += a[i] + (if (op == "-") MASK ^ b[i] else b[i]);
+            a[i] = carry & MASK;
+            carry >>= 32;
+        }
+    }
+    return number(a, width, sign);
+}

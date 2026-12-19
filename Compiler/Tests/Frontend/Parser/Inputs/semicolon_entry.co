@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using semicolon_module: Ticket;
+fn accepts(Ticket item) {}
+pub fn<int> main() = 42;

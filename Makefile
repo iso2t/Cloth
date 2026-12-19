@@ -1,89 +1,80 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-CXX ?= g++
-CXXFLAGS ?= -Wall -Wextra -g
-BUILD_DIR ?= build
-
 .DEFAULT_GOAL := all
 .DELETE_ON_ERROR:
-
-include Compiler/Kbuild
-include Diagnostics/Kbuild
-include Backend/Kbuild
-include Runtime/Kbuild
+BUILD_DIR ?= build
+LLVM_CONFIG ?= llvm-config
 
 ifeq ($(OS),Windows_NT)
-ifneq ($(filter default undefined,$(origin CC)),)
+PYTHON ?= python
+ifeq ($(origin CC),default)
 CC := gcc
 endif
 exe_suffix := .exe
-# Deep expressions and self-compilation exceed MinGW's default 2 MiB stack.
 compiler_stack_ldflags := -Wl,--stack,16777216
-driver_ldflags := -municode $(compiler_stack_ldflags)
 make_dir = powershell.exe -NoProfile -Command "[void][System.IO.Directory]::CreateDirectory('$(@D)')"
-run_path = $(subst /,\,$(abspath $<))
 else
+PYTHON ?= python3
 make_dir = mkdir -p "$(@D)"
-run_path = $(abspath $<)
 endif
 
-CC ?= cc
-musubi_object := $(BUILD_DIR)/obj/ThirdParty/musubi/musubi_impl.o
-utf8proc_object := $(BUILD_DIR)/obj/ThirdParty/utf8proc/utf8proc.o
-objects := $(addprefix $(BUILD_DIR)/obj/,$(obj-y)) \
-           $(addprefix $(BUILD_DIR)/obj/Diagnostics/,$(diagnostics-obj-y)) \
-           $(addprefix $(BUILD_DIR)/obj/Backend/,$(backend-obj-y)) \
-           $(musubi_object) $(utf8proc_object)
 program := $(BUILD_DIR)/cloth$(exe_suffix)
-bootstrap_program := $(BUILD_DIR)/Bootstrap$(exe_suffix)
+seed := Compiler/build/self-host/Bootstrap$(exe_suffix)
+seed_tool := Compiler/Bootstrap/seed.py
 shuttle_dir := $(BUILD_DIR)/shuttle
+shuttle := $(shuttle_dir)/debug/shuttle$(exe_suffix)
+cloth_toolchain_triple := $(shell $(CC) $(CPPFLAGS) $(CFLAGS) -dumpmachine)
+ifeq ($(cloth_toolchain_triple),)
+$(error Cannot determine the runtime target with "$(CC) -dumpmachine")
+endif
 
-include Stdlib/Makefile
-include Runtime/Makefile
-include Tests/Makefile
+include Compiler/Stdlib/Makefile
+include Compiler/Runtime/Kbuild
+include Compiler/Runtime/Makefile
+include Compiler/Tests/Makefile
 
-.PHONY: all run
-all: $(program) runtime
-
-# Build the runtime directly. The runtime packaging target queries the C++ driver.
-.PHONY: bootstrap
-bootstrap: $(runtime_archive) stdlib
-	cargo build --locked --manifest-path Shuttle/Cargo.toml --target-dir "$(shuttle_dir)"
-	"$(PYTHON)" Bootstrap/seed.py rebuild $(if $(filter 1,$(BOOTSTRAP_QUICK)),--single-stage) \
-		--shuttle "$(shuttle_dir)/debug/shuttle$(exe_suffix)" \
-		--runtime "$(runtime_archive)" --output "$(BUILD_DIR)"
-
+.PHONY: all run seed bootstrap package-seed
+all: $(program)
 run: $(program)
-	"$(run_path)" --kind library --stdlib Stdlib/StandardLibrary/src --src Stdlib/StandardLibrary/src/Library.co
+	"$(abspath $(program))" --kind library --stdlib "$(stdlib_source)" --src "$(stdlib_source)/Library.co"
 
-$(program): $(objects) Makefile Compiler/Kbuild Diagnostics/Kbuild Backend/Kbuild
-	$(CXX) $(LDFLAGS) $(driver_ldflags) $(objects) $(backend_ldlibs) $(LDLIBS) -o "$@"
+# Never replace an existing local seed. The installer checks both archive digests.
+seed: $(seed)
+$(seed):
+	"$(PYTHON)" $(seed_tool) fetch $(if $(SEED_ARCHIVE),--archive "$(SEED_ARCHIVE)")
 
-$(BUILD_DIR)/obj/%.o: Compiler/src/%.cpp Makefile compile_flags.txt
-	@$(make_dir)
-	$(CXX) @compile_flags.txt $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c "$<" -o "$@"
+shuttle_inputs := Shuttle/Cargo.toml Shuttle/Cargo.lock $(wildcard Shuttle/src/*.rs)
+$(shuttle): $(shuttle_inputs)
+	cargo build --locked --manifest-path Shuttle/Cargo.toml --target-dir "$(shuttle_dir)"
 
-$(BUILD_DIR)/obj/Diagnostics/cde/diagnostic_reporter.o: private override CPPFLAGS += $(cde_cppflags)
-$(BUILD_DIR)/obj/token/numeric_literals.o $(BUILD_DIR)/obj/util/unicode_identifier.o: private override CPPFLAGS += -DUTF8PROC_STATIC
+# A width override for an additional runtime must never change the host compiler.
+host_runtime := $(BUILD_DIR)/lib/cloth/$(cloth_toolchain_triple)/libcloth_runtime.a
+ifneq ($(runtime_archive),$(host_runtime))
+$(host_runtime):
+	+$(MAKE) --no-print-directory RUNTIME_TARGET_BITS=$(runtime_host_bits) "$@"
+endif
 
-$(BUILD_DIR)/obj/Diagnostics/%.o: Diagnostics/src/%.cpp Makefile compile_flags.txt
-	@$(make_dir)
-	$(CXX) @compile_flags.txt $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c "$<" -o "$@"
+# Directory timestamps also catch removed compiler and library sources.
+compiler_tree = $(1) $(wildcard $(1)/*.co $(1)/*.clib $(1)/*.h $(1)/*.inc) \
+                $(foreach d,$(patsubst %/,%,$(wildcard $(1)/*/)),$(call compiler_tree,$(d)))
+compiler_sources := $(foreach dir,Frontend Backend Diagnostics Runtime/include ThirdParty,$(call compiler_tree,Compiler/$(dir)))
+compiler_inputs := $(compiler_sources) $(stdlib_source) $(addprefix $(stdlib_source)/,$(filter %/,$(stdlib_entries))) \
+                   Compiler/build.k $(wildcard Compiler/*/module.k) \
+                   $(wildcard Compiler/Bootstrap/llvm-link*) Compiler/Bootstrap/toolchain.c $(seed_tool)
 
-$(BUILD_DIR)/obj/Diagnostics/cde/render.o: Diagnostics/src/cde/render.c Makefile Diagnostics/Kbuild
-	@$(make_dir)
-	$(CC) -std=c11 $(cde_cppflags) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c "$<" -o "$@"
+# Normal builds are incremental. An explicit bootstrap always starts from the seed.
+bootstrap: $(program)
+ifneq ($(filter bootstrap test-bootstrap,$(MAKECMDGOALS)),)
+.PHONY: force-bootstrap
+$(program): force-bootstrap
+compare_stages := $(if $(filter 1,$(BOOTSTRAP_QUICK)),,yes)
+endif
 
-$(BUILD_DIR)/obj/Backend/%.o: Backend/src/%.cpp Makefile Backend/Kbuild compile_flags.txt
-	@$(make_dir)
-	$(CXX) @compile_flags.txt $(CPPFLAGS) $(backend_cppflags) $(CXXFLAGS) -MMD -MP -c "$<" -o "$@"
+$(program): $(seed) $(shuttle) $(host_runtime) $(stdlib_files) $(compiler_inputs) Makefile
+	"$(PYTHON)" $(seed_tool) rebuild $(if $(compare_stages),,--single-stage) \
+		--shuttle "$(shuttle)" --runtime "$(host_runtime)" --output "$(BUILD_DIR)"
 
-$(musubi_object): ThirdParty/musubi/src/musubi_impl.c Makefile
-	@$(make_dir)
-	$(CC) -std=c11 $(CPPFLAGS) $(CFLAGS) -DMU_API= -MMD -MP -c "$<" -o "$@"
-
-$(utf8proc_object): ThirdParty/utf8proc/utf8proc.c Makefile
-	@$(make_dir)
-	$(CC) -std=c11 -DUTF8PROC_STATIC $(CPPFLAGS) $(CFLAGS) -MMD -MP -c "$<" -o "$@"
-
--include $(objects:.o=.d)
+# A distribution always compares both stages and bundles this checkout's runtime.
+package-seed: $(seed) $(shuttle) $(host_runtime)
+	"$(PYTHON)" $(seed_tool) package --shuttle "$(shuttle)" --runtime "$(host_runtime)" \
+		--output "$(BUILD_DIR)/seeds"

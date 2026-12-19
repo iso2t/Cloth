@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Frontend: NodeId, NodeKind, SymbolKind;
+using lowering.aggregate_storage: fieldData, readSlot;
+using lowering.array_access: readIndex;
+using lowering.array_shape: SlotAddress, growableWitness, tracksShape;
+using lowering.array_storage: snapshot;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using value_types: ValueRef;
+
+pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id) {
+    // If a field always exits, only its predecessors' effects are needed.
+    // No partially constructed value or owned field can escape.
+    if (!f.owner.program.expression(f.context, id).fallsThrough) {
+        for (def i <- 0..f.unit.node(id).childCount) {
+            expression(f, f.unit.child(id, i));
+            if (!f.active()) break;
+        }
+        return {0, 0};
+    }
+    def type := f.typeOf(id);
+    def storage := f.llvmType(id);
+    if (!f.active()) return {0, 0};
+    def fields := f.owner.program.structFields(f.context, type);
+    if (fields::size != f.unit.node(id).childCount) {
+        f.fail(id, "Expected one initializer for each struct field");
+        return {0, 0};
+    }
+    ValueRef result = f.module.initial(storage);
+    for (def i <- 0..fields::size) {
+        NodeId item := f.unit.child(id, i);
+        def value := f.lowerAs(item, fields[i]);
+        if (!f.active()) return {0, 0};
+        def field := snapshot(f, item, fields[i], value);
+        if (!f.active()) return {0, 0};
+        result = f.module.insert(result, i, field);
+        // An enum constant has no previous array shape. The field's
+        // nullable tag supplies its current presence when it is copied.
+        if (!f.constantPayload && tracksShape(fields[i])) {
+            def index := f.owner.witness(type, i);
+            def shape := if (fields[i].payload().dynamicArray())
+                growableWitness(f, fields[i], field, f.module.initial(f.owner.valueType(f.context, item, fields[i])))
+                else f.module.extract(field, 0);
+            result = f.module.insert(result, index, shape);
+        }
+    }
+    return result;
+}
+
+// A chain of fields shares one receiver. A call or an index at the
+// root must run only once, even for a read followed by a write.
+pub fn<NodeId> fieldRoot(FunctionLowering f, NodeId id) {
+    NodeId root = id;
+    while (f.unit.node(root).kind == NodeKind.MemberExpression || f.unit.node(root).kind == NodeKind.GroupExpression) {
+        if (f.classField(root) || f.enumField(root) || f.namedConstant(root)) break;
+        root = f.unit.child(root, 0);
+    }
+    return root;
+}
+
+pub fn<usize> fieldIndex(FunctionLowering f, NodeId id) {
+    def program := f.owner.program;
+    usize symbol := program.expression(f.context, id).target;
+    if (symbol == 0 || program.table.get(symbol).kind != SymbolKind.Field) {
+        f.fail(id, "Expected a checked struct field");
+        return 0;
+    }
+    return program.table.get(symbol).ordinal;
+}
+
+// Walk from the inside out. Project an address at every step for a
+// stored receiver, or extract fields directly from an SSA aggregate.
+pub fn<SlotAddress> projectSlot(FunctionLowering f, NodeId root, NodeId id, ValueRef operand, bool address) {
+    if (!f.active() || root.index == id.index) return {operand, {0, 0}};
+    NodeId base := f.unit.child(id, 0);
+    def projected := projectSlot(f, root, base, operand, address);
+    if (f.unit.node(id).kind == NodeKind.GroupExpression) return projected;
+    def parent := if (base.index == root.index) projected.operand else f.view(base, projected.operand, address);
+    usize index := fieldIndex(f, id);
+    if (!f.active()) return {{0, 0}, {0, 0}};
+    if (!address) return {f.module.extract(parent, index), {0, 0}};
+    def storage := f.storageType(base);
+    def type := f.declaredType(id);
+    ValueRef witness = {0, 0};
+    if (tracksShape(type)) witness = f.module.field(storage, parent, f.owner.witness(f.typeOf(base), index));
+    return {fieldData(f, type, f.module.field(storage, parent, index)), witness};
+}
+
+pub fn<ValueRef> project(FunctionLowering f, NodeId root, NodeId id, ValueRef operand, bool address) =
+    projectSlot(f, root, id, operand, address).operand;
+
+pub fn<ValueRef> readField(FunctionLowering f, NodeId id) {
+    NodeId root := fieldRoot(f, id);
+    if (f.unit.node(root).kind == NodeKind.IndexExpression && f.owner.program.indexed(f.context, root) == null)
+        return readIndex(f, root, id);
+    ValueRef? slot := f.localSlot(root);
+    if (!f.active()) return {0, 0};
+    if (slot == null) return project(f, root, id, expression(f, root), false);
+    if (f.receiverRoot(root) && f.unit.node(root).value != "self") f.checkReceiverAccess(root);
+    f.checkCell(root);
+    def field := project(f, root, id, slot, true);
+    if (!f.active()) return {0, 0};
+    if (!f.classField(root)) f.checkReceiverAccess(root);
+    def type := f.declaredType(id);
+    return readSlot(f, id, type, field, tracksShape(type));
+}

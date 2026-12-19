@@ -29,7 +29,7 @@ Both ``meter is Idle`` and ``meter is Loaded`` then hold for this meter.
 In ``load``, ``alias`` and ``meter`` refer to the same instance. Only
 ``Loaded`` supplies ``reading()``, so the call through ``meter`` uses that
 body. Inside it, ``state`` is the integer supplied on entry. See the
-`meter example <../../../Tests/Compiler/Semantic/Inputs/dispatch/meter.co>`_.
+`meter example <../../../Compiler/Tests/Frontend/Semantic/Inputs/dispatch/meter.co>`_.
 
 Declaring and attaching states
 ------------------------------
@@ -65,7 +65,7 @@ attachment and write ``pub default(1) state Loaded;``. The default seeds
 the initial set. Constructors and entry hooks can enter or leave states
 before ``new`` returns. Leaving the default later can make the set empty.
 
-In the `native example <../../../Tests/Compiler/Driver/Inputs/object-initial-state.co>`_,
+In the `native example <../../../Compiler/Tests/Frontend/Driver/Inputs/object-initial-state.co>`_,
 ``Player`` declares ``Playing`` and starts empty. Its subclass ``Radio``
 selects ``Tuned`` as its default. ``PortableRadio`` adds ``Scanning`` and
 inherits that default. ``PortableRadio::new()`` enters ``Tuned`` with its
@@ -75,12 +75,12 @@ Both states are active, and the ``Tuned`` entry hook prints ``19`` once.
 ``MutedRadio`` chooses its own ``Muted`` default and its entry hook prints
 ``muted``.
 
-Run the `driver test <../../../Tests/Compiler/Driver/method-dispatch.test>`_
+Run the `driver test <../../../Compiler/Tests/Frontend/Driver/method-dispatch.test>`_
 from the repository root. On Windows with MinGW, use ``mingw32-make``.
 
 .. code-block:: console
 
-   make test-file CASE=Tests/Compiler/Driver/method-dispatch.test
+   make test-file CASE=Compiler/Tests/Frontend/Driver/method-dispatch.test
 
 Transitions and payloads
 ------------------------
@@ -105,14 +105,14 @@ the old one and enter the new one.
 A state body can use ``self`` to access the host and ``init { ... }`` to
 run code each time that state is entered. A running state method keeps
 the payload it received when called. In the
-`native state example <../../../Tests/Compiler/Driver/Inputs/state-dispatch.co>`_,
+`native state example <../../../Compiler/Tests/Frontend/Driver/Inputs/state-dispatch.co>`_,
 ``finish()`` leaves ``Recording``, enters ``Ready``, then reads both
 elements of its original array.
 
 The payload must match the declared type. Changing the transition in
 ``load`` to ``alias -> Loaded(false)`` produces ``C3129`` because
 ``Loaded`` requires an ``int``. See the `rejected transition
-<../../../Tests/Compiler/Semantic/Inputs/dispatch/wrong_payload.co>`_.
+<../../../Compiler/Tests/Frontend/Semantic/Inputs/dispatch/wrong_payload.co>`_.
 
 If ``Playing`` takes an ``int?`` payload, entering ``Playing(null)`` makes
 ``player is Playing`` true. Inside a ``Playing`` method, ``state`` then
@@ -135,8 +135,8 @@ state through an alias, and the call sees the resulting set.
 Cloth reports ``C3130`` at ``track`` if it can prove that ``player`` is
 empty when it reaches ``player::track()``. The same code diagnoses a set
 whose active states all omit the method. See the
-`empty receiver <../../../Tests/Compiler/Semantic/invalid-empty-state.co>`_
-and `missing state method <../../../Tests/Compiler/Semantic/invalid-active-state.co>`_ diagnostics.
+`empty receiver <../../../Compiler/Tests/Frontend/Semantic/invalid-empty-state.co>`_
+and `missing state method <../../../Compiler/Tests/Frontend/Semantic/invalid-active-state.co>`_ diagnostics.
 
 If two active states implement the same signature, name the state in
 the call. For example, with both ``Playing`` and ``Muted`` active,
@@ -144,8 +144,8 @@ the call. For example, with both ``Playing`` and ``Muted`` active,
 the named state's body with its own payload. A qualified call requires
 that state to be active. An unqualified ``player::status()`` is ambiguous
 even if one state was entered more recently. See the
-`native player example <../../../Tests/Compiler/Driver/Inputs/active-states.co>`_
-and the `compile-time ambiguity diagnostic <../../../Tests/Compiler/Semantic/ambiguous-active-states.co>`_.
+`native player example <../../../Compiler/Tests/Frontend/Driver/Inputs/active-states.co>`_
+and the `compile-time ambiguity diagnostic <../../../Compiler/Tests/Frontend/Semantic/ambiguous-active-states.co>`_.
 
 Cloth reports a provable ambiguity or inactive qualified call as
 ``C3130``. If membership depends on runtime data, a missing implementation

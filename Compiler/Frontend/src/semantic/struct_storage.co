@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using parser.subs.type_parser: primitive;
+using semantic.checked_program: CheckedProgram;
+using semantic.instances: checkGenericLimit;
+using semantic.symbol_table: SymbolKind, SymbolTable;
+using semantic.types: baseName, typeSymbol;
+using util.unicode_identifier: nameBefore, sameName;
+
+// An argument keeps its declaring symbol through substitution. Two modules
+// can each supply a private Item to the very same Cell<Wrap<Item>> template.
+// Index zero denotes a builtin, whose full spelling is kept in suffix.
+typedef<struct> Argument { pub usize type, pub string suffix; }
+typedef<struct> Field { pub usize symbol, pub usize target; }
+typedef<struct> Visit { pub usize type, pub usize next; }
+
+typedef<struct> Layout {
+    pub usize symbol, pub usize parameter, pub Argument[] arguments,
+    pub usize depth, pub usize root, pub usize nesting, pub bool symbolic,
+    pub Field[] fields;
+}
+
+final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table) {
+    def<Layout[]> types = [];
+    def<usize[]> order = [];
+    def<usize> current = 0;
+    def<usize> openCount = 0;
+    def<usize> closedCount = 0;
+
+    mt<Layout> get(usize id) {
+        usize index := id - 1;
+        return types[index];
+    }
+
+    // Symbols are collected in file and declaration order. Compare nested
+    // arguments by that same order, independently of when we discovered them.
+    mt<int> compare(Layout a, Layout b, string aSuffix ?: "", string bSuffix ?: "") {
+        if (a.symbol != b.symbol) return if (a.symbol < b.symbol) -1 else 1;
+        if (a.parameter != b.parameter) return if (a.parameter < b.parameter) -1 else 1;
+        if (aSuffix != bSuffix) return if (nameBefore(aSuffix, bSuffix)) -1 else 1;
+        for (def i <- 0..a.arguments::size) {
+            if (i == b.arguments::size) return 1;
+            def left := a.arguments[i];
+            def right := b.arguments[i];
+            if (left.type != right.type) {
+                if (left.type == 0) return -1;
+                if (right.type == 0) return 1;
+                int result := compare(get(left.type), get(right.type), left.suffix, right.suffix);
+                if (result != 0) return result;
+            }
+            if (left.suffix != right.suffix) return if (nameBefore(left.suffix, right.suffix)) -1 else 1;
+        }
+        return if (a.arguments::size < b.arguments::size) -1 else 0;
+    }
+
+    // Insert each specialization once, before expanding its fields. Shared
+    // arguments use indices so a nested Pair<T,T> need not copy T twice.
+    mt<usize> intern(usize symbol, usize parameter, Argument[] arguments, usize field ?: 0) {
+        Layout layout = {symbol, parameter, arguments, 0, symbol, 0, parameter != 0, []};
+        usize low = 0;
+        usize high = order::size;
+        while (low < high) {
+            usize mid := (low + high) / 2;
+            int result := compare(layout, get(order[mid]));
+            if (result == 0) return order[mid];
+            if (result < 0) high = mid;
+            else low = mid + 1;
+        }
+        if (arguments::size != 0) {
+            layout.depth = 1;
+            if (field != 0) {
+                def parent := types[current];
+                layout.depth += parent.depth;
+                if (parent.depth != 0) layout.root = parent.root;
+            }
+            for (def arg <- arguments) {
+                usize depth = 1;
+                if (arg.type != 0) {
+                    def child := get(arg.type);
+                    depth += child.nesting;
+                    if (child.symbolic) layout.symbolic = true;
+                }
+                if (depth > layout.nesting) layout.nesting = depth;
+            }
+            usize count := if (layout.symbolic) openCount else closedCount;
+            def site := table.get(if (field == 0) symbol else field).span;
+            checkGenericLimit(table, symbol, site, layout.depth, count, layout.nesting, layout.symbolic, layout.root);
+            if (table.failed) return 0;
+            if (layout.symbolic) openCount++;
+            else closedCount++;
+        }
+        types.append(layout);
+        order.insert(low, types::size);
+        return types::size;
+    }
+
+    // Resolve written arguments in the caller and omitted ones in the
+    // declaring module, with earlier parameters already bound.
+    mt<Argument> resolve(usize scope, NodeId id, final Argument[] bindings, usize field, usize level ?: 0) {
+        if (table.failed) return {0, ""};
+        if (level > 256) {
+            checkGenericLimit(table, scope, table.get(field).span, 0, 0, level, true);
+            return {0, ""};
+        }
+        def unit := table.unit(scope);
+        def node := unit.node(id);
+        string base := baseName(node.value);
+        if (primitive(base)) return {0, node.value};
+        usize? end := node.value.lastIndexOf(">");
+        string suffix = if (end == null) node.value.removePrefix(base) else node.value.substring(end + 1, node.value::size);
+        def names := program.signature(scope).generics;
+        for (def i <- 0..bindings::size) {
+            if (!sameName(names[i], base)) continue;
+            def bound := bindings[i];
+            if (bound.suffix.endsWith("?")) suffix = suffix.removePrefix("?");
+            return {bound.type, bound.suffix + suffix};
+        }
+        usize symbol := typeSymbol(table, scope, base);
+        if (symbol == 0) return {0, node.value};
+        if (base == "self") return {intern(symbol, 0, bindings, field), suffix};
+        Argument[] args = [];
+        for (def i <- 0..node.childCount) {
+            if (unit.childNode(id, i).kind == NodeKind.TypeArgument)
+                args.append(resolve(scope, unit.child(id, i), bindings, field, level + 1));
+        }
+        if (args::size < program.signature(symbol).generics::size) {
+            def source := table.unit(symbol);
+            def declaration := table.get(symbol).declaration;
+            usize index = 0;
+            for (def i <- 0..table.syntax(symbol).childCount) {
+                if (source.childNode(declaration, i).kind != NodeKind.TypeParameter) continue;
+                if (index == args::size) {
+                    NodeId? fallback := source.first(source.child(declaration, i), NodeKind.DefaultType);
+                    if (fallback != null) args.append(resolve(symbol, fallback, args, field, level + 1));
+                }
+                index++;
+            }
+        }
+        return {intern(symbol, 0, args, field), suffix};
+    }
+
+    mt collect() {
+        for (def id <- 1..table.size() + 1) {
+            if (table.get(id).kind != SymbolKind.Type || table.syntax(id).kind != NodeKind.StructDeclaration) continue;
+            Argument[] args = [];
+            for (def i <- 0..program.signature(id).generics::size) args.append({intern(id, i + 1, []), ""});
+            intern(id, 0, args);
+            if (table.failed) return;
+        }
+        while (current < types::size && !table.failed) {
+            def layout := types[current];
+            if (layout.parameter == 0 && table.syntax(layout.symbol).kind == NodeKind.StructDeclaration) {
+                Field[] fields = [];
+                usize index = table.head(layout.symbol);
+                while (index != 0 && !table.failed) {
+                    def entry := table.entry(index);
+                    index = entry.next;
+                    def member := table.get(entry.target);
+                    if (member.kind != SymbolKind.Field) continue;
+                    NodeId? site := table.unit(entry.target).first(member.declaration, NodeKind.TypeReference);
+                    if (site == null) continue;
+                    def value := resolve(layout.symbol, site, layout.arguments, entry.target);
+                    // Arrays and nullable fields still require their element
+                    // layout. Only the outer suffix is removed at this edge.
+                    if (value.type != 0) fields.append({entry.target, value.type});
+                }
+                types[current].fields = fields;
+            }
+            current++;
+        }
+    }
+
+    pub mt check() {
+        collect();
+        if (table.failed) return;
+        // A shared layout is legal. Only an edge back into the active
+        // field path closes a cycle. Keep the path off the call stack.
+        int[] marks = [];
+        for (def id <- order) marks.append(0);
+        Visit[] path = [];
+        for (def root <- order) {
+            if (marks[root - 1] != 0) continue;
+            marks[root - 1] = 1;
+            path.append({root, 0});
+            while (path::size != 0) {
+                usize top := path::size - 1;
+                def step := path[top];
+                def layout := get(step.type);
+                if (step.next == layout.fields::size) {
+                    marks[step.type - 1] = 2;
+                    path.removeAt(top);
+                    continue;
+                }
+                def field := layout.fields[step.next];
+                path[top].next++;
+                if (marks[field.target - 1] == 2) continue;
+                if (marks[field.target - 1] == 1) {
+                    def s := table.get(get(field.target).symbol);
+                    table.fail(DiagnosticCode.RecursiveStruct, #"Recursive storage in struct '{s.name}'",
+                               table.get(field.symbol).span, "", s.span);
+                    return;
+                }
+                marks[field.target - 1] = 1;
+                path.append({field.target, 0});
+            }
+        }
+    }
+}
+
+pub fn checkStorage(CheckedProgram program) {
+    def graph := StorageGraph::new(program, program.table);
+    graph.check();
+    graph::delete;
+}

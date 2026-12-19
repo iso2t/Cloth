@@ -28,7 +28,7 @@ Manuals
 * `Cloth language reference <language/index.rst>`_
 * `Create projects, add modules, and link libraries with Shuttle <../Shuttle/README.rst>`_
 * `Cloth compiler manual <compiler/index.rst>`_
-* `Standard library modules <../Stdlib/README.rst>`_
+* `Standard library modules <../Compiler/Stdlib/README.rst>`_
 
 Contributing
 ------------
@@ -44,7 +44,7 @@ submitting contributions are set out in the project's
   disclosure requirements in `AI Agents <contributing/AI%20Agents.rst>`_.
 * Propose significant changes to the language or compiler through the
   `RFC Process <contributing/RFC%20Process.rst>`_.
-* Follow the C++ naming, formatting, and license header conventions in
+* Follow the naming, formatting, and license header conventions in
   `Code Style <contributing/Code%20Style.rst>`_.
 * For help placing a page or checking an example, see the guide to
   `writing Cloth documentation <contributing/Documentation.rst>`_.

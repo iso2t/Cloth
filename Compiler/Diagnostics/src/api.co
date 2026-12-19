@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::console;
+using std::strings;
+
+interop<C> {
+    #define MU_API
+    #include <cde/render.h>
+    #include <stdint.h>
+    #include <stdio.h>
+    #include <stdlib.h>
+
+    static int writeReport(void *output, const char *text, size_t length) {
+        return fwrite(text, 1, length, output) == length ? MU_OK : MU_ERRFILE;
+    }
+}
+
+// Diagnostic identifiers are part of the public command-line output.
+pub typedef<enum> DiagnosticCode(pub string code) {
+    pub {
+        UnknownOption("C0001"),
+        MissingOptionValue("C0002"),
+        InvalidOptionValue("C0003"),
+        TooManyArguments("C0004"),
+        SourceRead("C0010"),
+        InvalidPath("C0012"),
+        OutputIo("C0013"),
+        OutputOverwritesSource("C0014"),
+        InvalidCompilationRequest("C0017"),
+        UnexpectedCharacter("C1000"),
+        UnterminatedComment("C1001"),
+        InvalidSeparator("C1002"),
+        UnterminatedString("C1003"),
+        UnterminatedRawString("C1004"),
+        InvalidEscape("C1005"),
+        MultilineString("C1006"),
+        InvalidUnicode("C1007"),
+        UnterminatedCharacter("C1008"),
+        EmptyCharacter("C1009"),
+        InvalidCharacterLength("C1010"),
+        UnterminatedInterpolation("C1011"),
+        UnmatchedInterpolationBrace("C1012"),
+        InvalidNumericLiteral("C1013"),
+        UnterminatedCBlock("C1014"),
+        ExpectedToken("C2000"),
+        InvalidReassignment("C2002"),
+        UnsupportedOperator("C2003"),
+        InvalidInteger("C2004"),
+        InvalidFloat("C2005"),
+        ExpectedExpression("C2006"),
+        FunctionInType("C2007"),
+        MethodOutsideType("C2008"),
+        ImportOutsideHeader("C2009"),
+        DuplicateImportSelection("C2010"),
+        UnsupportedGenericSyntax("C2011"),
+        GenericArgumentNesting("C2012"),
+        ExpectedSemicolon("C2013"),
+        DuplicateBinding("C3001"),
+        ImmutableBinding("C3002"),
+        TypeMismatch("C3003"),
+        IntegerRange("C3004"),
+        InvalidCast("C3005"),
+        UnaryOperand("C3006"),
+        BinaryOperands("C3007"),
+        MixedIntegers("C3008"),
+        IncomparableTypes("C3009"),
+        InvalidUnsigned("C3010"),
+        UnsupportedWidth("C3011"),
+        UnsupportedType("C3012"),
+        MissingElse("C3013"),
+        NonBooleanCondition("C3014"),
+        MissingBranchValue("C3015"),
+        BranchTypeMismatch("C3016"),
+        StringConcatenation("C3017"),
+        NegativeExponent("C3018"),
+        DuplicateFunction("C3019"),
+        UnknownName("C3020"),
+        NotCallable("C3021"),
+        ExpectedBinding("C3022"),
+        CallArity("C3023"),
+        NoMatchingCall("C3024"),
+        AmbiguousCall("C3025"),
+        VoidValue("C3026"),
+        FunctionValue("C3027"),
+        FloatRange("C3028"),
+        VoidType("C3029"),
+        ReturnValueRequired("C3030"),
+        ValueInVoid("C3031"),
+        ReturnType("C3032"),
+        MissingReturn("C3033"),
+        MissingMain("C3034"),
+        DuplicateMain("C3035"),
+        InvalidMainParameters("C3036"),
+        InvalidMainReturn("C3037"),
+        InvalidArray("C3038"),
+        InvalidIndex("C3039"),
+        UnsupportedInterpolationType("C3040"),
+        BlockReturnTypeRequired("C3041"),
+        BlockAssignment("C3042"),
+        UnknownProvider("C3043"),
+        InvalidProviderReceiver("C3044"),
+        ReadOnlyProvider("C3045"),
+        TypeReceiverValue("C3046"),
+        InvalidMetadataAccess("C3048"),
+        InvalidBuiltinArgument("C3049"),
+        IntegerZeroDivisor("C3050"),
+        IntegerDivisionOverflow("C3051"),
+        ResultArity("C3054"),
+        MultipleResultsInScalar("C3055"),
+        BranchResultArity("C3056"),
+        ReceptionArity("C3057"),
+        ReceptionAnnotations("C3058"),
+        ExplicitNullableType("C3061"),
+        NullablePayloadAccess("C3062"),
+        InvalidElvis("C3063"),
+        InvalidNullComparison("C3064"),
+        InvalidArgumentBinding("C3065"),
+        InvalidParameterDefault("C3066"),
+        UnsupportedForLoop("C3067"),
+        InvalidForLoop("C3068"),
+        InvalidLoopJump("C3069"),
+        InvalidRangeMembership("C3070"),
+        UnknownMember("C3071"),
+        IntegerAbsOverflow("C3072"),
+        InvalidClampBounds("C3073"),
+        InvalidIntegerRadix("C3074"),
+        FloatSignumNan("C3075"),
+        InvalidFloatClampBounds("C3076"),
+        InvalidStructField("C3079"),
+        RecursiveStruct("C3080"),
+        InvalidStructLiteral("C3081"),
+        InvalidFieldTarget("C3082"),
+        DuplicateMethod("C3083"),
+        ReceiverOutsideMethod("C3084"),
+        InvalidClassMember("C3088"),
+        PrivateClassMember("C3089"),
+        InvalidClassLifecycle("C3090"),
+        PartialClassInstance("C3091"),
+        DeletedClassAccess("C3092"),
+        InvalidOperatorDeclaration("C3093"),
+        OperatorMatch("C3094"),
+        InvalidEnumMember("C3095"),
+        ImportedSourceNotFound("C3098"),
+        AmbiguousImportSource("C3099"),
+        ImportNameNotFound("C3102"),
+        ImportPrivateName("C3103"),
+        ImportNameConflict("C3104"),
+        InvalidArrayMutation("C3107"),
+        InvalidGenericParameter("C3108"),
+        GenericArity("C3109"),
+        RawGenericType("C3110"),
+        InvalidGenericArgument("C3111"),
+        GenericDependencyLimit("C3112"),
+        GenericInstanceLimit("C3113"),
+        GenericSubstitutionNesting("C3114"),
+        GenericTemplateDependencyLimit("C3115"),
+        GenericTemplateInstanceLimit("C3116"),
+        PrivateGenericSignature("C3117"),
+        InvalidInterfaceHeader("C3118"),
+        InterfaceInheritanceCycle("C3119"),
+        ConflictingInterfaceApplication("C3120"),
+        IncompatibleInterfaceRequirement("C3121"),
+        MissingInterfaceImplementation("C3122"),
+        InvalidInterfaceOverride("C3123"),
+        ConflictingInterfaceDefaults("C3124"),
+        InvalidGuardedReceiver("C3125"),
+        InvalidStateDeclaration("C3126"),
+        InvalidStateContract("C3127"),
+        InvalidStateTarget("C3128"),
+        InvalidStatePayload("C3129"),
+        InvalidStateDispatch("C3130"),
+        InvalidStateAttachment("C3131"),
+        PrivateNestedType("C3132"),
+        InvalidVirtualMethod("C3133"),
+        InvalidGenericBound("C3134"),
+        UnsatisfiedGenericBound("C3135"),
+        InvalidIntrinsicBinding("C3136"),
+        GenericInferenceFailed("C3137"),
+        InvalidCollectionOwnership("C3138"),
+        InvalidRangeValue("C3139"),
+        DuplicateDeclaration("C3140"),
+        UnknownBindingOption("C3141"),
+        DuplicateBindingOption("C3142"),
+        InvalidBindingConstraint("C3143"),
+        BindingConstraintViolation("C3144"),
+        InvalidCBinding("C3145"),
+        InvalidStorageReference("C3146"),
+        PointerLifetime("C3147"),
+        InvalidHeapOwnership("C3148"),
+        ShiftCountOutOfRange("C3149"),
+        InvalidConstant("C3150"),
+        ConstantCycle("C3151"),
+        InvalidFormat("C3152"),
+        UnsupportedTarget("C4000"),
+        LlvmTarget("C4020"),
+        LlvmEmission("C4021"),
+        LlvmInitialization("C4022"),
+        UnsupportedFunctionAbi("C4030"),
+        UnsupportedLowering("C4040"),
+        CInteropToolchain("C4041"),
+        NonzeroExit("C5000"),
+        InvalidIr("C9001"),
+        AbiLayout("C9002");
+    }
+}
+
+pub fn error(string code, string message) = std::eprintln(#"[{code}] Error: {message}");
+
+// The packaged runtime already contains the CDE renderer and Musubi.
+fn<usize> allocateLabels(usize count) = interop<C> {
+    return (uintptr_t)calloc(count, sizeof(CdeLabel));
+};
+
+fn setSpan(usize storage, usize index, usize start, usize end) = interop<C> {
+    CdeLabel *label = &((CdeLabel *)storage)[index];
+    label->start = start;
+    label->end = end;
+};
+
+fn<bool> render(final unsigned int<8>[] code, final unsigned int<8>[] message,
+                final unsigned int<8>[] path, final unsigned int<8>[] text,
+                usize storage, usize count, final unsigned int<8>[] help, final unsigned int<8>[] related,
+                final unsigned int<8>[] primary, final unsigned int<8>[] otherPath,
+                final unsigned int<8>[] otherText, final unsigned int<8>[] third,
+                final unsigned int<8>[] thirdPath, final unsigned int<8>[] thirdText, bool shared) = interop<C> {
+    CdeSource sources[3] = {
+        { .name = mu_lslice((const char *)path.data, path.size),
+          .text = mu_lslice((const char *)text.data, text.size) }
+    };
+    size_t sourceCount = 1;
+    CdeLabel *labels = (CdeLabel *)storage;
+    for (size_t i = 0; i < count; ++i) {
+        labels[i].text = mu_lslice((const char *)related.data, related.size);
+    }
+    labels[0].text = mu_lslice((const char *)primary.data, primary.size);
+    if (count > 1 && otherPath.size) {
+        labels[1].source = sourceCount;
+        sources[sourceCount++] = (CdeSource){
+            .name = mu_lslice((const char *)otherPath.data, otherPath.size),
+            .text = mu_lslice((const char *)otherText.data, otherText.size)
+        };
+    }
+    if (count > 2 && third.size) {
+        labels[2].text = mu_lslice((const char *)third.data, third.size);
+        if (shared) labels[2].source = labels[1].source;
+        else if (thirdPath.size) {
+            labels[2].source = sourceCount;
+            sources[sourceCount++] = (CdeSource){
+                .name = mu_lslice((const char *)thirdPath.data, thirdPath.size),
+                .text = mu_lslice((const char *)thirdText.data, thirdText.size)
+            };
+        }
+    }
+    const CdeReport report = {
+        .level = MU_ERROR, .levelName = mu_literal("Error"),
+        .code = mu_lslice((const char *)code.data, code.size),
+        .message = mu_lslice((const char *)message.data, message.size),
+        .help = mu_lslice((const char *)help.data, help.size),
+        .sources = sources, .sourceCount = sourceCount, .labels = labels, .labelCount = count
+    };
+    bool written = cdeRenderReport(&report, true, writeReport, stderr);
+    free(labels);
+    return written;
+};
+
+fn<unsigned int<8>[], usize[]> displaySource(final unsigned int<8>[] source, final usize[] offsets) {
+    // Normalize the display copy only. Both bytes of CRLF map to one display newline.
+    unsigned int<8>[] text = [];
+    text.reserve(source::size);
+    usize[] adjusted = offsets;
+    for (def i <- 0..source::size) {
+        if (source[i] == 13 && i + 1 < source::size && source[i + 1] == 10) {
+            for (def j <- 0..offsets::size) if (i < offsets[j]) adjusted[j]--;
+        } else if (source[i] == 13) text.append(10);
+        else text.append(source[i]);
+    }
+    return text, adjusted;
+}
+
+pub fn report(string code, string message, string path, final unsigned int<8>[] source,
+              usize start, usize end, string help ?: "",
+              usize otherStart ?: 0, usize otherEnd ?: 0, string label ?: "", string primary ?: "here",
+              string otherPath ?: "", final unsigned int<8>[] otherSource ?: [],
+              usize thirdStart ?: 0, usize thirdEnd ?: 0, string third ?: "",
+              string thirdPath ?: "", final unsigned int<8>[] thirdSource ?: [], final unsigned int<8>[] relatedSpans ?: []) {
+    // Related labels in the same file can share text across any number
+    // of sites, for example a delete in every arm of a conditional.
+    usize[] offsets = [start, end];
+    if (relatedSpans::size != 0 && relatedSpans::size % 16 == 0 && otherPath == "" && third == "") {
+        // Each range is a pair of little-endian 64-bit offsets.
+        for (def i <- 0..(relatedSpans::size / 8)) {
+            unsigned int<64> value = 0;
+            for (def j <- 0..8) value = (value << 8) | (relatedSpans[8 * i + 7 - (j -> usize)] -> unsigned int<64>);
+            offsets.append(value -> usize);
+        }
+    } else if (label != "" || third != "" || otherPath != "") {
+        offsets.append(otherStart);
+        offsets.append(otherEnd);
+    }
+    if (third != "") {
+        offsets.append(thirdStart);
+        offsets.append(thirdEnd);
+    }
+    def text, adjusted = displaySource(source, offsets);
+    unsigned int<8>[] otherText = [];
+    unsigned int<8>[] thirdText = [];
+    bool shared := third != "" && otherPath != "" && otherPath == thirdPath;
+    if (otherPath != "") {
+        // Normalize both declarations together when they share an imported file.
+        usize[] external = [otherStart, otherEnd];
+        if (shared) { external.append(thirdStart); external.append(thirdEnd); }
+        otherText, external = displaySource(otherSource, external);
+        for (def i <- 0..external::size) adjusted[2 + i] = external[i];
+    }
+    if (third != "" && thirdPath != "" && !shared) {
+        usize[] external = [];
+        thirdText, external = displaySource(thirdSource, [thirdStart, thirdEnd]);
+        adjusted[4] = external[0];
+        adjusted[5] = external[1];
+    }
+    usize count := adjusted::size / 2;
+    usize storage := allocateLabels(count);
+    if (storage == 0) { error(code, message); return; }
+    for (def i <- 0..count) setSpan(storage, i, adjusted[2 * i], adjusted[2 * i + 1]);
+    if (!render(std::encodeUtf8(code), std::encodeUtf8(message), std::encodeUtf8(path), text, storage, count,
+                std::encodeUtf8(help), std::encodeUtf8(label), std::encodeUtf8(primary),
+                std::encodeUtf8(otherPath), otherText, std::encodeUtf8(third),
+                std::encodeUtf8(thirdPath), thirdText, shared))
+        error(code, message);
+}

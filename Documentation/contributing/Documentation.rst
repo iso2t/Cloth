@@ -76,12 +76,12 @@ For a claim about output, use a test that runs the program.
 Link to the tested source so readers can run the same example. The
 ``println`` test checks that the program prints ``Hello, world!`` on its own
 line and exits successfully. See the
-`example program <../../Tests/Compiler/Driver/Inputs/println.co>`_ and
-its `driver test <../../Tests/Compiler/Driver/println.test>`_.
+`example program <../../Compiler/Tests/Frontend/Driver/Inputs/println.co>`_ and
+its `driver test <../../Compiler/Tests/Frontend/Driver/println.test>`_.
 
 Run this case from the repository root. On Windows with MinGW, use
 ``mingw32-make`` in place of ``make``.
 
 .. code-block:: console
 
-   make test-file CASE=Tests/Compiler/Driver/println.test
+   make test-file CASE=Compiler/Tests/Frontend/Driver/println.test

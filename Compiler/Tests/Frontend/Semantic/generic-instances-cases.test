@@ -1,0 +1,320 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Resolves Opt As An Ordinary Type Name
+EXPECT: OK
+typedef<struct> opt<T> { T value; }
+fn use(opt<opt<int>> value) {}
+
+EXPECT: C3012
+fn use(opt<int> value ?: 7) {}
+
+# Resolves Closed Method Templates At The Call
+EXPECT: C3083
+typedef<class> Box<T> { mt read<U>(T v, U u) {}
+ mt read<V>(T v, V u) {} }
+
+PENDING: C3083
+typedef<class> Box<T> { mt read(T v) {}
+ mt read(int v) {} }
+fn use(Box<int> b) {}
+
+# Settles Ordinary Overloads Before Inferring Generic Candidates
+EXPECT: C3025
+fn pick(int<8> v) {}
+fn pick(int<64> v) {}
+fn pick<T>(T v) {}
+fn use() { pick(1); }
+
+EXPECT: C3025
+fn pick<T>(T a, int b) {}
+fn pick<T,U>(T a, U b) {}
+fn use() { pick(true,1); }
+
+# Infers Unresolved Type Parameters From Expected Results
+EXPECT: C3137
+fn<T?> read<T>() = null; fn use() { read(); }
+
+EXPECT: C3032
+fn<T> keep<T>(T value) = value; fn<string> use(int n) = keep(n);
+
+EXPECT: C3032
+fn<T?> read<T>() = null; fn<string?> use() = read<int>();
+
+PENDING: C3025
+fn<T?> read<T>() = null; fn take(int? n) {} fn take(bool? b) {} fn use() { take(read()); }
+
+# Nullable Destinations Infer The Payload For Present Results
+EXPECT: C3135
+fn<T> keep<T: int<_>>(T n) = n; fn<int?> f(int? n) = keep(n);
+
+EXPECT: C3137
+fn<T, T> pair<T: int<_>>() = 1, 2; fn<int<8>?, int<16>> f() = pair();
+
+# Result Inference Respects Nullable Type Arguments
+EXPECT: C3135
+typedef<struct> Box<T> { pub T value; }
+fn<Box<T>> make<T: int<_>>() { while (true) {} }
+fn<Box<int?>> f() = make();
+
+# Checks Signed Integer Width Bounds
+EXPECT: C3134
+fn f<T: int<_> & new()>() {}
+
+EXPECT: OK
+typedef<class> Base(int seed) { pub Base() : (0) {} pub virtual mt<T> twice<T: int<_>>(T n) = n + n; }
+typedef<class> Child : Base { pub override mt<U> twice<U>(U n) = n + n; }
+fn<int> use(Child child) = child.twice(21);
+
+# Checks Unsigned Integer Width Bounds
+EXPECT: C3134
+fn f<T: unsigned int<_> & int<_>>() {}
+
+EXPECT: C3135
+fn<T> keep<T: int<_>>(T n) = n; fn<U> wrong<U: unsigned int<_>>(U n) = keep(n);
+
+# Checks Floating Width Bounds
+EXPECT: C3134
+fn f<T: float<_> & int<_>>() {}
+
+EXPECT: C3028
+fn<T> big<T: float<_>>() = 7e4; fn<float<16>> f() = big<float<16>>();
+
+# Width Bounds Infer From Literal Arguments And Compatible Results
+EXPECT: C3135
+fn<T> keep<T: float<_>>(T n) = n; fn f() { keep(42); }
+
+# Reports Conflicting Evidence At Both Arguments And The Declaration
+PENDING: C3137
+fn f<T>(T v) {}
+fn use() { f(null); }
+
+PENDING: C3137
+fn f<T>(T[] v) {}
+fn use() { f([]); }
+
+PENDING: C3024
+fn f<T>(T v) {}
+fn use() { f(2147483648); }
+
+PENDING: C3024
+fn f<T>(T v) {}
+fn use() { f([2147483648]); }
+
+PENDING: C3024
+fn f<T>(T a,T b) {}
+fn use(int<8> n) { f(128,n); }
+
+# Uses Nominal Views And Only Infers Written Placeholders
+PENDING: C3024
+fn pick<T,U=int>(T a,U b) {}
+fn use(int<8> n) { pick<bool>(true,n); }
+
+PENDING: C3109
+fn pick<T,U>(T a,U b) {}
+fn use() { pick<bool>(true,1); }
+
+PENDING: C3137
+typedef<class> Box<T> {}
+fn<Box<int>> use() = Box::new();
+
+# Checks Declared And Substituted Bounds Before Use
+PENDING: C3134
+typedef<interface> I {}
+fn f<T:I & I>() {}
+
+PENDING: C3134
+fn f<T:new(int a) & new(int<32> b)>() {}
+
+PENDING: C3108
+typedef<class> Box<T> { mt f<T>(T x) {} }
+
+PENDING: C3111
+fn f<T=T>() {}
+
+PENDING: C3111
+typedef<struct> Box<T> { T value; }
+fn f<T=Box<U>,U=int>() {}
+
+PENDING: C3111
+typedef<class> Box<T=Box<>> {}
+
+PENDING: C3134
+typedef<class> Box<T> {}
+fn f<T:Box<T>[]>() {}
+
+PENDING: C3120
+typedef<interface> I<T> {}
+typedef<interface> J : I<int> {}
+fn f<T:J & I<bool>>() {}
+
+EXPECT: C3135
+typedef<interface> I {}
+fn f<T:I>(T a) {}
+fn f<U:I>(U a,int b ?: 0) {}
+fn use() { f(1); }
+
+# Equality Bound Checks Type Arguments And Forwards The Requirement
+PENDING: C3134
+fn f<T: operator == & operator ==>() {}
+
+PENDING: C3062
+typedef<class> Box { pub def<string?> name = "ok"; }
+fn<usize> f<T>(T a,T b,Box box) { if (box.name == null) return 0; bool result = a == b; return box.name::size; }
+
+EXPECT: OK
+typedef<class> Base(int seed) { pub Base() : (0) {} pub virtual mt<bool> eq<T: operator ==>(T a, T b) = a == b; }
+typedef<class> Child : Base { pub override mt<bool> eq<U>(U a, U b) = a == b; }
+fn<bool> use(Child child) = child.eq("cloth", "cloth");
+
+# Checks Concrete Equality When Specializing An Unbounded Comparison
+PENDING: C3135
+typedef<struct> Key {
+    operator ==(Key other) = true;
+    pub typedef<struct> Box<T> { T value; }
+}
+fn accept<T: operator ==>(T value) {}
+fn use(Key.Box<Key> value) { accept(value); }
+
+# Only The Standard Library Number Grants Primitive Conformance
+EXPECT: C3012 bare
+fn f<T:Number>() {}
+
+PENDING: C3135
+typedef<interface> Number {}
+fn f<T:Number>() {}
+fn use() { f<int>(); }
+
+PENDING: C3007
+typedef<interface> Number {}
+fn<T> f<T:Number>(T v) = v+v;
+
+# Preserves The Overload Proven By A Nominal Bound
+EXPECT: C3032
+fn<string> pick(int x) = "integer";
+fn<bool> pick<T>(T x) = true;
+fn<bool> read<T>(T value) = pick(value);
+fn<bool> use() = read(1);
+
+# Constructors And Type Tests Resolve Shadowed Type Names
+EXPECT: C3090
+fn f(int n) { n::new(); }
+
+PENDING: OK
+typedef<class> Item(int seed) {}
+fn<Item> f(int Item) = Item::new(1);
+
+# Constructor Only Bounds Supply The Object View
+PENDING: OK
+fn<Object> forward<U: Object>(U obj) = obj;
+fn<Object> erase<T: new()>(T item) = item;
+fn<Object> next<T: new(int n)>(T item) = forward(item);
+fn<Object?> nullable<T: new()>(T? item) = item;
+fn<Object> constructed<T: new()>() = T::new();
+
+EXPECT: C3032
+fn<Object> erase<T>(T item) = item;
+
+EXPECT: C3032
+fn<Object> erase<T: new()>(T? item) = item;
+
+EXPECT: C3135
+fn make<T: new()>() {}
+fn run() { make<int>(); }
+
+EXPECT: C3135
+typedef<struct> S { int x; }
+fn make<T: new()>() {}
+fn run() { make<S>(); }
+
+# Binds Guaranteed Construction To Its Declared Labels And Defaults
+PENDING: OK
+typedef<class> Hidden {
+    Hidden(int n) : () {}
+    pub mt<Hidden> build() = outer<Hidden>();
+}
+fn<T> outer<T: new(int value)>() = inner<T>();
+fn<T> inner<T: new(int count)>() = T::new(count=1);
+
+# Checks Unused Declarations And Reuses Recursive Instances
+EXPECT: C3020
+fn<T> unused<T>(T x) = missing;
+
+EXPECT: OK
+fn<bool> unused<T>(T? x, T? y) = x == y;
+
+EXPECT: C3009
+fn<bool> distinct<T, U>(T x, U y) = x == y;
+
+EXPECT: C3007
+fn<T> unused<T>(T x) = x + 1;
+
+EXPECT: C3090
+fn<T> unused<T>() = T::new();
+
+EXPECT: OK
+fn<bool> eq<T>(T[] a, T[] b) = a == b;
+
+PENDING: C3043
+fn<usize> bytes<T>(T? item) = item::size;
+
+PENDING: C3135
+typedef<class> Base {}
+fn unused<T: Base = int>() {}
+
+PENDING: C3134
+fn unused<T: int>() {}
+
+EXPECT: OK
+fn<bool> eq<T: new()>(T a, T b) = a == b;
+fn drop<T: new()>(T item) = item::delete;
+
+EXPECT: OK
+typedef<class> Base { pub mt<int> count() = 1; }
+fn<int> read<T: Base>(T item) = item.count();
+
+# Distinguishes Inline Storage From Reference Cycles
+EXPECT: C3080
+typedef<struct> Loop { Loop next; }
+
+EXPECT: C3080
+typedef<struct> Loop<T> { Loop<T>?[]? next; }
+
+EXPECT: C3080
+typedef<struct> A<T> { B<T> next; }
+typedef<struct> B<T> { A<T>? preceding; }
+
+EXPECT: C3080
+typedef<struct> Cell<T> { T value; }
+typedef<struct> Loop { Cell<Loop> link; }
+
+EXPECT: OK
+typedef<struct> Cell<T> { T value; }
+fn finite(Cell<Cell<int>> item) {}
+
+EXPECT: OK
+typedef<struct> Slot<T> { Holder<T> owner; }
+typedef<class> Holder<T>(def<Slot<T>?> slot ?: null);
+fn use(Holder<int> item) {}
+
+# Stops Growing Dependencies Even Without A Closed Call
+EXPECT: C3115
+fn grow<T>() = grow<T[]>();
+
+PENDING: C3115
+typedef<class> Pair<A,B> {}
+fn grow<T>() = grow<Pair<T,T>>();
+
+PENDING: C3115
+typedef<class> Expands<T>(def<Expands<T[]>?> next ?: null);
+
+PENDING: C3115
+typedef<class> Expands<T: Expands<Expands<T>>> {}
+
+# Checks For Member Signatures That Coincide After Substitution
+PENDING: C3088
+typedef<class> Box<T> {
+    Box(T item) : () {}
+    Box(int item) : () {}
+}
+fn use(Box<int> box) {}

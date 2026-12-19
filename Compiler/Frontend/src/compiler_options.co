@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// Keep the value descriptions
+// shared between --help and missing argument diagnostics.
+using std::console;
+
+typedef<enum> Option(pub string flag, pub string hint, pub string help) {
+    pub {
+        Help("--help", "", "Show this help."),
+        Version("--version", "", "Print the compiler version."),
+        PrintTarget("--print-target", "", "Print the target triple."),
+        RecordInterfaces("--record-extern-interfaces", "", "Record the native interfaces of external libraries."),
+        Name("--module-name", "a library name", "Name the library being compiled."),
+        External("--extern", "NAME=SOURCE", "Bind a separately compiled library to its source."),
+        SourceModule("--source-module", "[OWNER.]NAME=SOURCE", "Bind an import to a source compiled with its owner."),
+        Kind("--kind", "library or executable", "Select the program kind (library by default)."),
+        TargetBits("--target-bits", "32 or 64", "Set the target pointer width."),
+        Library("--stdlib", "a directory", "Set the standard library source directory."),
+        Include("--c-include", "a directory", "Add a C header search directory."),
+        CSource("--c-source", "a file path", "Compile a companion C source into this object."),
+        Scan("-l", "", "Scan tokens and exit silently."),
+        TokenTable("-L", "", "Print the token table and exit."),
+        Source("--src", "a file path", "Select the entry source file."),
+        Emit("--emit", "object, assembly, or llvm-ir", "Choose the output format."),
+        ShortOutput("-o", "a file path", "Set the output file path."),
+        Output("--output", "a file path", "Set the output file path."),
+        Object("--emit-object", "a file path", "Set the output file path.");
+    }
+}
+
+pub fn<string> valueHint(string flag) {
+    for (def option <- Option::values) if (option.flag == flag) return option.hint;
+    return "";
+}
+
+pub fn printHelp() {
+    std::println("Usage\n"
+                 "  cloth [options] --src PATH\n"
+                 "  cloth --print-target [--target-bits 32|64]\n"
+                 "  cloth --help\n"
+                 "  cloth --version\n\n"
+                 "Options");
+    for (def option <- Option::values) {
+        string name = option.flag;
+        if (option.hint != "") name += " <" + option.hint + ">";
+        while (name::size < 32) name += " ";
+        std::println("  " + name + "  " + option.help);
+    }
+}

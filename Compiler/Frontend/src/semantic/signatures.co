@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using semantic.calls: argumentsOf, specializeMember;
+using semantic.checked_program: CheckedProgram, DeclarationInfo, Parameter, sameSignature;
+using semantic.inheritance: checkParents;
+using semantic.intrinsic_bindings: checkIntrinsicSignature, primitiveParent, registerIntrinsics;
+using semantic.public_surface: checkPublicSurface;
+using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
+using semantic.types: ResolvedType, numericWidthBound, plain, resolveType, sameType, typeNamed, valueType;
+using std::strings;
+using parser.subs.expression_parser: assignment, precedence;
+using token.token: TokenSpan;
+using util.unicode_identifier: sameName;
+
+fn<bool> clothFunction(SymbolTable table, usize id) {
+    def symbol := table.get(id);
+    def u := table.unit(id);
+    return symbol.kind == SymbolKind.Function && (u.first(symbol.declaration, NodeKind.Block) != null
+        || u.first(symbol.declaration, NodeKind.ExpressionBody) != null);
+}
+
+fn<Parameter> parameter(SymbolTable table, usize scope, NodeId id) {
+    SourceUnit u := table.unit(scope);
+    Node n := u.node(id);
+    NodeId? type := u.first(id, NodeKind.TypeReference);
+    ResolvedType t = plain("self");
+    if (type != null) t = resolveType(table, scope, type);
+    if (t.name == "void") table.fail(DiagnosticCode.VoidType, "A value needs a non-void type", n.span);
+    bool immutable := u.modifier(id, "final") || (n.kind == NodeKind.HeaderField && !u.modifier(id, "def"));
+    bool optional := u.first(id, NodeKind.DefaultArgument) != null;
+    bool variadic := u.modifier(id, "...");
+    if (t.reference() || t.payload().pointer()) {
+        if (variadic) table.fail(DiagnosticCode.InvalidStorageReference, "A variadic array cannot store a borrowed address", n.span);
+        else if (!clothFunction(table, scope)) table.fail(DiagnosticCode.InvalidStorageReference,
+            "Pointer and reference parameters require an ordinary Cloth function", n.span);
+        else if (t.reference() && optional) table.fail(DiagnosticCode.InvalidStorageReference,
+            "A reference parameter requires an explicit argument", n.span);
+        else if (t.reference() && !immutable && valueType(t).pointer()) table.fail(DiagnosticCode.InvalidStorageReference,
+            "A writable pointer reference parameter requires a nullable pointer slot", n.span);
+    }
+    return {n.value, t, id, immutable, optional, variadic, null};
+}
+
+fn<DeclarationInfo> operatorSignature(SymbolTable table, usize id, DeclarationInfo info) {
+    def symbol := table.get(id);
+    def node := table.syntax(id);
+    def op := symbol.name;
+    def selector := info.value.name;
+    bool provider := node.value.startsWith("::");
+    bool reverse := table.rightReceiver(id);
+    usize arity := info.parameters::size;
+    bool unary := op == "+" || op == "-" || op == "~" || op == "!";
+    bool binary := precedence(op) >= 0 && op != "->" && op != "<-";
+    bool step := op == "++" || op == "--";
+    bool update := op == "[]=" || (assignment(op) && op != "=" && op != ":=");
+    string problem = "";
+    for (def parameter <- info.parameters) {
+        if (parameter.optional) problem = "requires explicit operands";
+    }
+    if (problem == "") {
+        if (provider || selector != "") {
+            if (reverse || arity != 0 || (provider && selector != ""))
+                problem = "requires an empty parameter list and an implicit receiver";
+            else if (!provider && !binary && op != "->") problem = "does not take a type selector";
+            else if (selector.contains("<auto>") && selector != "int<auto>" && selector != "float<auto>")
+                problem = "requires a scalar signed integer or floating-point type for a captured width";
+            else if (selector == "void") problem = "requires a value type as its selector";
+        } else if (update || op == "[]" || op == "[]?" || op == "foreach") {
+            usize required := if (op == "[]=") 2 else if (step || op == "foreach") 0 else 1;
+            if (reverse || arity != required) problem = "has the wrong operand count or receiver position";
+        } else if ((arity == 0 && (!unary || reverse)) || (arity == 1 && !binary) || arity > 1)
+            problem = "has no expression form with these operands";
+    }
+    if (problem == "") {
+        bool comparison := op == "==" || op == "!=" || op == "===" || op == "<" || op == ">" || op == "<=" || op == ">=";
+        ResolvedType? fixed = null;
+        if (op == "->") fixed = info.value;
+        else if (op == "is" || (selector == "" && (comparison || op == "!" || op == ":" || op == "[]?"))) fixed = plain("bool");
+        else if (provider && op == "str") fixed = plain("string");
+        if (fixed != null) {
+            if (info.results::size == 0) info.results.append(fixed);
+            else if (!sameType(info.results[0], fixed)) problem = "must return " + fixed.name;
+        } else if (update) {
+            if (info.results::size != 0 && info.results[0].name != "void") problem = "must return void";
+        } else if (info.results::size != 0) {
+            if (info.results[0].name == "void") problem = "must produce a value";
+        } else if (op == "foreach" || table.unit(id).first(symbol.declaration, NodeKind.ExpressionBody) == null)
+            problem = "requires an explicit result type";
+        else info.results.append(plain("auto"));
+    }
+    if (problem != "") table.fail(DiagnosticCode.InvalidOperatorDeclaration, #"Operator '{op}' {problem}", node.span);
+    return info;
+}
+
+fn<DeclarationInfo> signature(SymbolTable table, usize id) {
+    Symbol s := table.get(id);
+    SourceUnit u := table.unit(id);
+    Node declaration := u.node(s.declaration);
+    DeclarationInfo info = {plain(""), [], [], [], [], null, ""};
+    if (s.kind == SymbolKind.File || s.kind == SymbolKind.Namespace) return info;
+    if (s.kind == SymbolKind.Type) info.value = {s.name, id};
+    if (s.kind == SymbolKind.EnumCase) info.value = {table.get(s.owner).name, s.owner};
+    if (s.primary) {
+        usize index = table.head(s.owner);
+        while (index != 0) {
+            Symbol field := table.get(table.entry(index).target);
+            if (field.kind == SymbolKind.Field && u.node(field.declaration).kind == NodeKind.HeaderField)
+                info.parameters.append(parameter(table, id, field.declaration));
+            index = table.entry(index).next;
+        }
+        return info;
+    }
+    for (def i <- 0..declaration.childCount) {
+        NodeId child := u.child(s.declaration, i);
+        Node n := u.node(child);
+        if (n.kind == NodeKind.Parameter && !(s.kind == SymbolKind.Operator && n.value == "self")) {
+            for (Parameter other <- info.parameters) {
+                if (sameName(n.value, other.name))
+                    table.fail(DiagnosticCode.DuplicateBinding, #"Duplicate parameter '{n.value}'", u.nameSpan(child));
+            }
+            info.parameters.append(parameter(table, id, child));
+        } else if (n.kind == NodeKind.ReturnType || (n.kind == NodeKind.TypeReference && s.kind == SymbolKind.StateMethodContract)) {
+            ResolvedType result := resolveType(table, id, child);
+            if (result.name == "void" && info.results::size > 0)
+                table.fail(DiagnosticCode.VoidType, "void must be the only result", n.span);
+            info.results.append(result);
+        } else if (n.kind == NodeKind.TypeParameter) {
+            for (def name <- info.generics) {
+                if (sameName(name, n.value)) table.fail(DiagnosticCode.InvalidGenericParameter, "Duplicate type parameter", u.nameSpan(child));
+            }
+            info.generics.append(n.value);
+            usize bounds = 0;
+            NodeId? width = null;
+            for (def j <- 0..n.childCount) {
+                NodeId part := u.child(child, j);
+                Node bound := u.node(part);
+                if (bound.kind == NodeKind.ConstructorBound || (bound.kind == NodeKind.TypeBound && bound.value != "operator ==")) bounds++;
+                if (bound.kind == NodeKind.TypeBound && numericWidthBound(bound.value) && width == null) width = part;
+                if (bound.kind == NodeKind.ConstructorBound) table.addConstructorBound(id, part);
+                if (bound.kind == NodeKind.DefaultType || (bound.kind == NodeKind.TypeBound
+                    && bound.value != "operator ==" && !numericWidthBound(bound.value))) resolveType(table, id, part);
+            }
+            if (bounds > 1 && width != null)
+                table.fail(DiagnosticCode.InvalidGenericBound, u.node(width).value + " must be the only type bound",
+                           u.node(width).span, "", u.nameSpan(child));
+        } else if (n.kind == NodeKind.TypeReference && (s.kind == SymbolKind.Field || s.kind == SymbolKind.Constant
+                   || s.kind == SymbolKind.State || s.kind == SymbolKind.Operator)) {
+            info.value = resolveType(table, id, child);
+            if (info.value.name == "void" && s.kind != SymbolKind.State && s.kind != SymbolKind.Operator)
+                table.fail(DiagnosticCode.VoidType, "A value needs a non-void type", n.span);
+        } else if (n.kind == NodeKind.ParentType || n.kind == NodeKind.StateOwner) {
+            NodeId? part := u.first(child, NodeKind.TypeReference);
+            ResolvedType parent := if (declaration.kind == NodeKind.IntrinsicDeclaration) primitiveParent(table, id, child)
+                else resolveType(table, id, if (part == null) child else part);
+            if (s.kind == SymbolKind.State) {
+                if (parent.symbol == 0 || parent.nullable() || parent.array())
+                    table.fail(DiagnosticCode.InvalidStateAttachment, "Expected a named parent type", s.span);
+                else if (table.syntax(parent.symbol).kind != NodeKind.ClassDeclaration
+                         && table.syntax(parent.symbol).kind != NodeKind.InterfaceDeclaration)
+                    table.fail(DiagnosticCode.InvalidStateAttachment, "A state needs a class or interface host",
+                               s.span, "", table.get(parent.symbol).span);
+            }
+            if (parent.symbol != 0) info.parents.append(parent);
+        }
+        if (table.failed) return info;
+    }
+    if (declaration.kind == NodeKind.HeaderField && u.modifier(s.declaration, "..."))
+        info.value = info.value.withOuterArray("[]");
+    if (s.kind == SymbolKind.Constant) {
+        def t := info.value;
+        bool enumeration := t.symbol != 0 && !t.array() && !t.borrowed() && table.syntax(t.symbol).kind == NodeKind.EnumDeclaration;
+        bool range := t.symbol != 0 && t.symbol == table.rangeStruct && t.range() && t.endpoint().numeric();
+        if (t.nullable() || !(t.numeric() || t.name == "bool" || t.name == "char" || t.name == "string" || enumeration || range)) {
+            NodeId? site := u.first(s.declaration, NodeKind.TypeReference);
+            table.fail(DiagnosticCode.InvalidConstant,
+                       "A constant requires a concrete integer, float, bool, char, string, enum, or numeric range type",
+                       if (site != null) u.node(site).span else s.span);
+        }
+    }
+    if (s.kind == SymbolKind.Operator) info = operatorSignature(table, id, info);
+    for (def t <- info.results) {
+        if (t.reference() || t.payload().pointer()) {
+            if (!clothFunction(table, id) || info.generics::size != 0 || info.results::size != 1)
+                table.fail(DiagnosticCode.PointerLifetime, "A borrowed result requires a single result on a concrete Cloth function", declaration.span);
+            else if (t.reference() && valueType(t).payload().pointer())
+                table.fail(DiagnosticCode.PointerLifetime, "A returned reference requires a scalar target", declaration.span);
+        }
+        if (t.name != "void") continue;
+        if (info.results::size > 1) {
+            NodeId? first := u.first(s.declaration, NodeKind.ReturnType);
+            if (first != null) table.fail(DiagnosticCode.VoidType, "void must be the only result", u.node(first).span);
+        }
+        info.results.clear();
+        break;
+    }
+    return info;
+}
+
+fn overloads(CheckedProgram program, usize id) {
+    SymbolTable table := program.table;
+    Symbol s := table.get(id);
+    DeclarationInfo info := program.signature(id);
+    if (s.kind == SymbolKind.Operator && s.name == "[]=" && info.parameters::size != 0) {
+        bool valid = false;
+        for (def op <- table.find(s.owner, "[]?")) {
+            DeclarationInfo validator := program.signature(op);
+            if (validator.parameters::size == 1 && sameType(validator.parameters[0].type, info.parameters[0].type)) valid = true;
+        }
+        if (!valid) table.fail(DiagnosticCode.InvalidOperatorDeclaration,
+            "An index setter requires a validator with the same index type in its declaring type",
+            table.syntax(id).span, "", table.get(s.owner).span);
+    }
+    for (def previous <- table.find(s.owner, s.name)) {
+        if (previous == id) return;
+        Symbol other := table.get(previous);
+        if (s.kind != other.kind || s.owner != other.owner || previous > id) continue;
+        DeclarationInfo earlier := program.signature(previous);
+        if (s.kind == SymbolKind.Operator && (!sameType(info.value, earlier.value)
+            || table.rightReceiver(id) != table.rightReceiver(previous))) continue;
+        if (!sameSignature(info, earlier)) continue;
+        DiagnosticCode code := if (s.kind == SymbolKind.Function) DiagnosticCode.DuplicateFunction else DiagnosticCode.DuplicateMethod;
+        table.fail(code, #"Duplicate signature for '{s.name}'", s.span, "", other.span);
+        return;
+    }
+}
+
+// Range construction, membership and iteration address these fields by
+// position. Validate the declaration even if no range is constructed.
+fn checkRangeLayout(CheckedProgram program) {
+    def table := program.table;
+    usize range := table.rangeStruct;
+    if (range == 0) return;
+    def parameters := program.signature(range).generics;
+    string[] names = [];
+    string[] types = [];
+    usize entry = table.head(range);
+    while (entry != 0) {
+        usize id := table.entry(entry).target;
+        entry = table.entry(entry).next;
+        def field := table.get(id);
+        if (field.kind != SymbolKind.Field) continue;
+        names.append(field.name);
+        types.append(program.signature(id).value.name);
+    }
+    if (parameters::size != 1 || names != ["start", "end", "inclusive"] || types != [parameters[0], parameters[0], "bool"])
+        table.fail(DiagnosticCode.InvalidRangeValue,
+                   "std::Range<T> requires fields T start, T end, and bool inclusive in that order", table.get(range).span);
+}
+
+// Number is a valid bound on an open parameter, but a concrete class
+// implementing Number cannot supply the scalar fields of a range.
+fn checkEndpoint(CheckedProgram program, usize scope, string endpoint, TokenSpan where) {
+    if (plain(endpoint).numeric()) return;
+    string bound := program.parameterBound(scope, endpoint);
+    if (numericWidthBound(bound) || (bound != "" && program.isNumber(typeNamed(program.table, scope, bound)))) return;
+    program.table.fail(DiagnosticCode.InvalidRangeValue, "Range endpoints must be numeric", where);
+}
+
+pub fn checkRangeType(CheckedProgram program, usize scope, ResolvedType type, TokenSpan where) {
+    def table := program.table;
+    if (table.failed || table.rangeStruct == 0 || type.symbol == 0 || !type.name.contains("<")) return;
+    // Test declaration identity independent of nullable and array suffixes.
+    if (type.symbol == table.rangeStruct) {
+        def args := argumentsOf(type.name);
+        if (args::size == 1) checkEndpoint(program, scope, args[0], where);
+        return;
+    }
+    if (type.name.contains("Range<"))
+        for (def arg <- program.structArguments(scope, type)) checkRangeType(program, scope, arg, where);
+    if (!program.generic(type.symbol)) return;
+    // A concrete owner also substitutes the type parameters of its fields.
+    usize entry = table.head(type.symbol);
+    while (entry != 0 && !table.failed) {
+        usize id := table.entry(entry).target;
+        entry = table.entry(entry).next;
+        if (table.get(id).kind != SymbolKind.Field) continue;
+        def field := program.signature(id).value;
+        if (field.symbol == table.rangeStruct)
+            checkRangeType(program, scope, specializeMember(program, scope, field, type, type.symbol), table.get(id).span);
+    }
+}
+
+pub fn checkRangeSignature(CheckedProgram program, usize scope, DeclarationInfo info, TokenSpan where) {
+    // The struct's own signature stores the bare name and parameters separately.
+    if (scope == program.table.rangeStruct) checkEndpoint(program, scope, info.generics[0], where);
+    for (def p <- info.parameters) checkRangeType(program, scope, p.type, where);
+    for (def result <- info.results) checkRangeType(program, scope, result, where);
+    for (def parent <- info.parents) checkRangeType(program, scope, parent, where);
+    checkRangeType(program, scope, info.value, where);
+}
+
+// The runtime stores the payload of std::Constrained in this layout.
+// Check it before making the state available on numeric bindings.
+fn numberConstraint(CheckedProgram program) {
+    def table := program.table;
+    usize owner := table.numberInterface;
+    if (owner == 0) return;
+    usize target := table.member(table.get(owner).owner, "Constrained", SymbolKind.State);
+    if (target == 0 || table.get(target).file != table.get(owner).file) return;
+    def info := program.signature(target);
+    if (info.parents::size != 1 || !program.isNumber(info.parents[0])) return;
+    def bounds := info.value;
+    ResolvedType[] fields = [];
+    if (program.isStruct(bounds) && !program.generic(bounds.symbol)) fields = program.structFields(target, bounds);
+    if (fields::size != 3 || !program.isNumber(fields[0]) || !program.isNumber(fields[1]) || fields[2].name != "bool") {
+        table.fail(DiagnosticCode.InvalidStatePayload,
+            "The numeric constraint state requires lower and upper Number bounds and a boolean inclusion flag", table.get(target).span);
+        return;
+    }
+    program.numberState = target;
+}
+
+pub fn resolveSignatures(CheckedProgram program) {
+    SymbolTable table := program.table;
+    def bindings := registerIntrinsics(table);
+    usize next = 0;
+    usize id = 1;
+    while (id <= table.size() && !table.failed) {
+        DeclarationInfo info = signature(table, id);
+        if (!table.failed && next < bindings::size && bindings[next].id == id) {
+            checkIntrinsicSignature(table, bindings[next], info);
+            info.intrinsic = bindings[next].key;
+            next++;
+        }
+        program.add(info);
+        id++;
+    }
+    id = 1;
+    while (id <= table.size() && !table.failed) {
+        program.resolveDimensions(id);
+        id++;
+    }
+    if (!table.failed) checkRangeLayout(program);
+    id = 1;
+    while (id <= table.size() && !table.failed) {
+        Symbol s := table.get(id);
+        checkRangeSignature(program, id, program.signature(id), s.span);
+        if (table.failed) return;
+        if (callable(s.kind) && s.kind != SymbolKind.StateMethodContract) overloads(program, id);
+        if (s.kind == SymbolKind.Type && (program.signature(id).parents::size > 0
+            || table.syntax(id).kind == NodeKind.ClassDeclaration)) checkParents(program, id);
+        id++;
+    }
+    if (!table.failed) numberConstraint(program);
+    // State contracts inherit from a class whose parents must be validated first.
+    id = 1;
+    while (id <= table.size() && !table.failed) {
+        if (table.get(id).kind == SymbolKind.Type && table.syntax(id).kind == NodeKind.ClassDeclaration)
+            program.stateContracts(id);
+        id++;
+    }
+    if (!table.failed) checkPublicSurface(program);
+}

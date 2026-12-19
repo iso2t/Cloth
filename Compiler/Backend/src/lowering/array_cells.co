@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/storage/Aggregates.rst
+
+using Frontend: NodeId, ResolvedType;
+using function_abi: FunctionRef;
+using lowering.aggregate_storage: readSlot, storeCell;
+using lowering.buffer_ownership: cleanupCell, cloneBuffers;
+using lowering.function: FunctionLowering;
+using value_types: ValueRef;
+
+// The runtime moves the prepared slot into the array. Clone any owned
+// descriptors before an append or insert can invalidate the source.
+pub fn initializeCell(FunctionLowering f, NodeId site, ResolvedType type, ValueRef slot, ValueRef value) {
+    def copy := if (f.owner.ownsBuffers(type)) cloneBuffers(f, site, type, value) else value;
+    storeCell(f, site, type, slot, copy);
+}
+
+pub fn<ValueRef> takeCell(FunctionLowering f, NodeId site, ResolvedType type, ValueRef slot) {
+    def value := readSlot(f, site, type, slot);
+    if (!f.owner.flatCell(f.context, site, type)) cleanupCell(f, site, type, slot, true);
+    return value;
+}
+
+// Ordinary callbacks copy and dispose physical cells. Conversions to
+// and from fixed matrices instead read and write inline value cells.
+pub fn emitCellCallbacks(FunctionLowering f, NodeId site, ResolvedType type, FunctionRef first, FunctionRef second, bool values) {
+    def m := f.module;
+    def saved := m.current();
+    def direct := f.owner.valueType(f.context, site, type);
+    m.begin(first);
+    def source := m.parameter(1);
+    def value := if (values) m.loadBuffer(direct, source) else readSlot(f, site, type, source);
+    initializeCell(f, site, type, m.parameter(0), value);
+    m.ret();
+    m.begin(second);
+    if (values) m.storeBuffer(direct, m.parameter(0), readSlot(f, site, type, m.parameter(1)));
+    else cleanupCell(f, site, type, m.parameter(0), false);
+    m.ret();
+    m.position(saved);
+}
+
+pub fn assignCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef slot, ValueRef data, ValueRef length) {
+    def operations := f.owner.cellLayout(f, site, type);
+    if (operations.handle != 0) f.module.cellsCall("assign", [slot, data, length, operations]);
+    else f.module.arrayCall("assign", [slot, data, length], f.owner.slotType(f.context, site, type));
+}
+
+pub fn dropCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef slot, string operation) {
+    def operations := f.owner.cellLayout(f, site, type);
+    if (operations.handle != 0) f.module.cellsCall(operation, [slot, operations]);
+    else f.module.arrayCall(operation, [slot]);
+}

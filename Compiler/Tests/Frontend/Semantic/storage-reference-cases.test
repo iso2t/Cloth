@@ -1,0 +1,365 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Requires Exact Writable Storage
+EXPECT: OK
+fn reset(int& n) { n = 9; n = 1; } fn run() { int n { .constraint = 0..3 } = 1; reset(n); }
+
+EXPECT: C3146
+fn run() { int n = 1; int copy, int& alias = n, n; }
+
+PENDING: C3146
+fn run() { for (int& n <- [1, 2]) {} }
+
+EXPECT: C3002
+fn run() { int n = 2; def p := &n; p = &n; }
+
+# Shows Both Exact Overloads
+EXPECT: C3019
+fn f(int& x) {} fn f(final int& x) {}
+
+# Read Only References Require Exact Eager Storage
+EXPECT: C3146
+fn f(int x, final int& v ?: x) {}
+
+# Read Only Aliases Cannot Grant Write Access
+EXPECT: C3146
+fn bad() { int n { .constraint = 0..3 } = 2; int& view := n; int& writer = view; }
+
+# Read Only Pointer References Protect The Slot
+EXPECT: C3146
+fn rebind(int*& slot) {}
+
+EXPECT: C3002
+fn bad(final int*& slot, int* other) { slot = other; }
+
+EXPECT: C3146
+fn bad(final int*& slot) { int*& writer = slot; }
+
+EXPECT: C3002
+fn bad(final int*& slot) { def p = &slot; *p = slot; }
+
+EXPECT: C3147
+fn bad(final int**& slot) { int local = 1; *slot = &local; }
+
+EXPECT: C3147
+fn bad(final int**& slot, final int* other) { *slot = other; }
+
+# Checks Lifetime At Every Pointer Write
+EXPECT: C3147
+fn<int> run() { int n = 1; return &n; }
+
+EXPECT: C3147
+fn<int*> run() { int n = 1; return &n; }
+
+# Direct Calls Require The Declared Pointer Type
+PENDING: C3024
+fn<T> keep<T>(T x) = x; fn run() { int n = 1; def p = keep(&n); }
+
+EXPECT: C3002
+fn clear(final int* p) { int n = 0; p = &n; }
+
+EXPECT: C3146
+typedef<class> Box { pub mt clear(int* p) { *p = 0; } }
+
+# Borrowed Caller Slots Keep Their Own Lifetimes
+EXPECT: OK
+fn store(int** slot) { *slot = &**slot; **slot = 7; } fn relay(int** slot) { store(slot); } fn run(int* p) { relay(&p); int local = 1; p = &local; }
+
+EXPECT: OK
+fn<int*> same(int* p) = p;
+
+PENDING: C3147
+fn<T> stop<T>(int* p) { while (true) {} } fn run(int* p) { int* q = stop(p); }
+
+EXPECT: C3147
+fn leak(int* p) { def values = [p]; }
+
+EXPECT: C3147
+fn save(int** dst) { int n = 1; *dst = &n; }
+
+EXPECT: C3147
+fn save(int** dst, final int* src) { *dst = src; }
+
+EXPECT: C3147
+fn save(int** dst, int& other) { *dst = &other; }
+
+EXPECT: C3147
+fn save(int** dst, int** src) { int*& r = *dst; r = *src; }
+
+EXPECT: C3147
+fn save(int*** dst, int** src) { *dst = src; }
+
+EXPECT: C3147
+fn save(int* p, bool condition) { if (condition) { int inner = 1; p = &inner; } }
+
+# Pointer Results Follow One Caller Borrow
+EXPECT: OK
+fn<const int*> view(final int& n) = &n; fn<int*> inner(int** pp) = *pp; fn<int**> chain(int** pp) = &*pp; fn<int*> relay(int** pp) = inner(chain(pp));
+
+EXPECT: C3147
+fn<int**> bad(int* p) = &p;
+
+EXPECT: C3147
+fn<int*> bad(int[] a) = &a[0];
+
+# Returns Writable Scalar Storage From One Parameter
+EXPECT: OK
+fn<int&> cell(int** pp) = **pp; fn<int&> outer(int* p, int* q ?: p) = *q; fn<int&> saved(int* p) { int& n = outer(p); int local = 0; p = &local; return n; }
+
+PENDING: OK
+using std::system; fn<int?&> whole(int?& x) { if (x != null) return x; return x; } fn<int&> early(int& n, bool b) = if (b) { return n; } else if (b) std::exit(1) else n;
+
+EXPECT: C3062
+fn<int?&> whole(int?& x) = x; fn<int> bad() { int? x = 1; int?& alias = whole(x); alias = null; return x + 1; }
+
+# Rejects Reference Results Without A Stable Writable Source
+EXPECT: C3027
+fn<int&> stop() { while (true) {} } fn bad() { def indirect = stop; }
+
+# Call Writes Require A Writable Reference Result
+EXPECT: C3006
+fn<bool&> flag(bool& b) = b; fn bad(bool b) { flag(b)++; }
+
+# Maps Returned Pointer Layers And Omitted Arguments
+EXPECT: OK
+fn<int*?> empty() = null; fn<int*?> maybe(int* p, bool b) = if (b) p else empty(); fn<int*?> copy(int*? p, bool b) { if (b) p = null; return p; }
+
+EXPECT: C3002
+fn<const int*> view(int* p) = p; fn bad(int* p) { *view(p) = 1; }
+
+EXPECT: C3147
+fn<int**> chain(int** pp) = pp; fn bad(int** pp) { int n = 0; *chain(pp) = &n; }
+
+EXPECT: C3147
+fn<int*> first(int** pp) = *pp; fn<int*> bad(int* p) { int n = 0; p = &n; return first(&p); }
+
+EXPECT: C3147
+fn<int*> bad(bool b, int* p) = if (b) { int local = 0; &local; } else p;
+
+EXPECT: C3147
+fn<int*> a(int* p) = b(p); fn<int*> b(int* p) = a(p);
+
+EXPECT: C3027
+fn<int*?> empty() = null; fn bad() { def f = empty; }
+
+# A Returned Borrow Invalidates Aliased Slots
+EXPECT: C3147
+fn take(int*?& p) { p = null; } fn<int*?> bad(int*? p, bool b) { int n = 0; p = &n; if (b) { take(p); } return p; }
+
+# Defaults Can Read Borrowed Pointers
+EXPECT: OK
+fn<int> read(int* p, int* q ?: p, int n ?: *q) = n;
+
+PENDING: C3066
+fn clear(int* p) { *p = 0; } fn bad(int* p, int n ?: if (true) { clear(p); 1; } else 0) {}
+
+PENDING: C3066
+fn bad(int* p, int n ?: if (true) { def q = p; *q = 0; 1; } else 0) {}
+
+EXPECT: C3003
+fn bad(int value, int* p ?: &value) {}
+
+PENDING: C3146
+fn bump(int& n) { n++; } fn bad(int* p, int n ?: if (true) { bump(*p); 1; } else 0) {}
+
+# Dereference Requires Presence At The Point Of Use
+EXPECT: OK
+fn<int> read(int*? p) { if (null == p) return 0; return *p; } fn update(int*? p) { if (p != null && *p == 1) { def copy := p; p = null; *copy = 2; } }
+
+EXPECT: C3061
+fn bad(int*? p) { def copy = p; }
+
+EXPECT: C3002
+fn bad(final int*? p) { p = null; }
+
+EXPECT: OK
+fn clear(int*? p) { if (p != null) { int*?* pp = &p; *pp = null; } }
+
+EXPECT: C3146
+fn bad(int*? p) { if (p != null) { int*& view := p; } }
+
+# Nullable Borrows Use The Declared Slot
+EXPECT: OK
+fn<int> look(final int?& x) { if (x == null) return 0; return x; } fn<int> read(int?* p) { if (*p != null) return *p; return 0; } fn<int> run() { int? x = 2; int?& alias = x; int?& view := alias; def p = &x; alias = null; *p = 41; alias++; return x + look(view) + read(&alias); }
+
+EXPECT: C3146
+fn read(final int& x) {} fn bad(int? x) { if (x != null) read(x); }
+
+EXPECT: C3024
+fn read(int* p) {} fn bad(int? x) { if (x != null) read(&x); }
+
+EXPECT: C3024
+fn read(int?* p) {} fn bad(int x) { read(&x); }
+
+EXPECT: C3146
+fn clear(int?& x) {} fn bad() { int? x := 1; clear(x); }
+
+# Aliased Writes Invalidate Presence
+EXPECT: C3062
+fn<int> bad(int?* p, final int?* q) { if (*p != null) { *q = null; return *p + 1; } return 0; }
+
+# Written Arguments Capture Addresses Before The Call
+EXPECT: C3062
+fn<int> bad(int?* p, int?* other) { *p = if (true) { p = other; 1; } else 0; return *p + 1; }
+
+# Nullable Pointer Slots Retain The Callers Lifetime
+EXPECT: C3147
+fn bad(int*?& p) { int local = 1; p = &local; }
+
+EXPECT: C3147
+fn bad(int*?& p, final int* other) { p = other; }
+
+EXPECT: C3147
+fn bad(int*?* pp) { int local = 1; *pp = &local; }
+
+EXPECT: OK
+fn retain(int*?& p) { if (p != null) p = &*p; } fn<int> run(int*?* pp) { if (*pp != null) { **pp = 42; return **pp; } return 0; }
+
+# Nullable Parameters Accept Only Matching Borrows Or Null
+EXPECT: C3024
+fn need(int* p) {} fn bad(int*? p) { need(p); }
+
+PENDING: C3024
+fn<T> keep<T>(T x) = x; fn bad(int*? p) { int*? copy = keep(p); }
+
+PENDING: C3147
+fn bad(int*? p) { int*? saved = { return p; }; }
+
+EXPECT: C3147
+fn bad(int*? p) { def items = [p]; }
+
+EXPECT: OK
+fn<int*?> same(int*? p) = p;
+
+PENDING: C3147
+fn<T> stop<T>() { while (true) {} } fn bad() { int*? p = stop(); }
+
+EXPECT: C3146
+typedef<class> Box { pub mt read(int*? p) {} }
+
+# Nullable Pointers Preserve Each Target Lifetime
+EXPECT: OK
+fn set(int**? pp) { if (pp != null) { *pp = &**pp; **pp = 42; } } fn run() { int n = 0; int* p = &n; int**? pp = null; pp = &p; set(pp); pp = null; }
+
+EXPECT: C3147
+fn bad(bool b) { int*? p = null; if (b) { int n = 1; p = &n; } }
+
+EXPECT: C3147
+fn bad(bool b) { int n = 1; int**? pp = null; if (b) { int* p = &n; pp = &p; } }
+
+EXPECT: C3147
+fn bad(int**? pp) { if (pp != null) { int n = 1; *pp = &n; } }
+
+EXPECT: C3147
+fn bad(int**? pp, final int* other) { if (pp != null) { *pp = other; } }
+
+# Read Only Pointers Can Observe Eager Storage
+EXPECT: C3146
+fn bad(const int* p) { int& writer = *p; }
+
+EXPECT: C3024
+fn write(int* p) {} fn bad(const int* p) { write(p); }
+
+EXPECT: C3003
+fn bad(const int* p) { int* q = p; }
+
+EXPECT: C3002
+fn bad(final const int* p, const int* other) { p = other; }
+
+# Pointer Qualification Is Local To Each Layer
+EXPECT: OK
+fn put(int* const* pp) { **pp = 42; } fn<int> read(const int* const* pp) = **pp; fn<int> run(int x) { int* p = &x; put(&p); const int* view = p; return read(&view); }
+
+EXPECT: C3146
+fn bad(int* const* pp) { int*& slot = *pp; }
+
+EXPECT: C3002
+fn bad(const int** pp) { **pp = 1; }
+
+EXPECT: C3024
+fn replace(const int** pp) {} fn bad(int** pp) { replace(pp); }
+
+EXPECT: C3146
+fn bad(int* p) { const int*& slot = p; }
+
+EXPECT: C3147
+fn bad(const int*?* slot) { int local := 1; *slot = &local; }
+
+EXPECT: C3147
+fn bad(const int*?& slot) { int local := 1; slot = &local; }
+
+EXPECT: C3147
+fn<const int*> leak(final int x) = &x;
+
+# Read Only Calls Preserve Only Protected Slots
+EXPECT: OK
+fn inspect(const int?* p) {} fn<int> run(int? x) { if (x != null) { inspect(&x); return x + 1; } return 0; }
+
+EXPECT: OK
+fn inspect(int?*? const* slot) {} fn<int> run(int?*? p) { if (p != null) { inspect(&p); if (*p != null) return *p; } return 0; }
+
+EXPECT: C3062
+fn clear(int?* const* pp) { **pp = null; } fn<int> bad(int? x) { def p = &x; if (x != null) { clear(&p); return x + 1; } return 0; }
+
+PENDING: C3062
+fn forget(const int*?* slot) { *slot = null; } fn<int> bad(const int*? p) { if (p != null) { forget(&p); return *p; } return 0; }
+
+EXPECT: C3002
+fn bad(const int?* p) { if (*p != null) *p = null; }
+
+# Pointer Defaults Borrow Caller Storage
+EXPECT: C3147
+fn bad(int n, const int* p ?: &n) {}
+
+EXPECT: C3147
+fn bad(int* p, int* const* pp ?: &p) {}
+
+PENDING: C3066
+fn<int> edit(int* const* pp) { **pp = 2; return 0; } fn bad(int* const* pp, int n ?: edit(pp)) {}
+
+# Qualifiers Survive Resolution And Spelling
+EXPECT: C3019
+fn same(const int* p) {} fn same(final const int* p) {}
+
+# Borrows Stored Growable Array Elements
+EXPECT: C3092
+typedef<class> Bucket(pub def<int[]> a); fn<int> bad(Bucket b) { def p = &b.a[0]; b::delete; return *p; }
+
+# Keeps Potentially Aliased Growable Borrows Conservative
+EXPECT: C3062
+typedef<struct> Pair { pub int? x, pub int? y; } fn clear(int?& n) { n = null; } fn<int> run(Pair[] rows, bool flag) { def x := &rows[0].x; def y := &rows[0].y; def p := if (flag) x else y; if (*p == null) return 0; clear(rows[0].x); return *p + 1; }
+
+PENDING: C3062
+typedef<struct> Row { pub int?[] cells; } fn<int> run(Row[] rows) { int?& n = rows[1].cells[0]; rows.removeAt(0); if (rows[0].cells[0] == null) return 0; n = null; return rows[0].cells[0] + 1; }
+
+EXPECT: C3062
+typedef<class> Box(pub def<int?[]> a); fn clear(int?& n) { n = null; } fn<int> run(Box box) { Box alias := box; if (box.a[0] == null) return 0; clear(alias.a[0]); return box.a[0] + 1; }
+
+# Borrows Scalar Cells Of Eager Fixed Array Locals
+EXPECT: C3002
+fn bad() { int[1] a := [1]; def p = &a[0]; *p = 2; }
+
+# Borrows Scalar Cells Across Fixed Dimensions
+EXPECT: C3147
+fn<int&> bad(int[1][1] grid) = grid[0][0];
+
+EXPECT: C3147
+fn bad(bool flag) { int*? p = null; if (flag) { int[1][1] grid = [[1]]; p = &grid[0][0]; } }
+
+# Fixed Cells Live As Long As Their Array
+EXPECT: OK
+fn<int> run(bool pick, int[2] a) { int* p = &a[0]; if (pick) p = &a[1]; return *p; }
+
+EXPECT: C3147
+fn bad(bool flag) { int*? p = null; if (flag) { int[1] a = [1]; p = &a[0]; } }
+
+EXPECT: C3147
+fn<int*> bad(int[1] copy) = &copy[0];
+
+EXPECT: C3147
+fn<int&> bad() { int[1] a = [1]; return a[0]; }
+
+# Replacing Fixed Cells Invalidates Their Nullable Borrows
+EXPECT: OK
+fn<int> run(int?& n, int?[2] a) { int?& cell = a[0]; if (n != null) { a = [null, 2]; return n + 1; } return 0; }

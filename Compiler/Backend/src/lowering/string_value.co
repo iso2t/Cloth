@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Frontend: NodeId;
+using lowering.array_storage: word;
+using lowering.function: FunctionLowering;
+using value_types: Scalar, TypeRef, ValueRef;
+
+pub fn referenceText(FunctionLowering f, ValueRef dest, bool retain, bool optional) {
+    def m := f.module;
+    def text := m.textType();
+    ValueRef slot = dest;
+    if (optional) {
+        // An absent string from a native caller can have an unspecified payload.
+        def byte := m.integer(8);
+        def present := m.compare("!=", m.loadBuffer(byte, slot), m.constant(byte, 0), false);
+        slot = m.field(m.structure([byte, text]), slot, 1);
+        m.store(m.select(present, m.load(slot), m.initial(text)), slot);
+    }
+    def owner := m.load(m.field(text, slot, 2));
+    if (!retain) m.storeBuffer(text, slot, m.initial(text));
+    def owned := m.block("text.owned");
+    def done := m.block("text.done");
+    m.branch(owner, owned, done);
+    m.position(owned);
+    m.referenceText(owner, retain);
+    m.jump(done);
+    m.position(done);
+}
+
+// The descriptor stores bytes. Every UTF-8 scalar contributes exactly
+// one byte outside the continuation range 0x80..0xBF, including NUL.
+pub fn<ValueRef> scalarCount(FunctionLowering f, ValueRef value) {
+    def m := f.module;
+    def data := m.extract(value, 0);
+    def length := m.extract(value, 1);
+    def size := m.scalar(Scalar.Size);
+    def byte := m.integer(8);
+    def test := m.block("string.size.test");
+    def body := m.block("string.size.byte");
+    def end := m.block("string.size.end");
+    def entry := m.jump(test);
+    m.position(test);
+    def index := m.merge(size);
+    def count := m.merge(size);
+    m.branch(m.compare("<", index, length, false), body, end);
+    m.position(body);
+    def current := m.load(m.cell(byte, data, index, true));
+    def prefix := m.binary("&", current, m.constant(byte, 192), false);
+    def leading := m.compare("!=", prefix, m.constant(byte, 128), false);
+    m.incoming(index, word(f, 0), entry);
+    m.incoming(index, m.binary("+", index, word(f, 1), false), body);
+    m.incoming(count, word(f, 0), entry);
+    m.incoming(count, m.binary("+", count, m.integerCast(leading, size, false), false), body);
+    m.jump(test);
+    m.position(end);
+    return count;
+}
+
+// Text routines returning an aggregate take its address as argument zero.
+pub fn<ValueRef> output(FunctionLowering f, string name, TypeRef type, final ValueRef[] operands) {
+    def m := f.module;
+    def dest := m.spill(type, m.initial(type));
+    ValueRef[] args = [dest];
+    for (def operand <- operands) args.append(operand);
+    m.runtime(name, m.scalar(Scalar.Void), args);
+    return m.load(dest);
+}
+
+pub fn<ValueRef> joinText(FunctionLowering f, NodeId site, final ValueRef[] parts) {
+    def m := f.module;
+    def text := m.textType();
+    if (parts::size == 0) return m.initial(text);
+    if (parts::size == 1) return parts[0];
+    def array := m.array(text, parts::size);
+    ValueRef values = m.initial(array);
+    for (def i <- 0..parts::size) values = m.insert(values, i, parts[i]);
+    def result := output(f, "text_join_v2", text, [m.spill(array, values), word(f, parts::size)]);
+    return f.adoptValue(site, {"string", 0}, result);
+}
+
+fn<ValueRef> textAddress(FunctionLowering f, ValueRef value, bool optional) {
+    def m := f.module;
+    def text := m.textType();
+    if (!optional) return m.spill(text, value);
+    def payload := m.extract(value, 1);
+    def present := m.compare("!=", m.extract(value, 0), m.constant(m.integer(8), 0), false);
+    return m.spill(text, m.select(present, payload, m.initial(text)));
+}
+
+pub fn<ValueRef> equalText(FunctionLowering f, ValueRef left, ValueRef right, bool optional ?: false) {
+    def m := f.module;
+    def a := textAddress(f, left, optional);
+    def b := textAddress(f, right, optional);
+    def byte := m.integer(8);
+    def result := m.runtime("text_matches_v2", byte, [a, b, m.constant(m.integer(), 3)]);
+    return m.compare("!=", result, m.constant(byte, 0), false);
+}

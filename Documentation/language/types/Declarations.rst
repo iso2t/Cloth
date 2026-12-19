@@ -39,16 +39,16 @@ in it public.
 This program returns 7. The write changes ``sample.inner.value``, and
 the earlier copy still holds 42. Numeric fields of a mutable local also
 support compound assignment and standalone increment or decrement. See the
-`nested struct example <../../../Tests/Compiler/Driver/Inputs/nested-struct.co>`_.
+`nested struct example <../../../Compiler/Tests/Frontend/Driver/Inputs/nested-struct.co>`_.
 
 A field can itself have a nullable type. A nullable struct containing
 all zero fields is present. After checking for ``null``, fields can be
 read and written through the stored value. See the `nullable struct
-example <../../../Tests/Compiler/Driver/Inputs/nullable-struct-values.co>`_.
+example <../../../Compiler/Tests/Frontend/Driver/Inputs/nullable-struct-values.co>`_.
 
 Copying a range field preserves both endpoints and whether the end is
 included. In the `range field example
-<../../../Tests/Compiler/Driver/Inputs/struct-range-fields.co>`_,
+<../../../Compiler/Tests/Frontend/Driver/Inputs/struct-range-fields.co>`_,
 ``window.bounds`` holds ``13..=15`` when the program copies the struct.
 After ``window.bounds = null``, the check ``15 : saved.bounds`` still succeeds.
 
@@ -56,7 +56,7 @@ A struct's storage must be finite. A field cannot contain the same struct
 again by value, even through another struct or a nullable field. A class
 reference can link a struct back to an object that holds it. See the
 `recursive field examples
-<../../../Tests/Compiler/Semantic/Unit/generic_instances_test.cpp>`_.
+<../../../Compiler/Tests/Frontend/Semantic/recursive-storage.co>`_.
 
 Enums
 -----
@@ -86,8 +86,8 @@ A nullable payload field can default to ``null``. Built-in ``==`` and
 ``!=`` compare tags of the same enum, so two cases with identical
 payloads can compare unequal. Casting a case or stored enum to ``int``
 gives its tag. Casting a nullable enum to ``int?`` preserves absence.
-See the `enum example <../../../Tests/Compiler/Driver/Inputs/enum-payload.co>`_
-and its `payload reads <../../../Tests/Compiler/Driver/Inputs/enum-payload-reads.co>`_.
+See the `enum example <../../../Compiler/Tests/Frontend/Driver/Inputs/enum-payload.co>`_
+and its `payload reads <../../../Compiler/Tests/Frontend/Driver/Inputs/enum-payload-reads.co>`_.
 
 An enum constant keeps its declared type. With the ``Mode`` declaration
 above, you can select a case by name or by its position in ``Mode::values``.
@@ -106,7 +106,7 @@ initializer. You can read visible payload fields of a constant case when
 their types also support constants. The compiler uses the field default
 if the case omits the value. User-defined operators still require runtime
 evaluation. See the `enum constants example
-<../../../Tests/Compiler/Driver/enum-constants.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/enum-constants.co>`_.
 
 A field whose type is another enum can use one of that enum's accessible
 cases as its default or as an explicit case argument. Here
@@ -134,12 +134,12 @@ makes both cases and ``getName()`` public. Inside the method, ``name`` and
    fn<string> tokenName(TokenType type) = type.getName();
 
 Calling ``tokenName(TokenType.EndOfFile)`` returns ``"EOF"``. See the
-`runnable enum method example <../../../Tests/Compiler/Driver/enum-methods.co>`_.
+`runnable enum method example <../../../Compiler/Tests/Frontend/Driver/enum-methods.co>`_.
 
 When ``code`` names an ``int?`` payload field inside an enum operator,
 ``if (code == null) return false;`` narrows subsequent reads of both
 ``code`` and ``self.code`` to ``int``. See the
-`nullable payload example <../../../Tests/Compiler/Driver/Inputs/enum-payload-narrowing.co>`_.
+`nullable payload example <../../../Compiler/Tests/Frontend/Driver/Inputs/enum-payload-narrowing.co>`_.
 
 Classes and interfaces
 ----------------------
@@ -202,7 +202,7 @@ A class can declare a destructor as ``~Name { ... }``. See `Object ownership
 When ``measure`` takes a ``Gauge``, ``item.read()`` selects the override
 in ``Gauge``. A class can use ``pub virtual mt`` to let derived classes
 override a method in the same way. See the `dispatch tests
-<../../../Tests/Compiler/Semantic/Unit/dispatch_test.cpp>`_.
+<../../../Compiler/Tests/Frontend/Semantic/dispatch.test>`_.
 
 The interface used at the call site supplies argument labels and omitted
 defaults. The instance supplies the selected method body. Two inheritance

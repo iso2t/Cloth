@@ -9,7 +9,7 @@ one. A function name also works as an initializer. See
 `Storing a named function <../expressions/Calls.rst#storing-a-named-function>`_.
 The following program returns 42 because ``saved`` keeps the value
 it had when it was bound. See the `local assignment examples
-<../../../Tests/Compiler/Driver/mutable-locals.test>`_.
+<../../../Compiler/Tests/Frontend/Driver/mutable-locals.test>`_.
 
 .. code-block:: text
 
@@ -76,8 +76,8 @@ points to the operation that consumed the owner. For a copy, write
 also copies the payload. See `Passing heap ownership
 <../expressions/Calls.rst#passing-heap-ownership>`_, `Returning heap ownership
 <../expressions/Calls.rst#returning-heap-ownership>`_, the
-`Memory example <../../../Tests/Compiler/Driver/stdlib-memory.co>`_
-and the `scope-exit tests <../../../Tests/Compiler/Driver/Inputs/heap-ownership-scopes.co>`_.
+`Memory example <../../../Compiler/Tests/Frontend/Driver/stdlib-memory.co>`_
+and the `scope-exit tests <../../../Compiler/Tests/Frontend/Driver/Inputs/heap-ownership-scopes.co>`_.
 
 Local references and pointers
 -----------------------------
@@ -248,7 +248,7 @@ The endpoints must have the binding's exact numeric type. For example,
 given ``const Range<int> VALUES = 13..16;``, the declaration
 ``int n { .constraint = VALUES } = 14;`` allows 13, 14, and 15.
 A local range variable cannot supply a constraint. See the
-`named constraint example <../../../Tests/Compiler/Driver/Inputs/constants/ranges.co>`_.
+`named constraint example <../../../Compiler/Tests/Frontend/Driver/Inputs/constants/ranges.co>`_.
 
 An inline range can use a constant in either endpoint, as in
 ``.constraint = 0..=Limits.MAX``. For a ``usize`` index into an enum's case
@@ -271,7 +271,7 @@ write to a mutable binding uses the same bounds, including compound
 assignments, ``++``, ``--``, and writes from a deferred block. In a
 grouped assignment each destination checks its own value. The check
 uses the result after arithmetic and conversion to the destination type.
-See the `write examples <../../../Tests/Compiler/Driver/Inputs/binding-constraint-writes.co>`_.
+See the `write examples <../../../Compiler/Tests/Frontend/Driver/Inputs/binding-constraint-writes.co>`_.
 
 A mutable reference or pointer can update a constrained local. Each store
 checks the range on the slot it designates, including inside a separately
@@ -292,7 +292,7 @@ This returns 2. Changing the call to ``reset(n);`` stops at ``n = 9;``
 with ``binding constraint violated``. The following assignment never runs.
 Reassigning a pointer to another local makes the next store use that
 local's bounds. See the `runnable borrow examples
-<../../../Tests/Compiler/Driver/Inputs/storage_refs/constrained_borrows.co>`_.
+<../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/constrained_borrows.co>`_.
 
 Querying the Constrained state
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -325,7 +325,7 @@ current integer. ``plain is Constrained`` is false, and ``plain = 9;``
 succeeds. Binding ``Number saved := retries;`` takes an immutable
 snapshot of the value and its bounds. Passing or returning ``saved``
 preserves both, even after ``retries`` changes. See the `runnable state
-example <../../../Tests/Compiler/Driver/Inputs/binding-constraint-state.co>`_.
+example <../../../Compiler/Tests/Frontend/Driver/Inputs/binding-constraint-state.co>`_.
 
 Receiving several results
 -------------------------

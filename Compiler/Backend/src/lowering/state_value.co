@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Frontend: NodeId, NodeKind, ResolvedType, StateSelection, SymbolKind, initialArgument;
+using class_objects: stateTag, typeTag;
+using lowering.array_storage: assignArray, snapshot, word;
+using lowering.buffer_ownership: assignStruct;
+using lowering.expressions: expression;
+using lowering.function: FunctionLowering;
+using lowering.object_value: directSelf, handleOf;
+using value_types: Scalar, TypeRef, ValueRef;
+
+// Evaluate and copy the new value before replacing any previous payload.
+// The runtime owns the stored copy and calls its disposer on leave or delete.
+fn enter(FunctionLowering f, NodeId site, ValueRef handle, StateSelection selection, NodeId? argument) {
+    def m := f.module;
+    def type := selection.payload;
+    ValueRef value = {0, 0};
+    TypeRef stored = {0, 0};
+    if (argument != null) {
+        stored = f.owner.valueType(f.context, site, type);
+        if (!f.active()) return;
+        value = snapshot(f, argument, type, f.lowerAs(argument, type));
+        if (!f.active()) return;
+    } else if (type.name != "void") {
+        f.fail(site, "Expected a state payload");
+        return;
+    }
+    def tag := stateTag(f.owner, selection.symbol);
+    def size := if (argument == null) word(f, 0) else m.objectLayout(stored, false, true);
+    def alignment := if (argument == null) word(f, 1) else m.objectLayout(stored, true);
+    bool dynamic := type.payload().dynamicArray();
+    bool managed := f.owner.ownsBuffers(type);
+    def dispose := if (dynamic || managed) m.functionPointer(f.owner.bufferHelper(f, site, type, false)) else m.initial(m.pointer());
+    def address := m.runtime("object_enter", m.pointer(), [handle, tag, size, alignment, dispose]);
+    if (argument != null) {
+        if (dynamic) assignArray(f, site, address, type, value);
+        else if (managed) assignStruct(f, site, type, address, value);
+        else m.storeBuffer(stored, address, value);
+    }
+    if (selection.initializer != 0 && f.active()) {
+        usize hook := f.owner.program.stateBody(selection.initializer, selection.owner);
+        m.invoke(f.owner.declare(hook), [handle]);
+    }
+    f.effects++;
+}
+
+// The runtime seeds membership before field evaluation. Only the primary
+// constructor for the actual allocated class runs the selected entry hook.
+pub fn initializeState(FunctionLowering f, ResolvedType host) {
+    def m := f.module;
+    for (def selection <- f.owner.program.states(host)) {
+        if (!selection.initial) continue;
+        def begin := m.runtime("object_begin_initial", m.integer(8), [f.objectSelf, typeTag(f.owner, host)]);
+        def activate := m.block("state.initial");
+        def done := m.block("state.ready");
+        m.branch(m.compare("!=", begin, m.constant(m.integer(8), 0), false), activate, done);
+        m.position(activate);
+        usize helper := f.owner.program.stateBody(selection.symbol, selection.owner);
+        m.invoke(f.owner.declare(helper), [f.objectSelf]);
+        m.jump(done);
+        m.position(done);
+        return;
+    }
+}
+
+// A method can leave or replace its own state and still read the
+// payload it received on entry. Keep its snapshot until the body exits.
+pub fn statePrologue(FunctionLowering f, NodeId site, usize symbol, bool initial) {
+    def program := f.owner.program;
+    StateSelection? selection := program.selection(program.receiver(f.context), symbol);
+    if (selection == null) {
+        f.fail(site, "Expected a state on the checked receiver");
+        return;
+    }
+    if (initial) {
+        enter(f, site, f.objectSelf, selection, initialArgument(program.table, symbol));
+        if (f.active()) f.finishVoid();
+        return;
+    }
+    def type := selection.payload;
+    if (type.name == "void") return;
+    def stored := f.owner.valueType(f.context, site, type);
+    if (!f.active()) return;
+    def m := f.module;
+    def address := m.runtime("object_payload", m.pointer(), [f.objectSelf, stateTag(f.owner, selection.symbol)]);
+    f.statePayload = snapshot(f, site, type, m.loadBuffer(stored, address));
+}
+
+pub fn<ValueRef> stateExpression(FunctionLowering f, NodeId id, usize target) {
+    def m := f.module;
+    def n := f.unit.node(id);
+    def source := f.unit.child(id, 0);
+    def type := f.typeOf(source);
+    def handle := expression(f, source);
+    if (!f.active()) return {0, 0};
+    bool direct := directSelf(f, source);
+    if (n.kind == NodeKind.TypeCheck) {
+        if (target == f.owner.program.numberState && type.numeric()) return f.numberConstrained(source);
+        def flag := m.constant(m.integer(8), if (direct) 1 else 0);
+        return m.runtime("object_has_state", m.integer(8),
+            [handleOf(f, handle, type.nullable()), stateTag(f.owner, target), flag]);
+    }
+    if (n.value.startsWith("<-")) {
+        f.effects++;
+        return m.runtime("object_leave", m.scalar(Scalar.Void), [handle, stateTag(f.owner, target)]);
+    }
+    def host := if (direct) f.owner.program.receiver(f.context) else type;
+    StateSelection? selection := f.owner.program.selection(host, target);
+    if (selection == null) {
+        f.fail(id, "Expected a state on the checked receiver");
+        return {0, 0};
+    }
+    NodeId? argument := if (n.kind == NodeKind.StateTransition && n.childCount > 1) f.unit.child(id, 1) else null;
+    enter(f, id, handle, selection, argument);
+    return {0, 0};
+}

@@ -18,7 +18,7 @@ and ``int<8>``, the offsets are 0, 2, and 4. The struct occupies 6 bytes.
 A nested struct is stored inline. In ``Sample``, the ``Inner`` field
 occupies 4 bytes with 2-byte alignment and starts at byte 2. The offsets
 below are measured from the beginning of ``Sample``. See the
-`nested struct declaration <../../../Tests/Compiler/Driver/Inputs/nested-struct.co>`_.
+`nested struct declaration <../../../Compiler/Tests/Frontend/Driver/Inputs/nested-struct.co>`_.
 
 .. list-table::
    :header-rows: 1
@@ -57,7 +57,7 @@ When a payload field uses a growable array literal, its table holds
 initializers indexed by case tag. Each read calls the selected initializer
 and takes ownership of the returned value, including array buffers nested
 in struct fields. Cases that share a default reuse its initializer. See
-the `enum payload lowering <../../../Backend/src/backend/enum_payloads.cpp>`_.
+the `enum payload lowering <../../../Compiler/Backend/src/lowering/enum_value.co>`_.
 
 .. list-table::
    :header-rows: 1
@@ -95,7 +95,7 @@ pointer. Capacity and owner follow the shape fields. For a fixed
 ``int<12>[2][0]`` field, the outer length and capacity are both two, and
 the inner count is a known zero. Its descriptor occupies 24 or 48 bytes
 on the two targets. See the `descriptor layout tests
-<../../../Tests/Backend/Unit/array_descriptor_test.cpp>`_.
+<../../../Compiler/Tests/Frontend/Driver/rectangular-array.test>`_.
 
 In ``int[2]?[2]``, the outer buffer stores two nullable row slots. Each
 slot starts with a presence byte, followed by padding and the row's
@@ -109,7 +109,7 @@ refers to an immutable table with one count and knownness flag per
 dimension. Every fixed extent is known, including zero. Copies can share
 that table while each destination retains its own row slots and cells.
 See the `nullable row
-tests <../../../Tests/Compiler/Driver/nullable-array-rows.test>`_.
+tests <../../../Compiler/Tests/Frontend/Driver/nullable-array-rows.test>`_.
 
 An addressable struct local has a separate stack buffer for each
 supported fixed-size array field. Its descriptor points to that buffer
@@ -117,7 +117,7 @@ and has a null owner. Reading the struct captures its cells by value.
 Assignment copies those cells into the destination's existing buffers,
 so a selected cell keeps its address across reassignment of the enclosing
 struct. The `field copy test
-<../../../Tests/Compiler/Driver/fixed-array-fields.test>`_ exercises
+<../../../Compiler/Tests/Frontend/Driver/fixed-array-fields.test>`_ exercises
 copies in loops, nested fields, and a nullable parent.
 
 When a struct also contains a growable field, the backend captures the
@@ -126,7 +126,7 @@ destination's old buffers. It then writes the fixed cells into the
 destination's existing backing storage. Cleanup walks the stored fields
 using their physical offsets, including any owned buffers in fixed arrays
 of structs. Function arguments and results use the inline value layout.
-The `mixed field copy test <../../../Tests/Compiler/Driver/mixed-array-fields.test>`_
+The `mixed field copy test <../../../Compiler/Tests/Frontend/Driver/mixed-array-fields.test>`_
 checks both copy independence and allocation balance.
 
 Each nullable array field adds a hidden shape witness after the declared
@@ -141,8 +141,8 @@ That byte records whether a shape has been established. On assignment to
 a struct, the backend rebuilds each physical witness from the copied tag
 and the declared extents. Replacing the whole struct therefore also
 replaces its shape history. See the `nullable field regression
-<../../../Tests/Compiler/Driver/nullable-fixed-array-fields.test>`_ and
-the `witness layout test <../../../Tests/Backend/Unit/array_descriptor_test.cpp>`_.
+<../../../Compiler/Tests/Frontend/Driver/nullable-fixed-array-fields.test>`_ and
+the `witness layout test <../../../Compiler/Tests/Frontend/Driver/nullable-fixed-array-fields.test>`_.
 
 For growable fields the witness carries the last present outer length
 and the inner extents, including which extents are known. A struct copy
@@ -150,7 +150,7 @@ copies this shape and gives the destination its own array buffers.
 Assigning ``null`` to the field preserves the established inner extents.
 Assigning a whole struct replaces them with the source's extents. See
 the `growable field regression
-<../../../Tests/Compiler/Driver/nullable-growable-array-fields.test>`_.
+<../../../Compiler/Tests/Frontend/Driver/nullable-growable-array-fields.test>`_.
 
 The element buffer occupies the element count times the allocation size
 of one element. For integer elements, see `Integer storage layout <Integers.rst>`_.
@@ -160,7 +160,7 @@ including its field descriptors and any shape witnesses. For a ``Row``
 with one ``int[2]`` field, consecutive rows start 16 bytes apart on a
 32-bit target and 32 bytes apart on a 64-bit target. Each row's
 descriptor points to its own eight bytes of integer cells. See the
-`array of structs example <../../../Tests/Compiler/Driver/Inputs/array-of-structs.co>`_.
+`array of structs example <../../../Compiler/Tests/Frontend/Driver/Inputs/array-of-structs.co>`_.
 
 A rectangular fixed-size local stores its rows inline. In
 ``int<12>[2][3]``, each integer occupies two bytes, so the second row
@@ -194,7 +194,7 @@ for fixed fields and independent buffers for growable fields. A nullable
 field also retains its shape witness. Reserving capacity or shifting cells
 moves their existing owners. Clearing or releasing the array disposes
 each live cell. The `struct cell regression
-<../../../Tests/Compiler/Driver/growable-struct-cells.test>`_ also checks
+<../../../Compiler/Tests/Frontend/Driver/growable-struct-cells.test>`_ also checks
 that removing a cell preserves its value after the array is cleared.
 
 In a rectangular growable local, each outer cell holds the descriptor
@@ -207,7 +207,7 @@ matrix value, a struct carries its fixed array fields inline. Conversion
 to a growable matrix allocates backing for those fields in each cell.
 Conversion back reads the fields into the inline value. Each side uses
 its own cell stride and alignment. See the `row runtime
-<../../../Runtime/src/array_rows.c>`_.
+<../../../Compiler/Runtime/src/array_rows.c>`_.
 
 A nullable row slot holds a presence byte followed by its aligned
 descriptor. Only present rows own child buffers or contribute their
@@ -215,7 +215,7 @@ length to the enclosing shape. Growable descriptors store known extents
 inline and leave the shared shape pointer null. When a nested write
 establishes an extent, the enclosing array and its present sibling rows
 inherit it. See the `growable nullable row tests
-<../../../Tests/Compiler/Driver/growable-nullable-rows.test>`_.
+<../../../Compiler/Tests/Frontend/Driver/growable-nullable-rows.test>`_.
 
 The byte stride is the checked allocation size of one element. A boolean
 uses one byte, and a character uses four bytes for its Unicode scalar
@@ -227,14 +227,14 @@ Nullable cells store the presence byte, alignment padding, and payload
 together. The element stride includes all three. Enum cells hold the
 case tag, and numeric range cells hold both endpoints and the end
 inclusion flag. The `nullable cell tests
-<../../../Tests/Compiler/Driver/Inputs/growable-nullable-cell-values.co>`_
+<../../../Compiler/Tests/Frontend/Driver/Inputs/growable-nullable-cell-values.co>`_
 exercise these layouts across insertion, removal, and copying.
 
 A class or interface reference occupies eight bytes on both pointer
 widths. Array assignment copies that handle into each destination cell.
 The low 32 bits identify a registry slot and the high 32 bits identify
 its generation. Deletion advances the generation before the slot can be
-reused. The `object runtime <../../../Runtime/src/object.c>`_ retires a
+reused. The `object runtime <../../../Compiler/Runtime/src/object.c>`_ retires a
 slot when its generation reaches the limit. Zero denotes an absent
 handle at the runtime boundary.
 
@@ -248,9 +248,9 @@ selected cell into the caller's output slot before shifting the suffix
 left. Growable locals retain their allocation and capacity across removals
 and ``clear()``, including when their length reaches zero. Releasing the
 descriptor frees its owner and clears all four words. See the `array runtime
-<../../../Runtime/src/array.c>`_ and `integer storage layout <Integers.rst>`_.
+<../../../Compiler/Runtime/src/array.c>`_ and `integer storage layout <Integers.rst>`_.
 
-The `storage layout implementation <../../../Compiler/src/semantic/storage_layout.cpp>`_
+The `storage layout implementation <../../../Compiler/Backend/src/lowered_module.co>`_
 calculates field offsets and array storage sizes. The `layout tests
-<../../../Tests/Compiler/Semantic/Unit/storage_layout_test.cpp>`_ include an
+<../../../Compiler/Tests/Frontend/Driver/fixed-array-fields.test>`_ include an
 array field on both target widths.

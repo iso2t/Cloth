@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# REQUIRES: clang, llvm-c
+
+# DEFINE: %{root} = %S/../..
+# DEFINE: %{diag} = %{root}/Diagnostics/src/api.co
+# DEFINE: %{api} = %{root}/Backend/src/api.co
+# DEFINE: %{front} = %{root}/Frontend/src/api.co
+# RUN: %cloth --stdlib %stdlib --kind library --module-name Diagnostics --src "%{diag}" \
+# RUN:   --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.diag.o"
+# RUN: %cloth --stdlib %stdlib --kind library --module-name Backend --src "%{api}" \
+# RUN:   --extern "Diagnostics=%{diag}" --extern "Frontend=%{front}" %llvm_includes --emit-object "%t.backend.o"
+# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/bootstrap_llvm.co" \
+# RUN:   --extern "Diagnostics=%{diag}" --extern "Frontend=%{front}" --extern "Backend=%{api}" --emit-object "%t.o"
+# RUN: %llvm_linker "%t.o" "%t.backend.o" "%t.diag.o" %runtime %llvm_libs -o "%t.exe"
+
+# DEFINE: %{build} = "%t.exe" %native_triple %native_bits
+# DEFINE: %{native} = %cloth --kind executable --src "%S/Inputs/bootstrap_add.co"
+# RUN: %{build} ir "%t.ll"
+# RUN: %{native} --emit llvm-ir -o "%t.native.ll"
+# RUN: diff "%t.native.ll" "%t.ll"
+# RUN: %{build} ir "%t.計算.ll"
+# RUN: diff "%t.native.ll" "%t.計算.ll"
+# RUN: %llvm_as "%t.ll" -o "%t.bc"
+# RUN: %{build} assembly "%t.s"
+# RUN: %{native} --emit assembly -o "%t.native.s"
+# RUN: diff "%t.native.s" "%t.s"
+# RUN: %{build} object "%t.obj"
+# RUN: %{native} --emit object -o "%t.native.obj"
+# RUN: diff "%t.native.obj" "%t.obj"
+# RUN: %cc "%t.obj" -o "%t.add.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.add.exe"
+# RUN: %if target-32 %{ "%t.exe" %triple_32 32 types "%t.types32.ll" %}
+# RUN: %if target-32 %{ %filecheck %s --check-prefix=TYPES -DPOINTER=32 < "%t.types32.ll" %}
+# RUN: %if target-64 %{ "%t.exe" %triple_64 64 types "%t.types64.ll" %}
+# RUN: %if target-64 %{ %filecheck %s --check-prefix=TYPES -DPOINTER=64 < "%t.types64.ll" %}
+
+# TYPES: declare void @types(i8, i32, i[[POINTER]], ptr, i32, i64, half, float, double, i1, i17, i65536)
+# TYPES: define void @empty()
+# TYPES: ret void
+
+# Verifier and lowering failures must leave any existing output untouched.
+# RUN: not %{build} unterminated "%t.ll" 2>&1 | %filecheck %s --check-prefix=VERIFY
+# RUN: not "%t.exe" unknown-unknown-unknown %native_bits ir "%t.ll" 2>&1 | %filecheck %s --check-prefix=TARGET
+# RUN: not %{build} layout "%t.ll" 2>&1 | %filecheck %s --check-prefix=LAYOUT
+# RUN: not %{build} arity "%t.ll" 2>&1 | %filecheck %s --check-prefix=ARITY
+# RUN: not %{build} width "%t.ll" 2>&1 | %filecheck %s --check-prefix=WIDTH
+# RUN: not %{build} foreign "%t.ll" 2>&1 | %filecheck %s --check-prefix=FOREIGN
+# RUN: diff "%t.native.ll" "%t.ll"
+# RUN: not %{build} ir "%t.missing/output.ll" 2>&1 | %filecheck %s --check-prefix=OUTPUT
+
+# VERIFY: [C9001] Error: LLVM module verification failed
+# VERIFY: does not have terminator
+# TARGET: [C4020] Error: LLVM could not create a target machine
+# LAYOUT: [C9002] Error: Target uses
+# ARITY: [C4040] Error: Invalid function call
+# WIDTH: [C4040] Error: Unsupported scalar type or width
+# FOREIGN: [C4030] Error: Cannot declare function 'foreign'
+# OUTPUT: [C4021] Error: LLVM code emission failed

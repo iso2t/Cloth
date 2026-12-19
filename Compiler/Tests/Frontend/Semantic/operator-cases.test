@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Checks Width Template Names And Only Types Selected Bodies
+PENDING: C3020
+typedef<class> Gauge { pub operator<int<auto>> +() -> int<auto> { int n = "x"; return missing; } }
+
+EXPECT: C3032
+typedef<class> Gauge<T> { pub operator<int<auto>> +() -> int<auto> = false; }
+
+# Resolves Concrete Overrides And Keeps Built In Fallbacks
+EXPECT: C3089
+typedef<class> P { operator ==(P rhs) = true; }
+fn<bool> f(P a) = a == a;
+
+EXPECT: C3094
+typedef<class> A { pub operator +(int v) = v; }
+fn<int> f(A a) = a + "bad";
+
+# Compares Arrays By Shape And Element Equality
+EXPECT: C3064
+fn<bool> f(int[] a) = a == null;
+
+EXPECT: C3094
+typedef<struct> P { pub operator ==(P p) = true;
+pub operator ==(P p, self) = false; }
+fn<bool> f(P[] a) = a == a;
+
+EXPECT: C3089
+typedef<struct> P { operator ==(P p) = true; }
+fn<bool> f(P[] a) = a != a;
+
+# Derives Same Type Struct Equality From Stored Fields
+EXPECT: C3089
+typedef<struct> Hidden { operator ==(Hidden rhs) = true; }
+typedef<struct> Wrapper { Hidden key; }
+fn<bool> f(Wrapper a) = a == a;
+
+# Applies Operand Contexts In Source Order
+EXPECT: OK
+typedef<class> Word { pub operator<string> ==() = "x"; }
+fn<bool> f(Word w) { string rhs = { w::delete; return "x"; }; return w == rhs; }
+
+PENDING: C3062
+typedef<class> Box { pub def<string?> name = "x"; }
+typedef<class> Clear { pub operator<usize> ==() -> usize = 0; }
+fn<bool> f(Box b, Clear c) { if (b.name != null) return c == b.name::size; return false; }
+
+# Short Circuits Only The Built In Logical Operations
+PENDING: C3066
+typedef<class> P { pub operator &&(bool b) = b; }
+fn f(P p, bool x ?: p && true) {}
+
+# Updates Captured Class Elements And Falls Back To Arithmetic
+EXPECT: OK
+typedef<class> Item {
+    pub operator ++() {}
+    pub operator +=(string text) {}
+    pub operator +(int n) -> Item = self;
+}
+typedef<class> Items(def<Item> item) {
+    pub operator [](int n) = item;
+    operator []?(int n) = true;
+    pub operator []=(int n, Item value) { item = value; }
+}
+fn update(Items items, Item item) { items[0]++; items[1] += "x"; item += 1; }

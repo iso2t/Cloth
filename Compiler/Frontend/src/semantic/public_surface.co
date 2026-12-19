@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.calls: argumentsOf;
+using semantic.checked_program: CheckedProgram;
+using semantic.state_tables: stateDefinition;
+using semantic.symbol_table: SymbolKind, SymbolTable, callable;
+using semantic.types: ResolvedType, baseName, genericName, numericWidthBound, typeNamed;
+using token.token: TokenSpan;
+
+// A public nested declaration is exported only through a public owner.
+// A state method can also supply a contract on its host class.
+fn<usize> privateOwner(SymbolTable table, usize id) {
+    usize current = id;
+    while (current != 0 && !table.isScope(current)) {
+        def symbol := table.get(current);
+        if (!symbol.visible) return current;
+        current = symbol.owner;
+    }
+    return 0;
+}
+
+fn expose(SymbolTable table, usize id, ResolvedType type, TokenSpan where) {
+    usize hidden := privateOwner(table, type.symbol);
+    if (hidden == 0) return;
+    def declaration := table.get(hidden);
+    NodeId? block := table.get(id).publicBlock;
+    def unit := table.unit(id);
+    TokenSpan? origin = null;
+    if (block != null) origin = unit.token(unit.node(block).firstToken).span;
+    table.fail(DiagnosticCode.PrivateGenericSignature, #"Public signature exposes private type '{declaration.name}'",
+               where, "", declaration.span, third = origin, thirdLabel = "made public by this block");
+}
+
+// Keep the spelling and span of each written argument. In Box<Outer.Child>
+// either Child or its enclosing type can make the signature private.
+fn written(SymbolTable table, usize id, NodeId reference) {
+    def unit := table.unit(id);
+    def node := unit.node(reference);
+    if (genericName(table, id, baseName(node.value))) return;
+    expose(table, id, typeNamed(table, id, node.value), node.span);
+    for (def i <- 0..node.childCount) {
+        def part := unit.child(reference, i);
+        if (unit.node(part).kind == NodeKind.TypeArgument) written(table, id, part);
+    }
+}
+
+// Inferred operator results and attached state payloads have no written
+// type at the exporting site. The diagnostic points to the declaration.
+fn inferred(SymbolTable table, usize id, usize context, ResolvedType type) {
+    if (type.symbol == 0) return;
+    expose(table, id, type, table.get(id).span);
+    for (def name <- argumentsOf(type.name)) {
+        if (!genericName(table, context, baseName(name))) inferred(table, id, context, typeNamed(table, context, name));
+    }
+}
+
+pub fn checkOperatorResult(SymbolTable table, usize id, ResolvedType result) {
+    if (privateOwner(table, id) == 0) inferred(table, id, id, result);
+}
+
+fn parameterType(SymbolTable table, usize id, NodeId parameter) {
+    NodeId? reference := table.unit(id).first(parameter, NodeKind.TypeReference);
+    if (reference != null) written(table, id, reference);
+}
+
+fn typeParameter(SymbolTable table, usize id, NodeId parameter) {
+    def unit := table.unit(id);
+    NodeId? fallback := unit.first(parameter, NodeKind.DefaultType);
+    if (fallback != null) written(table, id, fallback);
+    for (def i <- 0..unit.node(parameter).childCount) {
+        def part := unit.child(parameter, i);
+        def bound := unit.node(part);
+        if (bound.kind == NodeKind.TypeBound && bound.value != "operator ==" && !numericWidthBound(bound.value))
+            written(table, id, part);
+        else if (bound.kind == NodeKind.ConstructorBound) {
+            for (def j <- 0..bound.childCount) parameterType(table, id, unit.child(part, j));
+        }
+    }
+}
+
+fn checkDeclaration(CheckedProgram program, usize id, usize host ?: 0) {
+    def table := program.table;
+    def s := table.get(id);
+    if (!s.visible || privateOwner(table, if (host == 0) s.owner else host) != 0) return;
+    def unit := table.unit(id);
+    if (s.kind == SymbolKind.StateAttachment) {
+        usize definition := stateDefinition(table, id);
+        if (definition != 0) inferred(table, id, definition, program.signature(definition).value);
+        return;
+    }
+    // Parameters precede results in diagnostic order, including fields
+    // that serve as parameters of a public primary constructor.
+    if (callable(s.kind)) {
+        for (def p <- program.signature(id).parameters) parameterType(table, id, p.node);
+        if (s.primary) return;
+    }
+    def syntax := unit.node(s.declaration);
+    for (def i <- 0..syntax.childCount) {
+        def child := unit.child(s.declaration, i);
+        def kind := unit.node(child).kind;
+        if (kind == NodeKind.ReturnType || kind == NodeKind.StateOwner) written(table, id, child);
+        else if (kind == NodeKind.TypeReference && (s.kind == SymbolKind.Field || s.kind == SymbolKind.State
+                 || s.kind == SymbolKind.StateMethodContract || s.kind == SymbolKind.Operator)) written(table, id, child);
+        else if (kind == NodeKind.ParentType) {
+            NodeId? reference := unit.first(child, NodeKind.TypeReference);
+            if (reference != null) written(table, id, reference);
+        }
+    }
+    for (def i <- 0..syntax.childCount) {
+        def part := unit.child(s.declaration, i);
+        if (unit.node(part).kind == NodeKind.TypeParameter) typeParameter(table, id, part);
+    }
+}
+
+pub fn checkPublicSurface(CheckedProgram program) {
+    def table := program.table;
+    usize id = 1;
+    while (id <= table.size() && !table.failed) {
+        checkDeclaration(program, id);
+        if (table.get(id).visible && table.syntax(id).kind == NodeKind.ClassDeclaration && table.get(id).kind == SymbolKind.Type) {
+            for (def method <- program.stateContracts(id))
+                if (table.get(method).kind == SymbolKind.Method) checkDeclaration(program, method, id);
+        }
+        id++;
+    }
+}

@@ -1,0 +1,646 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Normalizes Integer Boolean Values On Both Targets
+EXPECT: C3032
+fn<bool> f(float x) = x;
+
+EXPECT: C3032
+fn<bool> f(int? x) = x;
+
+EXPECT: C3009
+fn<bool> f(float x) = false == x;
+
+EXPECT: C3009
+fn<bool> f(int x) = false === x;
+
+EXPECT: C3009
+fn<bool> f(int[] x, bool[] flags) = x == flags;
+
+EXPECT: C3006
+fn<bool> f(int n) = !n;
+
+EXPECT: C3033
+fn<int> f() { if (false == 1) return 1; }
+
+# Prefers Integer Overloads Before Boolean Conversion
+EXPECT: C3089
+typedef<struct> F { pub operator ==(bool b) = b;
+ operator ==(int n) = true; }
+fn<bool> check(F f) = f == 1;
+
+# Complements Integer Constants At The Operand Width
+EXPECT: C3006
+fn<float> f(float x) = ~x;
+
+EXPECT: C3006
+fn<bool> f(bool x) = ~x;
+
+EXPECT: C3004
+fn<int> f() = ~2147483648;
+
+EXPECT: C3093
+typedef<class> C { operator ~(int x) = x; }
+
+# Bitwise And Uses Matching Integer Types And Folds At Their Width
+EXPECT: C3007
+fn<float> f(float x) = x & 1;
+
+EXPECT: C3007
+fn<bool> f(bool x) = true & x;
+
+EXPECT: C3008
+fn<int> f(int<8> x, unsigned int<8> y) = x & y;
+
+EXPECT: C3008
+fn<int> f(int<8> x, int<16> y) = x & y;
+
+EXPECT: C3062
+fn<int> f(int? x) = x & 1;
+
+# Diagnoses Invalid Shift Counts And Bitwise Operand Types
+EXPECT: C3149
+fn<int<12>> f(int<12> x) = x << (5 + 7);
+
+EXPECT: C3149
+fn<int<8>> f(int<8> x) = x>>-1;
+
+EXPECT: C3149
+fn<int<1>> f(int<1> x) = x << 1;
+
+EXPECT: C3149
+fn<int> f(int x) = x >> unsigned int<97>::max;
+
+EXPECT: C3007
+fn<int> f(int x, float n) = x >> n;
+
+EXPECT: C3062
+fn<int> f(int x, int? n) = x << n;
+
+EXPECT: C3062
+fn<int> f(int? x, int n) = x << n;
+
+EXPECT: C3008
+fn<int> f(int<8> x, int<16> y) = x ^ y;
+
+EXPECT: C3008
+fn<int> f(int<8> x, unsigned int<8> y) = x | y;
+
+EXPECT: C3007
+fn<bool> f(bool x) = x ^ true;
+
+# Numeric Constants Preserve Width Rounding And Invalid Casts
+EXPECT: C3050
+fn<int> value(int x) = x / 0;
+
+EXPECT: C3051
+fn<int<8>> value() = int<8>::min % -1;
+
+# Resolves Constant Enum Fields Independently Of Declaration Order
+EXPECT: C3151
+const int N = E.A.code; typedef<enum> E(pub int code) { pub A(N); }
+
+EXPECT: C3151
+typedef<enum> E(pub int code = N) { pub A; } const int N = E.A.code;
+
+EXPECT: C3095
+const int N = E.A.code; typedef<enum> E(pub int code) { pub A; }
+
+EXPECT: C3089
+typedef<enum> E(int code = 1) { pub A; } const int N = E.A.code;
+
+# Preserves Enum Type Visibility And Runtime Operators In Constants
+EXPECT: C3150
+typedef<enum> E { pub A; pub operator<int> ->() = 42; } const int N = E.A -> int;
+
+EXPECT: C3150
+typedef<enum> E { pub A; pub operator ==(E x) = false; } const bool B = E.A == E.A;
+
+EXPECT: C3150
+typedef<enum> E { pub A; pub operator ::name() -> string = "other"; } const usize N = E.A::name::size;
+
+# Enum Constants Are Checked In Source Order And Defaults Are Retained
+EXPECT: C3095
+fn<int> other() = 1;
+typedef<enum> E (int n) { A(other()); }
+
+EXPECT: C3095
+typedef<enum> E (int n) { A(1 + 2); }
+
+EXPECT: C3005
+typedef<enum> E (int<8> n) { A(127.99 -> float<16> -> int<8>); }
+
+EXPECT: C3004
+typedef<enum> E (int<8> n) { A(128); }
+
+EXPECT: C3038
+typedef<enum> E (int[2] n) { A([1]); }
+
+# Enum Case Payloads Require Accessible Cases Of The Declared Type
+EXPECT: C3095
+typedef<enum> Color { pub Red; pub operator<int> ->() = 7; } typedef<enum> E(int n = Color.Red -> int) { A; }
+
+# Enum Header Payloads Reject Writes Through Inline Fields And Elements
+EXPECT: C3082
+typedef<enum> E(pub def<int> legacy) { A(1); mt change() { legacy++; } }
+
+# Overload Trials Check Constant Arithmetic At Each Parameter Width
+PENDING: C3024
+fn take(int<8> n) {}
+fn f() { take(-128 % -1); }
+
+EXPECT: C3050
+fn take(int<8> n) {}
+fn take(int<16> n) {}
+fn f() { take(2 / 0); }
+
+EXPECT: C3025
+fn take(int<8> n) {}
+fn take(int<16> n) {}
+fn f() { take(12); }
+
+# Decimal Exponents Round At The Destination Width
+EXPECT: C3028
+fn<float<16>> f() = 6.552e4;
+
+EXPECT: C3028
+fn<float> f() = 1e9999999999999999999999;
+
+EXPECT: C3028
+fn<float<64>> f() = 0.5e500;
+
+EXPECT: C3028
+fn<bool> f(float<16> n) = n == 7e4;
+
+EXPECT: C3028
+fn<bool> f(float<16> n) = (null ?: 7e4) == n;
+
+# Floating Literal Context Is Independent Of Integer Peers
+EXPECT: C3032
+fn<float<64>> f(float x) = x + 1.0;
+
+PENDING: C3004
+fn<float<64>> f(int<8> x) = (128 + x) + 1.0;
+
+# Floating Arithmetic Uses The Promoted Operand Width
+EXPECT: C3028
+fn f(float s) { def v = s + 1e100; }
+
+EXPECT: C3028
+fn f(float<64> d, float s) { def v = d + (s + 1e100); }
+
+# Floating Literal Casts Round Directly At The Target Width
+EXPECT: C3028
+fn<float<64>> f() = 1e500 -> float<64>;
+
+# Array Inference Uses Typed Branch Tails Before Defaulting Literals
+EXPECT: C3038
+fn f(int<64> n) { def rows = [[1], [2,n]]; }
+
+EXPECT: C3038
+fn f(float<64> wide) { def vals = [1.0,wide]; }
+
+# Array Equality Checks Floating Literals At The Peer Element Width
+EXPECT: C3028
+fn<bool> f(float<16>[] row) = row == [70000.0];
+
+EXPECT: C3038
+fn<bool> f(float<16>[] row, float<64> wide) = [wide] == row;
+
+# Nullable Range Equality Requires Matching Endpoint Types
+EXPECT: C3009
+fn<bool> f(Range<int<65>>? a, Range<int<64>>? b) = a == b;
+
+EXPECT: C3009
+fn<bool> f(Range<int>? a, Range<unsigned int>? b) = a != b;
+
+# Colon Selects Value Membership Or An Explicit Operator
+EXPECT: C3070
+fn<bool> f(Range<int> r) = r : 16;
+
+EXPECT: C3070
+fn<bool> f(Range<int> a, Range<int> b) = a : b;
+
+EXPECT: C3070
+fn<bool> f(int n) = n : 16;
+
+EXPECT: C3070
+fn<bool> f(int<8> n, Range<int<16>> r) = n : r;
+
+PENDING: C3062
+fn<bool> f(Range<int>? r) = 16 : r;
+
+# Is Selects Inline Membership Without Changing Named Type Tests
+EXPECT: C3070
+fn<bool> f(Range<int> r, int n) = r is n;
+
+EXPECT: C3070
+fn<bool> f(Range<int> a, Range<int> b) = a is b;
+
+EXPECT: C3070
+fn<bool> f(int n) = n is 0.0..1.0;
+
+PENDING: C3062
+fn<bool> f(Range<int>? r) = 42 is r;
+
+# Range Constants Preserve Endpoint Types And Are Read Only
+EXPECT: C3150
+const Range<int>? R = 1..3;
+
+EXPECT: C3151
+const Range<int> A = 1..B.end; const Range<int> B = A;
+
+# Range Constants Validate Every Evaluated Endpoint
+EXPECT: C3139
+const Range<float> R = 0.0..(if (true) 1.0 / 0.0 else 1.0);
+
+EXPECT: C3139
+const bool B = 1.0 : 0.0..(2.0 ** 1000.0);
+
+EXPECT: C3028
+const Range<float<16>> R = {0.0, 7e4, true};
+
+# Checks Finite Range Bounds Only On Evaluated Constant Paths
+EXPECT: C3139
+const Range<float> R = if (false) 1.0..2.0 else 1.0..(1.0 / 0.0);
+
+EXPECT: C3139
+const Range<float> R = if (true) ({(0.0 / 0.0), 2.0, true}) else 1.0..2.0;
+
+EXPECT: C3070
+const bool B = false || (1.0 : 0.0..(1.0 / 0.0));
+
+EXPECT: C3070
+const bool B = true && (((0.0 / 0.0)..1.0) == 1.0);
+
+EXPECT: C3139
+const Range<float> R = if (true) 1.0..2.0 else 1.0..true;
+
+# Range Membership Validates Exact Types And Target Limits
+EXPECT: C3139
+fn<bool> f(float<16> x, float<64> high) = (x..1.0) == (0.0..high);
+
+EXPECT: C3070
+fn<bool> f(float<16> x) = x == (0.0 .. (50000.0 * 2.0));
+
+PENDING: C3004
+fn<bool> f(int<8> low) = (low..true) == 128;
+
+PENDING: C3016
+fn<bool> f(float<16> x) = (if(true) 1.0 else x) == 0.0..1.5;
+
+EXPECT: C3004
+fn accept(bool ok) {}
+fn f(Range<int<8>> r) { accept(r != 128); }
+
+PENDING: C3062
+fn<bool> f(Range<int<8>>? r) = 1 == r;
+
+# Nullable Fallbacks Carry The Destination Into Each Branch
+PENDING: C3061
+fn f(bool flag) { def x = [if(flag) { null; } else { 3; }]; }
+
+PENDING: C3063
+fn f(int? x) { x ?: true; }
+
+PENDING: C3061
+fn f() { null ?: null; }
+
+# Range Compound Steps Retain Their Typed Update
+EXPECT: C3003
+fn f() { for (float i <- 0.0 .. 4.0; i = 1) {} }
+
+EXPECT: C3003
+fn f() { for (float<16> i <- 0.0 .. 4.0; i += 1) {} }
+
+EXPECT: C3050
+fn f() { for (int i <- 0 .. 4; i /= 0) {} }
+
+# Typed Loop Sources Distinguish Ranges From Arrays
+EXPECT: C3068
+fn f(int end) { for (int<8> i <- (0..end)) {} }
+
+EXPECT: C3004
+fn f() { for (int<8> i <- (0..128)) {} }
+
+# Explicit Steps Require Range Sources
+EXPECT: C3068
+fn f(int[] xs) { for (int x <- xs; x++) {} }
+
+EXPECT: C3068
+fn f(Range<int>[] xs) { for (def x <- xs; x++) {} }
+
+EXPECT: C3068
+using std::collections; using namespace std; fn f(List<int> xs) { for (def x <- xs; x++) {} }
+
+EXPECT: C3062
+fn f(Range<int>? xs) { for (int x <- xs; x++) {} }
+
+# Checks Named Extent Values Against The Target
+EXPECT: C3038
+const unsigned int<65> N = 18446744073709551616; fn f(int[N] a) {}
+
+EXPECT: C3038
+const int N = -1; fn f(int[N] a) {}
+
+EXPECT: C3038
+fn f(int[MISSING] a) {}
+
+EXPECT: C3038
+const int N = 3; fn f(int N) { int[N] a = [1, 2, 3]; }
+
+EXPECT: C3038
+const int N = 2; fn f(int N, int[N] a) {}
+
+EXPECT: C3038
+namespace S { pub const int N = 2; } typedef<struct> Box { const int S = 1; int[S::N] a; }
+
+EXPECT: C3038
+typedef<struct> Sizes { pub const int N = 2; } typedef<struct> Box { const int Sizes = 1; int[Sizes.N] a; }
+
+EXPECT: C3089
+typedef<struct> Box { const int N = 2; } fn f(int[Box.N] a) {}
+
+EXPECT: C3019
+const int N = 2; fn f(int[N] a) {} fn f(int[2] a) {}
+
+# Folds Known Metadata In Constant Array Extents
+EXPECT: C3048
+const usize N = int[]::type::extent;
+
+EXPECT: C3048
+const usize N = bool::type::width;
+
+EXPECT: C3150
+fn<typeinfo> read() = int[3]::type; const usize N = read()::extent;
+
+EXPECT: C3150
+fn<int[3]> read() = [1,2,3]; const usize N = (read()::type -> typeinfo)::element::width;
+
+# Evaluates Only The Selected Constant Arm
+EXPECT: C3150
+fn<bool> pick() = true; const int N = if (pick()) 1 else 2;
+
+EXPECT: C3150
+fn<int> read() = 1; const int N = if (true) read() else 2;
+
+EXPECT: C3150
+fn<int> read() = 1; const int N = if (true) { read(); 1; } else 2;
+
+EXPECT: C3150
+fn<int> read() = 1; const bool A = read() is int;
+
+EXPECT: C3016
+const int N = if (true) 1 else false;
+
+EXPECT: C3050
+const int Z = 0; const int N = if (Z == 1) 1 else 1 / Z;
+
+# Checks Integer Arithmetic Only On Evaluated Constant Paths
+EXPECT: C3020
+const int N = if (true) 42 else missing / 0;
+
+EXPECT: C3007
+const int N = if (true) 42 else "bad" / 0;
+
+EXPECT: C3050
+fn<int> f() = if (true) 42 else 1 / 0;
+
+# Uses Scalar Constants For Sizes Limits And Indices
+EXPECT: C3150
+fn<int> read() = 1; const usize N = (read() + 1)::size;
+
+EXPECT: C3144
+fn f() { usize n { .constraint = 0..='x'::size } = 5; }
+
+EXPECT: C3032
+fn<int> f(int?[] a) { if (a['x'::size] == null) return 0; a[4] = null; return a[4]; }
+
+# Folds Constant String Sizes And Preserves Runtime Receivers
+EXPECT: C3150
+fn<string> read() = "abc"; const usize N = read()::size;
+
+EXPECT: C3150
+fn<string> read() = "abc"; const usize N = ("a" + read())::size;
+
+EXPECT: C3150
+fn<bool> pick() = true; const usize N = (if (pick()) "ok" else "ok")::size;
+
+EXPECT: C3050
+const usize N = (if (1 / 0 == 1) "ok" else "ok")::size;
+
+# Recognizes Constant String Sizes In Constraints And Indices
+EXPECT: OK
+const string PREFIX = "a";
+fn<int> read(int?[] a) {
+    string text := PREFIX + "b";
+    usize n { .constraint = ""::size..=(PREFIX + "b")::size } = 2;
+    if (a[text::size] == null) return 0;
+    return a["ab"::size];
+}
+
+EXPECT: C3144
+fn f() { usize n { .constraint = 0..="ab"::size } = 3; }
+
+EXPECT: C3143
+fn f() { string s = "ab"; usize n { .constraint = 0..=s::size } = 1; }
+
+EXPECT: C3032
+fn<int> f(int?[] a) { string s = "ab"; if (a[s::size] == null) return 0; return a[2]; }
+
+# Resolves Extent Initializer Dependencies Before Reading Their Signatures
+EXPECT: C3150
+fn a(int[N] x) {} const int N = z([2]); fn<int> z(int[SIZE] x) = x[0]; const usize SIZE = 1;
+
+EXPECT: C3151
+fn a(int[N] x) {} const usize N = int[M]::size; const usize M = N;
+
+EXPECT: C3151
+fn<int> z(int[N] xs) = xs[0]; const int N = z([2]);
+
+EXPECT: C3150
+const Box<int[N]> BAD = 0; const int N = 2; typedef<struct> Box<T> { T x; }
+
+# Recognizes Pure Metadata In Constraints And Constant Indices
+EXPECT: OK
+typedef<struct> Item { pub int n; }
+fn<int> read(int?[] a) {
+    usize n { .constraint = Item::type::rank..(2 ** 3) } = 7;
+    if (a[Item::type::rank] == null) return 0;
+    return a[2 ** 0 - 1];
+}
+
+# Array Bindings Keep Inner Extents And Separate Counts From Declared Types
+EXPECT: C3038
+fn run() { int[][] a = [[1,2]]; a = [[3]]; }
+
+PENDING: C3038
+fn run() { int[][] a = [[1,2]]; a[0] = [3]; }
+
+EXPECT: C3038
+fn run() { int[][] a = [[1,2],[3]]; }
+
+PENDING: C3038
+fn run() { int[][] a = [[1,2]]; int[][] b = a; b = [[3]]; }
+
+EXPECT: OK
+fn<int[][]> make() = [[1,2]];
+fn run() { def a = make(); a = [[3]]; }
+
+# Array Mutations Use The Retained Element Shape
+PENDING: C3038
+fn f() { int[][] rows = [[1,2]]; rows.clear(); rows.append([3]); }
+
+EXPECT: C3107
+fn f() { def fixed = [1]; fixed.append(2); }
+
+EXPECT: C3107
+fn f(int[][] rows) { rows[0].clear(); }
+
+# Provider And Range Selections Survive Checking
+EXPECT: C3044
+fn<usize> bad() = string::size;
+
+PENDING: C3044
+fn<usize> bad() = int[]::size;
+
+PENDING: C3062
+fn<int> bad(int? n) = n::max;
+
+PENDING: C3048
+fn<typeinfo> bad() = int::type::element;
+
+EXPECT: C3139
+fn<Range<float>> bad() = 1.0 .. (1.0 / 0.0);
+
+EXPECT: C3139
+fn<Range<float>> bad() = {0.0 / 0.0, 1.0, false};
+
+EXPECT: C3139
+fn<Range<float<16>>> bad() = {0.0, 256.0 * 256.0, true};
+
+EXPECT: C3068
+fn bad() { for (def n <- (0.0/0.0) .. 1.0) {} }
+
+PENDING: C3068
+fn bad(int[] values) { for (float n <- values) {} }
+
+PENDING: C3068
+fn bad(int[] values) { for (void n <- values) {} }
+
+# Provider Defaults Use Only Values Already In Scope
+PENDING: C3066
+typedef<class> Point {}
+fn f(int Point ?: Point) {}
+
+PENDING: C3066
+typedef<class> Point {}
+fn f(int d ?: Point, int Point) {}
+
+# Qualified Metadata Uses An Available Value Before A Nested Type
+EXPECT: C3079
+typedef<class> Outer { pub typedef<class> Leaf {} }
+fn f(int Outer) { Outer.Leaf::type; }
+
+EXPECT: C3088
+typedef<class> Outer {}
+fn f(Outer value) { value.missing::type; }
+
+EXPECT: C3095
+typedef<enum> E { A; }
+fn f() { E.missing::type; }
+
+# Type Tests Require A Value Type As The Target
+EXPECT: C3029
+fn<bool> f(int? value) = value is void;
+
+EXPECT: C3029
+fn<bool> f<T>(T value) = value is void;
+
+PENDING: C3029
+fn f() { (if (true) { return; } else { return; }) is void; }
+
+PENDING: C3059
+fn<bool> f() = 1 is void?;
+
+EXPECT: C3026
+fn noop() {} fn<bool> f() = noop() is int;
+
+EXPECT: OK
+fn<void> discard(int value) { value -> void; } fn<bool> f() = void::type is typeinfo;
+
+# Metadata Validates Known Types And Preserves Symbolic Array Elements
+PENDING: C3059
+fn f() { void?::type; }
+
+EXPECT: C3061
+fn f() { null::type; }
+
+PENDING: C3048
+fn f<T>() { T::type::width; }
+
+PENDING: C3048
+fn pick(bool b) {}
+fn f() { def d = bool::type; pick(d::width); }
+
+# Metadata Tracks Continuing Paths And Deferred Reads
+PENDING: C3048
+fn f() { (null ?: bool::type)::width; }
+
+PENDING: C3048
+fn f() { def d := bool::type; usize read = { return d::width; }; }
+
+PENDING: C3048
+fn f() { def d = bool::type; do { d::width; } while (false); }
+
+EXPECT: OK
+typedef<class> Holder { pub def<typeinfo> d = bool::type; }
+fn guarded(Holder? h) { (h?.d::type ?: typeinfo::type)::width; }
+fn deferred() { def d = bool::type; usize read = { return d::width; }; read; d::width; }
+fn repeat(bool flag) { def d = bool::type; do { d::width; } while (flag); }
+fn iterate() { def d = bool::type; for (def i <- [1, 2]) { d::width; } d::width; }
+
+# Metadata Flows Through Bindings And Continuing Branches
+PENDING: C3048
+fn<typeinfo> bad() { def d = int::type; return d::element; }
+
+PENDING: C3048
+fn<typeinfo> bad(bool flag) { def d = int[1]::type; d = if (flag) { int::type; } else { int::type; }; return d::element; }
+
+EXPECT: C3062
+fn<string> bad(typeinfo? info) = info::str;
+
+# Interpolation Retains The Selected Formatter
+EXPECT: C3040
+typedef<struct> S {}
+fn<string> value(S s) = #"{s}";
+
+# Read Only Defaults Reject User Formatters At The Receiver
+PENDING: C3066
+typedef<struct> Item { pub operator ::str() = "item"; }
+fn format(Item item, string s ?: item::str) {}
+
+# Private Validators Follow The Selected Declaring Setter
+EXPECT: C3093
+typedef<class> C { operator []?(int i) = true;
+pub operator []=(usize i, int v) {} }
+
+EXPECT: C3039
+typedef<class> Parent(int seed) {
+    pub Parent() : (0) {}
+    operator []?(usize i) = true;
+    pub operator []=(usize i, int value) {}
+}
+typedef<class> C : Parent {
+    operator []?(usize i) = false;
+    pub operator [](usize i) = 3;
+}
+fn bad(C c) { c[0] += 1; }
+
+EXPECT: C3093
+typedef<class> C { def<int> n = 0;
+operator []?(int i) -> bool { n++; return true; } }
+
+PENDING: C3093
+typedef<struct> Snapshot<T> { T[] slots; }
+typedef<class> Fake { pub operator foreach() -> Snapshot<int> = { [] }; }

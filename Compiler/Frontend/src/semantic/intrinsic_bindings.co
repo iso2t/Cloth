@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.checked_program: DeclarationInfo;
+using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
+using semantic.types: ResolvedType, resolveType;
+using token.token: TokenSpan;
+
+// Keys belong to the compiler. The library chooses the spelling of the
+// function or method that implements each key.
+pub typedef<struct> IntrinsicSpec {
+    pub string module, pub string owner, pub string[] parameters, pub string[] results;
+}
+
+pub typedef<struct> IntrinsicBinding {
+    pub usize id, pub string key, pub TokenSpan span, pub IntrinsicSpec spec;
+}
+
+fn<IntrinsicSpec> operation(string key) {
+    if (key == "format.parts") return {"format", "", ["string", "usize"], ["string[]"]};
+    if (key == "format.join") return {"format", "", ["string[]"], ["string"]};
+    if (key == "format.text") return {"format", "", ["string", "string"], ["string"]};
+    if (key == "format.scalar") return {"format", "", ["string", "usize", "T"], ["string"]};
+    if (key == "memory.move") return {"memory", "", ["T"], ["T"]};
+    if (key == "memory.free") return {"memory", "", ["T"], []};
+    if (key == "console.write" || key == "console.write_error") return {"console", "", ["string"], []};
+    if (key == "console.read_line") return {"console", "", ["string"], ["string?"]};
+    if (key == "system.exit") return {"system", "", ["isize"], []};
+    if (key == "system.exit_message") return {"system", "", ["isize", "string?"], []};
+
+    if (key == "char.code_point") return {"primitive", "Char", [], ["int"]};
+    if (key == "char.format") return {"primitive", "Char", [], ["string"]};
+    if (key == "char.is_whitespace" || key == "char.is_letter" || key == "char.is_digit"
+        || key == "char.is_upper" || key == "char.is_lower") return {"primitive", "Char", [], ["bool"]};
+    if (key == "char.map_case") return {"primitive", "Char", ["bool"], ["char"]};
+    if (key == "string.find") return {"primitive", "String", ["string", "bool"], ["usize?"]};
+    if (key == "string.matches_affix") return {"primitive", "String", ["string", "bool"], ["bool"]};
+    if (key == "string.char_at") return {"primitive", "String", ["usize"], ["char"]};
+    if (key == "string.substring") return {"primitive", "String", ["usize", "usize"], ["string"]};
+    if (key == "string.to_chars") return {"primitive", "String", [], ["char[]"]};
+    if (key == "string.split") return {"primitive", "String", ["string"], ["string[]"]};
+    if (key == "string.encode_chars") return {"primitive", "", ["char[]"], ["string"]};
+    if (key == "string.concat_parts") return {"primitive", "", ["string[]"], ["string"]};
+
+    if (key == "integer.leading_zeros" || key == "integer.trailing_zeros") return {"numeric", "Integer", [], ["usize"]};
+    if (key == "integer.to_string_radix") return {"numeric", "Integer", ["int"], ["string"]};
+    if (key == "float.abs") return {"numeric", "Float", [], ["self"]};
+    if (key == "float.format") return {"numeric", "Float", [], ["string"]};
+    if (key == "numeric.error") return {"numeric", "", ["string"], []};
+    if (key == "numeric.ordered") return {"numeric", "", ["Number", "Number", "bool"], ["bool"]};
+    if (key == "math.sin" || key == "math.cos" || key == "math.tan") return {"math", "", ["float<64>"], ["float<64>"]};
+    if (key == "math.atan2") return {"math", "", ["float<64>", "float<64>"], ["float<64>"]};
+
+    if (key == "text.utf8.decode") return {"strings", "", ["unsigned int<8>[]"], ["string?"]};
+    if (key == "io.path.directory_status") return {"paths", "", ["string"], ["int"]};
+    if (key == "io.path.read_directory") return {"paths", "", ["string"], ["string[]?"]};
+    if (key == "io.file.open" || key == "io.file.open_write") return {"files", "File", ["string"], ["FileError?"]};
+    if (key == "io.file.read") return {"files", "File", ["usize"], ["unsigned int<8>[]?", "FileError?"]};
+    if (key == "io.file.write") return {"files", "File", ["unsigned int<8>[]"], ["FileError?"]};
+    if (key == "io.file.close" || key == "io.file.close_checked") return {"files", "File", [], ["FileError?"]};
+    if (key == "io.file.seek") return {"files", "File", ["int<64>"], ["FileError?"]};
+    if (key == "collections.ownership.acquire" || key == "collections.ownership.release" || key == "collections.ownership.delete")
+        return {"collections", "OwningList", ["Object"], []};
+    if (key == "collections.ownership.check_mutation") return {"collections", "OwningList", [], []};
+    if (key == "collections.ownership.set_cleanup") return {"collections", "OwningList", ["bool"], []};
+    return {"", "", [], []};
+}
+
+fn invalid(SymbolTable table, string key, TokenSpan span, string reason) {
+    table.fail(DiagnosticCode.InvalidIntrinsicBinding, #"Invalid compiler binding '{key}': {reason}", span, "binding declared here");
+}
+
+fn<bool> standardNamespace(SymbolTable table, usize scope) {
+    def space := table.get(scope);
+    return space.kind == SymbolKind.Namespace && space.name == "std" && space.owner == table.file(space.file).globals;
+}
+
+fn registerFamily(SymbolTable table, usize id, string key, TokenSpan span) {
+    def symbol := table.get(id);
+    string name := if (key == "primitive.integer") "Integer" else if (key == "primitive.float") "Float"
+        else if (key == "primitive.char") "Char" else if (key == "primitive.string") "String"
+        else if (key == "primitive.bool") "Bool" else "";
+    string path := if (name == "Integer" || name == "Float") "std/numeric.co" else "std/primitive.co";
+    if (name == "") invalid(table, key, span, "unknown primitive family");
+    else if (!symbol.visible || !standardNamespace(table, symbol.owner) || !table.libraryFile(symbol.file, path))
+        invalid(table, key, span, "requires a public declaration in namespace std in " + path);
+    else if (table.familySymbol(name) != 0)
+        invalid(table, key, span, "the " + name.toLowerCase() + " family already has a declaration");
+    else table.registerFamily(name, id);
+}
+
+fn<bool> optionalParameter(SymbolTable table, Symbol symbol) {
+    def unit := table.file(symbol.file).unit;
+    for (def i <- 0..unit.node(symbol.declaration).childCount) {
+        def part := unit.child(symbol.declaration, i);
+        if (unit.node(part).kind == NodeKind.Parameter && unit.first(part, NodeKind.DefaultArgument) != null) return true;
+    }
+    return false;
+}
+
+fn<string> siteError(SymbolTable table, Symbol symbol, string key, IntrinsicSpec spec) {
+    if (spec.module == "") return "unknown operation";
+    string path := "std/" + spec.module + ".co";
+    bool registered := table.libraryFile(symbol.file, path);
+    def owner := table.get(symbol.owner);
+    bool primitive := spec.owner != "" && (spec.module == "numeric" || spec.module == "primitive");
+    bool method := spec.owner != "" && !primitive;
+    if (primitive) {
+        bool formatter := key == "float.format" || key == "char.format";
+        bool member := if (formatter) symbol.kind == SymbolKind.Operator && symbol.name == "str" else symbol.kind == SymbolKind.Method;
+        if (!member || !registered || table.familySymbol(spec.owner) != symbol.owner)
+            return "requires " + (if (formatter) "operator ::str" else "a method") + #" on the {spec.owner} primitive family in {path}";
+    } else {
+        bool matches := if (method) symbol.kind == SymbolKind.Method && owner.name == spec.owner
+            && table.syntax(symbol.owner).kind == NodeKind.ClassDeclaration && standardNamespace(table, owner.owner)
+            else symbol.kind == SymbolKind.Function && standardNamespace(table, symbol.owner);
+        if (!registered || !matches)
+            return "requires the registered declaration in " + path + (if (method) #" on class '{spec.owner}'" else "")
+                + " within namespace std";
+    }
+    def unit := table.file(symbol.file).unit;
+    bool generic := unit.first(symbol.declaration, NodeKind.TypeParameter) != null;
+    bool ownership := spec.module == "collections";
+    if (ownership && (symbol.visible || generic)) return "requires a private method with no method type parameters";
+    bool optional := optionalParameter(table, symbol);
+    if (primitive && (generic || optional)) return "requires a primitive member with required parameters and no method type parameters";
+    if ((method && (!unit.modifier(owner.declaration, "final") || (!ownership && unit.first(owner.declaration, NodeKind.TypeParameter) != null)))
+        || unit.modifier(symbol.declaration, "virtual") || unit.modifier(symbol.declaration, "override")
+        || (generic && spec.module != "memory" && key != "format.scalar") || optional)
+        return "requires a concrete function or ordinary method on a final class with required parameters";
+    return "";
+}
+
+// Symbol collection visits files and their declarations in source order.
+// Register every binding before resolving types, including unused members.
+pub fn<IntrinsicBinding[]> registerIntrinsics(SymbolTable table) {
+    IntrinsicBinding[] bindings = [];
+    for (def id <- 1..=table.size()) {
+        def symbol := table.get(id);
+        if (symbol.primary) continue;
+        def unit := table.unit(id);
+        NodeId? body = null;
+        if (symbol.kind == SymbolKind.Type && table.syntax(id).kind == NodeKind.IntrinsicDeclaration) {
+            for (def i <- 0..table.syntax(id).childCount) {
+                def part := unit.childNode(symbol.declaration, i);
+                if (part.kind == NodeKind.Modifier && part.value.startsWith("\"")) body = unit.child(symbol.declaration, i);
+            }
+        } else if (callable(symbol.kind)) body = unit.first(symbol.declaration, NodeKind.IntrinsicBody);
+        if (body == null) continue;
+        def binding := unit.node(body);
+        string key := binding.value.removePrefix("\"").removeSuffix("\"");
+        def span := unit.token(binding.pastToken - 1).span;
+        if (!table.file(symbol.file).standard)
+            invalid(table, key, span, "requires a declaration imported from the selected standard library");
+        else if (symbol.kind == SymbolKind.Type) registerFamily(table, id, key, span);
+        else {
+            def spec := operation(key);
+            string problem := siteError(table, symbol, key, spec);
+            if (problem != "") {
+                invalid(table, key, span, problem);
+                break;
+            }
+            for (def prior <- bindings) {
+                if (prior.key != key) continue;
+                table.fail(DiagnosticCode.InvalidIntrinsicBinding, #"Compiler binding '{key}' is already declared",
+                           span, "duplicate binding", prior.span, "first declared here");
+                return bindings;
+            }
+            if (key == "collections.ownership.set_cleanup") table.owningList = symbol.owner;
+            bindings.append({id, key, span, spec});
+        }
+        if (table.failed) break;
+    }
+    return bindings;
+}
+
+pub fn<ResolvedType> primitiveParent(SymbolTable table, usize id, NodeId parent) {
+    string name := table.familyName(id);
+    def unit := table.unit(id);
+    def span := unit.node(parent).span;
+    if (name != "Integer" && name != "Float") {
+        table.fail(DiagnosticCode.InvalidIntrinsicBinding, "This primitive family has no parent type", span);
+        return {"", 0};
+    }
+    if (table.numberInterface != 0) {
+        def actual := resolveType(table, id, parent);
+        if (actual.symbol == table.numberInterface && actual.name == "Number") return actual;
+    }
+    table.fail(DiagnosticCode.InvalidIntrinsicBinding,
+               "The " + name.toLowerCase() + " family must implement the standard library Number interface", span);
+    return {"", 0};
+}
+
+// The original read and open operations only depend on the first seven cases.
+fn<usize> fileError(SymbolTable table, usize owner, string key) {
+    usize space := table.get(owner).owner;
+    usize errors := table.member(space, "FileError", SymbolKind.Type);
+    if (errors == 0 || table.get(errors).owner != space || table.syntax(errors).kind != NodeKind.EnumDeclaration) return 0;
+    string[] cases = ["InvalidPath", "NotFound", "PermissionDenied", "OpenFailed", "AlreadyOpen", "NotOpen", "ReadFailed"];
+    bool writes := key == "io.file.write" || key == "io.file.close_checked";
+    if (key == "io.file.seek" || writes) cases.append("SeekFailed");
+    if (writes) cases.append("WriteFailed");
+    for (def name <- cases) if (table.member(errors, name, SymbolKind.EnumCase) == 0) return 0;
+    return errors;
+}
+
+fn<bool> memorySignature(SymbolTable table, Symbol symbol, DeclarationInfo info, bool move) {
+    if (!symbol.visible || info.generics::size != 1 || info.parameters::size != 1) return false;
+    def unit := table.file(symbol.file).unit;
+    NodeId? parameter := unit.first(symbol.declaration, NodeKind.TypeParameter);
+    if (parameter == null || unit.node(parameter).childCount != 0) return false;
+    if (info.parameters[0].boundType().name != info.generics[0]) return false;
+    if (!move) return info.results::size == 0;
+    return info.results::size == 1 && info.results[0].name == info.generics[0];
+}
+
+fn<bool> matches(ResolvedType actual, string expected, SymbolTable table, usize owner, usize errors) {
+    if (expected == "self") return actual.symbol == owner && actual.name == table.get(owner).name;
+    if (actual.name != expected) return false;
+    if (expected == "FileError?") return actual.symbol == errors;
+    if (expected == "Number") return actual.symbol == table.numberInterface;
+    return actual.symbol == 0;
+}
+
+fn<string> typeList(final string[] names) {
+    string result = "";
+    for (def name <- names) {
+        if (result != "") result += ", ";
+        result += name;
+    }
+    return result;
+}
+
+pub fn checkIntrinsicSignature(SymbolTable table, IntrinsicBinding binding, DeclarationInfo info) {
+    def symbol := table.get(binding.id);
+    def key := binding.key;
+    def inputs := binding.spec.parameters;
+    def outputs := binding.spec.results;
+    usize errors = 0;
+    if (binding.spec.module == "memory") {
+        bool move := key == "memory.move";
+        if (!memorySignature(table, symbol, info, move))
+            invalid(table, key, binding.span, "requires a public function with one unconstrained type parameter T and signature (T) -> "
+                    + (if (move) "T" else "void"));
+        return;
+    }
+    if (key == "format.scalar") {
+        if (info.generics::size != 1 || info.parameters::size != 3 || info.parameters[2].boundType().name != info.generics[0]) {
+            invalid(table, key, binding.span, "requires (string, usize, T) -> string");
+            return;
+        }
+    }
+    if (key == "numeric.ordered" && table.numberInterface == 0) {
+        invalid(table, key, binding.span, "requires the standard Number interface");
+        return;
+    }
+    if (binding.spec.module == "files") {
+        errors = fileError(table, symbol.owner, key);
+        if (errors == 0) {
+            invalid(table, key, binding.span, "requires the library FileError enum with its registered cases");
+            return;
+        }
+    }
+    bool valid = info.parameters::size == inputs::size && info.results::size == outputs::size;
+    if (valid) {
+        for (def i <- 0..inputs::size) {
+            if (inputs[i] == "T") continue; // Already matched the declared type parameter above.
+            if (!matches(info.parameters[i].boundType(), inputs[i], table, symbol.owner, errors)) valid = false;
+        }
+        for (def i <- 0..outputs::size)
+            if (!matches(info.results[i], outputs[i], table, symbol.owner, errors)) valid = false;
+    }
+    if (!valid) {
+        string parameters := if (key == "format.scalar") "string, usize, " + info.generics[0] else typeList(inputs);
+        invalid(table, key, binding.span, #"expected parameters ({parameters}) and results ({typeList(outputs)})");
+    }
+}

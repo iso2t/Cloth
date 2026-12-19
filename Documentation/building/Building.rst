@@ -3,71 +3,69 @@
 How To Build
 ============
 
-To build the compiler written in Cloth from a published seed, follow the
-`release installation and bootstrap instructions
-<../../Bootstrap/README.rst#install-the-first-seed>`_. The default Make
-target below builds the C++ reference compiler.
+Run GNU Make from the repository root. A clean build installs a verified
+release seed, builds Shuttle and the C runtime, then uses the seed to
+compile the `Cloth compiler <../../Compiler/README.rst>`_. Subsequent
+builds reuse the installed seed and rebuild changed inputs.
 
-The native compiler uses GNU Make, a C++ compiler that accepts ``-std=c++26``,
-a C compiler for its bundled libraries, and the LLVM development headers and
-libraries with native target support. Make queries ``llvm-config`` from
-``PATH``. Set ``LLVM_CONFIG`` to select another installation.
+Toolchain
+---------
 
-On Ubuntu 24.04, install GCC 14 and LLVM 18 and select them before running Make.
+Install Python 3.11 or newer, Rust with Cargo, GNU Make, a C11 compiler,
+a C++ linker driver for LLVM, Clang and the LLVM development files.
+Select matching versions of Clang, the LLVM libraries and ``llvm-config``.
+Use ``CC``, ``CXX``, ``CLOTH_CLANG`` and ``LLVM_CONFIG`` to override the tools.
+The seed needs the LLVM major version for its host in the
+`release manifest <../../Compiler/Bootstrap/seeds.json>`_.
 
-.. code-block:: console
+* Linux x86-64 and ARM64 use LLVM 18. On Ubuntu 24.04, with Rust and
+  Cargo installed, run the following commands.
 
-   sudo apt install g++-14 llvm-18-dev
-   export CC=gcc-14 CXX=g++-14 LLVM_CONFIG=llvm-config-18
+  .. code-block:: sh
 
-Use a separate ``BUILD_DIR`` for each LLVM installation when switching
-between them.
+     sudo apt install make python3 gcc-14 g++-14 llvm-18-dev llvm-18-tools clang-18
+     export PATH="$(llvm-config-18 --bindir):$PATH"
+     export CC=gcc-14 CXX=g++-14
+     make -j2
+     make run
 
-On Windows, the MSYS2 UCRT64 package ``mingw-w64-ucrt-x86_64-llvm``
-supplies the development files. MinGW also supports an MSVC-built LLVM
-SDK with ``LLVM-C.lib``. Keep the selected LLVM installation's binary
-directory on ``PATH`` so Windows can load its DLL.
+* On Apple Silicon, use LLVM 18, GNU Make and the macOS 15 deployment
+  target used by the release seed. With the Homebrew tools installed,
+  run the following commands.
 
-Run these commands from the Cloth repository root.
+  .. code-block:: sh
 
-On Linux and macOS, use GNU Make.
+     export PATH="$(brew --prefix llvm@18)/bin:$PATH"
+     export MACOSX_DEPLOYMENT_TARGET=15.0
+     gmake -j2 cloth_toolchain_triple=arm64-apple-macosx15.0.0
 
-.. code-block:: console
+* Windows x86-64 uses the MSYS2 UCRT64 GCC, Make, LLVM 22 and Clang
+  tools. Put the UCRT64 binary directory on ``PATH`` so the compiler
+  can load its DLLs. From PowerShell, run ``mingw32-make -j2`` followed
+  by ``mingw32-make run``.
 
-   make
-   make run
+See the `CI setup <../../.github/actions/cloth-toolchain/action.yml>`_
+for the exact tools used on each runner. For a local seed or a previously
+downloaded archive, see `installing a seed
+<../../Compiler/README.rst#install-the-first-seed>`_.
 
-On Windows, use MinGW Make.
+Using the build
+---------------
 
-.. code-block:: console
+Make writes ``build/cloth`` or ``build/cloth.exe`` and the corresponding
+``build/lib/cloth/stdlib`` and ``build/lib/cloth/<target>/libcloth_runtime.a``.
+The compiler reports the target with ``--print-target``. When the C toolchain
+uses another spelling, Make keeps the archive under that name too. Keep
+the compiler and its ``lib/`` directory together when moving a build.
 
-   mingw32-make
-   mingw32-make run
+Use ``BUILD_DIR`` to choose the output directory. Run ``make stdlib``
+to refresh the bundled sources or ``make runtime`` to build the runtime
+archive. The `Shuttle project guide <../../Shuttle/README.rst>`_ explains
+how to build a project and select a second target width.
 
-The default target builds ``build/cloth`` or ``build/cloth.exe``, copies the
-standard library sources to ``build/lib/cloth/stdlib``, and packages the
-native runtime under ``build/lib/cloth/<target>``, where ``<target>`` is the
-LLVM triple reported by ``cloth --print-target``. When the C toolchain uses
-another spelling, Make also keeps the archive under that directory name.
-For example, a 64-bit MinGW build supplies both ``x86_64-w64-windows-gnu``
-and ``x86_64-w64-mingw32``. Keep the compiler and
-its ``lib/`` directory together when moving a build. Use ``make stdlib`` to
-refresh the bundled sources or ``make runtime`` to build the runtime archive.
-See the `Shuttle project guide <../../Shuttle/README.rst>`_
-for building Shuttle with Cargo and selecting a second target width. The
-``run`` target is a frontend smoke check. It checks ``Stdlib/StandardLibrary/src/Library.co``
-and its imports in library mode, using ``Stdlib/StandardLibrary/src`` as the standard library
-root. Success is silent apart from Make's command output.
-
-With the compiler built, `write and run your first Cloth program
-<../getting-started/FirstProgram.rst>`_.
-
-The `Stdlib guide <../../Stdlib/README.rst#validate-the-library-sources>`_
-also gives the command for checking every shipped module at each supported
-target width. The `testing guide <../contributing/Testing.rst>`_ lists the
-tools required by the test suite.
-
-Use angle brackets for project headers, such as
-``#include <lexer/lexer.hpp>``. Make and clangd both read
-``compile_flags.txt`` for the C++ standard and include paths. Use ``CC``,
-``CXX`` and ``BUILD_DIR`` to select compilers and an output directory.
+The ``run`` target checks `Library.co
+<../../Compiler/Stdlib/StandardLibrary/src/Library.co>`_ and its imports
+in library mode. Success is silent apart from Make's command output.
+Next, `run your first program <../getting-started/FirstProgram.rst>`_,
+`validate the standard library <../../Compiler/Stdlib/README.rst#validate-the-library-sources>`_
+or `run the test suite <../contributing/Testing.rst>`_.

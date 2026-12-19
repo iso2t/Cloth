@@ -203,7 +203,7 @@ rebuilding that provider. See the `Cloth binding example
 <../Documentation/compiler/driver/Objects.rst#calling-c-functions>`_.
 
 Import a C header as a Cloth module
-----------------------------------
+-----------------------------------
 
 Add ``bindings`` to a target's or included module's ``native "c"`` block.
 For example, this ``build.k`` publishes a library named ``MeterRaw``
@@ -372,22 +372,22 @@ for the same target width. See `Native libraries <../Documentation/compiler/driv
 Check the shipped standard library
 ----------------------------------
 
-Building the shipped `standard library project <../Stdlib/build.k>`_ is a
-smoke check. Its `entry file <../Stdlib/StandardLibrary/src/Library.co>`_
-imports every shipped `standard library component <../Stdlib/README.rst>`_.
+Building the shipped `standard library project <../Compiler/Stdlib/build.k>`_ is a
+smoke check. Its `entry file <../Compiler/Stdlib/StandardLibrary/src/Library.co>`_
+imports every shipped `standard library component <../Compiler/Stdlib/README.rst>`_.
 The resulting ``Cloth-Standard-Library.o`` exports no public symbols.
 Run the check from the repository root.
 
 .. code-block:: sh
 
-   cargo run --locked --manifest-path Shuttle/Cargo.toml -- build --manifest-path Stdlib/build.k --compiler build/cloth --stdlib Stdlib/StandardLibrary/src
+   cargo run --locked --manifest-path Shuttle/Cargo.toml -- build --manifest-path Compiler/Stdlib/build.k --compiler build/cloth --stdlib Compiler/Stdlib/StandardLibrary/src
 
 Applications can write ``using std::console;`` and call ``std::println("ready")``,
 or select individual names with imports such as ``using std::console: println;``.
 Shuttle links each executable
 with the selected target's ``libcloth_runtime.a``, which supplies native
 helpers such as the console writer. See the
-`console example <../Tests/Compiler/Driver/Inputs/println.co>`_.
+`console example <../Compiler/Tests/Frontend/Driver/Inputs/println.co>`_.
 
 Target and tool selection
 -------------------------
@@ -407,12 +407,12 @@ wrapper that links a matching compiler runtime. Set ``RUNTIME_CC`` and
 Build options take precedence over the corresponding environment variables.
 
 A compiler project can declare one ``bootstrap-seed`` in its root
-``build.k``, as in the `Bootstrap manifest <../Bootstrap/build.k>`_.
+``build.k``, as in the `compiler manifest <../Compiler/build.k>`_.
 Both ``build`` and ``run`` execute that file as the compiler for the entire
 build. The path is relative to the manifest and must resolve inside
 the project. A dependency's seed has no effect. Use a trusted seed and
 keep it separate from the target outputs. If the seed is missing,
-`install it <../Bootstrap/README.rst#install-the-first-seed>`_ or pass
+`install it <../Compiler/README.rst#install-the-first-seed>`_ or pass
 ``--compiler PATH`` to select another compiler.
 
 .. list-table::

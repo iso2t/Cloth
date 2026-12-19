@@ -9,7 +9,7 @@ jobs:
   seed:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -42,15 +42,9 @@ jobs:
         with:
           python-version: '3.12'
       - name: Test seed packaging and installation
-        run: python Tests/Support/test_bootstrap_seed.py
-      - name: Build Shuttle and the initial compiler
-        run: |
-          cargo build --locked --manifest-path Shuttle/Cargo.toml --target-dir build/shuttle
-          ${{ matrix.make }} -j2 all
-      - name: Build and compare both compiler stages
-        run: >-
-          python Bootstrap/seed.py package --compiler build/cloth${{ matrix.exe }}
-          --shuttle ${{ env.SHUTTLE }} --output build/seeds
+        run: python Compiler/Tests/Support/test_bootstrap_seed.py
+      - name: Build and compare both stages from the pinned seed
+        run: ${{ matrix.make }} -j2 package-seed
       - name: Check out the same revision without the initial build
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,10 +59,10 @@ jobs:
 
           archive, = Path("build/seeds").glob("*.zip")
           checksum = archive.with_suffix(".zip.sha256").read_text().split()[0]
-          subprocess.run([sys.executable, "verify/Bootstrap/seed.py", "install", archive, "--sha256", checksum], check=True)
+          subprocess.run([sys.executable, "verify/Compiler/Bootstrap/seed.py", "install", archive, "--sha256", checksum], check=True)
       - name: Rebuild using only the installed seed
         working-directory: verify
-        run: python Bootstrap/seed.py verify --shuttle ../${{ env.SHUTTLE }}
+        run: python Compiler/Bootstrap/seed.py verify --shuttle ../${{ env.SHUTTLE }}
       - name: Save verified seed and checksum
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
