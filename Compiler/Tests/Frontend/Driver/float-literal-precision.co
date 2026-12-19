@@ -63,5 +63,11 @@ pub fn<int> main() {
     float? single = null;
     if (wide == (single ?: 16777217.0) || (null ?: (16777217.0 -> float)) == wide) return 13;
     if (huge != (null ?: 1.7976931348623157e308) || wide != (null ?: 16777217)) return 14;
+    half = 2048.0;
+    def left = 1.0 + half;
+    def right = half + 1.0;
+    float<16> roundedSum = half + 1.0;
+    if (!(left is float<32>) || !(right is float<32>) || left != 2049.0 || right != left) return 15;
+    if (roundedSum != 2048.0) return 16;
     return 42;
 }

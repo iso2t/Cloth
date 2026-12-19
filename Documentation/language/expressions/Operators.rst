@@ -226,7 +226,7 @@ choose the precision of an adjacent floating literal. Given a
 In an inferred sum, a floating literal uses 32 bits with a 16-bit or
 32-bit operand and 64 bits with a 64-bit operand. If ``d`` is zero,
 ``def x = d + 16777217.0;`` preserves ``16777217.0`` exactly.
-``def y = h + 1.0;`` infers ``float<32>``. Writing
+Both ``h + 1.0`` and ``1.0 + h`` infer ``float<32>``. Writing
 ``float<16> y = h + 1.0;`` selects 16-bit arithmetic.
 
 Casting a floating literal directly to ``float<64>`` also rounds it at
@@ -279,10 +279,18 @@ For example, if ``view`` declares ``operator<Range<int>> ==()`` and
 call the operator once and compare the two ranges. See the
 `range equality example <../../../Compiler/Tests/Frontend/Driver/range-equality-context.co>`_.
 
-An integer context can use ``int<auto>`` to take its width from the other
-operand. For example, ``operator<int<auto>> +() -> int<auto>`` can supply
-a value at the width requested by a typed integer peer. See the
-`operator context tests <../../../Compiler/Tests/Frontend/Driver/operator-context-values.co>`_.
+An operand context can use ``int<auto>`` or ``float<auto>`` to take its
+width from the other operand. In the
+`generic function example <../../../Compiler/Tests/Frontend/Driver/generic-numeric-widths.co>`_,
+``addGauge<T>`` adds a ``Gauge`` to an ``int<9>``. The integer supplies the
+9-bit width even when the caller chooses a different ``T`` for the third argument.
+
+When an operator omits its result type, Cloth infers it from the body
+after choosing the width. In the
+`operator context tests <../../../Compiler/Tests/Frontend/Driver/operator-context-values.co>`_,
+``Scale`` supplies ``1.0 + (1.0 -> float<auto>)``. With a ``float<16>``
+operand, the cast uses 16 bits and the sum uses 32 bits. With a
+``float<64>`` operand, both use 64 bits.
 
 Evaluation and updates
 ----------------------

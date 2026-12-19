@@ -33,6 +33,13 @@ typedef<enum> Offset {
     pub operator<float<auto>> +() = 2.0 -> float<auto>;
 }
 
+// The cast captures the peer width. The inferred sum can be wider.
+typedef<enum> Scale {
+    pub One, pub Two;
+    pub operator<float<auto>> +() = 1.0 + (1.0 -> float<auto>);
+    pub operator<float<auto>> -() = (1.0 -> float<auto>) + 16777216.0;
+}
+
 fn<int> count(int& calls) { calls++; return 42; }
 fn<int> choose(int? n) {
     Other peer = {0};
@@ -62,5 +69,18 @@ pub fn<int> main() {
     float<16> half = 40.0;
     float<64> wide = 40.0;
     if (narrow + Offset.Two != 42 || Offset.Two + half != 42.0 || wide + Offset.Two != 42.0) return 10;
+    if (Scale.One + half != 42.0 || wide + Scale.Two != 42.0) return 11;
+
+    half = 8192.0;
+    def sum = Scale.One + half;
+    if (!(sum is float<32>) || sum != 8194.0) return 12;
+
+    // Adding one to 2^24 rounds away at 32 bits and survives at 64 bits.
+    half = 0.0;
+    wide = 0.0;
+    def single = Scale.Two - half;
+    def precise = Scale.Two - wide;
+    if (!(single is float<32>) || single != 16777216.0) return 13;
+    if (!(precise is float<64>) || precise != 16777217.0) return 14;
     return 42;
 }

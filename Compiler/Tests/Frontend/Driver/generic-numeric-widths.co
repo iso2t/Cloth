@@ -17,6 +17,13 @@ fn<T> end<T: unsigned int<_>>(Range<T> r) = r.end;
 fn<T> first<T: unsigned int<_>>(T[] ns) = ns[0];
 fn<int> take(unsigned int<8> n) = n -> int;
 
+// The peer fixes the operator width even while T is still open.
+typedef<struct> Gauge {
+    pub operator<int<auto>> +() = 2 -> int<auto>;
+}
+fn<int<9>> addGauge<T>(Gauge g, int<9> n, T tag) = g + n;
+fn<int<9>> invoke(Gauge g, int<9> n) = addGauge(g, n, false);
+
 pub fn<int> main() {
     float<16> small = addHalf(1024.0);
     float single = addHalf(8388608.0);
@@ -64,5 +71,8 @@ pub fn<int> main() {
     if (diff != 1.0 || exact != 16777217.0) return 13;
     def fallback = keep(40) + 2;
     if (!(fallback is unsigned int) || fallback != 42) return 14;
+    Gauge gauge = {};
+    int<9> n = 200;
+    if (invoke(gauge, n) != 202 || addGauge(gauge, n, "second") != 202) return 15;
     return take(keep(keep(42)));
 }

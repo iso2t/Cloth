@@ -322,6 +322,13 @@ pub fn<bool> takesPrecision(Body b, NodeId id) {
     return n.kind == NodeKind.FloatLiteral;
 }
 
+// In inferred arithmetic a floating literal starts at float precision on
+// either side of the operator. Comparisons and typed sums keep the peer width.
+fn<ResolvedType> literalHint(ResolvedType peer, bool inferredArithmetic) {
+    if (inferredArithmetic && peer.floating() && peer.width(0) == 16) return plain("float");
+    return peer;
+}
+
 fn<ExpressionInfo> rangeLiteral(Body b, NodeId id, ResolvedType? endpoint, DiagnosticCode code) {
     // A leading literal has no effects and can take its type from a
     // computed upper bound, for example the usize in 0..items::size.
@@ -526,17 +533,13 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
             if (parameter != null) leftHint = parameter;
         }
     }
-    if (!membership && (compare || op == "+" || op == "-" || op == "*" || op == "/" || op == "%" || op == "**")) {
+    bool arithmetic := op == "+" || op == "-" || op == "*" || op == "/" || op == "%" || op == "**";
+    bool inferredArithmetic := arithmetic && (hint == null || !hint.payload().floating());
+    if (compare || arithmetic) {
         bool integerOnly := operand(b, first).kind == NodeKind.IntegerLiteral;
         if (integerOnly || takesPrecision(b, first)) {
             ResolvedType? peer := numericPeer(b, second, integerOnly);
-            if (peer != null && (integerOnly || peer.floating())) {
-                // Without a floating destination, arithmetic starts at
-                // float and can widen. Comparisons take the peer width.
-                if (!integerOnly && !compare && (hint == null || !hint.payload().floating()) && peer.width(0) == 16)
-                    leftHint = plain("float");
-                else leftHint = peer;
-            }
+            if (peer != null && (integerOnly || peer.floating())) leftHint = literalHint(peer, inferredArithmetic);
         }
     }
     bool fieldTest := b.initializing != 0 && b.node(id).kind == NodeKind.TypeCheck
@@ -639,6 +642,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     if (left.payload().numeric() || left.payload().array()
         || (left.symbol == 0 && numericWidthBound(b.program.parameterBound(b.context, left.payload().name)))
         || (left.symbol != 0 && b.node(second).kind == NodeKind.StructLiteral)) rightHint = left.payload();
+    if (left.payload().floating() && takesPrecision(b, second)) rightHint = literalHint(left.payload(), inferredArithmetic);
     if (compare && left.payload().floating() && rhs.kind == NodeKind.IntegerLiteral)
         rightHint = numericPeer(b, first, true);
     if (op == "<<" || op == ">>") rightHint = null;
