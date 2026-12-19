@@ -1,9 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-// Keep the value descriptions
-// shared between --help and missing argument diagnostics.
+using Backend: EmitKind, hostBits, targetTriple;
+using Diagnostics: DiagnosticCode, error;
+using file.source_file: sameFile;
+using semantic.imports: SourceModule, defaultLibrary, directory;
 using std::console;
+using token.token: Keyword, Operator;
+using util.unicode_identifier: canonicalName, identifierStart, identifierContinue;
 
+// Only the explicit lexer modes use the special lexer exit codes.
+pub typedef<enum> Mode(pub isize status) {
+    pub {
+        Tokens(0), Tree(0), Symbols(0), Check(0), SilentScan(0xD00001), PrintScan(0xD00002),
+        Help(0), Version(0), PrintTarget(0);
+    }
+}
+
+pub typedef<struct> COptions {
+    pub {
+        Mode mode, string path;
+        string library, string moduleName, string[] modules, SourceModule[] sourceModules;
+        bool executable, bool record;
+        string[] includes, string[] sources;
+        usize bits, string triple;
+        EmitKind? format, string output;
+    }
+
+    pub mt<bool> hasCInputs() = includes::size != 0 || sources::size != 0;
+    pub mt<string> target() = if (triple == "") targetTriple(bits) else triple;
+}
+
+fn<COptions> defaultOptions() =
+    {Mode.Tokens, "", "", "", [], [], false, false, [], [], hostBits(), "", null, ""};
+
+// Share value descriptions between --help and missing argument diagnostics.
 typedef<enum> Option(pub string flag, pub string hint, pub string help) {
     pub {
         Help("--help", "", "Show this help."),
@@ -28,7 +58,8 @@ typedef<enum> Option(pub string flag, pub string hint, pub string help) {
     }
 }
 
-pub fn<string> valueHint(string flag) {
+fn<string> valueHint(string flag) {
+    if (flag == "--target") return "a target triple";
     for (def option <- Option::values) if (option.flag == flag) return option.hint;
     return "";
 }
@@ -46,4 +77,211 @@ pub fn printHelp() {
         while (name::size < 32) name += " ";
         std::println("  " + name + "  " + option.help);
     }
+}
+
+fn<bool> validModule(string name) {
+    if (name == "" || name == Operator.OUnderscore || !identifierStart(name.charAt(0))) return false;
+    for (def i <- 1..name::size) if (!identifierContinue(name.charAt(i))) return false;
+    for (def keyword <- Keyword::values) if (keyword.reserved && name == keyword) return false;
+    return true;
+}
+
+fn<SourceModule?> parseModule(string arg, string value, final COptions options) {
+    usize split := value.indexOf("=") ?: 0;
+    if (arg != "--module-name" && (split == 0 || split + 1 == value::size)) {
+        error(DiagnosticCode.InvalidOptionValue.code, arg + " requires " + valueHint(arg));
+        return null;
+    }
+    string label := if (arg == "--module-name") value else value.substring(0, split);
+    string owner = "";
+    string name = canonicalName(label);
+    usize? dot := label.indexOf(".");
+    if (arg == "--source-module" && dot != null) {
+        owner = canonicalName(label.substring(0, dot));
+        name = canonicalName(label.substring(dot + 1, label::size));
+    }
+    if (!validModule(name) || (arg == "--source-module" && dot != null && !validModule(owner))) {
+        error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires a Cloth identifier as the module name");
+        return null;
+    }
+    if (arg == "--module-name") return {"", name, ""};
+    string input := value.substring(split + 1, value::size);
+    if (arg == "--source-module") {
+        for (def existing <- options.sourceModules) {
+            if (existing.name == name && existing.owner == owner) {
+                error(DiagnosticCode.InvalidCompilationRequest.code,
+                      #"Duplicate source module '{label}' at '{existing.path}' and '{input}'");
+                return null;
+            }
+        }
+    } else {
+        for (def mapping <- options.modules) {
+            if (mapping.startsWith(name + "=")) {
+                error(DiagnosticCode.InvalidCompilationRequest.code, #"Duplicate --extern module name '{label}'");
+                return null;
+            }
+            usize pos := mapping.indexOf("=") ?: 0;
+            if (sameFile(mapping.substring(pos + 1, mapping::size), input)) {
+                error(DiagnosticCode.InvalidCompilationRequest.code, "A library source has multiple module names");
+                return null;
+            }
+        }
+    }
+    return {owner, name, input};
+}
+
+fn<bool> validRequest(final COptions options, Mode inspection, string emitFlag) {
+    bool emit := options.format != null;
+    string scan := if (inspection == Mode.PrintScan) "-L" else if (inspection == Mode.SilentScan) "-l" else "";
+    if (options.mode == Mode.PrintTarget) {
+        string conflict := if (options.path != "") "--src" else if (emit) emitFlag else scan;
+        if (conflict != "") {
+            error(DiagnosticCode.InvalidCompilationRequest.code, #"--print-target is incompatible with {conflict}");
+            return false;
+        }
+    }
+    if (options.record && (options.path == "" || scan != "")) {
+        error(DiagnosticCode.InvalidCompilationRequest.code, "--record-extern-interfaces requires a checked --src PATH");
+        return false;
+    }
+    for (def mapping <- options.sourceModules) {
+        bool known = mapping.owner == "";
+        for (def dependency <- options.modules) if (dependency.startsWith(mapping.owner + "=")) known = true;
+        if (!known || options.path == "" || scan != "") {
+            error(DiagnosticCode.InvalidCompilationRequest.code,
+                  "--source-module requires a checked source and a declared --extern for a qualified owner");
+            return false;
+        }
+    }
+    if (options.hasCInputs() && (options.mode == Mode.PrintTarget || scan != "")) {
+        error(DiagnosticCode.InvalidCompilationRequest.code, "C inputs require a checked --src PATH");
+        return false;
+    }
+    if (options.moduleName != "" && options.executable) {
+        error(DiagnosticCode.InvalidCompilationRequest.code, "--module-name is only valid for library builds");
+        return false;
+    }
+    for (def mapping <- options.modules) {
+        if (mapping.startsWith(options.moduleName + "=")) {
+            error(DiagnosticCode.InvalidCompilationRequest.code,
+                  #"Library '{options.moduleName}' cannot depend on itself through --extern");
+            return false;
+        }
+        usize pos := mapping.indexOf("=") ?: 0;
+        if (sameFile(options.path, mapping.substring(pos + 1, mapping::size))) {
+            error(DiagnosticCode.InvalidCompilationRequest.code, "An external library refers to the entry source");
+            return false;
+        }
+    }
+    if (emit && !options.executable && options.moduleName == "") {
+        error(DiagnosticCode.InvalidCompilationRequest.code, #"{emitFlag} requires --module-name for library output");
+        return false;
+    }
+    if (emit && scan != "") {
+        error(DiagnosticCode.InvalidCompilationRequest.code, #"{emitFlag} is incompatible with lexer-only mode (-l or -L)");
+        return false;
+    }
+    if (emit && inspection != Mode.Tokens) {
+        error(DiagnosticCode.InvalidCompilationRequest.code, "Cannot combine output with inspection flags");
+        return false;
+    }
+    if (options.mode != Mode.PrintTarget && options.path == "") {
+        error(DiagnosticCode.InvalidCompilationRequest.code, (if (emit) emitFlag else "compilation") + " requires --src PATH");
+        return false;
+    }
+    return true;
+}
+
+pub fn<COptions?> parseOptions(final string[] args) {
+    COptions options = defaultOptions();
+    // Inspection flags cannot override an informational action.
+    Mode inspection = Mode.Tokens;
+    bool explicitSource = false;
+    string kind = "";
+    string emitFlag = "";
+    usize i = 0;
+    while (i < args::size) {
+        string arg := args[i];
+        i++;
+        if (arg == "--help") options.mode = Mode.Help;
+        else if (arg == "--version") options.mode = Mode.Version;
+        else if (arg == "--print-target") options.mode = Mode.PrintTarget;
+        else if (arg == "-L") inspection = Mode.PrintScan;
+        else if (arg == "-P") inspection = Mode.Tree;
+        else if (arg == "-S" || arg == "--symbols") inspection = Mode.Symbols;
+        else if (arg == "--check" || arg == "-C") inspection = Mode.Check;
+        else if (arg == "-l") inspection = Mode.SilentScan;
+        else if (arg == "--record-extern-interfaces") options.record = true;
+        else if (arg.startsWith("-")) {
+            string hint := valueHint(arg);
+            if (hint == "") {
+                error(DiagnosticCode.UnknownOption.code, #"Unknown option '{arg}'");
+                return null;
+            }
+            if (i == args::size || args[i] == "") {
+                error(DiagnosticCode.MissingOptionValue.code, #"{arg} requires {hint}");
+                return null;
+            }
+            string value := args[i];
+            i++;
+            if (arg == "--src") {
+                options.path = value;
+                explicitSource = true;
+            } else if (arg == "--stdlib") options.library = directory(value);
+            else if (arg == "--c-include") options.includes.append(value);
+            else if (arg == "--c-source") options.sources.append(value);
+            else if (arg == "--kind") {
+                if (value != "executable" && value != "library") {
+                    error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires {hint}");
+                    return null;
+                }
+                kind = value;
+            } else if (arg == "--target") options.triple = value;
+            else if (arg == "--target-bits") {
+                if (value != "32" && value != "64") {
+                    error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires {hint}");
+                    return null;
+                }
+                options.bits = if (value == "32") 32 else 64;
+            } else if (arg == "--emit") {
+                if (value == "llvm-ir") options.format = EmitKind.LlvmIr;
+                else if (value == "assembly") options.format = EmitKind.Assembly;
+                else if (value == "object") options.format = EmitKind.Object;
+                else {
+                    error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires {hint}");
+                    return null;
+                }
+                emitFlag = arg;
+            } else if (arg == "-o" || arg == "--output" || arg == "--emit-object") {
+                options.output = value;
+                if (emitFlag == "") {
+                    options.format = EmitKind.Object;
+                    emitFlag = arg;
+                }
+            } else {
+                SourceModule? mapping := parseModule(arg, value, options);
+                if (mapping == null) return null;
+                if (arg == "--module-name") options.moduleName = mapping.name;
+                else if (arg == "--source-module") options.sourceModules.append(mapping);
+                else options.modules.append(mapping.name + "=" + mapping.path);
+            }
+        } else if (options.path != "") {
+            error(DiagnosticCode.TooManyArguments.code, #"Unexpected positional argument '{arg}'");
+            return null;
+        } else options.path = arg;
+    }
+
+    if (options.mode == Mode.Help || options.mode == Mode.Version) return options;
+
+    // A bare path dumps tokens or emits an executable. --src defaults to a checked library.
+    if (kind == "" && (explicitSource || options.path == "" || options.moduleName != "")) kind = "library";
+    options.executable = kind == "executable" || (kind == "" && options.format != null);
+    if (options.mode != Mode.PrintTarget) {
+        bool check := options.format != null || kind != "" || options.hasCInputs() || options.record
+                      || options.sourceModules::size != 0;
+        options.mode = if (inspection == Mode.Tokens && check) Mode.Check else inspection;
+    }
+    if (!validRequest(options, inspection, emitFlag)) return null;
+    if (options.mode == Mode.Check && options.library == "") options.library = defaultLibrary();
+    return options;
 }
