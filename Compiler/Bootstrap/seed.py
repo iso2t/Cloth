@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.request import urlopen
 import zipfile
 
@@ -112,7 +113,9 @@ def write_package(stage, metadata, directory):
 
 def build_stages(shuttle, compiler, target, stage, *, name=COMPILER, single_stage=False):
     print(f"Building stage 1 with {compiler or SEED / COMPILER}", flush=True)
+    start = time.perf_counter()
     first = build(shuttle, compiler, target, stage / STDLIB, stage / "lib/cloth")
+    print(f"Built stage 1 in {time.perf_counter() - start:.2f}s", flush=True)
     # Shuttle reuses the same output path. Keep stage 1 alongside the freshly
     # built libraries so it can discover both of them during the second build.
     with tempfile.NamedTemporaryFile(dir=stage, suffix=Path(COMPILER).suffix, delete=False) as tmp:
@@ -121,7 +124,9 @@ def build_stages(shuttle, compiler, target, stage, *, name=COMPILER, single_stag
         shutil.copy2(first, saved)
         if not single_stage:
             print("Rebuilding with stage 1 and its bundled libraries", flush=True)
+            start = time.perf_counter()
             second = build(shuttle, saved, target)
+            print(f"Built stage 2 in {time.perf_counter() - start:.2f}s", flush=True)
             checksum = digest(second)
             if digest(saved) != checksum:
                 raise ValueError("stage 1 and stage 2 executables differ")
@@ -135,15 +140,16 @@ def rebuild(args):
     stage = args.output.resolve()
     if stage == SEED.resolve():
         raise ValueError("rebuild output must be separate from the installed seed")
-    if not (SEED / COMPILER).is_file():
+    compiler = args.compiler.resolve() if args.compiler else None
+    if compiler is None and not (SEED / COMPILER).is_file():
         raise ValueError(f"missing {SEED / COMPILER}. Run {Path(sys.executable).name} Compiler/Bootstrap/seed.py fetch first.")
-    target = output(SEED / COMPILER, "--print-target")
+    target = output(compiler or SEED / COMPILER, "--print-target")
     # The C toolchain's triple can differ from the release compiler's triple.
     archive = stage / runtime(target)
     if archive != args.runtime.resolve():
         archive.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(args.runtime, archive)
-    build_stages(args.shuttle, None, target, stage, name=DRIVER, single_stage=args.single_stage)
+    build_stages(args.shuttle, compiler, target, stage, name=DRIVER, single_stage=args.single_stage)
     print(f"Built {stage / DRIVER}")
 
 
@@ -310,7 +316,8 @@ def main():
     pack.add_argument("--shuttle", default="shuttle")
     pack.add_argument("--output", type=Path, default=PROJECT / "build/seeds")
     pack.set_defaults(action=package)
-    builder = commands.add_parser("rebuild", help="rebuild from the installed seed and compare stages by default")
+    builder = commands.add_parser("rebuild", help="rebuild the compiler and compare stages by default")
+    builder.add_argument("--compiler", type=Path, help="starter compiler (default: installed seed)")
     builder.add_argument("--single-stage", action="store_true", help="stop after the first build")
     builder.add_argument("--shuttle", default="shuttle")
     builder.add_argument("--runtime", type=Path, required=True, help="freshly built C runtime archive")

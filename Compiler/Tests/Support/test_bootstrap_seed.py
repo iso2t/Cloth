@@ -2,7 +2,7 @@
 
 """Exercise release installation and staged rebuilds without network or a compiler."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
@@ -107,10 +107,32 @@ class SeedTests(unittest.TestCase):
         self.assertEqual((self.dest / seed.DRIVER).read_bytes(), built.read_bytes())
         self.assertEqual((self.stage / seed.COMPILER).read_bytes(), seed.COMPILER.encode())
 
+    def test_selfhost_uses_previous_driver_and_publishes_only_on_success(self):
+        previous = self.dest / seed.DRIVER
+        self.dest.mkdir()
+        previous.write_bytes(b"previous")
+        built = self.root / "rebuilt"
+        built.write_bytes(b"new compiler")
+        command = ["seed.py", "rebuild", "--single-stage", "--compiler", str(previous),
+                   "--runtime", str(self.stage / self.runtime), "--output", str(self.dest)]
+        with patch.object(sys, "argv", command), patch.object(seed, "SEED", self.root / "missing"), \
+                patch.object(seed, "output", return_value=self.metadata["target"]) as output, \
+                patch.object(seed, "build", side_effect=[ValueError("build failed"), built]) as build:
+            with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit):
+                seed.main()
+            self.assertIn("build failed", error.getvalue())
+            self.assertEqual(previous.read_bytes(), b"previous")
+            seed.main()
+        self.assertEqual(build.call_count, 2)
+        output.assert_called_with(previous, "--print-target")
+        build.assert_called_with("shuttle", previous, self.metadata["target"], self.dest / seed.STDLIB,
+                                 self.dest / "lib/cloth")
+        self.assertEqual(previous.read_bytes(), built.read_bytes())
+
     def test_rebuild_uses_current_libraries_and_compares_new_stages(self):
         archive = self.root / "current.a"
         archive.write_bytes(b"updated runtime")
-        args = SimpleNamespace(shuttle="shuttle", output=self.dest, runtime=archive, single_stage=False)
+        args = SimpleNamespace(compiler=None, shuttle="shuttle", output=self.dest, runtime=archive, single_stage=False)
         built = self.root / "built"
         built.write_bytes(b"new compiler")
         with patch.object(seed, "SEED", self.stage), \
@@ -131,7 +153,7 @@ class SeedTests(unittest.TestCase):
         self.dest.mkdir()
         previous.write_bytes(b"previous")
         starter = self.stage / seed.COMPILER
-        args = SimpleNamespace(shuttle="shuttle", output=self.stage, runtime=self.stage / self.runtime,
+        args = SimpleNamespace(compiler=None, shuttle="shuttle", output=self.stage, runtime=self.stage / self.runtime,
                                single_stage=False)
         with patch.object(seed, "SEED", self.stage), \
                 patch.object(seed, "output", return_value=self.metadata["target"]), \

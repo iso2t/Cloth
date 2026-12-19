@@ -33,7 +33,7 @@ include Compiler/Runtime/Kbuild
 include Compiler/Runtime/Makefile
 include Compiler/Tests/Makefile
 
-.PHONY: all run seed bootstrap package-seed
+.PHONY: all run seed bootstrap selfhost package-seed
 all: $(program)
 run: $(program)
 	"$(abspath $(program))" --kind library --stdlib "$(stdlib_source)" --src "$(stdlib_source)/Library.co"
@@ -62,16 +62,22 @@ compiler_inputs := $(compiler_sources) $(stdlib_source) $(addprefix $(stdlib_sou
                    Compiler/build.k $(wildcard Compiler/*/module.k) \
                    $(wildcard Compiler/Bootstrap/llvm-link*) Compiler/Bootstrap/toolchain.c $(seed_tool)
 
-# Normal builds are incremental. An explicit bootstrap always starts from the seed.
-bootstrap: $(program)
-ifneq ($(filter bootstrap test-bootstrap,$(MAKECMDGOALS)),)
+# Only an explicit development rebuild can reuse the current driver.
+# A bootstrap always starts from the seed, even with both goals requested.
+bootstrap selfhost: $(program)
+selfhost_driver :=
+ifneq ($(filter bootstrap test-bootstrap selfhost,$(MAKECMDGOALS)),)
 .PHONY: force-bootstrap
 $(program): force-bootstrap
+ifneq ($(filter bootstrap test-bootstrap,$(MAKECMDGOALS)),)
 compare_stages := $(if $(filter 1,$(BOOTSTRAP_QUICK)),,yes)
+else
+selfhost_driver := $(wildcard $(program))
+endif
 endif
 
-$(program): $(seed) $(shuttle) $(host_runtime) $(stdlib_files) $(compiler_inputs) Makefile
-	"$(PYTHON)" $(seed_tool) rebuild $(if $(compare_stages),,--single-stage) \
+$(program): $(if $(selfhost_driver),,$(seed)) $(shuttle) $(host_runtime) $(stdlib_files) $(compiler_inputs) Makefile
+	"$(PYTHON)" $(seed_tool) rebuild $(if $(compare_stages),,--single-stage) $(if $(selfhost_driver),--compiler "$(selfhost_driver)") \
 		--shuttle "$(shuttle)" --runtime "$(host_runtime)" --output "$(BUILD_DIR)"
 
 # A distribution always compares both stages and bundles this checkout's runtime.

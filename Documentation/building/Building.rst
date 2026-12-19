@@ -8,6 +8,15 @@ release seed, builds Shuttle and the C runtime, then uses the seed to
 compile the `Cloth compiler <../../Compiler/README.rst>`_. Subsequent
 builds reuse the installed seed and rebuild changed inputs.
 
+For local compiler development, run ``make selfhost`` to force one rebuild
+with the current ``build/cloth``. This lets you use compiler speedups before
+the next seed release. If the driver is missing, Make uses the installed
+seed. A failed rebuild leaves the previous driver in place.
+
+Run ``make bootstrap`` to start from the seed and compare two stages.
+The build reports the elapsed time for each stage separately. Both
+commands leave the installed seed intact.
+
 Toolchain
 ---------
 
