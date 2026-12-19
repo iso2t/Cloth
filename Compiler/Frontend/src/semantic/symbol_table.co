@@ -87,7 +87,10 @@ pub final typedef<class> SymbolTable {
         usize index := id - 1;
         return symbols[index];
     }
-    pub mt<SourceUnit> unit(usize id) = files[get(id).file].unit;
+    pub mt<SourceUnit> unit(usize id) {
+        usize index := get(id).file;
+        return files[index].unit;
+    }
     pub mt<Node> syntax(usize id) = unit(id).node(get(id).declaration);
     pub mt<bool> writableField(usize id) {
         def field := get(id);
@@ -106,7 +109,10 @@ pub final typedef<class> SymbolTable {
         }
         return false;
     }
-    pub mt<usize> head(usize scope) = heads[scope - 1];
+    pub mt<usize> head(usize scope) {
+        usize index := scope - 1;
+        return heads[index];
+    }
     pub mt<Entry> entry(usize index) {
         usize offset := index - 1;
         return entries[offset];

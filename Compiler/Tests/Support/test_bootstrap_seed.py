@@ -2,15 +2,17 @@
 
 """Exercise release installation and staged rebuilds without network or a compiler."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -45,53 +47,189 @@ class SeedTests(unittest.TestCase):
 
     def release(self):
         inner = self.pack()
-        asset = self.root / "release.zip"
+        asset = self.root / f"bootstrap-seed-{self.metadata['host']}.zip"
         with zipfile.ZipFile(asset, "w") as bundle:
             for path in (inner.archive, inner.archive.with_suffix(".zip.sha256")):
                 bundle.write(path, path.name)
         pin = dict(asset=asset.name, sha256=seed.digest(asset),
                    seed=inner.archive.name, seed_sha256=inner.sha256)
-        release = dict(tag="test-release", revision=self.metadata["revision"], hosts={seed.host(): pin})
-        self.enterContext(patch.object(seed, "RELEASE", self.root / "seeds.json"))
-        return SimpleNamespace(archive=asset, destination=self.dest), release
+        release = dict(tag="test-release", revision=self.metadata["revision"], hosts={self.metadata["host"]: pin})
+        args = SimpleNamespace(archive=asset, manifest=self.root / "seeds.json", destination=self.dest, update=False)
+        args.manifest.write_text(json.dumps(release))
+        return args, release
 
-    def test_download_pinned_host_once(self):
+    def test_download_latest_attested_host_once(self):
         args, release = self.release()
-        seed.RELEASE.write_text(json.dumps(release))
-        data = args.archive.read_bytes()
-        args.archive = None
-        with patch.object(seed, "urlopen", return_value=BytesIO(data)) as download:
+        calls = []
+        base = "https://github.com/iso2t/Cloth/releases/download/test-release/"
+        responses = {seed.LATEST: b'{"tag_name":"test-release"}', base + "seeds.json": args.manifest.read_bytes(),
+                     base + "seeds.json.sigstore.json": b"bundle", base + args.archive.name: args.archive.read_bytes()}
+
+        def download(url, timeout):
+            calls.append(url)
+            return BytesIO(responses[url])
+
+        def verify(command, check):
+            self.assertTrue(check)
+            self.assertEqual(command[:3], ["gh", "attestation", "verify"])
+            self.assertEqual(command[3].read_bytes(), responses[base + "seeds.json"])
+            self.assertEqual(command[5].read_bytes(), b"bundle")
+            self.assertEqual(command[6:], ["--repo", "iso2t/Cloth", "--signer-workflow",
+                                          "iso2t/Cloth/.github/workflows/bootstrap-seeds.yml",
+                                          "--source-ref", "refs/heads/master", "--source-digest",
+                                          release["revision"], "--deny-self-hosted-runners"])
+            self.assertEqual(calls, list(responses)[:3])
+
+        args.archive = args.manifest = None
+        with patch.object(seed, "urlopen", side_effect=download), patch.object(subprocess, "run", side_effect=verify):
             seed.fetch(args)
             with self.assertRaisesRegex(ValueError, "already exists"):
                 seed.fetch(args)
-        download.assert_called_once_with(
-            "https://github.com/iso2t/Cloth/releases/download/test-release/release.zip", timeout=60)
+        self.assertEqual(calls, list(responses))
         self.smoke.assert_called_once()
         self.assertTrue((self.dest / seed.COMPILER).is_file())
 
+    def test_only_no_full_release_uses_original_prerelease(self):
+        original = json.loads(seed.LEGACY.read_bytes())
+        missing = HTTPError(seed.LATEST, 404, "not found", {}, BytesIO())
+        with patch.object(seed, "urlopen", side_effect=missing):
+            self.assertEqual(seed.latest_release(self.root), original)
+        for responses in ([HTTPError(seed.LATEST, 403, "forbidden", {}, BytesIO())],
+                          [BytesIO(b'{"tag_name":"test-release"}'), missing]):
+            with patch.object(seed, "urlopen", side_effect=responses), self.assertRaises(HTTPError):
+                seed.latest_release(self.root)
+
+    def test_bad_attestation_or_tag_stops_before_asset_download(self):
+        args, release = self.release()
+        args.archive = args.manifest = None
+        for tag, error in (("wrong", "invalid manifest"), ("test-release", "attestation")):
+            responses = [BytesIO(json.dumps(dict(tag_name=tag)).encode()), BytesIO(json.dumps(release).encode()),
+                         BytesIO(b"bundle")]
+            with self.subTest(tag=tag), patch.object(seed, "urlopen", side_effect=responses) as download, \
+                    patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, "gh")), \
+                    self.assertRaisesRegex(ValueError, error):
+                seed.fetch(args)
+            self.assertEqual(download.call_count, 3)
+            self.assertFalse(self.dest.exists())
+        self.smoke.assert_not_called()
+
     def test_unsupported_host_does_not_download(self):
         args, release = self.release()
-        seed.RELEASE.write_text(json.dumps(release))
-        args.archive = None
-        with patch.object(seed, "host", return_value="unknown"), patch.object(seed, "urlopen") as download:
-            with self.assertRaisesRegex(ValueError, "no pinned seed"):
+        args.archive = args.manifest = None
+        with patch.object(seed, "latest_release", return_value=release), patch.object(seed, "host", return_value="unknown"), \
+                patch.object(seed, "urlopen") as download:
+            with self.assertRaisesRegex(ValueError, "no seed"):
                 seed.fetch(args)
         download.assert_not_called()
         self.smoke.assert_not_called()
 
-    def test_release_checks_both_pins_and_revision_before_execution(self):
+    def test_release_checks_both_hashes_and_revision_before_execution(self):
         args, release = self.release()
         pin = release["hosts"][seed.host()]
         for record, key, error in ((pin, "sha256", "SHA-256 mismatch"),
                                    (pin, "seed_sha256", "SHA-256 mismatch"),
-                                   (release, "revision", "pinned revision"),
+                                   (release, "revision", "release revision"),
                                    (pin, "seed", "unexpected release asset")):
             with self.subTest(key=key), patch.dict(record, {key: "0" * 64}):
-                seed.RELEASE.write_text(json.dumps(release))
+                args.manifest.write_text(json.dumps(release))
                 with self.assertRaisesRegex(ValueError, error):
                     seed.fetch(args)
                 self.assertFalse(self.dest.exists())
         self.smoke.assert_not_called()
+
+    def test_manifest_requires_one_matching_archive_for_each_host(self):
+        hosts = {}
+        index = SimpleNamespace(tag="test-release", directory=self.root)
+        for key in ("linux-x86_64", "linux-aarch64", "darwin-aarch64", "win32-x86_64"):
+            with patch.dict(self.metadata, host=key):
+                args, release = self.release()
+                hosts.update(release["hosts"])
+        args.manifest.unlink()
+        with self.assertRaisesRegex(ValueError, "wrong revision"):
+            seed.manifest(index)
+        self.assertFalse(args.manifest.exists())
+        with patch.object(seed, "output", return_value=self.metadata["revision"]):
+            seed.manifest(index)
+            self.assertEqual(json.loads(args.manifest.read_bytes()), dict(release, hosts=hosts))
+            duplicate = self.root / "bootstrap-seed-duplicate.zip"
+            duplicate.write_bytes(args.archive.read_bytes())
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                seed.manifest(index)
+            duplicate.unlink()
+            args.archive.unlink()
+            with self.assertRaisesRegex(ValueError, "all four"):
+                seed.manifest(index)
+
+    def test_manifest_rejects_unsafe_tag_and_bad_sidecar(self):
+        args, release = self.release()
+        index = SimpleNamespace(tag="../other", directory=self.root)
+        with self.assertRaisesRegex(ValueError, "invalid seed release tag"):
+            seed.manifest(index)
+        name = release["hosts"][seed.host()]["seed"]
+        with zipfile.ZipFile(args.archive, "w") as outer:
+            outer.write(self.root / name, name)
+            outer.writestr(name + ".sha256", f"{'0' * 64}  {name}\n")
+        index.tag = "test-release"
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            seed.manifest(index)
+
+    def test_offline_install_and_update_preserve_working_seed_on_failure(self):
+        args, _ = self.release()
+        with patch.object(seed, "urlopen") as download:
+            seed.fetch(args)
+            args.update = True
+            seed.fetch(args)
+        download.assert_not_called()
+        self.smoke.assert_called_once()
+        original = (self.dest / "seed.json").read_bytes()
+        with patch.dict(self.metadata, revision="b" * 40):
+            new, release = self.release()
+        new.update = True
+        self.smoke.side_effect = ValueError("smoke failed")
+        with self.assertRaisesRegex(ValueError, "smoke failed"):
+            seed.fetch(new)
+        self.assertEqual((self.dest / "seed.json").read_bytes(), original)
+        self.smoke.side_effect = None
+        seed.fetch(new)
+        self.assertEqual(json.loads((self.dest / "seed.json").read_bytes())["revision"], release["revision"])
+        backup, = self.root.glob("previous-seed-*/installed seed/seed.json")
+        self.assertEqual(backup.read_bytes(), original)
+
+    def test_failed_update_rename_restores_previous_seed(self):
+        args, _ = self.release()
+        seed.fetch(args)
+        original = (self.dest / "seed.json").read_bytes()
+        with patch.dict(self.metadata, revision="b" * 40):
+            new, _ = self.release()
+        new.update = True
+        rename = Path.rename
+
+        def fail_publish(source, target):
+            if source.name == "seed" and target == self.dest:
+                raise OSError("failed to move new seed")
+            return rename(source, target)
+
+        with patch.object(Path, "rename", fail_publish), self.assertRaisesRegex(OSError, "failed to move"):
+            seed.fetch(new)
+        self.assertEqual((self.dest / "seed.json").read_bytes(), original)
+        self.assertTrue((self.dest / seed.COMPILER).is_file())
+
+    def test_update_recognizes_legacy_install_but_preserves_local_install(self):
+        seed.install(self.pack())
+        with patch.dict(self.metadata, revision="c" * 40):
+            args, _ = self.release()
+        args.update = True
+        with self.assertRaisesRegex(ValueError, "locally installed"):
+            seed.fetch(args)
+        legacy = self.root / "legacy.json"
+        legacy.write_text(json.dumps(dict(tag="original", revision=self.metadata["revision"])))
+        with patch.object(seed, "LEGACY", legacy):
+            seed.fetch(args)
+        self.assertTrue((self.dest / "release.sha256").is_file())
+        args.archive = args.manifest = None
+        missing = HTTPError(seed.LATEST, 404, "not found", {}, BytesIO())
+        with patch.object(seed, "urlopen", side_effect=missing), self.assertRaisesRegex(ValueError, "original prerelease"):
+            seed.fetch(args)
 
     def test_single_stage_builds_once_and_leaves_seed_untouched(self):
         built = self.root / "first"
@@ -107,10 +245,32 @@ class SeedTests(unittest.TestCase):
         self.assertEqual((self.dest / seed.DRIVER).read_bytes(), built.read_bytes())
         self.assertEqual((self.stage / seed.COMPILER).read_bytes(), seed.COMPILER.encode())
 
+    def test_selfhost_uses_previous_driver_and_publishes_only_on_success(self):
+        previous = self.dest / seed.DRIVER
+        self.dest.mkdir()
+        previous.write_bytes(b"previous")
+        built = self.root / "rebuilt"
+        built.write_bytes(b"new compiler")
+        command = ["seed.py", "rebuild", "--single-stage", "--compiler", str(previous),
+                   "--runtime", str(self.stage / self.runtime), "--output", str(self.dest)]
+        with patch.object(sys, "argv", command), patch.object(seed, "SEED", self.root / "missing"), \
+                patch.object(seed, "output", return_value=self.metadata["target"]) as output, \
+                patch.object(seed, "build", side_effect=[ValueError("build failed"), built]) as build:
+            with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit):
+                seed.main()
+            self.assertIn("build failed", error.getvalue())
+            self.assertEqual(previous.read_bytes(), b"previous")
+            seed.main()
+        self.assertEqual(build.call_count, 2)
+        output.assert_called_with(previous, "--print-target")
+        build.assert_called_with("shuttle", previous, self.metadata["target"], self.dest / seed.STDLIB,
+                                 self.dest / "lib/cloth")
+        self.assertEqual(previous.read_bytes(), built.read_bytes())
+
     def test_rebuild_uses_current_libraries_and_compares_new_stages(self):
         archive = self.root / "current.a"
         archive.write_bytes(b"updated runtime")
-        args = SimpleNamespace(shuttle="shuttle", output=self.dest, runtime=archive, single_stage=False)
+        args = SimpleNamespace(compiler=None, shuttle="shuttle", output=self.dest, runtime=archive, single_stage=False)
         built = self.root / "built"
         built.write_bytes(b"new compiler")
         with patch.object(seed, "SEED", self.stage), \
@@ -131,7 +291,7 @@ class SeedTests(unittest.TestCase):
         self.dest.mkdir()
         previous.write_bytes(b"previous")
         starter = self.stage / seed.COMPILER
-        args = SimpleNamespace(shuttle="shuttle", output=self.stage, runtime=self.stage / self.runtime,
+        args = SimpleNamespace(compiler=None, shuttle="shuttle", output=self.stage, runtime=self.stage / self.runtime,
                                single_stage=False)
         with patch.object(seed, "SEED", self.stage), \
                 patch.object(seed, "output", return_value=self.metadata["target"]), \

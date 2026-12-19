@@ -32,7 +32,7 @@ pub final typedef<class> Lexer(SourceFile source) {
             start = current;
             if (!scanToken()) return false;
         }
-        if (tokens::size == 0 || tokens[tokens::size - 1].type != TokenType.EndOfFile)
+        if (tokens::size == 0 || tokenBefore(tokens::size).type != TokenType.EndOfFile)
             tokens.append({"", TokenType.EndOfFile, Operator.OError, spanFrom(current)});
         return true;
     }
@@ -71,10 +71,16 @@ pub final typedef<class> Lexer(SourceFile source) {
         return false;
     }
 
+    // A computed subscript would snapshot every token scanned so far.
+    mt<Token> tokenBefore(usize before) {
+        usize offset := before - 1;
+        return tokens[offset];
+    }
+
     // Skip newline tokens when looking back for an interop header or an
     // adjacent fragment continuing an interpolated string.
     mt<usize> previous(usize before) {
-        while (before > 0 && tokens[before - 1].type == TokenType.NewLine) before--;
+        while (before > 0 && tokenBefore(before).type == TokenType.NewLine) before--;
         return before;
     }
 
@@ -83,7 +89,7 @@ pub final typedef<class> Lexer(SourceFile source) {
         string[] header := [">", "C", "<", "interop"];
         for (string part <- header) {
             before = previous(before);
-            if (before == 0 || tokens[before - 1].lexeme != part) return false;
+            if (before == 0 || tokenBefore(before).lexeme != part) return false;
             before--;
         }
         return true;
@@ -122,7 +128,7 @@ pub final typedef<class> Lexer(SourceFile source) {
                 return rawString();
             }
             usize before := previous(tokens::size);
-            if (before > 0 && tokens[before - 1].type == TokenType.InterpolationEnd)
+            if (before > 0 && tokenBefore(before).type == TokenType.InterpolationEnd)
                 return interpolatedString();
             return stringLiteral();
         }

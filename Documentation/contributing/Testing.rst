@@ -134,7 +134,7 @@ Continuous integration
 
 The `Tests workflow <../../.github/workflows/tests.yml>`_ runs on Linux
 x86-64 and ARM64, macOS ARM64 and Windows x86-64. Pull requests build one
-stage from the pinned release and run the quick suite. Pushes to ``master``
+stage from the latest verified release and run the quick suite. Pushes to ``master``
 and manual runs compare both stages and run every fixture. Linux also
 repeats the quick lit suite with the C runtime built under UBSan, reusing
 the tested compiler.

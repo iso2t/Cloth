@@ -18,6 +18,9 @@ using util.ast_printer: printAst;
 using util.pstream: printLexer;
 using Backend: EmitKind, LoweredModule, OutputBuffer, ProgramLowering, checkInterop, hostBits, targetTriple;
 
+const string NAME = "cloth";
+const string VERSION = "0.0.2";
+
 // Only the explicit lexer modes use the special lexer exit codes.
 typedef<enum> Mode(pub isize status) {
     pub Tokens(0), pub Tree(0), pub Symbols(0), pub Check(0), pub SilentScan(0xD00001), pub PrintScan(0xD00002);
@@ -187,7 +190,7 @@ pub fn<isize> main(string[] args) {
         return 0;
     }
     if (action == "--version") {
-        std::println("cloth 0.1.0-dev");
+        std::println(NAME + " " + VERSION);
         return 0;
     }
     bool emit := emitFlag != "";

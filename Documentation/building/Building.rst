@@ -3,20 +3,34 @@
 How To Build
 ============
 
-Run GNU Make from the repository root. A clean build installs a verified
-release seed, builds Shuttle and the C runtime, then uses the seed to
+Run GNU Make from the repository root. A clean build installs the latest
+verified release seed, builds Shuttle and the C runtime, then uses the seed to
 compile the `Cloth compiler <../../Compiler/README.rst>`_. Subsequent
-builds reuse the installed seed and rebuild changed inputs.
+builds reuse the installed seed and rebuild changed inputs. Run ``make seed``
+to check for a newer release and install it.
+
+For local compiler development, run ``make selfhost`` to force one rebuild
+with the current ``build/cloth``. This lets you use compiler speedups before
+the next seed release. If the driver is missing, Make uses the installed
+seed. A failed rebuild leaves the previous driver in place.
+
+Run ``make bootstrap`` to start from the seed and compare two stages.
+The build reports the elapsed time for each stage separately. Both
+commands leave the installed seed intact.
 
 Toolchain
 ---------
 
 Install Python 3.11 or newer, Rust with Cargo, GNU Make, a C11 compiler,
 a C++ linker driver for LLVM, Clang and the LLVM development files.
+For online installation of signed seeds, install `GitHub CLI
+<https://cli.github.com/>`_ with ``gh attestation verify`` support.
 Select matching versions of Clang, the LLVM libraries and ``llvm-config``.
 Use ``CC``, ``CXX``, ``CLOTH_CLANG`` and ``LLVM_CONFIG`` to override the tools.
-The seed needs the LLVM major version for its host in the
-`release manifest <../../Compiler/Bootstrap/seeds.json>`_.
+The LLVM major version must match the one in the seed archive for your
+host. Each signed `release <https://github.com/iso2t/Cloth/releases>`_
+includes a ``seeds.json`` file listing the inner ZIP names with their LLVM
+versions.
 
 * Linux x86-64 and ARM64 use LLVM 18. On Ubuntu 24.04, with Rust and
   Cargo installed, run the following commands.
