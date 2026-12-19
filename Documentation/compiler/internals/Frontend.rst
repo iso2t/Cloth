@@ -69,6 +69,14 @@ contexts and generic instances. A ``Fact`` identifies an expression by its
 Keep the source units alive through lowering. The program also records
 the target pointer width and the entry point when checking an executable.
 
+The checker indexes each site by body context and node ID. A repeated
+check updates the expression result for that site. Calls and local uses
+retain their first resolution. The index also records whether the object
+was known to be live at that read. The underlying arrays keep discovery
+order for passes that visit all records. The
+`body facts test <../../../Compiler/Tests/Frontend/Driver/body-facts.co>`_
+exercises a shared call and a narrowed read at several concrete types.
+
 ``ExpressionInfo`` describes ordered results and whether evaluation
 can fall through. A ``void`` call can continue with no value, while
 ``std::exit(7)`` has no continuing path. The checker records termination

@@ -48,7 +48,11 @@ pub final typedef<class> SourceUnit {
     }
 
     pub mt<Token> token(usize index) = if (index < tokens::size) tokens[index] else end();
-    pub mt<Token> end() = tokens[tokens::size - 1];
+    pub mt<Token> end() {
+        // Compute the offset first so the read does not snapshot the token array.
+        usize index := tokens::size - 1;
+        return tokens[index];
+    }
     pub mt<NodeId> root() = pending[0];
     pub mt<Node> node(NodeId id) {
         usize index := id.index;

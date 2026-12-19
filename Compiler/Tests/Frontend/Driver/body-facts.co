@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+// These bodies share syntax across specializations. The local, narrowed
+// read, call target and omitted default must all use the same body.
+fn<T> pick<T>(T item, T other ?: item) = other;
+
+fn<T> read<T>(T? item, T fallback) {
+    if (item == null) return fallback;
+    T saved := pick<T>(item);
+    item = null;
+    return pick<T>(other = saved, item = fallback);
+}
+
+pub fn<int> main() {
+    if (read<string>("cloth", "wrong") != "cloth") return 1;
+    if (read<bool>(null, true) != true) return 2;
+    if (read<int<12>>(513, 0) != 513) return 3;
+    if (read<string>(null, "again") != "again") return 4;
+    return read<int>(42, 0);
+}

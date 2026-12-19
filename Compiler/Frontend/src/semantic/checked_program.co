@@ -119,6 +119,14 @@ pub typedef<struct> Fact {
     pub usize context, pub NodeId expression, pub ExpressionInfo info, pub ResolvedType? storage;
 }
 
+// A node can be checked in more than one specialization. Keep the records
+// in discovery order, but index the hot lookups by (body, node). Zero is
+// the empty site and a missing one-based index into each record array.
+typedef<struct> Site {
+    pub usize context, pub NodeId node, pub usize next,
+    pub usize fact, pub usize call, pub usize binding, pub bool live;
+}
+
 pub typedef<struct> LoopFlow {
     pub usize context, pub NodeId loop, pub bool fallsThrough, pub bool reachesContinuation;
 }
@@ -146,7 +154,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     def<TemplateUse[]> uses = [];
     def<usize> charged = 0;
     def<Fact[]> facts = [];
-    def<BodySite[]> liveObjects = [];
+    def<usize[]> buckets = [0];
+    def<Site[]> sites = [{0, {0}, 0, 0, 0, 0, false}];
     def<ElementEquality[]> comparisons = [];
     def<Projection[]> projections = [];
     pub def<IndexedAccess[]> indices = [];
@@ -411,7 +420,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     }
 
     pub mt useFormatter(usize caller, NodeId site, ResolvedType type) {
-        if (type.symbol == 0 || declarations[type.symbol - 1].generics::size == 0) return;
+        if (type.symbol == 0 || !generic(type.symbol)) return;
         ResolvedType leaf = type.payload();
         while (leaf.array()) leaf = leaf.element().payload();
         if (!isStruct(leaf) && !isObject(leaf)) return;
@@ -450,8 +459,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             if (concrete.symbol == 0) return target;
         }
         // A width on a non-generic receiver is already concrete inside a template.
-        if (caller == origin && (!capture || genericOwner) && (declarations[origin - 1].generics::size != 0 ||
-            (scope != 0 && declarations[scope - 1].generics::size != 0))) {
+        if (caller == origin && (!capture || genericOwner) && (generic(origin) || (scope != 0 && generic(scope)))) {
             // Explicit generic types are instantiated before the call
             // that uses them, each at its own source range.
             def unit := table.unit(origin);
@@ -724,7 +732,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         if (target == 0 || target == requirement) return if (target == 0) 0 else contract;
         usize parent := table.get(target).owner;
         ResolvedType owner = plain("");
-        if (declarations[parent - 1].generics::size != 0) {
+        if (generic(parent)) {
             owner = nominalView(type, parent);
             if (owner.symbol == 0) return 0;
         }
@@ -756,7 +764,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt useDispatch(usize caller, NodeId site, usize body, ResolvedType type, bool constructing) {
         if (caller <= table.size()) {
             usize scope := table.get(caller).owner;
-            if (declarations[caller - 1].generics::size != 0 || (scope != 0 && declarations[scope - 1].generics::size != 0)) return;
+            if (generic(caller) || (scope != 0 && generic(scope))) return;
         }
         if (constructing) {
             for (def prior <- constructed) if (type.symbol == prior.symbol && type.name == prior.name) return;
@@ -818,8 +826,46 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         return fields;
     }
 
+    // Adjacent bodies often reuse node numbers. Spread their starting
+    // buckets apart, then compare both parts of the key along the chain.
+    mt<usize> bucket(usize context, NodeId id) = (context * 2654435761 + id.index) % buckets::size;
+
+    mt growSites() {
+        usize count := buckets::size * 2;
+        buckets.clear();
+        buckets.reserve(count);
+        for (def i <- 0..count) buckets.append(0);
+        for (def i <- 1..sites::size) {
+            usize key := bucket(sites[i].context, sites[i].node);
+            sites[i].next = buckets[key];
+            buckets[key] = i;
+        }
+    }
+
+    mt<usize> siteIndex(usize context, NodeId id, bool create ?: false) {
+        usize key = bucket(context, id);
+        usize i = buckets[key];
+        while (i != 0) {
+            if (sites[i].context == context && sites[i].node.index == id.index) return i;
+            i = sites[i].next;
+        }
+        if (!create) return 0;
+        if (sites::size > buckets::size) {
+            growSites();
+            key = bucket(context, id);
+        }
+        usize index := sites::size;
+        sites.append({context, id, buckets[key], 0, 0, 0, false});
+        buckets[key] = index;
+        return index;
+    }
+
+    // Rechecking replaces the read type, but calls and locals keep the
+    // first resolution recorded for the site.
     pub mt record(usize context, NodeId id, ExpressionInfo info, ResolvedType? storage ?: null) {
         facts.append({context, id, info, storage});
+        usize index := siteIndex(context, id, true);
+        sites[index].fact = facts::size;
     }
     pub mt recordLoop(usize context, NodeId id, bool fallsThrough, bool reachesContinuation) {
         loops.append({context, id, fallsThrough, reachesContinuation});
@@ -863,18 +909,23 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
                       bool preservesObjects ?: false, usize? collection ?: null) {
         calls.append({context, id, target, mapping, body, first, formatParts, qualifier,
                       if (defaults == 0) body else defaults, preservesObjects, collection});
+        usize index := siteIndex(context, id, true);
+        if (sites[index].call == 0) sites[index].call = calls::size;
     }
     pub mt<bool> terminatingDefault(usize context, usize index) {
         def unit := table.unit(symbolFor(context));
-        NodeId? fallback := unit.first(declarations[context - 1].parameters[index].node, NodeKind.DefaultArgument);
+        // A computed subscript copies every signature, including its parameter arrays.
+        usize offset := context - 1;
+        NodeId? fallback := unit.first(declarations[offset].parameters[index].node, NodeKind.DefaultArgument);
         return fallback != null && !expression(context, unit.child(fallback, 0)).fallsThrough;
     }
 
     pub mt<CallTarget?> callTarget(usize context, NodeId id) {
-        for (def item <- calls) {
-            if (item.context == context && item.expression.index == id.index) return item;
-        }
-        return null;
+        usize index := siteIndex(context, id);
+        usize entry := sites[index].call;
+        if (entry == 0) return null;
+        usize offset := entry - 1;
+        return calls[offset];
     }
 
     pub mt<FormatCall?> formatCall(usize context, NodeId id) {
@@ -894,40 +945,40 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     }
     pub mt recordLocal(usize context, NodeId use, NodeId declaration, ResolvedType type) {
         locals.append({context, use, declaration, type});
+        usize index := siteIndex(context, use, true);
+        if (sites[index].binding == 0) sites[index].binding = locals::size;
     }
     pub mt<LocalReference?> local(usize context, NodeId id) {
-        for (def item <- locals) {
-            if (item.context == context && item.use.index == id.index) return item;
-        }
-        return null;
+        usize index := siteIndex(context, id);
+        usize entry := sites[index].binding;
+        if (entry == 0) return null;
+        usize offset := entry - 1;
+        return locals[offset];
     }
     // A presence proof changes the read type. The same place still
     // stores a tag and payload when it is assigned to or addressed.
     pub mt<ExpressionInfo> expression(usize context, NodeId id, bool storage ?: false) {
-        usize i = facts::size;
-        while (i > 0) {
-            i--;
-            if (facts[i].context != context || facts[i].expression.index != id.index) continue;
-            ExpressionInfo result = facts[i].info;
-            if (storage) {
-                ResolvedType? declared := facts[i].storage;
-                if (declared != null) result.results[0] = declared;
-            }
-            return result;
+        usize index := siteIndex(context, id);
+        usize entry := sites[index].fact;
+        if (entry == 0) return empty();
+        usize i := entry - 1;
+        ExpressionInfo result = facts[i].info;
+        if (storage) {
+            ResolvedType? declared := facts[i].storage;
+            if (declared != null) result.results[0] = declared;
         }
-        return empty();
+        return result;
     }
 
     // Only a fresh, unescaped instance can omit the runtime receiver
     // checks. Remember that fact at each read, before later side effects.
-    pub mt recordLive(usize context, NodeId node) = liveObjects.append({context, node});
+    pub mt recordLive(usize context, NodeId node) {
+        usize index := siteIndex(context, node, true);
+        sites[index].live = true;
+    }
     pub mt<bool> liveObject(usize context, NodeId node) {
-        usize i = liveObjects::size;
-        while (i > 0) {
-            i--;
-            if (liveObjects[i].context == context && liveObjects[i].node.index == node.index) return true;
-        }
-        return false;
+        usize index := siteIndex(context, node);
+        return sites[index].live;
     }
 
     pub mt<usize> factCount() = facts::size;
@@ -936,7 +987,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt<bool> inherits(usize type, usize parent, usize depth ?: 0) {
         if (type == 0 || parent == 0 || depth > declarations::size) return false;
         if (type == parent) return true;
-        for (def base <- declarations[type - 1].parents) {
+        usize index := type - 1;
+        for (def base <- declarations[index].parents) {
             if (inherits(base.symbol, parent, depth + 1)) return true;
         }
         return false;
