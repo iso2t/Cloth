@@ -2,7 +2,7 @@
 
 // See Compiler/Runtime/include/cloth/text.h
 
-using Frontend: NodeId, ResolvedType;
+using Frontend: Keyword, NodeId, Operator, ResolvedType;
 using lowering.function: FunctionLowering;
 using lowering.nullable_value: packNullable;
 using lowering.string_value: output;
@@ -79,7 +79,7 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
         def index := m.parameter(1);
         def value := m.parameter(2);
         def name := m.spill(text, m.textLiteral(type.spelling()));
-        if (type.name == "char") m.ret(output(f, "format_char_field", text, [spec, index, name, value]));
+        if (type.name == Keyword.KCharacter) m.ret(output(f, "format_char_field", text, [spec, index, name, value]));
         else if (type.integer()) {
             def source := m.spill(f.owner.valueType(f.context, site, type), value);
             def width := m.constant(number, type.width(f.owner.program.sizeBits) -> int<64>);
@@ -97,7 +97,7 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
         def routine := if (key == "\"string.encode_chars\"") "text_from_chars_v2" else "text_join_v2";
         m.ret(output(f, routine, text, [m.extract(parts, 0), m.extract(parts, 1)]));
     } else if (key == "\"string.matches_affix\"") {
-        def suffix := m.compare("!=", m.parameter(2), m.constant(byte, 0), false);
+        def suffix := m.compare(Operator.ONotEqual, m.parameter(2), m.constant(byte, 0), false);
         def end := m.select(suffix, m.constant(number, 2), m.constant(number, 1));
         def source := m.spill(text, m.parameter(0));
         def affix := m.spill(text, m.parameter(1));
@@ -107,7 +107,7 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
         def source := m.spill(text, m.parameter(0));
         def needle := m.spill(text, m.parameter(1));
         def index := m.runtime("text_find_v2", size, [source, needle, m.parameter(2)]);
-        def found := m.integerCast(m.compare("!=", index, m.constant(size, -1), false), byte, false);
+        def found := m.integerCast(m.compare(Operator.ONotEqual, index, m.constant(size, -1), false), byte, false);
         m.ret(packNullable(f, m.structure([byte, size]), index, found));
     } else if (key == "\"integer.to_string_radix\"" || key == "\"float.format\"") {
         ResolvedType? type := f.primitive;

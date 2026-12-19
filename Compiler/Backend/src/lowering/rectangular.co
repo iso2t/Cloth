@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, NodeKind, ResolvedType;
+using Frontend: NodeId, NodeKind, Operator, ResolvedType;
 using lowering.aggregate_storage: writeSlot;
 using lowering.array_access: captureIndex, checkedIndex, elements;
 using lowering.array_place: Destination, afterArguments, refresh;
@@ -62,7 +62,7 @@ pub fn<ValueRef> rowAddress(FunctionLowering f, RowWrite path, bool rootOnly ?: 
         type = type.payload().element();
         def element := f.owner.slotType(f.context, path.root, type);
         def data := elements(f, m.load(slot), element);
-        m.checkArray(m.compare(">=", offset, data.length, false));
+        m.checkArray(m.compare(Operator.OGreaterEqual, offset, data.length, false));
         slot = m.cell(element, data.data, offset, true);
     }
     return slot;

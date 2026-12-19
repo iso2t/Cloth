@@ -20,7 +20,8 @@ using semantic.storage_borrows: finishArm, origin, requireReference, bindAddress
 using semantic.states: StateFacts, commonStates;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, genericBound, genericName, plain, sameType, typeNamed, valueType;
-using token.token: TokenSpan;
+using token.token: Keyword, Operator, TokenSpan, isRangeOperator, isShift, updateOperation;
+using token.type_spellings: ARRAY_SUFFIX, SNAPSHOT_PREFIX;
 
 pub fn checkReturn(Body b, NodeId id) {
     Node n := b.node(id);
@@ -81,7 +82,7 @@ fn bindDeferred(Body b, NodeId id, usize count, NodeId blockId, ResolvedType[] d
     for (def i <- 0..b.narrowed::size)
         if (!b.narrowed[i].presence()) b.narrowed[i].key = "";
     b.writes = [];
-    b.results = if (declared[0].name == "void") [] else declared;
+    b.results = if (declared[0].name == Keyword.KVoid) [] else declared;
     b.loops = 0;
     if (statement(b, blockId).fallsThrough && b.results::size != 0)
         b.table.fail(DiagnosticCode.MissingReturn, "Not every path returns a value", b.node(blockId).span, "", b.deferredBinding);
@@ -135,7 +136,7 @@ fn checkConstraint(Body b, NodeId target, NodeId option, ResolvedType type) {
         return;
     }
     def range := b.program.rangeOf(type);
-    bool literal := n.kind == NodeKind.BinaryExpression && (n.value == ".." || n.value == "..=");
+    bool literal := n.kind == NodeKind.BinaryExpression && isRangeOperator(n.value);
     def actual := rangeSource(b, site, range, DiagnosticCode.InvalidBindingConstraint);
     if (b.failed()) return;
     usize symbol := b.program.expression(b.body, site).target;
@@ -162,7 +163,7 @@ fn checkConstraint(Body b, NodeId target, NodeId option, ResolvedType type) {
                      operandSpan(b.unit, runtimeOperand(b, bad)));
         return;
     }
-    if (!compare(if (bounds.inclusive) "<=" else "<", bounds.lower, bounds.upper, type)) {
+    if (!compare(if (bounds.inclusive) Operator.OLessEqual else Operator.OLess, bounds.lower, bounds.upper, type)) {
         b.table.fail(DiagnosticCode.InvalidBindingConstraint,
                      if (bounds.inclusive) "The lower constraint bound must be at most the upper bound"
                      else "The lower constraint bound must be less than the exclusive upper bound", n.span);
@@ -207,7 +208,7 @@ fn numericUpdate(Body b, NodeId id, ResolvedType type) {
         if (prior != null) {
             def n := b.node(id);
             bool step := n.kind == NodeKind.Update;
-            string op := if (step) n.value.substring(0, 1) else n.value.removeSuffix("=");
+            string op := updateOperation(n.value);
             ConstantValue? right := if (step) textValue("1") else constraintOperand(b, b.unit.ungroup(b.child(id, 1)));
             if (right != null) candidate = numericOperation(b.program, b.body, id, type, op, scalarValue(prior), right, false);
         }
@@ -240,7 +241,7 @@ fn bind(Body b, NodeId id) {
         NodeId? annotation := b.unit.first(child, NodeKind.TypeReference);
         if (annotation != null) {
             ResolvedType t := b.resolve(annotation);
-            if (t.name == "void" && voidType == null) voidType = annotation;
+            if (t.name == Keyword.KVoid && voidType == null) voidType = annotation;
             if (t.borrowed() && borrowed == null) borrowed = annotation;
             declared.append(valueType(t));
         }
@@ -275,7 +276,8 @@ fn bind(Body b, NodeId id) {
     NodeId? outer := b.heapDestination;
     if (count == 1 && b.part(id, 0).kind != NodeKind.Discard) {
         NodeId? type := b.unit.first(b.child(id, 0), NodeKind.TypeReference);
-        if (type == null || !b.node(type).value.endsWith("&")) b.heapDestination = b.unit.ungroup(initializer);
+        if (type == null || !b.node(type).value.endsWith(Operator.OAmpersand.spelling))
+            b.heapDestination = b.unit.ungroup(initializer);
     }
     ExpressionInfo info := expression(b, initializer, hint, declared);
     b.heapDestination = outer;
@@ -287,7 +289,7 @@ fn bind(Body b, NodeId id) {
             if (b.node(target).kind == NodeKind.Discard) continue;
             usize index := if (declared::size == 1) 0 else i;
             ResolvedType type := if (declared::size == 0) plain("never") else declared[index];
-            b.bind(target, type, n.value == ":=");
+            b.bind(target, type, n.value == Operator.OFinalAssign);
         }
         b.stopped = true;
         return;
@@ -328,16 +330,16 @@ fn bind(Body b, NodeId id) {
         } else b.checkInferred(t,
             if (source.kind == NodeKind.ResultList) b.part(initializer, index).span else source.span);
         NodeId? annotation := b.unit.first(target, NodeKind.TypeReference);
-        bool reference := annotation != null && b.node(annotation).value.endsWith("&");
+        bool reference := annotation != null && b.node(annotation).value.endsWith(Operator.OAmpersand.spelling);
         if (reference) {
-            requireReference(b, initializer, t, n.value == ":=");
+            requireReference(b, initializer, t, n.value == Operator.OFinalAssign);
             if (b.failed()) return;
         }
         if (!reference && count == 1) heapBinding(b, id, target, b.unit.ungroup(initializer), t);
         if (reference || t.payload().pointer()) bindAddress(b, target, initializer, reference);
         string alias := if (reference) b.path(initializer) else "";
         string pointee := if (!reference && t.payload().pointer() && received == 1) b.pointerValue(initializer) else "";
-        b.bind(target, t, n.value == ":=");
+        b.bind(target, t, n.value == Operator.OFinalAssign);
         if (b.failed()) return;
         if (reference) {
             b.program.noteAddress(b.body, target, b.inDefault());
@@ -346,13 +348,14 @@ fn bind(Body b, NodeId id) {
             if (sourceLocal != null && b.program.heap.owner(b.body, sourceLocal.declaration, true))
                 b.heapRoots.append({target, alias});
         }
-        if (received == 1 && n.value == ":=" && t.name == "string")
+        if (received == 1 && n.value == Operator.OFinalAssign && t.name == Keyword.KString)
             b.program.recordText(b.body, target, initializer);
-        if (received == 1 && !reference && n.value == ":=" && t.name == "bool")
+        if (received == 1 && !reference && n.value == Operator.OFinalAssign && t.name == Keyword.KBoolean)
             b.program.recordCondition(b.body, target, initializer);
         if (t.nullable() && b.path(target) == target.index::str) b.assigned(target, t, info.results[index]);
         if (pointee != "") b.recordPointer(b.path(target), pointee);
-        if (received == 1 && (t.symbol != 0 || t.array() || t.name == "typeinfo")) b.assignLocal(b.locals::size, initializer, length);
+        if (received == 1 && (t.symbol != 0 || t.array() || t.name == Keyword.KTypeinfo))
+            b.assignLocal(b.locals::size, initializer, length);
     }
 }
 
@@ -365,8 +368,8 @@ fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null) {
         if (slot != 0) {
             Local binding := b.locals[slot - 1];
             b.program.recordLocal(b.body, id, binding.declaration, binding.type);
-            if (op != "=" && binding.live) b.program.recordLive(b.body, id);
-            if (op != "=" && binding.type.symbol != 0) {
+            if (op != Operator.OAssign && binding.live) b.program.recordLive(b.body, id);
+            if (op != Operator.OAssign && binding.type.symbol != 0) {
                 bool narrowed := binding.type.nullable() && b.present(id);
                 b.program.record(b.body, id, value(if (narrowed) binding.type.payload() else binding.type), binding.type);
             }
@@ -387,12 +390,12 @@ fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null) {
     ExpressionInfo target := if (n.kind == NodeKind.IndexExpression) subscript(b, id, op, rhs) else expression(b, id);
     b.writeDestination = saved;
     if (n.kind == NodeKind.IndexExpression && !b.failed()) b.program.record(b.body, id, target);
-    if (n.kind == NodeKind.UnaryExpression && n.value == "*" &&
+    if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul &&
         b.program.expression(b.body, b.child(id, 0)).first().readOnlyPointer())
         b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot write through a pointer to read-only storage", n.span);
     if (!target.fallsThrough) b.stopped = true;
     if (!b.failed()) b.checkValidator(id, id, true);
-    if (n.kind == NodeKind.NameExpression && n.value == "self")
+    if (n.kind == NodeKind.NameExpression && n.value == Keyword.KSelf)
         b.table.fail(DiagnosticCode.ExpectedBinding, "Expected a writable binding", n.span);
     // An inline field or cell still belongs to the case payload.
     NodeId root = id;
@@ -459,7 +462,8 @@ fn assign(Body b, NodeId id) {
     }
     ResolvedType[] targets = [];
     NodeId rhs := b.child(id, n.childCount - 1);
-    bool indexedWrite := n.value == "=" && n.childCount == 2 && b.part(id, 0).kind == NodeKind.IndexExpression;
+    bool indexedWrite := n.value == Operator.OAssign && n.childCount == 2
+        && b.part(id, 0).kind == NodeKind.IndexExpression;
     for (def i <- 0..n.childCount - 1)
         targets.append(writable(b, b.child(id, i), n.value, if (indexedWrite) rhs else null));
     if (b.failed() || b.stopped) return;
@@ -472,15 +476,16 @@ fn assign(Body b, NodeId id) {
     for (def target <- targets) {
         if (target.name != "") { hint = target; break; }
     }
-    if (n.value == "<<=" || n.value == ">>=") hint = null;
-    if (n.value != "=" && targets::size == 1 && hasReceiver(targets[0])) {
+    string operatorName := updateOperation(n.value);
+    if (isShift(operatorName)) hint = null;
+    if (n.value != Operator.OAssign && targets::size == 1 && hasReceiver(targets[0])) {
         hint = peerHint(b, targets[0], n.value);
-        if (hint == null) hint = peerHint(b, targets[0], n.value.removeSuffix("="));
+        if (hint == null) hint = peerHint(b, targets[0], operatorName);
     }
     // The address of an indirect store is selected before its right side
     // can redirect the pointer. Keep a known destination across that write.
     string destination = "";
-    if (n.value == "=" && b.part(id, 0).kind == NodeKind.UnaryExpression)
+    if (n.value == Operator.OAssign && b.part(id, 0).kind == NodeKind.UnaryExpression)
         destination = b.pointerValue(b.child(b.child(id, 0), 0));
     usize before := b.sharedWrites;
     ExpressionInfo result := expression(b, rhs, hint, targets);
@@ -499,15 +504,15 @@ fn assign(Body b, NodeId id) {
         else b.table.fail(DiagnosticCode.MultipleResultsInScalar, "Expected one value", b.node(rhs).span);
         return;
     }
-    TokenSpan op = if (receiving) b.node(rhs).span else if (n.value == "=") b.part(id, 0).span
+    TokenSpan op = if (receiving) b.node(rhs).span else if (n.value == Operator.OAssign) b.part(id, 0).span
                     else b.unit.token(b.part(id, targets::size - 1).pastToken).span;
-    if (!receiving && n.value == ">>=") op.end = b.unit.token(b.part(id, 0).pastToken + 1).span.end;
+    if (!receiving && n.value == Operator.OShiftRightEqual) op.end = b.unit.token(b.part(id, 0).pastToken + 1).span.end;
     for (def i <- 0..targets::size) {
         usize source := if (result.results::size == 1) 0 else i;
         if (targets[i].name == "") continue;
         ResolvedType t := targets[i];
         ResolvedType actual = result.results[source];
-        if (n.value == "=") {
+        if (n.value == Operator.OAssign) {
             if (indexedWrite) {
                 if (!b.accepts(t, actual)) {
                     b.table.fail(DiagnosticCode.InvalidArray, #"Array element requires '{t.name}', got '{actual.name}'",
@@ -539,7 +544,6 @@ fn assign(Body b, NodeId id) {
         } else {
             ResolvedType left = t;
             if (b.present(b.child(id, i))) left = t.payload();
-            string operatorName := n.value.removeSuffix("=");
             if (hasReceiver(left) || hasReceiver(actual)) {
                 usize update := binaryTarget(b, id, n.value, left, actual);
                 if (update != 0) {
@@ -554,10 +558,11 @@ fn assign(Body b, NodeId id) {
                 }
                 actual = project(b, rhs, operatorName, actual, left);
             }
-            if (left.name == "string" && actual.name == "string" && operatorName == "+") continue;
+            if (left.name == Keyword.KString && actual.name == Keyword.KString && operatorName == Operator.OPlus)
+                continue;
             checkIntegerOperation(b, operatorName, left, actual, b.child(id, i), rhs, op);
             // Shift counts retain their own width and signedness.
-            bool shift := (operatorName == "<<" || operatorName == ">>") && integerOperand(b, left) && integerOperand(b, actual);
+            bool shift := isShift(operatorName) && integerOperand(b, left) && integerOperand(b, actual);
             if ((left.floating() && actual.numeric()) || shift) {
                 numericUpdate(b, id, t);
                 continue;
@@ -576,7 +581,8 @@ fn assign(Body b, NodeId id) {
 
 fn condition(Body b, NodeId id) {
     ResolvedType t := scalar(b, id);
-    if (t.name != "bool" && t.name != "never") b.table.fail(DiagnosticCode.NonBooleanCondition, "A condition must have type bool", b.node(id).span);
+    if (t.name != Keyword.KBoolean && t.name != "never")
+        b.table.fail(DiagnosticCode.NonBooleanCondition, "A condition must have type bool", b.node(id).span);
 }
 
 fn<ExpressionInfo> branch(Body b, NodeId id, bool required, ResolvedType? hint, final ResolvedType[] expected) {
@@ -695,7 +701,7 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         if (!possible) b.jumps = savedJumps;
         if (possible && current.fallsThrough) {
             common = commonPresence(common, b.narrowed);
-            if (required && current.first().name == "typeinfo") {
+            if (required && current.first().name == Keyword.KTypeinfo) {
                 ResolvedType? subject := b.representedType(arm);
                 if (!falls) commonType = subject;
                 else if (commonType != subject) commonType = null;
@@ -723,7 +729,7 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
         if (possible && current.fallsThrough) {
             // Only branches which reach the join contribute a string.
             // Keep the receiver's effects when folding a subsequent ::size.
-            if (required && current.first().name == "string") {
+            if (required && current.first().name == Keyword.KString) {
                 string? text := b.program.constantText(b.body, arm);
                 if (!falls) commonText = text;
                 else if (commonText != text) commonText = null;
@@ -744,9 +750,12 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
                     ResolvedType? target = hint;
                     if (j < expected::size && expected[j].name != "") target = expected[j];
                     if (target != null && b.accepts(target, left) && b.accepts(target, right)) result.results[j] = target;
-                    else if (left.name == "null" && right.name != "null") result.results[j] = {right.payload().name + "?", right.symbol};
-                    else if (right.name == "null") result.results[j] = {left.payload().name + "?", left.symbol};
-                    else if (!b.program.isObject(right.payload()) && b.accepts(right, left) && right.name != "bool") result.results[j] = right;
+                    else if (left.name == Keyword.KNull && right.name != Keyword.KNull)
+                        result.results[j] = {right.payload().name + Operator.OQuestion.spelling, right.symbol};
+                    else if (right.name == Keyword.KNull)
+                        result.results[j] = {left.payload().name + Operator.OQuestion.spelling, left.symbol};
+                    else if (!b.program.isObject(right.payload()) && b.accepts(right, left)
+                        && right.name != Keyword.KBoolean) result.results[j] = right;
                     else if (b.program.isObject(left.payload()) || !b.accepts(left, right)) b.table.fail(DiagnosticCode.BranchTypeMismatch,
                         #"Conditional result {j + 1} has types {left.name} and {right.name}", b.node(branchTail(b, arm)).span);
                 }
@@ -792,7 +801,7 @@ pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedTyp
 fn rangeStep(Body b, NodeId id, ResolvedType counter) {
     if (b.failed()) return;
     def step := b.node(id);
-    if (step.kind == NodeKind.Update || step.value == "=") {
+    if (step.kind == NodeKind.Update || step.value == Operator.OAssign) {
         scalar(b, b.child(id, 0));
         if (step.kind == NodeKind.Update) return;
         b.require(counter, scalar(b, b.child(id, 1), counter), step.span);
@@ -845,12 +854,12 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
         ResolvedType? hint = null;
         if (type != null) {
             ResolvedType annotation := b.resolve(type);
-            if (annotation.name == "void")
+            if (annotation.name == Keyword.KVoid)
                 b.table.fail(DiagnosticCode.InvalidForLoop, "An iteration binding requires a value type", b.node(target).span);
             if (annotation.borrowed())
                 b.table.fail(DiagnosticCode.InvalidStorageReference, "Iteration binds an element value", b.node(target).span);
             expected = annotation;
-            if (b.part(id, 1).kind == NodeKind.ArrayLiteral) hint = {annotation.name + "[]", annotation.symbol};
+            if (b.part(id, 1).kind == NodeKind.ArrayLiteral) hint = {annotation.name + ARRAY_SUFFIX, annotation.symbol};
             else hint = b.program.rangeOf(annotation);
         }
         ResolvedType source := rangeSource(b, b.child(id, 1), hint, DiagnosticCode.InvalidForLoop);
@@ -871,16 +880,17 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
         } else if (n.childCount == 4)
             b.table.fail(DiagnosticCode.InvalidForLoop, "An explicit loop step requires a numeric range source", b.part(id, 2).span);
         else if (source.array()) element = source.element();
-        else if (b.table.member(source.symbol, "foreach", SymbolKind.Operator) != 0) {
-            usize op := b.table.member(source.symbol, "foreach", SymbolKind.Operator);
+        else if (b.table.member(source.symbol, Operator.OForeach.spelling, SymbolKind.Operator) != 0) {
+            usize op := b.table.member(source.symbol, Operator.OForeach.spelling, SymbolKind.Operator);
             usize body := b.program.specialize(b.body, id, op, source, []);
             // Resolve the declared element in the operator's scope, then
             // substitute the receiver's arguments in their application scope.
             // A private caller type may be invisible from the library.
             if (b.program.signature(op).results::size > 0) {
                 string result := b.program.signature(op).results[0].name;
-                if (result.startsWith("Snapshot<") && result.endsWith(">")) {
-                    ResolvedType item := typeNamed(b.table, op, result.substring(9, result::size - 1));
+                if (result.startsWith(SNAPSHOT_PREFIX) && result.endsWith(Operator.OGreater.spelling)) {
+                    string name := result.removePrefix(SNAPSHOT_PREFIX).removeSuffix(Operator.OGreater.spelling);
+                    ResolvedType item := typeNamed(b.table, op, name);
                     element = memberType(b, item, source, source.symbol);
                     b.program.recordCall(b.body, id, op, [], body, 2);
                 }

@@ -4,13 +4,13 @@ using ast.source_unit: NodeKind, SourceUnit;
 using parser.cursor: Mark, Parser;
 using parser.subs.declaration_parser: parseItems;
 using parser.subs.import_parser: parseImport;
-using token.token: TokenType;
+using token.token: Keyword, TokenType;
 
 pub fn<bool> parse(SourceUnit unit) {
     def p = Parser::new(unit);
     Mark start := p.mark();
-    while (p.at("using") || (p.at("pub") && p.at("using", 1))) parseImport(p);
-    if (p.at("interop")) {
+    while (p.at(Keyword.KUsing) || (p.at(Keyword.KPublic) && p.at(Keyword.KUsing, 1))) parseImport(p);
+    if (p.at(Keyword.KInterop)) {
         Mark preamble := p.mark();
         p.interopTag();
         p.require(TokenType.CBlock, "a braced C preamble");

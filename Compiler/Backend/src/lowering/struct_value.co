@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, NodeKind, SymbolKind;
+using Frontend: Keyword, NodeId, NodeKind, SymbolKind;
 using lowering.aggregate_storage: fieldData, readSlot;
 using lowering.array_access: readIndex;
 using lowering.array_shape: SlotAddress, growableWitness, tracksShape;
@@ -97,7 +97,7 @@ pub fn<ValueRef> readField(FunctionLowering f, NodeId id) {
     ValueRef? slot := f.localSlot(root);
     if (!f.active()) return {0, 0};
     if (slot == null) return project(f, root, id, expression(f, root), false);
-    if (f.receiverRoot(root) && f.unit.node(root).value != "self") f.checkReceiverAccess(root);
+    if (f.receiverRoot(root) && f.unit.node(root).value != Keyword.KSelf) f.checkReceiverAccess(root);
     f.checkCell(root);
     def field := project(f, root, id, slot, true);
     if (!f.active()) return {0, 0};

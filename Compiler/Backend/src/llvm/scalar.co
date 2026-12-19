@@ -306,20 +306,20 @@ interop<C> {
             y = convertHalf(b, y);
         }
         LLVMValueRef result;
-        if (!strcmp(op, "+")) result = basicFloat(b, LLVMFAdd, "fadd", x, y);
-        else if (!strcmp(op, "-")) result = basicFloat(b, LLVMFSub, "fsub", x, y);
-        else if (!strcmp(op, "*")) result = basicFloat(b, LLVMFMul, "fmul", x, y);
-        else if (!strcmp(op, "/")) result = basicFloat(b, LLVMFDiv, "fdiv", x, y);
-        else if (!strcmp(op, "%")) result = LLVMBuildFRem(b, x, y, "");
-        else if (!strcmp(op, "**")) result = intrinsic2(b, "llvm.pow", x, y);
+        if (!strcmp(op, "PLUS")) result = basicFloat(b, LLVMFAdd, "fadd", x, y);
+        else if (!strcmp(op, "MINUS")) result = basicFloat(b, LLVMFSub, "fsub", x, y);
+        else if (!strcmp(op, "MULTIPLY")) result = basicFloat(b, LLVMFMul, "fmul", x, y);
+        else if (!strcmp(op, "DIVIDE")) result = basicFloat(b, LLVMFDiv, "fdiv", x, y);
+        else if (!strcmp(op, "MODULO")) result = LLVMBuildFRem(b, x, y, "");
+        else if (!strcmp(op, "MUL_MUL")) result = intrinsic2(b, "llvm.pow", x, y);
         else {
             LLVMRealPredicate cmp;
-            if (!strcmp(op, "==")) cmp = LLVMRealOEQ;
-            else if (!strcmp(op, "!=")) cmp = LLVMRealUNE;
-            else if (!strcmp(op, "<")) cmp = LLVMRealOLT;
-            else if (!strcmp(op, ">")) cmp = LLVMRealOGT;
-            else if (!strcmp(op, "<=")) cmp = LLVMRealOLE;
-            else if (!strcmp(op, ">=")) cmp = LLVMRealOGE;
+            if (!strcmp(op, "EQUAL")) cmp = LLVMRealOEQ;
+            else if (!strcmp(op, "NOT_EQUAL")) cmp = LLVMRealUNE;
+            else if (!strcmp(op, "LESS")) cmp = LLVMRealOLT;
+            else if (!strcmp(op, "GREATER")) cmp = LLVMRealOGT;
+            else if (!strcmp(op, "LESS_EQUAL")) cmp = LLVMRealOLE;
+            else if (!strcmp(op, "GREATER_EQUAL")) cmp = LLVMRealOGE;
             else return NULL;
             LLVMValueRef test = LLVMBuildFCmp(b, cmp, x, y, "");
             return predicate ? test : boolean(b, test);
@@ -415,29 +415,29 @@ pub fn<usize> scalarBinary(usize builder, final unsigned int<8>[] name, usize le
     if (!ownerModule(b) || type != LLVMTypeOf(y) || !name.size || name.data[name.size - 1]) return 0;
     const char *op = (const char *)name.data;
     if (floating(type)) return (uintptr_t)floatOp(b, op, x, y, predicate);
-    if (LLVMGetTypeKind(type) == LLVMPointerTypeKind && (!strcmp(op, "==") || !strcmp(op, "!="))) {
-        LLVMValueRef same = LLVMBuildICmp(b, op[0] == '=' ? LLVMIntEQ : LLVMIntNE, x, y, "");
+    if (LLVMGetTypeKind(type) == LLVMPointerTypeKind && (!strcmp(op, "EQUAL") || !strcmp(op, "NOT_EQUAL"))) {
+        LLVMValueRef same = LLVMBuildICmp(b, !strcmp(op, "EQUAL") ? LLVMIntEQ : LLVMIntNE, x, y, "");
         return (uintptr_t)(predicate ? same : boolean(b, same));
     }
     if (LLVMGetTypeKind(type) != LLVMIntegerTypeKind) return 0;
-    if (!strcmp(op, "+")) return (uintptr_t)LLVMBuildAdd(b, x, y, "");
-    if (!strcmp(op, "-")) return (uintptr_t)LLVMBuildSub(b, x, y, "");
-    if (!strcmp(op, "*")) return (uintptr_t)LLVMBuildMul(b, x, y, "");
-    if (!strcmp(op, "/") || !strcmp(op, "%")) {
+    if (!strcmp(op, "PLUS")) return (uintptr_t)LLVMBuildAdd(b, x, y, "");
+    if (!strcmp(op, "MINUS")) return (uintptr_t)LLVMBuildSub(b, x, y, "");
+    if (!strcmp(op, "MULTIPLY")) return (uintptr_t)LLVMBuildMul(b, x, y, "");
+    if (!strcmp(op, "DIVIDE") || !strcmp(op, "MODULO")) {
         guardDivisor(b, x, y, sign);
-        if (*op == '/') return (uintptr_t)(sign ? LLVMBuildSDiv(b, x, y, "") : LLVMBuildUDiv(b, x, y, ""));
+        if (!strcmp(op, "DIVIDE")) return (uintptr_t)(sign ? LLVMBuildSDiv(b, x, y, "") : LLVMBuildUDiv(b, x, y, ""));
         return (uintptr_t)(sign ? LLVMBuildSRem(b, x, y, "") : LLVMBuildURem(b, x, y, ""));
     }
-    if (!strcmp(op, "&")) return (uintptr_t)LLVMBuildAnd(b, x, y, "");
-    if (!strcmp(op, "|")) return (uintptr_t)LLVMBuildOr(b, x, y, "");
-    if (!strcmp(op, "^")) return (uintptr_t)LLVMBuildXor(b, x, y, "");
+    if (!strcmp(op, "AMPERSAND")) return (uintptr_t)LLVMBuildAnd(b, x, y, "");
+    if (!strcmp(op, "PIPE")) return (uintptr_t)LLVMBuildOr(b, x, y, "");
+    if (!strcmp(op, "CARET")) return (uintptr_t)LLVMBuildXor(b, x, y, "");
     LLVMIntPredicate cmp;
-    if (!strcmp(op, "==")) cmp = LLVMIntEQ;
-    else if (!strcmp(op, "!=")) cmp = LLVMIntNE;
-    else if (!strcmp(op, "<")) cmp = sign ? LLVMIntSLT : LLVMIntULT;
-    else if (!strcmp(op, ">")) cmp = sign ? LLVMIntSGT : LLVMIntUGT;
-    else if (!strcmp(op, "<=")) cmp = sign ? LLVMIntSLE : LLVMIntULE;
-    else if (!strcmp(op, ">=")) cmp = sign ? LLVMIntSGE : LLVMIntUGE;
+    if (!strcmp(op, "EQUAL")) cmp = LLVMIntEQ;
+    else if (!strcmp(op, "NOT_EQUAL")) cmp = LLVMIntNE;
+    else if (!strcmp(op, "LESS")) cmp = sign ? LLVMIntSLT : LLVMIntULT;
+    else if (!strcmp(op, "GREATER")) cmp = sign ? LLVMIntSGT : LLVMIntUGT;
+    else if (!strcmp(op, "LESS_EQUAL")) cmp = sign ? LLVMIntSLE : LLVMIntULE;
+    else if (!strcmp(op, "GREATER_EQUAL")) cmp = sign ? LLVMIntSGE : LLVMIntUGE;
     else return 0;
     LLVMValueRef test = LLVMBuildICmp(b, cmp, x, y, "");
     return (uintptr_t)(predicate ? test : boolean(b, test));
@@ -488,15 +488,14 @@ pub fn<usize> unary(usize builder, final unsigned int<8>[] op, usize value) = in
         LLVMValueRef poison = LLVMConstNull(LLVMInt1TypeInContext(LLVMGetTypeContext(t)));
         return (uintptr_t)intrinsic2(b, op.data[2] == 'l' ? "llvm.ctlz" : "llvm.cttz", x, poison);
     }
-    if (op.size != 1) return 0;
-    if (op.data[0] == '-' && floating(t)) return (uintptr_t)LLVMBuildFNeg(b, x, "");
+    bool negate = op.size == 5 && !memcmp(op.data, "MINUS", 5);
+    if (negate && floating(t)) return (uintptr_t)LLVMBuildFNeg(b, x, "");
     if (LLVMGetTypeKind(t) != LLVMIntegerTypeKind) return 0;
-    switch (op.data[0]) {
-        case '-': return (uintptr_t)LLVMBuildNeg(b, x, "");
-        case '~': return (uintptr_t)LLVMBuildNot(b, x, "");
-        case '!': return (uintptr_t)boolean(b, LLVMBuildNot(b, LLVMBuildIsNotNull(b, x, ""), ""));
-        default: return 0;
-    }
+    if (negate) return (uintptr_t)LLVMBuildNeg(b, x, "");
+    if (op.size == 5 && !memcmp(op.data, "TILDE", 5)) return (uintptr_t)LLVMBuildNot(b, x, "");
+    if (op.size == 3 && !memcmp(op.data, "NOT", 3))
+        return (uintptr_t)boolean(b, LLVMBuildNot(b, LLVMBuildIsNotNull(b, x, ""), ""));
+    return 0;
 };
 
 pub fn<bool> guard(usize builder, usize test, final unsigned int<8>[] name) = interop<C> {

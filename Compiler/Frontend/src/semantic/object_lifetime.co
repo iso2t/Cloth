@@ -9,7 +9,7 @@ using semantic.collection_ownership: ListFacts, ListOperation, Ownership, listOp
 using semantic.reference_equality: classEqualityMayCall;
 using semantic.symbol_table: SymbolKind;
 using std::strings;
-using token.token: TokenSpan;
+using token.token: Keyword, Operator, TokenSpan, isEquality;
 
 // Copying a handle preserves its identity, even after deletion. Only
 // dereferencing the object or deleting it again requires a live instance.
@@ -62,7 +62,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         NodeId? key := receiverKey;
         if (key == null) return handles;
         def n := unit.node(id);
-        if (n.value == "self") return read(handles, id, key);
+        if (n.value == Keyword.KSelf) return read(handles, id, key);
         def target := program.expression(body, id).target;
         if (target == 0) return handles;
         def kind := program.table.get(target).kind;
@@ -139,7 +139,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
 
     mt<bool> reference(NodeId declaration) {
         NodeId? annotation := unit.first(declaration, NodeKind.TypeReference);
-        return annotation != null && unit.node(annotation).value.endsWith("&");
+        return annotation != null && unit.node(annotation).value.endsWith(Operator.OAmpersand.spelling);
     }
 
     // A borrow of stored data carries the owner's identity through
@@ -147,8 +147,9 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     mt<Handle?> owner(final Handle[] handles, NodeId source) {
         def place := unit.ungroup(source);
         def n := unit.node(place);
-        if (n.kind == NodeKind.UnaryExpression && n.value == "&") return owner(handles, unit.child(place, 0));
-        if (n.kind == NodeKind.UnaryExpression && n.value == "*") return owner(handles, unit.child(place, 0));
+        if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OAmpersand)
+            return owner(handles, unit.child(place, 0));
+        if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul) return owner(handles, unit.child(place, 0));
         if (n.kind == NodeKind.MemberExpression || n.kind == NodeKind.IndexExpression) {
             def base := unit.child(place, 0);
             if (program.isObject(program.expression(body, base).first())) return handle(handles, base);
@@ -238,7 +239,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     mt access(final Handle[] handles, NodeId operand) {
         def id := unit.ungroup(operand);
         Handle? h := handle(handles, id);
-        if (h != null) check(h, unit.node(id).span, unit.node(id).value == "self");
+        if (h != null) check(h, unit.node(id).span, unit.node(id).value == Keyword.KSelf);
     }
 
     mt checkArguments(final Handle[] handles, NodeId id, CallTarget call) {
@@ -277,8 +278,8 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         if (k == NodeKind.Assignment || k == NodeKind.Update) {
             // A later operand can delete the object that owns a place.
             usize count := if (k == NodeKind.Update) 1 else n.childCount - 1;
-            for (def i <- 0..count) checkWrite(handles, unit.child(id, i), n.value != "=");
-            if (n.value == "=") return assign(handles, id);
+            for (def i <- 0..count) checkWrite(handles, unit.child(id, i), n.value != Operator.OAssign);
+            if (n.value == Operator.OAssign) return assign(handles, id);
             return handles;
         }
         if (handles::size == 0) return handles;
@@ -289,7 +290,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
             TokenSpan where = unit.node(receiver).span;
             where.end = n.span.end;
             bool deleting := k == NodeKind.DeleteExpression;
-            check(h, where, !deleting && unit.node(receiver).value == "self");
+            check(h, where, !deleting && unit.node(receiver).value == Keyword.KSelf);
             if (deleting && presence(handles, receiver) == true) {
                 for (def i <- 0..handles::size)
                     if (handles[i].identity == h.identity) handles[i].deletions.append(n.pastToken - 1);
@@ -303,7 +304,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
                 if (k == NodeKind.MemberCallExpression || k == NodeKind.SafeMemberCallExpression || program.stateMethod(call.target))
                     access(handles, receiver);
             }
-        } else if (k == NodeKind.BinaryExpression && (n.value == "==" || n.value == "!=")) {
+        } else if (k == NodeKind.BinaryExpression && isEquality(n.value)) {
             def right := unit.ungroup(unit.child(id, 1));
             def a := program.expression(body, receiver).first();
             def b := program.expression(body, right).first();
@@ -316,8 +317,8 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
             def target := program.expression(body, id).target;
             if (target != 0) access(handles, if (program.table.rightReceiver(target)) unit.child(id, 1) else receiver);
         } else if (k == NodeKind.UnaryExpression) {
-            if (n.value == "*" || program.expression(body, id).target != 0) {
-                Handle? h := if (n.value == "*") owner(handles, receiver) else handle(handles, receiver);
+            if (n.value == Operator.OMul || program.expression(body, id).target != 0) {
+                Handle? h := if (n.value == Operator.OMul) owner(handles, receiver) else handle(handles, receiver);
                 if (h != null) check(h, n.span);
             }
         } else if (k == NodeKind.TypeCheck || k == NodeKind.StateTransition || k == NodeKind.Interpolation
@@ -490,7 +491,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
             }
         } else if (k == NodeKind.BinaryExpression || k == NodeKind.UnaryExpression || k == NodeKind.CastExpression) {
             if (program.expression(body, id).target != 0) path.lists = {[], []};
-            else if (n.value == "==" || n.value == "!=") {
+            else if (isEquality(n.value)) {
                 def type := program.expression(body, unit.child(id, 0)).first().payload();
                 def element := if (type.array()) type.element() else type;
                 bool? effects := program.equalityEffects(element);

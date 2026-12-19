@@ -4,6 +4,7 @@ using ast.source_unit: NodeId, NodeKind;
 using semantic.body_checker: Body, DeferredWrite;
 using semantic.symbol_table: callable;
 using semantic.types: lookup;
+using token.token: Operator;
 using util.unicode_identifier: sameName;
 
 typedef<struct> LoopLocal { pub string name, pub string storage, pub bool pointer; }
@@ -28,9 +29,10 @@ fn<LoopLocal> loopBinding(Body b, NodeId id, NodeId target, final LoopLocal[] hi
     if (b.node(id).childCount == 2) {
         def source := b.unit.ungroup(b.child(id, 1));
         NodeId? annotation := b.unit.first(target, NodeKind.TypeReference);
-        if (annotation != null && b.node(annotation).value.endsWith("&") && outerLocal(b, source, hidden) != 0)
+        if (annotation != null && b.node(annotation).value.endsWith(Operator.OAmpersand.spelling)
+            && outerLocal(b, source, hidden) != 0)
             return {name, b.path(source), false};
-        if (b.node(source).kind == NodeKind.UnaryExpression && b.node(source).value == "&") {
+        if (b.node(source).kind == NodeKind.UnaryExpression && b.node(source).value == Operator.OAmpersand) {
             if (outerLocal(b, b.child(source, 0), hidden) != 0) return {name, b.pointerValue(source), true};
         } else if (outerLocal(b, source, hidden) != 0) return {name, b.pointerValue(source), true};
     }
@@ -87,7 +89,7 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
             // Only a fixed pointer can limit the write to one known slot.
             NodeId root = b.unit.ungroup(target);
             usize depth = 0;
-            while (b.node(root).kind == NodeKind.UnaryExpression && b.node(root).value == "*") {
+            while (b.node(root).kind == NodeKind.UnaryExpression && b.node(root).value == Operator.OMul) {
                 root = b.unit.ungroup(b.child(root, 0));
                 depth++;
             }

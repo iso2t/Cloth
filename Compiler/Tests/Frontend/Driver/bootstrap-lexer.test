@@ -10,6 +10,9 @@
 # RUN:   --c-include "%{root}/Diagnostics/include" --c-include "%{root}/ThirdParty/musubi" --emit-object "%t.diag.o"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Frontend --src "%{front}" \
 # RUN:   --extern "Diagnostics=%{api}" --c-include "%{root}/ThirdParty" --c-include "%{root}/Runtime/include" --emit-object "%t.front.o"
+# RUN: %cloth --stdlib %stdlib --kind executable --src "%S/Inputs/token-comparisons.co" %{deps} --emit-object "%t.tokens.o"
+# RUN: %cc "%t.tokens.o" "%t.front.o" "%t.diag.o" %runtime -lm -o "%t.tokens.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.tokens.exe"
 # RUN: %cloth --stdlib %stdlib --kind library --module-name Backend --src "%{back}" \
 # RUN:   %{deps} %llvm_includes --emit-object "%t.backend.o"
 # RUN: %cloth --stdlib %stdlib --kind executable --src "%{root}/Frontend/src/main.co" \

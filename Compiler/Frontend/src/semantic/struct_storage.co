@@ -7,6 +7,7 @@ using semantic.checked_program: CheckedProgram;
 using semantic.instances: checkGenericLimit;
 using semantic.symbol_table: SymbolKind, SymbolTable;
 using semantic.types: baseName, typeSymbol;
+using token.token: Keyword, Operator;
 using util.unicode_identifier: nameBefore, sameName;
 
 // An argument keeps its declaring symbol through substitution. Two modules
@@ -108,18 +109,19 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table) {
         def node := unit.node(id);
         string base := baseName(node.value);
         if (primitive(base)) return {0, node.value};
-        usize? end := node.value.lastIndexOf(">");
+        usize? end := node.value.lastIndexOf(Operator.OGreater.spelling);
         string suffix = if (end == null) node.value.removePrefix(base) else node.value.substring(end + 1, node.value::size);
         def names := program.signature(scope).generics;
         for (def i <- 0..bindings::size) {
             if (!sameName(names[i], base)) continue;
             def bound := bindings[i];
-            if (bound.suffix.endsWith("?")) suffix = suffix.removePrefix("?");
+            if (bound.suffix.endsWith(Operator.OQuestion.spelling))
+                suffix = suffix.removePrefix(Operator.OQuestion.spelling);
             return {bound.type, bound.suffix + suffix};
         }
         usize symbol := typeSymbol(table, scope, base);
         if (symbol == 0) return {0, node.value};
-        if (base == "self") return {intern(symbol, 0, bindings, field), suffix};
+        if (base == Keyword.KSelf) return {intern(symbol, 0, bindings, field), suffix};
         Argument[] args = [];
         for (def i <- 0..node.childCount) {
             if (unit.childNode(id, i).kind == NodeKind.TypeArgument)

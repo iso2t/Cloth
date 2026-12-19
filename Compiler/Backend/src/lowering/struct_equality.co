@@ -2,7 +2,7 @@
 
 // See Documentation/language/expressions/Operators.rst
 
-using Frontend: NodeId, ResolvedType;
+using Frontend: Keyword, NodeId, Operator, ResolvedType;
 using lowering.aggregate_storage: allocateLocal, fieldData, readSlot;
 using lowering.array_access: Buffer, elements, valueBuffer;
 using lowering.array_shape: tracksShape;
@@ -32,7 +32,7 @@ pub fn<ValueRef> compareStruct(FunctionLowering f, NodeId site, ResolvedType typ
     def fnRef := if (custom == 0) f.owner.equality(f.context, site, type) else f.owner.declare(custom);
     if (!f.active()) return {0, 0};
     def result := m.invoke(fnRef, [receiver, argument]);
-    return m.compare(if (negate) "==" else "!=", result, m.constant(m.integer(8), 0), false);
+    return m.compare(if (negate) Operator.OEqual else Operator.ONotEqual, result, m.constant(m.integer(8), 0), false);
 }
 
 fn<ValueRef> compareField(FunctionLowering f, NodeId site, ResolvedType type, TypeRef owner, ValueRef peer, usize index, usize witness) {
@@ -108,8 +108,8 @@ fn<ValueRef> compareField(FunctionLowering f, NodeId site, ResolvedType type, Ty
         return m.integerCast(equalObjects(f, left, right, type.nullable(), type.nullable(), true), byte, false);
     if (type.nullable()) return m.integerCast(compareNullable(f, site, type, left, right), byte, false);
     if (f.owner.program.isStruct(type)) return m.integerCast(compareStruct(f, site, type, left, right, false), byte, false);
-    if (type.name == "string") return m.integerCast(equalText(f, left, right), byte, false);
-    return operation(f, site, "==", type, left, right, type);
+    if (type.name == Keyword.KString) return m.integerCast(equalText(f, left, right), byte, false);
+    return operation(f, site, Operator.OEqual.spelling, type, left, right, type);
 }
 
 // The native default operator tests fields in declaration order. Later
@@ -126,7 +126,7 @@ pub fn equalityBody(FunctionLowering f, ResolvedType type) {
         usize mark := f.mark();
         def same := compareField(f, site, fields[i], storage, peer, i, f.owner.witness(type, i));
         if (!f.active()) return;
-        def different := m.unary("!", same);
+        def different := m.unary(Operator.ONot, same);
         f.cleanup(mark);
         def yes := m.block("if.then");
         def no := m.block("if.else");

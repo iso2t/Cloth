@@ -18,7 +18,9 @@ using semantic.states: checkStateAccess, missingState, qualifiedState, stateFor,
 using semantic.storage_borrows: addressType;
 using semantic.types: ResolvedType, baseName, checkTypeArguments, genericBound, genericName, lookupScope, numericWidthBound, plain, sameType, namedSymbol, typeNamed;
 using std::strings;
-using token.token: TokenSpan;
+using token.token: Keyword, Operator, TokenSpan, isBitwise, isComparison, isEquality, isLogical, isRangeOperator,
+                   isShift, updateOperation;
+using token.type_spellings: AUTO_WIDTH, INT_BOUND, UNSIGNED_INT_BOUND;
 
 fn<bool> tooLarge(string digits, string limit, bool inclusive) {
     if (digits::size != limit::size) return digits::size > limit::size;
@@ -31,10 +33,10 @@ fn<bool> tooLarge(string digits, string limit, bool inclusive) {
 }
 
 fn<bool> fits(string digits, string type, bool negative, usize sizeBits) {
-    bool natural := type.startsWith("unsigned") || type == "usize";
+    bool natural := type.startsWith(Keyword.KUnsigned.spelling) || type == Keyword.KUsize;
     if (natural && negative && digits != "0") return false;
-    int bits = if (type == "isize" || type == "usize") sizeBits -> int else 32;
-    usize? open := type.indexOf("<");
+    int bits = if (type == Keyword.KIsize || type == Keyword.KUsize) sizeBits -> int else 32;
+    usize? open := type.indexOf(Operator.OLess.spelling);
     if (open != null) bits = std::parse<int>(type.substring(open + 1, type::size - 1)) ?: 32;
     if (!natural) bits--;
     if (bits >= 64) {
@@ -55,9 +57,9 @@ fn<string> signedLiteral(Body b, NodeId id) {
     Node n := b.node(id);
     if (n.kind == NodeKind.IntegerLiteral) return n.value;
     if (n.kind == NodeKind.GroupExpression) return signedLiteral(b, b.child(id, 0));
-    if (n.kind == NodeKind.UnaryExpression && (n.value == "+" || n.value == "-")) {
+    if (n.kind == NodeKind.UnaryExpression && (n.value == Operator.OPlus || n.value == Operator.OMinus)) {
         string digits := signedLiteral(b, b.child(id, 0));
-        if (digits == "" || digits == "0" || n.value == "+") return digits;
+        if (digits == "" || digits == "0" || n.value == Operator.OPlus) return digits;
         return if (digits.startsWith("-")) digits.removePrefix("-") else "-" + digits;
     }
     return "";
@@ -67,34 +69,34 @@ pub fn<bool> integerOperand(Body b, ResolvedType t) {
     if (t.integer()) return true;
     if (t.symbol != 0 || t.numeric() || t.array() || t.nullable()) return false;
     def bound := b.program.parameterBound(b.context, t.name);
-    return bound == "int<_>" || bound == "unsigned int<_>";
+    return bound == INT_BOUND || bound == UNSIGNED_INT_BOUND;
 }
 
 pub fn checkIntegerOperation(Body b, string op, ResolvedType left, ResolvedType right, NodeId lhs, NodeId rhs, TokenSpan where) {
     if (!integerOperand(b, left) || !integerOperand(b, right)) {
-        if (op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>")
+        if (isBitwise(op))
             b.table.fail(DiagnosticCode.BinaryOperands, #"Operator '{op}' requires integer operands", where);
         return;
     }
     if (!left.integer()) return;
-    if (op != "/" && op != "%" && op != "**" && op != "<<" && op != ">>") return;
+    if (op != Operator.ODiv && op != Operator.OMod && op != Operator.OMulMul && !isShift(op)) return;
     // Initializers are type checked in full. Invalid arithmetic is
     // diagnosed by the evaluator only along the selected path.
     if (b.declaration().kind == SymbolKind.Constant) return;
     string count = signedLiteral(b, rhs);
-    if (count == "" && (op == "<<" || op == ">>")) {
+    if (count == "" && isShift(op)) {
         ConstantValue? amount := evaluateConstant(b.program, b.body, rhs, false);
         if (amount != null) count = amount.lower.text;
     }
     if (count == "") return;
-    if (op == "<<" || op == ">>") {
+    if (isShift(op)) {
         usize width := left.width(b.program.sizeBits);
         if (width != 0 && (count.startsWith("-") || tooLarge(count, width::str, false))) {
             if (b.numericArgument != null) b.rejectNumericArgument(true);
             else b.table.fail(DiagnosticCode.ShiftCountOutOfRange,
                               #"Shift count must be between 0 and {width - 1} for {left.name}", operandSpan(b.unit, rhs));
         }
-    } else if (op == "**") {
+    } else if (op == Operator.OMulMul) {
         if (count.startsWith("-")) {
             if (b.numericArgument != null) b.rejectNumericArgument(true);
             else b.table.fail(DiagnosticCode.NegativeExponent, "An integer exponent must be nonnegative", b.node(rhs).span);
@@ -115,11 +117,11 @@ pub fn checkIntegerOperation(Body b, string op, ResolvedType left, ResolvedType 
 
 pub fn<ExpressionInfo> integer(Body b, NodeId id, ResolvedType? hint, bool negative) {
     Node n := b.node(id);
-    ResolvedType t = plain("int");
+    ResolvedType t = plain(Keyword.KInteger);
     if (hint != null && hint.payload().integer()) t = hint.payload();
     if (hint != null && hint.symbol == 0 && !hint.payload().integer()) {
         string bound := b.program.parameterBound(b.context, hint.payload().name);
-        if (bound == "int<_>" || bound == "unsigned int<_>") return value(hint.payload());
+        if (bound == INT_BOUND || bound == UNSIGNED_INT_BOUND) return value(hint.payload());
     }
     if (!fits(n.value, t.name, negative, b.program.sizeBits)) {
         if (b.numericArgument != null) b.rejectNumericArgument();
@@ -135,7 +137,7 @@ pub fn<bool> numeric(Body b, ResolvedType t) {
         return (family == "Integer" || family == "Float") && t.name == b.table.get(t.symbol).name;
     }
     if (t.symbol != 0 || t.array()) return false;
-    string bound := b.program.parameterBound(b.context, t.name).removeSuffix("?");
+    string bound := b.program.parameterBound(b.context, t.name).removeSuffix(Operator.OQuestion.spelling);
     return numericWidthBound(bound) || (bound != "" && b.program.isNumber(typeNamed(b.table, b.context, bound)));
 }
 
@@ -147,7 +149,8 @@ fn missingPayload(Body b, NodeId id, ResolvedType type) {
 pub fn<ExpressionInfo> unary(Body b, NodeId id, ResolvedType? hint) {
     Node n := b.node(id);
     NodeId child := b.child(id, 0);
-    if (n.value == "-" && b.node(child).kind == NodeKind.IntegerLiteral) return integer(b, child, hint, true);
+    if (n.value == Operator.OMinus && b.node(child).kind == NodeKind.IntegerLiteral)
+        return integer(b, child, hint, true);
     ResolvedType t := scalar(b, child, hint);
     if (t.name == "never" || b.stopped) return empty(false);
     if (t.symbol != 0 && !t.array() && !t.nullable()) {
@@ -157,8 +160,8 @@ pub fn<ExpressionInfo> unary(Body b, NodeId id, ResolvedType? hint) {
                 return call(b, id, [op], 1, t);
         }
     }
-    if (n.value == "&") return value(addressType(b, child, t));
-    if (n.value == "*") {
+    if (n.value == Operator.OAmpersand) return value(addressType(b, child, t));
+    if (n.value == Operator.OMul) {
         if (t.pointer()) return value(t.pointed());
         if (t.nullable() && t.payload().pointer()) missingPayload(b, child, t);
         else b.table.fail(DiagnosticCode.InvalidStorageReference, "Dereference requires a pointer operand", n.span);
@@ -168,12 +171,13 @@ pub fn<ExpressionInfo> unary(Body b, NodeId id, ResolvedType? hint) {
         missingPayload(b, child, t);
         return empty();
     }
-    if (n.value == "!" && t.name == "bool") return value(t);
-    if (n.value == "~" && !integerOperand(b, t)) {
+    if (n.value == Operator.ONot && t.name == Keyword.KBoolean) return value(t);
+    if (n.value == Operator.OTilde && !integerOperand(b, t)) {
         b.table.fail(DiagnosticCode.UnaryOperand, "Operator '~' requires an integer operand", n.span);
         return empty();
     }
-    if ((n.value == "+" || n.value == "-" || n.value == "~") && numeric(b, t)) return value(t);
+    if ((n.value == Operator.OPlus || n.value == Operator.OMinus || n.value == Operator.OTilde) && numeric(b, t))
+        return value(t);
     b.table.fail(DiagnosticCode.UnaryOperand, "Invalid unary operand", n.span);
     return empty();
 }
@@ -182,13 +186,13 @@ pub fn<ExpressionInfo> unary(Body b, NodeId id, ResolvedType? hint) {
 // selected width here too, so the literal never reaches lowering as <auto>.
 fn<ResolvedType> castHint(Body b, NodeId id) {
     def type := plain(b.part(id, 1).value);
-    if (type.name.contains("<auto>")) return b.program.specializeType(b.body, type);
+    if (type.name.contains(AUTO_WIDTH)) return b.program.specializeType(b.body, type);
     return type;
 }
 
 pub fn<ExpressionInfo> cast(Body b, NodeId id) {
     ResolvedType destination := castHint(b, id);
-    if (destination.name == "void") return empty(expression(b, b.child(id, 0)).fallsThrough);
+    if (destination.name == Keyword.KVoid) return empty(expression(b, b.child(id, 0)).fallsThrough);
     ResolvedType? hint = null;
     // Only a literal takes its precision from the cast. Computed values
     // have already rounded at their own width.
@@ -204,21 +208,21 @@ pub fn<ExpressionInfo> cast(Body b, NodeId id) {
     }
     ResolvedType target := b.resolve(b.child(id, 1));
     if (source.name == "never" || b.stopped) return empty(false);
-    usize conversion := contextBody(b, id, "->", source, target, true);
+    usize conversion := contextBody(b, id, Operator.OPointerRight.spelling, source, target, true);
     if (conversion != 0) {
         usize method := b.program.symbolFor(conversion);
         b.program.recordCall(b.body, id, method, [], conversion, 2);
         b.unknownEffect();
         return value(b.program.signature(conversion).results[0], method);
     }
-    if ((source.nullable() || source.name == "null") && !target.nullable()) {
+    if ((source.nullable() || source.name == Keyword.KNull) && !target.nullable()) {
         b.table.fail(DiagnosticCode.NullablePayloadAccess, "A nullable value needs a null check before casting", b.node(id).span);
         return empty();
     }
     def from := source.payload();
     def to := target.payload();
     bool tag := from.symbol != 0 && !from.array() && b.table.syntax(from.symbol).kind == NodeKind.EnumDeclaration
-        && (sameType(from, to) || to.name == "int");
+        && (sameType(from, to) || to.name == Keyword.KInteger);
     if (tag || b.accepts(target, source) || (numeric(b, from) && numeric(b, to))) return value(target);
     b.table.fail(DiagnosticCode.InvalidCast, #"Cannot cast {source.name} to {target.name}", b.node(id).span);
     return empty();
@@ -227,7 +231,8 @@ pub fn<ExpressionInfo> cast(Body b, NodeId id) {
 fn<TokenSpan> operation(Body b, NodeId id) {
     Node left := b.part(id, 0);
     TokenSpan span = b.unit.token(left.pastToken).span;
-    if (b.node(id).value == ">>" || b.node(id).value == ">>=") span.end = b.unit.token(left.pastToken + 1).span.end;
+    if (b.node(id).value == Operator.OShiftRight || b.node(id).value == Operator.OShiftRightEqual)
+        span.end = b.unit.token(left.pastToken + 1).span.end;
     return span;
 }
 
@@ -246,15 +251,15 @@ fn<ResolvedType> comparisonRows(Body b, ResolvedType type, final NodeId[] rows) 
         for (def i <- 0..b.node(row).childCount) items.append(b.child(row, i));
     }
     if (!present) return type;
-    ResolvedType result = comparisonRows(b, type.payload().element(), items).withOuterArray("[]");
-    if (type.nullable()) result.name += "?";
+    ResolvedType result = comparisonRows(b, type.payload().element(), items).withOuterArray();
+    if (type.nullable()) result.name += Operator.OQuestion.spelling;
     return result;
 }
 
 fn<ResolvedType> comparisonHint(Body b, NodeId id, ResolvedType peer) =
     comparisonRows(b, peer.payload(), [id]);
 
-fn<bool> bounds(Node n) = n.kind == NodeKind.BinaryExpression && (n.value == ".." || n.value == "..=");
+fn<bool> bounds(Node n) = n.kind == NodeKind.BinaryExpression && isRangeOperator(n.value);
 
 // Inspect only declarations when looking ahead. Checking the peer early
 // would apply its side effects before the left operand.
@@ -274,9 +279,10 @@ fn<Node> operand(Body b, NodeId id) {
 
 fn<bool> numericLiteral(Body b, NodeId id) {
     Node n := b.node(id);
-    if (n.kind == NodeKind.GroupExpression || (n.kind == NodeKind.UnaryExpression && (n.value == "+" || n.value == "-")))
+    if (n.kind == NodeKind.GroupExpression || (n.kind == NodeKind.UnaryExpression
+        && (n.value == Operator.OPlus || n.value == Operator.OMinus)))
         return numericLiteral(b, b.child(id, 0));
-    if (n.kind == NodeKind.BinaryExpression && (n.value == "<<" || n.value == ">>"))
+    if (n.kind == NodeKind.BinaryExpression && isShift(n.value))
         return numericLiteral(b, b.child(id, 0)) && numericLiteral(b, b.child(id, 1));
     return n.kind == NodeKind.IntegerLiteral || n.kind == NodeKind.FloatLiteral;
 }
@@ -287,7 +293,8 @@ fn<bool> numericLiteral(Body b, NodeId id) {
 // to float in a mixed expression.
 pub fn<ResolvedType?> numericPeer(Body b, NodeId id, bool integerOnly) {
     def n := b.node(id);
-    if (n.kind == NodeKind.GroupExpression || (n.kind == NodeKind.UnaryExpression && (n.value == "+" || n.value == "-")))
+    if (n.kind == NodeKind.GroupExpression || (n.kind == NodeKind.UnaryExpression
+        && (n.value == Operator.OPlus || n.value == Operator.OMinus)))
         return numericPeer(b, b.child(id, 0), integerOnly);
     if (n.kind == NodeKind.BinaryExpression || n.kind == NodeKind.ElvisExpression || n.kind == NodeKind.IfExpression) {
         ResolvedType? result = null;
@@ -296,7 +303,7 @@ pub fn<ResolvedType?> numericPeer(Body b, NodeId id, bool integerOnly) {
             ResolvedType? peer := numericPeer(b, b.child(id, i), integerOnly);
             if (peer == null) continue;
             if (result == null || (peer.floating() && (!result.floating() || peer.width(0) > result.width(0)))) result = peer;
-            if (n.kind == NodeKind.ElvisExpression || n.value == "<<" || n.value == ">>") break;
+            if (n.kind == NodeKind.ElvisExpression || isShift(n.value)) break;
         }
         return result;
     }
@@ -315,7 +322,8 @@ pub fn<ResolvedType?> numericPeer(Body b, NodeId id, bool integerOnly) {
 
 pub fn<bool> takesPrecision(Body b, NodeId id) {
     def n := b.node(id);
-    if (n.kind == NodeKind.GroupExpression || (n.kind == NodeKind.UnaryExpression && (n.value == "+" || n.value == "-")))
+    if (n.kind == NodeKind.GroupExpression || (n.kind == NodeKind.UnaryExpression
+        && (n.value == Operator.OPlus || n.value == Operator.OMinus)))
         return takesPrecision(b, b.child(id, 0));
     if (n.kind == NodeKind.ElvisExpression && b.part(id, 0).kind == NodeKind.NullLiteral)
         return takesPrecision(b, b.child(id, 1));
@@ -325,7 +333,7 @@ pub fn<bool> takesPrecision(Body b, NodeId id) {
 // In inferred arithmetic a floating literal starts at float precision on
 // either side of the operator. Comparisons and typed sums keep the peer width.
 fn<ResolvedType> literalHint(ResolvedType peer, bool inferredArithmetic) {
-    if (inferredArithmetic && peer.floating() && peer.width(0) == 16) return plain("float");
+    if (inferredArithmetic && peer.floating() && peer.width(0) == 16) return plain(Keyword.KFloat);
     return peer;
 }
 
@@ -430,33 +438,33 @@ fn<usize> qualifiedTest(Body b, NodeId use) {
 }
 
 fn<ExpressionInfo> typeTest(Body b, NodeId id, ResolvedType left, ResolvedType target) {
-    if (left.name == "null") {
+    if (left.name == Keyword.KNull) {
         b.table.fail(DiagnosticCode.ExplicitNullableType, "A type test needs a typed operand", b.part(id, 0).span);
         return empty();
     }
-    if (target.name == "void") {
+    if (target.name == Keyword.KVoid) {
         b.table.fail(DiagnosticCode.VoidType, "The target of 'is' must be a value type", b.part(id, 1).span);
         return empty();
     }
     b.program.record(b.body, b.child(id, 1), value(target, 0, true));
     usize test := contextBody(b, id, b.node(id).value, left, target, true);
-    if (test == 0) return value(plain("bool"));
+    if (test == 0) return value(plain(Keyword.KBoolean));
     usize method := b.program.symbolFor(test);
     b.program.recordCall(b.body, id, method, [], test, 2);
     b.unknownEffect();
-    return value(plain("bool"), method);
+    return value(plain(Keyword.KBoolean), method);
 }
 
 pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     Node n := b.node(id);
     // Compound range steps are checked as the binary expression that
     // produces the next counter. Keep the step node as the call site.
-    string op := if (n.kind == NodeKind.Assignment) n.value.removeSuffix("=") else n.value;
+    string op := if (n.kind == NodeKind.Assignment) updateOperation(n.value) else n.value;
     NodeId first := b.child(id, 0);
     NodeId second := b.child(id, 1);
-    bool compare := op == "==" || op == "===" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=";
+    bool compare := isComparison(op);
     ResolvedType? leftHint = hint;
-    bool membership := op == "is" || op == ":";
+    bool membership := op == Keyword.KIs || op == Operator.OColon;
     def rhs := operand(b, second);
     bool indexedType := rhs.kind == NodeKind.IndexExpression && rhs.value != "" && b.local(baseName(rhs.value)) == 0;
     if (compare || membership) leftHint = null;
@@ -472,7 +480,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         qualified = qualifiedTest(b, second);
         if (b.failed()) return empty();
     }
-    if (membership || op == "==" || op == "!=") {
+    if (membership || isEquality(op)) {
         ResolvedType? peer = localHint(b, second);
         if (peer == null && (rhs.kind == NodeKind.TypeReference || rhs.kind == NodeKind.NameExpression)) {
             usize constant := namedSymbol(b.table, b.context, rhs.value, SymbolKind.Constant);
@@ -520,20 +528,21 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         usize slot := b.local(b.node(second).value);
         if (slot != 0) leftHint = comparisonHint(b, first, b.locals[slot - 1].type);
     }
-    if (leftHint == null && !membership && op != "<<" && op != ">>" && operand(b, first).kind == NodeKind.CallExpression) {
+    if (leftHint == null && !membership && !isShift(op) && operand(b, first).kind == NodeKind.CallExpression) {
         ResolvedType? peer := localHint(b, second);
         if (peer != null && peer.numeric()) leftHint = peer;
     }
     if (numericLiteral(b, first)) {
         ResolvedType? peer := localHint(b, second);
-        if (peer != null && op != "<<" && op != ">>" && !peer.numeric()
+        if (peer != null && !isShift(op) && !peer.numeric()
             && numericWidthBound(b.program.parameterBound(b.context, peer.name))) leftHint = peer;
         if (peer != null && peer.symbol != 0) {
             ResolvedType? parameter := peerHint(b, peer, op, true);
             if (parameter != null) leftHint = parameter;
         }
     }
-    bool arithmetic := op == "+" || op == "-" || op == "*" || op == "/" || op == "%" || op == "**";
+    bool arithmetic := op == Operator.OPlus || op == Operator.OMinus || op == Operator.OMul
+        || op == Operator.ODiv || op == Operator.OMod || op == Operator.OMulMul;
     bool inferredArithmetic := arithmetic && (hint == null || !hint.payload().floating());
     if (compare || arithmetic) {
         bool integerOnly := operand(b, first).kind == NodeKind.IntegerLiteral;
@@ -543,16 +552,17 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         }
     }
     bool fieldTest := b.initializing != 0 && b.node(id).kind == NodeKind.TypeCheck
-        && b.node(first).kind == NodeKind.NameExpression && b.node(first).value == "self"
+        && b.node(first).kind == NodeKind.NameExpression && b.node(first).value == Keyword.KSelf
         && stateFor(b, b.ownerType(), b.node(second).value) != 0;
     if (fieldTest) b.fieldReceiver = true;
     ResolvedType left = if (leftMembership) rangeSource(b, first, leftHint, DiagnosticCode.InvalidRangeMembership)
                         else scalar(b, first, leftHint);
     if (fieldTest) b.fieldReceiver = false;
-    if (op == "?:" || b.node(second).kind == NodeKind.NullLiteral) left = b.declaredType(first, left);
+    if (op == Operator.OElvis || b.node(second).kind == NodeKind.NullLiteral) left = b.declaredType(first, left);
     if (b.failed()) return empty();
     if (left.name == "never") {
-        if (n.kind == NodeKind.TypeCheck && b.node(second).kind == NodeKind.TypeReference && b.node(second).value.startsWith("void"))
+        if (n.kind == NodeKind.TypeCheck && b.node(second).kind == NodeKind.TypeReference
+            && b.node(second).value.startsWith(Keyword.KVoid.spelling))
             typeTest(b, id, left, b.resolve(second));
         return empty(false);
     }
@@ -561,7 +571,8 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         if (qualified != 0) {
             def symbol := b.table.get(qualified);
             if (symbol.kind == SymbolKind.Type) return typeTest(b, id, left, {symbol.name, qualified});
-            return value(plain("bool"), qualifiedState(b, first, second, stateHost(b, first, left), qualified));
+            def known := qualifiedState(b, first, second, stateHost(b, first, left), qualified);
+            return value(plain(Keyword.KBoolean), known);
         }
         if (evaluated != null) right = evaluated;
         else if (b.node(second).kind == NodeKind.TypeReference || indexedType) {
@@ -574,7 +585,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
                 usize chosenState := stateTarget(b, host, name);
                 if (chosenState != 0) {
                     checkStateAccess(b, second, first, chosenState);
-                    return value(plain("bool"), chosenState);
+                    return value(plain(Keyword.KBoolean), chosenState);
                 }
                 missingState(b, first, second, host, name, true);
                 if (b.failed()) return empty();
@@ -603,17 +614,17 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         if (selected != null) return selected;
         if (right.nullable() && b.program.isRange(right.payload()))
             b.table.fail(DiagnosticCode.NullablePayloadAccess, "Range membership requires a present range", b.node(second).span);
-        else if (b.program.isRange(left) || left.name == "null" || !b.program.isRange(right))
+        else if (b.program.isRange(left) || left.name == Keyword.KNull || !b.program.isRange(right))
             b.table.fail(DiagnosticCode.InvalidRangeMembership,
                          #"Operator '{op}' requires a numeric value on the left and a range on the right", operation(b, id));
         else checkMember(b, first, left, right);
-        return value(plain("bool"));
+        return value(plain(Keyword.KBoolean));
     }
     TokenSpan where := operation(b, id);
-    if (op == "?:") {
-        if (left.name == "null") {
+    if (op == Operator.OElvis) {
+        if (left.name == Keyword.KNull) {
             def result := expression(b, second, hint);
-            if (result.first().name == "null") b.table.fail(DiagnosticCode.ExplicitNullableType,
+            if (result.first().name == Keyword.KNull) b.table.fail(DiagnosticCode.ExplicitNullableType,
                 "The fallback must supply a nullable payload type", n.span);
             return result;
         }
@@ -636,7 +647,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         if (!left.nullable()) b.table.fail(DiagnosticCode.InvalidElvis, "Left operand of ?: must be nullable", where);
         if (!b.accepts(left, fallback))
             b.table.fail(DiagnosticCode.InvalidElvis, #"Fallback requires {left.payload().name} or {left.name}", b.node(second).span);
-        return value(if (fallback.nullable() || fallback.name == "null") left else left.payload());
+        return value(if (fallback.nullable() || fallback.name == Keyword.KNull) left else left.payload());
     }
     ResolvedType? rightHint = null;
     if (left.payload().numeric() || left.payload().array()
@@ -645,9 +656,9 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     if (left.payload().floating() && takesPrecision(b, second)) rightHint = literalHint(left.payload(), inferredArithmetic);
     if (compare && left.payload().floating() && rhs.kind == NodeKind.IntegerLiteral)
         rightHint = numericPeer(b, first, true);
-    if (op == "<<" || op == ">>") rightHint = null;
+    if (isShift(op)) rightHint = null;
     if (compare && (left.payload().array() || b.program.isRange(left.payload()))) rightHint = comparisonHint(b, second, left);
-    if (op == "==" || op == "!=") {
+    if (isEquality(op)) {
         if (b.program.isRange(left) && !bounds(operand(b, second)) && b.node(second).kind != NodeKind.StructLiteral)
             rightHint = left.endpoint();
         if (left.numeric() && bounds(operand(b, second))) rightHint = b.program.rangeOf(left);
@@ -668,23 +679,23 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         }
     }
     usize before := b.narrowed::size;
-    bool logical := op == "&&" || op == "||";
+    bool logical := isLogical(op);
     def savedJumps := b.jumps;
-    if (logical) b.narrow(first, op == "&&");
+    if (logical) b.narrow(first, op == Operator.OAnd);
     ResolvedType right = if (evaluated != null) evaluated
-                         else if ((op == "==" || op == "!=") && left.numeric() && bounds(rhs))
+                         else if (isEquality(op) && left.numeric() && bounds(rhs))
                              rangeSource(b, second, rightHint, DiagnosticCode.InvalidRangeMembership)
                          else scalar(b, second, rightHint);
-    if (left.name == "null") right = b.declaredType(second, right);
+    if (left.name == Keyword.KNull) right = b.declaredType(second, right);
     b.restore(before);
     if (b.failed()) return empty();
     if (logical) {
         // Only a known left operand can force evaluation of a transferring right side.
         bool? truth := b.testTruth(first);
-        if (truth != null && truth == (op == "||")) b.jumps = savedJumps;
-        if (right.name == "never" && (truth == null || truth != (op == "&&"))) {
+        if (truth != null && truth == (op == Operator.OOr)) b.jumps = savedJumps;
+        if (right.name == "never" && (truth == null || truth != (op == Operator.OAnd))) {
             b.stopped = false;
-            right = plain("bool");
+            right = plain(Keyword.KBoolean);
         }
     }
     if (right.name == "never") return empty(false);
@@ -692,8 +703,8 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         ExpressionInfo? selected := selectedBinary(b, id, op, left, right);
         if (selected != null) return selected;
         if (b.failed()) return empty();
-        bool equality := op == "==" || op == "!=" || op == "===";
-        bool direct := left.nullable() || right.nullable() || left.name == "null" || right.name == "null"
+        bool equality := isEquality(op) || op == Operator.OIdentity;
+        bool direct := left.nullable() || right.nullable() || left.name == Keyword.KNull || right.name == Keyword.KNull
             || (equality && (sameType(left, right) || (b.program.isObject(left) && b.program.isObject(right))));
         ResolvedType original := left;
         if (!direct) left = project(b, first, op, original, right);
@@ -703,32 +714,35 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
             if (projected != null) return projected;
         }
     }
-    if (op == "&&" || op == "||") {
+    if (logical) {
         if (left.nullable()) missingPayload(b, first, left);
         else if (right.nullable()) missingPayload(b, second, right);
-        else if (left.name != "bool" || right.name != "bool")
+        else if (left.name != Keyword.KBoolean || right.name != Keyword.KBoolean)
             b.table.fail(DiagnosticCode.BinaryOperands, #"Operator '{op}' requires bool operands", where);
-        return value(plain("bool"));
+        return value(plain(Keyword.KBoolean));
     }
     bool mixed := left.payload().integer() && right.payload().integer() && !sameType(left.payload(), right.payload())
         && b.node(first).kind != NodeKind.IntegerLiteral && b.node(second).kind != NodeKind.IntegerLiteral;
-    if (op == "==" || op == "!=" || op == "===") {
-        if (left.name == "null" || right.name == "null") {
-            def peer := if (left.name == "null") right else left;
-            if (!peer.nullable() && !genericBound(b.table, b.context, peer.name).endsWith("?"))
+    if (isEquality(op) || op == Operator.OIdentity) {
+        if (left.name == Keyword.KNull || right.name == Keyword.KNull) {
+            def peer := if (left.name == Keyword.KNull) right else left;
+            if (!peer.nullable() && !genericBound(b.table, b.context, peer.name).endsWith(Operator.OQuestion.spelling))
                 b.table.fail(DiagnosticCode.InvalidNullComparison,
                 "Comparison with null requires a typed nullable operand", where);
-            else if (op == "===" && (peer.symbol == 0 || b.program.isStruct(peer.payload())))
+            else if (op == Operator.OIdentity && (peer.symbol == 0 || b.program.isStruct(peer.payload())))
                 b.table.fail(DiagnosticCode.IncomparableTypes, #"Cannot compare {left.name} with {right.name}", where);
-            return value(plain("bool"));
+            return value(plain(Keyword.KBoolean));
         }
-        if (op != "===" && ((left.nullable() && b.program.isRange(left.payload()) && right.numeric())
+        if (op != Operator.OIdentity && ((left.nullable() && b.program.isRange(left.payload()) && right.numeric())
             || (right.nullable() && b.program.isRange(right.payload()) && left.numeric())))
             b.table.fail(DiagnosticCode.NullablePayloadAccess, "Range membership requires a present range",
                          b.node(if (left.nullable()) first else second).span);
-        if (op != "===" && b.program.isRange(left) && !b.program.isRange(right.payload())) checkMember(b, second, right, left);
-        if (op != "===" && b.program.isRange(right) && !b.program.isRange(left.payload())) checkMember(b, first, left, right);
-        if (mixed || (op == "===" && (left.numeric() || left.name == "bool" || left.name == "char")))
+        if (op != Operator.OIdentity && b.program.isRange(left) && !b.program.isRange(right.payload()))
+            checkMember(b, second, right, left);
+        if (op != Operator.OIdentity && b.program.isRange(right) && !b.program.isRange(left.payload()))
+            checkMember(b, first, left, right);
+        if (mixed || (op == Operator.OIdentity && (left.numeric()
+            || left.name == Keyword.KBoolean || left.name == Keyword.KCharacter)))
             b.table.fail(DiagnosticCode.IncomparableTypes, #"Cannot compare {left.name} with {right.name}", where);
         ResolvedType a := left.payload();
         ResolvedType other := right.payload();
@@ -741,30 +755,32 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
             }
             if (sameType(x, y)) {
                 if (nestedEquality(b, id, x)) b.unknownEffect();
-                return value(plain("bool"));
+                return value(plain(Keyword.KBoolean));
             }
         }
         bool reference := (a.symbol != 0 && b.table.syntax(a.symbol).kind == NodeKind.ClassDeclaration)
             || (other.symbol != 0 && b.table.syntax(other.symbol).kind == NodeKind.ClassDeclaration);
-        if (op != "===" && ((a.symbol == 0 && genericName(b.table, b.context, a.name)) || (b.program.isStruct(a) && sameType(a, other) && nestedEquality(b, id, a))
+        if (op != Operator.OIdentity && ((a.symbol == 0 && genericName(b.table, b.context, a.name))
+            || (b.program.isStruct(a) && sameType(a, other) && nestedEquality(b, id, a))
             || classEqualityMayCall(b.program, a, op))) b.unknownEffect();
         if (!b.accepts(left, right) && !b.accepts(right, left) && !b.accepts(a, other) && !b.accepts(other, a)
-            && !(numeric(b, a) && numeric(b, other)) && !(reference && (left.name == "null" || right.name == "null"))
+            && !(numeric(b, a) && numeric(b, other)) && !(reference
+            && (left.name == Keyword.KNull || right.name == Keyword.KNull))
             && !(b.program.isRange(a) && other.numeric()) && !(b.program.isRange(other) && a.numeric()))
             b.table.fail(DiagnosticCode.IncomparableTypes, #"Cannot compare {left.name} with {right.name}", where);
-        return value(plain("bool"));
+        return value(plain(Keyword.KBoolean));
     }
-    if (op == "+" && left.name == "string" && right.name == "string") return value(left);
+    if (op == Operator.OPlus && left.name == Keyword.KString && right.name == Keyword.KString) return value(left);
     // A shift has two independently typed operands. Other arithmetic
     // needs a common type and reports a missing payload at the operator.
-    bool shift := op == "<<" || op == ">>";
+    bool shift := isShift(op);
     if (left.nullable() || right.nullable()) {
         if (!shift) b.table.fail(DiagnosticCode.NullablePayloadAccess, "This operation requires a present value", where);
         else if (left.nullable()) missingPayload(b, first, left);
         else missingPayload(b, second, right);
         return empty();
     }
-    bool bits := shift || op == "&" || op == "|" || op == "^";
+    bool bits := isBitwise(op);
     bool valid := if (bits) integerOperand(b, left) && integerOperand(b, right) else numeric(b, left) && numeric(b, right);
     if (!valid || (!shift && !sameType(left, right) && ((!left.numeric() && genericName(b.table, b.context, left.name))
         || (!right.numeric() && genericName(b.table, b.context, right.name))))) {
@@ -774,10 +790,10 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         else b.table.fail(DiagnosticCode.BinaryOperands, #"Operator '{op}' requires numeric operands", where);
         return empty();
     }
-    if (mixed && op != "<<" && op != ">>")
+    if (mixed && !shift)
         b.table.fail(DiagnosticCode.MixedIntegers, "Integer operand types must match", where);
     checkIntegerOperation(b, op, left, right, first, second, where);
-    if (compare) return value(plain("bool"));
+    if (compare) return value(plain(Keyword.KBoolean));
     ResolvedType result = if (shift) left else left.numericOperationType(right);
     if (!shift && b.node(first).kind == NodeKind.IntegerLiteral && right.integer()) result = right;
     if (leftHint != null && genericName(b.table, b.context, leftHint.name)) result = leftHint;

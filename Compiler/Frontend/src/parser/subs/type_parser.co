@@ -6,34 +6,37 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeKind;
 using parser.cursor: Mark, Parser;
 using parser.subs.function_parser: parseParameters;
-using token.token: Token, TokenType;
+using token.token: Keyword, Operator, Token, TokenType;
+using token.type_spellings: EQUALITY_BOUND;
 
 pub fn<bool> primitive(string name) =
-    name == "int" || name == "float" || name == "string" || name == "bool" || name == "char"
-    || name == "void" || name == "typeinfo" || name == "usize" || name == "isize";
+    name == Keyword.KInteger || name == Keyword.KFloat || name == Keyword.KString
+        || name == Keyword.KBoolean || name == Keyword.KCharacter
+    || name == Keyword.KVoid || name == Keyword.KTypeinfo || name == Keyword.KUsize || name == Keyword.KIsize;
 
-pub fn<bool> named(Parser p, usize i ?: 0) = p.isToken(TokenType.Identifier, i) || p.at("self", i);
+pub fn<bool> named(Parser p, usize i ?: 0) = p.isToken(TokenType.Identifier, i) || p.at(Keyword.KSelf, i);
 
 // These lookaheads return the first offset beyond a candidate, or zero on
 // mismatch. They never consume tokens or diagnose an ambiguous expression.
 fn<usize> nameEnd(Parser p, usize start) {
     usize i = start + 1;
-    while (p.at("::", i) && p.isToken(TokenType.Identifier, i + 1)) i += 2;
-    while (p.at(".", i) && p.isToken(TokenType.Identifier, i + 1)) i += 2;
+    while (p.at(Operator.OColonColon, i) && p.isToken(TokenType.Identifier, i + 1)) i += 2;
+    while (p.at(Operator.ODot, i) && p.isToken(TokenType.Identifier, i + 1)) i += 2;
     return i;
 }
 
 fn<usize> angleEnd(Parser p, usize start) {
-    if (!p.at("<", start)) return 0;
+    if (!p.at(Operator.OLess, start)) return 0;
     usize depth = 1;
     usize i = start + 1;
     while (depth > 0) {
         Token t := p.peek(i);
         string s := t.lexeme;
-        if (s == "<") depth++;
-        else if (s == ">") depth--;
+        if (s == Operator.OLess) depth++;
+        else if (s == Operator.OGreater) depth--;
         else if (t.type != TokenType.Identifier && t.type != TokenType.Keyword && t.type != TokenType.IntegerLiteral
-            && s != "," && s != "." && s != "::" && s != "?" && s != "[" && s != "]" && s != "_") return 0;
+            && s != Operator.OComma && s != Operator.ODot && s != Operator.OColonColon && s != Operator.OQuestion
+            && s != Operator.OBracketOpen && s != Operator.OBracketClose && s != Operator.OUnderscore) return 0;
         i++;
     }
     return i;
@@ -41,16 +44,16 @@ fn<usize> angleEnd(Parser p, usize start) {
 
 fn<usize> suffixEnd(Parser p, usize start) {
     usize i = start;
-    if (p.at("<", i)) {
+    if (p.at(Operator.OLess, i)) {
         i = angleEnd(p, i);
         if (i == 0) return 0;
     }
-    while (p.at("?", i) || p.at("[", i)) {
+    while (p.at(Operator.OQuestion, i) || p.at(Operator.OBracketOpen, i)) {
         i++;
-        if (p.at("?", i - 1)) continue;
+        if (p.at(Operator.OQuestion, i - 1)) continue;
         if (p.isToken(TokenType.IntegerLiteral, i)) i++;
         else if (p.isToken(TokenType.Identifier, i)) i = nameEnd(p, i);
-        if (!p.at("]", i)) return 0;
+        if (!p.at(Operator.OBracketClose, i)) return 0;
         i++;
     }
     return i;
@@ -59,118 +62,119 @@ fn<usize> suffixEnd(Parser p, usize start) {
 pub fn<bool> callArgumentsAhead(Parser p, usize i ?: 0) {
     if (!p.isToken(TokenType.Identifier, i) || !p.peek(i).touches(p.peek(i + 1))) return false;
     usize past := angleEnd(p, i + 1);
-    return past != 0 && p.at("(", past) && p.peek(past - 1).touches(p.peek(past));
+    return past != 0 && p.at(Operator.OParenOpen, past) && p.peek(past - 1).touches(p.peek(past));
 }
 
 fn<bool> typeEnd(Parser p, usize i) =
-    i != 0 && (p.isToken(TokenType.Operator, i) || p.isToken(TokenType.EndOfFile, i) || p.at("is", i));
+    i != 0 && (p.isToken(TokenType.Operator, i) || p.isToken(TokenType.EndOfFile, i) || p.at(Keyword.KIs, i));
 
 pub fn<bool> namedReceiver(Parser p) {
     if (!named(p)) return false;
-    usize i := if (p.at("self")) 1 else nameEnd(p, 0);
-    bool generic := p.at("<", i) && !p.at("self");
-    if (!generic && !p.at("?", i) && !p.at("[", i)) return false;
+    usize i := if (p.at(Keyword.KSelf)) 1 else nameEnd(p, 0);
+    bool generic := p.at(Operator.OLess, i) && !p.at(Keyword.KSelf);
+    if (!generic && !p.at(Operator.OQuestion, i) && !p.at(Operator.OBracketOpen, i)) return false;
     usize past := suffixEnd(p, i);
-    return past != 0 && (p.at("::", past) || (generic && p.at(".", past)));
+    return past != 0 && (p.at(Operator.OColonColon, past) || (generic && p.at(Operator.ODot, past)));
 }
 
 pub fn<bool> namedCheck(Parser p) {
     if (!named(p)) return false;
-    usize i := if (p.at("self")) 1 else nameEnd(p, 0);
-    if ((i == 1 && !p.at("[", i)) || namedReceiver(p) || callArgumentsAhead(p, i - 1)) return false;
+    usize i := if (p.at(Keyword.KSelf)) 1 else nameEnd(p, 0);
+    if ((i == 1 && !p.at(Operator.OBracketOpen, i)) || namedReceiver(p) || callArgumentsAhead(p, i - 1)) return false;
     usize past := suffixEnd(p, i);
-    if (p.at("[", i)) return past != 0 && !p.at(".", past) && !p.at("?.", past);
-    if (p.at("<", i)) return typeEnd(p, past);
-    return p.at("?", i);
+    if (p.at(Operator.OBracketOpen, i))
+        return past != 0 && !p.at(Operator.ODot, past) && !p.at(Operator.OSafeDot, past);
+    if (p.at(Operator.OLess, i)) return typeEnd(p, past);
+    return p.at(Operator.OQuestion, i);
 }
 
 pub fn<usize> typedTargetEnd(Parser p, usize start ?: 0) {
     usize i = start;
-    if (p.at("const", i)) i++;
-    if (p.at("unsigned", i)) i++;
+    if (p.at(Keyword.KConst, i)) i++;
+    if (p.at(Keyword.KUnsigned, i)) i++;
     if (!named(p, i) && !primitive(p.peek(i).lexeme)) return 0;
     i = suffixEnd(p, if (p.isToken(TokenType.Identifier, i)) nameEnd(p, i) else i + 1);
     if (i == 0) return 0;
-    while (p.at("*", i) || p.at("**", i)) {
+    while (p.at(Operator.OMul, i) || p.at(Operator.OMulMul, i)) {
         i++;
-        if (p.at("?", i)) i++;
-        if (p.at("const", i)) i++;
+        if (p.at(Operator.OQuestion, i)) i++;
+        if (p.at(Keyword.KConst, i)) i++;
     }
-    if (p.at("&", i)) i++;
-    if (!p.isToken(TokenType.Identifier, i) && !p.at("_", i)) return 0;
+    if (p.at(Operator.OAmpersand, i)) i++;
+    if (!p.isToken(TokenType.Identifier, i) && !p.at(Operator.OUnderscore, i)) return 0;
     return i + 1;
 }
 
 fn nullable(Parser p) {
-    if (p.take("?") && p.at("?")) p.expected("only one '?' at this type position");
+    if (p.take(Operator.OQuestion) && p.at(Operator.OQuestion)) p.expected("only one '?' at this type position");
 }
 
 pub fn parseArguments(Parser p) {
     Token opening := p.peek();
-    p.expect("<");
+    p.expect(Operator.OLess);
     if (p.argumentDepth >= 256) {
         p.fail(DiagnosticCode.GenericArgumentNesting, "Generic type argument nesting limit exceeded (256)", opening.span);
         return;
     }
     p.argumentDepth++;
-    if (!p.at(">")) {
+    if (!p.at(Operator.OGreater)) {
         while (!p.failed) {
-            if (p.at("_")) p.leaf(NodeKind.TypeArgument);
+            if (p.at(Operator.OUnderscore)) p.leaf(NodeKind.TypeArgument);
             else parseType(p, NodeKind.TypeArgument);
-            if (p.at(">")) break;
-            p.expect(",");
+            if (p.at(Operator.OGreater)) break;
+            p.expect(Operator.OComma);
         }
     }
-    p.expect(">");
+    p.expect(Operator.OGreater);
     p.argumentDepth--;
 }
 
 fn qualifiedName(Parser p) {
-    while (p.isToken(TokenType.Identifier) && p.at("::", 1) && p.isToken(TokenType.Identifier, 2)) {
+    while (p.isToken(TokenType.Identifier) && p.at(Operator.OColonColon, 1) && p.isToken(TokenType.Identifier, 2)) {
         p.advance();
         p.advance();
     }
     p.identifier("a type name");
-    while (p.take(".")) p.identifier("a nested type name");
+    while (p.take(Operator.ODot)) p.identifier("a nested type name");
 }
 
 fn<bool> widthAhead(Parser p, usize i) =
-    p.isToken(TokenType.IntegerLiteral, i) || (p.allowAutoWidth && p.at("auto", i));
+    p.isToken(TokenType.IntegerLiteral, i) || (p.allowAutoWidth && p.at(Keyword.KAuto, i));
 
 pub fn<string> parseType(Parser p, NodeKind kind ?: NodeKind.TypeReference, bool storage ?: false,
                         bool inCast ?: false, bool arrays ?: true) {
     Mark start := p.mark();
-    bool readOnly = storage && p.take("const");
-    p.take("unsigned");
+    bool readOnly = storage && p.take(Keyword.KConst);
+    p.take(Keyword.KUnsigned);
     bool application := named(p);
     if (p.isToken(TokenType.Identifier)) qualifiedName(p);
-    else if (p.at("self") || primitive(p.peek().lexeme)) p.advance();
+    else if (p.at(Keyword.KSelf) || primitive(p.peek().lexeme)) p.advance();
     else p.expected("a type name");
-    if (p.at("<")) {
+    if (p.at(Operator.OLess)) {
         if (application) {
             if (!inCast || typeEnd(p, suffixEnd(p, 0))) parseArguments(p);
-        } else if (!inCast || (widthAhead(p, 1) && p.at(">", 2))) {
+        } else if (!inCast || (widthAhead(p, 1) && p.at(Operator.OGreater, 2))) {
             p.advance();
             if (!widthAhead(p, 0)) p.expected("a numeric type width");
             p.advance();
-            p.expect(">");
+            p.expect(Operator.OGreater);
         }
     }
     nullable(p);
-    while (arrays && p.take("[")) {
+    while (arrays && p.take(Operator.OBracketOpen)) {
         if (p.isToken(TokenType.IntegerLiteral)) p.advance();
         else if (p.isToken(TokenType.Identifier)) qualifiedName(p);
-        else if (!p.at("]")) p.expected("an integer literal or constant name for the array extent");
-        p.expect("]");
+        else if (!p.at(Operator.OBracketClose)) p.expected("an integer literal or constant name for the array extent");
+        p.expect(Operator.OBracketClose);
         nullable(p);
     }
     if (storage) {
-        while (p.take("*") || p.take("**")) {
+        while (p.take(Operator.OMul) || p.take(Operator.OMulMul)) {
             nullable(p);
-            readOnly = p.take("const");
+            readOnly = p.take(Keyword.KConst);
         }
         if (readOnly) p.expected("a pointer layer '*' for 'const'");
-        p.take("&");
+        p.take(Operator.OAmpersand);
     }
     string name := p.spelling(start);
     p.finish(start, kind, name);
@@ -179,37 +183,38 @@ pub fn<string> parseType(Parser p, NodeKind kind ?: NodeKind.TypeReference, bool
 
 fn bound(Parser p) {
     Mark start := p.mark();
-    usize i := if (p.at("unsigned")) 1 else 0;
-    if (p.take("new")) {
+    usize i := if (p.at(Keyword.KUnsigned)) 1 else 0;
+    if (p.take(Keyword.KNew)) {
         parseParameters(p);
         p.finish(start, NodeKind.ConstructorBound);
-    } else if (p.take("operator")) {
-        p.expect("==");
-        p.finish(start, NodeKind.TypeBound, "operator ==");
-    } else if ((p.at("int", i) || p.at("float")) && p.at("<", i + 1) && p.at("_", i + 2)) {
-        p.take("unsigned");
+    } else if (p.take(Keyword.KOperator)) {
+        p.expect(Operator.OEqual);
+        p.finish(start, NodeKind.TypeBound, EQUALITY_BOUND);
+    } else if ((p.at(Keyword.KInteger, i) || p.at(Keyword.KFloat))
+        && p.at(Operator.OLess, i + 1) && p.at(Operator.OUnderscore, i + 2)) {
+        p.take(Keyword.KUnsigned);
         p.advance();
-        p.expect("<");
-        p.expect("_");
-        p.expect(">");
+        p.expect(Operator.OLess);
+        p.expect(Operator.OUnderscore);
+        p.expect(Operator.OGreater);
         p.finish(start, NodeKind.TypeBound, p.spelling(start));
     } else parseType(p, NodeKind.TypeBound);
 }
 
 pub fn parseTypeParameters(Parser p) {
-    if (!p.take("<")) return;
+    if (!p.take(Operator.OLess)) return;
     while (!p.failed) {
         Mark start := p.mark();
         string name := p.identifier("a type parameter name");
-        if (p.take(":")) {
+        if (p.take(Operator.OColon)) {
             bound(p);
-            while (p.take("&")) bound(p);
+            while (p.take(Operator.OAmpersand)) bound(p);
         }
-        if (p.take("=")) parseType(p, NodeKind.DefaultType);
-        if (p.at("?:")) p.fail(DiagnosticCode.UnsupportedGenericSyntax,
+        if (p.take(Operator.OAssign)) parseType(p, NodeKind.DefaultType);
+        if (p.at(Operator.OElvis)) p.fail(DiagnosticCode.UnsupportedGenericSyntax,
             "Type defaults written with '?:' are outside the supported generic syntax", p.peek().span);
         p.finish(start, NodeKind.TypeParameter, name);
-        if (p.take(">")) return;
-        p.expect(",");
+        if (p.take(Operator.OGreater)) return;
+        p.expect(Operator.OComma);
     }
 }

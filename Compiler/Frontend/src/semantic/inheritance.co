@@ -6,6 +6,7 @@ using semantic.calls: specializeMember;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, matchingResults, sameSignature;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, genericParameter;
+using token.token: Keyword;
 using util.unicode_identifier: canonicalName, nameBefore, sameName;
 
 fn<DeclarationInfo> methodSignature(CheckedProgram program, ResolvedType type, usize method) {
@@ -34,7 +35,7 @@ pub fn<usize[]> classMethods(CheckedProgram program, ResolvedType receiver, stri
             bool existing = false;
             for (def i <- 0..inherited) {
                 if (!sameSignature(methodSignature(program, receiver, methods[i]), methodSignature(program, receiver, candidate))) continue;
-                if (table.unit(candidate).modifier(method.declaration, "virtual")) methods[i] = candidate;
+                if (table.unit(candidate).modifier(method.declaration, Keyword.KVirtual)) methods[i] = candidate;
                 existing = true;
                 break;
             }
@@ -265,7 +266,7 @@ fn checkContract(CheckedProgram program, ResolvedType type, final usize[] group)
         def body := table.get(actual);
         bool local := body.owner == type.symbol;
         if (local || body.visible) {
-            bool replaces := table.unit(actual).modifier(body.declaration, "override");
+            bool replaces := table.unit(actual).modifier(body.declaration, Keyword.KOverride);
             if (!body.visible || !matchingResults(first, methodSignature(program, type, actual)))
                 table.fail(if (replaces) DiagnosticCode.InvalidInterfaceOverride else DiagnosticCode.IncompatibleInterfaceRequirement,
                            "Interface implementation requires pub and matching ordered result types", body.span, "", method.span);
@@ -299,7 +300,7 @@ fn checkClassMethod(CheckedProgram program, ResolvedType receiver, usize id, fin
     def table := program.table;
     def method := table.get(id);
     def unit := table.unit(id);
-    bool replaces := unit.modifier(method.declaration, "override");
+    bool replaces := unit.modifier(method.declaration, Keyword.KOverride);
     def actual := program.signature(id);
     usize root = 0;
     usize named = 0;
@@ -310,7 +311,7 @@ fn checkClassMethod(CheckedProgram program, ResolvedType receiver, usize id, fin
             def base := table.get(candidate);
             if (base.kind != SymbolKind.Method) continue;
             if (named == 0) named = candidate;
-            if (table.unit(candidate).modifier(base.declaration, "virtual")
+            if (table.unit(candidate).modifier(base.declaration, Keyword.KVirtual)
                 && sameSignature(methodSignature(program, receiver, candidate), actual)) root = candidate;
         }
         parent = program.classBase(parent);
@@ -328,7 +329,7 @@ fn checkClassMethod(CheckedProgram program, ResolvedType receiver, usize id, fin
         if (problem != "") table.fail(DiagnosticCode.InvalidVirtualMethod, problem, method.span, "", original.span);
         return;
     }
-    if (!method.visible && unit.modifier(method.declaration, "virtual"))
+    if (!method.visible && unit.modifier(method.declaration, Keyword.KVirtual))
         table.fail(DiagnosticCode.InvalidVirtualMethod, "A virtual method requires pub", method.span);
     if (!replaces) return;
     // A class can also override a matching interface requirement.

@@ -3,7 +3,7 @@
 // See Documentation/compiler/internals/Backend.rst
 
 using Diagnostics: DiagnosticCode, error;
-using Frontend: CheckedProgram, NodeId, NodeKind, ResolvedType, SymbolKind;
+using Frontend: CheckedProgram, Keyword, NodeId, NodeKind, ResolvedType, SymbolKind;
 using class_objects: ClassLayout, StateTag, TypeTag, finishObject;
 using function_abi: FunctionRef;
 using lowered_module: LoweredModule;
@@ -78,7 +78,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
     // Field layouts are complete before any of their values can be used.
     pub mt<bool> ownsBuffers(ResolvedType type) {
         def array := type.payload();
-        if (array.name == "string") return true;
+        if (array.name == Keyword.KString) return true;
         if (array.array()) return !array.dynamicArray() && ownsBuffers(array.element());
         if (!program.isStruct(type.payload()) || program.isRange(type.payload())) return false;
         usize? i := layout(type.payload());
@@ -198,15 +198,15 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             if (!valid()) return {0, 0};
             return module.structure([module.integer(8), value]);
         }
-        if (type.name == "null") return module.nullType();
-        if (type.pointer() || type.reference() || type.name == "typeinfo") return module.pointer();
+        if (type.name == Keyword.KNull) return module.nullType();
+        if (type.pointer() || type.reference() || type.name == Keyword.KTypeinfo) return module.pointer();
         if (type.name == "function" && type.symbol != 0 && program.table.get(type.symbol).kind == SymbolKind.Function)
             return module.pointer();
         if (program.isObject(type)) return module.integer(64);
-        if (type.name == "string") return module.textType();
-        if (type.name == "bool") return module.scalar(Scalar.Boolean);
-        if (type.name == "char") return module.scalar(Scalar.Character);
-        if (type.name == "isize" || type.name == "usize") return module.scalar(Scalar.Size);
+        if (type.name == Keyword.KString) return module.textType();
+        if (type.name == Keyword.KBoolean) return module.scalar(Scalar.Boolean);
+        if (type.name == Keyword.KCharacter) return module.scalar(Scalar.Character);
+        if (type.name == Keyword.KIsize || type.name == Keyword.KUsize) return module.scalar(Scalar.Size);
         if (program.isRange(type) && type.endpoint().numeric()) {
             def endpoint := valueType(context, node, type.endpoint());
             if (!valid()) return {0, 0};
@@ -233,7 +233,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
     mt<bool> nativeEntry(usize id) {
         if (id != program.entryPoint || program.heap.returnsCell(id)) return false;
         def info := program.signature(id);
-        return info.parameters::size == 0 && info.results::size == 1 && info.results[0].name == "int";
+        return info.parameters::size == 0 && info.results::size == 1 && info.results[0].name == Keyword.KInteger;
     }
 
     pub mt<bool> objectMethod(usize id) {

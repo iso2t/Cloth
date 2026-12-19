@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, ResolvedType;
+using Frontend: Keyword, NodeId, Operator, ResolvedType, isEquality, isShift;
 using lowering.function: FunctionLowering;
 using value_types: Scalar, ValueRef;
 
@@ -49,7 +49,7 @@ pub fn<ValueRef> numericLimit(FunctionLowering f, NodeId site, bool maximum) {
     if (type.unsignedInteger()) return m.constant(storage, if (maximum) -1 else 0);
     def count := m.constant(m.integer(), (type.width(f.owner.program.sizeBits) - 1) -> int<64>);
     def minimum := m.shift(m.constant(storage, 1), count, false, true, false);
-    return if (maximum) m.unary("~", minimum) else minimum;
+    return if (maximum) m.unary(Operator.OTilde, minimum) else minimum;
 }
 
 pub fn<ValueRef> unitValue(FunctionLowering f, NodeId site, ResolvedType type) {
@@ -67,7 +67,7 @@ fn<ValueRef> power(FunctionLowering f, NodeId id, ResolvedType type, ValueRef ba
     if (!f.valid()) return {0, 0};
     def zero := m.constant(storage, 0);
     def one := m.constant(storage, 1);
-    if (!type.unsignedInteger()) m.guard(m.compare("<", exponent, zero, true), false);
+    if (!type.unsignedInteger()) m.guard(m.compare(Operator.OLess, exponent, zero, true), false);
     def loop := m.block("pow.loop");
     def step := m.block("pow.step");
     def end := m.block("pow.end");
@@ -81,10 +81,10 @@ fn<ValueRef> power(FunctionLowering f, NodeId id, ResolvedType type, ValueRef ba
     m.incoming(remaining, exponent, start);
     m.branch(remaining, step, end);
     m.position(step);
-    def multiplied := m.binary("*", product, factor, false);
-    def odd := m.compare("!=", m.binary("&", remaining, one, false), zero, false);
+    def multiplied := m.binary(Operator.OMul, product, factor, false);
+    def odd := m.compare(Operator.ONotEqual, m.binary(Operator.OAmpersand, remaining, one, false), zero, false);
     def next := m.select(odd, multiplied, product);
-    def square := m.binary("*", factor, factor, false);
+    def square := m.binary(Operator.OMul, factor, factor, false);
     // The only bit of an i1 exponent has already been consumed.
     def rest := if (type.width(f.owner.program.sizeBits) == 1) zero else m.shift(remaining, one, true, false, false);
     def back := m.jump(loop);
@@ -96,7 +96,7 @@ fn<ValueRef> power(FunctionLowering f, NodeId id, ResolvedType type, ValueRef ba
 }
 
 pub fn<ResolvedType> operandType(ResolvedType left, ResolvedType right, bool literalLeft) {
-    if (right.name == "bool" && left.integer()) return right;
+    if (right.name == Keyword.KBoolean && left.integer()) return right;
     if (literalLeft && right.integer()) return right;
     return left.numericOperationType(right);
 }
@@ -107,12 +107,12 @@ pub fn<ValueRef> operation(FunctionLowering f, NodeId site, string op, ResolvedT
     if (!f.active()) return {0, 0};
     def m := f.module;
     bool sign := !type.unsignedInteger();
-    if (op == "<<" || op == ">>") return m.shift(left, right, op == ">>", sign, !rightType.unsignedInteger());
-    if (op == "**" && type.integer()) return power(f, site, type, left, right);
-    if (type.name == "bool" && (op == "==" || op == "!=")) {
+    if (isShift(op)) return m.shift(left, right, op == Operator.OShiftRight, sign, !rightType.unsignedInteger());
+    if (op == Operator.OMulMul && type.integer()) return power(f, site, type, left, right);
+    if (type.name == Keyword.KBoolean && isEquality(op)) {
         def zero := m.constant(m.integer(8), 0);
-        def a := m.compare("!=", left, zero, false);
-        def b := m.compare("!=", right, zero, false);
+        def a := m.compare(Operator.ONotEqual, left, zero, false);
+        def b := m.compare(Operator.ONotEqual, right, zero, false);
         return m.binary(op, a, b, false);
     }
     return m.binary(op, left, right, sign);

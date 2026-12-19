@@ -7,17 +7,18 @@ using parser.cursor: Mark, Parser;
 using parser.subs.expression_parser: parseExpression, parseResults;
 using parser.subs.statement_parser: parseBlock, parseStatement;
 using parser.subs.type_parser: parseType, parseTypeParameters;
-using token.token: TokenType;
+using token.token: Keyword, Operator, TokenType, isStep;
+using token.type_spellings: AUTO_WIDTH;
 
 pub fn parseParameter(Parser p, Mark start, bool field ?: false) {
-    bool wrapped := field && p.at("def");
-    if (wrapped || p.at("final")) p.leaf(NodeKind.Modifier);
-    if (wrapped) p.expect("<");
+    bool wrapped := field && p.at(Keyword.KDef);
+    if (wrapped || p.at(Keyword.KFinal)) p.leaf(NodeKind.Modifier);
+    if (wrapped) p.expect(Operator.OLess);
     parseType(p, NodeKind.TypeReference, !wrapped);
-    if (wrapped) p.expect(">");
-    if (p.at("...")) p.leaf(NodeKind.Modifier);
+    if (wrapped) p.expect(Operator.OGreater);
+    if (p.at(Operator.OEllipsis)) p.leaf(NodeKind.Modifier);
     string name := p.identifier(if (wrapped) "a field parameter name" else "a parameter name");
-    if (p.at("?:")) {
+    if (p.at(Operator.OElvis)) {
         Mark fallback := p.mark();
         p.advance();
         parseExpression(p);
@@ -27,69 +28,69 @@ pub fn parseParameter(Parser p, Mark start, bool field ?: false) {
 }
 
 pub fn parseParameters(Parser p, bool rightReceiver ?: false) {
-    p.expect("(");
-    if (p.take(")")) return;
+    p.expect(Operator.OParenOpen);
+    if (p.take(Operator.OParenClose)) return;
     while (!p.failed) {
-        if (rightReceiver && p.at("self") && p.at(")", 1)) p.leaf(NodeKind.Parameter);
+        if (rightReceiver && p.at(Keyword.KSelf) && p.at(Operator.OParenClose, 1)) p.leaf(NodeKind.Parameter);
         else parseParameter(p, p.mark());
-        if (p.take(")")) return;
-        p.expect(",");
+        if (p.take(Operator.OParenClose)) return;
+        p.expect(Operator.OComma);
     }
 }
 
 fn<bool> returnsVoid(Parser p, bool storage) {
-    if (!p.take("<")) return true;
+    if (!p.take(Operator.OLess)) return true;
     string first := parseType(p, NodeKind.ReturnType, storage);
-    bool empty := first == "void" && !p.at(",");
-    while (p.take(",")) parseType(p, NodeKind.ReturnType, storage);
-    p.expect(">");
+    bool empty := first == Keyword.KVoid && !p.at(Operator.OComma);
+    while (p.take(Operator.OComma)) parseType(p, NodeKind.ReturnType, storage);
+    p.expect(Operator.OGreater);
     return empty;
 }
 
 fn interfaceBody(Parser p) {
     Mark body := p.mark();
-    if (p.take("=")) {
-        if (!p.take("default")) p.expected("'default' after '=' in an interface method");
-        if (p.at("{")) {
+    if (p.take(Operator.OAssign)) {
+        if (!p.take(Keyword.KDefault)) p.expected("'default' after '=' in an interface method");
+        if (p.at(Operator.OBraceOpen)) {
             parseBlock(p);
             return;
         }
-        if (!p.take("(")) p.expected("a parenthesized expression or a block after 'default'");
+        if (!p.take(Operator.OParenOpen)) p.expected("a parenthesized expression or a block after 'default'");
         parseResults(p);
-        p.expect(")");
+        p.expect(Operator.OParenClose);
         p.finish(body, NodeKind.ExpressionBody);
-    } else if (p.at("{")) p.expected("'= default' before an interface method body");
+    } else if (p.at(Operator.OBraceOpen)) p.expected("'= default' before an interface method body");
     p.semicolon("interface method");
 }
 
 fn parseBody(Parser p, string what, bool statement, bool intrinsic) {
-    if (p.at("{")) {
+    if (p.at(Operator.OBraceOpen)) {
         parseBlock(p);
         return;
     }
     Mark body := p.mark();
-    if (!p.take("=")) {
+    if (!p.take(Operator.OAssign)) {
         p.expected("a " + what + " body ('{' or '=')");
         return;
     }
-    if (what == "function" && p.at("interop")) {
+    if (what == "function" && p.at(Keyword.KInterop)) {
         p.interopTag();
         string symbol = "";
         if (p.isToken(TokenType.CBlock)) p.advance();
         else {
-            if (!p.take("(")) p.expected("a braced C body or a parenthesized C function name");
+            if (!p.take(Operator.OParenOpen)) p.expected("a braced C body or a parenthesized C function name");
             symbol = p.require(TokenType.StringLiteral, "a C function name");
-            p.expect(")");
+            p.expect(Operator.OParenClose);
         }
         p.finish(body, NodeKind.InteropBody, symbol);
-    } else if (intrinsic && p.at("intrinsic") && p.isToken(TokenType.StringLiteral, 1)) {
+    } else if (intrinsic && p.at(Keyword.KIntrinsic) && p.isToken(TokenType.StringLiteral, 1)) {
         p.advance();
         string binding := p.advance().lexeme;
         p.finish(body, NodeKind.IntrinsicBody, binding);
     } else if (statement) {
         bool expression := parseStatement(p, false, true);
         p.finishBody(body, if (expression) NodeKind.ExpressionBody else NodeKind.Block, "");
-        if (p.previous().lexeme == ";") return;
+        if (p.previous().lexeme == Operator.OSemicolon) return;
     } else {
         parseResults(p);
         p.finish(body, NodeKind.ExpressionBody);
@@ -98,7 +99,7 @@ fn parseBody(Parser p, string what, bool statement, bool intrinsic) {
 }
 
 pub fn parseFunction(Parser p, Mark start, bool contract ?: false, bool intrinsic ?: false) {
-    bool function := p.at("fn");
+    bool function := p.at(Keyword.KFn);
     string what := if (function) "function" else "method";
     p.advance();
     bool empty := returnsVoid(p, function);
@@ -111,30 +112,30 @@ pub fn parseFunction(Parser p, Mark start, bool contract ?: false, bool intrinsi
 }
 
 fn<string> operatorName(Parser p) {
-    if (p.take("::")) return "::" + p.identifier("an operator provider name");
-    if (!p.isToken(TokenType.Operator) && !p.at("is") && !p.at("foreach")) p.expected("an operator");
+    if (p.take(Operator.OColonColon)) return Operator.OColonColon.spelling + p.identifier("an operator provider name");
+    if (!p.isToken(TokenType.Operator) && !p.at(Keyword.KIs) && !p.at(Operator.OForeach)) p.expected("an operator");
     string op := p.peekOperator();
     p.consumeOperator(op);
-    if (op != "[") return op;
-    p.expect("]");
-    if (p.take("?")) return "[]?";
-    if (p.take("=")) return "[]=";
-    return "[]";
+    if (op != Operator.OBracketOpen) return op;
+    p.expect(Operator.OBracketClose);
+    if (p.take(Operator.OQuestion)) return Operator.OIndexValidate.spelling;
+    if (p.take(Operator.OAssign)) return Operator.OIndexWrite.spelling;
+    return Operator.OIndexRead.spelling;
 }
 
 pub fn parseOperator(Parser p, Mark start, bool intrinsic) {
-    p.expect("operator");
-    if (p.at("<") && !p.at("(", 1)) {
+    p.expect(Keyword.KOperator);
+    if (p.at(Operator.OLess) && !p.at(Operator.OParenOpen, 1)) {
         p.advance();
         p.allowAutoWidth = true;
         string selector := parseType(p);
-        p.allowAutoWidth = selector.endsWith("<auto>");
-        p.expect(">");
+        p.allowAutoWidth = selector.endsWith(AUTO_WIDTH);
+        p.expect(Operator.OGreater);
     }
     string op := operatorName(p);
     parseParameters(p, true);
-    if (p.take("->")) parseType(p, NodeKind.ReturnType);
-    parseBody(p, "operator", op == "[]=" || op == "++" || op == "--", intrinsic);
+    if (p.take(Operator.OPointerRight)) parseType(p, NodeKind.ReturnType);
+    parseBody(p, Keyword.KOperator.spelling, op == Operator.OIndexWrite || isStep(op), intrinsic);
     p.allowAutoWidth = false;
     p.finishBody(start, NodeKind.OperatorDeclaration, op);
 }

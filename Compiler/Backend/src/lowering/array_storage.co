@@ -2,7 +2,7 @@
 
 // See Documentation/compiler/internals/Backend.rst
 
-using Frontend: NodeId, ResolvedType;
+using Frontend: Keyword, NodeId, Operator, ResolvedType;
 using lowering.aggregate_storage: allocateLocal, readSlot;
 using lowering.array_cells: assignCells;
 using lowering.array_shape: descriptor, extentEnd, fixedShape;
@@ -38,7 +38,7 @@ pub fn assignArray(FunctionLowering f, NodeId site, ValueRef slot, ResolvedType 
         m.storeBuffer(byte, slot, tag);
         dest = m.field(f.owner.slotType(f.context, site, type), slot, 1);
         def payload := m.extract(value, 1);
-        def present := m.compare("!=", tag, m.constant(byte, 0), false);
+        def present := m.compare(Operator.ONotEqual, tag, m.constant(byte, 0), false);
         buffer = m.select(present, payload, m.initial(storage));
     }
     if (array.element().hasArrayShape()) {
@@ -54,7 +54,7 @@ pub fn assignArray(FunctionLowering f, NodeId site, ValueRef slot, ResolvedType 
 pub fn<ValueRef> snapshot(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, bool transfer ?: false) {
     if (!f.active()) return value;
     def m := f.module;
-    if (!transfer && type.name == "string" && m.constantValueOf(value)) return value;
+    if (!transfer && type.name == Keyword.KString && m.constantValueOf(value)) return value;
     if (f.owner.ownsBuffers(type)) {
         def slot := f.ownStruct(site, type, true, transfer);
         assignStruct(f, site, type, slot, value);
@@ -106,7 +106,7 @@ fn<ValueRef> convertRows(FunctionLowering f, NodeId id, ValueRef value, Resolved
     // A required extent can fill an unknown dimension, but may never
     // replace a different known length (including zero).
     usize? count := target.length();
-    if (count != null) m.checkArray(m.compare("!=", m.extract(result, 1), word(f, count), false), true);
+    if (count != null) m.checkArray(m.compare(Operator.ONotEqual, m.extract(result, 1), word(f, count), false), true);
     ResolvedType row = target.element();
     for (def i <- 2..extentEnd(target)) {
         row = row.payload();
@@ -116,7 +116,7 @@ fn<ValueRef> convertRows(FunctionLowering f, NodeId id, ValueRef value, Resolved
             def length := m.extract(extent, 0);
             def known := m.extract(extent, 1);
             def expected := word(f, width);
-            m.checkArray(m.compare("!=", m.select(known, length, expected), expected, false), true);
+            m.checkArray(m.compare(Operator.ONotEqual, m.select(known, length, expected), expected, false), true);
             extent = m.insert(extent, 0, expected);
             extent = m.insert(extent, 1, m.constant(m.integer(1), 1));
             result = m.insert(result, i, extent);
@@ -148,7 +148,7 @@ pub fn<ValueRef> convertArray(FunctionLowering f, NodeId id, ValueRef value, Res
         if (!f.active()) return {0, 0};
         def data := m.extract(value, 0);
         def length := m.extract(value, 1);
-        m.checkArray(m.compare("!=", length, word(f, count), false), true);
+        m.checkArray(m.compare(Operator.ONotEqual, length, word(f, count), false), true);
         if (count == 0) return m.initial(type);
         return readSlot(f, id, target, data);
     }

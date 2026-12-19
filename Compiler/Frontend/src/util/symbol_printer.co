@@ -3,6 +3,7 @@
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
 using std::console;
+using token.token: Operator;
 
 fn<string> parameters(SourceUnit u, NodeId id, bool primary) {
     string text = "";
@@ -13,7 +14,11 @@ fn<string> parameters(SourceUnit u, NodeId id, bool primary) {
         if (n.kind == NodeKind.PublicBlock && primary) part = parameters(u, child, true);
         else if (n.kind == NodeKind.Parameter || (primary && n.kind == NodeKind.HeaderField)) {
             NodeId? type := u.first(child, NodeKind.TypeReference);
-            if (type != null) part = u.node(type).value + (if (u.modifier(child, "...")) "..." else "") + " ";
+            if (type != null) {
+                part = u.node(type).value;
+                if (u.modifier(child, Operator.OEllipsis)) part += Operator.OEllipsis.spelling;
+                part += " ";
+            }
             part += n.value;
         }
         if (part == "") continue;
@@ -32,7 +37,8 @@ fn printScope(SymbolTable table, usize scope, string indent) {
         string visibility := if (s.visible) "public" else "private";
         string suffix = "";
         if (callable(s.kind)) {
-            suffix = "(" + parameters(u, s.declaration, s.primary) + ")";
+            string params := parameters(u, s.declaration, s.primary);
+            suffix = Operator.OParenOpen.spelling + params + Operator.OParenClose.spelling;
             bool first = true;
             for (def j <- 0..table.syntax(id).childCount) {
                 Node item := u.childNode(s.declaration, j);

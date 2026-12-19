@@ -2,7 +2,7 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind, SourceUnit;
-using token.token: TokenSpan;
+using token.token: Keyword, Operator, TokenSpan, isEquality, isLogical, isOrdering, isRangeOperator, isShift;
 using semantic.bodies: checkEnumSource;
 using semantic.body_checker: Body;
 using semantic.checked_program: CheckedProgram, LocalReference;
@@ -37,7 +37,7 @@ pub fn<bool> nonFiniteOperand(CheckedProgram program, usize body, NodeId id) {
 // in required constant mode, after ordinary range checking.
 fn<bool> knownBound(SourceUnit unit, NodeId id) {
     if (unit.node(id).kind == NodeKind.GroupExpression) return knownBound(unit, unit.child(id, 0));
-    return unit.node(id).kind != NodeKind.IfExpression && unit.node(id).value != "**";
+    return unit.node(id).kind != NodeKind.IfExpression && unit.node(id).value != Operator.OMulMul;
 }
 
 pub fn checkFiniteRangeBound(Body b, NodeId id, DiagnosticCode code) {
@@ -48,7 +48,7 @@ pub fn checkFiniteRangeBound(Body b, NodeId id, DiagnosticCode code) {
 }
 
 pub fn<ConstantValue> converted(ConstantValue value, ResolvedType target) {
-    if (target.name == "bool") return booleanValue(value.truth());
+    if (target.name == Keyword.KBoolean) return booleanValue(value.truth());
     if (target.floating()) return realValue(asFloat(value.lower, target.width(0)));
     return value;
 }
@@ -59,7 +59,7 @@ fn<ConstantValue?> conversion(CheckedProgram program, usize body, NodeId id, Res
     def source := program.expression(body, base).first();
     ConstantValue? operand := evaluateConstant(program, body, base, required, false, flow, testing);
     if (operand == null || sameType(source, type)) return operand;
-    if (type.name == "bool" || type.floating()) return converted(operand, type);
+    if (type.name == Keyword.KBoolean || type.floating()) return converted(operand, type);
     if (!type.integer()) return null;
     usize width := type.width(program.sizeBits);
     if (width == 0) return null;
@@ -79,7 +79,7 @@ fn<ConstantValue?> integerOperation(CheckedProgram program, usize body, NodeId i
     if (width == 0) return null;
     bool sign := !type.unsignedInteger();
     def unit := program.table.unit(program.symbolFor(body));
-    if (op == "/" || op == "%") {
+    if (op == Operator.ODiv || op == Operator.OMod) {
         if (y == "0") {
             if (required) program.table.fail(DiagnosticCode.IntegerZeroDivisor, "Integer divisor is zero", operandSpan(unit, unit.child(id, 1)));
             return null;
@@ -89,11 +89,11 @@ fn<ConstantValue?> integerOperation(CheckedProgram program, usize body, NodeId i
                                              unit.token(unit.childNode(id, 0).pastToken).span);
             return null;
         }
-    } else if ((op == "<<" || op == ">>") && (y.startsWith("-") || compareIntegers(y, width::str) >= 0)) {
+    } else if (isShift(op) && (y.startsWith("-") || compareIntegers(y, width::str) >= 0)) {
         if (required) program.table.fail(DiagnosticCode.ShiftCountOutOfRange,
                                          #"Shift count must be between 0 and {width - 1} for {type.name}", operandSpan(unit, unit.child(id, 1)));
         return null;
-    } else if (op == "**" && y.startsWith("-")) {
+    } else if (op == Operator.OMulMul && y.startsWith("-")) {
         if (required) program.table.fail(DiagnosticCode.NegativeExponent, "An integer exponent must be nonnegative", operandSpan(unit, unit.child(id, 1)));
         return null;
     }
@@ -110,34 +110,36 @@ fn<ConstantValue?> binary(CheckedProgram program, usize body, NodeId id, Resolve
     // checkNumeric records numeric comparisons and integer truth equality.
     // Logical operators split paths, but do not produce a constant binding.
     if (testing) {
-        if (op == "&&" || op == "||" || (op == "**" && type.floating())) return null;
-        if (type.name == "bool" && !((left.numeric() && right.numeric()) ||
-            ((left.integer() || left.name == "bool") && (right.integer() || right.name == "bool")))) return null;
+        if (isLogical(op) || (op == Operator.OMulMul && type.floating())) return null;
+        if (type.name == Keyword.KBoolean && !((left.numeric() && right.numeric()) ||
+            ((left.integer() || left.name == Keyword.KBoolean)
+                && (right.integer() || right.name == Keyword.KBoolean)))) return null;
     }
-    if (left.name == "typeinfo" && right.name == "typeinfo" && (op == "==" || op == "!=")) {
+    if (left.name == Keyword.KTypeinfo && right.name == Keyword.KTypeinfo && isEquality(op)) {
         ResolvedType? first := representedType(program, body, a, required);
         ResolvedType? second := representedType(program, body, b, required);
         if (first == null || second == null) return null;
-        return booleanValue(sameType(first, second) == (op == "=="));
+        return booleanValue(sameType(first, second) == (op == Operator.OEqual));
     }
     bool membership := (program.isRange(left) != program.isRange(right));
     ConstantValue? x := evaluateConstant(program, body, a, required, membership, flow, testing);
     if (x == null) return null;
-    if (op == "&&" && !x.truth()) return booleanValue(false);
-    if (op == "||" && x.truth()) return booleanValue(true);
-    if (op == "is" && program.expression(body, b).receiver) {
+    if (op == Operator.OAnd && !x.truth()) return booleanValue(false);
+    if (op == Operator.OOr && x.truth()) return booleanValue(true);
+    if (op == Keyword.KIs && program.expression(body, b).receiver) {
         def target := right.payload();
         bool primitive := left.numeric() && program.isNumber(target);
         return booleanValue(primitive || sameType(left, target));
     }
     ConstantValue? y := evaluateConstant(program, body, b, required, membership, flow, testing);
     if (y == null) return null;
-    if (op == "&&" || op == "||") return booleanValue(y.truth());
+    if (isLogical(op)) return booleanValue(y.truth());
     if (program.isRange(left) || program.isRange(right))
-        return booleanValue(rangeMatch(x, y, left, right) != (op == "!="));
-    if (op == "+" && type.name == "string") return textValue(x.lower.text + y.lower.text);
-    if (op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=") {
-        if (left.name == "bool" || right.name == "bool") return booleanValue((x.truth() == y.truth()) == (op == "=="));
+        return booleanValue(rangeMatch(x, y, left, right) != (op == Operator.ONotEqual));
+    if (op == Operator.OPlus && type.name == Keyword.KString) return textValue(x.lower.text + y.lower.text);
+    if (isEquality(op) || isOrdering(op)) {
+        if (left.name == Keyword.KBoolean || right.name == Keyword.KBoolean)
+            return booleanValue((x.truth() == y.truth()) == (op == Operator.OEqual));
         def common := if (right.floating() && (!left.floating() || right.width(0) > left.width(0))) right else left;
         return booleanValue(compare(op, x.lower, y.lower, common));
     }
@@ -157,7 +159,7 @@ pub fn<ConstantValue?> numericOperation(CheckedProgram program, usize body, Node
 fn<ConstantValue?> rangeValue(CheckedProgram program, usize body, NodeId id, ResolvedType type, bool required, bool membership) {
     def unit := program.table.unit(program.symbolFor(body));
     def n := unit.node(id);
-    if (n.kind != NodeKind.StructLiteral && n.value != ".." && n.value != "..=") return null;
+    if (n.kind != NodeKind.StructLiteral && !isRangeOperator(n.value)) return null;
     if (n.childCount < 2 || (n.kind == NodeKind.StructLiteral && n.childCount != 3)) return null;
     def endpoint := type.endpoint();
     ConstantValue result = booleanValue(false);
@@ -175,7 +177,7 @@ fn<ConstantValue?> rangeValue(CheckedProgram program, usize body, NodeId id, Res
         if (i == 0) result.lower = number;
         else result.upper = number;
     }
-    result.inclusive = n.value == "..=";
+    result.inclusive = n.value == Operator.ORangeInclusive;
     if (n.kind == NodeKind.StructLiteral) {
         ConstantValue? flag := evaluateConstant(program, body, unit.child(id, 2), required);
         if (flag == null) return null;
@@ -234,7 +236,7 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
     def n := unit.node(id);
     def k := n.kind;
     if (k == NodeKind.IntegerLiteral || k == NodeKind.CharacterLiteral || k == NodeKind.StringLiteral) return textValue(n.value);
-    if (k == NodeKind.BooleanLiteral) return booleanValue(n.value == "true");
+    if (k == NodeKind.BooleanLiteral) return booleanValue(n.value == Keyword.KTrue);
     if (k == NodeKind.GroupExpression || k == NodeKind.ExpressionStatement || (k == NodeKind.Block && n.childCount == 1))
         return evaluateConstant(program, body, unit.child(id, 0), required, membership, flow, testing);
     def info := program.expression(body, id);
@@ -257,7 +259,7 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
             if (item.kind == SymbolKind.Field && k == NodeKind.MemberExpression) return fieldValue(program, body, id, info.target, required);
         }
         if (k == NodeKind.ProviderExpression) return providerValue(program, body, id, required, testing);
-        if (testing && k == NodeKind.NameExpression && type.name == "bool") {
+        if (testing && k == NodeKind.NameExpression && type.name == Keyword.KBoolean) {
             bool? truth := program.localTruth(body, id);
             if (truth != null) return booleanValue(truth);
         }
@@ -269,7 +271,7 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
                 if (known != null) return scalarValue(known);
             }
         }
-        if (!required && type.name == "string") {
+        if (!required && type.name == Keyword.KString) {
             string? text := program.constantText(body, id);
             if (text != null) return textValue(text);
         }
@@ -296,11 +298,12 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
     if (k == NodeKind.BinaryExpression || k == NodeKind.TypeCheck) return binary(program, body, id, type, required, flow, testing);
     if (k == NodeKind.UnaryExpression) {
         ConstantValue? operand := evaluateConstant(program, body, unit.child(id, 0), required, false, flow, testing);
-        if (operand == null || n.value == "+") return operand;
-        if (n.value == "!") return booleanValue(!operand.truth());
-        if (n.value == "-" && type.floating()) return realValue(-operand.lower.real);
-        if (type.integer() && (n.value == "-" || n.value == "~"))
-            return integerOperation(program, body, id, type, "-", if (n.value == "~") "-1" else "0", operand.lower.text, required);
+        if (operand == null || n.value == Operator.OPlus) return operand;
+        if (n.value == Operator.ONot) return booleanValue(!operand.truth());
+        if (n.value == Operator.OMinus && type.floating()) return realValue(-operand.lower.real);
+        if (type.integer() && (n.value == Operator.OMinus || n.value == Operator.OTilde))
+            return integerOperation(program, body, id, type, Operator.OMinus.spelling,
+                                    if (n.value == Operator.OTilde) "-1" else "0", operand.lower.text, required);
     }
     return null;
 }

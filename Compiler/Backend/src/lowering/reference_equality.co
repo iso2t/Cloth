@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: ResolvedType, moreSpecific, referenceEquality;
+using Frontend: Operator, ResolvedType, moreSpecific, referenceEquality;
 using class_objects: objectData, typeTag;
 using function_abi: FunctionRef;
 using lowering.array_storage: word;
@@ -14,7 +14,7 @@ fn<ValueRef> matchesPeer(ProgramLowering owner, ValueRef peer, ResolvedType type
     def byte := m.integer(8);
     def tag := typeTag(owner, type.payload());
     def result := m.runtime("object_is", byte, [peer, tag, m.constant(byte, 1)]);
-    return m.compare("!=", result, m.constant(byte, 0), false);
+    return m.compare(Operator.ONotEqual, result, m.constant(byte, 0), false);
 }
 
 // The left object's dispatch table selects this callback. Test the peer
@@ -28,8 +28,8 @@ pub fn<FunctionRef> comparisonBody(ProgramLowering owner, ResolvedType type, str
     m.begin(function);
     def left := m.parameter(0);
     def peer := m.parameter(1);
-    for (def name <- ["!=", "=="]) {
-        if (name == "!=" && op == "==") continue;
+    for (def name <- [Operator.ONotEqual.spelling, Operator.OEqual.spelling]) {
+        if (name == Operator.ONotEqual && op == Operator.OEqual) continue;
         def methods := referenceEquality(program, type, name);
         for (def i <- 0..methods::size) {
             def method := methods[i];
@@ -42,7 +42,7 @@ pub fn<FunctionRef> comparisonBody(ProgramLowering owner, ResolvedType type, str
             for (def j <- (i + 1)..methods::size) {
                 if (moreSpecific(program, method, methods[j])) continue;
                 competing = true;
-                tie = m.binary("|", tie, matchesPeer(owner, peer, methods[j].parameter), false);
+                tie = m.binary(Operator.OPipe, tie, matchesPeer(owner, peer, methods[j].parameter), false);
             }
             if (competing) {
                 def ambiguous := m.block("ambiguous");
@@ -61,7 +61,8 @@ pub fn<FunctionRef> comparisonBody(ProgramLowering owner, ResolvedType type, str
             }
             if (!owner.valid()) return function;
             ValueRef result = m.invoke(body, [left, argument]);
-            if (name != op) result = m.integerCast(m.compare("==", result, m.constant(byte, 0), false), byte, false);
+            if (name != op)
+                result = m.integerCast(m.compare(Operator.OEqual, result, m.constant(byte, 0), false), byte, false);
             m.ret(result);
             m.position(next);
         }
@@ -72,7 +73,7 @@ pub fn<FunctionRef> comparisonBody(ProgramLowering owner, ResolvedType type, str
 
 fn<ValueRef> dispatch(FunctionLowering f, ResolvedType view, ValueRef left, ValueRef right, bool negate, bool directLeft) {
     def m := f.module;
-    usize slot := f.owner.methodSlot(view, 0, 0, if (negate) "!=" else "==");
+    usize slot := f.owner.methodSlot(view, 0, 0, if (negate) Operator.ONotEqual.spelling else Operator.OEqual.spelling);
     def byte := m.integer(8);
     def direct := m.constant(byte, if (directLeft) 1 else 0);
     def method := m.runtime("object_method", m.pointer(), [left, word(f, slot), direct]);
@@ -88,7 +89,7 @@ pub fn<ValueRef> compareReferences(FunctionLowering f, ResolvedType view, ValueR
         objectData(f, left, directLeft);
         objectData(f, right, directRight);
         def result := dispatch(f, view, left, right, negate, directLeft);
-        return m.compare("!=", result, m.constant(byte, 0), false);
+        return m.compare(Operator.ONotEqual, result, m.constant(byte, 0), false);
     }
     // A Number can hold either a primitive or a class with custom equality.
     def x := numberIs(f, left, {"Object", 0}, directLeft);
@@ -96,7 +97,7 @@ pub fn<ValueRef> compareReferences(FunctionLowering f, ResolvedType view, ValueR
     def objects := m.block("number.objects");
     def primitives := m.block("number.primitives");
     def end := m.block("number.compared");
-    m.branch(m.binary("&", x, y, false), objects, primitives);
+    m.branch(m.binary(Operator.OAmpersand, x, y, false), objects, primitives);
     m.position(objects);
     // Either operand can require the Number checks, but the comparison
     // dispatch slot always belongs to the left operand's static view.
@@ -104,8 +105,9 @@ pub fn<ValueRef> compareReferences(FunctionLowering f, ResolvedType view, ValueR
     def objectExit := m.jump(end);
     m.position(primitives);
     def same := equalNumbers(f, left, right, false, false, directLeft, directRight);
-    def numeric := m.integerCast(if (negate) m.unary("~", same) else same, byte, false);
+    def numeric := m.integerCast(if (negate) m.unary(Operator.OTilde, same) else same, byte, false);
     def primitiveExit := m.jump(end);
     m.position(end);
-    return m.compare("!=", m.phi(compared, objectExit, numeric, primitiveExit), m.constant(byte, 0), false);
+    def result := m.phi(compared, objectExit, numeric, primitiveExit);
+    return m.compare(Operator.ONotEqual, result, m.constant(byte, 0), false);
 }

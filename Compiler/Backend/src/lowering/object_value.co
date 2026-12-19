@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: classEqualityMayCall, NodeId, NodeKind, ResolvedType, SymbolKind;
+using Frontend: Keyword, Operator, classEqualityMayCall, NodeId, NodeKind, ResolvedType, SymbolKind;
 using class_objects: objectData, objectField;
 using lowered_module: BlockRef;
 using lowering.aggregate_storage: initializeField, readSlot;
@@ -30,7 +30,7 @@ pub fn ownershipIntrinsic(FunctionLowering f, NodeId id, string key) {
 
 pub fn<bool> directSelf(FunctionLowering f, NodeId id) {
     if (f.unit.node(id).kind == NodeKind.GroupExpression) return directSelf(f, f.unit.child(id, 0));
-    return f.unit.node(id).kind == NodeKind.NameExpression && f.unit.node(id).value == "self";
+    return f.unit.node(id).kind == NodeKind.NameExpression && f.unit.node(id).value == Keyword.KSelf;
 }
 
 pub fn<ValueRef> fieldSlot(FunctionLowering f, NodeId id, ValueRef? supplied ?: null) {
@@ -59,7 +59,7 @@ pub fn<ValueRef> handleOf(FunctionLowering f, ValueRef value, bool nullable) {
     if (!nullable) return value;
     def m := f.module;
     def payload := m.extract(value, 1);
-    def present := m.compare("!=", m.extract(value, 0), m.constant(m.integer(8), 0), false);
+    def present := m.compare(Operator.ONotEqual, m.extract(value, 0), m.constant(m.integer(8), 0), false);
     return m.select(present, payload, m.constant(m.integer(64), 0));
 }
 
@@ -74,8 +74,9 @@ pub fn<ValueRef> equalObjects(FunctionLowering f, ValueRef x, ValueRef y, bool l
             def present := m.block("objects.present");
             done = m.block("objects.compared");
             def zero := m.constant(m.integer(64), 0);
-            def rhs := m.compare("!=", right, zero, false);
-            m.branch(m.binary("&", m.compare("!=", left, zero, false), rhs, false), present, done);
+            def rhs := m.compare(Operator.ONotEqual, right, zero, false);
+            def lhs := m.compare(Operator.ONotEqual, left, zero, false);
+            m.branch(m.binary(Operator.OAmpersand, lhs, rhs, false), present, done);
             m.position(present);
         }
         objectData(f, left, leftSelf);
@@ -85,7 +86,7 @@ pub fn<ValueRef> equalObjects(FunctionLowering f, ValueRef x, ValueRef y, bool l
             m.position(done);
         }
     }
-    return m.compare("==", left, right, false);
+    return m.compare(Operator.OEqual, left, right, false);
 }
 
 pub fn<ValueRef> objectComparison(FunctionLowering f, NodeId a, NodeId b, string op) {
@@ -100,21 +101,23 @@ pub fn<ValueRef> objectComparison(FunctionLowering f, NodeId a, NodeId b, string
     bool number := program.isNumber(x.payload()) || program.isNumber(y.payload());
     def type := if (program.isNumber(y.payload())) y.payload() else x.payload();
     if (number) {
-        ResolvedType optional := {type.name + "?", type.symbol};
+        ResolvedType optional := {type.name + Operator.OQuestion.spelling, type.symbol};
         if (x.payload().numeric()) left = f.convert(a, left, if (x.nullable()) optional else type);
         if (y.payload().numeric()) right = f.convert(b, right, if (y.nullable()) optional else type);
         if (!f.active()) return {0, 0};
     }
     if (!x.payload().numeric() && !y.payload().numeric() && classEqualityMayCall(program, type, op)) {
-        def same := compareOptional(f, a, type, left, right, op == "!=", f.typeOf(a).nullable(), f.typeOf(b).nullable(),
-            0, null, directSelf(f, a), directSelf(f, b), x.payload());
+        def same := compareOptional(f, a, type, left, right, op == Operator.ONotEqual,
+                                    x.nullable(), y.nullable(), 0, null, directSelf(f, a),
+                                    directSelf(f, b), x.payload());
         return f.module.integerCast(same, f.module.integer(8), false);
     }
-    bool check := op != "===" && (before != f.effects || !f.owner.program.liveObject(f.context, a)
+    bool check := op != Operator.OIdentity && (before != f.effects || !f.owner.program.liveObject(f.context, a)
         || !f.owner.program.liveObject(f.context, b));
     def same := if (number) equalNumbers(f, left, right, x.nullable(), y.nullable(), directSelf(f, a), directSelf(f, b))
                 else equalObjects(f, left, right, x.nullable(), y.nullable(), check, directSelf(f, a), directSelf(f, b));
-    return f.module.integerCast(if (op == "!=") f.module.unary("~", same) else same, f.module.integer(8), false);
+    def test := if (op == Operator.ONotEqual) f.module.unary(Operator.OTilde, same) else same;
+    return f.module.integerCast(test, f.module.integer(8), false);
 }
 
 pub fn<ValueRef> deleteObject(FunctionLowering f, NodeId site) {

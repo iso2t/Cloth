@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: CallTarget, NodeId, ResolvedType;
+using Frontend: CallTarget, NodeId, ResolvedType, isEquality;
 using class_objects: objectData;
 using function_abi: FunctionRef;
 using lowering.array_storage: snapshot;
@@ -29,7 +29,7 @@ pub fn<ValueRef> reverseOperator(FunctionLowering f, NodeId id, CallTarget selec
     if (f.owner.objectMethod(selected.body) && !f.owner.program.liveObject(f.context, source)) {
         objectData(f, receiver, directSelf(f, source));
         def op := f.unit.node(id).value;
-        if ((op == "==" || op == "!=") && f.owner.program.isObject(parameter)) objectData(f, value, false);
+        if (isEquality(op) && f.owner.program.isObject(parameter)) objectData(f, value, false);
     }
     def method := operatorFunction(f, selected.body, f.typeOf(source));
     if (!f.active()) return {0, 0};

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, NodeKind, ResolvedType;
+using Frontend: NodeId, NodeKind, Operator, ResolvedType;
 using lowered_module: BlockRef;
 using lowering.array_shape: capacityIndex, childBounds, fixedBounds, fixedShape, sharedShape, storeFixedWitness, tracksShape;
 using lowering.array_storage: word;
@@ -81,9 +81,9 @@ fn copyBuffer(FunctionLowering f, NodeId site, ResolvedType type, ValueRef cells
     else if (store) storeValue(f, site, element, cell, m.load(value), initialize, dimensions, tracksShape(element), storage, child);
     else m.store(readSlot(f, site, element, cell, tracksShape(element)), value);
     if (!f.active()) return;
-    def step := m.binary("+", index, word(f, 1), false);
+    def step := m.binary(Operator.OPlus, index, word(f, 1), false);
     m.incoming(index, step, m.current());
-    m.branch(m.compare("<", step, word(f, count), false), body, end);
+    m.branch(m.compare(Operator.OLess, step, word(f, count), false), body, end);
     m.position(end);
 }
 

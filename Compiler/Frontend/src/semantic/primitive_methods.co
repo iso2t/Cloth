@@ -10,6 +10,8 @@ using semantic.constants: evaluateConstant;
 using semantic.symbol_table: SymbolKind;
 using semantic.operators: numericPeer, takesPrecision;
 using semantic.types: ResolvedType, plain;
+using token.token: Keyword, Operator;
+using token.type_spellings: CHAR_ARRAY, STRING_ARRAY;
 
 typedef<struct> Signature { pub string result, pub string first, pub string second; }
 
@@ -18,29 +20,36 @@ typedef<struct> Signature { pub string result, pub string first, pub string seco
 fn<Signature?> signature(ResolvedType receiver, string name) {
     if (receiver.numeric()) {
         if (name == "abs") return {receiver.name, "", ""};
-        if (name == "signum") return {"int", "", ""};
+        if (name == "signum") return {Keyword.KInteger.spelling, "", ""};
         if (name == "clamp") return {receiver.name, receiver.name, receiver.name};
         if (!receiver.integer()) return null;
-        if (name == "leadingZeros" || name == "trailingZeros") return {"usize", "", ""};
-        if (name == "toStringRadix") return {"string", "int", ""};
+        if (name == "leadingZeros" || name == "trailingZeros") return {Keyword.KUsize.spelling, "", ""};
+        if (name == "toStringRadix") return {Keyword.KString.spelling, Keyword.KInteger.spelling, ""};
         return null;
     }
-    if (name == "toInt" && (receiver.name == "char" || receiver.name == "bool")) return {"int", "", ""};
-    if ((name == "toUpperCase" || name == "toLowerCase") && (receiver.name == "char" || receiver.name == "string"))
+    if (name == "toInt" && (receiver.name == Keyword.KCharacter || receiver.name == Keyword.KBoolean))
+        return {Keyword.KInteger.spelling, "", ""};
+    if ((name == "toUpperCase" || name == "toLowerCase")
+        && (receiver.name == Keyword.KCharacter || receiver.name == Keyword.KString))
         return {receiver.name, "", ""};
-    if (receiver.name == "char" && (name == "isWhitespace" || name == "isLetter" || name == "isDigit"
-        || name == "isLetterOrDigit" || name == "isUpperCase" || name == "isLowerCase")) return {"bool", "", ""};
-    if (receiver.name != "string") return null;
-    if (name == "substring") return {"string", "usize", "usize"};
-    if (name == "replace" || name == "replaceFirst") return {"string", "string", "string"};
-    if (name == "isEmpty" || name == "isBlank") return {"bool", "", ""};
-    if (name == "trim" || name == "trimStart" || name == "trimEnd") return {"string", "", ""};
-    if (name == "toChars") return {"char[]", "", ""};
-    if (name == "charAt") return {"char", "usize", ""};
-    if (name == "split") return {"string[]", "string", ""};
-    if (name == "contains" || name == "startsWith" || name == "endsWith") return {"bool", "string", ""};
-    if (name == "indexOf" || name == "lastIndexOf") return {"usize?", "string", ""};
-    if (name == "removePrefix" || name == "removeSuffix") return {"string", "string", ""};
+    if (receiver.name == Keyword.KCharacter && (name == "isWhitespace" || name == "isLetter" || name == "isDigit"
+        || name == "isLetterOrDigit" || name == "isUpperCase"
+        || name == "isLowerCase")) return {Keyword.KBoolean.spelling, "", ""};
+    if (receiver.name != Keyword.KString) return null;
+    if (name == "substring") return {Keyword.KString.spelling, Keyword.KUsize.spelling, Keyword.KUsize.spelling};
+    if (name == "replace" || name == "replaceFirst")
+        return {Keyword.KString.spelling, Keyword.KString.spelling, Keyword.KString.spelling};
+    if (name == "isEmpty" || name == "isBlank") return {Keyword.KBoolean.spelling, "", ""};
+    if (name == "trim" || name == "trimStart" || name == "trimEnd") return {Keyword.KString.spelling, "", ""};
+    if (name == "toChars") return {CHAR_ARRAY, "", ""};
+    if (name == "charAt") return {Keyword.KCharacter.spelling, Keyword.KUsize.spelling, ""};
+    if (name == "split") return {STRING_ARRAY, Keyword.KString.spelling, ""};
+    if (name == "contains" || name == "startsWith" || name == "endsWith")
+        return {Keyword.KBoolean.spelling, Keyword.KString.spelling, ""};
+    if (name == "indexOf" || name == "lastIndexOf")
+        return {Keyword.KUsize.spelling + Operator.OQuestion.spelling, Keyword.KString.spelling, ""};
+    if (name == "removePrefix" || name == "removeSuffix")
+        return {Keyword.KString.spelling, Keyword.KString.spelling, ""};
     return null;
 }
 
@@ -56,10 +65,11 @@ pub fn<ResolvedType?> nonReturningReceiver(Body b, NodeId id) {
         // A typed bound fixes the width even if the first bound is a literal.
         ResolvedType? hint = numericPeer(b, b.child(id, 1), false);
         if (hint == null) hint = numericPeer(b, b.child(id, 2), false);
-        if (hint == null && (takesPrecision(b, b.child(id, 1)) || takesPrecision(b, b.child(id, 2)))) hint = plain("float");
+        if (hint == null && (takesPrecision(b, b.child(id, 1)) || takesPrecision(b, b.child(id, 2))))
+            hint = plain(Keyword.KFloat);
         if (hint != null && b.table.member(b.program.primitiveOwner(hint), n.value, SymbolKind.Method) != 0) return hint;
     }
-    for (def family <- ["int", "float", "bool", "string", "char"]) {
+    for (def family <- [Keyword.KInteger, Keyword.KFloat, Keyword.KBoolean, Keyword.KString, Keyword.KCharacter]) {
         def type := plain(family);
         if (signature(type, n.value) != null && b.table.member(b.program.primitiveOwner(type), n.value, SymbolKind.Method) != 0)
             return type;
@@ -80,7 +90,7 @@ pub fn<bool> primitiveMethod(Body b, usize target, ResolvedType receiver) {
     string first := if (info.parameters::size > 0) memberType(b, info.parameters[0].type, receiver, method.owner).name else "";
     string second := if (info.parameters::size > 1) memberType(b, info.parameters[1].type, receiver, method.owner).name else "";
     return result.name == expected.result && second == expected.second
-        && (first == expected.first || (method.name == "split" && first == "char"));
+        && (first == expected.first || (method.name == "split" && first == Keyword.KCharacter));
 }
 
 // Fold checked expressions at their own widths. Unknown values keep the
@@ -105,7 +115,8 @@ pub fn checkNumericMethod(Body b, NodeId id, ResolvedType receiver) {
     } else if (name == "clamp") {
         ConstantValue? low := evaluateConstant(b.program, b.body, b.child(id, 1), false);
         ConstantValue? high := evaluateConstant(b.program, b.body, b.child(id, 2), false);
-        bool reversed := low != null && high != null && compare(">", low.lower, high.lower, receiver);
+        bool reversed := low != null && high != null
+            && compare(Operator.OGreater, low.lower, high.lower, receiver);
         if (receiver.integer() && reversed)
             b.table.fail(DiagnosticCode.InvalidClampBounds, "The minimum clamp bound exceeds the maximum", where);
         if (receiver.floating() && (reversed || (low != null && low.lower.real != low.lower.real)

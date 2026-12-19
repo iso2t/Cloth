@@ -19,13 +19,16 @@ using semantic.statements: conditional;
 using semantic.states: stateHost, stateTarget, transition;
 using semantic.symbol_table: Symbol, SymbolKind;
 using semantic.types: ResolvedType, baseName, genericBound, genericName, lookup, plain, sameType, typeNamed, valueType;
+using token.token: Keyword, Operator, isShift;
+using token.type_spellings: FLOAT_BOUND, arraySuffix;
 using util.unicode_identifier: sameName;
 
 pub fn<ExpressionInfo> expression(Body b, NodeId id, ResolvedType? hint ?: null, final ResolvedType[] expected ?: [],
                                   bool qualifier ?: false) {
     if (b.failed()) return empty();
     ExpressionInfo result = evaluate(b, id, hint, expected);
-    if (!qualifier && result.receiver && b.node(id).kind == NodeKind.NameExpression && b.node(id).value == "self") {
+    if (!qualifier && result.receiver && b.node(id).kind == NodeKind.NameExpression
+        && b.node(id).value == Keyword.KSelf) {
         b.table.fail(DiagnosticCode.ReceiverOutsideMethod, "self requires a member body", b.node(id).span);
         return empty();
     }
@@ -75,7 +78,7 @@ pub fn<ExpressionInfo> subscript(Body b, NodeId id, string op, NodeId? rhs ?: nu
     ResolvedType array = scalar(b, b.child(id, 0));
     if (!array.array() && array.symbol == 0) {
         string bound := genericBound(b.table, b.context, array.name);
-        if (bound.endsWith("]")) array = typeNamed(b.table, b.context, bound);
+        if (bound.endsWith(Operator.OBracketClose.spelling)) array = typeNamed(b.table, b.context, bound);
     }
     if (!array.array() && array.symbol != 0 && !array.nullable()) return indexed(b, id, array, op, rhs);
     NodeId[] proofs = [];
@@ -120,7 +123,7 @@ pub fn<ExpressionInfo> functionValue(Body b, NodeId id, final usize[] group, Res
 
 fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, final ResolvedType[] destinations) {
     Node n := b.node(id);
-    if (n.value == "self") {
+    if (n.value == Keyword.KSelf) {
         if (b.beforeInitialization || (b.initializing != 0 && !b.fieldReceiver)) {
             string message := if (b.beforeInitialization) "'self' is unavailable before instance initialization"
                               else "'self' cannot be used as a value during field initialization";
@@ -147,7 +150,7 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
             b.unknownEffect();
             b.applyWrites(writes);
             b.forgetMutableMetadata();
-            if (binding.type.name == "void") return empty();
+            if (binding.type.name == Keyword.KVoid) return empty();
         }
         if (binding.live) b.program.recordLive(b.body, id);
         if (hint != null && hint.array() && !hint.growable() && binding.type.array()) {
@@ -234,8 +237,8 @@ fn<ResolvedType> refineShape(ResolvedType expected, ResolvedType actual) {
     def source := actual.payload();
     def row := refineShape(target.element(), source.element());
     string count := if (target.growable()) source.extent() else target.extent();
-    ResolvedType result = row.withOuterArray("[" + count + "]");
-    if (expected.nullable()) result.name += "?";
+    ResolvedType result = row.withOuterArray(arraySuffix(count));
+    if (expected.nullable()) result.name += Operator.OQuestion.spelling;
     return result;
 }
 
@@ -246,18 +249,20 @@ fn<ResolvedType?> elementHint(Body b, NodeId id) {
     def part := b.unit.ungroup(id);
     def n := b.node(part);
     if (n.kind == NodeKind.NameExpression) return localHint(b, part);
-    if (n.kind == NodeKind.NullLiteral) return plain("null");
-    if (n.kind == NodeKind.FloatLiteral) return plain("float");
-    if (n.kind == NodeKind.BooleanLiteral) return plain("bool");
-    if (n.kind == NodeKind.StringLiteral) return plain("string");
-    if (n.kind == NodeKind.CharacterLiteral) return plain("char");
-    if (n.kind == NodeKind.UnaryExpression && (n.value == "+" || n.value == "-")) return elementHint(b, b.child(part, 0));
+    if (n.kind == NodeKind.NullLiteral) return plain(Keyword.KNull);
+    if (n.kind == NodeKind.FloatLiteral) return plain(Keyword.KFloat);
+    if (n.kind == NodeKind.BooleanLiteral) return plain(Keyword.KBoolean);
+    if (n.kind == NodeKind.StringLiteral) return plain(Keyword.KString);
+    if (n.kind == NodeKind.CharacterLiteral) return plain(Keyword.KCharacter);
+    if (n.kind == NodeKind.UnaryExpression && (n.value == Operator.OPlus || n.value == Operator.OMinus))
+        return elementHint(b, b.child(part, 0));
     if (n.kind == NodeKind.CastExpression || (n.kind == NodeKind.BinaryExpression &&
-        (n.value == "+" || n.value == "-" || n.value == "*" || n.value == "/" || n.value == "%"
-         || n.value == "**" || n.value == "<<" || n.value == ">>"))) return numericPeer(b, part, false);
+        (n.value == Operator.OPlus || n.value == Operator.OMinus || n.value == Operator.OMul
+            || n.value == Operator.ODiv || n.value == Operator.OMod
+         || n.value == Operator.OMulMul || isShift(n.value)))) return numericPeer(b, part, false);
     if (n.kind == NodeKind.ArrayLiteral) {
         ResolvedType? inner := arrayElementHint(b, part);
-        if (inner != null) return inner.withOuterArray("[" + n.childCount::str + "]");
+        if (inner != null) return inner.withOuterArray(n.childCount);
     }
     return null;
 }
@@ -297,7 +302,7 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
             element = array.element();
         } else {
             element = arrayElementHint(b, id);
-            if (element != null && element.name == "null") b.checkInferred(element, n.span);
+            if (element != null && element.name == Keyword.KNull) b.checkInferred(element, n.span);
             if (b.failed()) return empty();
         }
         if (element == null && n.childCount == 0) {
@@ -310,7 +315,7 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
                 b.table.fail(DiagnosticCode.PointerLifetime, "This expression does not accept a borrowed pointer", b.part(id, i).span);
                 return empty();
             }
-            if (hint == null && t.name == "bool" && element != null && element.integer()) element = t;
+            if (hint == null && t.name == Keyword.KBoolean && element != null && element.integer()) element = t;
             if (element == null) element = t;
             else if (!b.accepts(element, t))
                 b.table.fail(DiagnosticCode.InvalidArray, #"Array element requires '{element.name}', got '{t.name}'", b.part(id, i).span, "here");
@@ -323,7 +328,7 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
         if (element == null) return empty();
         // An unannotated literal has a fixed outer dimension. Keep the
         // remaining dimensions in their original order for nested rows.
-        return value(element.withOuterArray("[" + n.childCount::str + "]"));
+        return value(element.withOuterArray(n.childCount));
     }
     if (hint == null || hint.symbol == 0 || b.table.syntax(hint.symbol).kind != NodeKind.StructDeclaration) {
         b.table.fail(DiagnosticCode.InvalidStructLiteral, "Struct literal needs a matching struct type and field count", n.span);
@@ -358,19 +363,21 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
     Node n := b.node(id);
     NodeKind k := n.kind;
     if (k == NodeKind.NameExpression || k == NodeKind.CallExpression) return name(b, id, k == NodeKind.CallExpression, hint, expected);
-    if (k == NodeKind.TypeExpression && n.value.contains("[")) {
-        usize? open := n.value.indexOf("[");
+    if (k == NodeKind.TypeExpression && n.value.contains(Operator.OBracketOpen.spelling)) {
+        usize? open := n.value.indexOf(Operator.OBracketOpen.spelling);
         if (open != null) {
             string prefix := n.value.substring(0, open);
-            if (prefix.endsWith("::values")) {
-                ResolvedType enumeration := typeNamed(b.table, b.context, prefix.removeSuffix("::values"));
+            string provider := Operator.OColonColon.spelling + "values";
+            if (prefix.endsWith(provider)) {
+                ResolvedType enumeration := typeNamed(b.table, b.context, prefix.removeSuffix(provider));
                 if (enumeration.symbol != 0 && b.table.syntax(enumeration.symbol).kind == NodeKind.EnumDeclaration)
                     return value(enumeration);
             }
             usize slot := b.local(prefix);
             if (slot != 0) {
                 ResolvedType indexed = b.locals[slot - 1].type;
-                for (char ch <- n.value.toChars()) if (ch == '[' && indexed.array()) indexed = indexed.element();
+                string[] dimensions := n.value.split(Operator.OBracketOpen.spelling);
+                for (def i <- 1..dimensions::size) if (indexed.array()) indexed = indexed.element();
                 return value(indexed);
             }
         }
@@ -383,23 +390,26 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
         usize owner := b.table.enclosing(b.context, SymbolKind.State);
         if (owner == 0) return empty();
         def payload := b.program.specializeType(b.body, b.program.signature(owner).value);
-        if (payload.name == "void") b.table.fail(DiagnosticCode.UnknownName, "This state has no payload to read", n.span, "", b.table.get(owner).span);
+        if (payload.name == Keyword.KVoid)
+            b.table.fail(DiagnosticCode.UnknownName, "This state has no payload to read",
+                         n.span, "", b.table.get(owner).span);
         return value(payload, owner);
     }
     if (k == NodeKind.IntegerLiteral) return integer(b, id, hint, false);
     if (k == NodeKind.FloatLiteral) {
-        ResolvedType type = plain("float");
-        if (hint != null && (hint.payload().floating() || b.program.parameterBound(b.context, hint.payload().name) == "float<_>")) type = hint.payload();
+        ResolvedType type = plain(Keyword.KFloat);
+        if (hint != null && (hint.payload().floating()
+            || b.program.parameterBound(b.context, hint.payload().name) == FLOAT_BOUND)) type = hint.payload();
         if (type.floating() && !finite(floatingValue(n.value, type.width(0)))) {
             if (b.numericArgument != null) b.rejectNumericArgument();
             else b.table.fail(DiagnosticCode.FloatRange, #"Floating-point literal is outside {type.name}", n.span);
         }
         return value(type);
     }
-    if (k == NodeKind.CharacterLiteral) return value(plain("char"));
-    if (k == NodeKind.BooleanLiteral) return value(plain("bool"));
-    if (k == NodeKind.NullLiteral) return value(if (hint != null && hint.nullable()) hint else plain("null"));
-    if (k == NodeKind.StringLiteral || k == NodeKind.StringSegment) return value(plain("string"));
+    if (k == NodeKind.CharacterLiteral) return value(plain(Keyword.KCharacter));
+    if (k == NodeKind.BooleanLiteral) return value(plain(Keyword.KBoolean));
+    if (k == NodeKind.NullLiteral) return value(if (hint != null && hint.nullable()) hint else plain(Keyword.KNull));
+    if (k == NodeKind.StringLiteral || k == NodeKind.StringSegment) return value(plain(Keyword.KString));
     if (k == NodeKind.InterpolatedString) {
         for (def i <- 0..n.childCount) {
             def part := b.child(id, i);
@@ -409,7 +419,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
                 b.table.fail(DiagnosticCode.UnsupportedInterpolationType, #"No text conversion for {type.name}", b.part(part, 0).span);
             else b.program.useFormatter(b.body, part, type);
         }
-        return value(plain("string"));
+        return value(plain(Keyword.KString));
     }
     if (k == NodeKind.ExpressionStatement || k == NodeKind.GroupExpression || k == NodeKind.Interpolation || k == NodeKind.NamedArgument)
         return expression(b, b.child(id, 0), hint, expected);
@@ -420,7 +430,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
             return empty();
         }
         for (def i <- 0..result.results::size) {
-            if (!result.results[i].nullable()) result.results[i].name += "?";
+            if (!result.results[i].nullable()) result.results[i].name += Operator.OQuestion.spelling;
         }
         return result;
     }

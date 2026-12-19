@@ -5,6 +5,7 @@ using semantic.calls: specializeMember;
 using semantic.checked_program: CheckedProgram;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, sameType;
+using token.token: Operator;
 
 pub typedef<struct> ReferenceEquality {
     pub usize method, pub ResolvedType owner, pub ResolvedType parameter;
@@ -49,11 +50,12 @@ pub fn<ReferenceEquality[]> referenceEquality(CheckedProgram program, ResolvedTy
 }
 
 pub fn<bool> classEqualityMayCall(CheckedProgram program, ResolvedType view, string op) {
-    if (op == "===" || !program.isObject(view)) return false;
+    if (op == Operator.OIdentity || !program.isObject(view)) return false;
     def table := program.table;
     for (def id <- 1..=table.size()) {
         def member := table.get(id);
-        if (member.kind != SymbolKind.Operator || !member.visible || (member.name != op && member.name != "==")) continue;
+        if (member.kind != SymbolKind.Operator || !member.visible
+            || (member.name != op && member.name != Operator.OEqual)) continue;
         if (table.syntax(member.owner).kind != NodeKind.ClassDeclaration) continue;
         if (view.name != "Object" && !program.inherits(member.owner, view.symbol) && !program.inherits(view.symbol, member.owner)) continue;
         def owner := if (view.symbol == member.owner) view else program.signature(member.owner).value;

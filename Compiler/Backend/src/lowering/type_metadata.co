@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, NodeKind, ResolvedType;
+using Frontend: NodeId, NodeKind, Operator, ResolvedType;
 using lowering.array_storage: word;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
@@ -86,7 +86,7 @@ pub fn<ValueRef> query(FunctionLowering f, NodeId id, NodeId base, string name) 
         if (known == null) {
             def invalid := m.block("invalid");
             def valid := m.block("valid");
-            m.branch(m.compare("==", flag, m.constant(m.integer(8), 0), false), invalid, valid);
+            m.branch(m.compare(Operator.OEqual, flag, m.constant(m.integer(8), 0), false), invalid, valid);
             m.position(invalid);
             m.runtime("error", m.scalar(Scalar.Void), [m.errorLabel("type metadata requires " + requirement)]);
             m.unreachable();

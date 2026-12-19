@@ -8,13 +8,13 @@ using parser.cursor: Mark, Parser;
 using parser.subs.expression_parser: continueExpression, finishResults, parseExpression, parseResults, parseStructLiteral;
 using parser.subs.statement_parser: parseBlock;
 using parser.subs.type_parser: named, parseType, typedTargetEnd;
-using token.token: TokenSpan, TokenType;
+using token.token: Keyword, Operator, TokenSpan, TokenType;
 
 pub fn<bool> receiving(Parser p, usize i, bool write) =
-    p.isToken(TokenType.Identifier, i) || p.at("_", i) || (write && p.at("self", i));
+    p.isToken(TokenType.Identifier, i) || p.at(Operator.OUnderscore, i) || (write && p.at(Keyword.KSelf, i));
 
 pub fn<bool> startsBinding(Parser p) {
-    if (p.at("def")) return true;
+    if (p.at(Keyword.KDef)) return true;
     usize start = 0;
     usize past = typedTargetEnd(p);
     if (past == 0) return false;
@@ -22,20 +22,23 @@ pub fn<bool> startsBinding(Parser p) {
         // A * b, A & b and A < B > c can also be expressions.
         if (past != 0) {
             string before := p.peek(past - 2).lexeme;
-            if (!named(p, start) || (before != ">" && before != "*" && before != "**" && before != "&")) return true;
+            if (!named(p, start) || (before != Operator.OGreater && before != Operator.OMul
+                && before != Operator.OMulMul && before != Operator.OAmpersand)) return true;
         } else {
             if (!receiving(p, start, false)) return false;
             past = start + 1;
         }
-        if (!p.at(",", past)) return p.at("=", past) || p.at(":=", past) || (start == 0 && p.at("{", past));
+        if (!p.at(Operator.OComma, past))
+            return p.at(Operator.OAssign, past) || p.at(Operator.OFinalAssign, past)
+                || (start == 0 && p.at(Operator.OBraceOpen, past));
         start = past + 1;
         past = typedTargetEnd(p, start);
     }
 }
 
 pub fn bindingType(Parser p) {
-    if (p.take("def")) {
-        if (p.at("<")) p.expected("a name after 'def' or an explicit type before the name");
+    if (p.take(Keyword.KDef)) {
+        if (p.at(Operator.OLess)) p.expected("a name after 'def' or an explicit type before the name");
     } else parseType(p, NodeKind.TypeReference, true);
 }
 
@@ -45,12 +48,14 @@ fn<usize> nextOption(Parser p) {
     usize depth = 0;
     usize i = 0;
     while (!p.isToken(TokenType.EndOfFile, i)) {
-        if (p.at("(", i) || p.at("[", i) || p.at("{", i) || p.isToken(TokenType.InterpolationStart, i)) depth++;
-        else if (p.at(")", i) || p.at("]", i) || p.at("}", i) || p.isToken(TokenType.InterpolationEnd, i)) {
+        if (p.at(Operator.OParenOpen, i) || p.at(Operator.OBracketOpen, i) || p.at(Operator.OBraceOpen, i)
+            || p.isToken(TokenType.InterpolationStart, i)) depth++;
+        else if (p.at(Operator.OParenClose, i) || p.at(Operator.OBracketClose, i)
+            || p.at(Operator.OBraceClose, i) || p.isToken(TokenType.InterpolationEnd, i)) {
             if (depth == 0) break;
             depth--;
-        } else if (depth == 0 && i > 0 && p.at(".", i) && p.isToken(TokenType.Identifier, i + 1)
-            && p.at("=", i + 2) && p.peek(i - 1).span.end.line < p.peek(i).span.start.line)
+        } else if (depth == 0 && i > 0 && p.at(Operator.ODot, i) && p.isToken(TokenType.Identifier, i + 1)
+            && p.at(Operator.OAssign, i + 2) && p.peek(i - 1).span.end.line < p.peek(i).span.start.line)
             return p.mark().token + i;
         i++;
     }
@@ -58,7 +63,7 @@ fn<usize> nextOption(Parser p) {
 }
 
 fn options(Parser p) {
-    p.expect("{");
+    p.expect(Operator.OBraceOpen);
     while (!p.failed) {
         Mark start := p.mark();
         if (p.isToken(TokenType.Identifier)) {
@@ -68,15 +73,15 @@ fn options(Parser p) {
                 #"Write '.{p.peek().lexeme}' here.");
             return;
         }
-        p.expect(".");
+        p.expect(Operator.ODot);
         string name := p.identifier("a binding option name");
-        p.expect("=");
+        p.expect(Operator.OAssign);
         usize saved := p.optionBoundary;
         p.optionBoundary = nextOption(p);
         parseExpression(p);
         p.optionBoundary = saved;
         p.finish(start, NodeKind.BindingOption, name);
-        if (p.take("}")) return;
+        if (p.take(Operator.OBraceClose)) return;
         if (p.peek().span.start.line <= p.previous().span.end.line)
             p.expected("a newline between binding options or '}'");
     }
@@ -107,27 +112,30 @@ fn braceInitializer(Parser p, bool inferred, bool namedType) {
 
 pub fn parseBinding(Parser p) {
     Mark start := p.mark();
-    bool inferred := p.at("def");
+    bool inferred := p.at(Keyword.KDef);
     bool namedType = named(p);
     bindingType(p);
     // Box<int[]> can take a struct literal. Only an outer array suffix
     // rules one out, as in Box<int>[].
-    if (namedType && !p.failed && p.last().value.removeSuffix("?").endsWith("]")) namedType = false;
+    if (namedType && !p.failed) {
+        string type := p.last().value.removeSuffix(Operator.OQuestion.spelling);
+        if (type.endsWith(Operator.OBracketClose.spelling)) namedType = false;
+    }
     usize count = 0;
     bool discard = false;
     do {
         Mark target := if (count == 0) start else p.mark();
         if (count > 0 && !inferred && typedTargetEnd(p) != 0) bindingType(p);
         if (!receiving(p, 0, false)) p.expected("a binding or assignment target name or '_'");
-        discard = p.at("_");
+        discard = p.at(Operator.OUnderscore);
         string name := p.advance().lexeme;
         p.finish(target, if (discard) NodeKind.Discard else NodeKind.BindingTarget, name);
         count++;
-    } while (p.take(","));
-    if (count == 1 && !discard && p.at("{")) options(p);
-    if (!p.at("=") && !p.at(":=")) p.expected("'=' or ':='");
+    } while (p.take(Operator.OComma));
+    if (count == 1 && !discard && p.at(Operator.OBraceOpen)) options(p);
+    if (!p.at(Operator.OAssign) && !p.at(Operator.OFinalAssign)) p.expected("'=' or ':='");
     string op := p.advance().lexeme;
-    if (p.at("{")) braceInitializer(p, inferred, namedType);
+    if (p.at(Operator.OBraceOpen)) braceInitializer(p, inferred, namedType);
     else parseResults(p);
     p.finish(start, NodeKind.BindingDeclaration, op);
 }

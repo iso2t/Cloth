@@ -14,7 +14,8 @@ using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
 using semantic.types: ResolvedType, numericWidthBound, plain, resolveType, sameType, typeNamed, valueType;
 using std::strings;
 using parser.subs.expression_parser: assignment, precedence;
-using token.token: TokenSpan;
+using token.token: Keyword, Operator, TokenSpan, isComparison, isStep;
+using token.type_spellings: AUTO_WIDTH, EQUALITY_BOUND, SNAPSHOT_PREFIX;
 using util.unicode_identifier: sameName;
 
 fn<bool> clothFunction(SymbolTable table, usize id) {
@@ -28,12 +29,13 @@ fn<Parameter> parameter(SymbolTable table, usize scope, NodeId id) {
     SourceUnit u := table.unit(scope);
     Node n := u.node(id);
     NodeId? type := u.first(id, NodeKind.TypeReference);
-    ResolvedType t = plain("self");
+    ResolvedType t = plain(Keyword.KSelf);
     if (type != null) t = resolveType(table, scope, type);
-    if (t.name == "void") table.fail(DiagnosticCode.VoidType, "A value needs a non-void type", n.span);
-    bool immutable := u.modifier(id, "final") || (n.kind == NodeKind.HeaderField && !u.modifier(id, "def"));
+    if (t.name == Keyword.KVoid) table.fail(DiagnosticCode.VoidType, "A value needs a non-void type", n.span);
+    bool immutable := u.modifier(id, Keyword.KFinal)
+        || (n.kind == NodeKind.HeaderField && !u.modifier(id, Keyword.KDef));
     bool optional := u.first(id, NodeKind.DefaultArgument) != null;
-    bool variadic := u.modifier(id, "...");
+    bool variadic := u.modifier(id, Operator.OEllipsis);
     if (type != null && t.borrowed()) {
         def where := u.node(type).span;
         if (variadic) table.fail(DiagnosticCode.InvalidStorageReference, "A variadic array cannot store a borrowed address", n.span);
@@ -52,13 +54,14 @@ fn<DeclarationInfo> operatorSignature(SymbolTable table, usize id, DeclarationIn
     def node := table.syntax(id);
     def op := symbol.name;
     def selector := info.value.name;
-    bool provider := node.value.startsWith("::");
+    bool provider := node.value.startsWith(Operator.OColonColon.spelling);
     bool reverse := table.rightReceiver(id);
     usize arity := info.parameters::size;
-    bool unary := op == "+" || op == "-" || op == "~" || op == "!";
-    bool binary := precedence(op) >= 0 && op != "->" && op != "<-";
-    bool step := op == "++" || op == "--";
-    bool update := op == "[]=" || (assignment(op) && op != "=" && op != ":=");
+    bool unary := op == Operator.OPlus || op == Operator.OMinus || op == Operator.OTilde || op == Operator.ONot;
+    bool binary := precedence(op) >= 0 && op != Operator.OPointerRight && op != Operator.OPointerLeft;
+    bool step := isStep(op);
+    bool update := op == Operator.OIndexWrite || (assignment(op)
+        && op != Operator.OAssign && op != Operator.OFinalAssign);
     string problem = "";
     for (def parameter <- info.parameters) {
         if (parameter.optional) problem = "requires explicit operands";
@@ -67,37 +70,40 @@ fn<DeclarationInfo> operatorSignature(SymbolTable table, usize id, DeclarationIn
         if (provider || selector != "") {
             if (reverse || arity != 0 || (provider && selector != ""))
                 problem = "requires an empty parameter list and an implicit receiver";
-            else if (!provider && !binary && op != "->") problem = "does not take a type selector";
-            else if (selector.contains("<auto>") && selector != "int<auto>" && selector != "float<auto>")
+            else if (!provider && !binary && op != Operator.OPointerRight) problem = "does not take a type selector";
+            else if (selector.contains(AUTO_WIDTH) && selector != Keyword.KInteger.spelling + AUTO_WIDTH
+                && selector != Keyword.KFloat.spelling + AUTO_WIDTH)
                 problem = "requires a scalar signed integer or floating-point type for a captured width";
-            else if (selector == "void") problem = "requires a value type as its selector";
-        } else if (update || op == "[]" || op == "[]?" || op == "foreach") {
-            usize required := if (op == "[]=") 2 else if (step || op == "foreach") 0 else 1;
+            else if (selector == Keyword.KVoid) problem = "requires a value type as its selector";
+        } else if (update || op == Operator.OIndexRead || op == Operator.OIndexValidate || op == Operator.OForeach) {
+            usize required := if (op == Operator.OIndexWrite) 2 else if (step || op == Operator.OForeach) 0 else 1;
             if (reverse || arity != required) problem = "has the wrong operand count or receiver position";
         } else if ((arity == 0 && (!unary || reverse)) || (arity == 1 && !binary) || arity > 1)
             problem = "has no expression form with these operands";
     }
     if (problem == "") {
-        bool comparison := op == "==" || op == "!=" || op == "===" || op == "<" || op == ">" || op == "<=" || op == ">=";
+        bool comparison := isComparison(op);
         ResolvedType? fixed = null;
-        if (op == "->") fixed = info.value;
-        else if (op == "is" || (selector == "" && (comparison || op == "!" || op == ":" || op == "[]?"))) fixed = plain("bool");
-        else if (provider && op == "str") fixed = plain("string");
+        if (op == Operator.OPointerRight) fixed = info.value;
+        else if (op == Keyword.KIs || (selector == "" && (comparison || op == Operator.ONot || op == Operator.OColon
+            || op == Operator.OIndexValidate))) fixed = plain(Keyword.KBoolean);
+        else if (provider && op == "str") fixed = plain(Keyword.KString);
         if (fixed != null) {
             if (info.results::size == 0) info.results.append(fixed);
             else if (!sameType(info.results[0], fixed)) problem = "must return " + fixed.name;
         } else if (update) {
-            if (info.results::size != 0 && info.results[0].name != "void") problem = "must return void";
+            if (info.results::size != 0 && info.results[0].name != Keyword.KVoid) problem = "must return void";
         } else if (info.results::size != 0) {
-            if (info.results[0].name == "void") problem = "must produce a value";
-        } else if (op == "foreach" || table.unit(id).first(symbol.declaration, NodeKind.ExpressionBody) == null)
+            if (info.results[0].name == Keyword.KVoid) problem = "must produce a value";
+        } else if (op == Operator.OForeach || table.unit(id).first(symbol.declaration, NodeKind.ExpressionBody) == null)
             problem = "requires an explicit result type";
-        else info.results.append(plain("auto"));
+        else info.results.append(plain(Keyword.KAuto));
     }
-    if (op == "foreach") {
+    if (op == Operator.OForeach) {
         def result := if (info.results::size == 1) info.results[0] else plain("");
         if (arity != 0 || result.symbol == 0 || !table.libraryFile(table.get(result.symbol).file, "std/collections.co")
-            || !result.name.startsWith("Snapshot<") || !result.name.endsWith(">")) {
+            || !result.name.startsWith(SNAPSHOT_PREFIX)
+            || !result.name.endsWith(Operator.OGreater.spelling)) {
             table.fail(DiagnosticCode.InvalidOperatorDeclaration,
                        "Collection iteration requires a parameterless operator returning the standard library Snapshot", node.span);
         }
@@ -130,7 +136,7 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
     for (def i <- 0..declaration.childCount) {
         NodeId child := u.child(s.declaration, i);
         Node n := u.node(child);
-        if (n.kind == NodeKind.Parameter && !(s.kind == SymbolKind.Operator && n.value == "self")) {
+        if (n.kind == NodeKind.Parameter && !(s.kind == SymbolKind.Operator && n.value == Keyword.KSelf)) {
             for (Parameter other <- info.parameters) {
                 if (sameName(n.value, other.name))
                     table.fail(DiagnosticCode.DuplicateBinding, #"Duplicate parameter '{n.value}'", u.nameSpan(child));
@@ -138,7 +144,7 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
             info.parameters.append(parameter(table, id, child));
         } else if (n.kind == NodeKind.ReturnType || (n.kind == NodeKind.TypeReference && s.kind == SymbolKind.StateMethodContract)) {
             ResolvedType result := resolveType(table, id, child);
-            if (result.name == "void" && info.results::size > 0)
+            if (result.name == Keyword.KVoid && info.results::size > 0)
                 table.fail(DiagnosticCode.VoidType, "void must be the only result", n.span);
             info.results.append(result);
         } else if (n.kind == NodeKind.TypeParameter) {
@@ -151,11 +157,12 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
             for (def j <- 0..n.childCount) {
                 NodeId part := u.child(child, j);
                 Node bound := u.node(part);
-                if (bound.kind == NodeKind.ConstructorBound || (bound.kind == NodeKind.TypeBound && bound.value != "operator ==")) bounds++;
+                if (bound.kind == NodeKind.ConstructorBound
+                    || (bound.kind == NodeKind.TypeBound && bound.value != EQUALITY_BOUND)) bounds++;
                 if (bound.kind == NodeKind.TypeBound && numericWidthBound(bound.value) && width == null) width = part;
                 if (bound.kind == NodeKind.ConstructorBound) table.addConstructorBound(id, part);
                 if (bound.kind == NodeKind.DefaultType || (bound.kind == NodeKind.TypeBound
-                    && bound.value != "operator ==" && !numericWidthBound(bound.value))) resolveType(table, id, part);
+                    && bound.value != EQUALITY_BOUND && !numericWidthBound(bound.value))) resolveType(table, id, part);
             }
             if (bounds > 1 && width != null)
                 table.fail(DiagnosticCode.InvalidGenericBound, u.node(width).value + " must be the only type bound",
@@ -163,7 +170,7 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
         } else if (n.kind == NodeKind.TypeReference && (s.kind == SymbolKind.Field || s.kind == SymbolKind.Constant
                    || s.kind == SymbolKind.State || s.kind == SymbolKind.Operator)) {
             info.value = resolveType(table, id, child);
-            if (info.value.name == "void" && s.kind != SymbolKind.State && s.kind != SymbolKind.Operator)
+            if (info.value.name == Keyword.KVoid && s.kind != SymbolKind.State && s.kind != SymbolKind.Operator)
                 table.fail(DiagnosticCode.VoidType, "A value needs a non-void type", n.span);
         } else if (n.kind == NodeKind.ParentType || n.kind == NodeKind.StateOwner) {
             NodeId? part := u.first(child, NodeKind.TypeReference);
@@ -190,13 +197,14 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
         }
         if (table.failed) return info;
     }
-    if (declaration.kind == NodeKind.HeaderField && u.modifier(s.declaration, "..."))
-        info.value = info.value.withOuterArray("[]");
+    if (declaration.kind == NodeKind.HeaderField && u.modifier(s.declaration, Operator.OEllipsis))
+        info.value = info.value.withOuterArray();
     if (s.kind == SymbolKind.Constant) {
         def t := info.value;
         bool enumeration := t.symbol != 0 && !t.array() && !t.borrowed() && table.syntax(t.symbol).kind == NodeKind.EnumDeclaration;
         bool range := t.symbol != 0 && t.symbol == table.rangeStruct && t.range() && t.endpoint().numeric();
-        if (t.nullable() || !(t.numeric() || t.name == "bool" || t.name == "char" || t.name == "string" || enumeration || range)) {
+        if (t.nullable() || !(t.numeric() || t.name == Keyword.KBoolean || t.name == Keyword.KCharacter
+            || t.name == Keyword.KString || enumeration || range)) {
             NodeId? site := u.first(s.declaration, NodeKind.TypeReference);
             table.fail(DiagnosticCode.InvalidConstant,
                        "A constant requires a concrete integer, float, bool, char, string, enum, or numeric range type",
@@ -211,7 +219,7 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
             else if (t.reference() && valueType(t).payload().pointer())
                 table.fail(DiagnosticCode.PointerLifetime, "A returned reference requires a scalar target", declaration.span);
         }
-        if (t.name != "void") continue;
+        if (t.name != Keyword.KVoid) continue;
         if (info.results::size > 1) {
             NodeId? first := u.first(s.declaration, NodeKind.ReturnType);
             if (first != null) table.fail(DiagnosticCode.VoidType, "void must be the only result", u.node(first).span);
@@ -226,9 +234,9 @@ fn overloads(CheckedProgram program, usize id) {
     SymbolTable table := program.table;
     Symbol s := table.get(id);
     DeclarationInfo info := program.signature(id);
-    if (s.kind == SymbolKind.Operator && s.name == "[]=" && info.parameters::size != 0) {
+    if (s.kind == SymbolKind.Operator && s.name == Operator.OIndexWrite && info.parameters::size != 0) {
         bool valid = false;
-        for (def op <- table.find(s.owner, "[]?")) {
+        for (def op <- table.find(s.owner, Operator.OIndexValidate.spelling)) {
             DeclarationInfo validator := program.signature(op);
             if (validator.parameters::size == 1 && sameType(validator.parameters[0].type, info.parameters[0].type)) valid = true;
         }
@@ -268,7 +276,8 @@ fn checkRangeLayout(CheckedProgram program) {
         names.append(field.name);
         types.append(program.signature(id).value.name);
     }
-    if (parameters::size != 1 || names != ["start", "end", "inclusive"] || types != [parameters[0], parameters[0], "bool"])
+    if (parameters::size != 1 || names != ["start", "end", "inclusive"]
+        || types != [parameters[0], parameters[0], Keyword.KBoolean.spelling])
         table.fail(DiagnosticCode.InvalidRangeValue,
                    "std::Range<T> requires fields T start, T end, and bool inclusive in that order", table.get(range).span);
 }
@@ -284,7 +293,7 @@ fn checkEndpoint(CheckedProgram program, usize scope, string endpoint, TokenSpan
 
 pub fn checkAppliedType(CheckedProgram program, usize scope, ResolvedType type, TokenSpan where) {
     def table := program.table;
-    if (table.failed || type.symbol == 0 || !type.name.contains("<")) return;
+    if (table.failed || type.symbol == 0 || !type.name.contains(Operator.OLess.spelling)) return;
     checkMemberOverloads(program, scope, type, where);
     if (table.failed) return;
     // Test declaration identity independent of nullable and array suffixes.
@@ -314,7 +323,8 @@ pub fn checkSignatureTypes(CheckedProgram program, usize scope, DeclarationInfo 
     if (scope == program.table.rangeStruct) checkEndpoint(program, scope, info.generics[0], where);
     for (def p <- info.parameters) {
         TokenSpan site = where;
-        if (p.type.symbol != 0 && p.type.name.contains("<") && where.source === program.table.get(scope).span.source) {
+        if (p.type.symbol != 0 && p.type.name.contains(Operator.OLess.spelling)
+            && where.source === program.table.get(scope).span.source) {
             def u := program.table.unit(scope);
             NodeId? annotation := u.first(p.node, NodeKind.TypeReference);
             if (annotation != null) site = u.node(annotation).span;
@@ -339,7 +349,8 @@ fn numberConstraint(CheckedProgram program) {
     def bounds := info.value;
     ResolvedType[] fields = [];
     if (program.isStruct(bounds) && !program.generic(bounds.symbol)) fields = program.structFields(target, bounds);
-    if (fields::size != 3 || !program.isNumber(fields[0]) || !program.isNumber(fields[1]) || fields[2].name != "bool") {
+    if (fields::size != 3 || !program.isNumber(fields[0]) || !program.isNumber(fields[1])
+        || fields[2].name != Keyword.KBoolean) {
         table.fail(DiagnosticCode.InvalidStatePayload,
             "The numeric constraint state requires lower and upper Number bounds and a boolean inclusion flag", table.get(target).span);
         return;

@@ -3,7 +3,8 @@
 // See Documentation/compiler/internals/Backend.rst
 
 using Diagnostics: DiagnosticCode;
-using Frontend: Consumption, ConstantValue, LocalReference, NodeId, NodeKind, ResolvedType, SourceUnit, SymbolKind;
+using Frontend: Consumption, ConstantValue, Keyword, LocalReference, NodeId, NodeKind, Operator, ResolvedType,
+                SourceUnit, SymbolKind;
 using class_objects: objectData;
 using function_abi: FunctionRef;
 using lowered_module: BlockRef, LoweredModule;
@@ -98,7 +99,8 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         usize body := projection(id);
         if (body != 0) return owner.program.signature(body).results[0];
         ResolvedType? type := primitive;
-        if (type != null && unit.node(id).kind == NodeKind.NameExpression && unit.node(id).value == "self") return type;
+        if (type != null && unit.node(id).kind == NodeKind.NameExpression && unit.node(id).value == Keyword.KSelf)
+            return type;
         return owner.program.expression(context, id).first();
     }
     pub mt<ResolvedType> declaredType(NodeId id) = owner.program.expression(context, id, true).first();
@@ -149,7 +151,8 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     pub mt<bool> receiverRoot(NodeId id) {
         if (receiver.handle == 0 || unit.node(id).kind != NodeKind.NameExpression) return false;
         usize target := owner.program.expression(context, id).target;
-        return unit.node(id).value == "self" || (target != 0 && owner.program.table.get(target).kind == SymbolKind.Field);
+        return unit.node(id).value == Keyword.KSelf || (target != 0
+            && owner.program.table.get(target).kind == SymbolKind.Field);
     }
 
     // Keep the handle evaluated for this address. A later argument may
@@ -205,7 +208,8 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     // A field address already validated its class handle. A read still
     // needs the generation and permission checks carried by a borrow.
     pub mt checkBorrowAccess(NodeId id) {
-        if ((unit.node(id).kind == NodeKind.UnaryExpression && unit.node(id).value == "*") || returnsReference(id)) {
+        if ((unit.node(id).kind == NodeKind.UnaryExpression && unit.node(id).value == Operator.OMul)
+            || returnsReference(id)) {
             usize cursor = indirect::size;
             while (cursor != 0) {
                 cursor--;
@@ -233,7 +237,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
 
     mt<SlotAddress> selfSlot(NodeId id) {
         module.checkBorrow(handle, permission);
-        if (unit.node(id).value == "self") return {receiver, {0, 0}};
+        if (unit.node(id).value == Keyword.KSelf) return {receiver, {0, 0}};
         def field := owner.program.table.get(owner.program.expression(context, id).target);
         def parent := owner.program.receiver(context);
         def storage := owner.slotType(context, id, parent);
@@ -345,14 +349,14 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     }
 
     pub mt<ValueRef> read(NodeId id) {
-        if (objectSelf.handle != 0 && unit.node(id).value == "self") return objectSelf;
+        if (objectSelf.handle != 0 && unit.node(id).value == Keyword.KSelf) return objectSelf;
         if (classField(id)) return readObjectField(self, id);
         if (receiverRoot(id)) {
             def slot := selfSlot(id);
-            if (unit.node(id).value != "self") module.checkBorrow(handle, permission);
+            if (unit.node(id).value != Keyword.KSelf) module.checkBorrow(handle, permission);
             return readSlot(self, id, declaredType(id), slot.operand, slot.witness.handle != 0);
         }
-        if (unit.node(id).value == "self" && primitive != null)
+        if (unit.node(id).value == Keyword.KSelf && primitive != null)
             return module.parameter(0);
         Binding? item := lookup(id);
         if (item == null) return {0, 0};
@@ -400,7 +404,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
 
     pub mt<SlotAddress> place(NodeId id) {
         bool reference := returnsReference(id);
-        if (reference || (unit.node(id).kind == NodeKind.UnaryExpression && unit.node(id).value == "*")) {
+        if (reference || (unit.node(id).kind == NodeKind.UnaryExpression && unit.node(id).value == Operator.OMul)) {
             def address := if (reference) call(self, id) else expression(self, unit.child(id, 0));
             def value := borrowedSlot(id, address, false);
             indirect.append(value);
@@ -419,7 +423,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             NodeId root := fieldRoot(self, id);
             def base := view(root, address(root), true);
             checkCell(root);
-            if (receiverRoot(root) && unit.node(root).value != "self") checkReceiverAccess(root);
+            if (receiverRoot(root) && unit.node(root).value != Keyword.KSelf) checkReceiverAccess(root);
             return projectSlot(self, root, id, base, true);
         }
         Binding? item := lookup(id);
@@ -458,7 +462,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def n := unit.node(id);
         if (n.kind == NodeKind.GroupExpression) return referenceArgument(unit.child(id, 0));
         if (returnsReference(id)) return call(self, id);
-        if (n.kind == NodeKind.UnaryExpression && n.value == "*") {
+        if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul) {
             def pointer := expression(self, unit.child(id, 0));
             if (active()) checkElement(self, borrowedSlot(id, pointer, typeOf(unit.child(id, 0)).readOnlyPointer()).borrow);
             return pointer;
@@ -560,7 +564,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         if (source.payload().numeric() && owner.program.isNumber(target.payload())) return boxNumber(self, id, value, source, target);
         if (target.nullable()) return convertNullable(self, id, value, source, target);
         if (source.array() && target.array()) return convertArray(self, id, value, source, target);
-        if (source.integer() && target.name == "bool") return module.boolean(value);
+        if (source.integer() && target.name == Keyword.KBoolean) return module.boolean(value);
         if (target.integer() && source.symbol != 0 && !source.nullable() && !source.array()
             && owner.program.table.syntax(source.symbol).kind == NodeKind.EnumDeclaration)
             return module.integerCast(value, owner.valueType(context, id, target), false);
@@ -672,7 +676,10 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         Binding? item := numericBinding(site);
         if (item == null) return module.constant(byte, 0);
         ValueRef? data := storedBounds(item);
-        if (data != null) return module.integerCast(module.compare("!=", data, module.initial(module.pointer()), false), byte, false);
+        if (data != null) {
+            def present := module.compare(Operator.ONotEqual, data, module.initial(module.pointer()), false);
+            return module.integerCast(present, byte, false);
+        }
         return module.constant(byte, if (owner.program.constraint(context, item.declaration) != null) 1 else 0);
     }
 
@@ -705,15 +712,15 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def m := module;
         def start := m.extract(range, 0);
         def end := m.extract(range, 1);
-        def inclusive := m.compare("!=", m.extract(range, 2), m.constant(m.integer(8), 0), false);
+        def inclusive := m.compare(Operator.ONotEqual, m.extract(range, 2), m.constant(m.integer(8), 0), false);
         bool sign := !type.unsignedInteger();
-        def lower := m.compare("<=", start, value, sign);
+        def lower := m.compare(Operator.OLessEqual, start, value, sign);
         def upper := withinEnd(self, value, end, inclusive, sign);
-        def fits := m.binary("&", lower, upper, false);
+        def fits := m.binary(Operator.OAmpersand, lower, upper, false);
         if (m.constantValueOf(fits) && !m.isZero(fits)) return;
         def invalid := m.block("invalid");
         def valid := m.block("valid");
-        m.branch(m.unary("~", fits), invalid, valid);
+        m.branch(m.unary(Operator.OTilde, fits), invalid, valid);
         m.position(invalid);
         if (heapError.handle != 0) m.invokeIndirect(m.scalar(Scalar.Void), heapError, [m.constraintLabel()]);
         else m.runtime("error", m.scalar(Scalar.Void), [m.constraintLabel()]);
@@ -732,7 +739,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             def m := module;
             def check := m.block("constraint.check");
             def store := m.block("constraint.store");
-            m.branch(m.compare("!=", cell.bounds, m.initial(m.pointer()), false), check, store);
+            m.branch(m.compare(Operator.ONotEqual, cell.bounds, m.initial(m.pointer()), false), check, store);
             m.position(check);
             def range := m.loadBuffer(m.range(owner.valueType(context, target, type)), cell.bounds);
             enforceRange(type, value, range);

@@ -5,7 +5,7 @@
 
 using Diagnostics: DiagnosticCode, report;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
-using token.token: Token, TokenSpan, TokenType;
+using token.token: Keyword, Operator, Token, TokenSpan, TokenType;
 using util.unicode_identifier: asciiName, sameName;
 
 pub typedef<enum> SymbolKind {
@@ -96,16 +96,16 @@ pub final typedef<class> SymbolTable {
         def field := get(id);
         def source := unit(id);
         NodeKind owner := syntax(field.owner).kind;
-        if (owner == NodeKind.EnumDeclaration || source.modifier(field.declaration, "final")) return false;
+        if (owner == NodeKind.EnumDeclaration || source.modifier(field.declaration, Keyword.KFinal)) return false;
         return owner != NodeKind.ClassDeclaration || syntax(id).kind != NodeKind.HeaderField
-            || source.modifier(field.declaration, "def");
+            || source.modifier(field.declaration, Keyword.KDef);
     }
     pub mt<bool> rightReceiver(usize id) {
         def source := unit(id);
         def declaration := get(id).declaration;
         for (def i <- 0..source.node(declaration).childCount) {
             def part := source.childNode(declaration, i);
-            if (part.kind == NodeKind.Parameter && part.value == "self") return true;
+            if (part.kind == NodeKind.Parameter && part.value == Keyword.KSelf) return true;
         }
         return false;
     }
@@ -246,8 +246,8 @@ pub final typedef<class> SymbolTable {
         def symbol := get(scope);
         def source := unit(scope);
         def span := source.token(source.node(node).firstToken).span;
-        constructorBounds.append(appendSymbol({SymbolKind.Function, "new", span, symbol.file, scope, node,
-                                               false, null, false, 0}, false));
+        constructorBounds.append(appendSymbol({SymbolKind.Function, Keyword.KNew.spelling, span, symbol.file,
+                                               scope, node, false, null, false, 0}, false));
     }
 
     pub mt<usize[]> constructorsFor(usize scope, NodeId parameter) {
@@ -312,7 +312,7 @@ pub final typedef<class> SymbolTable {
                 return 0;
             }
         }
-        bool explicit := unit(owner).modifier(id, "pub");
+        bool explicit := unit(owner).modifier(id, Keyword.KPublic);
         bool visible := explicit || group != null || kind == SymbolKind.Namespace;
         usize ordinal = 0;
         // Enum payload fields must not advance the case ordinal.
@@ -330,12 +330,12 @@ pub final typedef<class> SymbolTable {
         Node n := u.node(id);
         usize scope = owner;
         usize i = n.firstToken;
-        if (u.token(i).lexeme == "pub") i++;
+        if (u.token(i).lexeme == Keyword.KPublic) i++;
         i++;
         while (!failed && u.token(i).type == TokenType.Identifier) {
             Token part := u.token(i);
             scope = declare(scope, id, SymbolKind.Namespace, part.lexeme, part.span, null);
-            if (u.token(i + 1).lexeme != "::") break;
+            if (u.token(i + 1).lexeme != Operator.OColonColon) break;
             i += 2;
         }
         if (!failed) collectItems(scope, id, null);
@@ -355,12 +355,13 @@ pub final typedef<class> SymbolTable {
                 string name = n.value;
                 TokenSpan where = u.nameSpan(id);
                 if (kind == SymbolKind.Destructor) {
-                    name = "~" + name;
-                    where.start = u.token(n.firstToken + (if (u.modifier(id, "pub")) 1 else 0)).span.start;
-                } else if (kind == SymbolKind.Operator && name.startsWith("::")) name = name.substring(2, name::size);
+                    name = Operator.OTilde.spelling + name;
+                    where.start = u.token(n.firstToken + (if (u.modifier(id, Keyword.KPublic)) 1 else 0)).span.start;
+                } else if (kind == SymbolKind.Operator
+                    && name.startsWith(Operator.OColonColon.spelling)) name = name.substring(2, name::size);
                 else if (kind == SymbolKind.StateInitializer) {
-                    name = "init";
-                    where = u.token(n.firstToken + (if (u.modifier(id, "pub")) 1 else 0)).span;
+                    name = Keyword.KInit.spelling;
+                    where = u.token(n.firstToken + (if (u.modifier(id, Keyword.KPublic)) 1 else 0)).span;
                 }
                 usize item := declare(owner, id, kind, name, where, group);
                 if (failed) return;

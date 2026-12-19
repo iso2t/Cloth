@@ -8,6 +8,7 @@ using semantic.checked_program: ExpressionInfo, empty, value;
 using semantic.expressions: scalar;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, sameType;
+using token.token: Keyword, Operator;
 
 fn<usize> findIndex(Body b, NodeId id, ResolvedType receiver, string name, ResolvedType index, ResolvedType? element ?: null) {
     usize result = 0;
@@ -18,15 +19,16 @@ fn<usize> findIndex(Body b, NodeId id, ResolvedType receiver, string name, Resol
         def symbol := b.table.get(candidate);
         if (symbol.kind != SymbolKind.Operator) continue;
         def info := b.program.signature(candidate);
-        if (info.parameters::size != (if (name == "[]=") 2 else 1)) continue;
+        if (info.parameters::size != (if (name == Operator.OIndexWrite) 2 else 1)) continue;
         if (first == 0) first = candidate;
         def key := memberType(b, info.parameters[0].type, receiver, symbol.owner);
         if (!b.accepts(key, index)) continue;
-        usize score = if (sameType(key, index)) 0 else if (key.name == "bool" && index.integer()) 3 else 1;
+        usize score = if (sameType(key, index)) 0 else if (key.name == Keyword.KBoolean && index.integer()) 3 else 1;
         if (element != null) {
             def replacement := memberType(b, info.parameters[1].type, receiver, symbol.owner);
             if (!b.accepts(replacement, element)) continue;
-            if (!sameType(replacement, element)) score += if (replacement.name == "bool" && element.integer()) 3 else 1;
+            if (!sameType(replacement, element)) score += if (replacement.name == Keyword.KBoolean
+                && element.integer()) 3 else 1;
         }
         if (score > rank) continue;
         ambiguous = score == rank;
@@ -35,7 +37,8 @@ fn<usize> findIndex(Body b, NodeId id, ResolvedType receiver, string name, Resol
     }
     if (ambiguous) b.table.fail(DiagnosticCode.AmbiguousCall, #"Ambiguous call to '{name}'", b.node(id).span);
     if (result == 0 && first != 0) {
-        if (name == "[]=") b.table.fail(DiagnosticCode.OperatorMatch, "No index setter accepts these operands", b.node(id).span);
+        if (name == Operator.OIndexWrite)
+            b.table.fail(DiagnosticCode.OperatorMatch, "No index setter accepts these operands", b.node(id).span);
         else b.table.fail(DiagnosticCode.NoMatchingCall, #"No overload of '{name}' accepts these arguments",
                           b.node(id).span, "", b.table.get(first).span);
     }
@@ -46,7 +49,7 @@ fn<usize> findIndex(Body b, NodeId id, ResolvedType receiver, string name, Resol
 fn<usize> validator(Body b, NodeId id, ResolvedType receiver, usize operation) {
     def owner := b.table.get(b.program.symbolFor(operation)).owner;
     def key := b.program.signature(operation).parameters[0].type;
-    for (def candidate <- b.table.find(owner, "[]?")) {
+    for (def candidate <- b.table.find(owner, Operator.OIndexValidate.spelling)) {
         if (b.table.get(candidate).kind != SymbolKind.Operator) continue;
         def info := b.program.signature(candidate);
         if (info.parameters::size == 1 && sameType(key, memberType(b, info.parameters[0].type, receiver, owner)))
@@ -58,9 +61,9 @@ fn<usize> validator(Body b, NodeId id, ResolvedType receiver, usize operation) {
 // A plain write needs only the setter. An update reads and writes through
 // the same captured index, so both operations must share the validator.
 pub fn<ExpressionInfo> indexed(Body b, NodeId id, ResolvedType receiver, string op, NodeId? rhs) {
-    bool read := op != "=";
+    bool read := op != Operator.OAssign;
     bool write := op != "";
-    string name := if (read) "[]" else "[]=";
+    string name := if (read) Operator.OIndexRead.spelling else Operator.OIndexWrite.spelling;
     ResolvedType? hint = null;
     for (def candidate <- b.members(receiver.symbol, name)) {
         def symbol := b.table.get(candidate);
@@ -76,7 +79,7 @@ pub fn<ExpressionInfo> indexed(Body b, NodeId id, ResolvedType receiver, string 
     usize setter = 0;
     ResolvedType? element = null;
     if (read) {
-        getter = findIndex(b, id, receiver, "[]", key);
+        getter = findIndex(b, id, receiver, Operator.OIndexRead.spelling, key);
         if (getter == 0 || b.program.signature(getter).results::size != 1) {
             b.table.fail(DiagnosticCode.InvalidIndex, "This type has no index getter", b.node(id).span);
             return empty();
@@ -88,7 +91,7 @@ pub fn<ExpressionInfo> indexed(Body b, NodeId id, ResolvedType receiver, string 
             // Distinct setters can share an index type. Use a common value
             // type as the literal hint, then rank both arguments together.
             ResolvedType? expected = null;
-            for (def target <- b.members(receiver.symbol, "[]=")) {
+            for (def target <- b.members(receiver.symbol, Operator.OIndexWrite.spelling)) {
                 def info := b.program.signature(target);
                 def owner := b.table.get(target).owner;
                 if (info.parameters::size != 2 || !b.accepts(memberType(b, info.parameters[0].type, receiver, owner), key)) continue;
@@ -99,7 +102,7 @@ pub fn<ExpressionInfo> indexed(Body b, NodeId id, ResolvedType receiver, string 
             element = scalar(b, rhs, expected);
             if (b.stopped || b.failed()) return empty(false);
         }
-        setter = findIndex(b, id, receiver, "[]=", key, element);
+        setter = findIndex(b, id, receiver, Operator.OIndexWrite.spelling, key, element);
         if (setter == 0) {
             b.table.fail(DiagnosticCode.InvalidIndex, "Indexed assignment requires an index setter", b.node(id).span);
             return empty();

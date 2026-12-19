@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using token.token: Token, TokenSpan, TokenType;
+using token.token: Keyword, Operator, Token, TokenSpan, TokenType;
 
 pub typedef<enum> NodeKind {
     pub {
@@ -79,6 +79,9 @@ pub final typedef<class> SourceUnit {
         return null;
     }
 
+    pub mt<bool> modifier(NodeId id, Keyword word) = modifier(id, word.spelling);
+    pub mt<bool> modifier(NodeId id, Operator op) = modifier(id, op.spelling);
+
     pub mt<bool> modifier(NodeId id, string word) {
         for (def i <- 0..node(id).childCount) {
             Node item := childNode(id, i);
@@ -94,13 +97,13 @@ pub final typedef<class> SourceUnit {
         if (item.kind == NodeKind.StateTransition) return token(childNode(id, 0).pastToken + 1).span;
         usize index = item.firstToken;
         if (item.kind == NodeKind.OperatorDeclaration) {
-            while (index < item.pastToken && token(index).lexeme != "operator") index++;
+            while (index < item.pastToken && token(index).lexeme != Keyword.KOperator) index++;
             index++;
             NodeId? selector := first(id, NodeKind.TypeReference);
             if (selector != null) index = node(selector).pastToken + 1;
-            if (token(index).lexeme == "::") index++;
+            if (token(index).lexeme == Operator.OColonColon) index++;
             TokenSpan span = token(index).span;
-            while (index + 1 < item.pastToken && token(index + 1).lexeme != "(") {
+            while (index + 1 < item.pastToken && token(index + 1).lexeme != Operator.OParenOpen) {
                 index++;
                 span.end = token(index).span.end;
             }

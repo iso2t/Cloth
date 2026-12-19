@@ -2,10 +2,11 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, SourceUnit;
-using token.token: TokenSpan;
+using token.token: Operator, TokenSpan;
 using token.numeric_literals: integerLiteralValue;
 using semantic.bodies: checkConstant;
 using semantic.body_checker: Body;
+using token.type_spellings: arraySuffix;
 using util.unicode_identifier: sameName;
 using semantic.checked_program: CheckedProgram;
 using semantic.constant_integers: compareIntegers, limit;
@@ -18,10 +19,10 @@ using std::strings;
 fn<TokenSpan> extentSpan(SourceUnit unit, NodeId site, string name, bool lastOnly ?: false) {
     def node := unit.node(site);
     for (def i <- node.firstToken..node.pastToken) {
-        if (unit.token(i).lexeme != "[") continue;
+        if (unit.token(i).lexeme != Operator.OBracketOpen) continue;
         usize end = i + 1;
         string spelling = "";
-        while (end < node.pastToken && unit.token(end).lexeme != "]") {
+        while (end < node.pastToken && unit.token(end).lexeme != Operator.OBracketClose) {
             spelling += unit.token(end).lexeme;
             end++;
         }
@@ -39,7 +40,7 @@ fn<TokenSpan> extentSpan(SourceUnit unit, NodeId site, string name, bool lastOnl
 // not fall through to a matching spelling in an outer scope.
 fn<usize> extentSymbol(CheckedProgram program, usize context, string name, NodeId site, TokenSpan where, Body? body) {
     def table := program.table;
-    string root := name.replace("::", ".").split(".")[0];
+    string root := name.replace(Operator.OColonColon.spelling, Operator.ODot.spelling).split(Operator.ODot.spelling)[0];
     string problem := "An array extent requires a declared integer constant";
     if (body != null) {
         usize slot := body.local(root);
@@ -59,7 +60,8 @@ fn<usize> extentSymbol(CheckedProgram program, usize context, string name, NodeI
     if (root != name) {
         for (def id <- lookup(table, context, root)) {
             def symbol := table.get(id);
-            if (symbol.kind == SymbolKind.Constant || (symbol.kind == SymbolKind.Type && name.startsWith(root + "::"))) {
+            if (symbol.kind == SymbolKind.Constant || (symbol.kind == SymbolKind.Type
+                && name.startsWith(root + Operator.OColonColon.spelling))) {
                 table.fail(DiagnosticCode.InvalidArray, #"Array extent '{name}' must name an integer constant", where, "", symbol.span);
                 return 0;
             }
@@ -67,8 +69,8 @@ fn<usize> extentSymbol(CheckedProgram program, usize context, string name, NodeI
     }
     usize id := namedSymbol(table, context, name, SymbolKind.Constant);
     if (id == 0) {
-        if (name.contains("::") && !name.contains(".")) {
-            string[] path = name.split("::");
+        if (name.contains(Operator.OColonColon.spelling) && !name.contains(Operator.ODot.spelling)) {
+            string[] path = name.split(Operator.OColonColon.spelling);
             string key := path[path::size - 1];
             path.removeAt(path::size - 1);
             def unit := table.unit(context);
@@ -112,7 +114,7 @@ pub fn<ResolvedType> resolveExtents(CheckedProgram program, usize context, Resol
         if (count == "") continue;
         if (count.charAt(0).isDigit()) {
             string digits := integerLiteralValue(count) ?: count;
-            if (digits != count) result.name = result.name.replace("[" + count + "]", "[" + digits + "]");
+            if (digits != count) result.name = result.name.replace(arraySuffix(count), arraySuffix(digits));
             if (digits::size >= 10 && compareIntegers(digits, limit(program.sizeBits, false, true)) > 0)
                 table.fail(DiagnosticCode.InvalidArray, #"Array extent exceeds usize on a {program.sizeBits}-bit target",
                            extentSpan(table.unit(context), site ?: table.get(context).declaration, count));
@@ -134,7 +136,7 @@ pub fn<ResolvedType> resolveExtents(CheckedProgram program, usize context, Resol
         if (digits.startsWith("-")) table.fail(DiagnosticCode.InvalidArray, "An array extent must be nonnegative", where, "", related);
         else if (compareIntegers(digits, limit(program.sizeBits, false, true)) > 0)
             table.fail(DiagnosticCode.InvalidArray, #"Array extent exceeds usize on a {program.sizeBits}-bit target", where);
-        else result.name = result.name.replace("[" + count + "]", "[" + digits + "]");
+        else result.name = result.name.replace(arraySuffix(count), arraySuffix(digits));
     }
     return result;
 }

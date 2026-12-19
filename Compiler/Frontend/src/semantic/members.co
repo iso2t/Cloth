@@ -17,6 +17,8 @@ using semantic.operators: numeric;
 using semantic.primitive_methods: nonReturningReceiver, textMethod;
 using semantic.types: ResolvedType, genericBound, genericName, genericParameter, numericWidthBound, plain, typeNamed, valueType;
 using std::strings;
+using token.token: Keyword, Operator;
+using token.type_spellings: ARRAY_SUFFIX;
 
 fn<usize?> arrayArity(string name) {
     if (name == "clear") return 0;
@@ -64,7 +66,7 @@ fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
     def proofs := b.receiverProofs(id);
     for (def i <- 1..n.childCount) {
         bool item := name == "append" || (name == "insert" && i == 2);
-        ResolvedType expected := if (item) array.element() else plain("usize");
+        ResolvedType expected := if (item) array.element() else plain(Keyword.KUsize);
         ResolvedType actual := scalar(b, b.child(id, i), expected);
         if (item && actual.array()) b.checkRow(base, b.child(id, i), actual);
         if (!b.stopped && !b.accepts(expected, actual))
@@ -90,19 +92,19 @@ fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t, bool receiver) {
     bool enumeration := t.symbol != 0 && !t.array() && b.table.syntax(t.symbol).kind == NodeKind.EnumDeclaration;
     if (name == "str" && b.program.printable(t)) {
         b.program.useFormatter(b.body, id, t);
-        return value(plain("string"));
+        return value(plain(Keyword.KString));
     }
-    if (name == "name" && enumeration) return value(plain("string"));
+    if (name == "name" && enumeration) return value(plain(Keyword.KString));
     if (name == "size" && (!genericName(b.table, b.context, t.payload().name)
         || numericWidthBound(b.program.parameterBound(b.context, t.payload().name)))) {
         if (receiver && t.payload().growable())
             b.table.fail(DiagnosticCode.InvalidProviderReceiver, "Provider 'size' is unavailable on this receiver form", b.unit.nameSpan(id));
         else if (t.nullable() && t.payload().array())
             b.table.fail(DiagnosticCode.NullablePayloadAccess, "Provider 'size' requires a present value", b.unit.nameSpan(id));
-        return value(plain("usize"));
+        return value(plain(Keyword.KUsize));
     }
-    if (name == "type") return value(plain("typeinfo"));
-    if (t.name == "typeinfo") {
+    if (name == "type") return value(plain(Keyword.KTypeinfo));
+    if (t.name == Keyword.KTypeinfo) {
         ResolvedType? known := b.representedType(b.child(id, 0));
         if (known != null) {
             def type := known.payload();
@@ -114,9 +116,9 @@ fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t, bool receiver) {
             if (need != "") b.table.fail(DiagnosticCode.InvalidMetadataAccess,
                 #"Type metadata ::{name} requires {need}, got '{type.spelling()}'", b.unit.nameSpan(id));
         }
-        if (name == "element") return value(plain("typeinfo"));
-        if (name == "extent" || name == "rank" || name == "width") return value(plain("usize"));
-        if (name.startsWith("is") || name == "hasextent") return value(plain("bool"));
+        if (name == "element") return value(plain(Keyword.KTypeinfo));
+        if (name == "extent" || name == "rank" || name == "width") return value(plain(Keyword.KUsize));
+        if (name.startsWith("is") || name == "hasextent") return value(plain(Keyword.KBoolean));
     }
     if (name == "min" || name == "max") {
         if (t.nullable()) b.table.fail(DiagnosticCode.NullablePayloadAccess, #"Provider '{name}' requires a present value", b.unit.nameSpan(id));
@@ -134,12 +136,13 @@ fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t, bool receiver) {
             if (b.table.get(entry.target).kind == SymbolKind.EnumCase) count++;
             item = entry.next;
         }
-        return value(t.withOuterArray(#"[{count}]"));
+        return value(t.withOuterArray(count));
     }
     // Numeric bodies are checked at a representative width before specialization.
     def base := b.node(b.unit.ungroup(b.child(id, 0)));
-    bool genericSelf := t.numeric() && b.body == b.context && base.kind == NodeKind.NameExpression && base.value == "self";
-    string type := if (genericSelf) "self" else t.name;
+    bool genericSelf := t.numeric() && b.body == b.context
+        && base.kind == NodeKind.NameExpression && base.value == Keyword.KSelf;
+    string type := if (genericSelf) Keyword.KSelf.spelling else t.name;
     b.table.fail(DiagnosticCode.UnknownProvider, #"Unknown provider '{name}' on {type}", b.unit.nameSpan(id));
     return empty();
 }
@@ -161,7 +164,8 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
     NodeId base := b.child(id, 0);
     ExpressionInfo root = empty();
     // The left side of ::new names a type even if a local has that name.
-    if (n.kind == NodeKind.NewExpression && b.node(base).kind == NodeKind.NameExpression && b.node(base).value != "self") {
+    if (n.kind == NodeKind.NewExpression && b.node(base).kind == NodeKind.NameExpression
+        && b.node(base).value != Keyword.KSelf) {
         string name := b.node(base).value;
         def type := if (genericName(b.table, b.context, name)) b.program.specializeType(b.body, plain(name))
                      else typeNamed(b.table, b.context, name, b.node(base).span);
@@ -174,7 +178,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         if (n.kind == NodeKind.MemberCallExpression) {
             ResolvedType? type := nonReturningReceiver(b, id);
             if (type != null) call(b, id, b.members(b.program.primitiveOwner(type), n.value), 1, type, hint, destinations);
-            else if (arrayArity(n.value) != null) arrayMethod(b, id, plain("int[]"));
+            else if (arrayArity(n.value) != null) arrayMethod(b, id, plain(Keyword.KInteger.spelling + ARRAY_SUFFIX));
             else unknownMethod(b, id, "a non-returning receiver");
         }
         return empty(false);
@@ -195,12 +199,13 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
     }
     bool invoke := n.kind == NodeKind.MemberCallExpression || n.kind == NodeKind.SafeMemberCallExpression
         || n.kind == NodeKind.ScopedCallExpression;
-    if (n.kind == NodeKind.ProviderExpression && t.name == "null") {
+    if (n.kind == NodeKind.ProviderExpression && t.name == Keyword.KNull) {
         b.table.fail(DiagnosticCode.ExplicitNullableType, "A provider needs a typed receiver", b.part(id, 0).span, "no payload type");
         return empty();
     }
     if (n.kind == NodeKind.ProviderExpression && (root.receiver || t.nullable())
-        && ((n.value == "size" && t.payload().name == "string") || (n.value == "str" && b.program.printable(t)))) {
+        && ((n.value == "size" && t.payload().name == Keyword.KString)
+        || (n.value == "str" && b.program.printable(t)))) {
         if (root.receiver) b.table.fail(DiagnosticCode.InvalidProviderReceiver,
             #"Provider '{n.value}' is unavailable on this receiver form", b.unit.nameSpan(id));
         else b.table.fail(DiagnosticCode.NullablePayloadAccess,
@@ -302,7 +307,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         }
         if (candidates::size == 0) {
             def source := b.node(b.unit.ungroup(base));
-            if (source.kind == NodeKind.NameExpression && source.value == "self" && !root.receiver)
+            if (source.kind == NodeKind.NameExpression && source.value == Keyword.KSelf && !root.receiver)
                 b.table.fail(DiagnosticCode.UnknownMember, #"Type '{t.spelling()}' has no member method '{n.value}'",
                              b.unit.nameSpan(id), "here");
             else unknownMethod(b, id, t.name);
@@ -320,7 +325,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         Symbol s := b.table.get(target);
         if (s.kind == SymbolKind.Field || s.kind == SymbolKind.EnumCase || s.kind == SymbolKind.Constant) {
             if (!b.access(target, id)) return empty();
-            if (b.part(id, 0).value == "self") b.initialized(target, id);
+            if (b.part(id, 0).value == Keyword.KSelf) b.initialized(target, id);
             if (s.kind == SymbolKind.Constant) checkConstant(b.program, target, b.unit.nameSpan(id));
             ResolvedType result := memberType(b, b.program.signature(target).value, t, s.owner);
             return value(valueType(result), target);
@@ -331,7 +336,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
             def where = n.span;
             usize next = n.pastToken;
             usize nested = target;
-            while (b.unit.token(next).lexeme == ".") {
+            while (b.unit.token(next).lexeme == Operator.ODot) {
                 def part := b.unit.token(next + 1);
                 nested = b.table.member(nested, part.lexeme, SymbolKind.Type);
                 if (nested == 0) break;

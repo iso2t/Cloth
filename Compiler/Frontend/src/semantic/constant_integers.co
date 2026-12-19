@@ -2,6 +2,7 @@
 
 using std::strings;
 using token.numeric_literals: integerWords, decimalDigits;
+using token.token: Operator, isShift;
 
 // The lexer and the checker share 32-bit limbs in little-endian order.
 // Carry fits in the upper half of each word, even for a multiply-add.
@@ -133,28 +134,28 @@ fn<unsigned int<64>[]> shift(final unsigned int<64>[] a, usize count, bool right
 }
 
 pub fn<string> arithmetic(string op, string x, string y, usize width, bool sign) {
-    if (op == "/" || op == "%") {
+    if (op == Operator.ODiv || op == Operator.OMod) {
         def a := pattern(x.removePrefix("-"), width);
         def b := pattern(y.removePrefix("-"), width);
-        def result := divide(a, b, op == "%");
-        bool negative := x.startsWith("-") != (op == "/" && y.startsWith("-"));
+        def result := divide(a, b, op == Operator.OMod);
+        bool negative := x.startsWith("-") != (op == Operator.ODiv && y.startsWith("-"));
         return number(if (negative) negate(result) else result, width, sign);
     }
     def a = pattern(x, width);
-    if (op == "<<" || op == ">>") {
+    if (isShift(op)) {
         int count := std::parse<int>(y) ?: 0;
-        return number(shift(a, count -> usize, op == ">>", x.startsWith("-")), width, sign);
+        return number(shift(a, count -> usize, op == Operator.OShiftRight, x.startsWith("-")), width, sign);
     }
     def b := pattern(y, width);
-    if (op == "**") return number(power(a, b), width, sign);
-    if (op == "*") return number(product(a, b), width, sign);
-    unsigned int<64> carry = if (op == "-") 1 else 0;
+    if (op == Operator.OMulMul) return number(power(a, b), width, sign);
+    if (op == Operator.OMul) return number(product(a, b), width, sign);
+    unsigned int<64> carry = if (op == Operator.OMinus) 1 else 0;
     for (def i <- 0..a::size) {
-        if (op == "&") a[i] &= b[i];
-        else if (op == "|") a[i] |= b[i];
-        else if (op == "^") a[i] ^= b[i];
+        if (op == Operator.OAmpersand) a[i] &= b[i];
+        else if (op == Operator.OPipe) a[i] |= b[i];
+        else if (op == Operator.OCaret) a[i] ^= b[i];
         else {
-            carry += a[i] + (if (op == "-") MASK ^ b[i] else b[i]);
+            carry += a[i] + (if (op == Operator.OMinus) MASK ^ b[i] else b[i]);
             a[i] = carry & MASK;
             carry >>= 32;
         }
