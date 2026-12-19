@@ -46,7 +46,9 @@ fn<bool> emitProgram(CheckedProgram program, string triple, EmitKind kind, strin
             return false;
         }
     }
-    def module = LoweredModule::new(triple, program.sizeBits);
+    string target := if (triple == "") targetTriple(program.sizeBits) else triple;
+    if (target == "") return false;
+    def module = LoweredModule::new(target, program.sizeBits);
     def lowering = ProgramLowering::new(program, module);
     bool ok = false;
     if (lowering.run(includes, sources, record)) {
@@ -249,7 +251,9 @@ pub fn<isize> main(string[] args) {
         return 1;
     }
     if (action == "--print-target") {
-        std::println(if (triple == "") targetTriple(bits) else triple);
+        if (triple == "") triple = targetTriple(bits);
+        if (triple == "") return 1;
+        std::println(triple);
         return 0;
     }
     if (emit || (mode == Mode.Tokens && (explicitSource || kind != "" || cInputs || record || sourceModules::size != 0))) mode = Mode.Check;
@@ -274,7 +278,6 @@ pub fn<isize> main(string[] args) {
                 if (moduleName != "") table.nameModule(0, moduleName);
                 bool executable := kind == "executable" || (emit && kind != "library");
                 def program = CheckedProgram::new(table, library, modules, bits, executable, record, sourceModules);
-                if (triple == "") triple = targetTriple(bits);
                 if (!table.failed && emit) {
                     EmitKind selected := if (format == "llvm-ir") EmitKind.LlvmIr
                                          else if (format == "assembly") EmitKind.Assembly else EmitKind.Object;

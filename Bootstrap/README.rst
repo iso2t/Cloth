@@ -253,7 +253,9 @@ a file. The Shuttle linker records the toolchain triple. Direct links without
 the driver use the LLVM default. Pass
 ``--target "$(cloth --print-target)"`` to match the native compiler's
 toolchain when it differs. On x86, ``--target-bits 32`` or
-``--target-bits 64`` selects the pointer width.
+``--target-bits 64`` selects the pointer width. ARM64 supports 64-bit
+native output. See `target width <../Documentation/compiler/Flags.rst#target-width>`_
+for the distinction between type checking and native target support.
 
 The driver checks the destination against the entry file, imports and C
 sources before lowering. LLVM generates the output in memory. The
