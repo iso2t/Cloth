@@ -117,12 +117,28 @@ first module supplies members for integer and floating-point receivers.
 The second binds ``primitive.string``, ``primitive.char``, and ``primitive.bool``.
 Member lookup binds each declaration's implicit ``self`` type parameter
 to the receiver's resolved type. The generic instance key carries that type
-through body checking and native code generation. The checker diagnoses
-invalid constant arguments at the call site for matching library overloads.
-A primitive method or formatter is available only when its backing declaration
-supplies that member. See the
+through body checking and native code generation. A primitive method or
+formatter is available only when its backing declaration supplies that
+member. See the
 `numeric declarations <../../../Compiler/Stdlib/StandardLibrary/src/std/numeric.co>`_
 and `text and boolean declarations <../../../Compiler/Stdlib/StandardLibrary/src/std/primitive.co>`_.
+
+Each ``CheckedProgram`` owns one `method handler per primitive family
+<../../../Compiler/Frontend/src/semantic/primitives/primitive_methods.co>`_. The
+`numeric handlers <../../../Compiler/Frontend/src/semantic/primitives/numeric_methods.co>`_
+share the signatures of ``abs``, ``signum`` and ``clamp`` across widths.
+``IntegerMethods`` and ``FloatMethods`` override ``check`` to diagnose invalid
+constant operands at the call site. The `text and boolean handlers
+<../../../Compiler/Frontend/src/semantic/primitives/text_methods.co>`_ describe their
+signatures, including both separator types for ``split``.
+
+When a library adds an overload with a different signature, the checker
+resolves the call before applying any primitive method checks.
+For example, the `numeric method test
+<../../../Compiler/Tests/Frontend/Driver/numeric-methods.test>`_ adds
+``toStringRadix(string text)``. That overload accepts ``text = "ok"``,
+while ``toStringRadix(int radix)`` requires a positional argument and
+rejects the constant ``36 + 1``.
 
 Numeric range expressions use the public ``std::Range<T>`` struct from the
 configured `range module <../../../Compiler/Stdlib/StandardLibrary/src/std/range.co>`_.

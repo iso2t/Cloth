@@ -9,6 +9,12 @@
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid substring bounds" 1 "%t.exe" reversed
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: invalid string index" 1 "%t.exe" past-end
 
+# The diagnostic lists both separator types only when the library supplies both.
+# RUN: echo 'fn f(string s) { s.split(1); }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=SEPARATORS --input-file "%t.err"
+# SEPARATORS: [C3049] Error: 'split' requires char or string, got int
+
 # Console alone cannot supply primitive methods or formatters.
 # RUN: mkdir -p "%t.console/std"
 # RUN: cat "%S/../../../Stdlib/StandardLibrary/src/std/console.co" > "%t.console/std/console.co"
@@ -51,6 +57,10 @@
 # RUN: cat "%S/../../../Stdlib/StandardLibrary/src/std/system.co" > "%t.lib/std/system.co"
 # RUN: echo 'using std::system; fn never(string s) { s.split(std::exit(0)); } fn stopped() { std::exit(0).toInt(); }' > "%t.co"
 # RUN: %cloth --stdlib "%t.lib" --src "%t.co"
+# RUN: echo "fn f(string s) { s.split('x'); }" > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.lib" --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=STRING-ONLY --input-file "%t.err"
+# STRING-ONLY: [C3049] Error: 'split' requires string, got char
 # RUN: echo 'fn f(bool b) { b.toInt(); }' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.lib" --src "%t.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=NO-BOOL --input-file "%t.err"

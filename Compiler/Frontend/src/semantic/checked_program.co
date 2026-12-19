@@ -15,6 +15,7 @@ using semantic.calls: argumentsOf, specializeMember;
 using semantic.inheritance: dispatchImplementation;
 using semantic.instances: GenericInstance, TemplateUse, applicationSpan, checkDependencies, newReceiver;
 using semantic.imports: SourceModule, loadImports, releaseImports;
+using semantic.primitives.primitive_methods: PrimitiveFamilies;
 using semantic.signatures: checkSignatureTypes, resolveSignatures;
 using semantic.struct_storage: checkStorage;
 using semantic.state_tables: stateDefinition, StateSelection, classStates, collectContracts, stateImplementation;
@@ -150,6 +151,7 @@ typedef<struct> ConditionBinding { pub usize context, pub NodeId declaration, pu
 // in discovery order, with distinct signatures and facts for the same AST.
 pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub def<HeapFacts> heap = HeapFacts::new();
+    pub def<PrimitiveFamilies> primitives = PrimitiveFamilies::new();
     def<usize[]> objectBodies = [];
     def<DeclarationInfo[]> declarations = [];
     def<GenericInstance[]> instances = [];
@@ -207,7 +209,11 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         if (!table.failed) checkLifetime(self, objectBodies);
     }
 
-    pub ~CheckedProgram { heap::delete; releaseImports(table); }
+    pub ~CheckedProgram {
+        primitives::delete;
+        heap::delete;
+        releaseImports(table);
+    }
 
     // Appending can create a cycle or a second owner without any delete.
     pub mt noteObjectEffect(usize body) {

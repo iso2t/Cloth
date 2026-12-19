@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/expressions/Builtins.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.constant_integers: compareIntegers, limit;
+using semantic.constant_values: ConstantValue, compare;
+using semantic.constants: evaluateConstant;
+using semantic.operators: numericPeer, takesPrecision;
+using semantic.primitives.primitive_methods: PrimitiveMethods, PrimitiveSignature, method;
+using semantic.types: ResolvedType, plain;
+using token.token: Keyword, Operator;
+
+// A typed bound fixes the width even if the first bound is a literal.
+pub fn<ResolvedType?> clampReceiver(Body b, NodeId id) {
+    def n := b.node(id);
+    if (n.value != "clamp" || n.childCount != 3 || b.part(id, 1).kind == NodeKind.NamedArgument
+        || b.part(id, 2).kind == NodeKind.NamedArgument) return null;
+    ResolvedType? hint = numericPeer(b, b.child(id, 1), false);
+    if (hint == null) hint = numericPeer(b, b.child(id, 2), false);
+    if (hint == null && (takesPrecision(b, b.child(id, 1)) || takesPrecision(b, b.child(id, 2))))
+        hint = plain(Keyword.KFloat);
+    return hint;
+}
+
+pub typedef<class> NumericMethods(Keyword kind) : PrimitiveMethods(plain(kind)) {
+    pub override mt<PrimitiveSignature?> signature(ResolvedType receiver, string name) {
+        if (name == "abs") return method(receiver.name);
+        if (name == "signum") return method(Keyword.KInteger.spelling);
+        if (name == "clamp") return method(receiver.name, receiver.name, receiver.name);
+        return self.extraSignature(name);
+    }
+
+    pub virtual mt<PrimitiveSignature?> extraSignature(string name) = null;
+    pub virtual mt<bool> isNaN(ConstantValue? value) = false;
+
+    // Fold checked expressions at their own widths. Unknown bounds keep
+    // the runtime checks provided by the selected method.
+    pub mt<bool> invalidClamp(Body b, NodeId id, ResolvedType receiver) {
+        ConstantValue? low := evaluateConstant(b.program, b.body, b.child(id, 1), false);
+        ConstantValue? high := evaluateConstant(b.program, b.body, b.child(id, 2), false);
+        return self.isNaN(low) || self.isNaN(high)
+            || (low != null && high != null && compare(Operator.OGreater, low.lower, high.lower, receiver));
+    }
+}
+
+pub final typedef<class> IntegerMethods : NumericMethods(Keyword.KInteger) {
+    pub override mt<PrimitiveSignature?> extraSignature(string name) {
+        if (name == |("leadingZeros", "trailingZeros")) return method(Keyword.KUsize.spelling);
+        if (name == "toStringRadix") return method(Keyword.KString.spelling, Keyword.KInteger.spelling);
+        return null;
+    }
+
+    pub override mt check(Body b, NodeId id, ResolvedType receiver) {
+        string name := b.node(id).value;
+        if (name == "abs" && !receiver.unsignedInteger()) {
+            ConstantValue? value := evaluateConstant(b.program, b.body, b.child(id, 0), false);
+            usize width := receiver.width(b.program.sizeBits);
+            if (value != null && width != 0 && value.lower.text == limit(width, true, false))
+                b.table.fail(DiagnosticCode.IntegerAbsOverflow,
+                    #"The absolute value of the minimum integer exceeds {receiver.name}", b.unit.nameSpan(id));
+        } else if (name == "toStringRadix") {
+            def argument := b.child(id, 1);
+            ConstantValue? radix := evaluateConstant(b.program, b.body, argument, false);
+            if (radix != null && (compareIntegers(radix.lower.text, "2") < 0 || compareIntegers(radix.lower.text, "36") > 0))
+                b.table.fail(DiagnosticCode.InvalidIntegerRadix,
+                    "An integer formatting radix must be between 2 and 36", b.node(argument).span);
+        } else if (name == "clamp" && self.invalidClamp(b, id, receiver))
+            b.table.fail(DiagnosticCode.InvalidClampBounds, "The minimum clamp bound exceeds the maximum", b.unit.nameSpan(id));
+    }
+}
+
+pub final typedef<class> FloatMethods : NumericMethods(Keyword.KFloat) {
+    pub override mt<bool> isNaN(ConstantValue? value) = value != null && value.lower.real != value.lower.real;
+
+    pub override mt check(Body b, NodeId id, ResolvedType receiver) {
+        string name := b.node(id).value;
+        if (name == "signum") {
+            ConstantValue? value := evaluateConstant(b.program, b.body, b.child(id, 0), false);
+            if (self.isNaN(value)) b.table.fail(DiagnosticCode.FloatSignumNan, "NaN has no signum", b.unit.nameSpan(id));
+        } else if (name == "clamp" && self.invalidClamp(b, id, receiver))
+            b.table.fail(DiagnosticCode.InvalidFloatClampBounds,
+                "Floating clamp bounds must be ordered and cannot be NaN", b.unit.nameSpan(id));
+    }
+}

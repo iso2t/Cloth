@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/compiler/internals/Frontend.rst
+
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.calls: memberType;
+using semantic.primitives.numeric_methods: FloatMethods, IntegerMethods, clampReceiver;
+using semantic.primitives.text_methods: BooleanMethods, CharacterMethods, StringMethods;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType;
+
+// The library can add overloads. Only matching public declarations carry
+// the language's positional and operand checks.
+pub typedef<struct> PrimitiveSignature {
+    pub { string result, string first, string second, string? alternateFirst; }
+
+    pub mt<bool> matches(Body b, usize target, ResolvedType receiver) {
+        def method := b.table.get(target);
+        if (method.kind != SymbolKind.Method || !method.visible || !b.table.file(method.file).standard
+            || b.table.syntax(method.owner).kind != NodeKind.IntrinsicDeclaration) return false;
+        def info := b.program.signature(target);
+        if (info.generics::size != 0 || info.results::size != 1 || info.parameters::size > 2) return false;
+        for (def p <- info.parameters) if (p.optional || p.variadic) return false;
+        if (memberType(b, info.results[0], receiver, method.owner).name != result) return false;
+        string actualFirst := if (info.parameters::size > 0)
+            memberType(b, info.parameters[0].type, receiver, method.owner).name else "";
+        string actualSecond := if (info.parameters::size > 1)
+            memberType(b, info.parameters[1].type, receiver, method.owner).name else "";
+        return (actualFirst == first || actualFirst == alternateFirst) && actualSecond == second;
+    }
+
+    pub mt<bool> matchesAll(Body b, final usize[] choices, ResolvedType receiver) {
+        if (choices::size > 1 && alternateFirst == null) return false;
+        for (def target <- choices) if (!matches(b, target, receiver)) return false;
+        return true;
+    }
+
+    // A partial library may supply only one of the accepted overloads.
+    pub mt<string?> mismatch(Body b, ResolvedType expected, ResolvedType actual, bool overloaded) {
+        string? other := alternateFirst;
+        if (overloaded && other != null) {
+            if (actual.name == |(first, other)) return null;
+            return first + " or " + other;
+        }
+        return if (b.accepts(expected, actual)) null else expected.name;
+    }
+}
+
+pub fn<PrimitiveSignature> method(string result, string first ?: "", string second ?: "", string? alternateFirst ?: null) =
+    {result, first, second, alternateFirst};
+
+// Each handler is shared across widths. Only the call's receiver supplies
+// the exact type for parameters and results declared as self.
+pub typedef<class> PrimitiveMethods(pub ResolvedType representative) {
+    pub def<string> family = representative.primitiveFamily();
+
+    pub virtual mt<PrimitiveSignature?> signature(ResolvedType receiver, string name) = null;
+    pub virtual mt check(Body b, NodeId id, ResolvedType receiver) {}
+}
+
+pub final typedef<class> PrimitiveFamilies {
+    // This order also selects the first available declaration when the
+    // receiver terminates before producing a type.
+    def<PrimitiveMethods[]> families = [
+        IntegerMethods::new(), FloatMethods::new(), BooleanMethods::new(),
+        StringMethods::new(), CharacterMethods::new()
+    ];
+
+    pub ~PrimitiveFamilies {
+        for (def methods <- families) methods::delete;
+    }
+
+    pub mt<PrimitiveMethods?> lookup(ResolvedType receiver) {
+        string family := receiver.primitiveFamily();
+        if (family == "") return null;
+        for (def methods <- families) if (methods.family == family) return methods;
+        return null;
+    }
+
+    pub mt<bool> textMethod(ResolvedType receiver, string name) =
+        !receiver.numeric() && lookup(receiver)?.signature(receiver, name) != null;
+
+    pub mt<ResolvedType?> nonReturningReceiver(Body b, NodeId id) {
+        string name := b.node(id).value;
+        ResolvedType? hint := clampReceiver(b, id);
+        if (hint != null && b.table.member(b.program.primitiveOwner(hint), name, SymbolKind.Method) != 0) return hint;
+        for (def methods <- families) {
+            def type := methods.representative;
+            if (methods.signature(type, name) != null && b.table.member(b.program.primitiveOwner(type), name, SymbolKind.Method) != 0)
+                return type;
+        }
+        return null;
+    }
+}
