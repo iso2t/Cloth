@@ -19,7 +19,7 @@ pub fn<bool> compileInterop(CheckedProgram program, string target, final string[
         for (def b <- program.cBindings) if (table.get(b.symbol).file == i) bindings.append(b);
         string source := adapterSource(program, i, bindings, functions);
         if (source == "") continue;
-        if (!compileC(module, target, includes, file.unit.end().span.source.path, source)) return false;
+        if (!compileC(module, target, program.sizeBits, includes, file.unit.end().span.source.path, source)) return false;
         if (module == 0) continue;
         for (def b <- bindings) {
             def wrapper := functions[b.symbol];
@@ -31,7 +31,7 @@ pub fn<bool> compileInterop(CheckedProgram program, string target, final string[
             return false;
         }
     }
-    for (string path <- sources) if (!compileC(module, target, includes, path)) return false;
+    for (string path <- sources) if (!compileC(module, target, program.sizeBits, includes, path)) return false;
     return true;
 }
 

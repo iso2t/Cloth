@@ -1,14 +1,29 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 name: Tests
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
+
+env:
+  CLOTH_CLANG: clang
+  LIT: lit
+  PYTHONUTF8: '1'
 
 jobs:
   test:
     name: ${{ matrix.os }}
-    strategy:
+    if: github.event_name != 'pull_request'
+    strategy: &platforms
       fail-fast: false
       matrix:
         include:
@@ -29,23 +44,23 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Ubuntu also rebuilds and reruns the suite with UBSan.
     timeout-minutes: ${{ startsWith(matrix.os, 'ubuntu-') && 60 || 30 }}
-    defaults:
+    defaults: &runner-defaults
       run:
         shell: ${{ matrix.shell }}
-    env:
-      CLOTH_CLANG: clang
-      LIT: lit
-      PYTHONUTF8: '1'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/cloth-toolchain
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &toolchain
+        uses: ./.github/actions/cloth-toolchain
         timeout-minutes: ${{ runner.os == 'Linux' && 5 || 30 }}
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - &python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: Tests/Support/requirements-ci.txt
-      - run: python -m pip install -r Tests/Support/requirements-ci.txt
+      - &test-dependencies
+        run: python -m pip install -r Tests/Support/requirements-ci.txt
       - name: Cache GoogleTest sources
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -89,5 +104,43 @@ jobs:
             build/Tests/reports/
             build/Tests/run-*/
             build/ubsan/Tests/run-*/
+          retention-days: 14
+          if-no-files-found: error
+
+  bootstrap:
+    name: Bootstrap from release (${{ matrix.os }})
+    strategy: *platforms
+    runs-on: ${{ matrix.os }}
+    # Master and manual runs include a second stage and the two bootstrap fixtures.
+    timeout-minutes: 120
+    defaults: *runner-defaults
+    steps:
+      - *checkout
+      - *toolchain
+      - *python
+      - *test-dependencies
+      - name: Test seed verification
+        run: python Tests/Support/test_bootstrap_seed.py
+      - name: Install the pinned release seed
+        run: python Bootstrap/seed.py fetch
+      - name: Build from release and run lit and Shuttle
+        id: bootstrap
+        env:
+          BOOTSTRAP_QUICK: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          LIT_OPTS: >-
+            -j2 --order=lexical --timeout=180 -D bootstrap_timeout=3600
+            --output=build/Tests/reports/lit.json
+            --xunit-xml-output=build/Tests/reports/lit.xml
+        run: |
+          python -c "from pathlib import Path; Path('build/Tests/reports').mkdir(parents=True, exist_ok=True)"
+          ${{ matrix.make }} -j2 -k test-bootstrap 2>&1 | tee build/Tests/reports/bootstrap.log
+      - name: Upload bootstrap reports and failure output
+        if: ${{ !cancelled() && steps.bootstrap.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bootstrap-results-${{ matrix.os }}-${{ github.run_attempt }}
+          path: |
+            build/Tests/reports/
+            build/Tests/run-*/
           retention-days: 14
           if-no-files-found: error

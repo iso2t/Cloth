@@ -14,7 +14,8 @@ The `project manifest <build.k>`_ selects the self-hosted compiler at
 and ``shuttle run``. The seed supplies its own runtime and standard library.
 Shuttle writes the new compiler to ``Bootstrap/build/<target>/Bootstrap``,
 leaving the seed in place. On a fresh checkout, `install the first seed
-<#install-the-first-seed>`_ before building.
+<#install-the-first-seed>`_ and `build from the release <#build-from-the-release>`_
+with Make. To run individual Shuttle commands, follow the steps below.
 
 Build `Shuttle from this checkout <../Shuttle/README.rst>`_ so it recognizes
 ``bootstrap-seed``. You also need Python 3.11 or newer, Clang and the LLVM
@@ -252,7 +253,9 @@ a file. The Shuttle linker records the toolchain triple. Direct links without
 the driver use the LLVM default. Pass
 ``--target "$(cloth --print-target)"`` to match the native compiler's
 toolchain when it differs. On x86, ``--target-bits 32`` or
-``--target-bits 64`` selects the pointer width.
+``--target-bits 64`` selects the pointer width. ARM64 supports 64-bit
+native output. See `target width <../Documentation/compiler/Flags.rst#target-width>`_
+for the distinction between type checking and native target support.
 
 The driver checks the destination against the entry file, imports and C
 sources before lowering. LLVM generates the output in memory. The
@@ -1077,16 +1080,30 @@ can use this ZIP to rebuild the compiler without the C++ implementation. The ZIP
 also contains ``seed.json`` with the source revision, target, compiler and
 LLVM versions, host and SHA-256 of each file.
 
-Choose a trusted archive for your operating system, processor, ABI and LLVM
-major version. Install the matching LLVM SDK and Clang, a C compiler and a
+The `release pins <seeds.json>`_ select a compiler from
+``Cloth_0.0.1_Seeds`` by operating system and processor. Ubuntu 24.04
+(x64 and ARM64) and macOS 15 (Apple silicon) use LLVM 18. Windows x64
+uses LLVM 22 with MSYS2 UCRT64. Other hosts need a compatible local seed.
+
+Install Python 3.11 or newer, the matching LLVM SDK and Clang, a C compiler and a
 C++ linker driver. The host must provide compatible shared libraries, including
 the LLVM library used to build the seed. Set ``LLVM_CONFIG``, ``CLOTH_CLANG``,
 ``CC`` and ``CXX`` if these tools are outside the default search path.
 
-From the repository root, set ``archive`` to the ZIP path and ``checksum`` to
-its expected SHA-256 from a trusted source. The installer runs the bundled
-compiler, so verify who supplied the checksum. On Windows use ``python``
-instead of ``python3``.
+Run this command once from the repository root. On Windows use ``python``.
+
+.. code-block:: sh
+
+   python3 Bootstrap/seed.py fetch
+
+The release asset is an Actions ZIP containing the seed ZIP and a checksum
+file. The installer checks both ZIPs against the SHA-256 values in this
+checkout and checks the compiler's source revision. For an offline install,
+pass ``fetch --archive PATH`` with the original release asset.
+
+For an unpacked Actions artifact or a locally built seed, set ``archive``
+to the inner ZIP path and ``checksum`` to its SHA-256 from a trusted source.
+The installer runs the bundled compiler, so verify who supplied the checksum.
 
 .. code-block:: sh
 
@@ -1097,6 +1114,31 @@ links and runs a program using the bundled libraries. Only a successful
 install creates ``Bootstrap/build/self-host``. The installer leaves any
 existing seed untouched. Use ``--destination DIR`` to test a separate copy.
 Shuttle uses the path declared in ``build.k`` by default.
+
+Build from the release
+----------------------
+
+With the seed installed, use GNU Make and Rust with Cargo to build the
+compiler from the current checkout. On macOS use ``gmake``. On Windows
+use ``mingw32-make``.
+
+.. code-block:: sh
+
+   make -j2 bootstrap
+
+Make builds Shuttle and the C runtime and copies the current standard
+library. The installed seed builds stage 1 with those libraries. Stage 1
+then builds stage 2. When the executables match byte for byte, the verified
+compiler is available at ``build/Bootstrap`` (``build/Bootstrap.exe`` on
+Windows) alongside ``build/lib/cloth``. Set ``BUILD_DIR`` to change the
+output directory. The installed seed stays in place and can come from
+an earlier revision.
+
+To build and run the `compiler and Shuttle tests
+<../Documentation/contributing/Testing.rst#running-cloth-tests>`_ in one
+invocation, use ``make -j2 test-bootstrap``. Both targets compare two stages by
+default. Add ``BOOTSTRAP_QUICK=1`` to build only stage 1. The quick test run
+also skips the two fixtures that rebuild the compiler or its backend.
 
 Build a seed archive
 --------------------

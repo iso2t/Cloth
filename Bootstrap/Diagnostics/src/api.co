@@ -191,6 +191,7 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         InvalidConstant("C3150"),
         ConstantCycle("C3151"),
         InvalidFormat("C3152"),
+        UnsupportedTarget("C4000"),
         LlvmTarget("C4020"),
         LlvmEmission("C4021"),
         LlvmInitialization("C4022"),

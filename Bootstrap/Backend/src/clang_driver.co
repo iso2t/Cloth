@@ -4,7 +4,7 @@
 // vector, never a shell command. Private streams keep concurrent builds
 // independent and let the driver discard failed output before emission.
 
-using api: invokeClang;
+using api: invokeClang, targetTriple;
 
 interop<C> {
     #include <llvm-c/Core.h>
@@ -163,7 +163,10 @@ done:
     return *message ? (uintptr_t)LLVMCreateMessage(message) : 0;
 };
 
-pub fn<bool> compileC(usize module, string target, final string[] includes, string input, string source ?: "") {
+pub fn<bool> compileC(usize module, string triple, usize bits, final string[] includes, string input, string source ?: "") {
+    // A width used only for Cloth type checking needs no native toolchain.
+    string target := if (triple == "") targetTriple(bits) else triple;
+    if (target == "") return false;
     string args = "--target=" + target + "\0-x\0c\0-std=gnu11\0";
     if (!target.contains("windows")) args += "-fPIC\0";
     for (string path <- includes) args += "-I\0" + path + "\0";

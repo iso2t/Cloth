@@ -1,0 +1,30 @@
+{
+  "tag": "Cloth_0.0.1_Seeds",
+  "revision": "46938c7495b30203edb66309a92a32f8a35ea95e",
+  "hosts": {
+    "darwin-aarch64": {
+      "asset": "bootstrap-seed-macos-15-1.zip",
+      "sha256": "6acd8e6122fec0a60be52cdc295258d2c516a33064bcbb4f21651604133efa09",
+      "seed": "cloth-seed-arm64-apple-macosx15.0.0-llvm18-46938c7495b3.zip",
+      "seed_sha256": "b20e8104d85c54264ea83f3154e80f680534159c47339ba9542a00f6ff032574"
+    },
+    "linux-x86_64": {
+      "asset": "bootstrap-seed-ubuntu-24.04-1.zip",
+      "sha256": "c824e2d60bf863a498053e9349f95520cb9d097b6db4feb2b7af580e77bc57e9",
+      "seed": "cloth-seed-x86_64-unknown-linux-gnu-llvm18-46938c7495b3.zip",
+      "seed_sha256": "3f1b27f4ae0f2b7f00c5b08bd1f77caf13609b1cabcc2823d515f8d4a8154e8c"
+    },
+    "linux-aarch64": {
+      "asset": "bootstrap-seed-ubuntu-24.04-arm-1.zip",
+      "sha256": "1c57a82a05296ce33963ba6630e69a72005991c7d07af6b34bb83d108c0d16d1",
+      "seed": "cloth-seed-aarch64-unknown-linux-gnu-llvm18-46938c7495b3.zip",
+      "seed_sha256": "f3241d533cf9e359d322766f93b82824f93a2c7f0b9b7c50ca48c98b51e58bdd"
+    },
+    "win32-x86_64": {
+      "asset": "bootstrap-seed-windows-2025-1.zip",
+      "sha256": "afaa0d86dad7c4634aff41e71eefef29d2ca2097bcaa2ee1d70df107a1b3ebae",
+      "seed": "cloth-seed-x86_64-w64-windows-gnu-llvm22-46938c7495b3.zip",
+      "seed_sha256": "1b5cef599c8891ef1bdb905d8413970656da87344491f315f344c5176345825f"
+    }
+  }
+}

@@ -9,6 +9,14 @@
 # ARM64: {{(aarch64|arm64)-[a-zA-Z0-9_.-]+}}
 
 # RUN: echo "pub fn<int> main () { int answer = 42; answer = 7; return answer; }" > "%t.co"
+# On ARM64 only type checking can use the 32-bit layout.
+# RUN: %if aarch64 %{ %expect_exit --empty-stdout --empty-stderr 0 %cloth --target-bits 32 --kind executable --src "%t.co" %}
+# RUN: %if aarch64 %{ %expect_exit --empty-stdout 1 %cloth --print-target --target-bits 32 2> "%t.arm32.err" %}
+# RUN: %if aarch64 %{ %expect_exit --empty-stdout 1 %cloth --target-bits 32 --kind executable --src "%t.co" --emit-object "%t.32.o" 2>> "%t.arm32.err" %}
+# RUN: %if aarch64 %{ %expect_exit --empty-stdout 1 %cloth --target-bits 32 --src "%S/Inputs/c-interop/integerBodies.co" 2>> "%t.arm32.err" %}
+# RUN: %if aarch64 %{ %filecheck "%s" --check-prefix=ARM32 --match-full-lines --implicit-check-not={{.+}} --input-file "%t.arm32.err" %}
+# ARM32-COUNT-3: [C4000] Error: The {{(aarch64|arm64)-[a-zA-Z0-9_.-]+}} toolchain has no configured 32-bit target
+
 # RUN: %if target-32 %{ %cloth --kind executable --src "%t.co" --target-bits 32 --emit-object "%t.32.o" %}
 # RUN: %if target-32 %{ %llvm_readobj --file-headers --symbols "%t.32.o" | %filecheck "%/s" --check-prefixes=OBJ32,OBJ32-%host_os %if x86 %{ --check-prefix=X86-32-%host_os %} %}
 # RUN: %if target-64 %{ %cloth --kind executable --src "%t.co" --target-bits 64 --emit-object "%t.64.o" %}

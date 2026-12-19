@@ -80,6 +80,12 @@ Target width
 <../language/types/Arrays.rst#rank-and-extents>`_. The default is the
 native pointer width.
 
+On x86, the toolchain supports both widths. On ARM64, ``--target-bits 32``
+works for type checking pure Cloth code. With that option on ARM64,
+the driver reports ``C4000`` and exits with status 1 if you query the target,
+emit code, or compile C inputs. A failed target query leaves standard output
+empty.
+
 ``--print-target`` writes LLVM's canonical target triple to standard output and exits
 with status 0. Use ``--target-bits`` to query a supported width. If the
 command also selects a source (``--src``), output (``--emit``, ``-o``,

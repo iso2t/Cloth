@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using Diagnostics: DiagnosticCode, error;
+using api: hostBits;
 using llvm.core: takeMessage;
 using llvm.target: initializeNative;
 using std::strings;
@@ -36,6 +37,10 @@ pub fn<string> nativeTriple(usize bits) {
     bool x86 := arch == "i386" || arch == "i486" || arch == "i586" || arch == "i686" || arch == "x86";
     if (x64 && bits == 32) return "i686" + triple.removePrefix(arch);
     if (x86 && bits == 64) return "x86_64" + triple.removePrefix(arch);
+    if (!x64 && !x86 && bits != hostBits()) {
+        error(DiagnosticCode.UnsupportedTarget.code, #"The {triple} toolchain has no configured {bits}-bit target");
+        return "";
+    }
     return triple;
 }
 

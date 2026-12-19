@@ -35,6 +35,8 @@ objects := $(addprefix $(BUILD_DIR)/obj/,$(obj-y)) \
            $(addprefix $(BUILD_DIR)/obj/Backend/,$(backend-obj-y)) \
            $(musubi_object) $(utf8proc_object)
 program := $(BUILD_DIR)/cloth$(exe_suffix)
+bootstrap_program := $(BUILD_DIR)/Bootstrap$(exe_suffix)
+shuttle_dir := $(BUILD_DIR)/shuttle
 
 include Stdlib/Makefile
 include Runtime/Makefile
@@ -42,6 +44,14 @@ include Tests/Makefile
 
 .PHONY: all run
 all: $(program) runtime
+
+# Build the runtime directly. The runtime packaging target queries the C++ driver.
+.PHONY: bootstrap
+bootstrap: $(runtime_archive) stdlib
+	cargo build --locked --manifest-path Shuttle/Cargo.toml --target-dir "$(shuttle_dir)"
+	"$(PYTHON)" Bootstrap/seed.py rebuild $(if $(filter 1,$(BOOTSTRAP_QUICK)),--single-stage) \
+		--shuttle "$(shuttle_dir)/debug/shuttle$(exe_suffix)" \
+		--runtime "$(runtime_archive)" --output "$(BUILD_DIR)"
 
 run: $(program)
 	"$(run_path)" --kind library --stdlib Stdlib/StandardLibrary/src --src Stdlib/StandardLibrary/src/Library.co
