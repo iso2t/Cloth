@@ -2,7 +2,7 @@
 
 using api: openModule, closeModule, verifyIr, emitModule, integerType, wordBufferType, floatType,
            beginFunction, getParam, buildAlloca, buildStore, buildLoad, constInt, decimalInt,
-           buildBinary, buildIntegerCast, buildBoolean, buildReturn, appendBlock,
+           buildBinary, buildScalar, buildIntegerCast, buildBoolean, buildReturn, appendBlock,
            positionBlock, deleteBlock, buildCondition, buildJump, buildPhi,
            insertionBlock, buildUnreachable, startPhi, addIncoming,
            constReal, foldedReal, buildNumericCast, buildUnary, buildShift, buildPredicate, buildSelect,
@@ -13,7 +13,7 @@ using api: openModule, closeModule, verifyIr, emitModule, integerType, wordBuffe
            buildCellLayout, buildCellBacking, buildCellsCall, buildObjectBacking, buildBackingAddress, buildRuntimeCall, exitString, freeRefs,
            constText, buildReference, writeInterfaces, finishIndexing, errorMessage, declareHeapCallback;
 using Diagnostics: DiagnosticCode, error;
-using Frontend: CheckedProgram;
+using Frontend: CheckedProgram, Operator;
 using c_interop: compileInterop;
 using function_abi: FunctionRef, declare, call, typeRefs, valueRefs;
 using llvm.core: Handles;
@@ -409,6 +409,13 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         checkedValue(if (valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
                      buildBinary(h.builder, op, left.handle, right.handle, sign) else 0, #"Invalid scalar operation '{op}'");
 
+    pub mt<ValueRef> binary(Operator op, ValueRef left, ValueRef right, bool sign) =
+        checkedValue(if (valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
+                     buildScalar(h.builder, op.label, left.handle, right.handle, sign, false) else 0,
+                     #"Invalid scalar operation '{op.spelling}'");
+
+    pub mt<ValueRef> unary(Operator op, ValueRef value) = unary(op.spelling, value);
+
     pub mt<ValueRef> unary(string op, ValueRef value) =
         checkedValue(if (valid() && value.belongsTo(h.context)) buildUnary(h.builder, op, value.handle) else 0,
                      #"Invalid unary operation '{op}'");
@@ -418,6 +425,11 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
                      buildShift(h.builder, value.handle, count.handle, right, sign, signedCount) else 0, "Invalid shift");
 
     // Comparisons used directly by control flow keep LLVM's i1 result.
+    pub mt<ValueRef> compare(Operator op, ValueRef left, ValueRef right, bool sign) =
+        checkedValue(if (valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
+                     buildScalar(h.builder, op.label, left.handle, right.handle, sign, true) else 0,
+                     "Invalid comparison");
+
     pub mt<ValueRef> compare(string op, ValueRef left, ValueRef right, bool sign) =
         checkedValue(if (valid() && left.belongsTo(h.context) && right.belongsTo(h.context))
                      buildPredicate(h.builder, op, left.handle, right.handle, sign) else 0, "Invalid comparison");
@@ -460,7 +472,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
             fail("Invalid runtime check");
     }
 
-    pub mt<ValueRef> add(ValueRef left, ValueRef right) = binary("+", left, right, true);
+    pub mt<ValueRef> add(ValueRef left, ValueRef right) = binary(Operator.OPlus, left, right, true);
 
     pub mt<BlockRef> block(string name) {
         usize block := if (valid()) appendBlock(h.builder, std::encodeUtf8(name + "\0")) else 0;

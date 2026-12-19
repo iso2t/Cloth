@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using Frontend: Keyword, Operator, updateOperation;
+
+pub fn<int> main() {
+    for (def word <- Keyword::values) {
+        string text := word.spelling;
+        if (text != word || word != text || !(text == word)) return 1;
+        if (text + "x" == word || word == "") return 2;
+    }
+    for (def op <- Operator::values) {
+        string text := op.spelling;
+        if (text != op || op != text || !(op == text)) return 3;
+        if (op == text + "x" || "" == op) return 4;
+        char first := text.charAt(0);
+        if ((first == op) != (text::size == 1)) return 5;
+        if ((op != first) != (text::size != 1)) return 6;
+    }
+    if (Operator.OPlus == Operator.OPlusPlus || Keyword.KIf == Keyword.KElse) return 7;
+    if ('\0' == Operator.OPlusPlus) return 8;
+    if (updateOperation(Operator.OPlusPlus.spelling) != Operator.OPlus) return 9;
+    if (updateOperation(Operator.OShiftRightEqual.spelling) != Operator.OShiftRight) return 10;
+    if (updateOperation(Operator.OEqual.spelling) != "") return 11;
+    return 0;
+}

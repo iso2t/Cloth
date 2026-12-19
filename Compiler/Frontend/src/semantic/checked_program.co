@@ -20,13 +20,15 @@ using semantic.struct_storage: checkStorage;
 using semantic.state_tables: stateDefinition, StateSelection, classStates, collectContracts, stateImplementation;
 using semantic.symbol_table: SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, genericBound, plain, sameType, typeNamed;
+using token.token: Keyword, Operator, isLogical;
+using token.type_spellings: RANGE_PREFIX, STRING_ARRAY;
 
 pub typedef<struct> Parameter {
     pub string name, pub ResolvedType type, pub NodeId node,
     pub bool immutable, pub bool optional, pub bool variadic;
     pub usize? pointerDefaultSource;
 
-    pub mt<ResolvedType> boundType() = if (variadic) type.withOuterArray("[]") else type;
+    pub mt<ResolvedType> boundType() = if (variadic) type.withOuterArray() else type;
 }
 
 pub typedef<struct> DeclarationInfo {
@@ -79,7 +81,7 @@ pub fn<bool> matchingResults(DeclarationInfo a, DeclarationInfo b) {
 pub typedef<struct> ExpressionInfo {
     pub ResolvedType[] results, pub usize target, pub bool receiver, pub bool fallsThrough;
 
-    pub mt<ResolvedType> first() = if (results::size == 0) plain("void") else results[0];
+    pub mt<ResolvedType> first() = if (results::size == 0) plain(Keyword.KVoid) else results[0];
 }
 
 pub fn<ExpressionInfo> value(ResolvedType type, usize target ?: 0, bool receiver ?: false) =
@@ -237,14 +239,14 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             return;
         }
         if (info.parameters::size != 0 && (info.parameters::size != 1 ||
-            (info.parameters[0].type.name != "string[]" && info.parameters[0].type.name != "string[]?"))) {
+            info.parameters[0].type.payload().name != STRING_ARRAY)) {
             table.fail(DiagnosticCode.InvalidMainParameters, "Main must take no parameters or one string[] or string[]? parameter",
                        where, "invalid entry-point parameter list");
             return;
         }
         if (info.results::size == 0) return;
-        string result := info.results[0].name;
-        if (info.results::size != 1 || (result != "isize" && result != "int" && !(result.startsWith("int<") && result.endsWith(">")))) {
+        def result := info.results[0];
+        if (info.results::size != 1 || !result.integer() || result.unsignedInteger()) {
             def declaration := table.get(entryPoint).declaration;
             def span = where;
             bool first = true;
@@ -414,7 +416,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         while (leaf.array()) leaf = leaf.element().payload();
         string family := leaf.primitiveFamily();
         if (family != "") return table.member(table.familySymbol(family), "str", SymbolKind.Operator) != 0;
-        if (leaf.symbol == 0) return !leaf.borrowed() && leaf.name != "void";
+        if (leaf.symbol == 0) return !leaf.borrowed() && leaf.name != Keyword.KVoid;
         return isObject(leaf) || table.syntax(leaf.symbol).kind == NodeKind.EnumDeclaration
             || table.member(leaf.symbol, "str", SymbolKind.Operator) != 0;
     }
@@ -538,13 +540,13 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         def unit := table.unit(symbolFor(body));
         def test := unit.ungroup(id);
         def n := unit.node(test);
-        if (n.kind == NodeKind.BooleanLiteral) return n.value == "true";
-        if ((n.kind == NodeKind.UnaryExpression && n.value == "!") ||
-            (n.kind == NodeKind.BinaryExpression && (n.value == "&&" || n.value == "||"))) {
+        if (n.kind == NodeKind.BooleanLiteral) return n.value == Keyword.KTrue;
+        if ((n.kind == NodeKind.UnaryExpression && n.value == Operator.ONot) ||
+            (n.kind == NodeKind.BinaryExpression && isLogical(n.value))) {
             if (expression(body, test).target != 0 || projection(body, test) != 0) return null;
             bool? left := testTruth(body, unit.child(test, 0));
-            if (n.value == "!") return if (left != null) !left else null;
-            bool skip := n.value == "||";
+            if (n.value == Operator.ONot) return if (left != null) !left else null;
+            bool skip := n.value == Operator.OOr;
             if (left != null && left == skip) return skip;
             def rhs := unit.child(test, 1);
             if (!expression(body, rhs).fallsThrough) return skip;
@@ -567,7 +569,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             ConstantValue? result := evaluateConstant(self, context, id, false);
             if (result != null) return result.lower.text;
         }
-        if (n.kind == NodeKind.BinaryExpression && n.value == "+" && callTarget(context, id) == null) {
+        if (n.kind == NodeKind.BinaryExpression && n.value == Operator.OPlus && callTarget(context, id) == null) {
             string? left := constantText(context, unit.child(id, 0));
             if (left == null) return null;
             string? right := constantText(context, unit.child(id, 1));
@@ -589,7 +591,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         usize target := expression(context, id).target;
         if (target != 0 && table.get(target).kind == SymbolKind.Constant) {
             ConstantValue? result := constant(target);
-            if (result != null && signature(target).value.name == "string") return result.lower.text;
+            if (result != null && signature(target).value.name == Keyword.KString) return result.lower.text;
         } else {
             LocalReference? binding := local(context, id);
             if (binding != null) {
@@ -618,17 +620,18 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
 
     // The range operators always construct std::Range, even if a user
     // declaration with the same name is visible at the call site.
-    pub mt<ResolvedType> rangeOf(ResolvedType endpoint) = {"Range<" + endpoint.name + ">", table.rangeStruct};
+    pub mt<ResolvedType> rangeOf(ResolvedType endpoint) =
+        {RANGE_PREFIX + endpoint.name + Operator.OGreater.spelling, table.rangeStruct};
 
     pub mt<bool> isRange(ResolvedType type) =
         table.rangeStruct != 0 && type.symbol == table.rangeStruct && type.range();
 
     pub mt<bool> isStruct(ResolvedType type) = type.symbol != 0 && !type.array() && !type.nullable()
-        && !type.name.endsWith("*") && !type.name.endsWith("&") && table.syntax(type.symbol).kind == NodeKind.StructDeclaration;
+        && !type.pointer() && !type.reference() && table.syntax(type.symbol).kind == NodeKind.StructDeclaration;
 
     pub mt<bool> isObject(ResolvedType type) {
         if (type.name == "Object") return true;
-        if (type.symbol == 0 || type.array() || type.nullable() || type.name.endsWith("*") || type.name.endsWith("&")) return false;
+        if (type.symbol == 0 || type.array() || type.nullable() || type.pointer() || type.reference()) return false;
         def kind := table.syntax(type.symbol).kind;
         return kind == NodeKind.ClassDeclaration || kind == NodeKind.InterfaceDeclaration;
     }
@@ -699,7 +702,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         def bound := genericBound(table, scope, name);
         if (bound != "" || depth >= table.size()) return bound;
         def method := table.get(scope);
-        if (method.kind != SymbolKind.Method || !table.unit(scope).modifier(method.declaration, "override")) return "";
+        if (method.kind != SymbolKind.Method || !table.unit(scope).modifier(method.declaration, Keyword.KOverride))
+            return "";
         def info := signature(scope);
         for (def slot <- 0..info.generics::size) {
             if (info.generics[slot] != name) continue;
@@ -720,7 +724,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         // A private interface helper is called directly by its own defaults.
         if (table.syntax(s.owner).kind == NodeKind.InterfaceDeclaration) return s.visible;
         def unit := table.unit(target);
-        return unit.modifier(s.declaration, "virtual") || unit.modifier(s.declaration, "override");
+        return unit.modifier(s.declaration, Keyword.KVirtual) || unit.modifier(s.declaration, Keyword.KOverride);
     }
 
     // A virtual call and the concrete receiver can be discovered in either

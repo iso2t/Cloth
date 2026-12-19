@@ -5,7 +5,7 @@ using ast.source_unit: NodeId, NodeKind, SourceUnit;
 using semantic.checked_program: CheckedProgram, LocalReference;
 using semantic.heap_ownership: Consumption;
 using semantic.object_lifetime: ObjectLifetime, ObjectPath;
-using token.token: TokenSpan;
+using token.token: Operator, TokenSpan, isLogical;
 
 typedef<struct> Path { pub bool reachable, pub Consumption[] consumed, pub ObjectPath instances; }
 typedef<struct> Deferred { pub NodeId declaration, pub NodeId block, pub usize index; }
@@ -208,13 +208,13 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         if (k == NodeKind.WhileStatement || k == NodeKind.DoWhileStatement || k == NodeKind.ForStatement) { loop(id); return; }
         if (k == NodeKind.NameExpression || k == NodeKind.CallExpression) use(id);
         if (k == NodeKind.ElvisExpression && program.expression(body, id).target == 0) { fallback(id); return; }
-        if (k == NodeKind.BinaryExpression && (n.value == "&&" || n.value == "||") && program.expression(body, id).target == 0) {
+        if (k == NodeKind.BinaryExpression && isLogical(n.value) && program.expression(body, id).target == 0) {
             def lhs := unit.child(id, 0);
             visit(lhs);
-            if (known(lhs, n.value == "||")) return;
+            if (known(lhs, n.value == Operator.OOr)) return;
             def before := path;
             visit(unit.child(id, 1));
-            if (!known(lhs, n.value == "&&")) path = merge(before, path);
+            if (!known(lhs, n.value == Operator.OAnd)) path = merge(before, path);
             return;
         }
         ObjectLifetime? lifetime := objects;

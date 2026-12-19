@@ -13,7 +13,8 @@ using util.unicode_identifier: byteWidth, identifierContinue, identifierStart;
 fn<bool> lineBreak(char ch) = ch == '\n' || ch == '\r';
 
 fn<bool> validEscape(char ch) =
-    ch == '"' || ch == '\'' || ch == '\\' || ch == 'n' || ch == 'r' || ch == 't' || ch == '0';
+    ch == Operator.ODoubleQuotation || ch == Operator.OQuotation || ch == '\\'
+        || ch == 'n' || ch == 'r' || ch == 't' || ch == '0';
 
 pub final typedef<class> Lexer(SourceFile source) {
     def<Token[]> tokens = [];
@@ -86,7 +87,7 @@ pub final typedef<class> Lexer(SourceFile source) {
 
     mt<bool> startsCBlock() {
         usize before = tokens::size;
-        string[] header := [">", "C", "<", "interop"];
+        string[] header := [Operator.OGreater.spelling, "C", Operator.OLess.spelling, Keyword.KInterop.spelling];
         for (string part <- header) {
             before = previous(before);
             if (before == 0 || tokenBefore(before).lexeme != part) return false;
@@ -105,7 +106,7 @@ pub final typedef<class> Lexer(SourceFile source) {
             advance();
             return true;
         }
-        if (ch == '{' && startsCBlock()) {
+        if (ch == Operator.OBraceOpen && startsCBlock()) {
             usize? end := cBlockEnd(source, index);
             if (end == null) {
                 advance();
@@ -115,14 +116,14 @@ pub final typedef<class> Lexer(SourceFile source) {
             add(TokenType.CBlock);
             return true;
         }
-        if (ch == '#' && peek(1) == '"') {
+        if (ch == Operator.OPound && peek(1) == Operator.ODoubleQuotation) {
             advance();
             advance();
             return interpolatedString();
         }
-        if (ch == '"') {
+        if (ch == Operator.ODoubleQuotation) {
             advance();
-            if (peek() == '"' && peek(1) == '"') {
+            if (peek() == Operator.ODoubleQuotation && peek(1) == Operator.ODoubleQuotation) {
                 advance();
                 advance();
                 return rawString();
@@ -132,19 +133,19 @@ pub final typedef<class> Lexer(SourceFile source) {
                 return interpolatedString();
             return stringLiteral();
         }
-        if (ch == '\'') {
+        if (ch == Operator.OQuotation) {
             advance();
             return character();
         }
         if (ch == '/' && (peek(1) == '/' || peek(1) == '*')) return skipComment();
         if (ch.isDigit()) return number();
-        if (identifierStart(ch) && (ch != '_' || identifierContinue(peek(1)))) {
+        if (identifierStart(ch) && (ch != Operator.OUnderscore || identifierContinue(peek(1)))) {
             advance();
             consumeIdentifierParts();
             string text := lexeme();
             TokenType type = TokenType.Identifier;
             for (def i <- 0..keywords::size) {
-                if (keywords[i].reserved && keywords[i].spelling == text) {
+                if (keywords[i].reserved && text == keywords[i]) {
                     type = TokenType.Keyword;
                     break;
                 }
@@ -180,8 +181,8 @@ pub final typedef<class> Lexer(SourceFile source) {
             while (n < size && peek(n) == op.spelling.charAt(n)) n++;
             if (n != size) continue;
             // In T?::name and T?... the question mark belongs to the type.
-            if (op == Operator.OElvis && peek(2) == ':') continue;
-            if (op == Operator.OSafeDot && peek(2) == '.' && peek(3) == '.') continue;
+            if (op == Operator.OElvis && peek(2) == Operator.OColon) continue;
+            if (op == Operator.OSafeDot && peek(2) == Operator.ODot && peek(3) == Operator.ODot) continue;
             best = op;
             length = size;
         }
@@ -221,11 +222,11 @@ pub final typedef<class> Lexer(SourceFile source) {
             bool complete := !identifierContinue(peek(2));
             bool floatSuffix := complete && (following == 'f' || following == 'F');
             bool intSuffix := complete && (following == 'i' || following == 'I');
-            if (following.isDigit() || floatSuffix || intSuffix || following == '_') {
+            if (following.isDigit() || floatSuffix || intSuffix || following == Operator.OUnderscore) {
                 advance();
                 if (radix != 10) return invalidNumber("Base-prefixed literals cannot have a decimal point or suffix");
                 if (intSuffix) return invalidNumber("An integer suffix cannot follow a decimal point");
-                if (peek() == '_') return invalidSeparator();
+                if (peek() == Operator.OUnderscore) return invalidSeparator();
                 floating = true;
                 if (!consumeDigits(radix)) return false;
             }
@@ -235,7 +236,7 @@ pub final typedef<class> Lexer(SourceFile source) {
         if (exponent) {
             advance();
             if (peek() == '+' || peek() == '-') advance();
-            if (peek() == '_') return invalidSeparator();
+            if (peek() == Operator.OUnderscore) return invalidSeparator();
             if (!peek().isDigit()) return invalidNumber("Expected a decimal digit in the exponent");
             if (!consumeDigits(10)) return false;
             floating = true;
@@ -258,7 +259,7 @@ pub final typedef<class> Lexer(SourceFile source) {
     mt<bool> consumeDigits(int radix) {
         while (radixDigit(peek(), radix)) {
             advance();
-            if (peek() == '_') {
+            if (peek() == Operator.OUnderscore) {
                 if (!radixDigit(peek(1), radix)) return invalidSeparator();
                 advance();
             }
@@ -304,7 +305,7 @@ pub final typedef<class> Lexer(SourceFile source) {
     mt<bool> stringLiteral() {
         TokenSpan opening := span();
         while (!atEnd()) {
-            if (peek() == '"') {
+            if (peek() == Operator.ODoubleQuotation) {
                 advance();
                 add(TokenType.StringLiteral);
                 return true;
@@ -317,7 +318,8 @@ pub final typedef<class> Lexer(SourceFile source) {
     mt<bool> rawString() {
         TokenSpan opening := span();
         while (!atEnd()) {
-            if (advance() == '"' && peek() == '"' && peek(1) == '"') {
+            if (advance() == Operator.ODoubleQuotation && peek() == Operator.ODoubleQuotation
+                && peek(1) == Operator.ODoubleQuotation) {
                 advance();
                 advance();
                 add(TokenType.RawStringLiteral);
@@ -331,7 +333,7 @@ pub final typedef<class> Lexer(SourceFile source) {
         TokenSpan opening := span();
         if (atEnd() || lineBreak(peek()))
             return fail(DiagnosticCode.UnterminatedCharacter, "Unterminated character literal", opening);
-        if (peek() == '\'') {
+        if (peek() == Operator.OQuotation) {
             advance();
             return fail(DiagnosticCode.EmptyCharacter, "Empty character literal", span());
         }
@@ -340,7 +342,7 @@ pub final typedef<class> Lexer(SourceFile source) {
             if (atEnd()) return fail(DiagnosticCode.UnterminatedCharacter, "Unterminated character literal", opening);
             if (!escape(first, "character literal")) return false;
         }
-        if (peek() != '\'')
+        if (peek() != Operator.OQuotation)
             return fail(DiagnosticCode.InvalidCharacterLength, "Character literal must contain exactly one character", span());
         advance();
         add(TokenType.CharacterLiteral);
@@ -353,20 +355,20 @@ pub final typedef<class> Lexer(SourceFile source) {
         start = current;
         while (!atEnd()) {
             char ch := peek();
-            if (ch == '"') {
+            if (ch == Operator.ODoubleQuotation) {
                 add(TokenType.StringSegment);
                 start = current;
                 advance();
                 add(TokenType.InterpolationEnd);
                 return true;
             }
-            if (ch == '{' || ch == '}') {
+            if (ch == Operator.OBraceOpen || ch == Operator.OBraceClose) {
                 if (peek(1) == ch) {
                     advance();
                     advance();
                     continue;
                 }
-                if (ch == '}') {
+                if (ch == Operator.OBraceClose) {
                     start = current;
                     advance();
                     return fail(DiagnosticCode.UnmatchedInterpolationBrace, "Expected '}}' for a literal closing brace", span());
@@ -387,14 +389,14 @@ pub final typedef<class> Lexer(SourceFile source) {
         usize depth = 0;
         while (!atEnd()) {
             start = current;
-            if (peek() == '}') {
+            if (peek() == Operator.OBraceClose) {
                 if (depth == 0) {
                     advance();
                     add(TokenType.InterpolationClose);
                     return true;
                 }
                 depth--;
-            } else if (peek() == '{') depth++;
+            } else if (peek() == Operator.OBraceOpen) depth++;
             if (!scanToken()) return false;
         }
         return fail(DiagnosticCode.UnterminatedInterpolation, "Unterminated interpolation", opening);

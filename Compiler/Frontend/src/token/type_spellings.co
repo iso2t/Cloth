@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using token.token: Keyword, Operator;
+
+// The parser stores compact type names in the AST. Build shared names from
+// their tokens so the checker and the native module agree with the parser.
+pub const string EQUALITY_BOUND = Keyword.KOperator.spelling + " " + Operator.OEqual.spelling;
+pub const string AUTO_WIDTH = Operator.OLess.spelling + Keyword.KAuto.spelling + Operator.OGreater.spelling;
+const string ANY_WIDTH = Operator.OLess.spelling + Operator.OUnderscore.spelling + Operator.OGreater.spelling;
+pub const string UNSIGNED_PREFIX = Keyword.KUnsigned.spelling + " ";
+pub const string UNSIGNED_INT = UNSIGNED_PREFIX + Keyword.KInteger.spelling;
+pub const string INT_BOUND = Keyword.KInteger.spelling + ANY_WIDTH;
+pub const string UNSIGNED_INT_BOUND = UNSIGNED_INT + ANY_WIDTH;
+pub const string FLOAT_BOUND = Keyword.KFloat.spelling + ANY_WIDTH;
+
+pub const string ARRAY_SUFFIX = Operator.OBracketOpen.spelling + Operator.OBracketClose.spelling;
+pub const string STRING_ARRAY = Keyword.KString.spelling + ARRAY_SUFFIX;
+pub const string CHAR_ARRAY = Keyword.KCharacter.spelling + ARRAY_SUFFIX;
+pub const string BYTE_ARRAY = UNSIGNED_INT + Operator.OLess.spelling + "8" + Operator.OGreater.spelling + ARRAY_SUFFIX;
+const string WIDTH64 = Operator.OLess.spelling + "64" + Operator.OGreater.spelling;
+pub const string INT64 = Keyword.KInteger.spelling + WIDTH64;
+pub const string FLOAT64 = Keyword.KFloat.spelling + WIDTH64;
+
+pub const string RANGE_PREFIX = "Range" + Operator.OLess.spelling;
+pub const string SNAPSHOT_PREFIX = "Snapshot" + Operator.OLess.spelling;
+
+pub fn<string> arraySuffix(string count) = Operator.OBracketOpen.spelling + count + Operator.OBracketClose.spelling;

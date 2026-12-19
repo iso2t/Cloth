@@ -8,33 +8,35 @@ using parser.cursor: Mark, Parser;
 using parser.subs.bindings_parser: parseBinding, receiving, startsBinding;
 using parser.subs.expression_parser: assignment, continueExpression, finishResults, parseExpression, parseResults;
 using parser.subs.loops: parseLoop;
+using token.token: Keyword, Operator, isStep;
 
 pub fn parseBlock(Parser p, NodeKind kind ?: NodeKind.Block) {
     Mark start := p.mark();
-    p.expect("{");
+    p.expect(Operator.OBraceOpen);
     bool saved := p.whileTrailer;
     p.whileTrailer = false;
-    while (!p.eof() && !p.at("}")) parseStatement(p);
+    while (!p.eof() && !p.at(Operator.OBraceClose)) parseStatement(p);
     p.whileTrailer = saved;
-    p.expect("}");
+    p.expect(Operator.OBraceClose);
     p.finish(start, kind);
 }
 
 fn branch(Parser p, bool statement) {
-    if (p.at("{")) parseBlock(p);
-    else if (p.eof() || p.at("else") || p.at("}") || p.at(";")) p.expected("a conditional body ('{' or a statement)");
+    if (p.at(Operator.OBraceOpen)) parseBlock(p);
+    else if (p.eof() || p.at(Keyword.KElse) || p.at(Operator.OBraceClose) || p.at(Operator.OSemicolon))
+        p.expected("a conditional body ('{' or a statement)");
     else parseStatement(p, !statement);
 }
 
 pub fn parseIf(Parser p, bool statement) {
     Mark start := p.mark();
-    while (p.take("if")) {
-        p.expect("(");
+    while (p.take(Keyword.KIf)) {
+        p.expect(Operator.OParenOpen);
         parseExpression(p);
-        p.expect(")");
+        p.expect(Operator.OParenClose);
         branch(p, statement);
-        if (!p.take("else")) break;
-        if (!p.at("if")) {
+        if (!p.take(Keyword.KElse)) break;
+        if (!p.at(Keyword.KIf)) {
             branch(p, statement);
             break;
         }
@@ -45,11 +47,11 @@ pub fn parseIf(Parser p, bool statement) {
 fn<bool> assignmentList(Parser p) {
     if (!receiving(p, 0, true)) return false;
     usize i = 1;
-    while (p.at(",", i)) {
+    while (p.at(Operator.OComma, i)) {
         if (!receiving(p, i + 1, true)) return false;
         i += 2;
     }
-    return (i > 1 || p.at("_")) && (p.at("=", i) || p.at(":=", i));
+    return (i > 1 || p.at(Operator.OUnderscore)) && (p.at(Operator.OAssign, i) || p.at(Operator.OFinalAssign, i));
 }
 
 fn<bool> writable(Parser p) {
@@ -63,15 +65,15 @@ fn<bool> writable(Parser p) {
     return n.kind == NodeKind.MemberExpression
     || n.kind == NodeKind.ProviderExpression || n.kind == NodeKind.IndexExpression
     || n.kind == NodeKind.CallExpression || n.kind == NodeKind.MemberCallExpression
-    || n.kind == NodeKind.ScopedCallExpression || (n.kind == NodeKind.UnaryExpression && n.value == "*");
+    || n.kind == NodeKind.ScopedCallExpression || (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul);
 }
 
 fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
     bool list := assignmentList(p);
     if (list) {
         do {
-            p.leaf(if (p.at("_")) NodeKind.Discard else NodeKind.NameExpression);
-        } while (p.take(","));
+            p.leaf(if (p.at(Operator.OUnderscore)) NodeKind.Discard else NodeKind.NameExpression);
+        } while (p.take(Operator.OComma));
     } else parseExpression(p, 0, true);
     if (p.failed) return false;
     string op := p.peekOperator();
@@ -86,21 +88,21 @@ fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
             "Copy the result into a mutable binding before changing that independent value.");
         return false;
     }
-    if (op == ":=") p.fail(DiagnosticCode.InvalidReassignment,
+    if (op == Operator.OFinalAssign) p.fail(DiagnosticCode.InvalidReassignment,
         "':=' is only allowed in a binding declaration; use '=' for reassignment", p.peek().span);
     if (!list && !writable(p)) p.expected("a writable assignment target");
     p.consumeOperator(op);
-    bool update := op == "++" || op == "--";
-    if (op == "=") parseResults(p);
+    bool update := isStep(op);
+    if (op == Operator.OAssign) parseResults(p);
     else if (!update) parseExpression(p);
     p.finish(start, if (update) NodeKind.Update else NodeKind.Assignment, op);
     return false;
 }
 
 pub fn rejectMisplaced(Parser p) {
-    if (p.at("using")) p.fail(DiagnosticCode.ImportOutsideHeader,
+    if (p.at(Keyword.KUsing)) p.fail(DiagnosticCode.ImportOutsideHeader,
         "'using' imports must appear in the file header before ordinary declarations", p.peek().span);
-    if (p.at("mt")) p.fail(DiagnosticCode.MethodOutsideType,
+    if (p.at(Keyword.KMt)) p.fail(DiagnosticCode.MethodOutsideType,
         "A 'mt' declaration requires an enclosing 'typedef'", p.peek().span);
 }
 
@@ -109,30 +111,31 @@ pub fn rejectMisplaced(Parser p) {
 pub fn<bool> parseStatement(Parser p, bool valueArm ?: false, bool direct ?: false) {
     if (p.failed) return false;
     Mark start := p.mark();
-    if (p.at(";")) p.expected("a statement");
-    if (p.at("pub") && p.at("mt", 1)) p.advance();
+    if (p.at(Operator.OSemicolon)) p.expected("a statement");
+    if (p.at(Keyword.KPublic) && p.at(Keyword.KMt, 1)) p.advance();
     rejectMisplaced(p);
     if (startsBinding(p)) parseBinding(p);
-    else if (p.at("if") && !valueArm) {
+    else if (p.at(Keyword.KIf) && !valueArm) {
         parseIf(p, true);
-        if (p.previous().lexeme != ";") {
+        if (p.previous().lexeme != Operator.OSemicolon) {
             continueExpression(p, start);
             finishResults(p, start);
             if (!p.failed && p.last().kind != NodeKind.IfStatement) p.semicolon("statement");
         }
         return false;
-    } else if (p.at("for") || p.at("while") || p.at("do")) {
+    } else if (p.at(Keyword.KFor) || p.at(Keyword.KWhile) || p.at(Keyword.KDo)) {
         parseLoop(p);
         return false;
-    } else if (p.take("return")) {
+    } else if (p.take(Keyword.KReturn)) {
         p.bindingReturn = true;
-        if (!p.at(";") && !p.at("}") && !p.at("else") && !p.eof() && !(p.whileTrailer && p.at("while")))
+        if (!p.at(Operator.OSemicolon) && !p.at(Operator.OBraceClose) && !p.at(Keyword.KElse)
+            && !p.eof() && !(p.whileTrailer && p.at(Keyword.KWhile)))
             parseResults(p);
         p.finish(start, NodeKind.ReturnStatement);
         p.semicolon("return statement");
         return false;
-    } else if (p.take("continue")) p.finish(start, NodeKind.ContinueStatement);
-    else if (p.take("break")) p.finish(start, NodeKind.BreakStatement);
+    } else if (p.take(Keyword.KContinue)) p.finish(start, NodeKind.ContinueStatement);
+    else if (p.take(Keyword.KBreak)) p.finish(start, NodeKind.BreakStatement);
     else if (expressionStatement(p, start, valueArm)) {
         if (valueArm) return true;
         if (!direct) p.finish(start, NodeKind.ExpressionStatement);

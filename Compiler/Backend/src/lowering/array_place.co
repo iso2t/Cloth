@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, NodeKind;
+using Frontend: NodeId, NodeKind, Operator;
 using lowering.array_access: Buffer, checkedIndex, elements, fixedOffset;
 using lowering.array_shape: SlotAddress, tracksShape;
 using lowering.expressions: expression;
@@ -78,7 +78,7 @@ fn<SlotAddress> project(FunctionLowering f, SlotAddress base, Projection step) {
         ValueRef offset = step.offset;
         if (step.raw)
             offset = checkedIndex(f, f.unit.child(id, 1), offset, data.length, f.owner.program.sizeBits);
-        else m.checkArray(m.compare(">=", offset, data.length, false));
+        else m.checkArray(m.compare(Operator.OGreaterEqual, offset, data.length, false));
         cell = m.cell(type, data.data, offset, true);
     } else cell = m.cell(f.storageType(array), f.view(array, base.operand, true), step.offset);
     if (guarded) return guardedField(f, id, cell);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: CallTarget, FormatCall, LocalReference, NodeId, NodeKind, ResolvedType, SymbolKind;
+using Frontend: CallTarget, FormatCall, Keyword, LocalReference, NodeId, NodeKind, ResolvedType, STRING_ARRAY,
+                SymbolKind, isEquality;
 using class_objects: createObject, objectData, stateTag;
 using lowering.object_value: directSelf;
 using function_abi: FunctionRef;
@@ -47,7 +48,7 @@ fn<ValueRef> part(FunctionLowering f, ValueRef data, usize index) {
 fn<ValueRef> formatCall(FunctionLowering f, FormatCall pack) {
     def m := f.module;
     def program := f.owner.program;
-    ResolvedType text := {"string", 0};
+    ResolvedType text := {Keyword.KString.spelling, 0};
     ValueRef pattern = {0, 0};
     ValueRef[] values = [];
     for (def i <- 0..pack.operands::size) {
@@ -60,7 +61,7 @@ fn<ValueRef> formatCall(FunctionLowering f, FormatCall pack) {
         else values.append(value);
     }
     def parsed := output(f, "format_parts", m.descriptor(), [m.spill(m.textType(), pattern), word(f, values::size)]);
-    def parts := f.adoptValue(pack.site, {"string[]", 0}, parsed);
+    def parts := f.adoptValue(pack.site, {STRING_ARRAY, 0}, parsed);
     def data := m.extract(parts, 0);
     m.extract(parts, 1);
     ValueRef[] rendered = [part(f, data, 0)];
@@ -173,7 +174,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
             args[slot + offset] = cell.pack(f.module);
             continue;
         }
-        if (type.name.endsWith("&")) {
+        if (type.reference()) {
             args[slot + offset] = f.referenceArgument(arg);
             if (!f.active()) return {0, 0};
             continue;
@@ -182,7 +183,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         if (target.collection == slot) {
             items.append(arg);
             if (i + 1 < supplied && target.parameterForArgument[i + 1] == slot) continue;
-            def fixed := parameter.type.withOuterArray("[" + items::size::str + "]");
+            def fixed := parameter.type.withOuterArray(items::size);
             value = f.convertValue(id, arrayValue(f, id, fixed, items, target.formatParts), fixed, type);
         } else value = f.lowerAs(arg, type);
         if (!f.active()) return {0, 0};
@@ -194,7 +195,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         def p := signature.parameters[i];
         if (target.collection == i) {
             def type := p.boundType();
-            def fixed := p.type.withOuterArray("[0]");
+            def fixed := p.type.withOuterArray(0);
             def value := f.convertValue(id, arrayValue(f, id, fixed, [], target.formatParts), fixed, type);
             args[i + offset] = if (heap) copiedCell(f, id, type, value) else snapshot(f, id, type, value);
         } else if (f.owner.program.signature(target.defaults).parameters[i].optional) {
@@ -258,7 +259,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         if (tracked && (!known || f.effects != before)) {
             objectData(f, args[0], direct);
             def op := f.unit.node(id).value;
-            if (kind == SymbolKind.Operator && (op == "==" || op == "!=") && args::size == 2
+            if (kind == SymbolKind.Operator && isEquality(op) && args::size == 2
                 && f.owner.program.isObject(signature.parameters[0].type)) objectData(f, args[1], false);
         }
         function = f.owner.declare(target.body);

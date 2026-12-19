@@ -3,6 +3,7 @@
 // See Documentation/language/source/Visibility.rst
 
 using std::strings;
+using token.token: Operator;
 
 interop<C> {
     #define UTF8PROC_STATIC
@@ -87,7 +88,7 @@ fn<bool> inXid(int scalar, bool start) = interop<C> {
 
 fn<bool> identifierChar(char ch, bool start) {
     if (ch.toInt() >= 0x80) return inXid(ch.toInt(), start);
-    return ch == '_' || ch.isLetter() || (!start && ch.isDigit());
+    return ch == Operator.OUnderscore || ch.isLetter() || (!start && ch.isDigit());
 }
 
 pub fn<bool> identifierStart(char ch) = identifierChar(ch, true);

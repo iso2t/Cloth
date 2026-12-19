@@ -6,7 +6,7 @@ using semantic.calls: specializeMember;
 using semantic.checked_program: CheckedProgram, matchingResults, sameSignature;
 using semantic.symbol_table: SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, lookup;
-using token.token: TokenSpan;
+using token.token: Keyword, TokenSpan;
 using util.unicode_identifier: nameBefore, sameName;
 
 // The attachment owns the tag and the default expression. Several hosts
@@ -29,7 +29,7 @@ pub fn<TokenSpan> initialKeyword(SymbolTable table, usize selection) {
     def unit := table.unit(selection);
     for (def i <- 0..unit.node(symbol.declaration).childCount) {
         def part := unit.childNode(symbol.declaration, i);
-        if (part.kind == NodeKind.Modifier && part.value == "default") return part.span;
+        if (part.kind == NodeKind.Modifier && part.value == Keyword.KDefault) return part.span;
     }
     return symbol.span;
 }
@@ -134,7 +134,7 @@ pub fn<usize[]> collectContracts(CheckedProgram program, usize owner) {
                     "State is already supported on this host", member.span, "", prior.span);
             }
         }
-        if (table.unit(target).modifier(member.declaration, "default")) {
+        if (table.unit(target).modifier(member.declaration, Keyword.KDefault)) {
             if (initial != 0) table.fail(DiagnosticCode.InvalidStateDeclaration, "A class can select only one initial state",
                 initialKeyword(table, target), "", initialKeyword(table, initial));
             initial = target;
@@ -175,10 +175,10 @@ pub fn<StateSelection[]> classStates(CheckedProgram program, ResolvedType type) 
             if (member.kind != SymbolKind.State && member.kind != SymbolKind.StateAttachment) continue;
             usize definition := stateDefinition(table, entry.target);
             if (definition == 0) continue;
-            bool initial := !selected && table.unit(entry.target).modifier(member.declaration, "default");
+            bool initial := !selected && table.unit(entry.target).modifier(member.declaration, Keyword.KDefault);
             if (initial) selected = true;
             def payload := specializeMember(program, host.symbol, program.signature(definition).value, host, host.symbol);
-            usize initializer := table.member(definition, "init", SymbolKind.StateInitializer);
+            usize initializer := table.member(definition, Keyword.KInit.spelling, SymbolKind.StateInitializer);
             usize position = 0;
             while (position < states::size && nameBefore(table.get(states[position].symbol).name, member.name)) position++;
             states.insert(position, {entry.target, definition, host, payload, initializer, initial});

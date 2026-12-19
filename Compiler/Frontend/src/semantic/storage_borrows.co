@@ -8,6 +8,7 @@ using semantic.body_checker: Body, BorrowBinding, Origin;
 using semantic.checked_program: CallTarget, LocalReference;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, sameType;
+using token.token: Keyword, Operator;
 
 pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
     def n := b.node(id);
@@ -41,7 +42,7 @@ pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
         }
         return true, b.table.writableField(symbol);
     }
-    if (n.kind == NodeKind.UnaryExpression && n.value == "*") {
+    if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul) {
         def pointer := b.program.expression(b.body, b.child(id, 0)).first();
         return pointer.pointer(), !pointer.readOnlyPointer();
     }
@@ -65,7 +66,8 @@ pub fn<ResolvedType> addressType(Body b, NodeId id, ResolvedType type) {
     def stored := b.declaredType(id, type);
     def valid, writable := storage(b, id, true);
     def t := stored.payload();
-    if (!valid || (!t.pointer() && !t.numeric() && t.name != "char" && t.name != "bool" && !b.program.isObject(t)))
+    if (!valid || (!t.pointer() && !t.numeric() && t.name != Keyword.KCharacter
+        && t.name != Keyword.KBoolean && !b.program.isObject(t)))
         b.table.fail(DiagnosticCode.InvalidStorageReference, "Taking an address requires a stored scalar, class handle, or pointer", b.node(id).span);
     return stored.address(writable && !b.inDefault());
 }
@@ -126,8 +128,8 @@ pub fn<Origin> origin(Body b, NodeId id, bool address) {
         }
         return result;
     }
-    if (n.kind == NodeKind.UnaryExpression && n.value == "&") return origin(b, b.child(id, 0), true);
-    if (n.kind == NodeKind.UnaryExpression && n.value == "*") {
+    if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OAmpersand) return origin(b, b.child(id, 0), true);
+    if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul) {
         def slot := origin(b, b.child(id, 0), false);
         return if (address) slot else pointee(b, slot);
     }
@@ -175,7 +177,7 @@ pub fn checkAddressReturn(Body b, NodeId id, ResolvedType type, usize? parameter
         return;
     }
     if (type.reference() && n.kind != NodeKind.IfExpression && n.kind != NodeKind.IfStatement) {
-        ResolvedType value := {type.name.removeSuffix("&"), type.symbol};
+        ResolvedType value := {type.name.removeSuffix(Operator.OAmpersand.spelling), type.symbol};
         requireReference(b, id, value, false);
         if (b.failed()) return;
     }

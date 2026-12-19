@@ -4,7 +4,8 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId, NodeKind, SourceUnit;
 using semantic.checked_program: CheckedProgram;
 using semantic.symbol_table: SymbolKind, SymbolTable;
-using token.token: TokenSpan;
+using token.token: Keyword, Operator, TokenSpan;
+using token.type_spellings: SNAPSHOT_PREFIX;
 
 pub typedef<enum> ListOperation {
     pub { Ordinary, Append, Get, Remove, Size, Clear, Foreach; }
@@ -27,14 +28,16 @@ pub fn<ListOperation> listOperation(CheckedProgram program, usize target) {
     usize count := info.parameters::size;
     usize results := info.results::size;
     string name := method.name;
-    if (count == 1 && results == 1 && info.parameters[0].type.name == "usize" && info.results[0].name == item) {
-        if (name == "get" || name == "[]") return ListOperation.Get;
+    if (count == 1 && results == 1 && info.parameters[0].type.name == Keyword.KUsize && info.results[0].name == item) {
+        if (name == "get" || name == Operator.OIndexRead) return ListOperation.Get;
         if (name == "removeAt") return ListOperation.Remove;
     }
     if (name == "append" && count == 1 && results == 0 && info.parameters[0].type.name == item) return ListOperation.Append;
-    if (name == "size" && count == 0 && results == 1 && info.results[0].name == "usize") return ListOperation.Size;
+    if (name == "size" && count == 0 && results == 1 && info.results[0].name == Keyword.KUsize)
+        return ListOperation.Size;
     if (name == "clear" && count == 0 && results == 0) return ListOperation.Clear;
-    if (name == "foreach" && count == 0 && results == 1 && info.results[0].name == "Snapshot<" + item + ">")
+    if (name == Operator.OForeach && count == 0 && results == 1
+        && info.results[0].name == SNAPSHOT_PREFIX + item + Operator.OGreater.spelling)
         return ListOperation.Foreach;
     return ListOperation.Ordinary;
 }

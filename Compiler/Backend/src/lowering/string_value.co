@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId;
+using Frontend: Keyword, NodeId, Operator;
 using lowering.array_storage: word;
 using lowering.function: FunctionLowering;
 using value_types: Scalar, TypeRef, ValueRef;
@@ -12,7 +12,7 @@ pub fn referenceText(FunctionLowering f, ValueRef dest, bool retain, bool option
     if (optional) {
         // An absent string from a native caller can have an unspecified payload.
         def byte := m.integer(8);
-        def present := m.compare("!=", m.loadBuffer(byte, slot), m.constant(byte, 0), false);
+        def present := m.compare(Operator.ONotEqual, m.loadBuffer(byte, slot), m.constant(byte, 0), false);
         slot = m.field(m.structure([byte, text]), slot, 1);
         m.store(m.select(present, m.load(slot), m.initial(text)), slot);
     }
@@ -42,15 +42,15 @@ pub fn<ValueRef> scalarCount(FunctionLowering f, ValueRef value) {
     m.position(test);
     def index := m.merge(size);
     def count := m.merge(size);
-    m.branch(m.compare("<", index, length, false), body, end);
+    m.branch(m.compare(Operator.OLess, index, length, false), body, end);
     m.position(body);
     def current := m.load(m.cell(byte, data, index, true));
-    def prefix := m.binary("&", current, m.constant(byte, 192), false);
-    def leading := m.compare("!=", prefix, m.constant(byte, 128), false);
+    def prefix := m.binary(Operator.OAmpersand, current, m.constant(byte, 192), false);
+    def leading := m.compare(Operator.ONotEqual, prefix, m.constant(byte, 128), false);
     m.incoming(index, word(f, 0), entry);
-    m.incoming(index, m.binary("+", index, word(f, 1), false), body);
+    m.incoming(index, m.binary(Operator.OPlus, index, word(f, 1), false), body);
     m.incoming(count, word(f, 0), entry);
-    m.incoming(count, m.binary("+", count, m.integerCast(leading, size, false), false), body);
+    m.incoming(count, m.binary(Operator.OPlus, count, m.integerCast(leading, size, false), false), body);
     m.jump(test);
     m.position(end);
     return count;
@@ -75,7 +75,7 @@ pub fn<ValueRef> joinText(FunctionLowering f, NodeId site, final ValueRef[] part
     ValueRef values = m.initial(array);
     for (def i <- 0..parts::size) values = m.insert(values, i, parts[i]);
     def result := output(f, "text_join_v2", text, [m.spill(array, values), word(f, parts::size)]);
-    return f.adoptValue(site, {"string", 0}, result);
+    return f.adoptValue(site, {Keyword.KString.spelling, 0}, result);
 }
 
 fn<ValueRef> textAddress(FunctionLowering f, ValueRef value, bool optional) {
@@ -83,7 +83,7 @@ fn<ValueRef> textAddress(FunctionLowering f, ValueRef value, bool optional) {
     def text := m.textType();
     if (!optional) return m.spill(text, value);
     def payload := m.extract(value, 1);
-    def present := m.compare("!=", m.extract(value, 0), m.constant(m.integer(8), 0), false);
+    def present := m.compare(Operator.ONotEqual, m.extract(value, 0), m.constant(m.integer(8), 0), false);
     return m.spill(text, m.select(present, payload, m.initial(text)));
 }
 
@@ -93,5 +93,5 @@ pub fn<ValueRef> equalText(FunctionLowering f, ValueRef left, ValueRef right, bo
     def b := textAddress(f, right, optional);
     def byte := m.integer(8);
     def result := m.runtime("text_matches_v2", byte, [a, b, m.constant(m.integer(), 3)]);
-    return m.compare("!=", result, m.constant(byte, 0), false);
+    return m.compare(Operator.ONotEqual, result, m.constant(byte, 0), false);
 }

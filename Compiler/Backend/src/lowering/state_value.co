@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, NodeKind, ResolvedType, StateSelection, SymbolKind, initialArgument;
+using Frontend: Keyword, NodeId, NodeKind, Operator, ResolvedType, StateSelection, SymbolKind, initialArgument;
 using class_objects: stateTag, typeTag;
 using lowering.array_storage: assignArray, snapshot, word;
 using lowering.buffer_ownership: assignStruct;
@@ -21,7 +21,7 @@ fn enter(FunctionLowering f, NodeId site, ValueRef handle, StateSelection select
         if (!f.active()) return;
         value = snapshot(f, argument, type, f.lowerAs(argument, type));
         if (!f.active()) return;
-    } else if (type.name != "void") {
+    } else if (type.name != Keyword.KVoid) {
         f.fail(site, "Expected a state payload");
         return;
     }
@@ -53,7 +53,7 @@ pub fn initializeState(FunctionLowering f, ResolvedType host) {
         def begin := m.runtime("object_begin_initial", m.integer(8), [f.objectSelf, typeTag(f.owner, host)]);
         def activate := m.block("state.initial");
         def done := m.block("state.ready");
-        m.branch(m.compare("!=", begin, m.constant(m.integer(8), 0), false), activate, done);
+        m.branch(m.compare(Operator.ONotEqual, begin, m.constant(m.integer(8), 0), false), activate, done);
         m.position(activate);
         usize helper := f.owner.program.stateBody(selection.symbol, selection.owner);
         m.invoke(f.owner.declare(helper), [f.objectSelf]);
@@ -78,7 +78,7 @@ pub fn statePrologue(FunctionLowering f, NodeId site, usize symbol, bool initial
         return;
     }
     def type := selection.payload;
-    if (type.name == "void") return;
+    if (type.name == Keyword.KVoid) return;
     def stored := f.owner.valueType(f.context, site, type);
     if (!f.active()) return;
     def m := f.module;
@@ -100,7 +100,7 @@ pub fn<ValueRef> stateExpression(FunctionLowering f, NodeId id, usize target) {
         return m.runtime("object_has_state", m.integer(8),
             [handleOf(f, handle, type.nullable()), stateTag(f.owner, target), flag]);
     }
-    if (n.value.startsWith("<-")) {
+    if (n.value.startsWith(Operator.OPointerLeft.spelling)) {
         f.effects++;
         return m.runtime("object_leave", m.scalar(Scalar.Void), [handle, stateTag(f.owner, target)]);
     }

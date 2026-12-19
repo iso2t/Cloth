@@ -4,6 +4,8 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeId;
 using semantic.checked_program: CheckedProgram;
 using semantic.types: ResolvedType;
+using token.token: Keyword, Operator;
+using token.type_spellings: BYTE_ARRAY;
 
 pub typedef<enum> CType(pub string spelling) {
     pub {
@@ -25,10 +27,10 @@ pub typedef<struct> CBinding {
 
 fn<CType?> classify(ResolvedType type) {
     if (type.symbol != 0) return null;
-    if (type.name == "bool") return CType.Bool;
-    if (type.name == "usize") return CType.Size;
-    if (type.name == "unsigned int<8>[]") return CType.Bytes;
-    if (type.name == "isize" || !type.numeric()) return null;
+    if (type.name == Keyword.KBoolean) return CType.Bool;
+    if (type.name == Keyword.KUsize) return CType.Size;
+    if (type.name == BYTE_ARRAY) return CType.Bytes;
+    if (type.name == Keyword.KIsize || !type.numeric()) return null;
     usize width := type.width(0);
     if (type.floating()) {
         if (width == 32) return CType.Float32;
@@ -64,7 +66,8 @@ pub fn checkCBinding(CheckedProgram program, usize id, NodeId body) {
     }
     string name = "";
     if (node.value != "") {
-        name = node.value.removePrefix("\"").removeSuffix("\"");
+        string quote := Operator.ODoubleQuotation.spelling;
+        name = node.value.removePrefix(quote).removeSuffix(quote);
         if (!identifier(name)) {
             table.fail(DiagnosticCode.InvalidCBinding, "Expected a C function identifier", unit.token(node.pastToken - 2).span);
             return;

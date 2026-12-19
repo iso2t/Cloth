@@ -12,7 +12,7 @@ using semantic.operators: numeric;
 using semantic.symbol_table: Symbol, SymbolKind;
 using parser.subs.type_parser: primitive;
 using semantic.types: ResolvedType, baseName, genericName, namedSymbol, typeNamed;
-using token.token: TokenSpan;
+using token.token: Keyword, Operator, TokenSpan;
 using util.unicode_identifier: sameName;
 
 pub fn<usize> stateFor(Body b, usize owner, string name) {
@@ -45,7 +45,7 @@ pub fn<usize> qualifiedState(Body b, NodeId receiver, NodeId use, ResolvedType h
 }
 
 pub fn<ResolvedType> stateHost(Body b, NodeId receiver, ResolvedType type) {
-    if (b.node(receiver).kind == NodeKind.NameExpression && b.node(receiver).value == "self"
+    if (b.node(receiver).kind == NodeKind.NameExpression && b.node(receiver).value == Keyword.KSelf
         && b.table.enclosing(b.context, SymbolKind.State) != 0) return b.program.receiver(b.body);
     return type.payload();
 }
@@ -79,7 +79,7 @@ pub fn missingState(Body b, NodeId receiver, NodeId use, ResolvedType host, stri
             || genericName(b.table, b.context, base) || typeNamed(b.table, b.context, name).symbol != 0) return;
     }
     usize enclosing := b.table.enclosing(b.context, SymbolKind.State);
-    bool attached := b.node(receiver).value == "self" && enclosing != 0
+    bool attached := b.node(receiver).value == Keyword.KSelf && enclosing != 0
         && b.table.get(b.table.get(enclosing).owner).kind != SymbolKind.Type;
     if (attached || stateNameInScope(b, name))
         b.table.fail(DiagnosticCode.InvalidStateTarget, #"{host.name} does not support state '{name}'", b.unit.nameSpan(use));
@@ -92,7 +92,8 @@ pub fn checkStateAccess(Body b, NodeId use, NodeId receiver, usize target) {
         b.table.fail(DiagnosticCode.NullablePayloadAccess, "A state operation requires a non-null receiver", b.unit.nameSpan(use));
         return;
     }
-    if (b.node(receiver).value == "self" && b.table.enclosing(b.context, SymbolKind.State) == stateDefinition(b.table, target)) return;
+    if (b.node(receiver).value == Keyword.KSelf
+        && b.table.enclosing(b.context, SymbolKind.State) == stateDefinition(b.table, target)) return;
     b.access(target, use);
 }
 
@@ -189,7 +190,7 @@ pub fn<StateFacts[]> commonStates(StateFacts[]? prior, final Local[] path) {
 pub fn checkPayload(Body b, StateSelection selection, NodeId? argument, TokenSpan where) {
     def expected := selection.payload;
     def target := b.table.get(selection.symbol);
-    if (expected.name == "void") {
+    if (expected.name == Keyword.KVoid) {
         if (argument != null) b.table.fail(DiagnosticCode.InvalidStatePayload, "This state takes no payload",
                                             b.node(argument).span, "", target.span);
     } else if (argument == null) {
@@ -206,7 +207,7 @@ pub fn<ExpressionInfo> transition(Body b, NodeId id, ResolvedType host, usize ta
     NodeId use := if (n.kind == NodeKind.CastExpression) b.child(id, 1) else id;
     if (target != 0 && target == b.program.numberState) {
         checkStateAccess(b, use, b.child(id, 0), target);
-        if (n.value.startsWith("<-"))
+        if (n.value.startsWith(Operator.OPointerLeft.spelling))
             b.table.fail(DiagnosticCode.InvalidStateTarget, "The Constrained state belongs to the numeric binding", b.unit.nameSpan(use));
         else b.table.fail(DiagnosticCode.InvalidStateTarget,
             "Declare .constraint on the numeric binding to activate this state", n.span);
@@ -218,7 +219,7 @@ pub fn<ExpressionInfo> transition(Body b, NodeId id, ResolvedType host, usize ta
         return empty();
     }
     checkStateAccess(b, use, b.child(id, 0), target);
-    bool entering := !n.value.startsWith("<-");
+    bool entering := !n.value.startsWith(Operator.OPointerLeft.spelling);
     if (entering && !b.failed()) {
         NodeId? argument = null;
         if (n.kind == NodeKind.StateTransition && n.childCount > 1) argument = b.child(id, 1);

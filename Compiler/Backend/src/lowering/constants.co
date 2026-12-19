@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: ConstantScalar, ConstantValue, NodeId, ResolvedType;
+using Frontend: ConstantScalar, ConstantValue, Keyword, NodeId, ResolvedType;
 using lowering.function: FunctionLowering;
 using value_types: ValueRef;
 
 fn<ValueRef> scalar(FunctionLowering f, NodeId id, ResolvedType type, ConstantScalar item) {
-    if (type.name == "string") return f.module.textLiteral(item.text);
+    if (type.name == Keyword.KString) return f.module.textLiteral(item.text);
     def storage := f.owner.valueType(f.context, id, type);
     if (!f.valid()) return {0, 0};
     if (type.floating()) return f.module.realValue(storage, item.real);

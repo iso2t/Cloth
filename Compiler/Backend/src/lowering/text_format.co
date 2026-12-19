@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, NodeKind, ResolvedType, SymbolKind;
+using Frontend: Keyword, NodeId, NodeKind, Operator, ResolvedType, STRING_ARRAY, SymbolKind;
 using lowering.aggregate_storage: allocateLocal, readSlot;
 using lowering.array_cells: initializeCell;
 using lowering.array_storage: snapshot, word;
@@ -17,7 +17,7 @@ using value_types: Scalar, ValueRef;
 fn appendPart(FunctionLowering f, NodeId site, ValueRef parts, ValueRef value) {
     def m := f.module;
     def cell := m.allocate(m.textType());
-    initializeCell(f, site, {"string", 0}, cell, value);
+    initializeCell(f, site, {Keyword.KString.spelling, 0}, cell, value);
     m.arrayCall("append", [parts, cell], m.textType());
 }
 
@@ -29,7 +29,7 @@ fn<ValueRef> formatArray(FunctionLowering f, NodeId site, ResolvedType type, Val
     def dynamic := type.dynamicArray();
     def data := if (dynamic) m.extract(value, 0) else m.spill(f.owner.valueType(f.context, site, type), value);
     def length := if (dynamic) m.extract(value, 1) else word(f, type.length() ?: 0);
-    def parts := f.ownArray(site, {"string[]", 0}, true);
+    def parts := f.ownArray(site, {STRING_ARRAY, 0}, true);
     appendPart(f, site, parts, m.textLiteral("["));
     def test := m.block("format.index");
     def body := m.block("format.element");
@@ -38,11 +38,11 @@ fn<ValueRef> formatArray(FunctionLowering f, NodeId site, ResolvedType type, Val
     m.position(test);
     def index := m.merge(m.scalar(Scalar.Size));
     m.incoming(index, word(f, 0), start);
-    m.branch(m.compare("<", index, length, false), body, done);
+    m.branch(m.compare(Operator.OLess, index, length, false), body, done);
     m.position(body);
     def scope := f.mark();
     def separator := m.textLiteral(", ");
-    def first := m.compare("==", index, word(f, 0), false);
+    def first := m.compare(Operator.OEqual, index, word(f, 0), false);
     appendPart(f, site, parts, m.select(first, m.initial(m.textType()), separator));
     def element := if (dynamic) type.element().openArray() else type.element();
     def storage := if (dynamic) f.owner.slotType(f.context, site, element) else f.owner.valueType(f.context, site, element);
@@ -52,19 +52,19 @@ fn<ValueRef> formatArray(FunctionLowering f, NodeId site, ResolvedType type, Val
     if (!f.active()) return {0, 0};
     appendPart(f, site, parts, text);
     f.cleanup(scope);
-    def step := m.binary("+", index, word(f, 1), false);
+    def step := m.binary(Operator.OPlus, index, word(f, 1), false);
     m.incoming(index, step, m.current());
     m.jump(test);
     m.position(done);
     appendPart(f, site, parts, m.textLiteral("]"));
     def buffer := m.load(parts);
     def result := output(f, "text_join_v2", m.textType(), [m.extract(buffer, 0), m.extract(buffer, 1)]);
-    return f.adoptValue(site, {"string", 0}, result);
+    return f.adoptValue(site, {Keyword.KString.spelling, 0}, result);
 }
 
 fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, bool receiver ?: false, string absentText ?: "null") {
     def m := f.module;
-    if (type.name == "null") return m.textLiteral(absentText);
+    if (type.name == Keyword.KNull) return m.textLiteral(absentText);
     if (type.nullable()) {
         def absent := m.current();
         def present := m.block("format.present");
@@ -78,7 +78,7 @@ fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, Val
         return m.phi(m.textLiteral(absentText), absent, formatted, exit);
     }
     if (type.array()) return formatArray(f, site, type, value);
-    if (type.name == "typeinfo") return m.loadBuffer(m.textType(), value);
+    if (type.name == Keyword.KTypeinfo) return m.loadBuffer(m.textType(), value);
     def program := f.owner.program;
     bool structure := program.isStruct(type);
     def owner := if (type.symbol != 0) type.symbol else program.primitiveOwner(type);
@@ -88,7 +88,7 @@ fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, Val
         def direct := m.constant(m.integer(8), if (directSelf(f, site)) 1 else 0);
         def method := m.runtime("object_method", m.pointer(), [value, word(f, slot), direct]);
         f.effects++;
-        return f.adoptValue(site, {"string", 0}, m.invokeIndirect(m.textType(), method, [value]));
+        return f.adoptValue(site, {Keyword.KString.spelling, 0}, m.invokeIndirect(m.textType(), method, [value]));
     }
     if (target == 0 && owner != 0 && program.table.syntax(owner).kind == NodeKind.EnumDeclaration)
         return enumName(f, owner, value);
@@ -104,7 +104,7 @@ fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, Val
     def method := operatorFunction(f, program.findBody(target, type, []), type);
     if (!f.active()) return {0, 0};
     f.effects++;
-    return f.adoptValue(site, {"string", 0}, m.invoke(method, [operand]));
+    return f.adoptValue(site, {Keyword.KString.spelling, 0}, m.invoke(method, [operand]));
 }
 
 // Console parts are evaluated as values. Interpolation can instead
@@ -120,7 +120,7 @@ pub fn<ValueRef> formatExpression(FunctionLowering f, NodeId site) {
     bool structure := !type.nullable() && !type.array() && f.owner.program.isStruct(type);
     ValueRef value = if (structure) memberReceiver(f, site) else expression(f, site);
     if (!f.active()) return {0, 0};
-    if (type.name == "string") value = snapshot(f, site, type, value);
+    if (type.name == Keyword.KString) value = snapshot(f, site, type, value);
     return formatValue(f, site, type, value, structure);
 }
 
@@ -131,7 +131,7 @@ pub fn<ValueRef> interpolate(FunctionLowering f, NodeId site) {
         def value := if (f.unit.node(part).kind == NodeKind.Interpolation)
             formatExpression(f, f.unit.child(part, 0)) else expression(f, part);
         if (!f.active()) return {0, 0};
-        parts.append(snapshot(f, part, {"string", 0}, value));
+        parts.append(snapshot(f, part, {Keyword.KString.spelling, 0}, value));
     }
     return joinText(f, site, parts);
 }

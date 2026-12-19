@@ -10,18 +10,18 @@ using parser.subs.expression_parser: parseCallArguments, parseExpression;
 using parser.subs.function_parser: parseFunction, parseOperator, parseParameter, parseParameters;
 using parser.subs.statement_parser: parseBlock, rejectMisplaced;
 using parser.subs.type_parser: parseType, parseTypeParameters;
-using token.token: TokenType;
+using token.token: Keyword, Operator, TokenType;
 using util.unicode_identifier: sameName;
 
 fn visibility(Parser p) {
-    if (p.at("pub")) p.leaf(NodeKind.Modifier);
+    if (p.at(Keyword.KPublic)) p.leaf(NodeKind.Modifier);
 }
 
 fn constant(Parser p, Mark start) {
-    p.expect("const");
+    p.expect(Keyword.KConst);
     parseType(p);
     string name := p.identifier("a constant name");
-    p.expect("=");
+    p.expect(Operator.OAssign);
     parseExpression(p);
     p.semicolon("constant declaration");
     p.finish(start, NodeKind.ConstantDeclaration, name);
@@ -29,17 +29,17 @@ fn constant(Parser p, Mark start) {
 
 fn fileItem(Parser p, Mark start) {
     rejectMisplaced(p);
-    if (p.take("namespace")) {
+    if (p.take(Keyword.KNamespace)) {
         Mark path := p.mark();
         p.identifier("a namespace name");
-        while (p.take("::")) p.identifier("a namespace name after '::'");
+        while (p.take(Operator.OColonColon)) p.identifier("a namespace name after '::'");
         string name := p.spelling(path);
-        p.expect("{");
+        p.expect(Operator.OBraceOpen);
         parseItems(p, true);
-        p.expect("}");
+        p.expect(Operator.OBraceClose);
         p.finish(start, NodeKind.NamespaceDeclaration, name);
-    } else if (p.at("const")) constant(p, start);
-    else if (p.at("fn")) parseFunction(p, start);
+    } else if (p.at(Keyword.KConst)) constant(p, start);
+    else if (p.at(Keyword.KFn)) parseFunction(p, start);
     else p.expected("a 'fn' declaration");
 }
 
@@ -51,53 +51,56 @@ pub fn parseItems(Parser p, bool braced ?: false, string scope ?: "", string own
     bool methods = false;
     while (!p.eof()) {
         Mark start := p.mark();
-        if (p.at("pub") && p.at("{", 1) && scope != "intrinsic" && scope != "state") {
+        if (p.at(Keyword.KPublic) && p.at(Operator.OBraceOpen, 1)
+            && scope != Keyword.KIntrinsic && scope != Keyword.KState) {
             groups.append(start);
             p.advance();
             p.advance();
             continue;
         }
-        if (p.at("}") && groups::size != 0) {
+        if (p.at(Operator.OBraceClose) && groups::size != 0) {
             p.advance();
             p.finish(groups.removeAt(groups::size - 1), NodeKind.PublicBlock);
             continue;
         }
-        if (braced && p.at("}")) break;
+        if (braced && p.at(Operator.OBraceClose)) break;
         visibility(p);
-        if (allowNested && (p.at("typedef") || (p.at("final") && p.at("typedef", 1))) && scope != "intrinsic") {
+        if (allowNested && (p.at(Keyword.KTypeDef) || (p.at(Keyword.KFinal) && p.at(Keyword.KTypeDef, 1)))
+            && scope != Keyword.KIntrinsic) {
             bool saved := p.inState;
             p.inState = false;
             typeDeclaration(p, start, scope != "");
             p.inState = saved;
         } else if (scope == "") fileItem(p, start);
-        else if (scope == "enum" && (!cases || (!methods && p.isToken(TokenType.Identifier)))) {
+        else if (scope == Keyword.KEnum && (!cases || (!methods && p.isToken(TokenType.Identifier)))) {
             enumCases(p, start);
             cases = true;
-        } else if (p.at("const") && (scope == "class" || scope == "struct")) constant(p, start);
-        else if (p.at("fn")) {
-            if (scope != "struct" && scope != "enum" && scope != "class")
+        } else if (p.at(Keyword.KConst) && (scope == Keyword.KClass || scope == Keyword.KStruct)) constant(p, start);
+        else if (p.at(Keyword.KFn)) {
+            if (scope != Keyword.KStruct && scope != Keyword.KEnum && scope != Keyword.KClass)
                 p.fail(DiagnosticCode.FunctionInType, "This type body does not accept a 'fn' declaration", p.peek().span,
                     "Declare a method with 'mt' in the type body.");
             else parseFunction(p, start);
             methods = true;
-        } else if (p.at("mt")) {
-            parseFunction(p, start, scope == "interface", scope == "class" || scope == "intrinsic");
+        } else if (p.at(Keyword.KMt)) {
+            parseFunction(p, start, scope == Keyword.KInterface, scope == Keyword.KClass
+                || scope == Keyword.KIntrinsic);
             methods = true;
-        } else if (p.at("operator") && scope != "interface" && scope != "state") {
-            parseOperator(p, start, scope == "intrinsic");
+        } else if (p.at(Keyword.KOperator) && scope != Keyword.KInterface && scope != Keyword.KState) {
+            parseOperator(p, start, scope == Keyword.KIntrinsic);
             methods = true;
-        } else if (scope == "struct" && !methods) structFields(p, start);
-        else if (scope == "class") classMember(p, start, owner);
-        else if (scope == "interface") p.expected("an interface 'mt' declaration");
-        else if (scope == "enum") p.expected("a 'fn', 'mt', or 'operator' declaration");
-        else if (scope == "state") {
-            if (!p.take("init")) p.expected("an 'init' block or a 'mt' declaration");
+        } else if (scope == Keyword.KStruct && !methods) structFields(p, start);
+        else if (scope == Keyword.KClass) classMember(p, start, owner);
+        else if (scope == Keyword.KInterface) p.expected("an interface 'mt' declaration");
+        else if (scope == Keyword.KEnum) p.expected("a 'fn', 'mt', or 'operator' declaration");
+        else if (scope == Keyword.KState) {
+            if (!p.take(Keyword.KInit)) p.expected("an 'init' block or a 'mt' declaration");
             parseBlock(p);
             p.finish(start, NodeKind.Initializer);
         } else p.expected("a 'mt' or 'operator' declaration");
     }
-    if (groups::size != 0) p.expect("}");
-    if (scope == "enum" && !cases) p.expected("at least one enum case");
+    if (groups::size != 0) p.expect(Operator.OBraceClose);
+    if (scope == Keyword.KEnum && !cases) p.expected("at least one enum case");
 }
 
 fn structFields(Parser p, Mark first) {
@@ -106,7 +109,7 @@ fn structFields(Parser p, Mark first) {
         parseType(p);
         string name := p.identifier("a struct field name");
         p.finish(start, NodeKind.FieldDeclaration, name);
-        if (!p.take(",")) break;
+        if (!p.take(Operator.OComma)) break;
         start = p.mark();
         visibility(p);
     }
@@ -117,147 +120,151 @@ fn enumCases(Parser p, Mark first) {
     Mark start = first;
     while (!p.failed) {
         string name := p.identifier("an enum case");
-        if (p.take("(") && !p.take(")")) {
+        if (p.take(Operator.OParenOpen) && !p.take(Operator.OParenClose)) {
             while (!p.failed) {
                 parseExpression(p);
-                if (p.take(")")) break;
-                p.expect(",");
+                if (p.take(Operator.OParenClose)) break;
+                p.expect(Operator.OComma);
             }
         }
         p.finish(start, NodeKind.EnumCase, name);
-        if (!p.take(",")) break;
+        if (!p.take(Operator.OComma)) break;
         start = p.mark();
         visibility(p);
     }
     p.semicolon("enum case list");
 }
 
-fn headerFields(Parser p, bool payload, string close) {
+fn headerFields(Parser p, bool payload, Operator close) {
     if (p.take(close)) return;
     while (!p.failed) {
         Mark start := p.mark();
-        if (p.at("pub") && p.at("{", 1)) {
+        if (p.at(Keyword.KPublic) && p.at(Operator.OBraceOpen, 1)) {
             p.advance();
             p.advance();
-            headerFields(p, payload, "}");
+            headerFields(p, payload, Operator.OBraceClose);
             p.finish(start, NodeKind.PublicBlock);
         } else {
             visibility(p);
             if (payload) {
-                bool wrapped := p.at("def");
-                if (wrapped || p.at("final")) p.leaf(NodeKind.Modifier);
-                if (wrapped) p.expect("<");
+                bool wrapped := p.at(Keyword.KDef);
+                if (wrapped || p.at(Keyword.KFinal)) p.leaf(NodeKind.Modifier);
+                if (wrapped) p.expect(Operator.OLess);
                 parseType(p);
-                if (wrapped) p.expect(">");
+                if (wrapped) p.expect(Operator.OGreater);
                 string name := p.identifier("an enum payload field name");
-                if (p.take("=")) parseExpression(p);
+                if (p.take(Operator.OAssign)) parseExpression(p);
                 p.finish(start, NodeKind.HeaderField, name);
             } else parseParameter(p, start, true);
         }
         if (p.take(close)) return;
-        p.expect(",");
+        p.expect(Operator.OComma);
     }
 }
 
 fn parents(Parser p, bool contract) {
-    if (!p.take(":")) return;
+    if (!p.take(Operator.OColon)) return;
     do {
         Mark start := p.mark();
         if (!p.isToken(TokenType.Identifier))
             p.expected(if (contract) "an interface parent name" else "a class or interface parent name");
         string name := parseType(p, NodeKind.TypeReference, false, false, false);
-        if (name.endsWith("?")) p.fail(DiagnosticCode.ExpectedToken, "Expected a non-nullable parent type, found '?'", p.previous().span);
-        if (!contract && p.at("(")) parseCallArguments(p);
+        if (name.endsWith(Operator.OQuestion.spelling))
+            p.fail(DiagnosticCode.ExpectedToken, "Expected a non-nullable parent type, found '?'", p.previous().span);
+        if (!contract && p.at(Operator.OParenOpen)) parseCallArguments(p);
         p.finish(start, NodeKind.ParentType, name);
-    } while (p.take(","));
+    } while (p.take(Operator.OComma));
 }
 
 fn typeBody(Parser p, string scope, string owner, bool allowNested ?: true) {
-    if (!p.at("{") && scope != "intrinsic") {
-        if (scope == "enum") p.fail(DiagnosticCode.ExpectedToken, "An enum requires a body with at least one case", p.peek().span);
+    if (!p.at(Operator.OBraceOpen) && scope != Keyword.KIntrinsic) {
+        if (scope == Keyword.KEnum)
+            p.fail(DiagnosticCode.ExpectedToken, "An enum requires a body with at least one case", p.peek().span);
         else p.semicolon(scope + " header", true);
         return;
     }
-    p.expect("{");
+    p.expect(Operator.OBraceOpen);
     bool saved := p.inState;
-    p.inState = scope == "state";
+    p.inState = scope == Keyword.KState;
     parseItems(p, true, scope, owner, allowNested);
     p.inState = saved;
-    p.expect("}");
+    p.expect(Operator.OBraceClose);
 }
 
 fn typeDeclaration(Parser p, Mark start, bool nested) {
-    bool sealed := p.at("final");
+    bool sealed := p.at(Keyword.KFinal);
     if (sealed) p.leaf(NodeKind.Modifier);
-    p.expect("typedef");
-    p.expect("<");
+    p.expect(Keyword.KTypeDef);
+    p.expect(Operator.OLess);
     string scope := p.peek().lexeme;
-    if (sealed && scope != "class") p.expected("'class' as the type declaration kind after 'final'");
+    if (sealed && scope != Keyword.KClass) p.expected("'class' as the type declaration kind after 'final'");
     NodeKind kind = NodeKind.ClassDeclaration;
     string family = "";
-    if (p.take("struct")) kind = NodeKind.StructDeclaration;
-    else if (p.take("enum")) kind = NodeKind.EnumDeclaration;
-    else if (p.take("interface")) kind = NodeKind.InterfaceDeclaration;
-    else if (!nested && p.take("state")) {
+    if (p.take(Keyword.KStruct)) kind = NodeKind.StructDeclaration;
+    else if (p.take(Keyword.KEnum)) kind = NodeKind.EnumDeclaration;
+    else if (p.take(Keyword.KInterface)) kind = NodeKind.InterfaceDeclaration;
+    else if (!nested && p.take(Keyword.KState)) {
         kind = NodeKind.StateDeclaration;
-        p.expect("<");
+        p.expect(Operator.OLess);
         parseType(p);
-        p.expect(">");
-    } else if (!nested && p.take("intrinsic")) {
+        p.expect(Operator.OGreater);
+    } else if (!nested && p.take(Keyword.KIntrinsic)) {
         kind = NodeKind.IntrinsicDeclaration;
         if (!p.isToken(TokenType.StringLiteral)) p.expected("a primitive family ID");
         family = p.peek().lexeme;
         p.leaf(NodeKind.Modifier);
-    } else if (!p.take("class")) {
+    } else if (!p.take(Keyword.KClass)) {
         if (nested) p.expected("'struct', 'class', 'enum', or 'interface' as the nested type declaration kind");
         else p.expected("'struct', 'class', 'enum', 'interface', 'state', or 'intrinsic' as the type declaration kind");
     }
-    p.expect(">");
-    string article := if (scope == "enum" || scope == "interface" || scope == "intrinsic") "an " else "a ";
-    string name := p.identifier(article + (if (scope == "intrinsic") "intrinsic type" else scope) + " name");
-    if (scope == "state") {
-        if (!p.take("for")) p.expected("'for' before the state host contract");
+    p.expect(Operator.OGreater);
+    string article := if (scope == Keyword.KEnum || scope == Keyword.KInterface
+        || scope == Keyword.KIntrinsic) "an " else "a ";
+    string name := p.identifier(article + (if (scope == Keyword.KIntrinsic) "intrinsic type" else scope) + " name");
+    if (scope == Keyword.KState) {
+        if (!p.take(Keyword.KFor)) p.expected("'for' before the state host contract");
         parseType(p, NodeKind.StateOwner);
-    } else if (scope == "intrinsic") {
-        if (p.at(":") || family == "\"primitive.integer\"" || family == "\"primitive.float\"") {
-            p.expect(":");
+    } else if (scope == Keyword.KIntrinsic) {
+        if (p.at(Operator.OColon) || family == "\"primitive.integer\"" || family == "\"primitive.float\"") {
+            p.expect(Operator.OColon);
             parseType(p, NodeKind.ParentType, false, false, false);
         }
     } else {
-        if (scope == "enum" && p.at("<")) p.fail(DiagnosticCode.UnsupportedGenericSyntax,
+        if (scope == Keyword.KEnum && p.at(Operator.OLess)) p.fail(DiagnosticCode.UnsupportedGenericSyntax,
             "Enum type parameters are outside the supported generic syntax", p.peek().span);
         parseTypeParameters(p);
-        if ((scope == "class" || scope == "enum") && p.take("(")) headerFields(p, scope == "enum", ")");
-        if (scope == "class" || scope == "interface") parents(p, scope == "interface");
+        if ((scope == Keyword.KClass || scope == Keyword.KEnum) && p.take(Operator.OParenOpen))
+            headerFields(p, scope == Keyword.KEnum, Operator.OParenClose);
+        if (scope == Keyword.KClass || scope == Keyword.KInterface) parents(p, scope == Keyword.KInterface);
     }
     typeBody(p, scope, name);
     p.finish(start, kind, name);
 }
 
 fn classMember(Parser p, Mark start, string owner) {
-    if (p.at("virtual") || p.at("override")) {
+    if (p.at(Keyword.KVirtual) || p.at(Keyword.KOverride)) {
         p.leaf(NodeKind.Modifier);
-        if (!p.at("mt")) p.expected("a 'mt' declaration after the method modifier");
+        if (!p.at(Keyword.KMt)) p.expected("a 'mt' declaration after the method modifier");
         parseFunction(p, start, false, true);
-    } else if (p.take("def")) {
-        p.expect("<");
+    } else if (p.take(Keyword.KDef)) {
+        p.expect(Operator.OLess);
         parseType(p);
-        p.expect(">");
+        p.expect(Operator.OGreater);
         string name := p.identifier("a class field name");
-        p.expect("=");
+        p.expect(Operator.OAssign);
         parseExpression(p);
         p.finish(start, NodeKind.FieldDeclaration, name);
         p.semicolon("class member");
-    } else if (p.at("default") || p.at("state")) stateMember(p, start);
-    else if (p.at("~") || p.isToken(TokenType.Identifier)) {
-        bool destructor := p.take("~");
+    } else if (p.at(Keyword.KDefault) || p.at(Keyword.KState)) stateMember(p, start);
+    else if (p.at(Operator.OTilde) || p.isToken(TokenType.Identifier)) {
+        bool destructor := p.take(Operator.OTilde);
         string what := if (destructor) "destructor" else "constructor";
         if (!p.isToken(TokenType.Identifier) || !sameName(p.peek().lexeme, owner)) p.expected(#"'{owner}' as the {what} name");
         p.advance();
         if (!destructor) {
             parseParameters(p);
             Mark delegation := p.mark();
-            p.expect(":");
+            p.expect(Operator.OColon);
             parseCallArguments(p);
             p.finish(delegation, NodeKind.Initializer);
         }
@@ -267,16 +274,16 @@ fn classMember(Parser p, Mark start, string owner) {
 }
 
 fn stateMember(Parser p, Mark start) {
-    bool initial := p.at("default");
+    bool initial := p.at(Keyword.KDefault);
     if (initial) {
         p.leaf(NodeKind.Modifier);
-        if (p.take("(")) {
+        if (p.take(Operator.OParenOpen)) {
             parseExpression(p);
-            p.expect(")");
+            p.expect(Operator.OParenClose);
         }
-        if (!p.at("state")) p.expected("a 'state' declaration or attachment after 'default'");
+        if (!p.at(Keyword.KState)) p.expected("a 'state' declaration or attachment after 'default'");
     }
-    p.expect("state");
+    p.expect(Keyword.KState);
     if (p.isToken(TokenType.Identifier)) {
         string name := p.advance().lexeme;
         p.finish(start, NodeKind.StateAttachment, name);
@@ -284,14 +291,14 @@ fn stateMember(Parser p, Mark start) {
         return;
     }
     usize count = 0;
-    if (p.take("<")) {
+    if (p.take(Operator.OLess)) {
         do {
             parseType(p);
             count++;
-        } while (p.take(","));
-        p.expect(">");
+        } while (p.take(Operator.OComma));
+        p.expect(Operator.OGreater);
     }
-    if (p.at("::")) {
+    if (p.at(Operator.OColonColon)) {
         if (initial) p.expected("a state name");
         p.advance();
         string name := p.identifier("a state-method name");
@@ -303,6 +310,6 @@ fn stateMember(Parser p, Mark start) {
     }
     if (count != 1) p.expected("one payload type in a nested 'state' declaration");
     string name := p.identifier("a state name");
-    typeBody(p, "state", name, false);
+    typeBody(p, Keyword.KState.spelling, name, false);
     p.finish(start, NodeKind.StateDeclaration, name);
 }

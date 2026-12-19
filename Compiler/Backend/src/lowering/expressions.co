@@ -2,7 +2,8 @@
 
 // See Documentation/compiler/internals/Backend.rst
 
-using Frontend: ConstantValue, CallTarget, IndexedAccess, NodeId, NodeKind, ResolvedType, SymbolKind;
+using Frontend: ConstantValue, CallTarget, IndexedAccess, Keyword, NodeId, NodeKind, Operator, ResolvedType, SymbolKind,
+                isEquality, isLogical, isOrdering, isRangeOperator, isShift;
 using lowering.array_access: mutate, readIndex;
 using lowering.array_iteration: arrayComparison;
 using lowering.array_storage: arraySize, literal, snapshot, word;
@@ -33,28 +34,30 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
     CallTarget? selected := f.owner.program.callTarget(f.context, id);
     if (selected != null) {
         ValueRef result = {0, 0};
-        if (op == "==" || op == "!=" || op == "===") {
+        if (isEquality(op) || op == Operator.OIdentity) {
             def a := f.typeOf(f.unit.child(id, 0));
             def b := f.typeOf(f.unit.child(id, 1));
             bool reverse := rightReceiver(f, selected.target);
             if ((if (reverse) b else a).nullable() || ((if (reverse) a else b).nullable()
                 && !f.owner.program.signature(selected.body).parameters[0].type.nullable()))
-                return liftedEquality(f, id, selected, op == "!=");
+                return liftedEquality(f, id, selected, op == Operator.ONotEqual);
         }
         if (rightReceiver(f, selected.target)) {
             NodeId left := f.unit.child(id, 0);
             result = reverseOperator(f, id, selected, f.typeOf(left), expression(f, left));
         } else result = call(f, id);
-        if (op == "!=" && f.active() && f.owner.program.table.get(selected.target).name == "==") {
+        if (op == Operator.ONotEqual && f.active()
+            && f.owner.program.table.get(selected.target).name == Operator.OEqual) {
             def byte := f.module.integer(8);
-            return f.module.integerCast(f.module.compare("==", result, f.module.constant(byte, 0), false), byte, false);
+            def test := f.module.compare(Operator.OEqual, result, f.module.constant(byte, 0), false);
+            return f.module.integerCast(test, byte, false);
         }
         return result;
     }
-    if (op == "&&" || op == "||") return logical(f, id, op == "&&");
+    if (isLogical(op)) return logical(f, id, op == Operator.OAnd);
     NodeId a := f.unit.child(id, 0);
     NodeId b := f.unit.child(id, 1);
-    if (op == ".." || op == "..=") {
+    if (isRangeOperator(op)) {
         if (f.owner.program.isRange(f.typeOf(id))) return rangeValue(f, id);
         // A terminating endpoint leaves no range value to construct.
         if (!f.owner.program.expression(f.context, id).fallsThrough) {
@@ -62,52 +65,55 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
             return expression(f, b);
         }
     }
-    if (op == "===" || op == "==" || op == "!=") {
+    if (isEquality(op) || op == Operator.OIdentity) {
         def program := f.owner.program;
         def x := f.typeOf(a).payload();
         def y := f.typeOf(b).payload();
         if ((program.isObject(x) && program.isObject(y)) || (program.isNumber(x) && y.numeric())
             || (program.isNumber(y) && x.numeric())) return objectComparison(f, a, b, op);
     }
-    if (op == "===") return nullableEquality(f, id, a, b, false);
-    if ((op == "==" || op == "!=") && f.typeOf(a).payload().array() && f.typeOf(b).payload().array())
-        return arrayComparison(f, a, b, op == "!=");
-    if ((op == "==" || op == "!=") && (f.typeOf(a).nullable() || f.typeOf(b).nullable()
-        || f.typeOf(a).name == "null" || f.typeOf(b).name == "null"))
-        return nullableEquality(f, id, a, b, op == "!=");
-    if (f.typeOf(a).name == "string" && (op == "+" || op == "==" || op == "!=")) {
+    if (op == Operator.OIdentity) return nullableEquality(f, id, a, b, false);
+    if (isEquality(op) && f.typeOf(a).payload().array() && f.typeOf(b).payload().array())
+        return arrayComparison(f, a, b, op == Operator.ONotEqual);
+    if (isEquality(op) && (f.typeOf(a).nullable() || f.typeOf(b).nullable()
+        || f.typeOf(a).name == Keyword.KNull || f.typeOf(b).name == Keyword.KNull))
+        return nullableEquality(f, id, a, b, op == Operator.ONotEqual);
+    if (f.typeOf(a).name == Keyword.KString && (op == Operator.OPlus || isEquality(op))) {
         def left := snapshot(f, a, f.typeOf(a), expression(f, a));
         if (!f.active()) return {0, 0};
         def right := expression(f, b);
         if (!f.active()) return {0, 0};
-        if (op == "+") return joinText(f, id, [left, right]);
+        if (op == Operator.OPlus) return joinText(f, id, [left, right]);
         def same := equalText(f, left, right);
-        return f.module.integerCast(if (op == "!=") f.module.unary("~", same) else same, f.module.integer(8), false);
+        def test := if (op == Operator.ONotEqual) f.module.unary(Operator.OTilde, same) else same;
+        return f.module.integerCast(test, f.module.integer(8), false);
     }
-    if (f.owner.program.isRange(f.typeOf(a)) || f.owner.program.isRange(f.typeOf(b))) return rangeComparison(f, id, if (op == "is") ":" else op);
-    if ((op == "==" || op == "!=") && f.owner.program.isStruct(f.typeOf(a))) {
+    if (f.owner.program.isRange(f.typeOf(a)) || f.owner.program.isRange(f.typeOf(b)))
+        return rangeComparison(f, id, if (op == Keyword.KIs) Operator.OColon.spelling else op);
+    if (isEquality(op) && f.owner.program.isStruct(f.typeOf(a))) {
         def left := snapshot(f, a, f.typeOf(a), expression(f, a));
         if (!f.active()) return {0, 0};
         def right := expression(f, b);
         if (!f.active()) return {0, 0};
-        def result := compareStruct(f, id, f.typeOf(a), left, right, op == "!=");
+        def result := compareStruct(f, id, f.typeOf(a), left, right, op == Operator.ONotEqual);
         if (!f.active()) return {0, 0};
         return f.module.integerCast(result, f.module.integer(8), false);
     }
-    if (op != "+" && op != "-" && op != "*" && op != "/" && op != "%" && op != "**"
-        && op != "&" && op != "|" && op != "^" && op != "<<" && op != ">>"
-        && op != "==" && op != "!=" && op != "<" && op != "<=" && op != ">" && op != ">=") {
+    if (op != Operator.OPlus && op != Operator.OMinus && op != Operator.OMul
+        && op != Operator.ODiv && op != Operator.OMod && op != Operator.OMulMul
+        && op != Operator.OAmpersand && op != Operator.OPipe && op != Operator.OCaret && !isShift(op)
+        && !isEquality(op) && !isOrdering(op)) {
         f.fail(id, #"Cannot lower binary operator '{op}'");
         return {0, 0};
     }
-    bool shift := op == "<<" || op == ">>";
+    bool shift := isShift(op);
     ResolvedType type := if (shift) f.typeOf(a) else operandType(f.typeOf(a), f.typeOf(b),
                                                                f.unit.node(a).kind == NodeKind.IntegerLiteral);
     ValueRef left = expression(f, a);
     if (!f.active()) return {0, 0};
     // Comparisons evaluate both operands before choosing their common
     // representation. Arithmetic converts the left operand immediately.
-    bool compare := op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=";
+    bool compare := isEquality(op) || isOrdering(op);
     if (!compare) left = f.convert(a, left, type);
     ValueRef right = expression(f, b);
     if (!f.active()) return {0, 0};
@@ -163,7 +169,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
             if (!f.active()) return {0, 0};
             return metadata(f, f.typeOf(base));
         }
-        if (f.typeOf(base).name == "typeinfo") return query(f, id, base, n.value);
+        if (f.typeOf(base).name == Keyword.KTypeinfo) return query(f, id, base, n.value);
         if (n.value == "values") {
             def tag := f.module.scalar(Scalar.EnumTag);
             usize count := f.typeOf(id).length() ?: 0;
@@ -217,13 +223,14 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     if (n.kind == NodeKind.ProviderExpression && n.value == "size") {
         def base := f.unit.child(id, 0);
         def type := f.typeOf(base);
-        if (type.payload().numeric() || type.payload().name == "bool" || type.payload().name == "char") {
+        if (type.payload().numeric() || type.payload().name == Keyword.KBoolean
+            || type.payload().name == Keyword.KCharacter) {
             if (!f.owner.program.expression(f.context, base).receiver) expression(f, base);
             if (!f.active()) return {0, 0};
             return f.module.objectLayout(f.llvmType(base), false);
         }
         if (type.array()) return arraySize(f, base);
-        if (type.name == "string") {
+        if (type.name == Keyword.KString) {
             def value := expression(f, base);
             if (!f.active()) return {0, 0};
             string? text := f.owner.program.constantText(f.context, base);
@@ -246,8 +253,9 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     if (n.kind == NodeKind.BinaryExpression) return binary(f, id, n.value);
     if (n.kind == NodeKind.TypeCheck && f.owner.program.expression(f.context, f.unit.child(id, 1)).receiver)
         return typeTest(f, id);
-    if (n.kind == NodeKind.TypeCheck && n.value == "is" && f.owner.program.isRange(f.typeOf(f.unit.child(id, 1))))
-        return rangeComparison(f, id, ":");
+    if (n.kind == NodeKind.TypeCheck && n.value == Keyword.KIs
+        && f.owner.program.isRange(f.typeOf(f.unit.child(id, 1))))
+        return rangeComparison(f, id, Operator.OColon.spelling);
     if (n.kind == NodeKind.NameExpression) return f.view(id, f.read(id));
     if (n.kind == NodeKind.StructLiteral) return if (f.owner.program.isRange(f.typeOf(id))) rangeValue(f, id) else structLiteral(f, id);
     if (n.kind == NodeKind.MemberExpression) return f.view(id, if (f.classField(id)) readObjectField(f, id) else readField(f, id));
@@ -259,7 +267,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     }
     if (n.kind == NodeKind.CastExpression) {
         NodeId operand := f.unit.child(id, 0);
-        if (f.typeOf(id).name == "void") {
+        if (f.typeOf(id).name == Keyword.KVoid) {
             expression(f, operand);
             return {0, 0};
         }
@@ -273,20 +281,23 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     if (n.kind == NodeKind.IntegerLiteral || n.kind == NodeKind.CharacterLiteral || n.kind == NodeKind.BooleanLiteral) {
         TypeRef type := f.llvmType(id);
         if (!f.valid()) return {0, 0};
-        if (n.kind == NodeKind.BooleanLiteral) return f.module.constant(type, if (n.value == "true") 1 else 0);
+        if (n.kind == NodeKind.BooleanLiteral) return f.module.constant(type, if (n.value == Keyword.KTrue) 1 else 0);
         return f.module.decimal(type, n.value);
     }
-    if (n.kind == NodeKind.UnaryExpression && n.value == "&") return f.referenceArgument(f.unit.child(id, 0));
-    if (n.kind == NodeKind.UnaryExpression && n.value == "*")
+    if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OAmpersand)
+        return f.referenceArgument(f.unit.child(id, 0));
+    if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul)
         return f.readIndirect(id, expression(f, f.unit.child(id, 0)));
-    if (n.kind == NodeKind.UnaryExpression && (n.value == "-" || n.value == "+" || n.value == "!" || n.value == "~")) {
+    if (n.kind == NodeKind.UnaryExpression && (n.value == Operator.OMinus || n.value == Operator.OPlus
+        || n.value == Operator.ONot || n.value == Operator.OTilde)) {
         NodeId child := f.unit.child(id, 0);
-        if (n.value == "+") return expression(f, child);
+        if (n.value == Operator.OPlus) return expression(f, child);
         // The checker validates a negated literal as one signed value.
         TypeRef type := f.llvmType(id);
         if (!f.valid()) return {0, 0};
         def operand := f.unit.node(child);
-        ValueRef value := if (n.value == "-" && operand.kind == NodeKind.IntegerLiteral) f.module.decimal(type, operand.value)
+        ValueRef value := if (n.value == Operator.OMinus
+            && operand.kind == NodeKind.IntegerLiteral) f.module.decimal(type, operand.value)
                           else expression(f, child);
         if (!f.active()) return {0, 0};
         return f.module.unary(n.value, value);

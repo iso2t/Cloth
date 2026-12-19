@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: CallTarget, IndexedAccess, NodeId, NodeKind, ResolvedType;
+using Frontend: CallTarget, IndexedAccess, Keyword, NodeId, NodeKind, Operator, ResolvedType, isShift, updateOperation;
 using class_objects: objectData;
 using lowering.aggregate_storage: allocateLocal, readSlot;
 using lowering.array_storage: snapshot;
@@ -34,7 +34,7 @@ fn validate(FunctionLowering f, IndexedAccess access, ResolvedType type, ValueRe
     def valid := invoke(f, access.site, access.validator, type, [receiver, index]);
     if (!f.active()) return;
     def m := f.module;
-    m.checkArray(m.compare("==", valid, m.constant(m.integer(8), 0), false));
+    m.checkArray(m.compare(Operator.OEqual, valid, m.constant(m.integer(8), 0), false));
     check(f, type, receiver, direct);
 }
 
@@ -72,15 +72,16 @@ fn<ValueRef> updatedElement(FunctionLowering f, NodeId id, NodeId site, ValueRef
         if (f.owner.program.isObject(type)) return {0, 0};
         return if (structure) readSlot(f, site, type, slot) else old;
     }
+    def op := updateOperation(node.value);
     if (node.kind == NodeKind.Update)
-        return operation(f, id, if (node.value == "++") "+" else "-", type, old, unitValue(f, id, type), type);
+        return operation(f, id, op, type, old, unitValue(f, id, type), type);
     def rhs := f.unit.child(id, 1);
     def left := snapshot(f, site, type, old);
     ValueRef right = expression(f, rhs);
     if (!f.active()) return {0, 0};
-    if (node.value != "<<=" && node.value != ">>=") right = f.convert(rhs, right, type);
-    if (type.name == "string" && node.value == "+=") return joinText(f, id, [left, right]);
-    return operation(f, id, node.value.removeSuffix("="), type, left, right, f.typeOf(rhs));
+    if (!isShift(op)) right = f.convert(rhs, right, type);
+    if (type.name == Keyword.KString && node.value == Operator.OPlusEqual) return joinText(f, id, [left, right]);
+    return operation(f, id, op, type, left, right, f.typeOf(rhs));
 }
 
 // Capture receiver and key once. The validator can fail a second time

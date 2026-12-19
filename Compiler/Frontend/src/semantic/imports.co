@@ -10,7 +10,7 @@ using file.source_file: SourceFile, normalizeSeparators, readSource, sameFile, s
 using lexer.lexer: Lexer;
 using parser.parser: parse;
 using semantic.symbol_table: Entry, SourceScope, Symbol, SymbolKind, SymbolTable;
-using token.token: TokenSpan;
+using token.token: Keyword, Operator, TokenSpan;
 using util.unicode_identifier: sameName;
 
 pub fn<string> directoryOf(string path) {
@@ -111,7 +111,7 @@ pub fn releaseImports(SymbolTable table) {
 
 fn<usize> pathStart(SourceUnit u, NodeId id) {
     usize index = u.node(id).firstToken + 1;
-    if (u.modifier(id, "pub")) index++;
+    if (u.modifier(id, Keyword.KPublic)) index++;
     if (u.node(id).kind == NodeKind.NamespaceOpening) index++;
     return index;
 }
@@ -120,7 +120,8 @@ fn<TokenSpan> pathSpan(SourceUnit u, NodeId id) {
     Node n := u.node(id);
     usize index = pathStart(u, id);
     TokenSpan span = u.token(index).span;
-    while (index < n.pastToken && u.token(index).lexeme != ":" && u.token(index).lexeme != ";") {
+    while (index < n.pastToken && u.token(index).lexeme != Operator.OColon
+        && u.token(index).lexeme != Operator.OSemicolon) {
         span.end = u.token(index).span.end;
         index++;
     }
@@ -130,9 +131,10 @@ fn<TokenSpan> pathSpan(SourceUnit u, NodeId id) {
 fn<usize> locate(SymbolTable table, SourceScope file, NodeId id, TokenSpan span, string library, string[] modules,
                  final SourceModule[] mappings, ModuleDirectories directories) {
     def n := file.unit.node(id);
-    if (n.kind == NodeKind.NamespaceOpening || n.value.startsWith("::")) return file.globals;
+    if (n.kind == NodeKind.NamespaceOpening || n.value.startsWith(Operator.OColonColon.spelling)) return file.globals;
     bool standard := n.kind == NodeKind.StandardImport;
-    string module := if (standard) n.value.replace("::", "/") else n.value.split("::")[0];
+    string module := if (standard) n.value.replace(Operator.OColonColon.spelling, "/")
+        else n.value.split(Operator.OColonColon.spelling)[0];
     string registered = "";
     if (!standard && !file.standard) {
         for (def mapping <- mappings) {
@@ -152,7 +154,7 @@ fn<usize> locate(SymbolTable table, SourceScope file, NodeId id, TokenSpan span,
             return root;
         }
     }
-    string relative := module.replace(".", "/");
+    string relative := module.replace(Operator.ODot.spelling, "/");
     string[] parts := relative.split("/");
     // A bare entry filename and ./file.co have the same source root.
     // If it is also the library root, search it once as a library.
@@ -259,16 +261,16 @@ fn<bool> connect(SymbolTable table, Import edge, bool publish, bool pending) {
     Node n := u.node(edge.id);
     bool opening := n.kind == NodeKind.NamespaceOpening;
     bool component := n.kind == NodeKind.StandardImport;
-    bool rooted := n.value.startsWith("::");
-    bool privateAccess = (rooted && !u.modifier(edge.id, "pub")) || opening;
+    bool rooted := n.value.startsWith(Operator.OColonColon.spelling);
+    bool privateAccess = (rooted && !u.modifier(edge.id, Keyword.KPublic)) || opening;
     usize destination = file.globals;
     usize source = edge.target;
-    string[] parts := if (component) ["std"] else n.value.split("::");
+    string[] parts := if (component) ["std"] else n.value.split(Operator.OColonColon.spelling);
     usize i = if (opening || component) 0 else 1;
     usize start := pathStart(u, edge.id);
     usize part = start;
     if (!opening && !component) {
-        if (!rooted) part += parts[0].split(".")::size * 2 - 1;
+        if (!rooted) part += parts[0].split(Operator.ODot.spelling)::size * 2 - 1;
         part++;
     }
     while (i < parts::size) {
@@ -291,14 +293,14 @@ fn<bool> connect(SymbolTable table, Import edge, bool publish, bool pending) {
     }
     NodeId? first := u.first(edge.id, NodeKind.ImportSelection);
     if (first == null && n.kind == NodeKind.ImportDeclaration && parts::size == 1) {
-        string[] path := n.value.split(".");
+        string[] path := n.value.split(Operator.ODot.spelling);
         return install(table, destination, path[path::size - 1], source, false, u.token(part - 2).span);
     }
     // A component contributes its std block and its public selections,
     // without exposing ordinary declarations at the file root.
     usize forwards := if (component) edge.target else 0;
     bool changed = false;
-    if (first == null || u.node(first).value == "*") {
+    if (first == null || u.node(first).value == Operator.OMul) {
         def use := u.token(n.firstToken).span;
         changed = selectAll(table, source, destination, use, publish, privateAccess);
         if (component && selectAll(table, forwards, destination, use, publish, false, true)) changed = true;
@@ -377,7 +379,8 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
                 directories::delete;
                 return;
             }
-            usize depth := if (n.kind == NodeKind.StandardImport) 1 else n.value.split("::")::size - 1;
+            usize depth := if (n.kind == NodeKind.StandardImport) 1
+                else n.value.split(Operator.OColonColon.spelling)::size - 1;
             if (depth > maxDepth) maxDepth = depth;
             imports.append({i, id, target, span, depth});
         }
@@ -405,7 +408,8 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
     while (changed && !table.failed) {
         changed = false;
         for (Import edge <- imports) {
-            if (table.file(edge.file).unit.modifier(edge.id, "pub") && connect(table, edge, true, true)) changed = true;
+            if (table.file(edge.file).unit.modifier(edge.id, Keyword.KPublic) && connect(table, edge, true, true))
+                changed = true;
         }
     }
     for (def depth <- 0..=maxDepth) {

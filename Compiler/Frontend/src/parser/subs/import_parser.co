@@ -5,11 +5,11 @@
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeKind;
 using parser.cursor: Mark, Parser;
-using token.token: Token, TokenType;
+using token.token: Keyword, Operator, Token, TokenType;
 using util.unicode_identifier: sameName;
 
 fn selections(Parser p) {
-    if (p.at("*")) {
+    if (p.at(Operator.OMul)) {
         p.leaf(NodeKind.ImportSelection);
         return;
     }
@@ -28,28 +28,28 @@ fn selections(Parser p) {
         }
         seen.append(t);
         p.finish(start, NodeKind.ImportSelection, name);
-    } while (p.take(","));
+    } while (p.take(Operator.OComma));
 }
 
 pub fn parseImport(Parser p) {
     Mark start := p.mark();
-    bool visible := p.at("pub");
+    bool visible := p.at(Keyword.KPublic);
     if (visible) p.leaf(NodeKind.Modifier);
-    p.expect("using");
-    bool opening := !visible && p.at("namespace") && p.isToken(TokenType.Identifier, 1);
+    p.expect(Keyword.KUsing);
+    bool opening := !visible && p.at(Keyword.KNamespace) && p.isToken(TokenType.Identifier, 1);
     if (opening) p.advance();
     NodeKind kind = if (opening) NodeKind.NamespaceOpening else NodeKind.ImportDeclaration;
     Mark path := p.mark();
-    if (!p.at("::")) {
+    if (!p.at(Operator.OColonColon)) {
         string first := p.identifier("an import path identifier");
-        if (!opening && first == "std" && p.at("::")) kind = NodeKind.StandardImport;
-        string separator := if (kind == NodeKind.StandardImport) "::" else ".";
+        if (!opening && first == "std" && p.at(Operator.OColonColon)) kind = NodeKind.StandardImport;
+        Operator separator := if (kind == NodeKind.StandardImport) Operator.OColonColon else Operator.ODot;
         while (!opening && p.take(separator)) p.identifier("an import path identifier");
     }
-    while (p.take("::")) p.identifier("a namespace name after '::'");
+    while (p.take(Operator.OColonColon)) p.identifier("a namespace name after '::'");
     string name := p.spelling(path);
-    if (!opening && (visible || p.at(":"))) {
-        p.expect(":");
+    if (!opening && (visible || p.at(Operator.OColon))) {
+        p.expect(Operator.OColon);
         selections(p);
     }
     p.semicolon(if (opening) "using namespace" else "import");

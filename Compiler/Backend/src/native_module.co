@@ -2,7 +2,8 @@
 
 // Linkage and Shuttle interface records share the same encoding of the checked signature.
 
-using Frontend: CheckedProgram, ConstantScalar, ConstantValue, NodeKind, ResolvedType, SymbolKind, identifierKey, integerWords;
+using Frontend: BYTE_ARRAY, CheckedProgram, ConstantScalar, ConstantValue, Keyword, NodeKind, Operator, ResolvedType,
+                SymbolKind, identifierKey, integerWords;
 using program_lowering: ProgramLowering;
 using std::strings;
 using api: floatBits;
@@ -21,10 +22,11 @@ fn<string> bytesComponent(string name) {
 
 fn<string> scalar(ResolvedType type) {
     def leaf := type.payload();
-    if (leaf.symbol != 0 || (!leaf.numeric() && leaf.name != "string" && leaf.name != "bool" && leaf.name != "char")) return "";
-    string name := leaf.name.split("<")[0];
+    if (leaf.symbol != 0 || (!leaf.numeric() && leaf.name != Keyword.KString
+        && leaf.name != Keyword.KBoolean && leaf.name != Keyword.KCharacter)) return "";
+    string name := leaf.name.split(Operator.OLess.spelling)[0];
     string result = component(name);
-    if (name == "string") result += "_text2";
+    if (name == Keyword.KString) result += "_text2";
     // The ABI spells size types with width zero on either target.
     result += #"_w{leaf.width(0)}";
     if (type.nullable()) result += "_q";
@@ -37,7 +39,7 @@ fn<string> borrow(ResolvedType type) {
     string suffixes = "";
     if (type.reference()) {
         suffixes = component("&");
-        type.name = type.name.removeSuffix("&");
+        type.name = type.name.removeSuffix(Operator.OAmpersand.spelling);
     }
     while (type.nullable() || type.pointer()) {
         if (type.nullable()) {
@@ -49,7 +51,7 @@ fn<string> borrow(ResolvedType type) {
         }
     }
     string leaf := scalar(type);
-    if (leaf == "" || type.name == "string") return "";
+    if (leaf == "" || type.name == Keyword.KString) return "";
     return "_borrow2" + leaf + suffixes;
 }
 
@@ -80,7 +82,7 @@ fn<string> typeArgument(ResolvedType type) {
         }
     }
     if (scalar(type) == "") return "";
-    return component(type.name.split("<")[0]) + #"_w{type.width(0)}" + suffixes + "_args0";
+    return component(type.name.split(Operator.OLess.spelling)[0]) + #"_w{type.width(0)}" + suffixes + "_args0";
 }
 
 fn<string> structResult(ProgramLowering owner, usize id, ResolvedType result) {
@@ -90,7 +92,7 @@ fn<string> structResult(ProgramLowering owner, usize id, ResolvedType result) {
     if (!program.isStruct(type)) return "";
     def declaration := table.get(type.symbol);
     def fields := program.structFields(id, type);
-    for (def field <- fields) if (scalar(field) == "" || field.payload().name == "string") return "";
+    for (def field <- fields) if (scalar(field) == "" || field.payload().name == Keyword.KString) return "";
 
     string name = "_struct";
     usize scope = declaration.owner;
@@ -149,7 +151,7 @@ pub fn<string> exportName(ProgramLowering owner, usize id, bool heap) {
     def info := program.signature(id);
     for (def i <- 0..info.parameters::size) {
         def p := info.parameters[i];
-        if (p.immutable && p.boundType().name == "unsigned int<8>[]") name += "_bytes";
+        if (p.immutable && p.boundType().name == BYTE_ARRAY) name += "_bytes";
         else {
             def type := p.boundType();
             string part := if (type.borrowed()) borrow(type) else scalar(type);
@@ -249,7 +251,7 @@ fn<string> constantSignature(CheckedProgram program, usize id, ConstantValue val
     }
     if (type.symbol != 0) result += component(table.get(type.symbol).name) + "_w0";
     else result += scalar(type);
-    if (type.name == "string") return result + bytesComponent(value.lower.text);
+    if (type.name == Keyword.KString) return result + bytesComponent(value.lower.text);
     return result + number(value.lower, type);
 }
 

@@ -5,7 +5,8 @@ using ast.source_unit: NodeId, NodeKind;
 using semantic.checked_program: DeclarationInfo;
 using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
 using semantic.types: ResolvedType, resolveType;
-using token.token: TokenSpan;
+using token.token: Keyword, Operator, TokenSpan;
+using token.type_spellings: BYTE_ARRAY, CHAR_ARRAY, FLOAT64, INT64, STRING_ARRAY;
 
 // Keys belong to the compiler. The library chooses the spelling of the
 // function or method that implements each key.
@@ -17,53 +18,61 @@ pub typedef<struct> IntrinsicBinding {
     pub usize id, pub string key, pub TokenSpan span, pub IntrinsicSpec spec;
 }
 
+const string OPTIONAL_FILE_ERROR = "FileError" + Operator.OQuestion.spelling;
+
 fn<IntrinsicSpec> operation(string key) {
-    if (key == "format.parts") return {"format", "", ["string", "usize"], ["string[]"]};
-    if (key == "format.join") return {"format", "", ["string[]"], ["string"]};
-    if (key == "format.text") return {"format", "", ["string", "string"], ["string"]};
-    if (key == "format.scalar") return {"format", "", ["string", "usize", "T"], ["string"]};
+    string text := Keyword.KString.spelling;
+    string boolean := Keyword.KBoolean.spelling;
+    string size := Keyword.KUsize.spelling;
+    string character := Keyword.KCharacter.spelling;
+    string optionalText := text + Operator.OQuestion.spelling;
+    if (key == "format.parts") return {"format", "", [text, size], [STRING_ARRAY]};
+    if (key == "format.join") return {"format", "", [STRING_ARRAY], [text]};
+    if (key == "format.text") return {"format", "", [text, text], [text]};
+    if (key == "format.scalar") return {"format", "", [text, size, "T"], [text]};
     if (key == "memory.move") return {"memory", "", ["T"], ["T"]};
     if (key == "memory.free") return {"memory", "", ["T"], []};
-    if (key == "console.write" || key == "console.write_error") return {"console", "", ["string"], []};
-    if (key == "console.read_line") return {"console", "", ["string"], ["string?"]};
-    if (key == "system.exit") return {"system", "", ["isize"], []};
-    if (key == "system.exit_message") return {"system", "", ["isize", "string?"], []};
+    if (key == "console.write" || key == "console.write_error") return {"console", "", [text], []};
+    if (key == "console.read_line") return {"console", "", [text], [optionalText]};
+    if (key == "system.exit") return {"system", "", [Keyword.KIsize.spelling], []};
+    if (key == "system.exit_message") return {"system", "", [Keyword.KIsize.spelling, optionalText], []};
 
-    if (key == "char.code_point") return {"primitive", "Char", [], ["int"]};
-    if (key == "char.format") return {"primitive", "Char", [], ["string"]};
+    if (key == "char.code_point") return {"primitive", "Char", [], [Keyword.KInteger.spelling]};
+    if (key == "char.format") return {"primitive", "Char", [], [text]};
     if (key == "char.is_whitespace" || key == "char.is_letter" || key == "char.is_digit"
-        || key == "char.is_upper" || key == "char.is_lower") return {"primitive", "Char", [], ["bool"]};
-    if (key == "char.map_case") return {"primitive", "Char", ["bool"], ["char"]};
-    if (key == "string.find") return {"primitive", "String", ["string", "bool"], ["usize?"]};
-    if (key == "string.matches_affix") return {"primitive", "String", ["string", "bool"], ["bool"]};
-    if (key == "string.char_at") return {"primitive", "String", ["usize"], ["char"]};
-    if (key == "string.substring") return {"primitive", "String", ["usize", "usize"], ["string"]};
-    if (key == "string.to_chars") return {"primitive", "String", [], ["char[]"]};
-    if (key == "string.split") return {"primitive", "String", ["string"], ["string[]"]};
-    if (key == "string.encode_chars") return {"primitive", "", ["char[]"], ["string"]};
-    if (key == "string.concat_parts") return {"primitive", "", ["string[]"], ["string"]};
+        || key == "char.is_upper" || key == "char.is_lower") return {"primitive", "Char", [], [boolean]};
+    if (key == "char.map_case") return {"primitive", "Char", [boolean], [character]};
+    if (key == "string.find") return {"primitive", "String", [text, boolean], [size + Operator.OQuestion.spelling]};
+    if (key == "string.matches_affix") return {"primitive", "String", [text, boolean], [boolean]};
+    if (key == "string.char_at") return {"primitive", "String", [size], [character]};
+    if (key == "string.substring") return {"primitive", "String", [size, size], [text]};
+    if (key == "string.to_chars") return {"primitive", "String", [], [CHAR_ARRAY]};
+    if (key == "string.split") return {"primitive", "String", [text], [STRING_ARRAY]};
+    if (key == "string.encode_chars") return {"primitive", "", [CHAR_ARRAY], [text]};
+    if (key == "string.concat_parts") return {"primitive", "", [STRING_ARRAY], [text]};
 
-    if (key == "integer.leading_zeros" || key == "integer.trailing_zeros") return {"numeric", "Integer", [], ["usize"]};
-    if (key == "integer.to_string_radix") return {"numeric", "Integer", ["int"], ["string"]};
-    if (key == "float.abs") return {"numeric", "Float", [], ["self"]};
-    if (key == "float.format") return {"numeric", "Float", [], ["string"]};
-    if (key == "numeric.error") return {"numeric", "", ["string"], []};
-    if (key == "numeric.ordered") return {"numeric", "", ["Number", "Number", "bool"], ["bool"]};
-    if (key == "math.sin" || key == "math.cos" || key == "math.tan") return {"math", "", ["float<64>"], ["float<64>"]};
-    if (key == "math.atan2") return {"math", "", ["float<64>", "float<64>"], ["float<64>"]};
+    if (key == "integer.leading_zeros" || key == "integer.trailing_zeros") return {"numeric", "Integer", [], [size]};
+    if (key == "integer.to_string_radix") return {"numeric", "Integer", [Keyword.KInteger.spelling], [text]};
+    if (key == "float.abs") return {"numeric", "Float", [], [Keyword.KSelf.spelling]};
+    if (key == "float.format") return {"numeric", "Float", [], [text]};
+    if (key == "numeric.error") return {"numeric", "", [text], []};
+    if (key == "numeric.ordered") return {"numeric", "", ["Number", "Number", boolean], [boolean]};
+    if (key == "math.sin" || key == "math.cos" || key == "math.tan") return {"math", "", [FLOAT64], [FLOAT64]};
+    if (key == "math.atan2") return {"math", "", [FLOAT64, FLOAT64], [FLOAT64]};
 
-    if (key == "text.utf8.decode") return {"strings", "", ["unsigned int<8>[]"], ["string?"]};
-    if (key == "io.path.directory_status") return {"paths", "", ["string"], ["int"]};
-    if (key == "io.path.read_directory") return {"paths", "", ["string"], ["string[]?"]};
-    if (key == "io.file.open" || key == "io.file.open_write") return {"files", "File", ["string"], ["FileError?"]};
-    if (key == "io.file.read") return {"files", "File", ["usize"], ["unsigned int<8>[]?", "FileError?"]};
-    if (key == "io.file.write") return {"files", "File", ["unsigned int<8>[]"], ["FileError?"]};
-    if (key == "io.file.close" || key == "io.file.close_checked") return {"files", "File", [], ["FileError?"]};
-    if (key == "io.file.seek") return {"files", "File", ["int<64>"], ["FileError?"]};
+    if (key == "text.utf8.decode") return {"strings", "", [BYTE_ARRAY], [optionalText]};
+    if (key == "io.path.directory_status") return {"paths", "", [text], [Keyword.KInteger.spelling]};
+    if (key == "io.path.read_directory") return {"paths", "", [text], [STRING_ARRAY + Operator.OQuestion.spelling]};
+    if (key == "io.file.open" || key == "io.file.open_write") return {"files", "File", [text], [OPTIONAL_FILE_ERROR]};
+    if (key == "io.file.read")
+        return {"files", "File", [size], [BYTE_ARRAY + Operator.OQuestion.spelling, OPTIONAL_FILE_ERROR]};
+    if (key == "io.file.write") return {"files", "File", [BYTE_ARRAY], [OPTIONAL_FILE_ERROR]};
+    if (key == "io.file.close" || key == "io.file.close_checked") return {"files", "File", [], [OPTIONAL_FILE_ERROR]};
+    if (key == "io.file.seek") return {"files", "File", [INT64], [OPTIONAL_FILE_ERROR]};
     if (key == "collections.ownership.acquire" || key == "collections.ownership.release" || key == "collections.ownership.delete")
         return {"collections", "OwningList", ["Object"], []};
     if (key == "collections.ownership.check_mutation") return {"collections", "OwningList", [], []};
-    if (key == "collections.ownership.set_cleanup") return {"collections", "OwningList", ["bool"], []};
+    if (key == "collections.ownership.set_cleanup") return {"collections", "OwningList", [boolean], []};
     return {"", "", [], []};
 }
 
@@ -125,8 +134,9 @@ fn<string> siteError(SymbolTable table, Symbol symbol, string key, IntrinsicSpec
     if (ownership && (symbol.visible || generic)) return "requires a private method with no method type parameters";
     bool optional := optionalParameter(table, symbol);
     if (primitive && (generic || optional)) return "requires a primitive member with required parameters and no method type parameters";
-    if ((method && (!unit.modifier(owner.declaration, "final") || (!ownership && unit.first(owner.declaration, NodeKind.TypeParameter) != null)))
-        || unit.modifier(symbol.declaration, "virtual") || unit.modifier(symbol.declaration, "override")
+    if ((method && (!unit.modifier(owner.declaration, Keyword.KFinal) || (!ownership
+        && unit.first(owner.declaration, NodeKind.TypeParameter) != null)))
+        || unit.modifier(symbol.declaration, Keyword.KVirtual) || unit.modifier(symbol.declaration, Keyword.KOverride)
         || (generic && spec.module != "memory" && key != "format.scalar") || optional)
         return "requires a concrete function or ordinary method on a final class with required parameters";
     return "";
@@ -144,12 +154,14 @@ pub fn<IntrinsicBinding[]> registerIntrinsics(SymbolTable table) {
         if (symbol.kind == SymbolKind.Type && table.syntax(id).kind == NodeKind.IntrinsicDeclaration) {
             for (def i <- 0..table.syntax(id).childCount) {
                 def part := unit.childNode(symbol.declaration, i);
-                if (part.kind == NodeKind.Modifier && part.value.startsWith("\"")) body = unit.child(symbol.declaration, i);
+                if (part.kind == NodeKind.Modifier && part.value.startsWith(Operator.ODoubleQuotation.spelling))
+                    body = unit.child(symbol.declaration, i);
             }
         } else if (callable(symbol.kind)) body = unit.first(symbol.declaration, NodeKind.IntrinsicBody);
         if (body == null) continue;
         def binding := unit.node(body);
-        string key := binding.value.removePrefix("\"").removeSuffix("\"");
+        string quote := Operator.ODoubleQuotation.spelling;
+        string key := binding.value.removePrefix(quote).removeSuffix(quote);
         def span := unit.token(binding.pastToken - 1).span;
         if (!table.file(symbol.file).standard)
             invalid(table, key, span, "requires a declaration imported from the selected standard library");
@@ -216,9 +228,9 @@ fn<bool> memorySignature(SymbolTable table, Symbol symbol, DeclarationInfo info,
 }
 
 fn<bool> matches(ResolvedType actual, string expected, SymbolTable table, usize owner, usize errors) {
-    if (expected == "self") return actual.symbol == owner && actual.name == table.get(owner).name;
+    if (expected == Keyword.KSelf) return actual.symbol == owner && actual.name == table.get(owner).name;
     if (actual.name != expected) return false;
-    if (expected == "FileError?") return actual.symbol == errors;
+    if (expected == OPTIONAL_FILE_ERROR) return actual.symbol == errors;
     if (expected == "Number") return actual.symbol == table.numberInterface;
     return actual.symbol == 0;
 }
@@ -242,7 +254,7 @@ pub fn checkIntrinsicSignature(SymbolTable table, IntrinsicBinding binding, Decl
         bool move := key == "memory.move";
         if (!memorySignature(table, symbol, info, move))
             invalid(table, key, binding.span, "requires a public function with one unconstrained type parameter T and signature (T) -> "
-                    + (if (move) "T" else "void"));
+                    + (if (move) "T" else Keyword.KVoid.spelling));
         return;
     }
     if (key == "format.scalar") {

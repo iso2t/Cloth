@@ -2,6 +2,8 @@
 
 // See Documentation/language/source/Source.rst
 
+using token.token: Operator;
+
 interop<C> {
     #define UTF8PROC_STATIC
     #include <utf8proc/utf8proc.h>
@@ -59,7 +61,7 @@ pub fn<unsigned int<64>[]?> integerWords(string spelling) {
         while (i < end && scale <= WORD_BASE / 16) {
             char ch := text[i];
             i++;
-            if (ch == '_') continue;
+            if (ch == Operator.OUnderscore) continue;
             scale *= radix -> unsigned int<64>;
             carry = carry * (radix -> unsigned int<64>) + (digitValue(ch) -> unsigned int<64>);
         }
@@ -108,7 +110,7 @@ pub fn<string> floatingLiteralText(string spelling) {
     bool point = false;
     bool exponent = false;
     for (char ch <- spelling.toChars()) {
-        if (ch == '_' || ch == 'f' || ch == 'F') continue;
+        if (ch == Operator.OUnderscore || ch == 'f' || ch == 'F') continue;
         if (ch == '.') point = true;
         if (ch == 'e' || ch == 'E') {
             if (!point) result += ".0";

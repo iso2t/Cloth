@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: CallTarget, NodeId, NodeKind, ResolvedType;
+using Frontend: CallTarget, Keyword, NodeId, NodeKind, Operator, ResolvedType;
 using lowering.aggregate_storage: allocateLocal, readSlot;
 using lowering.operator_value: operatorFunction;
 using lowering.reference_equality: compareReferences;
@@ -19,7 +19,7 @@ using value_types: ValueRef;
 
 fn<ValueRef> present(FunctionLowering f, ValueRef value) {
     def m := f.module;
-    return m.compare("!=", m.extract(value, 0), m.constant(m.integer(8), 0), false);
+    return m.compare(Operator.ONotEqual, m.extract(value, 0), m.constant(m.integer(8), 0), false);
 }
 
 fn<ValueRef> comparePresent(FunctionLowering f, NodeId site, ResolvedType type, ValueRef x, ValueRef y, bool negate,
@@ -45,8 +45,8 @@ fn<ValueRef> comparePresent(FunctionLowering f, NodeId site, ResolvedType type, 
     if (!f.active()) return {0, 0};
     def value := m.invoke(fnRef, [receiver, arg]);
     f.effects++;
-    bool invert := negate && program.table.get(target).name == "==";
-    return m.compare(if (invert) "==" else "!=", value, m.constant(m.integer(8), 0), false);
+    bool invert := negate && program.table.get(target).name == Operator.OEqual;
+    return m.compare(if (invert) Operator.OEqual else Operator.ONotEqual, value, m.constant(m.integer(8), 0), false);
 }
 
 // A user-defined operator may have side effects. Enter its block only
@@ -63,10 +63,10 @@ pub fn<ValueRef> compareOptional(FunctionLowering f, NodeId site, ResolvedType t
     def x := if (leftTagged) m.extract(left, 1) else left;
     def b := if (rightTagged) present(f, right) else yes;
     def y := if (rightTagged) m.extract(right, 1) else right;
-    def absent := m.compare(if (negate) "!=" else "==", a, b, false);
+    def absent := m.compare(if (negate) Operator.ONotEqual else Operator.OEqual, a, b, false);
     def both := m.block("equality.present");
     def end := m.block("equality.end");
-    m.branch(m.binary("&", a, b, false), both, end);
+    m.branch(m.binary(Operator.OAmpersand, a, b, false), both, end);
     m.position(both);
     def result := comparePresent(f, site, type, x, y, negate, method, storage, directLeft, directRight, leftView);
     if (!f.active()) return {0, 0};
@@ -134,13 +134,13 @@ pub fn<ValueRef> compareNullable(FunctionLowering f, NodeId site, ResolvedType t
     def m := f.module;
     def payload := type.payload();
     ValueRef same = {0, 0};
-    if (payload.name == "string") same = equalText(f, left, right, true);
+    if (payload.name == Keyword.KString) same = equalText(f, left, right, true);
     else if (f.owner.program.isRange(payload)) {
         // Skip finite-endpoint traps when either range is absent.
         ValueRef check = {0, 0};
         if (payload.endpoint().floating()) {
             def rhs := present(f, right);
-            check = m.binary("&", present(f, left), rhs, false);
+            check = m.binary(Operator.OAmpersand, present(f, left), rhs, false);
         }
         def a := rangePayload(f, payload.endpoint(), left, check);
         def b := rangePayload(f, payload.endpoint(), right, check);
@@ -150,16 +150,17 @@ pub fn<ValueRef> compareNullable(FunctionLowering f, NodeId site, ResolvedType t
     } else {
         def y := m.extract(right, 1);
         def x := m.extract(left, 1);
-        if (payload.name == "bool") {
+        if (payload.name == Keyword.KBoolean) {
             def zero := m.constant(m.integer(8), 0);
-            same = m.compare("==", m.compare("!=", x, zero, false), m.compare("!=", y, zero, false), false);
-        } else same = m.compare("==", x, y, !payload.unsignedInteger());
+            same = m.compare(Operator.OEqual, m.compare(Operator.ONotEqual, x, zero, false),
+                             m.compare(Operator.ONotEqual, y, zero, false), false);
+        } else same = m.compare(Operator.OEqual, x, y, !payload.unsignedInteger());
     }
     def a := present(f, left);
     def b := present(f, right);
-    def both := m.binary("&", a, b, false);
-    def result := m.select(both, same, m.compare("==", a, b, false));
-    return if (negate) m.unary("~", result) else result;
+    def both := m.binary(Operator.OAmpersand, a, b, false);
+    def result := m.select(both, same, m.compare(Operator.OEqual, a, b, false));
+    return if (negate) m.unary(Operator.OTilde, result) else result;
 }
 
 pub fn<ValueRef> nullableEquality(FunctionLowering f, NodeId id, NodeId a, NodeId b, bool negate) {
@@ -176,18 +177,18 @@ pub fn<ValueRef> nullableEquality(FunctionLowering f, NodeId id, NodeId a, NodeI
         if (!f.active()) return {0, 0};
         return m.integerCast(compareNullable(f, id, range, first, second, negate), byte, false);
     }
-    if (right.name != "null" && f.owner.ownsBuffers(left)) x = snapshot(f, a, left, x);
+    if (right.name != Keyword.KNull && f.owner.ownsBuffers(left)) x = snapshot(f, a, left, x);
     def y := expression(f, b);
     if (!f.active()) return {0, 0};
-    if (left.name == "null" || right.name == "null") {
-        def peer := if (left.name == "null") right else left;
+    if (left.name == Keyword.KNull || right.name == Keyword.KNull) {
+        def peer := if (left.name == Keyword.KNull) right else left;
         if (!peer.nullable()) return m.constant(byte, if (negate) 1 else 0);
-        def tag := m.extract(if (left.name == "null") y else x, 0);
-        def absent := m.compare("==", tag, m.constant(byte, 0), false);
-        return m.integerCast(if (negate) m.unary("~", absent) else absent, byte, false);
+        def tag := m.extract(if (left.name == Keyword.KNull) y else x, 0);
+        def absent := m.compare(Operator.OEqual, tag, m.constant(byte, 0), false);
+        return m.integerCast(if (negate) m.unary(Operator.OTilde, absent) else absent, byte, false);
     }
     def payload := operandType(left.payload(), right.payload(), f.unit.node(a).kind == NodeKind.IntegerLiteral);
-    ResolvedType type := {payload.name + "?", payload.symbol};
+    ResolvedType type := {payload.name + Operator.OQuestion.spelling, payload.symbol};
     if (!f.owner.program.isRange(payload) && f.owner.program.isStruct(payload)) {
         def test := compareNullable(f, id, type, x, y, negate, left.nullable(), right.nullable());
         return m.integerCast(test, byte, false);

@@ -8,6 +8,7 @@ using semantic.state_tables: stateDefinition;
 using semantic.symbol_table: SymbolKind, SymbolTable, callable;
 using semantic.types: ResolvedType, baseName, genericName, numericWidthBound, typeNamed;
 using token.token: TokenSpan;
+using token.type_spellings: EQUALITY_BOUND;
 
 // A public nested declaration is exported only through a public owner.
 // A state method can also supply a contract on its host class.
@@ -72,7 +73,7 @@ fn typeParameter(SymbolTable table, usize id, NodeId parameter) {
     for (def i <- 0..unit.node(parameter).childCount) {
         def part := unit.child(parameter, i);
         def bound := unit.node(part);
-        if (bound.kind == NodeKind.TypeBound && bound.value != "operator ==" && !numericWidthBound(bound.value))
+        if (bound.kind == NodeKind.TypeBound && bound.value != EQUALITY_BOUND && !numericWidthBound(bound.value))
             written(table, id, part);
         else if (bound.kind == NodeKind.ConstructorBound) {
             for (def j <- 0..bound.childCount) parameterType(table, id, unit.child(part, j));

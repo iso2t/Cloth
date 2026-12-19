@@ -2,7 +2,7 @@
 
 // See Documentation/language/types/Arrays.rst
 
-using Frontend: NodeId, NodeKind, ResolvedType;
+using Frontend: Keyword, NodeId, NodeKind, Operator, ResolvedType;
 using lowering.aggregate_storage: readSlot;
 using lowering.array_cells: dropCells, initializeCell, takeCell;
 using lowering.array_place: Destination, afterArguments, destination, payloadAddress, refresh;
@@ -29,7 +29,8 @@ pub fn<Buffer> valueBuffer(FunctionLowering f, NodeId id, ResolvedType source, V
     def m := f.module;
     def type := source.payload();
     ValueRef present = m.constant(m.integer(1), 1);
-    if (source.nullable()) present = m.compare("!=", m.extract(value, 0), m.constant(m.integer(8), 0), false);
+    if (source.nullable())
+        present = m.compare(Operator.ONotEqual, m.extract(value, 0), m.constant(m.integer(8), 0), false);
     if (type.dynamicArray()) {
         def payload := if (source.nullable()) m.extract(value, 1) else value;
         Buffer buffer = elements(f, payload, f.owner.slotType(f.context, id, type.element().openArray()));
@@ -76,7 +77,7 @@ pub fn<Buffer> arrayBuffer(FunctionLowering f, NodeId id, bool capture, bool nee
     } else if (source.nullable()) {
         if (needCells) address = m.field(f.storageType(id), slot, 1);
         def byte := m.integer(8);
-        present = m.compare("!=", m.loadBuffer(byte, slot), m.constant(byte, 0), false);
+        present = m.compare(Operator.ONotEqual, m.loadBuffer(byte, slot), m.constant(byte, 0), false);
     } else address = slot;
     return {address, word(f, type.length() ?: 0), storage, present, {0, 0}};
 }
@@ -93,7 +94,7 @@ pub fn<ValueRef> checkedIndex(FunctionLowering f, NodeId site, ValueRef index, V
     def check := m.integer(if (width > needed) width else needed);
     def value := m.integerCast(index, check, sign);
     def bound := m.integerCast(length, check, false);
-    m.checkArray(m.compare(">=", value, bound, false));
+    m.checkArray(m.compare(Operator.OGreaterEqual, value, bound, false));
     return m.integerCast(value, m.integer(bits), false);
 }
 
@@ -138,7 +139,7 @@ pub fn<ValueRef> readIndex(FunctionLowering f, NodeId id, NodeId? field ?: null)
     NodeId index := f.unit.child(id, 1);
     def type := f.typeOf(base);
     if (!type.array()) {
-        if (type.name == "void" || type.name == "never") return expression(f, base);
+        if (type.name == Keyword.KVoid || type.name == "never") return expression(f, base);
         f.fail(id, "Expected an array");
         return {0, 0};
     }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, ResolvedType;
+using Frontend: Keyword, NodeId, Operator, ResolvedType;
 using function_abi: FunctionRef;
 using lowering.array_cells: assignCells, dropCells;
 using lowering.array_shape: capacityIndex, tracksShape;
@@ -34,9 +34,9 @@ fn visitFixedCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef 
     if (source.handle != 0) from = m.cell(cells, source, index);
     def elementPlace := if (cellPlace != StoragePlace.Value && tracksShape(type.element())) StoragePlace.Embedded else cellPlace;
     visit(f, site, type.element(), m.cell(cells, data, index), from, elementPlace, cleanup);
-    def step := m.binary("+", index, word(f, 1), false);
+    def step := m.binary(Operator.OPlus, index, word(f, 1), false);
     m.incoming(index, step, m.current());
-    m.branch(m.compare("<", step, word(f, count), false), body, done);
+    m.branch(m.compare(Operator.OLess, step, word(f, count), false), body, done);
     m.position(done);
 }
 
@@ -44,7 +44,7 @@ fn visitFixedCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef 
 // helper walks the owned descriptors in declaration order.
 fn visit(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, ValueRef source,
          StoragePlace place, CellCleanup cleanup) {
-    if (type.payload().name == "string") {
+    if (type.payload().name == Keyword.KString) {
         if (cleanup != CellCleanup.Transfer) referenceText(f, dest, source.handle != 0, type.nullable());
         return;
     }

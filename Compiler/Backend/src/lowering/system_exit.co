@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using Diagnostics: DiagnosticCode;
-using Frontend: NodeId;
+using Frontend: NodeId, Operator;
 using lowering.array_storage: word;
 using lowering.function: FunctionLowering;
 using value_types: Scalar, ValueRef;
@@ -31,7 +31,7 @@ pub fn exitIntrinsic(FunctionLowering f, bool message) {
     if (message) {
         def argument := m.parameter(1);
         def payload := m.extract(argument, 1);
-        def present := m.compare("!=", m.extract(argument, 0), m.constant(m.integer(8), 0), false);
+        def present := m.compare(Operator.ONotEqual, m.extract(argument, 0), m.constant(m.integer(8), 0), false);
         def text := m.select(present, payload, m.initial(m.textType()));
         m.runtime("exit_message", m.scalar(Scalar.Void), [status, m.extract(text, 0), m.extract(text, 1)]);
     } else m.runtime("exit", m.scalar(Scalar.Void), [status]);

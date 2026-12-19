@@ -2,7 +2,7 @@
 
 using Diagnostics: DiagnosticCode, report;
 using ast.source_unit: Node, NodeKind, SourceUnit;
-using token.token: Operator, Token, TokenSpan, TokenType;
+using token.token: Keyword, Operator, Token, TokenSpan, TokenType;
 
 pub typedef<struct> Mark { pub usize token, pub usize base; }
 
@@ -28,10 +28,15 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
     pub mt<Token> previous() = if (index == 0) peek() else unit.token(index - 1);
     pub mt<bool> eof() = peek().type == TokenType.EndOfFile;
     pub mt<bool> isToken(TokenType kind, usize offset ?: 0) = peek(offset).type == kind;
-    pub mt<bool> at(string spelling, usize offset ?: 0) {
+    pub mt<bool> at(Operator op, usize offset ?: 0) {
         Token t := peek(offset);
-        return (t.type == TokenType.Operator || t.type == TokenType.Keyword || t.type == TokenType.Identifier)
-            && t.lexeme == spelling;
+        if (op == Operator.OForeach) return t.type == TokenType.Identifier && t.lexeme == op;
+        return t.type == TokenType.Operator && t.op == op;
+    }
+
+    pub mt<bool> at(Keyword word, usize offset ?: 0) {
+        Token t := peek(offset);
+        return t.type == (if (word.reserved) TokenType.Keyword else TokenType.Identifier) && t.lexeme == word;
     }
 
     pub mt<Token> advance() {
@@ -40,21 +45,29 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
         return t;
     }
 
-    pub mt<bool> take(string spelling) {
-        if (!at(spelling)) return false;
+    pub mt<bool> take(Operator op) {
+        if (!at(op)) return false;
+        advance();
+        return true;
+    }
+
+    pub mt<bool> take(Keyword word) {
+        if (!at(word)) return false;
         advance();
         return true;
     }
 
     // Only join closing angles in operator context. Whitespace breaks a shift.
     pub mt<string> peekOperator() {
-        if (at(">") && (at(">", 1) || at(">=", 1)) && peek().touches(peek(1)))
-            return ">" + peek(1).lexeme;
+        if (at(Operator.OGreater) && peek().touches(peek(1))) {
+            if (at(Operator.OGreater, 1)) return Operator.OShiftRight.spelling;
+            if (at(Operator.OGreaterEqual, 1)) return Operator.OShiftRightEqual.spelling;
+        }
         return peek().lexeme;
     }
 
     pub mt consumeOperator(string op) {
-        if (op == ">>" || op == ">>=") advance();
+        if (op == Operator.OShiftRight || op == Operator.OShiftRightEqual) advance();
         advance();
     }
 
@@ -73,8 +86,12 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
         fail(DiagnosticCode.ExpectedToken, #"Expected {description}, found {found(peek())}", peek().span);
     }
 
-    pub mt expect(string spelling) {
-        if (!take(spelling)) expected("'" + spelling + "'");
+    pub mt expect(Operator op) {
+        if (!take(op)) expected("'" + op.spelling + "'");
+    }
+
+    pub mt expect(Keyword word) {
+        if (!take(word)) expected("'" + word.spelling + "'");
     }
 
     pub mt<string> require(TokenType kind, string description) {
@@ -85,7 +102,7 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
     pub mt<string> identifier(string description) = require(TokenType.Identifier, description);
 
     pub mt semicolon(string after, bool allowBody ?: false) {
-        if (take(";")) return;
+        if (take(Operator.OSemicolon)) return;
         TokenSpan where = previous().span;
         where.start = where.end;
         string what := if (allowBody) "'{' or ';'" else "';'";
@@ -118,7 +135,7 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
 
     pub mt finishBody(Mark start, NodeKind kind, string value) {
         if (failed) return;
-        usize past := if (previous().lexeme == ";") index - 1 else index;
+        usize past := if (previous().lexeme == Operator.OSemicolon) index - 1 else index;
         unit.reduce(kind, value, start.token, past, start.base);
     }
 
@@ -129,9 +146,10 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
     }
 
     pub mt interopTag() {
-        expect("interop");
-        expect("<");
-        expect("C");
-        expect(">");
+        expect(Keyword.KInterop);
+        expect(Operator.OLess);
+        if (!isToken(TokenType.Identifier) || peek().lexeme != "C") expected("'C'");
+        else advance();
+        expect(Operator.OGreater);
     }
 }

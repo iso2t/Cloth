@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, ResolvedType;
+using Frontend: Keyword, NodeId, Operator, ResolvedType;
 using lowered_module: BlockRef;
 using class_objects: stateTag, typeTag;
 using lowering.array_storage: word;
@@ -22,7 +22,7 @@ fn<ValueRef> comparison(FunctionLowering f, ResolvedType type, TypeRef storage, 
     m.begin(function);
     def right := m.loadBuffer(storage, m.parameter(1), true);
     def left := m.loadBuffer(storage, m.parameter(0), true);
-    m.ret(m.binary(if (equal) "==" else "<", left, right, !type.unsignedInteger()));
+    m.ret(m.binary(if (equal) Operator.OEqual else Operator.OLess, left, right, !type.unsignedInteger()));
     m.position(saved);
     return m.functionPointer(function);
 }
@@ -51,12 +51,13 @@ fn<ValueRef> box(FunctionLowering f, NodeId site, ValueRef input, ResolvedType s
     def byte := m.integer(8);
     def tag := if (source.nullable()) m.extract(input, 0) else m.constant(byte, 1);
     ValueRef value = if (source.nullable()) m.extract(input, 1) else input;
-    if (type.name == "int") {
+    if (type.name == Keyword.KInteger) {
         // Zero is reserved for absence. All 32-bit int patterns fit in
         // the handle range below the first allocated object generation.
         def handle := m.integer(64);
-        value = m.binary("+", m.integerCast(value, handle, false), m.constant(handle, 1), false);
-        if (source.nullable()) value = m.select(m.compare("!=", tag, m.constant(byte, 0), false), value, m.constant(handle, 0));
+        value = m.binary(Operator.OPlus, m.integerCast(value, handle, false), m.constant(handle, 1), false);
+        if (source.nullable())
+            value = m.select(m.compare(Operator.ONotEqual, tag, m.constant(byte, 0), false), value, m.constant(handle, 0));
     } else {
         usize bits := type.width(f.owner.program.sizeBits);
         usize bytes := (bits + 7) / 8;
@@ -85,7 +86,7 @@ fn<ValueRef> constrainBox(FunctionLowering f, NodeId site, ValueRef value, Resol
     if (!m.constantValueOf(bounds)) {
         merge = m.block("number.boxed");
         def active := m.block("number.constrained");
-        m.branch(m.compare("!=", bounds, m.initial(m.pointer()), false), active, merge);
+        m.branch(m.compare(Operator.ONotEqual, bounds, m.initial(m.pointer()), false), active, merge);
         m.position(active);
     }
     def range := m.loadBuffer(m.range(f.owner.valueType(f.context, site, type)), bounds);
@@ -107,7 +108,7 @@ pub fn<ValueRef> boxNumber(FunctionLowering f, NodeId site, ValueRef input, Reso
 pub fn<ValueRef> numberIs(FunctionLowering f, ValueRef handle, ResolvedType target, bool direct) {
     def m := f.module;
     def byte := m.integer(8);
-    bool acceptsInt := target.name == "int" || f.owner.program.isNumber(target);
+    bool acceptsInt := target.name == Keyword.KInteger || f.owner.program.isNumber(target);
     return m.runtime("number_is", byte, [handle, typeTag(f.owner, target), m.constant(byte, if (acceptsInt) 1 else 0),
                                        m.constant(byte, if (direct) 1 else 0)]);
 }
@@ -120,5 +121,5 @@ pub fn<ValueRef> equalNumbers(FunctionLowering f, ValueRef x, ValueRef y, bool l
     def right := handleOf(f, y, rightNullable);
     def result := m.runtime("number_equal", byte, [left, right, m.constant(byte, if (directLeft) 1 else 0),
                                                  m.constant(byte, if (directRight) 1 else 0)]);
-    return m.compare("!=", result, m.constant(byte, 0), false);
+    return m.compare(Operator.ONotEqual, result, m.constant(byte, 0), false);
 }

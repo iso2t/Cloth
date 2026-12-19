@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: ResolvedType;
+using Frontend: Operator, ResolvedType;
 using lowered_module: LoweredModule;
 using lowering.array_storage: word;
 using lowering.function: FunctionLowering;
@@ -120,7 +120,7 @@ pub fn<ValueRef> growableWitness(FunctionLowering f, ResolvedType type, ValueRef
     for (def i <- 1..extentEnd(array)) shape = m.insert(shape, i, m.extract(payload, i));
     def byte := m.integer(8);
     def known := packNullable(f, m.structure([byte, storage]), shape);
-    def present := m.compare("!=", m.extract(value, 0), m.constant(byte, 0), false);
+    def present := m.compare(Operator.ONotEqual, m.extract(value, 0), m.constant(byte, 0), false);
     return m.select(present, known, previous);
 }
 
@@ -135,8 +135,9 @@ pub fn updateGrowableWitness(FunctionLowering f, ResolvedType type, SlotAddress 
 pub fn storeFixedWitness(FunctionLowering f, ResolvedType type, ValueRef witness, ValueRef value, ValueRef remembered) {
     def m := f.module;
     def byte := m.integer(8);
-    def known := m.binary("|", m.extract(value, 0), remembered, false);
+    def known := m.binary(Operator.OPipe, m.extract(value, 0), remembered, false);
     def storage := m.structure([byte, descriptor(m, type.payload())]);
     def shape := packNullable(f, storage, fixedShape(f, type.payload()));
-    m.store(m.select(m.compare("!=", known, m.constant(byte, 0), false), shape, m.initial(storage)), witness);
+    m.store(m.select(m.compare(Operator.ONotEqual, known, m.constant(byte, 0), false),
+                     shape, m.initial(storage)), witness);
 }

@@ -8,6 +8,7 @@ using semantic.expressions: scalar;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, baseName, genericName, plain, sameType;
 using std::strings;
+using token.token: Keyword, Operator;
 
 interop<C> {
     #include <cloth/format_spec.h>
@@ -65,16 +66,18 @@ pub fn<usize> formatRenderer(CheckedProgram program, usize target) {
     def owner := table.get(symbol.owner);
     if (owner.kind != SymbolKind.Namespace || owner.name != "std" || owner.owner != file.globals) return 0;
     def info := program.signature(target);
-    if (info.generics::size != 1 || info.parameters::size != 2 || info.parameters[0].type.name != "string"
+    if (info.generics::size != 1 || info.parameters::size != 2 || info.parameters[0].type.name != Keyword.KString
         || !info.parameters[1].variadic || info.parameters[1].type.name != info.generics[0]
-        || info.results::size != 1 || info.results[0].name != "string") return 0;
+        || info.results::size != 1 || info.results[0].name != Keyword.KString) return 0;
     for (def id <- table.find(symbol.owner, "formatValue")) {
         def helper := table.get(id);
         if (helper.file != symbol.file || helper.kind != SymbolKind.Function) continue;
         def render := program.signature(id);
-        if (render.generics::size == 1 && render.parameters::size == 3 && render.parameters[0].boundType().name == "string"
-            && render.parameters[1].boundType().name == "usize" && render.parameters[2].boundType().name == render.generics[0]
-            && render.results::size == 1 && render.results[0].name == "string") return id;
+        if (render.generics::size == 1 && render.parameters::size == 3
+            && render.parameters[0].boundType().name == Keyword.KString
+            && render.parameters[1].boundType().name == Keyword.KUsize
+            && render.parameters[2].boundType().name == render.generics[0]
+            && render.results::size == 1 && render.results[0].name == Keyword.KString) return id;
     }
     return 0;
 }
@@ -92,7 +95,7 @@ pub fn<ResolvedType> formatList(Body b, NodeId argument) {
         if (i == 0) element = type;
         else if (!sameType(element, type)) uniform = false;
     }
-    def array := element.withOuterArray("[" + n.childCount::str + "]");
+    def array := element.withOuterArray(n.childCount);
     if (uniform && !b.stopped) {
         NodeId node = argument;
         while (node.index != list.index) {
@@ -108,7 +111,7 @@ fn<bool> fits(Body b, ResolvedType type, string spec) {
     if (genericName(b.table, b.context, baseName(type.name))) return true;
     def conversion := spec.charAt(spec::size - 1);
     if (conversion == 's') return b.program.printable(type);
-    if (conversion == 'c') return type.name == "char";
+    if (conversion == 'c') return type.name == Keyword.KCharacter;
     if (conversion == 'u') return type.integer() && type.unsignedInteger();
     if (conversion == 'i' || conversion == 'd' || conversion == 'o' || conversion == 'x'
         || conversion == 'X' || conversion == 'b') return type.integer();
@@ -141,7 +144,7 @@ pub fn<bool> checkFormat(Body b, NodeId site, usize offset, usize renderer, Reso
         }
         if (i == patternSlot) {
             patternIndex = operands::size;
-            if (b.program.expression(b.body, arg).first().name != "string") return false;
+            if (b.program.expression(b.body, arg).first().name != Keyword.KString) return false;
         } else {
             def list := b.unit.ungroup(arg);
             if (count == 2 && !collectOne && b.node(list).kind == NodeKind.ArrayLiteral) {
@@ -184,7 +187,7 @@ pub fn<bool> checkFormat(Body b, NodeId site, usize offset, usize renderer, Reso
         }
     }
     if (spread || explicit != null || types::size == 0) return false;
-    bool mixed = types[0].name == "null" || b.stopped;
+    bool mixed = types[0].name == Keyword.KNull || b.stopped;
     for (def type <- types) if (!sameType(types[0], type)) mixed = true;
     if (!mixed) return false;
     usize[] instances = [];
@@ -193,7 +196,8 @@ pub fn<bool> checkFormat(Body b, NodeId site, usize offset, usize renderer, Reso
         def info := b.program.expression(b.body, operand);
         if (!info.fallsThrough) break;
         if (i == patternIndex) continue;
-        def type := if (info.first().name == "null") plain("string?") else info.first();
+        def type := if (info.first().name == Keyword.KNull) plain(Keyword.KString.spelling + Operator.OQuestion.spelling)
+                    else info.first();
         instances.append(b.program.specialize(b.body, operand, renderer, plain(""), [type]));
     }
     b.program.formats.append({b.body, site, operands, patternIndex, instances});

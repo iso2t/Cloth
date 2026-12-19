@@ -3,6 +3,7 @@
 using semantic.constant_floats: floatingValue, rounded;
 using semantic.constant_integers: compareIntegers;
 using semantic.types: ResolvedType;
+using token.token: Operator;
 
 // The checked type determines the representation. Strings keep decoded
 // text, integers (including bool, char and enum tags) keep canonical
@@ -24,34 +25,38 @@ pub fn<ConstantValue> booleanValue(bool flag) = textValue(if (flag) "1" else "0"
 pub fn<float<64>> asFloat(ConstantScalar value, usize width) =
     if (value.text == "") rounded(value.real, width) else floatingValue(value.text, width);
 
+pub fn<bool> compare(Operator op, ConstantScalar a, ConstantScalar b, ResolvedType type) =
+    compare(op.spelling, a, b, type);
+
 // Ordered comparisons with NaN are all false, including <= and >=.
 pub fn<bool> compare(string op, ConstantScalar a, ConstantScalar b, ResolvedType type) {
     if (type.floating()) {
         usize width := type.width(0);
         float<64> x := asFloat(a, width);
         float<64> y := asFloat(b, width);
-        if (op == "==") return x == y;
-        if (op == "!=") return x != y;
-        if (op == "<") return x < y;
-        if (op == ">") return x > y;
-        if (op == "<=") return x <= y;
+        if (op == Operator.OEqual) return x == y;
+        if (op == Operator.ONotEqual) return x != y;
+        if (op == Operator.OLess) return x < y;
+        if (op == Operator.OGreater) return x > y;
+        if (op == Operator.OLessEqual) return x <= y;
         return x >= y;
     }
-    if (op == "==") return a.text == b.text;
-    if (op == "!=") return a.text != b.text;
+    if (op == Operator.OEqual) return a.text == b.text;
+    if (op == Operator.ONotEqual) return a.text != b.text;
     int order := compareIntegers(a.text, b.text);
-    if (op == "<") return order < 0;
-    if (op == ">") return order > 0;
-    if (op == "<=") return order <= 0;
+    if (op == Operator.OLess) return order < 0;
+    if (op == Operator.OGreater) return order > 0;
+    if (op == Operator.OLessEqual) return order <= 0;
     return order >= 0;
 }
 
 pub fn<bool> rangeMatch(ConstantValue a, ConstantValue b, ResolvedType left, ResolvedType right) {
     def endpoint := if (left.range()) left.endpoint() else right.endpoint();
     if (left.range() && right.range())
-        return a.inclusive == b.inclusive && compare("==", a.lower, b.lower, endpoint) && compare("==", a.upper, b.upper, endpoint);
+        return a.inclusive == b.inclusive && compare(Operator.OEqual, a.lower, b.lower, endpoint)
+            && compare(Operator.OEqual, a.upper, b.upper, endpoint);
     def bounds := if (left.range()) a else b;
     def member := if (left.range()) b.lower else a.lower;
-    return compare("<=", bounds.lower, member, endpoint)
-        && compare(if (bounds.inclusive) "<=" else "<", member, bounds.upper, endpoint);
+    return compare(Operator.OLessEqual, bounds.lower, member, endpoint)
+        && compare(if (bounds.inclusive) Operator.OLessEqual else Operator.OLess, member, bounds.upper, endpoint);
 }

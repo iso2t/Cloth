@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, SymbolKind;
+using Frontend: NodeId, Operator, SymbolKind;
 using lowering.function: FunctionLowering;
 using lowering.nullable_value: packNullable;
 using lowering.results: packResults;
@@ -57,7 +57,7 @@ pub fn fileIntrinsic(FunctionLowering f, NodeId site, string key) {
         m.ret(error);
         return;
     }
-    def success := m.integerCast(m.compare("==", status, m.constant(word, 0), false), byte, false);
+    def success := m.integerCast(m.compare(Operator.OEqual, status, m.constant(word, 0), false), byte, false);
     def bytes := packNullable(f, m.structure([byte, m.descriptor()]), m.load(data), success);
     m.ret(packResults(f, site, results, [bytes, error]));
 }

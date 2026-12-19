@@ -8,7 +8,8 @@ using semantic.calls: specializeMember;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, sameSignature;
 using semantic.symbol_table: SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, baseName, genericParameter, numericWidthBound, resolveType, sameType, typeNamed;
-using token.token: TokenSpan;
+using token.token: Operator, TokenSpan;
+using token.type_spellings: EQUALITY_BOUND, FLOAT_BOUND, INT_BOUND, UNSIGNED_INT_BOUND;
 
 // Check the complete written type, including arguments of nested types.
 // A default can refer to parameters in an outer scope and earlier peers.
@@ -92,7 +93,7 @@ pub fn<bool> equalityBound(CheckedProgram program, usize scope, ResolvedType typ
         if (known) continue;
         seen.append(leaf);
         usize matches = 0;
-        for (def op <- table.find(leaf.symbol, "==")) {
+        for (def op <- table.find(leaf.symbol, Operator.OEqual.spelling)) {
             if (table.get(op).kind != SymbolKind.Operator) continue;
             def info := program.signature(op);
             if (info.parameters::size != 1 || info.value.name != "") continue;
@@ -119,9 +120,9 @@ pub fn<bool> matchesTypeBound(CheckedProgram program, ResolvedType actual, Resol
     if (required.nullable() != actual.nullable()) return false;
     def type := actual.payload();
     def bound := required.payload();
-    if (bound.name == "float<_>") return type.floating();
-    if (bound.name == "int<_>") return type.integer() && !type.unsignedInteger();
-    if (bound.name == "unsigned int<_>") return type.integer() && type.unsignedInteger();
+    if (bound.name == FLOAT_BOUND) return type.floating();
+    if (bound.name == INT_BOUND) return type.integer() && !type.unsignedInteger();
+    if (bound.name == UNSIGNED_INT_BOUND) return type.integer() && type.unsignedInteger();
     if (bound.array()) {
         if (sameType(type, bound)) return true;
         if (program.table.numberInterface == 0 || bound.symbol != program.table.numberInterface) return false;
@@ -166,7 +167,7 @@ fn checkParameter(CheckedProgram program, usize owner, NodeId parameter, usize p
             continue;
         }
         if (node.kind != NodeKind.TypeBound || numericWidthBound(node.value)) continue;
-        if (node.value == "operator ==") {
+        if (node.value == EQUALITY_BOUND) {
             if (equality != null)
                 table.fail(DiagnosticCode.InvalidGenericBound, "Duplicate equality bound", node.span, "", unit.token(unit.node(equality).pastToken - 1).span);
             equality = part;
@@ -198,7 +199,7 @@ fn checkParameter(CheckedProgram program, usize owner, NodeId parameter, usize p
         def bound := unit.childNode(parameter, i);
         if (bound.kind != NodeKind.TypeBound) continue;
         def name := bound.value;
-        if (name == "operator ==") {
+        if (name == EQUALITY_BOUND) {
             if (equalityBound(program, owner, actual)) continue;
         } else {
             def required := if (numericWidthBound(name)) typeNamed(table, owner, name) else resolveType(table, owner, unit.child(parameter, i));
@@ -207,7 +208,8 @@ fn checkParameter(CheckedProgram program, usize owner, NodeId parameter, usize p
         }
         table.fail(DiagnosticCode.UnsatisfiedGenericBound, #"{actual.name} does not satisfy the bounds of '{item.value}'",
                    unit.node(fallback).span, "type argument here", bound.span,
-                   if (name == "operator ==") "requires built-in equality or an unambiguous public ==" else "unsatisfied bound");
+                   if (name == EQUALITY_BOUND) "requires built-in equality or an unambiguous public =="
+                       else "unsatisfied bound");
     }
 }
 
@@ -244,7 +246,7 @@ fn<DeclarationInfo> appliedSignature(CheckedProgram program, usize scope, Resolv
 
 pub fn checkMemberOverloads(CheckedProgram program, usize scope, ResolvedType type, TokenSpan where) {
     def table := program.table;
-    if (type.symbol == 0 || !type.name.contains("<") || !program.generic(type.symbol)) return;
+    if (type.symbol == 0 || !type.name.contains(Operator.OLess.spelling) || !program.generic(type.symbol)) return;
     usize entry = table.head(type.symbol);
     while (entry != 0 && !table.failed) {
         usize current := table.entry(entry).target;

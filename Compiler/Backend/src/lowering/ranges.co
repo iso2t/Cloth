@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: CallTarget, LocalReference, LoopFlow, NodeId, NodeKind, ResolvedType;
+using Frontend: CallTarget, LocalReference, LoopFlow, NodeId, NodeKind, Operator, ResolvedType, isBitwise, isShift,
+                isStep, updateOperation;
 using lowered_module: BlockRef;
 using lowering.control_flow: loopBody;
 using lowering.expressions: expression;
@@ -19,7 +20,7 @@ typedef<struct> Bounds {
 // width for products so a round trip through the counter detects overflow.
 fn<ValueRef, ValueRef> wideStep(FunctionLowering f, string op, usize width, ValueRef left, ValueRef right, bool sign) {
     def m := f.module;
-    bool product := op == "*";
+    bool product := op == Operator.OMul;
     if (!product) m.guardDivisor(left, right, sign);
     usize words := ((if (product) 2 * width else width) + 31) / 32;
     def buffer := m.wordBuffer(words);
@@ -32,12 +33,12 @@ fn<ValueRef, ValueRef> wideStep(FunctionLowering f, string op, usize width, Valu
         m.runtime("mul_words", m.scalar(Scalar.Void), [result, a, b, count]);
         def exact := m.load(result);
         def next := m.integerCast(exact, counter, sign);
-        return next, m.compare("==", exact, m.integerCast(next, buffer, sign), sign);
+        return next, m.compare(Operator.OEqual, exact, m.integerCast(next, buffer, sign), sign);
     }
     // divmod replaces the dividend with the quotient and writes the remainder separately.
     def signedFlag := m.constant(m.integer(), if (sign) 1 else 0);
     m.runtime("divmod_words", m.scalar(Scalar.Void), [a, b, result, count, signedFlag]);
-    def value := m.load(if (op == "%") result else a);
+    def value := m.load(if (op == Operator.OMod) result else a);
     return m.integerCast(value, counter, sign), m.constant(m.integer(1), 1);
 }
 
@@ -49,7 +50,7 @@ fn advance(FunctionLowering f, NodeId id, ResolvedType type, Bounds bounds, Valu
     def m := f.module;
     def current := m.load(f.address(f.unit.child(id, 0)));
     bool sign := !type.unsignedInteger();
-    string op = "++";
+    string op = Operator.OPlusPlus.spelling;
     ValueRef amount = {0, 0};
     if (bounds.explicitStep) {
         NodeId step := f.unit.child(id, 2);
@@ -57,23 +58,24 @@ fn advance(FunctionLowering f, NodeId id, ResolvedType type, Bounds bounds, Valu
         if (f.unit.node(step).kind == NodeKind.Assignment) {
             NodeId rhs := f.unit.child(step, 1);
             usize mark := f.mark();
+            string update := updateOperation(op);
             CallTarget? custom := f.owner.program.callTarget(f.context, step);
             if (custom != null) {
                 amount = reverseOperator(f, step, custom, type, current);
-                op = "=";
-            } else if (op == "<<=" || op == ">>=" || op == "&=" || op == "|=" || op == "^=") {
-                def right := if (op == "<<=" || op == ">>=") expression(f, rhs) else f.lowerAs(rhs, type);
-                amount = operation(f, step, op.removeSuffix("="), type, current, right, f.typeOf(rhs));
-                op = "=";
+                op = Operator.OAssign.spelling;
+            } else if (isBitwise(update)) {
+                def right := if (isShift(update)) expression(f, rhs) else f.lowerAs(rhs, type);
+                amount = operation(f, step, update, type, current, right, f.typeOf(rhs));
+                op = Operator.OAssign.spelling;
             } else {
                 amount = f.lowerAs(rhs, type);
-                if (op != "=") op = op.removeSuffix("=");
+                if (op != Operator.OAssign) op = update;
             }
             f.cleanup(mark, true);
             if (!f.active()) return;
         }
     }
-    bool unit := op == "++" || op == "--";
+    bool unit := isStep(op);
     if (unit) amount = unitValue(f, id, type);
     if (!f.active()) return;
     ValueRef fits = m.constant(m.integer(1), 1);
@@ -84,31 +86,33 @@ fn advance(FunctionLowering f, NodeId id, ResolvedType type, Bounds bounds, Valu
     ValueRef next = amount;
     usize width := type.width(f.owner.program.sizeBits);
     if (unit) {
-        bool up := op == "++";
-        next = m.binary(if (up) "+" else "-", current, amount, sign);
-        if (type.integer()) fits = m.compare(if (up) ">" else "<", next, current, sign);
-    } else if (type.integer() && width > f.owner.program.sizeBits && (op == "*" || op == "/" || op == "%")) {
+        bool up := op == Operator.OPlusPlus;
+        next = m.binary(if (up) Operator.OPlus else Operator.OMinus, current, amount, sign);
+        if (type.integer()) fits = m.compare(if (up) Operator.OGreater else Operator.OLess, next, current, sign);
+    } else if (type.integer() && width > f.owner.program.sizeBits
+        && (op == Operator.OMul || op == Operator.ODiv || op == Operator.OMod)) {
         next, fits = wideStep(f, op, width, current, amount, sign);
-    } else if (type.integer() && (op == "+" || op == "-" || op == "*")) {
+    } else if (type.integer() && (op == Operator.OPlus || op == Operator.OMinus || op == Operator.OMul)) {
         next, fits = m.checkedStep(op, current, amount, sign);
-    } else if (op != "=") next = operation(f, id, op, type, current, amount, type);
+    } else if (op != Operator.OAssign) next = operation(f, id, op, type, current, amount, type);
     if (!f.active()) return;
-    def above := m.compare("<=", bounds.lower, next, sign);
-    def below := if (bounds.explicitStep) m.compare("<=", next, bounds.upper, sign)
+    def above := m.compare(Operator.OLessEqual, bounds.lower, next, sign);
+    def below := if (bounds.explicitStep) m.compare(Operator.OLessEqual, next, bounds.upper, sign)
                  else withinEnd(f, next, bounds.upper, bounds.inclusive, sign);
-    ValueRef inside = m.binary("&", above, below, false);
+    ValueRef inside = m.binary(Operator.OAmpersand, above, below, false);
     if (bounds.explicitStep) {
-        def notEnd := m.compare("!=", next, bounds.finish, sign);
-        inside = m.binary("&", inside, m.binary("|", bounds.inclusive, notEnd, false), false);
+        def notEnd := m.compare(Operator.ONotEqual, next, bounds.finish, sign);
+        inside = m.binary(Operator.OAmpersand, inside,
+                          m.binary(Operator.OPipe, bounds.inclusive, notEnd, false), false);
     }
-    def repeat := m.binary("&", fits, inside, false);
+    def repeat := m.binary(Operator.OAmpersand, fits, inside, false);
     if (!unit || type.floating()) {
         ValueRef unchanged = {0, 0};
-        if (type.integer() && (op == "+" || op == "-")) {
+        if (type.integer() && (op == Operator.OPlus || op == Operator.OMinus)) {
             def storage := f.owner.valueType(f.context, id, type);
-            unchanged = m.compare("==", amount, m.constant(storage, 0), sign);
-        } else unchanged = m.compare("==", current, next, sign);
-        if (!m.isZero(unchanged)) m.guard(m.binary("&", unchanged, repeat, false), true);
+            unchanged = m.compare(Operator.OEqual, amount, m.constant(storage, 0), sign);
+        } else unchanged = m.compare(Operator.OEqual, current, next, sign);
+        if (!m.isZero(unchanged)) m.guard(m.binary(Operator.OAmpersand, unchanged, repeat, false), true);
     }
     m.incoming(counter, next, m.current());
     m.branch(repeat, body, exit);
@@ -143,7 +147,7 @@ pub fn rangeLoop(FunctionLowering f, NodeId id) {
     Bounds bounds = {start, finish, finish, range.inclusive, explicitStep};
     if (explicitStep) {
         // Either direction is allowed. Only the written endpoint is excluded.
-        def ascending := m.compare("<=", start, finish, sign);
+        def ascending := m.compare(Operator.OLessEqual, start, finish, sign);
         bounds.lower = m.select(ascending, start, finish);
         bounds.upper = m.select(ascending, finish, start);
     }

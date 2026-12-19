@@ -2,6 +2,7 @@
 
 using std::strings;
 using token.numeric_literals: decimalDigits;
+using token.token: Operator;
 
 interop<C> {
     #include <math.h>
@@ -61,17 +62,18 @@ pub fn<bool> finite(float<64> x) = interop<C> { return isfinite(x); };
 
 pub fn<float<64>> floatOperation(string op, float<64> x, float<64> y, usize width) {
     if (width == 64) {
-        if (op == "+") return x + y;
-        if (op == "-") return x - y;
-        if (op == "*") return x * y;
-        if (op == "/") return x / y;
-        if (op == "**") return x ** y;
+        if (op == Operator.OPlus) return x + y;
+        if (op == Operator.OMinus) return x - y;
+        if (op == Operator.OMul) return x * y;
+        if (op == Operator.ODiv) return x / y;
+        if (op == Operator.OMulMul) return x ** y;
         return x % y;
     }
     float a := x -> float;
     float b := y -> float;
-    float result := if (op == "+") a + b else if (op == "-") a - b else if (op == "*") a * b
-                    else if (op == "/") a / b else if (op == "**") a ** b else a % b;
+    float result := if (op == Operator.OPlus) a + b else if (op == Operator.OMinus) a - b
+        else if (op == Operator.OMul) a * b
+                    else if (op == Operator.ODiv) a / b else if (op == Operator.OMulMul) a ** b else a % b;
     return rounded(result -> float<64>, width);
 }
 

@@ -9,6 +9,7 @@ using semantic.constant_integers: limit;
 using semantic.constant_values: ConstantValue, booleanValue, realValue, textValue;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType;
+using token.token: Keyword;
 
 pub fn<usize> enumCase(CheckedProgram program, usize owner, string ordinal) {
     def table := program.table;
@@ -81,7 +82,8 @@ fn<ConstantValue?> metadata(CheckedProgram program, usize body, NodeId id, bool 
 // a presence byte padded to the alignment of the payload.
 fn<usize> scalarSize(ResolvedType type, usize bits) {
     def payload := type.payload();
-    usize width := if (payload.name == "bool") 8 else if (payload.name == "char") 32 else payload.width(bits);
+    usize width := if (payload.name == Keyword.KBoolean) 8
+        else if (payload.name == Keyword.KCharacter) 32 else payload.width(bits);
     usize align := if (width <= 8) 1 else if (width <= 16) 2 else if (width <= 32) 4
                    else if (width <= 64) bits / 8 else 16;
     usize bytes := (width + 7) / 8;
@@ -94,17 +96,18 @@ pub fn<ConstantValue?> providerValue(CheckedProgram program, usize body, NodeId 
     def base := unit.child(id, 0);
     def info := program.expression(body, base);
     def type := info.first();
-    if (type.name == "typeinfo") return metadata(program, body, id, required);
+    if (type.name == Keyword.KTypeinfo) return metadata(program, body, id, required);
     // A fixed extent or scalar layout is known even if reading the
     // receiver has effects. Required initializers still check that read.
     if (name == "size" && type.array() && !type.growable() && (testing || info.receiver ||
         (unit.node(base).kind == NodeKind.ProviderExpression && unit.node(base).value == "values"
          && program.callTarget(body, base) == null))) return textValue(type.extent());
-    bool scalar := type.payload().numeric() || type.payload().name == "bool" || type.payload().name == "char";
+    bool scalar := type.payload().numeric() || type.payload().name == Keyword.KBoolean
+        || type.payload().name == Keyword.KCharacter;
     if (!info.receiver && !(testing && scalar)) {
         ConstantValue? operand := evaluateConstant(program, body, base, required);
         if (operand == null) return null;
-        if (name == "size" && type.name == "string") return textValue(operand.lower.text::size::str);
+        if (name == "size" && type.name == Keyword.KString) return textValue(operand.lower.text::size::str);
         if (type.symbol != 0 && program.table.syntax(type.symbol).kind == NodeKind.EnumDeclaration) {
             if (name == "ordinal") return operand;
             if (name == "name") {

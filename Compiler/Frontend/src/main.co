@@ -11,7 +11,7 @@ using semantic.checked_program: CheckedProgram;
 using semantic.imports: SourceModule, defaultLibrary, directory, directoryOf;
 using semantic.symbol_table: SymbolTable;
 using std::console;
-using token.token: Keyword;
+using token.token: Keyword, Operator;
 using util.unicode_identifier: canonicalName, identifierStart, identifierContinue;
 using util.symbol_printer: printSymbols;
 using util.ast_printer: printAst;
@@ -27,9 +27,9 @@ typedef<enum> Mode(pub isize status) {
 }
 
 fn<bool> validModule(string name) {
-    if (name == "" || name == "_" || !identifierStart(name.charAt(0))) return false;
+    if (name == "" || name == Operator.OUnderscore || !identifierStart(name.charAt(0))) return false;
     for (def i <- 1..name::size) if (!identifierContinue(name.charAt(i))) return false;
-    for (def keyword <- Keyword::values) if (keyword.reserved && name == keyword.spelling) return false;
+    for (def keyword <- Keyword::values) if (keyword.reserved && name == keyword) return false;
     return true;
 }
 

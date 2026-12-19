@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: NodeId, NodeKind;
+using Frontend: Keyword, NodeId, NodeKind;
 using lowered_module: BlockRef;
 using lowering.aggregate_storage: allocateLocal, fieldData, readSlot;
 using lowering.array_access: mutate;
@@ -130,12 +130,12 @@ pub fn<ValueRef> guardedAccess(FunctionLowering f, NodeId id) {
     def result := f.typeOf(id);
     ValueRef value = expression(f, rest);
     f.guards.removeAt(f.guards::size - 1);
-    if (result.name != "void" && f.active()) value = f.convert(rest, value, result);
+    if (result.name != Keyword.KVoid && f.active()) value = f.convert(rest, value, result);
     if (!f.valid() || end.handle == 0) return value;
     def exit := m.current();
     if (f.active()) m.jump(end);
     m.position(end);
-    if (result.name == "void") return {0, 0};
+    if (result.name == Keyword.KVoid) return {0, 0};
     def absent := m.initial(f.llvmType(id));
     if (exit.handle == 0) return absent;
     return m.phi(absent, entry, value, exit);
