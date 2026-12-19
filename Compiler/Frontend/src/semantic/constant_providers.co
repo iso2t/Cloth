@@ -34,7 +34,7 @@ pub fn<ResolvedType?> representedType(CheckedProgram program, usize body, NodeId
         if (required) evaluateConstant(program, body, id, true);
         return null;
     }
-    if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.CastExpression)
+    if (n.kind == |(.GroupExpression, .CastExpression))
         return representedType(program, body, unit.child(id, 0), required);
     if (n.kind != NodeKind.ProviderExpression) return null;
     def base := unit.child(id, 0);
@@ -71,7 +71,7 @@ fn<ConstantValue?> metadata(CheckedProgram program, usize body, NodeId id, bool 
     }
     if (name == "width" && type.numeric()) return textValue(type.width(program.sizeBits)::str);
     if (name == "extent" && type.array() && !type.growable()) return textValue(type.extent());
-    if (required && (name == "extent" || name == "width")) {
+    if (required && name == |("extent", "width")) {
         string need := if (name == "width") "an integer or floating-point type" else "an array type with a statically known outer extent";
         program.table.fail(DiagnosticCode.InvalidMetadataAccess,
                            #"Type metadata ::{name} requires {need}, got '{type.name}'", unit.nameSpan(id));
@@ -103,8 +103,7 @@ pub fn<ConstantValue?> providerValue(CheckedProgram program, usize body, NodeId 
     if (name == "size" && type.array() && !type.growable() && (testing || info.receiver ||
         (unit.node(base).kind == NodeKind.ProviderExpression && unit.node(base).value == "values"
          && program.callTarget(body, base) == null))) return textValue(type.extent());
-    bool scalar := type.payload().numeric() || type.payload().name == Keyword.KBoolean
-        || type.payload().name == Keyword.KCharacter;
+    bool scalar := type.payload().numeric() || type.payload().name == |(Keyword.KBoolean, Keyword.KCharacter);
     if (!info.receiver && !(testing && scalar)) {
         ConstantValue? operand := evaluateConstant(program, body, base, required);
         if (operand == null) return null;
@@ -118,7 +117,7 @@ pub fn<ConstantValue?> providerValue(CheckedProgram program, usize body, NodeId 
         }
     }
     if (name == "size" && scalar) return textValue(scalarSize(type, program.sizeBits)::str);
-    if ((name == "min" || name == "max") && type.numeric()) {
+    if (name == |("min", "max") && type.numeric()) {
         usize width := type.width(program.sizeBits);
         if (width == 0) return null;
         if (type.integer()) return textValue(limit(width, !type.unsignedInteger(), name == "max"));

@@ -47,7 +47,7 @@ fn printScope(SymbolTable table, usize scope, string indent) {
                 first = false;
             }
             if (s.primary) suffix += " (primary)";
-        } else if (s.kind == SymbolKind.Field || s.kind == SymbolKind.Constant) {
+        } else if (s.kind == |(.Field, .Constant)) {
             NodeId? type := u.first(s.declaration, NodeKind.TypeReference);
             if (type != null) suffix = ": " + u.node(type).value;
             if (s.kind == SymbolKind.Field && table.syntax(scope).kind == NodeKind.ClassDeclaration)

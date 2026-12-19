@@ -115,7 +115,7 @@ pub fn<usize[]> collectContracts(CheckedProgram program, usize owner) {
         usize target := table.entry(index).target;
         index = table.entry(index).next;
         def member := table.get(target);
-        if (member.kind != SymbolKind.State && member.kind != SymbolKind.StateAttachment) continue;
+        if (member.kind != &(.State, .StateAttachment)) continue;
         usize definition := stateDefinition(table, target);
         if (definition == 0) {
             table.fail(DiagnosticCode.InvalidStateAttachment, #"Unknown attached state '{member.name}'", member.span);
@@ -172,7 +172,7 @@ pub fn<StateSelection[]> classStates(CheckedProgram program, ResolvedType type) 
             def entry := table.entry(index);
             index = entry.next;
             def member := table.get(entry.target);
-            if (member.kind != SymbolKind.State && member.kind != SymbolKind.StateAttachment) continue;
+            if (member.kind != &(.State, .StateAttachment)) continue;
             usize definition := stateDefinition(table, entry.target);
             if (definition == 0) continue;
             bool initial := !selected && table.unit(entry.target).modifier(member.declaration, Keyword.KDefault);

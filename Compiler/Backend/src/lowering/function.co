@@ -113,8 +113,8 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def stored := declaredType(id);
         if (!stored.nullable()) return operand;
         if (address) {
-            bool embedded := tracksShape(stored) && (unit.node(id).kind == NodeKind.MemberExpression
-                                                      || unit.node(id).kind == NodeKind.IndexExpression || receiverRoot(id));
+            bool embedded := tracksShape(stored)
+                && (unit.node(id).kind == |(.MemberExpression, .IndexExpression) || receiverRoot(id));
             def data := module.field(owner.slotType(context, id, stored, embedded), operand, 1);
             return if (embedded) fieldData(self, stored.payload(), data) else data;
         }
@@ -195,7 +195,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
 
     pub mt<bool> returnsReference(NodeId id) {
         def kind := unit.node(id).kind;
-        if (kind != NodeKind.CallExpression && kind != NodeKind.ScopedCallExpression && kind != NodeKind.MemberCallExpression) return false;
+        if (kind != &(.CallExpression, .ScopedCallExpression, .MemberCallExpression)) return false;
         usize target := owner.program.expression(context, id).target;
         if (target == 0) return false;
         def results := owner.program.signature(target).results;
@@ -780,7 +780,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         if (exit == null && !inDefault && owner.program.heap.returnsCell(context)) {
             id = unit.ungroup(id);
             def kind := unit.node(id).kind;
-            if (kind == NodeKind.IfExpression || kind == NodeKind.IfStatement) {
+            if (kind == |(.IfExpression, .IfStatement)) {
                 conditional(self, id, false, null, true);
                 return;
             }
@@ -829,10 +829,11 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         NodeId? intrinsic := unit.first(declaration, NodeKind.IntrinsicBody);
         if (fallback == null && intrinsic != null && owner.program.table.file(symbol.file).standard) {
             def key := unit.node(intrinsic).value;
-            if (key == "\"system.exit\"" || key == "\"system.exit_message\"") exitIntrinsic(self, key == "\"system.exit_message\"");
+            if (key == |("\"system.exit\"", "\"system.exit_message\""))
+                exitIntrinsic(self, key == "\"system.exit_message\"");
             else if (key.startsWith("\"io.file.")) fileIntrinsic(self, intrinsic, key);
             else if (key.startsWith("\"collections.ownership.")) ownershipIntrinsic(self, intrinsic, key);
-            else if (key == "\"float.abs\"" || key == "\"integer.leading_zeros\"" || key == "\"integer.trailing_zeros\""
+            else if (key == |("\"float.abs\"", "\"integer.leading_zeros\"", "\"integer.trailing_zeros\"")
                 || key.startsWith("\"numeric.") || key.startsWith("\"math.")) numericIntrinsic(self, intrinsic, key);
             else textIntrinsic(self, intrinsic, key);
             return;
@@ -874,7 +875,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             else finish(unit.child(value, 0), parameter.boundType());
             return;
         }
-        if (symbol.kind == SymbolKind.State || symbol.kind == SymbolKind.StateAttachment) {
+        if (symbol.kind == |(.State, .StateAttachment)) {
             statePrologue(self, declaration, owner.program.symbolFor(context), true);
             return;
         }

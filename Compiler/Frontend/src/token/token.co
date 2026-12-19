@@ -159,22 +159,22 @@ pub typedef<enum> Operator(pub string spelling, pub string label, pub bool token
 }
 
 // The AST and symbol table keep the spelling of an operation.
-pub fn<bool> isEquality(string op) = op == Operator.OEqual || op == Operator.ONotEqual;
+pub fn<bool> isEquality(string op) = op == |(Operator.OEqual, Operator.ONotEqual);
 pub fn<bool> isOrdering(string op) =
-    op == Operator.OLess || op == Operator.OGreater || op == Operator.OLessEqual || op == Operator.OGreaterEqual;
+    op == |(Operator.OLess, Operator.OGreater, Operator.OLessEqual, Operator.OGreaterEqual);
 pub fn<bool> isComparison(string op) = isEquality(op) || op == Operator.OIdentity || isOrdering(op);
-pub fn<bool> isShift(string op) = op == Operator.OShiftLeft || op == Operator.OShiftRight;
+pub fn<bool> isShift(string op) = op == |(Operator.OShiftLeft, Operator.OShiftRight);
 pub fn<bool> isBitwise(string op) =
-    isShift(op) || op == Operator.OAmpersand || op == Operator.OPipe || op == Operator.OCaret;
-pub fn<bool> isLogical(string op) = op == Operator.OAnd || op == Operator.OOr;
-pub fn<bool> isRangeOperator(string op) = op == Operator.ORange || op == Operator.ORangeInclusive;
-pub fn<bool> isStep(string op) = op == Operator.OPlusPlus || op == Operator.OMinusMinus;
+    isShift(op) || op == |(Operator.OAmpersand, Operator.OPipe, Operator.OCaret);
+pub fn<bool> isLogical(string op) = op == |(Operator.OAnd, Operator.OOr);
+pub fn<bool> isRangeOperator(string op) = op == |(Operator.ORange, Operator.ORangeInclusive);
+pub fn<bool> isStep(string op) = op == |(Operator.OPlusPlus, Operator.OMinusMinus);
 
 // An update can have its own overload. Its fallback operation does not
 // depend on the length of the update or on a shared assignment suffix.
 pub fn<string> updateOperation(string op) {
-    if (op == Operator.OPlusEqual || op == Operator.OPlusPlus) return Operator.OPlus.spelling;
-    if (op == Operator.OMinusEqual || op == Operator.OMinusMinus) return Operator.OMinus.spelling;
+    if (op == |(Operator.OPlusEqual, Operator.OPlusPlus)) return Operator.OPlus.spelling;
+    if (op == |(Operator.OMinusEqual, Operator.OMinusMinus)) return Operator.OMinus.spelling;
     if (op == Operator.OMulEqual) return Operator.OMul.spelling;
     if (op == Operator.ODivEqual) return Operator.ODiv.spelling;
     if (op == Operator.OModEqual) return Operator.OMod.spelling;

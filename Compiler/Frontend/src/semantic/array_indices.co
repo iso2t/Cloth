@@ -90,7 +90,7 @@ fn<usize> extentSymbol(CheckedProgram program, usize context, string name, NodeI
     def symbol := table.get(id);
     if (!symbol.visible && table.get(symbol.owner).kind == SymbolKind.Type) {
         usize scope = context;
-        while (scope != 0 && scope != symbol.owner) scope = table.get(scope).owner;
+        while (scope != &(0, symbol.owner)) scope = table.get(scope).owner;
         if (scope == 0) {
             table.fail(DiagnosticCode.PrivateClassMember, #"'{symbol.name}' is private",
                        extentSpan(table.unit(context), site, name, true), "", symbol.span);

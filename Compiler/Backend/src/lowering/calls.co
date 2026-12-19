@@ -102,7 +102,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     bool object := f.owner.objectMethod(target.target);
     bool scoped := f.owner.program.stateMethod(target.target);
     bool numberState := scoped && f.owner.program.isNumber(f.owner.program.receiver(target.body));
-    bool primitive := !method && !object && (kind == SymbolKind.Method || kind == SymbolKind.Operator);
+    bool primitive := !method && !object && kind == |(.Method, .Operator);
     ValueRef callback = {0, 0};
     if (!method && !primitive && !object && !construct) {
         // Capture the current function pointer before evaluating arguments.

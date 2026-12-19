@@ -252,7 +252,7 @@ pub fn checkMemberOverloads(CheckedProgram program, usize scope, ResolvedType ty
         usize current := table.entry(entry).target;
         entry = table.entry(entry).next;
         def symbol := table.get(current);
-        if (symbol.kind != SymbolKind.Method && symbol.kind != SymbolKind.Constructor) continue;
+        if (symbol.kind != &(.Method, .Constructor)) continue;
         for (def prior <- table.find(type.symbol, symbol.name)) {
             if (prior == current) break;
             if (table.get(prior).kind != symbol.kind) continue;

@@ -101,9 +101,9 @@ fn checkDeclaration(CheckedProgram program, usize id, usize host ?: 0) {
     for (def i <- 0..syntax.childCount) {
         def child := unit.child(s.declaration, i);
         def kind := unit.node(child).kind;
-        if (kind == NodeKind.ReturnType || kind == NodeKind.StateOwner) written(table, id, child);
-        else if (kind == NodeKind.TypeReference && (s.kind == SymbolKind.Field || s.kind == SymbolKind.State
-                 || s.kind == SymbolKind.StateMethodContract || s.kind == SymbolKind.Operator)) written(table, id, child);
+        if (kind == |(.ReturnType, .StateOwner)) written(table, id, child);
+        else if (kind == NodeKind.TypeReference && s.kind == |(.Field, .State, .StateMethodContract, .Operator))
+            written(table, id, child);
         else if (kind == NodeKind.ParentType) {
             NodeId? reference := unit.first(child, NodeKind.TypeReference);
             if (reference != null) written(table, id, reference);

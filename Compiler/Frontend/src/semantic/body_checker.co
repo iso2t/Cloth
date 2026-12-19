@@ -147,9 +147,8 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub mt<NodeId> storageRoot(NodeId id) {
         NodeId root = id;
         if (node(root).kind == NodeKind.ComparisonSubject) root = comparisonSubject;
-        while (node(root).kind == NodeKind.GroupExpression || node(root).kind == NodeKind.IndexExpression
-               || node(root).kind == NodeKind.MemberExpression || node(root).kind == NodeKind.SafeMemberExpression
-               || node(root).kind == NodeKind.CastExpression) root = child(root, 0);
+        while (node(root).kind == |(.GroupExpression, .IndexExpression, .MemberExpression,
+                                    .SafeMemberExpression, .CastExpression)) root = child(root, 0);
         return root;
     }
 
@@ -234,7 +233,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     // Only a direct slot survives reevaluation of its address. A field,
     // subscript or unresolved dereference keeps its own access path.
     mt<bool> directSlot(string key) =
-        key != "" && key != Keyword.KSelf && !key.contains(".") && !key.contains("[");
+        key != &("", Keyword.KSelf) && !key.contains(".") && !key.contains("[");
 
     pub mt<string> pointerTarget(string key) {
         if (key != "") for (def fact <- narrowed)
@@ -289,7 +288,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
                 return path(child(arg, 0), captured);
             return "";
         }
-        if (n.kind == NodeKind.NameExpression || n.kind == NodeKind.BindingTarget) {
+        if (n.kind == |(.NameExpression, .BindingTarget)) {
             usize slot := local(n.value);
             if (slot != 0) {
                 def binding := locals[slot - 1];
@@ -299,7 +298,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             }
             return if (n.value == Keyword.KSelf) Keyword.KSelf.spelling else "self." + n.value;
         }
-        if (n.kind != NodeKind.MemberExpression && n.kind != NodeKind.SafeMemberExpression && n.kind != NodeKind.IndexExpression) return "";
+        if (n.kind != &(.MemberExpression, .SafeMemberExpression, .IndexExpression)) return "";
         // A user-defined index getter computes a new value on every call.
         if (n.kind == NodeKind.IndexExpression && program.indexed(body, id) != null) return "";
         // A case literal is a value, not a binding with stable field storage.
@@ -309,7 +308,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         }
         string root := path(child(id, 0), captured);
         if (root == "") return "";
-        if (n.kind == NodeKind.MemberExpression || n.kind == NodeKind.SafeMemberExpression) return root + "." + n.value;
+        if (n.kind == |(.MemberExpression, .SafeMemberExpression)) return root + "." + n.value;
         int<64>? position := constantIndex(program, body, child(id, 1));
         if (position != null) return root + "[" + position::str + "]";
         // A guard captures a computed coordinate once. This proof protects
@@ -330,7 +329,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         NodeId? destination := writeDestination;
         if (destination == null) return false;
         NodeId part = unit.ungroup(destination);
-        while (node(part).kind == NodeKind.IndexExpression || node(part).kind == NodeKind.MemberExpression) {
+        while (node(part).kind == |(.IndexExpression, .MemberExpression)) {
             if (part.index == id.index) return true;
             part = unit.ungroup(child(part, 0));
         }
@@ -349,7 +348,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             if (forWrite && program.isObject(program.expression(body, receiver).first())) break;
             if (present(receiver, true)) proofs.append(receiver);
             def kind := node(receiver).kind;
-            if (kind != NodeKind.MemberExpression && kind != NodeKind.SafeMemberExpression && kind != NodeKind.IndexExpression) break;
+            if (kind != &(.MemberExpression, .SafeMemberExpression, .IndexExpression)) break;
             receiver = unit.ungroup(child(receiver, 0));
             if (kind == NodeKind.SafeMemberExpression && !present(receiver, true)) {
                 string guard := path(receiver, true);
@@ -464,8 +463,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     mt<bool> sharedAddress(NodeId id, bool includeField ?: false) {
         if (node(id).kind == NodeKind.UnaryExpression && node(id).value == Operator.OMul) return !includeField;
         NodeId root = if (!includeField && node(id).kind == NodeKind.MemberExpression) child(id, 0) else id;
-        while (node(root).kind == NodeKind.MemberExpression || node(root).kind == NodeKind.IndexExpression
-               || node(root).kind == NodeKind.GroupExpression) {
+        while (node(root).kind == |(.MemberExpression, .IndexExpression, .GroupExpression)) {
             NodeId receiver := child(root, 0);
             if (node(root).kind == NodeKind.MemberExpression && program.isObject(program.expression(body, receiver).first().payload()))
                 return true;
@@ -650,7 +648,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             usize target := program.expression(body, id).target;
             if (target != 0) {
                 def kind := table.get(target).kind;
-                if (slot != 0 && target != program.numberState && (kind == SymbolKind.State || kind == SymbolKind.StateAttachment))
+                if (slot != 0 && target != program.numberState && kind == |(.State, .StateAttachment))
                     changeState(self, slot, target, truth);
                 return;
             }
@@ -720,7 +718,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             && genericBound(table, context, expected.name).endsWith(Operator.OQuestion.spelling)) return true;
         if (expected.name == "function" && actual.name == "function")
             return program.sameFunctionType(expected.symbol, actual.symbol);
-        if (actual.symbol == 0 && (expected.name == "Number" || expected.name == "Object" || expected.symbol != 0)) {
+        if (actual.symbol == 0 && (expected.name == |("Number", "Object") || expected.symbol != 0)) {
             string bound := genericBound(table, context, actual.name);
             if (bound != "" && (bound == expected.name || (program.isNumber(expected) && numericWidthBound(bound)))) return true;
         }
@@ -763,7 +761,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     // fact is for checking providers and never replaces evaluation.
     pub mt<ResolvedType?> representedType(NodeId id) {
         def n := node(id);
-        if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.ExpressionStatement || n.kind == NodeKind.CastExpression)
+        if (n.kind == |(.GroupExpression, .ExpressionStatement, .CastExpression))
             return representedType(child(id, 0));
         if (n.kind == NodeKind.Block && n.childCount > 0) return representedType(child(id, n.childCount - 1));
         if (n.kind == NodeKind.NameExpression) {
@@ -779,7 +777,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         }
         if (n.kind == NodeKind.ElvisExpression && node(unit.ungroup(child(id, 0))).kind == NodeKind.NullLiteral)
             return representedType(child(id, 1));
-        if (n.kind == NodeKind.IfExpression || n.kind == NodeKind.IfStatement) {
+        if (n.kind == |(.IfExpression, .IfStatement)) {
             for (def item <- metadata) if (item.site.index == id.index) return item.subject;
         }
         return null;
@@ -891,7 +889,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         if (receiver != null) {
             NodeId root = receiver;
             if (write) {
-                while (node(root).kind == NodeKind.MemberExpression || node(root).kind == NodeKind.IndexExpression) {
+                while (node(root).kind == |(.MemberExpression, .IndexExpression)) {
                     root = child(root, 0);
                     if (program.isObject(program.expression(body, root).first()) && node(root).value != Keyword.KSelf)
                         return;
@@ -913,11 +911,11 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub mt<bool> access(usize id, NodeId use, usize field ?: 0) {
         if (accessible(id)) return true;
         Symbol s := table.get(id);
-        if (table.get(s.owner).kind == SymbolKind.File || table.get(s.owner).kind == SymbolKind.Namespace) {
+        if (table.get(s.owner).kind == |(.File, .Namespace)) {
             table.fail(DiagnosticCode.ImportPrivateName, #"'{s.name}' is private", unit.nameSpan(use), "", s.span);
         } else {
             def site := node(use);
-            bool call := site.kind == NodeKind.MemberCallExpression || site.kind == NodeKind.SafeMemberCallExpression;
+            bool call := site.kind == |(.MemberCallExpression, .SafeMemberCallExpression);
             TokenSpan where := if (field != 0) table.get(field).span else if (call) site.span else unit.nameSpan(use);
             table.fail(DiagnosticCode.PrivateClassMember, #"'{s.name}' is private", where, "", s.span);
         }

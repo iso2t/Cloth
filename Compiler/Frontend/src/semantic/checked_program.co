@@ -447,8 +447,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         bool numeric := member && owner.numeric() && table.syntax(parent).kind == NodeKind.IntrinsicDeclaration;
         // A captured width is an implicit type argument even for an enum.
         bool capture := types::size == 1 && table.get(target).kind == SymbolKind.Operator;
-        if (member && !numeric && !capture && table.syntax(parent).kind != NodeKind.StructDeclaration
-            && table.syntax(parent).kind != NodeKind.ClassDeclaration && table.syntax(parent).kind != NodeKind.InterfaceDeclaration)
+        if (member && !numeric && !capture
+            && table.syntax(parent).kind != &(.StructDeclaration, .ClassDeclaration, .InterfaceDeclaration))
             return target;
         bool genericOwner := member && (attached || generic(parent));
         if (!numeric && !genericOwner && types::size == 0) return target;
@@ -562,7 +562,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         def unit := table.unit(symbolFor(context));
         def n := unit.node(id);
         if (n.kind == NodeKind.StringLiteral) return n.value;
-        if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.ExpressionStatement
+        if (n.kind == |(.GroupExpression, .ExpressionStatement)
             || (n.kind == NodeKind.CastExpression && callTarget(context, id) == null))
             return constantText(context, unit.child(id, 0));
         if (n.kind == NodeKind.Block && n.childCount != 0) return constantText(context, unit.child(id, n.childCount - 1));
@@ -588,7 +588,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             }
             if (i < n.childCount) return constantText(context, unit.child(id, i));
         }
-        if (n.kind != NodeKind.NameExpression && n.kind != NodeKind.ProviderExpression && n.kind != NodeKind.MemberExpression) return null;
+        if (n.kind != &(.NameExpression, .ProviderExpression, .MemberExpression)) return null;
         usize target := expression(context, id).target;
         if (target != 0 && table.get(target).kind == SymbolKind.Constant) {
             ConstantValue? result := constant(target);
@@ -634,7 +634,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         if (type.name == "Object") return true;
         if (type.symbol == 0 || type.array() || type.nullable() || type.pointer() || type.reference()) return false;
         def kind := table.syntax(type.symbol).kind;
-        return kind == NodeKind.ClassDeclaration || kind == NodeKind.InterfaceDeclaration;
+        return kind == |(.ClassDeclaration, .InterfaceDeclaration);
     }
 
     // The bound determines the overload and its defaults. A concrete
@@ -734,7 +734,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         usize requirement := symbolFor(contract);
         if (!inherits(type.symbol, table.get(requirement).owner)) return 0;
         usize target := dispatchImplementation(self, type, requirement);
-        if (target == 0 || target == requirement) return if (target == 0) 0 else contract;
+        if (target == |(0, requirement)) return if (target == 0) 0 else contract;
         usize parent := table.get(target).owner;
         ResolvedType owner = plain("");
         if (generic(parent)) {

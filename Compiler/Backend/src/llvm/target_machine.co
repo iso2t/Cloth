@@ -33,8 +33,8 @@ fn<usize> defaultTriple() = interop<C> {
 pub fn<string> nativeTriple(usize bits) {
     string triple := takeMessage(defaultTriple());
     string arch := triple.split("-")[0];
-    bool x64 := arch == "x86_64" || arch == "amd64";
-    bool x86 := arch == "i386" || arch == "i486" || arch == "i586" || arch == "i686" || arch == "x86";
+    bool x64 := arch == |("x86_64", "amd64");
+    bool x86 := arch == |("i386", "i486", "i586", "i686", "x86");
     if (x64 && bits == 32) return "i686" + triple.removePrefix(arch);
     if (x86 && bits == 64) return "x86_64" + triple.removePrefix(arch);
     if (!x64 && !x86 && bits != hostBits()) {

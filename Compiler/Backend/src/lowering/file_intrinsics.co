@@ -21,7 +21,7 @@ pub fn fileIntrinsic(FunctionLowering f, NodeId site, string key) {
     if (op == "read") {
         data = m.spill(m.descriptor(), m.initial(m.descriptor()));
         status = m.runtime("file_read", word, [handle, m.parameter(1), data]);
-    } else if (op == "open" || op == "open_write") {
+    } else if (op == |("open", "open_write")) {
         status = m.runtime("file_" + op + "_v2", word, [handle, m.spill(m.textType(), m.parameter(1))]);
     } else if (op == "write") {
         count = 9;
@@ -29,7 +29,7 @@ pub fn fileIntrinsic(FunctionLowering f, NodeId site, string key) {
     } else if (op == "seek") {
         count = 8;
         status = m.runtime("file_seek", word, [handle, m.parameter(1)]);
-    } else if (op == "close" || op == "close_checked") {
+    } else if (op == |("close", "close_checked")) {
         if (op == "close_checked") count = 9;
         status = m.runtime("file_" + op, word, [handle]);
     } else {

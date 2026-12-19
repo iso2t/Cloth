@@ -169,7 +169,7 @@ pub fn<string[]?> directoryNames(string parent) {
             bytes.append(byte);
         }
         string? name := std::decodeUtf8(bytes);
-        if (name != null && name != "." && name != "..") names.append(name);
+        if (name != null && name != &(".", "..")) names.append(name);
     }
     closeDirectory(handle);
     return names;
@@ -201,7 +201,7 @@ fn<string, string> splitName(string path) {
 
 pub fn<SourceFile?> readSource(string path) {
     string name, string suffix = splitName(path);
-    if (name == "" || name == ".") {
+    if (name == |("", ".")) {
         error(DiagnosticCode.InvalidPath.code, #"Invalid source file name '{path}' (expected a nonempty stem other than '.')");
         return null;
     }

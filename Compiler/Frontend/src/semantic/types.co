@@ -156,8 +156,7 @@ pub typedef<struct> ResolvedType {
         }
         return {result, symbol};
     }
-    pub mt<bool> integer() = name == Keyword.KInteger || name == UNSIGNED_INT
-        || name == Keyword.KIsize || name == Keyword.KUsize
+    pub mt<bool> integer() = name == |(Keyword.KInteger, UNSIGNED_INT, Keyword.KIsize, Keyword.KUsize)
         || ((name.startsWith(INT_PREFIX) || name.startsWith(UINT_PREFIX)) && name.endsWith(Operator.OGreater.spelling));
     pub mt<bool> floating() = name == Keyword.KFloat || (name.startsWith(FLOAT_PREFIX)
         && name.endsWith(Operator.OGreater.spelling));
@@ -182,7 +181,7 @@ pub typedef<struct> ResolvedType {
     }
 
     pub mt<usize> width(usize sizeBits) {
-        if (name == Keyword.KUsize || name == Keyword.KIsize) return sizeBits;
+        if (name == |(Keyword.KUsize, Keyword.KIsize)) return sizeBits;
         if (!numeric()) return 0;
         usize? start := name.indexOf(Operator.OLess.spelling);
         if (start == null) return 32;
@@ -216,7 +215,7 @@ pub fn<string> baseName(string name) {
     usize i = 0;
     while (i < end) {
         char ch := text.charAt(i);
-        if (ch == Operator.OLess || ch == Operator.OQuestion || ch == Operator.OMul || ch == Operator.OAmpersand) break;
+        if (ch == |(Operator.OLess, Operator.OQuestion, Operator.OMul, Operator.OAmpersand)) break;
         i++;
     }
     return text.substring(0, i);
@@ -255,7 +254,7 @@ pub fn<string> genericBound(SymbolTable table, usize scope, string name) {
 }
 
 pub fn<bool> numericWidthBound(string bound) =
-    bound == INT_BOUND || bound == UNSIGNED_INT_BOUND || bound == FLOAT_BOUND;
+    bound == |(INT_BOUND, UNSIGNED_INT_BOUND, FLOAT_BOUND);
 
 pub fn<usize[]> lookup(SymbolTable table, usize scope, string name, bool skipInstance ?: false) {
     usize owner = scope;
@@ -266,7 +265,7 @@ pub fn<usize[]> lookup(SymbolTable table, usize scope, string name, bool skipIns
             usize[] visible = [];
             for (def id <- group) {
                 def kind := table.get(id).kind;
-                if (kind != SymbolKind.Method && kind != SymbolKind.Field) visible.append(id);
+                if (kind != &(.Method, .Field)) visible.append(id);
             }
             if (visible::size != 0) return visible;
         }
@@ -317,7 +316,7 @@ pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKin
             bool imported := qualified && i == 0 && table.get(owner).file != table.get(scope).file;
             for (def id <- table.find(owner, path[i], imported)) {
                 Symbol s := table.get(id);
-                bool prefix := s.kind == SymbolKind.Type || s.kind == SymbolKind.State;
+                bool prefix := s.kind == |(.Type, .State);
                 if (if (i + 1 < path::size) prefix else s.kind == kind) {
                     if (use != null && !table.isScope(s.owner) && !table.accessible(scope, id)) {
                         table.fail(if (s.kind == SymbolKind.Type) DiagnosticCode.PrivateNestedType else DiagnosticCode.PrivateClassMember,
@@ -342,7 +341,7 @@ pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKin
 
 pub fn<ResolvedType> typeNamed(SymbolTable table, usize scope, string name, TokenSpan? use ?: null) {
     string base := baseName(name);
-    if (primitive(base) || name == "" || name == Keyword.KNull) return plain(name);
+    if (primitive(base) || name == |("", Keyword.KNull)) return plain(name);
     usize id := namedSymbol(table, scope, base, SymbolKind.Type, use);
     if (id == 0) return plain(name);
     string suffix := name.removePrefix(CONST_PREFIX).removePrefix(base);
@@ -354,7 +353,7 @@ pub fn<ResolvedType> resolveType(SymbolTable table, usize scope, NodeId id) {
     ResolvedType base = valueType(result).payload();
     if (table.failed || (!result.reference() && !base.pointer())) return result;
     while (base.pointer()) base = base.pointed().payload();
-    if (!base.numeric() && base.name != Keyword.KCharacter && base.name != Keyword.KBoolean &&
+    if (!base.numeric() && base.name != &(Keyword.KCharacter, Keyword.KBoolean) &&
         (base.array() || base.symbol == 0 || table.syntax(base.symbol).kind != NodeKind.ClassDeclaration))
         table.fail(DiagnosticCode.InvalidStorageReference, "A storage address requires a scalar, class handle, or pointer slot",
                    table.unit(scope).node(id).span);
@@ -375,13 +374,13 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
         usize? open := name.indexOf(Operator.OLess.spelling);
         usize? close := name.indexOf(Operator.OGreater.spelling);
         if (open != null && close != null) {
-            if (base != Keyword.KInteger && base != Keyword.KFloat)
+            if (base != &(Keyword.KInteger, Keyword.KFloat))
                 table.fail(DiagnosticCode.UnsupportedWidth, "Width requires an integer or floating-point type", n.span);
             string width := name.substring(open + Operator.OLess.spelling::size, close);
             if (width != Keyword.KAuto) {
                 int? bits := std::parse<int>(integerLiteralValue(width) ?: "");
                 if (bits == null || bits < 1 || bits > MAX_INTEGER_BITS
-                    || (base == Keyword.KFloat && bits != 16 && bits != 32 && bits != 64))
+                    || (base == Keyword.KFloat && bits != &(16, 32, 64)))
                     table.fail(DiagnosticCode.UnsupportedWidth, "Unsupported numeric width", n.span);
             }
         }

@@ -10,11 +10,10 @@ using token.numeric_literals: integerLiteralRadix, radixDigit;
 using token.token: Keyword, Operator, Position, Token, TokenSpan, TokenType;
 using util.unicode_identifier: byteWidth, identifierContinue, identifierStart;
 
-fn<bool> lineBreak(char ch) = ch == '\n' || ch == '\r';
+fn<bool> lineBreak(char ch) = ch == |('\n', '\r');
 
 fn<bool> validEscape(char ch) =
-    ch == Operator.ODoubleQuotation || ch == Operator.OQuotation || ch == '\\'
-        || ch == 'n' || ch == 'r' || ch == 't' || ch == '0';
+    ch == |(Operator.ODoubleQuotation, Operator.OQuotation, '\\', 'n', 'r', 't', '0');
 
 pub final typedef<class> Lexer(SourceFile source) {
     def<Token[]> tokens = [];
@@ -102,7 +101,7 @@ pub final typedef<class> Lexer(SourceFile source) {
             return true;
         }
         char ch := peek();
-        if (ch == ' ' || ch == '\t') {
+        if (ch == |(' ', '\t')) {
             advance();
             return true;
         }
@@ -137,7 +136,7 @@ pub final typedef<class> Lexer(SourceFile source) {
             advance();
             return character();
         }
-        if (ch == '/' && (peek(1) == '/' || peek(1) == '*')) return skipComment();
+        if (ch == '/' && peek(1) == |('/', '*')) return skipComment();
         if (ch.isDigit()) return number();
         if (identifierStart(ch) && (ch != Operator.OUnderscore || identifierContinue(peek(1)))) {
             advance();
@@ -220,8 +219,8 @@ pub final typedef<class> Lexer(SourceFile source) {
         if (peek() == '.') {
             char following := peek(1);
             bool complete := !identifierContinue(peek(2));
-            bool floatSuffix := complete && (following == 'f' || following == 'F');
-            bool intSuffix := complete && (following == 'i' || following == 'I');
+            bool floatSuffix := complete && following == |('f', 'F');
+            bool intSuffix := complete && following == |('i', 'I');
             if (following.isDigit() || floatSuffix || intSuffix || following == Operator.OUnderscore) {
                 advance();
                 if (radix != 10) return invalidNumber("Base-prefixed literals cannot have a decimal point or suffix");
@@ -232,19 +231,19 @@ pub final typedef<class> Lexer(SourceFile source) {
             }
         }
 
-        bool exponent := radix == 10 && (peek() == 'e' || peek() == 'E');
+        bool exponent := radix == 10 && peek() == |('e', 'E');
         if (exponent) {
             advance();
-            if (peek() == '+' || peek() == '-') advance();
+            if (peek() == |('+', '-')) advance();
             if (peek() == Operator.OUnderscore) return invalidSeparator();
             if (!peek().isDigit()) return invalidNumber("Expected a decimal digit in the exponent");
             if (!consumeDigits(10)) return false;
             floating = true;
         }
         char suffix := peek();
-        if (radix == 10 && (suffix == 'f' || suffix == 'F' || suffix == 'i' || suffix == 'I')) {
+        if (radix == 10 && suffix == |('f', 'F', 'i', 'I')) {
             advance();
-            if (suffix == 'f' || suffix == 'F') floating = true;
+            if (suffix == |('f', 'F')) floating = true;
             else if (floating) return invalidNumber(if (exponent) "An integer suffix cannot follow an exponent"
                                                     else "An integer suffix cannot follow a decimal point");
         }
@@ -362,7 +361,7 @@ pub final typedef<class> Lexer(SourceFile source) {
                 add(TokenType.InterpolationEnd);
                 return true;
             }
-            if (ch == Operator.OBraceOpen || ch == Operator.OBraceClose) {
+            if (ch == |(Operator.OBraceOpen, Operator.OBraceClose)) {
                 if (peek(1) == ch) {
                     advance();
                     advance();

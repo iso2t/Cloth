@@ -1,18 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg"
-     width="16" height="16"
-     viewBox="0 0 64 64"
-     fill="#FF6200">
+     viewBox="0 0 16 16"
+     width="16" height="16">
     <title>Cloth</title>
 
-    <!-- C -->
-    <path d="M41.97 15.03
-    A24 24 0 1 0 41.97 48.97
-    L33.49 40.49
-    A12 12 0 1 1 33.49 23.51Z"/>
+    <g transform="scale(0.25)" fill="#FF6200">
+        <path d="M41.97 15.03
+            A24 24 0 1 0 41.97 48.97
+            L33.49 40.49
+            A12 12 0 1 1 33.49 23.51Z"/>
 
-    <!-- Tilde -->
-    <path d="M39 29
-    C48 19 53 36 63 26
-    V34
-    C54 44 49 27 39 37Z"/>
+        <path d="M39 29
+            C48 19 53 36 63 26
+            V34
+            C54 44 49 27 39 37Z"/>
+    </g>
 </svg>

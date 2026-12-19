@@ -93,7 +93,7 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
         }
         return result;
     }
-    if (n.kind != NodeKind.IndexExpression && n.kind != NodeKind.MemberExpression) {
+    if (n.kind != &(.IndexExpression, .MemberExpression)) {
         f.fail(id, "Unsupported storage for a reference");
         return result;
     }

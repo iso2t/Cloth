@@ -113,8 +113,7 @@ fn<bool> fits(Body b, ResolvedType type, string spec) {
     if (conversion == 's') return b.program.printable(type);
     if (conversion == 'c') return type.name == Keyword.KCharacter;
     if (conversion == 'u') return type.integer() && type.unsignedInteger();
-    if (conversion == 'i' || conversion == 'd' || conversion == 'o' || conversion == 'x'
-        || conversion == 'X' || conversion == 'b') return type.integer();
+    if (conversion == |('i', 'd', 'o', 'x', 'X', 'b')) return type.integer();
     return type.floating();
 }
 

@@ -204,9 +204,9 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         def n := unit.node(id);
         def k := n.kind;
         if (k == NodeKind.BindingDeclaration) { bind(id); return; }
-        if (k == NodeKind.IfStatement || k == NodeKind.IfExpression) { branches(id); return; }
-        if (k == NodeKind.WhileStatement || k == NodeKind.DoWhileStatement || k == NodeKind.ForStatement) { loop(id); return; }
-        if (k == NodeKind.NameExpression || k == NodeKind.CallExpression) use(id);
+        if (k == |(.IfStatement, .IfExpression)) { branches(id); return; }
+        if (k == |(.WhileStatement, .DoWhileStatement, .ForStatement)) { loop(id); return; }
+        if (k == |(.NameExpression, .CallExpression)) use(id);
         if (k == NodeKind.ElvisExpression && program.expression(body, id).target == 0) { fallback(id); return; }
         if (k == NodeKind.BinaryExpression && isLogical(n.value) && program.expression(body, id).target == 0) {
             def lhs := unit.child(id, 0);
@@ -243,7 +243,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
             if (objects != null) path.instances = objects.visit(path.instances, id);
             Consumption? op := program.heap.consumed(body, id);
             if (op != null) path.consumed.append(op);
-            if ((k == NodeKind.CallExpression || k == NodeKind.ScopedCallExpression) && !program.expression(body, id).fallsThrough)
+            if (k == |(.CallExpression, .ScopedCallExpression) && !program.expression(body, id).fallsThrough)
                 path.reachable = false;
             return;
         }

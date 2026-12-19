@@ -19,7 +19,7 @@ pub fn<usize> stateFor(Body b, usize owner, string name) {
     if (owner == 0) return 0;
     for (def candidate <- b.members(owner, name)) {
         Symbol s := b.table.get(candidate);
-        if (s.kind == SymbolKind.State || s.kind == SymbolKind.StateAttachment) return candidate;
+        if (s.kind == |(.State, .StateAttachment)) return candidate;
     }
     return 0;
 }
@@ -56,7 +56,7 @@ fn<bool> stateNameInScope(Body b, string name) {
     usize scope = b.table.get(b.context).owner;
     while (scope != 0) {
         def space := b.table.get(scope);
-        if (space.kind == SymbolKind.File || space.kind == SymbolKind.Namespace) {
+        if (space.kind == |(.File, .Namespace)) {
             usize index = b.table.head(scope);
             while (index != 0) {
                 usize item := b.table.entry(index).target;
@@ -178,7 +178,8 @@ pub fn<StateFacts[]> commonStates(StateFacts[]? prior, final Local[] path) {
         if (prior != null) {
             def other := prior[i];
             def active := commonMembers(facts.active, other.active);
-            facts.closed = facts.closed && other.closed && active::size == facts.active::size && active::size == other.active::size;
+            facts.closed = facts.closed && other.closed
+                && active::size == &(facts.active::size, other.active::size);
             facts.active = active;
             facts.inactive = commonMembers(facts.inactive, other.inactive);
         }

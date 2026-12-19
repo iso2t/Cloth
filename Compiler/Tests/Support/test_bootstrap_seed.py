@@ -231,6 +231,29 @@ class SeedTests(unittest.TestCase):
         with patch.object(seed, "urlopen", side_effect=missing), self.assertRaisesRegex(ValueError, "original prerelease"):
             seed.fetch(args)
 
+    def test_seed_comparisons_keep_grouping_and_literal_contents(self):
+        source = r'''if (valid && node(id).kind == |(.Name,
+            .Member)
+    && text != &("a,b", "\"b\"")) return ch == |(',', ')');
+// x == |(0, 1)
+string example = "x == |(0, 1)";'''
+        expected = r'''if (valid && (node(id).kind == Kind.Name || node(id).kind == Kind.Member)
+    && (text != "a,b" && text != "\"b\"")) return (ch == ',' || ch == ')');
+// x == |(0, 1)
+string example = "x == |(0, 1)";'''
+        self.assertEqual(seed.seed_source(source, {"Kind": {".Name", ".Member"}}), expected)
+        self.assertEqual(seed.seed_source("size == &(a, b)", {}), "(size == a && size == b)")
+
+    def test_seed_does_not_duplicate_unknown_calls_or_partial_operands(self):
+        for expression in ("ptr == &(x)", "next() == |(1, 2)", "a + b == |(1, 2)", "peek(i++) == |(1, 2)"):
+            with self.subTest(expression=expression):
+                self.assertEqual(seed.seed_source(expression, {}), expression)
+
+    def test_seed_comparisons_require_unambiguous_cases(self):
+        cases = {".Name", ".Member"}
+        with self.assertRaisesRegex(ValueError, "qualify ambiguous"):
+            seed.seed_source("kind == |(.Name, .Member)", {"Kind": cases, "Other": cases})
+
     def test_only_older_seeds_need_the_compatibility_driver(self):
         target = self.metadata["target"]
         library = self.stage / seed.STDLIB
@@ -238,6 +261,8 @@ class SeedTests(unittest.TestCase):
         bridge = self.root / "seed-driver"
         driver = self.root / "cloth"
         previous = self.root / "previous"
+        fixture = library / "std/example.clib"
+        fixture.write_text("value != &(1, 2)")
         for compiler, status in ((None, 1), (previous, 1), (previous, 0)):
             builds = []
 
@@ -247,7 +272,17 @@ class SeedTests(unittest.TestCase):
                 if args[1] == "--print-target":
                     return target
                 builds.append(args)
-                return str(bridge if args[2] == "seed-driver" else driver)
+                project = args[args.index("--manifest-path") + 1]
+                sources = args[args.index("--stdlib") + 1]
+                if args[2] == "seed-driver":
+                    self.assertNotEqual(project, seed.PROJECT)
+                    self.assertTrue((project / "Frontend/src/seed_driver.co").is_file())
+                    self.assertEqual((sources / "std/example.clib").read_text(), "(value != 1 && value != 2)")
+                    return str(bridge)
+                self.assertEqual(project, seed.PROJECT)
+                self.assertEqual(sources, library)
+                self.assertEqual(fixture.read_text(), "value != &(1, 2)")
+                return str(driver)
 
             with self.subTest(compiler=compiler, status=status), patch.object(seed, "output", side_effect=output), \
                     patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], status)) as probe:
@@ -256,14 +291,11 @@ class SeedTests(unittest.TestCase):
                 self.assertEqual(len(builds), 1 + status)
                 if status:
                     self.assertEqual(builds[0][2], "seed-driver")
-                    if compiler is None:
-                        self.assertNotIn("--compiler", builds[0])
-                    else:
-                        self.assertIn(compiler, builds[0])
+                    self.assertIn(compiler or seed.SEED / seed.COMPILER, builds[0])
+                    self.assertFalse(builds[0][builds[0].index("--manifest-path") + 1].exists())
                 self.assertNotIn("seed-driver", builds[-1])
                 self.assertIn(bridge if status else compiler, builds[-1])
                 for args in builds:
-                    self.assertIn(library, args)
                     self.assertIn(runtime, args)
 
     def test_single_stage_builds_once_and_leaves_seed_untouched(self):

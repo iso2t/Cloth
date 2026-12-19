@@ -206,7 +206,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         if (type.name == Keyword.KString) return module.textType();
         if (type.name == Keyword.KBoolean) return module.scalar(Scalar.Boolean);
         if (type.name == Keyword.KCharacter) return module.scalar(Scalar.Character);
-        if (type.name == Keyword.KIsize || type.name == Keyword.KUsize) return module.scalar(Scalar.Size);
+        if (type.name == |(Keyword.KIsize, Keyword.KUsize)) return module.scalar(Scalar.Size);
         if (program.isRange(type) && type.endpoint().numeric()) {
             def endpoint := valueType(context, node, type.endpoint());
             if (!valid()) return {0, 0};
@@ -225,7 +225,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         if (program.isStruct(type)) return structType(context, node, type, false);
         usize width := type.width(program.sizeBits);
         if (type.integer() && width > 0 && width <= 65536) return module.integer(width);
-        if (type.floating() && (width == 16 || width == 32 || width == 64)) return module.floating(width);
+        if (type.floating() && width == |(16, 32, 64)) return module.floating(width);
         unsupported(context, node, #"Cannot lower type '{type.name}'");
         return {0, 0};
     }
@@ -238,15 +238,15 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
 
     pub mt<bool> objectMethod(usize id) {
         def symbol := program.table.get(program.symbolFor(id));
-        if (symbol.kind == SymbolKind.State || symbol.kind == SymbolKind.StateAttachment
-            || symbol.kind == SymbolKind.StateInitializer || program.stateMethod(program.symbolFor(id))) return true;
-        return (symbol.kind == SymbolKind.Method || symbol.kind == SymbolKind.Operator)
+        if (symbol.kind == |(.State, .StateAttachment, .StateInitializer)
+            || program.stateMethod(program.symbolFor(id))) return true;
+        return symbol.kind == |(.Method, .Operator)
             && program.isObject(program.signature(symbol.owner).value);
     }
 
     pub mt<bool> structMethod(usize id) {
         def symbol := program.table.get(program.symbolFor(id));
-        return (symbol.kind == SymbolKind.Method || symbol.kind == SymbolKind.Operator)
+        return symbol.kind == |(.Method, .Operator)
             && program.table.syntax(symbol.owner).kind == NodeKind.StructDeclaration;
     }
 
@@ -332,8 +332,8 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         def symbol := program.table.get(program.symbolFor(id));
         def info := program.signature(id);
         bool receiver := structMethod(id);
-        bool object := objectMethod(id) || symbol.kind == SymbolKind.Constructor || symbol.kind == SymbolKind.Destructor;
-        bool method := receiver || object || (primitive != null && (symbol.kind == SymbolKind.Method || symbol.kind == SymbolKind.Operator)
+        bool object := objectMethod(id) || symbol.kind == |(.Constructor, .Destructor);
+        bool method := receiver || object || (primitive != null && symbol.kind == |(.Method, .Operator)
             && (program.table.syntax(symbol.owner).kind == NodeKind.EnumDeclaration
                 || (program.table.file(symbol.file).standard && symbol.owner == program.primitiveOwner(primitive))));
         if ((symbol.kind != SymbolKind.Function && !method) || info.generics::size != 0) {

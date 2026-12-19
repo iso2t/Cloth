@@ -123,8 +123,7 @@ pub fn<ExpressionInfo> consumeOwner(Body b, NodeId id, usize offset, usize targe
     return empty();
 }
 
-fn<bool> callSite(NodeKind kind) = kind == NodeKind.CallExpression || kind == NodeKind.ScopedCallExpression
-    || kind == NodeKind.MemberCallExpression;
+fn<bool> callSite(NodeKind kind) = kind == |(.CallExpression, .ScopedCallExpression, .MemberCallExpression);
 
 fn checkMove(Body b, NodeId id, ResolvedType type) {
     Consumption? move := b.program.heap.consumed(b.body, id);
@@ -179,7 +178,7 @@ pub fn heapArgument(Body b, NodeId call, usize target, NodeId arg, ResolvedType 
 pub fn returnSites(Body b, NodeId id) {
     id = b.unit.ungroup(id);
     def n := b.node(id);
-    if (n.kind == NodeKind.IfExpression || n.kind == NodeKind.IfStatement) {
+    if (n.kind == |(.IfExpression, .IfStatement)) {
         usize i = 0;
         while (i < n.childCount) {
             if (i + 1 < n.childCount) i++;

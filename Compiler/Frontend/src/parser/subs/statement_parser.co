@@ -62,10 +62,9 @@ fn<bool> writable(Parser p) {
         id = p.unit.child(id, 0);
         n = p.unit.node(id);
     }
-    return n.kind == NodeKind.MemberExpression
-    || n.kind == NodeKind.ProviderExpression || n.kind == NodeKind.IndexExpression
-    || n.kind == NodeKind.CallExpression || n.kind == NodeKind.MemberCallExpression
-    || n.kind == NodeKind.ScopedCallExpression || (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul);
+    return n.kind == |(.MemberExpression, .ProviderExpression, .IndexExpression,
+                       .CallExpression, .MemberCallExpression, .ScopedCallExpression)
+        || (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul);
 }
 
 fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {

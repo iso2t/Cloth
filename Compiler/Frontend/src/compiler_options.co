@@ -95,7 +95,7 @@ pub fn printHelp() {
 }
 
 fn<bool> validModule(string name) {
-    if (name == "" || name == Operator.OUnderscore || !identifierStart(name.charAt(0))) return false;
+    if (name == |("", Operator.OUnderscore) || !identifierStart(name.charAt(0))) return false;
     for (def i <- 1..name::size) if (!identifierContinue(name.charAt(i))) return false;
     for (def keyword <- Keyword::values) if (keyword.reserved && name == keyword) return false;
     return true;
@@ -223,8 +223,8 @@ pub fn<COptions?> parseOptions(final string[] args) {
         else if (arg == "--print-target") options.mode = Mode.PrintTarget;
         else if (arg == "-L") inspection = Mode.PrintScan;
         else if (arg == "-P") inspection = Mode.Tree;
-        else if (arg == "-S" || arg == "--symbols") inspection = Mode.Symbols;
-        else if (arg == "--check" || arg == "-C") inspection = Mode.Check;
+        else if (arg == |("-S", "--symbols")) inspection = Mode.Symbols;
+        else if (arg == |("--check", "-C")) inspection = Mode.Check;
         else if (arg == "-l") inspection = Mode.SilentScan;
         else if (arg == "--record-extern-interfaces") options.record = true;
         else if (arg.startsWith("-")) {
@@ -246,14 +246,14 @@ pub fn<COptions?> parseOptions(final string[] args) {
             else if (arg == "--c-include") options.includes.append(value);
             else if (arg == "--c-source") options.sources.append(value);
             else if (arg == "--kind") {
-                if (value != "executable" && value != "library") {
+                if (value != &("executable", "library")) {
                     error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires {hint}");
                     return null;
                 }
                 kind = value;
             } else if (arg == "--target") options.triple = value;
             else if (arg == "--target-bits") {
-                if (value != "32" && value != "64") {
+                if (value != &("32", "64")) {
                     error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires {hint}");
                     return null;
                 }
@@ -267,7 +267,7 @@ pub fn<COptions?> parseOptions(final string[] args) {
                     return null;
                 }
                 emitFlag = arg;
-            } else if (arg == "-o" || arg == "--output" || arg == "--emit-object") {
+            } else if (arg == |("-o", "--output", "--emit-object")) {
                 options.output = value;
                 if (emitFlag == "") {
                     options.format = EmitKind.Object;
@@ -286,7 +286,7 @@ pub fn<COptions?> parseOptions(final string[] args) {
         } else options.path = arg;
     }
 
-    if (options.mode == Mode.Help || options.mode == Mode.Version) return options;
+    if (options.mode == |(Mode.Help, Mode.Version)) return options;
 
     // A bare path dumps tokens or emits an executable. --src defaults to a checked library.
     if (kind == "" && (explicitSource || options.path == "" || options.moduleName != "")) kind = "library";

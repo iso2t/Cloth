@@ -67,7 +67,7 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
     }
 
     pub mt consumeOperator(string op) {
-        if (op == Operator.OShiftRight || op == Operator.OShiftRightEqual) advance();
+        if (op == |(Operator.OShiftRight, Operator.OShiftRightEqual)) advance();
         advance();
     }
 

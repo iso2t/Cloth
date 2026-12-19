@@ -14,7 +14,7 @@ typedef<struct> LoopLocal { pub string name, pub string storage, pub bool pointe
 // declared inside the loop without adding them to the checked scope.
 fn<usize> outerLocal(Body b, NodeId id, final LoopLocal[] hidden) {
     NodeId root = b.unit.ungroup(id);
-    while (b.node(root).kind == NodeKind.MemberExpression || b.node(root).kind == NodeKind.IndexExpression)
+    while (b.node(root).kind == |(.MemberExpression, .IndexExpression))
         root = b.unit.ungroup(b.child(root, 0));
     def n := b.node(root);
     if (n.kind != NodeKind.NameExpression) return 0;
@@ -81,7 +81,7 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
             }
         }
     }
-    if (n.kind == NodeKind.Assignment || n.kind == NodeKind.Update) {
+    if (n.kind == |(.Assignment, .Update)) {
         usize count := if (n.kind == NodeKind.Update) 1 else n.childCount - 1;
         for (def i <- 0..count) {
             def target := b.child(id, i);
@@ -137,11 +137,11 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
 // of the reads, writes and declarations in a do body.
 pub fn<bool> literalTest(Body b, NodeId id) {
     def n := b.node(id);
-    if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.UnaryExpression)
+    if (n.kind == |(.GroupExpression, .UnaryExpression))
         return literalTest(b, b.child(id, 0));
     if (n.kind == NodeKind.BinaryExpression)
         return literalTest(b, b.child(id, 0)) && literalTest(b, b.child(id, 1));
-    return n.kind == NodeKind.BooleanLiteral || n.kind == NodeKind.IntegerLiteral || n.kind == NodeKind.FloatLiteral;
+    return n.kind == |(.BooleanLiteral, .IntegerLiteral, .FloatLiteral);
 }
 
 // A do body can finish without ever reaching its trailing condition.
@@ -149,7 +149,7 @@ pub fn<bool> literalTest(Body b, NodeId id) {
 fn<bool> reachesTest(Body b, NodeId id, bool next) {
     def n := b.node(id);
     if (n.kind == NodeKind.ContinueStatement) return true;
-    if (n.kind == NodeKind.BreakStatement || n.kind == NodeKind.ReturnStatement) return false;
+    if (n.kind == |(.BreakStatement, .ReturnStatement)) return false;
     if (n.kind == NodeKind.Block) {
         usize i = n.childCount;
         while (i != 0) {

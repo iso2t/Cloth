@@ -92,7 +92,7 @@ fn checkPrimary(Body b, Symbol s) {
             usize method := b.table.entry(entry).target;
             entry = b.table.entry(entry).next;
             def kind := b.table.get(method).kind;
-            if ((kind == SymbolKind.Method || kind == SymbolKind.StateInitializer) && !b.program.generic(method))
+            if (kind == |(.Method, .StateInitializer) && !b.program.generic(method))
                 b.program.specialize(b.body, s.declaration, method, receiver, []);
         }
     }
@@ -116,7 +116,7 @@ fn<bool> valueArm(Body b, NodeId id) {
 fn checkOperatorNames(Body b, NodeId id) {
     if (b.failed()) return;
     def n := b.node(id);
-    if (n.kind == NodeKind.NameExpression || n.kind == NodeKind.CallExpression) {
+    if (n.kind == |(.NameExpression, .CallExpression)) {
         if (n.value != Keyword.KSelf && b.local(n.value) == 0 && lookup(b.table, b.context, n.value)::size == 0
             && b.members(b.ownerType(), n.value)::size == 0) b.unknown(id);
     }
@@ -147,7 +147,7 @@ fn checkOperatorNames(Body b, NodeId id) {
 fn checkCallable(Body b) {
     Symbol s := b.declaration();
     if (s.kind == SymbolKind.Destructor) b.program.noteObjectEffect(b.body);
-    if (s.kind == SymbolKind.State || s.kind == SymbolKind.StateAttachment) {
+    if (s.kind == |(.State, .StateAttachment)) {
         StateSelection? selection := b.program.selection(b.program.receiver(b.body), b.context);
         if (selection != null)
             checkPayload(b, selection, initialArgument(b.table, b.context), initialKeyword(b.table, b.context));
@@ -194,14 +194,14 @@ fn checkCallable(Body b) {
         NodeId child := b.child(s.declaration, i);
         Node n := b.node(child);
         if (s.kind == SymbolKind.Operator && b.body == b.context && signature.value.name.contains(AUTO_WIDTH)
-            && (n.kind == NodeKind.ExpressionBody || n.kind == NodeKind.Block)) {
+            && n.kind == |(.ExpressionBody, .Block)) {
             checkOperatorNames(b, child);
             if (b.failed() || !b.program.generic(s.owner)) return;
         }
         if (n.kind == NodeKind.ExpressionBody) {
             if (b.results::size == 1 && b.results[0].name == Keyword.KAuto) {
                 ResolvedType inferred := scalar(b, b.child(child, 0));
-                if (inferred.name == Keyword.KNull || inferred.name == "never")
+                if (inferred.name == |(Keyword.KNull, "never"))
                     b.table.fail(DiagnosticCode.InvalidOperatorDeclaration, "An operator needs an inferable result type",
                                  b.part(child, 0).span, "", s.span);
                 else {
@@ -242,7 +242,7 @@ fn payloadError(Body b, usize field, NodeId site, string why, DiagnosticCode cod
 }
 
 fn<bool> payloadName(NodeKind kind) =
-    kind == NodeKind.NameExpression || kind == NodeKind.MemberExpression || kind == NodeKind.ProviderExpression;
+    kind == |(.NameExpression, .MemberExpression, .ProviderExpression);
 
 // A unary operator
 // can apply directly to a number, a boolean or a declaration name.
@@ -257,17 +257,17 @@ fn payloadOperand(Body b, usize field, NodeId site, bool checked) {
         def operand := b.unit.ungroup(b.child(site, 0));
         def kind := b.node(operand).kind;
         if (payloadName(kind)) payloadOperand(b, field, operand, checked);
-        else if (kind != NodeKind.IntegerLiteral && kind != NodeKind.FloatLiteral && kind != NodeKind.BooleanLiteral)
+        else if (kind != &(.IntegerLiteral, .FloatLiteral, .BooleanLiteral))
             payloadError(b, field, site, "requires a constant literal or explicit cast");
-    } else if (k == NodeKind.ArrayLiteral || k == NodeKind.StructLiteral) {
+    } else if (k == |(.ArrayLiteral, .StructLiteral)) {
         for (def i <- 0..n.childCount) payloadOperand(b, field, b.child(site, i), checked);
     } else if (payloadName(k)) {
         if (!checked) return;
         usize target := b.program.expression(b.body, site).target;
-        if (target == 0 || (b.table.get(target).kind != SymbolKind.Constant && b.table.get(target).kind != SymbolKind.EnumCase))
+        if (target == 0 || b.table.get(target).kind != &(.Constant, .EnumCase))
             payloadError(b, field, site, "requires a named constant or enum case");
-    } else if (k != NodeKind.IntegerLiteral && k != NodeKind.FloatLiteral && k != NodeKind.BooleanLiteral
-               && k != NodeKind.CharacterLiteral && k != NodeKind.StringLiteral && k != NodeKind.NullLiteral)
+    } else if (k != &(.IntegerLiteral, .FloatLiteral, .BooleanLiteral,
+                      .CharacterLiteral, .StringLiteral, .NullLiteral))
         payloadError(b, field, site, "requires a constant literal or explicit cast");
     if (!checked || b.failed()) return;
     if (b.program.callTarget(b.body, site) != null)
@@ -377,7 +377,7 @@ fn bindConstantMembers(CheckedProgram program, usize context, NodeId id) {
     def node := unit.node(id);
     if (node.kind == NodeKind.MemberExpression) {
         def base := unit.node(unit.ungroup(unit.child(id, 0)));
-        if (base.kind == NodeKind.NameExpression || base.kind == NodeKind.TypeExpression) {
+        if (base.kind == |(.NameExpression, .TypeExpression)) {
             usize owner := typeSymbol(table, context, baseName(base.value));
             if (owner != 0) {
                 usize member := table.member(owner, node.value, SymbolKind.Constant);
@@ -433,13 +433,13 @@ pub fn checkBodies(CheckedProgram program) {
         Symbol s := table.get(id);
         if (s.kind == SymbolKind.Constant) checkConstant(program, id);
         else if (s.kind == SymbolKind.Function && program.signature(id).borrowedResult()) checkBorrowContract(program, id, s.span);
-        else if ((s.kind == SymbolKind.Method || s.kind == SymbolKind.StateInitializer)
+        else if (s.kind == |(.Method, .StateInitializer)
                  && table.get(s.owner).kind == SymbolKind.State && table.get(table.get(s.owner).owner).kind != SymbolKind.Type) {
             // Checked separately in each attaching class above.
-        } else if ((callable(s.kind) && s.kind != SymbolKind.Operator) || s.kind == SymbolKind.Destructor || s.kind == SymbolKind.StateInitializer
-                 || s.kind == SymbolKind.Field || s.kind == SymbolKind.EnumCase
-                 || ((s.kind == SymbolKind.State || s.kind == SymbolKind.StateAttachment)
-                 && table.unit(id).modifier(s.declaration, Keyword.KDefault))) {
+        } else if ((callable(s.kind) && s.kind != SymbolKind.Operator)
+                 || s.kind == |(.Destructor, .StateInitializer, .Field, .EnumCase)
+                 || (s.kind == |(.State, .StateAttachment)
+                     && table.unit(id).modifier(s.declaration, Keyword.KDefault))) {
             def b = bodyFor(program, id);
             if (s.kind == SymbolKind.Field) {
                 if (table.syntax(s.owner).kind != NodeKind.ClassDeclaration) checkField(b, id);

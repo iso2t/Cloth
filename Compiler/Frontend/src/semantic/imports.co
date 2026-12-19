@@ -120,8 +120,7 @@ fn<TokenSpan> pathSpan(SourceUnit u, NodeId id) {
     Node n := u.node(id);
     usize index = pathStart(u, id);
     TokenSpan span = u.token(index).span;
-    while (index < n.pastToken && u.token(index).lexeme != Operator.OColon
-        && u.token(index).lexeme != Operator.OSemicolon) {
+    while (index < n.pastToken && u.token(index).lexeme != &(Operator.OColon, Operator.OSemicolon)) {
         span.end = u.token(index).span.end;
         index++;
     }
@@ -371,8 +370,7 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
         for (def j <- 0..u.node(u.root()).childCount) {
             NodeId id := u.child(u.root(), j);
             Node n := u.node(id);
-            if (n.kind != NodeKind.ImportDeclaration && n.kind != NodeKind.StandardImport
-                && n.kind != NodeKind.NamespaceOpening) continue;
+            if (n.kind != &(.ImportDeclaration, .StandardImport, .NamespaceOpening)) continue;
             TokenSpan span := pathSpan(u, id);
             usize target := locate(table, file, id, span, library, modules, mappings, directories);
             if (table.failed) {

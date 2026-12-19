@@ -120,7 +120,7 @@ pub fn<string[]> argumentsOf(string type) {
     usize depth = 0;
     for (def i <- start..type::size) {
         char ch := type.charAt(i);
-        if (depth == 0 && (ch == Operator.OComma || ch == Operator.OGreater)) {
+        if (depth == 0 && ch == |(Operator.OComma, Operator.OGreater)) {
             args.append(type.substring(start, i));
             if (ch == Operator.OGreater) break;
             start = i + 1;
@@ -134,7 +134,7 @@ pub fn<ResolvedType> substitute(ResolvedType pattern, DeclarationInfo info, Reso
     if (types::size == 0) return pattern;
     string base := baseName(pattern.name);
     for (def i <- 0..info.generics::size) {
-        if (i >= types::size || types[i].name == "" || types[i].name == Operator.OUnderscore
+        if (i >= types::size || types[i].name == |("", Operator.OUnderscore)
             || base != info.generics[i]) continue;
         string suffix = pattern.name.removePrefix(base);
         // Applying T? to a nullable argument keeps its existing presence tag.
@@ -162,11 +162,11 @@ pub fn<ResolvedType> substitute(ResolvedType pattern, DeclarationInfo info, Reso
 }
 
 fn<ResolvedType[]> infer(Body b, ResolvedType pattern, ResolvedType actual, DeclarationInfo info, ResolvedType[] types) {
-    if (info.generics::size == 0 || actual.name == Keyword.KNull || actual.name == "never") return types;
+    if (info.generics::size == 0 || actual.name == |(Keyword.KNull, "never")) return types;
     string base := baseName(pattern.name);
     ResolvedType[] result = types;
     for (def i <- 0..info.generics::size) {
-        if (info.generics[i] != base || (result[i].name != "" && result[i].name != Operator.OUnderscore)) continue;
+        if (info.generics[i] != base || result[i].name != &("", Operator.OUnderscore)) continue;
         ResolvedType t = actual;
         ResolvedType p = pattern;
         while (p.nullable() || p.array()) {
@@ -202,7 +202,7 @@ fn<ResolvedType> resultContext(Body b, usize target, ResolvedType pattern, Resol
 
 // An explicit list opts into inference only at written underscores.
 fn<bool> acceptsTypeCount(Body b, usize target, DeclarationInfo info, usize count) {
-    if (count == 0 || count == info.generics::size) return true;
+    if (count == |(0, info.generics::size)) return true;
     if (count > info.generics::size) return false;
     def u := b.table.unit(target);
     def decl := b.table.get(target).declaration;
@@ -252,7 +252,7 @@ pub fn<ResolvedType> specializeMember(CheckedProgram program, usize context, Res
     if (!program.generic(owner)) return pattern;
     DeclarationInfo info := program.signature(owner);
     ResolvedType[] types = [];
-    def view := if (receiver.symbol != owner && receiver.symbol != 0) program.nominalView(receiver, owner) else receiver;
+    def view := if (receiver.symbol != &(owner, 0)) program.nominalView(receiver, owner) else receiver;
     for (string arg <- argumentsOf(view.name))
         types.append(typeNamed(table, context, arg));
     return substitute(pattern, info, types);
@@ -268,7 +268,7 @@ pub fn<bool> consoleOverload(CheckedProgram program, usize id) {
     def info := program.signature(id);
     if (info.parameters::size > 0 && info.parameters[0].variadic && info.parameters[0].type.name != Keyword.KString)
         return false;
-    return s.name == "print" || s.name == "println" || s.name == "eprint" || s.name == "eprintln" || s.name == "input";
+    return s.name == |("print", "println", "eprint", "eprintln", "input");
 }
 
 // Match against an independent set of inferred type arguments for each
@@ -317,7 +317,7 @@ fn<Match> match(Body b, NodeId site, usize offset, usize id, usize inferredClass
     if (result.score >= 0 || !tail || b.failed()) return result;
     Placement? packed := place(b, site, offset, id, info, true, onlyChoice);
     if (packed == null || packed.collection == null) {
-        if (onlyChoice && direct != null && (result.score == -2 || result.score == -5))
+        if (onlyChoice && direct != null && result.score == |(-2, -5))
             return matchPlacement(b, site, id, scope, info, args, explicit, receiver, hint, destinations, true, direct, false);
         return result;
     }
@@ -379,7 +379,7 @@ fn<Match> matchPlacement(Body b, NodeId site, usize id, usize scope, Declaration
             def pattern := if (placement.collection == mapping[i]) p.type else p.boundType();
             def evidence := infer(b, memberType(b, pattern, receiver, owner), args[i].type, info, open);
             for (def j <- 0..types::size) {
-                if (evidence[j].name == "" || evidence[j].name == Operator.OUnderscore) continue;
+                if (evidence[j].name == |("", Operator.OUnderscore)) continue;
                 NodeId? prior := sources[j];
                 if (prior != null) {
                     if (conflict(b, scope, info.generics[j], types[j], evidence[j], prior, args[i].node, onlyChoice))
@@ -412,8 +412,8 @@ fn<Match> matchPlacement(Body b, NodeId site, usize id, usize scope, Declaration
             // if present, otherwise let completeTypes report missing evidence.
             bool missing = false;
             for (def j <- 0..info.generics::size) {
-                if (expected.payload().name != info.generics[j] || (types[j].name != ""
-                    && types[j].name != Operator.OUnderscore)) continue;
+                if (expected.payload().name != info.generics[j]
+                    || types[j].name != &("", Operator.OUnderscore)) continue;
                 usize target, NodeId? parameter = genericParameter(b.table, scope, info.generics[j]);
                 if (parameter == null) continue;
                 NodeId? fallback := b.table.unit(target).first(parameter, NodeKind.DefaultType);
@@ -472,8 +472,8 @@ fn<Match> matchPlacement(Body b, NodeId site, usize id, usize scope, Declaration
             ResolvedType pattern := memberType(b, info.results[i], receiver, owner);
             def evidence := infer(b, pattern, resultContext(b, id, pattern, target), info, open);
             for (def j <- 0..types::size) {
-                if (evidence[j].name == "" || evidence[j].name == Operator.OUnderscore) continue;
-                if (types[j].name != "" && types[j].name != Operator.OUnderscore &&
+                if (evidence[j].name == |("", Operator.OUnderscore)) continue;
+                if (types[j].name != &("", Operator.OUnderscore) &&
                     conflict(b, scope, info.generics[j], types[j], evidence[j], site, site, onlyChoice))
                     return {-2, [], [], null};
                 types[j] = evidence[j];
@@ -516,7 +516,7 @@ fn<ResolvedType[]> completeTypes(Body b, NodeId id, usize target, usize callee, 
         NodeId parameter := u.child(declaration, j);
         Node item := u.node(parameter);
         if (item.kind != NodeKind.TypeParameter || i >= types::size) continue;
-        if (types[i].name == "" || types[i].name == Operator.OUnderscore) {
+        if (types[i].name == |("", Operator.OUnderscore)) {
             NodeId? fallback := u.first(parameter, NodeKind.DefaultType);
             if (fallback == null) {
                 b.table.fail(DiagnosticCode.GenericInferenceFailed, #"Cannot infer type argument '{item.value}'",
@@ -577,9 +577,8 @@ pub fn checkPositionalArguments(Body b, NodeId id, usize start, usize offset, us
 
 fn<bool> mayCall(SourceUnit unit, NodeId id) {
     def n := unit.node(id);
-    if (n.kind == NodeKind.CallExpression || n.kind == NodeKind.MemberCallExpression
-        || n.kind == NodeKind.ScopedCallExpression || n.kind == NodeKind.SafeMemberCallExpression
-        || n.kind == NodeKind.NewExpression || n.kind == NodeKind.DeleteExpression) return true;
+    if (n.kind == |(.CallExpression, .MemberCallExpression, .ScopedCallExpression,
+                    .SafeMemberCallExpression, .NewExpression, .DeleteExpression)) return true;
     for (def i <- 0..n.childCount) if (mayCall(unit, unit.child(id, i))) return true;
     return false;
 }
@@ -607,7 +606,7 @@ fn<bool> preservesReceiver(Body b, usize target) {
         // exists. A field initializer can instead publish self.
         if (member.kind == SymbolKind.Field && unit.node(member.declaration).kind != NodeKind.HeaderField
             && mayCall(unit, member.declaration)) return false;
-        if ((member.kind == SymbolKind.State || member.kind == SymbolKind.StateAttachment)
+        if (member.kind == |(.State, .StateAttachment)
             && unit.modifier(member.declaration, Keyword.KDefault)) {
             NodeId? argument := initialArgument(b.table, entry.target);
             if (argument != null && mayCall(unit, argument)) return false;
@@ -697,8 +696,8 @@ fn<bool> numericArgumentLiteral(Body b, NodeId id) {
 
 fn<bool> literalCandidate(Body b, NodeId id) {
     def n := b.node(id);
-    if (n.kind == NodeKind.IntegerLiteral || n.kind == NodeKind.FloatLiteral) return true;
-    if (n.kind == NodeKind.GroupExpression || n.kind == NodeKind.UnaryExpression)
+    if (n.kind == |(.IntegerLiteral, .FloatLiteral)) return true;
+    if (n.kind == |(.GroupExpression, .UnaryExpression))
         return literalCandidate(b, b.child(id, 0));
     if (n.kind == NodeKind.IfExpression && n.childCount % 2 != 0) {
         for (def i <- 0..n.childCount) {
@@ -787,7 +786,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
                             ResolvedType? literalType ?: null, bool indirect ?: false) {
     Node n := b.node(id);
     usize[] choices = [];
-    bool constructing := n.kind == NodeKind.NewExpression || n.kind == NodeKind.Initializer || n.kind == NodeKind.ParentType;
+    bool constructing := n.kind == |(.NewExpression, .Initializer, .ParentType);
     for (def target <- candidates) {
         Symbol s := b.table.get(target);
         if (!callable(s.kind)) continue;
@@ -822,7 +821,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         b.table.fail(DiagnosticCode.CallArity, #"No overload of '{n.value}' takes {n.childCount - offset} arguments", b.unit.nameSpan(id));
         return empty();
     }
-    bool family := (n.kind == NodeKind.MemberCallExpression || n.kind == NodeKind.SafeMemberCallExpression)
+    bool family := n.kind == |(.MemberCallExpression, .SafeMemberCallExpression)
         && receiver.primitiveFamily() != "";
     // Mixed overload sets bind normally before we inspect the selected
     // signature. Both standard split overloads have the same arity.
@@ -919,7 +918,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     if (hint != null && first.generics::size != 0) {
         def contextual := initialTypes(b, scope, first, initial, hint);
         for (def i <- 0..initial::size) {
-            if (initial[i].name != "" && initial[i].name != Operator.OUnderscore) continue;
+            if (initial[i].name != &("", Operator.OUnderscore)) continue;
             def bound := b.program.parameterBound(choices[0], first.generics[i]);
             if (!numericWidthBound(bound) || satisfies(b, choices[0], contextual[i], bound)) initial[i] = contextual[i];
         }
@@ -1043,7 +1042,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
             if (first.generics::size != 0 && !contextual) {
                 string name := baseName(first.parameters[slot].type.name);
                 for (def j <- 0..first.generics::size) {
-                    if (first.generics[j] != name || (initial[j].name != "" && initial[j].name != Operator.OUnderscore))
+                    if (first.generics[j] != name || initial[j].name != &("", Operator.OUnderscore))
                         continue;
                     usize owner, NodeId? parameter = genericParameter(b.table, scope, name);
                     site.inference = parameter;
@@ -1131,8 +1130,8 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
             def actual := args[i].type;
             bool separator := n.value == "split" && choices::size > 1;
             def expected := memberType(b, first.parameters[i].type, receiver, method.owner);
-            bool matches := if (separator) actual.name == Keyword.KCharacter
-                || actual.name == Keyword.KString else b.accepts(expected, actual);
+            bool matches := if (separator) actual.name == |(Keyword.KCharacter, Keyword.KString)
+                            else b.accepts(expected, actual);
             if (matches) continue;
             def required := if (separator) "char or string" else expected.name;
             b.table.fail(DiagnosticCode.InvalidBuiltinArgument,
@@ -1165,10 +1164,10 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
             checkNumericMethod(b, id, receiver);
         if (b.failed()) return empty();
     }
-    if (selected.kind == SymbolKind.Method || selected.kind == SymbolKind.Operator)
+    if (selected.kind == |(.Method, .Operator))
         b.checkValidator(id, if (n.kind == NodeKind.CallExpression) null else b.child(id, 0));
-    if (defaults == 0 && !selected.primary && selected.owner != 0 && b.table.get(selected.owner).kind != SymbolKind.File
-        && b.table.get(selected.owner).kind != SymbolKind.Namespace) b.access(best, id);
+    if (defaults == 0 && !selected.primary && selected.owner != 0
+        && b.table.get(selected.owner).kind != &(.File, .Namespace)) b.access(best, id);
     if (defaults == 0 && selected.primary && selected.file != b.declaration().file) b.access(best, id);
     ResolvedType[] types := completeTypes(b, id, if (inferredClass != 0) inferredClass else best, best, chosen, start, offset, args);
     if (b.failed()) return empty();
@@ -1233,9 +1232,9 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     }
     bool fresh := constructing && receiver.symbol != 0 && preservesReceiver(b, best);
     ListOperation operation := listOperation(b.program, best);
-    if (operation == ListOperation.Append || operation == ListOperation.Clear) b.program.noteObjectEffect(b.body);
+    if (operation == |(.Append, .Clear)) b.program.noteObjectEffect(b.body);
     bool preserves := if (constructing) fresh && args::size == info.parameters::size && simpleDelegation(b, best)
-                      else operation != ListOperation.Ordinary && operation != ListOperation.Clear;
+                      else operation != &(.Ordinary, .Clear);
     b.program.recordCall(b.body, id, best, chosen.mapping, body, offset, parts, qualifier, defaults, preserves, chosen.collection);
     // A reference result still identifies the storage targeted by an
     // assignment, even if evaluating its arguments never reaches the write.
@@ -1263,6 +1262,6 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
             else memberType(b, substitute(result, info, types), receiver, selected.owner);
         results.append(valueType(t));
     }
-    bool falls := info.intrinsic != "system.exit" && info.intrinsic != "system.exit_message";
+    bool falls := info.intrinsic != &("system.exit", "system.exit_message");
     return {results, best, false, falls && !b.stopped};
 }

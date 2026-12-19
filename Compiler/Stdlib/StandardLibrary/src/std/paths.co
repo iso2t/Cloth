@@ -24,7 +24,7 @@ namespace std {
             while (i > 0) {
                 i--;
                 string name := names[i];
-                if (name == "." || name == "..") names.removeAt(i);
+                if (name == |(".", "..")) names.removeAt(i);
             }
             return names;
         }

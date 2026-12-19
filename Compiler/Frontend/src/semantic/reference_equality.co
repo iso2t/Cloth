@@ -55,7 +55,7 @@ pub fn<bool> classEqualityMayCall(CheckedProgram program, ResolvedType view, str
     for (def id <- 1..=table.size()) {
         def member := table.get(id);
         if (member.kind != SymbolKind.Operator || !member.visible
-            || (member.name != op && member.name != Operator.OEqual)) continue;
+            || member.name != &(op, Operator.OEqual)) continue;
         if (table.syntax(member.owner).kind != NodeKind.ClassDeclaration) continue;
         if (view.name != "Object" && !program.inherits(member.owner, view.symbol) && !program.inherits(view.symbol, member.owner)) continue;
         def owner := if (view.symbol == member.owner) view else program.signature(member.owner).value;

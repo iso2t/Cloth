@@ -173,8 +173,7 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
     }
     // Constructor defaults and delegation run before there is a self
     // on which to call a method. A lexical function can still be visible.
-    bool skipInstance := b.beforeInitialization || b.declaration().kind == SymbolKind.Function
-                         || b.declaration().kind == SymbolKind.Constant;
+    bool skipInstance := b.beforeInitialization || b.declaration().kind == |(.Function, .Constant);
     usize[] group = [];
     if (invoke && !skipInstance) {
         def receiver := b.program.receiver(b.body);
@@ -205,9 +204,9 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
     }
     for (def target <- group) {
         Symbol s := b.table.get(target);
-        if (s.kind == SymbolKind.Type || s.kind == SymbolKind.State)
+        if (s.kind == |(.Type, .State))
             return value({s.name, target}, target, true);
-        if (s.kind == SymbolKind.File || s.kind == SymbolKind.Namespace)
+        if (s.kind == |(.File, .Namespace))
             return value({n.value, target}, target, true);
         if (s.kind == SymbolKind.Field) {
             b.initialized(target, id);
@@ -215,7 +214,7 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
                 return value(valueType(memberType(b, b.program.signature(target).value, b.program.receiver(b.body), s.owner)), target);
         }
         if (s.kind == SymbolKind.Constant) checkConstant(b.program, target, n.span);
-        if (s.kind == SymbolKind.Constant || s.kind == SymbolKind.Field || s.kind == SymbolKind.EnumCase)
+        if (s.kind == |(.Constant, .Field, .EnumCase))
             return value(valueType(b.program.specializeType(b.body, b.program.signature(target).value)), target);
     }
     usize type := b.table.enclosing(b.context, SymbolKind.Type);
@@ -254,12 +253,11 @@ fn<ResolvedType?> elementHint(Body b, NodeId id) {
     if (n.kind == NodeKind.BooleanLiteral) return plain(Keyword.KBoolean);
     if (n.kind == NodeKind.StringLiteral) return plain(Keyword.KString);
     if (n.kind == NodeKind.CharacterLiteral) return plain(Keyword.KCharacter);
-    if (n.kind == NodeKind.UnaryExpression && (n.value == Operator.OPlus || n.value == Operator.OMinus))
+    if (n.kind == NodeKind.UnaryExpression && n.value == |(Operator.OPlus, Operator.OMinus))
         return elementHint(b, b.child(part, 0));
     if (n.kind == NodeKind.CastExpression || (n.kind == NodeKind.BinaryExpression &&
-        (n.value == Operator.OPlus || n.value == Operator.OMinus || n.value == Operator.OMul
-            || n.value == Operator.ODiv || n.value == Operator.OMod
-         || n.value == Operator.OMulMul || isShift(n.value)))) return numericPeer(b, part, false);
+        (n.value == |(Operator.OPlus, Operator.OMinus, Operator.OMul, Operator.ODiv,
+                      Operator.OMod, Operator.OMulMul) || isShift(n.value)))) return numericPeer(b, part, false);
     if (n.kind == NodeKind.ArrayLiteral) {
         ResolvedType? inner := arrayElementHint(b, part);
         if (inner != null) return inner.withOuterArray(n.childCount);
@@ -397,7 +395,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
         if (!b.access(target, id)) return empty();
         return value(hint, target);
     }
-    if (k == NodeKind.NameExpression || k == NodeKind.CallExpression) return name(b, id, k == NodeKind.CallExpression, hint, expected);
+    if (k == |(.NameExpression, .CallExpression)) return name(b, id, k == NodeKind.CallExpression, hint, expected);
     if (k == NodeKind.TypeExpression && n.value.contains(Operator.OBracketOpen.spelling)) {
         usize? open := n.value.indexOf(Operator.OBracketOpen.spelling);
         if (open != null) {
@@ -417,7 +415,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
             }
         }
     }
-    if (k == NodeKind.TypeExpression || k == NodeKind.TypeReference) {
+    if (k == |(.TypeExpression, .TypeReference)) {
         ResolvedType t := b.resolve(id);
         return value(t, t.symbol, true);
     }
@@ -444,7 +442,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
     if (k == NodeKind.CharacterLiteral) return value(plain(Keyword.KCharacter));
     if (k == NodeKind.BooleanLiteral) return value(plain(Keyword.KBoolean));
     if (k == NodeKind.NullLiteral) return value(if (hint != null && hint.nullable()) hint else plain(Keyword.KNull));
-    if (k == NodeKind.StringLiteral || k == NodeKind.StringSegment) return value(plain(Keyword.KString));
+    if (k == |(NodeKind.StringLiteral, NodeKind.StringSegment)) return value(plain(Keyword.KString));
     if (k == NodeKind.InterpolatedString) {
         for (def i <- 0..n.childCount) {
             def part := b.child(id, i);
@@ -456,7 +454,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
         }
         return value(plain(Keyword.KString));
     }
-    if (k == NodeKind.ExpressionStatement || k == NodeKind.GroupExpression || k == NodeKind.Interpolation || k == NodeKind.NamedArgument)
+    if (k == |(.ExpressionStatement, .GroupExpression, .Interpolation, .NamedArgument))
         return expression(b, b.child(id, 0), hint, expected);
     if (k == NodeKind.GuardedAccessExpression) {
         ExpressionInfo result = expression(b, b.child(id, 0), hint);
@@ -469,7 +467,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
         }
         return result;
     }
-    if (k == NodeKind.ArrayLiteral || k == NodeKind.StructLiteral) return aggregate(b, id, hint);
+    if (k == |(.ArrayLiteral, .StructLiteral)) return aggregate(b, id, hint);
     if (k == NodeKind.IndexExpression) {
         if (n.value != "") {
             string name := baseName(n.value);
@@ -479,7 +477,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
         return subscript(b, id, "");
     }
     if (k == NodeKind.UnaryExpression) return unary(b, id, hint);
-    if (k == NodeKind.BinaryExpression || k == NodeKind.ElvisExpression || k == NodeKind.TypeCheck)
+    if (k == |(.BinaryExpression, .ElvisExpression, .TypeCheck))
         return binary(b, id, hint);
     if (k == NodeKind.CastExpression) return cast(b, id);
     if (k == NodeKind.IfExpression) return conditional(b, id, true, hint, expected);

@@ -32,15 +32,15 @@ fn<IntrinsicSpec> operation(string key) {
     if (key == "format.scalar") return {"format", "", [text, size, "T"], [text]};
     if (key == "memory.move") return {"memory", "", ["T"], ["T"]};
     if (key == "memory.free") return {"memory", "", ["T"], []};
-    if (key == "console.write" || key == "console.write_error") return {"console", "", [text], []};
+    if (key == |("console.write", "console.write_error")) return {"console", "", [text], []};
     if (key == "console.read_line") return {"console", "", [text], [optionalText]};
     if (key == "system.exit") return {"system", "", [Keyword.KIsize.spelling], []};
     if (key == "system.exit_message") return {"system", "", [Keyword.KIsize.spelling, optionalText], []};
 
     if (key == "char.code_point") return {"primitive", "Char", [], [Keyword.KInteger.spelling]};
     if (key == "char.format") return {"primitive", "Char", [], [text]};
-    if (key == "char.is_whitespace" || key == "char.is_letter" || key == "char.is_digit"
-        || key == "char.is_upper" || key == "char.is_lower") return {"primitive", "Char", [], [boolean]};
+    if (key == |("char.is_whitespace", "char.is_letter", "char.is_digit",
+                 "char.is_upper", "char.is_lower")) return {"primitive", "Char", [], [boolean]};
     if (key == "char.map_case") return {"primitive", "Char", [boolean], [character]};
     if (key == "string.find") return {"primitive", "String", [text, boolean], [size + Operator.OQuestion.spelling]};
     if (key == "string.matches_affix") return {"primitive", "String", [text, boolean], [boolean]};
@@ -51,25 +51,25 @@ fn<IntrinsicSpec> operation(string key) {
     if (key == "string.encode_chars") return {"primitive", "", [CHAR_ARRAY], [text]};
     if (key == "string.concat_parts") return {"primitive", "", [STRING_ARRAY], [text]};
 
-    if (key == "integer.leading_zeros" || key == "integer.trailing_zeros") return {"numeric", "Integer", [], [size]};
+    if (key == |("integer.leading_zeros", "integer.trailing_zeros")) return {"numeric", "Integer", [], [size]};
     if (key == "integer.to_string_radix") return {"numeric", "Integer", [Keyword.KInteger.spelling], [text]};
     if (key == "float.abs") return {"numeric", "Float", [], [Keyword.KSelf.spelling]};
     if (key == "float.format") return {"numeric", "Float", [], [text]};
     if (key == "numeric.error") return {"numeric", "", [text], []};
     if (key == "numeric.ordered") return {"numeric", "", ["Number", "Number", boolean], [boolean]};
-    if (key == "math.sin" || key == "math.cos" || key == "math.tan") return {"math", "", [FLOAT64], [FLOAT64]};
+    if (key == |("math.sin", "math.cos", "math.tan")) return {"math", "", [FLOAT64], [FLOAT64]};
     if (key == "math.atan2") return {"math", "", [FLOAT64, FLOAT64], [FLOAT64]};
 
     if (key == "text.utf8.decode") return {"strings", "", [BYTE_ARRAY], [optionalText]};
     if (key == "io.path.directory_status") return {"paths", "", [text], [Keyword.KInteger.spelling]};
     if (key == "io.path.read_directory") return {"paths", "", [text], [STRING_ARRAY + Operator.OQuestion.spelling]};
-    if (key == "io.file.open" || key == "io.file.open_write") return {"files", "File", [text], [OPTIONAL_FILE_ERROR]};
+    if (key == |("io.file.open", "io.file.open_write")) return {"files", "File", [text], [OPTIONAL_FILE_ERROR]};
     if (key == "io.file.read")
         return {"files", "File", [size], [BYTE_ARRAY + Operator.OQuestion.spelling, OPTIONAL_FILE_ERROR]};
     if (key == "io.file.write") return {"files", "File", [BYTE_ARRAY], [OPTIONAL_FILE_ERROR]};
-    if (key == "io.file.close" || key == "io.file.close_checked") return {"files", "File", [], [OPTIONAL_FILE_ERROR]};
+    if (key == |("io.file.close", "io.file.close_checked")) return {"files", "File", [], [OPTIONAL_FILE_ERROR]};
     if (key == "io.file.seek") return {"files", "File", [INT64], [OPTIONAL_FILE_ERROR]};
-    if (key == "collections.ownership.acquire" || key == "collections.ownership.release" || key == "collections.ownership.delete")
+    if (key == |("collections.ownership.acquire", "collections.ownership.release", "collections.ownership.delete"))
         return {"collections", "OwningList", ["Object"], []};
     if (key == "collections.ownership.check_mutation") return {"collections", "OwningList", [], []};
     if (key == "collections.ownership.set_cleanup") return {"collections", "OwningList", [boolean], []};
@@ -90,7 +90,7 @@ fn registerFamily(SymbolTable table, usize id, string key, TokenSpan span) {
     string name := if (key == "primitive.integer") "Integer" else if (key == "primitive.float") "Float"
         else if (key == "primitive.char") "Char" else if (key == "primitive.string") "String"
         else if (key == "primitive.bool") "Bool" else "";
-    string path := if (name == "Integer" || name == "Float") "std/numeric.co" else "std/primitive.co";
+    string path := if (name == |("Integer", "Float")) "std/numeric.co" else "std/primitive.co";
     if (name == "") invalid(table, key, span, "unknown primitive family");
     else if (!symbol.visible || !standardNamespace(table, symbol.owner) || !table.libraryFile(symbol.file, path))
         invalid(table, key, span, "requires a public declaration in namespace std in " + path);
@@ -113,10 +113,10 @@ fn<string> siteError(SymbolTable table, Symbol symbol, string key, IntrinsicSpec
     string path := "std/" + spec.module + ".co";
     bool registered := table.libraryFile(symbol.file, path);
     def owner := table.get(symbol.owner);
-    bool primitive := spec.owner != "" && (spec.module == "numeric" || spec.module == "primitive");
+    bool primitive := spec.owner != "" && spec.module == |("numeric", "primitive");
     bool method := spec.owner != "" && !primitive;
     if (primitive) {
-        bool formatter := key == "float.format" || key == "char.format";
+        bool formatter := key == |("float.format", "char.format");
         bool member := if (formatter) symbol.kind == SymbolKind.Operator && symbol.name == "str" else symbol.kind == SymbolKind.Method;
         if (!member || !registered || table.familySymbol(spec.owner) != symbol.owner)
             return "requires " + (if (formatter) "operator ::str" else "a method") + #" on the {spec.owner} primitive family in {path}";
@@ -191,7 +191,7 @@ pub fn<ResolvedType> primitiveParent(SymbolTable table, usize id, NodeId parent)
     string name := table.familyName(id);
     def unit := table.unit(id);
     def span := unit.node(parent).span;
-    if (name != "Integer" && name != "Float") {
+    if (name != &("Integer", "Float")) {
         table.fail(DiagnosticCode.InvalidIntrinsicBinding, "This primitive family has no parent type", span);
         return {"", 0};
     }
@@ -210,7 +210,7 @@ fn<usize> fileError(SymbolTable table, usize owner, string key) {
     usize errors := table.member(space, "FileError", SymbolKind.Type);
     if (errors == 0 || table.get(errors).owner != space || table.syntax(errors).kind != NodeKind.EnumDeclaration) return 0;
     string[] cases = ["InvalidPath", "NotFound", "PermissionDenied", "OpenFailed", "AlreadyOpen", "NotOpen", "ReadFailed"];
-    bool writes := key == "io.file.write" || key == "io.file.close_checked";
+    bool writes := key == |("io.file.write", "io.file.close_checked");
     if (key == "io.file.seek" || writes) cases.append("SeekFailed");
     if (writes) cases.append("WriteFailed");
     for (def name <- cases) if (table.member(errors, name, SymbolKind.EnumCase) == 0) return 0;

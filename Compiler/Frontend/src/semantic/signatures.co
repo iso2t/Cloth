@@ -57,11 +57,11 @@ fn<DeclarationInfo> operatorSignature(SymbolTable table, usize id, DeclarationIn
     bool provider := node.value.startsWith(Operator.OColonColon.spelling);
     bool reverse := table.rightReceiver(id);
     usize arity := info.parameters::size;
-    bool unary := op == Operator.OPlus || op == Operator.OMinus || op == Operator.OTilde || op == Operator.ONot;
-    bool binary := precedence(op) >= 0 && op != Operator.OPointerRight && op != Operator.OPointerLeft;
+    bool unary := op == |(Operator.OPlus, Operator.OMinus, Operator.OTilde, Operator.ONot);
+    bool binary := precedence(op) >= 0 && op != &(Operator.OPointerRight, Operator.OPointerLeft);
     bool step := isStep(op);
     bool update := op == Operator.OIndexWrite || (assignment(op)
-        && op != Operator.OAssign && op != Operator.OFinalAssign);
+        && op != &(Operator.OAssign, Operator.OFinalAssign));
     string problem = "";
     for (def parameter <- info.parameters) {
         if (parameter.optional) problem = "requires explicit operands";
@@ -71,11 +71,11 @@ fn<DeclarationInfo> operatorSignature(SymbolTable table, usize id, DeclarationIn
             if (reverse || arity != 0 || (provider && selector != ""))
                 problem = "requires an empty parameter list and an implicit receiver";
             else if (!provider && !binary && op != Operator.OPointerRight) problem = "does not take a type selector";
-            else if (selector.contains(AUTO_WIDTH) && selector != Keyword.KInteger.spelling + AUTO_WIDTH
-                && selector != Keyword.KFloat.spelling + AUTO_WIDTH)
+            else if (selector.contains(AUTO_WIDTH)
+                && selector != &(Keyword.KInteger.spelling + AUTO_WIDTH, Keyword.KFloat.spelling + AUTO_WIDTH))
                 problem = "requires a scalar signed integer or floating-point type for a captured width";
             else if (selector == Keyword.KVoid) problem = "requires a value type as its selector";
-        } else if (update || op == Operator.OIndexRead || op == Operator.OIndexValidate || op == Operator.OForeach) {
+        } else if (update || op == |(Operator.OIndexRead, Operator.OIndexValidate, Operator.OForeach)) {
             usize required := if (op == Operator.OIndexWrite) 2 else if (step || op == Operator.OForeach) 0 else 1;
             if (reverse || arity != required) problem = "has the wrong operand count or receiver position";
         } else if ((arity == 0 && (!unary || reverse)) || (arity == 1 && !binary) || arity > 1)
@@ -85,8 +85,9 @@ fn<DeclarationInfo> operatorSignature(SymbolTable table, usize id, DeclarationIn
         bool comparison := isComparison(op);
         ResolvedType? fixed = null;
         if (op == Operator.OPointerRight) fixed = info.value;
-        else if (op == Keyword.KIs || (selector == "" && (comparison || op == Operator.ONot || op == Operator.OColon
-            || op == Operator.OIndexValidate))) fixed = plain(Keyword.KBoolean);
+        else if (op == Keyword.KIs || (selector == ""
+                 && (comparison || op == |(Operator.ONot, Operator.OColon, Operator.OIndexValidate))))
+            fixed = plain(Keyword.KBoolean);
         else if (provider && op == "str") fixed = plain(Keyword.KString);
         if (fixed != null) {
             if (info.results::size == 0) info.results.append(fixed);
@@ -117,7 +118,7 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
     SourceUnit u := table.unit(id);
     Node declaration := u.node(s.declaration);
     DeclarationInfo info = {plain(""), [], [], [], [], null, ""};
-    if (s.kind == SymbolKind.File || s.kind == SymbolKind.Namespace) return info;
+    if (s.kind == |(.File, .Namespace)) return info;
     if (s.kind == SymbolKind.Type) {
         if (s.name == "Object") table.fail(DiagnosticCode.InvalidClassMember, "Object is the built-in class root", s.span);
         info.value = {s.name, id};
@@ -167,12 +168,11 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
             if (bounds > 1 && width != null)
                 table.fail(DiagnosticCode.InvalidGenericBound, u.node(width).value + " must be the only type bound",
                            u.node(width).span, "", u.nameSpan(child));
-        } else if (n.kind == NodeKind.TypeReference && (s.kind == SymbolKind.Field || s.kind == SymbolKind.Constant
-                   || s.kind == SymbolKind.State || s.kind == SymbolKind.Operator)) {
+        } else if (n.kind == NodeKind.TypeReference && s.kind == |(.Field, .Constant, .State, .Operator)) {
             info.value = resolveType(table, id, child);
-            if (info.value.name == Keyword.KVoid && s.kind != SymbolKind.State && s.kind != SymbolKind.Operator)
+            if (info.value.name == Keyword.KVoid && s.kind != &(.State, .Operator))
                 table.fail(DiagnosticCode.VoidType, "A value needs a non-void type", n.span);
-        } else if (n.kind == NodeKind.ParentType || n.kind == NodeKind.StateOwner) {
+        } else if (n.kind == |(.ParentType, .StateOwner)) {
             NodeId? part := u.first(child, NodeKind.TypeReference);
             ResolvedType parent := if (declaration.kind == NodeKind.IntrinsicDeclaration) primitiveParent(table, id, child)
                 else resolveType(table, id, if (part == null) child else part);
@@ -188,8 +188,7 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
             if (s.kind == SymbolKind.State) {
                 if (parent.symbol == 0 || parent.nullable() || parent.array())
                     table.fail(DiagnosticCode.InvalidStateAttachment, "Expected a named parent type", s.span);
-                else if (table.syntax(parent.symbol).kind != NodeKind.ClassDeclaration
-                         && table.syntax(parent.symbol).kind != NodeKind.InterfaceDeclaration)
+                else if (table.syntax(parent.symbol).kind != &(.ClassDeclaration, .InterfaceDeclaration))
                     table.fail(DiagnosticCode.InvalidStateAttachment, "A state needs a class or interface host",
                                s.span, "", table.get(parent.symbol).span);
             }
@@ -203,8 +202,8 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
         def t := info.value;
         bool enumeration := t.symbol != 0 && !t.array() && !t.borrowed() && table.syntax(t.symbol).kind == NodeKind.EnumDeclaration;
         bool range := t.symbol != 0 && t.symbol == table.rangeStruct && t.range() && t.endpoint().numeric();
-        if (t.nullable() || !(t.numeric() || t.name == Keyword.KBoolean || t.name == Keyword.KCharacter
-            || t.name == Keyword.KString || enumeration || range)) {
+        if (t.nullable() || !(t.numeric() || t.name == |(Keyword.KBoolean, Keyword.KCharacter, Keyword.KString)
+            || enumeration || range)) {
             NodeId? site := u.first(s.declaration, NodeKind.TypeReference);
             table.fail(DiagnosticCode.InvalidConstant,
                        "A constant requires a concrete integer, float, bool, char, string, enum, or numeric range type",

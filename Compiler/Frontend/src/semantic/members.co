@@ -23,7 +23,7 @@ using token.type_spellings: ARRAY_SUFFIX;
 fn<usize?> arrayArity(string name) {
     if (name == "clear") return 0;
     if (name == "insert") return 2;
-    if (name == "append" || name == "removeAt" || name == "reserve") return 1;
+    if (name == |("append", "removeAt", "reserve")) return 1;
     return null;
 }
 
@@ -77,7 +77,7 @@ fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
     if (n.kind == NodeKind.SafeMemberCallExpression) b.restore(before);
     if (b.failed() || b.stopped) return empty(false);
     if (name == "clear") b.forgetCells(b.child(id, 0));
-    if (name == "insert" || name == "removeAt")
+    if (name == |("insert", "removeAt"))
         b.forgetCells(b.child(id, 0), constantIndex(b.program, b.body, b.child(id, 1)));
     if (name != "reserve" && b.part(id, 0).kind == NodeKind.NameExpression) {
         usize slot := b.local(b.part(id, 0).value);
@@ -117,10 +117,10 @@ fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t, bool receiver) {
                 #"Type metadata ::{name} requires {need}, got '{type.spelling()}'", b.unit.nameSpan(id));
         }
         if (name == "element") return value(plain(Keyword.KTypeinfo));
-        if (name == "extent" || name == "rank" || name == "width") return value(plain(Keyword.KUsize));
+        if (name == |("extent", "rank", "width")) return value(plain(Keyword.KUsize));
         if (name.startsWith("is") || name == "hasextent") return value(plain(Keyword.KBoolean));
     }
-    if (name == "min" || name == "max") {
+    if (name == |("min", "max")) {
         if (t.nullable()) b.table.fail(DiagnosticCode.NullablePayloadAccess, #"Provider '{name}' requires a present value", b.unit.nameSpan(id));
         return value(t);
     }
@@ -160,7 +160,7 @@ fn unknownMethod(Body b, NodeId id, string receiver) {
 pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] destinations) {
     Node n := b.node(id);
     b.fieldReceiver = b.initializing != 0 && n.kind == NodeKind.MemberExpression && b.part(id, 0).kind == NodeKind.NameExpression;
-    bool scoped := n.kind == NodeKind.ProviderExpression || n.kind == NodeKind.ScopedCallExpression || n.kind == NodeKind.NewExpression;
+    bool scoped := n.kind == |(.ProviderExpression, .ScopedCallExpression, .NewExpression);
     NodeId base := b.child(id, 0);
     ExpressionInfo root = empty();
     // The left side of ::new names a type even if a local has that name.
@@ -191,14 +191,13 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         b.program.record(b.body, base, root);
     }
     ResolvedType t = root.first();
-    bool guard := n.kind == NodeKind.SafeMemberExpression || n.kind == NodeKind.SafeMemberCallExpression;
+    bool guard := n.kind == |(.SafeMemberExpression, .SafeMemberCallExpression);
     if (guard) {
         t = b.declaredType(b.child(id, 0), t);
         if (!t.nullable()) b.table.fail(DiagnosticCode.InvalidGuardedReceiver, "Guarded access requires a nullable receiver", n.span);
         t = t.payload();
     }
-    bool invoke := n.kind == NodeKind.MemberCallExpression || n.kind == NodeKind.SafeMemberCallExpression
-        || n.kind == NodeKind.ScopedCallExpression;
+    bool invoke := n.kind == |(.MemberCallExpression, .SafeMemberCallExpression, .ScopedCallExpression);
     if (n.kind == NodeKind.ProviderExpression && t.name == Keyword.KNull) {
         b.table.fail(DiagnosticCode.ExplicitNullableType, "A provider needs a typed receiver", b.part(id, 0).span, "no payload type");
         return empty();
@@ -258,7 +257,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
     }
     usize qualifier = 0;
     if (n.kind == NodeKind.ScopedCallExpression && owner != 0 && b.part(id, 0).kind == NodeKind.ProviderExpression
-        && (b.table.get(owner).kind == SymbolKind.State || b.table.get(owner).kind == SymbolKind.StateAttachment)) {
+        && b.table.get(owner).kind == |(.State, .StateAttachment)) {
         qualifier = owner;
         NodeId receiver := b.child(b.child(id, 0), 0);
         t = stateHost(b, receiver, b.program.expression(b.body, receiver).first());
@@ -323,7 +322,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
     }
     for (def target <- candidates) {
         Symbol s := b.table.get(target);
-        if (s.kind == SymbolKind.Field || s.kind == SymbolKind.EnumCase || s.kind == SymbolKind.Constant) {
+        if (s.kind == |(.Field, .EnumCase, .Constant)) {
             if (!b.access(target, id)) return empty();
             if (b.part(id, 0).value == Keyword.KSelf) b.initialized(target, id);
             if (s.kind == SymbolKind.Constant) checkConstant(b.program, target, b.unit.nameSpan(id));
@@ -346,7 +345,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
             b.table.fail(DiagnosticCode.PrivateNestedType, #"'{s.name}' is private", where, "", s.span);
             return empty();
         }
-        if (s.kind == SymbolKind.Type || s.kind == SymbolKind.Namespace || s.kind == SymbolKind.State || s.kind == SymbolKind.StateAttachment)
+        if (s.kind == |(.Type, .Namespace, .State, .StateAttachment))
             return value({s.name, target}, target, true);
         if (s.kind == SymbolKind.Operator && n.kind == NodeKind.ProviderExpression) {
             if (b.defaultRoot(b.child(id, 0)) && n.value == "str")

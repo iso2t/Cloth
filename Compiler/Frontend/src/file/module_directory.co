@@ -13,7 +13,7 @@ fn<string> fileKey(string parent, string name) {
     if (dot == null) return key;
     string suffix := name.substring(dot, name::size);
     string lower := suffix.toLowerCase();
-    if (lower != suffix && (lower == ".co" || lower == ".clib")
+    if (lower != suffix && lower == |(".co", ".clib")
         && sameFile(parent + name, parent + name.removeSuffix(suffix) + lower))
         return key.removeSuffix(suffix) + lower;
     return key;

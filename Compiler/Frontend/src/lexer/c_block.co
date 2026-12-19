@@ -17,7 +17,7 @@ typedef<enum> Mode {
 // C splices physical lines before it recognizes quotes and comments. Keep
 // physical indices so the emitted token still covers the original source.
 fn<char, usize> next(SourceFile source, usize at) {
-    while (source.at(at) == '\\' && (source.at(at + 1) == '\n' || source.at(at + 1) == '\r')) {
+    while (source.at(at) == '\\' && source.at(at + 1) == |('\n', '\r')) {
         at += 2;
         if (source.at(at - 1) == '\r' && source.at(at) == '\n') at++;
     }
@@ -33,19 +33,19 @@ pub fn<usize?> cBlockEnd(SourceFile source, usize opening) {
         char look, usize after = next(source, following);
         at = following;
         if (mode == Mode.LineComment) {
-            if (ch == '\n' || ch == '\r') mode = Mode.Code;
+            if (ch == |('\n', '\r')) mode = Mode.Code;
         } else if (mode == Mode.BlockComment) {
             if (ch == '*' && look == '/') {
                 at = after;
                 mode = Mode.Code;
             }
-        } else if (mode == Mode.String || mode == Mode.Character) {
+        } else if (mode == |(.String, .Character)) {
             if (ch == '\\') at = after;
             else if (ch == (if (mode == Mode.String) '"' else '\'')) mode = Mode.Code;
-        } else if (ch == '/' && (look == '*' || look == '/')) {
+        } else if (ch == '/' && look == |('*', '/')) {
             mode = if (look == '*') Mode.BlockComment else Mode.LineComment;
             at = after;
-        } else if (ch == '"' || ch == '\'') {
+        } else if (ch == |('"', '\'')) {
             mode = if (ch == '"') Mode.String else Mode.Character;
         } else if (ch == '{' || (ch == '<' && look == '%')) {
             if (ch == '<') at = after;
