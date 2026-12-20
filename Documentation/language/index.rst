@@ -40,6 +40,7 @@ Expressions and statements
 * `Member access, data providers, and type information <expressions/Access.rst>`_
 * `Console functions, exit, and primitive methods <expressions/Builtins.rst>`_
 * `Control flow <statements/ControlFlow.rst>`_ covers conditionals,
-  `match expressions and statements <statements/ControlFlow.rst#match-expressions-and-statements>`_, loops,
-  ``break``, and ``continue``. For ``operator foreach()``, see
+  `match expressions and statements <statements/ControlFlow.rst#match-expressions-and-statements>`_,
+  `loop guards <statements/ControlFlow.rst#loop-guards>`_, ``break``,
+  and ``continue``. For ``operator foreach()``, see
   `Collection iteration <statements/ControlFlow.rst#collection-iteration>`_.

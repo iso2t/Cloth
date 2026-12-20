@@ -408,6 +408,14 @@ after lowering a nested match. Exhaustiveness lets the final failed
 test end in ``unreachable`` when there is no fallback. See the
 `match result tests <../../../Compiler/Tests/Frontend/Driver/match-results.co>`_.
 
+Lower ``LoopGuard`` as a conditional statement inside ``loopBody``, after
+installing the loop's jump targets. A failed test skips the body and
+reaches the same cleanup and continuation as ``continue``. This keeps
+the range step, snapshot advance, or ``while`` test reachable even when
+every path through the body jumps. The `loop guard tests
+<../../../Compiler/Tests/Frontend/Driver/loop-guards.co>`_ include a
+rejected iteration whose step triggers the range progress check.
+
 Guarded access evaluates the receiver once. When the checked
 type is nullable, its presence byte branches around the continuation.
 On the present edge, the continuation refers to the captured

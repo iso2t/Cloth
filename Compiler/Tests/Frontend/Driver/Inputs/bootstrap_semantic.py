@@ -106,6 +106,9 @@ Symbols: main
     compare("fn f(bool b) { int? x = 1; while (b) { int? x = null; x = null; } int n = x + 1; }")
     compare("fn f() { int? x = 1; do { int n = x + 1; x = null; break; } while (true); }")
     compare("fn f(bool b) { int? x = 1; while (x != null && b) { int n = x + 1; x = null; } }")
+    compare("fn f(int?[] values) { for (int? n <- values) |n != null| { int value = n; } }")
+    compare("fn f(int n) { while (true) |n| break; }", "C3014")
+    compare("fn<int> f(bool ready) { do |ready| return 1; while (false); }", "C3033")
     compare("typedef<class> C(pub def<int?> x) { pub C() : (42) {} } fn clear(C c) { c.x = null; } "
             "fn<int> f(C c) { c.x = 4; clear(c); return c.x + 1; }", "C3062")
 

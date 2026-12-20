@@ -586,10 +586,11 @@ fn assign(Body b, NodeId id) {
     }
 }
 
-fn condition(Body b, NodeId id) {
+fn condition(Body b, NodeId id, bool loopGuard ?: false) {
     ResolvedType t := scalar(b, id);
     if (t.name != &(Keyword.KBoolean, "never"))
-        b.table.fail(DiagnosticCode.NonBooleanCondition, "A condition must have type bool", b.node(id).span);
+        b.table.fail(DiagnosticCode.NonBooleanCondition,
+            if (loopGuard) "A loop guard must have type bool" else "A condition must have type bool", b.node(id).span);
 }
 
 fn<ExpressionInfo> branch(Body b, NodeId id, bool required, ResolvedType? hint, final ResolvedType[] expected) {
@@ -686,7 +687,7 @@ fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint
         NodeId conditionId := b.child(id, i);
         bool possible = reachable;
         if (test) {
-            condition(b, conditionId);
+            condition(b, conditionId, n.kind == NodeKind.LoopGuard);
             // The test runs on both edges. Its calls can invalidate
             // receiver and state facts even if the true arm returns.
             if (reachable) incoming = b.locals;
@@ -944,6 +945,9 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
         reachesContinuation = statement(b, b.child(id, 0)).fallsThrough || b.jumps.continues;
         if (!reachesContinuation && !b.jumps.breaks) sourceExited = true;
         if (!checkedTest) {
+            // An explicit continue can reach the test without the proofs
+            // established on the guard or body's fallthrough path.
+            if (b.jumps.continues) b.restore(before);
             // A jump in the trailing condition belongs to the enclosing
             // loop. Only jumps in the body target this do-while.
             def inner := b.jumps;
@@ -980,7 +984,7 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
         when .BindingDeclaration = bind(b, id);
         when |(.Assignment, .Update) = assign(b, id);
         when |(.WhileStatement, .DoWhileStatement, .ForStatement) = { return loop(b, id); };
-        when .IfStatement = {
+        when |(.IfStatement, .LoopGuard) = {
             def flow := conditional(b, id, false, null);
             if (!b.failed()) b.program.record(b.body, id, flow);
             return flow;

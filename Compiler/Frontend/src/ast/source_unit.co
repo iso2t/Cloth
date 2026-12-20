@@ -14,7 +14,7 @@ pub typedef<enum> NodeKind {
         ReturnType, Parameter, DefaultArgument, Block, ExpressionBody, IntrinsicBody, InteropBody,
         BindingDeclaration, BindingTarget, BindingGuard, DeferredBlock, Assignment, Update,
         ExpressionStatement, ReturnStatement, IfStatement, WhileStatement, DoWhileStatement,
-        ForStatement, BreakStatement, ContinueStatement, Discard,
+        ForStatement, LoopGuard, BreakStatement, ContinueStatement, Discard,
         NameExpression, TypeExpression, StateExpression, IntegerLiteral, FloatLiteral,
         CharacterLiteral, BooleanLiteral, NullLiteral, StringLiteral, InterpolatedString,
         StringSegment, Interpolation, ArrayLiteral, StructLiteral, GroupExpression, IfExpression,
@@ -34,8 +34,8 @@ pub typedef<struct> Node {
     pub NodeKind kind, pub string value, pub TokenSpan span,
     pub usize firstToken, pub usize pastToken, pub usize firstChild, pub usize childCount;
 
-    // Both conditionals store test/body pairs followed by an optional
-    // fallback. A match has one extra child for its captured subject.
+    // Conditionals store test/body pairs followed by an optional fallback.
+    // A match starts with its subject. A loop guard has just one pair.
     pub mt<usize> firstTest() = if (kind == NodeKind.MatchExpression) 1 else 0;
     pub mt<bool> isArm(usize i) = i >= firstTest() && (i + 1 == childCount || (i - firstTest()) % 2 == 1);
 }

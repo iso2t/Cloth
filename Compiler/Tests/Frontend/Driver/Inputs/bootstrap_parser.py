@@ -102,8 +102,12 @@ fn f() {
     int later = { return 7; };
     (*ptr) = 2;
     for (def i <- 0..=3; i++) if (i == 1) continue; else break;
+    for (def n <- items) |n != null| consume(n);
+    while (next()) |ready| {}
+    do |ready| break; while (again);
 }""")
     assert guards.count("BindingGuard") == 3
+    assert guards.count("LoopGuard") == 3
     assert guards.count("BinaryExpression: |") == 2
     for name in ("MemberExpression: high", "TypeReference: pkg.Amount", "Assignment: =",
                  "StructLiteral", "DeferredBlock", "ForStatement", "Update: ++", "ContinueStatement"):
@@ -144,6 +148,7 @@ pub { namespace test {
         "typedef<interface> I { fn f() {} }", "typedef<enum> Bad {}", "fn f() { x := 2; }",
         "fn f() { def x := { make<A, B>() }; }", "fn f() { a?.b.c = 0; }",
         "fn f() { a.b::c = 0; }", "fn f() { for (i <- xs) {} }", "fn f() { while (ready); }",
+        "fn f() { do || {} while (ready); }", "fn f() { while (ready) |ok| |more| {} }",
         "fn f() { int n { .constraint = 0..4 } = 0; }", "fn f() { int n |0..4 = 0; }",
         "fn f() { int n |0..4|= 0; }", "fn f() { x > > y; }", "fn f() { foo(1,); }",
         'fn f() { string é = "x"\r\n}', "fn f() { int n = 0; ", "fn f() { int n = 0; 🐈 }",

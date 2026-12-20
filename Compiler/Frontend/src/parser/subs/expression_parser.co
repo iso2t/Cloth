@@ -452,7 +452,7 @@ fn matchTest(Parser p, Node subject) {
     p.finish(test, NodeKind.BinaryExpression, Operator.OAnd.spelling);
 }
 
-// Match guards and declaration guards share delimiters. Their callers
+// Match, loop and declaration guards share delimiters. Their callers
 // attach the appropriate node and check for a boolean or a constant range.
 pub fn parseGuard(Parser p, string form) {
     if (p.previous().touches(p.peek()) || !p.peek().touches(p.peek(1))) {

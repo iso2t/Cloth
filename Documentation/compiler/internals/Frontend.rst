@@ -50,7 +50,8 @@ unreachable. After the last arm, any uncovered input is an error,
 including in a statement. See the `match checking examples
 <../../../Compiler/Tests/Frontend/Semantic/match-cases.test>`_.
 
-The parser uses the same pipe delimiters for match guards and
+The parser uses the same pipe delimiters for match guards,
+`loop guards <../../language/statements/ControlFlow.rst#loop-guards>`_ and
 `declaration guards <../../language/statements/Bindings.rst#numeric-binding-constraints>`_.
 In ``int n |0..4| = 2;`` the ``BindingDeclaration`` holds a ``BindingTarget``,
 a ``BindingGuard`` and the initializer, in that order. The guard spans
@@ -59,6 +60,15 @@ range at the local's numeric type and records its bounds for later
 writes. See the `parser fixture
 <../../../Compiler/Tests/Frontend/Parser/declaration-guards.co>`_ and
 `constraint cases <../../../Compiler/Tests/Frontend/Semantic/binding-constraints-cases.test>`_.
+
+In a guarded loop, a ``LoopGuard`` occupies the loop's body slot. Its
+children are the condition and the original body. This keeps the optional
+``for`` step and the trailing ``while`` test in their usual positions.
+The checker handles the pair like a statement ``if`` with no ``else``.
+The true branch can use facts established by the guard. The false branch
+can reach the next iteration even when the body always returns. See the
+`loop parser fixture <../../../Compiler/Tests/Frontend/Parser/loop-guards.co>`_
+and `loop guard cases <../../../Compiler/Tests/Frontend/Semantic/loop-guard-cases.test>`_.
 
 Declaration collection builds a ``SymbolTable`` for each file, including
 the scopes of types and states. Overloads share a name and retain their

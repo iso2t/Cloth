@@ -1,5 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+# A loop guard highlights the condition inside the pipes.
+# RUN: echo 'fn f(int count) { while (true) |count| break; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=LOOP-GUARD --input-file "%t.err"
+# LOOP-GUARD: [C3014] Error: A loop guard must have type bool
+# LOOP-GUARD: .co:1:33
+# LOOP-GUARD: ^^|^^
+
 # A parameter error highlights just the declared type, excluding final and the default.
 # RUN: echo 'fn f(int x, final int& v ?: x) {}' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
