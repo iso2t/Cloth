@@ -29,7 +29,7 @@ using lowering.invariants: GuardedStorage, invariantBody;
 using lowering.statements: block;
 using lowering.expressions: expression;
 using lowering.storage_borrows: BorrowedSlot, captureAddress, checkElement, unpackBorrow;
-using lowering.system_exit: exitIntrinsic;
+using lowering.system_exit: diagnosticSite, exitIntrinsic;
 using lowering.state_value: statePrologue;
 using lowering.text_intrinsics: textIntrinsic;
 using lowering.scalars: numericIntrinsic;
@@ -839,7 +839,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         NodeId? guard := syntax.first(symbol.declaration, NodeKind.CallableGuard);
         if (guard == null) { fail(program.table.get(program.symbolFor(context)).declaration, "Missing callable guard"); return; }
         def test := syntax.child(guard, 0);
-        def caller := module.runtime("guard_site", module.pointer(), [module.initial(module.pointer())]);
+        def caller := module.runtime("precondition_site", module.pointer(), [module.initial(module.pointer())]);
         ValueRef valid = {0, 0};
         if (source == context) {
             usize before := mark();
@@ -864,10 +864,10 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         module.branch(valid, pass, violation);
         module.position(violation);
         def span := syntax.node(test).span;
-        def predicate := span.source.slice(span.start.offset, span.end.offset);
-        string message := #"precondition violated in '{symbol.name}'\n  Guard: {predicate}"
-            + #"\n  Declared at {span.source.path}:{span.start.line}:{span.start.column}";
-        module.runtime("precondition_failed", module.scalar(Scalar.Void), [module.exitLabel(message, false), caller]);
+        def message := #"Precondition violated in '{symbol.name}'";
+        module.runtime("precondition_failed_at", module.scalar(Scalar.Void),
+                       [module.exitLabel(DiagnosticCode.RuntimePreconditionViolation.code, false),
+                        module.exitLabel(message, false), caller, diagnosticSite(self, span)]);
         module.unreachable();
         module.position(pass);
     }

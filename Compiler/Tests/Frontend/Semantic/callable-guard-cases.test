@@ -165,17 +165,17 @@ typedef<class> C {
 }
 fn g(C c) { c::read(-1); }
 
-# Empty, loose, duplicate and unsupported declarations.
+# Spacing is optional. Empty and duplicate guards are invalid.
 EXPECT: C2000
 fn f() || {}
 
-EXPECT: C2000
+EXPECT: OK
 fn f()|true| {}
 
-EXPECT: C2000
+EXPECT: OK
 fn f() | true| {}
 
-EXPECT: C2000
+EXPECT: OK
 fn f() |true | {}
 
 EXPECT: C2000
@@ -184,7 +184,7 @@ fn f() |true {}
 EXPECT: C2000
 fn f() |true| |false| {}
 
-EXPECT: C2000
+EXPECT: OK
 fn<int> f() |true|= 42;
 
 EXPECT: C2000

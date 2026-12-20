@@ -126,6 +126,21 @@ typedef<interface> I { pub mt f(int n) |n > 0|; }
 typedef<class> C { pub state<int> ::get(int n) |n > 0|; }
 """)
     assert entry.count("CallableGuard") == 3
+    compact = shape("""\
+fn<int> get(int n)| n > 0 |=n;
+typedef<struct> Bounds|low <= high|{ pub int low, pub int high; }
+fn f(int flags, bool ok) {
+    int n| 0..4 |=2;
+    while(ok)| ok |n++| ok |;
+    flags|=1|2|ok|;
+    flags... { when 1|2| ok |= {}; when _ = {}; }
+    return |ok |;
+}
+""")
+    for kind in ("CallableGuard", "TypeGuard", "BindingGuard", "LoopGuard", "JumpGuard", "Assignment: |="):
+        assert kind in compact, (kind, compact)
+    assert compact.count("AssignmentGuard") == 2
+    assert compact.count("BinaryExpression: |") == 2
     types = shape("""\
 typedef<struct> Pair<T> |low <= high| { pub T low, pub T high; }
 typedef<class> Base(pub int mask) |(mask | 2) == 3|;
@@ -173,12 +188,12 @@ pub { namespace test {
         "fn f() { def x := { make<A, B>() }; }", "fn f() { a?.b.c = 0; }",
         "fn f() { a.b::c = 0; }", "fn f() { for (i <- xs) {} }", "fn f() { while (ready); }",
         "fn f() { do || {} while (ready); }", "fn f() { while (ready) |ok| |more| {} }",
-        "fn f() { return |ready |; }", "fn f() { break |ready| |done|; }",
+        "fn f() { return |ready; }", "fn f() { break |ready| |done|; }",
         "fn f() { obj::tick() ||; }", "fn f() { obj -> Ready |ok| |more|; }",
-        "fn f() { x += 1 |ok; }", "fn f() { a, b = b, a |ok| |more|; }",
-        "fn f() || {}", "fn f() |ok| |more| {}", "fn f() |true|= work();",
+        "fn f() { x++ |ok; }", "fn f() { a, b = b, a |ok| |more|; }",
+        "fn f() || {}", "fn f() |ok| |more| {}", "fn f() |true = work();",
         "fn f() { int n { .constraint = 0..4 } = 0; }", "fn f() { int n |0..4 = 0; }",
-        "fn f() { int n |0..4|= 0; }", "fn f() { x > > y; }", "fn f() { foo(1,); }",
+        "fn f() { int n | | = 0; }", "fn f() { x > > y; }", "fn f() { foo(1,); }",
         'fn f() { string é = "x"\r\n}', "fn f() { int n = 0; ", "fn f() { int n = 0; 🐈 }",
         "fn ok() {}\nfn<int> bad() = ;", nested(257), "fn<int> huge() = 0x1" + "0" * 16384 + ";",
     ):

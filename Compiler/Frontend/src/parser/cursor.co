@@ -8,6 +8,8 @@ pub typedef<struct> Mark { pub usize token, pub usize base; }
 
 pub fn<string> found(Token t) = if (t.type == TokenType.EndOfFile) "end of file" else #"'{t.lexeme}'";
 
+pub typedef<enum> GuardPart { pub Value, pub Condition, pub Loop; }
+
 pub final typedef<class> Parser(pub SourceUnit unit) {
     def<usize> index = 0;
     pub def<bool> failed = false;
@@ -15,6 +17,7 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
     pub def<bool> whileTrailer = false;
     // Start of a pattern, value list or condition with top-level pipe delimiters.
     pub def<usize> guardHead = usize::max;
+    pub def<GuardPart> guardPart = GuardPart.Value;
     pub def<bool> tentative = false;
     pub def<bool> bindingReturn = false;
     pub def<bool> allowAutoWidth = false;
@@ -57,8 +60,11 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
         return true;
     }
 
-    // Only join closing angles in operator context. Whitespace breaks a shift.
+    // Rejoin adjacent tokens only in operator context. A closing
+    // type argument or guard consumes its own delimiter directly.
     pub mt<string> peekOperator() {
+        if (at(Operator.OPipe) && at(Operator.OAssign, 1) && peek().touches(peek(1)))
+            return Operator.OPipeEqual.spelling;
         if (at(Operator.OGreater) && peek().touches(peek(1))) {
             if (at(Operator.OGreater, 1)) return Operator.OShiftRight.spelling;
             if (at(Operator.OGreaterEqual, 1)) return Operator.OShiftRightEqual.spelling;
@@ -67,7 +73,7 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
     }
 
     pub mt consumeOperator(string op) {
-        if (op == |(Operator.OShiftRight, Operator.OShiftRightEqual)) advance();
+        if (op == |(Operator.OShiftRight, Operator.OShiftRightEqual, Operator.OPipeEqual)) advance();
         advance();
     }
 

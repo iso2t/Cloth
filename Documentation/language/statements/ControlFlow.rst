@@ -100,11 +100,11 @@ Patterns and guards
        when > 0 = 10;
    };
 
-Leave a space outside each guard pipe and keep the pipes touching the
-condition. The space before ``=`` matters because ``|=`` is a compound
-assignment. At the top level of a pattern or guard, ``a | b`` and ``a|b``
-both mean bitwise OR. A leading ``|(a, b)`` groups alternatives, and
-``||`` keeps its usual meaning of logical OR.
+Spaces around and inside the guard pipes are optional. For example,
+``when 0| ready |=1;`` and ``when 0 |ready| = 1;`` select the same arm.
+A leading ``|(a, b)`` groups alternatives. An infix pipe in the pattern
+can combine flags. See `Guard pipes and bitwise OR
+<../expressions/Operators.rst#guard-pipes-and-bitwise-or>`_.
 
 .. code-block:: text
 
@@ -212,9 +212,9 @@ Loop guards
 
 Write one optional ``|condition|`` immediately before the loop body.
 It follows the closing ``)`` of a ``for`` or ``while`` header, or the
-``do`` keyword. The body can be a block or a single statement. Keep the
-pipes tight against the condition and leave space outside them, as in
-`match guards <#patterns-and-guards>`_. Combine tests with ``&&`` or ``||``.
+``do`` keyword. The body can be a block or a single statement. Both
+``while (more) | ready | work();`` and ``while(more)|ready|work();``
+apply the same filter. Combine tests with ``&&`` or ``||``.
 
 Cloth evaluates the guard once each time the loop would enter the body.
 The guard must produce a ``bool``. A true result runs the body. A false
@@ -590,10 +590,10 @@ and 2, then stops at -1. When the ``continue`` guard fails, the following
 statements know that ``n`` is present. When the ``break`` guard fails,
 execution reaches the addition in the same iteration.
 
-Use a space before the opening pipe and keep both pipes touching the
-condition. Write bitwise OR at the top level of a return value or guard
-as ``a | b`` or ``a|b``, as in ``return a | b |enabled|;``. Combine tests
-inside one guard with ``&&`` or ``||``.
+Spaces around and inside the pipes are optional. In both
+``return a | b |enabled|;`` and ``return a|b| enabled |;``, the first
+pipe combines the values and the last pair guards the return.
+Combine tests inside one guard with ``&&`` or ``||``.
 
 The usual jump rules still apply. A guarded ``break`` or ``continue``
 requires an enclosing loop even when the guard is always false. If a

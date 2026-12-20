@@ -125,18 +125,30 @@ pub fn<int> main(string[] args) {
     return 42;
 }
 
-// METHOD: Cloth runtime error: precondition violated in 'add'
-// METHOD-NEXT: Guard: self.check(n)
-// METHOD-NEXT: Declared at {{.*}}callable-guards.co:29:56
-// METHOD-NEXT: Called from {{.*}}callable-guards.co:37:43
-// NESTED: Cloth runtime error: precondition violated in 'check'
-// NESTED-NEXT: Guard: n >= -1
-// NESTED-NEXT: Declared at {{.*}}callable-guards.co:24:
-// NESTED-NEXT: Called from {{.*}}callable-guards.co:29:
-// CALLBACK: Cloth runtime error: precondition violated in 'divide'
-// CALLBACK-NEXT: Guard: n != 0
-// CALLBACK: Called from {{.*}}callable-guards.co:
-// VIRTUAL: Cloth runtime error: precondition violated in 'get'
-// VIRTUAL-NEXT: Guard: n != null && n >= min
-// STATE: Cloth runtime error: precondition violated in 'read'
-// STATE-NEXT: Guard: n != null
+// METHOD: [C5001] Error: Precondition violated in 'add'
+// METHOD: callable-guards.co:37:43
+// METHOD: receiver(log).add(step(log, 2, n))
+// METHOD: ^|^
+// METHOD: called here
+// METHOD: callable-guards.co:29:56
+// METHOD: |self.check(n)|
+// METHOD: precondition declared here
+// NESTED: [C5001] Error: Precondition violated in 'check'
+// NESTED: callable-guards.co:29:61
+// NESTED: called here
+// NESTED: callable-guards.co:24:32
+// NESTED: |n >= -1|
+// NESTED: precondition declared here
+// CALLBACK: [C5001] Error: Precondition violated in 'divide'
+// CALLBACK: callable-guards.co:106:9
+// CALLBACK: called here
+// CALLBACK: callable-guards.co:45:24
+// CALLBACK: |n != 0|
+// VIRTUAL: [C5001] Error: Precondition violated in 'get'
+// VIRTUAL: callable-guards.co:84:39
+// VIRTUAL: callable-guards.co:77:38
+// VIRTUAL: |n != null && n >= min|
+// STATE: [C5001] Error: Precondition violated in 'read'
+// STATE: callable-guards.co:94:49
+// STATE: callable-guards.co:87:36
+// STATE: |n != null|

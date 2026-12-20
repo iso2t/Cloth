@@ -52,7 +52,7 @@ def main():
         "type-metadata-constants", "enum-constants", "float-literal-precision",
         "number-type-tests", "number-class-equality", "stdlib-memory", "stdlib-random",
         "fixed-array-owner-checks", "queue-iteration", "deque-iteration",
-        "growable-function-arrays", "stdlib-map", "callable-guards", "type-guards",
+        "growable-function-arrays", "stdlib-map", "callable-guards", "type-guards", "guard-spacing",
     )
 
     def fixture_source(name):

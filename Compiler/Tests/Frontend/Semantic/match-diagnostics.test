@@ -65,7 +65,7 @@
 # LEGACY: [C2000] Error: Expected 'when' to start a match arm
 # LEGACY: Use 'when _' for the catch-all arm.
 
-# RUN: echo 'fn f(bool b) { b... { when true |b|= {}; when _ = {}; } }' > "%t.co"
+# RUN: echo 'fn f(bool b) { b... { when true | |= {}; when _ = {}; } }' > "%t.co"
 # RUN: %{reject}
 # RUN: %filecheck "%s" --check-prefix=PIPE < "%t.err"
-# PIPE: [C2000] Error: Expected a closing '|' touching the guard, followed by a space
+# PIPE: [C2000] Error: Expected an expression inside the guard

@@ -91,9 +91,10 @@ Writing a type guard
 ~~~~~~~~~~~~~~~~~~~~
 
 Place one ``|condition|`` after the complete header, including any type
-parameters, class fields and parents. Leave a space before the opening
-pipe and before ``{``. A bodyless declaration can end in ``|;``. Enums and
-interfaces cannot declare type guards.
+parameters, class fields and parents. Spaces around and inside the pipes
+are optional. A bodyless declaration can end in ``|;``, as in
+``typedef<class> Count(int n)| n >= 0 |;``. Enums and interfaces cannot
+declare type guards.
 
 .. code-block:: text
 
@@ -116,7 +117,7 @@ even when declared below the guard. Use bare names or ``self.field``,
 accessible inherited fields, constants, built-in operations, nested
 value fields and state tests on ``self``. For example, ``items::size``
 reads the current length. Use short-circuit tests before indexing a
-possibly empty array. Write bitwise OR as ``a | b`` or ``a|b``.
+possibly empty array.
 
 Cloth can run the condition after a write anywhere in the program.
 Keep it free of side effects. Calls, overloaded operators, formatting
@@ -151,8 +152,8 @@ When Cloth checks the invariant
   skips the operation and its check.
 
 Cloth reports ``C3159`` when it can prove a violation at compile time.
-Otherwise a failed check prints the type, condition, declaration and
-offending operation to standard error and exits with status 1 in every
+Otherwise a failed check reports ``C5002`` on standard error, highlights
+the operation and the declared condition, and exits with status 1 in every
 build. There is no rollback. See `invariant diagnostics
 <../../compiler/driver/Diagnostics.rst#failed-type-invariants>`_ and the
 `executable examples <../../../Compiler/Tests/Frontend/Driver/type-guards.co>`_.

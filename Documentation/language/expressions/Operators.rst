@@ -35,17 +35,35 @@ sign applies after exponentiation, so ``-2 ** 2`` gives -4.
 The postfix `match expression <../statements/ControlFlow.rst#match-expressions-and-statements>`_
 binds before binary operators. Write ``(x + y)... { ... }`` to match the
 sum. In ``x + y... { ... }`` the subject is ``y``.
-In a `match arm <../statements/ControlFlow.rst#patterns-and-guards>`_,
+
+Guard pipes and bitwise OR
+--------------------------
+
+Whitespace on either side of a guard pipe is optional. This applies to
+every `match arm <../statements/ControlFlow.rst#patterns-and-guards>`_,
+`declaration guard <../statements/Bindings.rst#numeric-binding-constraints>`_,
 `loop guard <../statements/ControlFlow.rst#loop-guards>`_,
 `jump guard <../statements/ControlFlow.rst#jump-guards>`_,
 `function or method guard <Calls.rst#function-and-method-guards>`_,
 `struct or class guard <../types/Declarations.rst#struct-and-class-guards>`_,
-`state guard <../objects/States.rst#state-guards>`_, or
-`assignment guard <../statements/Bindings.rst#assignment-guards>`_,
-write bitwise OR as ``a | b`` or ``a|b``. The same spacing applies at the
-top level of a return value or assignment's right-hand side. In
-``return a | b |ready|;`` and ``flags |= a | b |ready|;``, the guard
-controls the whole statement.
+`state guard <../objects/States.rst#state-guards>`_, and
+`assignment guard <../statements/Bindings.rst#assignment-guards>`_.
+
+For a trailing guard, the closing pipe comes immediately before the
+statement's ``;`` or a match arm's ``=``. The last eligible top-level pipe
+before that closing pipe starts the guard. Earlier infix pipes belong
+to the value or pattern. Pipes inside a nested expression and the
+prefix of a comparison group like ``n == |(1, 2)`` stay in that expression.
+
+* ``return a|b;`` returns the bitwise OR of ``a`` and ``b``.
+* ``return a|b| ready |;`` returns the same value only when ``ready`` is true.
+* ``when READ|WRITE|verbose|=1;`` matches the combined mask and tests
+  ``verbose`` before taking the arm.
+* ``flags|=mask|ready|;`` applies the compound assignment ``|=`` conditionally.
+
+Use parentheses to put a bitwise expression inside a condition, as in
+``return value | (bits | mask) == wanted |;``. Logical OR is still ``||``.
+See the `executable spacing examples <../../../Compiler/Tests/Frontend/Driver/guard-spacing.co>`_.
 
 Quantified comparisons
 ----------------------

@@ -148,23 +148,23 @@ typedef<class> Ready |self is Active && count == 42| {
 }
 fn f() { def c = Ready::new(); c::delete; }
 
-# One tight pipe pair following the complete struct or class header.
+# One pipe pair following the complete struct or class header.
 EXPECT: C2000
 typedef<struct> S || { int n; }
 
-EXPECT: C2000
+EXPECT: OK
 typedef<struct> S|true| { int n; }
 
-EXPECT: C2000
+EXPECT: OK
 typedef<class> C | true|;
 
-EXPECT: C2000
+EXPECT: OK
 typedef<class> C |true |;
 
 EXPECT: C2000
 typedef<class> C |true;
 
-EXPECT: C2000
+EXPECT: OK
 typedef<struct> S |true|{ int n; }
 
 EXPECT: C2000

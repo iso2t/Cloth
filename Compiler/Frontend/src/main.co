@@ -5,7 +5,7 @@ using driver: runDriver;
 using std::console;
 
 const string NAME = "cloth";
-const string VERSION = "0.1.1";
+const string VERSION = "0.1.2";
 
 pub fn<isize> main(string[] args) {
     COptions? options := parseOptions(args);

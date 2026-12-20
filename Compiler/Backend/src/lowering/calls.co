@@ -12,7 +12,7 @@ using lowering.invariants: constructed;
 using lowering.function: FunctionLowering;
 using lowering.struct_receiver: checkReceiver, memberReceiver;
 using lowering.string_value: joinText, output;
-using lowering.system_exit: reportExit;
+using lowering.system_exit: diagnosticSite, reportExit;
 using value_types: ValueRef;
 
 // A terminating argument still runs, but does not require the callee's
@@ -76,9 +76,7 @@ fn<ValueRef> formatCall(FunctionLowering f, FormatCall pack) {
 }
 
 fn guardSite(FunctionLowering f, NodeId id) {
-    def where := f.unit.nameSpan(id);
-    def text := #"{where.source.path}:{where.start.line}:{where.start.column}";
-    f.module.runtime("guard_site", f.module.pointer(), [f.module.exitLabel(text, true)]);
+    f.module.runtime("precondition_site", f.module.pointer(), [diagnosticSite(f, f.unit.nameSpan(id))]);
 }
 
 pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver ?: null, bool takeCell ?: false) {
@@ -288,7 +286,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     if (signature.precondition != 0 || indirectSite) guardSite(f, id);
     def result := if (callback.handle == 0) f.module.invoke(function, args)
                   else f.module.invokeIndirect(f.owner.resultsType(f.context, id, signature.results), callback, args);
-    if (indirectSite) f.module.runtime("guard_site", f.module.pointer(), [f.module.initial(f.module.pointer())]);
+    if (indirectSite) f.module.runtime("precondition_site", f.module.pointer(), [f.module.initial(f.module.pointer())]);
     if (exits) {
         f.module.unreachable();
         return {0, 0};

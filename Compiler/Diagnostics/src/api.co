@@ -207,6 +207,8 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         UnsupportedLowering("C4040"),
         CInteropToolchain("C4041"),
         NonzeroExit("C5000"),
+        RuntimePreconditionViolation("C5001"),
+        RuntimeInvariantViolation("C5002"),
         InvalidIr("C9001"),
         AbiLayout("C9002");
     }

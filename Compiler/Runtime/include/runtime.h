@@ -16,9 +16,20 @@ size_t clothRtFormatFloat (char *buffer, double value, int32_t width);
 
 CLOTH_RT_API(_Noreturn void, clothRtError, error, const char *message);
 CLOTH_RT_API(_Noreturn void, clothRtErrorBytes, error_bytes, const unsigned char *message, size_t length);
-CLOTH_RT_API(const char *, clothRtGuardSite, guard_site, const char *site);
-CLOTH_RT_API(_Noreturn void, clothRtInvariantFailed, invariant_failed, const char *message, const char *site);
-CLOTH_RT_API(_Noreturn void, clothRtPreconditionFailed, precondition_failed, const char *message, const char *caller);
+
+// Offsets are relative to the excerpt, with an exclusive end.
+struct ClothDiagnosticSite {
+	const char *file, *text;
+	size_t      length, line, start, end;
+};
+
+void clothRtReportDiagnostic (const char *code, const char *message, const ClothDiagnosticSite *site, const char *label, const ClothDiagnosticSite *related,
+                              const char *relatedLabel);
+CLOTH_RT_API(const ClothDiagnosticSite *, clothRtGuardSite, precondition_site, const ClothDiagnosticSite *site);
+CLOTH_RT_API(_Noreturn void, clothRtInvariantFailed, invariant_failed_at, const char *code, const char *message, const ClothDiagnosticSite *site,
+             const ClothDiagnosticSite *guard);
+CLOTH_RT_API(_Noreturn void, clothRtPreconditionFailed, precondition_failed_at, const char *code, const char *message, const ClothDiagnosticSite *caller,
+             const ClothDiagnosticSite *guard);
 CLOTH_RT_API(_Noreturn void, clothRtDivideByZero, divide_by_zero, void);
 CLOTH_RT_API(_Noreturn void, clothRtSignedDivisionOverflow, signed_division_overflow, void);
 CLOTH_RT_API(_Noreturn void, clothRtNegativeIntegerExponent, negative_integer_exponent, void);

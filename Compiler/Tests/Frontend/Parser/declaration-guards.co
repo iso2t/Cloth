@@ -11,6 +11,9 @@ fn f() {
     a |= b;
     int later = { return 2; };
     Point point := {1, 2};
+    int x| 0..4 |=2;
+    x|=1| enabled |;
+    int y|0..4|:=x;
 }
 
 // CHECK-LABEL: FunctionDeclaration: f
@@ -48,3 +51,11 @@ fn f() {
 // CHECK: Assignment: |=
 // CHECK: DeferredBlock
 // CHECK: StructLiteral
+// CHECK: BindingGuard [14:10-14:18]
+// CHECK-NEXT: BinaryExpression: .. [14:12-14:16]
+// CHECK: IntegerLiteral: 2 [14:19-14:20]
+// CHECK-NEXT: AssignmentGuard [15:5-15:20]
+// CHECK-NEXT: NameExpression: enabled [15:11-15:18]
+// CHECK-NEXT: Assignment: |= [15:5-15:9]
+// CHECK: BindingDeclaration: :=
+// CHECK: BindingGuard [16:10-16:16]

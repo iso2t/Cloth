@@ -80,21 +80,30 @@ EXPECT: C3148
 using std::memory;
 fn f(bool stop) { int n = new(1); std::free(n); return |stop|; n++; }
 
-# Empty, loose, duplicated and unterminated guards.
+# The type argument comma belongs to the call inside the guard.
+EXPECT: OK
+fn<bool> valid<T, U>(T a, U b) = true;
+fn<int> f() { return 1 | valid<int, bool>(1, true) |; return 0; }
+
+# Jump guards with and without spaces, and incomplete guards.
 EXPECT: C2000
 fn f() { return ||; }
 
-EXPECT: C2000
+EXPECT: OK
 fn f() { while (true) break|true|; }
 
-EXPECT: C2000
+EXPECT: OK
 fn f() { while (true) continue | true|; }
 
-EXPECT: C2000
+EXPECT: OK
 fn<int> f() { return 1 |true |; }
 
-EXPECT: C2000
+# Without a closing bar this is ordinary bitwise OR.
+EXPECT: C3007
 fn<int> f() { return 1 |true; }
+
+EXPECT: C2000
+fn f() { return |true; }
 
 EXPECT: C2000
 fn f() { return |true| |false|; }

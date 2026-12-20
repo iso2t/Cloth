@@ -58,17 +58,17 @@ EXPECT: C3148
 using std::memory; using namespace std;
 fn f(bool run) { int x = new(1); do |run| free(x); while (false); free(x); }
 
-# Match and loop guards use the same tight pipes.
-EXPECT: C2000
+# Match and loop guards use the same spacing rules.
+EXPECT: OK
 fn f() { for (def i <- 0..2) | i > 0| {} }
 
-EXPECT: C2000
+EXPECT: OK
 fn f() { while (true) |true | {} }
 
-EXPECT: C2000
+EXPECT: OK
 fn f() { do |true|{} while (false); }
 
-EXPECT: C2000
+EXPECT: OK
 fn f() { while (true)|true| {} }
 
 EXPECT: C2000

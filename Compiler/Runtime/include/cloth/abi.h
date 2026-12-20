@@ -2,6 +2,8 @@
 
 #pragma once
 
+typedef struct ClothDiagnosticSite ClothDiagnosticSite;
+
 #define CLOTH_C_NAME(name)              cloth_##name
 #define CLOTH_ABI_STRINGIFY_IMPL(value) #value
 #define CLOTH_ABI_STRINGIFY(value)      CLOTH_ABI_STRINGIFY_IMPL(value)

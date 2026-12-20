@@ -4,9 +4,9 @@
 
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeKind;
-using parser.cursor: Mark, Parser, found;
+using parser.cursor: GuardPart, Mark, Parser, found;
 using parser.subs.literal_parser: parseCharacter, parseString, stringAhead;
-using parser.subs.statement_parser: parseBlock, parseIf;
+using parser.subs.statement_parser: parseBlock, parseIf, parseStatement;
 using parser.subs.type_parser: callArgumentsAhead, namedCheck, namedReceiver, parseArguments, parseType, primitive;
 using std::strings;
 using token.numeric_literals: floatingLiteralText, integerLiteralValue;
@@ -413,40 +413,88 @@ fn<bool> closesGroup(Token t) =
     t.op == |(Operator.OParenClose, Operator.OBracketClose, Operator.OBraceClose)
     || t.type == TokenType.InterpolationEnd;
 
-// Symmetric spacing means bitwise OR, except at a separator or terminator.
-fn<bool> guardPipe(Parser p, string op) {
-    // Leave an empty trailing guard for the statement's diagnostic.
+// A suffix guard ends at the arm separator or statement terminator.
+// Prefer the longest preceding value or pattern. Its last two top-level
+// bars form the guard in 'return a | b |ready|;'. A comparison group
+// such as 'n == |(1, 2)' owns its prefix even at this depth.
+fn<bool> guardEnd(Parser p, usize next) =
+    p.at(Operator.OSemicolon, next) || p.at(Operator.OAssign, next)
+    || p.at(Operator.OFinalAssign, next) || p.at(Operator.OBraceOpen, next)
+    || p.at(Operator.OBraceClose, next) || p.at(Operator.OPipe, next)
+    || p.isToken(TokenType.EndOfFile, next);
+
+fn<bool> suffixGuard(Parser p, string op) {
     if (op == Operator.OOr) return p.at(Operator.OSemicolon, 1);
     if (op != Operator.OPipe) return false;
-    Token pipe := p.peek();
-    return p.previous().touches(pipe) != pipe.touches(p.peek(1))
-        || p.at(Operator.OAssign, 1) || p.at(Operator.OFinalAssign, 1)
-        || p.at(Operator.OSemicolon, 1) || p.at(Operator.OBraceClose, 1);
+    if (guardEnd(p, 1)) return true;
+    usize depth = 0;
+    usize i = 1;
+    while (!p.isToken(TokenType.EndOfFile, i)) {
+        Token t := p.peek(i);
+        if (opensGroup(t)) depth++;
+        else if (closesGroup(t)) {
+            if (depth == 0) return false;
+            depth--;
+        } else if (depth == 0) {
+            // A comma can separate generic arguments in the condition.
+            // The expression parser still owns result-list boundaries.
+            if (t.op == |(Operator.OSemicolon, Operator.OAssign, Operator.OFinalAssign)) return false;
+            if (t.op == Operator.OPipe) {
+                def previous := p.peek(i - 1).lexeme;
+                bool group := p.at(Operator.OParenOpen, i + 1)
+                    && (isComparison(previous) || previous == |(Keyword.KIs, Operator.OColon));
+                if (!group) return guardEnd(p, i + 1);
+            }
+        }
+        i++;
+    }
+    return false;
 }
 
 // Only the outer statement can have a state guard. The checker resolves
 // bare '-> Name' and '::name()' to distinguish casts and namespace calls.
 fn<bool> stateGuardAhead(Parser p, string op) {
-    if (!guardPipe(p, op)) return false;
+    if (op != &(Operator.OPipe, Operator.OOr)) return false;
     def action := p.unit.ungroup(p.unit.lastId());
-    return p.unit.node(action).kind == |(.StateTransition, .CastExpression, .ScopedCallExpression);
+    return p.unit.node(action).kind == |(.StateTransition, .CastExpression, .ScopedCallExpression)
+        && suffixGuard(p, op);
 }
 
-// Test only after a complete operand. Prefix |(...) and comparisons
-// such as x == |(1, 2) are consumed before this infix decision.
-fn<bool> guardDelimiter(Parser p, string op) {
-    if (op == |(Operator.OAssign, Operator.OFinalAssign, Operator.OBraceOpen, Operator.OPipeEqual)) return true;
-    if (!guardPipe(p, op) && !(op == Operator.OPipe && p.at(Operator.OBraceOpen, 1))) return false;
+// An unbraced loop body has no separator. For an ambiguous identifier
+// after a bar, let the statement grammar distinguish '...| n++;' from
+// a bitwise operand in '... | mask == bits| n++;'.
+fn<bool> loopBodyAhead(Parser p) {
+    if (p.isToken(TokenType.Keyword, 1)) return true;
+    Mark saved := p.mark();
+    bool trial := p.tentative;
+    bool returned := p.bindingReturn;
+    usize head := p.guardHead;
+    p.tentative = true;
+    p.guardHead = usize::max;
+    p.advance();
+    parseStatement(p);
+    bool body := !p.failed;
+    p.rewind(saved);
+    p.guardHead = head;
+    p.bindingReturn = returned;
+    p.tentative = trial;
+    return body;
+}
 
-    // Only a top-level pipe can delimit the guard. A nested call, group,
-    // subscript or interpolation keeps its normal expression grammar.
+fn<bool> guardDelimiter(Parser p, string op) {
+    if (op == |(Operator.OAssign, Operator.OFinalAssign, Operator.OBraceOpen)) return true;
+    if (op == Operator.OOr && !p.at(Operator.OSemicolon, 1)) return false;
+    if (op != &(Operator.OPipe, Operator.OOr, Operator.OPipeEqual)) return false;
+    // Nested expressions keep their own operator grammar.
     usize depth = 0;
     for (def i <- p.guardHead..p.mark().token) {
         Token t := p.unit.token(i);
         if (opensGroup(t)) depth++;
         else if (closesGroup(t)) depth--;
     }
-    return depth == 0;
+    if (depth != 0) return false;
+    if (p.guardPart == GuardPart.Value) return suffixGuard(p, op);
+    return p.at(Operator.OPipe) && (guardEnd(p, 1) || (p.guardPart == GuardPart.Loop && loopBodyAhead(p)));
 }
 
 fn matchTest(Parser p, Node subject) {
@@ -456,41 +504,40 @@ fn matchTest(Parser p, Node subject) {
         return;
     }
     usize saved := p.guardHead;
+    def part := p.guardPart;
     p.guardHead = test.token;
+    p.guardPart = GuardPart.Value;
     pattern(p, subject);
     p.guardHead = saved;
+    p.guardPart = part;
     if (!p.at(Operator.OPipe)) return;
 
     Mark guard := p.mark();
-    parseGuard(p, "|condition|");
+    parseGuard(p);
     p.finish(guard, NodeKind.GroupExpression, Operator.OPipe.spelling);
     p.finish(test, NodeKind.BinaryExpression, Operator.OAnd.spelling);
 }
 
 // One trailing guard applies to the complete assignment or return.
-pub fn parseToPipe(Parser p, bool results ?: false) {
+pub fn parseToPipe(Parser p, bool results ?: false, GuardPart part ?: GuardPart.Value) {
     usize saved := p.guardHead;
+    def outer := p.guardPart;
     p.guardHead = p.mark().token;
+    p.guardPart = part;
     if (results) parseResults(p);
     else parseExpression(p);
     p.guardHead = saved;
+    p.guardPart = outer;
 }
 
-// The pipes touch the guard. Only a trailing statement guard can have a
-// statement terminator immediately after its closing pipe.
-pub fn parseGuard(Parser p, string form, bool trailing ?: false) {
-    if (p.previous().touches(p.peek()) || !p.peek().touches(p.peek(1))) {
-        p.expected(#"a guard written as '{form}' after a space");
+pub fn parseGuard(Parser p, bool loop ?: false) {
+    p.expect(Operator.OPipe);
+    if (p.at(Operator.OPipe) || p.at(Operator.OSemicolon) || p.at(Operator.OAssign)) {
+        p.expected("an expression inside the guard");
         return;
     }
-    p.advance();
-    parseToPipe(p);
-    if (!p.at(Operator.OPipe) || !p.previous().touches(p.peek()) || (!trailing && p.peek().touches(p.peek(1)))) {
-        p.expected(if (trailing) "a closing '|' touching the guard before ';'"
-                   else "a closing '|' touching the guard, followed by a space");
-        return;
-    }
-    p.advance();
+    parseToPipe(p, false, if (loop) GuardPart.Loop else GuardPart.Condition);
+    if (!p.take(Operator.OPipe)) p.expected("a closing '|' after the guard expression");
 }
 
 // A semicolon inside the outer braces makes this a block. Loops,

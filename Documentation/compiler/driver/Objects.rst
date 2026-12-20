@@ -683,12 +683,14 @@ C compiler's link command. For the effects of printing and exiting, see
   and ambiguous reference equality use
   `Compiler/Runtime/src/errors.c <../../../Compiler/Runtime/src/errors.c>`_.
 * `Function and method guards <../../language/expressions/Calls.rst#function-and-method-guards>`_
-  use `Compiler/Runtime/src/preconditions.c <../../../Compiler/Runtime/src/preconditions.c>`_
-  to record the call site and report a failed precondition.
-* Struct and class guards use `Compiler/Runtime/src/object.c
-  <../../../Compiler/Runtime/src/object.c>`_ to check owners and
-  `Compiler/Runtime/src/preconditions.c <../../../Compiler/Runtime/src/preconditions.c>`_
-  to report a failed invariant.
+  and `type guards <../../language/types/Declarations.rst#struct-and-class-guards>`_
+  use `preconditions.c <../../../Compiler/Runtime/src/preconditions.c>`_ and
+  the same `diagnostic renderer <../../../Compiler/Runtime/src/process_diagnostic.c>`_
+  as ``std::exit``. Type guards also use `object.c
+  <../../../Compiler/Runtime/src/object.c>`_ to check owners.
+  Rebuild the runtime and objects that pass guard locations when upgrading
+  from the previous text-only runtime reports. These locations now carry
+  source excerpts.
 * Growable arrays use `Compiler/Runtime/src/array.c <../../../Compiler/Runtime/src/array.c>`_
   for allocation, copying, and release, and `Compiler/Runtime/src/errors.c
   <../../../Compiler/Runtime/src/errors.c>`_ for capacity, allocation, bounds, and length errors.

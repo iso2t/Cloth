@@ -89,9 +89,14 @@ an inherited precondition.
 
 Here ``C3157`` marks the zero supplied for ``b`` and labels ``b != 0``
 at its declaration. When the condition depends on several arguments,
-the diagnostic marks the whole call. If failure is only known at
-runtime, Cloth prints the failed condition, its location and the call
-site when available to standard error, then exits with status 1.
+the diagnostic marks the whole call.
+
+When the program discovers the failure at runtime, ``C5001`` names the
+function or method. The first label marks the call when its location is
+available. The related label marks the condition at its declaration.
+For example, in a recursive function each failing call points back to
+the expression that invoked that particular call. The program exits
+with status 1 before entering the body.
 
 Failed type invariants
 ----------------------
@@ -108,10 +113,16 @@ call user code.
    fn example() { Bounds b = {8, 3}; }
 
 Here ``C3159`` marks ``{8, 3}`` and labels ``low <= high`` at its declaration.
-For a runtime violation, the linked program writes the type name and
-predicate to standard error. ``Declared at`` identifies the condition and
-``Violated at`` identifies the construction, write or transition. The
-program exits with status 1.
+For a runtime violation, ``C5002`` names the type whose guard failed.
+The first label marks the construction, write or transition. The
+related label points to the invariant, including when an inherited guard
+fails. The program exits with status 1.
+
+Both ``C5001`` and ``C5002`` use the same renderer and terminal settings
+as compile-time errors. The program embeds the relevant source lines
+at build time, so it can show the original code after the source has
+changed or moved. See the `runtime diagnostic tests
+<../../../Compiler/Tests/Frontend/Driver/guard-diagnostics.test>`_.
 
 Cloth reports ``C3160`` if a field borrow would lose its guarded owner.
 For example, to take the address of a field in a struct returned by

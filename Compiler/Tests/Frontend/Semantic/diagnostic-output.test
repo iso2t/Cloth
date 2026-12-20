@@ -114,12 +114,12 @@
 # LEGACY: .co:1:16
 # LEGACY: Help: Write a declaration guard after the name, as in 'int n |0..4| = 2;'.
 
-# Keep the separator distinct from a bitwise update.
-# RUN: echo 'fn f() { int n |0..4|= 2; }' > "%t.co"
+# An unclosed range guard still needs a delimiter.
+# RUN: echo 'fn f() { int n |0..4 = 2; }' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=PIPE --input-file "%t.err"
-# PIPE: [C2000] Error: Expected a closing '|' touching the guard, followed by a space, found '|='
-# PIPE: .co:1:21
+# PIPE: [C2000] Error: Expected a closing '|' after the guard expression, found '='
+# PIPE: .co:1:22
 
 # Show the failing value and the whole declaration guard, including both pipes.
 # RUN: echo 'fn f() { int health |0..=100| = 50; health = 101; }' > "%t.co"

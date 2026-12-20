@@ -108,18 +108,19 @@ EXPECT: C2006
 typedef<class> C { pub mt tick() {} }
 fn f(C c) { c.tick() |true|; }
 
-# Empty, duplicated, loose or incomplete guards.
+# Empty, duplicated and incomplete guards.
 EXPECT: C2000
 fn f() { c::tick() ||; }
 
 EXPECT: C2000
 fn f() { c -> On |true| |false|; }
 
-EXPECT: C2000
-fn f() { c::tick() |ok |; }
+EXPECT: OK
+typedef<class> C { pub state<void> On { pub mt tick() {} } }
+fn f(C c, bool ok) { c -> On| ok |; c::tick() |ok |; c <- On|ok|; }
 
 EXPECT: C2000
-fn f() { c <- On |ok; }
+fn f() { c <- On | |; }
 
 EXPECT: C2013
 fn f() { c -> On(42) |true| }

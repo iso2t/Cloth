@@ -209,8 +209,9 @@ removed. A skipped transition never starts that work.
   The compiler still checks the operation, including payload types,
   method signatures and statically known dispatch errors.
 
-Use one guard per statement, with a space before the opening pipe and
-both pipes touching the condition. Combine tests with ``&&`` or ``||``.
+Use one guard per statement. Spaces around and inside the pipes are
+optional, as in ``counter <- Pending| clear |;``. Combine tests with ``&&``
+or ``||``.
 Standalone conversions like ``n -> int`` and namespace calls like
 ``std::println(n)`` cannot take a state guard.
 

@@ -75,9 +75,9 @@ recursive calls. The body runs only if the condition is true.
 ``divide(84, 2)`` returns 42. Cloth rejects ``divide(84, 0)`` with
 ``C3157`` because it can prove the guard false. If the divisor is a
 runtime value and turns out to be zero, Cloth reports the failed
-precondition on standard error and exits with status 1 before the
-division. The diagnostic includes the predicate, its declaration
-location and the call site when available. This behavior applies in
+precondition as ``C5001`` on standard error and exits with status 1 before
+the division. The `diagnostic <../../compiler/driver/Diagnostics.rst#failed-preconditions>`_
+marks the call site when available and the original condition. This applies in
 all builds, including for methods with no result such as ``withdraw``.
 
 Use an `assignment guard <../statements/Bindings.rst#assignment-guards>`_
@@ -91,10 +91,11 @@ on ``Account``.
 Writing the condition
 ~~~~~~~~~~~~~~~~~~~~~
 
-* Use one non-nullable ``bool`` expression. Keep the pipes touching
-  the condition, with space before the opening pipe and before ``=``
-  or ``{``. An interface or state prototype can end in ``|;``.
-  Combine tests with ``&&`` or ``||``. Use ``a | b`` or ``a|b`` for bitwise OR.
+* Use one non-nullable ``bool`` expression. Combine tests with ``&&`` or
+  ``||``. Spaces around and inside the pipes are optional. For example,
+  ``fn<int> twice(int n) | n > 0 | = n * 2;`` and
+  ``fn<int> twice(int n)|n > 0|=n * 2;`` have the same meaning.
+  An interface or state prototype can end in ``|;``.
 * All parameters are in scope. Methods can use ``self`` and accessible
   fields. A state implementation can read its ``state`` payload. Body
   locals are unavailable. The guard can call helpers with side effects.

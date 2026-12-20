@@ -231,7 +231,7 @@ void clothRtHeapRelease (uint64_t *owner) {
 
 // Attach only after the entire constructor chain completes. The guard
 // reads fields and membership, so never invoke it under the registry lock.
-void clothRtObjectGuard (const uint64_t self, const ClothObjectGuard check, const char *site) {
+void clothRtObjectGuard (const uint64_t self, const ClothObjectGuard check, const ClothDiagnosticSite *site) {
 	lockRegistry();
 	lookup(self, 0)->guard = check;
 	unlockRegistry();
@@ -244,7 +244,7 @@ void clothRtObjectBeginChange (const uint64_t self) {
 	unlockRegistry();
 }
 
-static void checkObject (const uint64_t self, const char *site, const int finish) {
+static void checkObject (const uint64_t self, const ClothDiagnosticSite *site, const int finish) {
 	lockRegistry();
 	struct ObjectSlot *slot = lookup(self, ClothBorrowDirectSelf);
 	if (finish) --slot->changes;
@@ -253,7 +253,7 @@ static void checkObject (const uint64_t self, const char *site, const int finish
 	if (check) check(self, site);
 }
 
-void clothRtObjectEndChange (const uint64_t self, const char *site) {
+void clothRtObjectEndChange (const uint64_t self, const ClothDiagnosticSite *site) {
 	checkObject(self, site, 1);
 }
 
@@ -267,7 +267,7 @@ static int sharesOwner (const ClothInvariant *item, const ClothInvariant *const 
 // Multiple assignment commits all writes first. A shared owner heads the
 // same outer chain, so leave that whole suffix to its last occurrence.
 // This checks each affected value once, after all its affected children.
-void clothRtCheckInvariants (const ClothInvariant *const *owners, const size_t length, const char *site) {
+void clothRtCheckInvariants (const ClothInvariant *const *owners, const size_t length, const ClothDiagnosticSite *site) {
 	for (size_t i = 0; i < length; ++i) {
 		for (const ClothInvariant *item = owners[i]; item; item = item->outer) {
 			if (sharesOwner(item, owners + i + 1, length - i - 1)) break;

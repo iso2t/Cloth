@@ -82,17 +82,17 @@ fn f() { int x = 1 |true|; }
 EXPECT: C2000
 fn f() { x = 1 ||; }
 
-EXPECT: C2000
-fn f() { x = 1|ready|; }
+EXPECT: OK
+fn f(bool ready) { int x = 0; x = 1|ready|; }
 
-EXPECT: C2000
-fn f() { x++ | ready|; }
+EXPECT: OK
+fn f(bool ready) { int x = 0; x++ | ready|; }
 
-EXPECT: C2000
-fn f() { x = 1 |ready |; }
+EXPECT: OK
+fn f(bool ready) { int x = 0; x = 1 |ready |; }
 
-EXPECT: C2000
-fn f() { x += 1 |ready; }
+EXPECT: OK
+fn f(int mask) { int x = 0; x += 1 |mask; }
 
 EXPECT: C2000
 fn f() { a, b = b, a |swap| |again|; }

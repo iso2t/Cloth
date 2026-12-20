@@ -73,7 +73,7 @@ pub fn parseLoop(Parser p) {
     }
     if (p.at(Operator.OPipe)) {
         Mark guard := p.mark();
-        parseGuard(p, "|condition|");
+        parseGuard(p, true);
         if (p.failed) return;
         if (p.at(Operator.OPipe)) {
             p.expected("a loop body after a single guard");

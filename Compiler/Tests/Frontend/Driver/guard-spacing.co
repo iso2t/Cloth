@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+typedef<struct> Bounds| low <= high |{
+    pub int low, pub int high;
+    pub mt<int> width()|low <= high|=high - low;
+}
+
+typedef<class> Counter|count >= 0|{
+    pub def<int> count = 0;
+    pub state<void> Active {
+        pub mt bump(int n)| n > 0 |{ self.count += n; }
+    }
+}
+
+fn<int<64>> iterative(int<64> count) | count > 0 | {
+    return count;
+}
+
+fn<int> choose(int x, bool enabled)| x > 0 |=x... {
+    when 1|2|enabled && x == |(3, 7)|=40;
+    when 1 |2 = 30;
+    when _ = 10;
+};
+
+fn<int> flags(int a, int b, bool ok) {
+    return a|b| ok || a == |(1, 2) |;
+    return a |b;
+}
+
+pub fn<int> main() {
+    int value|0..=42|=0;
+    int other | /* lower */ 0 .. 4 /* upper */ | = 1;
+    other |= 2 | /* skipped */ false |;
+    if (other != 1) return 4;
+    int mask | 0..=7 |:=3;
+    value|=1|2| true |;
+    if (choose(value, true) != 40 || choose(mask, false) != 30) return 1;
+    if (flags(1, 2, false) != 3 || flags(4, 2, false) != 6) return 2;
+    value = 0| false |;
+    for (int i <- 0..4)| i != 0 |{
+        continue|i == 1|;
+        break | i == 3 |;
+        value += i|true|;
+    }
+    while(value < 6)| true |value++|true|;
+    do|true| value++; while(false);
+    if (value != 7 || iterative(1) != 1) return 3;
+    def c = Counter::new();
+    c -> Active| true |;
+    c::Active::bump(2)|c is Active|;
+    c <- Active| true|;
+    Bounds span = {c.count, 44};
+    c::delete;
+    return span.width();
+}

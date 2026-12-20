@@ -58,6 +58,17 @@ The parser uses the same pipe delimiters for match guards,
 `struct and class guards <../../language/types/Declarations.rst#struct-and-class-guards>`_,
 `state guards <../../language/objects/States.rst#state-guards>`_ and
 `declaration guards <../../language/statements/Bindings.rst#numeric-binding-constraints>`_.
+
+The `expression parser <../../../Compiler/Frontend/src/parser/subs/expression_parser.co>`_
+uses the following separator or statement terminator to recognize a
+trailing guard. Lookahead skips nested groups and comparison prefixes,
+so the preceding value can still include bitwise OR. For an unbraced
+loop the parser can tentatively parse the following statement. The
+lexer still reports ``|=`` as one token. The syntax tree keeps separate
+spans for the pipe and equals sign. In operator context the cursor
+rejoins adjacent tokens for a compound assignment. See `guard spacing
+<../../language/expressions/Operators.rst#guard-pipes-and-bitwise-or>`_.
+
 In ``int n |0..4| = 2;`` the ``BindingDeclaration`` holds a ``BindingTarget``,
 a ``BindingGuard`` and the initializer, in that order. The guard spans
 both pipes and contains the range expression. The checker resolves the

@@ -73,10 +73,10 @@ the ordinary evaluation order and runtime checks apply. The same rule
 applies to ``count++ |ready|;`` and ``count-- |ready|;``. The counter step
 inside a ``for`` header has its own `step syntax <ControlFlow.rst#explicit-steps>`_.
 
-Leave a space before the opening pipe and keep both pipes touching the
-condition. Combine tests with ``&&`` or ``||`` inside a single guard.
-Write top-level bitwise OR as ``a | b`` or ``a|b``, as in
-``flags = a | b |enabled|;``.
+Spaces around and inside the pipes are optional. Combine tests with
+``&&`` or ``||`` inside a single guard. In ``flags|=a|b| enabled |;``,
+the guard controls the entire update. See `Guard pipes and bitwise OR
+<../expressions/Operators.rst#guard-pipes-and-bitwise-or>`_.
 
 The compiler still checks the assignment even for ``|false|``. Writing to
 an immutable binding, assigning the wrong type or storing a constant
@@ -295,9 +295,9 @@ and exits with status 1 before storing 4. Writing ``retries = 4;``
 directly in the function gives the compile-time error ``C3144``, which
 points to both the write and the guard.
 
-Keep the pipes touching the range and leave space outside them. The
-space before ``=`` keeps the closing pipe separate from the update
-operator ``|=``. Bitwise OR still works inside an endpoint, as in
+Both ``int n | 0..4 | = 2;`` and ``int n|0..4|=2;`` declare the same
+constraint. Here the closing pipe ends the range and ``=`` starts the
+initializer. Bitwise OR still works inside an endpoint, as in
 ``int flags |0..=(1 | 2)| = 1;``. To migrate an old binding option
 block, replace the entire block with ``|range|``. Braces after ``=`` or
 ``:=`` still introduce struct literals or deferred initializers.

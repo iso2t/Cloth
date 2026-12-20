@@ -44,7 +44,7 @@ fn enter(FunctionLowering f, NodeId site, ValueRef handle, StateSelection select
         m.invoke(f.owner.declare(hook), [handle]);
     }
     if (f.active() && f.owner.program.table.hasInvariants)
-        m.runtime("object_end_change", m.scalar(Scalar.Void), [handle, location(f, site)]);
+        m.runtime("object_end_change_at", m.scalar(Scalar.Void), [handle, location(f, site)]);
     f.effects++;
 }
 
@@ -109,7 +109,7 @@ pub fn<ValueRef> stateExpression(FunctionLowering f, NodeId id, usize target) {
         if (f.owner.program.table.hasInvariants) m.runtime("object_begin_change", m.scalar(Scalar.Void), [handle]);
         def result := m.runtime("object_leave", m.scalar(Scalar.Void), [handle, stateTag(f.owner, target)]);
         if (f.owner.program.table.hasInvariants)
-            m.runtime("object_end_change", m.scalar(Scalar.Void), [handle, location(f, id)]);
+            m.runtime("object_end_change_at", m.scalar(Scalar.Void), [handle, location(f, id)]);
         return result;
     }
     def host := if (direct) f.owner.program.receiver(f.context) else type;

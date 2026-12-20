@@ -2,11 +2,13 @@
 
 // See Documentation/language/types/Declarations.rst
 
+using Diagnostics: DiagnosticCode;
 using Frontend: Keyword, NodeId, NodeKind, ResolvedType;
 using lowering.aggregate_storage: allocateLocal;
 using lowering.array_storage: word;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering, ObjectAccess;
+using lowering.system_exit: diagnosticSite;
 using lowering.storage_borrows: Capture, borrowedOwners, storeRecord;
 using value_types: Scalar, TypeRef, ValueRef;
 
@@ -14,10 +16,7 @@ pub typedef<struct> GuardedStorage {
     pub NodeId member, pub usize guard, pub ValueRef address;
 }
 
-pub fn<ValueRef> location(FunctionLowering f, NodeId id) {
-    def where := f.unit.node(id).span;
-    return f.module.exitLabel(#"{where.source.path}:{where.start.line}:{where.start.column}", true);
-}
+pub fn<ValueRef> location(FunctionLowering f, NodeId id) = diagnosticSite(f, f.unit.node(id).span);
 
 // A class with no condition of its own still inherits the nearest guard.
 fn<usize> classGuard(FunctionLowering f, ResolvedType? type) {
@@ -54,10 +53,10 @@ pub fn invariantBody(FunctionLowering f, NodeId declaration, bool structure) {
     m.branch(valid, pass, violation);
     m.position(violation);
     def span := f.unit.node(test).span;
-    def condition := span.source.slice(span.start.offset, span.end.offset);
-    string message := #"invariant violated in '{type.name}'\n  Guard: {condition}"
-        + #"\n  Declared at {span.source.path}:{span.start.line}:{span.start.column}";
-    m.runtime("invariant_failed", m.scalar(Scalar.Void), [m.exitLabel(message, false), m.parameter(1)]);
+    def message := #"Invariant violated in '{type.name}'";
+    m.runtime("invariant_failed_at", m.scalar(Scalar.Void),
+              [m.exitLabel(DiagnosticCode.RuntimeInvariantViolation.code, false),
+               m.exitLabel(message, false), m.parameter(1), diagnosticSite(f, span)]);
     m.unreachable();
     m.position(pass);
     m.ret();
@@ -68,7 +67,7 @@ pub fn constructed(FunctionLowering f, NodeId site, ValueRef handle) {
     usize guard := classGuard(f, f.typeOf(site));
     if (guard == 0) return;
     def check := f.module.functionPointer(f.owner.declare(guard));
-    f.module.runtime("object_guard", f.module.scalar(Scalar.Void), [handle, check, location(f, site)]);
+    f.module.runtime("object_guard_at", f.module.scalar(Scalar.Void), [handle, check, location(f, site)]);
 }
 
 pub fn checkLiteral(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value) {
@@ -147,7 +146,7 @@ pub fn checkOwners(FunctionLowering f, NodeId site, final ValueRef[] chains) {
     def type := m.structure(fields);
     ValueRef roots = m.initial(type, false);
     for (def i <- 0..chains::size) roots = m.insert(roots, i, chains[i]);
-    m.runtime("check_invariants", m.scalar(Scalar.Void), [m.spill(type, roots), word(f, chains::size), location(f, site)]);
+    m.runtime("check_invariants_at", m.scalar(Scalar.Void), [m.spill(type, roots), word(f, chains::size), location(f, site)]);
 }
 
 pub fn mutated(FunctionLowering f, NodeId target) {

@@ -170,24 +170,31 @@ pub fn<int> main(string[] args) {
     return 42;
 }
 
-// BOUNDS: Cloth runtime error: invariant violated in 'Bounds'
-// BOUNDS-NEXT: Guard: low <= high
-// DIRECT: Cloth runtime error: invariant violated in 'Bounds'
-// DIRECT-NEXT: Guard: low <= high
-// DIRECT-NEXT: Declared at {{.*}}type-guards.co:57:25
-// DIRECT-NEXT: Violated at {{.*}}type-guards.co:109:27
-// WINDOW: Cloth runtime error: invariant violated in 'Window'
-// WINDOW-NEXT: Guard: pos : bounds.low..=bounds.high
-// BUFFER: Cloth runtime error: invariant violated in 'Buffer<int>'
-// BUFFER-NEXT: Guard: items::size <= limit
-// ROW: Cloth runtime error: invariant violated in 'Row'
-// ACCOUNT: Cloth runtime error: invariant violated in 'Account'
-// ACCOUNT-NEXT: Guard: balance >= 0
-// SAVINGS: Cloth runtime error: invariant violated in 'Savings'
-// SAVINGS-NEXT: Guard: balance >= 10
-// HOST: Cloth runtime error: invariant violated in 'Host'
-// HOST-NEXT: Guard: !(self is Ready) || count > 0
-// LOCK: Cloth runtime error: invariant violated in 'Lock'
-// LOCK-NEXT: Guard: self is Active
-// HOST-INIT: Cloth runtime error: invariant violated in 'Initial'
-// GENERIC: Cloth runtime error: invariant violated in 'Box<int>'
+// BOUNDS: [C5002] Error: Invariant violated in 'Bounds'
+// BOUNDS: invariant violated here
+// BOUNDS: |low <= high|
+// BOUNDS: invariant declared here
+// DIRECT: [C5002] Error: Invariant violated in 'Bounds'
+// DIRECT: type-guards.co:109:27
+// DIRECT: b.low = 43;
+// DIRECT: ^^|^^
+// DIRECT: invariant violated here
+// DIRECT: type-guards.co:57:25
+// DIRECT: |low <= high|
+// DIRECT: invariant declared here
+// WINDOW: [C5002] Error: Invariant violated in 'Window'
+// WINDOW: |pos : bounds.low..=bounds.high|
+// BUFFER: [C5002] Error: Invariant violated in 'Buffer<int>'
+// BUFFER: |items::size <= limit|
+// ROW: [C5002] Error: Invariant violated in 'Row'
+// ACCOUNT: [C5002] Error: Invariant violated in 'Account'
+// ACCOUNT: |balance >= 0|
+// SAVINGS: [C5002] Error: Invariant violated in 'Savings'
+// SAVINGS: |balance >= 10|
+// HOST: [C5002] Error: Invariant violated in 'Host'
+// HOST: host -> Ready(
+// HOST: |!(self is Ready) || count > 0|
+// LOCK: [C5002] Error: Invariant violated in 'Lock'
+// LOCK: |self is Active|
+// HOST-INIT: [C5002] Error: Invariant violated in 'Initial'
+// GENERIC: [C5002] Error: Invariant violated in 'Box<int>'

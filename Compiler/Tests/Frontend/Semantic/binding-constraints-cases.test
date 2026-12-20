@@ -35,17 +35,17 @@ fn f() { int x, y |0..4| = 1; }
 EXPECT: C2000
 fn f() { int _ |0..4| = 1; }
 
-# Each pipe touches the range, with space before the opener and after the closer.
-EXPECT: C2000
+# Guard boundaries are independent of spacing, including before the initializer.
+EXPECT: OK
 fn f() { int x|0..4| = 1; }
 
-EXPECT: C2000
+EXPECT: OK
 fn f() { int x | 0..4| = 1; }
 
-EXPECT: C2000
+EXPECT: OK
 fn f() { int x |0..4 | := 1; }
 
-EXPECT: C2000
+EXPECT: OK
 fn f() { int x |0..4|:= 1; }
 
 EXPECT: C2000

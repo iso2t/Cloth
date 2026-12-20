@@ -441,7 +441,7 @@ For a ``CallableGuard``, the selected function or method evaluates the
 predicate once after binding its parameters. An inherited guard uses the
 original declaration's names with the implementation's receiver and
 parameter storage. The true branch enters the body. The false branch
-reports the predicate and declaration location, then exits with status 1.
+reports ``C5001`` and exits with status 1.
 
 After evaluating arguments and defaults, the caller records its location
 in a thread-local slot. A guarded callee takes that location before
@@ -467,6 +467,15 @@ runtime can check each once. See `invariant lowering
 <../../../Compiler/Backend/src/lowering/invariants.co>`_, the `owner records
 <../../../Compiler/Runtime/include/cloth/object.h>`_ and the `native tests
 <../../../Compiler/Tests/Frontend/Driver/type-guards.co>`_.
+
+A failed invariant reports ``C5002``. For both guard failures,
+`source lowering <../../../Compiler/Backend/src/lowering/system_exit.co>`_
+embeds the path, original lines, first line number and byte offsets of
+each label in a constant ``ClothDiagnosticSite``. The `runtime reporter
+<../../../Compiler/Runtime/src/process_diagnostic.c>`_ highlights the
+operation first and the declaration second. The two excerpts can come
+from different modules. A shared line needs only one source panel.
+The runtime never opens the source files.
 
 Guarded access evaluates the receiver once. When the checked
 type is nullable, its presence byte branches around the continuation.

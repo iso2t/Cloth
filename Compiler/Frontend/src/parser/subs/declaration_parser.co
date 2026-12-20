@@ -248,9 +248,8 @@ fn typeDeclaration(Parser p, Mark start, bool nested) {
         else if (p.at(Operator.OOr)) p.expected("a type guard containing a condition");
         else {
             Mark guard := p.mark();
-            parseGuard(p, "|condition|", true);
+            parseGuard(p);
             if (p.at(Operator.OPipe)) p.expected("a single type guard");
-            if (p.at(Operator.OBraceOpen) && p.previous().touches(p.peek())) p.expected("a space after the type guard");
             p.finish(guard, NodeKind.TypeGuard);
         }
     }
@@ -321,7 +320,7 @@ fn stateMember(Parser p, Mark start) {
         string name := p.identifier("a state-method name");
         parseTypeParameters(p);
         parseParameters(p);
-        parseCallableGuard(p, true);
+        parseCallableGuard(p);
         p.finish(start, NodeKind.StatePrototype, name);
         p.semicolon("class member");
         return;

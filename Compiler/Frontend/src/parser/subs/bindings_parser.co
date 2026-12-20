@@ -101,7 +101,7 @@ pub fn parseBinding(Parser p) {
             return;
         }
         Mark guard := p.mark();
-        parseGuard(p, "|range|");
+        parseGuard(p);
         p.finish(guard, NodeKind.BindingGuard);
         if (p.at(Operator.OPipe) || p.at(Operator.OComma)) {
             p.expected("'=' or ':=' after a single declaration guard");
