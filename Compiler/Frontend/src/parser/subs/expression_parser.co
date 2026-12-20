@@ -418,13 +418,14 @@ fn<bool> guardDelimiter(Parser p, string op) {
     if (op == |(Operator.OAssign, Operator.OFinalAssign, Operator.OBraceOpen, Operator.OPipeEqual)) return true;
     if (op != Operator.OPipe) return false;
     Token pipe := p.peek();
-    // Symmetric spacing means bitwise OR. A pipe directly before the
-    // separator must close a guard, even if its spacing needs a diagnostic.
+    // Symmetric spacing means bitwise OR, except at a separator or
+    // terminator. In particular, a jump guard ends with '|;'.
     if (p.previous().touches(pipe) == pipe.touches(p.peek(1))
-        && !p.at(Operator.OAssign, 1) && !p.at(Operator.OFinalAssign, 1)) return false;
+        && !p.at(Operator.OAssign, 1) && !p.at(Operator.OFinalAssign, 1)
+        && !p.at(Operator.OSemicolon, 1) && !p.at(Operator.OBraceClose, 1)) return false;
 
-    // Only an asymmetric pipe needs this depth check. A nested call,
-    // group, subscript or interpolation keeps its normal expression grammar.
+    // Only a top-level pipe can delimit the guard. A nested call, group,
+    // subscript or interpolation keeps its normal expression grammar.
     usize depth = 0;
     for (def i <- p.guardHead..p.mark().token) {
         Token t := p.unit.token(i);
@@ -452,9 +453,9 @@ fn matchTest(Parser p, Node subject) {
     p.finish(test, NodeKind.BinaryExpression, Operator.OAnd.spelling);
 }
 
-// Match, loop and declaration guards share delimiters. Their callers
-// attach the appropriate node and check for a boolean or a constant range.
-pub fn parseGuard(Parser p, string form) {
+// The pipes touch the guard. Only a trailing jump guard can have a
+// statement terminator immediately after its closing pipe.
+pub fn parseGuard(Parser p, string form, bool jump ?: false) {
     if (p.previous().touches(p.peek()) || !p.peek().touches(p.peek(1))) {
         p.expected(#"a guard written as '{form}' after a space");
         return;
@@ -464,8 +465,9 @@ pub fn parseGuard(Parser p, string form) {
     p.guardHead = p.mark().token;
     parseExpression(p);
     p.guardHead = saved;
-    if (!p.at(Operator.OPipe) || !p.previous().touches(p.peek()) || p.peek().touches(p.peek(1))) {
-        p.expected("a closing '|' touching the guard, followed by a space");
+    if (!p.at(Operator.OPipe) || !p.previous().touches(p.peek()) || (!jump && p.peek().touches(p.peek(1)))) {
+        p.expected(if (jump) "a closing '|' touching the guard before ';'"
+                   else "a closing '|' touching the guard, followed by a space");
         return;
     }
     p.advance();

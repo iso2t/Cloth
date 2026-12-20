@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+using std::memory;
+
+fn<bool> check(int& trace, bool ready) {
+    trace = trace * 10 + 1;
+    return ready;
+}
+
+fn<int> mark(int& trace, int digit) {
+    trace = trace * 10 + digit;
+    return digit;
+}
+
+fn<int, int> pair(int& trace, bool ready) {
+    return mark(trace, 2), mark(trace, 3) |check(trace, ready)|;
+    return 4, 5;
+}
+
+fn stop(int& trace, bool ready) {
+    return |check(trace, ready)|;
+    mark(trace, 9);
+}
+
+fn<bool> order() {
+    int trace = 0;
+    def a, b = pair(trace, false);
+    if (trace != 1 || a != 4 || b != 5) return false;
+    trace = 0;
+    a, b = pair(trace, true);
+    if (trace != 123 || a != 2 || b != 3) return false;
+    trace = 0;
+    stop(trace, true);
+    stop(trace, false);
+    return trace == 119;
+}
+
+fn<int> divide(int? n) {
+    return 84 / n |n != null && n != 0|;
+    return -1;
+}
+
+fn<int> total(int?[] values) {
+    int sum = 0;
+    for (int? n <- values) {
+        continue |n == null|;
+        break |n < 0|;
+        sum += n;
+    }
+    return sum;
+}
+
+fn<int> nested(int n, bool enabled) {
+    return n... { when 1 |enabled| = 42; when _ = 7; } |n != 0|;
+    return 0;
+}
+
+fn<bool> loops() {
+    int trace = 0;
+    int digits = 0;
+    for (int i <- 0..10; i += 2) {
+        continue |check(trace, i == 0)|;
+        break |check(trace, i == 6)|;
+        digits = digits * 10 + i;
+    }
+    if (digits != 24 || trace != 1111111) return false;
+    int n = 0;
+    digits = 0;
+    trace = 0;
+    do {
+        n++;
+        continue |n == 2|;
+        break |n == 4|;
+        digits = digits * 10 + n;
+    } while (check(trace, n < 5));
+    if (digits != 13 || n != 4 || trace != 111) return false;
+
+    int sum = 0;
+    for (def row <- 1..=3) |row != 2| {
+        int col = 0;
+        while (col < 4) {
+            col++;
+            continue |col < row|;
+            break |col == 4|;
+            sum += col;
+        }
+    }
+    return sum == 9;
+}
+
+fn<int&> slot(int& n, bool early) {
+    return n |early|;
+    n++;
+    return n;
+}
+
+fn<int> owner(bool first) {
+    int cell = new(41);
+    return std::move(cell) |first|;
+    cell++;
+    return std::move(cell);
+}
+
+pub fn<int> main() {
+    if (!order()) return 1;
+    if (divide(null) != -1 || divide(0) != -1 || divide(2) != 42) return 2;
+    if (total([null, 40, 2, -1, 3]) != 42) return 3;
+    if (!loops()) return 4;
+    int a = 1;
+    slot(a, true) += 20;
+    slot(a, false) += 20;
+    if (a != 42) return 5;
+    int left = owner(true);
+    int right = owner(false);
+    if (left != 41 || right != 42) return 6;
+    std::free(left);
+    std::free(right);
+    if (nested(1, true) != 42 || nested(1, false) != 7 || nested(0, true) != 0) return 7;
+    return 42;
+}

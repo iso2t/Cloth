@@ -11,6 +11,9 @@ types in angle brackets and write each parameter as its type followed by
 its name. An expression body starts with ``=`` and ends with a semicolon.
 A braced function ends at ``}``. Inside it, a single ``return`` can deliver several
 comma-separated results with one terminator, as in ``return low, high;``.
+A `jump guard <../statements/ControlFlow.rst#jump-guards>`_ on the return
+applies to all results. In ``return low, high |ready|;``, Cloth checks
+``ready`` before evaluating either result.
 
 A top-level function can bind a C symbol with ``= interop<C>("symbol");``
 or supply a C body with ``= interop<C> { ... };``. Callers use the

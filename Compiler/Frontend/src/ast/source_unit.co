@@ -14,7 +14,7 @@ pub typedef<enum> NodeKind {
         ReturnType, Parameter, DefaultArgument, Block, ExpressionBody, IntrinsicBody, InteropBody,
         BindingDeclaration, BindingTarget, BindingGuard, DeferredBlock, Assignment, Update,
         ExpressionStatement, ReturnStatement, IfStatement, WhileStatement, DoWhileStatement,
-        ForStatement, LoopGuard, BreakStatement, ContinueStatement, Discard,
+        ForStatement, LoopGuard, JumpGuard, BreakStatement, ContinueStatement, Discard,
         NameExpression, TypeExpression, StateExpression, IntegerLiteral, FloatLiteral,
         CharacterLiteral, BooleanLiteral, NullLiteral, StringLiteral, InterpolatedString,
         StringSegment, Interpolation, ArrayLiteral, StructLiteral, GroupExpression, IfExpression,
@@ -27,7 +27,7 @@ pub typedef<enum> NodeKind {
 }
 
 // IDs remain valid when the arena grows. A node's children occupy a contiguous
-// range in the edge array, in source order. Token ranges are half open.
+// range in the edge array. Token ranges are half open.
 pub typedef<struct> NodeId { pub usize index; }
 
 pub typedef<struct> Node {
@@ -35,7 +35,7 @@ pub typedef<struct> Node {
     pub usize firstToken, pub usize pastToken, pub usize firstChild, pub usize childCount;
 
     // Conditionals store test/body pairs followed by an optional fallback.
-    // A match starts with its subject. A loop guard has just one pair.
+    // A match starts with its subject. Loop and jump guards have one pair.
     pub mt<usize> firstTest() = if (kind == NodeKind.MatchExpression) 1 else 0;
     pub mt<bool> isArm(usize i) = i >= firstTest() && (i + 1 == childCount || (i - firstTest()) % 2 == 1);
 }
@@ -152,7 +152,12 @@ pub final typedef<class> SourceUnit {
         if (kind == NodeKind.SourceUnit) span.end = end().span.end;
         else if (past > start) span.end = token(past - 1).span.end;
         usize first := edges::size;
-        for (def i <- base..pending::size) edges.append(pending[i]);
+        // A trailing jump guard is written last but evaluated first.
+        // Give conditional visitors the usual test/body order.
+        if (kind == NodeKind.JumpGuard) {
+            edges.append(pending[base + 1]);
+            edges.append(pending[base]);
+        } else for (def i <- base..pending::size) edges.append(pending[i]);
         while (pending::size > base) pending.removeAt(pending::size - 1);
         pending.append({nodes::size});
         nodes.append({kind, value, span, start, past, first, edges::size - first});

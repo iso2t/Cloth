@@ -8,6 +8,14 @@
 # LOOP-GUARD: .co:1:33
 # LOOP-GUARD: ^^|^^
 
+# The return expression and pipes stay outside the guard diagnostic.
+# RUN: echo 'fn<int> f(int count) { return 42 |count|; return 0; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=JUMP-GUARD --input-file "%t.err"
+# JUMP-GUARD: [C3014] Error: A jump guard must have type bool
+# JUMP-GUARD: .co:1:35
+# JUMP-GUARD: ^^|^^
+
 # A parameter error highlights just the declared type, excluding final and the default.
 # RUN: echo 'fn f(int x, final int& v ?: x) {}' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"

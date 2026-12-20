@@ -51,7 +51,8 @@ including in a statement. See the `match checking examples
 <../../../Compiler/Tests/Frontend/Semantic/match-cases.test>`_.
 
 The parser uses the same pipe delimiters for match guards,
-`loop guards <../../language/statements/ControlFlow.rst#loop-guards>`_ and
+`loop guards <../../language/statements/ControlFlow.rst#loop-guards>`_,
+`jump guards <../../language/statements/ControlFlow.rst#jump-guards>`_ and
 `declaration guards <../../language/statements/Bindings.rst#numeric-binding-constraints>`_.
 In ``int n |0..4| = 2;`` the ``BindingDeclaration`` holds a ``BindingTarget``,
 a ``BindingGuard`` and the initializer, in that order. The guard spans
@@ -69,6 +70,15 @@ The true branch can use facts established by the guard. The false branch
 can reach the next iteration even when the body always returns. See the
 `loop parser fixture <../../../Compiler/Tests/Frontend/Parser/loop-guards.co>`_
 and `loop guard cases <../../../Compiler/Tests/Frontend/Semantic/loop-guard-cases.test>`_.
+
+The parser finishes the entire jump, including any ``ResultList``, before
+reading its trailing guard. The ``JumpGuard`` node stores its children in
+evaluation order, with the condition first and the jump second. Each
+child retains its own source span. Conditional checking can then narrow
+the return expression on the true path and the following statements on
+the false path. See the `jump parser fixture
+<../../../Compiler/Tests/Frontend/Parser/jump-guards.co>`_ and
+`jump guard cases <../../../Compiler/Tests/Frontend/Semantic/jump-guard-cases.test>`_.
 
 Declaration collection builds a ``SymbolTable`` for each file, including
 the scopes of types and states. Overloads share a name and retain their

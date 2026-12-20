@@ -42,5 +42,6 @@ Expressions and statements
 * `Control flow <statements/ControlFlow.rst>`_ covers conditionals,
   `match expressions and statements <statements/ControlFlow.rst#match-expressions-and-statements>`_,
   `loop guards <statements/ControlFlow.rst#loop-guards>`_, ``break``,
-  and ``continue``. For ``operator foreach()``, see
+  ``continue``, and `jump guards <statements/ControlFlow.rst#jump-guards>`_.
+  For ``operator foreach()``, see
   `Collection iteration <statements/ControlFlow.rst#collection-iteration>`_.

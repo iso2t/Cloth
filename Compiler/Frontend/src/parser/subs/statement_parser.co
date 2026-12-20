@@ -6,7 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
 using parser.cursor: Mark, Parser;
 using parser.subs.bindings_parser: parseBinding, receiving, startsBinding;
-using parser.subs.expression_parser: assignment, continueExpression, finishResults, parseExpression, parseResults;
+using parser.subs.expression_parser: assignment, continueExpression, finishResults, parseExpression, parseGuard, parseResults;
 using parser.subs.loops: parseLoop;
 using token.token: Keyword, Operator, isStep;
 
@@ -105,6 +105,30 @@ pub fn rejectMisplaced(Parser p) {
         "A 'mt' declaration requires an enclosing 'typedef'", p.peek().span);
 }
 
+fn jump(Parser p, Mark start, NodeKind kind) {
+    if (kind == NodeKind.ReturnStatement) {
+        p.bindingReturn = true;
+        if (!p.at(Operator.OSemicolon) && !p.at(Operator.OBraceClose) && !p.at(Keyword.KElse)
+            && !p.at(Operator.OPipe) && !p.at(Operator.OOr)
+            && !p.eof() && !(p.whileTrailer && p.at(Keyword.KWhile))) {
+            // A single guard applies to the complete result list.
+            usize saved := p.guardHead;
+            p.guardHead = p.mark().token;
+            parseResults(p);
+            p.guardHead = saved;
+        }
+    }
+    p.finish(start, kind);
+    if (p.at(Operator.OOr)) {
+        p.expected("a jump guard containing a condition, as in '|ready|'");
+        return;
+    }
+    if (!p.at(Operator.OPipe)) return;
+    parseGuard(p, "|condition|", true);
+    if (p.at(Operator.OPipe)) p.expected("';' after a single jump guard");
+    p.finish(start, NodeKind.JumpGuard);
+}
+
 // Return true for a plain expression so a void function's equals body can
 // keep that expression directly, with the same shape as a value function.
 pub fn<bool> parseStatement(Parser p, bool valueArm ?: false, bool direct ?: false) {
@@ -126,15 +150,11 @@ pub fn<bool> parseStatement(Parser p, bool valueArm ?: false, bool direct ?: fal
         parseLoop(p);
         return false;
     } else if (p.take(Keyword.KReturn)) {
-        p.bindingReturn = true;
-        if (!p.at(Operator.OSemicolon) && !p.at(Operator.OBraceClose) && !p.at(Keyword.KElse)
-            && !p.eof() && !(p.whileTrailer && p.at(Keyword.KWhile)))
-            parseResults(p);
-        p.finish(start, NodeKind.ReturnStatement);
+        jump(p, start, NodeKind.ReturnStatement);
         p.semicolon("return statement");
         return false;
-    } else if (p.take(Keyword.KContinue)) p.finish(start, NodeKind.ContinueStatement);
-    else if (p.take(Keyword.KBreak)) p.finish(start, NodeKind.BreakStatement);
+    } else if (p.take(Keyword.KContinue)) jump(p, start, NodeKind.ContinueStatement);
+    else if (p.take(Keyword.KBreak)) jump(p, start, NodeKind.BreakStatement);
     else if (expressionStatement(p, start, valueArm)) {
         if (valueArm) return true;
         // A standalone braced match ends at its closing brace. A value

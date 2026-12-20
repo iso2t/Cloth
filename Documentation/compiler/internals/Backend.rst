@@ -416,6 +416,12 @@ every path through the body jumps. The `loop guard tests
 <../../../Compiler/Tests/Frontend/Driver/loop-guards.co>`_ include a
 rejected iteration whose step triggers the range progress check.
 
+For ``JumpGuard``, the true branch lowers the original jump, including
+return value evaluation and any cleanup needed to leave the scope. The
+false branch continues in the current scope. The `jump guard tests
+<../../../Compiler/Tests/Frontend/Driver/jump-guards.co>`_ check evaluation
+order for multiple results and ownership when a guarded move is skipped.
+
 Guarded access evaluates the receiver once. When the checked
 type is nullable, its presence byte branches around the continuation.
 On the present edge, the continuation refers to the captured

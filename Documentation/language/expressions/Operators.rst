@@ -35,10 +35,12 @@ sign applies after exponentiation, so ``-2 ** 2`` gives -4.
 The postfix `match expression <../statements/ControlFlow.rst#match-expressions-and-statements>`_
 binds before binary operators. Write ``(x + y)... { ... }`` to match the
 sum. In ``x + y... { ... }`` the subject is ``y``.
-In a `match arm <../statements/ControlFlow.rst#patterns-and-guards>`_ or
-`loop guard <../statements/ControlFlow.rst#loop-guards>`_, write bitwise
-OR as ``a | b`` or ``a|b``. Symmetric spacing distinguishes the operator
-from the pipes around a guard in ``when a |condition| = result;``.
+In a `match arm <../statements/ControlFlow.rst#patterns-and-guards>`_,
+`loop guard <../statements/ControlFlow.rst#loop-guards>`_,
+`jump guard <../statements/ControlFlow.rst#jump-guards>`_, or return value,
+write bitwise OR as ``a | b`` or ``a|b``. Symmetric spacing distinguishes
+the operator from the pipes around a guard. In ``return a | b |ready|;``,
+``ready`` guards the return of ``a | b``.
 
 Quantified comparisons
 ----------------------

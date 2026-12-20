@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# The guard runs before the return expression. Only its false path continues.
+EXPECT: OK
+fn<int> f(int? n) { return n |n != null|; return 0; }
+
+EXPECT: OK
+fn<int> f(int? n) { return 0 |n == null|; return n; }
+
+EXPECT: OK
+fn f(int?[] values) { for (int? n <- values) { continue |n == null|; int value = n; } }
+
+EXPECT: OK
+fn f(int? n) { while (true) { break |n == null|; int value = n; return; } }
+
+EXPECT: C3032
+fn<int> f(int? n) { return n |n == null|; return 0; }
+
+EXPECT: C3032
+fn<int> f(int? n) { return 0 |n != null|; return n; }
+
+EXPECT: C3014
+fn f(bool? flag) { do { continue |flag == null|; } while (flag); }
+
+# Check return coverage, result arity and loop context even for constant guards.
+EXPECT: C3033
+fn<int> f(bool ready) { return 1 |ready|; }
+
+EXPECT: C3033
+fn<int> f() { return 1 |false|; }
+
+EXPECT: OK
+fn<int> f() { return 1 |true|; }
+
+EXPECT: C3033
+fn<int> f(bool stop) { while (true) { break |stop|; } }
+
+EXPECT: OK
+fn<int> f() { while (true) { break |false|; } }
+
+EXPECT: C3033
+fn<int> f(bool skip) { do { continue |skip|; return 1; } while (false); }
+
+EXPECT: C3030
+fn<int> f() { return |false|; return 0; }
+
+EXPECT: C3031
+fn f() { return 1 |false|; }
+
+EXPECT: C3054
+fn<int, int> f(bool ready) { return 1 |ready|; return 2, 3; }
+
+EXPECT: C3069
+fn f() { break |false|; }
+
+EXPECT: C3069
+fn f() { continue |true|; }
+
+EXPECT: C3014
+fn f(bool? ready) { return |ready|; }
+
+EXPECT: C3014
+fn f() { while (true) break |1|; }
+
+EXPECT: C3014
+fn f() { for (int i <- 0..4) continue |i|; }
+
+EXPECT: C3020
+fn<int> f() { return missing |false|; return 42; }
+
+EXPECT: C3015
+fn<int> f(bool ready) { return if (ready) { return 1 |ready|; } else 2; }
+
+EXPECT: C3033
+fn f(bool ready) { int value = { return 1 |ready|; }; }
+
+# A false jump guard leaves the next use reachable.
+EXPECT: C3148
+using std::memory;
+fn f(bool stop) { int n = new(1); std::free(n); return |stop|; n++; }
+
+# Empty, loose, duplicated and unterminated guards.
+EXPECT: C2000
+fn f() { return ||; }
+
+EXPECT: C2000
+fn f() { while (true) break|true|; }
+
+EXPECT: C2000
+fn f() { while (true) continue | true|; }
+
+EXPECT: C2000
+fn<int> f() { return 1 |true |; }
+
+EXPECT: C2000
+fn<int> f() { return 1 |true; }
+
+EXPECT: C2000
+fn f() { return |true| |false|; }
+
+EXPECT: C2013
+fn<int> f() { return 42 |true| }

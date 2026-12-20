@@ -12,7 +12,8 @@ first branch whose condition is true. If all are false, the final
 ``else`` runs when present. A branch can be a single statement or a
 braced block. A single statement keeps its own terminator, as in
 ``if (ready) start(); else stop();``. An ``else`` pairs with the nearest
-unmatched ``if``. A guard such as ``if (n == 5) break;`` can omit ``else``.
+unmatched ``if``. A statement such as ``if (n == 5) break;`` can omit ``else``.
+You can also write ``break |n == 5|;`` with a `jump guard <#jump-guards>`_.
 
 When an ``if`` supplies a value, give it an ``else`` branch. The last
 expression in the selected branch supplies its result. A ``return``
@@ -546,3 +547,54 @@ executes ``break``, ``continue``, ``return``, or a call to ``std::exit``,
 earlier side effects are preserved. Execution skips the remaining operands
 and the enclosing operation. See the `operand examples
 <../../../Compiler/Tests/Frontend/Driver/Inputs/operand-exits.co>`_.
+
+Jump guards
+-----------
+
+Add ``|condition|`` before the semicolon of a ``return``, ``break``, or
+``continue`` statement. Cloth evaluates the ``bool`` condition once. If
+it is true, the jump takes effect. If it is false, execution falls
+through to the next statement. Any effects of evaluating the guard remain.
+
+.. code-block:: text
+
+   fn<int> divide(int? divisor) {
+       return 84 / divisor |divisor != null && divisor != 0|;
+       return 0;
+   }
+
+The guard runs **before** the return expression. For ``null`` or zero,
+``divide`` skips the division and returns 0. For 2, the null check lets
+the expression read the integer payload and the function returns 42.
+With multiple results, one guard covers the entire list. For example,
+``return low(), high() |ready|;`` calls neither function when ``ready``
+is false. In a function with no results, write ``return |done|;``.
+
+.. code-block:: text
+
+   fn<int> sumUntilNegative(int?[] values) {
+       int total = 0;
+       for (int? n <- values) {
+           continue |n == null|;
+           break |n < 0|;
+           total += n;
+       }
+       return total;
+   }
+
+Given ``[null, 40, 2, -1, 3]``, the loop skips the missing value, adds 40
+and 2, then stops at -1. When the ``continue`` guard fails, the following
+statements know that ``n`` is present. When the ``break`` guard fails,
+execution reaches the addition in the same iteration.
+
+Use a space before the opening pipe and keep both pipes touching the
+condition. Write bitwise OR at the top level of a return value or guard
+as ``a | b`` or ``a|b``, as in ``return a | b |enabled|;``. Combine tests
+inside one guard with ``&&`` or ``||``.
+
+The usual jump rules still apply. A guarded ``break`` or ``continue``
+requires an enclosing loop even when the guard is always false. If a
+guarded ``return`` can fall through, a function that declares results must
+still supply them on every path that reaches the end. See the
+`executable examples <../../../Compiler/Tests/Frontend/Driver/jump-guards.co>`_
+and `checking examples <../../../Compiler/Tests/Frontend/Semantic/jump-guard-cases.test>`_.
