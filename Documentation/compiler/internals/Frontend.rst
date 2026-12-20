@@ -55,6 +55,7 @@ The parser uses the same pipe delimiters for match guards,
 `jump guards <../../language/statements/ControlFlow.rst#jump-guards>`_,
 `assignment guards <../../language/statements/Bindings.rst#assignment-guards>`_,
 `function and method guards <../../language/expressions/Calls.rst#function-and-method-guards>`_,
+`struct and class guards <../../language/types/Declarations.rst#struct-and-class-guards>`_,
 `state guards <../../language/objects/States.rst#state-guards>`_ and
 `declaration guards <../../language/statements/Bindings.rst#numeric-binding-constraints>`_.
 In ``int n |0..4| = 2;`` the ``BindingDeclaration`` holds a ``BindingTarget``,
@@ -117,6 +118,18 @@ variadic arguments. A known false result gives ``C3157``. Unknown results
 and calls through function values keep the runtime check. See the
 `callable parser fixture <../../../Compiler/Tests/Frontend/Parser/callable-guards.co>`_
 and `callable guard cases <../../../Compiler/Tests/Frontend/Semantic/callable-guard-cases.test>`_.
+
+The parser places a ``TypeGuard`` after the header and before members.
+Its single child is the condition. The symbol table gives the guard a
+private receiver scope outside member lookup. This lets it see fields
+declared later and specialize with a generic receiver. The `invariant
+checker <../../../Compiler/Frontend/src/semantic/invariants.co>`_ rejects
+explicit effects before binding and implicit calls after resolving
+operators. After body checking it tries the predicate with known struct
+fields, simple primary constructor arguments and field initializers, or
+the value of a direct field write. It leaves unknown inputs to the
+runtime. See the `parser fixture <../../../Compiler/Tests/Frontend/Parser/type-guards.co>`_
+and `type guard cases <../../../Compiler/Tests/Frontend/Semantic/type-guard-cases.test>`_.
 
 Declaration collection builds a ``SymbolTable`` for each file, including
 the scopes of types and states. Overloads share a name and retain their

@@ -118,6 +118,10 @@ Symbols: main
     compare("fn<int> f(bool clear) { int? x = 1; x = null |clear|; return x; }", "C3032")
     compare("fn<int> unwrap(int? n) |n != null| = n;")
     compare("fn f(int n) |n| {}", "C3014")
+    compare("typedef<class> C(int n) |n > 0|; fn f(int x) { def c = C::new(x); }")
+    compare("typedef<struct> S |n| { int n; }", "C3014")
+    compare("typedef<class> C |self.ok()| { mt<bool> ok() = true; }", "C3158")
+    compare("typedef<struct> S |n > 0| { pub int n; } fn f() { S s = {0}; }", "C3159")
     compare("fn f(int n) |n > 0| {} fn g() { f(0); }", "C3157")
     compare("typedef<interface> I { pub mt f(int n); } "
             "typedef<class> C : I { pub mt f(int n) |n > 0| {} }", "C3156")

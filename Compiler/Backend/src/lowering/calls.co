@@ -8,6 +8,7 @@ using function_abi: FunctionRef;
 using lowering.array_storage: arrayValue, snapshot, word;
 using lowering.expressions: expression;
 using lowering.heap_cells: lowerCell, copiedCell, readResult;
+using lowering.invariants: constructed;
 using lowering.function: FunctionLowering;
 using lowering.struct_receiver: checkReceiver, memberReceiver;
 using lowering.string_value: joinText, output;
@@ -242,6 +243,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         if (!f.active()) return {0, 0};
         args.insert(0, handle);
         f.module.invoke(f.owner.declare(target.body), args);
+        if (f.unit.node(id).kind == NodeKind.NewExpression) constructed(f, id, handle);
         if (!target.preservesObjects) f.effects++;
         return handle;
     }

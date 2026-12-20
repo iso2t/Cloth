@@ -19,7 +19,7 @@ using semantic.primitives.primitive_methods: PrimitiveMethods, PrimitiveSignatur
 using semantic.state_tables: initialArgument;
 using semantic.states: checkDispatch;
 using semantic.symbol_table: Symbol, SymbolKind, callable;
-using semantic.storage_borrows: origin, storage, requireReference;
+using semantic.storage_borrows: missingOwner, origin, storage, requireReference;
 using semantic.types: ResolvedType, baseName, genericBound, genericName, genericParameter, lookup, numericWidthBound, plain, resolveType, sameType, typeNamed, valueType;
 using token.type_spellings: ARRAY_SUFFIX, EQUALITY_BOUND, UNSIGNED_INT, UNSIGNED_INT_BOUND;
 using util.unicode_identifier: sameName;
@@ -436,6 +436,7 @@ fn<Match> matchPlacement(Body b, NodeId site, usize id, usize scope, Declaration
             def stored := b.program.expression(b.body, b.unit.ungroup(args[i].node), true).first();
             if (!valid || (!param.immutable && (!writable || b.defaultRoot(args[i].node))) || !sameType(valueType(expected), stored)) {
                 if (onlyChoice) {
+                    if (!valid) missingOwner(b, args[i].node);
                     string requirement := if (param.immutable) "A read-only reference requires addressable storage matching "
                                           else "A writable reference requires writable storage matching ";
                     b.table.fail(DiagnosticCode.InvalidStorageReference, requirement + expected.spelling(), b.node(args[i].node).span,

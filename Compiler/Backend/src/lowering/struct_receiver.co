@@ -4,6 +4,7 @@ using Frontend: NodeId, NodeKind, ResolvedType;
 using lowering.aggregate_storage: allocateLocal, fieldData;
 using lowering.array_access: checkedIndex, elements, fixedOffset;
 using lowering.expressions: expression;
+using lowering.invariants: owners;
 using lowering.function: FunctionLowering, ObjectAccess;
 using lowering.storage_borrows: BorrowedSlot;
 using lowering.struct_value: fieldRoot, project;
@@ -17,14 +18,19 @@ pub typedef<struct> StructPlace {
     pub ValueRef address, pub ValueRef owner, pub ValueRef permission;
 }
 
-pub fn<ValueRef> pack(FunctionLowering f, ValueRef slot, StructPlace? place ?: null) {
+pub fn<ValueRef> pack(FunctionLowering f, ValueRef slot, StructPlace? place ?: null, NodeId? source ?: null, bool method ?: true) {
     if (!f.active()) return {0, 0};
     def m := f.module;
     def handle := if (place != null && place.owner.handle != 0) place.owner else m.constant(m.integer(64), 0);
     def permission := if (place != null && place.owner.handle != 0) place.permission else m.constant(m.integer(8), 0);
-    ValueRef result = m.insert(m.initial(m.receiverType(), false), 0, slot);
+    ValueRef result = m.insert(m.initial(m.receiverType(method), false), 0, slot);
     result = m.insert(result, 1, handle);
-    return m.insert(result, 2, permission);
+    result = m.insert(result, 2, permission);
+    if (method && m.guardedReceivers) {
+        def outer := if (source == null) m.initial(m.pointer()) else owners(f, source);
+        result = m.insert(result, 3, outer);
+    }
+    return result;
 }
 
 pub fn checkReceiver(FunctionLowering f, ValueRef receiver) {
@@ -121,6 +127,6 @@ pub fn<ValueRef> memberReceiver(FunctionLowering f, NodeId id) {
     if (f.projection(id) != 0) return temporaryReceiver(f, id, expression(f, id));
     StructPlace? place := structPlace(f, id);
     if (!f.active()) return {0, 0};
-    if (place != null) return pack(f, place.address, place);
+    if (place != null) return pack(f, place.address, place, id);
     return temporaryReceiver(f, id, expression(f, id));
 }

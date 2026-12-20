@@ -334,8 +334,9 @@ See `call lowering <../../../Compiler/Backend/src/lowering/calls.co>`_ and
 the `function ABI implementation <../../../Compiler/Backend/src/function_abi.co>`_.
 
 A direct struct method receives the physical address of its receiver,
-an owner, and an access mode. A mutable place lends its address for the
-call. A value expression supplies a temporary copy. For a growable array
+an owner, and an access mode. In programs with type guards, it also
+receives a pointer to the enclosing checks. A mutable place lends its
+address for the call. A value expression supplies a temporary copy. For a growable array
 cell, each indexed buffer contributes a caller-local record with its
 generation and its parent owner. Validating the receiver checks these
 generations and the enclosing object, including its destructor-access
@@ -365,8 +366,9 @@ See `borrow record construction <../../../Compiler/Backend/src/lowering/storage_
 the `single-record IR test <../../../Compiler/Tests/Frontend/Driver/fixed-array-borrow-record.co>`_,
 and the `fixed-array borrow test <../../../Compiler/Tests/Frontend/Driver/fixed-array-borrows.test>`_.
 
-A named native library and its consumers always use the full
-record, including the pointer to a numeric binding's range. Returning
+A native interface with borrowed parameters uses the full version 3
+record. It includes pointers to a numeric binding's range and the
+invariants of the enclosing values. Returning
 or forwarding a caller's pointer passes the original record. Its storage
 lives in the frame that captured the address. See the `storage borrow test
 <../../../Compiler/Tests/Frontend/Driver/storage-references.test>`_.
@@ -448,6 +450,23 @@ indirect caller clears the slot on return in case the selected function
 had no guard. This keeps the calling convention unchanged. See the
 `entry checks <../../../Compiler/Tests/Frontend/Driver/callable-guards.co>`_
 and `separate library test <../../../Compiler/Tests/Frontend/Driver/callable-guard-library.test>`_.
+
+Lower a ``TypeGuard`` to a check that accepts a struct address or class
+handle and a source location. A completed literal supplies the struct
+snapshot. The outermost ``::new`` installs the concrete class check on
+the object, preserving derived guards through base handles. It calls
+the nearest guarded base first. The runtime defers the host's check
+until a state transition and its entry hook finish, and suppresses it
+during destruction.
+
+Field projections retain the enclosing storage. Struct method receivers
+and borrow records carry the outer checks through calls. After a write
+the runtime walks from the innermost affected value outwards. Grouped
+assignments submit all affected owners after the last store so the
+runtime can check each once. See `invariant lowering
+<../../../Compiler/Backend/src/lowering/invariants.co>`_, the `owner records
+<../../../Compiler/Runtime/include/cloth/object.h>`_ and the `native tests
+<../../../Compiler/Tests/Frontend/Driver/type-guards.co>`_.
 
 Guarded access evaluates the receiver once. When the checked
 type is nullable, its presence byte branches around the continuation.

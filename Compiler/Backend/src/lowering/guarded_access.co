@@ -8,6 +8,7 @@ using lowering.array_place: Destination, destination, guardedDestination, refres
 using lowering.array_shape: SlotAddress;
 using lowering.calls: call;
 using lowering.expressions: expression;
+using lowering.invariants: rememberParent;
 using lowering.function: FunctionLowering;
 using lowering.object_value: fieldSlot, readObjectField;
 using lowering.struct_receiver: StructPlace, pack, structPlace;
@@ -52,7 +53,7 @@ fn<ValueRef> memberValue(FunctionLowering f, NodeId member, NodeId source, Value
     if (!f.owner.program.isStruct(receiver)) return call(f, member, payload);
     if (address.handle != 0 && type.nullable()) address = m.field(f.storageType(source), address, 1);
     if (address.handle == 0) address = allocateLocal(f, source, receiver, payload);
-    return call(f, member, pack(f, address, place));
+    return call(f, member, pack(f, address, place, source));
 }
 
 pub fn<ValueRef> guardedAccess(FunctionLowering f, NodeId id) {
@@ -123,6 +124,7 @@ pub fn<ValueRef> guardedAccess(FunctionLowering f, NodeId id) {
         if (place.owner.handle != 0) m.checkBorrow(place.owner, place.permission);
         def stored := f.declaredType(source);
         def parent := if (type.nullable()) m.field(f.owner.slotType(f.context, source, stored), place.address, 1) else place.address;
+        rememberParent(f, member, stored.payload(), parent);
         def cell := m.field(f.owner.slotType(f.context, source, stored.payload()), parent, fieldIndex(f, member));
         receiver = {fieldData(f, f.typeOf(member), cell), place.owner, place.permission};
     } else selected = memberValue(f, member, source, payload, slot, place, array);

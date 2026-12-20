@@ -37,6 +37,11 @@ Cloth evaluates the ``bool`` condition once, **before either side** of the
 assignment. If it is false, execution continues at the next statement.
 Any effects of evaluating the guard remain.
 
+A write to a field also has to preserve any `struct or class guard
+<../types/Declarations.rst#struct-and-class-guards>`_. The assignment guard
+runs before the write. The type guard checks the result after the whole
+assignment succeeds.
+
 .. code-block:: text
 
    fn<int> setHealth(int? next) {
@@ -75,7 +80,7 @@ Write top-level bitwise OR as ``a | b`` or ``a|b``, as in
 
 The compiler still checks the assignment even for ``|false|``. Writing to
 an immutable binding, assigning the wrong type or storing a constant
-outside a declared range remains an error. See the
+that violates a declared range or type guard remains an error. See the
 `executable examples <../../../Compiler/Tests/Frontend/Driver/assignment-guards.co>`_
 and `checking examples <../../../Compiler/Tests/Frontend/Semantic/assignment-guard-cases.test>`_.
 

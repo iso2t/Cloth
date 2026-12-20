@@ -5,6 +5,7 @@ using class_objects: stateTag, typeTag;
 using lowering.array_storage: assignArray, snapshot, word;
 using lowering.buffer_ownership: assignStruct;
 using lowering.expressions: expression;
+using lowering.invariants: location;
 using lowering.function: FunctionLowering;
 using lowering.object_value: directSelf, handleOf;
 using value_types: Scalar, TypeRef, ValueRef;
@@ -31,6 +32,7 @@ fn enter(FunctionLowering f, NodeId site, ValueRef handle, StateSelection select
     bool dynamic := type.payload().dynamicArray();
     bool managed := f.owner.ownsBuffers(type);
     def dispose := if (dynamic || managed) m.functionPointer(f.owner.bufferHelper(f, site, type, false)) else m.initial(m.pointer());
+    if (f.owner.program.table.hasInvariants) m.runtime("object_begin_change", m.scalar(Scalar.Void), [handle]);
     def address := m.runtime("object_enter", m.pointer(), [handle, tag, size, alignment, dispose]);
     if (argument != null) {
         if (dynamic) assignArray(f, site, address, type, value);
@@ -41,6 +43,8 @@ fn enter(FunctionLowering f, NodeId site, ValueRef handle, StateSelection select
         usize hook := f.owner.program.stateBody(selection.initializer, selection.owner);
         m.invoke(f.owner.declare(hook), [handle]);
     }
+    if (f.active() && f.owner.program.table.hasInvariants)
+        m.runtime("object_end_change", m.scalar(Scalar.Void), [handle, location(f, site)]);
     f.effects++;
 }
 
@@ -102,7 +106,11 @@ pub fn<ValueRef> stateExpression(FunctionLowering f, NodeId id, usize target) {
     }
     if (n.value.startsWith(Operator.OPointerLeft.spelling)) {
         f.effects++;
-        return m.runtime("object_leave", m.scalar(Scalar.Void), [handle, stateTag(f.owner, target)]);
+        if (f.owner.program.table.hasInvariants) m.runtime("object_begin_change", m.scalar(Scalar.Void), [handle]);
+        def result := m.runtime("object_leave", m.scalar(Scalar.Void), [handle, stateTag(f.owner, target)]);
+        if (f.owner.program.table.hasInvariants)
+            m.runtime("object_end_change", m.scalar(Scalar.Void), [handle, location(f, id)]);
+        return result;
     }
     def host := if (direct) f.owner.program.receiver(f.context) else type;
     StateSelection? selection := f.owner.program.selection(host, target);

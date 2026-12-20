@@ -25,6 +25,7 @@ using lowering.number_box: boxNumber;
 using lowering.range_value: withinEnd;
 using lowering.struct_value: fieldRoot, project, projectSlot;
 using lowering.struct_receiver: StructPlace;
+using lowering.invariants: GuardedStorage, invariantBody;
 using lowering.statements: block;
 using lowering.expressions: expression;
 using lowering.storage_borrows: BorrowedSlot, captureAddress, checkElement, unpackBorrow;
@@ -85,6 +86,8 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     pub def<usize> effects = 0;
     def<ObjectAccess[]> accesses = [];
     pub def<ValueRef> receiver = {0, 0};
+    pub def<ValueRef> outerGuards = {0, 0};
+    pub def<GuardedStorage[]> guardedStorage = [];
     pub def<ValueRef> handle = {0, 0};
     pub def<ValueRef> permission = {0, 0};
 
@@ -124,6 +127,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     pub mt unpackReceiver() {
         def value := module.parameter(0);
         receiver = module.extract(value, 0);
+        if (module.guardedReceivers) outerGuards = module.extract(value, 3);
         handle = module.extract(value, 1);
         permission = module.extract(value, 2);
     }
@@ -399,6 +403,24 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         Binding? item := lookup(id);
         if (item == null || item.direct || (immutableOnly && !independent(item))) return null;
         return view(id, item.value, true);
+    }
+
+    // Retrieve the original descriptor without evaluating the pointer
+    // expression again. Its owner can differ from the current binding.
+    pub mt<ValueRef> borrowDescriptor(NodeId id) {
+        if (unit.node(id).kind == NodeKind.NameExpression) {
+            if (owner.program.local(context, id) != null) {
+                Binding? local := lookup(id);
+                if (local != null) return local.address;
+            }
+        } else {
+            usize cursor = indirect::size;
+            while (cursor != 0) {
+                cursor--;
+                if (indirect[cursor].declaration.index == id.index) return indirect[cursor].address;
+            }
+        }
+        return {0, 0};
     }
 
     pub mt<ValueRef> address(NodeId id) = place(id).operand;
@@ -856,6 +878,10 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def symbol := owner.program.table.get(owner.program.symbolFor(context));
         bool method := owner.structMethod(context);
         NodeId declaration := symbol.declaration;
+        if (unit.node(declaration).kind == NodeKind.TypeGuard) {
+            invariantBody(self, declaration, method);
+            return;
+        }
         if (unit.first(declaration, NodeKind.InteropBody) != null) {
             if (!owner.program.table.file(symbol.file).local) {
                 owner.program.table.fail(DiagnosticCode.InvalidCBinding, "This C binding must be called through its provider's public function",

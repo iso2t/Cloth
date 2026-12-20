@@ -43,6 +43,16 @@
 # PRECONDITION: guard declared here
 # PRECONDITION: guard is false
 
+# The invalid operation and declaration get distinct source locations.
+# RUN: echo 'typedef<struct> Bounds |low <= high| { pub int low, pub int high; }' > "%t.co"
+# RUN: echo 'fn f() { Bounds b = {8, 3}; }' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=INVARIANT --input-file "%t.err"
+# INVARIANT: [C3159] Error: Operation violates the invariant of 'Bounds'
+# INVARIANT: .co:2:21
+# INVARIANT: invariant declared here
+# INVARIANT: type guard is false
+
 # A parameter error highlights just the declared type, excluding final and the default.
 # RUN: echo 'fn f(int x, final int& v ?: x) {}' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"

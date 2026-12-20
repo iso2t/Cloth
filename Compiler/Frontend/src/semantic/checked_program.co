@@ -17,6 +17,7 @@ using semantic.instances: GenericInstance, TemplateUse, applicationSpan, checkDe
 using semantic.imports: SourceModule, loadImports, releaseImports;
 using semantic.primitives.primitive_methods: PrimitiveFamilies;
 using semantic.preconditions: checkPreconditions;
+using semantic.invariants: checkConstruction, checkFieldWrite;
 using semantic.signatures: checkSignatureTypes, resolveSignatures;
 using semantic.struct_storage: checkStorage;
 using semantic.state_tables: stateDefinition, StateSelection, classStates, collectContracts, stateImplementation;
@@ -183,12 +184,15 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub def<bool> arrayBorrows = false;
     pub def<bool> objectBorrows = false;
     pub def<bool> constraintBorrows = false;
+    pub def<bool> invariantBorrows = false;
     pub def<usize> numberState = 0;
     def<TextBinding[]> strings = [];
     def<ConditionBinding[]> conditions = [];
     def<ConstantBinding[]> constants = [];
     def<BindingRange[]> constraints = [];
     def<BodySite[]> provenStores = [];
+    def<BodySite[]> fieldWrites = [];
+    pub mt noteFieldWrite(usize body, NodeId site) = fieldWrites.append({body, site});
     def<BodySite[]> activePayloads = [];
     pub def<CallTarget[]> calls = [];
     pub def<FormatCall[]> formats = [];
@@ -205,6 +209,10 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
                        bool record ?: false, SourceModule[] sourceModules ?: []) : (symbols) {
         sizeBits = bits;
         loadImports(table, library, modules, record, sourceModules);
+        if (table.hasInvariants) {
+            invariantBorrows = true;
+            objectBorrows = true;
+        }
         for (def file <- 0..table.fileCount()) {
             if (table.file(file).nativeModule == "") continue;
             // All module boundaries need a common layout for pointer arguments.
@@ -216,6 +224,13 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         if (!table.failed && executable) checkEntry();
         if (!table.failed) checkBodies(self);
         if (!table.failed) checkPreconditions(self);
+        if (!table.failed && table.hasInvariants) {
+            checkConstruction(self, facts);
+            for (def site <- fieldWrites) {
+                if (table.failed) break;
+                checkFieldWrite(self, site.context, site.node);
+            }
+        }
         if (!table.failed) checkStorage(self);
         if (!table.failed && heap.active()) resolveHeap(self, facts);
         if (!table.failed) checkLifetime(self, objectBodies);
@@ -499,6 +514,17 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         if (!isStruct(leaf) && !isObject(leaf)) return;
         usize provider := table.member(leaf.symbol, "str", SymbolKind.Operator);
         if (provider != 0) specialize(caller, site, provider, leaf, []);
+    }
+
+    pub mt useInvariant(usize body, NodeId site, ResolvedType type) {
+        usize guard := table.invariant(type.symbol);
+        if (guard != 0 && generic(type.symbol)) specialize(body, site, guard, type, []);
+    }
+
+    pub mt<usize> invariantBody(ResolvedType type) {
+        usize guard := table.invariant(type.symbol);
+        if (guard == 0 || !generic(type.symbol)) return guard;
+        return findBody(guard, type, []);
     }
 
     // An open template is checked again when its arguments are known.

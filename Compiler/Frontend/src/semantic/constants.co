@@ -63,7 +63,19 @@ fn<ConstantArgument?> parameterFact(CheckedProgram program, usize body, NodeId i
     if (inputs::size == 0) return null;
     def unit := program.table.unit(program.symbolFor(body));
     id = unit.ungroup(id);
-    if (unit.node(id).kind != NodeKind.NameExpression) return null;
+    def kind := unit.node(id).kind;
+    if (kind != &(.NameExpression, .MemberExpression)) return null;
+    if (program.table.syntax(program.symbolFor(body)).kind == NodeKind.TypeGuard) {
+        if (kind == NodeKind.MemberExpression && unit.node(unit.ungroup(unit.child(id, 0))).value != Keyword.KSelf)
+            return null;
+        usize field := program.expression(body, id).target;
+        if (field == 0) return null;
+        def item := program.table.get(field);
+        if (item.kind != SymbolKind.Field || item.owner != program.table.get(program.symbolFor(body)).owner) return null;
+        for (def input <- inputs) if (input.declaration.index == item.declaration.index) return input;
+        return null;
+    }
+    if (kind != NodeKind.NameExpression) return null;
     LocalReference? local := program.local(body, id);
     if (local != null) for (def input <- inputs)
         if (local.declaration.index == input.declaration.index) return input;
@@ -309,16 +321,16 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
             evaluateConstant(program, body, source.declaration, required, membership, flow, testing, inputs);
         };
         when |(.NameExpression, .ProviderExpression, .MemberExpression, .InferredCase, .TypeReference) = {
+            if (inputs::size != 0 && k == |(.NameExpression, .MemberExpression)) {
+                ConstantArgument? input := parameterFact(program, body, id, inputs);
+                if (input != null) return input.value;
+            }
             if (info.target != 0) {
                 def item := table.get(info.target);
                 if (item.kind == SymbolKind.Constant) return program.constant(info.target);
                 if (item.kind == SymbolKind.EnumCase) return textValue(item.ordinal::str);
                 if (item.kind == SymbolKind.Field && k == NodeKind.MemberExpression)
                     return fieldValue(program, body, id, info.target, required);
-            }
-            if (inputs::size != 0 && k == NodeKind.NameExpression) {
-                ConstantArgument? input := parameterFact(program, body, id, inputs);
-                if (input != null) return input.value;
             }
             if (inputs::size != 0 && k == NodeKind.ProviderExpression && n.value == "size") {
                 ConstantArgument? input := parameterFact(program, body, unit.child(id, 0), inputs);

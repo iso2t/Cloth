@@ -93,6 +93,30 @@ the diagnostic marks the whole call. If failure is only known at
 runtime, Cloth prints the failed condition, its location and the call
 site when available to standard error, then exits with status 1.
 
+Failed type invariants
+----------------------
+
+A `struct or class guard <../../language/types/Declarations.rst#struct-and-class-guards>`_
+requires a non-nullable ``bool`` (``C3014``). Cloth reports ``C3158`` for an
+invalid type guard, such as a call to a helper or a read of another
+object's fields. Use a method precondition for a check that needs to
+call user code.
+
+.. code-block:: text
+
+   typedef<struct> Bounds |low <= high| { pub int low, pub int high; }
+   fn example() { Bounds b = {8, 3}; }
+
+Here ``C3159`` marks ``{8, 3}`` and labels ``low <= high`` at its declaration.
+For a runtime violation, the linked program writes the type name and
+predicate to standard error. ``Declared at`` identifies the condition and
+``Violated at`` identifies the construction, write or transition. The
+program exits with status 1.
+
+Cloth reports ``C3160`` if a field borrow would lose its guarded owner.
+For example, to take the address of a field in a struct returned by
+value, bind the result to a local first and take the address there.
+
 Object emission and runtime errors
 ----------------------------------
 

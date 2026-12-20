@@ -370,6 +370,14 @@ pub fn resolveSignatures(CheckedProgram program) {
             info.intrinsic = bindings[next].key;
             next++;
         }
+        // Even a provider without guarded types must accept a client's
+        // guarded borrow. Internal-only modules need no extra metadata.
+        def symbol := table.get(id);
+        if (!program.invariantBorrows && symbol.kind == SymbolKind.Function && symbol.visible
+            && table.file(symbol.file).nativeModule != "") {
+            for (def parameter <- info.parameters)
+                if (parameter.boundType().borrowed()) program.invariantBorrows = true;
+        }
         program.add(info);
         id++;
     }

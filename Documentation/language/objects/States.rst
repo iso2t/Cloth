@@ -192,6 +192,11 @@ On a new accumulator, ``update(counter, 21, false)`` adds 21 and leaves
 adds the saved 21 again, then leaves ``Pending``. The total is 42.
 Repeating that second call skips the addition because ``Pending`` is absent.
 
+A `class guard <../types/Declarations.rst#struct-and-class-guards>`_ can
+relate an active state to the host's fields. Entry checks the resulting
+host after its ``init`` hook finishes. Exit checks it after the state is
+removed. A skipped transition never starts that work.
+
 * A skipped entry leaves the current payload intact. Cloth skips the
   payload expression and the ``init`` hook. A skipped exit keeps the
   state active if it was already active.

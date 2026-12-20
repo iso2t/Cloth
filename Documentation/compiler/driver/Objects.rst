@@ -286,6 +286,13 @@ supplies a returned pointer or reference requires rebuilding the provider. Shutt
 checks these records when linking a prebuilt, including calls made
 inside that object to another library.
 
+Borrow layout version 3 carries checks for `struct and class guards
+<../../language/types/Declarations.rst#struct-and-class-guards>`_. Rebuild
+native libraries that pass or return pointers or references, including
+providers that declare no guards themselves. A caller can pass a field
+whose owner has an invariant. See the `separate library test
+<../../../Compiler/Tests/Frontend/Driver/type-guard-library.test>`_.
+
 Rebuild prebuilt Cloth libraries and the target runtime when upgrading
 from the two-word string layout. The current string descriptor adds an
 owner pointer, including for strings stored in arrays and structs. Shuttle
@@ -678,6 +685,10 @@ C compiler's link command. For the effects of printing and exiting, see
 * `Function and method guards <../../language/expressions/Calls.rst#function-and-method-guards>`_
   use `Compiler/Runtime/src/preconditions.c <../../../Compiler/Runtime/src/preconditions.c>`_
   to record the call site and report a failed precondition.
+* Struct and class guards use `Compiler/Runtime/src/object.c
+  <../../../Compiler/Runtime/src/object.c>`_ to check owners and
+  `Compiler/Runtime/src/preconditions.c <../../../Compiler/Runtime/src/preconditions.c>`_
+  to report a failed invariant.
 * Growable arrays use `Compiler/Runtime/src/array.c <../../../Compiler/Runtime/src/array.c>`_
   for allocation, copying, and release, and `Compiler/Runtime/src/errors.c
   <../../../Compiler/Runtime/src/errors.c>`_ for capacity, allocation, bounds, and length errors.

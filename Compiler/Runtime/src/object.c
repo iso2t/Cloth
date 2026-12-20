@@ -63,6 +63,8 @@ struct ObjectSlot {
 	struct Backing      *blocks;
 	const void *const   *types;
 	ClothDestructor      destroy;
+	ClothObjectGuard     guard;
+	size_t               changes;
 	ClothDispose         dispose;
 	void                *resource;
 	ClothDispose         disposeResource;
@@ -225,6 +227,56 @@ void clothRtHeapRelease (uint64_t *owner) {
 	const uint64_t cell = *owner;
 	*owner              = 0;
 	clothRtObjectDelete(cell, 0);
+}
+
+// Attach only after the entire constructor chain completes. The guard
+// reads fields and membership, so never invoke it under the registry lock.
+void clothRtObjectGuard (const uint64_t self, const ClothObjectGuard check, const char *site) {
+	lockRegistry();
+	lookup(self, 0)->guard = check;
+	unlockRegistry();
+	check(self, site);
+}
+
+void clothRtObjectBeginChange (const uint64_t self) {
+	lockRegistry();
+	++lookup(self, 0)->changes;
+	unlockRegistry();
+}
+
+static void checkObject (const uint64_t self, const char *site, const int finish) {
+	lockRegistry();
+	struct ObjectSlot *slot = lookup(self, ClothBorrowDirectSelf);
+	if (finish) --slot->changes;
+	const ClothObjectGuard check = slot->state == Live && !slot->changes ? slot->guard : NULL;
+	unlockRegistry();
+	if (check) check(self, site);
+}
+
+void clothRtObjectEndChange (const uint64_t self, const char *site) {
+	checkObject(self, site, 1);
+}
+
+static int sharesOwner (const ClothInvariant *item, const ClothInvariant *const *others, size_t count) {
+	for (size_t i = 0; i < count; ++i)
+		for (const ClothInvariant *other = others[i]; other; other = other->outer)
+			if (other->storage == item->storage && other->check == item->check && other->object == item->object) return 1;
+	return 0;
+}
+
+// Multiple assignment commits all writes first. A shared owner heads the
+// same outer chain, so leave that whole suffix to its last occurrence.
+// This checks each affected value once, after all its affected children.
+void clothRtCheckInvariants (const ClothInvariant *const *owners, const size_t length, const char *site) {
+	for (size_t i = 0; i < length; ++i) {
+		for (const ClothInvariant *item = owners[i]; item; item = item->outer) {
+			if (sharesOwner(item, owners + i + 1, length - i - 1)) break;
+			if (item->check)
+				item->check(item->storage, site);
+			else
+				checkObject(item->object, site, 0);
+		}
+	}
 }
 
 void *clothRtObjectData (const uint64_t handle, const uint8_t directSelf) {

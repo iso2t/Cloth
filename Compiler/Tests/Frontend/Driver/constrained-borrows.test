@@ -28,8 +28,8 @@
 # The provider has no constrained declaration of its own. Its exports and interface identify the record layout.
 # RUN: %{provider} --emit llvm-ir -o "%t.api.ll"
 # RUN: %filecheck "%s" --input-file "%t.api.ll"
-# CHECK: @cloth.interfaces = {{.*}}_736574_borrow2_696e74_w32_26_r
-# CHECK: define void @cloth_v1_{{[0-9a-f]+}}_736574_borrow2_696e74_w32_26_r(ptr
+# CHECK: @cloth.interfaces = {{.*}}_736574_borrow3_696e74_w32_26_r
+# CHECK: define void @cloth_v1_{{[0-9a-f]+}}_736574_borrow3_696e74_w32_26_r(ptr
 # RUN: %{provider} --emit-object "%t.api.o"
 # RUN: %{caller} --extern "constrained_borrows_api=%{api}" --emit-object "%t.caller.o"
 # RUN: %cc "%t.caller.o" "%t.api.o" %runtime -o "%t.native.exe"

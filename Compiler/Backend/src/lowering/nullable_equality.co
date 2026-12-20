@@ -96,7 +96,7 @@ fn<ValueRef, ValueRef?> liftedOperand(FunctionLowering f, NodeId id, bool receiv
         if (place != null && f.active()) {
             def value := readSlot(f, id, type, place.address);
             def slot := if (type.nullable()) f.module.field(f.owner.slotType(f.context, id, type), place.address, 1) else place.address;
-            return value, pack(f, slot, place);
+            return value, pack(f, slot, place, id);
         }
     }
     return expression(f, id), null;

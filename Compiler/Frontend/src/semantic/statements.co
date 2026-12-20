@@ -502,6 +502,7 @@ fn assign(Body b, NodeId id) {
         return;
     }
     bool receiving := targets::size > 1 || b.part(id, 0).kind == NodeKind.Discard;
+    if (b.table.hasInvariants && !receiving && n.value == Operator.OAssign) b.program.noteFieldWrite(b.body, id);
     if (result.results::size == 0) {
         b.table.fail(DiagnosticCode.VoidValue, if (receiving) "Assignment requires a value" else "Expected one value", b.node(rhs).span);
         return;

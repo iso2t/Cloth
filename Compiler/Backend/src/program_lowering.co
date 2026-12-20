@@ -365,10 +365,14 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             }
             valueType(id, symbol.declaration, program.receiver(id));
             if (!valid()) return {0, 0};
-            parameters.append(module.receiverType());
+            // Invariant callbacks take the already validated storage and
+            // a diagnostic location, including when invoked by the runtime.
+            parameters.append(if (program.table.syntax(program.symbolFor(id)).kind == NodeKind.TypeGuard)
+                                  module.pointer() else module.receiverType());
         } else if (object && (symbol.kind != SymbolKind.Constructor || fallback == null))
             parameters.append(module.integer(64));
         else if (primitive != null) parameters.append(valueType(id, symbol.declaration, primitive));
+        if (program.table.syntax(program.symbolFor(id)).kind == NodeKind.TypeGuard) parameters.append(module.pointer());
         usize count := fallback ?: info.parameters::size;
         for (def i <- 0..count) {
             def p := info.parameters[i];
@@ -538,6 +542,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
 
     pub mt<bool> run(final string[] includes ?: [], final string[] sources ?: [], bool record ?: false) {
         if (!valid()) return false;
+        module.guardedReceivers = program.table.hasInvariants;
         usize entry := program.entryPoint;
         bool library := program.table.file(0).nativeModule != "";
         if (entry == 0 && !library) {

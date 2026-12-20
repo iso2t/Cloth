@@ -58,6 +58,105 @@ reference can link a struct back to an object that holds it. See the
 `recursive field examples
 <../../../Compiler/Tests/Frontend/Semantic/recursive-storage.co>`_.
 
+Struct and class guards
+-----------------------
+
+A guard on a struct or class declares an **invariant**. It describes
+which combinations of fields and active states form a valid value.
+For example, a pair of bounds can move past its old upper limit as long
+as the new lower and upper limits are in order.
+
+.. code-block:: text
+
+   typedef<struct> Bounds |low <= high| {
+       pub int low, pub int high;
+
+       pub mt reset(int a, int b) |a <= b| {
+           low, high = a, b;
+       }
+   }
+
+   pub fn<int> main() {
+       Bounds range = {1, 3};
+       range.reset(40, 42);
+       return range.high;
+   }
+
+This returns 42. The `method guard <../expressions/Calls.rst#function-and-method-guards>`_
+checks the arguments on entry. The type guard checks the stored pair
+after both writes. Splitting the assignment into ``low = a;`` followed by
+``high = b;`` would fail at the first write, when the pair is ``{40, 3}``.
+
+Writing a type guard
+~~~~~~~~~~~~~~~~~~~~
+
+Place one ``|condition|`` after the complete header, including any type
+parameters, class fields and parents. Leave a space before the opening
+pipe and before ``{``. A bodyless declaration can end in ``|;``. Enums and
+interfaces cannot declare type guards.
+
+.. code-block:: text
+
+   typedef<struct> Buffer<T> |items::size <= limit| {
+       pub T[] items, pub usize limit;
+   }
+
+   typedef<class> Account(pub def<int> balance) |balance >= 0|;
+   typedef<class> Savings(int initial) : Account(initial) |balance >= 10|;
+
+   typedef<class> Meter |!(self is Ready) || count > 0| {
+       pub def<int> count = 0;
+       pub state<int> Ready {
+           init { self.count = state; }
+       }
+   }
+
+The condition must produce a non-nullable ``bool``. Fields are in scope
+even when declared below the guard. Use bare names or ``self.field``,
+accessible inherited fields, constants, built-in operations, nested
+value fields and state tests on ``self``. For example, ``items::size``
+reads the current length. Use short-circuit tests before indexing a
+possibly empty array. Write bitwise OR as ``a | b`` or ``a|b``.
+
+Cloth can run the condition after a write anywhere in the program.
+Keep it free of side effects. Calls, overloaded operators, formatting
+(including ``::str``), construction, deletion, writes, jumps and borrowing
+or dereferencing storage are invalid here. A guard can test a stored
+class handle for null or identity. It cannot depend on another object's
+fields or active states, which can change without a write to this value.
+
+When Cloth checks the invariant
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+* A struct literal is checked once all its fields are initialized. A
+  class is checked when the outermost ``::new`` finishes, after base
+  construction, field initialization, default state setup and any
+  delegating constructor body. A constructor can repair an intermediate
+  value. Destruction does not check the dying object's guard.
+* A field write, compound assignment, increment, decrement or array
+  mutation checks the affected value immediately. A multiple assignment
+  finishes all its stores before checking each owner once. Methods follow
+  the same rules as direct writes. Reads and copies need no new check.
+* A write through a reference or pointer still checks the original
+  owner. For a nested value, Cloth checks the innermost affected struct
+  first and works outwards. An invalid inner value fails first.
+* A class inherits its base guards. Cloth checks them from base to
+  derived, even through a base handle. For example, writing 5 to the
+  balance of a ``Savings`` object violates the ``Savings`` guard even if the
+  variable holding the handle has type ``Account``.
+* A transition checks the host after entry and its ``init`` hook or after
+  exit. In ``Meter``, the hook has time to set ``count`` before the guard
+  reads it. A false `state guard <../objects/States.rst#state-guards>`_
+  or `assignment guard <../statements/Bindings.rst#assignment-guards>`_
+  skips the operation and its check.
+
+Cloth reports ``C3159`` when it can prove a violation at compile time.
+Otherwise a failed check prints the type, condition, declaration and
+offending operation to standard error and exits with status 1 in every
+build. There is no rollback. See `invariant diagnostics
+<../../compiler/driver/Diagnostics.rst#failed-type-invariants>`_ and the
+`executable examples <../../../Compiler/Tests/Frontend/Driver/type-guards.co>`_.
+
 Enums
 -----
 

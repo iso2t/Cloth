@@ -9,6 +9,7 @@ using lowering.array_place: Destination, afterArguments, destination, payloadAdd
 using lowering.array_shape: SlotAddress, tracksShape, updateGrowableWitness;
 using lowering.array_storage: assignArray, snapshot, word;
 using lowering.expressions: expression;
+using lowering.invariants: mutated;
 using lowering.function: FunctionLowering;
 using lowering.rectangular: RowWrite, mutateRows, rowAddress;
 using lowering.struct_value: project;
@@ -202,6 +203,12 @@ fn updateWitness(FunctionLowering f, ResolvedType stored, Destination dest) {
 }
 
 pub fn<ValueRef> mutate(FunctionLowering f, NodeId id, Destination? guarded ?: null, ValueRef? payload ?: null) {
+    def value := mutateArray(f, id, guarded, payload);
+    if (f.unit.node(id).value != "reserve") mutated(f, f.unit.child(id, 0));
+    return value;
+}
+
+fn<ValueRef> mutateArray(FunctionLowering f, NodeId id, Destination? guarded, ValueRef? payload) {
     def m := f.module;
     NodeId receiver := f.unit.child(id, 0);
     def array := f.typeOf(receiver).payload();

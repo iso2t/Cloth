@@ -436,7 +436,7 @@ fn<bool> stateGuardAhead(Parser p, string op) {
 // such as x == |(1, 2) are consumed before this infix decision.
 fn<bool> guardDelimiter(Parser p, string op) {
     if (op == |(Operator.OAssign, Operator.OFinalAssign, Operator.OBraceOpen, Operator.OPipeEqual)) return true;
-    if (!guardPipe(p, op)) return false;
+    if (!guardPipe(p, op) && !(op == Operator.OPipe && p.at(Operator.OBraceOpen, 1))) return false;
 
     // Only a top-level pipe can delimit the guard. A nested call, group,
     // subscript or interpolation keeps its normal expression grammar.

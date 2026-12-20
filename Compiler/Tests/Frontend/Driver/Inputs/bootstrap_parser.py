@@ -126,6 +126,13 @@ typedef<interface> I { pub mt f(int n) |n > 0|; }
 typedef<class> C { pub state<int> ::get(int n) |n > 0|; }
 """)
     assert entry.count("CallableGuard") == 3
+    types = shape("""\
+typedef<struct> Pair<T> |low <= high| { pub T low, pub T high; }
+typedef<class> Base(pub int mask) |(mask | 2) == 3|;
+typedef<class> Derived(int n) : Base(n) |n > 0| {}
+""")
+    assert types.count("TypeGuard") == 3
+    assert "BinaryExpression: |" in types
     for name in ("MemberExpression: high", "TypeReference: pkg.Amount", "Assignment: =",
                  "StructLiteral", "DeferredBlock", "ForStatement", "Update: ++", "ContinueStatement"):
         assert name in guards, (name, guards)

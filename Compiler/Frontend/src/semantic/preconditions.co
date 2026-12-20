@@ -9,8 +9,8 @@ using semantic.constants: ConstantArgument, converted, evaluateConstant;
 using semantic.constant_values: ConstantValue;
 using token.token: Keyword, TokenSpan;
 
-fn<ConstantArgument> argument(CheckedProgram program, usize body, NodeId id, Parameter parameter,
-                             final ConstantArgument[] earlier ?: []) {
+pub fn<ConstantArgument> constantInput(CheckedProgram program, usize body, NodeId id, Parameter parameter,
+                                       final ConstantArgument[] earlier ?: []) {
     def unit := program.table.unit(program.symbolFor(body));
     def node := unit.node(unit.ungroup(id));
     def type := parameter.boundType();
@@ -55,6 +55,42 @@ fn<usize> singleParameter(CheckedProgram program, usize body, NodeId id) {
     return found;
 }
 
+// Constructors and guarded calls bind the same defaults and named arguments.
+pub fn<ConstantArgument[], TokenSpan[], bool> callInputs(CheckedProgram program, CallTarget call) {
+    def table := program.table;
+    def unit := table.unit(program.symbolFor(call.context));
+    def site := unit.node(call.expression);
+    def defaults := program.signature(call.defaults).parameters;
+    def declaring := table.unit(program.symbolFor(call.defaults));
+    ConstantArgument[] inputs = [];
+    TokenSpan[] spans = [];
+    for (def i <- 0..defaults::size) {
+        def parameter := defaults[i];
+        ConstantArgument input = {parameter.node, null, null, null};
+        TokenSpan where = site.span;
+        usize count = 0;
+        for (def j <- 0..call.parameterForArgument::size) {
+            if (call.parameterForArgument[j] != i) continue;
+            NodeId arg = unit.child(call.expression, call.firstArgument + j);
+            if (unit.node(arg).kind == NodeKind.NamedArgument) arg = unit.child(arg, 0);
+            if (!program.expression(call.context, arg).fallsThrough) return inputs, spans, false;
+            count++;
+            if (call.collection == i) continue;
+            input = constantInput(program, call.context, arg, parameter);
+            where = unit.node(arg).span;
+        }
+        if (call.collection == i) input.length = count;
+        else if (count == 0 && parameter.optional) {
+            NodeId? fallback := declaring.first(parameter.node, NodeKind.DefaultArgument);
+            if (fallback == null || program.terminatingDefault(call.defaults, i)) return inputs, spans, false;
+            input = constantInput(program, call.defaults, declaring.child(fallback, 0), parameter, inputs);
+        }
+        inputs.append(input);
+        spans.append(where);
+    }
+    return inputs, spans, true;
+}
+
 fn checkCall(CheckedProgram program, CallTarget call, usize source) {
     def table := program.table;
     def unit := table.unit(program.symbolFor(call.context));
@@ -68,34 +104,8 @@ fn checkCall(CheckedProgram program, CallTarget call, usize source) {
     if (guard == null) return;
     def test := contract.child(guard, 0);
     def parameters := program.signature(source).parameters;
-    def defaults := program.signature(call.defaults).parameters;
-    def declaring := table.unit(program.symbolFor(call.defaults));
-    ConstantArgument[] inputs = [];
-    TokenSpan[] spans = [];
-    for (def i <- 0..parameters::size) {
-        def parameter := defaults[i];
-        ConstantArgument input = {parameter.node, null, null, null};
-        TokenSpan where = site.span;
-        usize count = 0;
-        for (def j <- 0..call.parameterForArgument::size) {
-            if (call.parameterForArgument[j] != i) continue;
-            NodeId arg = unit.child(call.expression, call.firstArgument + j);
-            if (unit.node(arg).kind == NodeKind.NamedArgument) arg = unit.child(arg, 0);
-            if (!program.expression(call.context, arg).fallsThrough) return;
-            count++;
-            if (call.collection == i) continue;
-            input = argument(program, call.context, arg, parameter);
-            where = unit.node(arg).span;
-        }
-        if (call.collection == i) input.length = count;
-        else if (count == 0 && parameter.optional) {
-            NodeId? fallback := declaring.first(parameter.node, NodeKind.DefaultArgument);
-            if (fallback == null || program.terminatingDefault(call.defaults, i)) return;
-            input = argument(program, call.defaults, declaring.child(fallback, 0), parameter, inputs);
-        }
-        inputs.append(input);
-        spans.append(where);
-    }
+    def inputs, spans, complete = callInputs(program, call);
+    if (!complete) return;
     // Defaults and the inherited guard can come from different files.
     for (def i <- 0..inputs::size) inputs[i].declaration = parameters[i].node;
     ConstantValue? result := evaluateConstant(program, source, test, false, inputs = inputs);

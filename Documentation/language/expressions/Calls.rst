@@ -84,6 +84,9 @@ Use an `assignment guard <../statements/Bindings.rst#assignment-guards>`_
 if skipping a write is an expected outcome. For example,
 ``balance -= amount |amount > 0 && amount <= balance|;`` leaves the
 balance alone when the test fails and continues with the next statement.
+To enforce a rule such as ``balance >= 0`` across every method and direct
+write, put a `type guard <../types/Declarations.rst#struct-and-class-guards>`_
+on ``Account``.
 
 Writing the condition
 ~~~~~~~~~~~~~~~~~~~~~

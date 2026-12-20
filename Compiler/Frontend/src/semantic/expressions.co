@@ -352,6 +352,7 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
     }
     if (field != n.childCount) b.table.fail(DiagnosticCode.InvalidStructLiteral,
         "Struct literal needs a matching struct type and field count", n.span);
+    if (!b.failed()) b.program.useInvariant(b.body, id, hint.payload());
     ExpressionInfo result = value(hint.payload());
     result.fallsThrough = falls;
     return result;

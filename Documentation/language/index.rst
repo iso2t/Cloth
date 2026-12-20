@@ -24,6 +24,7 @@ Types
 * `Primitive and nullable types <types/Types.rst>`_
 * `Array types, indexing, and copying <types/Arrays.rst>`_
 * `Struct, enum, class, and interface declarations <types/Declarations.rst>`_
+  and `struct and class guards <types/Declarations.rst#struct-and-class-guards>`_
 * `Generic types, calls, and bounds <types/Generics.rst>`_
 
 Objects

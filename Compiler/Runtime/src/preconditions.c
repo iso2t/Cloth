@@ -22,3 +22,9 @@ _Noreturn void clothRtPreconditionFailed (const char *message, const char *calle
 	if (caller) fprintf(stderr, "  Called from %s\n", caller);
 	exit(1);
 }
+
+_Noreturn void clothRtInvariantFailed (const char *message, const char *site) {
+	fflush(stdout);
+	fprintf(stderr, "Cloth runtime error: %s\n  Violated at %s\n", message, site);
+	exit(1);
+}
