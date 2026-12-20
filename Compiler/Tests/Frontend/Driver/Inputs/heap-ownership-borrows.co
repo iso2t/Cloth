@@ -33,7 +33,7 @@ fn<int> cells(string mode) {
 }
 
 fn<int> constrained(int input, bool throughBorrow) {
-    int x { .constraint = 0..=42 } = new(7);
+    int x |0..=42| = new(7);
     int& previous = x;
     int y = move(x);
     int& current = y;
@@ -81,7 +81,7 @@ fn<bool> inspect(int value, bool bounded ?: value is Constrained) {
     return bounded && value is Constrained && boxed is Constrained && boxed::accepts(42) && !boxed::accepts(43);
 }
 fn<int> callBounds(string mode) {
-    int x { .constraint = 0..=42 } = new(7);
+    int x |0..=42| = new(7);
     if (mode == "after-call") {
         int& view = x;
         setOwned(move(x), 42);

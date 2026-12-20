@@ -87,7 +87,8 @@ Assigning to that name updates the original local. Use ``&x`` to take
 its address and ``*p`` to read or write through a pointer. An eager
 integer, float, boolean, character, class handle, or pointer can supply a slot.
 Writing through a borrow requires mutable storage. A numeric local keeps
-its ``.constraint`` on writes through either a reference or a pointer.
+its `declaration guard <Bindings.rst#numeric-binding-constraints>`_ on writes through
+either a reference or a pointer.
 
 .. code-block:: text
 
@@ -220,18 +221,15 @@ See `Class handles and stored fields
 Numeric binding constraints
 ---------------------------
 
-To keep a numeric local in a range, put an option block after its name
-and before ``=`` or ``:=``. Each option has the form ``.name = expression``.
-The supported option is ``.constraint``. Write it once on a single,
-explicitly typed, non-null numeric local whose initializer runs at
-declaration. The type can be a signed or unsigned integer (including
-``isize`` and ``usize``) or a ``float<16>``, ``float<32>``, or ``float<64>``.
-In a generic function the bounds use the local's concrete numeric type.
+A **declaration guard** restricts the initial value and every later write
+to a numeric local. Write the range between pipes after the name and
+before ``=`` or ``:=``. For example, ``int health |0..=100| = 50;`` allows
+values from 0 through 100. The upper bound in ``|0..4|`` is exclusive.
 
 .. code-block:: text
 
    fn<int> setRetries(int requested) {
-       int retries { .constraint = 0..4 } = 2;
+       int retries |0..4| = 2;
        retries = requested;
        return retries;
    }
@@ -240,21 +238,38 @@ In a generic function the bounds use the local's concrete numeric type.
 ``Cloth runtime error: binding constraint violated`` to standard error
 and exits with status 1 before storing 4. Writing ``retries = 4;``
 directly in the function gives the compile-time error ``C3144``, which
-points to both the write and the constraint.
+points to both the write and the guard.
+
+Keep the pipes touching the range and leave space outside them. The
+space before ``=`` keeps the closing pipe separate from the update
+operator ``|=``. Bitwise OR still works inside an endpoint, as in
+``int flags |0..=(1 | 2)| = 1;``. To migrate an old binding option
+block, replace the entire block with ``|range|``. Braces after ``=`` or
+``:=`` still introduce struct literals or deferred initializers.
+
+Use one guard on a single, explicitly typed, non-nullable numeric local
+whose initializer runs at declaration. The type can be a signed or
+unsigned integer (including ``isize`` and ``usize``) or a ``float<16>``,
+``float<32>`` or ``float<64>``. In a generic function the bounds use the
+local's concrete numeric type. Put the guard on the storage being
+borrowed. References and pointers inherit the checks on that storage.
 
 Use an inline range with compile-time constant endpoints or a
 `named range constant <../source/Visibility.rst#file-and-type-constants>`_.
 The endpoints must have the binding's exact numeric type. For example,
 given ``const Range<int> VALUES = 13..16;``, the declaration
-``int n { .constraint = VALUES } = 14;`` allows 13, 14, and 15.
-A local range variable cannot supply a constraint. See the
+``int n |VALUES| = 14;`` allows 13, 14, and 15.
+The compiler reports ``C3143`` for a local range variable, a runtime
+endpoint or an empty range. A declaration guard accepts only ranges.
+Use a `match guard <ControlFlow.rst#patterns-and-guards>`_ to filter
+an arm with a boolean condition. See the
 `named constraint example <../../../Compiler/Tests/Frontend/Driver/Inputs/constants/ranges.co>`_.
 
 An inline range can use a constant in either endpoint, as in
-``.constraint = 0..=Limits.MAX``. For a ``usize`` index into an enum's case
-list, ``.constraint = 0..Mode::values::size`` excludes the length itself.
+``|0..=Limits.MAX|``. For a ``usize`` index into an enum's case
+list, ``|0..Mode::values::size|`` excludes the length itself.
 You can also write a power directly in either endpoint. For example,
-``.constraint = (2.0 ** -2.0)..=(2.0 ** 3.0)``
+``|(2.0 ** -2.0)..=(2.0 ** 3.0)|``
 admits values from 0.25 through 8.0, including both endpoints.
 
 Integer bounds must fit the type's width and signedness. Floating-point
@@ -283,7 +298,7 @@ compiled Cloth library. An address returned by a function keeps that range.
    fn reset(int& n) { n = 9; n = 1; }
 
    pub fn<int> main() {
-       int n { .constraint = 0..3 } = 1;
+       int n |0..3| = 1;
        set(n);
        return n;
    }
@@ -297,7 +312,7 @@ local's bounds. See the `runnable borrow examples
 Querying the Constrained state
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The option activates the standard ``Constrained`` state for ``Number``.
+A declaration guard activates the standard ``Constrained`` state for ``Number``.
 Use ``is Constrained`` to test for it and ``::accepts(candidate)`` to test
 a value without assigning it. A function that takes a ``Number`` can use
 the same two operations.
@@ -308,7 +323,7 @@ the same two operations.
        value is Constrained && value::accepts(candidate);
 
    fn<bool> acceptsThree() {
-       int<12> limit { .constraint = 0..=3 } := 2;
+       int<12> limit |0..=3| := 2;
        return limit is Constrained && limit::accepts(3)
            && allows(limit, 3 -> int<12>);
    }

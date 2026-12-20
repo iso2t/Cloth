@@ -297,7 +297,7 @@ def main():
     compare("""
         using std::memory;
         fn<int> supply() {
-            int x { .constraint = 0..=42 } = new(41);
+            int x |0..=42| = new(41);
             int y = std::move(x);
             y = 42;
             return std::move(y);
@@ -311,8 +311,8 @@ def main():
         using std::numeric;
         fn<bool> bounded(Number v) = v is std::Constrained;
         fn<Number?> pick(bool flag) {
-            int x { .constraint = 0..4 } := 2;
-            int y { .constraint = 1..8 } := 2;
+            int x |0..4| := 2;
+            int y |1..8| := 2;
             int copy := x;
             if (bounded(copy) || bounded(x + 0) || !(x)::Constrained::accepts(0)) return null;
             return if (flag) (x) else y;

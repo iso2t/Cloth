@@ -91,7 +91,7 @@ fn assign(FunctionLowering f, NodeId id) {
         if (f.active()) f.bindCell(name, local.type, cell, n.value == Operator.OFinalAssign);
         return;
     }
-    if (bind && n.childCount == 3 && f.unit.childNode(id, 1).kind == NodeKind.BindingOption) {
+    if (bind && n.childCount == 3 && f.unit.childNode(id, 1).kind == NodeKind.BindingGuard) {
         NodeId target := f.unit.child(id, 0);
         NodeId source := f.unit.child(id, 2);
         LocalReference? local := f.owner.program.local(f.context, target);

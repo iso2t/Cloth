@@ -89,25 +89,25 @@ fn log() = print(1);
     assert checks.count("CastExpression: ->\n        TypeCheck: is") == 2
     assert checks.endswith("ExpressionBody\n      CallExpression: print\n        IntegerLiteral: 1")
 
-    options = shape("""\
+    guards = shape("""\
 fn f() {
-    int n {
-        .a = 0..bounds
-            .high
-        .b = source -> pkg.Amount
-        .c = if (ok) { obj
-            .field = 7; obj.field; } else { 0; }
-        .d = 2
-    } = 1;
+    int n |0..bounds
+        .high| = 1;
+    int m |LIMITS| := 2;
+    int mask |0..=(1 | 2)| = a | b;
+    def a := source -> pkg.Amount;
+    def b := if (ok) { obj
+        .field = 7; obj.field; } else { 0; };
     Box<Item> box := {1, 2};
     int later = { return 7; };
     (*ptr) = 2;
     for (def i <- 0..=3; i++) if (i == 1) continue; else break;
 }""")
-    assert options.count("BindingOption: ") == 4
+    assert guards.count("BindingGuard") == 3
+    assert guards.count("BinaryExpression: |") == 2
     for name in ("MemberExpression: high", "TypeReference: pkg.Amount", "Assignment: =",
                  "StructLiteral", "DeferredBlock", "ForStatement", "Update: ++", "ContinueStatement"):
-        assert name in options, (name, options)
+        assert name in guards, (name, guards)
 
     declarations = shape("""\
 using missing.module: Thing;
@@ -144,7 +144,8 @@ pub { namespace test {
         "typedef<interface> I { fn f() {} }", "typedef<enum> Bad {}", "fn f() { x := 2; }",
         "fn f() { def x := { make<A, B>() }; }", "fn f() { a?.b.c = 0; }",
         "fn f() { a.b::c = 0; }", "fn f() { for (i <- xs) {} }", "fn f() { while (ready); }",
-        "fn f() { int n { value = 42 } = 0; }", "fn f() { x > > y; }", "fn f() { foo(1,); }",
+        "fn f() { int n { .constraint = 0..4 } = 0; }", "fn f() { int n |0..4 = 0; }",
+        "fn f() { int n |0..4|= 0; }", "fn f() { x > > y; }", "fn f() { foo(1,); }",
         'fn f() { string é = "x"\r\n}', "fn f() { int n = 0; ", "fn f() { int n = 0; 🐈 }",
         "fn ok() {}\nfn<int> bad() = ;", nested(257), "fn<int> huge() = 0x1" + "0" * 16384 + ";",
     ):

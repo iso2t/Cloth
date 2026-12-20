@@ -16,7 +16,7 @@ fn<int> destroy(Box box) {
 }
 
 pub fn<int> main(string[] args) {
-    int count { .constraint = 0..3 } = 1;
+    int count |0..3| = 1;
     int calls = 0;
     if (args::size != 0) {
         string mode := args[0];

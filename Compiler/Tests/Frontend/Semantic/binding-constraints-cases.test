@@ -1,85 +1,167 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 # RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
 
+# A declaration guard requires one explicitly typed, eager numeric local.
+EXPECT: OK
+fn f() { int health |0..=100| = 50; health += 50; int last |-4..0| := -1; }
+
+EXPECT: OK
+fn f() { int bits |0..=(1 | 2)| = 1|2; bits |= 2; }
+
+EXPECT: OK
+fn f(int n) { int value |0..=2| := n... { when 1 |n > 0| = 2; when _ = 0; }; }
+
+EXPECT: C3143
+fn f() { def x |0..4| = 1; }
+
+EXPECT: C3143
+fn f() { int? x |0..4| := 1; }
+
+EXPECT: C3143
+fn f() { string x |0..4| = "x"; }
+
+EXPECT: C3143
+fn f() { int x = 1; int& alias |0..4| = x; }
+
+EXPECT: C3143
+fn f() { int x = 1; int* address |0..4| := &x; }
+
+EXPECT: C3143
+fn f() { int later |0..4| = { return 5; }; }
+
+EXPECT: C2000
+fn f() { int x, y |0..4| = 1; }
+
+EXPECT: C2000
+fn f() { int _ |0..4| = 1; }
+
+# Each pipe touches the range, with space before the opener and after the closer.
+EXPECT: C2000
+fn f() { int x|0..4| = 1; }
+
+EXPECT: C2000
+fn f() { int x | 0..4| = 1; }
+
+EXPECT: C2000
+fn f() { int x |0..4 | := 1; }
+
+EXPECT: C2000
+fn f() { int x |0..4|:= 1; }
+
+EXPECT: C2000
+fn f() { int x |0..4 = 1; }
+
+EXPECT: C2000
+fn f() { int x || = 1; }
+
+EXPECT: C2000
+fn f() { int x |0..4| |0..3| = 1; }
+
+# Match predicates and runtime ranges cannot supply declaration bounds.
+EXPECT: C2006
+fn f() { int n |> 0| = 1; }
+
+EXPECT: C3143
+fn f(bool ready) { int n |ready| = 1; }
+
+EXPECT: C3143
+fn f(int upper) { int n |0..upper| = 1; }
+
+EXPECT: C3143
+fn f() { def limits := 0..4; int n |limits| = 1; }
+
+EXPECT: C3144
+fn f() { int n |0..4| = 4; }
+
+EXPECT: C3144
+fn f() { int health |0..=100| = 50; health += 51; }
+
 # Merges Stored Values And Invalidates Deferred And Repeated Writes
 EXPECT: C3144
-fn f(bool flag) { int n { .constraint = 0..=2 } = 0; if (flag) n = 2; else n = 2; n++; }
+fn f(bool flag) { int n |0..=2| = 0; if (flag) n = 2; else n = 2; n++; }
 
 # Keeps Type Mutability And Arithmetic Diagnostics
 EXPECT: C3002
-fn f() { int n { .constraint = 0..4 } := 1; n = 4; }
+fn f() { int n |0..4| := 1; n = 4; }
 
 EXPECT: C3003
-fn f() { int n { .constraint = 0..4 } = 1; n = false; }
+fn f() { int n |0..4| = 1; n = false; }
 
 EXPECT: C3003
-fn f() { int n { .constraint = 0..4 } = 1; int other = 0; n, other = 4, false; }
+fn f() { int n |0..4| = 1; int other = 0; n, other = 4, false; }
 
 EXPECT: C3004
-fn f() { int<8> n { .constraint = 0..4 } = 128; }
+fn f() { int<8> n |0..4| = 128; }
 
 EXPECT: C3050
-fn f() { int n { .constraint = 0..4 } = 1; n /= 0; }
+fn f() { int n |0..4| = 1; n /= 0; }
 
 # Accepts Named Ranges And Their Fields At The Declared Width
+EXPECT: OK
+const Range<int<8>> R = -5..=7;
+fn f() { int<8> n |R| := 7; int<8> m |R.start..R.end| = -5; }
+
 EXPECT: C3143
-const Range<int> R = 1..1; fn f() { int n { .constraint = R } = 1; }
+const Range<int<8>> R = 0..4; fn f() { int n |R| = 2; }
+
+EXPECT: C3143
+const Range<int> R = 1..1; fn f() { int n |R| = 1; }
 
 # Rejects Runtime Endpoints And Requires A Nonempty Range
 EXPECT: C3020
-fn f() { int n { .constraint = 0..n } = 1; }
+fn f() { int n |0..n| = 1; }
 
 EXPECT: C3143
 typedef<class> Source { pub operator ::reading() -> int = 2; }
-fn f(Source input) { int n { .constraint = 0..input::reading::max } = 1; }
+fn f(Source input) { int n |0..input::reading::max| = 1; }
 
 EXPECT: OK
-fn f(bool again) { while (again) { int n { .constraint = (1 + 1)..4 } := 2; } }
+fn f(bool again) { while (again) { int n |(1 + 1)..4| := 2; } }
 
 # Uses Integer Signedness And The Target Width
 EXPECT: C3004
-fn f() { int<8> n { .constraint = -129..0 } = 0; }
+fn f() { int<8> n |-129..0| = 0; }
 
 EXPECT: C3004
-fn f() { int<8> n { .constraint = 0..128 } = 0; }
+fn f() { int<8> n |0..128| = 0; }
 
 EXPECT: C3004
-fn f() { unsigned int<8> n { .constraint = -1..1 } = 0; }
+fn f() { unsigned int<8> n |-1..1| = 0; }
 
 EXPECT: C3004
-fn f() { unsigned int<8> n { .constraint = 0..=256 } = 0; }
+fn f() { unsigned int<8> n |0..=256| = 0; }
 
 EXPECT: C3004
-fn f() { int<12> n { .constraint = 0..=3000 } = 2; }
+fn f() { int<12> n |0..=3000| = 2; }
 
 EXPECT: OK
-fn f() { unsigned int<12> n { .constraint = 0..=3000 } = 2; }
+fn f() { unsigned int<12> n |0..=3000| = 2; }
 
 EXPECT: OK
-fn f() { int<8> n { .constraint = -128..=127 } = 0; unsigned int<8> u { .constraint = 0..=255 } = 2; }
+fn f() { int<8> n |-128..=127| = 0; unsigned int<8> u |0..=255| = 2; }
 
 # Compares Finite Bounds After Floating Point Rounding
 EXPECT: C3143
-fn f() { float<16> n { .constraint = 1.0..1.0001 } = 1.0; }
+fn f() { float<16> n |1.0..1.0001| = 1.0; }
 
 EXPECT: C3143
-fn f() { float<16> n { .constraint = 0.0..(256.0 * 256.0) } = 1.0; }
+fn f() { float<16> n |0.0..(256.0 * 256.0)| = 1.0; }
 
 EXPECT: C3028
-fn f() { float<16> n { .constraint = 0.0..65520.0 } = 1.0; }
+fn f() { float<16> n |0.0..65520.0| = 1.0; }
 
 EXPECT: C3143
-fn f() { float<32> n { .constraint = 16777216.0..16777217.0 } = 16777216.0; }
+fn f() { float<32> n |16777216.0..16777217.0| = 16777216.0; }
 
 EXPECT: C3143
-fn f() { float n { .constraint = -0.0..0.0 } = 0.0; }
+fn f() { float n |-0.0..0.0| = 0.0; }
 
 EXPECT: OK
-fn f() { float n { .constraint = -0.0..=0.0 } = 0.0; }
+fn f() { float n |-0.0..=0.0| = 0.0; }
 
 # Folds Floating Powers In Constraint Endpoints
 EXPECT: C3143
-fn f(float power) { float n { .constraint = 0.0..=(2.0 ** power) } = 1.0; }
+fn f(float power) { float n |0.0..=(2.0 ** power)| = 1.0; }
 
 EXPECT: C3144
-fn f() { float n { .constraint = 0.0..(2.0 ** 3.0) } = 8.0; }
+fn f() { float n |0.0..(2.0 ** 3.0)| = 8.0; }

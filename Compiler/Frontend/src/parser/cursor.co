@@ -13,17 +13,16 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
     pub def<bool> failed = false;
     pub def<bool> inState = false;
     pub def<bool> whileTrailer = false;
-    pub def<usize> matchHead = usize::max;
+    // Start of a pattern or guard whose top-level pipes can be delimiters.
+    pub def<usize> guardHead = usize::max;
     pub def<bool> tentative = false;
     pub def<bool> bindingReturn = false;
-    pub def<usize> optionBoundary = usize::max;
     pub def<bool> allowAutoWidth = false;
     pub def<usize> argumentDepth = 0;
 
     // After the first diagnostic, give all callers the EOF sentinel as they unwind.
     pub mt<Token> peek(usize offset ?: 0) {
         if (failed) return unit.end();
-        if (index + offset == optionBoundary) return {"\n", TokenType.NewLine, Operator.OError, unit.token(optionBoundary).span};
         return unit.token(index + offset);
     }
     pub mt<Token> previous() = if (index == 0) peek() else unit.token(index - 1);

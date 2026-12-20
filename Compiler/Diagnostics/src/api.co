@@ -180,8 +180,7 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         InvalidCollectionOwnership("C3138"),
         InvalidRangeValue("C3139"),
         DuplicateDeclaration("C3140"),
-        UnknownBindingOption("C3141"),
-        DuplicateBindingOption("C3142"),
+        // C3141 and C3142 are reserved for the former binding options.
         InvalidBindingConstraint("C3143"),
         BindingConstraintViolation("C3144"),
         InvalidCBinding("C3145"),

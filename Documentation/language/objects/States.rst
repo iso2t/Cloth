@@ -44,7 +44,8 @@ its file, put ``pub`` before ``typedef`` or place the definition in a
 file-level `public block <../source/Visibility.rst#public-declaration-blocks>`_.
 The class controls the visibility of its own ``state Name;`` attachment.
 
-On a primitive numeric local, a ``.constraint`` block activates the
+On a primitive numeric local, a `declaration guard
+<../statements/Bindings.rst#numeric-binding-constraints>`_ activates the
 standard ``Constrained`` state for ``Number`` and makes ``::accepts``
 available. See `Querying the Constrained state
 <../statements/Bindings.rst#querying-the-constrained-state>`_.

@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+fn f() {
+    int n |0..bounds
+        .high| = 1;
+    int value |LIMITS| := n
+        - 2;
+    int mask |0..=(1 | 2)| = a|b;
+    a * b | c;
+    a |= b;
+    int later = { return 2; };
+    Point point := {1, 2};
+}
+
+// CHECK-LABEL: FunctionDeclaration: f
+// CHECK: BindingDeclaration: =
+// CHECK-NEXT: BindingTarget: n
+// CHECK-NEXT: TypeReference: int
+// CHECK-NEXT: BindingGuard [5:11-6:15]
+// CHECK-NEXT: BinaryExpression: .. [5:12-6:14]
+// CHECK-NEXT: IntegerLiteral: 0
+// CHECK-NEXT: MemberExpression: high
+// CHECK-NEXT: NameExpression: bounds
+// CHECK-NEXT: IntegerLiteral: 1
+// CHECK-NEXT: BindingDeclaration: :=
+// CHECK-NEXT: BindingTarget: value
+// CHECK-NEXT: TypeReference: int
+// CHECK-NEXT: BindingGuard [7:15-7:23]
+// CHECK-NEXT: NameExpression: LIMITS
+// CHECK-NEXT: BinaryExpression: -
+// CHECK-NEXT: NameExpression: n
+// CHECK-NEXT: IntegerLiteral: 2
+// CHECK: BindingTarget: mask
+// CHECK: BindingGuard
+// CHECK-NEXT: BinaryExpression: ..=
+// CHECK-NEXT: IntegerLiteral: 0
+// CHECK-NEXT: GroupExpression
+// CHECK-NEXT: BinaryExpression: |
+// CHECK-NEXT: IntegerLiteral: 1
+// CHECK-NEXT: IntegerLiteral: 2
+// CHECK-NEXT: BinaryExpression: |
+// CHECK-NEXT: NameExpression: a
+// CHECK-NEXT: NameExpression: b
+// CHECK-NEXT: ExpressionStatement
+// CHECK-NEXT: BinaryExpression: |
+// CHECK-NEXT: BinaryExpression: *
+// CHECK: Assignment: |=
+// CHECK: DeferredBlock
+// CHECK: StructLiteral

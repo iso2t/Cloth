@@ -32,7 +32,7 @@ pub fn<int> main() {
     int saved := owner;
     std::free(owner);
     if (saved != 3 || std::TAU != 2.0 * std::PI || std::sqrt(9.0) != 3.0) return 3;
-    int bounded { .constraint = 1..=5 } = 3;
+    int bounded |1..=5| = 3;
     if (!(bounded is std::Constrained) || saved is std::Constrained) return 4;
     std::println(std::sqrt(9.0) -> int);
     return 0;

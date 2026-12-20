@@ -149,7 +149,7 @@ Numeric binding constraints
 ---------------------------
 
 For each constrained local, the checker stores the converted endpoints,
-upper-bound inclusion and option location with the declaration in its
+upper-bound inclusion and guard location with the declaration in its
 body context. This keeps the correct bounds for each generic instance.
 A known out-of-range write produces ``C3144``. When a write still needs a
 runtime check, lowering retrieves the bounds for the destination.

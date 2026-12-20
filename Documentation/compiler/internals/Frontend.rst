@@ -50,6 +50,16 @@ unreachable. After the last arm, any uncovered input is an error,
 including in a statement. See the `match checking examples
 <../../../Compiler/Tests/Frontend/Semantic/match-cases.test>`_.
 
+The parser uses the same pipe delimiters for match guards and
+`declaration guards <../../language/statements/Bindings.rst#numeric-binding-constraints>`_.
+In ``int n |0..4| = 2;`` the ``BindingDeclaration`` holds a ``BindingTarget``,
+a ``BindingGuard`` and the initializer, in that order. The guard spans
+both pipes and contains the range expression. The checker resolves the
+range at the local's numeric type and records its bounds for later
+writes. See the `parser fixture
+<../../../Compiler/Tests/Frontend/Parser/declaration-guards.co>`_ and
+`constraint cases <../../../Compiler/Tests/Frontend/Semantic/binding-constraints-cases.test>`_.
+
 Declaration collection builds a ``SymbolTable`` for each file, including
 the scopes of types and states. Overloads share a name and retain their
 own signatures. The checker follows imports from the entry file. It reuses

@@ -53,12 +53,37 @@
 # CYCLE: .co:1:36
 # CYCLE: declared here
 
+# The old binding block gives a migration example at its opening brace.
+# RUN: echo 'fn f() { int n { .constraint = 0..4 } = 2; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=LEGACY --input-file "%t.err"
+# LEGACY: [C2000] Error: Binding option blocks have been removed
+# LEGACY: .co:1:16
+# LEGACY: Help: Write a declaration guard after the name, as in 'int n |0..4| = 2;'.
+
+# Keep the separator distinct from a bitwise update.
+# RUN: echo 'fn f() { int n |0..4|= 2; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PIPE --input-file "%t.err"
+# PIPE: [C2000] Error: Expected a closing '|' touching the guard, followed by a space, found '|='
+# PIPE: .co:1:21
+
+# Show the failing value and the whole declaration guard, including both pipes.
+# RUN: echo 'fn f() { int health |0..=100| = 50; health = 101; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=GUARD --input-file "%t.err"
+# GUARD: [C3144] Error: Value is outside the constraint on 'health'
+# GUARD: .co:1:46
+# GUARD: | ^^^^|^^^^ ^|^
+# GUARD: this value is outside the interval
+# GUARD: constraint declared here
+
 # A constraint points to the runtime operand within a grouped expression.
-# RUN: echo 'fn f(float power) { float n { .constraint = 0.0..=(2.0 ** power) } = 1.0; }' > "%t.co"
+# RUN: echo 'fn f(float power) { float n |0.0..=(2.0 ** power)| = 1.0; }' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=BOUND --input-file "%t.err"
 # BOUND: [C3143] Error: A constraint endpoint must be a compile-time numeric constant
-# BOUND: .co:1:59
+# BOUND: .co:1:44
 # BOUND: | ^^|^^
 
 # A metadata query still evaluates its receiver.

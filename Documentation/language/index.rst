@@ -34,7 +34,8 @@ Objects
 Expressions and statements
 --------------------------
 
-* `Local bindings and assignment <statements/Bindings.rst>`_
+* `Local bindings and assignment <statements/Bindings.rst>`_ and
+  `declaration guards <statements/Bindings.rst#numeric-binding-constraints>`_
 * `Operators, arithmetic, conversions, and equality <expressions/Operators.rst>`_
 * `Member access, data providers, and type information <expressions/Access.rst>`_
 * `Console functions, exit, and primitive methods <expressions/Builtins.rst>`_

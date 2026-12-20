@@ -5,10 +5,10 @@
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeKind;
 using parser.cursor: Mark, Parser;
-using parser.subs.expression_parser: continueExpression, finishResults, parseExpression, parseResults, parseStructLiteral;
+using parser.subs.expression_parser: continueExpression, finishResults, parseGuard, parseResults, parseStructLiteral;
 using parser.subs.statement_parser: parseBlock;
 using parser.subs.type_parser: named, parseType, typedTargetEnd;
-using token.token: Keyword, Operator, TokenSpan, TokenType;
+using token.token: Keyword, Operator, TokenType;
 
 pub fn<bool> receiving(Parser p, usize i, bool write) =
     p.isToken(TokenType.Identifier, i) || p.at(Operator.OUnderscore, i) || (write && p.at(Keyword.KSelf, i));
@@ -29,8 +29,7 @@ pub fn<bool> startsBinding(Parser p) {
             past = start + 1;
         }
         if (!p.at(Operator.OComma, past))
-            return p.at(Operator.OAssign, past) || p.at(Operator.OFinalAssign, past)
-                || (start == 0 && p.at(Operator.OBraceOpen, past));
+            return p.at(Operator.OAssign, past) || p.at(Operator.OFinalAssign, past);
         start = past + 1;
         past = typedTargetEnd(p, start);
     }
@@ -40,51 +39,6 @@ pub fn bindingType(Parser p) {
     if (p.take(Keyword.KDef)) {
         if (p.at(Operator.OLess)) p.expected("a name after 'def' or an explicit type before the name");
     } else parseType(p, NodeKind.TypeReference, true);
-}
-
-// Hide a newline-separated option from both postfix and type lookahead.
-// An assignment inside a nested block still belongs to that block.
-fn<usize> nextOption(Parser p) {
-    usize depth = 0;
-    usize i = 0;
-    while (!p.isToken(TokenType.EndOfFile, i)) {
-        if (p.at(Operator.OParenOpen, i) || p.at(Operator.OBracketOpen, i) || p.at(Operator.OBraceOpen, i)
-            || p.isToken(TokenType.InterpolationStart, i)) depth++;
-        else if (p.at(Operator.OParenClose, i) || p.at(Operator.OBracketClose, i)
-            || p.at(Operator.OBraceClose, i) || p.isToken(TokenType.InterpolationEnd, i)) {
-            if (depth == 0) break;
-            depth--;
-        } else if (depth == 0 && i > 0 && p.at(Operator.ODot, i) && p.isToken(TokenType.Identifier, i + 1)
-            && p.at(Operator.OAssign, i + 2) && p.peek(i - 1).span.end.line < p.peek(i).span.start.line)
-            return p.mark().token + i;
-        i++;
-    }
-    return usize::max;
-}
-
-fn options(Parser p) {
-    p.expect(Operator.OBraceOpen);
-    while (!p.failed) {
-        Mark start := p.mark();
-        if (p.isToken(TokenType.Identifier)) {
-            TokenSpan where = p.peek().span;
-            where.end = where.start;
-            p.fail(DiagnosticCode.ExpectedToken, "Expected '.' before a binding option name", where,
-                #"Write '.{p.peek().lexeme}' here.");
-            return;
-        }
-        p.expect(Operator.ODot);
-        string name := p.identifier("a binding option name");
-        p.expect(Operator.OAssign);
-        usize saved := p.optionBoundary;
-        p.optionBoundary = nextOption(p);
-        parseExpression(p);
-        p.optionBoundary = saved;
-        p.finish(start, NodeKind.BindingOption, name);
-        if (p.take(Operator.OBraceClose)) return;
-        if (p.peek().span.start.line <= p.previous().span.end.line)
-            p.expected("a newline between binding options or '}'");
-    }
 }
 
 // A binding can start with a struct literal or a deferred block. Try the
@@ -132,7 +86,28 @@ pub fn parseBinding(Parser p) {
         p.finish(target, if (discard) NodeKind.Discard else NodeKind.BindingTarget, name);
         count++;
     } while (p.take(Operator.OComma));
-    if (count == 1 && !discard && p.at(Operator.OBraceOpen)) options(p);
+    if (p.at(Operator.OBraceOpen)) {
+        p.fail(DiagnosticCode.ExpectedToken, "Binding option blocks have been removed", p.peek().span,
+               "Write a declaration guard after the name, as in 'int n |0..4| = 2;'.");
+        return;
+    }
+    if (p.at(Operator.OOr)) {
+        p.expected("a declaration guard containing a range, as in '|0..4|'");
+        return;
+    }
+    if (p.at(Operator.OPipe)) {
+        if (count != 1 || discard) {
+            p.expected("one named binding for a declaration guard");
+            return;
+        }
+        Mark guard := p.mark();
+        parseGuard(p, "|range|");
+        p.finish(guard, NodeKind.BindingGuard);
+        if (p.at(Operator.OPipe) || p.at(Operator.OComma)) {
+            p.expected("'=' or ':=' after a single declaration guard");
+            return;
+        }
+    }
     if (!p.at(Operator.OAssign) && !p.at(Operator.OFinalAssign)) p.expected("'=' or ':='");
     string op := p.advance().lexeme;
     if (p.at(Operator.OBraceOpen)) braceInitializer(p, inferred, namedType);

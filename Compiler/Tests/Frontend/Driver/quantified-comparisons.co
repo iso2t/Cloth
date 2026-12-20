@@ -78,7 +78,7 @@ pub fn<int> main() {
     if (!early(42) || !early(43) || early(41)) return 20;
     int<8> small := 42;
     if (!(42 == |(small, 1)) || !(small <= &(42, 100))) return 22;
-    int limited { .constraint = 0..100 } = 42;
+    int limited |0..100| = 42;
     if (!(limited is &(int, Constrained))) return 23;
     return 42;
 }

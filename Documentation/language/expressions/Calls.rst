@@ -180,7 +180,7 @@ for the lifetime of each cell. Two reference arguments can designate
 the same slot, and each write is immediately visible through both.
 Arguments are evaluated once in written order.
 
-When the caller's numeric local has a ``.constraint``, a write through
+When the caller's numeric local has a declaration guard, a write through
 the parameter checks the caller's bounds before storing the value. The
 same rule applies to a write through a pointer parameter. See
 `Numeric binding constraints <../statements/Bindings.rst#numeric-binding-constraints>`_.
@@ -421,7 +421,7 @@ binding reads the integer at the time of the call.
    fn<int&> slot(int& n) = n;
 
    pub fn<int> main() {
-       int count { .constraint = 0..3 } = 1;
+       int count |0..3| = 1;
        int& alias = slot(count);
        def saved = slot(count);
        alias = 2;
@@ -466,7 +466,7 @@ End each write with a semicolon.
    }
 
    pub fn<int> main() {
-       int count { .constraint = 0..3 } = 1;
+       int count |0..3| = 1;
        int calls = 0;
        counted(count, calls) += 1;
        return 10 * calls + count;

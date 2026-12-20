@@ -25,6 +25,6 @@ pub fn<int> fresh(int value ?: 42) = new(value);
 pub fn<int> forward(int value) = move(value);
 
 pub fn<int> bounded() {
-    int value { .constraint = 0..=42 } = new(7);
+    int value |0..=42| = new(7);
     return move(value);
 }

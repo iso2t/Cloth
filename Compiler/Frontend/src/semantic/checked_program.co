@@ -109,7 +109,7 @@ typedef<struct> StateContracts { pub usize host, pub usize[] methods; }
 typedef<struct> DispatchUse { pub usize caller, pub NodeId site, pub usize contract; }
 
 typedef<struct> BodySite { pub usize context, pub NodeId node; }
-typedef<struct> BindingRange { pub usize context, pub NodeId declaration, pub ConstantValue bounds, pub NodeId option; }
+typedef<struct> BindingRange { pub usize context, pub NodeId declaration, pub ConstantValue bounds, pub NodeId guard; }
 typedef<struct> ElementEquality { pub ResolvedType type, pub usize body, pub bool mayCall; }
 
 pub typedef<struct> IndexedAccess {
@@ -308,11 +308,11 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         return false;
     }
 
-    pub mt recordConstraint(usize context, NodeId declaration, ConstantValue bounds, NodeId option) =
-        constraints.append({context, declaration, bounds, option});
+    pub mt recordConstraint(usize context, NodeId declaration, ConstantValue bounds, NodeId guard) =
+        constraints.append({context, declaration, bounds, guard});
     pub mt<NodeId?> constraintSite(usize context, NodeId declaration) {
         for (def item <- constraints)
-            if (item.context == context && item.declaration.index == declaration.index) return item.option;
+            if (item.context == context && item.declaration.index == declaration.index) return item.guard;
         return null;
     }
     pub mt<ConstantValue?> constraint(usize context, NodeId declaration) {

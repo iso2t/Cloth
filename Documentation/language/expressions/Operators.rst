@@ -137,8 +137,9 @@ sets ``IN_BOUNDS`` to true.
 For the order in which a loop visits the values, see `Integer ranges
 <../statements/ControlFlow.rst#integer-ranges>`_ and `Floating-point ranges
 <../statements/ControlFlow.rst#floating-point-ranges>`_.
-To enforce membership on every write to a local, see `Numeric binding
-constraints <../statements/Bindings.rst#numeric-binding-constraints>`_.
+To enforce membership on every write to a numeric local, use a
+`declaration guard <../statements/Bindings.rst#numeric-binding-constraints>`_
+such as ``int n |0..=42| = 7;``.
 
 Comparing two ranges
 ~~~~~~~~~~~~~~~~~~~~

@@ -240,8 +240,8 @@ fn test(OwningList<Object> list, OwningList<Object> other, Object item, bool fla
         "fn<int> f() = new(42); fn g() { def cb = f; }",
     ):
         compare(memory + text, "C3148", library=stdlib)
-    compare(memory + "fn f() { int x { .constraint = 1..=42 } = new(43); }", "C3144", library=stdlib)
-    compare(memory + "fn f() { int x { .constraint = 1..=42 } = new(7); int y = move(x); y = 43; }",
+    compare(memory + "fn f() { int x |1..=42| = new(43); }", "C3144", library=stdlib)
+    compare(memory + "fn f() { int x |1..=42| = new(7); int y = move(x); y = 43; }",
             "C3144", library=stdlib)
     compare(memory + "fn<int?> pass(int? v) = move(v); fn f() { int? x = new(1); int?& r = x; "
             "int? y = pass(move(x)); if (r != null) { y = null; int n = r + 1; } }", "C3062", library=stdlib)
@@ -274,12 +274,12 @@ fn test(OwningList<Object> list, OwningList<Object> other, Object item, bool fla
     for mutation in ("*p = null;", "int?& r = a; r = null;", "def r = &a; *r = null;", "clear(&p);"):
         compare(clear + "fn f(bool b) { " + present + "while (b) { int value = *p; " + mutation + " } }", "C3003")
 
-    bounded = "fn f(bool b) { int n { .constraint = 0..=42 } = 40; def p := &n; "
+    bounded = "fn f(bool b) { int n |0..=42| = 40; def p := &n; "
     for update in ("n += 3;", "n = n + 3;", "n += 2; n++;", "if (b) n = 42; else n = 42; n++;"):
         compare(bounded + update + " }", "C3144", library=stdlib)
     compare(bounded + "if (b) n = 42; n++; }", library=stdlib)
     compare(bounded + "int? other = 1; other++; int copy = other; }", library=stdlib)
-    compare("fn f() { float v { .constraint = 0.0..=42.0 } = 40.0; v += 3.0; }", "C3144", library=stdlib)
+    compare("fn f() { float v |0.0..=42.0| = 40.0; v += 3.0; }", "C3144", library=stdlib)
 
     # Number keeps the declared type for metadata. A successful test
     # gives a class or interface view only on paths that prove it.
@@ -302,12 +302,12 @@ fn test(OwningList<Object> list, OwningList<Object> other, Object item, bool fla
         ("C3128", "fn change(Number n) { n <- Constrained; }"),
         ("C3130", "fn<bool> check(int n) = n::accepts(2);"),
         ("C3130", "fn<bool> check(int n) = n::Constrained::accepts(2);"),
-        ("C3130", "fn<bool> check() { int n { .constraint = 0..4 } = 1; return (n + 0)::accepts(2); }"),
-        ("C3143", "fn check() { float<16> v { .constraint = (0.0 / 0.0)..=0.0 } = 0; }"),
+        ("C3130", "fn<bool> check() { int n |0..4| = 1; return (n + 0)::accepts(2); }"),
+        ("C3143", "fn check() { float<16> v |(0.0 / 0.0)..=0.0| = 0; }"),
         # The candidate label belongs to the declaration in std/numeric.co.
-        ("C3024", "fn<bool> check() { int<8> n { .constraint = 0..4 } := 1; return n::accepts(128); }"),
-        ("C3024", "fn<bool> check() { float<16> n { .constraint = 0.0..4.0 } := 1.0; return n::accepts(1); }"),
-        ("C3065", "fn<bool> check() { int n { .constraint = 0..4 } := 1; return n::accepts(bad = 2); }"),
+        ("C3024", "fn<bool> check() { int<8> n |0..4| := 1; return n::accepts(128); }"),
+        ("C3024", "fn<bool> check() { float<16> n |0.0..4.0| := 1.0; return n::accepts(1); }"),
+        ("C3065", "fn<bool> check() { int n |0..4| := 1; return n::accepts(bad = 2); }"),
     ):
         compare(text, code, library=stdlib)
 
@@ -424,8 +424,8 @@ fn test(OwningList<Object> list, OwningList<Object> other, Object item, bool fla
         ("C3089", "typedef<struct> Box { const int N = 2; } fn f(int[Box.N] a) {}"),
         ("C3095", "const int N = E.A.code; typedef<enum> E(pub int code) { pub A; }"),
         ("C3139", "const Range<float> BAD = 1.0..(1.0 / 0.0);"),
-        ("C3143", 'fn f() { string s = "ab"; usize n { .constraint = 0..=s::size } = 1; }'),
-        ("C3144", "const Range<int> R = 1..3; fn f() { int n { .constraint = R } = 3; }"),
+        ("C3143", 'fn f() { string s = "ab"; usize n |0..=s::size| = 1; }'),
+        ("C3144", "const Range<int> R = 1..3; fn f() { int n |R| = 3; }"),
         ("C3149", "const Range<int> R = 1..=3; fn<int<3>> f(int<3> x) = x << R.end;"),
         ("C3150", "const Range<int>? R = 1..3;"),
         ("C3150", 'fn<bool> pick() = true; const usize N = (if (pick()) "ok" else "ok")::size;'),

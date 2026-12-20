@@ -20,7 +20,7 @@
 # RUN: %cc "%t.calls.o" "%t.api.o" "%t.registry.o" %runtime -o "%t.calls.exe"
 # RUN: %expect_exit --empty-stderr --stdout-line "copy 1/0" --stdout-line "transfer 1/1" --stdout-line "fresh 2/2" \
 # RUN:   --stdout-line "named and default 4/4" --stdout-line "explicit cleanup 6/6" --stdout-line "return during call 8/8" --stdout-line "loop jumps 10/10" 42 "%t.calls.exe"
-# RUN: echo 'using HeapApi : finish; using std::memory; pub fn<int> main() { int x { .constraint = 0..=41 } = new(41); return finish(std::move(x)); }' > "%t.co"
+# RUN: echo 'using HeapApi : finish; using std::memory; pub fn<int> main() { int x |0..=41| = new(41); return finish(std::move(x)); }' > "%t.co"
 # RUN: %cloth --kind executable %{api} --src "%t.co" --emit-object "%t.bound.o"
 # RUN: %cc "%t.bound.o" "%t.api.o" %runtime -o "%t.bound.exe"
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: binding constraint violated" 1 "%t.bound.exe"

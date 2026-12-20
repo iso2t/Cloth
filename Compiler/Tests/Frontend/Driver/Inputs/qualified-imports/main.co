@@ -14,7 +14,7 @@ pub fn<int> main() {
     if (circle != std::PI || std::abs<int>(-6) != 6) return 2;
     def root := std::sqrt;
     if (root(16.0) != 4.0) return 3;
-    int count { .constraint = 0..=Tools::LIMIT } = 5;
+    int count |0..=Tools::LIMIT| = 5;
     Tools::Box<int> boxed := {count};
     if (Tools::add(value = boxed.value) != 6) return 4;
     Tools::Counter counter := Tools::Counter::new();

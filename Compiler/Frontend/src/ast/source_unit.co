@@ -12,7 +12,7 @@ pub typedef<enum> NodeKind {
         FieldDeclaration, HeaderField, Initializer, ParentType, StateOwner,
         TypeReference, TypeArgument, TypeParameter, TypeBound, ConstructorBound, DefaultType,
         ReturnType, Parameter, DefaultArgument, Block, ExpressionBody, IntrinsicBody, InteropBody,
-        BindingDeclaration, BindingTarget, BindingOption, DeferredBlock, Assignment, Update,
+        BindingDeclaration, BindingTarget, BindingGuard, DeferredBlock, Assignment, Update,
         ExpressionStatement, ReturnStatement, IfStatement, WhileStatement, DoWhileStatement,
         ForStatement, BreakStatement, ContinueStatement, Discard,
         NameExpression, TypeExpression, StateExpression, IntegerLiteral, FloatLiteral,

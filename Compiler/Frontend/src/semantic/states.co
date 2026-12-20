@@ -211,7 +211,7 @@ pub fn<ExpressionInfo> transition(Body b, NodeId id, ResolvedType host, usize ta
         if (n.value.startsWith(Operator.OPointerLeft.spelling))
             b.table.fail(DiagnosticCode.InvalidStateTarget, "The Constrained state belongs to the numeric binding", b.unit.nameSpan(use));
         else b.table.fail(DiagnosticCode.InvalidStateTarget,
-            "Declare .constraint on the numeric binding to activate this state", n.span);
+            "Use a declaration guard on the numeric binding to activate this state", n.span);
         return empty();
     }
     StateSelection? selection := b.program.selection(host, target);

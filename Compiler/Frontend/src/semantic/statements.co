@@ -125,15 +125,16 @@ fn<NodeId> runtimeOperand(Body b, NodeId id) {
     return part;
 }
 
-// The concrete instance owns the
-// bounds, so T::min and T::max may differ between uses of one template.
-fn checkConstraint(Body b, NodeId target, NodeId option, ResolvedType type) {
-    def site := b.child(option, 0);
+// Each concrete instance owns its bounds. T::min and T::max can differ
+// between uses of the same template.
+fn checkConstraint(Body b, NodeId target, NodeId guard, ResolvedType type) {
+    def site := b.child(guard, 0);
     def n := b.node(site);
     if (!type.numeric()) {
         string bound := genericBound(b.table, b.context, type.name);
         if (bound == "Number" || bound.endsWith("<_>")) return;
-        b.table.fail(DiagnosticCode.InvalidBindingConstraint, "A constraint requires a numeric binding", b.node(option).span);
+        b.table.fail(DiagnosticCode.InvalidBindingConstraint,
+                     "A declaration guard requires a non-nullable numeric local", b.node(guard).span);
         return;
     }
     def range := b.program.rangeOf(type);
@@ -143,7 +144,7 @@ fn checkConstraint(Body b, NodeId target, NodeId option, ResolvedType type) {
     usize symbol := b.program.expression(b.body, site).target;
     if (!literal && (symbol == 0 || b.table.get(symbol).kind != SymbolKind.Constant || !sameType(range, actual))) {
         b.table.fail(DiagnosticCode.InvalidBindingConstraint,
-                     #"A named constraint requires a constant range with endpoints of type {type.name}", n.span);
+                     #"A declaration guard requires a constant range with endpoints of type {type.name}", n.span);
         return;
     }
     ConstantValue? bounds := evaluateConstant(b.program, b.body, site, false);
@@ -170,7 +171,7 @@ fn checkConstraint(Body b, NodeId target, NodeId option, ResolvedType type) {
                      else "The lower constraint bound must be less than the exclusive upper bound", n.span);
         return;
     }
-    b.program.recordConstraint(b.body, target, bounds, option);
+    b.program.recordConstraint(b.body, target, bounds, guard);
 }
 
 // A constrained value is a flow fact, never a general-purpose constant.
@@ -185,10 +186,10 @@ fn constraintWrite(Body b, NodeId declaration, NodeId target, NodeId site, Resol
         b.program.proveStore(b.body, target);
         return;
     }
-    NodeId? option := b.program.constraintSite(b.body, declaration);
-    if (option != null) b.table.fail(DiagnosticCode.BindingConstraintViolation,
+    NodeId? guard := b.program.constraintSite(b.body, declaration);
+    if (guard != null) b.table.fail(DiagnosticCode.BindingConstraintViolation,
         #"Value is outside the constraint on '{b.node(declaration).value}'", b.node(site).span,
-        "this value is outside the interval", b.node(option).span, "constraint declared here");
+        "this value is outside the interval", b.node(guard).span, "constraint declared here");
 }
 
 fn<ConstantValue?> constraintOperand(Body b, NodeId source) {
@@ -220,25 +221,15 @@ fn numericUpdate(Body b, NodeId id, ResolvedType type) {
 
 fn bind(Body b, NodeId id) {
     Node n := b.node(id);
-    usize count = 0;
+    NodeId initializer := b.child(id, n.childCount - 1);
+    Node source := b.node(initializer);
+    bool guarded := n.childCount == 3 && b.part(id, 1).kind == NodeKind.BindingGuard;
+    usize count := if (guarded) 1 else n.childCount - 1;
     NodeId? voidType = null;
     NodeId? borrowed = null;
     ResolvedType[] declared = [];
-    for (def i <- 0..n.childCount - 1) {
+    for (def i <- 0..count) {
         NodeId child := b.child(id, i);
-        Node item := b.node(child);
-        if (item.kind == NodeKind.BindingOption) {
-            if (item.value != "constraint") b.table.fail(DiagnosticCode.UnknownBindingOption,
-                #"Unknown binding option '{item.value}'", b.unit.nameSpan(child));
-            if (declared::size != 1 || count != 1) {
-                b.table.fail(DiagnosticCode.InvalidBindingConstraint, "A constraint requires a numeric binding", item.span);
-                return;
-            }
-            checkConstraint(b, b.child(id, 0), child, declared[0]);
-            b.constrained.append(b.child(id, 0).index);
-            continue;
-        }
-        count++;
         NodeId? annotation := b.unit.first(child, NodeKind.TypeReference);
         if (annotation != null) {
             ResolvedType t := b.resolve(annotation);
@@ -248,12 +239,27 @@ fn bind(Body b, NodeId id) {
         }
     }
     if (b.failed()) return;
+    if (guarded) {
+        def guard := b.child(id, 1);
+        if (declared::size == 0 || borrowed != null) {
+            b.table.fail(DiagnosticCode.InvalidBindingConstraint,
+                         "A declaration guard requires an explicitly typed numeric local", b.node(guard).span);
+            return;
+        }
+        if (source.kind == NodeKind.DeferredBlock) {
+            b.table.fail(DiagnosticCode.InvalidBindingConstraint,
+                         "A declaration guard requires an eager initializer", b.node(guard).span);
+            return;
+        }
+        def target := b.child(id, 0);
+        checkConstraint(b, target, guard, declared[0]);
+        if (b.failed()) return;
+        b.constrained.append(target.index);
+    }
     if (count > 1 && borrowed != null) {
         b.table.fail(DiagnosticCode.InvalidStorageReference, "Bind one storage address at a time", b.node(borrowed).span);
         return;
     }
-    NodeId initializer := b.child(id, n.childCount - 1);
-    Node source := b.node(initializer);
     if (voidType != null && (source.kind != NodeKind.DeferredBlock || declared::size != 1)) {
         b.table.fail(DiagnosticCode.VoidType, "A binding requires a value type", b.node(voidType).span);
         return;
@@ -324,7 +330,7 @@ fn bind(Body b, NodeId id) {
         if (declared::size > 0) {
             b.require(declared[index], t, source.span);
             t = declared[index];
-            if (n.childCount == 3 && b.part(id, 1).kind == NodeKind.BindingOption) {
+            if (guarded) {
                 def sourceId := b.unit.ungroup(initializer);
                 constraintWrite(b, target, target, sourceId, t, constraintOperand(b, sourceId));
             }

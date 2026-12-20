@@ -52,7 +52,7 @@ pub fn<int*> saved(int* p) {
 CALLER = """
 using Contracts: viaNamed, viaDefault, viaOverride, chain, pick, absent, refAgain, refPick, through, nested, write, set;
 pub fn<int> main(string[] args) {
-    int bounded { .constraint = 0..=42 } = 40;
+    int bounded |0..=42| = 40;
     def target := &bounded;
     int other = 0;
     def spare := &other;
