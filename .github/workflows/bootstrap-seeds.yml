@@ -49,6 +49,10 @@ jobs:
           python-version: '3.12'
       - name: Test seed packaging and installation
         run: python Compiler/Tests/Support/test_bootstrap_seed.py
+      - name: Install the latest verified release seed
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python Compiler/Bootstrap/seed.py fetch
       - name: Build and compare both stages from the latest release
         run: ${{ matrix.make }} -j2 package-seed
       - name: Check out the same revision without the initial build

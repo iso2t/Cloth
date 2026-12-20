@@ -20,7 +20,7 @@ import sys
 import tempfile
 import time
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 import zipfile
 
 
@@ -407,8 +407,11 @@ def download(tag, name, path):
 
 
 def latest_release(directory):
+    request = Request(LATEST)
+    if token := os.environ.get("GITHUB_TOKEN"):
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
-        with urlopen(LATEST, timeout=60) as response:
+        with urlopen(request, timeout=60) as response:
             latest = json.load(response)
     except HTTPError as error:
         # GitHub excludes prereleases from /latest. Only use the original

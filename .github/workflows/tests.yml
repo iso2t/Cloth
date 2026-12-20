@@ -57,6 +57,8 @@ jobs:
           cache-dependency-path: Compiler/Tests/Support/requirements-ci.txt
       - run: python -m pip install -r Compiler/Tests/Support/requirements-ci.txt
       - name: Install the latest verified release seed
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: python Compiler/Bootstrap/seed.py fetch
       - name: Build from release and run lit and Shuttle
         id: bootstrap
