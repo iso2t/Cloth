@@ -675,6 +675,9 @@ C compiler's link command. For the effects of printing and exiting, see
   range endpoint and step checks, array bounds checks, range steps that can stall,
   and ambiguous reference equality use
   `Compiler/Runtime/src/errors.c <../../../Compiler/Runtime/src/errors.c>`_.
+* `Function and method guards <../../language/expressions/Calls.rst#function-and-method-guards>`_
+  use `Compiler/Runtime/src/preconditions.c <../../../Compiler/Runtime/src/preconditions.c>`_
+  to record the call site and report a failed precondition.
 * Growable arrays use `Compiler/Runtime/src/array.c <../../../Compiler/Runtime/src/array.c>`_
   for allocation, copying, and release, and `Compiler/Runtime/src/errors.c
   <../../../Compiler/Runtime/src/errors.c>`_ for capacity, allocation, bounds, and length errors.

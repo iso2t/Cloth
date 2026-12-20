@@ -809,6 +809,47 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         if (active()) module.ret(packResults(self, id, types, values));
     }
 
+    mt checkPrecondition(usize source) {
+        def program := owner.program;
+        usize origin := program.symbolFor(source);
+        def symbol := program.table.get(origin);
+        def syntax := program.table.unit(origin);
+        NodeId? guard := syntax.first(symbol.declaration, NodeKind.CallableGuard);
+        if (guard == null) { fail(program.table.get(program.symbolFor(context)).declaration, "Missing callable guard"); return; }
+        def test := syntax.child(guard, 0);
+        def caller := module.runtime("guard_site", module.pointer(), [module.initial(module.pointer())]);
+        ValueRef valid = {0, 0};
+        if (source == context) {
+            usize before := mark();
+            valid = expression(self, test);
+            cleanup(before, true);
+        } else {
+            // Resolve inherited names in the original file, sharing the
+            // selected receiver and the implementation's parameter slots.
+            def view := FunctionLowering::new(owner, source, syntax, module);
+            view.objectSelf = objectSelf;
+            def parameters := program.signature(source).parameters;
+            view.bindings = bindings;
+            for (def i <- 0..parameters::size) view.bindings[i].declaration = parameters[i].node;
+            valid = expression(view, test);
+            view.cleanup(0);
+            effects += view.effects;
+            view::delete;
+        }
+        if (!active() || (module.constantValueOf(valid) && !module.isZero(valid))) return;
+        def pass := module.block("guard.pass");
+        def violation := module.block("guard.fail");
+        module.branch(valid, pass, violation);
+        module.position(violation);
+        def span := syntax.node(test).span;
+        def predicate := span.source.slice(span.start.offset, span.end.offset);
+        string message := #"precondition violated in '{symbol.name}'\n  Guard: {predicate}"
+            + #"\n  Declared at {span.source.path}:{span.start.line}:{span.start.column}";
+        module.runtime("precondition_failed", module.scalar(Scalar.Void), [module.exitLabel(message, false), caller]);
+        module.unreachable();
+        module.position(pass);
+    }
+
     pub mt run(usize? fallback, bool heap) {
         inDefault = fallback != null;
         def info := owner.program.signature(context);
@@ -867,7 +908,11 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
                          fallback == null && owner.program.heap.required(context, i));
             }
             else if (type.reference()) referenceParameter(parameter.node, module.parameter(i + offset), fallback != null || parameter.immutable);
-            else bind(parameter.node, type, module.parameter(i + offset), fallback != null || parameter.immutable);
+            else {
+                // An inherited predicate can take a parameter's address.
+                bool inherited := info.precondition != 0 && info.precondition != context;
+                bind(parameter.node, type, module.parameter(i + offset), fallback != null || (parameter.immutable && !inherited));
+            }
         }
         if (fallback != null) {
             def parameter := info.parameters[fallback];
@@ -883,6 +928,10 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         if (symbol.primary) {
             initializeClass(self, declaration);
             return;
+        }
+        if (info.precondition != 0) {
+            checkPrecondition(info.precondition);
+            if (!active()) return;
         }
         if (symbol.kind == SymbolKind.Constructor) {
             NodeId? delegation := unit.first(declaration, NodeKind.Initializer);

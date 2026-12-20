@@ -16,6 +16,8 @@ size_t clothRtFormatFloat (char *buffer, double value, int32_t width);
 
 CLOTH_RT_API(_Noreturn void, clothRtError, error, const char *message);
 CLOTH_RT_API(_Noreturn void, clothRtErrorBytes, error_bytes, const unsigned char *message, size_t length);
+CLOTH_RT_API(const char *, clothRtGuardSite, guard_site, const char *site);
+CLOTH_RT_API(_Noreturn void, clothRtPreconditionFailed, precondition_failed, const char *message, const char *caller);
 CLOTH_RT_API(_Noreturn void, clothRtDivideByZero, divide_by_zero, void);
 CLOTH_RT_API(_Noreturn void, clothRtSignedDivisionOverflow, signed_division_overflow, void);
 CLOTH_RT_API(_Noreturn void, clothRtNegativeIntegerExponent, negative_integer_exponent, void);

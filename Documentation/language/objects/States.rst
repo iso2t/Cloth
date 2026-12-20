@@ -133,6 +133,15 @@ Cloth evaluates the receiver and the call's arguments, including omitted
 defaults, before selecting the body. An argument can enter or leave a
 state through an alias, and the call sees the resulting set.
 
+A `method precondition <../expressions/Calls.rst#function-and-method-guards>`_
+runs after this selection. A state method with its own contract can
+check its payload in the guard. For a method shared by several states,
+write the guard on the host prototype, as in
+``pub state<int> ::read(int? n) |n != null|;``. Every implementation
+inherits it. A false precondition terminates the program. A trailing
+`state guard <#state-guards>`_ on the call can skip it before evaluating
+the receiver or arguments.
+
 Cloth reports ``C3130`` at ``track`` if it can prove that ``player`` is
 empty when it reaches ``player::track()``. The same code diagnoses a set
 whose active states all omit the method. See the

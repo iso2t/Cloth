@@ -435,6 +435,20 @@ false branch skips all of that work. The `assignment guard tests
 <../../../Compiler/Tests/Frontend/Driver/assignment-guards.co>`_ trace
 an overloaded indexed update and both values of a swap.
 
+For a ``CallableGuard``, the selected function or method evaluates the
+predicate once after binding its parameters. An inherited guard uses the
+original declaration's names with the implementation's receiver and
+parameter storage. The true branch enters the body. The false branch
+reports the predicate and declaration location, then exits with status 1.
+
+After evaluating arguments and defaults, the caller records its location
+in a thread-local slot. A guarded callee takes that location before
+evaluating its predicate, so nested calls get their own locations. An
+indirect caller clears the slot on return in case the selected function
+had no guard. This keeps the calling convention unchanged. See the
+`entry checks <../../../Compiler/Tests/Frontend/Driver/callable-guards.co>`_
+and `separate library test <../../../Compiler/Tests/Frontend/Driver/callable-guard-library.test>`_.
+
 Guarded access evaluates the receiver once. When the checked
 type is nullable, its presence byte branches around the continuation.
 On the present edge, the continuation refers to the captured

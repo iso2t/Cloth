@@ -120,6 +120,12 @@ fn f() {
     assert guards.count("StateGuard") == 3
     assert guards.count("AssignmentGuard") == 3
     assert guards.count("BinaryExpression: |") == 2
+    entry = shape("""\
+fn<int> get(int? n) |n != null| = n;
+typedef<interface> I { pub mt f(int n) |n > 0|; }
+typedef<class> C { pub state<int> ::get(int n) |n > 0|; }
+""")
+    assert entry.count("CallableGuard") == 3
     for name in ("MemberExpression: high", "TypeReference: pkg.Amount", "Assignment: =",
                  "StructLiteral", "DeferredBlock", "ForStatement", "Update: ++", "ContinueStatement"):
         assert name in guards, (name, guards)
@@ -163,6 +169,7 @@ pub { namespace test {
         "fn f() { return |ready |; }", "fn f() { break |ready| |done|; }",
         "fn f() { obj::tick() ||; }", "fn f() { obj -> Ready |ok| |more|; }",
         "fn f() { x += 1 |ok; }", "fn f() { a, b = b, a |ok| |more|; }",
+        "fn f() || {}", "fn f() |ok| |more| {}", "fn f() |true|= work();",
         "fn f() { int n { .constraint = 0..4 } = 0; }", "fn f() { int n |0..4 = 0; }",
         "fn f() { int n |0..4|= 0; }", "fn f() { x > > y; }", "fn f() { foo(1,); }",
         'fn f() { string é = "x"\r\n}', "fn f() { int n = 0; ", "fn f() { int n = 0; 🐈 }",

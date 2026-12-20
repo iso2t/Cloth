@@ -194,6 +194,8 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         InvalidPattern("C3153"),
         NonExhaustiveMatch("C3154"),
         UnreachablePattern("C3155"),
+        InvalidCallableGuard("C3156"),
+        PreconditionViolation("C3157"),
         UnsupportedTarget("C4000"),
         LlvmTarget("C4020"),
         LlvmEmission("C4021"),

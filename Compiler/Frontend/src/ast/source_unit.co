@@ -11,7 +11,7 @@ pub typedef<enum> NodeKind {
         InterfaceDeclaration, StateDeclaration, StateAttachment, StatePrototype, IntrinsicDeclaration,
         FieldDeclaration, HeaderField, Initializer, ParentType, StateOwner,
         TypeReference, TypeArgument, TypeParameter, TypeBound, ConstructorBound, DefaultType,
-        ReturnType, Parameter, DefaultArgument, Block, ExpressionBody, IntrinsicBody, InteropBody,
+        ReturnType, Parameter, DefaultArgument, CallableGuard, Block, ExpressionBody, IntrinsicBody, InteropBody,
         BindingDeclaration, BindingTarget, BindingGuard, DeferredBlock, Assignment, Update, AssignmentGuard,
         ExpressionStatement, ReturnStatement, IfStatement, WhileStatement, DoWhileStatement,
         ForStatement, LoopGuard, JumpGuard, StateGuard, BreakStatement, ContinueStatement, Discard,

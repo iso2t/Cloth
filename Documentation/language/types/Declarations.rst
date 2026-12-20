@@ -210,6 +210,12 @@ paths to the same default can share it. If two independent interfaces
 supply competing defaults for the same method, the class must choose a
 body with ``pub override mt``.
 
+An interface or virtual method can declare a
+`precondition <../expressions/Calls.rst#function-and-method-guards>`_.
+The selected implementation checks that condition on entry, even when
+called directly through the class. Write the guard once on the original
+declaration and omit it on overrides.
+
 For a named factory or another function called through a class, struct,
 or enum name, see `Functions on a type <../expressions/Calls.rst#functions-on-a-type>`_.
 For creating an instance and initializing its fields, see `Constructors

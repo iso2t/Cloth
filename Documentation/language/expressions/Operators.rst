@@ -38,6 +38,7 @@ sum. In ``x + y... { ... }`` the subject is ``y``.
 In a `match arm <../statements/ControlFlow.rst#patterns-and-guards>`_,
 `loop guard <../statements/ControlFlow.rst#loop-guards>`_,
 `jump guard <../statements/ControlFlow.rst#jump-guards>`_,
+`function or method guard <Calls.rst#function-and-method-guards>`_,
 `state guard <../objects/States.rst#state-guards>`_, or
 `assignment guard <../statements/Bindings.rst#assignment-guards>`_,
 write bitwise OR as ``a | b`` or ``a|b``. The same spacing applies at the

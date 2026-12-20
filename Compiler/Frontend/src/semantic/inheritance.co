@@ -256,7 +256,10 @@ fn checkContract(CheckedProgram program, ResolvedType type, final usize[] group)
     }
     def contracts := mostDerived(program, group, false);
     def defaults := mostDerived(program, group, true);
+    for (def i <- 1..contracts::size) program.linkGuard(contracts[0], contracts[i], false);
     if (table.syntax(type.symbol).kind == NodeKind.InterfaceDeclaration) {
+        if (table.get(contracts[0]).owner == type.symbol)
+            for (def ancestor <- group) program.linkGuard(contracts[0], ancestor);
         checkRedeclaration(program, type, contracts, defaults);
         return;
     }
@@ -266,6 +269,9 @@ fn checkContract(CheckedProgram program, ResolvedType type, final usize[] group)
         def body := table.get(actual);
         bool local := body.owner == type.symbol;
         if (local || body.visible) {
+            // An existing base implementation must already satisfy a
+            // newly attached interface without changing calls on its base.
+            program.linkGuard(actual, contracts[0], local);
             bool replaces := table.unit(actual).modifier(body.declaration, Keyword.KOverride);
             if (!body.visible || !matchingResults(first, methodSignature(program, type, actual)))
                 table.fail(if (replaces) DiagnosticCode.InvalidInterfaceOverride else DiagnosticCode.IncompatibleInterfaceRequirement,
@@ -318,6 +324,7 @@ fn checkClassMethod(CheckedProgram program, ResolvedType receiver, usize id, fin
         depth++;
     }
     if (root != 0) {
+        program.linkGuard(id, root);
         def original := table.get(root);
         string problem = "";
         if (!replaces) problem = #"Overriding '{method.name}' requires override";

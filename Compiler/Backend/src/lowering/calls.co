@@ -74,6 +74,12 @@ fn<ValueRef> formatCall(FunctionLowering f, FormatCall pack) {
     return joinText(f, pack.site, rendered);
 }
 
+fn guardSite(FunctionLowering f, NodeId id) {
+    def where := f.unit.nameSpan(id);
+    def text := #"{where.source.path}:{where.start.line}:{where.start.column}";
+    f.module.runtime("guard_site", f.module.pointer(), [f.module.exitLabel(text, true)]);
+}
+
 pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver ?: null, bool takeCell ?: false) {
     def ownership := f.owner.program.heap;
     if (ownership.consumed(f.context, id) != null) {
@@ -253,6 +259,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         def callee := m.runtime(if (numberState) "number_state_method" else "object_method", m.pointer(), lookup);
         def result := f.owner.resultsType(f.context, id, signature.results);
         f.effects++;
+        if (signature.precondition != 0) guardSite(f, id);
         return f.adopt(id, m.invokeIndirect(result, callee, args));
     }
     if (object) {
@@ -274,8 +281,12 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     if (exits && f.owner.program.table.file(f.owner.program.table.get(target.target).file).standard && args::size != 0)
         reportExit(f, id, args[0]);
     if (!target.preservesObjects) f.effects++;
+    // A function value can be rebound to a target with a different guard.
+    bool indirectSite := callback.handle != 0 && f.owner.program.hasPreconditions;
+    if (signature.precondition != 0 || indirectSite) guardSite(f, id);
     def result := if (callback.handle == 0) f.module.invoke(function, args)
                   else f.module.invokeIndirect(f.owner.resultsType(f.context, id, signature.results), callback, args);
+    if (indirectSite) f.module.runtime("guard_site", f.module.pointer(), [f.module.initial(f.module.pointer())]);
     if (exits) {
         f.module.unreachable();
         return {0, 0};

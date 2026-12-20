@@ -74,6 +74,25 @@ Use `lexer mode <../Flags.rst#lexer-modes>`_ to inspect the tokens when a
 literal or a statement boundary is in doubt. A lexer-only run stops
 before parsing the file.
 
+Failed preconditions
+--------------------
+
+A `function or method guard <../../language/expressions/Calls.rst#function-and-method-guards>`_
+requires a non-nullable ``bool``. A different type gives ``C3014``.
+Cloth reports ``C3156`` for a jump inside the guard or a conflict with
+an inherited precondition.
+
+.. code-block:: text
+
+   fn<int> divide(int a, int b) |b != 0| = a / b;
+   fn<int> example() = divide(b = 0, a = 84);
+
+Here ``C3157`` marks the zero supplied for ``b`` and labels ``b != 0``
+at its declaration. When the condition depends on several arguments,
+the diagnostic marks the whole call. If failure is only known at
+runtime, Cloth prints the failed condition, its location and the call
+site when available to standard error, then exits with status 1.
+
 Object emission and runtime errors
 ----------------------------------
 

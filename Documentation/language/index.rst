@@ -16,6 +16,7 @@ Source files and functions
 * `Namespaces and imports <source/Namespaces.rst>`_
 * `Names and visibility <source/Visibility.rst>`_
 * `Function calls, arguments, and return values <expressions/Calls.rst>`_
+  and `function and method guards <expressions/Calls.rst#function-and-method-guards>`_
 
 Types
 -----

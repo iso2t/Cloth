@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --stdout-line 1234 1 "%t.exe" method 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=METHOD --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" callback 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=CALLBACK --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" virtual 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=VIRTUAL --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" state 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=STATE --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" nested 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=NESTED --input-file "%t.err"
+
+using std::console;
+
+typedef<class> Log {
+    pub def<int> trace = 0;
+    pub mt mark(int digit) { trace = trace * 10 + digit; }
+    pub mt<bool> check(int n) |n >= -1| {
+        self.mark(4);
+        if (n < 0) std::println(trace);
+        return n >= 0;
+    }
+    pub mt add(int n, int amount ?: step(self, 3, 1)) |self.check(n)| {
+        self.mark(5);
+        trace += amount;
+    }
+}
+
+fn<Log> receiver(Log log) { log.mark(1); return log; }
+fn<int> step(Log log, int digit, int n) { log.mark(digit); return n; }
+fn update(Log log, int n) = receiver(log).add(step(log, 2, n));
+
+fn<bool> tick(int& visits) { visits++; return true; }
+fn<int> recurse(int& visits, int n) |n >= 0 && tick(visits)| {
+    if (n == 0) return 42;
+    return recurse(visits, n - 1);
+}
+
+fn<int> divide(int n) |n != 0| = 84 / n;
+fn<int> identity(int n) = n;
+fn<int> boxed(Number n) |n is int| = 42;
+fn<T> unwrap<T>(T? n) |n != null| = n;
+fn<int> first(int... items) |items::size > 0| = items[0];
+fn<int, int> pair(int? n) |n != null| = n, 2;
+fn<int> countdown(int n) |n > 0| { while (n > 0) n--; return n; }
+
+typedef<struct> Value {
+    pub int n;
+    pub mt<int> sum(int k) |self.n > 0 && k > 0| = n + k;
+    pub fn<int> add(int a, int b) |a > 0| = a + b;
+}
+
+typedef<enum> Mode {
+    pub A, pub B;
+    pub mt<int> get(int k) |self == Mode.A| = k;
+}
+
+typedef<interface> Pick<T> {
+    pub mt<T> item(T? n) |n != null|;
+    pub mt<int> twice(int? n) |n != null| = default (n * 2);
+}
+
+typedef<class> Reader : Pick<int> {
+    pub mt<int> item(int? value) = value;
+}
+
+fn<int> read(Pick<int> reader, int? n) = reader.item(n);
+
+typedef<class> Base {
+    def<int> min = 1;
+    pub virtual mt<int> get(int? n) |n != null && n >= min| = n;
+}
+
+typedef<class> Derived : Base {
+    pub override mt<int> get(int? value) = value + 1;
+}
+
+fn<int> get(Base base, int? n) = base.get(n);
+
+typedef<class> Meter {
+    pub state<int> ::read(int? n) |n != null|;
+    pub state<int> Ready {
+        mt<int> read(int? value) = state + value;
+        pub mt<int> own(int n) |n <= state| = n + state;
+    }
+}
+
+fn<int> fromState(Meter meter, int? n) = meter::read(n);
+
+pub fn<int> main(string[] args) {
+    string mode := if (args::size > 0) args[0] else "";
+    def log = Log::new();
+    update(log, if (mode == "method") -1 else if (mode == "nested") -2 else 40);
+    if (log.trace != 12346) return 1;
+    log::delete;
+    int visits = 0;
+    if (recurse(visits, 3) != 42 || visits != 4) return 2;
+    def callback = identity;
+    callback = divide;
+    if (callback(if (mode == "callback") 0 else 2) != 42) return 3;
+    callback = identity;
+    if (callback(0) != 0) return 4;
+    def left, right = pair(40);
+    if (left + right != 42 || unwrap<int>(42) != 42 || first(42, 7) != 42 || countdown(3) != 0) return 5;
+    Value value = {40};
+    if (value.sum(2) != 42 || Value.add(40, 2) != 42 || Mode.A.get(42) != 42) return 6;
+    def reader = Reader::new();
+    if (read(reader, 42) != 42 || reader.item(42) != 42 || reader.twice(21) != 42) return 7;
+    reader::delete;
+    def d = Derived::new();
+    if (get(d, if (mode == "virtual") 0 else 41) != 42 || d.get(41) != 42) return 8;
+    d::delete;
+    def meter = Meter::new();
+    meter -> Ready(40);
+    if (fromState(meter, if (mode == "state") null else 2) != 42) return 9;
+    if (meter::Ready::read(2) != 42 || meter::own(2) != 42) return 10;
+    meter::delete;
+    if (boxed(42) != 42) return 11;
+    return 42;
+}
+
+// METHOD: Cloth runtime error: precondition violated in 'add'
+// METHOD-NEXT: Guard: self.check(n)
+// METHOD-NEXT: Declared at {{.*}}callable-guards.co:29:56
+// METHOD-NEXT: Called from {{.*}}callable-guards.co:37:43
+// NESTED: Cloth runtime error: precondition violated in 'check'
+// NESTED-NEXT: Guard: n >= -1
+// NESTED-NEXT: Declared at {{.*}}callable-guards.co:24:
+// NESTED-NEXT: Called from {{.*}}callable-guards.co:29:
+// CALLBACK: Cloth runtime error: precondition violated in 'divide'
+// CALLBACK-NEXT: Guard: n != 0
+// CALLBACK: Called from {{.*}}callable-guards.co:
+// VIRTUAL: Cloth runtime error: precondition violated in 'get'
+// VIRTUAL-NEXT: Guard: n != null && n >= min
+// STATE: Cloth runtime error: precondition violated in 'read'
+// STATE-NEXT: Guard: n != null

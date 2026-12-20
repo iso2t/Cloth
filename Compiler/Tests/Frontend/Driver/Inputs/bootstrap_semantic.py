@@ -116,6 +116,11 @@ Symbols: main
     compare("fn f(int? n) { int x = 0; x += n |n != null|; }")
     compare("fn f(int n) { int x = 0; x++ |n|; }", "C3014")
     compare("fn<int> f(bool clear) { int? x = 1; x = null |clear|; return x; }", "C3032")
+    compare("fn<int> unwrap(int? n) |n != null| = n;")
+    compare("fn f(int n) |n| {}", "C3014")
+    compare("fn f(int n) |n > 0| {} fn g() { f(0); }", "C3157")
+    compare("typedef<interface> I { pub mt f(int n); } "
+            "typedef<class> C : I { pub mt f(int n) |n > 0| {} }", "C3156")
     compare("typedef<class> C(pub def<int?> x) { pub C() : (42) {} } fn clear(C c) { c.x = null; } "
             "fn<int> f(C c) { c.x = 4; clear(c); return c.x + 1; }", "C3062")
 

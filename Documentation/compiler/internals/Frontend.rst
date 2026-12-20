@@ -54,6 +54,7 @@ The parser uses the same pipe delimiters for match guards,
 `loop guards <../../language/statements/ControlFlow.rst#loop-guards>`_,
 `jump guards <../../language/statements/ControlFlow.rst#jump-guards>`_,
 `assignment guards <../../language/statements/Bindings.rst#assignment-guards>`_,
+`function and method guards <../../language/expressions/Calls.rst#function-and-method-guards>`_,
 `state guards <../../language/objects/States.rst#state-guards>`_ and
 `declaration guards <../../language/statements/Bindings.rst#numeric-binding-constraints>`_.
 In ``int n |0..4| = 2;`` the ``BindingDeclaration`` holds a ``BindingTarget``,
@@ -98,6 +99,24 @@ shared by all continuing paths. A move on either path can consume a
 heap owner. See the `assignment parser fixture
 <../../../Compiler/Tests/Frontend/Parser/assignment-guards.co>`_ and
 `assignment guard cases <../../../Compiler/Tests/Frontend/Semantic/assignment-guard-cases.test>`_.
+
+The `callable parser <../../../Compiler/Frontend/src/parser/subs/function_parser.co>`_
+places a ``CallableGuard`` after the parameters. The checked signature
+identifies the declaration that owns the predicate. An override or
+implementation inherits that declaration even when it renames a
+parameter. The checker resolves the condition in its original scope and
+maps facts from the true path to the implementation by parameter position.
+Writes through references and calls in the condition can invalidate
+earlier facts.
+
+Once all bodies have been checked, the `precondition checker
+<../../../Compiler/Frontend/src/semantic/preconditions.co>`_ uses each
+direct call's argument mapping to evaluate the guard with known values,
+presence and lengths. It includes omitted defaults and the number of
+variadic arguments. A known false result gives ``C3157``. Unknown results
+and calls through function values keep the runtime check. See the
+`callable parser fixture <../../../Compiler/Tests/Frontend/Parser/callable-guards.co>`_
+and `callable guard cases <../../../Compiler/Tests/Frontend/Semantic/callable-guard-cases.test>`_.
 
 Declaration collection builds a ``SymbolTable`` for each file, including
 the scopes of types and states. Overloads share a name and retain their

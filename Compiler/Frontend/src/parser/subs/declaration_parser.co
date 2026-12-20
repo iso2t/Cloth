@@ -7,7 +7,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeKind;
 using parser.cursor: Mark, Parser;
 using parser.subs.expression_parser: parseCallArguments, parseExpression;
-using parser.subs.function_parser: parseFunction, parseOperator, parseParameter, parseParameters;
+using parser.subs.function_parser: parseCallableGuard, parseFunction, parseOperator, parseParameter, parseParameters;
 using parser.subs.statement_parser: parseBlock, rejectMisplaced;
 using parser.subs.type_parser: parseType, parseTypeParameters;
 using token.token: Keyword, Operator, TokenType;
@@ -309,6 +309,7 @@ fn stateMember(Parser p, Mark start) {
         string name := p.identifier("a state-method name");
         parseTypeParameters(p);
         parseParameters(p);
+        parseCallableGuard(p, true);
         p.finish(start, NodeKind.StatePrototype, name);
         p.semicolon("class member");
         return;

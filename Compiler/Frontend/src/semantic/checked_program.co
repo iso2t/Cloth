@@ -16,6 +16,7 @@ using semantic.inheritance: dispatchImplementation;
 using semantic.instances: GenericInstance, TemplateUse, applicationSpan, checkDependencies, newReceiver;
 using semantic.imports: SourceModule, loadImports, releaseImports;
 using semantic.primitives.primitive_methods: PrimitiveFamilies;
+using semantic.preconditions: checkPreconditions;
 using semantic.signatures: checkSignatureTypes, resolveSignatures;
 using semantic.struct_storage: checkStorage;
 using semantic.state_tables: stateDefinition, StateSelection, classStates, collectContracts, stateImplementation;
@@ -37,6 +38,9 @@ pub typedef<struct> DeclarationInfo {
     pub string[] generics, pub ResolvedType[] parents;
     pub usize? borrowResultSource;
     pub string intrinsic;
+    // Body that owns the entry predicate. Zero means unconditional entry.
+    // This is deliberately absent from overload and function type identity.
+    pub usize precondition;
 
     pub mt<bool> borrowedResult() = results::size == 1 && results[0].borrowed();
 
@@ -105,6 +109,10 @@ pub typedef<struct> FormatCall {
 }
 
 typedef<struct> StateContracts { pub usize host, pub usize[] methods; }
+typedef<struct> GuardLink { pub usize method, pub usize contract, pub bool inherit; }
+pub typedef<struct> GuardEffect {
+    pub usize body, pub NodeId expression, pub usize[] invalidated, pub bool states;
+}
 
 typedef<struct> DispatchUse { pub usize caller, pub NodeId site, pub usize contract; }
 
@@ -165,6 +173,9 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub def<IndexedAccess[]> indices = [];
     def<ResolvedType[]> constructed = [];
     def<StateContracts[]> contracts = [];
+    def<GuardLink[]> guardLinks = [];
+    pub def<GuardEffect[]> guardEffects = [];
+    pub def<bool> hasPreconditions = false;
     def<DispatchUse[]> dispatchUses = [];
     def<LoopFlow[]> loops = [];
     def<LocalReference[]> locals = [];
@@ -204,6 +215,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         if (!table.failed) resolveSignatures(self);
         if (!table.failed && executable) checkEntry();
         if (!table.failed) checkBodies(self);
+        if (!table.failed) checkPreconditions(self);
         if (!table.failed) checkStorage(self);
         if (!table.failed && heap.active()) resolveHeap(self, facts);
         if (!table.failed) checkLifetime(self, objectBodies);
@@ -269,10 +281,63 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     }
 
     pub mt add(DeclarationInfo declaration) {
+        if (declaration.precondition != 0) hasPreconditions = true;
         declarations.append(declaration);
         checkState.append(0);
         dimensionState.append(0);
     }
+
+    pub mt<usize> guardBody(usize body) {
+        usize i := body - 1;
+        return declarations[i].precondition;
+    }
+
+    // Parent declarations may follow their implementations in the file.
+    // Resolve all links after collecting the complete inheritance graph.
+    pub mt linkGuard(usize method, usize contract, bool inherit ?: true) {
+        if (!hasPreconditions || method == contract) return;
+        if (inherit && guardBody(method) != 0) {
+            def item := table.get(method);
+            table.fail(DiagnosticCode.InvalidCallableGuard, "Declare the guard on the original method contract",
+                       item.span, "implementation adds a guard", table.get(contract).span, "original contract");
+            return;
+        }
+        guardLinks.append({method, contract, inherit});
+    }
+
+    pub mt resolveGuards() {
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (def link <- guardLinks) {
+                if (!link.inherit || guardBody(link.method) != 0 || guardBody(link.contract) == 0) continue;
+                declarations[link.method - 1].precondition = guardBody(link.contract);
+                changed = true;
+            }
+        }
+        for (def link <- guardLinks) {
+            if (guardBody(link.method) == guardBody(link.contract)) continue;
+            def method := table.get(link.method);
+            table.fail(DiagnosticCode.InvalidCallableGuard, #"Conflicting preconditions for '{method.name}'",
+                       method.span, "method contract", table.get(link.contract).span, "incompatible contract");
+            return;
+        }
+    }
+
+    // Check and lower an inherited guard in its declaring scope, with
+    // the same concrete type arguments as the implementation.
+    pub mt<usize> specializeGuard(usize body, usize origin) {
+        usize symbol := symbolFor(body);
+        if (origin == symbol) origin = body;
+        else if (origin != 0) {
+            ResolvedType[] arguments = [];
+            if (body > table.size()) arguments = instances[body - table.size() - 1].arguments;
+            origin = specialize(body, table.get(symbol).declaration, origin, receiver(body), arguments);
+        }
+        declarations[body - 1].precondition = origin;
+        return origin;
+    }
+
     // Case arguments omit modifiers. Missing trailing values belong to
     // the header field's body, with its own checked expression facts.
     pub mt<usize, NodeId> enumArgument(usize field, usize item) {

@@ -33,6 +33,16 @@
 # ASSIGNMENT-GUARD: .co:1:38
 # ASSIGNMENT-GUARD: ^^|^^
 
+# The argument and predicate have distinct labels, even for reordered arguments.
+# RUN: echo 'fn<int> divide(int a, int b) |b != 0| = a / b;' > "%t.co"
+# RUN: echo 'fn<int> f() = divide(b = 0, a = 42);' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PRECONDITION --input-file "%t.err"
+# PRECONDITION: [C3157] Error: Call violates the precondition of 'divide'
+# PRECONDITION: .co:2:26
+# PRECONDITION: guard declared here
+# PRECONDITION: guard is false
+
 # A parameter error highlights just the declared type, excluding final and the default.
 # RUN: echo 'fn f(int x, final int& v ?: x) {}' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
