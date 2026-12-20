@@ -49,7 +49,7 @@ fn<COptions> defaultOptions() =
     {Mode.Tokens, "", "", "", [], [], false, false, [], [], hostBits(), "", null, ""};
 
 // Share value descriptions between --help and missing argument diagnostics.
-typedef<enum> Option(pub string flag, pub string hint, pub string help) {
+typedef<enum> Option(pub string flag, pub string hint, pub string help = "") {
     pub {
         Help("--help", "", "Show this help."),
         Version("--version", "", "Print the compiler version."),
@@ -69,14 +69,21 @@ typedef<enum> Option(pub string flag, pub string hint, pub string help) {
         Emit("--emit", "object, assembly, or llvm-ir", "Choose the output format."),
         ShortOutput("-o", "a file path", "Set the output file path."),
         Output("--output", "a file path", "Set the output file path."),
-        Object("--emit-object", "a file path", "Set the output file path.");
+        Object("--emit-object", "a file path", "Set the output file path."),
+
+        // Internal flags and aliases are accepted but omitted from --help.
+        Tree("-P", ""),
+        ShortSymbols("-S", ""),
+        Symbols("--symbols", ""),
+        ShortCheck("-C", ""),
+        Check("--check", ""),
+        Target("--target", "a target triple");
     }
 }
 
-fn<string> valueHint(string flag) {
-    if (flag == "--target") return "a target triple";
-    for (def option <- Option::values) if (option.flag == flag) return option.hint;
-    return "";
+fn<Option?> optionFor(string flag) {
+    for (def option <- Option::values) if (option.flag == flag) return option;
+    return null;
 }
 
 pub fn printHelp() {
@@ -87,6 +94,7 @@ pub fn printHelp() {
                  "  cloth --version\n\n"
                  "Options");
     for (def option <- Option::values) {
+        if (option.help == "") continue;
         string name = option.flag;
         if (option.hint != "") name += " <" + option.hint + ">";
         while (name::size < 32) name += " ";
@@ -101,27 +109,27 @@ fn<bool> validModule(string name) {
     return true;
 }
 
-fn<SourceModule?> parseModule(string arg, string value, final COptions options) {
+fn<SourceModule?> parseModule(Option option, string value, final COptions options) {
     usize split := value.indexOf("=") ?: 0;
-    if (arg != "--module-name" && (split == 0 || split + 1 == value::size)) {
-        error(DiagnosticCode.InvalidOptionValue.code, arg + " requires " + valueHint(arg));
+    if (option != Option.Name && (split == 0 || split + 1 == value::size)) {
+        error(DiagnosticCode.InvalidOptionValue.code, option.flag + " requires " + option.hint);
         return null;
     }
-    string label := if (arg == "--module-name") value else value.substring(0, split);
+    string label := if (option == Option.Name) value else value.substring(0, split);
     string owner = "";
     string name = canonicalName(label);
     usize? dot := label.indexOf(".");
-    if (arg == "--source-module" && dot != null) {
+    if (option == Option.SourceModule && dot != null) {
         owner = canonicalName(label.substring(0, dot));
         name = canonicalName(label.substring(dot + 1, label::size));
     }
-    if (!validModule(name) || (arg == "--source-module" && dot != null && !validModule(owner))) {
-        error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires a Cloth identifier as the module name");
+    if (!validModule(name) || (option == Option.SourceModule && dot != null && !validModule(owner))) {
+        error(DiagnosticCode.InvalidOptionValue.code, #"{option.flag} requires a Cloth identifier as the module name");
         return null;
     }
-    if (arg == "--module-name") return {"", name, ""};
+    if (option == Option.Name) return {"", name, ""};
     string input := value.substring(split + 1, value::size);
-    if (arg == "--source-module") {
+    if (option == Option.SourceModule) {
         for (def existing <- options.sourceModules) {
             if (existing.name == name && existing.owner == owner) {
                 error(DiagnosticCode.InvalidCompilationRequest.code,
@@ -147,7 +155,11 @@ fn<SourceModule?> parseModule(string arg, string value, final COptions options) 
 
 fn<bool> validRequest(final COptions options, Mode inspection, string emitFlag) {
     bool emit := options.format != null;
-    string scan := if (inspection == Mode.PrintScan) "-L" else if (inspection == Mode.SilentScan) "-l" else "";
+    string scan := inspection... {
+        .PrintScan = "-L";
+        .SilentScan = "-l";
+        else = "";
+    };
     if (options.mode == Mode.PrintTarget) {
         string conflict := if (options.path != "") "--src" else if (emit) emitFlag else scan;
         if (conflict != "") {
@@ -218,72 +230,95 @@ pub fn<COptions?> parseOptions(final string[] args) {
     while (i < args::size) {
         string arg := args[i];
         i++;
-        if (arg == "--help") options.mode = Mode.Help;
-        else if (arg == "--version") options.mode = Mode.Version;
-        else if (arg == "--print-target") options.mode = Mode.PrintTarget;
-        else if (arg == "-L") inspection = Mode.PrintScan;
-        else if (arg == "-P") inspection = Mode.Tree;
-        else if (arg == |("-S", "--symbols")) inspection = Mode.Symbols;
-        else if (arg == |("--check", "-C")) inspection = Mode.Check;
-        else if (arg == "-l") inspection = Mode.SilentScan;
-        else if (arg == "--record-extern-interfaces") options.record = true;
-        else if (arg.startsWith("-")) {
-            string hint := valueHint(arg);
-            if (hint == "") {
-                error(DiagnosticCode.UnknownOption.code, #"Unknown option '{arg}'");
+        if (!arg.startsWith("-")) {
+            if (options.path != "") {
+                error(DiagnosticCode.TooManyArguments.code, #"Unexpected positional argument '{arg}'");
                 return null;
             }
+            options.path = arg;
+            continue;
+        }
+
+        Option? option := optionFor(arg);
+        if (option == null) {
+            error(DiagnosticCode.UnknownOption.code, #"Unknown option '{arg}'");
+            return null;
+        }
+        string hint := option.hint;
+        string value = "";
+        if (hint != "") {
             if (i == args::size || args[i] == "") {
                 error(DiagnosticCode.MissingOptionValue.code, #"{arg} requires {hint}");
                 return null;
             }
-            string value := args[i];
+            value = args[i];
             i++;
-            if (arg == "--src") {
+        }
+
+        option... {
+            .Help { options.mode = Mode.Help; }
+            .Version { options.mode = Mode.Version; }
+            .PrintTarget { options.mode = Mode.PrintTarget; }
+            .TokenTable { inspection = Mode.PrintScan; }
+            .Scan { inspection = Mode.SilentScan; }
+            .Tree { inspection = Mode.Tree; }
+            |(.ShortSymbols, .Symbols) { inspection = Mode.Symbols; }
+            |(.ShortCheck, .Check) { inspection = Mode.Check; }
+            .RecordInterfaces { options.record = true; }
+            .Source {
                 options.path = value;
                 explicitSource = true;
-            } else if (arg == "--stdlib") options.library = directory(value);
-            else if (arg == "--c-include") options.includes.append(value);
-            else if (arg == "--c-source") options.sources.append(value);
-            else if (arg == "--kind") {
+            }
+            .Library { options.library = directory(value); }
+            .Include { options.includes.append(value); }
+            .CSource { options.sources.append(value); }
+            .Kind {
                 if (value != &("executable", "library")) {
                     error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires {hint}");
                     return null;
                 }
                 kind = value;
-            } else if (arg == "--target") options.triple = value;
-            else if (arg == "--target-bits") {
-                if (value != &("32", "64")) {
-                    error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires {hint}");
-                    return null;
-                }
-                options.bits = if (value == "32") 32 else 64;
-            } else if (arg == "--emit") {
-                if (value == "llvm-ir") options.format = EmitKind.LlvmIr;
-                else if (value == "assembly") options.format = EmitKind.Assembly;
-                else if (value == "object") options.format = EmitKind.Object;
-                else {
-                    error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires {hint}");
-                    return null;
-                }
+            }
+            .Target { options.triple = value; }
+            .TargetBits {
+                options.bits = value... {
+                    "32" = 32;
+                    "64" = 64;
+                    else {
+                        error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires {hint}");
+                        return null;
+                    }
+                };
+            }
+            .Emit {
+                options.format = value... {
+                    "llvm-ir" = EmitKind.LlvmIr;
+                    "assembly" = EmitKind.Assembly;
+                    "object" = EmitKind.Object;
+                    else {
+                        error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires {hint}");
+                        return null;
+                    }
+                };
                 emitFlag = arg;
-            } else if (arg == |("-o", "--output", "--emit-object")) {
+            }
+            |(.ShortOutput, .Output, .Object) {
                 options.output = value;
                 if (emitFlag == "") {
                     options.format = EmitKind.Object;
                     emitFlag = arg;
                 }
-            } else {
-                SourceModule? mapping := parseModule(arg, value, options);
-                if (mapping == null) return null;
-                if (arg == "--module-name") options.moduleName = mapping.name;
-                else if (arg == "--source-module") options.sourceModules.append(mapping);
-                else options.modules.append(mapping.name + "=" + mapping.path);
             }
-        } else if (options.path != "") {
-            error(DiagnosticCode.TooManyArguments.code, #"Unexpected positional argument '{arg}'");
-            return null;
-        } else options.path = arg;
+            |(.Name, .SourceModule, .External) {
+                SourceModule? mapping := parseModule(option, value, options);
+                if (mapping == null) return null;
+                option... {
+                    .Name { options.moduleName = mapping.name; }
+                    .SourceModule { options.sourceModules.append(mapping); }
+                    else { options.modules.append(mapping.name + "=" + mapping.path); }
+                }
+            }
+        }
     }
 
     if (options.mode == |(Mode.Help, Mode.Version)) return options;

@@ -19,7 +19,11 @@ using Backend: EmitKind, LoweredModule, OutputBuffer, ProgramLowering, checkInte
 fn<bool> emitProgram(CheckedProgram program, final COptions options, EmitKind format, SourceFile source) {
     string output = options.output;
     if (output == "") {
-        string suffix := if (format == EmitKind.LlvmIr) "ll" else if (format == EmitKind.Assembly) "s" else "o";
+        string suffix := format... {
+            .LlvmIr = "ll";
+            .Assembly = "s";
+            .Object = "o";
+        };
         output = options.path.substring(0, options.path::size - source.extension.suffix::size) + suffix;
     }
     if (!checkOutput(output)) return false;

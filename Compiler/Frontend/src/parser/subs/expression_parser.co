@@ -10,30 +10,30 @@ using parser.subs.statement_parser: parseBlock, parseIf;
 using parser.subs.type_parser: callArgumentsAhead, namedCheck, namedReceiver, parseArguments, parseType, primitive;
 using std::strings;
 using token.numeric_literals: floatingLiteralText, integerLiteralValue;
-using token.token: Keyword, Operator, Token, TokenType, isComparison, isEquality, isOrdering, isRangeOperator, isShift,
-                   updateOperation;
+using token.token: Keyword, Operator, Token, TokenType, isComparison, isEquality, isRangeOperator, updateOperation;
 using token.type_spellings: ARRAY_SUFFIX;
 
 pub fn<bool> assignment(string op) =
     op == |(Operator.OAssign, Operator.OFinalAssign) || updateOperation(op) != "";
 
-pub fn<int> precedence(string op) {
-    if (op == Operator.OElvis) return 0;
-    if (op == Operator.OOr) return 1;
-    if (op == Operator.OAnd) return 2;
-    if (op == Operator.OPipe) return 3;
-    if (op == Operator.OCaret) return 4;
-    if (op == Operator.OAmpersand) return 5;
-    if (isEquality(op) || op == Operator.OIdentity) return 6;
-    if (op == |(Operator.OColon, Keyword.KIs) || isOrdering(op)) return 7;
-    if (isRangeOperator(op)) return 8;
-    if (isShift(op)) return 9;
-    if (op == |(Operator.OPointerRight, Operator.OPointerLeft)) return 10;
-    if (op == |(Operator.OPlus, Operator.OMinus)) return 11;
-    if (op == |(Operator.OMul, Operator.ODiv, Operator.OMod)) return 20;
-    if (op == Operator.OMulMul) return 30;
-    return -1;
-}
+pub fn<int> precedence(string op) = op... {
+    Operator.OElvis.spelling = 0;
+    Operator.OOr.spelling = 1;
+    Operator.OAnd.spelling = 2;
+    Operator.OPipe.spelling = 3;
+    Operator.OCaret.spelling = 4;
+    Operator.OAmpersand.spelling = 5;
+    |(Operator.OEqual.spelling, Operator.ONotEqual.spelling, Operator.OIdentity.spelling) = 6;
+    |(Operator.OLess.spelling, Operator.OGreater.spelling, Operator.OLessEqual.spelling, Operator.OGreaterEqual.spelling,
+      Operator.OColon.spelling, Keyword.KIs.spelling) = 7;
+    |(Operator.ORange.spelling, Operator.ORangeInclusive.spelling) = 8;
+    |(Operator.OShiftLeft.spelling, Operator.OShiftRight.spelling) = 9;
+    |(Operator.OPointerRight.spelling, Operator.OPointerLeft.spelling) = 10;
+    |(Operator.OPlus.spelling, Operator.OMinus.spelling) = 11;
+    |(Operator.OMul.spelling, Operator.ODiv.spelling, Operator.OMod.spelling) = 20;
+    Operator.OMulMul.spelling = 30;
+    else = -1;
+};
 
 pub fn parseResults(Parser p) {
     Mark start := p.mark();
@@ -73,12 +73,14 @@ fn infix(Parser p, Mark start, int minimum, bool stopAssignment, bool stopRange)
             p.finish(start, NodeKind.QuantifiedComparison, op);
             continue;
         }
-        if (op == |(Operator.OPointerRight, Operator.OPointerLeft)) arrow(p, start, op);
-        else if (op == Keyword.KIs) typeCheck(p, start, stopRange);
-        else {
-            int right := if (op == |(Operator.OMulMul, Operator.OElvis)) rank else rank + 1;
-            if (!inferredCase(p, op)) parseExpression(p, right, false, stopRange);
-            p.finish(start, if (op == Operator.OElvis) NodeKind.ElvisExpression else NodeKind.BinaryExpression, op);
+        op... {
+            |(Operator.OPointerRight.spelling, Operator.OPointerLeft.spelling) = arrow(p, start, op);
+            Keyword.KIs.spelling = typeCheck(p, start, stopRange);
+            else {
+                int right := if (op == |(Operator.OMulMul, Operator.OElvis)) rank else rank + 1;
+                if (!inferredCase(p, op)) parseExpression(p, right, false, stopRange);
+                p.finish(start, if (op == Operator.OElvis) NodeKind.ElvisExpression else NodeKind.BinaryExpression, op);
+            }
         }
     }
 }
@@ -335,10 +337,12 @@ fn member(Parser p, Mark start, string op) {
     if (generic) parseArguments(p);
     bool call := p.at(Operator.OParenOpen);
     if (call) parseCallArguments(p);
-    NodeKind kind = if (call) NodeKind.CallExpression else NodeKind.NameExpression;
-    if (op == Operator.ODot) kind = if (call) NodeKind.MemberCallExpression else NodeKind.MemberExpression;
-    if (op == Operator.OSafeDot) kind = if (call) NodeKind.SafeMemberCallExpression else NodeKind.SafeMemberExpression;
-    if (op == Operator.OColonColon) kind = if (call) NodeKind.ScopedCallExpression else NodeKind.ProviderExpression;
+    NodeKind kind := op... {
+        Operator.ODot.spelling = if (call) NodeKind.MemberCallExpression else NodeKind.MemberExpression;
+        Operator.OSafeDot.spelling = if (call) NodeKind.SafeMemberCallExpression else NodeKind.SafeMemberExpression;
+        Operator.OColonColon.spelling = if (call) NodeKind.ScopedCallExpression else NodeKind.ProviderExpression;
+        else = if (call) NodeKind.CallExpression else NodeKind.NameExpression;
+    };
     p.finish(start, kind, name);
 }
 

@@ -7,13 +7,13 @@ using parser.cursor: Mark, Parser;
 using parser.subs.expression_parser: parseExpression;
 using token.token: Token, TokenType;
 
-fn<char> escape(char ch) {
-    if (ch == 'n') return '\n';
-    if (ch == 'r') return '\r';
-    if (ch == 't') return '\t';
-    if (ch == '0') return '\0';
-    return ch;
-}
+fn<char> escape(char ch) = ch... {
+    'n' = '\n';
+    'r' = '\r';
+    't' = '\t';
+    '0' = '\0';
+    else = ch;
+};
 
 pub fn parseCharacter(Parser p) {
     Mark start := p.mark();

@@ -137,39 +137,43 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
 // of the reads, writes and declarations in a do body.
 pub fn<bool> literalTest(Body b, NodeId id) {
     def n := b.node(id);
-    if (n.kind == |(.GroupExpression, .UnaryExpression))
-        return literalTest(b, b.child(id, 0));
-    if (n.kind == NodeKind.BinaryExpression)
-        return literalTest(b, b.child(id, 0)) && literalTest(b, b.child(id, 1));
-    return n.kind == |(.BooleanLiteral, .IntegerLiteral, .FloatLiteral);
+    return n.kind... {
+        |(.BooleanLiteral, .IntegerLiteral, .FloatLiteral) = true;
+        |(.GroupExpression, .UnaryExpression) = literalTest(b, b.child(id, 0));
+        .BinaryExpression = literalTest(b, b.child(id, 0)) && literalTest(b, b.child(id, 1));
+        else = false;
+    };
 }
 
 // A do body can finish without ever reaching its trailing condition.
 // Walk backwards so a continue bypasses later breaks and returns.
 fn<bool> reachesTest(Body b, NodeId id, bool next) {
     def n := b.node(id);
-    if (n.kind == NodeKind.ContinueStatement) return true;
-    if (n.kind == |(.BreakStatement, .ReturnStatement)) return false;
-    if (n.kind == NodeKind.Block) {
-        usize i = n.childCount;
-        while (i != 0) {
-            i--;
-            next = reachesTest(b, b.child(id, i), next);
+    return n.kind... {
+        .ContinueStatement = true;
+        |(.BreakStatement, .ReturnStatement) = false;
+        .Block {
+            usize i = n.childCount;
+            while (i != 0) {
+                i--;
+                next = reachesTest(b, b.child(id, i), next);
+            }
+            next;
         }
-    } else if (n.kind == NodeKind.ExpressionStatement && b.part(id, 0).kind == NodeKind.MatchExpression)
-        return reachesTest(b, b.child(id, 0), next);
-    else if (n.kind == |(.IfStatement, .MatchExpression)) {
-        usize i = n.firstTest();
-        while (i + 1 < n.childCount) {
-            def test := b.child(id, i);
-            if (!b.literalBool(test, false) && reachesTest(b, b.child(id, i + 1), next)) return true;
-            if (b.literalBool(test, true)) return false;
-            i += 2;
+        .ExpressionStatement if (b.part(id, 0).kind == NodeKind.MatchExpression) = reachesTest(b, b.child(id, 0), next);
+        |(.IfStatement, .MatchExpression) {
+            usize i = n.firstTest();
+            while (i + 1 < n.childCount) {
+                def test := b.child(id, i);
+                if (!b.literalBool(test, false) && reachesTest(b, b.child(id, i + 1), next)) return true;
+                if (b.literalBool(test, true)) return false;
+                i += 2;
+            }
+            if (i < n.childCount) return reachesTest(b, b.child(id, i), next);
+            n.kind != NodeKind.MatchExpression && next;
         }
-        if (i < n.childCount) return reachesTest(b, b.child(id, i), next);
-        if (n.kind == NodeKind.MatchExpression) return false;
-    }
-    return next;
+        else = next;
+    };
 }
 
 pub fn loopPresence(Body b, NodeId id) {

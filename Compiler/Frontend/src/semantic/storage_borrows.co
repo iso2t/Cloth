@@ -114,40 +114,44 @@ pub fn<BorrowBinding[]> finishArm(Body b, final BorrowBinding[] before, BorrowBi
 
 pub fn<Origin> origin(Body b, NodeId id, bool address) {
     def n := b.node(id);
-    if (n.kind == NodeKind.NullLiteral) return {0, 0, 0};
-    if (n.kind == |(.GroupExpression, .ExpressionStatement, .NamedArgument))
-        return origin(b, b.child(id, 0), address);
-    if (n.kind == NodeKind.Block && n.childCount != 0) return origin(b, b.child(id, n.childCount - 1), address);
-    if (n.kind == |(.IfExpression, .IfStatement, .MatchExpression)) {
-        Origin result = {0, 0, 0};
-        for (def i <- 0..n.childCount) {
-            if (!n.isArm(i)) continue;
-            def arm := b.child(id, i);
-            if (b.program.expression(b.body, arm).fallsThrough)
-                result = common(result, origin(b, arm, address));
+    return n.kind... {
+        .NullLiteral = {0, 0, 0};
+        |(.GroupExpression, .ExpressionStatement, .NamedArgument) = origin(b, b.child(id, 0), address);
+        .Block if (n.childCount != 0) = origin(b, b.child(id, n.childCount - 1), address);
+        |(.IfExpression, .IfStatement, .MatchExpression) {
+            Origin result = {0, 0, 0};
+            for (def i <- 0..n.childCount) {
+                if (!n.isArm(i)) continue;
+                def arm := b.child(id, i);
+                if (b.program.expression(b.body, arm).fallsThrough)
+                    result = common(result, origin(b, arm, address));
+            }
+            result;
         }
-        return result;
-    }
-    if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OAmpersand) return origin(b, b.child(id, 0), true);
-    if (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul) {
-        def slot := origin(b, b.child(id, 0), false);
-        return if (address) slot else pointee(b, slot);
-    }
-    if (n.kind == |(.IndexExpression, .MemberExpression)) return origin(b, b.child(id, 0), true);
-    if (n.kind == NodeKind.NameExpression) {
-        LocalReference? local := b.program.local(b.body, id);
-        if (local == null) return {1, 0, 0};
-        usize root := local.declaration.index;
-        for (def item <- b.borrows) {
-            if (item.declaration != root) continue;
-            if (item.alias) return if (address) item.target else pointee(b, item.target);
-            if (!address) return item.target;
+        .UnaryExpression if (n.value == Operator.OAmpersand) = origin(b, b.child(id, 0), true);
+        .UnaryExpression if (n.value == Operator.OMul) {
+            def slot := origin(b, b.child(id, 0), false);
+            if (address) return slot;
+            pointee(b, slot);
         }
-        for (def binding <- b.locals) if (binding.declaration.index == root) return {binding.depth, root, 0};
-        return {1, root, 0};
-    }
-    for (def result <- b.returnedBorrows) if (result.site.index == id.index) return result.target;
-    return {1, 0, 0};
+        |(.IndexExpression, .MemberExpression) = origin(b, b.child(id, 0), true);
+        .NameExpression {
+            LocalReference? local := b.program.local(b.body, id);
+            if (local == null) return {1, 0, 0};
+            usize root := local.declaration.index;
+            for (def item <- b.borrows) {
+                if (item.declaration != root) continue;
+                if (item.alias) return if (address) item.target else pointee(b, item.target);
+                if (!address) return item.target;
+            }
+            for (def binding <- b.locals) if (binding.declaration.index == root) return {binding.depth, root, 0};
+            {1, root, 0};
+        }
+        else {
+            for (def result <- b.returnedBorrows) if (result.site.index == id.index) return result.target;
+            {1, 0, 0};
+        }
+    };
 }
 
 pub fn bindAddress(Body b, NodeId id, NodeId source, bool alias) {

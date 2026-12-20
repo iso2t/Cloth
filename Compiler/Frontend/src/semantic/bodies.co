@@ -17,7 +17,7 @@ using semantic.state_tables: StateSelection, initialArgument, initialKeyword;
 using semantic.states: checkPayload;
 using semantic.statements: block, checkReturn;
 using semantic.storage_borrows: checkAddressReturn;
-using semantic.symbol_table: Symbol, SymbolKind, SymbolTable, callable;
+using semantic.symbol_table: Symbol, SymbolKind, SymbolTable;
 using semantic.types: ResolvedType, baseName, lookup, plain, typeSymbol, valueType;
 using std::strings;
 using token.token: Keyword, Operator, TokenSpan;
@@ -102,13 +102,17 @@ fn checkPrimary(Body b, Symbol s) {
 // conditional with value-producing arms is a result expression.
 fn<bool> valueArm(Body b, NodeId id) {
     def n := b.node(id);
-    if (n.kind == NodeKind.Block && n.childCount != 0) return valueArm(b, b.child(id, n.childCount - 1));
-    if (n.kind == NodeKind.ExpressionStatement) return valueArm(b, b.child(id, 0));
-    if (n.kind != &(.IfStatement, .MatchExpression)) return b.program.expression(b.body, id).results::size != 0;
-    if (n.kind == NodeKind.IfStatement && n.childCount % 2 == 0) return false;
-    for (def i <- 0..n.childCount)
-        if (n.isArm(i) && !valueArm(b, b.child(id, i))) return false;
-    return true;
+    return n.kind... {
+        .Block if (n.childCount != 0) = valueArm(b, b.child(id, n.childCount - 1));
+        .ExpressionStatement = valueArm(b, b.child(id, 0));
+        .IfStatement if (n.childCount % 2 == 0) = false;
+        |(.IfStatement, .MatchExpression) {
+            for (def i <- 0..n.childCount)
+                if (n.isArm(i) && !valueArm(b, b.child(id, i))) return false;
+            true;
+        }
+        else = b.program.expression(b.body, id).results::size != 0;
+    };
 }
 
 // The result of a captured-width operator depends on the selected
@@ -409,6 +413,16 @@ pub fn checkInstance(CheckedProgram program, usize id) {
     program.checkState[id - 1] = 2;
 }
 
+fn checkDeclaredBody(CheckedProgram program, usize id, Symbol s) {
+    def b = bodyFor(program, id);
+    s.kind... {
+        .Field { if (program.table.syntax(s.owner).kind != NodeKind.ClassDeclaration) checkField(b, id); }
+        .EnumCase = checkCase(b);
+        else = checkCallable(b);
+    }
+    b::delete;
+}
+
 pub fn checkBodies(CheckedProgram program) {
     SymbolTable table := program.table;
     for (usize index <- 0..table.size()) {
@@ -422,32 +436,28 @@ pub fn checkBodies(CheckedProgram program) {
     // Operand-context operators may infer a result used by an earlier caller.
     usize id = 1;
     while (id <= table.size() && !table.failed) {
-        if (table.get(id).kind == SymbolKind.Operator) {
-            def op = bodyFor(program, id);
-            checkCallable(op);
-            op::delete;
-        }
+        Symbol s := table.get(id);
+        if (s.kind == SymbolKind.Operator) checkDeclaredBody(program, id, s);
         id++;
     }
     id = 1;
     while (id <= table.size() && !table.failed) {
         Symbol s := table.get(id);
-        if (s.kind == SymbolKind.Constant) checkConstant(program, id);
-        else if (s.kind == SymbolKind.Function && program.signature(id).borrowedResult()) checkBorrowContract(program, id, s.span);
-        else if (s.kind == |(.Method, .StateInitializer)
-                 && table.get(s.owner).kind == SymbolKind.State && table.get(table.get(s.owner).owner).kind != SymbolKind.Type) {
-            // Checked separately in each attaching class above.
-        } else if ((callable(s.kind) && s.kind != SymbolKind.Operator)
-                 || s.kind == |(.Destructor, .StateInitializer, .Field, .EnumCase)
-                 || (s.kind == |(.State, .StateAttachment)
-                     && table.unit(id).modifier(s.declaration, Keyword.KDefault))) {
-            def b = bodyFor(program, id);
-            if (s.kind == SymbolKind.Field) {
-                if (table.syntax(s.owner).kind != NodeKind.ClassDeclaration) checkField(b, id);
+        s.kind... {
+            |(.File, .Namespace, .Type, .Operator) {}
+            .Constant = checkConstant(program, id);
+            .Function if (program.signature(id).borrowedResult()) = checkBorrowContract(program, id, s.span);
+            |(.State, .StateAttachment) {
+                if (table.unit(id).modifier(s.declaration, Keyword.KDefault)) checkDeclaredBody(program, id, s);
             }
-            else if (s.kind == SymbolKind.EnumCase) checkCase(b);
-            else checkCallable(b);
-            b::delete;
+            |(.Method, .StateInitializer) {
+                // A standalone state's bodies are checked in each attaching class.
+                def owner := table.get(s.owner);
+                if (owner.kind != SymbolKind.State || table.get(owner.owner).kind == SymbolKind.Type)
+                    checkDeclaredBody(program, id, s);
+            }
+            |(.Function, .Constructor, .Destructor, .StateMethodContract, .Field, .EnumCase) =
+                checkDeclaredBody(program, id, s);
         }
         id++;
     }

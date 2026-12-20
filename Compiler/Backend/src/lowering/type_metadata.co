@@ -15,22 +15,26 @@ fn<TypeRef> recordType(FunctionLowering f) {
     return m.structure([m.textType(), m.pointer(), size, size, size, byte, byte, byte, byte]);
 }
 
-fn<ValueRef> property(FunctionLowering f, ResolvedType subject, usize index) {
-    if (index == 2) {
+fn<ValueRef> flag(FunctionLowering f, bool bit) =
+    f.module.constant(f.module.integer(8), if (bit) 1 else 0);
+
+fn<ValueRef> property(FunctionLowering f, ResolvedType subject, usize index) = index... {
+    2 {
         usize rank = 0;
         ResolvedType row = subject;
         while (row.array()) {
             rank++;
             row = row.element().payload();
         }
-        return word(f, rank);
+        word(f, rank);
     }
-    if (index == 3) return word(f, subject.length() ?: 0);
-    if (index == 4) return word(f, subject.width(f.owner.program.sizeBits));
-    bool bit := if (index == 5) subject.array() else if (index == 6) subject.length() != null
-                else if (index == 7) subject.integer() && subject.unsignedInteger() else subject.numeric();
-    return f.module.constant(f.module.integer(8), if (bit) 1 else 0);
-}
+    3 = word(f, subject.length() ?: 0);
+    4 = word(f, subject.width(f.owner.program.sizeBits));
+    5 = flag(f, subject.array());
+    6 = flag(f, subject.length() != null);
+    7 = flag(f, subject.integer() && subject.unsignedInteger());
+    else = flag(f, subject.numeric());
+};
 
 // Metadata identity is observable through equality. Keep one address for
 // each nominal type, and retain the nullable spelling in its name.
@@ -70,19 +74,26 @@ pub fn<ValueRef> query(FunctionLowering f, NodeId id, NodeId base, string name) 
     ResolvedType? known := represented(f, base);
     def address := expression(f, base);
     if (!f.active()) return {0, 0};
-    usize index := if (name == "element") 1 else if (name == "rank") 2 else if (name == "extent") 3
-                   else if (name == "width") 4 else if (name == "isarray") 5 else if (name == "hasextent") 6
-                   else if (name == "isunsigned") 7 else if (name == "isnumeric") 8 else 0;
-    if (index == 0) {
-        f.fail(id, #"Unknown type metadata query '{name}'");
-        return {0, 0};
-    }
+    // Pair each field with the flag that makes it available. Zero means
+    // the query is valid for every type.
+    usize index, usize guard, string requirement = name... {
+        "element" = 1, 5, "an array";
+        "rank" = 2, 0, "";
+        "extent" = 3, 6, "a fixed extent";
+        "width" = 4, 8, "a numeric type";
+        "isarray" = 5, 0, "";
+        "hasextent" = 6, 0, "";
+        "isunsigned" = 7, 0, "";
+        "isnumeric" = 8, 0, "";
+        else {
+            f.fail(id, #"Unknown type metadata query '{name}'");
+            return {0, 0};
+        }
+    };
     def record := recordType(f);
-    usize guard := if (index == 1) 5 else if (index == 3) 6 else if (index == 4) 8 else 0;
     if (guard != 0) {
         def flag := if (known == null) m.loadBuffer(m.integer(8), m.field(record, address, guard))
                     else property(f, known.payload(), guard);
-        string requirement := if (index == 1) "an array" else if (index == 3) "a fixed extent" else "a numeric type";
         if (known == null) {
             def invalid := m.block("invalid");
             def valid := m.block("valid");

@@ -31,18 +31,21 @@ fn<bool> needsInitializer(FunctionLowering f, usize body, NodeId site, ResolvedT
     if (n.kind == NodeKind.NullLiteral) return false;
     def payload := type.payload();
     if (f.owner.program.isNumber(payload) || payload.dynamicArray()) return true;
-    if (n.kind == |(.CastExpression, .GroupExpression))
-        return needsInitializer(f, body, f.unit.child(site, 0), type);
-    if (n.kind == NodeKind.ArrayLiteral && payload.array()) {
-        for (def i <- 0..n.childCount)
-            if (needsInitializer(f, body, f.unit.child(site, i), payload.element())) return true;
-    }
-    if (n.kind == NodeKind.StructLiteral) {
-        def fields := f.owner.program.structFields(body, payload);
-        for (def i <- 0..n.childCount)
-            if (i < fields::size && needsInitializer(f, body, f.unit.child(site, i), fields[i])) return true;
-    }
-    return false;
+    return n.kind... {
+        |(.CastExpression, .GroupExpression) = needsInitializer(f, body, f.unit.child(site, 0), type);
+        .ArrayLiteral if (payload.array()) {
+            for (def i <- 0..n.childCount)
+                if (needsInitializer(f, body, f.unit.child(site, i), payload.element())) return true;
+            false;
+        }
+        .StructLiteral {
+            def fields := f.owner.program.structFields(body, payload);
+            for (def i <- 0..n.childCount)
+                if (i < fields::size && needsInitializer(f, body, f.unit.child(site, i), fields[i])) return true;
+            false;
+        }
+        else = false;
+    };
 }
 
 // Check each dimension before asking LLVM for the size of its array.

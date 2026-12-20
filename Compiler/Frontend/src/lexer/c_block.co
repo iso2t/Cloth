@@ -32,28 +32,35 @@ pub fn<usize?> cBlockEnd(SourceFile source, usize opening) {
         char ch, usize following = next(source, at);
         char look, usize after = next(source, following);
         at = following;
-        if (mode == Mode.LineComment) {
-            if (ch == |('\n', '\r')) mode = Mode.Code;
-        } else if (mode == Mode.BlockComment) {
-            if (ch == '*' && look == '/') {
-                at = after;
-                mode = Mode.Code;
+        mode... {
+            .LineComment {
+                if (ch == |('\n', '\r')) mode = Mode.Code;
             }
-        } else if (mode == |(.String, .Character)) {
-            if (ch == '\\') at = after;
-            else if (ch == (if (mode == Mode.String) '"' else '\'')) mode = Mode.Code;
-        } else if (ch == '/' && look == |('*', '/')) {
-            mode = if (look == '*') Mode.BlockComment else Mode.LineComment;
-            at = after;
-        } else if (ch == |('"', '\'')) {
-            mode = if (ch == '"') Mode.String else Mode.Character;
-        } else if (ch == '{' || (ch == '<' && look == '%')) {
-            if (ch == '<') at = after;
-            depth++;
-        } else if (ch == '}' || (depth > 1 && ch == '%' && look == '>')) {
-            if (ch == '%') at = after;
-            depth--;
-            if (depth == 0) return at;
+            .BlockComment {
+                if (ch == '*' && look == '/') {
+                    at = after;
+                    mode = Mode.Code;
+                }
+            }
+            |(.String, .Character) {
+                if (ch == '\\') at = after;
+                else if (ch == (if (mode == Mode.String) '"' else '\'')) mode = Mode.Code;
+            }
+            .Code {
+                if (ch == '/' && look == |('*', '/')) {
+                    mode = if (look == '*') Mode.BlockComment else Mode.LineComment;
+                    at = after;
+                } else if (ch == |('"', '\'')) {
+                    mode = if (ch == '"') Mode.String else Mode.Character;
+                } else if (ch == '{' || (ch == '<' && look == '%')) {
+                    if (ch == '<') at = after;
+                    depth++;
+                } else if (ch == '}' || (depth > 1 && ch == '%' && look == '>')) {
+                    if (ch == '%') at = after;
+                    depth--;
+                    if (depth == 0) return at;
+                }
+            }
         }
     }
     return null;

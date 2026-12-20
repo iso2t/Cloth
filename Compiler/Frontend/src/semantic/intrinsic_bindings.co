@@ -26,54 +26,55 @@ fn<IntrinsicSpec> operation(string key) {
     string size := Keyword.KUsize.spelling;
     string character := Keyword.KCharacter.spelling;
     string optionalText := text + Operator.OQuestion.spelling;
-    if (key == "format.parts") return {"format", "", [text, size], [STRING_ARRAY]};
-    if (key == "format.join") return {"format", "", [STRING_ARRAY], [text]};
-    if (key == "format.text") return {"format", "", [text, text], [text]};
-    if (key == "format.scalar") return {"format", "", [text, size, "T"], [text]};
-    if (key == "memory.move") return {"memory", "", ["T"], ["T"]};
-    if (key == "memory.free") return {"memory", "", ["T"], []};
-    if (key == |("console.write", "console.write_error")) return {"console", "", [text], []};
-    if (key == "console.read_line") return {"console", "", [text], [optionalText]};
-    if (key == "system.exit") return {"system", "", [Keyword.KIsize.spelling], []};
-    if (key == "system.exit_message") return {"system", "", [Keyword.KIsize.spelling, optionalText], []};
+    return key... {
+        "format.parts" = {"format", "", [text, size], [STRING_ARRAY]};
+        "format.join" = {"format", "", [STRING_ARRAY], [text]};
+        "format.text" = {"format", "", [text, text], [text]};
+        "format.scalar" = {"format", "", [text, size, "T"], [text]};
+        "memory.move" = {"memory", "", ["T"], ["T"]};
+        "memory.free" = {"memory", "", ["T"], []};
+        |("console.write", "console.write_error") = {"console", "", [text], []};
+        "console.read_line" = {"console", "", [text], [optionalText]};
+        "system.exit" = {"system", "", [Keyword.KIsize.spelling], []};
+        "system.exit_message" = {"system", "", [Keyword.KIsize.spelling, optionalText], []};
 
-    if (key == "char.code_point") return {"primitive", "Char", [], [Keyword.KInteger.spelling]};
-    if (key == "char.format") return {"primitive", "Char", [], [text]};
-    if (key == |("char.is_whitespace", "char.is_letter", "char.is_digit",
-                 "char.is_upper", "char.is_lower")) return {"primitive", "Char", [], [boolean]};
-    if (key == "char.map_case") return {"primitive", "Char", [boolean], [character]};
-    if (key == "string.find") return {"primitive", "String", [text, boolean], [size + Operator.OQuestion.spelling]};
-    if (key == "string.matches_affix") return {"primitive", "String", [text, boolean], [boolean]};
-    if (key == "string.char_at") return {"primitive", "String", [size], [character]};
-    if (key == "string.substring") return {"primitive", "String", [size, size], [text]};
-    if (key == "string.to_chars") return {"primitive", "String", [], [CHAR_ARRAY]};
-    if (key == "string.split") return {"primitive", "String", [text], [STRING_ARRAY]};
-    if (key == "string.encode_chars") return {"primitive", "", [CHAR_ARRAY], [text]};
-    if (key == "string.concat_parts") return {"primitive", "", [STRING_ARRAY], [text]};
+        "char.code_point" = {"primitive", "Char", [], [Keyword.KInteger.spelling]};
+        "char.format" = {"primitive", "Char", [], [text]};
+        |("char.is_whitespace", "char.is_letter", "char.is_digit",
+          "char.is_upper", "char.is_lower") = {"primitive", "Char", [], [boolean]};
+        "char.map_case" = {"primitive", "Char", [boolean], [character]};
+        "string.find" = {"primitive", "String", [text, boolean], [size + Operator.OQuestion.spelling]};
+        "string.matches_affix" = {"primitive", "String", [text, boolean], [boolean]};
+        "string.char_at" = {"primitive", "String", [size], [character]};
+        "string.substring" = {"primitive", "String", [size, size], [text]};
+        "string.to_chars" = {"primitive", "String", [], [CHAR_ARRAY]};
+        "string.split" = {"primitive", "String", [text], [STRING_ARRAY]};
+        "string.encode_chars" = {"primitive", "", [CHAR_ARRAY], [text]};
+        "string.concat_parts" = {"primitive", "", [STRING_ARRAY], [text]};
 
-    if (key == |("integer.leading_zeros", "integer.trailing_zeros")) return {"numeric", "Integer", [], [size]};
-    if (key == "integer.to_string_radix") return {"numeric", "Integer", [Keyword.KInteger.spelling], [text]};
-    if (key == "float.abs") return {"numeric", "Float", [], [Keyword.KSelf.spelling]};
-    if (key == "float.format") return {"numeric", "Float", [], [text]};
-    if (key == "numeric.error") return {"numeric", "", [text], []};
-    if (key == "numeric.ordered") return {"numeric", "", ["Number", "Number", boolean], [boolean]};
-    if (key == |("math.sin", "math.cos", "math.tan")) return {"math", "", [FLOAT64], [FLOAT64]};
-    if (key == "math.atan2") return {"math", "", [FLOAT64, FLOAT64], [FLOAT64]};
+        |("integer.leading_zeros", "integer.trailing_zeros") = {"numeric", "Integer", [], [size]};
+        "integer.to_string_radix" = {"numeric", "Integer", [Keyword.KInteger.spelling], [text]};
+        "float.abs" = {"numeric", "Float", [], [Keyword.KSelf.spelling]};
+        "float.format" = {"numeric", "Float", [], [text]};
+        "numeric.error" = {"numeric", "", [text], []};
+        "numeric.ordered" = {"numeric", "", ["Number", "Number", boolean], [boolean]};
+        |("math.sin", "math.cos", "math.tan") = {"math", "", [FLOAT64], [FLOAT64]};
+        "math.atan2" = {"math", "", [FLOAT64, FLOAT64], [FLOAT64]};
 
-    if (key == "text.utf8.decode") return {"strings", "", [BYTE_ARRAY], [optionalText]};
-    if (key == "io.path.directory_status") return {"paths", "", [text], [Keyword.KInteger.spelling]};
-    if (key == "io.path.read_directory") return {"paths", "", [text], [STRING_ARRAY + Operator.OQuestion.spelling]};
-    if (key == |("io.file.open", "io.file.open_write")) return {"files", "File", [text], [OPTIONAL_FILE_ERROR]};
-    if (key == "io.file.read")
-        return {"files", "File", [size], [BYTE_ARRAY + Operator.OQuestion.spelling, OPTIONAL_FILE_ERROR]};
-    if (key == "io.file.write") return {"files", "File", [BYTE_ARRAY], [OPTIONAL_FILE_ERROR]};
-    if (key == |("io.file.close", "io.file.close_checked")) return {"files", "File", [], [OPTIONAL_FILE_ERROR]};
-    if (key == "io.file.seek") return {"files", "File", [INT64], [OPTIONAL_FILE_ERROR]};
-    if (key == |("collections.ownership.acquire", "collections.ownership.release", "collections.ownership.delete"))
-        return {"collections", "OwningList", ["Object"], []};
-    if (key == "collections.ownership.check_mutation") return {"collections", "OwningList", [], []};
-    if (key == "collections.ownership.set_cleanup") return {"collections", "OwningList", [boolean], []};
-    return {"", "", [], []};
+        "text.utf8.decode" = {"strings", "", [BYTE_ARRAY], [optionalText]};
+        "io.path.directory_status" = {"paths", "", [text], [Keyword.KInteger.spelling]};
+        "io.path.read_directory" = {"paths", "", [text], [STRING_ARRAY + Operator.OQuestion.spelling]};
+        |("io.file.open", "io.file.open_write") = {"files", "File", [text], [OPTIONAL_FILE_ERROR]};
+        "io.file.read" = {"files", "File", [size], [BYTE_ARRAY + Operator.OQuestion.spelling, OPTIONAL_FILE_ERROR]};
+        "io.file.write" = {"files", "File", [BYTE_ARRAY], [OPTIONAL_FILE_ERROR]};
+        |("io.file.close", "io.file.close_checked") = {"files", "File", [], [OPTIONAL_FILE_ERROR]};
+        "io.file.seek" = {"files", "File", [INT64], [OPTIONAL_FILE_ERROR]};
+        |("collections.ownership.acquire", "collections.ownership.release", "collections.ownership.delete") =
+            {"collections", "OwningList", ["Object"], []};
+        "collections.ownership.check_mutation" = {"collections", "OwningList", [], []};
+        "collections.ownership.set_cleanup" = {"collections", "OwningList", [boolean], []};
+        else = {"", "", [], []};
+    };
 }
 
 fn invalid(SymbolTable table, string key, TokenSpan span, string reason) {
@@ -87,9 +88,14 @@ fn<bool> standardNamespace(SymbolTable table, usize scope) {
 
 fn registerFamily(SymbolTable table, usize id, string key, TokenSpan span) {
     def symbol := table.get(id);
-    string name := if (key == "primitive.integer") "Integer" else if (key == "primitive.float") "Float"
-        else if (key == "primitive.char") "Char" else if (key == "primitive.string") "String"
-        else if (key == "primitive.bool") "Bool" else "";
+    string name := key... {
+        "primitive.integer" = "Integer";
+        "primitive.float" = "Float";
+        "primitive.char" = "Char";
+        "primitive.string" = "String";
+        "primitive.bool" = "Bool";
+        else = "";
+    };
     string path := if (name == |("Integer", "Float")) "std/numeric.co" else "std/primitive.co";
     if (name == "") invalid(table, key, span, "unknown primitive family");
     else if (!symbol.visible || !standardNamespace(table, symbol.owner) || !table.libraryFile(symbol.file, path))

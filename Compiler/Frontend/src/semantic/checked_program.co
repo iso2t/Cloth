@@ -567,34 +567,43 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt<string?> constantText(usize context, NodeId id) {
         def unit := table.unit(symbolFor(context));
         def n := unit.node(id);
-        if (n.kind == NodeKind.StringLiteral) return n.value;
-        if (n.kind == |(.GroupExpression, .ExpressionStatement)
-            || (n.kind == NodeKind.CastExpression && callTarget(context, id) == null))
-            return constantText(context, unit.child(id, 0));
-        if (n.kind == NodeKind.Block && n.childCount != 0) return constantText(context, unit.child(id, n.childCount - 1));
-        if (n.kind == NodeKind.ProviderExpression && n.value == "name") {
-            ConstantValue? result := evaluateConstant(self, context, id, false);
-            if (result != null) return result.lower.text;
-        }
-        if (n.kind == NodeKind.BinaryExpression && n.value == Operator.OPlus && callTarget(context, id) == null) {
-            string? left := constantText(context, unit.child(id, 0));
-            if (left == null) return null;
-            string? right := constantText(context, unit.child(id, 1));
-            if (right != null) return left + right;
-        }
-        if (n.kind == |(.IfExpression, .MatchExpression)) {
-            for (def item <- strings)
-                if (item.context == context && item.declaration.index == id.index) return item.text;
-            usize i = n.firstTest();
-            while (i + 1 < n.childCount) {
-                bool? condition := knownCondition(context, unit.child(id, i));
-                if (condition == null) return null;
-                if (condition) return constantText(context, unit.child(id, i + 1));
-                i += 2;
+        return n.kind... {
+            .StringLiteral = n.value;
+            |(.GroupExpression, .ExpressionStatement) = constantText(context, unit.child(id, 0));
+            .CastExpression if (callTarget(context, id) == null) = constantText(context, unit.child(id, 0));
+            .Block if (n.childCount != 0) = constantText(context, unit.child(id, n.childCount - 1));
+            .BinaryExpression if (n.value == Operator.OPlus && callTarget(context, id) == null) {
+                string? left := constantText(context, unit.child(id, 0));
+                if (left == null) return null;
+                string? right := constantText(context, unit.child(id, 1));
+                if (right == null) return null;
+                left + right;
             }
-            if (i < n.childCount) return constantText(context, unit.child(id, i));
-        }
-        if (n.kind != &(.NameExpression, .ProviderExpression, .MemberExpression)) return null;
+            |(.IfExpression, .MatchExpression) {
+                for (def item <- strings)
+                    if (item.context == context && item.declaration.index == id.index) return item.text;
+                usize i = n.firstTest();
+                while (i + 1 < n.childCount) {
+                    bool? condition := knownCondition(context, unit.child(id, i));
+                    if (condition == null) return null;
+                    if (condition) return constantText(context, unit.child(id, i + 1));
+                    i += 2;
+                }
+                if (i < n.childCount) return constantText(context, unit.child(id, i));
+                null;
+            }
+            |(.NameExpression, .ProviderExpression, .MemberExpression) {
+                if (n.kind == NodeKind.ProviderExpression && n.value == "name") {
+                    ConstantValue? result := evaluateConstant(self, context, id, false);
+                    if (result != null) return result.lower.text;
+                }
+                namedText(context, id);
+            }
+            else = null;
+        };
+    }
+
+    mt<string?> namedText(usize context, NodeId id) {
         usize target := expression(context, id).target;
         if (target != 0 && table.get(target).kind == SymbolKind.Constant) {
             ConstantValue? result := constant(target);

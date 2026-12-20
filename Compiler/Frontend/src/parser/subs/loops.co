@@ -64,12 +64,16 @@ pub fn parseLoop(Parser p) {
         parseStatement(p);
         p.whileTrailer = saved;
     }
-    if (word == Keyword.KDo) {
-        if (!p.take(Keyword.KWhile)) p.expected("'while' after a 'do' body");
-        p.expect(Operator.OParenOpen);
-        parseExpression(p);
-        p.expect(Operator.OParenClose);
-        p.semicolon("do-while condition");
-        p.finish(start, NodeKind.DoWhileStatement);
-    } else p.finish(start, if (word == Keyword.KFor) NodeKind.ForStatement else NodeKind.WhileStatement);
+    word... {
+        Keyword.KDo.spelling {
+            if (!p.take(Keyword.KWhile)) p.expected("'while' after a 'do' body");
+            p.expect(Operator.OParenOpen);
+            parseExpression(p);
+            p.expect(Operator.OParenClose);
+            p.semicolon("do-while condition");
+            p.finish(start, NodeKind.DoWhileStatement);
+        }
+        Keyword.KFor.spelling = p.finish(start, NodeKind.ForStatement);
+        else = p.finish(start, NodeKind.WhileStatement);
+    }
 }

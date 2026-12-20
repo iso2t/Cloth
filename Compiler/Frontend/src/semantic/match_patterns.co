@@ -164,10 +164,12 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
         if (op == Operator.ONotEqual) return remaining(present, point);
         string first := present.spans[0].low;
         string last := present.spans[present.spans::size - 1].high;
-        if (op == Operator.OLessEqual) return interval(first, low);
-        if (op == Operator.OGreaterEqual) return interval(low, last);
-        if (op == Operator.OLess) return if (low == first) none() else interval(first, step(low, false));
-        return if (low == last) none() else interval(step(low, true), last);
+        return op... {
+            Operator.OLessEqual.spelling = interval(first, low);
+            Operator.OGreaterEqual.spelling = interval(low, last);
+            Operator.OLess.spelling = if (low == first) none() else interval(first, step(low, false));
+            else = if (low == last) none() else interval(step(low, true), last);
+        };
     }
 
     mt<Coverage> leaf(NodeId id) {
