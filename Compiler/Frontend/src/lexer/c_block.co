@@ -33,20 +33,20 @@ pub fn<usize?> cBlockEnd(SourceFile source, usize opening) {
         char look, usize after = next(source, following);
         at = following;
         mode... {
-            .LineComment {
+            when .LineComment = {
                 if (ch == |('\n', '\r')) mode = Mode.Code;
-            }
-            .BlockComment {
+            };
+            when .BlockComment = {
                 if (ch == '*' && look == '/') {
                     at = after;
                     mode = Mode.Code;
                 }
-            }
-            |(.String, .Character) {
+            };
+            when |(.String, .Character) = {
                 if (ch == '\\') at = after;
                 else if (ch == (if (mode == Mode.String) '"' else '\'')) mode = Mode.Code;
-            }
-            .Code {
+            };
+            when .Code = {
                 if (ch == '/' && look == |('*', '/')) {
                     mode = if (look == '*') Mode.BlockComment else Mode.LineComment;
                     at = after;
@@ -60,7 +60,7 @@ pub fn<usize?> cBlockEnd(SourceFile source, usize opening) {
                     depth--;
                     if (depth == 0) return at;
                 }
-            }
+            };
         }
     }
     return null;

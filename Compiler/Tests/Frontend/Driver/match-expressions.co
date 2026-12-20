@@ -12,55 +12,67 @@ typedef<enum> Mode {
 }
 
 fn<string> describe(Mode mode, bool verbose) = mode... {
-    .Help if (verbose) = "Detailed help";
-    .Help = "Help";
-    Mode.Version = "Version";
-    |(.Tree, .Symbols, .Check) = "Frontend";
+    when .Help |verbose| = "Detailed help";
+    when .Help = "Help";
+    when Mode.Version = "Version";
+    when |(.Tree, .Symbols, .Check) = "Frontend";
 };
 
 const Mode DEFAULT_MODE = Mode.Check;
 const int SELECTED = DEFAULT_MODE... {
-    |(.Help, .Version) = 1 / 0;
-    DEFAULT_MODE = 42;
-    else = 1;
+    when |(.Help, .Version) = 1 / 0;
+    when DEFAULT_MODE = 42;
+    when _ = 1;
 };
 
-fn<int> compare(Mode mode) = mode... { == .Help = -1; .Help = 42; else = 0; };
+fn<int> compare(Mode mode) = mode... { when == .Help = -1; when .Help = 42; when _ = 0; };
 fn<int> sign(int? value) = value... {
-    null = -2;
-    < 0 = -1;
-    0 = 0;
-    > 0 if (value < 10) = value;
-    > 0 = 10;
+    when null = -2;
+    when < 0 = -1;
+    when 0 = 0;
+    when > 0 |value < 10| = value;
+    when > 0 = 10;
 };
-fn<int> read(int? n) = n... { is int = n; null = 0; };
+fn<int> read(int? n) = n... { when is int = n; when null = 0; };
 fn<int> bucket(unsigned int<8> n) = n... {
-    0 = 1;
-    0..128 = 2;
-    128..=255 = 3;
+    when 0 = 1;
+    when 0..128 = 2;
+    when 128..=255 = 3;
 };
 fn<int> bounds(int n, int low, int high) = n... {
-    &(>= low, <= high) = 1;
-    |(-1, 10..20) = 2;
-    else = 3;
+    when &(>= low, <= high) = 1;
+    when |(-1, 10..20) = 2;
+    when _ = 3;
 };
-fn<int> letter(char c) = c... { |('a', 'λ') = 1; else = 0; };
-fn<int> width(string name) = name... { "clear" = 0; |("append", "reserve") = 1; else = -1; };
-fn<int> magnitude(float n) = n... { 0.0 = 0; 1.0..=2.0 = 1; else = 2; };
+fn<int> letter(char c) = c... { when |('a', 'λ') = 1; when _ = 0; };
+fn<int> width(string name) = name... { when "clear" = 0; when |("append", "reserve") = 1; when _ = -1; };
+fn<int> magnitude(float n) = n... { when 0.0 = 0; when 1.0..=2.0 = 1; when _ = 2; };
 fn<int, int> pair(bool small) = small... {
-    true = 0, 10;
-    false {
+    when true = 0, 10;
+    when false = {
         def upper := 100;
         10, upper;
-    }
+    };
 };
 fn<int> divide(int a, int b) {
-    def result := b... { 0 { return -1; } else = a / b; };
+    def result := b... { when 0 = { return -1; }; when _ = a / b; };
     return result;
 }
 fn<int> exitBoth(bool flag) {
-    flag... { true { return 10; } false { return 20; } }
+    flag... { when true = { return 10; }; when false = { return 20; }; }
 }
+
+const int READ = 1;
+const int WRITE = 2;
+fn<bool> both(int bits) = bits == (READ | WRITE);
+
+// The parameter named when stays an identifier inside the guard.
+fn<int> permissions(int mask, bool when) = mask... {
+    when READ | WRITE |when && mask == |(3, 7)| = 42;
+    when READ|WRITE = 3;
+    when |(READ, WRITE) |when || both(mask | WRITE)| = 1;
+    when _ = if (when) 2 else 0;
+};
 
 typedef<interface> Device {}
 typedef<class> Player(pub int volume) : Device {
@@ -68,11 +80,11 @@ typedef<class> Player(pub int volume) : Device {
     pub state<void> Muted {}
 }
 
-fn<int> level(Device d) = d... { is Player if (d.volume > 0) = d.volume; else = 0; };
+fn<int> level(Device d) = d... { when is Player |d.volume > 0| = d.volume; when _ = 0; };
 fn<int> status(Player p) = p... {
-    is &(Playing, Muted) = 2;
-    is Playing = 1;
-    else = 0;
+    when is &(Playing, Muted) = 2;
+    when is Playing = 1;
+    when _ = 0;
 };
 
 typedef<class> Trace(pub def<int> order, pub def<string> text) {
@@ -101,28 +113,30 @@ pub fn<int> main() {
 
     def trace := Trace::new(0, "initial");
     int picked := trace.mark(1, 5)... {
-        0 if (trace.mark(9, 1) == 1) = 0;
-        |(== trace.mark(2, 5), == trace.mark(9, 5)) if (trace.mark(3, 0) == 1) = 1;
-        == trace.mark(4, 5) = trace.mark(5, 42);
-        else = 1 / trace.mark(9, 0);
+        when 0 |trace.mark(9, 1) == 1| = 0;
+        when |(== trace.mark(2, 5), == trace.mark(9, 5)) |trace.mark(3, 0) == 1| = 1;
+        when == trace.mark(4, 5) = trace.mark(5, 42);
+        when _ = 1 / trace.mark(9, 0);
     };
     if (picked != 42 || trace.order != 12345) return 12;
-    def saved := trace.text... { == trace.change() = 0; "initial" = 1; else = 2; };
+    def saved := trace.text... { when == trace.change() = 0; when "initial" = 1; when _ = 2; };
     if (saved != 1 || trace.text != "changed") return 13;
     trace::delete;
 
     int total = 0;
     for (def i <- 0..10) {
         i... {
-            0 { continue; }
-            4 { break; }
-            else {}
+            when 0 = { continue; };
+            when 4 = { break; };
+            when _ = {};
         }
         total += i;
     }
     if (total != 6) return 14;
+    if (permissions(3, true) != 42 || permissions(3, false) != 3) return 15;
+    if (permissions(1, false) != 1 || permissions(2, false) != 0 || permissions(0, true) != 2) return 16;
     return (total + 1)... {
-        7 = describe(Mode.Check, false)... { "Frontend" = 42; else = 0; };
-        else = 1;
+        when 7 = describe(Mode.Check, false)... { when "Frontend" = 42; when _ = 0; };
+        when _ = 1;
     };
 }

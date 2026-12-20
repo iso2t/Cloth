@@ -697,10 +697,10 @@ fn<bool> numericArgumentLiteral(Body b, NodeId id) {
 fn<bool> literalCandidate(Body b, NodeId id) {
     def n := b.node(id);
     return n.kind... {
-        |(.IntegerLiteral, .FloatLiteral) = true;
-        |(.GroupExpression, .UnaryExpression) = literalCandidate(b, b.child(id, 0));
-        .IfExpression if (n.childCount % 2 == 0) = false;
-        |(.IfExpression, .MatchExpression) {
+        when |(.IntegerLiteral, .FloatLiteral) = true;
+        when |(.GroupExpression, .UnaryExpression) = literalCandidate(b, b.child(id, 0));
+        when .IfExpression |n.childCount % 2 == 0| = false;
+        when |(.IfExpression, .MatchExpression) = {
             for (def i <- 0..n.childCount) {
                 if (!n.isArm(i)) continue;
                 NodeId tail = b.child(id, i);
@@ -710,9 +710,9 @@ fn<bool> literalCandidate(Body b, NodeId id) {
                 if (!literalCandidate(b, tail)) return false;
             }
             true;
-        }
-        .BinaryExpression = literalCandidate(b, b.child(id, 0)) && (isShift(n.value) || literalCandidate(b, b.child(id, 1)));
-        else = false;
+        };
+        when .BinaryExpression = literalCandidate(b, b.child(id, 0)) && (isShift(n.value) || literalCandidate(b, b.child(id, 1)));
+        when _ = false;
     };
 }
 

@@ -249,18 +249,19 @@ fn<ResolvedType?> elementHint(Body b, NodeId id) {
     def part := b.unit.ungroup(id);
     def n := b.node(part);
     return n.kind... {
-        .NameExpression = localHint(b, part);
-        .NullLiteral = plain(Keyword.KNull);
-        .FloatLiteral = plain(Keyword.KFloat);
-        .BooleanLiteral = plain(Keyword.KBoolean);
-        .StringLiteral = plain(Keyword.KString);
-        .CharacterLiteral = plain(Keyword.KCharacter);
-        .UnaryExpression if (n.value == |(Operator.OPlus, Operator.OMinus)) = elementHint(b, b.child(part, 0));
-        .CastExpression = numericPeer(b, part, false);
-        .BinaryExpression if (n.value == |(Operator.OPlus, Operator.OMinus, Operator.OMul, Operator.ODiv,
-                                            Operator.OMod, Operator.OMulMul) || isShift(n.value)) = numericPeer(b, part, false);
-        .ArrayLiteral = arrayElementHint(b, part)?.withOuterArray(n.childCount);
-        else = null;
+        when .NameExpression = localHint(b, part);
+        when .NullLiteral = plain(Keyword.KNull);
+        when .FloatLiteral = plain(Keyword.KFloat);
+        when .BooleanLiteral = plain(Keyword.KBoolean);
+        when .StringLiteral = plain(Keyword.KString);
+        when .CharacterLiteral = plain(Keyword.KCharacter);
+        when .UnaryExpression |n.value == |(Operator.OPlus, Operator.OMinus)| = elementHint(b, b.child(part, 0));
+        when .CastExpression = numericPeer(b, part, false);
+        when .BinaryExpression |n.value == |(Operator.OPlus, Operator.OMinus, Operator.OMul, Operator.ODiv,
+                                             Operator.OMod, Operator.OMulMul) || isShift(n.value)| =
+            numericPeer(b, part, false);
+        when .ArrayLiteral = arrayElementHint(b, part)?.withOuterArray(n.childCount);
+        when _ = null;
     };
 }
 
@@ -469,9 +470,9 @@ fn<ExpressionInfo> allocateCell(Body b, NodeId id, ResolvedType? hint) {
 fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] expected) {
     Node n := b.node(id);
     return n.kind... {
-        .QuantifiedComparison = quantified(b, id);
-        .MatchPattern = checkPattern(b, id);
-        .ComparisonSubject {
+        when .QuantifiedComparison = quantified(b, id);
+        when .MatchPattern = checkPattern(b, id);
+        when .ComparisonSubject = {
             // A match sets the view for each pattern before checking the
             // operator. Quantified comparisons use the entire captured value.
             LocalReference? read := b.program.local(b.body, id);
@@ -479,11 +480,11 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
             def type := b.program.expression(b.body, b.comparisonSubject).first();
             b.program.recordLocal(b.body, id, b.comparisonSubject, type);
             value(type);
-        }
-        .InferredCase = inferredCase(b, id, hint);
-        |(.NameExpression, .CallExpression) = name(b, id, n.kind == NodeKind.CallExpression, hint, expected);
-        |(.TypeExpression, .TypeReference) = typeReceiver(b, id);
-        .StateExpression {
+        };
+        when .InferredCase = inferredCase(b, id, hint);
+        when |(.NameExpression, .CallExpression) = name(b, id, n.kind == NodeKind.CallExpression, hint, expected);
+        when |(.TypeExpression, .TypeReference) = typeReceiver(b, id);
+        when .StateExpression = {
             usize owner := b.table.enclosing(b.context, SymbolKind.State);
             if (owner == 0) return empty();
             def payload := b.program.specializeType(b.body, b.program.signature(owner).value);
@@ -491,26 +492,26 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
                 b.table.fail(DiagnosticCode.UnknownName, "This state has no payload to read",
                              n.span, "", b.table.get(owner).span);
             value(payload, owner);
-        }
-        .IntegerLiteral = integer(b, id, hint, false);
-        .FloatLiteral = floatingLiteral(b, id, hint);
-        .CharacterLiteral = value(plain(Keyword.KCharacter));
-        .BooleanLiteral = value(plain(Keyword.KBoolean));
-        .NullLiteral = value(if (hint != null && hint.nullable()) hint else plain(Keyword.KNull));
-        |(.StringLiteral, .StringSegment) = value(plain(Keyword.KString));
-        .InterpolatedString = interpolatedString(b, id);
-        .GroupExpression if (n.value == Keyword.KIf) {
+        };
+        when .IntegerLiteral = integer(b, id, hint, false);
+        when .FloatLiteral = floatingLiteral(b, id, hint);
+        when .CharacterLiteral = value(plain(Keyword.KCharacter));
+        when .BooleanLiteral = value(plain(Keyword.KBoolean));
+        when .NullLiteral = value(if (hint != null && hint.nullable()) hint else plain(Keyword.KNull));
+        when |(.StringLiteral, .StringSegment) = value(plain(Keyword.KString));
+        when .InterpolatedString = interpolatedString(b, id);
+        when .GroupExpression |n.value == Operator.OPipe| = {
             def guard := b.child(id, 0);
             def type := scalar(b, guard);
             if (type.name != &(Keyword.KBoolean, "never"))
                 b.table.fail(DiagnosticCode.NonBooleanCondition, "A match guard must have type bool", b.node(guard).span);
             b.program.expression(b.body, guard);
-        }
-        |(.ExpressionStatement, .GroupExpression, .Interpolation, .NamedArgument) =
+        };
+        when |(.ExpressionStatement, .GroupExpression, .Interpolation, .NamedArgument) =
             expression(b, b.child(id, 0), hint, expected);
-        .GuardedAccessExpression = guardedAccess(b, id, hint);
-        |(.ArrayLiteral, .StructLiteral) = aggregate(b, id, hint);
-        .IndexExpression {
+        when .GuardedAccessExpression = guardedAccess(b, id, hint);
+        when |(.ArrayLiteral, .StructLiteral) = aggregate(b, id, hint);
+        when .IndexExpression = {
             if (n.value != "") {
                 string name := baseName(n.value);
                 if (b.local(name) == 0
@@ -518,12 +519,12 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
                     return value(b.resolve(id), 0, true);
             }
             subscript(b, id, "");
-        }
-        .UnaryExpression = unary(b, id, hint);
-        |(.BinaryExpression, .ElvisExpression, .TypeCheck) = binary(b, id, hint);
-        .CastExpression = cast(b, id);
-        |(.IfExpression, .MatchExpression) = conditional(b, id, true, hint, expected);
-        .ResultList {
+        };
+        when .UnaryExpression = unary(b, id, hint);
+        when |(.BinaryExpression, .ElvisExpression, .TypeCheck) = binary(b, id, hint);
+        when .CastExpression = cast(b, id);
+        when |(.IfExpression, .MatchExpression) = conditional(b, id, true, hint, expected);
+        when .ResultList = {
             ResolvedType[] types = [];
             for (def i <- 0..n.childCount) {
                 ResolvedType? item = null;
@@ -532,21 +533,21 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
                 if (b.failed()) return empty(false);
             }
             {types, 0, false, !b.stopped};
-        }
-        .StateTransition {
+        };
+        when .StateTransition = {
             ResolvedType host := stateHost(b, b.child(id, 0), scalar(b, b.child(id, 0)));
             string target := n.value.substring(3, n.value::size);
             transition(b, id, host, stateTarget(b, host, target), target);
-        }
-        .NewExpression if (n.value == "") = allocateCell(b, id, hint);
-        .DeleteExpression {
+        };
+        when .NewExpression |n.value == ""| = allocateCell(b, id, hint);
+        when .DeleteExpression = {
             ResolvedType t := scalar(b, b.child(id, 0)).payload();
             b.unknownEffect();
             if (!b.program.isObject(t) && !genericName(b.table, b.context, t.name))
                 b.table.fail(DiagnosticCode.InvalidClassLifecycle, "delete requires a class instance", n.span);
             b.program.noteObjectEffect(b.body);
             empty();
-        }
-        else = member(b, id, hint, expected);
+        };
+        when _ = member(b, id, hint, expected);
     };
 }

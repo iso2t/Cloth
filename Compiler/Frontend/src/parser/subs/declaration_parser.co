@@ -89,16 +89,16 @@ pub fn parseItems(Parser p, bool braced ?: false, string scope ?: "", string own
             parseOperator(p, start, scope == Keyword.KIntrinsic);
             methods = true;
         } else scope... {
-            Keyword.KStruct.spelling if (!methods) = structFields(p, start);
-            Keyword.KClass.spelling = classMember(p, start, owner);
-            Keyword.KInterface.spelling = p.expected("an interface 'mt' declaration");
-            Keyword.KEnum.spelling = p.expected("a 'fn', 'mt', or 'operator' declaration");
-            Keyword.KState.spelling {
+            when Keyword.KStruct.spelling |!methods| = structFields(p, start);
+            when Keyword.KClass.spelling = classMember(p, start, owner);
+            when Keyword.KInterface.spelling = p.expected("an interface 'mt' declaration");
+            when Keyword.KEnum.spelling = p.expected("a 'fn', 'mt', or 'operator' declaration");
+            when Keyword.KState.spelling = {
                 if (!p.take(Keyword.KInit)) p.expected("an 'init' block or a 'mt' declaration");
                 parseBlock(p);
                 p.finish(start, NodeKind.Initializer);
-            }
-            else = p.expected("a 'mt' or 'operator' declaration");
+            };
+            when _ = p.expected("a 'mt' or 'operator' declaration");
         }
     }
     if (groups::size != 0) p.expect(Operator.OBraceClose);
@@ -223,24 +223,24 @@ fn typeDeclaration(Parser p, Mark start, bool nested) {
     string article := if (scope == |(Keyword.KEnum, Keyword.KInterface, Keyword.KIntrinsic)) "an " else "a ";
     string name := p.identifier(article + (if (scope == Keyword.KIntrinsic) "intrinsic type" else scope) + " name");
     kind... {
-        .StateDeclaration {
+        when .StateDeclaration = {
             if (!p.take(Keyword.KFor)) p.expected("'for' before the state host contract");
             parseType(p, NodeKind.StateOwner);
-        }
-        .IntrinsicDeclaration {
+        };
+        when .IntrinsicDeclaration = {
             if (p.at(Operator.OColon) || family == |("\"primitive.integer\"", "\"primitive.float\"")) {
                 p.expect(Operator.OColon);
                 parseType(p, NodeKind.ParentType, false, false, false);
             }
-        }
-        else {
+        };
+        when _ = {
             if (kind == NodeKind.EnumDeclaration && p.at(Operator.OLess)) p.fail(DiagnosticCode.UnsupportedGenericSyntax,
                 "Enum type parameters are outside the supported generic syntax", p.peek().span);
             parseTypeParameters(p);
             if (kind == |(.ClassDeclaration, .EnumDeclaration) && p.take(Operator.OParenOpen))
                 headerFields(p, kind == NodeKind.EnumDeclaration, Operator.OParenClose);
             if (kind == |(.ClassDeclaration, .InterfaceDeclaration)) parents(p, kind == NodeKind.InterfaceDeclaration);
-        }
+        };
     }
     typeBody(p, scope, name);
     p.finish(start, kind, name);

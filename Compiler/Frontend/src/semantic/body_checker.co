@@ -797,28 +797,28 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub mt<ResolvedType?> representedType(NodeId id) {
         def n := node(id);
         return n.kind... {
-            |(.GroupExpression, .ExpressionStatement, .CastExpression) = representedType(child(id, 0));
-            .Block if (n.childCount > 0) = representedType(child(id, n.childCount - 1));
-            .NameExpression {
+            when |(.GroupExpression, .ExpressionStatement, .CastExpression) = representedType(child(id, 0));
+            when .Block |n.childCount > 0| = representedType(child(id, n.childCount - 1));
+            when .NameExpression = {
                 usize slot := local(n.value);
                 if (slot == 0) return null;
                 locals[slot - 1].represented;
-            }
-            .ProviderExpression if (program.callTarget(body, id) == null) {
+            };
+            when .ProviderExpression |program.callTarget(body, id) == null| = {
                 if (n.value == "type") return program.expression(body, child(id, 0), true).first();
                 if (n.value == "element") {
                     ResolvedType? type := representedType(child(id, 0));
                     if (type != null && type.payload().array()) return type.payload().element();
                 }
                 null;
-            }
-            .ElvisExpression if (node(unit.ungroup(child(id, 0))).kind == NodeKind.NullLiteral) =
+            };
+            when .ElvisExpression |node(unit.ungroup(child(id, 0))).kind == NodeKind.NullLiteral| =
                 representedType(child(id, 1));
-            |(.IfExpression, .IfStatement, .MatchExpression) {
+            when |(.IfExpression, .IfStatement, .MatchExpression) = {
                 for (def item <- metadata) if (item.site.index == id.index) return item.subject;
                 null;
-            }
-            else = null;
+            };
+            when _ = null;
         };
     }
 

@@ -361,10 +361,10 @@ pub fn<usize> buildPredicate(usize builder, string op, usize left, usize right, 
 
 pub fn<usize> buildUnary(usize builder, string op, usize value) {
     string label := op... {
-        Operator.OMinus.spelling = Operator.OMinus.label;
-        Operator.OTilde.spelling = Operator.OTilde.label;
-        Operator.ONot.spelling = Operator.ONot.label;
-        else = op;
+        when Operator.OMinus.spelling = Operator.OMinus.label;
+        when Operator.OTilde.spelling = Operator.OTilde.label;
+        when Operator.ONot.spelling = Operator.ONot.label;
+        when _ = op;
     };
     return unary(builder, std::encodeUtf8(label), value);
 }
@@ -401,10 +401,10 @@ pub fn<bool> buildDivisorCheck(usize builder, usize left, usize right, bool sign
 
 pub fn<usize> buildOverflow(usize builder, string op, usize left, usize right, bool sign) {
     string operation := op... {
-        Operator.OPlus.spelling = "add";
-        Operator.OMinus.spelling = "sub";
-        Operator.OMul.spelling = "mul";
-        else { return 0; }
+        when Operator.OPlus.spelling = "add";
+        when Operator.OMinus.spelling = "sub";
+        when Operator.OMul.spelling = "mul";
+        when _ = { return 0; };
     };
     string name := (if (sign) "llvm.s" else "llvm.u") + operation + ".with.overflow\0";
     return overflowOp(builder, left, right, std::encodeUtf8(name));
@@ -789,10 +789,10 @@ fn<bool> callArrayRuntime(usize builder, final unsigned int<8>[] name, usize ref
 
 pub fn<bool> buildArrayCall(usize builder, string operation, usize refs, usize count, usize element) {
     bool valid := operation... {
-        |("clear", "release") = count == 1 && element == 0;
-        |("append", "reserve") = count == 2 && element != 0;
-        |("insert", "remove_at", "assign") = count == 3 && element != 0;
-        else = false;
+        when |("clear", "release") = count == 1 && element == 0;
+        when |("append", "reserve") = count == 2 && element != 0;
+        when |("insert", "remove_at", "assign") = count == 3 && element != 0;
+        when _ = false;
     };
     if (!valid) return false;
     return callArrayRuntime(builder, std::encodeUtf8("cloth_rt_array_" + operation + "\0"), refs, count, element);
@@ -839,10 +839,10 @@ pub fn<usize> buildCellBacking(usize builder, usize owner, usize buffer) = inter
 
 pub fn<bool> buildCellsCall(usize builder, string operation, usize refs, usize count) {
     usize arity, string routine = operation... {
-        "free" = 1, "cloth_rt_cell_free";
-        "assign" = 4, "cloth_rt_cells_assign";
-        |("release", "clear") = 2, "cloth_rt_cells_" + operation;
-        else { return false; }
+        when "free" = 1, "cloth_rt_cell_free";
+        when "assign" = 4, "cloth_rt_cells_assign";
+        when |("release", "clear") = 2, "cloth_rt_cells_" + operation;
+        when _ = { return false; };
     };
     return count == arity && callArrayRuntime(builder, std::encodeUtf8(routine + "\0"), refs, count, 0);
 }
@@ -872,12 +872,12 @@ pub fn<usize> buildRowLayout(usize module, usize rank, usize leaf, usize operati
 
 pub fn<bool> buildRowsCall(usize builder, string operation, usize refs, usize count) {
     usize arity, string suffix = operation... {
-        |("from_values", "to_values") = 5, "";
-        |("release", "clear") = 2, "_layout";
-        |("assign", "reserve") = 3, "_layout";
-        |("insert", "remove", "from_flat", "to_flat") = 4, "_layout";
-        "set" = 5, "_layout";
-        else { return false; }
+        when |("from_values", "to_values") = 5, "";
+        when |("release", "clear") = 2, "_layout";
+        when |("assign", "reserve") = 3, "_layout";
+        when |("insert", "remove", "from_flat", "to_flat") = 4, "_layout";
+        when "set" = 5, "_layout";
+        when _ = { return false; };
     };
     if (count != arity) return false;
     return callArrayRuntime(builder, std::encodeUtf8("cloth_rt_rows_" + operation + suffix + "\0"), refs, count, 0);

@@ -34,11 +34,12 @@ slot while leaving the captured value unchanged. See the
 and `checking examples <../../../Compiler/Tests/Frontend/Semantic/quantified-comparisons.test>`_.
 
 A ``MatchExpression`` keeps its subject first, followed by test and body
-pairs and an optional fallback body. ``firstTest()`` and ``isArm()`` let
+pairs and an optional ``when _`` body. ``firstTest()`` and ``isArm()`` let
 conditional visitors skip the subject and distinguish tests from results.
 Each ``MatchPattern`` wraps a comparison against a ``ComparisonSubject``.
-A guard is the right operand of a short-circuit ``&&`` marked by an
-``if`` group. See the `match parser fixture
+The parser combines a pattern and its guard with a short-circuit ``&&``.
+Its right operand is a ``GroupExpression`` marked with ``|`` so the
+checker can identify the guard. See the `match parser fixture
 <../../../Compiler/Tests/Frontend/Parser/match-expressions.co>`_.
 
 The `coverage checker <../../../Compiler/Frontend/src/semantic/match_patterns.co>`_

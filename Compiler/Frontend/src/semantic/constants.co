@@ -273,13 +273,13 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
     } else if (program.callTarget(body, id) != null) return null;
     if (type.nullable() || program.projection(body, id) != 0) return null;
     return k... {
-        .FloatLiteral = realValue(floatingValue(n.value, type.width(0)));
-        .ComparisonSubject {
+        when .FloatLiteral = realValue(floatingValue(n.value, type.width(0)));
+        when .ComparisonSubject = {
             LocalReference? source := program.local(body, id);
             if (source == null) return null;
             evaluateConstant(program, body, source.declaration, required, membership, flow, testing);
-        }
-        |(.NameExpression, .ProviderExpression, .MemberExpression, .InferredCase, .TypeReference) {
+        };
+        when |(.NameExpression, .ProviderExpression, .MemberExpression, .InferredCase, .TypeReference) = {
             if (info.target != 0) {
                 def item := table.get(info.target);
                 if (item.kind == SymbolKind.Constant) return program.constant(info.target);
@@ -305,14 +305,14 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
                 if (text != null) return textValue(text);
             }
             null;
-        }
-        |(.IfExpression, .MatchExpression) = selectedArm(program, body, id, type, required);
-        .IndexExpression = enumIndex(program, body, id, required);
-        .CastExpression = conversion(program, body, id, type, required, flow, testing);
-        |(.StructLiteral, .BinaryExpression) if (program.isRange(type)) =
+        };
+        when |(.IfExpression, .MatchExpression) = selectedArm(program, body, id, type, required);
+        when .IndexExpression = enumIndex(program, body, id, required);
+        when .CastExpression = conversion(program, body, id, type, required, flow, testing);
+        when |(.StructLiteral, .BinaryExpression) |program.isRange(type)| =
             rangeValue(program, body, id, type, required, membership);
-        |(.BinaryExpression, .TypeCheck) = binary(program, body, id, type, required, flow, testing);
-        .UnaryExpression {
+        when |(.BinaryExpression, .TypeCheck) = binary(program, body, id, type, required, flow, testing);
+        when .UnaryExpression = {
             ConstantValue? operand := evaluateConstant(program, body, unit.child(id, 0), required, false, flow, testing);
             if (operand == null || n.value == Operator.OPlus) return operand;
             if (n.value == Operator.ONot) return booleanValue(!operand.truth());
@@ -321,8 +321,8 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
                 return integerOperation(program, body, id, type, Operator.OMinus.spelling,
                                         if (n.value == Operator.OTilde) "-1" else "0", operand.lower.text, required);
             null;
-        }
-        else = null;
+        };
+        when _ = null;
     };
 }
 

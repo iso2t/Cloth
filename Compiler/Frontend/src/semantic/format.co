@@ -110,11 +110,11 @@ pub fn<ResolvedType> formatList(Body b, NodeId argument) {
 fn<bool> fits(Body b, ResolvedType type, string spec) {
     if (genericName(b.table, b.context, baseName(type.name))) return true;
     return spec.charAt(spec::size - 1)... {
-        's' = b.program.printable(type);
-        'c' = type.name == Keyword.KCharacter;
-        'u' = type.integer() && type.unsignedInteger();
-        |('i', 'd', 'o', 'x', 'X', 'b') = type.integer();
-        else = type.floating();
+        when 's' = b.program.printable(type);
+        when 'c' = type.name == Keyword.KCharacter;
+        when 'u' = type.integer() && type.unsignedInteger();
+        when |('i', 'd', 'o', 'x', 'X', 'b') = type.integer();
+        when _ = type.floating();
     };
 }
 

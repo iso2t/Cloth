@@ -5,15 +5,15 @@ using driver: runDriver;
 using std::console;
 
 const string NAME = "cloth";
-const string VERSION = "0.1.0";
+const string VERSION = "0.1.1";
 
 pub fn<isize> main(string[] args) {
     COptions? options := parseOptions(args);
     if (options == null) return 1;
     return options.mode... {
-        .Help { printHelp(); 0; }
-        .Version { std::println(NAME + " " + VERSION); 0; }
-        |(.Tree, .Symbols, .Check) = runDriver(options, true);
-        |(.Tokens, .SilentScan, .PrintScan, .PrintTarget) = runDriver(options, false);
+        when .Help = { printHelp(); 0; };
+        when .Version = { std::println(NAME + " " + VERSION); 0; };
+        when |(.Tree, .Symbols, .Check) = runDriver(options, true);
+        when |(.Tokens, .SilentScan, .PrintScan, .PrintTarget) = runDriver(options, false);
     };
 }

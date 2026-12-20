@@ -20,9 +20,9 @@ fn<bool> emitProgram(CheckedProgram program, final COptions options, EmitKind fo
     string output = options.output;
     if (output == "") {
         string suffix := format... {
-            .LlvmIr = "ll";
-            .Assembly = "s";
-            .Object = "o";
+            when .LlvmIr = "ll";
+            when .Assembly = "s";
+            when .Object = "o";
         };
         output = options.path.substring(0, options.path::size - source.extension.suffix::size) + suffix;
     }

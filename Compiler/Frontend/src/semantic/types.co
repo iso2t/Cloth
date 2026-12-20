@@ -202,12 +202,12 @@ pub fn<ResolvedType> concretePrimitive(SymbolTable table, ResolvedType type, boo
     string family := table.familyName(type.symbol);
     string suffix := type.name.removePrefix(table.get(type.symbol).name);
     return family... {
-        "String" = plain(Keyword.KString.spelling + suffix);
-        "Char" = plain(Keyword.KCharacter.spelling + suffix);
-        "Bool" = plain(Keyword.KBoolean.spelling + suffix);
-        "Integer" if (includeNumeric) = plain(Keyword.KInteger.spelling + suffix);
-        "Float" if (includeNumeric) = plain(Keyword.KFloat.spelling + suffix);
-        else = type;
+        when "String" = plain(Keyword.KString.spelling + suffix);
+        when "Char" = plain(Keyword.KCharacter.spelling + suffix);
+        when "Bool" = plain(Keyword.KBoolean.spelling + suffix);
+        when "Integer" |includeNumeric| = plain(Keyword.KInteger.spelling + suffix);
+        when "Float" |includeNumeric| = plain(Keyword.KFloat.spelling + suffix);
+        when _ = type;
     };
 }
 

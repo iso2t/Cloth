@@ -207,8 +207,8 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         def n := unit.node(id);
         ObjectLifetime? lifetime := objects;
         n.kind... {
-            .BindingDeclaration = bind(id);
-            .MatchPattern {
+            when .BindingDeclaration = bind(id);
+            when .MatchPattern = {
                 def test := unit.child(id, 0);
                 def read := unit.child(test, 0);
                 def source := program.comparisonSource(body, read);
@@ -216,19 +216,19 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
                 visit(test);
                 if (program.expression(body, source).first().nullable() && !program.expression(body, read).first().nullable())
                     path = merge(prior, path);
-            }
-            |(.IfStatement, .IfExpression, .MatchExpression) = branches(id);
-            |(.WhileStatement, .DoWhileStatement, .ForStatement) = loop(id);
-            .ElvisExpression if (program.expression(body, id).target == 0) = fallback(id);
-            .BinaryExpression if (isLogical(n.value) && program.expression(body, id).target == 0) {
+            };
+            when |(.IfStatement, .IfExpression, .MatchExpression) = branches(id);
+            when |(.WhileStatement, .DoWhileStatement, .ForStatement) = loop(id);
+            when .ElvisExpression |program.expression(body, id).target == 0| = fallback(id);
+            when .BinaryExpression |isLogical(n.value) && program.expression(body, id).target == 0| = {
                 def lhs := unit.child(id, 0);
                 visit(lhs);
                 if (known(lhs, n.value == Operator.OOr)) return;
                 def before := path;
                 visit(unit.child(id, 1));
                 if (!known(lhs, n.value == Operator.OAnd)) path = merge(before, path);
-            }
-            .SafeMemberCallExpression if (lifetime != null) {
+            };
+            when .SafeMemberCallExpression |lifetime != null| = {
                 def receiver := unit.child(id, 0);
                 visit(receiver);
                 if (!path.reachable || program.table.failed) return;
@@ -238,8 +238,8 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
                 for (def i <- 1..n.childCount) visit(unit.child(id, i));
                 if (path.reachable && !program.table.failed) path.instances = lifetime.visit(path.instances, id);
                 if (present == null) path = merge(before, path);
-            }
-            else = visitChildren(id, n);
+            };
+            when _ = visitChildren(id, n);
         }
     }
 
@@ -248,22 +248,22 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         for (def i <- 0..n.childCount) visit(unit.child(id, i));
         if (!path.reachable || program.table.failed) return;
         n.kind... {
-            .BreakStatement { breaks = merge(breaks, path); }
-            .ContinueStatement { continues = merge(continues, path); }
-            .ReturnStatement {
+            when .BreakStatement = { breaks = merge(breaks, path); };
+            when .ContinueStatement = { continues = merge(continues, path); };
+            when .ReturnStatement = {
                 NodeId? use := deferredUse;
                 if (n.childCount != 0 && use != null && objects != null)
                     path.instances.handles = objects.result(path.instances.handles, use, unit.child(id, 0), resultIndex);
                 returns = merge(returns, path);
-            }
-            else {
+            };
+            when _ = {
                 if (objects != null) path.instances = objects.visit(path.instances, id);
                 Consumption? op := program.heap.consumed(body, id);
                 if (op != null) path.consumed.append(op);
                 if (n.kind == |(.CallExpression, .ScopedCallExpression) && !program.expression(body, id).fallsThrough)
                     path.reachable = false;
                 return;
-            }
+            };
         }
         path.reachable = false;
     }

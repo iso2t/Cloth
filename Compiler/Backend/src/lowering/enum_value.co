@@ -32,19 +32,19 @@ fn<bool> needsInitializer(FunctionLowering f, usize body, NodeId site, ResolvedT
     def payload := type.payload();
     if (f.owner.program.isNumber(payload) || payload.dynamicArray()) return true;
     return n.kind... {
-        |(.CastExpression, .GroupExpression) = needsInitializer(f, body, f.unit.child(site, 0), type);
-        .ArrayLiteral if (payload.array()) {
+        when |(.CastExpression, .GroupExpression) = needsInitializer(f, body, f.unit.child(site, 0), type);
+        when .ArrayLiteral |payload.array()| = {
             for (def i <- 0..n.childCount)
                 if (needsInitializer(f, body, f.unit.child(site, i), payload.element())) return true;
             false;
-        }
-        .StructLiteral {
+        };
+        when .StructLiteral = {
             def fields := f.owner.program.structFields(body, payload);
             for (def i <- 0..n.childCount)
                 if (i < fields::size && needsInitializer(f, body, f.unit.child(site, i), fields[i])) return true;
             false;
-        }
-        else = false;
+        };
+        when _ = false;
     };
 }
 

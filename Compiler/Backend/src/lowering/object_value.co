@@ -20,15 +20,15 @@ pub fn ownershipIntrinsic(FunctionLowering f, NodeId id, string key) {
     def owner := m.parameter(0);
     def result := m.scalar(Scalar.Void);
     key... {
-        "collections.ownership.acquire" = m.runtime("object_acquire", result, [owner, m.parameter(1)]);
-        "collections.ownership.release" = m.runtime("object_release", result, [owner, m.parameter(1)]);
-        "collections.ownership.delete" = m.runtime("object_delete", result, [m.parameter(1), owner]);
-        "collections.ownership.check_mutation" = m.runtime("object_check_mutation", result, [owner]);
-        "collections.ownership.set_cleanup" = m.runtime("object_set_cleanup", result, [owner, m.parameter(1)]);
-        else {
+        when "collections.ownership.acquire" = m.runtime("object_acquire", result, [owner, m.parameter(1)]);
+        when "collections.ownership.release" = m.runtime("object_release", result, [owner, m.parameter(1)]);
+        when "collections.ownership.delete" = m.runtime("object_delete", result, [m.parameter(1), owner]);
+        when "collections.ownership.check_mutation" = m.runtime("object_check_mutation", result, [owner]);
+        when "collections.ownership.set_cleanup" = m.runtime("object_set_cleanup", result, [owner, m.parameter(1)]);
+        when _ = {
             f.fail(id, #"Unknown collection ownership intrinsic {f.unit.node(id).value}");
             return;
-        }
+        };
     }
     f.finishVoid();
 }

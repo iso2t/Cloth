@@ -237,8 +237,8 @@ pub fn<bool> statement(FunctionLowering f, NodeId id) {
     if (n.kind == NodeKind.Block) return block(f, id);
     usize mark := f.mark();
     n.kind... {
-        .IfStatement = conditional(f, id, false);
-        |(.WhileStatement, .DoWhileStatement, .ForStatement) {
+        when .IfStatement = conditional(f, id, false);
+        when |(.WhileStatement, .DoWhileStatement, .ForStatement) = {
             // Borrow sites in conditions, step expressions and deferred reads
             // can repeat even when no break/continue target has been installed.
             f.loopDepth++;
@@ -249,15 +249,15 @@ pub fn<bool> statement(FunctionLowering f, NodeId id) {
                 arrayLoop(f, id);
             else rangeLoop(f, id);
             f.loopDepth--;
-        }
-        |(.BreakStatement, .ContinueStatement) = loopJump(f, id);
-        |(.BindingDeclaration, .Assignment, .Update) = assign(f, id);
-        .ExpressionStatement {
+        };
+        when |(.BreakStatement, .ContinueStatement) = loopJump(f, id);
+        when |(.BindingDeclaration, .Assignment, .Update) = assign(f, id);
+        when .ExpressionStatement = {
             def site := f.unit.child(id, 0);
             if (f.unit.node(site).kind == NodeKind.MatchExpression) conditional(f, site, false);
             else expression(f, site);
-        }
-        else = f.fail(id, "Unsupported statement in bootstrap lowering");
+        };
+        when _ = f.fail(id, "Unsupported statement in bootstrap lowering");
     }
     f.cleanup(mark, true);
     return f.active();

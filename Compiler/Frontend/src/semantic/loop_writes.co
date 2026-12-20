@@ -138,10 +138,10 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
 pub fn<bool> literalTest(Body b, NodeId id) {
     def n := b.node(id);
     return n.kind... {
-        |(.BooleanLiteral, .IntegerLiteral, .FloatLiteral) = true;
-        |(.GroupExpression, .UnaryExpression) = literalTest(b, b.child(id, 0));
-        .BinaryExpression = literalTest(b, b.child(id, 0)) && literalTest(b, b.child(id, 1));
-        else = false;
+        when |(.BooleanLiteral, .IntegerLiteral, .FloatLiteral) = true;
+        when |(.GroupExpression, .UnaryExpression) = literalTest(b, b.child(id, 0));
+        when .BinaryExpression = literalTest(b, b.child(id, 0)) && literalTest(b, b.child(id, 1));
+        when _ = false;
     };
 }
 
@@ -150,18 +150,18 @@ pub fn<bool> literalTest(Body b, NodeId id) {
 fn<bool> reachesTest(Body b, NodeId id, bool next) {
     def n := b.node(id);
     return n.kind... {
-        .ContinueStatement = true;
-        |(.BreakStatement, .ReturnStatement) = false;
-        .Block {
+        when .ContinueStatement = true;
+        when |(.BreakStatement, .ReturnStatement) = false;
+        when .Block = {
             usize i = n.childCount;
             while (i != 0) {
                 i--;
                 next = reachesTest(b, b.child(id, i), next);
             }
             next;
-        }
-        .ExpressionStatement if (b.part(id, 0).kind == NodeKind.MatchExpression) = reachesTest(b, b.child(id, 0), next);
-        |(.IfStatement, .MatchExpression) {
+        };
+        when .ExpressionStatement |b.part(id, 0).kind == NodeKind.MatchExpression| = reachesTest(b, b.child(id, 0), next);
+        when |(.IfStatement, .MatchExpression) = {
             usize i = n.firstTest();
             while (i + 1 < n.childCount) {
                 def test := b.child(id, i);
@@ -171,8 +171,8 @@ fn<bool> reachesTest(Body b, NodeId id, bool next) {
             }
             if (i < n.childCount) return reachesTest(b, b.child(id, i), next);
             n.kind != NodeKind.MatchExpression && next;
-        }
-        else = next;
+        };
+        when _ = next;
     };
 }
 

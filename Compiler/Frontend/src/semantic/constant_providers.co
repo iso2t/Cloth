@@ -57,11 +57,11 @@ fn<ConstantValue?> metadata(CheckedProgram program, usize body, NodeId id, bool 
     def type := subject.payload();
     string name := unit.node(id).value;
     return name... {
-        "isarray" = booleanValue(type.array());
-        "hasextent" = booleanValue(type.array() && !type.growable());
-        "isunsigned" = booleanValue(type.integer() && type.unsignedInteger());
-        "isnumeric" = booleanValue(type.numeric());
-        "rank" {
+        when "isarray" = booleanValue(type.array());
+        when "hasextent" = booleanValue(type.array() && !type.growable());
+        when "isunsigned" = booleanValue(type.integer() && type.unsignedInteger());
+        when "isnumeric" = booleanValue(type.numeric());
+        when "rank" = {
             usize rank = 0;
             ResolvedType row = type;
             while (row.array()) {
@@ -69,17 +69,17 @@ fn<ConstantValue?> metadata(CheckedProgram program, usize body, NodeId id, bool 
                 row = row.element().payload();
             }
             textValue(rank::str);
-        }
-        "width" if (type.numeric()) = textValue(type.width(program.sizeBits)::str);
-        "extent" if (type.array() && !type.growable()) = textValue(type.extent());
-        |("width", "extent") if (required) {
+        };
+        when "width" |type.numeric()| = textValue(type.width(program.sizeBits)::str);
+        when "extent" |type.array() && !type.growable()| = textValue(type.extent());
+        when |("width", "extent") |required| = {
             string need := if (name == "width") "an integer or floating-point type"
                            else "an array type with a statically known outer extent";
             program.table.fail(DiagnosticCode.InvalidMetadataAccess,
                                #"Type metadata ::{name} requires {need}, got '{type.name}'", unit.nameSpan(id));
             null;
-        }
-        else = null;
+        };
+        when _ = null;
     };
 }
 
@@ -88,16 +88,16 @@ fn<ConstantValue?> metadata(CheckedProgram program, usize body, NodeId id, bool 
 fn<usize> scalarSize(ResolvedType type, usize bits) {
     def payload := type.payload();
     usize width := payload.name... {
-        Keyword.KBoolean.spelling = 8;
-        Keyword.KCharacter.spelling = 32;
-        else = payload.width(bits);
+        when Keyword.KBoolean.spelling = 8;
+        when Keyword.KCharacter.spelling = 32;
+        when _ = payload.width(bits);
     };
     usize align := width... {
-        <= 8 = 1;
-        <= 16 = 2;
-        <= 32 = 4;
-        <= 64 = bits / 8;
-        else = 16;
+        when <= 8 = 1;
+        when <= 16 = 2;
+        when <= 32 = 4;
+        when <= 64 = bits / 8;
+        when _ = 16;
     };
     usize bytes := (width + 7) / 8;
     return ((bytes + align - 1) / align) * align + (if (type.nullable()) align else 0);
@@ -134,9 +134,9 @@ pub fn<ConstantValue?> providerValue(CheckedProgram program, usize body, NodeId 
         if (width == 0) return null;
         if (type.integer()) return textValue(limit(width, !type.unsignedInteger(), name == "max"));
         string digits := width... {
-            16 = "65504";
-            32 = "3.4028234663852886e38";
-            else = "1.7976931348623157e308";
+            when 16 = "65504";
+            when 32 = "3.4028234663852886e38";
+            when _ = "1.7976931348623157e308";
         };
         def bound := floatingValue(digits, width);
         return realValue(if (name == "max") bound else -bound);

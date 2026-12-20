@@ -3,9 +3,9 @@
 // RUN: %cloth -P --src "%s" | %filecheck "%s"
 
 fn<string> describe(Mode mode) = mode... {
-    .Help if (verbose) = "Details";
-    |(.Help, .Version) = "Info";
-    else { log(); "Other"; }
+    when .Help |verbose| = "Details";
+    when |(.Help, .Version) = "Info";
+    when _ = { log(); "Other"; };
 };
 // CHECK-LABEL: FunctionDeclaration: describe
 // CHECK: MatchExpression
@@ -15,7 +15,7 @@ fn<string> describe(Mode mode) = mode... {
 // CHECK-NEXT: BinaryExpression: ==
 // CHECK-NEXT: ComparisonSubject: ...
 // CHECK-NEXT: InferredCase: Help
-// CHECK-NEXT: GroupExpression: if
+// CHECK-NEXT: GroupExpression: |
 // CHECK-NEXT: NameExpression: verbose
 // CHECK-NEXT: StringLiteral: "Details"
 // CHECK-NEXT: BinaryExpression: ||
@@ -25,7 +25,7 @@ fn<string> describe(Mode mode) = mode... {
 // CHECK: Block
 // CHECK: CallExpression: log
 
-fn<int> precedence(int x, int y) = x + y... { < 0 = 1; else = 2; } * 3;
+fn<int> precedence(int x, int y) = x + y... { when < 0 = 1; when _ = 2; } * 3;
 // CHECK-LABEL: FunctionDeclaration: precedence
 // CHECK: BinaryExpression: +
 // CHECK-NEXT: NameExpression: x
@@ -35,8 +35,8 @@ fn<int> precedence(int x, int y) = x + y... { < 0 = 1; else = 2; } * 3;
 // CHECK-NEXT: MatchPattern: <
 
 fn<int, int> grouped(int x) = (x + 1)... {
-    &(>= 0, < 10) = 0, 10;
-    else = 10, 100;
+    when &(>= 0, < 10) = 0, 10;
+    when _ = 10, 100;
 };
 // CHECK-LABEL: FunctionDeclaration: grouped
 // CHECK: MatchExpression
@@ -48,7 +48,7 @@ fn<int, int> grouped(int x) = (x + 1)... {
 // CHECK: ResultList
 
 fn each(int... items) {
-    items[0]... { 0..=9 { print(); } else {} }
+    items[0]... { when 0..=9 = { print(); }; when _ = {}; }
     done();
 }
 // CHECK-LABEL: FunctionDeclaration: each
@@ -58,3 +58,30 @@ fn each(int... items) {
 // CHECK: BinaryExpression: ..=
 // CHECK: CallExpression: print
 // CHECK: CallExpression: done
+
+fn<int> flags(int bits, bool when) = bits... {
+    when READ | WRITE |when || check(bits |mask)| = 1;
+    when READ|WRITE = 2;
+    when _ = 3;
+};
+// CHECK-LABEL: FunctionDeclaration: flags
+// CHECK: Parameter: when
+// CHECK: MatchExpression
+// CHECK: BinaryExpression: &&
+// CHECK-NEXT: MatchPattern
+// CHECK-NEXT: BinaryExpression: ==
+// CHECK-NEXT: ComparisonSubject: ...
+// CHECK-NEXT: BinaryExpression: |
+// CHECK-NEXT: NameExpression: READ
+// CHECK-NEXT: NameExpression: WRITE
+// CHECK-NEXT: GroupExpression: |
+// CHECK-NEXT: BinaryExpression: ||
+// CHECK-NEXT: NameExpression: when
+// CHECK-NEXT: CallExpression: check
+// CHECK-NEXT: BinaryExpression: |
+// CHECK: MatchPattern
+// CHECK-NEXT: BinaryExpression: ==
+// CHECK-NEXT: ComparisonSubject: ...
+// CHECK-NEXT: BinaryExpression: |
+// CHECK: IntegerLiteral: 2
+// CHECK-NEXT: IntegerLiteral: 3

@@ -165,10 +165,10 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
         string first := present.spans[0].low;
         string last := present.spans[present.spans::size - 1].high;
         return op... {
-            Operator.OLessEqual.spelling = interval(first, low);
-            Operator.OGreaterEqual.spelling = interval(low, last);
-            Operator.OLess.spelling = if (low == first) none() else interval(first, step(low, false));
-            else = if (low == last) none() else interval(step(low, true), last);
+            when Operator.OLessEqual.spelling = interval(first, low);
+            when Operator.OGreaterEqual.spelling = interval(low, last);
+            when Operator.OLess.spelling = if (low == first) none() else interval(first, step(low, false));
+            when _ = if (low == last) none() else interval(step(low, true), last);
         };
     }
 
@@ -251,13 +251,13 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
 
     mt<string> missing(Space rest) {
         if (rest.absent) return "Missing 'null'";
-        if (rest.spans::size == 0) return "Add an 'else' arm";
+        if (rest.spans::size == 0) return "Add a 'when _' arm";
         def gap := rest.spans[0];
         if (type.payload().name == Keyword.KBoolean) return if (gap.low == "0") "Missing 'false'" else "Missing 'true'";
         if (type.symbol != 0) {
             usize tag := enumCase(b.program, type.symbol, gap.low);
             if (tag != 0 && b.accessible(tag)) return #"Missing case '.{b.table.get(tag).name}'";
-            return "Add an 'else' arm to cover private cases";
+            return "Add a 'when _' arm to cover private cases";
         }
         if (gap.low == gap.high) return #"Missing value '{gap.low}'";
         return #"Missing values '{gap.low}..={gap.high}'";
@@ -273,14 +273,14 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
             bool fallback := i + 1 == n.childCount;
             if (fallback) {
                 if (remaining(all, covered).vacant()) {
-                    usize keyword := b.node(site).firstToken - (if (b.node(site).kind == NodeKind.Block) 1 else 2);
-                    b.table.fail(DiagnosticCode.UnreachablePattern, "Unreachable 'else' arm",
-                                 b.unit.token(keyword).span, "all values are already covered");
+                    usize wildcard := b.node(site).firstToken - 2;
+                    b.table.fail(DiagnosticCode.UnreachablePattern, "Unreachable 'when _' arm",
+                                 b.unit.token(wildcard).span, "all values are already covered");
                 }
                 return;
             }
             bool guarded := b.node(site).kind == NodeKind.BinaryExpression
-                && b.part(site, 1).kind == NodeKind.GroupExpression && b.part(site, 1).value == Keyword.KIf;
+                && b.part(site, 1).kind == NodeKind.GroupExpression && b.part(site, 1).value == Operator.OPipe;
             def head := if (guarded) b.child(site, 0) else site;
             def values := pattern(head);
             if (b.failed()) return;

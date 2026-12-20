@@ -30,14 +30,14 @@ pub fn<ListOperation> listOperation(CheckedProgram program, usize target) {
     bool indexed := count == 1 && results == 1 && info.parameters[0].type.name == Keyword.KUsize
                     && info.results[0].name == item;
     return method.name... {
-        |("get", Operator.OIndexRead.spelling) if (indexed) = ListOperation.Get;
-        "removeAt" if (indexed) = ListOperation.Remove;
-        "append" if (count == 1 && results == 0 && info.parameters[0].type.name == item) = ListOperation.Append;
-        "size" if (count == 0 && results == 1 && info.results[0].name == Keyword.KUsize) = ListOperation.Size;
-        "clear" if (count == 0 && results == 0) = ListOperation.Clear;
-        Operator.OForeach.spelling if (count == 0 && results == 1
-            && info.results[0].name == SNAPSHOT_PREFIX + item + Operator.OGreater.spelling) = ListOperation.Foreach;
-        else = ListOperation.Ordinary;
+        when |("get", Operator.OIndexRead.spelling) |indexed| = ListOperation.Get;
+        when "removeAt" |indexed| = ListOperation.Remove;
+        when "append" |count == 1 && results == 0 && info.parameters[0].type.name == item| = ListOperation.Append;
+        when "size" |count == 0 && results == 1 && info.results[0].name == Keyword.KUsize| = ListOperation.Size;
+        when "clear" |count == 0 && results == 0| = ListOperation.Clear;
+        when Operator.OForeach.spelling |count == 0 && results == 1
+            && info.results[0].name == SNAPSHOT_PREFIX + item + Operator.OGreater.spelling| = ListOperation.Foreach;
+        when _ = ListOperation.Ordinary;
     };
 }
 

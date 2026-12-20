@@ -42,16 +42,18 @@ Write ``...`` after the value to match. Cloth evaluates that subject once,
 tries the arms from top to bottom and runs the first one whose pattern
 and optional guard succeed. Execution leaves the match after that arm.
 Every match must cover all possible inputs, even when used as a statement.
+Start each arm with ``when``, separate its pattern and body with ``=``
+and end it with a semicolon.
 
 .. code-block:: text
 
    typedef<enum> Mode { pub Help, pub Version, pub Tree, pub Symbols, pub Check; }
 
    fn<string> describeMode(Mode mode, bool verbose) = mode... {
-       .Help if (verbose) = "Detailed help";
-       .Help = "Help";
-       .Version = "Version";
-       |(.Tree, .Symbols, .Check) = "Frontend";
+       when .Help |verbose| = "Detailed help";
+       when .Help = "Help";
+       when .Version = "Version";
+       when |(.Tree, .Symbols, .Check) = "Frontend";
    };
 
 Here the first arm checks ``verbose`` only for ``.Help``. If the guard is
@@ -81,24 +83,44 @@ Patterns and guards
   payload skips its comparison and any operand effects on absence.
   A successful test can narrow a stable binding in the guard and body.
   Writing to that binding can invalidate the proof.
-* A guard is ``if (condition)`` after the whole pattern. The condition
-  must produce a ``bool``. A single unguarded ``else`` may appear last.
+* Write a guard as ``|condition|`` after the whole pattern. Cloth evaluates
+  the ``bool`` condition only when the pattern succeeds. A false guard
+  continues to the next arm.
+* Use ``when _`` to catch every remaining input. It can appear only once,
+  must be last and cannot have a guard. Use ``else`` with ``if``.
 
 .. code-block:: text
 
    fn<int> sign(int? value) = value... {
-       null = -2;
-       < 0 = -1;
-       0 = 0;
-       > 0 if (value < 10) = value;
-       > 0 = 10;
+       when null = -2;
+       when < 0 = -1;
+       when 0 = 0;
+       when > 0 |value < 10| = value;
+       when > 0 = 10;
+   };
+
+Leave a space outside each guard pipe and keep the pipes touching the
+condition. The space before ``=`` matters because ``|=`` is a compound
+assignment. At the top level of a pattern or guard, ``a | b`` and ``a|b``
+both mean bitwise OR. A leading ``|(a, b)`` groups alternatives, and
+``||`` keeps its usual meaning of logical OR.
+
+.. code-block:: text
+
+   const int READ = 1;
+   const int WRITE = 2;
+
+   fn<string> permissions(int mask, bool verbose) = mask... {
+       when READ | WRITE |verbose| = "Read and write";
+       when READ|WRITE = "RW";
+       when |(READ, WRITE) = "One permission";
+       when _ = "Other";
    };
 
 Arm bodies
 ~~~~~~~~~~
 
-Use ``= expression;`` for a short arm. The ``=`` separates the pattern
-from the result. Use braces directly after the pattern or guard for a
+Use ``= expression;`` for a short arm or ``= { statements };`` for a
 block. In a value match, each arm that reaches the end must supply the
 same number of compatible results. The last expression in a block
 supplies its results. An arm that returns from the function or jumps
@@ -107,16 +129,20 @@ to an enclosing loop supplies no results to the match.
 .. code-block:: text
 
    fn<int, int> pair(bool small) = small... {
-       true = 0, 10;
-       false {
+       when true = 0, 10;
+       when false = {
            def upper := 100;
            10, upper;
-       }
+       };
    };
+
+A field list such as ``when 0 = {0, 1};`` returns a struct literal.
+Inside a block, end the result expression with its own semicolon, as in
+``when 0 = { {0, 1}; };``.
 
 A binding, ``return`` or expression-bodied function keeps its own final
 semicolon. A standalone match ends at the closing brace. Write
-``else {}`` to explicitly do nothing for the remaining inputs. The
+``when _ = {};`` to explicitly do nothing for the remaining inputs. The
 ``continue`` and ``break`` below target the loop. The sum is 6.
 
 .. code-block:: text
@@ -125,9 +151,9 @@ semicolon. A standalone match ends at the closing brace. Write
        int total = 0;
        for (def i <- 0..10) {
            i... {
-               0 { continue; }
-               4 { break; }
-               else {}
+               when 0 = { continue; };
+               when 4 = { break; };
+               when _ = {};
            }
            total += i;
        }
@@ -138,7 +164,7 @@ Exhaustiveness and reachability
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Only unguarded arms establish coverage. For ``bool`` cover both values.
-For an enum cover every case, including private ones. Use ``else`` when
+For an enum cover every case, including private ones. Use ``when _`` when
 a case is inaccessible. For a nullable type also cover ``null``. An
 ``is T`` test that accepts every present value covers the whole payload.
 
@@ -147,12 +173,12 @@ the full signed or unsigned width. For instance, ``< 0``, ``0`` and ``> 0``
 cover an ``int``. Character coverage includes every Unicode scalar value.
 Runtime operands, overloaded comparisons and state tests cannot guarantee
 coverage. String literals and floating-point comparisons need a fallback
-such as ``else``. In particular, neither ``< 0.0`` nor ``>= 0.0`` matches NaN.
+such as ``when _``. In particular, neither ``< 0.0`` nor ``>= 0.0`` matches NaN.
 
 Partial overlap is valid. After ``0``, the pattern ``0..10`` still handles
 1 through 9. Reversing these arms makes ``0`` unreachable. The checker
 reports invalid patterns (``C3153``), missing coverage (``C3154``) and
-provably unreachable patterns or a redundant ``else`` (``C3155``).
+provably unreachable patterns or a redundant ``when _`` (``C3155``).
 See the `executable matches
 <../../../Compiler/Tests/Frontend/Driver/match-expressions.co>`_,
 `result and control-flow examples

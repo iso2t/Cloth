@@ -142,10 +142,10 @@ fn<ValueRef> quantified(FunctionLowering f, NodeId id) {
 fn<ValueRef> unary(FunctionLowering f, NodeId id, string op) {
     NodeId child := f.unit.child(id, 0);
     return op... {
-        Operator.OAmpersand.spelling = f.referenceArgument(child);
-        Operator.OMul.spelling = f.readIndirect(id, expression(f, child));
-        Operator.OPlus.spelling = expression(f, child);
-        |(Operator.OMinus.spelling, Operator.ONot.spelling, Operator.OTilde.spelling) {
+        when Operator.OAmpersand.spelling = f.referenceArgument(child);
+        when Operator.OMul.spelling = f.readIndirect(id, expression(f, child));
+        when Operator.OPlus.spelling = expression(f, child);
+        when |(Operator.OMinus.spelling, Operator.ONot.spelling, Operator.OTilde.spelling) = {
             // The checker validates a negated literal as one signed value.
             TypeRef type := f.llvmType(id);
             if (!f.valid()) return {0, 0};
@@ -154,8 +154,8 @@ fn<ValueRef> unary(FunctionLowering f, NodeId id, string op) {
                 f.module.decimal(type, operand.value) else expression(f, child);
             if (!f.active()) return {0, 0};
             f.module.unary(op, value);
-        }
-        else = unsupported(f, id);
+        };
+        when _ = unsupported(f, id);
     };
 }
 
@@ -167,15 +167,15 @@ fn<ValueRef> namedValue(FunctionLowering f, NodeId id) {
 
     def n := f.unit.node(id);
     return n.kind... {
-        .NameExpression = f.view(id, f.read(id));
-        .MemberExpression = f.view(id, if (f.classField(id)) readObjectField(f, id) else readField(f, id));
-        .ProviderExpression if (n.value == |("min", "max") && f.typeOf(id).numeric()) {
+        when .NameExpression = f.view(id, f.read(id));
+        when .MemberExpression = f.view(id, if (f.classField(id)) readObjectField(f, id) else readField(f, id));
+        when .ProviderExpression |n.value == |("min", "max") && f.typeOf(id).numeric()| = {
             def base := f.unit.child(id, 0);
             if (!f.owner.program.expression(f.context, base).receiver) expression(f, base);
             if (!f.active()) return {0, 0};
             numericLimit(f, id, n.value == "max");
-        }
-        else = unsupported(f, id);
+        };
+        when _ = unsupported(f, id);
     };
 }
 
@@ -191,33 +191,33 @@ fn<ValueRef> provider(FunctionLowering f, NodeId id, string name) {
     def type := f.typeOf(base);
     if (type.name == Keyword.KTypeinfo) return query(f, id, base, name);
     return name... {
-        "values" {
+        when "values" = {
             def tag := f.module.scalar(Scalar.EnumTag);
             usize count := f.typeOf(id).length() ?: 0;
             ValueRef[] values = [];
             for (def i <- 0..count) values.append(f.module.constant(tag, i -> int<64>));
             f.module.initialArray(tag, values);
-        }
-        "name" if (type.symbol != 0 && f.owner.program.table.syntax(type.symbol).kind == NodeKind.EnumDeclaration) {
+        };
+        when "name" |type.symbol != 0 && f.owner.program.table.syntax(type.symbol).kind == NodeKind.EnumDeclaration| = {
             def tag := expression(f, base);
             if (!f.active()) return {0, 0};
             enumName(f, type.symbol, tag);
-        }
-        "size" if (type.payload().numeric() || type.payload().name == |(Keyword.KBoolean, Keyword.KCharacter)) {
+        };
+        when "size" |type.payload().numeric() || type.payload().name == |(Keyword.KBoolean, Keyword.KCharacter)| = {
             if (!f.owner.program.expression(f.context, base).receiver) expression(f, base);
             if (!f.active()) return {0, 0};
             f.module.objectLayout(f.llvmType(base), false);
-        }
-        "size" if (type.array()) = arraySize(f, base);
-        "size" if (type.name == Keyword.KString) {
+        };
+        when "size" |type.array()| = arraySize(f, base);
+        when "size" |type.name == Keyword.KString| = {
             def value := expression(f, base);
             if (!f.active()) return {0, 0};
             string? text := f.owner.program.constantText(f.context, base);
             if (text != null) return word(f, text::size);
             scalarCount(f, value);
-        }
+        };
         // A qualified name can still resolve to an enum case, a field or a numeric limit.
-        else = namedValue(f, id);
+        when _ = namedValue(f, id);
     };
 }
 
@@ -263,61 +263,61 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     }
 
     return n.kind... {
-        .ComparisonSubject = f.comparisonSubject;
-        .MatchPattern = patternTest(f, id);
-        .QuantifiedComparison = quantified(f, id);
-        |(.GroupExpression, .ExpressionStatement) = expression(f, f.unit.child(id, 0));
-        .InterpolatedString = interpolate(f, id);
-        .ProviderExpression = provider(f, id, n.value);
-        |(.NameExpression, .MemberExpression, .InferredCase) = namedValue(f, id);
-        |(.StringLiteral, .StringSegment) = f.module.textLiteral(n.value);
-        .ArrayLiteral = literal(f, id);
-        .StructLiteral = if (f.owner.program.isRange(f.typeOf(id))) rangeValue(f, id) else structLiteral(f, id);
-        .NullLiteral = f.module.initial(f.llvmType(id));
-        .ResultList = resultList(f, id);
-        .NewExpression if (n.value != "") = call(f, id);
+        when .ComparisonSubject = f.comparisonSubject;
+        when .MatchPattern = patternTest(f, id);
+        when .QuantifiedComparison = quantified(f, id);
+        when |(.GroupExpression, .ExpressionStatement) = expression(f, f.unit.child(id, 0));
+        when .InterpolatedString = interpolate(f, id);
+        when .ProviderExpression = provider(f, id, n.value);
+        when |(.NameExpression, .MemberExpression, .InferredCase) = namedValue(f, id);
+        when |(.StringLiteral, .StringSegment) = f.module.textLiteral(n.value);
+        when .ArrayLiteral = literal(f, id);
+        when .StructLiteral = if (f.owner.program.isRange(f.typeOf(id))) rangeValue(f, id) else structLiteral(f, id);
+        when .NullLiteral = f.module.initial(f.llvmType(id));
+        when .ResultList = resultList(f, id);
+        when .NewExpression |n.value != ""| = call(f, id);
         // A non-returning initializer never creates a cell.
-        .NewExpression if (!f.owner.program.expression(f.context, id).fallsThrough) = expression(f, f.unit.child(id, 0));
-        .DeleteExpression = deleteObject(f, id);
-        .StateExpression = f.view(id, f.statePayload);
-        .ElvisExpression if (f.owner.program.callTarget(f.context, id) == null) = fallback(f, id);
-        |(.BinaryExpression, .ElvisExpression) = binary(f, id, n.value);
-        .GuardedAccessExpression = guardedAccess(f, id);
-        |(.SafeMemberExpression, .SafeMemberCallExpression) {
+        when .NewExpression |!f.owner.program.expression(f.context, id).fallsThrough| = expression(f, f.unit.child(id, 0));
+        when .DeleteExpression = deleteObject(f, id);
+        when .StateExpression = f.view(id, f.statePayload);
+        when .ElvisExpression |f.owner.program.callTarget(f.context, id) == null| = fallback(f, id);
+        when |(.BinaryExpression, .ElvisExpression) = binary(f, id, n.value);
+        when .GuardedAccessExpression = guardedAccess(f, id);
+        when |(.SafeMemberExpression, .SafeMemberCallExpression) = {
             for (def guard <- f.guards) if (guard.member.index == id.index) return guard.value;
             f.fail(id, "Expected a guarded receiver");
             {0, 0};
-        }
-        .IndexExpression {
+        };
+        when .IndexExpression = {
             IndexedAccess? access := f.owner.program.indexed(f.context, id);
             f.view(id, if (access != null) indexed(f, access) else readIndex(f, id));
-        }
-        .MemberCallExpression if (f.typeOf(f.unit.child(id, 0)).dynamicArray()) = mutate(f, id);
-        |(.CallExpression, .MemberCallExpression, .ScopedCallExpression) {
+        };
+        when .MemberCallExpression |f.typeOf(f.unit.child(id, 0)).dynamicArray()| = mutate(f, id);
+        when |(.CallExpression, .MemberCallExpression, .ScopedCallExpression) = {
             def result := call(f, id);
             if (f.returnsReference(id)) return f.readIndirect(id, result);
             result;
-        }
-        |(.IfExpression, .IfStatement, .MatchExpression) = conditional(f, id, true);
-        .TypeCheck if (f.owner.program.expression(f.context, f.unit.child(id, 1)).receiver) = typeTest(f, id);
-        .TypeCheck if (n.value == Keyword.KIs && f.owner.program.isRange(f.typeOf(f.unit.child(id, 1)))) =
+        };
+        when |(.IfExpression, .IfStatement, .MatchExpression) = conditional(f, id, true);
+        when .TypeCheck |f.owner.program.expression(f.context, f.unit.child(id, 1)).receiver| = typeTest(f, id);
+        when .TypeCheck |n.value == Keyword.KIs && f.owner.program.isRange(f.typeOf(f.unit.child(id, 1)))| =
             rangeComparison(f, id, Operator.OColon.spelling);
-        .CastExpression {
+        when .CastExpression = {
             NodeId operand := f.unit.child(id, 0);
             if (f.typeOf(id).name == Keyword.KVoid) {
                 expression(f, operand);
                 return {0, 0};
             }
             f.lowerAs(operand, f.typeOf(id));
-        }
-        |(.FloatLiteral, .IntegerLiteral, .CharacterLiteral, .BooleanLiteral) {
+        };
+        when |(.FloatLiteral, .IntegerLiteral, .CharacterLiteral, .BooleanLiteral) = {
             TypeRef type := f.llvmType(id);
             if (!f.valid()) return {0, 0};
             if (n.kind == NodeKind.FloatLiteral) return f.module.real(type, n.value);
             if (n.kind == NodeKind.BooleanLiteral) return f.module.constant(type, if (n.value == Keyword.KTrue) 1 else 0);
             f.module.decimal(type, n.value);
-        }
-        .UnaryExpression = unary(f, id, n.value);
-        else = unsupported(f, id);
+        };
+        when .UnaryExpression = unary(f, id, n.value);
+        when _ = unsupported(f, id);
     };
 }

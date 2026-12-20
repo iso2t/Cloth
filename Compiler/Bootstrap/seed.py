@@ -87,6 +87,82 @@ GROUP = re.compile(
 )
 
 
+# The 0.0.4 seed understands matches, but predates "when", guard pipes
+# and the uniform "= body;" syntax. Only translate the temporary driver.
+MATCH_TOKEN = re.compile(rf"//[^\n]*|/\*[\s\S]*?\*/|{QUOTED}|\.\.\.|\.\.=|===|[=!<>:]=|\|\||\w+|\S")
+
+
+def seed_matches(source):
+    if "..." not in source or "when" not in source:
+        return source
+    tokens = [m for m in MATCH_TOKEN.finditer(source) if not m[0].startswith(("//", "/*"))]
+    words = [m[0] for m in tokens]
+    stack, close = [], {}
+    for i, word in enumerate(words):
+        if word in ("(", "[", "{"):
+            stack.append(i)
+        elif word in (")", "]", "}") and stack:
+            close[stack.pop()] = i
+
+    # Skip nested delimiters so arguments, literals and nested matches keep
+    # their own separators. The outer loop visits each nested match in turn.
+    def find(start, stop, delimiter):
+        while start < stop and words[start] != delimiter:
+            start = close.get(start, start) + 1
+        return start
+
+    def is_block(start, stop):
+        # Mirror armBlock in the parser. Keep '=' and ';' on struct literals.
+        if words[start] != "{" or close[start] != stop - 1:
+            return False
+        first, last = start + 1, stop - 1
+        if first == last or words[first] in ("for", "while") or find(first, last, ";") < last:
+            return True
+        # A lone conditional or nested match ends at its closing brace.
+        return (words[last - 1] == "}" and find(first, last, ",") == last
+                and (words[first] == "if" or find(first, last, "...") < last))
+
+    edits = []
+    for i, word in enumerate(words):
+        if word != "..." or i + 1 == len(words) or words[i + 1] != "{":
+            continue
+        arm, end = i + 2, close[i + 1]
+        while arm < end and words[arm] == "when":
+            first = arm + 1
+            assign = find(first, end, "=")
+            semi = find(assign + 1, end, ";")
+            if semi >= end:
+                raise ValueError("expected '= body;' in a compiler match arm")
+            if words[first] == "_":
+                edits.append((tokens[arm].start(), tokens[first].end(), "else"))
+            else:
+                edits.append((tokens[arm].start(), tokens[arm].end(), ""))
+            if words[assign - 1] == "|":
+                opening = first
+                if words[first] in ("is", "==", "!=", "===", "<", ">", "<=", ">="):
+                    opening += 1
+                # A leading |(a, b) is a group, regardless of any guard.
+                opening = close.get(opening, opening) + 1
+                while opening < assign - 1:
+                    if (words[opening] == "|" and tokens[opening - 1].end() < tokens[opening].start()
+                            and tokens[opening].end() == tokens[opening + 1].start()):
+                        break
+                    opening = close.get(opening, opening) + 1
+                if opening == assign - 1:
+                    raise ValueError("expected '|condition|' in a compiler match arm")
+                edits.append((tokens[opening].start(), tokens[opening].end(), "if ("))
+                edits.append((tokens[assign - 1].start(), tokens[assign - 1].end(), ")"))
+            if is_block(assign + 1, semi):
+                edits.append((tokens[assign].start(), tokens[assign].end(), ""))
+                edits.append((tokens[semi].start(), tokens[semi].end(), ""))
+            arm = semi + 1
+    parts, pos = [], 0
+    for start, end, replacement in sorted(edits):
+        parts.extend((source[pos:start], replacement))
+        pos = end
+    return "".join(parts) + source[pos:]
+
+
 def seed_source(source, enums):
     def expand(match):
         if not match["left"]:
@@ -101,7 +177,7 @@ def seed_source(source, enums):
         expanded = join.join(f"{match['left']} {match['op']} {item}" for item in items)
         return f"{match['prefix']}({expanded})"
 
-    return GROUP.sub(expand, source)
+    return GROUP.sub(expand, seed_matches(source))
 
 
 def seed_project(project, stdlib):
@@ -119,7 +195,7 @@ def seed_project(project, stdlib):
         for name, body in re.findall(r"typedef<enum>\s+(\w+)\s*\{\s*pub\s*\{([\w,\s]+);", source):
             enums[name] = {"." + case.strip() for case in body.split(",")}
     for path, source in sources.items():
-        if "|(" in source or "&(" in source:
+        if "|(" in source or "&(" in source or "..." in source:
             path.write_text(seed_source(source, enums), encoding="utf-8")
     return library
 
