@@ -582,10 +582,10 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             string? right := constantText(context, unit.child(id, 1));
             if (right != null) return left + right;
         }
-        if (n.kind == NodeKind.IfExpression) {
+        if (n.kind == |(.IfExpression, .MatchExpression)) {
             for (def item <- strings)
                 if (item.context == context && item.declaration.index == id.index) return item.text;
-            usize i = 0;
+            usize i = n.firstTest();
             while (i + 1 < n.childCount) {
                 bool? condition := knownCondition(context, unit.child(id, i));
                 if (condition == null) return null;

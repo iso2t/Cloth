@@ -699,9 +699,9 @@ fn<bool> literalCandidate(Body b, NodeId id) {
     if (n.kind == |(.IntegerLiteral, .FloatLiteral)) return true;
     if (n.kind == |(.GroupExpression, .UnaryExpression))
         return literalCandidate(b, b.child(id, 0));
-    if (n.kind == NodeKind.IfExpression && n.childCount % 2 != 0) {
+    if (n.kind == NodeKind.MatchExpression || (n.kind == NodeKind.IfExpression && n.childCount % 2 != 0)) {
         for (def i <- 0..n.childCount) {
-            if (i % 2 == 0 && i + 1 < n.childCount) continue;
+            if (!n.isArm(i)) continue;
             NodeId tail = b.child(id, i);
             if (b.node(tail).kind == NodeKind.Block && b.node(tail).childCount > 0)
                 tail = b.child(tail, b.node(tail).childCount - 1);

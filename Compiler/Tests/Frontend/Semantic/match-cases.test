@@ -1,0 +1,195 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# A statement has exactly the same coverage obligation as a value.
+EXPECT: C3154
+fn f(bool flag) { flag... { true {} } }
+
+EXPECT: OK
+fn f(bool flag) { flag... { true {} else {} } }
+
+EXPECT: C3154
+fn<int?> f(bool flag) = flag... { false = null; };
+
+EXPECT: C3154
+typedef<enum> Mode { pub A, pub B, Hidden; }
+fn<int> f(Mode m) = m... { .A = 0; .B = 1; };
+
+EXPECT: C3089
+typedef<enum> Mode { pub A, Hidden; }
+fn<int> f(Mode m) = m... { .A = 0; .Hidden = 1; };
+
+EXPECT: C3095
+typedef<enum> Mode { pub A, pub B; }
+fn<int> f(Mode m) = m... { .C = 0; else = 1; };
+
+EXPECT: C3154
+typedef<enum> Mode { pub A, pub B; }
+fn<int> f(Mode? m) = m... { |(.A, .B) = 0; };
+
+EXPECT: OK
+typedef<enum> Mode { pub A, pub B; }
+fn<int> f(Mode? m) = m... { |(.A, .B) = 0; null = 1; };
+
+EXPECT: C3154
+fn<int> f(bool x, bool p) = x... { true if (p) = 0; true if (!p) = 1; false = 2; };
+
+EXPECT: OK
+fn<int> f(bool? x, bool p) = x... { true if (p) = 0; true = 1; false = 2; null = 3; };
+
+EXPECT: C3155
+fn<int> f(bool x) = x... { true = 0; false = 1; else = 2; };
+
+EXPECT: C3155
+fn<int> f(bool x, bool p) = x... { true = 0; true if (p) = 1; false = 2; };
+
+EXPECT: C3155
+typedef<enum> Mode { pub A, pub B, pub C; }
+fn<int> f(Mode m) = m... { |(.A, Mode.B) = 0; .B = 1; .C = 2; };
+
+EXPECT: C3155
+fn<int> f(int n) = n... { |(1, 0x1) = 0; else = 1; };
+
+EXPECT: C3155
+fn<int> f(string s) = s... { "yes" = 0; "yes" = 1; else = 2; };
+
+# Disjoint, partly overlapping, completely shadowed, and empty intervals.
+EXPECT: OK
+fn<int> f(unsigned int<2> n) = n... { 0 = 0; 1 = 1; 2 = 2; 3 = 3; };
+
+EXPECT: OK
+fn<int> f(unsigned int<8> n) = n... { &(>= 0, <= 255) = 1; };
+
+EXPECT: OK
+fn<int> f(int n) = n... { |(0, &(>= 1, < 3)) = 1; else = 2; };
+
+EXPECT: OK
+fn<int> f(int<129> n) = n... { < 0 = -1; 0 = 0; > 0 = 1; };
+
+EXPECT: OK
+fn<int> f(int<8> n) = n... { -128..0 = 0; 0..=127 = 1; };
+
+EXPECT: OK
+fn<int> f(int n) = n... { &(>= 0, < 5) = 0; |(< 0, >= 5) = 1; };
+
+EXPECT: OK
+fn<int> f(int n) = n... { 0 = 0; 0..10 = 1; else = 2; };
+
+EXPECT: C3154
+fn<int> f(unsigned int<8> n) = n... { 0..100 = 0; 101..=255 = 1; };
+
+EXPECT: C3155
+fn<int> f(int n) = n... { 0..10 = 0; 10..=20 = 1; 1..=19 = 2; else = 3; };
+
+EXPECT: C3155
+fn<int> f(int n) = n... { 5..5 = 2; else = 3; };
+
+EXPECT: C3155
+fn<int> f(unsigned int<8> n) = n... { < 0 = 1; else = 3; };
+
+EXPECT: C3004
+fn<int> f(unsigned int<8> n) = n... { 256 = 1; else = 3; };
+
+EXPECT: C3154
+fn<int> f(float n) = n... { < 0.0 = 0; >= 0.0 = 1; };
+
+EXPECT: C3154
+fn<int> f(int n, int limit) = n... { < limit = 0; >= limit = 1; };
+
+EXPECT: C3153
+fn<int> f(int n, int limit) = n... { limit = 0; else = 1; };
+
+EXPECT: C3153
+fn<int> f(int n) = n... { "wrong" = 0; else = 1; };
+
+EXPECT: C3064
+fn<int> f(int n) = n... { null = 0; else = 1; };
+
+EXPECT: C3154
+typedef<enum> Mode { pub A, pub B; pub operator ==(Mode other) = false; }
+fn<int> f(Mode m) = m... { == .A = 0; == .B = 1; };
+
+EXPECT: C3154
+typedef<class> Player { pub state<void> A {} pub state<void> B {} }
+fn<int> f(Player p) = p... { is A = 0; is B = 1; };
+
+# Arm result joins, control flow, and invalidation of a captured subject.
+EXPECT: C3016
+fn f(bool flag) { def x := flag... { true = "yes"; false = 1; }; }
+
+EXPECT: C3056
+fn<int, int> f(bool flag) = flag... { true = 1, 2; false = 1; };
+
+EXPECT: C3015
+fn<int> f(bool flag) = flag... { true = 1; false {} };
+
+EXPECT: C3069
+fn f(bool flag) { flag... { true { break; } false {} } }
+
+EXPECT: C3032
+fn<bool> clear(int?& n) { n = null; return true; }
+fn<int> f(int? n) = n... { is int if (clear(n)) = n; else = 1; };
+
+EXPECT: C3147
+fn<int*> f(bool flag, int* p) = flag... { true { int local = 1; &local; } false = p; };
+
+EXPECT: OK
+fn<int> f(int? n) = n... { |(0, 1) if (n < 2) = n; else = -1; };
+
+EXPECT: OK
+fn<int> f(int? n) = n... { != (null) = n; null = 0; };
+
+EXPECT: C3032
+fn<int> f(int? n) = n... { |(null, 1) = n; else = -1; };
+
+EXPECT: OK
+fn<int> f(int? n) { n... { null { return 0; } else {} } return n; }
+
+EXPECT: OK
+fn<int> f(int? n) = n... { is 0..10 = n; else = -1; };
+
+# The separator, delimiters and fallback are part of the grammar.
+EXPECT: C2000
+fn f(bool b) { b... {} }
+
+EXPECT: C2000
+fn f(bool b) { b... { true := 1; else {} } }
+
+EXPECT: C2000
+fn f(bool b) { b... { true {} else {} false {} } }
+
+EXPECT: C2000
+fn f(bool b) { b... { else {} else {} } }
+
+EXPECT: C2000
+fn f(bool b) { b... { else if (b) {} } }
+
+EXPECT: C2000
+fn f(bool b) { b... { |(true) {} else {} } }
+
+EXPECT: C2000
+fn f(bool b) { b... { &() {} else {} } }
+
+EXPECT: C2013
+fn<int> f(bool b) = b... { true = 1 false = 2; };
+
+EXPECT: C2013
+fn<int> f(bool b) = b... { true = 1; false = 2; }
+
+EXPECT: C3154
+fn<int> f(int n) = n... { != 0..10 = 0; 0..9 = 1; };
+
+EXPECT: C3155
+fn<int> f(int n) = n... { != 0..10 = 0; < 0 = 1; else = 2; };
+
+EXPECT: C3155
+fn<int> f(int n) = n... { &(>= 0, >= 0) = 0; else = 2; };
+
+EXPECT: C3155
+fn<int> f(float n) = n... { 0 = 0; -0.0 = 1; else = 2; };
+
+EXPECT: C3155
+fn<int> f(int n) = n... { is string = 0; else = 2; };
+
+EXPECT: C3031
+fn f(bool flag) = flag... { true = 1; false = 2; };

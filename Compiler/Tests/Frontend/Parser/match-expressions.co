@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+fn<string> describe(Mode mode) = mode... {
+    .Help if (verbose) = "Details";
+    |(.Help, .Version) = "Info";
+    else { log(); "Other"; }
+};
+// CHECK-LABEL: FunctionDeclaration: describe
+// CHECK: MatchExpression
+// CHECK-NEXT: NameExpression: mode
+// CHECK-NEXT: BinaryExpression: &&
+// CHECK-NEXT: MatchPattern
+// CHECK-NEXT: BinaryExpression: ==
+// CHECK-NEXT: ComparisonSubject: ...
+// CHECK-NEXT: InferredCase: Help
+// CHECK-NEXT: GroupExpression: if
+// CHECK-NEXT: NameExpression: verbose
+// CHECK-NEXT: StringLiteral: "Details"
+// CHECK-NEXT: BinaryExpression: ||
+// CHECK-NEXT: MatchPattern
+// CHECK: InferredCase: Help
+// CHECK: InferredCase: Version
+// CHECK: Block
+// CHECK: CallExpression: log
+
+fn<int> precedence(int x, int y) = x + y... { < 0 = 1; else = 2; } * 3;
+// CHECK-LABEL: FunctionDeclaration: precedence
+// CHECK: BinaryExpression: +
+// CHECK-NEXT: NameExpression: x
+// CHECK-NEXT: BinaryExpression: *
+// CHECK-NEXT: MatchExpression
+// CHECK-NEXT: NameExpression: y
+// CHECK-NEXT: MatchPattern: <
+
+fn<int, int> grouped(int x) = (x + 1)... {
+    &(>= 0, < 10) = 0, 10;
+    else = 10, 100;
+};
+// CHECK-LABEL: FunctionDeclaration: grouped
+// CHECK: MatchExpression
+// CHECK-NEXT: GroupExpression
+// CHECK-NEXT: BinaryExpression: +
+// CHECK: BinaryExpression: &&
+// CHECK-NEXT: MatchPattern: >=
+// CHECK: ResultList
+// CHECK: ResultList
+
+fn each(int... items) {
+    items[0]... { 0..=9 { print(); } else {} }
+    done();
+}
+// CHECK-LABEL: FunctionDeclaration: each
+// CHECK: Modifier: ...
+// CHECK: MatchExpression
+// CHECK-NEXT: IndexExpression
+// CHECK: BinaryExpression: ..=
+// CHECK: CallExpression: print
+// CHECK: CallExpression: done

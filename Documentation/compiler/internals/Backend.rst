@@ -400,6 +400,14 @@ node an incoming value only from a block that actually reaches the join.
 See `expression dispatch <../../../Compiler/Backend/src/lowering/expressions.co>`_
 and `control-flow lowering <../../../Compiler/Backend/src/lowering/control_flow.co>`_.
 
+For a match, save the subject once before entering the conditional
+branches. A payload test branches on the presence flag before evaluating
+its right operand. The absent edge can still reach later arms even
+if the operand returns from the function. Restore the outer subject
+after lowering a nested match. Exhaustiveness lets the final failed
+test end in ``unreachable`` when there is no fallback. See the
+`match result tests <../../../Compiler/Tests/Frontend/Driver/match-results.co>`_.
+
 Guarded access evaluates the receiver once. When the checked
 type is nullable, its presence byte branches around the continuation.
 On the present edge, the continuation refers to the captured

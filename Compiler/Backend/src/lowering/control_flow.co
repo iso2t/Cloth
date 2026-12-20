@@ -2,6 +2,7 @@
 
 using Frontend: LoopFlow, NodeId, NodeKind, ResolvedType;
 using lowered_module: BlockRef;
+using lowering.array_storage: snapshot;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
 using lowering.results: ResultExit, lowerValues, resultExit, yieldResults;
@@ -9,17 +10,21 @@ using lowering.statements: statement;
 using value_types: ValueRef;
 
 pub fn<ValueRef> logical(FunctionLowering f, NodeId id, bool both) {
-    def m := f.module;
     def left := expression(f, f.unit.child(id, 0));
     if (!f.active()) return {0, 0};
     if (!f.owner.program.expression(f.context, id).fallsThrough) return expression(f, f.unit.child(id, 1));
+    return shortCircuit(f, left, f.unit.child(id, 1), both);
+}
+
+fn<ValueRef> shortCircuit(FunctionLowering f, ValueRef left, NodeId rhsSite, bool both) {
+    def m := f.module;
     def prior := m.current();
     def rhs := m.block("logical.rhs");
     def end := m.block("logical.end");
     if (both) m.branch(left, rhs, end);
     else m.branch(left, end, rhs);
     m.position(rhs);
-    def right := expression(f, f.unit.child(id, 1));
+    def right := expression(f, rhsSite);
     if (!f.valid()) return {0, 0};
     if (!f.active()) {
         m.position(end);
@@ -28,6 +33,21 @@ pub fn<ValueRef> logical(FunctionLowering f, NodeId id, bool both) {
     def from := m.jump(end);
     m.position(end);
     return m.phi(left, prior, right, from);
+}
+
+// A value pattern only sees the payload. Short-circuit before evaluating
+// a dynamic right operand or calling an operator on an absent value.
+pub fn<ValueRef> patternTest(FunctionLowering f, NodeId id) {
+    def test := f.unit.child(id, 0);
+    def read := f.unit.child(test, 0);
+    def source := f.owner.program.comparisonSource(f.context, read);
+    if (!f.typeOf(source).nullable() || f.typeOf(read).nullable()) return expression(f, test);
+    def saved := f.comparisonSubject;
+    def tag := f.module.extract(saved, 0);
+    f.comparisonSubject = f.module.extract(saved, 1);
+    def result := shortCircuit(f, tag, test, true);
+    f.comparisonSubject = saved;
+    return result;
 }
 
 // A statically dead arm may have no continuation.
@@ -61,7 +81,9 @@ fn arm(FunctionLowering f, NodeId id, NodeId branch, bool required, ResultExit e
     if (required || returning) {
         def values := armValues(f, exit, branch, returning);
         if (f.active() && exit.phi.handle != 0) yieldResults(f, id, exit, values);
-    } else statement(f, branch);
+    } else if (f.unit.node(id).kind == NodeKind.MatchExpression && f.unit.node(branch).kind != NodeKind.Block)
+        expression(f, branch);
+    else statement(f, branch);
     f.cleanup(exit.mark);
     if (f.active()) transfer(f, exit.end);
 }
@@ -74,6 +96,18 @@ fn<ValueRef> testValue(FunctionLowering f, NodeId id) {
 }
 
 pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, ResolvedType? destination ?: null, bool returning ?: false) {
+    if (f.unit.node(id).kind != NodeKind.MatchExpression) return branches(f, id, required, destination, returning);
+    def source := f.unit.child(id, 0);
+    def operand := expression(f, source);
+    if (!f.active()) return {0, 0};
+    def outer := f.comparisonSubject;
+    f.comparisonSubject = snapshot(f, source, f.typeOf(source), operand);
+    def result := branches(f, id, required, destination, returning);
+    f.comparisonSubject = outer;
+    return result;
+}
+
+fn<ValueRef> branches(FunctionLowering f, NodeId id, bool required, ResolvedType? destination, bool returning) {
     def m := f.module;
     def info := f.owner.program.expression(f.context, id);
     BlockRef end = {0, 0};
@@ -82,8 +116,9 @@ pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, Resol
     if (required && info.fallsThrough) types = if (destination == null) info.results else [destination];
     def exit := resultExit(f, id, types, end);
     if (!f.valid()) return {0, 0};
-    usize count := f.unit.node(id).childCount;
-    usize i = 0;
+    def n := f.unit.node(id);
+    usize count := n.childCount;
+    usize i = n.firstTest();
     while (i + 1 < count) {
         def condition := testValue(f, f.unit.child(id, i));
         if (!f.active()) break;
@@ -98,6 +133,7 @@ pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, Resol
     }
     if (f.active()) {
         if (i < count) arm(f, id, f.unit.child(id, i), required, exit, returning);
+        else if (n.kind == NodeKind.MatchExpression) m.unreachable();
         else transfer(f, end);
     }
     if (f.valid() && end.handle != 0) m.position(end);

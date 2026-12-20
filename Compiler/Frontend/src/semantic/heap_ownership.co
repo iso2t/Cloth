@@ -178,8 +178,8 @@ pub fn heapArgument(Body b, NodeId call, usize target, NodeId arg, ResolvedType 
 pub fn returnSites(Body b, NodeId id) {
     id = b.unit.ungroup(id);
     def n := b.node(id);
-    if (n.kind == |(.IfExpression, .IfStatement)) {
-        usize i = 0;
+    if (n.kind == |(.IfExpression, .IfStatement, .MatchExpression)) {
+        usize i = n.firstTest();
         while (i < n.childCount) {
             if (i + 1 < n.childCount) i++;
             returnSites(b, b.child(id, i));

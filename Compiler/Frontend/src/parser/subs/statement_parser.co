@@ -137,6 +137,12 @@ pub fn<bool> parseStatement(Parser p, bool valueArm ?: false, bool direct ?: fal
     else if (p.take(Keyword.KBreak)) p.finish(start, NodeKind.BreakStatement);
     else if (expressionStatement(p, start, valueArm)) {
         if (valueArm) return true;
+        // A standalone braced match ends at its closing brace. A value
+        // used by a declaration or a return keeps its outer terminator.
+        if (p.last().kind == NodeKind.MatchExpression) {
+            p.finish(start, NodeKind.ExpressionStatement);
+            return false;
+        }
         if (!direct) p.finish(start, NodeKind.ExpressionStatement);
         p.semicolon("statement");
         return true;

@@ -8,7 +8,7 @@ using lowering.array_access: mutate, readIndex;
 using lowering.array_iteration: arrayComparison;
 using lowering.array_storage: arraySize, literal, snapshot, word;
 using lowering.calls: call;
-using lowering.control_flow: conditional, logical;
+using lowering.control_flow: conditional, logical, patternTest;
 using lowering.enum_value: enumName, readEnumField;
 using lowering.type_metadata: metadata, query;
 using lowering.constants: constant;
@@ -127,6 +127,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     if (projection != 0) return projectOperand(f, id, projection);
     def n := f.unit.node(id);
     if (n.kind == NodeKind.ComparisonSubject) return f.comparisonSubject;
+    if (n.kind == NodeKind.MatchPattern) return patternTest(f, id);
     if (n.kind == NodeKind.QuantifiedComparison) {
         def source := f.unit.child(id, 0);
         def operand := expression(f, source);
@@ -257,7 +258,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
         if (target != 0 && f.owner.program.table.get(target).kind == SymbolKind.EnumCase)
             return f.module.constant(f.module.scalar(Scalar.EnumTag), f.owner.program.table.get(target).ordinal -> int<64>);
     }
-    if (n.kind == |(.IfExpression, .IfStatement)) return conditional(f, id, true);
+    if (n.kind == |(.IfExpression, .IfStatement, .MatchExpression)) return conditional(f, id, true);
     if (n.kind == NodeKind.BinaryExpression) return binary(f, id, n.value);
     if (n.kind == NodeKind.TypeCheck && f.owner.program.expression(f.context, f.unit.child(id, 1)).receiver)
         return typeTest(f, id);

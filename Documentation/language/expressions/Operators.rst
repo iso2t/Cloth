@@ -32,6 +32,10 @@ Fallback and exponentiation associate to the right. A leading numeric
 sign applies after exponentiation, so ``-2 ** 2`` gives -4.
 ``!`` negates a boolean. Parenthesize the part you want to evaluate first.
 
+The postfix `match expression <../statements/ControlFlow.rst#match-expressions-and-statements>`_
+binds before binary operators. Write ``(x + y)... { ... }`` to match the
+sum. In ``x + y... { ... }`` the subject is ``y``.
+
 Quantified comparisons
 ----------------------
 
