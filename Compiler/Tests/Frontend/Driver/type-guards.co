@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" literal 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=BOUNDS --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" direct 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=DIRECT --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" method 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=BOUNDS --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" ref 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=BOUNDS --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" pointer 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=BOUNDS --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" array 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=BOUNDS --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" nullable 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=BOUNDS --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" inner 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=BOUNDS --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" outer 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=WINDOW --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" replace 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=WINDOW --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" group 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=BOUNDS --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" append 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=BUFFER --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" index 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=ROW --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" object 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=ACCOUNT --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" base 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=ACCOUNT --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" derived 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=SAVINGS --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" alias 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=SAVINGS --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" enter 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=HOST --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" leave 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=LOCK --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" loop 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=BOUNDS --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" enum 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=ROW --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" self 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=WINDOW --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" default 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=HOST-INIT --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" generic 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=GENERIC --input-file "%t.err"
+
+typedef<struct> Bounds |low <= high| {
+    pub int low, pub int high;
+    pub mt reset(int a, int b) |a <= b| { low, high = a, b; }
+    pub mt raise(int n) { low += n; }
+    pub mt put(int n) { int* p = &self.low; *p = n; }
+    pub mt advance() { self.low++; }
+}
+
+typedef<struct> Window |pos : bounds.low..=bounds.high| {
+    pub Bounds bounds, pub int pos;
+}
+typedef<struct> Buffer<T> |items::size <= limit| { pub T[] items, pub usize limit; }
+typedef<struct> Row |cells[0] < cells[1]| { pub int[2] cells; }
+
+typedef<enum> Preset(pub Row row) { pub Valid({[1, 2]}), pub Invalid({[2, 1]}); }
+
+typedef<class> Account(pub def<int> balance) |balance >= 0| {
+    pub Account() : (-1) { balance = 42; }
+    pub mt spend(int n) { balance -= n; }
+    pub ~Account { balance = -1; }
+}
+typedef<class> Savings(int initial) : Account(initial) |balance >= 10| {}
+
+typedef<class> Host |!(self is Ready) || count > 0| {
+    pub def<int> count = 0;
+    pub state<int> Ready {
+        init { self.count = -1; self.count = state; }
+    }
+}
+typedef<class> Lock |self is Active| { pub default state<void> Active; }
+typedef<class> Initial(int value) |self is Active && count > 0| {
+    pub def<int> count = 0;
+    pub default state<void> Active {
+        init { self.count = -1; self.count = self.value; }
+    }
+}
+typedef<class> Box<T>(pub def<T?> item) |item != null|;
+typedef<class> IntBox(int? initial) : Box<int>(initial);
+
+fn<int> next(int& calls, int n) { calls++; return n; }
+fn<int&> refTo(int& slot) = slot;
+fn move(int& lo, int& hi, int upper) { lo, hi = 40, upper; }
+
+pub fn<int> main(string[] args) {
+    string mode := if (args::size > 0) args[0] else "";
+    int calls = 0;
+    Bounds b = {next(calls, if (mode == "literal") 9 else 1), next(calls, 3)};
+    b.low = next(calls, 10) |false|;
+    if (calls != 2 || b.low != 1) return 2;
+    b.reset(20, 30);
+    move(b.low, b.high, if (mode == "group") 39 else 42);
+    if (b.low != 40 || b.high != 42) return 3;
+    if (mode == "direct") b.low = 43;
+    if (mode == "method") b.raise(3);
+    if (mode == "ref") refTo(b.high) = 38;
+    int* saved = &b.low;
+    if (mode == "pointer") *saved = 45;
+    Bounds[] list = [b];
+    if (mode == "array") list[0].low += 5;
+    Bounds? opt = {1, 1};
+    if (mode == "nullable") opt?.advance();
+
+    // Each iteration captures its own cell and the enclosing guard.
+    Bounds[2] rows = [{1, 2}, {2, 6}];
+    int* first = &rows[0].low;
+    for (int i <- 0..2) {
+        int* slot = &rows[i].low;
+        if (i == 0) first = slot;
+    }
+    *first = if (mode == "loop") 3 else 2;
+    if (rows[0].low != 2) return 7;
+
+    Window window = {{1, 3}, 1};
+    if (mode == "self") window.bounds.put(2);
+    if (mode == "inner") window.bounds.low = 4;
+    if (mode == "outer") window.bounds.reset(2, 4);
+    if (mode == "replace") window.bounds = {2, 3};
+    Buffer<int> buf = {[1], 2};
+    buf.items.append(2);
+    if (mode == "append") buf.items.append(3);
+    Row row = if (mode == "enum") Preset.Invalid.row else Preset.Valid.row;
+    if (mode == "index") row.cells[0]++;
+
+    def repaired = Account::new();
+    if (repaired.balance != 42) return 4;
+    repaired::delete;
+    def account = Account::new(if (mode == "object") -1 else 42);
+    def savings = Savings::new(30);
+    Account base = savings;
+    if (mode == "base") base.spend(50);
+    if (mode == "derived") base.balance = 5;
+    int* previous = &base.balance;
+    base = account;
+    if (mode == "alias") *previous = 0;
+    savings.spend(20);
+    if (savings.balance != 10 || account.balance != 42) return 5;
+    account::delete;
+    savings::delete;
+
+    def host = Host::new();
+    host -> Ready(0) |false|;
+    host -> Ready(if (mode == "enter") 0 else 42);
+    if (host.count != 42) return 6;
+    host::delete;
+    def initial = Initial::new(if (mode == "default") 0 else 42);
+    if (initial.count != 42) return 8;
+    initial::delete;
+    def box = IntBox::new(42);
+    if (mode == "generic") box.item = null;
+    box::delete;
+    def lock = Lock::new();
+    if (mode == "leave") lock <- Active;
+    lock::delete;
+    return 42;
+}
+
+// BOUNDS: Cloth runtime error: invariant violated in 'Bounds'
+// BOUNDS-NEXT: Guard: low <= high
+// DIRECT: Cloth runtime error: invariant violated in 'Bounds'
+// DIRECT-NEXT: Guard: low <= high
+// DIRECT-NEXT: Declared at {{.*}}type-guards.co:57:25
+// DIRECT-NEXT: Violated at {{.*}}type-guards.co:109:27
+// WINDOW: Cloth runtime error: invariant violated in 'Window'
+// WINDOW-NEXT: Guard: pos : bounds.low..=bounds.high
+// BUFFER: Cloth runtime error: invariant violated in 'Buffer<int>'
+// BUFFER-NEXT: Guard: items::size <= limit
+// ROW: Cloth runtime error: invariant violated in 'Row'
+// ACCOUNT: Cloth runtime error: invariant violated in 'Account'
+// ACCOUNT-NEXT: Guard: balance >= 0
+// SAVINGS: Cloth runtime error: invariant violated in 'Savings'
+// SAVINGS-NEXT: Guard: balance >= 10
+// HOST: Cloth runtime error: invariant violated in 'Host'
+// HOST-NEXT: Guard: !(self is Ready) || count > 0
+// LOCK: Cloth runtime error: invariant violated in 'Lock'
+// LOCK-NEXT: Guard: self is Active
+// HOST-INIT: Cloth runtime error: invariant violated in 'Initial'
+// GENERIC: Cloth runtime error: invariant violated in 'Box<int>'
