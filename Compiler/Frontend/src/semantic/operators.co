@@ -265,7 +265,7 @@ fn<ResolvedType> comparisonHint(Body b, NodeId id, ResolvedType peer) =
 pub fn<ResolvedType?> subjectHint(Body b, NodeId source, NodeId tests) {
     def kind := operand(b, source).kind;
     if (numericLiteral(b, source)) return numericPeer(b, tests, !takesPrecision(b, source));
-    if (kind != &(.ArrayLiteral, .StructLiteral, .IfExpression))
+    if (kind != &(.ArrayLiteral, .StructLiteral, .IfExpression, .MatchExpression))
         return null;
     if (isLogical(b.node(tests).value)) {
         ResolvedType? first := subjectHint(b, source, b.child(tests, 0));
@@ -315,10 +315,10 @@ pub fn<ResolvedType?> numericPeer(Body b, NodeId id, bool integerOnly) {
     if (n.kind == NodeKind.GroupExpression || (n.kind == NodeKind.UnaryExpression
         && n.value == |(Operator.OPlus, Operator.OMinus)))
         return numericPeer(b, b.child(id, 0), integerOnly);
-    if (n.kind == |(.BinaryExpression, .ElvisExpression, .IfExpression)) {
+    if (n.kind == |(.BinaryExpression, .ElvisExpression, .IfExpression, .MatchExpression)) {
         ResolvedType? result = null;
         for (def i <- 0..n.childCount) {
-            if (n.kind == NodeKind.IfExpression && i % 2 == 0 && i + 1 < n.childCount) continue;
+            if (n.kind == |(.IfExpression, .MatchExpression) && !n.isArm(i)) continue;
             ResolvedType? peer := numericPeer(b, b.child(id, i), integerOnly);
             if (peer == null) continue;
             if (result == null || (peer.floating() && (!result.floating() || peer.width(0) > result.width(0)))) result = peer;
@@ -540,7 +540,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
         else if (peer != null && peer.numeric() && bounds(operand(b, first)))
             leftHint = b.program.rangeOf(peer);
     }
-    if (compare && operand(b, first).kind == |(.ArrayLiteral, .StructLiteral, .IfExpression)
+    if (compare && operand(b, first).kind == |(.ArrayLiteral, .StructLiteral, .IfExpression, .MatchExpression)
         && b.node(second).kind == NodeKind.NameExpression) {
         usize slot := b.local(b.node(second).value);
         if (slot != 0) leftHint = comparisonHint(b, first, b.locals[slot - 1].type);

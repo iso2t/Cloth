@@ -29,8 +29,10 @@ expressions and can also be ordinary identifiers.
 
 End each binding, assignment, update, expression statement, or jump with
 a semicolon, including the last one before ``}``. Imports and declarations
-with an ``=`` body also take a semicolon. Braced functions, types, and
-``if``, ``while``, or ``for`` statements end at their closing brace.
+with an ``=`` body also take a semicolon. Braced functions, types,
+``if``, ``while`` and ``for`` statements and standalone
+`matches <../statements/ControlFlow.rst#match-expressions-and-statements>`_
+end at their closing brace.
 For example, ``fn stop() { return; }`` and ``fn stop() = return;`` both
 define a function that returns immediately.
 

@@ -37,7 +37,7 @@ pub fn<bool> nonFiniteOperand(CheckedProgram program, usize body, NodeId id) {
 // in required constant mode, after ordinary range checking.
 fn<bool> knownBound(SourceUnit unit, NodeId id) {
     if (unit.node(id).kind == NodeKind.GroupExpression) return knownBound(unit, unit.child(id, 0));
-    return unit.node(id).kind != NodeKind.IfExpression && unit.node(id).value != Operator.OMulMul;
+    return unit.node(id).kind != &(.IfExpression, .MatchExpression) && unit.node(id).value != Operator.OMulMul;
 }
 
 pub fn checkFiniteRangeBound(Body b, NodeId id, DiagnosticCode code) {
@@ -239,7 +239,7 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
     if (k == NodeKind.BooleanLiteral) return booleanValue(n.value == Keyword.KTrue);
     if (k == NodeKind.QuantifiedComparison)
         return evaluateConstant(program, body, unit.child(id, 1), required, membership, flow, testing);
-    if (k == |(.GroupExpression, .ExpressionStatement) || (k == NodeKind.Block && n.childCount == 1))
+    if (k == |(.GroupExpression, .ExpressionStatement, .MatchPattern) || (k == NodeKind.Block && n.childCount == 1))
         return evaluateConstant(program, body, unit.child(id, 0), required, membership, flow, testing);
     def info := program.expression(body, id);
     if (info.results::size != 1 || !info.fallsThrough || info.receiver) return null;
@@ -247,7 +247,7 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
     if (testing) {
         // Only ordinary numeric facts reach splitTest. User operators
         // name a callable in the checked expression, even for built-in results.
-        if (k == |(.IfExpression, .TypeCheck)) return null;
+        if (k == |(.IfExpression, .MatchExpression, .TypeCheck)) return null;
         if (info.target != 0 && k == |(.UnaryExpression, .BinaryExpression, .CastExpression)) return null;
     } else if (program.callTarget(body, id) != null) return null;
     if (type.nullable() || program.projection(body, id) != 0) return null;
@@ -283,8 +283,11 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
         }
         return null;
     }
-    if (k == NodeKind.IfExpression) {
-        usize i = 0;
+    if (k == |(.IfExpression, .MatchExpression)) {
+        // Even a match with only a fallback evaluates its subject.
+        if (k == NodeKind.MatchExpression && evaluateConstant(program, body, unit.child(id, 0), required) == null)
+            return null;
+        usize i = n.firstTest();
         while (i + 1 < n.childCount) {
             ConstantValue? condition := evaluateConstant(program, body, unit.child(id, i), required);
             if (condition == null) return null;

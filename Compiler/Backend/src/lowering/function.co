@@ -548,7 +548,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         if (owner.program.isNumber(target.payload())) {
             def kind := unit.node(id).kind;
             if (kind == NodeKind.GroupExpression) return lowerAs(unit.child(id, 0), target);
-            if (kind == NodeKind.IfExpression && owner.program.expression(context, id).results::size == 1)
+            if (kind == |(.IfExpression, .MatchExpression) && owner.program.expression(context, id).results::size == 1)
                 return conditional(self, id, true, target);
         }
         return convert(id, expression(self, id), target);
@@ -780,7 +780,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         if (exit == null && !inDefault && owner.program.heap.returnsCell(context)) {
             id = unit.ungroup(id);
             def kind := unit.node(id).kind;
-            if (kind == |(.IfExpression, .IfStatement)) {
+            if (kind == |(.IfExpression, .IfStatement, .MatchExpression)) {
                 conditional(self, id, false, null, true);
                 return;
             }

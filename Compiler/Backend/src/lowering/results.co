@@ -46,7 +46,7 @@ pub fn<ValueRef> resultList(FunctionLowering f, NodeId id) {
 pub fn<ValueRef[]> lowerValues(FunctionLowering f, NodeId id, final ResolvedType[] destinations) {
     if (destinations::size == 1 && destinations[0].reference()) {
         def kind := f.unit.node(id).kind;
-        if (kind == |(.IfExpression, .IfStatement))
+        if (kind == |(.IfExpression, .IfStatement, .MatchExpression))
             return [conditional(f, id, true, destinations[0])];
         // A terminating arm runs its effects without contributing an
         // address to the conditional result.

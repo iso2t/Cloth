@@ -8,7 +8,7 @@ using semantic.body_checker: Body, CallSite, DeferredWrite, Local;
 using semantic.bodies: checkConstant;
 using semantic.constant_floats: finite, floatingValue;
 using semantic.calls: call, memberType;
-using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.checked_program: ExpressionInfo, LocalReference, empty, value;
 using semantic.constants: checkFiniteRangeBound;
 using semantic.index_operators: indexed;
 using semantic.inheritance: classMethods;
@@ -16,6 +16,7 @@ using semantic.members: member;
 using std::strings;
 using semantic.operators: binary, cast, integer, localHint, numericPeer, subjectHint, unary;
 using semantic.statements: conditional;
+using semantic.match_patterns: checkPattern;
 using semantic.states: stateHost, stateTarget, transition;
 using semantic.symbol_table: Symbol, SymbolKind;
 using semantic.types: ResolvedType, baseName, genericBound, genericName, lookup, plain, sameType, typeNamed, valueType;
@@ -376,7 +377,12 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
     Node n := b.node(id);
     NodeKind k := n.kind;
     if (k == NodeKind.QuantifiedComparison) return quantified(b, id);
+    if (k == NodeKind.MatchPattern) return checkPattern(b, id);
     if (k == NodeKind.ComparisonSubject) {
+        // A match sets the view for each pattern before checking the
+        // operator. Quantified comparisons use the entire captured value.
+        LocalReference? read := b.program.local(b.body, id);
+        if (read != null) return value(read.type);
         def type := b.program.expression(b.body, b.comparisonSubject).first();
         b.program.recordLocal(b.body, id, b.comparisonSubject, type);
         return value(type);
@@ -454,6 +460,13 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
         }
         return value(plain(Keyword.KString));
     }
+    if (k == NodeKind.GroupExpression && n.value == Keyword.KIf) {
+        def guard := b.child(id, 0);
+        def type := scalar(b, guard);
+        if (type.name != &(Keyword.KBoolean, "never"))
+            b.table.fail(DiagnosticCode.NonBooleanCondition, "A match guard must have type bool", b.node(guard).span);
+        return b.program.expression(b.body, guard);
+    }
     if (k == |(.ExpressionStatement, .GroupExpression, .Interpolation, .NamedArgument))
         return expression(b, b.child(id, 0), hint, expected);
     if (k == NodeKind.GuardedAccessExpression) {
@@ -480,7 +493,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
     if (k == |(.BinaryExpression, .ElvisExpression, .TypeCheck))
         return binary(b, id, hint);
     if (k == NodeKind.CastExpression) return cast(b, id);
-    if (k == NodeKind.IfExpression) return conditional(b, id, true, hint, expected);
+    if (k == |(.IfExpression, .MatchExpression)) return conditional(b, id, true, hint, expected);
     if (k == NodeKind.ResultList) {
         ResolvedType[] types = [];
         for (def i <- 0..n.childCount) {

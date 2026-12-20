@@ -109,14 +109,16 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
 
     mt arm(NodeId id, NodeId branch) {
         visit(branch);
-        if (path.reachable && unit.node(id).kind == NodeKind.IfExpression && objects != null)
+        if (path.reachable && unit.node(id).kind == |(.IfExpression, .MatchExpression) && objects != null)
             path.instances.handles = objects.result(path.instances.handles, id, branch);
     }
 
     mt branches(NodeId id) {
         Path exits = newPath();
-        usize count := unit.node(id).childCount;
-        usize i = 0;
+        def n := unit.node(id);
+        usize count := n.childCount;
+        usize i = n.firstTest();
+        if (n.kind == NodeKind.MatchExpression) visit(unit.child(id, 0));
         while (i + 1 < count && path.reachable) {
             def test := unit.child(id, i);
             visit(test);
@@ -130,6 +132,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
             i += 2;
         }
         if (i < count) arm(id, unit.child(id, i));
+        else if (n.kind == NodeKind.MatchExpression) path.reachable = false;
         path = merge(exits, path);
     }
 
@@ -204,7 +207,17 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         def n := unit.node(id);
         def k := n.kind;
         if (k == NodeKind.BindingDeclaration) { bind(id); return; }
-        if (k == |(.IfStatement, .IfExpression)) { branches(id); return; }
+        if (k == NodeKind.MatchPattern) {
+            def test := unit.child(id, 0);
+            def read := unit.child(test, 0);
+            def source := program.comparisonSource(body, read);
+            def prior := path;
+            visit(test);
+            if (program.expression(body, source).first().nullable() && !program.expression(body, read).first().nullable())
+                path = merge(prior, path);
+            return;
+        }
+        if (k == |(.IfStatement, .IfExpression, .MatchExpression)) { branches(id); return; }
         if (k == |(.WhileStatement, .DoWhileStatement, .ForStatement)) { loop(id); return; }
         if (k == |(.NameExpression, .CallExpression)) use(id);
         if (k == NodeKind.ElvisExpression && program.expression(body, id).target == 0) { fallback(id); return; }

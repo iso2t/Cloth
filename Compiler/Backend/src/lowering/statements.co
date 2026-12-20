@@ -248,7 +248,11 @@ pub fn<bool> statement(FunctionLowering f, NodeId id) {
         f.loopDepth--;
     } else if (n.kind == |(.BreakStatement, .ContinueStatement)) loopJump(f, id);
     else if (n.kind == |(.BindingDeclaration, .Assignment, .Update)) assign(f, id);
-    else if (n.kind == NodeKind.ExpressionStatement) expression(f, f.unit.child(id, 0));
+    else if (n.kind == NodeKind.ExpressionStatement) {
+        def site := f.unit.child(id, 0);
+        if (f.unit.node(site).kind == NodeKind.MatchExpression) conditional(f, site, false);
+        else expression(f, site);
+    }
     else f.fail(id, "Unsupported statement in bootstrap lowering");
     f.cleanup(mark, true);
     return f.active();

@@ -156,8 +156,10 @@ fn<bool> reachesTest(Body b, NodeId id, bool next) {
             i--;
             next = reachesTest(b, b.child(id, i), next);
         }
-    } else if (n.kind == NodeKind.IfStatement) {
-        usize i = 0;
+    } else if (n.kind == NodeKind.ExpressionStatement && b.part(id, 0).kind == NodeKind.MatchExpression)
+        return reachesTest(b, b.child(id, 0), next);
+    else if (n.kind == |(.IfStatement, .MatchExpression)) {
+        usize i = n.firstTest();
         while (i + 1 < n.childCount) {
             def test := b.child(id, i);
             if (!b.literalBool(test, false) && reachesTest(b, b.child(id, i + 1), next)) return true;
@@ -165,6 +167,7 @@ fn<bool> reachesTest(Body b, NodeId id, bool next) {
             i += 2;
         }
         if (i < n.childCount) return reachesTest(b, b.child(id, i), next);
+        if (n.kind == NodeKind.MatchExpression) return false;
     }
     return next;
 }

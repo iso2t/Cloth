@@ -118,10 +118,10 @@ pub fn<Origin> origin(Body b, NodeId id, bool address) {
     if (n.kind == |(.GroupExpression, .ExpressionStatement, .NamedArgument))
         return origin(b, b.child(id, 0), address);
     if (n.kind == NodeKind.Block && n.childCount != 0) return origin(b, b.child(id, n.childCount - 1), address);
-    if (n.kind == |(.IfExpression, .IfStatement)) {
+    if (n.kind == |(.IfExpression, .IfStatement, .MatchExpression)) {
         Origin result = {0, 0, 0};
         for (def i <- 0..n.childCount) {
-            if (i % 2 == 0 && i + 1 < n.childCount) continue;
+            if (!n.isArm(i)) continue;
             def arm := b.child(id, i);
             if (b.program.expression(b.body, arm).fallsThrough)
                 result = common(result, origin(b, arm, address));
@@ -176,7 +176,7 @@ pub fn checkAddressReturn(Body b, NodeId id, ResolvedType type, usize? parameter
         b.table.fail(DiagnosticCode.PointerLifetime, "This expression does not accept a borrowed pointer", n.span);
         return;
     }
-    if (type.reference() && n.kind != &(.IfExpression, .IfStatement)) {
+    if (type.reference() && n.kind != &(.IfExpression, .IfStatement, .MatchExpression)) {
         ResolvedType value := {type.name.removeSuffix(Operator.OAmpersand.spelling), type.symbol};
         requireReference(b, id, value, false);
         if (b.failed()) return;

@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/statements/ControlFlow.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.checked_program: ExpressionInfo, empty, value;
+using semantic.constant_integers: arithmetic, compareIntegers, limit;
+using semantic.constant_providers: enumCase;
+using semantic.constant_values: ConstantScalar, ConstantValue, asFloat;
+using semantic.constants: evaluateConstant;
+using semantic.expressions: expression, scalar;
+using semantic.operators: rangeSource;
+using semantic.symbol_table: SymbolKind;
+using semantic.types: ResolvedType, genericName, plain, sameType;
+using token.token: Keyword, Operator, isRangeOperator;
+
+// Bare patterns use built-in equality (in particular, enum tag identity).
+// Only an explicit operator can invoke a user-defined comparison.
+pub fn<ExpressionInfo> checkPattern(Body b, NodeId id) {
+    def test := b.child(id, 0);
+    def read := b.child(test, 0);
+    def operand := b.child(test, 1);
+    def rhs := b.node(b.unit.ungroup(operand));
+    def subject := b.program.expression(b.body, b.comparisonSubject).first();
+    bool absent := rhs.kind == NodeKind.NullLiteral;
+    bool optional := b.node(id).value == Keyword.KIs && rhs.kind == NodeKind.TypeReference
+        && rhs.value.endsWith(Operator.OQuestion.spelling);
+    if (absent && !subject.nullable()) {
+        b.table.fail(DiagnosticCode.InvalidNullComparison, "A null pattern requires a nullable subject", rhs.span);
+        return empty();
+    }
+    def type := if (absent || optional) subject else subject.payload();
+    b.program.recordLocal(b.body, read, b.comparisonSubject, type);
+    if (b.node(id).value != "" || absent) {
+        def result := expression(b, test);
+        // The absent edge can still reach later arms when the right
+        // operand unconditionally transfers control on the present edge.
+        if ((b.stopped || !result.fallsThrough) && subject.nullable() && !type.nullable()) {
+            b.stopped = false;
+            return value(plain(Keyword.KBoolean));
+        }
+        return result;
+    }
+    b.program.record(b.body, read, value(type));
+    bool bounds := rhs.kind == NodeKind.BinaryExpression && isRangeOperator(rhs.value);
+    ResolvedType peer := if (bounds && type.numeric())
+        rangeSource(b, operand, b.program.rangeOf(type), DiagnosticCode.InvalidPattern)
+        else scalar(b, operand, type);
+    if (b.failed()) return empty();
+    bool range := type.numeric() && b.program.isRange(peer) && sameType(peer.endpoint(), type);
+    if (!range && !sameType(type, peer) && !(type.floating() && peer.integer())) {
+        b.table.fail(DiagnosticCode.InvalidPattern, #"Expected a pattern for '{type.name}', found '{peer.name}'", rhs.span);
+        return empty();
+    }
+    if (b.program.local(b.body, b.unit.ungroup(operand)) != null) {
+        b.table.fail(DiagnosticCode.InvalidPattern, "A bare match pattern requires a constant",
+                     rhs.span, "use an explicit comparison such as '== value' for a runtime test");
+        return empty();
+    }
+    def result := value(plain(Keyword.KBoolean));
+    b.program.record(b.body, test, result);
+    return result;
+}
+
+// Closed intervals use the compiler's canonical integer digits, including
+// at widths larger than a machine word. A split only steps *inside* a span.
+typedef<struct> Interval { pub string low, pub string high; }
+typedef<struct> Space {
+    pub bool absent, pub bool open, pub Interval[] spans, pub ConstantScalar[] points;
+
+    pub mt<bool> vacant() = !absent && !open && spans::size == 0 && points::size == 0;
+    pub mt<bool> has(ConstantScalar point) {
+        for (def item <- points) if (item == point) return true;
+        return open;
+    }
+}
+
+fn<Space> none() = {false, false, [], []};
+fn<Space> interval(string low, string high) {
+    if (compareIntegers(low, high) > 0) return none();
+    return {false, false, [{low, high}], []};
+}
+
+fn<Space> either(Space x, Space y) {
+    x.absent = x.absent || y.absent;
+    x.open = x.open || y.open;
+    // Keep intervals sorted and disjoint. Otherwise intersecting nested
+    // groups of overlapping alternatives multiplies identical spans.
+    Interval[] merged = [];
+    usize i = 0;
+    usize j = 0;
+    while (i < x.spans::size || j < y.spans::size) {
+        bool first := j == y.spans::size || (i < x.spans::size
+            && compareIntegers(x.spans[i].low, y.spans[j].low) <= 0);
+        def span := if (first) x.spans[i] else y.spans[j];
+        if (first) i++; else j++;
+        usize count := merged::size;
+        if (count == 0 || compareIntegers(merged[count - 1].high, span.low) < 0) merged.append(span);
+        else if (compareIntegers(merged[count - 1].high, span.high) < 0) merged[count - 1].high = span.high;
+    }
+    x.spans = merged;
+    for (def point <- y.points) if (!x.has(point)) x.points.append(point);
+    return x;
+}
+
+fn<Space> both(Space x, Space y) {
+    Space result = {x.absent && y.absent, x.open && y.open, [], []};
+    for (def a <- x.spans) for (def b <- y.spans) {
+        string low := if (compareIntegers(a.low, b.low) < 0) b.low else a.low;
+        string high := if (compareIntegers(a.high, b.high) < 0) a.high else b.high;
+        if (compareIntegers(low, high) <= 0) result.spans.append({low, high});
+    }
+    if (x.open) result.points = y.points;
+    else for (def point <- x.points) if (y.has(point)) result.points.append(point);
+    return result;
+}
+
+// A run-time test can admit values without proving that it covers any.
+// Keeping both bounds lets us reject shadowed guarded arms without using
+// their guards to claim exhaustiveness.
+typedef<struct> Coverage { pub Space certain, pub Space possible; }
+fn<Coverage> exact(Space values) = {values, values};
+
+final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedValues, Space present) {
+    mt<string> step(string x, bool forward) =
+        arithmetic(if (forward) Operator.OPlus.spelling else Operator.OMinus.spelling, x, "1", width, signedValues);
+
+    // For an open domain a finite collection of points cannot fill it.
+    // The remaining points are needed only for individual reachability.
+    mt<Space> remaining(Space values, Space used) {
+        Space result = {values.absent && !used.absent, values.open && !used.open, values.spans, []};
+        for (def point <- values.points) if (!used.has(point)) result.points.append(point);
+        for (def cut <- used.spans) {
+            Interval[] rest = [];
+            for (def span <- result.spans) {
+                if (compareIntegers(span.high, cut.low) < 0 || compareIntegers(span.low, cut.high) > 0) {
+                    rest.append(span);
+                    continue;
+                }
+                if (compareIntegers(span.low, cut.low) < 0) rest.append({span.low, step(cut.low, false)});
+                if (compareIntegers(span.high, cut.high) > 0) rest.append({step(cut.high, true), span.high});
+            }
+            result.spans = rest;
+            if (rest::size == 0) break;
+        }
+        return result;
+    }
+
+    mt<Space> discrete(string op, ConstantValue item, bool range) {
+        string low := item.lower.text;
+        if (range) {
+            string high = item.upper.text;
+            Space members = none();
+            if (item.inclusive || compareIntegers(low, high) < 0) {
+                if (!item.inclusive) high = step(high, false);
+                members = interval(low, high);
+            }
+            return if (op == Operator.ONotEqual) remaining(present, members) else members;
+        }
+        def point := interval(low, low);
+        if (op == Operator.OEqual) return point;
+        if (op == Operator.ONotEqual) return remaining(present, point);
+        string first := present.spans[0].low;
+        string last := present.spans[present.spans::size - 1].high;
+        if (op == Operator.OLessEqual) return interval(first, low);
+        if (op == Operator.OGreaterEqual) return interval(low, last);
+        if (op == Operator.OLess) return if (low == first) none() else interval(first, step(low, false));
+        return if (low == last) none() else interval(step(low, true), last);
+    }
+
+    mt<Coverage> leaf(NodeId id) {
+        def test := b.child(id, 0);
+        def rhs := b.child(test, 1);
+        def peer := b.program.expression(b.body, rhs);
+        string op := b.node(test).value;
+        Coverage unknown = {none(), present};
+        if (b.program.callTarget(b.body, test) != null || b.program.projection(b.body, rhs) != 0
+            || b.program.projection(b.body, b.child(test, 0)) != 0) return unknown;
+        if (b.node(b.unit.ungroup(rhs)).kind == NodeKind.NullLiteral) {
+            if (op == Operator.ONotEqual) return exact(present);
+            return exact({true, false, [], []});
+        }
+        if (op == Keyword.KIs && peer.receiver) {
+            def target := peer.first();
+            bool absent := type.nullable() && target.nullable();
+            def source := type.payload();
+            def view := target.payload();
+            bool objects := b.program.isObject(source) && b.program.isObject(view);
+            if (sameType(source, view) || (objects && b.accepts(view, source))
+                || (source.numeric() && b.program.isNumber(view))) {
+                Space all = present;
+                all.absent = absent;
+                return exact(all);
+            }
+            if (!objects && !b.program.isNumber(source) && !genericName(b.table, b.context, source.name)
+                && !genericName(b.table, b.context, view.name)) return exact({absent, false, [], []});
+            unknown.certain.absent = absent;
+            unknown.possible.absent = absent;
+            return unknown;
+        }
+        bool bare := b.node(id).value == "";
+        def actual := peer.first();
+        bool range := b.program.isRange(actual) && type.payload().numeric();
+        if (!bare && !range && !sameType(type.payload(), actual)) return unknown;
+        ConstantValue? item := evaluateConstant(b.program, b.body, rhs, false);
+        if (item == null) {
+            if (bare) b.table.fail(DiagnosticCode.InvalidPattern, "A bare match pattern requires a constant",
+                b.node(rhs).span, "use an explicit comparison such as '== value' for a runtime test");
+            return unknown;
+        }
+        if (bare && actual.name == Keyword.KString && evaluateConstant(b.program, b.body, rhs, true) == null)
+            return unknown;
+        if (present.open) {
+            if (op == Operator.OEqual && !range && actual.name == Keyword.KString)
+                return exact({false, false, [], [item.lower]});
+            if (op == Operator.OEqual && !range && type.payload().floating()) {
+                float<64> real := asFloat(item.lower, type.payload().width(0));
+                if (real != real) return exact(none());
+                return exact({false, false, [], [{"", real}]});
+            }
+            return unknown;
+        }
+        if (op == Operator.OIdentity || (op == Keyword.KIs && !range)) return unknown;
+        return exact(discrete(op, item, range));
+    }
+
+    mt<Coverage> pattern(NodeId id) {
+        def n := b.node(id);
+        if (n.kind == NodeKind.MatchPattern) return leaf(id);
+        def left := pattern(b.child(id, 0));
+        if (b.failed()) return left;
+        def right := pattern(b.child(id, 1));
+        if (n.value == Operator.OOr) {
+            if (remaining(right.possible, left.certain).vacant())
+                b.table.fail(DiagnosticCode.UnreachablePattern, "Unreachable match alternative",
+                             b.part(id, 1).span, "already covered in this group");
+            return {either(left.certain, right.certain), either(left.possible, right.possible)};
+        }
+        // Different constraints can each span the entire type, as in
+        // &(>= 0, <= 255) for an unsigned byte.
+        if (b.part(id, 0).kind == NodeKind.MatchPattern && b.part(id, 1).kind == NodeKind.MatchPattern
+            && b.part(b.child(id, 0), 0).value == b.part(b.child(id, 1), 0).value
+            && remaining(left.possible, right.certain).vacant() && remaining(right.possible, left.certain).vacant())
+            b.table.fail(DiagnosticCode.UnreachablePattern, "Duplicate match condition", b.part(id, 1).span);
+        return {both(left.certain, right.certain), both(left.possible, right.possible)};
+    }
+
+    mt<string> missing(Space rest) {
+        if (rest.absent) return "Missing 'null'";
+        if (rest.spans::size == 0) return "Add an 'else' arm";
+        def gap := rest.spans[0];
+        if (type.payload().name == Keyword.KBoolean) return if (gap.low == "0") "Missing 'false'" else "Missing 'true'";
+        if (type.symbol != 0) {
+            usize tag := enumCase(b.program, type.symbol, gap.low);
+            if (tag != 0 && b.accessible(tag)) return #"Missing case '.{b.table.get(tag).name}'";
+            return "Add an 'else' arm to cover private cases";
+        }
+        if (gap.low == gap.high) return #"Missing value '{gap.low}'";
+        return #"Missing values '{gap.low}..={gap.high}'";
+    }
+
+    pub mt check(NodeId id) {
+        Space all = present;
+        all.absent = type.nullable();
+        Space covered = none();
+        def n := b.node(id);
+        for (usize i <- 1..n.childCount; i += 2) {
+            def site := b.child(id, i);
+            bool fallback := i + 1 == n.childCount;
+            if (fallback) {
+                if (remaining(all, covered).vacant()) {
+                    usize keyword := b.node(site).firstToken - (if (b.node(site).kind == NodeKind.Block) 1 else 2);
+                    b.table.fail(DiagnosticCode.UnreachablePattern, "Unreachable 'else' arm",
+                                 b.unit.token(keyword).span, "all values are already covered");
+                }
+                return;
+            }
+            bool guarded := b.node(site).kind == NodeKind.BinaryExpression
+                && b.part(site, 1).kind == NodeKind.GroupExpression && b.part(site, 1).value == Keyword.KIf;
+            def head := if (guarded) b.child(site, 0) else site;
+            def values := pattern(head);
+            if (b.failed()) return;
+            if (remaining(values.possible, covered).vacant()) {
+                b.table.fail(DiagnosticCode.UnreachablePattern, "Unreachable match arm", b.node(head).span,
+                             if (values.possible.vacant()) "empty pattern" else "already covered by earlier arms");
+                return;
+            }
+            if (!guarded) covered = either(covered, values.certain);
+        }
+        def rest := remaining(all, covered);
+        if (!rest.vacant()) b.table.fail(DiagnosticCode.NonExhaustiveMatch,
+            #"Non-exhaustive match on '{type.name}'", b.unit.token(b.part(id, 0).pastToken).span, missing(rest));
+    }
+}
+
+pub fn checkCoverage(Body b, NodeId id, ResolvedType type) {
+    def base := type.payload();
+    usize width = 64;
+    bool sign = false;
+    Space present = {false, true, [], []};
+    if (base.integer() && base.width(b.program.sizeBits) != 0) {
+        width = base.width(b.program.sizeBits);
+        sign = !base.unsignedInteger();
+        present = interval(limit(width, sign, false), limit(width, sign, true));
+    } else if (base.name == Keyword.KBoolean) present = interval("0", "1");
+    else if (base.name == Keyword.KCharacter) {
+        // Unicode scalar values exclude surrogate code points.
+        present = either(interval("0", "55295"), interval("57344", "1114111"));
+    } else if (base.symbol != 0 && !base.array() && !base.borrowed()
+               && b.table.syntax(base.symbol).kind == NodeKind.EnumDeclaration) {
+        usize count = 0;
+        usize entry = b.table.head(base.symbol);
+        while (entry != 0) {
+            if (b.table.get(b.table.entry(entry).target).kind == SymbolKind.EnumCase) count++;
+            entry = b.table.entry(entry).next;
+        }
+        present = interval("0", (count - 1)::str);
+    }
+    def domain := Domain::new(b, type, width, sign, present);
+    domain.check(id);
+    domain::delete;
+}

@@ -637,10 +637,41 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         return selected ?: result;
     }
 
+    // Any-of can prove presence only when every alternative requires it.
+    // Leave arbitrary disjunctions alone, including tests in user guards.
+    mt<NodeId?> presentPattern(NodeId id) {
+        def n := node(id);
+        if (n.kind == NodeKind.MatchPattern) {
+            def test := child(id, 0);
+            def read := child(test, 0);
+            if (!program.expression(body, read).first().nullable()
+                || (n.value == Operator.ONotEqual && node(unit.ungroup(child(test, 1))).kind == NodeKind.NullLiteral))
+                return read;
+        }
+        if (n.kind != NodeKind.BinaryExpression || !isLogical(n.value)) return null;
+        NodeId? left := presentPattern(child(id, 0));
+        if (n.value == Operator.OAnd && left != null) return left;
+        if (n.value == Operator.OOr && left == null) return null;
+        return presentPattern(child(id, 1));
+    }
+
     pub mt narrow(NodeId id, bool truth) {
         Node n := node(id);
         if (n.kind == NodeKind.GroupExpression) narrow(child(id, 0), truth);
         if (n.kind == NodeKind.QuantifiedComparison) narrow(child(id, 1), truth);
+        if (n.kind == NodeKind.MatchPattern) {
+            def test := child(id, 0);
+            def read := child(test, 0);
+            if (node(unit.ungroup(child(test, 1))).kind == NodeKind.NullLiteral) {
+                if (truth == (node(test).value == Operator.ONotEqual)) remember(testedSource(read));
+                return;
+            }
+            if (truth && !program.expression(body, read).first().nullable()
+                && program.expression(body, program.comparisonSource(body, read)).first().nullable())
+                remember(testedSource(read));
+            narrow(test, truth);
+            return;
+        }
         if (n.kind == NodeKind.UnaryExpression && n.value == Operator.ONot) narrow(child(id, 0), !truth);
         if (n.kind == NodeKind.TypeCheck) {
             NodeId source := unit.ungroup(testedSource(child(id, 0)));
@@ -665,6 +696,10 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             def left := child(id, 0);
             def right := child(id, 1);
             bool both := n.value == Operator.OAnd;
+            if (truth && !both) {
+                NodeId? read := presentPattern(id);
+                if (read != null) remember(testedSource(read));
+            }
             if (truth == both) {
                 narrow(left, truth);
                 narrow(right, truth);
@@ -777,7 +812,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         }
         if (n.kind == NodeKind.ElvisExpression && node(unit.ungroup(child(id, 0))).kind == NodeKind.NullLiteral)
             return representedType(child(id, 1));
-        if (n.kind == |(.IfExpression, .IfStatement)) {
+        if (n.kind == |(.IfExpression, .IfStatement, .MatchExpression)) {
             for (def item <- metadata) if (item.site.index == id.index) return item.subject;
         }
         return null;

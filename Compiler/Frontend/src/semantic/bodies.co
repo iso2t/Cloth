@@ -103,10 +103,11 @@ fn checkPrimary(Body b, Symbol s) {
 fn<bool> valueArm(Body b, NodeId id) {
     def n := b.node(id);
     if (n.kind == NodeKind.Block && n.childCount != 0) return valueArm(b, b.child(id, n.childCount - 1));
-    if (n.kind == NodeKind.ExpressionStatement) return b.program.expression(b.body, b.child(id, 0)).results::size != 0;
-    if (n.kind != NodeKind.IfStatement || n.childCount % 2 == 0) return false;
+    if (n.kind == NodeKind.ExpressionStatement) return valueArm(b, b.child(id, 0));
+    if (n.kind != &(.IfStatement, .MatchExpression)) return b.program.expression(b.body, id).results::size != 0;
+    if (n.kind == NodeKind.IfStatement && n.childCount % 2 == 0) return false;
     for (def i <- 0..n.childCount)
-        if ((i % 2 == 1 || i + 1 == n.childCount) && !valueArm(b, b.child(id, i))) return false;
+        if (n.isArm(i) && !valueArm(b, b.child(id, i))) return false;
     return true;
 }
 
@@ -215,7 +216,7 @@ fn checkCallable(Body b) {
                 b.table.fail(DiagnosticCode.MissingReturn, "Not every path returns a value", n.span, "", s.span);
             if (!b.failed() && b.results::size == 0 && n.childCount == 1
                 && b.unit.token(n.firstToken).lexeme == Operator.OAssign
-                && b.part(child, 0).kind == NodeKind.IfStatement && valueArm(b, b.child(child, 0)))
+                && b.part(child, 0).kind == |(.IfStatement, .ExpressionStatement) && valueArm(b, b.child(child, 0)))
                 b.table.fail(DiagnosticCode.ValueInVoid, "This callable declares no results", b.part(child, 0).span, "", s.span);
         } else if (n.kind == NodeKind.Initializer) {
             usize primary := b.table.member(s.owner, b.table.get(s.owner).name, SymbolKind.Constructor);

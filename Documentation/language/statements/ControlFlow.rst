@@ -35,6 +35,130 @@ Only the selected branch is evaluated. A division in the other branch
 is skipped, as in the `conditional expressions example
 <../../../Compiler/Tests/Frontend/Driver/Inputs/conditional-values.co>`_.
 
+Match expressions and statements
+--------------------------------
+
+Write ``...`` after the value to match. Cloth evaluates that subject once,
+tries the arms from top to bottom and runs the first one whose pattern
+and optional guard succeed. Execution leaves the match after that arm.
+Every match must cover all possible inputs, even when used as a statement.
+
+.. code-block:: text
+
+   typedef<enum> Mode { pub Help, pub Version, pub Tree, pub Symbols, pub Check; }
+
+   fn<string> describeMode(Mode mode, bool verbose) = mode... {
+       .Help if (verbose) = "Detailed help";
+       .Help = "Help";
+       .Version = "Version";
+       |(.Tree, .Symbols, .Check) = "Frontend";
+   };
+
+Here the first arm checks ``verbose`` only for ``.Help``. If the guard is
+false, the second arm handles that case. The last arm handles any of
+three cases. Adding a case to ``Mode`` makes this match incomplete until
+the new case is covered.
+
+Patterns and guards
+~~~~~~~~~~~~~~~~~~~
+
+* A bare value must be a compatible constant. Write ``.Help``, ``Mode.Help``,
+  a literal, or a named constant. Bare enum cases compare tags even if
+  the enum overloads ``==``. A numeric range tests membership. For example,
+  ``0..10`` excludes 10 and ``0..=10`` includes it.
+* Write an operator before a runtime operand, as in ``== expected`` or
+  ``< limit``. Explicit ``==``, ``!=``, ``===``, ``<``, ``<=``, ``>`` and ``>=``
+  follow the usual comparison rules, including overload resolution.
+* Use ``is`` for type, range and state tests. For example, ``is Player``
+  checks the runtime type and ``is &(Playing, Muted)`` checks that both
+  states are active.
+* Use ``|(p, q)`` for any pattern and ``&(p, q)`` for all patterns. A
+  group takes at least two patterns and can nest. Tests run left to right
+  and stop as soon as the answer is known. An operator before a group
+  applies to each member. Inside a group, ``&(>= low, < high)`` tests
+  two different bounds.
+* For a nullable subject, ``null`` matches absence. A pattern on the
+  payload skips its comparison and any operand effects on absence.
+  A successful test can narrow a stable binding in the guard and body.
+  Writing to that binding can invalidate the proof.
+* A guard is ``if (condition)`` after the whole pattern. The condition
+  must produce a ``bool``. A single unguarded ``else`` may appear last.
+
+.. code-block:: text
+
+   fn<int> sign(int? value) = value... {
+       null = -2;
+       < 0 = -1;
+       0 = 0;
+       > 0 if (value < 10) = value;
+       > 0 = 10;
+   };
+
+Arm bodies
+~~~~~~~~~~
+
+Use ``= expression;`` for a short arm. The ``=`` separates the pattern
+from the result. Use braces directly after the pattern or guard for a
+block. In a value match, each arm that reaches the end must supply the
+same number of compatible results. The last expression in a block
+supplies its results. An arm that returns from the function or jumps
+to an enclosing loop supplies no results to the match.
+
+.. code-block:: text
+
+   fn<int, int> pair(bool small) = small... {
+       true = 0, 10;
+       false {
+           def upper := 100;
+           10, upper;
+       }
+   };
+
+A binding, ``return`` or expression-bodied function keeps its own final
+semicolon. A standalone match ends at the closing brace. Write
+``else {}`` to explicitly do nothing for the remaining inputs. The
+``continue`` and ``break`` below target the loop. The sum is 6.
+
+.. code-block:: text
+
+   fn<int> sum() {
+       int total = 0;
+       for (def i <- 0..10) {
+           i... {
+               0 { continue; }
+               4 { break; }
+               else {}
+           }
+           total += i;
+       }
+       return total;
+   }
+
+Exhaustiveness and reachability
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Only unguarded arms establish coverage. For ``bool`` cover both values.
+For an enum cover every case, including private ones. Use ``else`` when
+a case is inaccessible. For a nullable type also cover ``null``. An
+``is T`` test that accepts every present value covers the whole payload.
+
+For integers the checker combines constant comparisons and ranges across
+the full signed or unsigned width. For instance, ``< 0``, ``0`` and ``> 0``
+cover an ``int``. Character coverage includes every Unicode scalar value.
+Runtime operands, overloaded comparisons and state tests cannot guarantee
+coverage. String literals and floating-point comparisons need a fallback
+such as ``else``. In particular, neither ``< 0.0`` nor ``>= 0.0`` matches NaN.
+
+Partial overlap is valid. After ``0``, the pattern ``0..10`` still handles
+1 through 9. Reversing these arms makes ``0`` unreachable. The checker
+reports invalid patterns (``C3153``), missing coverage (``C3154``) and
+provably unreachable patterns or a redundant ``else`` (``C3155``).
+See the `executable matches
+<../../../Compiler/Tests/Frontend/Driver/match-expressions.co>`_,
+`result and control-flow examples
+<../../../Compiler/Tests/Frontend/Driver/match-results.co>`_ and
+`diagnostic examples <../../../Compiler/Tests/Frontend/Semantic/match-diagnostics.test>`_.
+
 While and do/while loops
 ------------------------
 

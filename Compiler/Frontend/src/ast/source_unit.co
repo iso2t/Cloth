@@ -22,7 +22,7 @@ pub typedef<enum> NodeKind {
         ResultList, MemberCallExpression, ScopedCallExpression, SafeMemberCallExpression,
         CallExpression, NamedArgument, MemberExpression, SafeMemberExpression, ProviderExpression,
         IndexExpression, NewExpression, DeleteExpression, GuardedAccessExpression,
-        QuantifiedComparison, ComparisonSubject, InferredCase;
+        QuantifiedComparison, ComparisonSubject, InferredCase, MatchExpression, MatchPattern;
     }
 }
 
@@ -33,6 +33,11 @@ pub typedef<struct> NodeId { pub usize index; }
 pub typedef<struct> Node {
     pub NodeKind kind, pub string value, pub TokenSpan span,
     pub usize firstToken, pub usize pastToken, pub usize firstChild, pub usize childCount;
+
+    // Both conditionals store test/body pairs followed by an optional
+    // fallback. A match has one extra child for its captured subject.
+    pub mt<usize> firstTest() = if (kind == NodeKind.MatchExpression) 1 else 0;
+    pub mt<bool> isArm(usize i) = i >= firstTest() && (i + 1 == childCount || (i - firstTest()) % 2 == 1);
 }
 
 pub final typedef<class> SourceUnit {
