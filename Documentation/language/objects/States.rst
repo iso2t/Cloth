@@ -197,12 +197,14 @@ Repeating that second call skips the addition because ``Pending`` is absent.
 
 Use one guard per statement, with a space before the opening pipe and
 both pipes touching the condition. Combine tests with ``&&`` or ``||``.
-Only state operations accept this form. A type conversion like
-``n -> int`` and a namespace call like ``std::println(n)`` cannot take a
-state guard.
+Standalone conversions like ``n -> int`` and namespace calls like
+``std::println(n)`` cannot take a state guard.
 
-A guarded call discards any result. To use a result, supply both values
-in an `if expression <../statements/ControlFlow.rst#conditionals>`_ or use
+A standalone guarded call discards its result. To keep the previous
+value when the state is inactive, use an
+`assignment guard <../statements/Bindings.rst#assignment-guards>`_ as in
+``value = meter::reading() |meter is Loaded|;``. To supply a fallback,
+use an `if expression <../statements/ControlFlow.rst#conditionals>`_ or
 a `jump guard <../statements/ControlFlow.rst#jump-guards>`_ such as
 ``return meter::reading() |meter is Loaded|;`` followed by a fallback.
 See the `executable state guards <../../../Compiler/Tests/Frontend/Driver/state-guards.co>`_

@@ -6,7 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
 using parser.cursor: Mark, Parser;
 using parser.subs.bindings_parser: parseBinding, receiving, startsBinding;
-using parser.subs.expression_parser: assignment, continueExpression, finishResults, parseExpression, parseGuard, parseResults;
+using parser.subs.expression_parser: assignment, continueExpression, finishResults, parseExpression, parseGuard, parseToPipe;
 using parser.subs.loops: parseLoop;
 using token.token: Keyword, Operator, isStep;
 
@@ -68,9 +68,14 @@ fn<bool> writable(Parser p) {
 }
 
 fn trailingGuard(Parser p, Mark start, NodeKind kind) {
-    string form := if (kind == NodeKind.JumpGuard) "jump" else "state";
+    if (!p.at(Operator.OPipe) && !p.at(Operator.OOr)) return;
+    string form := kind... {
+        when .JumpGuard = "jump";
+        when .StateGuard = "state";
+        when _ = "assignment";
+    };
     if (p.at(Operator.OOr)) {
-        p.expected(#"a {form} guard containing a condition, as in '|ready|'");
+        p.expected(#"a condition inside the {form} guard, as in '|ready|'");
         return;
     }
     parseGuard(p, "|condition|", true);
@@ -108,9 +113,9 @@ fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
     if (!list && !writable(p)) p.expected("a writable assignment target");
     p.consumeOperator(op);
     bool update := isStep(op);
-    if (op == Operator.OAssign) parseResults(p);
-    else if (!update) parseExpression(p);
+    if (!update) parseToPipe(p, op == Operator.OAssign);
     p.finish(start, if (update) NodeKind.Update else NodeKind.Assignment, op);
+    trailingGuard(p, start, NodeKind.AssignmentGuard);
     return false;
 }
 
@@ -127,15 +132,11 @@ fn jump(Parser p, Mark start, NodeKind kind) {
         if (!p.at(Operator.OSemicolon) && !p.at(Operator.OBraceClose) && !p.at(Keyword.KElse)
             && !p.at(Operator.OPipe) && !p.at(Operator.OOr)
             && !p.eof() && !(p.whileTrailer && p.at(Keyword.KWhile))) {
-            // A single guard applies to the complete result list.
-            usize saved := p.guardHead;
-            p.guardHead = p.mark().token;
-            parseResults(p);
-            p.guardHead = saved;
+            parseToPipe(p, true);
         }
     }
     p.finish(start, kind);
-    if (p.at(Operator.OPipe) || p.at(Operator.OOr)) trailingGuard(p, start, NodeKind.JumpGuard);
+    trailingGuard(p, start, NodeKind.JumpGuard);
 }
 
 // Return true for a plain expression so a void function's equals body can

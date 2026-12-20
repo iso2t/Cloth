@@ -53,6 +53,7 @@ including in a statement. See the `match checking examples
 The parser uses the same pipe delimiters for match guards,
 `loop guards <../../language/statements/ControlFlow.rst#loop-guards>`_,
 `jump guards <../../language/statements/ControlFlow.rst#jump-guards>`_,
+`assignment guards <../../language/statements/Bindings.rst#assignment-guards>`_,
 `state guards <../../language/objects/States.rst#state-guards>`_ and
 `declaration guards <../../language/statements/Bindings.rst#numeric-binding-constraints>`_.
 In ``int n |0..4| = 2;`` the ``BindingDeclaration`` holds a ``BindingTarget``,
@@ -89,6 +90,14 @@ is a state or a state method. The join keeps only state memberships known
 on every continuing path, including changes through aliases. See the
 `state guard parser fixture <../../../Compiler/Tests/Frontend/Parser/state-guards.co>`_
 and `state guard cases <../../../Compiler/Tests/Frontend/Semantic/state-guard-cases.test>`_.
+
+``AssignmentGuard`` pairs a condition with the complete ``Assignment`` or
+``Update``. The checker can use a null check in the guard to narrow the
+target and the right-hand side. At the join it keeps presence facts
+shared by all continuing paths. A move on either path can consume a
+heap owner. See the `assignment parser fixture
+<../../../Compiler/Tests/Frontend/Parser/assignment-guards.co>`_ and
+`assignment guard cases <../../../Compiler/Tests/Frontend/Semantic/assignment-guard-cases.test>`_.
 
 Declaration collection builds a ``SymbolTable`` for each file, including
 the scopes of types and states. Overloads share a name and retain their

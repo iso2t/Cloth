@@ -38,10 +38,12 @@ sum. In ``x + y... { ... }`` the subject is ``y``.
 In a `match arm <../statements/ControlFlow.rst#patterns-and-guards>`_,
 `loop guard <../statements/ControlFlow.rst#loop-guards>`_,
 `jump guard <../statements/ControlFlow.rst#jump-guards>`_,
-`state guard <../objects/States.rst#state-guards>`_, or return value,
-write bitwise OR as ``a | b`` or ``a|b``. Symmetric spacing distinguishes
-the operator from the pipes around a guard. In ``return a | b |ready|;``,
-``ready`` guards the return of ``a | b``.
+`state guard <../objects/States.rst#state-guards>`_, or
+`assignment guard <../statements/Bindings.rst#assignment-guards>`_,
+write bitwise OR as ``a | b`` or ``a|b``. The same spacing applies at the
+top level of a return value or assignment's right-hand side. In
+``return a | b |ready|;`` and ``flags |= a | b |ready|;``, the guard
+controls the whole statement.
 
 Quantified comparisons
 ----------------------

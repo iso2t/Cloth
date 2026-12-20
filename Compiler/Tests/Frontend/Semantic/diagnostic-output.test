@@ -25,6 +25,14 @@
 # STATE-GUARD: .co:2:33
 # STATE-GUARD: ^^|^^
 
+# Highlight the condition alone, excluding the assignment and pipes.
+# RUN: echo 'fn f(int count) { int x = 0; x = 42 |count|; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=ASSIGNMENT-GUARD --input-file "%t.err"
+# ASSIGNMENT-GUARD: [C3014] Error: An assignment guard must have type bool
+# ASSIGNMENT-GUARD: .co:1:38
+# ASSIGNMENT-GUARD: ^^|^^
+
 # A parameter error highlights just the declared type, excluding final and the default.
 # RUN: echo 'fn f(int x, final int& v ?: x) {}' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"

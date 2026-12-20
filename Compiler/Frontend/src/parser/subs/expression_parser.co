@@ -414,7 +414,10 @@ fn<bool> closesGroup(Token t) =
     || t.type == TokenType.InterpolationEnd;
 
 // Symmetric spacing means bitwise OR, except at a separator or terminator.
-fn<bool> guardPipe(Parser p) {
+fn<bool> guardPipe(Parser p, string op) {
+    // Leave an empty trailing guard for the statement's diagnostic.
+    if (op == Operator.OOr) return p.at(Operator.OSemicolon, 1);
+    if (op != Operator.OPipe) return false;
     Token pipe := p.peek();
     return p.previous().touches(pipe) != pipe.touches(p.peek(1))
         || p.at(Operator.OAssign, 1) || p.at(Operator.OFinalAssign, 1)
@@ -424,8 +427,7 @@ fn<bool> guardPipe(Parser p) {
 // Only the outer statement can have a state guard. The checker resolves
 // bare '-> Name' and '::name()' to distinguish casts and namespace calls.
 fn<bool> stateGuardAhead(Parser p, string op) {
-    if (!(op == Operator.OPipe && guardPipe(p)) && !(op == Operator.OOr && p.at(Operator.OSemicolon, 1)))
-        return false;
+    if (!guardPipe(p, op)) return false;
     def action := p.unit.ungroup(p.unit.lastId());
     return p.unit.node(action).kind == |(.StateTransition, .CastExpression, .ScopedCallExpression);
 }
@@ -434,7 +436,7 @@ fn<bool> stateGuardAhead(Parser p, string op) {
 // such as x == |(1, 2) are consumed before this infix decision.
 fn<bool> guardDelimiter(Parser p, string op) {
     if (op == |(Operator.OAssign, Operator.OFinalAssign, Operator.OBraceOpen, Operator.OPipeEqual)) return true;
-    if (op != Operator.OPipe || !guardPipe(p)) return false;
+    if (!guardPipe(p, op)) return false;
 
     // Only a top-level pipe can delimit the guard. A nested call, group,
     // subscript or interpolation keeps its normal expression grammar.
@@ -465,6 +467,15 @@ fn matchTest(Parser p, Node subject) {
     p.finish(test, NodeKind.BinaryExpression, Operator.OAnd.spelling);
 }
 
+// One trailing guard applies to the complete assignment or return.
+pub fn parseToPipe(Parser p, bool results ?: false) {
+    usize saved := p.guardHead;
+    p.guardHead = p.mark().token;
+    if (results) parseResults(p);
+    else parseExpression(p);
+    p.guardHead = saved;
+}
+
 // The pipes touch the guard. Only a trailing statement guard can have a
 // statement terminator immediately after its closing pipe.
 pub fn parseGuard(Parser p, string form, bool trailing ?: false) {
@@ -473,10 +484,7 @@ pub fn parseGuard(Parser p, string form, bool trailing ?: false) {
         return;
     }
     p.advance();
-    usize saved := p.guardHead;
-    p.guardHead = p.mark().token;
-    parseExpression(p);
-    p.guardHead = saved;
+    parseToPipe(p);
     if (!p.at(Operator.OPipe) || !p.previous().touches(p.peek()) || (!trailing && p.peek().touches(p.peek(1)))) {
         p.expected(if (trailing) "a closing '|' touching the guard before ';'"
                    else "a closing '|' touching the guard, followed by a space");

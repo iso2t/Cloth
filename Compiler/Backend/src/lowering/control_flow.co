@@ -59,7 +59,7 @@ fn transfer(FunctionLowering f, BlockRef target) {
 fn<ValueRef[]> armValues(FunctionLowering f, ResultExit exit, NodeId branch, bool returning) {
     NodeId tail = branch;
     def n := f.unit.node(branch);
-    if (n.kind == |(.ReturnStatement, .JumpGuard)) {
+    if (n.kind == |(.ReturnStatement, .JumpGuard, .AssignmentGuard)) {
         statement(f, branch);
         return [];
     }

@@ -29,6 +29,56 @@ at ``null``, write ``int? count = null;``. A ``for`` loop also accepts
 a type or ``def`` before its binding name. See `Control flow
 <ControlFlow.rst>`_.
 
+Assignment guards
+-----------------
+
+Add ``|condition|`` before the semicolon to make a write conditional.
+Cloth evaluates the ``bool`` condition once, **before either side** of the
+assignment. If it is false, execution continues at the next statement.
+Any effects of evaluating the guard remain.
+
+.. code-block:: text
+
+   fn<int> setHealth(int? next) {
+       int health |0..=100| = 40;
+       health = next |next != null && health::accepts(next)|;
+       return health;
+   }
+
+   fn<int> spread(int low, int high) {
+       low, high = high, low |low > high|;
+       return high - low;
+   }
+
+``setHealth(42)`` returns 42. Both ``setHealth(null)`` and ``setHealth(101)``
+return 40. The null check lets the assignment read ``next`` as an integer.
+The `declaration guard <#numeric-binding-constraints>`_ on ``health``
+defines the range that ``::accepts`` checks. The trailing guard applies to
+one assignment statement. Declarations still require an initializer, and
+``:=`` still declares an immutable binding.
+
+In ``spread``, one guard covers the entire swap. The same rule applies
+to calls returning several results, including ``_, high = limits() |ready|;``.
+If ``ready`` is false, Cloth skips the call.
+
+Compound assignments and standalone updates also accept a guard.
+For example, ``items[index()] += amount() |ready|;`` skips both calls,
+the index checks and the write when ``ready`` is false. When it is true,
+the ordinary evaluation order and runtime checks apply. The same rule
+applies to ``count++ |ready|;`` and ``count-- |ready|;``. The counter step
+inside a ``for`` header has its own `step syntax <ControlFlow.rst#explicit-steps>`_.
+
+Leave a space before the opening pipe and keep both pipes touching the
+condition. Combine tests with ``&&`` or ``||`` inside a single guard.
+Write top-level bitwise OR as ``a | b`` or ``a|b``, as in
+``flags = a | b |enabled|;``.
+
+The compiler still checks the assignment even for ``|false|``. Writing to
+an immutable binding, assigning the wrong type or storing a constant
+outside a declared range remains an error. See the
+`executable examples <../../../Compiler/Tests/Frontend/Driver/assignment-guards.co>`_
+and `checking examples <../../../Compiler/Tests/Frontend/Semantic/assignment-guard-cases.test>`_.
+
 Heap-backed locals
 ------------------
 
@@ -261,8 +311,9 @@ given ``const Range<int> VALUES = 13..16;``, the declaration
 ``int n |VALUES| = 14;`` allows 13, 14, and 15.
 The compiler reports ``C3143`` for a local range variable, a runtime
 endpoint or an empty range. A declaration guard accepts only ranges.
-Use a `match guard <ControlFlow.rst#patterns-and-guards>`_ to filter
-an arm with a boolean condition. See the
+Use an `assignment guard <#assignment-guards>`_ to skip a write or a
+`match guard <ControlFlow.rst#patterns-and-guards>`_ to filter an arm
+with a boolean condition. See the
 `named constraint example <../../../Compiler/Tests/Frontend/Driver/Inputs/constants/ranges.co>`_.
 
 An inline range can use a constant in either endpoint, as in

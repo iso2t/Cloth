@@ -428,6 +428,13 @@ The false branch reaches the next statement without entering the state
 runtime. The `state guard tests <../../../Compiler/Tests/Frontend/Driver/state-guards.co>`_
 trace receiver and argument evaluation, entry hooks and dispatch.
 
+For ``AssignmentGuard``, branch on the condition before computing a
+destination. The true branch lowers the original assignment or update,
+including index validation, value evaluation and binding checks. The
+false branch skips all of that work. The `assignment guard tests
+<../../../Compiler/Tests/Frontend/Driver/assignment-guards.co>`_ trace
+an overloaded indexed update and both values of a swap.
+
 Guarded access evaluates the receiver once. When the checked
 type is nullable, its presence byte branches around the continuation.
 On the present edge, the continuation refers to the captured

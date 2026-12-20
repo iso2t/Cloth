@@ -237,7 +237,7 @@ pub fn<bool> statement(FunctionLowering f, NodeId id) {
     if (n.kind == NodeKind.Block) return block(f, id);
     usize mark := f.mark();
     n.kind... {
-        when |(.IfStatement, .LoopGuard, .JumpGuard, .StateGuard) = conditional(f, id, false);
+        when |(.IfStatement, .LoopGuard, .JumpGuard, .StateGuard, .AssignmentGuard) = conditional(f, id, false);
         when |(.WhileStatement, .DoWhileStatement, .ForStatement) = {
             // Borrow sites in conditions, step expressions and deferred reads
             // can repeat even when no break/continue target has been installed.

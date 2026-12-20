@@ -13,7 +13,7 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
     pub def<bool> failed = false;
     pub def<bool> inState = false;
     pub def<bool> whileTrailer = false;
-    // Start of a pattern, return value or guard with top-level pipe delimiters.
+    // Start of a pattern, value list or condition with top-level pipe delimiters.
     pub def<usize> guardHead = usize::max;
     pub def<bool> tentative = false;
     pub def<bool> bindingReturn = false;

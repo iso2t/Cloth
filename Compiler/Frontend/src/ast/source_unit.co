@@ -12,7 +12,7 @@ pub typedef<enum> NodeKind {
         FieldDeclaration, HeaderField, Initializer, ParentType, StateOwner,
         TypeReference, TypeArgument, TypeParameter, TypeBound, ConstructorBound, DefaultType,
         ReturnType, Parameter, DefaultArgument, Block, ExpressionBody, IntrinsicBody, InteropBody,
-        BindingDeclaration, BindingTarget, BindingGuard, DeferredBlock, Assignment, Update,
+        BindingDeclaration, BindingTarget, BindingGuard, DeferredBlock, Assignment, Update, AssignmentGuard,
         ExpressionStatement, ReturnStatement, IfStatement, WhileStatement, DoWhileStatement,
         ForStatement, LoopGuard, JumpGuard, StateGuard, BreakStatement, ContinueStatement, Discard,
         NameExpression, TypeExpression, StateExpression, IntegerLiteral, FloatLiteral,
@@ -154,7 +154,7 @@ pub final typedef<class> SourceUnit {
         usize first := edges::size;
         // A trailing statement guard is written last but evaluated first.
         // Give conditional visitors the usual test/body order.
-        if (kind == |(NodeKind.JumpGuard, NodeKind.StateGuard)) {
+        if (kind == |(NodeKind.JumpGuard, NodeKind.StateGuard, NodeKind.AssignmentGuard)) {
             edges.append(pending[base + 1]);
             edges.append(pending[base]);
         } else for (def i <- base..pending::size) edges.append(pending[i]);

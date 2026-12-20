@@ -478,7 +478,10 @@ End each write with a semicolon.
 The program returns 12. Cloth calls ``counted`` once, reads 1 from
 ``count``, and stores 2. Changing the statement to
 ``counted(count, calls) += 2;`` attempts to store 3 and stops with
-``binding constraint violated``.
+``binding constraint violated``. With the
+`assignment guard <../statements/Bindings.rst#assignment-guards>`_
+in ``counted(count, calls) += 1 |count == 0|;``, Cloth skips the call
+and the update. The program returns 1.
 
 Cloth captures the slot before evaluating the right-hand side. A compound
 assignment also reads the old value at that point. If the right-hand side
