@@ -9,7 +9,7 @@ typedef<class> Box(pub def<int> value, bool ready) {
 fn destroy(Box box) { box::delete; }
 
 pub fn<int> main(string[] args) {
-    int count { .constraint = 0..3 } = 1;
+    int count |0..3| = 1;
     int& alias = slot(count);
     def saved = slot(count);
     if (args::size != 0) {

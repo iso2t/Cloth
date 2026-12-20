@@ -6,7 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
 using parser.cursor: Mark, Parser;
 using parser.subs.bindings_parser: parseBinding, receiving, startsBinding;
-using parser.subs.expression_parser: assignment, continueExpression, finishResults, parseExpression, parseResults;
+using parser.subs.expression_parser: assignment, continueExpression, finishResults, parseExpression, parseGuard, parseToPipe;
 using parser.subs.loops: parseLoop;
 using token.token: Keyword, Operator, isStep;
 
@@ -67,6 +67,21 @@ fn<bool> writable(Parser p) {
         || (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul);
 }
 
+fn trailingGuard(Parser p, Mark start, NodeKind kind) {
+    if (!p.at(Operator.OPipe) && !p.at(Operator.OOr)) return;
+    string form := kind... {
+        when .JumpGuard = "jump";
+        when .StateGuard = "state";
+        when _ = "assignment";
+    };
+    if (p.at(Operator.OOr)) {
+        p.expected(#"a condition inside the {form} guard, as in '|ready|'");
+        return;
+    }
+    parseGuard(p, kind);
+    p.finish(start, kind);
+}
+
 fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
     bool list := assignmentList(p);
     if (list) {
@@ -76,6 +91,11 @@ fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
     } else parseExpression(p, 0, true);
     if (p.failed) return false;
     string op := p.peekOperator();
+    if (!valueArm && op == |(Operator.OPipe, Operator.OOr)) {
+        p.finish(start, NodeKind.ExpressionStatement);
+        trailingGuard(p, start, NodeKind.StateGuard);
+        return false;
+    }
     if (!assignment(op)) {
         // A comma after a value arm belongs to its surrounding result or argument list.
         if (!valueArm) finishResults(p, start);
@@ -92,9 +112,9 @@ fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
     if (!list && !writable(p)) p.expected("a writable assignment target");
     p.consumeOperator(op);
     bool update := isStep(op);
-    if (op == Operator.OAssign) parseResults(p);
-    else if (!update) parseExpression(p);
+    if (!update) parseToPipe(p, op == Operator.OAssign);
     p.finish(start, if (update) NodeKind.Update else NodeKind.Assignment, op);
+    trailingGuard(p, start, NodeKind.AssignmentGuard);
     return false;
 }
 
@@ -103,6 +123,19 @@ pub fn rejectMisplaced(Parser p) {
         "'using' imports must appear in the file header before ordinary declarations", p.peek().span);
     if (p.at(Keyword.KMt)) p.fail(DiagnosticCode.MethodOutsideType,
         "A 'mt' declaration requires an enclosing 'typedef'", p.peek().span);
+}
+
+fn jump(Parser p, Mark start, NodeKind kind) {
+    if (kind == NodeKind.ReturnStatement) {
+        p.bindingReturn = true;
+        if (!p.at(Operator.OSemicolon) && !p.at(Operator.OBraceClose) && !p.at(Keyword.KElse)
+            && !p.at(Operator.OPipe) && !p.at(Operator.OOr)
+            && !p.eof() && !(p.whileTrailer && p.at(Keyword.KWhile))) {
+            parseToPipe(p, true);
+        }
+    }
+    p.finish(start, kind);
+    trailingGuard(p, start, NodeKind.JumpGuard);
 }
 
 // Return true for a plain expression so a void function's equals body can
@@ -126,15 +159,11 @@ pub fn<bool> parseStatement(Parser p, bool valueArm ?: false, bool direct ?: fal
         parseLoop(p);
         return false;
     } else if (p.take(Keyword.KReturn)) {
-        p.bindingReturn = true;
-        if (!p.at(Operator.OSemicolon) && !p.at(Operator.OBraceClose) && !p.at(Keyword.KElse)
-            && !p.eof() && !(p.whileTrailer && p.at(Keyword.KWhile)))
-            parseResults(p);
-        p.finish(start, NodeKind.ReturnStatement);
+        jump(p, start, NodeKind.ReturnStatement);
         p.semicolon("return statement");
         return false;
-    } else if (p.take(Keyword.KContinue)) p.finish(start, NodeKind.ContinueStatement);
-    else if (p.take(Keyword.KBreak)) p.finish(start, NodeKind.BreakStatement);
+    } else if (p.take(Keyword.KContinue)) jump(p, start, NodeKind.ContinueStatement);
+    else if (p.take(Keyword.KBreak)) jump(p, start, NodeKind.BreakStatement);
     else if (expressionStatement(p, start, valueArm)) {
         if (valueArm) return true;
         // A standalone braced match ends at its closing brace. A value

@@ -14,6 +14,7 @@ using lowering.constants: constant;
 using lowering.control_flow: conditional, loop, loopJump;
 using lowering.expressions: expression;
 using lowering.heap_cells: lowerCell;
+using lowering.invariants: owners, checkOwners, mutated;
 using lowering.function: FunctionLowering;
 using lowering.index_operators: indexed, updateOperator;
 using lowering.struct_receiver: memberReceiver, pack;
@@ -40,6 +41,7 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
     def types := f.owner.program.expression(f.context, source).results;
     bool deferred := bind && f.unit.node(source).kind == NodeKind.DeferredBlock;
     ValueRef[] values = [];
+    ValueRef[] affected = [];
     if (!deferred) {
         def producer := expression(f, source);
         if (!f.active()) return;
@@ -65,8 +67,13 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
             def place := f.place(target);
             f.checkReceiverAccess(target);
             store(f, target, type, place, value);
+            if (f.active() && f.owner.program.invariantBorrows) {
+                def chain := owners(f, target);
+                if (!f.module.isZero(chain)) affected.append(chain);
+            }
         }
     }
+    checkOwners(f, id, affected);
 }
 
 // As in readValue, validate the borrow before reloading the address
@@ -91,7 +98,7 @@ fn assign(FunctionLowering f, NodeId id) {
         if (f.active()) f.bindCell(name, local.type, cell, n.value == Operator.OFinalAssign);
         return;
     }
-    if (bind && n.childCount == 3 && f.unit.childNode(id, 1).kind == NodeKind.BindingOption) {
+    if (bind && n.childCount == 3 && f.unit.childNode(id, 1).kind == NodeKind.BindingGuard) {
         NodeId target := f.unit.child(id, 0);
         NodeId source := f.unit.child(id, 2);
         LocalReference? local := f.owner.program.local(f.context, target);
@@ -214,6 +221,7 @@ fn assign(FunctionLowering f, NodeId id) {
     if (!update && path != null) {
         if (dest.path::size != 0) path.place = refresh(f, dest);
         writeRow(f, target, path, value);
+        mutated(f, target);
         return;
     }
     // Validate the captured owner before resolving the address again.
@@ -224,6 +232,7 @@ fn assign(FunctionLowering f, NodeId id) {
         f.checkReceiverAccess(target);
     SlotAddress place := if (!update || projected) refresh(f, dest) else dest.place;
     store(f, target, stored, place, value);
+    mutated(f, target);
 }
 
 // Return whether the current insertion point still needs a terminator.
@@ -237,7 +246,7 @@ pub fn<bool> statement(FunctionLowering f, NodeId id) {
     if (n.kind == NodeKind.Block) return block(f, id);
     usize mark := f.mark();
     n.kind... {
-        when .IfStatement = conditional(f, id, false);
+        when |(.IfStatement, .LoopGuard, .JumpGuard, .StateGuard, .AssignmentGuard) = conditional(f, id, false);
         when |(.WhileStatement, .DoWhileStatement, .ForStatement) = {
             // Borrow sites in conditions, step expressions and deferred reads
             // can repeat even when no break/continue target has been installed.

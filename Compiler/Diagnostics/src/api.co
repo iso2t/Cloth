@@ -180,8 +180,7 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         InvalidCollectionOwnership("C3138"),
         InvalidRangeValue("C3139"),
         DuplicateDeclaration("C3140"),
-        UnknownBindingOption("C3141"),
-        DuplicateBindingOption("C3142"),
+        // C3141 and C3142 are reserved for the former binding options.
         InvalidBindingConstraint("C3143"),
         BindingConstraintViolation("C3144"),
         InvalidCBinding("C3145"),
@@ -195,6 +194,11 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         InvalidPattern("C3153"),
         NonExhaustiveMatch("C3154"),
         UnreachablePattern("C3155"),
+        InvalidCallableGuard("C3156"),
+        PreconditionViolation("C3157"),
+        InvalidInvariant("C3158"),
+        InvariantViolation("C3159"),
+        InvariantBorrow("C3160"),
         UnsupportedTarget("C4000"),
         LlvmTarget("C4020"),
         LlvmEmission("C4021"),
@@ -203,6 +207,8 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         UnsupportedLowering("C4040"),
         CInteropToolchain("C4041"),
         NonzeroExit("C5000"),
+        RuntimePreconditionViolation("C5001"),
+        RuntimeInvariantViolation("C5002"),
         InvalidIr("C9001"),
         AbiLayout("C9002");
     }

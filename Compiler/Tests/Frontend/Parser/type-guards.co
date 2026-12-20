@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+typedef<struct> Pair<T> |low <= high| {
+    pub T low, pub T high;
+}
+typedef<class> Mask(pub int flags) |(flags | 2) == 3|;
+typedef<class> Child(int n) : Mask(n) |n > 0 && n < 10| {
+    pub mt<int> shift(int delta) |delta > 0| = n + delta;
+}
+
+// CHECK-LABEL: StructDeclaration: Pair
+// CHECK: TypeParameter: T
+// CHECK: TypeGuard [4:25-4:38]
+// CHECK-NEXT: BinaryExpression: <=
+// CHECK-NEXT: NameExpression: low
+// CHECK-NEXT: NameExpression: high
+// CHECK: FieldDeclaration: low
+// CHECK-LABEL: ClassDeclaration: Mask
+// CHECK: HeaderField: flags
+// CHECK: TypeGuard
+// CHECK-NEXT: BinaryExpression: ==
+// CHECK-NEXT: GroupExpression
+// CHECK-NEXT: BinaryExpression: |
+// CHECK-LABEL: ClassDeclaration: Child
+// CHECK: ParentType: Mask
+// CHECK: TypeGuard
+// CHECK-NEXT: BinaryExpression: &&
+// CHECK: MethodDeclaration: shift
+// CHECK: CallableGuard
+// CHECK: ExpressionBody

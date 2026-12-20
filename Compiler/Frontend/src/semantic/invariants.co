@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// See Documentation/language/types/Declarations.rst
+
+using Diagnostics: DiagnosticCode;
+using ast.source_unit: NodeId, NodeKind;
+using semantic.body_checker: Body;
+using semantic.expressions: scalar;
+using semantic.checked_program: CheckedProgram, Fact, Parameter;
+using semantic.constant_values: ConstantValue;
+using semantic.constants: ConstantArgument, evaluateConstant;
+using semantic.preconditions: callInputs, constantInput;
+using semantic.types: ResolvedType;
+using semantic.symbol_table: SymbolKind;
+using token.token: Keyword, Operator, TokenSpan, isEquality;
+
+// Reject explicit effects before ordinary expression checking can record
+// them. Check implicit calls again after operator and member resolution.
+fn validate(Body b, NodeId id, bool resolved) {
+    if (b.failed()) return;
+    def n := b.node(id);
+    def k := n.kind;
+    string reason = "";
+    if (!resolved) {
+        if (k == |(.CallExpression, .MemberCallExpression, .SafeMemberCallExpression, .ScopedCallExpression,
+                  .NewExpression, .DeleteExpression, .StateTransition, .Assignment, .Update, .BindingDeclaration,
+                  .ReturnStatement, .BreakStatement, .ContinueStatement, .ForStatement, .WhileStatement,
+                  .DoWhileStatement, .InterpolatedString, .StructLiteral))
+            reason = "A type guard requires a side-effect-free condition";
+        // Formatting an array can dispatch to each element's ::str
+        // operator without binding a call on the array expression.
+        else if (k == NodeKind.ProviderExpression && n.value == "str")
+            reason = "A type guard cannot format a value";
+        else if (k == NodeKind.UnaryExpression && n.value == |(Operator.OMul, Operator.OAmpersand))
+            reason = "A type guard cannot use a borrowed address";
+    } else {
+        def program := b.program;
+        if (program.callTarget(b.body, id) != null || program.indexed(b.body, id) != null
+            || program.projection(b.body, id) != 0)
+            reason = "A type guard cannot invoke a user-defined operator";
+        if (k == |(.MemberExpression, .SafeMemberExpression, .TypeCheck)) {
+            def base := b.unit.ungroup(b.child(id, 0));
+            def source := program.expression(b.body, base);
+            if (!source.receiver && program.isObject(source.first().payload()) && b.node(base).value != Keyword.KSelf)
+                reason = "A type guard cannot depend on another object's state or fields";
+        }
+        if (k == NodeKind.BinaryExpression && isEquality(n.value)) {
+            def left := program.expression(b.body, b.child(id, 0)).first();
+            def right := program.expression(b.body, b.child(id, 1)).first();
+            if (program.isObject(left.payload()) && program.isObject(right.payload()))
+                reason = "Use identity or a null test instead of object equality in a type guard";
+            // Structural equality can invoke an overload on a nested
+            // field even though the top-level comparison is built in.
+            ResolvedType leaf = left.payload();
+            while (leaf.array()) leaf = leaf.element().payload();
+            if (right.name != Keyword.KNull && (program.equalityEffects(leaf) ?: false))
+                reason = "A type guard cannot invoke a user-defined equality operator";
+        }
+    }
+    if (reason != "") {
+        b.table.fail(DiagnosticCode.InvalidInvariant, reason, n.span);
+        return;
+    }
+    for (def i <- 0..n.childCount) validate(b, b.child(id, i), resolved);
+}
+
+pub fn checkInvariant(Body b, NodeId guard) {
+    for (def i <- 0..b.node(guard).childCount) {
+        def id := b.child(guard, i);
+        validate(b, id, false);
+        if (b.failed()) return;
+        def type := scalar(b, id);
+        validate(b, id, true);
+        if (type.name != Keyword.KBoolean)
+            b.table.fail(DiagnosticCode.NonBooleanCondition, "A type guard must have type bool", b.node(id).span);
+        if (b.failed()) return;
+        b.narrow(id, true);
+    }
+}
+
+// Only reject a provably false predicate. No user code runs in this pass.
+fn prove(CheckedProgram program, usize guard, final ConstantArgument[] inputs, TokenSpan where) {
+    def table := program.table;
+    def symbol := program.symbolFor(guard);
+    def unit := table.unit(symbol);
+    def declaration := table.get(symbol).declaration;
+    def list := unit.node(declaration);
+    for (def i <- 0..list.childCount) {
+        def test := unit.child(declaration, i);
+        ConstantValue? result := evaluateConstant(program, guard, test, false, inputs = inputs);
+        // Invariants are pure. A field write may prove a later test false
+        // even if an earlier one depends on another, unknown field.
+        if (result == null || result.truth()) continue;
+        def name := table.get(table.get(symbol).owner).name;
+        def message := if (list.childCount == 1) #"Operation violates the invariant of '{name}'"
+                       else #"Operation violates invariant {i + 1} of {list.childCount} for '{name}'";
+        table.fail(DiagnosticCode.InvariantViolation, message, where, "type guard is false",
+                   unit.node(test).span, "invariant declared here");
+        return;
+    }
+}
+
+fn<Parameter> fieldInput(CheckedProgram program, usize field, ResolvedType type) {
+    def item := program.table.get(field);
+    return {item.name, type, item.declaration, false, false, false, null};
+}
+
+pub fn checkConstruction(CheckedProgram program, final Fact[] facts) {
+    def table := program.table;
+    for (def item <- facts) {
+        if (table.failed) return;
+        if (!item.info.fallsThrough || item.info.results::size != 1) continue;
+        def type := item.info.first();
+        if (table.invariant(type.symbol) == 0) continue;
+        def unit := table.unit(program.symbolFor(item.context));
+        def site := item.expression;
+        def node := unit.node(site);
+        if (node.kind != NodeKind.StructLiteral) continue;
+        def fields := program.structFields(item.context, type);
+        ConstantArgument[] inputs = [];
+        usize cursor = table.head(type.symbol);
+        while (cursor != 0) {
+            def entry := table.entry(cursor);
+            cursor = entry.next;
+            def member := table.get(entry.target);
+            if (member.kind != SymbolKind.Field) continue;
+            def field := fieldInput(program, entry.target, fields[member.ordinal]);
+            inputs.append(constantInput(program, item.context, unit.child(site, member.ordinal), field));
+        }
+        prove(program, program.invariantBody(type), inputs, node.span);
+    }
+    // A secondary body or entry hook can repair the primary's initial
+    // fields. Only speculate about a direct, uncomplicated primary call.
+    for (def call <- program.calls) {
+        if (table.failed) return;
+        if (call.body == 0 || call.target == 0) continue;
+        def unit := table.unit(program.symbolFor(call.context));
+        if (unit.node(call.expression).kind != NodeKind.NewExpression || !table.get(call.target).primary) continue;
+        def type := program.receiver(call.body);
+        usize guard := program.invariantBody(type);
+        if (guard == 0 || program.classBase(type) != null || program.states(type)::size != 0) continue;
+        def inputs, _, complete = callInputs(program, call);
+        if (!complete) continue;
+        def fields := program.structFields(call.body, type);
+        def source := table.unit(type.symbol);
+        usize cursor = table.head(type.symbol);
+        while (cursor != 0) {
+            def entry := table.entry(cursor);
+            cursor = entry.next;
+            def field := table.get(entry.target);
+            if (field.kind != SymbolKind.Field) continue;
+            def node := source.node(field.declaration);
+            if (node.kind == NodeKind.HeaderField) continue;
+            def value := source.child(field.declaration, node.childCount - 1);
+            def parameter := fieldInput(program, entry.target, fields[field.ordinal]);
+            def input := constantInput(program, call.body, value, parameter, inputs);
+            // An unknown initializer might call a method on self.
+            if (input.value == null && input.length == null && (input.present == null || input.present)) {
+                complete = false;
+                break;
+            }
+            inputs.append(input);
+        }
+        if (complete) prove(program, guard, inputs, unit.node(call.expression).span);
+    }
+}
+
+// An isolated write only proves facts about its target. All other fields
+// may have changed through aliases while evaluating the right side.
+pub fn checkFieldWrite(CheckedProgram program, usize body, NodeId site) {
+    def table := program.table;
+    def symbol := program.symbolFor(body);
+    def unit := table.unit(symbol);
+    def target := unit.ungroup(unit.child(site, 0));
+    def info := program.expression(body, target, true);
+    if (info.target == 0) return;
+    def field := table.get(info.target);
+    if (field.kind != SymbolKind.Field || table.invariant(field.owner) == 0) return;
+    def type := if (unit.node(target).kind == NodeKind.MemberExpression)
+        program.expression(body, unit.child(target, 0)).first().payload() else program.receiver(body);
+    if (type.symbol != field.owner) return;
+    if (program.isObject(type) && table.get(symbol).kind == |(.Constructor, .Destructor, .StateInitializer)) return;
+    def rhs := unit.child(site, 1);
+    def input := constantInput(program, body, rhs, fieldInput(program, info.target, info.first()));
+    prove(program, program.invariantBody(type), [input], unit.node(rhs).span);
+}

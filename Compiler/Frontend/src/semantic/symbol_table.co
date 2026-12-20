@@ -81,6 +81,11 @@ pub final typedef<class> SymbolTable {
     def<usize[]> tails = [];
     def<usize[]> ordinals = [];
     def<usize[]> constructorBounds = [];
+    // A type guard has a private receiver scope, outside member lookup.
+    def<usize[]> invariants = [];
+    pub def<bool> hasInvariants = false;
+    pub mt<usize> invariant(usize owner) =
+        if (!hasInvariants || owner == 0 || owner > invariants::size) 0 else invariants[owner - 1];
     def<PrimitiveFamily[]> primitives = [];
     pub def<usize> numberInterface = 0;
     pub def<usize> owningList = 0;
@@ -289,6 +294,7 @@ pub final typedef<class> SymbolTable {
         heads.append(0);
         tails.append(0);
         ordinals.append(0);
+        invariants.append(0);
         if (named && item.owner != 0) bind(item.owner, item.name, symbols::size, item.visible);
         return symbols::size;
     }
@@ -400,7 +406,12 @@ pub final typedef<class> SymbolTable {
             if (failed) return;
             NodeId id := u.child(parent, i);
             Node n := u.node(id);
-            if (n.kind == NodeKind.PublicBlock) collectItems(owner, id, id);
+            if (n.kind == NodeKind.TypeGuard) {
+                usize guard := appendSymbol({SymbolKind.Method, "$invariant", n.span, get(owner).file,
+                                             owner, id, false, null, false, 0}, false);
+                invariants[owner - 1] = guard;
+                hasInvariants = true;
+            } else if (n.kind == NodeKind.PublicBlock) collectItems(owner, id, id);
             else if (n.kind == NodeKind.NamespaceDeclaration) collectNamespace(owner, id);
             else {
                 SymbolKind kind := declarationKind(n.kind);

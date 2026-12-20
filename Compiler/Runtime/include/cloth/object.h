@@ -13,6 +13,22 @@ extern "C" {
 #endif
 
 typedef void (*ClothDestructor)(uint64_t self);
+typedef void (*ClothObjectGuard)(uint64_t self, const ClothDiagnosticSite *site);
+
+// Compiler-generated links live alongside the borrowed storage descriptor.
+// Each link identifies either a struct slot or the concrete class handle.
+typedef struct ClothInvariant {
+	const struct ClothInvariant *outer;
+	void (*check)(const void *storage, const ClothDiagnosticSite *site);
+	const void *storage;
+	uint64_t    object;
+} ClothInvariant;
+
+CLOTH_RT_API(void, clothRtCheckInvariants, check_invariants_at, const ClothInvariant *const *owners, size_t count, const ClothDiagnosticSite *site);
+CLOTH_RT_API(void, clothRtObjectGuard, object_guard_at, uint64_t self, ClothObjectGuard check, const ClothDiagnosticSite *site);
+CLOTH_RT_API(void, clothRtObjectBeginChange, object_begin_change, uint64_t self);
+CLOTH_RT_API(void, clothRtObjectEndChange, object_end_change_at, uint64_t self, const ClothDiagnosticSite *site);
+
 typedef void (*ClothDispose)(void *storage);
 typedef void (*ClothMethod)(void);
 typedef void (*ClothResourceOperation)(void **resource, void *argument);

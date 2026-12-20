@@ -8,10 +8,11 @@ using function_abi: FunctionRef;
 using lowering.array_storage: arrayValue, snapshot, word;
 using lowering.expressions: expression;
 using lowering.heap_cells: lowerCell, copiedCell, readResult;
+using lowering.invariants: constructed;
 using lowering.function: FunctionLowering;
 using lowering.struct_receiver: checkReceiver, memberReceiver;
 using lowering.string_value: joinText, output;
-using lowering.system_exit: reportExit;
+using lowering.system_exit: diagnosticSite, reportExit;
 using value_types: ValueRef;
 
 // A terminating argument still runs, but does not require the callee's
@@ -72,6 +73,10 @@ fn<ValueRef> formatCall(FunctionLowering f, FormatCall pack) {
         rendered.append(part(f, data, 2 * i + 2));
     }
     return joinText(f, pack.site, rendered);
+}
+
+fn guardSite(FunctionLowering f, NodeId id) {
+    f.module.runtime("precondition_site", f.module.pointer(), [diagnosticSite(f, f.unit.nameSpan(id))]);
 }
 
 pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver ?: null, bool takeCell ?: false) {
@@ -236,6 +241,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         if (!f.active()) return {0, 0};
         args.insert(0, handle);
         f.module.invoke(f.owner.declare(target.body), args);
+        if (f.unit.node(id).kind == NodeKind.NewExpression) constructed(f, id, handle);
         if (!target.preservesObjects) f.effects++;
         return handle;
     }
@@ -253,6 +259,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         def callee := m.runtime(if (numberState) "number_state_method" else "object_method", m.pointer(), lookup);
         def result := f.owner.resultsType(f.context, id, signature.results);
         f.effects++;
+        if (signature.precondition != 0) guardSite(f, id);
         return f.adopt(id, m.invokeIndirect(result, callee, args));
     }
     if (object) {
@@ -274,8 +281,12 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     if (exits && f.owner.program.table.file(f.owner.program.table.get(target.target).file).standard && args::size != 0)
         reportExit(f, id, args[0]);
     if (!target.preservesObjects) f.effects++;
+    // A function value can be rebound to a target with a different guard.
+    bool indirectSite := callback.handle != 0 && f.owner.program.hasPreconditions;
+    if (signature.precondition != 0 || indirectSite) guardSite(f, id);
     def result := if (callback.handle == 0) f.module.invoke(function, args)
                   else f.module.invokeIndirect(f.owner.resultsType(f.context, id, signature.results), callback, args);
+    if (indirectSite) f.module.runtime("precondition_site", f.module.pointer(), [f.module.initial(f.module.pointer())]);
     if (exits) {
         f.module.unreachable();
         return {0, 0};

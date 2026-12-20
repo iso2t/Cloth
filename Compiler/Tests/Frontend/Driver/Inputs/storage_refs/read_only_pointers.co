@@ -39,7 +39,7 @@ pub fn<int> main() {
     if (readNullable(&slot) != 0) return 7;
     slot = 42;
     if (readNullable(&slot) != 42) return 8;
-    int bounded { .constraint = 0..=42 } = 40;
+    int bounded |0..=42| = 40;
     def observer := &bounded;
     bounded += 2;
     return *observer;

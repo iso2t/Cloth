@@ -61,11 +61,11 @@ def expect_diagnostic(compiler, path, bits, declaration, expected):
 def write_program(compiler, directory, bits):
     probe = directory / "diagnostic.co"
     for kind, interval, error in invalid_bounds(bits):
-        expect_diagnostic(compiler, probe, bits, f"{kind} value {{ .constraint = {interval} }} = 0;", error)
+        expect_diagnostic(compiler, probe, bits, f"{kind} value |{interval}| = 0;", error)
 
     functions, accepted, rejected = [], [], []
     for status, (name, kind, interval, inside, outside) in enumerate(boundaries(bits), start=2):
-        binding = f"{kind} value {{ .constraint = {interval} }}"
+        binding = f"{kind} value |{interval}|"
         expect_diagnostic(compiler, probe, bits, f"{binding} = {outside};",
                           "[C3144] Error: Value is outside the constraint on 'value'")
         check = f"check_{name}"

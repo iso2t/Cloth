@@ -3,16 +3,23 @@
 using compiler_options: COptions, Mode, parseOptions, printHelp;
 using driver: runDriver;
 using std::console;
+using std::format;
 
-const string NAME = "cloth";
-const string VERSION = "0.1.1";
+const string NAME = "Cloth Compiler";
+const string VERSION = "0.1.2";
 
 pub fn<isize> main(string[] args) {
     COptions? options := parseOptions(args);
     if (options == null) return 1;
     return options.mode... {
-        when .Help = { printHelp(); 0; };
-        when .Version = { std::println(NAME + " " + VERSION); 0; };
+        when .Help = {
+            printHelp();
+            0;
+        };
+        when .Version = {
+            std::println(std::format("%s v%s", [NAME, VERSION]));
+            0;
+        };
         when |(.Tree, .Symbols, .Check) = runDriver(options, true);
         when |(.Tokens, .SilentScan, .PrintScan, .PrintTarget) = runDriver(options, false);
     };

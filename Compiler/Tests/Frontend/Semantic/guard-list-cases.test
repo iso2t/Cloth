@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Each successful condition refines the next condition and the action.
+EXPECT: OK
+fn<int> read(int? n, bool ok) |ok, n != null, n >= 0| = n;
+fn<int> pick(int? n) { return n |n != null, n > 0|; return 0; }
+
+EXPECT: OK
+fn<int> sum(int?[] values) {
+    int total = 0;
+    for (int? n <- values) |n != null, n > 0| total += n;
+    return total;
+}
+
+EXPECT: OK
+fn<int> choose(int? n, bool ok) = ok... {
+    when true |n != null, n > 0| = n;
+    when _ = 0;
+};
+
+EXPECT: C3154
+fn<int> f(bool b) = b... { when true |true, true| = 1; when false = 0; };
+
+EXPECT: OK
+typedef<class> A { pub state<int> Ready { pub mt<int> read() = state; } }
+fn<int> read(A a) |a is Ready, a::Ready::read() > 0| = 1;
+
+EXPECT: OK
+typedef<interface> I { pub mt<int> get(int? n) |true, n != null, n > 0|; }
+typedef<class> C : I { pub mt<int> get(int? renamed) = renamed; }
+
+EXPECT: OK
+typedef<struct> Limit |n != null, n >= 0, n < 100| { pub int? n; }
+
+# Later calls can invalidate a previous proof, including in an override.
+EXPECT: C3032
+fn<bool> clear(int?& n) { n = null; return true; }
+fn<int> read(int? n) |n != null, clear(n)| = n;
+
+EXPECT: C3032
+fn<bool> clear(int?& n) { n = null; return true; }
+typedef<interface> I { pub mt<int> read(int? n) |n != null, clear(n)|; }
+typedef<class> C : I { pub mt<int> read(int? value) = value; }
+
+EXPECT: C3032
+fn<bool> clear(int?& n) { n = null; return true; }
+fn<int> read(int? n) { return n |n != null, clear(n)|; return 0; }
+
+EXPECT: OK
+fn<bool> fix(int& n) { n = 1; return true; }
+fn<int> read(int n) |fix(n), n > 0| = n;
+fn<int> f() = read(0);
+
+# A bad condition is diagnosed even when an earlier test is false.
+EXPECT: C3014
+fn f(bool? b) |false, b| {}
+
+EXPECT: C3014
+typedef<class> C(int n) |true, n|;
+
+EXPECT: C3014
+fn f() { while (true) |false, 1| break; }
+
+EXPECT: C3014
+fn f() { return |1, true|; }
+
+EXPECT: C3014
+fn f(bool? b) { int x = 0; x++ |true, b|; }
+
+EXPECT: C3014
+fn f(int n) { n... { when 0 |true, n| = {}; when _ = {}; } }
+
+EXPECT: C3014
+typedef<class> C { pub state<void> Ready; }
+fn f(C c) { c -> Ready |true, 1|; }
+
+EXPECT: C3156
+fn f(bool b) |b, if (b) { return; } else true| {}
+
+EXPECT: C3158
+fn<bool> check(int x) = x > 0;
+typedef<struct> S |n > 0, check(n)| { pub int n; }
+
+# Direct calls, constructors and individual writes use the failing predicate.
+EXPECT: C3157
+fn f(int x, int y) |x > 0, y > 0| {}
+fn g(int x) { f(x, 0); }
+
+EXPECT: C3157
+fn f(int low, int high ?: low - 1) |low >= 0, low <= high| {}
+fn g() { f(3); }
+
+EXPECT: C3157
+fn<T> read<T>(T[] data, usize n) |data::size > 0, n < data::size| = data[n];
+fn<int> g() = read<int>([42], 1);
+
+EXPECT: C3157
+typedef<class> C {
+    pub state<int> ::read(int n) |n >= 0, n < 10|;
+    pub state<int> Ready { mt<int> read(int value) = value; }
+}
+fn g(C c) { c::read(10); }
+
+EXPECT: C3159
+typedef<class> C(int low, int high) |low >= 0, low <= high|;
+fn f() { def c = C::new(high = 1, low = 2); }
+
+EXPECT: C3159
+typedef<struct> S |a >= 0, b > 0| { pub int a, pub int b; }
+fn f() { S s = {0, 42}; s.b = -1; }
+
+# Adjacent pipes are logical OR, even next to a second condition.
+EXPECT: OK
+fn<int> read(int n, bool a, bool b)|a||b,n>0|=n;
+fn<int> f() = read(42, false, true);
+
+EXPECT: OK
+typedef<class> Meter { pub state<void> Active { pub mt tick() {} } }
+fn f(Meter? m) { m::Active::tick() |m != null, m is Active|; }
+
+# Nested argument lists, comparison groups and result lists keep their commas.
+EXPECT: OK
+fn<bool> same<T, U>(T a, U b) = true;
+fn<int, int> f(int n, bool ok) {
+    return n, n|ok || n == |(1, 3), same<int, bool>(n, ok)|;
+    return 0, 0;
+}
+
+# Reject empty items and extra delimiters. Binding guards still take one range.
+EXPECT: C2000
+fn f() |,true| {}
+
+EXPECT: C2000
+fn f() { while (true) |true,,false| break; }
+
+EXPECT: C2000
+fn f() { int n = 1; n++ |true,|; }
+
+EXPECT: C2000
+fn f() { return |true, false| |true|; }
+
+EXPECT: C2000
+fn f() { int n |0..=4, 6..=9| = 3; }
+
+EXPECT: OK
+fn f(bool a, bool b) { int n|0..=4|=2; n += 1|a,b|; }

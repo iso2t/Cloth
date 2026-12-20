@@ -3,7 +3,7 @@
 using constrained_borrows_api: set, reset, address, add, putThrough, pair, putWide, putHalf;
 
 fn<int> afterJoin(bool useBounded) {
-    int n { .constraint = 0..3 } = 1;
+    int n |0..3| = 1;
     int other = 1;
     def p = &other;
     if (useBounded) p = &n;
@@ -13,13 +13,13 @@ fn<int> afterJoin(bool useBounded) {
 }
 
 pub fn<int> main(string[] args) {
-    int n { .constraint = 0..3 } = 1;
+    int n |0..3| = 1;
     int& alias = n;
     int& view := n;
     int* p = address(alias);
     int plain = 0;
-    int<96> wide { .constraint = 18446744073709551617..18446744073709551619 } = 18446744073709551617;
-    float<16> half { .constraint = -1.0..=1.0 } = 0.0;
+    int<96> wide |18446744073709551617..18446744073709551619| = 18446744073709551617;
+    float<16> half |-1.0..=1.0| = 0.0;
 
     if (args::size != 0) {
         string mode := args[0];
@@ -50,7 +50,7 @@ pub fn<int> main(string[] args) {
     alias--;
     add(p, -1);
     if (n != 0) return 3;
-    int inclusive { .constraint = 7..=9 } = 7;
+    int inclusive |7..=9| = 7;
     p = &inclusive;
     putThrough(&p, 8);
     if (inclusive != 8) return 4;

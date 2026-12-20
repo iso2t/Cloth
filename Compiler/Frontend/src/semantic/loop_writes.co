@@ -161,7 +161,7 @@ fn<bool> reachesTest(Body b, NodeId id, bool next) {
             next;
         };
         when .ExpressionStatement |b.part(id, 0).kind == NodeKind.MatchExpression| = reachesTest(b, b.child(id, 0), next);
-        when |(.IfStatement, .MatchExpression) = {
+        when |(.IfStatement, .LoopGuard, .JumpGuard, .StateGuard, .AssignmentGuard, .MatchExpression) = {
             usize i = n.firstTest();
             while (i + 1 < n.childCount) {
                 def test := b.child(id, i);

@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+fn<int> pick(int n, bool ok)|n != 0,ok || n == |(2, 3), valid<int, bool>(n, ok)|=n;
+typedef<struct> S |a >= 0, a < b| { pub int a, pub int b; }
+
+fn<int, int> pair(int a, int b, bool ok) {
+    while(ok)|ok,a != 0|a++|ok,b != 1|;
+    return a|b, b|ok, check(a, b) || a == 0|;
+    return 0, 0;
+}
+
+// CHECK-LABEL: FunctionDeclaration: pick
+// CHECK: CallableGuard [4:29-4:81]
+// CHECK-NEXT: BinaryExpression: != [4:30-4:36]
+// CHECK: BinaryExpression: || [4:37-4:55]
+// CHECK: QuantifiedComparison: ==
+// CHECK: CallExpression: valid [4:57-4:80]
+// CHECK-NEXT: TypeArgument: int
+// CHECK-NEXT: TypeArgument: bool
+// CHECK: ExpressionBody [4:81-4:83]
+// CHECK-LABEL: StructDeclaration: S
+// CHECK: TypeGuard [5:19-5:34]
+// CHECK-NEXT: BinaryExpression: >= [5:20-5:26]
+// CHECK: BinaryExpression: < [5:28-5:33]
+// CHECK-LABEL: FunctionDeclaration: pair
+// CHECK: LoopGuard
+// CHECK-NEXT: BinaryExpression: && [8:15-8:24]
+// CHECK: AssignmentGuard
+// CHECK-NEXT: BinaryExpression: && [8:29-8:38]
+// CHECK: Update: ++
+// CHECK: JumpGuard
+// CHECK-NEXT: BinaryExpression: && [9:19-9:44]
+// CHECK-NEXT: GroupExpression: , [9:19-9:21]
+// CHECK-NEXT: NameExpression: ok
+// CHECK-NEXT: GroupExpression: , [9:23-9:44]
+// CHECK-NEXT: BinaryExpression: ||
+// CHECK-NEXT: CallExpression: check
+// CHECK: ReturnStatement [9:5-9:18]
+// CHECK-NEXT: ResultList
+// CHECK-NEXT: BinaryExpression: |

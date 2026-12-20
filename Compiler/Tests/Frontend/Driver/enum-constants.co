@@ -43,8 +43,8 @@ pub fn<int> main() {
     if (Theme.Default.accent != PICK || Theme.Alternate.accent.visible) return 2;
     if (lookup([0, 42, 7]) != CODE || Color::values[INDEX] != PICK) return 3;
     if (checked([null, 40, null, null, 2]) != 42 || checked([null, 40, null, null, null]) != 0) return 4;
-    int tag { .constraint = (Color.Blue -> int)..=(Color.Green -> int) } = INDEX;
-    usize size { .constraint = Color::values::size..=Color.Blue::name::size } = 4;
+    int tag |(Color.Blue -> int)..=(Color.Green -> int)| = INDEX;
+    usize size |Color::values::size..=Color.Blue::name::size| = 4;
     if (tag != 1 || size != 4 || read(PICK) != 0 || read(Color.Green) != 2) return 5;
     if ((ITEM -> int) != 42 || ITEM::name::size != 5 || ITEM == ITEM) return 6;
     return CODE;

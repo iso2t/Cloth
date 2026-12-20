@@ -12,7 +12,7 @@ pub using semantic.state_tables: StateSelection, initialArgument;
 pub using semantic.symbol_table: SymbolKind;
 pub using semantic.types: ResolvedType;
 pub using token.numeric_literals: integerWords;
-pub using token.token: Keyword, Operator, isBitwise, isEquality, isLogical, isOrdering, isRangeOperator, isShift,
+pub using token.token: Keyword, Operator, TokenSpan, isBitwise, isEquality, isLogical, isOrdering, isRangeOperator, isShift,
                        isStep, updateOperation;
 pub using token.type_spellings: BYTE_ARRAY, STRING_ARRAY;
 using util.unicode_identifier: canonicalName;

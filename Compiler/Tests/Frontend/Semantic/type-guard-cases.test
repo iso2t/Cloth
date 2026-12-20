@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# All fields are in scope. The guard belongs to the type, not its methods.
+EXPECT: OK
+typedef<struct> Bounds |self.low <= high| {
+    pub int low, pub int high;
+    pub mt set(int a, int b) |a <= b| { low, high = a, b; }
+}
+fn f(int from, int to) { Bounds b = {from, to}; b.set(2, 3); }
+
+EXPECT: OK
+typedef<class> Base(pub def<int> n) |n >= 0|;
+typedef<class> Child(int x) : Base(x) |n <= limit| { def<int> limit = 10; }
+
+EXPECT: OK
+typedef<class> Machine |!(self is Ready) || count > 0| {
+    def<int> count = 0;
+    pub state<void> Ready { init { self.count = 1; } }
+}
+
+EXPECT: OK
+typedef<struct> Flag |(bits | 2) == 3| { pub int bits; }
+fn f() { Flag a = {1}; }
+
+EXPECT: C3014
+typedef<struct> Bad |n| { int n; }
+
+EXPECT: C3014
+typedef<class> Bad(bool? flag) |flag|;
+
+EXPECT: C3020
+typedef<struct> Bad |missing| { bool ok; }
+
+# Repeated implicit checks must not execute user code.
+EXPECT: C3158
+fn<bool> valid(int n) = n >= 0;
+typedef<struct> S |valid(n)| { int n; }
+
+EXPECT: C3158
+typedef<class> C |self.valid()| { mt<bool> valid() = true; }
+
+EXPECT: C3158
+typedef<struct> S |if (b) { return; } else true| { bool b; }
+
+EXPECT: C3158
+typedef<struct> S |if (b) { b = false; true; } else false| { bool b; }
+
+EXPECT: C3158
+typedef<class> A(pub def<int> value);
+typedef<class> B(A other) |other.value > 0|;
+
+EXPECT: C3158
+typedef<class> A { pub state<void> Ready; }
+typedef<struct> S |a is Ready| { A a; }
+
+EXPECT: C3158
+typedef<struct> P { pub int n; pub operator ==(P rhs) = true; }
+typedef<struct> S |a == b| { pub P a, pub P b; }
+
+EXPECT: C3158
+typedef<struct> P { pub int n; pub operator ==(P rhs) = true; }
+typedef<struct> Box { pub P p; }
+typedef<struct> S |a == b| { pub Box a, pub Box b; }
+
+EXPECT: C3158
+typedef<struct> P { pub int n; pub operator [](usize i) -> int = n; }
+typedef<struct> S |p[0] > 0| { pub P p; }
+
+EXPECT: C3158
+typedef<struct> Item { pub operator ::str() = "item"; }
+typedef<struct> S |items::str == "item"| { pub Item[] items; }
+
+EXPECT: C3158
+typedef<class> Account;
+typedef<struct> S |left == right| { Account left, Account right; }
+
+EXPECT: OK
+typedef<class> Account;
+typedef<struct> S |left === right| { Account left, Account right; }
+
+# Fold known inputs, including defaults, nullability and generic array lengths.
+EXPECT: C3159
+typedef<struct> Bounds |low <= high| { pub int low, pub int high; }
+fn f() { Bounds b = {4 + 4, 3}; }
+
+EXPECT: C3159
+typedef<struct> S |n != null && n > 0| { pub int? n; }
+fn f() { S s = {null}; }
+
+EXPECT: C3159
+typedef<struct> S<T> |used <= data::size| { pub T[] data, pub usize used; }
+fn f() { S<int> s = {[1], 2}; }
+
+EXPECT: C3159
+typedef<class> C(int low, int high) |low <= high|;
+fn f() { def c = C::new(high = 0, low = 5); }
+
+EXPECT: C3159
+typedef<class> C(int low, int high ?: low - 1) |low <= high|;
+fn f() { def c = C::new(1); }
+
+EXPECT: C3159
+typedef<class> C(int max) |n <= max| { def<int> n = 0; }
+fn f() { def c = C::new(-1); }
+
+EXPECT: C3159
+typedef<struct> Percent |self.n : 0..=100| { pub int n; }
+fn f() { Percent p = {50}; p.n = 101; }
+
+EXPECT: C3159
+typedef<struct> Percent |n : 0..=100| { pub int n; }
+fn f() { Percent p = {50}; p.n = 101 |false|; }
+
+EXPECT: C3159
+typedef<struct> S |n > 0| { pub int n; }
+typedef<enum> E(pub S item = {0}) { pub A; }
+
+EXPECT: C3159
+typedef<class> C(pub def<int> amount) |amount >= 0| { pub mt invalidate() { amount = -1; } }
+
+EXPECT: OK
+typedef<class> C(pub def<int> amount) |amount >= 0| {
+    pub C() : (-1) { amount = 0; }
+    pub ~C { amount = -1; }
+}
+fn f() { def c = C::new(); c::delete; }
+
+EXPECT: OK
+typedef<struct> S |n > 0| { pub int n; pub mt update(int k) { int* p = &self.n; *p = k; } }
+fn f(int k) { S s = {k}; int& r = s.n; r = k; }
+
+EXPECT: C3160
+typedef<struct> S |n > 0| { pub int n; }
+fn<S> make() = {42};
+fn f() { int* p = &make().n; }
+
+EXPECT: C3160
+typedef<struct> S |n > 0| { pub int n; }
+fn<S> make() = {42};
+fn update(int& n) { n++; }
+fn f() { update(make().n); }
+
+EXPECT: OK
+typedef<class> Ready |self is Active && count == 42| {
+    def<int> count = 0;
+    pub default state<void> Active { init { self.count = -1; self.count = 42; } }
+}
+fn f() { def c = Ready::new(); c::delete; }
+
+# One pipe pair following the complete struct or class header.
+EXPECT: C2000
+typedef<struct> S || { int n; }
+
+EXPECT: OK
+typedef<struct> S|true| { int n; }
+
+EXPECT: OK
+typedef<class> C | true|;
+
+EXPECT: OK
+typedef<class> C |true |;
+
+EXPECT: C2000
+typedef<class> C |true;
+
+EXPECT: OK
+typedef<struct> S |true|{ int n; }
+
+EXPECT: C2000
+typedef<class> C |true| |false| {}
+
+EXPECT: C3158
+typedef<enum> Mode |true| { pub A; }
+
+EXPECT: C3158
+typedef<interface> I |true| {}

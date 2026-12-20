@@ -22,7 +22,7 @@
 # HELP-DAG: --emit-object <a file path>
 # RUN: %expect_exit --empty-stderr 0 %cloth --version > "%t.version"
 # RUN: %filecheck "%s" --match-full-lines --check-prefix=VERSION --input-file "%t.version"
-# VERSION: cloth {{[0-9]+\.[0-9]+\.[0-9]+([-+][[:alnum:].-]+)*}}
+# VERSION: Cloth Compiler v{{[0-9]+\.[0-9]+\.[0-9]+([-+][[:alnum:].-]+)*}}
 # VERSION-NOT: {{.+}}
 
 # Informational actions finish before opening the source or preparing output.

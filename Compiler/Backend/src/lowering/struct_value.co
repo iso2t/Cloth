@@ -6,6 +6,7 @@ using lowering.array_access: readIndex;
 using lowering.array_shape: SlotAddress, growableWitness, tracksShape;
 using lowering.array_storage: snapshot;
 using lowering.expressions: expression;
+using lowering.invariants: checkLiteral, rememberParent;
 using lowering.function: FunctionLowering;
 using value_types: ValueRef;
 
@@ -45,6 +46,7 @@ pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id) {
             result = f.module.insert(result, index, shape);
         }
     }
+    checkLiteral(f, id, type, result);
     return result;
 }
 
@@ -80,6 +82,7 @@ pub fn<SlotAddress> projectSlot(FunctionLowering f, NodeId root, NodeId id, Valu
     usize index := fieldIndex(f, id);
     if (!f.active()) return {{0, 0}, {0, 0}};
     if (!address) return {f.module.extract(parent, index), {0, 0}};
+    rememberParent(f, id, f.typeOf(base), parent);
     def storage := f.storageType(base);
     def type := f.declaredType(id);
     ValueRef witness = {0, 0};

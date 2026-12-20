@@ -18,7 +18,7 @@ using semantic.constant_values: ConstantScalar, ConstantValue, compare, rangeMat
 using semantic.operator_selection: binaryTarget, hasReceiver, peerHint, project, selectedBinary;
 using semantic.operators: binary, checkIntegerOperation, integerOperand, rangeSource;
 using semantic.storage_borrows: finishArm, origin, requireReference, bindAddress, checkAddressWrite, checkAddressReturn;
-using semantic.states: StateFacts, commonStates;
+using semantic.states: StateFacts, checkGuardedStateOperation, commonStates;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, genericBound, genericName, plain, sameType, typeNamed, valueType;
 using token.token: Keyword, Operator, TokenSpan, isRangeOperator, isShift, updateOperation;
@@ -125,15 +125,16 @@ fn<NodeId> runtimeOperand(Body b, NodeId id) {
     return part;
 }
 
-// The concrete instance owns the
-// bounds, so T::min and T::max may differ between uses of one template.
-fn checkConstraint(Body b, NodeId target, NodeId option, ResolvedType type) {
-    def site := b.child(option, 0);
+// Each concrete instance owns its bounds. T::min and T::max can differ
+// between uses of the same template.
+fn checkConstraint(Body b, NodeId target, NodeId guard, ResolvedType type) {
+    def site := b.child(guard, 0);
     def n := b.node(site);
     if (!type.numeric()) {
         string bound := genericBound(b.table, b.context, type.name);
         if (bound == "Number" || bound.endsWith("<_>")) return;
-        b.table.fail(DiagnosticCode.InvalidBindingConstraint, "A constraint requires a numeric binding", b.node(option).span);
+        b.table.fail(DiagnosticCode.InvalidBindingConstraint,
+                     "A declaration guard requires a non-nullable numeric local", b.node(guard).span);
         return;
     }
     def range := b.program.rangeOf(type);
@@ -143,7 +144,7 @@ fn checkConstraint(Body b, NodeId target, NodeId option, ResolvedType type) {
     usize symbol := b.program.expression(b.body, site).target;
     if (!literal && (symbol == 0 || b.table.get(symbol).kind != SymbolKind.Constant || !sameType(range, actual))) {
         b.table.fail(DiagnosticCode.InvalidBindingConstraint,
-                     #"A named constraint requires a constant range with endpoints of type {type.name}", n.span);
+                     #"A declaration guard requires a constant range with endpoints of type {type.name}", n.span);
         return;
     }
     ConstantValue? bounds := evaluateConstant(b.program, b.body, site, false);
@@ -170,7 +171,7 @@ fn checkConstraint(Body b, NodeId target, NodeId option, ResolvedType type) {
                      else "The lower constraint bound must be less than the exclusive upper bound", n.span);
         return;
     }
-    b.program.recordConstraint(b.body, target, bounds, option);
+    b.program.recordConstraint(b.body, target, bounds, guard);
 }
 
 // A constrained value is a flow fact, never a general-purpose constant.
@@ -185,10 +186,10 @@ fn constraintWrite(Body b, NodeId declaration, NodeId target, NodeId site, Resol
         b.program.proveStore(b.body, target);
         return;
     }
-    NodeId? option := b.program.constraintSite(b.body, declaration);
-    if (option != null) b.table.fail(DiagnosticCode.BindingConstraintViolation,
+    NodeId? guard := b.program.constraintSite(b.body, declaration);
+    if (guard != null) b.table.fail(DiagnosticCode.BindingConstraintViolation,
         #"Value is outside the constraint on '{b.node(declaration).value}'", b.node(site).span,
-        "this value is outside the interval", b.node(option).span, "constraint declared here");
+        "this value is outside the interval", b.node(guard).span, "constraint declared here");
 }
 
 fn<ConstantValue?> constraintOperand(Body b, NodeId source) {
@@ -220,25 +221,15 @@ fn numericUpdate(Body b, NodeId id, ResolvedType type) {
 
 fn bind(Body b, NodeId id) {
     Node n := b.node(id);
-    usize count = 0;
+    NodeId initializer := b.child(id, n.childCount - 1);
+    Node source := b.node(initializer);
+    bool guarded := n.childCount == 3 && b.part(id, 1).kind == NodeKind.BindingGuard;
+    usize count := if (guarded) 1 else n.childCount - 1;
     NodeId? voidType = null;
     NodeId? borrowed = null;
     ResolvedType[] declared = [];
-    for (def i <- 0..n.childCount - 1) {
+    for (def i <- 0..count) {
         NodeId child := b.child(id, i);
-        Node item := b.node(child);
-        if (item.kind == NodeKind.BindingOption) {
-            if (item.value != "constraint") b.table.fail(DiagnosticCode.UnknownBindingOption,
-                #"Unknown binding option '{item.value}'", b.unit.nameSpan(child));
-            if (declared::size != 1 || count != 1) {
-                b.table.fail(DiagnosticCode.InvalidBindingConstraint, "A constraint requires a numeric binding", item.span);
-                return;
-            }
-            checkConstraint(b, b.child(id, 0), child, declared[0]);
-            b.constrained.append(b.child(id, 0).index);
-            continue;
-        }
-        count++;
         NodeId? annotation := b.unit.first(child, NodeKind.TypeReference);
         if (annotation != null) {
             ResolvedType t := b.resolve(annotation);
@@ -248,12 +239,27 @@ fn bind(Body b, NodeId id) {
         }
     }
     if (b.failed()) return;
+    if (guarded) {
+        def guard := b.child(id, 1);
+        if (declared::size == 0 || borrowed != null) {
+            b.table.fail(DiagnosticCode.InvalidBindingConstraint,
+                         "A declaration guard requires an explicitly typed numeric local", b.node(guard).span);
+            return;
+        }
+        if (source.kind == NodeKind.DeferredBlock) {
+            b.table.fail(DiagnosticCode.InvalidBindingConstraint,
+                         "A declaration guard requires an eager initializer", b.node(guard).span);
+            return;
+        }
+        def target := b.child(id, 0);
+        checkConstraint(b, target, guard, declared[0]);
+        if (b.failed()) return;
+        b.constrained.append(target.index);
+    }
     if (count > 1 && borrowed != null) {
         b.table.fail(DiagnosticCode.InvalidStorageReference, "Bind one storage address at a time", b.node(borrowed).span);
         return;
     }
-    NodeId initializer := b.child(id, n.childCount - 1);
-    Node source := b.node(initializer);
     if (voidType != null && (source.kind != NodeKind.DeferredBlock || declared::size != 1)) {
         b.table.fail(DiagnosticCode.VoidType, "A binding requires a value type", b.node(voidType).span);
         return;
@@ -324,7 +330,7 @@ fn bind(Body b, NodeId id) {
         if (declared::size > 0) {
             b.require(declared[index], t, source.span);
             t = declared[index];
-            if (n.childCount == 3 && b.part(id, 1).kind == NodeKind.BindingOption) {
+            if (guarded) {
                 def sourceId := b.unit.ungroup(initializer);
                 constraintWrite(b, target, target, sourceId, t, constraintOperand(b, sourceId));
             }
@@ -496,6 +502,7 @@ fn assign(Body b, NodeId id) {
         return;
     }
     bool receiving := targets::size > 1 || b.part(id, 0).kind == NodeKind.Discard;
+    if (b.table.hasInvariants && !receiving && n.value == Operator.OAssign) b.program.noteFieldWrite(b.body, id);
     if (result.results::size == 0) {
         b.table.fail(DiagnosticCode.VoidValue, if (receiving) "Assignment requires a value" else "Expected one value", b.node(rhs).span);
         return;
@@ -580,10 +587,18 @@ fn assign(Body b, NodeId id) {
     }
 }
 
-fn condition(Body b, NodeId id) {
+fn condition(Body b, NodeId id, NodeKind owner) {
     ResolvedType t := scalar(b, id);
-    if (t.name != &(Keyword.KBoolean, "never"))
-        b.table.fail(DiagnosticCode.NonBooleanCondition, "A condition must have type bool", b.node(id).span);
+    if (t.name != &(Keyword.KBoolean, "never")) {
+        string message := owner... {
+            when .LoopGuard = "A loop guard must have type bool";
+            when .JumpGuard = "A jump guard must have type bool";
+            when .StateGuard = "A state guard must have type bool";
+            when .AssignmentGuard = "An assignment guard must have type bool";
+            when _ = "A condition must have type bool";
+        };
+        b.table.fail(DiagnosticCode.NonBooleanCondition, message, b.node(id).span);
+    }
 }
 
 fn<ExpressionInfo> branch(Body b, NodeId id, bool required, ResolvedType? hint, final ResolvedType[] expected) {
@@ -591,7 +606,7 @@ fn<ExpressionInfo> branch(Body b, NodeId id, bool required, ResolvedType? hint, 
     // The conditional owns the arm's scope and merges presence facts
     // from each reachable exit, with or without braces.
     if (kind == NodeKind.Block) return block(b, id, required, hint, true, expected);
-    if (!required || kind == |(.ReturnStatement, .Assignment, .BindingDeclaration))
+    if (!required || kind == |(.ReturnStatement, .JumpGuard, .Assignment, .AssignmentGuard, .BindingDeclaration))
         return statement(b, id);
     return expression(b, id, hint, expected);
 }
@@ -679,8 +694,11 @@ fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint
         bool test := i + 1 < n.childCount;
         NodeId conditionId := b.child(id, i);
         bool possible = reachable;
+        bool enclosingGuard := b.inGuard;
         if (test) {
-            condition(b, conditionId);
+            // A later filter may write through an earlier test's operand.
+            if (n.kind != &(.IfStatement, .IfExpression)) b.inGuard = true;
+            condition(b, conditionId, n.kind);
             // The test runs on both edges. Its calls can invalidate
             // receiver and state facts even if the true arm returns.
             if (reachable) incoming = b.locals;
@@ -699,6 +717,7 @@ fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint
         Scope saved := b.enter();
         ReadProof[] before := b.narrowed;
         if (test) b.narrow(conditionId, true);
+        b.inGuard = enclosingGuard;
         def savedJumps := b.jumps;
         ExpressionInfo current := branch(b, arm, required, hint, expected);
         // A terminating block has no tail address. Save its flow just
@@ -855,7 +874,7 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
         // If a do loop cannot repeat, its own writes cannot invalidate a
         // proof on entry. Only check a closed test early, and only once.
         if (n.kind == NodeKind.DoWhileStatement && literalTest(b, b.child(id, 1))) {
-            condition(b, b.child(id, 1));
+            condition(b, b.child(id, 1), n.kind);
             repeat = b.testTruth(b.child(id, 1));
             checkedTest = true;
         }
@@ -931,19 +950,22 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
         if (n.childCount == 4) rangeStep(b, b.child(id, 2), element);
         reachesContinuation = statement(b, b.child(id, n.childCount - 1)).fallsThrough || b.jumps.continues;
     } else if (n.kind == NodeKind.WhileStatement) {
-        condition(b, b.child(id, 0));
+        condition(b, b.child(id, 0), n.kind);
         b.narrow(b.child(id, 0), true);
         reachesContinuation = statement(b, b.child(id, 1)).fallsThrough || b.jumps.continues;
     } else {
         reachesContinuation = statement(b, b.child(id, 0)).fallsThrough || b.jumps.continues;
         if (!reachesContinuation && !b.jumps.breaks) sourceExited = true;
         if (!checkedTest) {
+            // An explicit continue can reach the test without the proofs
+            // established on the guard or body's fallthrough path.
+            if (b.jumps.continues) b.restore(before);
             // A jump in the trailing condition belongs to the enclosing
             // loop. Only jumps in the body target this do-while.
             def inner := b.jumps;
             b.jumps = savedJumps;
             b.loops--;
-            condition(b, b.child(id, 1));
+            condition(b, b.child(id, 1), n.kind);
             b.loops++;
             savedJumps = b.jumps;
             b.jumps = inner;
@@ -974,8 +996,9 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
         when .BindingDeclaration = bind(b, id);
         when |(.Assignment, .Update) = assign(b, id);
         when |(.WhileStatement, .DoWhileStatement, .ForStatement) = { return loop(b, id); };
-        when .IfStatement = {
+        when |(.IfStatement, .LoopGuard, .JumpGuard, .StateGuard, .AssignmentGuard) = {
             def flow := conditional(b, id, false, null);
+            if (!b.failed() && n.kind == NodeKind.StateGuard) checkGuardedStateOperation(b, b.child(b.child(id, 1), 0));
             if (!b.failed()) b.program.record(b.body, id, flow);
             return flow;
         };

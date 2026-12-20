@@ -47,7 +47,7 @@ pub fn<NodeId?> initialArgument(SymbolTable table, usize selection) {
     return null;
 }
 
-fn<usize> matchingContract(CheckedProgram program, final usize[] contracts, usize method) {
+pub fn<usize> matchingContract(CheckedProgram program, final usize[] contracts, usize method) {
     def name := program.table.get(method).name;
     for (def contract <- contracts)
         if (sameName(program.table.get(contract).name, name)
@@ -72,6 +72,13 @@ fn checkImplementation(CheckedProgram program, usize method, usize contract) {
     if (contract == 0) return;
     def expected := program.signature(contract);
     def prior := table.get(contract);
+    if (prior.kind == SymbolKind.StateMethodContract) {
+        if (info.precondition != 0)
+            table.fail(DiagnosticCode.InvalidCallableGuard, "Declare the guard on the host state contract",
+                       symbol.span, "implementation adds a guard", prior.span, "host contract");
+    } else if (info.precondition != 0 || expected.precondition != 0)
+        table.fail(DiagnosticCode.InvalidCallableGuard, "A guarded method shared by states requires a host contract",
+                   symbol.span, "shared implementation", prior.span, "first implementation");
     bool matches = matchingResults(info, expected);
     if (prior.kind != SymbolKind.StateMethodContract) {
         if (symbol.visible != prior.visible) matches = false;

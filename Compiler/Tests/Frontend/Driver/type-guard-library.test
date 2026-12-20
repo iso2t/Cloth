@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# No guarded declarations are visible when the provider is compiled.
+# A write through either borrowed parameter must check the client's owner.
+# RUN: echo "pub fn set(int& x, int n) { x = n; } pub fn store(int* x, int n) { *x = n; }" > "%t.api.co"
+# RUN: echo "using Numbers: set, store; typedef<struct> Percent |n : 0..=100| { pub int n; }" > "%t.client.co"
+# RUN: echo "pub fn<int> main(string[] args) { Percent p = {1}; set(p.n, if (args::size == 1) -1 else 42); if (args::size > 1) store(&p.n, 101); return p.n; }" >> "%t.client.co"
+# RUN: %cloth --kind library --module-name Numbers --src "%t.api.co" --emit-object "%t.api.o"
+# RUN: %cloth --kind executable --extern "Numbers=%t.api.co" --src "%t.client.co" --emit-object "%t.client.o"
+# RUN: %cc "%t.client.o" "%t.api.o" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+# RUN: %expect_exit --empty-stdout 1 "%t.exe" ref 2> "%t.err"
+# RUN: %filecheck "%s" --input-file "%t.err"
+# RUN: %expect_exit --empty-stdout 1 "%t.exe" ptr write 2> "%t.err"
+# RUN: %filecheck "%s" --input-file "%t.err"
+# CHECK: [C5002] Error: Invariant violated in 'Percent'
+# CHECK: .api.co:1:
+# CHECK: invariant violated here
+# CHECK: .client.co:1:
+# CHECK: |n : 0..=100|
+# CHECK: invariant declared here

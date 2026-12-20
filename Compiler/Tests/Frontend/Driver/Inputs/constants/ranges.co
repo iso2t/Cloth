@@ -18,7 +18,7 @@ typedef<enum> Bucket(pub Range<int> bounds = CLOSED) { pub Small; }
 const bool INCLUDED = Bucket.Small.bounds.inclusive;
 
 fn<int> checked(int input) {
-    int n { .constraint = VALUES } = input;
+    int n |VALUES| = input;
     n++;
     return n;
 }

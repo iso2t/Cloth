@@ -24,7 +24,7 @@ pub fn<int> main() {
     if (observe(writer = count, view = view) != 42 || view != 42) return 1;
 
     int frozen := 9;
-    int limited { .constraint = 0..4 } = 1;
+    int limited |0..4| = 1;
     int& bounded := limited;
     limited = 3;
     if (read(frozen) != 9 || read(bounded) != 3 || withDefault(8) != 8) return 2;

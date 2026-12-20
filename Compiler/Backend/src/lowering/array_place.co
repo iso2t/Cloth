@@ -4,6 +4,7 @@ using Frontend: NodeId, NodeKind, Operator;
 using lowering.array_access: Buffer, checkedIndex, elements, fixedOffset;
 using lowering.array_shape: SlotAddress, tracksShape;
 using lowering.expressions: expression;
+using lowering.invariants: rememberParent;
 using lowering.function: FunctionLowering, ObjectAccess;
 using lowering.rectangular: RowWrite, rowAddress, selectRow;
 using lowering.struct_value: fieldIndex, fieldRoot, projectSlot;
@@ -44,6 +45,7 @@ fn<SlotAddress> guardedField(FunctionLowering f, NodeId member, ValueRef parent)
     def stored := f.declaredType(source);
     def type := stored.payload();
     def slot := if (stored.nullable()) m.field(f.owner.slotType(f.context, source, stored), parent, 1) else parent;
+    rememberParent(f, member, type, slot);
     def storage := f.owner.slotType(f.context, source, type);
     def index := fieldIndex(f, member);
     ValueRef witness = {0, 0};

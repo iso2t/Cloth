@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+fn f() {
+    return |done|;
+    while (ready) {
+        continue |skip || hidden|;
+        break |n == |(1, 2)|;
+    }
+}
+
+fn<int, int> pair(int x, int y, bool ok) {
+    return x | y, read(x|y) |ok && test(x | y)|;
+    return x|y, y | x;
+}
+
+// CHECK-LABEL: FunctionDeclaration: f
+// CHECK: JumpGuard [5:5-5:18]
+// CHECK-NEXT: NameExpression: done [5:13-5:17]
+// CHECK-NEXT: ReturnStatement [5:5-5:11]
+// CHECK-NEXT: WhileStatement
+// CHECK: JumpGuard [7:9-7:34]
+// CHECK-NEXT: BinaryExpression: ||
+// CHECK-NEXT: NameExpression: skip
+// CHECK-NEXT: NameExpression: hidden
+// CHECK-NEXT: ContinueStatement [7:9-7:17]
+// CHECK-NEXT: JumpGuard [8:9-8:29]
+// CHECK-NEXT: QuantifiedComparison: ==
+// CHECK: BreakStatement [8:9-8:14]
+
+// CHECK-LABEL: FunctionDeclaration: pair
+// CHECK: JumpGuard [13:5-13:48]
+// CHECK-NEXT: BinaryExpression: &&
+// CHECK-NEXT: NameExpression: ok
+// CHECK-NEXT: CallExpression: test
+// CHECK-NEXT: BinaryExpression: |
+// CHECK: ReturnStatement [13:5-13:28]
+// CHECK-NEXT: ResultList
+// CHECK-NEXT: BinaryExpression: |
+// CHECK: CallExpression: read
+// CHECK-NEXT: BinaryExpression: |
+// CHECK-NOT: JumpGuard
+// CHECK: ReturnStatement [14:5-14:22]
+// CHECK-NEXT: ResultList
+// CHECK-NEXT: BinaryExpression: |
+// CHECK: BinaryExpression: |

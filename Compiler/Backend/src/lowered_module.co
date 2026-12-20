@@ -254,7 +254,11 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
         return {h.context, handle};
     }
 
-    pub mt<TypeRef> receiverType() = structure([pointer(), integer(64), integer(8)]);
+    pub def<bool> guardedReceivers = false;
+    pub mt<TypeRef> receiverType(bool method ?: true) =
+        if (method && guardedReceivers) structure([pointer(), integer(64), integer(8), pointer()])
+        else structure([pointer(), integer(64), integer(8)]);
+
     pub mt checkBorrow(ValueRef owner, ValueRef permission) {
         if (!valid() || !owner.belongsTo(h.context) || !permission.belongsTo(h.context)
             || !buildBorrowCheck(h.builder, owner.handle, permission.handle)) fail("Invalid struct borrow");

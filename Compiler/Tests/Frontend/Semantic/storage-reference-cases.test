@@ -3,7 +3,7 @@
 
 # Requires Exact Writable Storage
 EXPECT: OK
-fn reset(int& n) { n = 9; n = 1; } fn run() { int n { .constraint = 0..3 } = 1; reset(n); }
+fn reset(int& n) { n = 9; n = 1; } fn run() { int n |0..3| = 1; reset(n); }
 
 EXPECT: C3146
 fn run() { int n = 1; int copy, int& alias = n, n; }
@@ -24,7 +24,7 @@ fn f(int x, final int& v ?: x) {}
 
 # Read Only Aliases Cannot Grant Write Access
 EXPECT: C3146
-fn bad() { int n { .constraint = 0..3 } = 2; int& view := n; int& writer = view; }
+fn bad() { int n |0..3| = 2; int& view := n; int& writer = view; }
 
 # Read Only Pointer References Protect The Slot
 EXPECT: C3146

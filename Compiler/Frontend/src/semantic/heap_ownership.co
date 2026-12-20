@@ -17,7 +17,7 @@ pub typedef<struct> Site { pub usize body, pub NodeId node; }
 pub typedef<struct> Requirement { pub usize body, pub usize index, pub TokenSpan use; }
 pub typedef<struct> Destination {
     pub usize body, pub NodeId site, pub bool returning, pub NodeId? local,
-    pub NodeId? option, pub bool exact, pub usize producer;
+    pub NodeId? guard, pub bool exact, pub usize producer;
 }
 
 // A call may precede the definition that determines its result ABI. Keep
@@ -138,8 +138,8 @@ pub fn heapBinding(Body b, NodeId binding, NodeId name, NodeId id, ResolvedType 
     if (!transfer && !callSite(b.node(id).kind)) return;
     bool exact := sameType(type, b.program.expression(b.body, id).first());
     if (!transfer && (!exact || type.borrowed())) return;
-    NodeId? option := b.unit.first(binding, NodeKind.BindingOption);
-    heap.destinations.append({b.body, id, false, name, option, exact, 0});
+    NodeId? guard := b.unit.first(binding, NodeKind.BindingGuard);
+    heap.destinations.append({b.body, id, false, name, guard, exact, 0});
     b.forwardCell(id, name);
     if (!transfer) return;
     if (type.borrowed()) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
@@ -150,11 +150,11 @@ pub fn heapBinding(Body b, NodeId binding, NodeId name, NodeId id, ResolvedType 
     b.heapRoots.append({name, b.storageKey(move.owner)});
     ConstantValue? prior := b.program.constraint(b.body, move.owner);
     ConstantValue? written := b.program.constraint(b.body, name);
-    if (option != null && prior == null) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
-        "Declare the constraint when allocating the heap cell", b.node(option).span, "", b.unit.nameSpan(move.owner));
+    if (guard != null && prior == null) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
+        "Declare the constraint when allocating the heap cell", b.node(guard).span, "", b.unit.nameSpan(move.owner));
     if (prior != null) {
-        if (written != null && written != prior && option != null) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
-            "A moved heap cell keeps its original constraint", b.node(option).span, "", b.unit.nameSpan(move.owner));
+        if (written != null && written != prior && guard != null) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
+            "A moved heap cell keeps its original constraint", b.node(guard).span, "", b.unit.nameSpan(move.owner));
         NodeId? original := b.program.constraintSite(b.body, move.owner);
         if (written == null && original != null) b.program.recordConstraint(b.body, name, prior, original);
         b.constrained.append(name.index);
@@ -235,10 +235,10 @@ fn resolveReturns(CheckedProgram program) {
             if (name == null) continue;
             if (program.needsSlot(dest.body, name)) program.objectBorrows = true;
             if (!result) continue;
-            NodeId? option := dest.option;
+            NodeId? guard := dest.guard;
             def unit := source(program, dest.body);
-            if (option != null) program.table.fail(DiagnosticCode.InvalidHeapOwnership,
-                "Declare the constraint when allocating the heap cell", unit.node(option).span, "", unit.nameSpan(name));
+            if (guard != null) program.table.fail(DiagnosticCode.InvalidHeapOwnership,
+                "Declare the constraint when allocating the heap cell", unit.node(guard).span, "", unit.nameSpan(name));
             LocalReference? local := program.local(dest.body, name);
             if (local != null && local.type.numeric()) program.constraintBorrows = true;
         } else if (dest.returning && heap.returnsCell(dest.body)) {

@@ -22,7 +22,7 @@
 # RUN: %if target-32 %{ %filecheck "%s" --input-file "%t.32.ll" %}
 # RUN: %if target-64 %{ %{provider} --target-bits 64 --emit llvm-ir -o "%t.64.ll" %}
 # RUN: %if target-64 %{ %filecheck "%s" --input-file "%t.64.ll" %}
-# CHECK-LABEL: define ptr @cloth_v1_{{[0-9a-f]+}}_736c6f74_borrow2_696e74_w32_26_r_borrow2_696e74_w32_26_from0(
+# CHECK-LABEL: define ptr @cloth_v1_{{[0-9a-f]+}}_736c6f74_borrow3_696e74_w32_26_r_borrow3_696e74_w32_26_from0(
 # CHECK-SAME: ptr [[SLOT:%[0-9a-zA-Z_.]+]])
 # CHECK: ret ptr [[SLOT]]
 

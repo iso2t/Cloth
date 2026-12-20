@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+fn update() {
+    flags |= read(a | b) |ready || n == |(1, 2)|;
+    a, b = b, a |swap|;
+    items[next()]++ |valid|;
+    flags = a|b;
+    flags = a | b |enabled|;
+    x = n... { when 1 |ready| = 2; when _ = 3; } |ok|;
+}
+
+// CHECK-LABEL: FunctionDeclaration: update
+// CHECK: AssignmentGuard [5:5-5:49]
+// CHECK-NEXT: BinaryExpression: || [5:27-5:48]
+// CHECK-NEXT: NameExpression: ready
+// CHECK-NEXT: QuantifiedComparison: ==
+// CHECK: Assignment: |= [5:5-5:25]
+// CHECK-NEXT: NameExpression: flags
+// CHECK-NEXT: CallExpression: read
+// CHECK-NEXT: BinaryExpression: |
+// CHECK: AssignmentGuard [6:5-6:23]
+// CHECK-NEXT: NameExpression: swap
+// CHECK-NEXT: Assignment: = [6:5-6:16]
+// CHECK-NEXT: NameExpression: a
+// CHECK-NEXT: NameExpression: b
+// CHECK-NEXT: ResultList
+// CHECK-NEXT: NameExpression: b
+// CHECK-NEXT: NameExpression: a
+// CHECK-NEXT: AssignmentGuard
+// CHECK-NEXT: NameExpression: valid
+// CHECK-NEXT: Update: ++
+// CHECK-NEXT: IndexExpression
+// CHECK-NEXT: NameExpression: items
+// CHECK-NEXT: CallExpression: next
+// CHECK-NEXT: Assignment: =
+// CHECK-NEXT: NameExpression: flags
+// CHECK-NEXT: BinaryExpression: |
+// CHECK: AssignmentGuard
+// CHECK-NEXT: NameExpression: enabled
+// CHECK-NEXT: Assignment: =
+// CHECK-NEXT: NameExpression: flags
+// CHECK-NEXT: BinaryExpression: |
+// CHECK: AssignmentGuard
+// CHECK-NEXT: NameExpression: ok
+// CHECK-NEXT: Assignment: =
+// CHECK-NEXT: NameExpression: x
+// CHECK-NEXT: MatchExpression
+// CHECK: GroupExpression: |
+// CHECK-NEXT: NameExpression: ready

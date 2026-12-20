@@ -149,7 +149,7 @@ Numeric binding constraints
 ---------------------------
 
 For each constrained local, the checker stores the converted endpoints,
-upper-bound inclusion and option location with the declaration in its
+upper-bound inclusion and guard location with the declaration in its
 body context. This keeps the correct bounds for each generic instance.
 A known out-of-range write produces ``C3144``. When a write still needs a
 runtime check, lowering retrieves the bounds for the destination.
@@ -334,8 +334,9 @@ See `call lowering <../../../Compiler/Backend/src/lowering/calls.co>`_ and
 the `function ABI implementation <../../../Compiler/Backend/src/function_abi.co>`_.
 
 A direct struct method receives the physical address of its receiver,
-an owner, and an access mode. A mutable place lends its address for the
-call. A value expression supplies a temporary copy. For a growable array
+an owner, and an access mode. In programs with type guards, it also
+receives a pointer to the enclosing checks. A mutable place lends its
+address for the call. A value expression supplies a temporary copy. For a growable array
 cell, each indexed buffer contributes a caller-local record with its
 generation and its parent owner. Validating the receiver checks these
 generations and the enclosing object, including its destructor-access
@@ -365,8 +366,9 @@ See `borrow record construction <../../../Compiler/Backend/src/lowering/storage_
 the `single-record IR test <../../../Compiler/Tests/Frontend/Driver/fixed-array-borrow-record.co>`_,
 and the `fixed-array borrow test <../../../Compiler/Tests/Frontend/Driver/fixed-array-borrows.test>`_.
 
-A named native library and its consumers always use the full
-record, including the pointer to a numeric binding's range. Returning
+A native interface with borrowed parameters uses the full version 3
+record. It includes pointers to a numeric binding's range and the
+invariants of the enclosing values. Returning
 or forwarding a caller's pointer passes the original record. Its storage
 lives in the frame that captured the address. See the `storage borrow test
 <../../../Compiler/Tests/Frontend/Driver/storage-references.test>`_.
@@ -407,6 +409,81 @@ if the operand returns from the function. Restore the outer subject
 after lowering a nested match. Exhaustiveness lets the final failed
 test end in ``unreachable`` when there is no fallback. See the
 `match result tests <../../../Compiler/Tests/Frontend/Driver/match-results.co>`_.
+
+Lower ``LoopGuard`` as a conditional statement inside ``loopBody``, after
+installing the loop's jump targets. A failed test skips the body and
+reaches the same cleanup and continuation as ``continue``. This keeps
+the range step, snapshot advance, or ``while`` test reachable even when
+every path through the body jumps. The `loop guard tests
+<../../../Compiler/Tests/Frontend/Driver/loop-guards.co>`_ include a
+rejected iteration whose step triggers the range progress check.
+
+For ``JumpGuard``, the true branch lowers the original jump, including
+return value evaluation and any cleanup needed to leave the scope. The
+false branch continues in the current scope. The `jump guard tests
+<../../../Compiler/Tests/Frontend/Driver/jump-guards.co>`_ check evaluation
+order for multiple results and ownership when a guarded move is skipped.
+
+Lower ``StateGuard`` as a conditional statement. Keep the receiver,
+payload or arguments, and transition or dispatch in the true branch.
+The false branch reaches the next statement without entering the state
+runtime. The `state guard tests <../../../Compiler/Tests/Frontend/Driver/state-guards.co>`_
+trace receiver and argument evaluation, entry hooks and dispatch.
+
+For ``AssignmentGuard``, branch on the condition before computing a
+destination. The true branch lowers the original assignment or update,
+including index validation, value evaluation and binding checks. The
+false branch skips all of that work. The `assignment guard tests
+<../../../Compiler/Tests/Frontend/Driver/assignment-guards.co>`_ trace
+an overloaded indexed update and both values of a swap.
+
+For ``CallableGuard`` and ``TypeGuard``, `checkContract
+<../../../Compiler/Backend/src/lowering/function.co>`_ lowers each child
+in order. A successful check leads to the next test. The failure branch
+reports that child's source span and, for a list, its position and the
+total count. See the `guard list tests
+<../../../Compiler/Tests/Frontend/Driver/guard-lists.co>`_.
+
+The selected function or method checks its preconditions after binding
+the parameters. An inherited list uses the original declaration's names
+with the implementation's receiver and parameter storage. The final
+success branch enters the body. A failure reports ``C5001`` and exits
+with status 1.
+
+After evaluating arguments and defaults, the caller records its location
+in a thread-local slot. A guarded callee takes that location before
+evaluating its first condition and keeps it for the whole list. Nested
+calls get their own locations. An
+indirect caller clears the slot on return in case the selected function
+had no guard. This keeps the calling convention unchanged. See the
+`entry checks <../../../Compiler/Tests/Frontend/Driver/callable-guards.co>`_
+and `separate library test <../../../Compiler/Tests/Frontend/Driver/callable-guard-library.test>`_.
+
+Lower a ``TypeGuard`` to a check that accepts a struct address or class
+handle and a source location. A completed literal supplies the struct
+snapshot. The outermost ``::new`` installs the concrete class check on
+the object, preserving derived guards through base handles. It calls
+the nearest guarded base first. The runtime defers the host's check
+until a state transition and its entry hook finish, and suppresses it
+during destruction.
+
+Field projections retain the enclosing storage. Struct method receivers
+and borrow records carry the outer checks through calls. After a write
+the runtime walks from the innermost affected value outwards. Grouped
+assignments submit all affected owners after the last store so the
+runtime can check each once. See `invariant lowering
+<../../../Compiler/Backend/src/lowering/invariants.co>`_, the `owner records
+<../../../Compiler/Runtime/include/cloth/object.h>`_ and the `native tests
+<../../../Compiler/Tests/Frontend/Driver/type-guards.co>`_.
+
+A failed invariant reports ``C5002``. For both guard failures,
+`source lowering <../../../Compiler/Backend/src/lowering/system_exit.co>`_
+embeds the path, original lines, first line number and byte offsets of
+each label in a constant ``ClothDiagnosticSite``. The `runtime reporter
+<../../../Compiler/Runtime/src/process_diagnostic.c>`_ highlights the
+operation first and the declaration second. The two excerpts can come
+from different modules. A shared line needs only one source panel.
+The runtime never opens the source files.
 
 Guarded access evaluates the receiver once. When the checked
 type is nullable, its presence byte branches around the continuation.

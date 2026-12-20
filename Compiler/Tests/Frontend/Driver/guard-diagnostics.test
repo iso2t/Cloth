@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# Keep both excerpts in the program. The runtime cannot depend on the
+# original source file still being available when the guard fails.
+# RUN: echo 'fn<int> recursive(int n) | n > 0 | {' > "%t.co"
+# RUN: echo '    if (n <= 1) return n;' >> "%t.co"
+# RUN: echo '    return recursive(n - 1) + recursive(n - 2);' >> "%t.co"
+# RUN: echo '}' >> "%t.co"
+# RUN: echo 'pub fn<int> main(string[] args) = recursive(args::size -> int);' >> "%t.co"
+# RUN: %cloth --kind executable --src "%t.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+# RUN: echo 'unavailable' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 "%t.exe" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=MAIN --input-file "%t.err"
+# RUN: %expect_exit --empty-stdout 1 "%t.exe" a b 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=RECURSE --input-file "%t.err"
+# MAIN: [C5001] Error: Precondition violated in 'recursive'
+# MAIN: .co:5:35
+# MAIN: recursive(args::size -> int)
+# MAIN: called here
+# MAIN: .co:1:28
+# MAIN: | n > 0 |
+# MAIN: precondition declared here
+# RECURSE: [C5001] Error: Precondition violated in 'recursive'
+# RECURSE: .co:3:31
+# RECURSE: recursive(n - 1) + recursive(n - 2)
+# RECURSE: called here
+# RECURSE: .co:1:28
+# RECURSE: precondition declared here
+
+# Both labels can refer to the same source line.
+# RUN: echo 'typedef<struct> S|x>0|{pub int x;} pub fn<int> main(string[] args){ S s={args::size -> int}; return s.x; }' > "%t.co"
+# RUN: %cloth --kind executable --src "%t.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --empty-stdout 1 "%t.exe" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=SAME --input-file "%t.err"
+# SAME: [C5002] Error: Invariant violated in 'S'
+# SAME: .co:1:
+# SAME: typedef<struct> S|x>0|
+# SAME-DAG: invariant declared here
+# SAME-DAG: invariant violated here
+# SAME-NOT: typedef<struct> S
+
+# The declaration span can cross lines and include a quantified comparison.
+# RUN: echo 'fn<int> read(int n)' > "%t.co"
+# RUN: echo '    | n > 0 &&' >> "%t.co"
+# RUN: echo '      n == |(1, 2) |=n;' >> "%t.co"
+# RUN: echo 'pub fn<int> main(string[] args) = read(args::size -> int);' >> "%t.co"
+# RUN: %cloth --kind executable --src "%t.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --empty-stdout 1 "%t.exe" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=MULTI --input-file "%t.err"
+# MULTI: [C5001] Error: Precondition violated in 'read'
+# MULTI: .co:4:35
+# MULTI: called here
+# MULTI: .co:2:7
+# MULTI: n > 0 &&
+# MULTI-NEXT: {{.*}}n == |(1, 2) |=n;
+# MULTI: precondition declared here

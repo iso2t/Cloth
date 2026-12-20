@@ -26,7 +26,7 @@ pub fn<int> main() {
     if (DISABLED || !ENABLED) return 4;
     if (WORD_BITS != usize::type::width || LENGTH != 2 || CHOSEN != 42) return 5;
     if (RELEASE != "Current 1.0.0" || Build::ACTIVE != Release.Current) return 6;
-    int length { .constraint = 0..=Limits.MAX } = 42;
+    int length |0..=Limits.MAX| = 42;
     const int* view = &length;
     Limits packet := {*view};
     int[PAIR_SIZE] pair = copyPair([10, packet.bytes - 10]);

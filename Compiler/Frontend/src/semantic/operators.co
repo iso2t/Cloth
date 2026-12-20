@@ -700,11 +700,14 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     bool logical := isLogical(op);
     def savedJumps := b.jumps;
     if (logical) b.narrow(first, op == Operator.OAnd);
+    usize afterLeft := b.narrowed::size;
+    usize writesBefore := b.sharedWrites;
     ResolvedType right = if (evaluated != null) evaluated
                          else if (isEquality(op) && left.numeric() && bounds(rhs))
                              rangeSource(b, second, rightHint, DiagnosticCode.InvalidRangeMembership)
                          else scalar(b, second, rightHint);
     if (left.name == Keyword.KNull) right = b.declaredType(second, right);
+    if (logical && b.inGuard) b.guardEffects(id, before, afterLeft, writesBefore);
     b.restore(before);
     if (b.failed()) return empty();
     if (logical) {

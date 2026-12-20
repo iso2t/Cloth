@@ -117,7 +117,7 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
     Symbol s := table.get(id);
     SourceUnit u := table.unit(id);
     Node declaration := u.node(s.declaration);
-    DeclarationInfo info = {plain(""), [], [], [], [], null, ""};
+    DeclarationInfo info = {plain(""), [], [], [], [], null, "", 0};
     if (s.kind == |(.File, .Namespace)) return info;
     if (s.kind == SymbolKind.Type) {
         if (s.name == "Object") table.fail(DiagnosticCode.InvalidClassMember, "Object is the built-in class root", s.span);
@@ -137,7 +137,8 @@ fn<DeclarationInfo> signature(SymbolTable table, usize id) {
     for (def i <- 0..declaration.childCount) {
         NodeId child := u.child(s.declaration, i);
         Node n := u.node(child);
-        if (n.kind == NodeKind.Parameter && !(s.kind == SymbolKind.Operator && n.value == Keyword.KSelf)) {
+        if (n.kind == NodeKind.CallableGuard) info.precondition = id;
+        else if (n.kind == NodeKind.Parameter && !(s.kind == SymbolKind.Operator && n.value == Keyword.KSelf)) {
             for (Parameter other <- info.parameters) {
                 if (sameName(n.value, other.name))
                     table.fail(DiagnosticCode.DuplicateBinding, #"Duplicate parameter '{n.value}'", u.nameSpan(child));
@@ -369,6 +370,14 @@ pub fn resolveSignatures(CheckedProgram program) {
             info.intrinsic = bindings[next].key;
             next++;
         }
+        // Even a provider without guarded types must accept a client's
+        // guarded borrow. Internal-only modules need no extra metadata.
+        def symbol := table.get(id);
+        if (!program.invariantBorrows && symbol.kind == SymbolKind.Function && symbol.visible
+            && table.file(symbol.file).nativeModule != "") {
+            for (def parameter <- info.parameters)
+                if (parameter.boundType().borrowed()) program.invariantBorrows = true;
+        }
         program.add(info);
         id++;
     }
@@ -401,5 +410,6 @@ pub fn resolveSignatures(CheckedProgram program) {
             program.stateContracts(id);
         id++;
     }
+    if (!table.failed) program.resolveGuards();
     if (!table.failed) checkPublicSurface(program);
 }

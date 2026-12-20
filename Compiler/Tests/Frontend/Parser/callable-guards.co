@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+fn<int> divide(int a, int b) |b != 0| = a / b;
+fn change(int& n, bool ready) |ready| = n++ |n < 42|;
+fn update(int flags, int mask)
+    |(flags | mask) == |(1, 3) || flags == 0| {}
+typedef<interface> Reader {
+    pub mt<int> read(int? n) |n != null|;
+    pub mt<int> take(int n) |n > 0| = default (n);
+}
+typedef<class> Meter {
+    pub state<int> ::read(int n) |n > 0|;
+    pub mt set(int n) |n >= 0| {}
+}
+
+// CHECK-LABEL: FunctionDeclaration: divide
+// CHECK: Parameter: b
+// CHECK-NEXT: TypeReference: int
+// CHECK-NEXT: CallableGuard [4:30-4:38]
+// CHECK-NEXT: BinaryExpression: != [4:31-4:37]
+// CHECK-NEXT: NameExpression: b
+// CHECK-NEXT: IntegerLiteral: 0
+// CHECK-NEXT: ExpressionBody [4:39-4:46]
+// CHECK-NEXT: BinaryExpression: /
+// CHECK-LABEL: FunctionDeclaration: change
+// CHECK: CallableGuard
+// CHECK-NEXT: NameExpression: ready
+// CHECK-NEXT: Block
+// CHECK-NEXT: AssignmentGuard
+// CHECK-LABEL: FunctionDeclaration: update
+// CHECK: CallableGuard
+// CHECK-NEXT: BinaryExpression: ||
+// CHECK-NEXT: QuantifiedComparison: ==
+// CHECK-NEXT: GroupExpression
+// CHECK-NEXT: BinaryExpression: |
+// CHECK-LABEL: InterfaceDeclaration: Reader
+// CHECK: MethodDeclaration: read
+// CHECK: CallableGuard [9:30-9:41]
+// CHECK-NEXT: BinaryExpression: !=
+// CHECK: MethodDeclaration: take
+// CHECK: CallableGuard
+// CHECK: ExpressionBody
+// CHECK-LABEL: ClassDeclaration: Meter
+// CHECK: StatePrototype: read
+// CHECK: CallableGuard
+// CHECK: MethodDeclaration: set
+// CHECK: CallableGuard
+// CHECK: Block

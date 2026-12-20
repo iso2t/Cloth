@@ -89,25 +89,75 @@ fn log() = print(1);
     assert checks.count("CastExpression: ->\n        TypeCheck: is") == 2
     assert checks.endswith("ExpressionBody\n      CallExpression: print\n        IntegerLiteral: 1")
 
-    options = shape("""\
+    guards = shape("""\
 fn f() {
-    int n {
-        .a = 0..bounds
-            .high
-        .b = source -> pkg.Amount
-        .c = if (ok) { obj
-            .field = 7; obj.field; } else { 0; }
-        .d = 2
-    } = 1;
+    int n |0..bounds
+        .high| = 1;
+    int m |LIMITS| := 2;
+    int mask |0..=(1 | 2)| = a | b;
+    def a := source -> pkg.Amount;
+    def b := if (ok) { obj
+        .field = 7; obj.field; } else { 0; };
     Box<Item> box := {1, 2};
     int later = { return 7; };
     (*ptr) = 2;
     for (def i <- 0..=3; i++) if (i == 1) continue; else break;
+    for (def n <- items) |n != null| consume(n);
+    while (next()) |ready| {}
+    do |ready| break; while (again);
+    while (ready) { continue |skip|; break |done|; }
+    obj -> Active(n) |ready|;
+    obj::Active::tick() |obj is Active|;
+    obj <- Active |done|;
+    a, b = b, a |swap|;
+    mask |= bits |ready|;
+    items[i]++ |valid|;
+    return x, y |ok|;
 }""")
-    assert options.count("BindingOption: ") == 4
+    assert guards.count("BindingGuard") == 3
+    assert guards.count("LoopGuard") == 3
+    assert guards.count("JumpGuard") == 3
+    assert guards.count("StateGuard") == 3
+    assert guards.count("AssignmentGuard") == 3
+    assert guards.count("BinaryExpression: |") == 2
+    entry = shape("""\
+fn<int> get(int? n) |n != null| = n;
+typedef<interface> I { pub mt f(int n) |n > 0|; }
+typedef<class> C { pub state<int> ::get(int n) |n > 0|; }
+""")
+    assert entry.count("CallableGuard") == 3
+    lists = shape("""\
+fn<int> get(int? n)|n != null,n > 0|=n;
+typedef<struct> S |a >= 0, a < b| { pub int a, pub int b; }
+fn f(bool a, bool b) { return |a || b, test(a, b)|; }
+""")
+    for kind in ("CallableGuard", "TypeGuard", "JumpGuard", "BinaryExpression: &&", "BinaryExpression: ||"):
+        assert lists.count(kind) == 1, (kind, lists)
+    compact = shape("""\
+fn<int> get(int n)| n > 0 |=n;
+typedef<struct> Bounds|low <= high|{ pub int low, pub int high; }
+fn f(int flags, bool ok) {
+    int n| 0..4 |=2;
+    while(ok)| ok |n++| ok |;
+    flags|=1|2|ok|;
+    flags... { when 1|2| ok |= {}; when _ = {}; }
+    return |ok |;
+}
+""")
+    for kind in ("CallableGuard", "TypeGuard", "BindingGuard", "LoopGuard", "JumpGuard", "Assignment: |="):
+        assert kind in compact, (kind, compact)
+    assert compact.count("AssignmentGuard") == 2
+    assert compact.count("BinaryExpression: |") == 2
+    types = shape("""\
+typedef<struct> Pair<T> |low <= high| { pub T low, pub T high; }
+typedef<class> Base(pub int mask) |(mask | 2) == 3|;
+typedef<class> Derived(int n) : Base(n) |n > 0| {}
+""")
+    assert types.count("TypeGuard") == 3
+    assert "BinaryExpression: |" in types
     for name in ("MemberExpression: high", "TypeReference: pkg.Amount", "Assignment: =",
                  "StructLiteral", "DeferredBlock", "ForStatement", "Update: ++", "ContinueStatement"):
-        assert name in options, (name, options)
+        assert name in guards, (name, guards)
 
     declarations = shape("""\
 using missing.module: Thing;
@@ -144,7 +194,13 @@ pub { namespace test {
         "typedef<interface> I { fn f() {} }", "typedef<enum> Bad {}", "fn f() { x := 2; }",
         "fn f() { def x := { make<A, B>() }; }", "fn f() { a?.b.c = 0; }",
         "fn f() { a.b::c = 0; }", "fn f() { for (i <- xs) {} }", "fn f() { while (ready); }",
-        "fn f() { int n { value = 42 } = 0; }", "fn f() { x > > y; }", "fn f() { foo(1,); }",
+        "fn f() { do || {} while (ready); }", "fn f() { while (ready) |ok| |more| {} }",
+        "fn f() { return |ready; }", "fn f() { break |ready| |done|; }",
+        "fn f() { obj::tick() ||; }", "fn f() { obj -> Ready |ok| |more|; }",
+        "fn f() { x++ |ok; }", "fn f() { a, b = b, a |ok| |more|; }",
+        "fn f() || {}", "fn f() |ok| |more| {}", "fn f() |true = work();",
+        "fn f() { int n { .constraint = 0..4 } = 0; }", "fn f() { int n |0..4 = 0; }",
+        "fn f() { int n | | = 0; }", "fn f() { x > > y; }", "fn f() { foo(1,); }",
         'fn f() { string é = "x"\r\n}', "fn f() { int n = 0; ", "fn f() { int n = 0; 🐈 }",
         "fn ok() {}\nfn<int> bad() = ;", nested(257), "fn<int> huge() = 0x1" + "0" * 16384 + ";",
     ):

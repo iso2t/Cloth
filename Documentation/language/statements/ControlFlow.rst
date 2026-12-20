@@ -12,7 +12,8 @@ first branch whose condition is true. If all are false, the final
 ``else`` runs when present. A branch can be a single statement or a
 braced block. A single statement keeps its own terminator, as in
 ``if (ready) start(); else stop();``. An ``else`` pairs with the nearest
-unmatched ``if``. A guard such as ``if (n == 5) break;`` can omit ``else``.
+unmatched ``if``. A statement such as ``if (n == 5) break;`` can omit ``else``.
+You can also write ``break |n == 5|;`` with a `jump guard <#jump-guards>`_.
 
 When an ``if`` supplies a value, give it an ``else`` branch. The last
 expression in the selected branch supplies its result. A ``return``
@@ -83,9 +84,10 @@ Patterns and guards
   payload skips its comparison and any operand effects on absence.
   A successful test can narrow a stable binding in the guard and body.
   Writing to that binding can invalidate the proof.
-* Write a guard as ``|condition|`` after the whole pattern. Cloth evaluates
-  the ``bool`` condition only when the pattern succeeds. A false guard
-  continues to the next arm.
+* Write one or more conditions after the whole pattern, as in
+  ``when .Help |verbose, level > 0| = "Detailed help";``. Cloth tests
+  them from left to right only after the pattern matches. The first
+  false result skips the remaining conditions and tries the next arm.
 * Use ``when _`` to catch every remaining input. It can appear only once,
   must be last and cannot have a guard. Use ``else`` with ``if``.
 
@@ -99,11 +101,11 @@ Patterns and guards
        when > 0 = 10;
    };
 
-Leave a space outside each guard pipe and keep the pipes touching the
-condition. The space before ``=`` matters because ``|=`` is a compound
-assignment. At the top level of a pattern or guard, ``a | b`` and ``a|b``
-both mean bitwise OR. A leading ``|(a, b)`` groups alternatives, and
-``||`` keeps its usual meaning of logical OR.
+Spaces around and inside the guard pipes are optional. For example,
+``when 0| ready |=1;`` and ``when 0 |ready| = 1;`` select the same arm.
+A leading ``|(a, b)`` groups alternatives. An infix pipe in the pattern
+can combine flags. See `Guard pipes and bitwise OR
+<../expressions/Operators.rst#guard-pipes-and-bitwise-or>`_.
 
 .. code-block:: text
 
@@ -189,8 +191,8 @@ While and do/while loops
 ------------------------
 
 A ``while`` loop tests its condition before each iteration. A ``do``
-loop runs its body before the first test, then repeats while the
-condition is true. Both forms take a ``bool`` condition in parentheses
+loop starts its first iteration before testing the condition, then
+repeats while it is true. Both forms take a ``bool`` condition in parentheses
 and accept a single statement or a braced block. End the trailing condition
 of a ``do`` loop with a semicolon. Use ``{}`` for an empty loop body.
 
@@ -205,6 +207,74 @@ A ``return`` from the body leaves the function immediately and skips the
 next condition check. See the `while examples
 <../../../Compiler/Tests/Frontend/Driver/Inputs/while-loops.co>`_ and the
 `do/while examples <../../../Compiler/Tests/Frontend/Driver/Inputs/do-while-loops.co>`_.
+
+Loop guards
+-----------
+
+Put an optional guard immediately before the loop body.
+It follows the closing ``)`` of a ``for`` or ``while`` header, or the
+``do`` keyword. The body can be a block or a single statement. Both
+``while (more) | ready | work();`` and ``while(more)|ready|work();``
+apply the same filter.
+
+Each time the loop would enter the body, Cloth checks the comma-separated
+``bool`` conditions from left to right. The body runs if they all pass.
+The first false result skips the remaining conditions and acts exactly
+like ``continue``.
+
+* A range loop runs its step, including any explicit counter update.
+* An array or collection loop advances to the next captured element.
+* A ``while`` loop checks its condition again. If the condition is false,
+  the loop exits without evaluating the guard.
+* A ``do`` loop checks its trailing ``while`` condition. The guard can skip
+  the very first body execution.
+
+The ``for`` binding is in scope in the guard. A successful null check
+lets later conditions and the body read the payload of a stable nullable
+binding.
+
+.. code-block:: text
+
+   fn<int> sumPositive(int?[] values) {
+       int total = 0;
+       for (int? n <- values) |n != null, n > 0| total += n;
+       return total;
+   }
+
+Given ``[null, -1, 40, 2]``, this function returns 42. An empty array
+skips both the guard and the body.
+
+For ``while`` and ``do``, consider what advances the loop when the guard
+fails. If only the body can change the condition or guard, the loop
+can run forever. In this example the condition advances ``n`` on every
+check, even when the guard skips the body.
+
+.. code-block:: text
+
+   fn<bool> advance(int& n) {
+       n++;
+       return n <= 5;
+   }
+
+   fn<int> sumEven() {
+       int n = 0;
+       int total = 0;
+       while (advance(n)) |n % 2 == 0| total += n;
+       return total;
+   }
+
+   fn<int> sumOdd() {
+       int n = 0;
+       int total = 0;
+       do |n % 2 != 0| {
+           total += n;
+       } while (advance(n));
+       return total;
+   }
+
+``sumEven()`` adds 2 and 4. In ``sumOdd()`` the guard first sees 0 and
+skips straight to ``advance(n)``. The body then adds 1, 3, and 5.
+See the `executable loop guards <../../../Compiler/Tests/Frontend/Driver/loop-guards.co>`_.
 
 Integer ranges
 --------------
@@ -244,8 +314,8 @@ used to compute an endpoint has since changed. In the `stored range example
 ``13..=16`` includes 16 and gives 58.
 
 For a nullable range, check ``bounds != null`` before using it as a loop
-source, or supply a fallback range with ``?:``. A guarded loop can use
-``for (int n <- bounds)`` inside the present branch. See
+source, or supply a fallback range with ``?:``. The loop evaluates its
+source before it can test a loop guard. See
 `Nullable values <../types/Types.rst#nullable-values>`_.
 
 Explicit steps
@@ -259,8 +329,8 @@ can supply the same loop bounds. The loop evaluates its source once before
 iteration. See the `stored range step examples
 <../../../Compiler/Tests/Frontend/Driver/stored-range-steps.co>`_.
 
-The body can be a single statement or a braced block. The step runs after
-the body or on ``continue``, using the counter value the body left behind.
+The step runs after the body, on ``continue``, or when a loop guard fails.
+It uses the current counter value.
 An empty range skips the step, as does a ``break`` or ``return`` from the body.
 
 Each example adds the values it visits and returns 42.
@@ -467,8 +537,9 @@ In both ``while`` and ``do`` loops it goes straight to the condition.
 A range loop runs its step. An array or collection loop advances to the
 next captured element.
 
-Both jumps require an enclosing loop body. A jump in a nested loop's
-condition or iteration source targets the surrounding loop. For example,
+Both jumps require an enclosing loop body. A jump inside a loop guard
+targets the guarded loop. A jump in a nested loop's condition or
+iteration source targets the surrounding loop. For example,
 a ``break`` in the trailing condition of an inner ``do`` loop exits the
 outer loop. See the examples of `jumps in loop conditions
 <../../../Compiler/Tests/Frontend/Driver/Inputs/loop-jumps.co>`_ and `jumps in array
@@ -479,3 +550,57 @@ executes ``break``, ``continue``, ``return``, or a call to ``std::exit``,
 earlier side effects are preserved. Execution skips the remaining operands
 and the enclosing operation. See the `operand examples
 <../../../Compiler/Tests/Frontend/Driver/Inputs/operand-exits.co>`_.
+
+Jump guards
+-----------
+
+Put the guard before the semicolon of a ``return``, ``break`` or
+``continue`` statement. The jump takes effect only if every condition
+passes. The first false result skips any remaining tests and falls
+through to the next statement. Earlier effects remain.
+
+.. code-block:: text
+
+   fn<int> divide(int? divisor) {
+       return 84 / divisor |divisor != null, divisor != 0|;
+       return 0;
+   }
+
+The guard runs **before** the return expression. For ``null`` or zero,
+``divide`` skips the division and returns 0. For 2, the null check lets
+the expression read the integer payload and the function returns 42.
+With multiple results, the guard covers the entire result list.
+``return low(), high() |ready, valid|;`` calls neither function if either
+check fails. In a function with no results, write ``return |done|;``.
+For the same syntax on writes, transitions and standalone state method
+calls, see `Assignment guards <Bindings.rst#assignment-guards>`_ and
+`State guards <../objects/States.rst#state-guards>`_.
+
+.. code-block:: text
+
+   fn<int> sumUntilNegative(int?[] values) {
+       int total = 0;
+       for (int? n <- values) {
+           continue |n == null|;
+           break |n < 0|;
+           total += n;
+       }
+       return total;
+   }
+
+Given ``[null, 40, 2, -1, 3]``, the loop skips the missing value, adds 40
+and 2, then stops at -1. When the ``continue`` guard fails, the following
+statements know that ``n`` is present. When the ``break`` guard fails,
+execution reaches the addition in the same iteration.
+
+Spaces around and inside the pipes are optional. In both
+``return a | b |enabled|;`` and ``return a|b| enabled |;``, the first
+pipe combines the values and the last pair guards the return.
+A jump such as ``break |ready, done || cancelled|;`` has two conditions.
+
+The usual jump rules still apply. A guarded ``break`` or ``continue``
+requires an enclosing loop even when the guard is always false. If a
+guarded ``return`` can fall through, a function that declares results must
+still supply them on every path that reaches the end. See the
+`executable examples <../../../Compiler/Tests/Frontend/Driver/jump-guards.co>`_
+and `checking examples <../../../Compiler/Tests/Frontend/Semantic/jump-guard-cases.test>`_.

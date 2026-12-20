@@ -44,7 +44,8 @@ its file, put ``pub`` before ``typedef`` or place the definition in a
 file-level `public block <../source/Visibility.rst#public-declaration-blocks>`_.
 The class controls the visibility of its own ``state Name;`` attachment.
 
-On a primitive numeric local, a ``.constraint`` block activates the
+On a primitive numeric local, a `declaration guard
+<../statements/Bindings.rst#numeric-binding-constraints>`_ activates the
 standard ``Constrained`` state for ``Number`` and makes ``::accepts``
 available. See `Querying the Constrained state
 <../statements/Bindings.rst#querying-the-constrained-state>`_.
@@ -132,6 +133,15 @@ Cloth evaluates the receiver and the call's arguments, including omitted
 defaults, before selecting the body. An argument can enter or leave a
 state through an alias, and the call sees the resulting set.
 
+A `method precondition <../expressions/Calls.rst#function-and-method-guards>`_
+runs after this selection. A state method with its own contract can
+check its payload in the guard. For a method shared by several states,
+write the guard on the host prototype, as in
+``pub state<int> ::read(int? n) |n != null|;``. Every implementation
+inherits it. A false precondition terminates the program. A trailing
+`state guard <#state-guards>`_ on the call can skip it before evaluating
+the receiver or arguments.
+
 Cloth reports ``C3130`` at ``track`` if it can prove that ``player`` is
 empty when it reaches ``player::track()``. The same code diagnoses a set
 whose active states all omit the method. See the
@@ -153,3 +163,65 @@ reports ``Cloth runtime error: method is unavailable in the active state``.
 Multiple matching states report
 ``Cloth runtime error: method is ambiguous across active states``.
 Both runtime errors exit with status 1.
+
+State guards
+------------
+
+Put the guard immediately before the semicolon of a state transition
+or a state method call. Cloth checks each ``bool`` condition in order
+before evaluating the receiver. The first false result skips the
+remaining conditions and the entire operation. Earlier effects remain.
+
+.. code-block:: text
+
+   typedef<class> Accumulator {
+       pub def<int> total = 0;
+       pub state<int> Pending {
+           pub mt add() { self.total += state; }
+       }
+   }
+
+   fn update(Accumulator counter, int? amount, bool clear) {
+       counter -> Pending(amount) |amount != null, amount > 0|;
+       counter::Pending::add() |counter is Pending|;
+       counter <- Pending |clear|;
+   }
+
+On a new accumulator, ``update(counter, 21, false)`` adds 21 and leaves
+``Pending`` active. Next, ``update(counter, null, true)`` skips entry,
+adds the saved 21 again, then leaves ``Pending``. The total is 42.
+Repeating that second call skips the addition because ``Pending`` is absent.
+
+A `class guard <../types/Declarations.rst#struct-and-class-guards>`_ can
+relate an active state to the host's fields. Entry checks the resulting
+host after its ``init`` hook finishes. Exit checks it after the state is
+removed. A skipped transition never starts that work.
+
+* A skipped entry leaves the current payload intact. Cloth skips the
+  payload expression and the ``init`` hook. A skipped exit keeps the
+  state active if it was already active.
+* A skipped call evaluates no arguments or defaults and performs no
+  runtime dispatch. Both ``counter::add()`` and ``counter::Pending::add()``
+  accept guards. When the guard succeeds, the usual rules for active
+  states and ambiguous calls apply.
+* A guard can establish that a nullable receiver or payload is present.
+  Here ``amount != null`` lets both the second check and the transition
+  read an ``int``.
+  The compiler still checks the operation, including payload types,
+  method signatures and statically known dispatch errors.
+
+Use commas inside one pair of pipes. Spaces are optional, as in
+``counter <- Pending|clear,counter is Pending|;``. A condition can use
+``&&`` or ``||``.
+Standalone conversions like ``n -> int`` and namespace calls like
+``std::println(n)`` cannot take a state guard.
+
+A standalone guarded call discards its result. To keep the previous
+value when the state is inactive, use an
+`assignment guard <../statements/Bindings.rst#assignment-guards>`_ as in
+``value = meter::reading() |meter is Loaded|;``. To supply a fallback,
+use an `if expression <../statements/ControlFlow.rst#conditionals>`_ or
+a `jump guard <../statements/ControlFlow.rst#jump-guards>`_ such as
+``return meter::reading() |meter is Loaded|;`` followed by a fallback.
+See the `executable state guards <../../../Compiler/Tests/Frontend/Driver/state-guards.co>`_
+and `checking examples <../../../Compiler/Tests/Frontend/Semantic/state-guard-cases.test>`_.

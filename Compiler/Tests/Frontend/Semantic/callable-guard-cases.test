@@ -1,0 +1,203 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# Entry facts are available in either body form, until invalidated.
+EXPECT: OK
+fn<int> unwrap(int? n) |n != null| = n;
+fn<int> read(int*? ptr) |ptr != null| { return *ptr; }
+fn drain(int n) |n > 0| { while (n > 0) n--; }
+
+EXPECT: OK
+typedef<class> A { pub state<int> Ready { pub mt<int> read() = state; } }
+fn<int> read(A a) |a is Ready| = a::Ready::read();
+
+EXPECT: C3130
+typedef<class> A { pub state<int> Ready { pub mt<int> read() = state; } }
+fn<int> read(A a) |a is Ready| { a <- Ready; return a::Ready::read(); }
+
+EXPECT: C3032
+fn<int> f(int? x) |x != null| { x = null; return x; }
+
+EXPECT: C3032
+fn<bool> clear(int?& n) { n = null; return true; }
+fn<int> f(int? n) |n != null && clear(n)| = n;
+
+EXPECT: OK
+fn<bool> clear(int?& n) { n = null; return true; }
+fn<int> f(int? n, int? x) |n != null && x != null && clear(x)| = n;
+
+EXPECT: C3014
+fn f(int count) |count| {}
+
+EXPECT: C3014
+fn f(bool? ready) |ready| {}
+
+EXPECT: C3014
+fn f(int n) |0..=100| {}
+
+EXPECT: C3020
+fn f(int n) |n < limit| { int limit = 100; }
+
+EXPECT: C3033
+fn<int> f(int n) |n > 0| {}
+
+EXPECT: C3019
+fn f(int n) |n > 0| {}
+fn f(int n) |n < 0| {}
+
+EXPECT: C3156
+fn f(bool b) |if (b) { return; } else true| {}
+
+EXPECT: C3156
+fn f(bool b) |if (b) { break; } else true| {}
+
+EXPECT: C3156
+fn f(bool b) |if (b) { continue; } else true| {}
+
+# Check calls only after overload selection, argument binding and specialization.
+EXPECT: OK
+fn f(int n) |n > 0| {}
+fn f(bool b) {}
+fn g(int n) { f(false); f(n); }
+
+EXPECT: C3157
+fn f(int n) |n > 0| {}
+fn f(bool b) {}
+fn g() { f(0); }
+
+EXPECT: C3157
+fn g() { divide(b = 3 - 3, a = 42); }
+fn<int> divide(int a, int b) |b != 0| = a / b;
+
+EXPECT: C3157
+fn check(int lo, int hi ?: lo - 1) |lo <= hi| {}
+fn f() { check(4); }
+
+EXPECT: OK
+fn check(int lo, int hi ?: lo - 1) |lo <= hi| {}
+fn f() { check(4, 7); }
+
+EXPECT: C3157
+fn f(int... values) |values::size > 0| {}
+fn g() { f(); }
+
+EXPECT: C3157
+fn<int> read(int[] values, usize i) |i < values::size| = values[i];
+fn g() { read([1, 2], 2); }
+
+EXPECT: C3157
+fn f(int n) |n : 1..=4| {}
+fn g() { f(5); }
+
+EXPECT: C3157
+fn f(int n) |n == |(2, 4)| {}
+fn g() { f(3); }
+
+EXPECT: C3157
+fn<T> unwrap<T>(T? n) |n != null| = n;
+fn<int> g() = unwrap<int>(null);
+
+EXPECT: C3157
+fn f(int? n) |n != null && n > 1| {}
+fn g() { f(1); }
+
+# The declared interface alone cannot decide a boxed type test.
+EXPECT: OK
+fn f(Number n) |n is int| {}
+fn g() { f(42); }
+
+EXPECT: C3157
+const int ZERO = 0;
+fn f(int n) |n > 0| {}
+fn g() { f(ZERO); }
+
+# A function value can be reassigned independently of the original guard.
+EXPECT: OK
+fn guarded(int n) |n > 0| {}
+fn other(int n) {}
+fn g() { def callback = guarded; callback = other; callback(0); }
+
+# The original declaration owns the guard. Parameter names are local.
+EXPECT: OK
+typedef<class> C : I { pub mt<int> read(int? value) = value; }
+typedef<interface> I { pub mt<int> read(int? n) |n != null|; }
+
+EXPECT: C3157
+typedef<interface> I { pub mt f(int n) |n > 0|; }
+typedef<class> C : I { pub mt f(int x) {} }
+fn g(C c) { c.f(-1); }
+
+EXPECT: C3156
+typedef<interface> I { pub mt f(int n); }
+typedef<class> C : I { pub mt f(int n) |n > 0| {} }
+
+EXPECT: C3156
+typedef<class> A { pub virtual mt f(int n) |n > 0| {} }
+typedef<class> B : A { pub override mt f(int n) |n > 1| {} }
+
+EXPECT: C3156
+typedef<interface> A { pub mt f(int n) |n > 0|; }
+typedef<interface> B { pub mt f(int n) |n < 10|; }
+typedef<class> C : A, B { pub mt f(int n) {} }
+
+EXPECT: OK
+typedef<interface> I { pub mt f(int n) |n > 0|; }
+typedef<interface> A : I {}
+typedef<interface> B : I {}
+typedef<class> C : A, B { pub mt f(int n) {} }
+
+EXPECT: C3156
+typedef<class> C {
+    pub state<int> ::read(int n);
+    pub state<int> Ready { mt<int> read(int n) |n > 0| = n; }
+}
+
+EXPECT: C3156
+typedef<class> C {
+    pub state<int> First { pub mt<int> read(int n) |n > 0| = n; }
+    pub state<int> Second { pub mt<int> read(int n) = n; }
+}
+
+EXPECT: C3157
+typedef<class> C {
+    pub state<int> ::read(int n) |n > 0|;
+    pub state<int> Ready { mt<int> read(int x) = x; }
+}
+fn g(C c) { c::read(-1); }
+
+# Spacing is optional. Empty and duplicate guards are invalid.
+EXPECT: C2000
+fn f() || {}
+
+EXPECT: OK
+fn f()|true| {}
+
+EXPECT: OK
+fn f() | true| {}
+
+EXPECT: OK
+fn f() |true | {}
+
+EXPECT: C2000
+fn f() |true {}
+
+EXPECT: C2000
+fn f() |true| |false| {}
+
+EXPECT: OK
+fn<int> f() |true|= 42;
+
+EXPECT: C2000
+fn f() |true| = interop<C>("f");
+
+EXPECT: C2000
+fn f() |true| = intrinsic "bad";
+
+EXPECT: C2000
+typedef<class> C { pub C(int n) |n > 0| : () {} }
+
+EXPECT: C2000
+typedef<class> C { ~C |true| {} }
+
+EXPECT: C2000
+typedef<struct> C { pub int value; pub operator<int> +() -> int |true| = value; }

@@ -179,19 +179,24 @@ fn f(bool b) { b... { when true {} when _ = {}; } }
 EXPECT: C2013
 fn f(bool b) { b... { when true = {} when _ = {}; } }
 
-EXPECT: C2000
+EXPECT: OK
 fn f(bool b) { b... { when true | b| = {}; when _ = {}; } }
 
-EXPECT: C2000
+EXPECT: OK
 fn f(bool b) { b... { when true |b | = {}; when _ = {}; } }
 
-EXPECT: C2000
+EXPECT: OK
 fn f(bool b) { b... { when true|b| = {}; when _ = {}; } }
 
-EXPECT: C2000
+EXPECT: OK
 fn f(bool b) { b... { when true |b|= {}; when _ = {}; } }
 
-EXPECT: C2000
+EXPECT: OK
+fn<bool> valid<T, U>(T a, U b) = true;
+fn<int> f(int n) = n... { when 1|valid<int, bool>(n, true)|=1; when _ = 0; };
+
+# A single infix bar belongs to the pattern.
+EXPECT: C3007
 fn f(bool b) { b... { when true |b = {}; when _ = {}; } }
 
 EXPECT: C2000

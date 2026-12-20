@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# The condition narrows both the target and the value.
+EXPECT: OK
+fn put(int*? p, int? n) { *p = n |p != null && n != null|; }
+
+EXPECT: OK
+fn f(int? n) { n++ |n != null|; int x = 0; x += n |n != null|; }
+
+EXPECT: OK
+fn f(bool enabled) { int x = 1; for (def i <- 0..3) |i != 0| x += i |enabled|; }
+
+EXPECT: OK
+fn f(int& n, int next) = n = next |next > n|;
+
+# Only facts established on every continuing path survive the assignment.
+EXPECT: OK
+fn<int> f(int? n) { n = 1 |n == null|; return n; }
+
+EXPECT: OK
+fn<int> f() { int? n = null; n = 1 |true|; return n; }
+
+EXPECT: C3032
+fn<int> f(bool ok) { int? n = null; n = 1 |ok|; return n; }
+
+EXPECT: C3032
+fn<int> f(bool clear) { int? n = 1; n = null |clear|; return n; }
+
+EXPECT: C3003
+fn f(int? n) { int x = 0; x += n |n != null|; x = n; }
+
+EXPECT: C3062
+fn f(bool again) { int? x = 1; while (again) { int n = x + 1; x = null |again|; } }
+
+EXPECT: C3033
+fn<int> f(bool ok) { int n = 0; n = if (true) { return 1; } else 0 |ok|; }
+
+EXPECT: C3015
+fn<int> f(bool ok) { int x = 0; return if (ok) x = 2 |ok|; else 0; }
+
+# A move in the value consumes the owner only on the taken path.
+EXPECT: OK
+using std::memory;
+fn<int> take(int n) { std::free(n); return 1; }
+fn f() { int n = new(1); int x = 0; x = take(std::move(n)) |false|; std::free(n); }
+
+EXPECT: C3148
+using std::memory;
+fn<int> take(int n) { std::free(n); return 1; }
+fn f(bool ok) { int n = new(1); int x = 0; x = take(std::move(n)) |ok|; std::free(n); }
+
+# Check the guard and the ordinary assignment rules even for a skipped write.
+EXPECT: C3014
+fn f(bool? ready) { int x = 0; x = 42 |ready|; }
+
+EXPECT: C3014
+fn f() { int x = 0; x++ |1|; }
+
+EXPECT: C3020
+fn f() { int x = 0; x += 1 |missing|; }
+
+EXPECT: C3002
+fn f() { int x := 1; x = 3 |false|; }
+
+EXPECT: C3003
+fn f() { int x = 1; x = true |false|; }
+
+EXPECT: C3144
+fn f() { int n |0..4| = 1; n = 4 |false|; }
+
+EXPECT: C3057
+fn f() { def x, y = 1, 2; x, y = 1, 2, 3 |false|; }
+
+# A trailing guard belongs to one complete assignment statement.
+EXPECT: C2002
+fn f() { int x = 1; x := 2 |true|; }
+
+EXPECT: C2006
+fn f() { int x = 1 |true|; }
+
+EXPECT: C2000
+fn f() { x = 1 ||; }
+
+EXPECT: OK
+fn f(bool ready) { int x = 0; x = 1|ready|; }
+
+EXPECT: OK
+fn f(bool ready) { int x = 0; x++ | ready|; }
+
+EXPECT: OK
+fn f(bool ready) { int x = 0; x = 1 |ready |; }
+
+EXPECT: OK
+fn f(int mask) { int x = 0; x += 1 |mask; }
+
+EXPECT: C2000
+fn f() { a, b = b, a |swap| |again|; }
+
+EXPECT: C2013
+fn f() { x-- |ready| }

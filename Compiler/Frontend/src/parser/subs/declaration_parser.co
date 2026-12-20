@@ -6,8 +6,8 @@
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeKind;
 using parser.cursor: Mark, Parser;
-using parser.subs.expression_parser: parseCallArguments, parseExpression;
-using parser.subs.function_parser: parseFunction, parseOperator, parseParameter, parseParameters;
+using parser.subs.expression_parser: parseCallArguments, parseExpression, parseGuard;
+using parser.subs.function_parser: parseCallableGuard, parseFunction, parseOperator, parseParameter, parseParameters;
 using parser.subs.statement_parser: parseBlock, rejectMisplaced;
 using parser.subs.type_parser: parseType, parseTypeParameters;
 using token.token: Keyword, Operator, TokenType;
@@ -242,6 +242,16 @@ fn typeDeclaration(Parser p, Mark start, bool nested) {
             if (kind == |(.ClassDeclaration, .InterfaceDeclaration)) parents(p, kind == NodeKind.InterfaceDeclaration);
         };
     }
+    if (p.at(Operator.OPipe) || p.at(Operator.OOr)) {
+        if (kind != &(.ClassDeclaration, .StructDeclaration))
+            p.fail(DiagnosticCode.InvalidInvariant, "Only a struct or class can declare a type guard", p.peek().span);
+        else if (p.at(Operator.OOr)) p.expected("a type guard containing a condition");
+        else {
+            Mark guard := p.mark();
+            parseGuard(p, NodeKind.TypeGuard);
+            p.finish(guard, NodeKind.TypeGuard);
+        }
+    }
     typeBody(p, scope, name);
     p.finish(start, kind, name);
 }
@@ -309,6 +319,7 @@ fn stateMember(Parser p, Mark start) {
         string name := p.identifier("a state-method name");
         parseTypeParameters(p);
         parseParameters(p);
+        parseCallableGuard(p);
         p.finish(start, NodeKind.StatePrototype, name);
         p.semicolon("class member");
         return;

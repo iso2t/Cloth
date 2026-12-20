@@ -11,9 +11,10 @@ using semantic.constants: evaluateConstant, converted, operandSpan;
 using semantic.constant_values: ConstantValue;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, Parameter;
 using semantic.expressions: scalar;
+using semantic.invariants: checkInvariant;
 using semantic.public_surface: checkOperatorResult;
 using semantic.reference_equality: referenceEquality;
-using semantic.state_tables: StateSelection, initialArgument, initialKeyword;
+using semantic.state_tables: StateSelection, initialArgument, initialKeyword, matchingContract;
 using semantic.states: checkPayload;
 using semantic.statements: block, checkReturn;
 using semantic.storage_borrows: checkAddressReturn;
@@ -78,6 +79,7 @@ fn checkPrimary(Body b, Symbol s) {
     // states of that host, even when the definition names an interface.
     if (b.failed() || (b.body == b.context && b.program.generic(s.owner))) return;
     if (b.program.generic(s.owner)) {
+        b.program.useInvariant(b.body, s.declaration, receiver);
         for (def op <- [Operator.OEqual.spelling, Operator.ONotEqual.spelling]) {
             for (def candidate <- referenceEquality(b.program, receiver, op))
                 b.program.specialize(b.body, s.declaration, candidate.method, candidate.owner, []);
@@ -149,8 +151,82 @@ fn checkOperatorNames(Body b, NodeId id) {
     for (def i <- 0..n.childCount) checkOperatorNames(b, b.child(id, i));
 }
 
+fn checkGuardJumps(Body b, NodeId id) {
+    def n := b.node(id);
+    if (n.kind == |(.ReturnStatement, .BreakStatement, .ContinueStatement)) {
+        b.table.fail(DiagnosticCode.InvalidCallableGuard, "A callable guard cannot contain a jump", n.span);
+        return;
+    }
+    for (def i <- 0..n.childCount) checkGuardJumps(b, b.child(id, i));
+}
+
+fn checkGuard(Body b) {
+    def program := b.program;
+    if (!program.hasPreconditions) return;
+    def symbol := b.declaration();
+    usize origin = program.guardBody(b.body);
+    if (symbol.kind == SymbolKind.Method && b.table.get(symbol.owner).kind == SymbolKind.State) {
+        // A standalone state can attach to several hosts, each with its own prototype.
+        def host := program.receiver(b.body);
+        usize contract := matchingContract(program, program.stateContracts(host.symbol), b.context);
+        if (contract != 0 && b.table.get(contract).kind == SymbolKind.StateMethodContract)
+            origin = program.guardBody(contract);
+    }
+    if (origin == 0) return;
+    usize source := program.specializeGuard(b.body, origin);
+    if (b.failed()) return;
+    def unit := b.table.unit(origin);
+    NodeId? guard := unit.first(b.table.get(origin).declaration, NodeKind.CallableGuard);
+    if (guard == null) return;
+    usize count := unit.node(guard).childCount;
+    if (source == b.body) {
+        checkGuardJumps(b, guard);
+        if (b.failed()) return;
+        b.inGuard = true;
+        usize before := b.narrowed::size;
+        for (def i <- 0..count) {
+            def test := unit.child(guard, i);
+            usize prior := b.narrowed::size;
+            usize writes := b.sharedWrites;
+            def type := scalar(b, test);
+            if (type.name != Keyword.KBoolean)
+                b.table.fail(DiagnosticCode.NonBooleanCondition, "A callable guard must have type bool", b.node(test).span);
+            if (b.failed()) break;
+            if (i != 0) b.guardEffects(guard, before, prior, writes, i);
+            b.narrow(test, true);
+        }
+        b.inGuard = false;
+        return;
+    }
+    // The declaration owns name resolution, including private members.
+    // Replay successful tests and any intervening writes against the implementation's slots.
+    if (source > b.table.size()) checkInstance(program, source);
+    else checkDeclaredBody(program, source, b.table.get(source));
+    if (b.failed()) return;
+    def view := bodyFor(program, source);
+    def parameters := program.signature(source).parameters;
+    usize first := b.locals::size - parameters::size;
+    view.locals = b.locals;
+    for (def i <- 0..parameters::size) view.locals[first + i].name = parameters[i].name;
+    view.inGuard = true;
+    for (def i <- 0..count) {
+        if (i != 0) view.applyGuardEffects(guard, 0, i);
+        view.narrow(unit.child(guard, i), true);
+    }
+    b.narrowed = view.narrowed;
+    if (view.tracksStates) {
+        b.tracksStates = true;
+        for (def i <- 0..b.locals::size) b.locals[i].states = view.locals[i].states;
+    }
+    view::delete;
+}
+
 fn checkCallable(Body b) {
     Symbol s := b.declaration();
+    if (b.node(s.declaration).kind == NodeKind.TypeGuard) {
+        checkInvariant(b, s.declaration);
+        return;
+    }
     if (s.kind == SymbolKind.Destructor) b.program.noteObjectEffect(b.body);
     if (s.kind == |(.State, .StateAttachment)) {
         StateSelection? selection := b.program.selection(b.program.receiver(b.body), b.context);
@@ -191,6 +267,8 @@ fn checkCallable(Body b) {
             b.borrows.append({p.node.index, p.boundType().reference(), {0, p.node.index, i + 1}});
         if (b.failed()) return;
     }
+    checkGuard(b);
+    if (b.failed()) return;
     if (s.primary) {
         checkPrimary(b, s);
         return;
@@ -414,6 +492,8 @@ pub fn checkInstance(CheckedProgram program, usize id) {
 }
 
 fn checkDeclaredBody(CheckedProgram program, usize id, Symbol s) {
+    if (program.checkState[id - 1] != 0) return;
+    program.checkState[id - 1] = 1;
     def b = bodyFor(program, id);
     s.kind... {
         when .Field = { if (program.table.syntax(s.owner).kind != NodeKind.ClassDeclaration) checkField(b, id); };
@@ -421,6 +501,7 @@ fn checkDeclaredBody(CheckedProgram program, usize id, Symbol s) {
         when _ = checkCallable(b);
     }
     b::delete;
+    program.checkState[id - 1] = 2;
 }
 
 pub fn checkBodies(CheckedProgram program) {

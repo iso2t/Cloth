@@ -11,6 +11,9 @@ types in angle brackets and write each parameter as its type followed by
 its name. An expression body starts with ``=`` and ends with a semicolon.
 A braced function ends at ``}``. Inside it, a single ``return`` can deliver several
 comma-separated results with one terminator, as in ``return low, high;``.
+A `jump guard <../statements/ControlFlow.rst#jump-guards>`_ on the return
+applies to all results. In ``return low, high |ready|;``, Cloth checks
+``ready`` before evaluating either result.
 
 A top-level function can bind a C symbol with ``= interop<C>("symbol");``
 or supply a C body with ``= interop<C> { ... };``. Callers use the
@@ -43,6 +46,115 @@ and passing ``null`` supplies ``null``.
 Write ``final int value`` to prevent reassignment of that parameter.
 For a type parameter or an explicit type argument, see `Generic types
 and functions <../types/Generics.rst>`_.
+
+Function and method guards
+--------------------------
+
+Write one or more **preconditions** after the parameters of a ``fn`` or
+``mt``. Cloth checks them from left to right on every entry, including
+recursive calls. The body runs only when all of them pass.
+
+.. code-block:: text
+
+   fn<int> divide(int a, int b) |b != 0| = a / b;
+
+   fn<int> read(int[] values, usize index)
+       |index < values::size| {
+       return values[index];
+   }
+
+   fn<int> unwrap(int? value) |value != null| = value;
+
+   typedef<class> Account {
+       pub def<int> balance = 100;
+       pub mt withdraw(int amount) |amount > 0, amount <= balance| {
+           balance -= amount;
+       }
+   }
+
+``divide(84, 2)`` returns 42. Cloth rejects ``divide(84, 0)`` with
+``C3157`` because it can prove the guard false. If the divisor is a
+runtime value and turns out to be zero, Cloth reports the failed
+precondition as ``C5001`` on standard error and exits with status 1 before
+the division. The `diagnostic <../../compiler/driver/Diagnostics.rst#failed-preconditions>`_
+marks the call site when available and the original condition. This applies in
+all builds, including for methods with no result such as ``withdraw``.
+With a balance of 100, ``withdraw(150)`` fails precondition 2 of 2.
+The diagnostic highlights ``amount <= balance``.
+
+Use an `assignment guard <../statements/Bindings.rst#assignment-guards>`_
+if skipping a write is an expected outcome. For example,
+``balance -= amount |amount > 0, amount <= balance|;`` leaves the
+balance alone when the test fails and continues with the next statement.
+To enforce a rule such as ``balance >= 0`` across every method and direct
+write, put a `type guard <../types/Declarations.rst#struct-and-class-guards>`_
+on ``Account``.
+
+Writing the condition
+~~~~~~~~~~~~~~~~~~~~~
+
+* Each condition must produce a non-nullable ``bool``. Use a
+  `comma-separated list <Operators.rst#guard-pipes-and-bitwise-or>`_
+  for independent checks. Spaces around and inside the pipes are optional.
+  Both ``fn<int> twice(int n) | n > 0 | = n * 2;`` and
+  ``fn<int> twice(int n)|n > 0|=n * 2;`` have the same meaning.
+  An interface or state prototype can end in ``|;``.
+* All parameters are in scope. Methods can use ``self`` and accessible
+  fields. A state implementation can read its ``state`` payload. Body
+  locals are unavailable. The guard can call helpers with side effects.
+  It cannot contain ``return``, ``break`` or ``continue``.
+* A successful check establishes facts for later checks and the body.
+  In ``|value != null, value > 0|``, the comparison can read the integer
+  payload. A write through a reference or a call that changes a field
+  can invalidate a previous null check.
+* An entry check applies once. A parameter can change later. For
+  example, ``fn drain(int n) |n > 0| { while (n > 0) n--; }`` can finish
+  with ``n`` equal to zero. To check every write to a numeric local, use
+  a `declaration guard <../statements/Bindings.rst#numeric-binding-constraints>`_.
+  To test a parameter against a range, write ``|n : 0..=100|``.
+
+Call order and inheritance
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Cloth selects an overload using the ordinary argument rules. Guards
+do not distinguish signatures or select a fallback overload. The
+receiver and explicit arguments evaluate in written order, followed by
+omitted defaults in parameter order. A variadic parameter holds the
+assembled array. After dispatch, the selected callable checks each
+precondition once. The first failure skips the remaining checks and
+the body. Earlier effects remain, including effects of the failing check.
+
+The compiler checks direct calls using known arguments and defaults.
+Calls to user functions in the guard run at entry. So do tests of a
+boxed value's dynamic type, such as ``n is int`` for a ``Number`` parameter.
+A stored function value checks the guard of its current target. Generic
+callables check their guard with the selected type arguments.
+
+.. code-block:: text
+
+   typedef<interface> Reader {
+       pub mt<int> read(int? n) |n != null|;
+   }
+
+   typedef<class> Meter : Reader {
+       pub mt<int> read(int? value) = value;
+   }
+
+The original interface or virtual method owns the preconditions.
+Implementations inherit the list by parameter position, even if they rename
+a parameter. Here ``value`` is present inside ``Meter.read``. An
+implementation cannot add a guard to an unguarded requirement or
+replace a guard. Two inheritance paths can share the same declaration.
+Independent guarded contracts for the same slot conflict. Declare a
+guard shared by several states on the host's `state method prototype
+<../objects/States.rst#state-methods>`_.
+
+Guards apply to Cloth functions and methods with braced or equals
+bodies, including interface defaults. Constructors, destructors,
+operators, ``interop<C>`` bindings and intrinsic bindings have no
+signature guard. See the `executable examples
+<../../../Compiler/Tests/Frontend/Driver/callable-guards.co>`_ and
+`checking examples <../../../Compiler/Tests/Frontend/Semantic/callable-guard-cases.test>`_.
 
 Functions on a type
 -------------------
@@ -180,7 +292,7 @@ for the lifetime of each cell. Two reference arguments can designate
 the same slot, and each write is immediately visible through both.
 Arguments are evaluated once in written order.
 
-When the caller's numeric local has a ``.constraint``, a write through
+When the caller's numeric local has a declaration guard, a write through
 the parameter checks the caller's bounds before storing the value. The
 same rule applies to a write through a pointer parameter. See
 `Numeric binding constraints <../statements/Bindings.rst#numeric-binding-constraints>`_.
@@ -421,7 +533,7 @@ binding reads the integer at the time of the call.
    fn<int&> slot(int& n) = n;
 
    pub fn<int> main() {
-       int count { .constraint = 0..3 } = 1;
+       int count |0..3| = 1;
        int& alias = slot(count);
        def saved = slot(count);
        alias = 2;
@@ -466,7 +578,7 @@ End each write with a semicolon.
    }
 
    pub fn<int> main() {
-       int count { .constraint = 0..3 } = 1;
+       int count |0..3| = 1;
        int calls = 0;
        counted(count, calls) += 1;
        return 10 * calls + count;
@@ -475,7 +587,10 @@ End each write with a semicolon.
 The program returns 12. Cloth calls ``counted`` once, reads 1 from
 ``count``, and stores 2. Changing the statement to
 ``counted(count, calls) += 2;`` attempts to store 3 and stops with
-``binding constraint violated``.
+``binding constraint violated``. With the
+`assignment guard <../statements/Bindings.rst#assignment-guards>`_
+in ``counted(count, calls) += 1 |count == 0|;``, Cloth skips the call
+and the update. The program returns 1.
 
 Cloth captures the slot before evaluating the right-hand side. A compound
 assignment also reads the old value at that point. If the right-hand side

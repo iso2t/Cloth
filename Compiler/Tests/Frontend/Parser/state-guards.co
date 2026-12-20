@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+fn update() {
+    player -> Playing(track | flags) |ready|;
+    player -> Idle |done|;
+    player <- Playing |done || paused|;
+    player::play() |mode == |(1, 3)|;
+    player::Playing::seek(n) |player is Playing|;
+    player::read() | mask;
+    player::read()|mask;
+}
+
+// CHECK-LABEL: FunctionDeclaration: update
+// CHECK: StateGuard [5:5-5:45]
+// CHECK-NEXT: NameExpression: ready [5:39-5:44]
+// CHECK-NEXT: ExpressionStatement [5:5-5:37]
+// CHECK-NEXT: StateTransition: -> Playing
+// CHECK-NEXT: NameExpression: player
+// CHECK-NEXT: BinaryExpression: |
+// CHECK: StateGuard
+// CHECK-NEXT: NameExpression: done
+// CHECK-NEXT: ExpressionStatement
+// CHECK-NEXT: CastExpression: ->
+// CHECK: TypeReference: Idle
+// CHECK-NEXT: StateGuard
+// CHECK-NEXT: BinaryExpression: ||
+// CHECK: StateTransition: <- Playing
+// CHECK: StateGuard
+// CHECK-NEXT: QuantifiedComparison: ==
+// CHECK: ScopedCallExpression: play
+// CHECK: StateGuard [9:5-9:49]
+// CHECK-NEXT: TypeCheck: is
+// CHECK: ExpressionStatement [9:5-9:29]
+// CHECK-NEXT: ScopedCallExpression: seek
+// CHECK-NEXT: ProviderExpression: Playing
+// CHECK: NameExpression: n
+// CHECK-NEXT: ExpressionStatement
+// CHECK-NEXT: BinaryExpression: |
+// CHECK-NEXT: ScopedCallExpression: read
+// CHECK: NameExpression: mask
+// CHECK-NEXT: ExpressionStatement
+// CHECK-NEXT: BinaryExpression: |
+// CHECK-NEXT: ScopedCallExpression: read

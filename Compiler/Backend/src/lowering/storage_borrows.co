@@ -5,6 +5,7 @@ using class_objects: objectData;
 using lowering.array_access: checkedIndex, elements, fixedOffset;
 using lowering.array_storage: word;
 using lowering.expressions: expression;
+using lowering.invariants: owners;
 using lowering.function: FunctionLowering, ObjectAccess;
 using lowering.object_value: fieldSlot;
 using lowering.struct_receiver: pack, StructPlace;
@@ -15,11 +16,11 @@ pub typedef<struct> BorrowedSlot {
     pub ValueRef cell, pub ValueRef owner, pub ValueRef permission, pub ValueRef stamp;
 }
 
-typedef<struct> Dimension {
+pub typedef<struct> Dimension {
     pub usize count, pub ValueRef index;
 }
 
-typedef<struct> Capture {
+pub typedef<struct> Capture {
     pub BorrowedSlot slot, pub Dimension[] dimensions, pub ValueRef root, pub string path;
     pub bool? direct;
 }
@@ -29,10 +30,23 @@ typedef<struct> Capture {
 fn<TypeRef> descriptor(FunctionLowering f) {
     def m := f.module;
     def program := f.owner.program;
-    TypeRef[] fields = [if (program.objectBorrows) m.receiverType() else m.pointer()];
+    TypeRef[] fields = [if (program.objectBorrows) m.receiverType(false) else m.pointer()];
     if (program.arrayBorrows) fields.append(m.structure([m.scalar(Scalar.Size), m.integer(64)]));
     if (program.constraintBorrows) fields.append(m.pointer());
+    if (program.invariantBorrows) fields.append(m.pointer());
     return m.structure(fields);
+}
+
+fn<usize> ownerIndex(FunctionLowering f) {
+    usize index = 1;
+    if (f.owner.program.arrayBorrows) index++;
+    if (f.owner.program.constraintBorrows) index++;
+    return index;
+}
+
+pub fn<ValueRef> borrowedOwners(FunctionLowering f, ValueRef address) {
+    def field := f.module.field(descriptor(f), address, ownerIndex(f));
+    return f.module.loadBuffer(f.module.pointer(), field);
 }
 
 pub fn<BorrowedSlot> unpackBorrow(FunctionLowering f, ValueRef address, bool writableNumber) {
@@ -154,7 +168,7 @@ pub fn<ValueRef> captureAddress(FunctionLowering f, NodeId id) {
     if (!program.arrayBorrows && !program.objectBorrows && !program.constraintBorrows) return slot.cell;
     def type := descriptor(f);
     StructPlace place := {slot.cell, slot.owner, slot.permission};
-    def base := if (program.objectBorrows) pack(f, slot.cell, place) else slot.cell;
+    def base := if (program.objectBorrows) pack(f, slot.cell, place, method = false) else slot.cell;
     ValueRef data = m.insert(m.initial(type, false), 0, base);
     if (program.arrayBorrows) {
         ValueRef stamp := if (slot.stamp.handle != 0) slot.stamp else m.initial(m.structure([m.scalar(Scalar.Size), m.integer(64)]));
@@ -162,6 +176,13 @@ pub fn<ValueRef> captureAddress(FunctionLowering f, NodeId id) {
     }
     if (program.constraintBorrows)
         data = m.insert(data, if (program.arrayBorrows) 2 else 1, f.rangeAddress(slot.cell));
+    if (program.invariantBorrows) data = m.insert(data, ownerIndex(f), owners(f, id, origin));
+    return storeRecord(f, id, origin, type, data, "");
+}
+
+pub fn<ValueRef> storeRecord(FunctionLowering f, NodeId id, Capture origin, TypeRef type, ValueRef data, string key) {
+    def m := f.module;
+    def program := f.owner.program;
     // Repeated fixed subscripts must leave prior iterations' addresses
     // valid. Keep one descriptor per coordinate for a dynamic selection.
     if (origin.dimensions::size == 0) return m.spill(type, data);
@@ -181,7 +202,7 @@ pub fn<ValueRef> captureAddress(FunctionLowering f, NodeId id) {
         capacity /= count;
         layout = m.array(layout, count);
     }
-    def records := f.fixedRecords(origin.root, origin.path, layout);
+    def records := f.fixedRecords(origin.root, origin.path + key, layout);
     ValueRef[] indices = [word(f, 0)];
     for (def dim <- origin.dimensions) indices.append(dim.index);
     def address := m.backingAddress(layout, records, indices);

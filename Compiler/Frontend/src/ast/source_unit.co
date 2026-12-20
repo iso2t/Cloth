@@ -11,10 +11,10 @@ pub typedef<enum> NodeKind {
         InterfaceDeclaration, StateDeclaration, StateAttachment, StatePrototype, IntrinsicDeclaration,
         FieldDeclaration, HeaderField, Initializer, ParentType, StateOwner,
         TypeReference, TypeArgument, TypeParameter, TypeBound, ConstructorBound, DefaultType,
-        ReturnType, Parameter, DefaultArgument, Block, ExpressionBody, IntrinsicBody, InteropBody,
-        BindingDeclaration, BindingTarget, BindingOption, DeferredBlock, Assignment, Update,
+        ReturnType, Parameter, DefaultArgument, CallableGuard, TypeGuard, Block, ExpressionBody, IntrinsicBody, InteropBody,
+        BindingDeclaration, BindingTarget, BindingGuard, DeferredBlock, Assignment, Update, AssignmentGuard,
         ExpressionStatement, ReturnStatement, IfStatement, WhileStatement, DoWhileStatement,
-        ForStatement, BreakStatement, ContinueStatement, Discard,
+        ForStatement, LoopGuard, JumpGuard, StateGuard, BreakStatement, ContinueStatement, Discard,
         NameExpression, TypeExpression, StateExpression, IntegerLiteral, FloatLiteral,
         CharacterLiteral, BooleanLiteral, NullLiteral, StringLiteral, InterpolatedString,
         StringSegment, Interpolation, ArrayLiteral, StructLiteral, GroupExpression, IfExpression,
@@ -27,15 +27,15 @@ pub typedef<enum> NodeKind {
 }
 
 // IDs remain valid when the arena grows. A node's children occupy a contiguous
-// range in the edge array, in source order. Token ranges are half open.
+// range in the edge array. Token ranges are half open.
 pub typedef<struct> NodeId { pub usize index; }
 
 pub typedef<struct> Node {
     pub NodeKind kind, pub string value, pub TokenSpan span,
     pub usize firstToken, pub usize pastToken, pub usize firstChild, pub usize childCount;
 
-    // Both conditionals store test/body pairs followed by an optional
-    // fallback. A match has one extra child for its captured subject.
+    // Conditionals store test/body pairs followed by an optional fallback.
+    // A match starts with its subject. Statement guards have one pair.
     pub mt<usize> firstTest() = if (kind == NodeKind.MatchExpression) 1 else 0;
     pub mt<bool> isArm(usize i) = i >= firstTest() && (i + 1 == childCount || (i - firstTest()) % 2 == 1);
 }
@@ -49,7 +49,17 @@ pub final typedef<class> SourceUnit {
     pub SourceUnit(final Token[] input) : () {
         tokens.reserve(input::size);
         for (Token t <- input) {
-            if (t.type != TokenType.NewLine) tokens.append(t);
+            // Keep the bar and equals separately addressable for a
+            // guard immediately before '='. Operator parsing rejoins
+            // them for a compound assignment. Lexer output is unchanged.
+            if (t.op == Operator.OPipeEqual) {
+                TokenSpan left = t.span;
+                left.end.offset--;
+                left.end.column--;
+                tokens.append({Operator.OPipe.spelling, TokenType.Operator, Operator.OPipe, left});
+                tokens.append({Operator.OAssign.spelling, TokenType.Operator, Operator.OAssign,
+                               {t.span.source, left.end, t.span.end}});
+            } else if (t.type != TokenType.NewLine) tokens.append(t);
         }
     }
 
@@ -152,7 +162,12 @@ pub final typedef<class> SourceUnit {
         if (kind == NodeKind.SourceUnit) span.end = end().span.end;
         else if (past > start) span.end = token(past - 1).span.end;
         usize first := edges::size;
-        for (def i <- base..pending::size) edges.append(pending[i]);
+        // A trailing statement guard is written last but evaluated first.
+        // Give conditional visitors the usual test/body order.
+        if (kind == |(NodeKind.JumpGuard, NodeKind.StateGuard, NodeKind.AssignmentGuard)) {
+            edges.append(pending[base + 1]);
+            edges.append(pending[base]);
+        } else for (def i <- base..pending::size) edges.append(pending[i]);
         while (pending::size > base) pending.removeAt(pending::size - 1);
         pending.append({nodes::size});
         nodes.append({kind, value, span, start, past, first, edges::size - first});

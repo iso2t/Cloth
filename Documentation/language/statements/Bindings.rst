@@ -29,6 +29,62 @@ at ``null``, write ``int? count = null;``. A ``for`` loop also accepts
 a type or ``def`` before its binding name. See `Control flow
 <ControlFlow.rst>`_.
 
+Assignment guards
+-----------------
+
+Put one or more ``bool`` conditions before the semicolon to make a write
+conditional. Cloth checks them from left to right **before either side**
+of the assignment. The first false result skips the remaining checks and
+the assignment. Effects of checks that ran remain.
+
+A write to a field also has to preserve any `struct or class guard
+<../types/Declarations.rst#struct-and-class-guards>`_. The assignment guard
+runs before the write. The type guard checks the result after the whole
+assignment succeeds.
+
+.. code-block:: text
+
+   fn<int> setHealth(int? next) {
+       int health |0..=100| = 40;
+       health = next |next != null, health::accepts(next)|;
+       return health;
+   }
+
+   fn<int> spread(int low, int high) {
+       low, high = high, low |low > high|;
+       return high - low;
+   }
+
+``setHealth(42)`` returns 42. Both ``setHealth(null)`` and ``setHealth(101)``
+return 40. The null check lets both ``health::accepts`` and the assignment
+read ``next`` as an integer.
+The `declaration guard <#numeric-binding-constraints>`_ on ``health``
+defines the range that ``::accepts`` checks. The trailing guard applies to
+one assignment statement. Declarations still require an initializer, and
+``:=`` still declares an immutable binding.
+
+In ``spread``, the guard covers the entire swap. The same rule applies
+to calls returning several results, including ``_, high = limits() |ready|;``.
+If ``ready`` is false, Cloth skips the call.
+
+Compound assignments and standalone updates also accept a guard.
+For example, ``items[index()] += amount() |ready|;`` skips both calls,
+the index checks and the write when ``ready`` is false. When it is true,
+the ordinary evaluation order and runtime checks apply. The same rule
+applies to ``count++ |ready|;`` and ``count-- |ready|;``. The counter step
+inside a ``for`` header has its own `step syntax <ControlFlow.rst#explicit-steps>`_.
+
+Spaces around and inside the pipes are optional. In
+``flags|=a|b|enabled, ready|;``, both checks apply to the entire update.
+See `Guard pipes and bitwise OR
+<../expressions/Operators.rst#guard-pipes-and-bitwise-or>`_.
+
+The compiler still checks the assignment even for ``|false|``. Writing to
+an immutable binding, assigning the wrong type or storing a constant
+that violates a declared range or type guard remains an error. See the
+`executable examples <../../../Compiler/Tests/Frontend/Driver/assignment-guards.co>`_
+and `checking examples <../../../Compiler/Tests/Frontend/Semantic/assignment-guard-cases.test>`_.
+
 Heap-backed locals
 ------------------
 
@@ -87,7 +143,8 @@ Assigning to that name updates the original local. Use ``&x`` to take
 its address and ``*p`` to read or write through a pointer. An eager
 integer, float, boolean, character, class handle, or pointer can supply a slot.
 Writing through a borrow requires mutable storage. A numeric local keeps
-its ``.constraint`` on writes through either a reference or a pointer.
+its `declaration guard <Bindings.rst#numeric-binding-constraints>`_ on writes through
+either a reference or a pointer.
 
 .. code-block:: text
 
@@ -220,18 +277,15 @@ See `Class handles and stored fields
 Numeric binding constraints
 ---------------------------
 
-To keep a numeric local in a range, put an option block after its name
-and before ``=`` or ``:=``. Each option has the form ``.name = expression``.
-The supported option is ``.constraint``. Write it once on a single,
-explicitly typed, non-null numeric local whose initializer runs at
-declaration. The type can be a signed or unsigned integer (including
-``isize`` and ``usize``) or a ``float<16>``, ``float<32>``, or ``float<64>``.
-In a generic function the bounds use the local's concrete numeric type.
+A **declaration guard** restricts the initial value and every later write
+to a numeric local. Write the range between pipes after the name and
+before ``=`` or ``:=``. For example, ``int health |0..=100| = 50;`` allows
+values from 0 through 100. The upper bound in ``|0..4|`` is exclusive.
 
 .. code-block:: text
 
    fn<int> setRetries(int requested) {
-       int retries { .constraint = 0..4 } = 2;
+       int retries |0..4| = 2;
        retries = requested;
        return retries;
    }
@@ -240,21 +294,40 @@ In a generic function the bounds use the local's concrete numeric type.
 ``Cloth runtime error: binding constraint violated`` to standard error
 and exits with status 1 before storing 4. Writing ``retries = 4;``
 directly in the function gives the compile-time error ``C3144``, which
-points to both the write and the constraint.
+points to both the write and the guard.
+
+Both ``int n | 0..4 | = 2;`` and ``int n|0..4|=2;`` declare the same
+constraint. Here the closing pipe ends the range and ``=`` starts the
+initializer. Bitwise OR still works inside an endpoint, as in
+``int flags |0..=(1 | 2)| = 1;``. To migrate an old binding option
+block, replace the entire block with ``|range|``. Braces after ``=`` or
+``:=`` still introduce struct literals or deferred initializers.
+
+Use one guard on a single, explicitly typed, non-nullable numeric local
+whose initializer runs at declaration. The type can be a signed or
+unsigned integer (including ``isize`` and ``usize``) or a ``float<16>``,
+``float<32>`` or ``float<64>``. In a generic function the bounds use the
+local's concrete numeric type. Put the guard on the storage being
+borrowed. References and pointers inherit the checks on that storage.
 
 Use an inline range with compile-time constant endpoints or a
 `named range constant <../source/Visibility.rst#file-and-type-constants>`_.
 The endpoints must have the binding's exact numeric type. For example,
 given ``const Range<int> VALUES = 13..16;``, the declaration
-``int n { .constraint = VALUES } = 14;`` allows 13, 14, and 15.
-A local range variable cannot supply a constraint. See the
+``int n |VALUES| = 14;`` allows 13, 14, and 15.
+The compiler reports ``C3143`` for a local range variable, a runtime
+endpoint or an empty range. A declaration guard takes exactly one range.
+A comma-separated list such as ``|0..4, 8..12|`` is invalid.
+Use an `assignment guard <#assignment-guards>`_ to skip a write or a
+`match guard <ControlFlow.rst#patterns-and-guards>`_ to filter an arm
+with a boolean condition. See the
 `named constraint example <../../../Compiler/Tests/Frontend/Driver/Inputs/constants/ranges.co>`_.
 
 An inline range can use a constant in either endpoint, as in
-``.constraint = 0..=Limits.MAX``. For a ``usize`` index into an enum's case
-list, ``.constraint = 0..Mode::values::size`` excludes the length itself.
+``|0..=Limits.MAX|``. For a ``usize`` index into an enum's case
+list, ``|0..Mode::values::size|`` excludes the length itself.
 You can also write a power directly in either endpoint. For example,
-``.constraint = (2.0 ** -2.0)..=(2.0 ** 3.0)``
+``|(2.0 ** -2.0)..=(2.0 ** 3.0)|``
 admits values from 0.25 through 8.0, including both endpoints.
 
 Integer bounds must fit the type's width and signedness. Floating-point
@@ -283,7 +356,7 @@ compiled Cloth library. An address returned by a function keeps that range.
    fn reset(int& n) { n = 9; n = 1; }
 
    pub fn<int> main() {
-       int n { .constraint = 0..3 } = 1;
+       int n |0..3| = 1;
        set(n);
        return n;
    }
@@ -297,7 +370,7 @@ local's bounds. See the `runnable borrow examples
 Querying the Constrained state
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The option activates the standard ``Constrained`` state for ``Number``.
+A declaration guard activates the standard ``Constrained`` state for ``Number``.
 Use ``is Constrained`` to test for it and ``::accepts(candidate)`` to test
 a value without assigning it. A function that takes a ``Number`` can use
 the same two operations.
@@ -308,7 +381,7 @@ the same two operations.
        value is Constrained && value::accepts(candidate);
 
    fn<bool> acceptsThree() {
-       int<12> limit { .constraint = 0..=3 } := 2;
+       int<12> limit |0..=3| := 2;
        return limit is Constrained && limit::accepts(3)
            && allows(limit, 3 -> int<12>);
    }

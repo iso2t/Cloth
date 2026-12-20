@@ -411,7 +411,7 @@ EXPECT: C3150
 fn<int> read() = 1; const usize N = (read() + 1)::size;
 
 EXPECT: C3144
-fn f() { usize n { .constraint = 0..='x'::size } = 5; }
+fn f() { usize n |0..='x'::size| = 5; }
 
 EXPECT: C3032
 fn<int> f(int?[] a) { if (a['x'::size] == null) return 0; a[4] = null; return a[4]; }
@@ -434,16 +434,16 @@ EXPECT: OK
 const string PREFIX = "a";
 fn<int> read(int?[] a) {
     string text := PREFIX + "b";
-    usize n { .constraint = ""::size..=(PREFIX + "b")::size } = 2;
+    usize n |""::size..=(PREFIX + "b")::size| = 2;
     if (a[text::size] == null) return 0;
     return a["ab"::size];
 }
 
 EXPECT: C3144
-fn f() { usize n { .constraint = 0..="ab"::size } = 3; }
+fn f() { usize n |0..="ab"::size| = 3; }
 
 EXPECT: C3143
-fn f() { string s = "ab"; usize n { .constraint = 0..=s::size } = 1; }
+fn f() { string s = "ab"; usize n |0..=s::size| = 1; }
 
 EXPECT: C3032
 fn<int> f(int?[] a) { string s = "ab"; if (a[s::size] == null) return 0; return a[2]; }
@@ -465,7 +465,7 @@ const Box<int[N]> BAD = 0; const int N = 2; typedef<struct> Box<T> { T x; }
 EXPECT: OK
 typedef<struct> Item { pub int n; }
 fn<int> read(int?[] a) {
-    usize n { .constraint = Item::type::rank..(2 ** 3) } = 7;
+    usize n |Item::type::rank..(2 ** 3)| = 7;
     if (a[Item::type::rank] == null) return 0;
     return a[2 ** 0 - 1];
 }

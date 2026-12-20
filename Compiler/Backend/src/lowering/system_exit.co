@@ -1,28 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 using Diagnostics: DiagnosticCode;
-using Frontend: NodeId, Operator;
+using Frontend: NodeId, Operator, TokenSpan;
 using lowering.array_storage: word;
 using lowering.function: FunctionLowering;
 using value_types: Scalar, ValueRef;
 
-// Embed the original source line while the caller's file is available.
-// The runtime decides whether a nonzero status needs a diagnostic.
+// Match ClothDiagnosticSite. Keep complete source lines and byte offsets
+// so the renderer can highlight a multiline expression after deployment.
+fn<ValueRef> excerpt(FunctionLowering f, TokenSpan span) {
+    def m := f.module;
+    def source := span.source;
+    usize start := span.start.offset - (span.start.column - 1);
+    usize end = span.end.offset;
+    while (end < source.contents::size && source.contents[end] != &(10, 13)) end++;
+    def line := m.textLiteral(source.slice(start, end));
+    def size := m.scalar(Scalar.Size);
+    def record := m.structure([m.pointer(), m.pointer(), size, size, size, size]);
+    ValueRef value = m.insert(m.initial(record), 0, m.exitLabel(source.path, true));
+    value = m.insert(value, 1, m.extract(line, 0));
+    value = m.insert(value, 2, m.extract(line, 1));
+    value = m.insert(value, 3, word(f, span.start.line));
+    value = m.insert(value, 4, word(f, span.start.offset - start));
+    return m.insert(value, 5, word(f, span.end.offset - start));
+}
+
+pub fn<ValueRef> diagnosticSite(FunctionLowering f, TokenSpan span) =
+    f.module.constantGlobal("cloth.diagnostic.site", excerpt(f, span));
+
 pub fn reportExit(FunctionLowering f, NodeId site, ValueRef code) {
     def m := f.module;
     def status := m.integerCast(code, m.integer(), true);
     if (m.isZero(status)) return;
-    def span := f.unit.nameSpan(site);
-    def source := span.source;
-    usize start := span.start.offset - (span.start.column - 1);
-    usize end = start;
-    while (end < source.contents::size && source.contents[end] != &(10, 13)) end++;
-    def line := m.textLiteral(source.slice(start, end));
+    def data := excerpt(f, f.unit.nameSpan(site));
     def number := m.exitLabel(DiagnosticCode.NonzeroExit.code, false);
-    def file := m.exitLabel(source.path, true);
     m.runtime("report_exit_at", m.scalar(Scalar.Void),
-        [status, number, file, m.extract(line, 0), m.extract(line, 1),
-         word(f, span.start.line), word(f, span.start.column - 1), word(f, span.end.column - 1)]);
+        [status, number, m.extract(data, 0), m.extract(data, 1), m.extract(data, 2),
+         m.extract(data, 3), m.extract(data, 4), m.extract(data, 5)]);
 }
 
 pub fn exitIntrinsic(FunctionLowering f, bool message) {

@@ -11,10 +11,10 @@
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t.state.co" 2> "%t.state.err"
 # RUN: %filecheck "%s" --check-prefix=INACTIVE --input-file "%t.state.err"
 # INACTIVE: [C3130] Error: This numeric binding has no active Constrained state
-# RUN: echo "fn change() { int n { .constraint = 0..4 } = 2; n -> Constrained(0..8); }" > "%t.state.co"
+# RUN: echo "fn change() { int n |0..4| = 2; n -> Constrained(0..8); }" > "%t.state.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t.state.co" 2> "%t.state.err"
 # RUN: %filecheck "%s" --check-prefix=TRANSITION --input-file "%t.state.err"
-# TRANSITION: [C3128] Error: Declare .constraint on the numeric binding to activate this state
+# TRANSITION: [C3128] Error: Use a declaration guard on the numeric binding to activate this state
 
 # RUN: %cloth --kind executable --src "%S/Inputs/binding-constraints.co" --emit llvm-ir -o "%t.ll"
 # RUN: %filecheck "%s" --check-prefix=MUTABLE --input-file "%t.ll"
@@ -63,7 +63,7 @@
 # RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.exe" immutable
 # RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.exe" assign
 # RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.exe" nan
-# RUN: %expect_exit --empty-stdout 23 "%t.exe" stop-init 2>&1 | %filecheck "%s" --check-prefix=STOP -DSITE=29:50
+# RUN: %expect_exit --empty-stdout 23 "%t.exe" stop-init 2>&1 | %filecheck "%s" --check-prefix=STOP -DSITE=29:34
 # RUN: %expect_exit --empty-stdout 24 "%t.exe" stop-write 2>&1 | %filecheck "%s" --check-prefix=STOP -DSITE=32:18
 # STOP: [C5000] Error:
 # STOP-NEXT: binding-constraints.co:[[SITE]] ]
@@ -78,6 +78,7 @@
 # RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.writes.exe" increment
 # RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.writes.exe" decrement
 # RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.writes.exe" compound
+# RUN: %expect_exit --empty-stdout --stderr-line "%{violation}" 1 "%t.writes.exe" flags
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: integer division by zero" 1 "%t.writes.exe" divide-zero
 # RUN: %expect_exit --stdout-line 2 --stderr-line "%{violation}" 1 "%t.writes.exe" deferred
 

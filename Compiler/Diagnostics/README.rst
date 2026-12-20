@@ -17,7 +17,10 @@ by related sites such as the original declaration or an earlier use.
 
 The `C renderer <src/cde/render.c>`_ and `its interface <include/cde/render.h>`_
 are shared with the `runtime <../Runtime/src/process_diagnostic.c>`_.
-The runtime archive includes both the renderer and Musubi. If the compiler
+The runtime archive includes both the renderer and Musubi. Nonzero
+``std::exit`` calls (``C5000``), failed preconditions (``C5001``) and failed
+invariants (``C5002``) use source excerpts embedded by the compiler.
+See `runtime guard diagnostics <../../Documentation/compiler/driver/Diagnostics.rst#failed-preconditions>`_. If the compiler
 cannot render a source report, it still prints the error code and message.
 
 Run ``make test-diagnostics`` to check `repeated imports

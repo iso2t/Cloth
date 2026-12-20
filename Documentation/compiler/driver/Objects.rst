@@ -286,6 +286,13 @@ supplies a returned pointer or reference requires rebuilding the provider. Shutt
 checks these records when linking a prebuilt, including calls made
 inside that object to another library.
 
+Borrow layout version 3 carries checks for `struct and class guards
+<../../language/types/Declarations.rst#struct-and-class-guards>`_. Rebuild
+native libraries that pass or return pointers or references, including
+providers that declare no guards themselves. A caller can pass a field
+whose owner has an invariant. See the `separate library test
+<../../../Compiler/Tests/Frontend/Driver/type-guard-library.test>`_.
+
 Rebuild prebuilt Cloth libraries and the target runtime when upgrading
 from the two-word string layout. The current string descriptor adds an
 owner pointer, including for strings stored in arrays and structs. Shuttle
@@ -675,6 +682,15 @@ C compiler's link command. For the effects of printing and exiting, see
   range endpoint and step checks, array bounds checks, range steps that can stall,
   and ambiguous reference equality use
   `Compiler/Runtime/src/errors.c <../../../Compiler/Runtime/src/errors.c>`_.
+* `Function and method guards <../../language/expressions/Calls.rst#function-and-method-guards>`_
+  and `type guards <../../language/types/Declarations.rst#struct-and-class-guards>`_
+  use `preconditions.c <../../../Compiler/Runtime/src/preconditions.c>`_ and
+  the same `diagnostic renderer <../../../Compiler/Runtime/src/process_diagnostic.c>`_
+  as ``std::exit``. Type guards also use `object.c
+  <../../../Compiler/Runtime/src/object.c>`_ to check owners.
+  Rebuild the runtime and objects that pass guard locations when upgrading
+  from the previous text-only runtime reports. These locations now carry
+  source excerpts.
 * Growable arrays use `Compiler/Runtime/src/array.c <../../../Compiler/Runtime/src/array.c>`_
   for allocation, copying, and release, and `Compiler/Runtime/src/errors.c
   <../../../Compiler/Runtime/src/errors.c>`_ for capacity, allocation, bounds, and length errors.

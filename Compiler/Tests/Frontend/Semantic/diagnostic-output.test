@@ -1,5 +1,87 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+# A loop guard highlights the condition inside the pipes.
+# RUN: echo 'fn f(int count) { while (true) |count| break; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=LOOP-GUARD --input-file "%t.err"
+# LOOP-GUARD: [C3014] Error: A loop guard must have type bool
+# LOOP-GUARD: .co:1:33
+# LOOP-GUARD: ^^|^^
+
+# The return expression and pipes stay outside the guard diagnostic.
+# RUN: echo 'fn<int> f(int count) { return 42 |count|; return 0; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=JUMP-GUARD --input-file "%t.err"
+# JUMP-GUARD: [C3014] Error: A jump guard must have type bool
+# JUMP-GUARD: .co:1:35
+# JUMP-GUARD: ^^|^^
+
+# The state guard's own condition carries the error.
+# RUN: echo 'typedef<class> C { pub state<void> On; }' > "%t.co"
+# RUN: echo 'fn f(C c, int count) { c -> On |count|; }' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=STATE-GUARD --input-file "%t.err"
+# STATE-GUARD: [C3014] Error: A state guard must have type bool
+# STATE-GUARD: .co:2:33
+# STATE-GUARD: ^^|^^
+
+# Highlight the condition alone, excluding the assignment and pipes.
+# RUN: echo 'fn f(int count) { int x = 0; x = 42 |count|; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=ASSIGNMENT-GUARD --input-file "%t.err"
+# ASSIGNMENT-GUARD: [C3014] Error: An assignment guard must have type bool
+# ASSIGNMENT-GUARD: .co:1:38
+# ASSIGNMENT-GUARD: ^^|^^
+
+# The argument and predicate have distinct labels, even for reordered arguments.
+# RUN: echo 'fn<int> divide(int a, int b) |b != 0| = a / b;' > "%t.co"
+# RUN: echo 'fn<int> f() = divide(b = 0, a = 42);' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PRECONDITION --input-file "%t.err"
+# PRECONDITION: [C3157] Error: Call violates the precondition of 'divide'
+# PRECONDITION: .co:2:26
+# PRECONDITION: guard declared here
+# PRECONDITION: guard is false
+
+# The invalid operation and declaration get distinct source locations.
+# RUN: echo 'typedef<struct> Bounds |low <= high| { pub int low, pub int high; }' > "%t.co"
+# RUN: echo 'fn f() { Bounds b = {8, 3}; }' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=INVARIANT --input-file "%t.err"
+# INVARIANT: [C3159] Error: Operation violates the invariant of 'Bounds'
+# INVARIANT: .co:2:21
+# INVARIANT: invariant declared here
+# INVARIANT: type guard is false
+
+# A guard list labels only the failing condition and its argument.
+# RUN: echo 'fn<int> read(int a, int b) |a > 0, b > 0| = a / b;' > "%t.co"
+# RUN: echo 'fn<int> f() = read(b = 0, a = 42);' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CALL-LIST --input-file "%t.err"
+# CALL-LIST: [C3157] Error: Call violates precondition 2 of 2 for 'read'
+# CALL-LIST: .co:2:24
+# CALL-LIST: a > 0, b > 0
+# CALL-LIST-NEXT: {{[|] +}}^^|^^
+# CALL-LIST: guard declared here
+# CALL-LIST: guard is false
+
+# RUN: echo 'typedef<struct> Bounds |low >= 0, low <= high| { pub int low, pub int high; }' > "%t.co"
+# RUN: echo 'fn f() { Bounds b = {8, 3}; }' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=TYPE-LIST --input-file "%t.err"
+# TYPE-LIST: [C3159] Error: Operation violates invariant 2 of 2 for 'Bounds'
+# TYPE-LIST: .co:2:21
+# TYPE-LIST: low >= 0, low <= high
+# TYPE-LIST-NEXT: {{[|] +}}^^^^^|^^^^^
+# TYPE-LIST: invariant declared here
+# TYPE-LIST: type guard is false
+
+# RUN: echo 'fn f(bool x, int n) { return |x, n, true|; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=GUARD-TYPE --input-file "%t.err"
+# GUARD-TYPE: [C3014] Error: Each guard condition must have type bool
+# GUARD-TYPE: .co:1:34
+
 # A parameter error highlights just the declared type, excluding final and the default.
 # RUN: echo 'fn f(int x, final int& v ?: x) {}' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
@@ -53,12 +135,37 @@
 # CYCLE: .co:1:36
 # CYCLE: declared here
 
+# The old binding block gives a migration example at its opening brace.
+# RUN: echo 'fn f() { int n { .constraint = 0..4 } = 2; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=LEGACY --input-file "%t.err"
+# LEGACY: [C2000] Error: Binding option blocks have been removed
+# LEGACY: .co:1:16
+# LEGACY: Help: Write a declaration guard after the name, as in 'int n |0..4| = 2;'.
+
+# An unclosed range guard still needs a delimiter.
+# RUN: echo 'fn f() { int n |0..4 = 2; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=PIPE --input-file "%t.err"
+# PIPE: [C2000] Error: Expected a closing '|' after the guard expression, found '='
+# PIPE: .co:1:22
+
+# Show the failing value and the whole declaration guard, including both pipes.
+# RUN: echo 'fn f() { int health |0..=100| = 50; health = 101; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=GUARD --input-file "%t.err"
+# GUARD: [C3144] Error: Value is outside the constraint on 'health'
+# GUARD: .co:1:46
+# GUARD: | ^^^^|^^^^ ^|^
+# GUARD: this value is outside the interval
+# GUARD: constraint declared here
+
 # A constraint points to the runtime operand within a grouped expression.
-# RUN: echo 'fn f(float power) { float n { .constraint = 0.0..=(2.0 ** power) } = 1.0; }' > "%t.co"
+# RUN: echo 'fn f(float power) { float n |0.0..=(2.0 ** power)| = 1.0; }' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=BOUND --input-file "%t.err"
 # BOUND: [C3143] Error: A constraint endpoint must be a compile-time numeric constant
-# BOUND: .co:1:59
+# BOUND: .co:1:44
 # BOUND: | ^^|^^
 
 # A metadata query still evaluates its receiver.

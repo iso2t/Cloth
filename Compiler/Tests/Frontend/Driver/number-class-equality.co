@@ -51,7 +51,7 @@ fn<int> compare(Amount a, Amount b, Amount c, Special special, Plain plain) {
     copy[1] = z;
     if (optional == copy) return 12;
 
-    int bounded { .constraint = 0..=42 } = 42;
+    int bounded |0..=42| = 42;
     if (!same(bounded, 42) || same(bounded, 42.0) || same(x, 42) || same(42.0, x)) return 13;
     float zero = 0.0;
     Number nan = zero / zero;

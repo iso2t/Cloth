@@ -6,7 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: NodeKind;
 using parser.cursor: Mark, Parser;
 using parser.subs.bindings_parser: bindingType;
-using parser.subs.expression_parser: assignment, parseExpression;
+using parser.subs.expression_parser: assignment, parseExpression, parseGuard;
 using parser.subs.statement_parser: parseBlock, parseStatement;
 using token.token: Keyword, Operator, TokenType, isStep;
 using util.unicode_identifier: sameName;
@@ -45,15 +45,7 @@ fn forHeader(Parser p) {
     else if (range && !p.at(Operator.OParenClose)) p.expected("';' before a range stepper or ')' after the range");
 }
 
-pub fn parseLoop(Parser p) {
-    Mark start := p.mark();
-    string word := p.advance().lexeme;
-    if (word != Keyword.KDo) {
-        p.expect(Operator.OParenOpen);
-        if (word == Keyword.KFor) forHeader(p);
-        else parseExpression(p);
-        p.expect(Operator.OParenClose);
-    }
+fn loopBody(Parser p, string word) {
     if (p.at(Operator.OBraceOpen)) parseBlock(p);
     else if (p.at(Operator.OSemicolon)) p.fail(DiagnosticCode.ExpectedToken, "Expected a loop body", p.peek().span,
         "Write '{}' for an empty loop body.");
@@ -64,6 +56,30 @@ pub fn parseLoop(Parser p) {
         parseStatement(p);
         p.whileTrailer = saved;
     }
+}
+
+pub fn parseLoop(Parser p) {
+    Mark start := p.mark();
+    string word := p.advance().lexeme;
+    if (word != Keyword.KDo) {
+        p.expect(Operator.OParenOpen);
+        if (word == Keyword.KFor) forHeader(p);
+        else parseExpression(p);
+        p.expect(Operator.OParenClose);
+    }
+    if (p.at(Operator.OOr)) {
+        p.expected("a loop guard containing a condition, as in '|ready|'");
+        return;
+    }
+    if (p.at(Operator.OPipe)) {
+        Mark guard := p.mark();
+        parseGuard(p, NodeKind.LoopGuard);
+        if (p.failed) return;
+        loopBody(p, word);
+        // The guard is the entire loop body. Its false edge reaches
+        // the same continuation as an explicit continue in that body.
+        p.finish(guard, NodeKind.LoopGuard);
+    } else loopBody(p, word);
     word... {
         when Keyword.KDo.spelling = {
             if (!p.take(Keyword.KWhile)) p.expected("'while' after a 'do' body");

@@ -4,7 +4,7 @@
 
 using ast.source_unit: NodeKind;
 using parser.cursor: Mark, Parser;
-using parser.subs.expression_parser: parseExpression, parseResults;
+using parser.subs.expression_parser: parseExpression, parseGuard, parseResults;
 using parser.subs.statement_parser: parseBlock, parseStatement;
 using parser.subs.type_parser: parseType, parseTypeParameters;
 using token.token: Keyword, Operator, TokenType, isStep;
@@ -98,6 +98,16 @@ fn parseBody(Parser p, string what, bool statement, bool intrinsic) {
     p.semicolon(what);
 }
 
+pub fn parseCallableGuard(Parser p) {
+    if (p.at(Operator.OOr)) p.expected("a callable guard containing a condition, as in '|ready|'");
+    if (!p.at(Operator.OPipe)) return;
+    Mark start := p.mark();
+    parseGuard(p, NodeKind.CallableGuard);
+    if (p.at(Operator.OAssign) && (p.at(Keyword.KInterop, 1) || p.at(Keyword.KIntrinsic, 1)))
+        p.expected("a Cloth body after a callable guard");
+    p.finish(start, NodeKind.CallableGuard);
+}
+
 pub fn parseFunction(Parser p, Mark start, bool contract ?: false, bool intrinsic ?: false) {
     bool function := p.at(Keyword.KFn);
     string what := if (function) "function" else "method";
@@ -106,6 +116,7 @@ pub fn parseFunction(Parser p, Mark start, bool contract ?: false, bool intrinsi
     string name := p.identifier("a " + what + " name");
     parseTypeParameters(p);
     parseParameters(p);
+    parseCallableGuard(p);
     if (contract) interfaceBody(p);
     else parseBody(p, what, empty, function || intrinsic);
     p.finishBody(start, if (function) NodeKind.FunctionDeclaration else NodeKind.MethodDeclaration, name);

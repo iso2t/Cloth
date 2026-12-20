@@ -33,7 +33,7 @@ fn<string> scalar(ResolvedType type) {
     return result;
 }
 
-// Version 2 carries optional numeric bounds. Encode each suffix from
+// Version 3 also carries the owning invariants. Encode each suffix from
 // the scalar outwards, including the const qualifier of each pointer.
 fn<string> borrow(ResolvedType type) {
     string suffixes = "";
@@ -52,7 +52,7 @@ fn<string> borrow(ResolvedType type) {
     }
     string leaf := scalar(type);
     if (leaf == "" || type.name == Keyword.KString) return "";
-    return "_borrow2" + leaf + suffixes;
+    return "_borrow3" + leaf + suffixes;
 }
 
 fn<string> borrowSource(usize? index) = if (index == null) "_absent" else #"_from{index}";
