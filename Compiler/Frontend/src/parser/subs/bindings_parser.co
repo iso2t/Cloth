@@ -14,10 +14,10 @@ pub fn<bool> receiving(Parser p, usize i, bool write) =
     p.isToken(TokenType.Identifier, i) || p.at(Operator.OUnderscore, i) || (write && p.at(Keyword.KSelf, i));
 
 pub fn<bool> startsBinding(Parser p) {
-    if (p.at(Keyword.KDef)) return true;
+    return true |p.at(Keyword.KDef)|;
     usize start = 0;
     usize past = typedTargetEnd(p);
-    if (past == 0) return false;
+    return false |past == 0|;
     while (true) {
         // A * b, A & b and A < B > c can also be expressions.
         if (past != 0) {
@@ -25,7 +25,7 @@ pub fn<bool> startsBinding(Parser p) {
             if (!named(p, start)
                 || before != &(Operator.OGreater, Operator.OMul, Operator.OMulMul, Operator.OAmpersand)) return true;
         } else {
-            if (!receiving(p, start, false)) return false;
+            return false |!receiving(p, start, false)|;
             past = start + 1;
         }
         if (!p.at(Operator.OComma, past))

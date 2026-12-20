@@ -97,8 +97,7 @@ pub fn<ExpressionInfo> subscript(Body b, NodeId id, string op, NodeId? rhs ?: nu
 pub fn<ExpressionInfo> functionValue(Body b, NodeId id, final usize[] group, ResolvedType? owner ?: null) {
     usize target = 0;
     usize count = 0;
-    for (def item <- group) {
-        if (b.table.get(item).kind != SymbolKind.Function) continue;
+    for (def item <- group) |b.table.get(item).kind == SymbolKind.Function| {
         if (count == 0) target = item;
         count++;
     }
@@ -110,8 +109,8 @@ pub fn<ExpressionInfo> functionValue(Body b, NodeId id, final usize[] group, Res
     else if (b.program.generic(target)) message = #"Cannot infer a concrete signature for generic function '{name}'";
     else if (!b.access(target, id)) return empty();
     else {
-        for (def parameter <- signature.parameters)
-            if (parameter.type.borrowed()) message = "Call a function with pointer or reference parameters directly";
+        for (def parameter <- signature.parameters) |parameter.type.borrowed()|
+            message = "Call a function with pointer or reference parameters directly";
         if (message == "" && signature.borrowedResult()) message = "Call a function with a borrowed result directly";
     }
     if (message != "") b.table.fail(DiagnosticCode.FunctionValue, message, b.unit.nameSpan(id), "", b.table.get(target).span);
@@ -165,8 +164,7 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
     // A parameter name hides an outer declaration even before its
     // value is available. Earlier parameters and locals resolved above.
     if (b.inDefault()) {
-        for (def parameter <- b.program.signature(b.body).parameters) {
-            if (!sameName(parameter.name, n.value)) continue;
+        for (def parameter <- b.program.signature(b.body).parameters) |sameName(parameter.name, n.value)| {
             b.table.fail(DiagnosticCode.InvalidParameterDefault, "A default can only read earlier parameters",
                          b.unit.nameSpan(id), "", b.unit.nameSpan(parameter.node));
             return empty();
@@ -405,7 +403,7 @@ fn<ExpressionInfo> typeReceiver(Body b, NodeId id) {
             if (slot != 0) {
                 ResolvedType indexed = b.locals[slot - 1].type;
                 string[] dimensions := n.value.split(Operator.OBracketOpen.spelling);
-                for (def i <- 1..dimensions::size) if (indexed.array()) indexed = indexed.element();
+                for (def i <- 1..dimensions::size) |indexed.array()| indexed = indexed.element();
                 return value(indexed);
             }
         }

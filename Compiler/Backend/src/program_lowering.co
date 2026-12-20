@@ -97,8 +97,9 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         def value := valueType(f.context, site, type);
         def slot := slotType(f.context, site, type);
         if (!valid() || (value.handle == slot.handle && (values || !ownsBuffers(type)))) return {0, 0};
-        for (def item <- cellLayouts)
-            if (item.values == values && item.type.symbol == type.symbol && item.type.name == type.name) return item.layout;
+        for (def item <- cellLayouts) |item.values == values,
+                                       item.type.symbol == type.symbol, item.type.name == type.name|
+            return item.layout;
         def pointer := module.pointer();
         def nothing := module.scalar(Scalar.Void);
         def first := module.declareFunction(if (values) "cloth.store.cell.value" else "cloth.copy.cell", nothing, [pointer, pointer]);
@@ -112,8 +113,8 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
 
     pub mt<ValueRef> rowLayout(FunctionLowering f, NodeId site, ResolvedType type) {
         def open := type.openArray();
-        for (def item <- rowLayouts)
-            if (open.name == item.type.name && open.symbol == item.type.symbol) return item.layout;
+        for (def item <- rowLayouts) |open.name == item.type.name, open.symbol == item.type.symbol|
+            return item.layout;
         bool[] tagged = [];
         ResolvedType leaf = open;
         while (leaf.array()) {
@@ -278,8 +279,9 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         StoragePlace layout = place;
         if (place != StoragePlace.Value && storageType(f.context, site, type, place).handle == valueType(f.context, site, type).handle)
             layout = StoragePlace.Value;
-        for (def op <- bufferOperations)
-            if (op.copy == copy && op.place == layout && op.type.symbol == type.symbol && op.type.name == type.name) return op.function;
+        for (def op <- bufferOperations) |op.copy == copy, op.place == layout,
+                                          op.type.symbol == type.symbol, op.type.name == type.name|
+            return op.function;
         def function := emitBufferHelper(f, site, type, copy, layout);
         bufferOperations.append({type, copy, layout, function});
         return function;
@@ -465,8 +467,8 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
     }
 
     mt<FunctionRef> comparison(usize index, string op) {
-        for (def prior <- comparisons)
-            if (prior.layout == index && prior.op == op) return prior.function;
+        for (def prior <- comparisons) |prior.layout == index, prior.op == op|
+            return prior.function;
         def function := comparisonBody(self, classes[index].type, op);
         comparisons.append({index, op, function});
         return function;
@@ -503,7 +505,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
                 if (stateSlot && program.isNumber(slot.receiver)) {
                     stateSlot = false;
                     for (def row <- classes[index].rows)
-                        if (program.stateIdentity(row.selection.symbol) == program.numberState) stateSlot = true;
+                        |program.stateIdentity(row.selection.symbol) == program.numberState| stateSlot = true;
                 }
                 for (def i <- 0..classes[index].rows::size) {
                     def selection := classes[index].rows[i].selection;
@@ -521,7 +523,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
     mt declareExports() {
         for (def id <- exports(program, 0)) {
             if (!program.heap.required(id)) declare(id);
-            if (!valid()) return;
+            return |!valid()|;
             def info := program.signature(id);
             def unit := program.table.unit(id);
             def node := program.table.get(id).declaration;
@@ -529,11 +531,10 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             // parameter is transferred in a heap cell.
             bool heap = false;
             if (unit.first(node, NodeKind.Block) != null || unit.first(node, NodeKind.ExpressionBody) != null) {
-                for (def p <- info.parameters) if (!p.boundType().borrowed()) { heap = true; break; }
+                for (def p <- info.parameters) |!p.boundType().borrowed()| { heap = true; break; }
             }
             if (heap) declare(id, null, null, true);
-            for (def i <- 0..info.parameters::size) {
-                if (!info.parameters[i].optional) continue;
+            for (def i <- 0..info.parameters::size) |info.parameters[i].optional| {
                 declare(id, null, i);
                 if (heap && i != 0) declare(id, null, i, true);
             }

@@ -10,7 +10,7 @@ pub typedef<struct> FunctionRef {
 }
 
 pub fn<usize> typeRefs(usize context, final TypeRef[] types) {
-    for (def type <- types) if (!type.belongsTo(context)) return 0;
+    for (def type <- types) |!type.belongsTo(context)| return 0;
     usize count := types::size;
     usize refs := newRefs(count, true);
     if (refs == 0) return 0;
@@ -32,7 +32,7 @@ pub fn<usize> declare(Handles h, string name, TypeRef result, TypeRef[] paramete
 
 // The caller owns the returned reference array until freeRefs.
 pub fn<usize> valueRefs(usize context, final ValueRef[] arguments) {
-    for (def value <- arguments) if (!value.belongsTo(context)) return 0;
+    for (def value <- arguments) |!value.belongsTo(context)| return 0;
     usize count := arguments::size;
     usize refs := newRefs(count, false);
     if (refs == 0) return 0;

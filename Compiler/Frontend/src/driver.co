@@ -26,7 +26,7 @@ fn<bool> emitProgram(CheckedProgram program, final COptions options, EmitKind fo
         };
         output = options.path.substring(0, options.path::size - source.extension.suffix::size) + suffix;
     }
-    if (!checkOutput(output)) return false;
+    return false |!checkOutput(output)|;
     for (def i <- 0..program.table.fileCount()) {
         string input := program.table.file(i).unit.end().span.source.path;
         if (sameFile(input, output)) {
@@ -34,14 +34,12 @@ fn<bool> emitProgram(CheckedProgram program, final COptions options, EmitKind fo
             return false;
         }
     }
-    for (string input <- options.sources) {
-        if (sameFile(input, output)) {
-            error(DiagnosticCode.OutputOverwritesSource.code, #"Output would overwrite C source '{input}'");
-            return false;
-        }
+    for (string input <- options.sources) |sameFile(input, output)| {
+        error(DiagnosticCode.OutputOverwritesSource.code, #"Output would overwrite C source '{input}'");
+        return false;
     }
     string target := options.target();
-    if (target == "") return false;
+    return false |target == ""|;
     def module = LoweredModule::new(target, program.sizeBits);
     def lowering = ProgramLowering::new(program, module);
     bool ok = false;
@@ -61,12 +59,12 @@ pub fn<isize> runDriver(final COptions options, bool needsParser) {
     Mode mode := options.mode;
     if (mode == Mode.PrintTarget) {
         string target := options.target();
-        if (target == "") return 1;
+        return 1 |target == ""|;
         std::println(target);
         return 0;
     }
     SourceFile? source = readSource(options.path);
-    if (source == null) return 1;
+    return 1 |source == null|;
     def lexer = Lexer::new(source);
     bool ok = lexer.scan();
     if (ok && needsParser) {

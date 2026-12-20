@@ -284,6 +284,44 @@ fn<string> example(int when) = "x... { when _ = 1; }";
 /* x... { when _ = {}; } */'''
         self.assertEqual(seed.seed_source(source, {}), source)
 
+    def test_seed_guards_keep_evaluation_order_and_nested_commas(self):
+        source = """for (def item <- items) |ready(item, i), active || forced| {
+            continue |skip(item)|;
+            result += read(item, i) |valid(item), visible(item)|;
+            break |done|;
+        }
+        while (more()) |next() == '*', peek() == '/'| finish();
+        return null |missing || failed()|;"""
+        expected = """for (def item <- items) if ((ready(item, i)) && (active || forced)) {
+            if (skip(item)) continue;
+            if ((valid(item)) && (visible(item))) result += read(item, i);
+            if (done) break;
+        }
+        while (more()) if ((next() == '*') && (peek() == '/')) finish();
+        if (missing || failed()) return null;"""
+        for legacy in (False, True):
+            self.assertEqual(seed.seed_source(source, {}, legacy), expected)
+
+    def test_seed_guards_keep_comparison_groups_and_unrelated_pipes(self):
+        source = """// return |done|;
+        string text = "break |flag|;";
+        bits |= left | right;
+        for (def x <- xs) |x == |(1, 2)| return x;
+        i++ |at(i, ',')|;"""
+        expected = source.replace("|x == |(1, 2)|", "if (x == |(1, 2))").replace(
+            "i++ |at(i, ',')|", "if (at(i, ',')) i++")
+        self.assertEqual(seed.seed_source(source, {}, False), expected)
+        self.assertEqual(seed.seed_source(source, {}), expected.replace("x == |(1, 2)", "(x == 1 || x == 2)"))
+
+    def test_seed_suffix_guards_follow_bitwise_or_without_relying_on_spaces(self):
+        source = """bits |= a | b |enabled|;
+        return a|b| enabled, n == |(1, 2) |;"""
+        expected = """if (enabled) bits |= a | b;
+        if ((enabled) && (n == |(1, 2))) return a|b;"""
+        self.assertEqual(seed.seed_source(source, {}, False), expected)
+        match = "x... { when A | B| enabled | = 1; when _ = 0; };"
+        self.assertEqual(seed.seed_source(match, {}).split(), "x... { A | B if (enabled) = 1; else = 0; };".split())
+
     def test_seed_does_not_duplicate_unknown_calls_or_partial_operands(self):
         for expression in ("ptr == &(x)", "next() == |(1, 2)", "a + b == |(1, 2)", "peek(i++) == |(1, 2)"):
             with self.subTest(expression=expression):
@@ -302,8 +340,10 @@ fn<string> example(int when) = "x... { when _ = 1; }";
         driver = self.root / "cloth"
         previous = self.root / "previous"
         fixture = library / "std/example.clib"
-        fixture.write_text("value != &(1, 2)")
-        for compiler, status in ((None, 1), (previous, 1), (previous, 0)):
+        source = "return value... { when _ = value != &(1, 2); };"
+        fixture.write_text(source)
+        for compiler, statuses in ((None, [1, 1]), (previous, [1, 1]), (previous, [1, 0]), (previous, [0])):
+            status = statuses[0]
             builds = []
 
             def output(*args, **kwargs):
@@ -317,16 +357,19 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 if args[2] == "seed-driver":
                     self.assertNotEqual(project, seed.PROJECT)
                     self.assertTrue((project / "Frontend/src/seed_driver.co").is_file())
-                    self.assertEqual((sources / "std/example.clib").read_text(), "(value != 1 && value != 2)")
+                    legacy = "return value... { else = (value != 1 && value != 2); };"
+                    self.assertEqual((sources / "std/example.clib").read_text(), legacy if statuses[1] else source)
                     return str(bridge)
                 self.assertEqual(project, seed.PROJECT)
                 self.assertEqual(sources, library)
-                self.assertEqual(fixture.read_text(), "value != &(1, 2)")
+                self.assertEqual(fixture.read_text(), source)
                 return str(driver)
 
-            with self.subTest(compiler=compiler, status=status), patch.object(seed, "output", side_effect=output), \
-                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], status)) as probe:
+            results = [subprocess.CompletedProcess([], code) for code in statuses]
+            with self.subTest(compiler=compiler, statuses=statuses), patch.object(seed, "output", side_effect=output), \
+                    patch.object(subprocess, "run", side_effect=results) as probe:
                 self.assertEqual(seed.build("shuttle", compiler, target, library, runtime), driver)
+                self.assertEqual(probe.call_count, len(statuses))
                 self.assertEqual(probe.call_args.args[0][0], compiler or seed.SEED / seed.COMPILER)
                 self.assertEqual(len(builds), 1 + status)
                 if status:

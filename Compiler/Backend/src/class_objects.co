@@ -70,7 +70,7 @@ fn<ValueRef[]> interfaces(ProgramLowering owner, ResolvedType type, ValueRef[] t
         tags = interfaces(owner, parent, tags);
         def tag := typeTag(owner, parent);
         bool seen = false;
-        for (def prior <- tags) if (prior.handle == tag.handle) seen = true;
+        for (def prior <- tags) |prior.handle == tag.handle| seen = true;
         if (seen) continue;
         tags.append(tag);
     }
@@ -146,7 +146,7 @@ fn describe(FunctionLowering f, NodeId site, usize index) {
 
 pub fn<ValueRef> stateTag(ProgramLowering owner, usize target) {
     usize selection := owner.program.stateIdentity(target);
-    for (def item <- owner.stateTags) if (item.selection == selection) return item.tag;
+    for (def item <- owner.stateTags) |item.selection == selection| return item.tag;
     def tag := owner.module.newStateTag();
     owner.stateTags.append({selection, tag});
     return tag;

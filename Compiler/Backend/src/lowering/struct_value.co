@@ -16,7 +16,7 @@ pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id) {
     if (!f.owner.program.expression(f.context, id).fallsThrough) {
         for (def i <- 0..f.unit.node(id).childCount) {
             expression(f, f.unit.child(id, i));
-            if (!f.active()) break;
+            break |!f.active()|;
         }
         return {0, 0};
     }

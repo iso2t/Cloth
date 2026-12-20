@@ -30,7 +30,7 @@ fn<bool> equalNormalized(final unsigned int<8>[] left, final unsigned int<8>[] r
 };
 
 pub fn<bool> asciiName(string name) {
-    for (char ch <- name.toChars()) if (ch.toInt() > 127) return false;
+    for (char ch <- name.toChars()) |ch.toInt() > 127| return false;
     return true;
 }
 

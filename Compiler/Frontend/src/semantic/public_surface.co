@@ -121,8 +121,8 @@ pub fn checkPublicSurface(CheckedProgram program) {
     while (id <= table.size() && !table.failed) {
         checkDeclaration(program, id);
         if (table.get(id).visible && table.syntax(id).kind == NodeKind.ClassDeclaration && table.get(id).kind == SymbolKind.Type) {
-            for (def method <- program.stateContracts(id))
-                if (table.get(method).kind == SymbolKind.Method) checkDeclaration(program, method, id);
+            for (def method <- program.stateContracts(id)) |table.get(method).kind == SymbolKind.Method|
+                checkDeclaration(program, method, id);
         }
         id++;
     }

@@ -50,7 +50,7 @@ pub typedef<struct> DeclarationInfo {
     pub mt<usize?> borrowResultArgument(final usize[] mapping) {
         usize? source = borrowResultSource;
         while (source != null) {
-            for (def i <- 0..mapping::size) if (mapping[i] == source) return i;
+            for (def i <- 0..mapping::size) |mapping[i] == source| return i;
             source = parameters[source].pointerDefaultSource;
         }
         return null;
@@ -213,8 +213,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             invariantBorrows = true;
             objectBorrows = true;
         }
-        for (def file <- 0..table.fileCount()) {
-            if (table.file(file).nativeModule == "") continue;
+        for (def file <- 0..table.fileCount()) |table.file(file).nativeModule != ""| {
             // All module boundaries need a common layout for pointer arguments.
             constraintBorrows = true;
             arrayBorrows = true;
@@ -227,7 +226,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         if (!table.failed && table.hasInvariants) {
             checkConstruction(self, facts);
             for (def site <- fieldWrites) {
-                if (table.failed) break;
+                break |table.failed|;
                 checkFieldWrite(self, site.context, site.node);
             }
         }
@@ -244,7 +243,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
 
     // Appending can create a cycle or a second owner without any delete.
     pub mt noteObjectEffect(usize body) {
-        for (def item <- objectBodies) if (item == body) return;
+        for (def item <- objectBodies) |item == body| return;
         objectBodies.append(body);
     }
 
@@ -324,14 +323,12 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         bool changed = true;
         while (changed) {
             changed = false;
-            for (def link <- guardLinks) {
-                if (!link.inherit || guardBody(link.method) != 0 || guardBody(link.contract) == 0) continue;
+            for (def link <- guardLinks) |link.inherit, guardBody(link.method) == 0, guardBody(link.contract) != 0| {
                 declarations[link.method - 1].precondition = guardBody(link.contract);
                 changed = true;
             }
         }
-        for (def link <- guardLinks) {
-            if (guardBody(link.method) == guardBody(link.contract)) continue;
+        for (def link <- guardLinks) |guardBody(link.method) != guardBody(link.contract)| {
             def method := table.get(link.method);
             table.fail(DiagnosticCode.InvalidCallableGuard, #"Conflicting preconditions for '{method.name}'",
                        method.span, "method contract", table.get(link.contract).span, "incompatible contract");
@@ -374,8 +371,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     }
 
     pub mt<bool> enterPayload(usize source, NodeId site) {
-        for (def item <- activePayloads)
-            if (item.context == source && item.node.index == site.index) return false;
+        for (def item <- activePayloads) |item.context == source, item.node.index == site.index|
+            return false;
         activePayloads.append({source, site});
         return true;
     }
@@ -384,26 +381,26 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt proveStore(usize context, NodeId node) = provenStores.append({context, node});
 
     pub mt<bool> provenStore(usize context, NodeId node) {
-        for (def site <- provenStores) if (site.context == context && site.node.index == node.index) return true;
+        for (def site <- provenStores) |site.context == context, site.node.index == node.index| return true;
         return false;
     }
 
     pub mt recordConstraint(usize context, NodeId declaration, ConstantValue bounds, NodeId guard) =
         constraints.append({context, declaration, bounds, guard});
     pub mt<NodeId?> constraintSite(usize context, NodeId declaration) {
-        for (def item <- constraints)
-            if (item.context == context && item.declaration.index == declaration.index) return item.guard;
+        for (def item <- constraints) |item.context == context, item.declaration.index == declaration.index|
+            return item.guard;
         return null;
     }
     pub mt<ConstantValue?> constraint(usize context, NodeId declaration) {
-        for (def item <- constraints)
-            if (item.context == context && item.declaration.index == declaration.index) return item.bounds;
+        for (def item <- constraints) |item.context == context, item.declaration.index == declaration.index|
+            return item.bounds;
         return null;
     }
 
     pub mt recordConstant(usize id, ConstantValue result) = constants.append({id, result});
     pub mt<ConstantValue?> constant(usize id) {
-        for (def item <- constants) if (item.symbol == id) return item.value;
+        for (def item <- constants) |item.symbol == id| return item.value;
         return null;
     }
 
@@ -617,11 +614,11 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     }
 
     pub mt<bool?> localTruth(usize context, NodeId id) {
-        if (conditions::size == 0) return null;
+        return null |conditions::size == 0|;
         LocalReference? binding := local(context, id);
-        if (binding != null)
-            for (def item <- conditions)
-                if (item.context == context && item.declaration.index == binding.declaration.index) return item.truth;
+        return null |binding == null|;
+        for (def item <- conditions) |item.context == context, item.declaration.index == binding.declaration.index|
+            return item.truth;
         return null;
     }
 
@@ -671,8 +668,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
                 left + right;
             };
             when |(.IfExpression, .MatchExpression) = {
-                for (def item <- strings)
-                    if (item.context == context && item.declaration.index == id.index) return item.text;
+                for (def item <- strings) |item.context == context, item.declaration.index == id.index|
+                    return item.text;
                 usize i = n.firstTest();
                 while (i + 1 < n.childCount) {
                     bool? condition := knownCondition(context, unit.child(id, i));
@@ -701,10 +698,9 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             if (result != null && signature(target).value.name == Keyword.KString) return result.lower.text;
         } else {
             LocalReference? binding := local(context, id);
-            if (binding != null) {
-                for (def item <- strings)
-                    if (item.context == context && item.declaration.index == binding.declaration.index) return item.text;
-            }
+            return null |binding == null|;
+            for (def item <- strings) |item.context == context, item.declaration.index == binding.declaration.index|
+                return item.text;
         }
         return null;
     }
@@ -773,7 +769,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     }
 
     pub mt<usize[]> stateContracts(usize host) {
-        for (def entry <- contracts) if (entry.host == host) return entry.methods;
+        for (def entry <- contracts) |entry.host == host| return entry.methods;
         usize index := contracts::size;
         contracts.append({host, []});
         def methods := collectContracts(self, host);
@@ -784,8 +780,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt<StateSelection[]> states(ResolvedType type) = classStates(self, type);
 
     pub mt<StateSelection?> selection(ResolvedType host, usize symbol) {
-        for (def chosenState <- states(host))
-            if (chosenState.symbol == symbol || chosenState.definition == symbol) return chosenState;
+        for (def chosenState <- states(host)) |chosenState.symbol == symbol || chosenState.definition == symbol|
+            return chosenState;
         return null;
     }
 
@@ -812,11 +808,9 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         if (method.kind != SymbolKind.Method || !table.unit(scope).modifier(method.declaration, Keyword.KOverride))
             return "";
         def info := signature(scope);
-        for (def slot <- 0..info.generics::size) {
-            if (info.generics[slot] != name) continue;
+        for (def slot <- 0..info.generics::size) |info.generics[slot] == name| {
             for (def parent <- signature(method.owner).parents) {
-                for (def target <- table.find(parent.symbol, method.name)) {
-                    if (!virtualMethod(target)) continue;
+                for (def target <- table.find(parent.symbol, method.name)) |virtualMethod(target)| {
                     def base := signature(target);
                     if (sameSignature(info, base)) return parameterBound(target, base.generics[slot], depth + 1);
                 }
@@ -878,11 +872,11 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             if (generic(caller) || (scope != 0 && generic(scope))) return;
         }
         if (constructing) {
-            for (def prior <- constructed) if (type.symbol == prior.symbol && type.name == prior.name) return;
+            for (def prior <- constructed) |type.symbol == prior.symbol, type.name == prior.name| return;
             constructed.append(type);
             for (def use <- dispatchUses) prepareDispatch(type, use);
         } else {
-            for (def use <- dispatchUses) if (use.contract == body) return;
+            for (def use <- dispatchUses) |use.contract == body| return;
             DispatchUse request := {caller, site, body};
             dispatchUses.append(request);
             for (def concrete <- constructed) prepareDispatch(concrete, request);
@@ -912,8 +906,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     }
 
     pub mt<ResolvedType?> classBase(ResolvedType type) {
-        for (def parent <- parentsOf(type))
-            if (table.syntax(parent.symbol).kind == NodeKind.ClassDeclaration) return parent;
+        for (def parent <- parentsOf(type)) |table.syntax(parent.symbol).kind == NodeKind.ClassDeclaration|
+            return parent;
         return null;
     }
 
@@ -991,16 +985,16 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         comparisons.append({type, body, mayCall});
     }
     pub mt<usize> elementEquality(ResolvedType type) {
-        for (def item <- comparisons) if (sameType(item.type, type)) return item.body;
+        for (def item <- comparisons) |sameType(item.type, type)| return item.body;
         return 0;
     }
     pub mt<bool?> equalityEffects(ResolvedType type) {
-        for (def item <- comparisons) if (sameType(item.type, type)) return item.mayCall;
+        for (def item <- comparisons) |sameType(item.type, type)| return item.mayCall;
         return null;
     }
 
     pub mt<IndexedAccess?> indexed(usize context, NodeId site) {
-        for (def item <- indices) if (item.context == context && item.site.index == site.index) return item;
+        for (def item <- indices) |item.context == context, item.site.index == site.index| return item;
         return null;
     }
 
@@ -1010,8 +1004,8 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         projections.append({context, operand, body});
     }
     pub mt<usize> projection(usize context, NodeId operand) {
-        for (def item <- projections)
-            if (item.context == context && item.operand.index == operand.index) return item.body;
+        for (def item <- projections) |item.context == context, item.operand.index == operand.index|
+            return item.body;
         return 0;
     }
 
@@ -1021,7 +1015,7 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         calls.append({context, id, target, mapping, body, first, formatParts, qualifier,
                       if (defaults == 0) body else defaults, preservesObjects, collection});
         usize index := siteIndex(context, id, true);
-        if (sites[index].call == 0) sites[index].call = calls::size;
+        sites[index].call = calls::size |sites[index].call == 0|;
     }
     pub mt<bool> terminatingDefault(usize context, usize index) {
         def unit := table.unit(symbolFor(context));
@@ -1034,13 +1028,13 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub mt<CallTarget?> callTarget(usize context, NodeId id) {
         usize index := siteIndex(context, id);
         usize entry := sites[index].call;
-        if (entry == 0) return null;
+        return null |entry == 0|;
         usize offset := entry - 1;
         return calls[offset];
     }
 
     pub mt<FormatCall?> formatCall(usize context, NodeId id) {
-        for (def call <- formats) if (call.context == context && call.site.index == id.index) return call;
+        for (def call <- formats) |call.context == context, call.site.index == id.index| return call;
         return null;
     }
     pub mt noteAddress(usize context, NodeId id, bool inDefault) {
@@ -1050,19 +1044,19 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     }
     pub mt<bool> needsSlot(usize context, NodeId declaration, bool inDefault ?: false) {
         bool primaryDefault := inDefault && table.get(symbolFor(context)).primary;
-        for (def item <- addressed)
-            if (item.context == context && item.declaration.index == declaration.index && item.primaryDefault == primaryDefault) return true;
+        for (def item <- addressed) |item.context == context, item.declaration.index == declaration.index,
+                                     item.primaryDefault == primaryDefault| return true;
         return false;
     }
     pub mt recordLocal(usize context, NodeId use, NodeId declaration, ResolvedType type) {
         locals.append({context, use, declaration, type});
         usize index := siteIndex(context, use, true);
-        if (sites[index].binding == 0) sites[index].binding = locals::size;
+        sites[index].binding = locals::size |sites[index].binding == 0|;
     }
     pub mt<LocalReference?> local(usize context, NodeId id) {
         usize index := siteIndex(context, id);
         usize entry := sites[index].binding;
-        if (entry == 0) return null;
+        return null |entry == 0|;
         usize offset := entry - 1;
         return locals[offset];
     }

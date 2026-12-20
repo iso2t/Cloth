@@ -56,7 +56,7 @@ pub typedef<struct> SourceModule {
 // Only split the identity of files reached through differently scoped
 // source mappings. Ordinary imports continue to share a single source unit.
 fn<string?> sourceOwner(final SourceModule[] mappings, string name) {
-    for (def mapping <- mappings) if (mapping.owner == name) return name;
+    for (def mapping <- mappings) |mapping.owner == name| return name;
     return null;
 }
 
@@ -111,8 +111,8 @@ pub fn releaseImports(SymbolTable table) {
 
 fn<usize> pathStart(SourceUnit u, NodeId id) {
     usize index = u.node(id).firstToken + 1;
-    if (u.modifier(id, Keyword.KPublic)) index++;
-    if (u.node(id).kind == NodeKind.NamespaceOpening) index++;
+    index++ |u.modifier(id, Keyword.KPublic)|;
+    index++ |u.node(id).kind == NodeKind.NamespaceOpening|;
     return index;
 }
 
@@ -231,8 +231,8 @@ fn<bool> selectName(SymbolTable table, usize source, usize destination, string n
                     bool publish, bool privateAccess, bool pending, usize forwards) {
     usize[] group = table.find(source, name, !privateAccess);
     if (group::size == 0 && forwards != 0) {
-        for (def id <- table.find(forwards, name, true))
-            if (table.get(id).owner != forwards) group.append(id);
+        for (def id <- table.find(forwards, name, true)) |table.get(id).owner != forwards|
+            group.append(id);
     }
     if (group::size == 0 && !pending) table.scopeMembers(source, name, span, privateAccess);
     bool changed = false;
@@ -321,10 +321,9 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
         if (normalizeSeparators(resolvedPath(table.file(0).unit.end().span.source.path)) == library + "std/console.co")
             table.markLibrary(0, "std/console.co");
         string[] defaults := ["std/numeric.co", "std/primitive.co", "std/range.co", "std/prelude.co"];
-        for (def source <- defaults) {
-            if (!sourceExists(library + source)) continue;
+        for (def source <- defaults) |sourceExists(library + source)| {
             usize loaded := load(table, library + source, library, source);
-            if (table.failed) return;
+            return |table.failed|;
             // Bind before imports can add names to this scope. The loaded
             // file can also be the entry source being checked directly.
             if (source == "std/numeric.co") {
@@ -354,7 +353,7 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
             string path := mapping.substring(split + 1, mapping::size);
             string name := mapping.substring(0, split);
             usize root := load(table, path, directoryOf(path), "", sourceOwner(mappings, name));
-            if (table.failed) return;
+            return |table.failed|;
             table.nameModule(table.get(root).file, name);
         }
     }
@@ -379,7 +378,7 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
             }
             usize depth := if (n.kind == NodeKind.StandardImport) 1
                 else n.value.split(Operator.OColonColon.spelling)::size - 1;
-            if (depth > maxDepth) maxDepth = depth;
+            maxDepth = depth |depth > maxDepth|;
             imports.append({i, id, target, span, depth});
         }
         i++;
@@ -412,13 +411,13 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
     }
     for (def depth <- 0..=maxDepth) {
         for (Import edge <- imports) {
-            if (table.failed) return;
+            return |table.failed|;
             if (edge.depth == depth && table.file(edge.file).unit.node(edge.id).kind != NodeKind.NamespaceOpening)
                 connect(table, edge, false, false);
         }
     }
     for (def edge <- imports) {
-        if (table.failed) return;
+        return |table.failed|;
         if (table.file(edge.file).unit.node(edge.id).kind == NodeKind.NamespaceOpening) connect(table, edge, false, false);
     }
 
@@ -429,8 +428,8 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
         while (k != 0) {
             Entry e := table.entry(k);
             if (e.local && e.name != "std" && table.find(scope, e.name)::size == 0) {
-                for (def target <- table.find(prelude, e.name))
-                    if (table.get(target).visible || table.isScope(target)) table.bind(scope, e.name, target, false);
+                for (def target <- table.find(prelude, e.name)) |table.get(target).visible || table.isScope(target)|
+                    table.bind(scope, e.name, target, false);
             }
             k = e.next;
         }

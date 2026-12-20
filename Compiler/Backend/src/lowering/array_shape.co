@@ -64,7 +64,7 @@ pub fn<ValueRef> fixedBounds(FunctionLowering f, ResolvedType type) {
         bounds.append(m.insert(bound, 1, m.constant(m.integer(1), 1)));
         row = array.element();
     }
-    for (def item <- f.owner.bounds) if (item.name == name) return item.address;
+    for (def item <- f.owner.bounds) |item.name == name| return item.address;
     def address := m.constantGlobal(name, m.initialArray(extent, bounds));
     f.owner.bounds.append({name, address});
     return address;

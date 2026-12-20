@@ -125,7 +125,7 @@ pub fn equalityBody(FunctionLowering f, ResolvedType type) {
         def end := m.block("if.end");
         usize mark := f.mark();
         def same := compareField(f, site, fields[i], storage, peer, i, f.owner.witness(type, i));
-        if (!f.active()) return;
+        return |!f.active()|;
         def different := m.unary(Operator.ONot, same);
         f.cleanup(mark);
         def yes := m.block("if.then");

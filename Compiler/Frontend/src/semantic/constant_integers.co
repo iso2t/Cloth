@@ -70,8 +70,7 @@ pub fn<int> compareIntegers(string x, string y) {
 
 fn<unsigned int<64>[]> product(final unsigned int<64>[] a, final unsigned int<64>[] b) {
     def result = zeros(a::size * 32);
-    for (def i <- 0..a::size) {
-        if (a[i] == 0) continue;
+    for (def i <- 0..a::size) |a[i] != 0| {
         unsigned int<64> carry = 0;
         for (def j <- 0..(a::size - i)) {
             carry += a[i] * b[j] + result[i + j];
@@ -124,8 +123,7 @@ fn<unsigned int<64>[]> divide(final unsigned int<64>[] a, final unsigned int<64>
 fn<unsigned int<64>[]> shift(final unsigned int<64>[] a, usize count, bool right, bool negative) {
     usize bits := a::size * 32;
     def result = zeros(bits);
-    for (def i <- 0..bits) {
-        if (!right && i < count) continue;
+    for (def i <- 0..bits) |right || i >= count| {
         usize source := if (right) i + count else i - count;
         if (if (source >= bits) negative else ((a[source / 32] >> (source % 32)) & 1) != 0)
             result[i / 32] |= 1 << (i % 32);

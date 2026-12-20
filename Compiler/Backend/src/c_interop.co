@@ -16,7 +16,7 @@ pub fn<bool> compileInterop(CheckedProgram program, string target, final string[
         def file := table.file(i);
         if (!file.local) continue;
         CBinding[] bindings = [];
-        for (def b <- program.cBindings) if (table.get(b.symbol).file == i) bindings.append(b);
+        for (def b <- program.cBindings) |table.get(b.symbol).file == i| bindings.append(b);
         string source := adapterSource(program, i, bindings, functions);
         if (source == "") continue;
         if (!compileC(module, target, program.sizeBits, includes, file.unit.end().span.source.path, source)) return false;

@@ -18,7 +18,7 @@ fn<usize> outerLocal(Body b, NodeId id, final LoopLocal[] hidden) {
         root = b.unit.ungroup(b.child(root, 0));
     def n := b.node(root);
     if (n.kind != NodeKind.NameExpression) return 0;
-    for (def item <- hidden) if (sameName(item.name, n.value)) return 0;
+    for (def item <- hidden) |sameName(item.name, n.value)| return 0;
     return b.local(n.value);
 }
 
@@ -46,7 +46,7 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
         // The parser also uses a type reference for a named range operand.
         string name := b.part(id, 1).value;
         usize slot = b.local(name);
-        for (def item <- hidden) if (sameName(item.name, name)) slot = 0;
+        for (def item <- hidden) |sameName(item.name, name)| slot = 0;
         if (slot != 0) {
             DeferredWrite[]? writes := b.locals[slot - 1].deferred;
             if (writes != null) b.applyWrites(writes);
@@ -61,8 +61,7 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
         return;
     }
     if (n.kind == NodeKind.CallExpression && n.childCount != 0) {
-        for (def candidate <- lookup(b.table, b.context, n.value)) {
-            if (!callable(b.table.get(candidate).kind)) continue;
+        for (def candidate <- lookup(b.table, b.context, n.value)) |callable(b.table.get(candidate).kind)| {
             def parameters := b.program.signature(candidate).parameters;
             usize position = 0;
             for (def i <- 0..n.childCount) {
@@ -71,7 +70,7 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
                 usize slot = position;
                 position++;
                 if (b.node(arg).kind == NodeKind.NamedArgument) {
-                    for (def j <- 0..parameters::size) if (sameName(parameters[j].name, b.node(arg).value)) slot = j;
+                    for (def j <- 0..parameters::size) |sameName(parameters[j].name, b.node(arg).value)| slot = j;
                     arg = b.child(arg, 0);
                 }
                 if (slot >= parameters::size) continue;
@@ -127,8 +126,8 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
         if (n.kind == NodeKind.ForStatement && i == 1) hidden.append({b.part(id, 0).value, "", false});
         def item := b.node(child);
         if (item.kind == NodeKind.BindingDeclaration) {
-            for (def j <- 0..item.childCount - 1)
-                if (b.part(child, j).kind == NodeKind.BindingTarget) hidden.append(loopBinding(b, child, b.child(child, j), hidden));
+            for (def j <- 0..item.childCount - 1) |b.part(child, j).kind == NodeKind.BindingTarget|
+                hidden.append(loopBinding(b, child, b.child(child, j), hidden));
         }
     }
 }

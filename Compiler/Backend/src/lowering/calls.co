@@ -28,10 +28,9 @@ fn<bool> reachesCall(FunctionLowering f, NodeId id, CallTarget target) {
     }
     def info := program.signature(target.defaults);
     if (target.parameterForArgument::size < info.parameters::size) {
-        for (def i <- 0..info.parameters::size) {
-            if (!info.parameters[i].optional) continue;
+        for (def i <- 0..info.parameters::size) |info.parameters[i].optional| {
             bool supplied = false;
-            for (def slot <- target.parameterForArgument) if (slot == i) supplied = true;
+            for (def slot <- target.parameterForArgument) |slot == i| supplied = true;
             if (!supplied && program.terminatingDefault(target.defaults, i)) return false;
         }
     }
@@ -195,8 +194,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         args[slot + offset] = if (heap && !type.borrowed()) copiedCell(f, arg, type, value) else snapshot(f, arg, type, value);
     }
     // Defaults see earlier parameters, including earlier defaults.
-    for (def i <- 0..count) {
-        if (args[i + offset].handle != 0) continue;
+    for (def i <- 0..count) |args[i + offset].handle == 0| {
         def p := signature.parameters[i];
         if (target.collection == i) {
             def type := p.boundType();

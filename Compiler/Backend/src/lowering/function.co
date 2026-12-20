@@ -139,7 +139,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
 
     pub mt<bool> enumField(NodeId id) {
         usize target := owner.program.expression(context, id).target;
-        if (target == 0) return false;
+        return false |target == 0|;
         def symbol := owner.program.table.get(target);
         return symbol.kind == SymbolKind.Field && owner.program.table.syntax(symbol.owner).kind == NodeKind.EnumDeclaration;
     }
@@ -148,7 +148,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def kind := unit.node(id).kind;
         if (kind != NodeKind.MemberExpression && (kind != NodeKind.NameExpression || objectSelf.handle == 0)) return false;
         usize target := owner.program.expression(context, id).target;
-        if (target == 0) return false;
+        return false |target == 0|;
         def symbol := owner.program.table.get(target);
         return symbol.kind == SymbolKind.Field && owner.program.table.syntax(symbol.owner).kind == NodeKind.ClassDeclaration;
     }
@@ -182,14 +182,14 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     }
 
     pub mt<bool> checkObjectAccess(NodeId id, bool force ?: false) {
-        if (accesses::size == 0) return false;
+        return false |accesses::size == 0|;
         NodeId root = fieldRoot(self, id);
         while (unit.node(root).kind == NodeKind.IndexExpression)
             root = fieldRoot(self, unit.child(root, 0));
         ObjectAccess? access := fieldAccess(root);
-        if (access == null) return false;
+        return false |access == null|;
         if (!force) {
-            if (access.direct && destroying) return true;
+            return true |access.direct, destroying|;
             if (access.live && access.effects == effects) return true;
             if (!access.direct && !tracksReceiver(unit.child(root, 0))) return true;
         }
@@ -201,7 +201,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def kind := unit.node(id).kind;
         if (kind != &(.CallExpression, .ScopedCallExpression, .MemberCallExpression)) return false;
         usize target := owner.program.expression(context, id).target;
-        if (target == 0) return false;
+        return false |target == 0|;
         def results := owner.program.signature(target).results;
         return results::size == 1 && results[0].reference();
     }
@@ -224,7 +224,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
                 }
             }
         }
-        if (classField(id)) return;
+        return |classField(id)|;
         if (unit.node(id).kind == NodeKind.NameExpression && !receiverRoot(id)) {
             Binding? local := lookup(id);
             if (local != null) checkElement(self, local.borrow);
@@ -257,7 +257,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         NodeId root = fieldRoot(self, id);
         while (unit.node(root).kind == NodeKind.IndexExpression) root = fieldRoot(self, unit.child(root, 0));
         if (classField(root)) return owner.program.table.writableField(owner.program.expression(context, root).target);
-        if (receiverRoot(root)) return true;
+        return true |receiverRoot(root)|;
         if (unit.node(root).kind != NodeKind.NameExpression) return false;
         Binding? item := lookup(root);
         return item != null && !item.immutable;
@@ -309,7 +309,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         usize i = owners::size;
         while (i > start) {
             i--;
-            if (temporariesOnly && !owners[i].temporary) continue;
+            continue |temporariesOnly, !owners[i].temporary|;
             if (active()) {
                 if (owners[i].dispose.handle != 0) module.invoke(owners[i].dispose, [owners[i].slot]);
                 else {
@@ -325,7 +325,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     mt<Binding?> lookup(NodeId id) {
         LocalReference? binding := owner.program.local(context, id);
         if (binding != null) {
-            for (def item <- bindings) if (item.declaration.index == binding.declaration.index) return item;
+            for (def item <- bindings) |item.declaration.index == binding.declaration.index| return item;
         }
         fail(id, "Expected a checked local variable or parameter");
         return null;
@@ -341,9 +341,9 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
 
     // An immutable heap parameter can still alias a caller's slot.
     mt<bool> independent(Binding item) {
-        if (!item.immutable) return false;
-        for (def cell <- constrained) if (cell.address.handle == item.value.handle) return false;
-        for (def owner <- cells) if (owner.name.index == item.declaration.index) return false;
+        return false |!item.immutable|;
+        for (def cell <- constrained) |cell.address.handle == item.value.handle| return false;
+        for (def owner <- cells) |owner.name.index == item.declaration.index| return false;
         return true;
     }
 
@@ -372,14 +372,14 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     }
 
     pub mt<ValueRef?> localSlot(NodeId id, bool immutableOnly ?: false, bool immediate ?: false) {
-        if (namedConstant(id)) return null;
-        if (projection(id) != 0 || enumField(id)) return null;
+        return null |namedConstant(id)|;
+        return null |projection(id) != 0 || enumField(id)|;
         if (classField(id)) {
-            if (immutableOnly) return null;
+            return null |immutableOnly|;
             return view(id, fieldSlot(self, id), true);
         }
         if (receiverRoot(id)) {
-            if (immutableOnly) return null;
+            return null |immutableOnly|;
             def slot := selfSlot(id);
             if (slot.witness.handle != 0 && typeOf(id).nullable()) return null;
             return view(id, slot.operand, true);
@@ -388,14 +388,14 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         if (unit.node(id).kind == NodeKind.IndexExpression) {
             if (tracksShape(typeOf(id)) || owner.program.indexed(context, id) != null) return null;
             ValueRef? slot := indexSlot(self, id, immutableOnly, false, immediate);
-            if (slot == null) return null;
+            return null |slot == null|;
             return view(id, slot, true);
         }
         if (unit.node(id).kind == NodeKind.MemberExpression) {
-            if (tracksShape(typeOf(id))) return null;
+            return null |tracksShape(typeOf(id))|;
             NodeId root := fieldRoot(self, id);
             ValueRef? slot := localSlot(root, immutableOnly);
-            if (slot == null) return null;
+            return null |slot == null|;
             checkCell(root);
             return view(id, project(self, root, id, slot, true), true);
         }
@@ -504,8 +504,8 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     // array. A deferred expansion has a different slot even at the same site.
     pub mt<ValueRef> fixedRecords(ValueRef root, string path, TypeRef type) {
         if (root.handle == 0) return module.allocate(type);
-        for (def item <- fixedBorrows)
-            if (item.root.handle == root.handle && item.path == path) return item.records;
+        for (def item <- fixedBorrows) |item.root.handle == root.handle, item.path == path|
+            return item.records;
         def records := module.allocate(type);
         fixedBorrows.append({root, path, records});
         return records;
@@ -551,9 +551,9 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     }
 
     pub mt bind(NodeId id, ResolvedType type, ValueRef value, bool immutable ?: false) {
-        if (!valid()) return;
+        return |!valid()|;
         owner.valueType(context, id, type);
-        if (!valid()) return;
+        return |!valid()|;
         if (immutable && !owner.program.needsSlot(context, id, inDefault) && !type.payload().array() && !owner.ownsBuffers(type)) {
             bindings.append({id, value, true, true, null, null, {0, 0}});
             return;
@@ -657,11 +657,10 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     }
 
     pub mt<BorrowedSlot?> heapBorrow(NodeId id) {
-        if (cells::size == 0) return null;
+        return null |cells::size == 0|;
         Binding? item := lookup(id);
         if (item == null || item.address.handle != 0) return null;
-        for (def prior <- cells) {
-            if (prior.name.index != item.declaration.index) continue;
+        for (def prior <- cells) |prior.name.index == item.declaration.index| {
             if (item.borrow != null) return item.borrow;
             return {item.value, module.initial(module.integer(64)), module.constant(module.integer(8), 2), {0, 0}};
         }
@@ -672,7 +671,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         constrained.append({address, bounds, {0, 0}});
 
     pub mt<ValueRef> rangeAddress(ValueRef address) {
-        for (def cell <- constrained) if (cell.address.handle == address.handle) return cell.bounds;
+        for (def cell <- constrained) |cell.address.handle == address.handle| return cell.bounds;
         return module.initial(module.pointer());
     }
 
@@ -689,8 +688,8 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
 
     mt<ValueRef?> storedBounds(Binding item) {
         if (!item.direct) {
-            for (def cell <- constrained)
-                if (cell.address.handle == item.value.handle && cell.bounds.handle != 0) return cell.bounds;
+            for (def cell <- constrained) |cell.address.handle == item.value.handle, cell.bounds.handle != 0|
+                return cell.bounds;
         }
         return null;
     }
@@ -709,11 +708,11 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
 
     pub mt<ValueRef?> numberBounds(NodeId site, ResolvedType type) {
         Binding? item := numericBinding(site);
-        if (item == null) return null;
+        return null |item == null|;
         ValueRef? stored := storedBounds(item);
         if (stored != null) return stored;
         ConstantValue? bounds := owner.program.constraint(context, item.declaration);
-        if (bounds == null) return null;
+        return null |bounds == null|;
         return module.constantGlobal("cloth.binding.range", constantRange(self, site, type, bounds));
     }
 
@@ -721,9 +720,9 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     // bounds even if its source pointer is redirected during a write.
     pub mt bindRange(NodeId id, ResolvedType type, ValueRef value, ValueRef range, bool immutable) {
         enforceRange(type, value, range);
-        if (!active()) return;
+        return |!active()|;
         bind(id, type, value, immutable);
-        if (!active() || immutable) return;
+        return |!active() || immutable|;
         ValueRef bounds = {0, 0};
         if (owner.program.constraintBorrows && owner.program.needsSlot(context, id, inDefault)) {
             bounds = if (module.constantValueOf(range)) module.constantGlobal("cloth.binding.range", range)
@@ -753,9 +752,8 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     }
 
     pub mt checkStore(NodeId target, ResolvedType type, ValueRef slot, ValueRef value) {
-        if (!type.numeric() || !active()) return;
-        for (def cell <- constrained) {
-            if (cell.address.handle != slot.handle) continue;
+        return |!type.numeric() || !active()|;
+        for (def cell <- constrained) |cell.address.handle == slot.handle| {
             if (cell.range.handle != 0) {
                 if (!owner.program.provenStore(context, target)) enforceRange(type, value, cell.range);
                 return;
@@ -816,7 +814,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             }
         }
         ValueRef[] values = lowerValues(self, id, types);
-        if (!active()) return;
+        return |!active()|;
         if (exit != null) {
             yieldResults(self, id, exit, values);
             return;
@@ -844,7 +842,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             usize before := mark();
             def valid := expression(self, test);
             cleanup(before, entry);
-            if (!active()) return;
+            return |!active()|;
             if (module.constantValueOf(valid) && !module.isZero(valid)) continue;
             def pass := module.block("guard.pass");
             def violation := module.block("guard.fail");
@@ -930,7 +928,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         }
         if (fallback == null && symbol.owner != 0 && owner.program.table.get(symbol.owner).kind == SymbolKind.State) {
             statePrologue(self, declaration, symbol.owner, false);
-            if (!active()) return;
+            return |!active()|;
         }
         if (method) unpackReceiver();
         usize count := fallback ?: info.parameters::size;
@@ -970,12 +968,12 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         }
         if (info.precondition != 0) {
             checkPrecondition(info.precondition);
-            if (!active()) return;
+            return |!active()|;
         }
         if (symbol.kind == SymbolKind.Constructor) {
             NodeId? delegation := unit.first(declaration, NodeKind.Initializer);
             if (delegation != null) call(self, delegation);
-            if (!active()) return;
+            return |!active()|;
         }
         NodeId? body := unit.first(declaration, NodeKind.ExpressionBody);
         if (body != null) {

@@ -188,7 +188,7 @@ pub fn<bool> checkFormat(Body b, NodeId site, usize offset, usize renderer, Reso
     }
     if (spread || explicit != null || types::size == 0) return false;
     bool mixed = types[0].name == Keyword.KNull || b.stopped;
-    for (def type <- types) if (!sameType(types[0], type)) mixed = true;
+    for (def type <- types) |!sameType(types[0], type)| mixed = true;
     if (!mixed) return false;
     usize[] instances = [];
     for (def i <- 0..operands::size) {

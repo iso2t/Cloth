@@ -115,7 +115,7 @@ pub final typedef<class> SymbolTable {
     }
 
     pub mt<bool> libraryFile(usize index, string path) {
-        for (def candidate <- files[index].libraryPaths) if (candidate == path) return true;
+        for (def candidate <- files[index].libraryPaths) |candidate == path| return true;
         return false;
     }
 
@@ -124,12 +124,12 @@ pub final typedef<class> SymbolTable {
     }
 
     pub mt<usize> familySymbol(string name) {
-        for (def family <- primitives) if (family.name == name) return family.symbol;
+        for (def family <- primitives) |family.name == name| return family.symbol;
         return 0;
     }
 
     pub mt<string> familyName(usize id) {
-        for (def family <- primitives) if (family.symbol == id) return family.name;
+        for (def family <- primitives) |family.symbol == id| return family.name;
         return "";
     }
 
@@ -179,7 +179,7 @@ pub final typedef<class> SymbolTable {
     pub mt fail(DiagnosticCode code, string message, TokenSpan where, string primary ?: "",
                 TokenSpan? related ?: null, string secondary ?: "declared here", string help ?: "",
                 TokenSpan? third ?: null, string thirdLabel ?: "") {
-        if (failed) return;
+        return |failed|;
         failed = true;
         bool external := related != null && !(related.source === where.source);
         bool thirdExternal := third != null && !(third.source === where.source);
@@ -197,7 +197,7 @@ pub final typedef<class> SymbolTable {
 
     pub mt failRelated(DiagnosticCode code, string message, TokenSpan where, string label, final TokenSpan[] sites,
                        string primary ?: "", bool distinctLabels ?: false) {
-        if (failed) return;
+        return |failed|;
         failed = true;
         // The Diagnostics library ABI accepts a read-only byte buffer.
         // Each source range is a pair of little-endian 64-bit offsets.
@@ -232,7 +232,7 @@ pub final typedef<class> SymbolTable {
     }
 
     pub mt<usize> member(usize scope, string name, SymbolKind kind, bool visibleOnly ?: false) {
-        for (def id <- find(scope, name, visibleOnly)) if (get(id).kind == kind) return id;
+        for (def id <- find(scope, name, visibleOnly)) |get(id).kind == kind| return id;
         return 0;
     }
 
@@ -312,8 +312,7 @@ pub final typedef<class> SymbolTable {
     pub mt<usize[]> constructorsFor(usize scope, NodeId parameter) {
         usize[] result = [];
         def source := unit(scope);
-        for (def id <- constructorBounds) {
-            if (get(id).owner != scope) continue;
+        for (def id <- constructorBounds) |get(id).owner == scope| {
             for (def i <- 0..source.node(parameter).childCount) {
                 if (source.child(parameter, i).index == get(id).declaration.index) result.append(id);
             }
@@ -403,7 +402,7 @@ pub final typedef<class> SymbolTable {
     mt collectItems(usize owner, NodeId parent, NodeId? group) {
         SourceUnit u := unit(owner);
         for (def i <- 0..u.node(parent).childCount) {
-            if (failed) return;
+            return |failed|;
             NodeId id := u.child(parent, i);
             Node n := u.node(id);
             if (n.kind == NodeKind.TypeGuard) {
@@ -433,7 +432,7 @@ pub final typedef<class> SymbolTable {
                     when _ = {};
                 }
                 usize item := declare(owner, id, kind, name, where, group);
-                if (failed) return;
+                return |failed|;
                 if (n.kind == NodeKind.ClassDeclaration)
                     declare(item, id, SymbolKind.Constructor, name, where, group, true);
                 if (kind == |(.Type, .State)) collectItems(item, id, null);

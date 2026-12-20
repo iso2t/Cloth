@@ -25,7 +25,7 @@ pub final typedef<class> ModuleDirectories {
     def<Directory[]> directories = [];
 
     mt<ModuleName[]?> entries(string parent) {
-        for (def cached <- directories) if (cached.parent == parent) return cached.entries;
+        for (def cached <- directories) |cached.parent == parent| return cached.entries;
         string[]? names := directoryNames(parent);
         if (names == null) {
             directories.append({parent, null});
@@ -43,8 +43,7 @@ pub final typedef<class> ModuleDirectories {
         // A search-only directory may allow an exact lookup.
         if (items == null) return (if (sourceExists(parent + key, folder)) parent + key else ""), false;
         string match = "";
-        for (def item <- items) {
-            if (item.key != key || !sourceExists(parent + item.spelling, folder)) continue;
+        for (def item <- items) |item.key == key, sourceExists(parent + item.spelling, folder)| {
             if (match != "") return "", true;
             match = parent + item.spelling;
         }

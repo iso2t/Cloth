@@ -187,7 +187,7 @@ pub fn<ValueRef> storeRecord(FunctionLowering f, NodeId id, Capture origin, Type
     // valid. Keep one descriptor per coordinate for a dynamic selection.
     if (origin.dimensions::size == 0) return m.spill(type, data);
     // A zero extent takes the bounds-error path before this record is read.
-    for (def dim <- origin.dimensions) if (dim.count == 0) return m.spill(type, data);
+    for (def dim <- origin.dimensions) |dim.count == 0| return m.spill(type, data);
     usize limit := if (program.sizeBits == 32) 4294967295 else usize::max;
     usize capacity = limit / m.knownIndex(m.objectLayout(type, false), usize::max);
     TypeRef layout = type;

@@ -113,11 +113,11 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
     // Comparisons evaluate both operands before choosing their common
     // representation. Arithmetic converts the left operand immediately.
     bool compare := isEquality(op) || isOrdering(op);
-    if (!compare) left = f.convert(a, left, type);
+    left = f.convert(a, left, type) |!compare|;
     ValueRef right = expression(f, b);
     if (!f.active()) return {0, 0};
-    if (compare) left = f.convert(a, left, type);
-    if (!shift) right = f.convert(b, right, type);
+    left = f.convert(a, left, type) |compare|;
+    right = f.convert(b, right, type) |!shift|;
     return operation(f, id, op, type, left, right, f.typeOf(b));
 }
 
@@ -284,7 +284,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
         when |(.BinaryExpression, .ElvisExpression) = binary(f, id, n.value);
         when .GuardedAccessExpression = guardedAccess(f, id);
         when |(.SafeMemberExpression, .SafeMemberCallExpression) = {
-            for (def guard <- f.guards) if (guard.member.index == id.index) return guard.value;
+            for (def guard <- f.guards) |guard.member.index == id.index| return guard.value;
             f.fail(id, "Expected a guarded receiver");
             {0, 0};
         };

@@ -35,14 +35,15 @@ fn<bool> needsInitializer(FunctionLowering f, usize body, NodeId site, ResolvedT
     return n.kind... {
         when |(.CastExpression, .GroupExpression) = needsInitializer(f, body, f.unit.child(site, 0), type);
         when .ArrayLiteral |payload.array()| = {
-            for (def i <- 0..n.childCount)
-                if (needsInitializer(f, body, f.unit.child(site, i), payload.element())) return true;
+            for (def i <- 0..n.childCount) |needsInitializer(f, body, f.unit.child(site, i), payload.element())|
+                return true;
             false;
         };
         when .StructLiteral = {
             def fields := f.owner.program.structFields(body, payload);
-            for (def i <- 0..n.childCount)
-                if (i < fields::size && needsInitializer(f, body, f.unit.child(site, i), fields[i])) return true;
+            for (def i <- 0..n.childCount) |i < fields::size,
+                                            needsInitializer(f, body, f.unit.child(site, i), fields[i])|
+                return true;
             false;
         };
         when _ = false;
@@ -100,7 +101,7 @@ fn<usize?> backingBytes(FunctionLowering f, NodeId use, ResolvedType type, usize
 // Each field has one constant column, indexed by the unsigned case tag.
 // Case arguments and header defaults were checked in different bodies.
 fn<EnumField> column(FunctionLowering f, NodeId use, usize field) {
-    for (def cached <- f.owner.enumFields) if (cached.symbol == field) return cached;
+    for (def cached <- f.owner.enumFields) |cached.symbol == field| return cached;
     def program := f.owner.program;
     def table := program.table;
     def member := table.get(field);

@@ -216,8 +216,7 @@ fn<ValueRef> mutateArray(FunctionLowering f, NodeId id, Destination? guarded, Va
     Destination? place = guarded;
     ValueRef? captured = payload;
     if (place == null && captured == null && f.unit.node(receiver).kind == NodeKind.SafeMemberExpression) {
-        for (def guard <- f.guards) {
-            if (guard.member.index != receiver.index) continue;
+        for (def guard <- f.guards) |guard.member.index == receiver.index| {
             place = guard.destination;
             captured = guard.value;
         }

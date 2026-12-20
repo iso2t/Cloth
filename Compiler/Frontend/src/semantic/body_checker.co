@@ -68,7 +68,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     pub mt<bool> receivesCell(NodeId id) {
         NodeId? target := heapDestination;
         if (target != null && target.index == id.index) return true;
-        for (def tail <- returnTails) if (tail.index == id.index) return true;
+        for (def tail <- returnTails) |tail.index == id.index| return true;
         return false;
     }
 
@@ -227,7 +227,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     // A direct move changes the owner name, preserving the cell's facts.
     pub mt<string> storageKey(NodeId name) {
-        for (def item <- heapRoots) if (item.destination.index == name.index) return item.root;
+        for (def item <- heapRoots) |item.destination.index == name.index| return item.root;
         return name.index::str;
     }
 
@@ -257,7 +257,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     }
 
     pub mt<ConstantScalar?> constrainedValue(string key) {
-        for (def fact <- narrowed) if (fact.key == key && fact.number != null) return fact.number;
+        for (def fact <- narrowed) |fact.key == key, fact.number != null| return fact.number;
         return null;
     }
 
@@ -399,13 +399,12 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
 
     mt<bool> sharedCell(string a, string b) {
         if (a == b) return true;
-        for (def left <- heapSources) {
-            if (left.destination.index::str != a) continue;
+        for (def left <- heapSources) |left.destination.index::str == a| {
             if (left.root == b) return true;
-            for (def right <- heapSources)
-                if (right.destination.index::str == b && right.root == left.root) return true;
+            for (def right <- heapSources) |right.destination.index::str == b, right.root == left.root|
+                return true;
         }
-        for (def right <- heapSources) if (right.destination.index::str == b && right.root == a) return true;
+        for (def right <- heapSources) |right.destination.index::str == b, right.root == a| return true;
         return false;
     }
 
@@ -418,8 +417,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         // An alias has its own presence proof. Replacing the original
         // aggregate kills that proof, but a write to the alias need not
         // prove that a subsequent evaluation denotes the same array cell.
-        for (def binding <- locals) {
-            if (binding.alias == "") continue;
+        for (def binding <- locals) |binding.alias != ""| {
             string alias := binding.declaration.index::str;
             bool parent := binding.alias.startsWith(prefix) || binding.alias.startsWith(key + ".");
             if (alias != key && !sharedCell(binding.alias, key) && !parent) continue;
@@ -492,7 +490,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     // A reference to a known local has already resolved to that local's
     // key. A remaining reference key may denote several different slots.
     mt<bool> unresolvedReference(string key) {
-        for (def item <- borrows) if (item.alias && item.declaration::str == key) return true;
+        for (def item <- borrows) |item.alias, item.declaration::str == key| return true;
         return false;
     }
 
@@ -504,8 +502,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             invalidate({destination, "", false, null});
             if (!unresolvedReference(destination)) return;
         }
-        for (def binding <- locals) {
-            if (binding.type.name != type.name) continue;
+        for (def binding <- locals) |binding.type.name == type.name| {
             bool slot := program.needsSlot(body, binding.declaration, inDefault());
             if ((slot && !parameterOnly) || (binding.parameter && declaration().kind == SymbolKind.Function))
                 invalidate({storageKey(binding.declaration), "", false, null});
@@ -593,13 +590,13 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     mt<NodeId> testedSource(NodeId id) {
         if (node(id).kind != NodeKind.ComparisonSubject) return id;
         def source := program.comparisonSource(body, id);
-        for (def fact <- narrowed) if (fact.capture == source && fact.key != "") return source;
-        for (def stable <- stableSubjects) if (stable == source) return source;
+        for (def fact <- narrowed) |fact.capture == source, fact.key != ""| return source;
+        for (def stable <- stableSubjects) |stable == source| return source;
         return id;
     }
 
     mt rememberView(string key, ResolvedType view) {
-        for (def fact <- narrowed) if (fact.key == key && fact.view == view) return;
+        for (def fact <- narrowed) |fact.key == key, fact.view == view| return;
         narrowed.append({key, view, false, "", null, null});
         if (table.syntax(view.symbol).kind == NodeKind.InterfaceDeclaration)
             for (def parent <- program.parentsOf(view)) rememberView(key, parent);
@@ -616,8 +613,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         ResolvedType result = declared;
         ResolvedType[] contracts = [];
         bool nominal := node(id).kind == NodeKind.NameExpression && program.isObject(declared.payload());
-        for (def fact <- narrowed) {
-            if (fact.key != key || !fact.presence()) continue;
+        for (def fact <- narrowed) |fact.key == key, fact.presence()| {
             result = result.payload();
             if (!nominal || fact.view.symbol == 0) continue;
             bool host := result.symbol != 0 && table.syntax(result.symbol).kind == NodeKind.ClassDeclaration;
@@ -630,7 +626,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         ResolvedType? selected = null;
         for (def candidate <- contracts) {
             bool matches = true;
-            for (def other <- contracts) if (!accepts(other, candidate)) matches = false;
+            for (def other <- contracts) |!accepts(other, candidate)| matches = false;
             if (!matches) continue;
             if (selected != null) return result;
             selected = candidate;
@@ -661,17 +657,16 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     // Use offsets so an override can replay them with different parameter IDs.
     pub mt guardEffects(NodeId id, usize before, usize afterLeft, usize writesBefore, usize item ?: 0) {
         usize[] lost = [];
-        for (def i <- before..afterLeft)
-            if (i >= narrowed::size || narrowed[i].key == "") lost.append(i - before);
+        for (def i <- before..afterLeft) |i >= narrowed::size || narrowed[i].key == ""|
+            lost.append(i - before);
         bool changed := tracksStates && sharedWrites != writesBefore;
         if (lost::size != 0 || changed) program.guardEffects.append({body, id, item, lost, changed});
     }
 
     pub mt applyGuardEffects(NodeId id, usize before, usize item ?: 0) {
-        for (def effect <- program.guardEffects) {
-            if (effect.body != body || effect.expression != id || effect.item != item) continue;
-            for (def offset <- effect.invalidated)
-                if (before + offset < narrowed::size) narrowed[before + offset].key = "";
+        for (def effect <- program.guardEffects) |effect.body == body, effect.expression == id, effect.item == item| {
+            for (def offset <- effect.invalidated) |before + offset < narrowed::size|
+                narrowed[before + offset].key = "";
             if (effect.states) for (def i <- 0..locals::size) locals[i].states = unknownStates();
         }
     }
@@ -838,7 +833,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             when .ElvisExpression |node(unit.ungroup(child(id, 0))).kind == NodeKind.NullLiteral| =
                 representedType(child(id, 1));
             when |(.IfExpression, .IfStatement, .MatchExpression) = {
-                for (def item <- metadata) if (item.site.index == id.index) return item.subject;
+                for (def item <- metadata) |item.site.index == id.index| return item.subject;
                 null;
             };
             when _ = null;
@@ -846,8 +841,8 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     }
 
     pub mt forgetMutableMetadata() {
-        for (def i <- 0..locals::size)
-            if (!locals[i].immutable && locals[i].represented != null) locals[i].represented = null;
+        for (def i <- 0..locals::size) |!locals[i].immutable, locals[i].represented != null|
+            locals[i].represented = null;
     }
 
     // A growable matrix can change its length without losing the row
@@ -887,7 +882,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         sharedWrites++;
         // A call can replace a shared field through another reference,
         // even when the root binding itself remains unchanged.
-        for (def i <- 0..narrowed::size) if (narrowed[i].shared) narrowed[i].key = "";
+        for (def i <- 0..narrowed::size) |narrowed[i].shared| narrowed[i].key = "";
         if (!tracksObjects && !tracksStates) return;
         for (def i <- 0..locals::size) {
             if (locals[i].live) locals[i].live = false;

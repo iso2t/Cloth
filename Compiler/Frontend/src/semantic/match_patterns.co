@@ -72,7 +72,7 @@ typedef<struct> Space {
 
     pub mt<bool> vacant() = !absent && !open && spans::size == 0 && points::size == 0;
     pub mt<bool> has(ConstantScalar point) {
-        for (def item <- points) if (item == point) return true;
+        for (def item <- points) |item == point| return true;
         return open;
     }
 }
@@ -101,7 +101,7 @@ fn<Space> either(Space x, Space y) {
         else if (compareIntegers(merged[count - 1].high, span.high) < 0) merged[count - 1].high = span.high;
     }
     x.spans = merged;
-    for (def point <- y.points) if (!x.has(point)) x.points.append(point);
+    for (def point <- y.points) |!x.has(point)| x.points.append(point);
     return x;
 }
 
@@ -131,7 +131,7 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
     // The remaining points are needed only for individual reachability.
     mt<Space> remaining(Space values, Space used) {
         Space result = {values.absent && !used.absent, values.open && !used.open, values.spans, []};
-        for (def point <- values.points) if (!used.has(point)) result.points.append(point);
+        for (def point <- values.points) |!used.has(point)| result.points.append(point);
         for (def cut <- used.spans) {
             Interval[] rest = [];
             for (def span <- result.spans) {
@@ -283,7 +283,7 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
                 && b.part(site, 1).kind == NodeKind.GroupExpression && b.part(site, 1).value == Operator.OPipe;
             def head := if (guarded) b.child(site, 0) else site;
             def values := pattern(head);
-            if (b.failed()) return;
+            return |b.failed()|;
             if (remaining(values.possible, covered).vacant()) {
                 b.table.fail(DiagnosticCode.UnreachablePattern, "Unreachable match arm", b.node(head).span,
                              if (values.possible.vacant()) "empty pattern" else "already covered by earlier arms");

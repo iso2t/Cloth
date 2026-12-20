@@ -27,7 +27,7 @@ using token.type_spellings: ARRAY_SUFFIX, SNAPSHOT_PREFIX;
 pub fn checkReturn(Body b, NodeId id) {
     Node n := b.node(id);
     ResolvedType? hint = null;
-    if (b.results::size == 1) hint = b.results[0];
+    hint = b.results[0] |b.results::size == 1|;
     usize saved := b.returnTails::size;
     if (b.results::size == 1 && !b.results[0].borrowed() && b.deferredBinding == null && b.declaration().kind == SymbolKind.Function)
         returnSites(b, id);
@@ -53,7 +53,7 @@ pub fn checkReturn(Body b, NodeId id) {
         ResolvedType expected := valueType(b.results[i]);
         if (b.results::size == 1 && (b.results[i].reference() || info.results[i].payload().pointer())) {
             checkAddressReturn(b, id, b.results[i]);
-            if (b.failed()) return;
+            return |b.failed()|;
         }
         if (b.results::size > 1 && !b.accepts(expected, info.results[i])) {
             TokenSpan where := if (n.kind == NodeKind.ResultList) b.part(id, i).span else n.span;
@@ -80,8 +80,8 @@ fn bindDeferred(Body b, NodeId id, usize count, NodeId blockId, ResolvedType[] d
     b.deferredBinding = b.unit.nameSpan(b.child(id, 0));
     b.forgetMutableMetadata();
     // A deferred read can run after the captured storage changes.
-    for (def i <- 0..b.narrowed::size)
-        if (!b.narrowed[i].presence()) b.narrowed[i].key = "";
+    for (def i <- 0..b.narrowed::size) |!b.narrowed[i].presence()|
+        b.narrowed[i].key = "";
     b.writes = [];
     b.results = if (declared[0].name == Keyword.KVoid) [] else declared;
     b.loops = 0;
@@ -97,7 +97,7 @@ fn bindDeferred(Body b, NodeId id, usize count, NodeId blockId, ResolvedType[] d
     b.locals = locals;
     b.narrowed = presence;
     for (def i <- 0..count) {
-        if (b.failed()) return;
+        return |b.failed()|;
         NodeId target := b.child(id, i);
         if (b.node(target).kind == NodeKind.Discard) continue;
         usize slot := if (declared::size == 1) 0 else i;
@@ -140,7 +140,7 @@ fn checkConstraint(Body b, NodeId target, NodeId guard, ResolvedType type) {
     def range := b.program.rangeOf(type);
     bool literal := n.kind == NodeKind.BinaryExpression && isRangeOperator(n.value);
     def actual := rangeSource(b, site, range, DiagnosticCode.InvalidBindingConstraint);
-    if (b.failed()) return;
+    return |b.failed()|;
     usize symbol := b.program.expression(b.body, site).target;
     if (!literal && (symbol == 0 || b.table.get(symbol).kind != SymbolKind.Constant || !sameType(range, actual))) {
         b.table.fail(DiagnosticCode.InvalidBindingConstraint,
@@ -233,12 +233,12 @@ fn bind(Body b, NodeId id) {
         NodeId? annotation := b.unit.first(child, NodeKind.TypeReference);
         if (annotation != null) {
             ResolvedType t := b.resolve(annotation);
-            if (t.name == Keyword.KVoid && voidType == null) voidType = annotation;
-            if (t.borrowed() && borrowed == null) borrowed = annotation;
+            voidType = annotation |t.name == Keyword.KVoid, voidType == null|;
+            borrowed = annotation |t.borrowed(), borrowed == null|;
             declared.append(valueType(t));
         }
     }
-    if (b.failed()) return;
+    return |b.failed()|;
     if (guarded) {
         def guard := b.child(id, 1);
         if (declared::size == 0 || borrowed != null) {
@@ -253,7 +253,7 @@ fn bind(Body b, NodeId id) {
         }
         def target := b.child(id, 0);
         checkConstraint(b, target, guard, declared[0]);
-        if (b.failed()) return;
+        return |b.failed()|;
         b.constrained.append(target.index);
     }
     if (count > 1 && borrowed != null) {
@@ -269,17 +269,15 @@ fn bind(Body b, NodeId id) {
         return;
     }
     if (source.kind == NodeKind.DeferredBlock) {
-        for (def type <- declared) {
-            if (type.borrowed()) {
-                b.table.fail(DiagnosticCode.PointerLifetime, "A local address requires an eager initializer", n.span);
-                return;
-            }
+        for (def type <- declared) |type.borrowed()| {
+            b.table.fail(DiagnosticCode.PointerLifetime, "A local address requires an eager initializer", n.span);
+            return;
         }
         bindDeferred(b, id, count, initializer, declared);
         return;
     }
     ResolvedType? hint = null;
-    if (declared::size == 1) hint = declared[0];
+    hint = declared[0] |declared::size == 1|;
     NodeId? outer := b.heapDestination;
     if (count == 1 && b.part(id, 0).kind != NodeKind.Discard) {
         NodeId? type := b.unit.first(b.child(id, 0), NodeKind.TypeReference);
@@ -288,7 +286,7 @@ fn bind(Body b, NodeId id) {
     }
     ExpressionInfo info := expression(b, initializer, hint, declared);
     b.heapDestination = outer;
-    if (b.failed()) return;
+    return |b.failed()|;
     if (!info.fallsThrough) {
         // Unreachable statements still resolve the names introduced here.
         for (def i <- 0..count) {
@@ -340,14 +338,14 @@ fn bind(Body b, NodeId id) {
         bool reference := annotation != null && b.node(annotation).value.endsWith(Operator.OAmpersand.spelling);
         if (reference) {
             requireReference(b, initializer, t, n.value == Operator.OFinalAssign);
-            if (b.failed()) return;
+            return |b.failed()|;
         }
         if (!reference && count == 1) heapBinding(b, id, target, b.unit.ungroup(initializer), t);
         if (reference || t.payload().pointer()) bindAddress(b, target, initializer, reference);
         string alias := if (reference) b.path(initializer) else "";
         string pointee := if (!reference && t.payload().pointer() && received == 1) b.pointerValue(initializer) else "";
         b.bind(target, t, n.value == Operator.OFinalAssign);
-        if (b.failed()) return;
+        return |b.failed()|;
         if (reference) {
             b.program.noteAddress(b.body, target, b.inDefault());
             b.locals[b.locals::size - 1].alias = alias;
@@ -496,7 +494,7 @@ fn assign(Body b, NodeId id) {
         destination = b.pointerValue(b.child(b.child(id, 0), 0));
     usize before := b.sharedWrites;
     ExpressionInfo result := expression(b, rhs, hint, targets);
-    if (b.failed()) return;
+    return |b.failed()|;
     if (!result.fallsThrough) {
         b.stopped = true;
         return;
@@ -623,10 +621,9 @@ fn<NodeId> branchTail(Body b, NodeId arm) {
 fn<ReadProof[]> commonPresence(ReadProof[]? prior, final ReadProof[] facts) {
     if (prior == null) return facts;
     ReadProof[] result = prior;
-    for (def i <- 0..result::size) {
-        if (result[i].key == "") continue;
+    for (def i <- 0..result::size) |result[i].key != ""| {
         bool found = false;
-        for (def key <- facts) if (key == result[i]) { found = true; break; }
+        for (def key <- facts) |key == result[i]| { found = true; break; }
         if (!found) result[i].key = "";
     }
     return result;
@@ -757,8 +754,8 @@ fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint
         b.narrowed = before;
         b.leave(saved);
         if (possible && current.fallsThrough) {
-            if (b.tracksStates) states = commonStates(states, b.locals);
-            if (b.tracksMetadata) metadata = commonMetadata(metadata, b.locals);
+            states = commonStates(states, b.locals) |b.tracksStates|;
+            metadata = commonMetadata(metadata, b.locals) |b.tracksMetadata|;
             for (def j <- 0..incoming::size) {
                 if (incoming[j].live && !b.locals[j].live) escaped.append(j);
                 if (b.locals[j].length != incoming[j].length) changedLengths.append(j);
@@ -807,8 +804,8 @@ fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint
     }
     if (!otherwise && reachable) {
         common = commonPresence(common, b.narrowed);
-        if (b.tracksStates) states = commonStates(states, b.locals);
-        if (b.tracksMetadata) metadata = commonMetadata(metadata, b.locals);
+        states = commonStates(states, b.locals) |b.tracksStates|;
+        metadata = commonMetadata(metadata, b.locals) |b.tracksMetadata|;
     }
     if (merged != null) {
         def values := finishArm(b, addresses, merged, !otherwise && reachable);
@@ -841,7 +838,7 @@ fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint
 // Only the result of a compound
 // step must match the counter. Its right operand can supply an overload.
 fn rangeStep(Body b, NodeId id, ResolvedType counter) {
-    if (b.failed()) return;
+    return |b.failed()|;
     def step := b.node(id);
     if (step.kind == NodeKind.Update || step.value == Operator.OAssign) {
         scalar(b, b.child(id, 0));
@@ -1051,7 +1048,7 @@ pub fn<ExpressionInfo> block(Body b, NodeId id, bool required, ResolvedType? hin
     ExpressionInfo tail = empty();
     usize count := b.node(id).childCount;
     for (def i <- 0..count) {
-        if (b.failed()) break;
+        break |b.failed()|;
         def savedJumps := b.jumps;
         NodeId child := b.child(id, i);
         if (required && i + 1 == count && b.node(child).kind == NodeKind.ExpressionStatement)

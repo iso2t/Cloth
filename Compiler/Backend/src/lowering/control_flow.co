@@ -115,7 +115,7 @@ fn<ValueRef> branches(FunctionLowering f, NodeId id, bool required, ResolvedType
     def m := f.module;
     def info := f.owner.program.expression(f.context, id);
     BlockRef end = {0, 0};
-    if (info.fallsThrough && !returning) end = m.block("if.end");
+    end = m.block("if.end") |info.fallsThrough, !returning|;
     ResolvedType[] types = [];
     if (required && info.fallsThrough) types = if (destination == null) info.results else [destination];
     def exit := resultExit(f, id, types, end);
@@ -125,7 +125,7 @@ fn<ValueRef> branches(FunctionLowering f, NodeId id, bool required, ResolvedType
     usize i = n.firstTest();
     while (i + 1 < count) {
         def condition := testValue(f, f.unit.child(id, i));
-        if (!f.active()) break;
+        break |!f.active()|;
         def yes := m.block("if.then");
         def no := m.block("if.else");
         m.branch(condition, yes, no);
@@ -182,9 +182,9 @@ pub fn loop(FunctionLowering f, NodeId id) {
         m.jump(test);
         m.position(test);
         def condition := testValue(f, f.unit.child(id, 0));
-        if (!f.active()) return;
+        return |!f.active()|;
         def body := m.block("while.body");
-        if (flow.fallsThrough) exit = m.block("loop.end");
+        exit = m.block("loop.end") |flow.fallsThrough|;
         testLoop(f, condition, body, exit);
         m.position(body);
         loopBody(f, f.unit.child(id, 1), test, exit);
@@ -193,10 +193,10 @@ pub fn loop(FunctionLowering f, NodeId id) {
         m.jump(body);
         m.position(body);
         BlockRef test = {0, 0};
-        if (flow.reachesContinuation) test = m.block("do.cond");
-        if (flow.fallsThrough) exit = m.block("loop.end");
+        test = m.block("do.cond") |flow.reachesContinuation|;
+        exit = m.block("loop.end") |flow.fallsThrough|;
         loopBody(f, f.unit.child(id, 0), test, exit);
-        if (!f.valid()) return;
+        return |!f.valid()|;
         if (flow.reachesContinuation) {
             m.position(test);
             def condition := testValue(f, f.unit.child(id, 1));

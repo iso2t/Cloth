@@ -79,7 +79,7 @@ pub fn<ValueRef> guardedAccess(FunctionLowering f, NodeId id) {
     StructPlace? place = null;
     Destination? array = null;
     if (method && type.payload().dynamicArray())
-        for (def item <- f.guards) if (item.member.index == source.index) array = item.destination;
+        for (def item <- f.guards) |item.member.index == source.index| array = item.destination;
     if ((method || borrow) && f.owner.program.isStruct(type.payload())) place = structPlace(f, source);
     if (!f.active()) return {0, 0};
     if (place != null) {

@@ -112,8 +112,7 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table) {
         usize? end := node.value.lastIndexOf(Operator.OGreater.spelling);
         string suffix = if (end == null) node.value.removePrefix(base) else node.value.substring(end + 1, node.value::size);
         def names := program.signature(scope).generics;
-        for (def i <- 0..bindings::size) {
-            if (!sameName(names[i], base)) continue;
+        for (def i <- 0..bindings::size) |sameName(names[i], base)| {
             def bound := bindings[i];
             if (bound.suffix.endsWith(Operator.OQuestion.spelling))
                 suffix = suffix.removePrefix(Operator.OQuestion.spelling);
@@ -131,8 +130,8 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table) {
             def source := table.unit(symbol);
             def declaration := table.get(symbol).declaration;
             usize index = 0;
-            for (def i <- 0..table.syntax(symbol).childCount) {
-                if (source.childNode(declaration, i).kind != NodeKind.TypeParameter) continue;
+            for (def i <- 0..table.syntax(symbol).childCount)
+                |source.childNode(declaration, i).kind == NodeKind.TypeParameter| {
                 if (index == args::size) {
                     NodeId? fallback := source.first(source.child(declaration, i), NodeKind.DefaultType);
                     if (fallback != null) args.append(resolve(symbol, fallback, args, field, level + 1));
@@ -144,12 +143,12 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table) {
     }
 
     mt collect() {
-        for (def id <- 1..table.size() + 1) {
-            if (table.get(id).kind != SymbolKind.Type || table.syntax(id).kind != NodeKind.StructDeclaration) continue;
+        for (def id <- 1..table.size() + 1)
+            |table.get(id).kind == SymbolKind.Type, table.syntax(id).kind == NodeKind.StructDeclaration| {
             Argument[] args = [];
             for (def i <- 0..program.signature(id).generics::size) args.append({intern(id, i + 1, []), ""});
             intern(id, 0, args);
-            if (table.failed) return;
+            return |table.failed|;
         }
         while (current < types::size && !table.failed) {
             def layout := types[current];
@@ -176,14 +175,13 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table) {
 
     pub mt check() {
         collect();
-        if (table.failed) return;
+        return |table.failed|;
         // A shared layout is legal. Only an edge back into the active
         // field path closes a cycle. Keep the path off the call stack.
         int[] marks = [];
         for (def id <- order) marks.append(0);
         Visit[] path = [];
-        for (def root <- order) {
-            if (marks[root - 1] != 0) continue;
+        for (def root <- order) |marks[root - 1] == 0| {
             marks[root - 1] = 1;
             path.append({root, 0});
             while (path::size != 0) {

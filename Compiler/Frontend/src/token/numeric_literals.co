@@ -110,8 +110,7 @@ pub fn<string> floatingLiteralText(string spelling) {
     string result = "";
     bool point = false;
     bool exponent = false;
-    for (char ch <- spelling.toChars()) {
-        if (ch == |(Operator.OUnderscore, 'f', 'F')) continue;
+    for (char ch <- spelling.toChars()) |ch != &(Operator.OUnderscore, 'f', 'F')| {
         if (ch == '.') point = true;
         if (ch == |('e', 'E')) {
             if (!point) result += ".0";

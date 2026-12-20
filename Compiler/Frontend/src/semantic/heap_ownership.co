@@ -32,19 +32,19 @@ pub final typedef<class> HeapFacts {
     pub mt<bool> active() = transfers::size != 0 || operations::size != 0;
     pub mt allocate(usize body, NodeId site) = transfers.append({body, site});
     pub mt<bool> supplies(usize body, NodeId site) {
-        for (def item <- transfers) if (item.body == body && item.node.index == site.index) return true;
+        for (def item <- transfers) |item.body == body, item.node.index == site.index| return true;
         return false;
     }
     pub mt<Consumption?> consumed(usize body, NodeId site) {
-        for (def item <- operations) if (item.body == body && item.site.index == site.index) return item;
+        for (def item <- operations) |item.body == body, item.site.index == site.index| return item;
         return null;
     }
     pub mt<bool> returnsCell(usize body) {
-        for (def item <- results) if (item.body == body) return true;
+        for (def item <- results) |item.body == body| return true;
         return false;
     }
     pub mt<bool> required(usize body, usize? index ?: null) {
-        for (def item <- requirements) if (item.body == body && (index == null || item.index == index)) return true;
+        for (def item <- requirements) |item.body == body, index == null || item.index == index| return true;
         return false;
     }
     pub mt<bool> owner(usize body, NodeId name, bool pending) {
@@ -93,8 +93,7 @@ pub fn<ExpressionInfo> consumeOwner(Body b, NodeId id, usize offset, usize targe
         bool owner = heap.owner(b.body, name, true);
         if (binding.parameter && acceptsHeap(b.program, b.context)) {
             def params := b.program.signature(b.body).parameters;
-            for (def i <- 0..params::size) {
-                if (params[i].node.index != name.index || params[i].boundType().borrowed()) continue;
+            for (def i <- 0..params::size) |params[i].node.index == name.index, !params[i].boundType().borrowed()| {
                 if (b.inDefault()) b.table.fail(DiagnosticCode.InvalidParameterDefault, "A default can only read an earlier parameter",
                                               b.node(id).span, "", binding.span);
                 if (!heap.required(b.body, i)) heap.requirements.append({b.body, i, b.unit.nameSpan(id)});
@@ -243,7 +242,7 @@ fn resolveReturns(CheckedProgram program) {
             if (local != null && local.type.numeric()) program.constraintBorrows = true;
         } else if (dest.returning && heap.returnsCell(dest.body)) {
             def unit := source(program, dest.body);
-            for (def first <- heap.results) if (first.body == dest.body)
+            for (def first <- heap.results) |first.body == dest.body|
                 program.table.fail(DiagnosticCode.InvalidHeapOwnership, "Every returning path must agree on heap ownership",
                     unit.node(dest.site).span, "this return copies a value", unit.node(first.node).span, "this return transfers a heap cell");
             return;
@@ -254,7 +253,7 @@ fn resolveReturns(CheckedProgram program) {
 pub fn resolveHeap(CheckedProgram program, final Fact[] facts) {
     def heap := program.heap;
     resolveReturns(program);
-    if (program.table.failed) return;
+    return |program.table.failed|;
     for (def op <- heap.operations) {
         def unit := source(program, op.body);
         if (unit.node(op.owner).kind == NodeKind.Parameter) {
@@ -269,13 +268,11 @@ pub fn resolveHeap(CheckedProgram program, final Fact[] facts) {
     for (def req <- heap.requirements) {
         if (req.body == program.entryPoint) program.table.fail(DiagnosticCode.InvalidHeapOwnership,
             "The process entry point receives its arguments by value", program.table.get(req.body).span, "", req.use);
-        for (def call <- program.calls) {
-            if (call.body != req.body || program.local(call.context, call.expression) != null) continue;
+        for (def call <- program.calls) |call.body == req.body, program.local(call.context, call.expression) == null| {
             def unit := source(program, call.context);
             NodeId site = call.expression;
             bool valid = false;
-            for (def i <- 0..call.parameterForArgument::size) {
-                if (call.parameterForArgument[i] != req.index) continue;
+            for (def i <- 0..call.parameterForArgument::size) |call.parameterForArgument[i] == req.index| {
                 site = unit.child(site, call.firstArgument + i);
                 if (unit.node(site).kind == NodeKind.NamedArgument) site = unit.child(site, 0);
                 valid = heap.supplies(call.context, unit.ungroup(site)) || !program.expression(call.context, site).fallsThrough;
@@ -289,14 +286,14 @@ pub fn resolveHeap(CheckedProgram program, final Fact[] facts) {
             return;
         }
     }
-    for (def fact <- facts) {
-        if (fact.info.target == 0 || fact.info.first().name != "function") continue;
+    for (def fact <- facts) |fact.info.target != 0, fact.info.first().name == "function"| {
         usize target := fact.info.target;
         if (heap.returnsCell(target)) program.table.fail(DiagnosticCode.InvalidHeapOwnership,
             "Call a function that returns a heap owner directly", source(program, fact.context).node(fact.expression).span,
             "", program.table.get(target).span);
-        for (def req <- heap.requirements) if (req.body == target) program.table.fail(DiagnosticCode.InvalidHeapOwnership,
-            "Call a function that consumes a heap parameter directly", source(program, fact.context).node(fact.expression).span,
-            "", req.use);
+        for (def req <- heap.requirements) |req.body == target|
+            program.table.fail(DiagnosticCode.InvalidHeapOwnership,
+                "Call a function that consumes a heap parameter directly",
+                source(program, fact.context).node(fact.expression).span, "", req.use);
     }
 }

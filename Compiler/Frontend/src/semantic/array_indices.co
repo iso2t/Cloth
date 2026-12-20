@@ -18,8 +18,7 @@ using std::strings;
 
 fn<TokenSpan> extentSpan(SourceUnit unit, NodeId site, string name, bool lastOnly ?: false) {
     def node := unit.node(site);
-    for (def i <- node.firstToken..node.pastToken) {
-        if (unit.token(i).lexeme != Operator.OBracketOpen) continue;
+    for (def i <- node.firstToken..node.pastToken) |unit.token(i).lexeme == Operator.OBracketOpen| {
         usize end = i + 1;
         string spelling = "";
         while (end < node.pastToken && unit.token(end).lexeme != Operator.OBracketClose) {

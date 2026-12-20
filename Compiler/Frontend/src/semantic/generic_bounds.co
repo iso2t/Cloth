@@ -53,8 +53,7 @@ fn checkViews(CheckedProgram program, usize owner, NodeId parameter, ResolvedTyp
     while (next < views::size && !table.failed) {
         def view := views[next];
         bool seen = false;
-        for (def i <- 0..next) {
-            if (views[i].symbol != view.symbol) continue;
+        for (def i <- 0..next) |views[i].symbol == view.symbol| {
             seen = true;
             if (views[i].name != view.name && table.syntax(view.symbol).kind == NodeKind.InterfaceDeclaration) {
                 bool earlier := origins[i].start.offset < origins[next].start.offset;
@@ -89,12 +88,11 @@ pub fn<bool> equalityBound(CheckedProgram program, usize scope, ResolvedType typ
         if (leaf.symbol == 0 || program.isRange(leaf)) continue;
         // Multiple fields can lead to the same concrete comparison.
         bool known = false;
-        for (def prior <- seen) if (sameType(prior, leaf)) { known = true; break; }
+        for (def prior <- seen) |sameType(prior, leaf)| { known = true; break; }
         if (known) continue;
         seen.append(leaf);
         usize matches = 0;
-        for (def op <- table.find(leaf.symbol, Operator.OEqual.spelling)) {
-            if (table.get(op).kind != SymbolKind.Operator) continue;
+        for (def op <- table.find(leaf.symbol, Operator.OEqual.spelling)) |table.get(op).kind == SymbolKind.Operator| {
             def info := program.signature(op);
             if (info.parameters::size != 1 || info.value.name != "") continue;
             def peer := specializeMember(program, scope, info.parameters[0].type, leaf, leaf.symbol);
@@ -158,7 +156,7 @@ fn checkParameter(CheckedProgram program, usize owner, NodeId parameter, usize p
     NodeId? equality = null;
     NodeId? fallback = null;
     for (def i <- 0..item.childCount) {
-        if (table.failed) return;
+        return |table.failed|;
         def part := unit.child(parameter, i);
         def node := unit.node(part);
         if (node.kind == NodeKind.DefaultType) {
@@ -174,7 +172,7 @@ fn checkParameter(CheckedProgram program, usize owner, NodeId parameter, usize p
             continue;
         }
         def type := resolveType(table, owner, part).payload();
-        if (table.failed) return;
+        return |table.failed|;
         if (type.array()) {
             if (mentions(table, owner, part, item.value))
                 table.fail(DiagnosticCode.InvalidGenericBound, "Cyclic array bound", node.span, "", unit.nameSpan(parameter));
@@ -189,7 +187,7 @@ fn checkParameter(CheckedProgram program, usize owner, NodeId parameter, usize p
         }
         program.templateType(owner, part, type);
     }
-    if (table.failed) return;
+    return |table.failed|;
     if (nominal::size > 1) checkViews(program, owner, parameter, nominal, sites);
     if (fallback == null || table.failed) return;
     def actual := resolveType(table, owner, fallback);
@@ -219,7 +217,7 @@ pub fn checkParameters(CheckedProgram program, usize owner) {
     def symbol := table.get(owner);
     usize position = 0;
     for (def i <- 0..unit.node(symbol.declaration).childCount) {
-        if (table.failed) return;
+        return |table.failed|;
         def child := unit.child(symbol.declaration, i);
         if (unit.node(child).kind != NodeKind.TypeParameter) continue;
         checkParameter(program, owner, child, position);

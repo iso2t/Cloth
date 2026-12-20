@@ -29,7 +29,7 @@ pub fn assignArray(FunctionLowering f, NodeId site, ValueRef slot, ResolvedType 
     def m := f.module;
     def array := type.payload();
     def storage := descriptor(m, array);
-    if (!f.active()) return;
+    return |!f.active()|;
     ValueRef dest = slot;
     ValueRef buffer = value;
     if (type.nullable()) {
@@ -168,12 +168,11 @@ pub fn<ValueRef> literal(FunctionLowering f, NodeId id) {
 pub fn<ValueRef> arrayValue(FunctionLowering f, NodeId id, ResolvedType type, NodeId[] items, bool formatParts ?: false) {
     def m := f.module;
     // A group that exits cannot materialize an array or retain its cells.
-    for (def item <- items) {
-        if (f.owner.program.expression(f.context, item).fallsThrough) continue;
+    for (def item <- items) |!f.owner.program.expression(f.context, item).fallsThrough| {
         for (def operand <- items) {
             if (formatParts) consoleText(f, operand);
             else expression(f, operand);
-            if (!f.active()) break;
+            break |!f.active()|;
         }
         return {0, 0};
     }

@@ -20,7 +20,7 @@ pub typedef<struct> CBinding {
     pub usize symbol, pub NodeId body, pub string name, pub CType[] parameters, pub CType result;
     pub mt<bool> uses(CType type) {
         if (result == type) return true;
-        for (def p <- parameters) if (p == type) return true;
+        for (def p <- parameters) |p == type| return true;
         return false;
     }
 }
@@ -83,7 +83,7 @@ pub fn checkCBinding(CheckedProgram program, usize id, NodeId body) {
     }
     def info := program.signature(id);
     bool concrete = info.generics::size == 0;
-    for (def p <- info.parameters) if (p.optional) concrete = false;
+    for (def p <- info.parameters) |p.optional| concrete = false;
     if (!concrete) {
         table.fail(DiagnosticCode.InvalidCBinding, "A C binding requires a concrete function with required parameters", symbol.span);
         return;

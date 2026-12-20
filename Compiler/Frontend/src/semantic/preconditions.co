@@ -16,7 +16,7 @@ pub fn<ConstantArgument> constantInput(CheckedProgram program, usize body, NodeI
     def type := parameter.boundType();
     ConstantArgument result = {parameter.node, null, null, null};
     // A later argument can change a referenced slot before entry.
-    if (type.reference() || program.projection(body, id) != 0) return result;
+    return result |type.reference() || program.projection(body, id) != 0|;
     if (node.kind == NodeKind.NullLiteral) {
         result.present = false;
         return result;
@@ -25,7 +25,7 @@ pub fn<ConstantArgument> constantInput(CheckedProgram program, usize body, NodeI
     if (!actual.nullable() && actual.name != Keyword.KNull) result.present = true;
     // A literal boxed as Number retains its dynamic type. The constant
     // evaluator only knows the static type of the parameter.
-    if (program.isObject(type.payload())) return result;
+    return result |program.isObject(type.payload())|;
     if (node.kind == NodeKind.ArrayLiteral) result.length = node.childCount;
     else if (actual.array()) result.length = actual.length();
     ConstantValue? value := evaluateConstant(program, body, id, false, inputs = earlier);
@@ -48,7 +48,7 @@ fn<usize> singleParameter(CheckedProgram program, usize body, NodeId id) {
     usize found = 0;
     for (def i <- 0..node.childCount) {
         usize slot := singleParameter(program, body, unit.child(id, i));
-        if (slot == 0) continue;
+        continue |slot == 0|;
         if (found != 0 && found != slot) return usize::max;
         found = slot;
     }
@@ -69,13 +69,12 @@ pub fn<ConstantArgument[], TokenSpan[], bool> callInputs(CheckedProgram program,
         ConstantArgument input = {parameter.node, null, null, null};
         TokenSpan where = site.span;
         usize count = 0;
-        for (def j <- 0..call.parameterForArgument::size) {
-            if (call.parameterForArgument[j] != i) continue;
+        for (def j <- 0..call.parameterForArgument::size) |call.parameterForArgument[j] == i| {
             NodeId arg = unit.child(call.expression, call.firstArgument + j);
             if (unit.node(arg).kind == NodeKind.NamedArgument) arg = unit.child(arg, 0);
             if (!program.expression(call.context, arg).fallsThrough) return inputs, spans, false;
             count++;
-            if (call.collection == i) continue;
+            continue |call.collection == i|;
             input = constantInput(program, call.context, arg, parameter);
             where = unit.node(arg).span;
         }
@@ -100,8 +99,8 @@ fn<bool> preservesInputs(CheckedProgram program, usize body, NodeId id) {
                     .NameExpression, .MemberExpression, .ProviderExpression, .BooleanLiteral,
                     .IntegerLiteral, .FloatLiteral, .NullLiteral, .StringLiteral, .CharacterLiteral)) return false;
     if (program.callTarget(body, id) != null || program.projection(body, id) != 0) return false;
-    for (def i <- 0..n.childCount)
-        if (!preservesInputs(program, body, unit.child(id, i))) return false;
+    for (def i <- 0..n.childCount) |!preservesInputs(program, body, unit.child(id, i))|
+        return false;
     return true;
 }
 
@@ -115,25 +114,25 @@ fn checkCall(CheckedProgram program, CallTarget call, usize source) {
     def origin := program.symbolFor(source);
     def contract := table.unit(origin);
     NodeId? guard := contract.first(table.get(origin).declaration, NodeKind.CallableGuard);
-    if (guard == null) return;
+    return |guard == null|;
     def list := contract.node(guard);
     def parameters := program.signature(source).parameters;
     def inputs, spans, complete = callInputs(program, call);
-    if (!complete) return;
+    return |!complete|;
     // Defaults and the inherited guard can come from different files.
     for (def i <- 0..inputs::size) inputs[i].declaration = parameters[i].node;
     for (def i <- 0..list.childCount) {
         def test := contract.child(guard, i);
         ConstantValue? result := evaluateConstant(program, source, test, false, inputs = inputs);
         if (result == null) {
-            if (i + 1 < list.childCount && !preservesInputs(program, source, test)) return;
+            return |i + 1 < list.childCount, !preservesInputs(program, source, test)|;
             continue;
         }
-        if (result.truth()) continue;
+        continue |result.truth()|;
         TokenSpan location = site.span;
         usize slot := singleParameter(program, source, test);
-        for (def j <- 0..parameters::size)
-            if (slot == parameters[j].node.index + 1) location = spans[j];
+        for (def j <- 0..parameters::size) |slot == parameters[j].node.index + 1|
+            location = spans[j];
         def name := table.get(origin).name;
         def message := if (list.childCount == 1) #"Call violates the precondition of '{name}'"
                        else #"Call violates precondition {i + 1} of {list.childCount} for '{name}'";
@@ -146,11 +145,10 @@ fn checkCall(CheckedProgram program, CallTarget call, usize source) {
 // Run after checking all bodies, including forward declarations and
 // specializations. Speculation never executes a helper or erases a check.
 pub fn checkPreconditions(CheckedProgram program) {
-    if (!program.hasPreconditions) return;
-    for (def call <- program.calls) {
-        if (call.body == 0) continue;
+    return |!program.hasPreconditions|;
+    for (def call <- program.calls) |call.body != 0| {
         usize source := program.guardBody(call.body);
         if (source != 0) checkCall(program, call, source);
-        if (program.table.failed) return;
+        return |program.table.failed|;
     }
 }

@@ -33,7 +33,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         if (!b.reachable) return a;
         for (def op <- b.consumed) {
             bool seen = false;
-            for (def prior <- a.consumed) if (op.site.index == prior.site.index) { seen = true; break; }
+            for (def prior <- a.consumed) |op.site.index == prior.site.index| { seen = true; break; }
             if (!seen) a.consumed.append(op);
         }
         if (objects != null) a.instances = objects.common(a.instances, b.instances);
@@ -49,8 +49,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         def name := binding.declaration;
         TokenSpan? moved = null;
         TokenSpan? freed = null;
-        for (def op <- path.consumed) {
-            if (op.owner.index != name.index) continue;
+        for (def op <- path.consumed) |op.owner.index == name.index| {
             if (op.release) freed = unit.nameSpan(op.site);
             else moved = unit.nameSpan(op.site);
         }
@@ -63,8 +62,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
                 if (moved != null) freed else null, "heap cell freed here");
             return;
         }
-        for (def item <- deferred) {
-            if (item.declaration.index != name.index) continue;
+        for (def item <- deferred) |item.declaration.index == name.index| {
             def outer := returns;
             NodeId? saved := deferredUse;
             usize savedIndex := resultIndex;
@@ -139,7 +137,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
     mt fallback(NodeId id) {
         def left := unit.child(id, 0);
         visit(left);
-        if (!path.reachable || program.table.failed) return;
+        return |!path.reachable || program.table.failed|;
         def type := program.expression(body, left).first();
         bool absent := unit.node(unit.ungroup(left)).kind == NodeKind.NullLiteral;
         if (!absent && objects != null) path.instances.handles = objects.result(path.instances.handles, id, left);
@@ -203,7 +201,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
     }
 
     pub mt visit(NodeId id) {
-        if (!path.reachable || program.table.failed) return;
+        return |!path.reachable || program.table.failed|;
         def n := unit.node(id);
         ObjectLifetime? lifetime := objects;
         n.kind... {
@@ -232,7 +230,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
             when .SafeMemberCallExpression |lifetime != null| = {
                 def receiver := unit.child(id, 0);
                 visit(receiver);
-                if (!path.reachable || program.table.failed) return;
+                return |!path.reachable || program.table.failed|;
                 bool? present := lifetime.presence(path.instances.handles, receiver);
                 if (present == false) return;
                 def before := path;
@@ -247,7 +245,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
     mt visitChildren(NodeId id, Node n) {
         if (n.kind == |(.NameExpression, .CallExpression)) use(id);
         for (def i <- 0..n.childCount) visit(unit.child(id, i));
-        if (!path.reachable || program.table.failed) return;
+        return |!path.reachable || program.table.failed|;
         n.kind... {
             when .BreakStatement = { breaks = merge(breaks, path); };
             when .ContinueStatement = { continues = merge(continues, path); };
@@ -274,7 +272,7 @@ pub fn checkLifetime(CheckedProgram program, usize[] checked) {
     usize objectCount := checked::size;
     for (def op <- program.heap.operations) {
         bool seen = false;
-        for (def prior <- checked) if (prior == op.body) { seen = true; break; }
+        for (def prior <- checked) |prior == op.body| { seen = true; break; }
         if (seen) continue;
         checked.append(op.body);
     }
@@ -288,6 +286,6 @@ pub fn checkLifetime(CheckedProgram program, usize[] checked) {
         pass.run(program.table.get(target).declaration);
         pass::delete;
         if (objects != null) objects::delete;
-        if (program.table.failed) return;
+        return |program.table.failed|;
     }
 }

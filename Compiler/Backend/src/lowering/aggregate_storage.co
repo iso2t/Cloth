@@ -59,7 +59,7 @@ fn<ValueRef> initializeArray(FunctionLowering f, NodeId site, ResolvedType type,
 // memory and in a value. A loop keeps the generated code size constant.
 fn copyBuffer(FunctionLowering f, NodeId site, ResolvedType type, ValueRef cells, ValueRef values,
               bool store, bool initialize, Dimension[] dimensions, Backing storage ?: {false, {0, 0}}, ValueRef? bounds ?: null) {
-    if (!f.active()) return;
+    return |!f.active()|;
     def m := f.module;
     // An empty inner dimension leaves no cells to convert, even when
     // the outer array still has rows to iterate over.
@@ -80,7 +80,7 @@ fn copyBuffer(FunctionLowering f, NodeId site, ResolvedType type, ValueRef cells
     if (element.array()) copyBuffer(f, site, element, cell, value, store, initialize, dimensions, storage, child);
     else if (store) storeValue(f, site, element, cell, m.load(value), initialize, dimensions, tracksShape(element), storage, child);
     else m.store(readSlot(f, site, element, cell, tracksShape(element)), value);
-    if (!f.active()) return;
+    return |!f.active()|;
     def step := m.binary(Operator.OPlus, index, word(f, 1), false);
     m.incoming(index, step, m.current());
     m.branch(m.compare(Operator.OLess, step, word(f, count), false), body, end);
@@ -110,8 +110,7 @@ pub fn<ValueRef> readSlot(FunctionLowering f, NodeId site, ResolvedType type, Va
         def field := m.field(stored, address, i);
         result = m.insert(result, i, readSlot(f, site, fields[i], field, true));
     }
-    for (def i <- 0..fields::size) {
-        if (!tracksShape(fields[i])) continue;
+    for (def i <- 0..fields::size) |tracksShape(fields[i])| {
         def index := f.owner.witness(type, i);
         def slot := m.field(stored, address, index);
         def shape := if (fields[i].payload().dynamicArray()) m.load(slot) else m.loadBuffer(m.integer(8), slot);
@@ -125,7 +124,7 @@ fn storeValue(FunctionLowering f, NodeId site, ResolvedType type, ValueRef addre
     def m := f.module;
     def direct := f.owner.valueType(f.context, site, type);
     def stored := f.owner.slotType(f.context, site, type, embedded);
-    if (!f.active()) return;
+    return |!f.active()|;
     if (direct.handle == stored.handle) {
         m.storeBuffer(stored, address, value);
         return;
@@ -161,8 +160,7 @@ fn storeValue(FunctionLowering f, NodeId site, ResolvedType type, ValueRef addre
         def field := m.field(stored, address, i);
         storeValue(f, site, fields[i], field, m.extract(value, i), initialize, dimensions, true, storage);
     }
-    for (def i <- 0..fields::size) {
-        if (!tracksShape(fields[i])) continue;
+    for (def i <- 0..fields::size) |tracksShape(fields[i])| {
         def index := f.owner.witness(type, i);
         def slot := m.field(stored, address, index);
         def remembered := m.extract(value, index);

@@ -164,7 +164,7 @@ fn unknownMethod(Body b, NodeId id, string receiver) {
     for (def i <- 1..n.childCount) {
         if (b.part(id, i).kind == NodeKind.TypeArgument) b.resolve(b.child(id, i));
         else scalar(b, b.child(id, i));
-        if (b.failed()) return;
+        return |b.failed()|;
     }
     b.table.fail(DiagnosticCode.UnknownMember, #"Unknown method '{n.value}' on {receiver}", b.unit.nameSpan(id));
 }

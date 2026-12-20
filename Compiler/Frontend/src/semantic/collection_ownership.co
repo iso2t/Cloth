@@ -23,7 +23,7 @@ pub fn<ListOperation> listOperation(CheckedProgram program, usize target) {
     def info := program.signature(target);
     def generics := program.signature(method.owner).generics;
     if (generics::size != 1 || info.generics::size != 0) return ListOperation.Ordinary;
-    for (def p <- info.parameters) if (p.optional) return ListOperation.Ordinary;
+    for (def p <- info.parameters) |p.optional| return ListOperation.Ordinary;
     string item := generics[0];
     usize count := info.parameters::size;
     usize results := info.results::size;
@@ -74,12 +74,12 @@ pub typedef<struct> ListFacts {
     pub Ownership[] owners, pub ListOrder[] orders;
 
     pub mt<Ownership?> owner(usize item) {
-        for (def entry <- owners) if (entry.item == item) return entry;
+        for (def entry <- owners) |entry.item == item| return entry;
         return null;
     }
 
     pub mt<usize[]?> order(usize list) {
-        for (def entry <- orders) if (entry.list == list) return entry.items;
+        for (def entry <- orders) |entry.list == list| return entry.items;
         return null;
     }
 
@@ -140,8 +140,7 @@ pub typedef<struct> ListFacts {
             owners.append({item, list, call});
         }
         forgetOrders(list, allocations);
-        for (def i <- 0..orders::size) {
-            if (orders[i].list != list) continue;
+        for (def i <- 0..orders::size) |orders[i].list == list| {
             if (item == 0) orders.removeAt(i);
             else orders[i].items.append(item);
             break;
@@ -154,8 +153,7 @@ pub typedef<struct> ListFacts {
         forgetOrders(list, allocations);
         usize removed = 0;
         usize[] remaining = [];
-        for (def i <- 0..orders::size) {
-            if (orders[i].list != list) continue;
+        for (def i <- 0..orders::size) |orders[i].list == list| {
             if (index != null && index < orders[i].items::size) {
                 removed = orders[i].items[index];
                 orders[i].items.removeAt(index);
@@ -171,7 +169,7 @@ pub typedef<struct> ListFacts {
             if (removed != 0) {
                 if (distinct(allocations, o.item, removed)) continue;
                 bool retained = false;
-                for (def item <- remaining) if (item == o.item) { retained = true; break; }
+                for (def item <- remaining) |item == o.item| { retained = true; break; }
                 if (retained) continue;
             }
             owners.removeAt(i);

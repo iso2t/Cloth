@@ -121,8 +121,7 @@ pub fn<usize[]> stateMethods(Body b, NodeId id, ResolvedType host, usize qualifi
     usize definition = 0;
     if (qualifier != 0) definition = stateDefinition(b.table, qualifier);
     bool found = false;
-    for (def contract <- b.program.stateContracts(host.symbol)) {
-        if (!sameName(b.table.get(contract).name, name)) continue;
+    for (def contract <- b.program.stateContracts(host.symbol)) |sameName(b.table.get(contract).name, name)| {
         found = true;
         if (qualifier == 0 || stateImplementation(b.program, definition, contract) != 0) result.append(contract);
     }
@@ -144,8 +143,7 @@ pub typedef<struct> StateFacts {
 pub fn<StateFacts> unknownStates() = {false, [], []};
 
 fn<usize[]> membership(usize[] states, usize target, bool present) {
-    for (def i <- 0..states::size) {
-        if (states[i] != target) continue;
+    for (def i <- 0..states::size) |states[i] == target| {
         if (!present) states.removeAt(i);
         return states;
     }
@@ -155,14 +153,13 @@ fn<usize[]> membership(usize[] states, usize target, bool present) {
 
 // Locals that refer to the same class instance share state changes.
 pub fn changeState(Body b, usize slot, usize target, bool entering) {
-    if (slot == 0 || target == 0) return;
+    return |slot == 0 || target == 0|;
     b.tracksStates = true;
     usize identity := b.locals[slot - 1].identity;
-    for (def i <- 0..b.locals::size) {
-        if (b.locals[i].identity != identity) continue;
+    for (def i <- 0..b.locals::size) |b.locals[i].identity == identity| {
         StateFacts facts = b.locals[i].states;
         facts.active = membership(facts.active, target, entering);
-        if (!facts.closed) facts.inactive = membership(facts.inactive, target, !entering);
+        facts.inactive = membership(facts.inactive, target, !entering) |!facts.closed|;
         b.locals[i].states = facts;
     }
 }
@@ -172,17 +169,17 @@ pub fn newInstance(Body b, usize slot, ResolvedType owner) {
     if (states::size == 0 && (owner.symbol == 0 || b.program.stateContracts(owner.symbol)::size == 0)) return;
     b.tracksStates = true;
     b.locals[slot - 1].states.closed = true;
-    for (def chosenState <- states) {
-        if (!chosenState.initial) continue;
+    for (def chosenState <- states) |chosenState.initial| {
         if (chosenState.initializer != 0) b.unknownEffect();
         else changeState(b, slot, chosenState.symbol, true);
     }
 }
 
 fn<usize[]> commonMembers(final usize[] a, final usize[] b) {
-    if (a == b) return a;
+    return a |a == b|;
     usize[] common = [];
-    for (def x <- a) for (def y <- b) if (x == y) common.append(x);
+    for (def x <- a)
+        for (def y <- b) |x == y| common.append(x);
     return common;
 }
 
@@ -252,7 +249,7 @@ pub fn<ExpressionInfo> transition(Body b, NodeId id, ResolvedType host, usize ta
 
 // Evaluate arguments first. An argument can change the receiver's active states.
 pub fn checkDispatch(Body b, NodeId id, usize contract, usize qualifier) {
-    if (b.failed()) return;
+    return |b.failed()|;
     NodeId source := b.unit.ungroup(if (qualifier == 0) b.child(id, 0) else b.child(b.child(id, 0), 0));
     Node receiver := b.node(source);
     StateFacts instance = unknownStates();
@@ -265,16 +262,14 @@ pub fn checkDispatch(Body b, NodeId id, usize contract, usize qualifier) {
         def states := b.program.states(type);
         if (states::size != 0 && !b.program.liveObject(b.body, source)) return;
         instance.closed = true;
-        for (def chosen <- states) {
-            if (!chosen.initial) continue;
+        for (def chosen <- states) |chosen.initial| {
             if (chosen.initializer != 0) return;
             instance.active.append(chosen.symbol);
         }
     } else return;
     string name := b.node(id).value;
     usize matches = 0;
-    for (def active <- instance.active) {
-        if (qualifier != 0 && active != qualifier) continue;
+    for (def active <- instance.active) |qualifier == 0 || active == qualifier| {
         if (stateImplementation(b.program, stateDefinition(b.table, active), contract) != 0) matches++;
     }
     if (matches > 1) b.table.fail(DiagnosticCode.InvalidStateDispatch,
@@ -283,7 +278,7 @@ pub fn checkDispatch(Body b, NodeId id, usize contract, usize qualifier) {
     if (matches != 0) return;
     if (!instance.closed) {
         bool inactive = false;
-        for (def target <- instance.inactive) if (target == qualifier) inactive = true;
+        for (def target <- instance.inactive) |target == qualifier| inactive = true;
         if (!inactive) return;
     }
     if (instance.closed && instance.active::size == 0) b.table.fail(DiagnosticCode.InvalidStateDispatch,

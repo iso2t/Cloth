@@ -61,7 +61,7 @@ fn checkPrimary(Body b, Symbol s) {
         b.beforeInitialization = true;
         call(b, child, b.table.find(parent.symbol, b.table.get(parent.symbol).name), 1, parent);
         b.beforeInitialization = false;
-        if (b.failed()) return;
+        return |b.failed()|;
     }
     usize index = b.table.head(s.owner);
     while (index != 0 && !b.failed()) {
@@ -85,8 +85,7 @@ fn checkPrimary(Body b, Symbol s) {
                 b.program.specialize(b.body, s.declaration, candidate.method, candidate.owner, []);
         }
     }
-    for (def chosenState <- b.program.states(receiver)) {
-        if (chosenState.owner.symbol != s.owner) continue;
+    for (def chosenState <- b.program.states(receiver)) |chosenState.owner.symbol == s.owner| {
         if (chosenState.initial) b.program.specialize(b.body, s.declaration, chosenState.symbol, receiver, []);
         if (chosenState.symbol == chosenState.definition && b.body == b.context) continue;
         usize entry = b.table.head(chosenState.definition);
@@ -109,8 +108,8 @@ fn<bool> valueArm(Body b, NodeId id) {
         when .ExpressionStatement = valueArm(b, b.child(id, 0));
         when .IfStatement |n.childCount % 2 == 0| = false;
         when |(.IfStatement, .MatchExpression) = {
-            for (def i <- 0..n.childCount)
-                if (n.isArm(i) && !valueArm(b, b.child(id, i))) return false;
+            for (def i <- 0..n.childCount) |n.isArm(i), !valueArm(b, b.child(id, i))|
+                return false;
             true;
         };
         when _ = b.program.expression(b.body, id).results::size != 0;
@@ -121,7 +120,7 @@ fn<bool> valueArm(Body b, NodeId id) {
 // operand. Resolve its lexical names now and type-check the selected
 // specialization once the width is known.
 fn checkOperatorNames(Body b, NodeId id) {
-    if (b.failed()) return;
+    return |b.failed()|;
     def n := b.node(id);
     if (n.kind == |(.NameExpression, .CallExpression)) {
         if (n.value != Keyword.KSelf && b.local(n.value) == 0 && lookup(b.table, b.context, n.value)::size == 0
@@ -174,14 +173,14 @@ fn checkGuard(Body b) {
     }
     if (origin == 0) return;
     usize source := program.specializeGuard(b.body, origin);
-    if (b.failed()) return;
+    return |b.failed()|;
     def unit := b.table.unit(origin);
     NodeId? guard := unit.first(b.table.get(origin).declaration, NodeKind.CallableGuard);
     if (guard == null) return;
     usize count := unit.node(guard).childCount;
     if (source == b.body) {
         checkGuardJumps(b, guard);
-        if (b.failed()) return;
+        return |b.failed()|;
         b.inGuard = true;
         usize before := b.narrowed::size;
         for (def i <- 0..count) {
@@ -191,7 +190,7 @@ fn checkGuard(Body b) {
             def type := scalar(b, test);
             if (type.name != Keyword.KBoolean)
                 b.table.fail(DiagnosticCode.NonBooleanCondition, "A callable guard must have type bool", b.node(test).span);
-            if (b.failed()) break;
+            break |b.failed()|;
             if (i != 0) b.guardEffects(guard, before, prior, writes, i);
             b.narrow(test, true);
         }
@@ -202,7 +201,7 @@ fn checkGuard(Body b) {
     // Replay successful tests and any intervening writes against the implementation's slots.
     if (source > b.table.size()) checkInstance(program, source);
     else checkDeclaredBody(program, source, b.table.get(source));
-    if (b.failed()) return;
+    return |b.failed()|;
     def view := bodyFor(program, source);
     def parameters := program.signature(source).parameters;
     usize first := b.locals::size - parameters::size;
@@ -265,10 +264,10 @@ fn checkCallable(Body b) {
         b.bind(p.node, type, p.immutable, true);
         if (p.boundType().reference() || type.payload().pointer())
             b.borrows.append({p.node.index, p.boundType().reference(), {0, p.node.index, i + 1}});
-        if (b.failed()) return;
+        return |b.failed()|;
     }
     checkGuard(b);
-    if (b.failed()) return;
+    return |b.failed()|;
     if (s.primary) {
         checkPrimary(b, s);
         return;
@@ -330,7 +329,7 @@ fn<bool> payloadName(NodeKind kind) =
 // A unary operator
 // can apply directly to a number, a boolean or a declaration name.
 fn payloadOperand(Body b, usize field, NodeId site, bool checked) {
-    if (b.failed()) return;
+    return |b.failed()|;
     site = b.unit.ungroup(site);
     def n := b.node(site);
     def k := n.kind;
@@ -364,7 +363,7 @@ fn payloadOperand(Body b, usize field, NodeId site, bool checked) {
 fn checkPayloadValue(Body b, usize field, NodeId site) {
     if (b.program.expression(b.body, site).results::size != 0) return;
     payloadOperand(b, field, site, false);
-    if (b.failed()) return;
+    return |b.failed()|;
     def expected := b.program.signature(field).value;
     def actual := scalar(b, site, expected);
     if (!b.accepts(expected, actual))
@@ -423,7 +422,7 @@ fn checkCase(Body b) {
             return;
         }
         checkPayloadValue(b, id, b.child(item.declaration, i));
-        if (b.failed()) return;
+        return |b.failed()|;
         i++;
     }
 }
@@ -469,7 +468,7 @@ fn bindConstantMembers(CheckedProgram program, usize context, NodeId id) {
         }
     }
     for (def i <- 0..node.childCount) {
-        if (table.failed) return;
+        return |table.failed|;
         bindConstantMembers(program, context, unit.child(id, i));
     }
 }
@@ -512,7 +511,7 @@ pub fn checkBodies(CheckedProgram program) {
         if (item.kind != SymbolKind.Constant) continue;
         def unit := table.unit(symbol);
         bindConstantMembers(program, symbol, unit.child(item.declaration, unit.node(item.declaration).childCount - 1));
-        if (table.failed) return;
+        return |table.failed|;
     }
     // Operand-context operators may infer a result used by an earlier caller.
     usize id = 1;

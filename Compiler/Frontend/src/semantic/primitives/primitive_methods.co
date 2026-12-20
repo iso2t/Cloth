@@ -21,7 +21,7 @@ pub typedef<struct> PrimitiveSignature {
             || b.table.syntax(method.owner).kind != NodeKind.IntrinsicDeclaration) return false;
         def info := b.program.signature(target);
         if (info.generics::size != 0 || info.results::size != 1 || info.parameters::size > 2) return false;
-        for (def p <- info.parameters) if (p.optional || p.variadic) return false;
+        for (def p <- info.parameters) |p.optional || p.variadic| return false;
         if (memberType(b, info.results[0], receiver, method.owner).name != result) return false;
         string actualFirst := if (info.parameters::size > 0)
             memberType(b, info.parameters[0].type, receiver, method.owner).name else "";
@@ -32,7 +32,7 @@ pub typedef<struct> PrimitiveSignature {
 
     pub mt<bool> matchesAll(Body b, final usize[] choices, ResolvedType receiver) {
         if (choices::size > 1 && alternateFirst == null) return false;
-        for (def target <- choices) if (!matches(b, target, receiver)) return false;
+        for (def target <- choices) |!matches(b, target, receiver)| return false;
         return true;
     }
 
@@ -74,7 +74,7 @@ pub final typedef<class> PrimitiveFamilies {
     pub mt<PrimitiveMethods?> lookup(ResolvedType receiver) {
         string family := receiver.primitiveFamily();
         if (family == "") return null;
-        for (def methods <- families) if (methods.family == family) return methods;
+        for (def methods <- families) |methods.family == family| return methods;
         return null;
     }
 

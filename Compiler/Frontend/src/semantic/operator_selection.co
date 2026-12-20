@@ -26,7 +26,7 @@ fn<usize> best(Body b, NodeId site, string op, final Match[] matches, usize fiel
     usize selected = 0;
     usize inaccessible = 0;
     bool ordinary = false;
-    for (def candidate <- matches) if (candidate.rank < 3) ordinary = true;
+    for (def candidate <- matches) |candidate.rank < 3| ordinary = true;
     for (def candidate <- matches) {
         if (ordinary && candidate.rank == 3) continue;
         if (!b.accessible(candidate.target)) {
@@ -34,8 +34,7 @@ fn<usize> best(Body b, NodeId site, string op, final Match[] matches, usize fiel
             continue;
         }
         bool hidden = false;
-        for (def other <- matches) {
-            if (!b.accessible(other.target)) continue;
+        for (def other <- matches) |b.accessible(other.target)| {
             if (other.target != candidate.target && moreSpecific(b, other, candidate)) {
                 hidden = true;
                 break;

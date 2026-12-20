@@ -72,7 +72,7 @@ fn<ConstantArgument?> parameterFact(CheckedProgram program, usize body, NodeId i
         if (field == 0) return null;
         def item := program.table.get(field);
         if (item.kind != SymbolKind.Field || item.owner != program.table.get(program.symbolFor(body)).owner) return null;
-        for (def input <- inputs) if (input.declaration.index == item.declaration.index) return input;
+        for (def input <- inputs) |input.declaration.index == item.declaration.index| return input;
         return null;
     }
     if (kind != NodeKind.NameExpression) return null;

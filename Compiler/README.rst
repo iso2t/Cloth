@@ -1077,10 +1077,13 @@ The compiler uses `match expressions
 in `main.co <Frontend/src/main.co>`_ and the compiler libraries. Use a
 seed from ``Cloth_0.0.4`` or later. If an older seed reports
 ``Unsupported operator '...'``, run ``make seed`` before rebuilding.
-If the seed understands ``...`` but predates ``when`` arms, the
-`bootstrap script <Bootstrap/seed.py>`_ translates the arm syntax and
-quantified comparisons in a temporary copy to build a compatible driver.
-That driver compiles the original sources for stage 1.
+
+If the seed cannot parse comma-separated guard conditions, the
+`bootstrap script <Bootstrap/seed.py>`_ builds a temporary driver from a
+copy of the compiler sources. In that copy it rewrites guarded loops,
+jumps, and assignments using ``if`` statements. For seeds that predate
+``when`` arms, it also translates match arms and quantified comparisons.
+The temporary driver compiles the original sources for stage 1.
 
 Rebuild the compiler with itself
 --------------------------------

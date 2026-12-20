@@ -147,8 +147,7 @@ pub fn<Origin> origin(Body b, NodeId id, bool address) {
         when .Block |n.childCount != 0| = origin(b, b.child(id, n.childCount - 1), address);
         when |(.IfExpression, .IfStatement, .MatchExpression) = {
             Origin result = {0, 0, 0};
-            for (def i <- 0..n.childCount) {
-                if (!n.isArm(i)) continue;
+            for (def i <- 0..n.childCount) |n.isArm(i)| {
                 def arm := b.child(id, i);
                 if (b.program.expression(b.body, arm).fallsThrough)
                     result = common(result, origin(b, arm, address));
@@ -166,16 +165,15 @@ pub fn<Origin> origin(Body b, NodeId id, bool address) {
             LocalReference? local := b.program.local(b.body, id);
             if (local == null) return {1, 0, 0};
             usize root := local.declaration.index;
-            for (def item <- b.borrows) {
-                if (item.declaration != root) continue;
+            for (def item <- b.borrows) |item.declaration == root| {
                 if (item.alias) return if (address) item.target else pointee(b, item.target);
                 if (!address) return item.target;
             }
-            for (def binding <- b.locals) if (binding.declaration.index == root) return {binding.depth, root, 0};
+            for (def binding <- b.locals) |binding.declaration.index == root| return {binding.depth, root, 0};
             {1, root, 0};
         };
         when _ = {
-            for (def result <- b.returnedBorrows) if (result.site.index == id.index) return result.target;
+            for (def result <- b.returnedBorrows) |result.site.index == id.index| return result.target;
             {1, 0, 0};
         };
     };
@@ -210,7 +208,7 @@ pub fn checkAddressReturn(Body b, NodeId id, ResolvedType type, usize? parameter
     if (type.reference() && n.kind != &(.IfExpression, .IfStatement, .MatchExpression)) {
         ResolvedType value := {type.name.removeSuffix(Operator.OAmpersand.spelling), type.symbol};
         requireReference(b, id, value, false);
-        if (b.failed()) return;
+        return |b.failed()|;
     }
     def result := origin(b, id, type.reference());
     if (result.depth != 0) {

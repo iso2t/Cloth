@@ -688,8 +688,7 @@ pub fn<ExpressionInfo> binary(Body b, NodeId id, ResolvedType? hint) {
     // A context operator projects the left operand before evaluating
     // its peer. It can change a field that the right expression reads.
     if (left.symbol != 0 && b.narrowed::size != 0) {
-        for (def candidate <- b.members(left.symbol, op)) {
-            if (b.table.get(candidate).kind != SymbolKind.Operator) continue;
+        for (def candidate <- b.members(left.symbol, op)) |b.table.get(candidate).kind == SymbolKind.Operator| {
             if (b.program.signature(candidate).value.name != "") {
                 b.unknownEffect();
                 break;

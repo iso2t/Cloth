@@ -49,8 +49,8 @@ fn<usize> findIndex(Body b, NodeId id, ResolvedType receiver, string name, Resol
 fn<usize> validator(Body b, NodeId id, ResolvedType receiver, usize operation) {
     def owner := b.table.get(b.program.symbolFor(operation)).owner;
     def key := b.program.signature(operation).parameters[0].type;
-    for (def candidate <- b.table.find(owner, Operator.OIndexValidate.spelling)) {
-        if (b.table.get(candidate).kind != SymbolKind.Operator) continue;
+    for (def candidate <- b.table.find(owner, Operator.OIndexValidate.spelling))
+        |b.table.get(candidate).kind == SymbolKind.Operator| {
         def info := b.program.signature(candidate);
         if (info.parameters::size == 1 && sameType(key, memberType(b, info.parameters[0].type, receiver, owner)))
             return b.program.specialize(b.body, id, candidate, receiver, []);

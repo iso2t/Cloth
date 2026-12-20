@@ -295,7 +295,7 @@ pub fn checkAppliedType(CheckedProgram program, usize scope, ResolvedType type, 
     def table := program.table;
     if (table.failed || type.symbol == 0 || !type.name.contains(Operator.OLess.spelling)) return;
     checkMemberOverloads(program, scope, type, where);
-    if (table.failed) return;
+    return |table.failed|;
     // Test declaration identity independent of nullable and array suffixes.
     if (type.symbol == table.rangeStruct) {
         def args := argumentsOf(type.name);
@@ -375,8 +375,8 @@ pub fn resolveSignatures(CheckedProgram program) {
         def symbol := table.get(id);
         if (!program.invariantBorrows && symbol.kind == SymbolKind.Function && symbol.visible
             && table.file(symbol.file).nativeModule != "") {
-            for (def parameter <- info.parameters)
-                if (parameter.boundType().borrowed()) program.invariantBorrows = true;
+            for (def parameter <- info.parameters) |parameter.boundType().borrowed()|
+                program.invariantBorrows = true;
         }
         program.add(info);
         id++;
@@ -391,7 +391,7 @@ pub fn resolveSignatures(CheckedProgram program) {
     while (id <= table.size() && !table.failed) {
         Symbol s := table.get(id);
         checkSignatureTypes(program, id, program.signature(id), s.span);
-        if (table.failed) return;
+        return |table.failed|;
         if (callable(s.kind) && s.kind != SymbolKind.StateMethodContract) overloads(program, id);
         if (s.kind == SymbolKind.Type && (program.signature(id).parents::size > 0
             || table.syntax(id).kind == NodeKind.ClassDeclaration)) checkParents(program, id);

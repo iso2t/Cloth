@@ -39,8 +39,7 @@ pub fn<FunctionRef> comparisonBody(ProgramLowering owner, ResolvedType type, str
             m.position(matched);
             bool competing = false;
             ValueRef tie = m.constant(m.integer(1), 0);
-            for (def j <- (i + 1)..methods::size) {
-                if (moreSpecific(program, method, methods[j])) continue;
+            for (def j <- (i + 1)..methods::size) |!moreSpecific(program, method, methods[j])| {
                 competing = true;
                 tie = m.binary(Operator.OPipe, tie, matchesPeer(owner, peer, methods[j].parameter), false);
             }

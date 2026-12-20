@@ -338,7 +338,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
             fail("Invalid array check");
     }
     pub mt arrayCall(string operation, ValueRef[] args, TypeRef? element ?: null) {
-        if (!valid()) return;
+        return |!valid()|;
         usize refs := valueRefs(h.context, args);
         if (refs == 0 || (element != null && !element.belongsTo(h.context)) ||
             !buildArrayCall(h.builder, operation, refs, args::size, if (element == null) 0 else element.handle))
@@ -355,7 +355,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
                      buildCellBacking(h.builder, owner.handle, buffer.handle) else 0, "Invalid array cell backing");
 
     pub mt cellsCall(string operation, final ValueRef[] args) {
-        if (!valid()) return;
+        return |!valid()|;
         usize refs := valueRefs(h.context, args);
         if (refs == 0 || !buildCellsCall(h.builder, operation, refs, args::size)) fail("Invalid cell runtime call");
         freeRefs(refs);
@@ -368,7 +368,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
                      "Invalid row layout");
 
     pub mt rowsCall(string operation, ValueRef[] args, ValueRef layout) {
-        if (!valid()) return;
+        return |!valid()|;
         args.append(layout);
         usize refs := valueRefs(h.context, args);
         if (refs == 0 || !buildRowsCall(h.builder, operation, refs, args::size)) fail("Invalid row runtime call");

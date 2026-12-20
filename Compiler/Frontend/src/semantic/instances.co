@@ -91,7 +91,7 @@ fn dependencyTrace(SymbolTable table, DiagnosticCode code, string message, Token
         def step := queue[path[path::size - i - 1]];
         if (!(step.site.source === site.source) || sameSite(step.site, site)) continue;
         bool repeated = false;
-        for (def prior <- sites) if (sameSite(prior, step.site)) repeated = true;
+        for (def prior <- sites) |sameSite(prior, step.site)| repeated = true;
         if (repeated) continue;
         sites.append(step.site);
         labels += #"\ndependency {i + 1}: '{table.get(step.symbol).name}' required here";
@@ -147,7 +147,7 @@ pub fn<bool> newReceiver(final GenericInstance[] queue, ResolvedType owner) {
 }
 
 fn<bool> seen(CheckedProgram program, final GenericInstance[] queue, usize target, ResolvedType receiver, ResolvedType[] types) {
-    for (def item <- queue) if (item.matches(program, target, receiver, types)) return true;
+    for (def item <- queue) |item.matches(program, target, receiver, types)| return true;
     return false;
 }
 
@@ -167,8 +167,7 @@ final typedef<class> TemplateTypes {
         if (end == null) return type, 0;
         string values = type.name.substring(open + 1, end);
         if (values.startsWith("@")) {
-            for (def list <- lists) {
-                if (list.key != values) continue;
+            for (def list <- lists) |list.key == values| {
                 if (!receiver) return type, list.depth;
                 return {type.name.replace(list.key, list.values), type.symbol}, list.depth;
             }
@@ -187,7 +186,7 @@ final typedef<class> TemplateTypes {
     }
 
     mt<string> intern(string values, usize depth) {
-        for (def list <- lists) if (list.values == values) return list.key;
+        for (def list <- lists) |list.values == values| return list.key;
         string key := #"@{lists::size}";
         lists.append({key, values, depth});
         return key;
@@ -220,8 +219,7 @@ pub fn checkDependencies(CheckedProgram program, TemplateUse[] uses) {
     while (next < queue::size && !program.table.failed) {
         def current := queue[next];
         next++;
-        for (def edge <- uses) {
-            if (edge.caller != current.symbol) continue;
+        for (def edge <- uses) |edge.caller == current.symbol| {
             def receiver, nesting = pool.compact(current.apply(program, edge.receiver), true);
             ResolvedType[] types = [];
             for (def t <- edge.arguments) {
@@ -241,7 +239,7 @@ pub fn checkDependencies(CheckedProgram program, TemplateUse[] uses) {
                                      applicationSpan(program.table, edge.caller, edge.site), next, symbolic};
             checkGenericLimit(program.table, item.symbol, item.site, depth, if (charge) charged else 0, nesting, symbolic,
                               queue = queue, parent = next);
-            if (program.table.failed) break;
+            break |program.table.failed|;
             if (charge) charged++;
             queue.append(item);
         }

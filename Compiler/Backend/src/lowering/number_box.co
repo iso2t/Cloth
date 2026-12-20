@@ -28,7 +28,7 @@ fn<ValueRef> comparison(FunctionLowering f, ResolvedType type, TypeRef storage, 
 }
 
 fn<ValueRef> descriptor(FunctionLowering f, NodeId site, ResolvedType type, ResolvedType number, usize bytes) {
-    for (def item <- f.owner.numberTypes) if (item.name == type.name) return item.descriptor;
+    for (def item <- f.owner.numberTypes) |item.name == type.name| return item.descriptor;
     def m := f.module;
     def storage := f.owner.valueType(f.context, site, type);
     def pointer := m.pointer();

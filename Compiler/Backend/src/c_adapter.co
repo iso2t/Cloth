@@ -33,8 +33,7 @@ fn<string> assertion(CheckedProgram program, CBinding binding, string condition,
 fn<string> targetChecks(CheckedProgram program, final CBinding[] bindings) {
     string text = "";
     for (def type <- [CType.Float32, CType.Float64, CType.Size, CType.Bytes]) {
-        for (def b <- bindings) {
-            if (!b.uses(type) && !(type == CType.Size && b.uses(CType.Bytes))) continue;
+        for (def b <- bindings) |b.uses(type) || (type == CType.Size && b.uses(CType.Bytes))| {
             if (type == CType.Size) {
                 text += assertion(program, b, #"sizeof(__SIZE_TYPE__) * __CHAR_BIT__ == {program.sizeBits}",
                                   #"Cloth usize requires a {program.sizeBits}-bit C size_t");
@@ -72,7 +71,7 @@ fn<string> inlineBody(CheckedProgram program, CBinding b, string adapter, bool e
             bool taken = true;
             while (taken) {
                 taken = false;
-                for (def other <- params) if (other.name == |(arg, arg + "_size")) taken = true;
+                for (def other <- params) |other.name == |(arg, arg + "_size")| taken = true;
                 if (taken) arg += "_";
             }
             args += CType.Bytes.spelling + #"{arg}, __SIZE_TYPE__ {arg}_size\n";
@@ -148,8 +147,7 @@ pub fn<string> adapterSource(CheckedProgram program, usize file, final CBinding[
     NodeId? preamble := unit.first(unit.root(), NodeKind.CPreamble);
     if (preamble == null && bindings::size == 0) return "";
     string text = "";
-    for (def binding <- bindings) {
-        if (!binding.uses(CType.Bytes)) continue;
+    for (def binding <- bindings) |binding.uses(CType.Bytes)| {
         text = "struct __cloth_c_bytes { const __UINT8_TYPE__ *data; __SIZE_TYPE__ size; };\n";
         break;
     }

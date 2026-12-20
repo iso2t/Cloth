@@ -35,13 +35,14 @@ typedef<struct> Placement { pub usize[] slots, pub usize? collection; }
 
 fn<usize> parameterIndex(DeclarationInfo info, string label, usize position) {
     if (label == "") return position;
-    for (def i <- 0..info.parameters::size) if (sameName(info.parameters[i].name, label)) return i;
+    for (def i <- 0..info.parameters::size) |sameName(info.parameters[i].name, label)| return i;
     return info.parameters::size;
 }
 
 fn<TokenSpan> ellipsis(SourceUnit unit, Parameter parameter) {
     def decl := unit.node(parameter.node);
-    for (def i <- decl.firstToken..decl.pastToken) if (unit.token(i).lexeme == Operator.OEllipsis) return unit.token(i).span;
+    for (def i <- decl.firstToken..decl.pastToken) |unit.token(i).lexeme == Operator.OEllipsis|
+        return unit.token(i).span;
     return decl.span;
 }
 
@@ -165,8 +166,7 @@ fn<ResolvedType[]> infer(Body b, ResolvedType pattern, ResolvedType actual, Decl
     if (info.generics::size == 0 || actual.name == |(Keyword.KNull, "never")) return types;
     string base := baseName(pattern.name);
     ResolvedType[] result = types;
-    for (def i <- 0..info.generics::size) {
-        if (info.generics[i] != base || result[i].name != &("", Operator.OUnderscore)) continue;
+    for (def i <- 0..info.generics::size) |info.generics[i] == base, result[i].name == |("", Operator.OUnderscore)| {
         ResolvedType t = actual;
         ResolvedType p = pattern;
         while (p.nullable() || p.array()) {
@@ -378,8 +378,7 @@ fn<Match> matchPlacement(Body b, NodeId site, usize id, usize scope, Declaration
             def p := info.parameters[mapping[i]];
             def pattern := if (placement.collection == mapping[i]) p.type else p.boundType();
             def evidence := infer(b, memberType(b, pattern, receiver, owner), args[i].type, info, open);
-            for (def j <- 0..types::size) {
-                if (evidence[j].name == |("", Operator.OUnderscore)) continue;
+            for (def j <- 0..types::size) |evidence[j].name != &("", Operator.OUnderscore)| {
                 NodeId? prior := sources[j];
                 if (prior != null) {
                     if (conflict(b, scope, info.generics[j], types[j], evidence[j], prior, args[i].node, onlyChoice))
@@ -390,8 +389,7 @@ fn<Match> matchPlacement(Body b, NodeId site, usize id, usize scope, Declaration
                 sources[j] = args[i].node;
             }
         }
-        for (def i <- 0..args::size) {
-            if (!literalCandidate(b, args[i].node)) continue;
+        for (def i <- 0..args::size) |literalCandidate(b, args[i].node)| {
             def p := info.parameters[mapping[i]];
             def pattern := if (placement.collection == mapping[i]) p.type else p.boundType();
             types = infer(b, memberType(b, pattern, receiver, owner), args[i].type, info, types);
@@ -472,8 +470,7 @@ fn<Match> matchPlacement(Body b, NodeId site, usize id, usize scope, Declaration
             if (target.name == "") continue;
             ResolvedType pattern := memberType(b, info.results[i], receiver, owner);
             def evidence := infer(b, pattern, resultContext(b, id, pattern, target), info, open);
-            for (def j <- 0..types::size) {
-                if (evidence[j].name == |("", Operator.OUnderscore)) continue;
+            for (def j <- 0..types::size) |evidence[j].name != &("", Operator.OUnderscore)| {
                 if (types[j].name != &("", Operator.OUnderscore) &&
                     conflict(b, scope, info.generics[j], types[j], evidence[j], site, site, onlyChoice))
                     return {-2, [], [], null};
@@ -557,11 +554,9 @@ fn<ResolvedType[]> completeTypes(Body b, NodeId id, usize target, usize callee, 
 pub fn checkPositionalArguments(Body b, NodeId id, usize start, usize offset, usize arity, bool checked) {
     def n := b.node(id);
     NodeId? label = null;
-    for (def i <- offset..n.childCount) {
-        if (b.part(id, i).kind == NodeKind.NamedArgument) {
-            label = b.child(id, i);
-            break;
-        }
+    for (def i <- offset..n.childCount) |b.part(id, i).kind == NodeKind.NamedArgument| {
+        label = b.child(id, i);
+        break;
     }
     usize count := n.childCount - offset;
     if (label == null && count == arity && start == offset) return;
@@ -580,7 +575,7 @@ fn<bool> mayCall(SourceUnit unit, NodeId id) {
     def n := unit.node(id);
     if (n.kind == |(.CallExpression, .MemberCallExpression, .ScopedCallExpression,
                     .SafeMemberCallExpression, .NewExpression, .DeleteExpression)) return true;
-    for (def i <- 0..n.childCount) if (mayCall(unit, unit.child(id, i))) return true;
+    for (def i <- 0..n.childCount) |mayCall(unit, unit.child(id, i))| return true;
     return false;
 }
 
@@ -633,8 +628,8 @@ fn<bool> simpleDelegation(Body b, usize target) {
 fn<usize> constructorProof(Body b, ResolvedType receiver, final ResolvedType[] required) {
     usize scope = b.context;
     while (scope != 0 && b.table.get(scope).kind != SymbolKind.File) {
-        for (def name <- b.program.signature(scope).generics) {
-            if (!sameType(b.program.specializeType(b.body, plain(name)), receiver)) continue;
+        for (def name <- b.program.signature(scope).generics)
+            |sameType(b.program.specializeType(b.body, plain(name)), receiver)| {
             usize owner, NodeId? parameter = genericParameter(b.table, scope, name);
             if (parameter == null) continue;
             for (def proof <- b.table.constructorsFor(owner, parameter)) {
@@ -702,8 +697,7 @@ fn<bool> literalCandidate(Body b, NodeId id) {
         when |(.GroupExpression, .UnaryExpression) = literalCandidate(b, b.child(id, 0));
         when .IfExpression |n.childCount % 2 == 0| = false;
         when |(.IfExpression, .MatchExpression) = {
-            for (def i <- 0..n.childCount) {
-                if (!n.isArm(i)) continue;
+            for (def i <- 0..n.childCount) |n.isArm(i)| {
                 NodeId tail = b.child(id, i);
                 if (b.node(tail).kind == NodeKind.Block && b.node(tail).childCount > 0)
                     tail = b.child(tail, b.node(tail).childCount - 1);
@@ -722,7 +716,7 @@ fn<bool> literalCandidate(Body b, NodeId id) {
 fn<bool> fitsNumericArguments(Body b, NodeId site, usize offset, usize target) {
     def info := b.program.signature(target);
     if (info.generics::size == 0) return true;
-    for (def p <- info.parameters) if (p.variadic) return true;
+    for (def p <- info.parameters) |p.variadic| return true;
     Placement? placement := place(b, site, offset, target, info, false, false);
     if (placement == null) return false;
     for (def i <- 0..placement.slots::size) {
@@ -812,7 +806,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     if (n.kind == NodeKind.NewExpression && method.kind == SymbolKind.Constructor && b.program.generic(method.owner)) {
         def supplied := b.program.structArguments(b.body, receiver);
         bool inferType = supplied::size == 0 || supplied::size < b.program.signature(method.owner).generics::size;
-        for (def type <- supplied) if (type.name == Operator.OUnderscore) inferType = true;
+        for (def type <- supplied) |type.name == Operator.OUnderscore| inferType = true;
         if (inferType) {
             inferredClass = method.owner;
             explicit = supplied;
@@ -830,8 +824,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     bool canonical := contract != null && contract.matchesAll(b, choices, receiver);
     bool console := consoleOverload(b.program, choices[0]);
     if (console) {
-        for (def i <- offset..n.childCount) {
-            if (b.part(id, i).kind != NodeKind.NamedArgument) continue;
+        for (def i <- offset..n.childCount) |b.part(id, i).kind == NodeKind.NamedArgument| {
             b.table.fail(DiagnosticCode.InvalidArgumentBinding, #"'{method.name}' takes positional arguments",
                          b.unit.nameSpan(b.child(id, i)));
             return empty();
@@ -870,7 +863,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     if (viable::size != 0) choices = viable;
     if (choices::size > 1) {
         usize[] matching = [];
-        for (def target <- choices) if (fitsNumericArguments(b, id, offset, target)) matching.append(target);
+        for (def target <- choices) |fitsNumericArguments(b, id, offset, target)| matching.append(target);
         if (matching::size != 0) choices = matching;
     }
     DeclarationInfo first := candidateSignature(b, choices[0], inferredClass);
@@ -914,8 +907,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     // A conversion of the result to bool, for example, supplies no width.
     if (hint != null && first.generics::size != 0) {
         def contextual := initialTypes(b, scope, first, initial, hint);
-        for (def i <- 0..initial::size) {
-            if (initial[i].name != &("", Operator.OUnderscore)) continue;
+        for (def i <- 0..initial::size) |initial[i].name == |("", Operator.OUnderscore)| {
             def bound := b.program.parameterBound(choices[0], first.generics[i]);
             if (!numericWidthBound(bound) || satisfies(b, choices[0], contextual[i], bound)) initial[i] = contextual[i];
         }
@@ -926,13 +918,12 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     for (def candidate <- choices) {
         def signature := b.program.signature(candidate);
         if (signature.borrowedResult()) mayBorrow = true;
-        for (def parameter <- signature.parameters) if (parameter.type.reference()) { mayReference = true; break; }
+        for (def parameter <- signature.parameters) |parameter.type.reference()| { mayReference = true; break; }
         if (mayBorrow && mayReference) break;
     }
     Placement? positions = null;
     if (choices::size == 1 && !indirect) {
-        for (def p <- first.parameters) {
-            if (!p.variadic) continue;
+        for (def p <- first.parameters) |p.variadic| {
             bool tail := first.parameters[first.parameters::size - 1].variadic;
             positions = place(b, id, offset, choices[0], first, tail, !tail);
             if (b.failed()) return empty();
@@ -1215,8 +1206,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     }
     bool parts := chosen.collection != null && consoleParts(b, best, info);
     if (consoleOverload(b.program, best)) {
-        for (def i <- 0..args::size) {
-            if (chosen.mapping[i] != 0 || info.parameters[0].type.name == "ConsoleStream") continue;
+        for (def i <- 0..args::size) |chosen.mapping[i] == 0, info.parameters[0].type.name != "ConsoleStream"| {
             def type := args[i].type;
             if (!b.program.printable(type))
                 b.table.fail(DiagnosticCode.InvalidBuiltinArgument, #"'{selected.name}' requires a printable value, got {type.name}",
@@ -1235,10 +1225,9 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     if (b.stopped && (chosenState || console || positions != null || constructing)) return empty(false);
     if (chosenState) {
         if (args::size < info.parameters::size) {
-            for (def i <- 0..info.parameters::size) {
-                if (!info.parameters[i].optional) continue;
+            for (def i <- 0..info.parameters::size) |info.parameters[i].optional| {
                 bool supplied = false;
-                for (def written <- chosen.mapping) if (written == i) supplied = true;
+                for (def written <- chosen.mapping) |written == i| supplied = true;
                 if (!supplied && mayCall(b.table.unit(best), info.parameters[i].node)) b.unknownEffect();
             }
         }

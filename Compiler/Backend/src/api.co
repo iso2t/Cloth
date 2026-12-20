@@ -346,7 +346,7 @@ pub fn<usize> buildBoolean(usize builder, usize value) = interop<C> {
 
 // The native binding dispatches on stable labels, independent of source spelling.
 fn<Operator> scalarOperator(string spelling) {
-    for (def op <- Operator::values) if (spelling == op) return op;
+    for (def op <- Operator::values) |spelling == op| return op;
     return Operator.OError;
 }
 

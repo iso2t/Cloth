@@ -149,7 +149,7 @@ pub fn initializeClass(FunctionLowering f, NodeId declaration) {
         def child := f.unit.child(declaration, i);
         if (f.unit.node(child).kind == NodeKind.ParentType && program.callTarget(f.context, child) != null)
             call(f, child);
-        if (!f.active()) return;
+        return |!f.active()|;
     }
     def fields := program.structFields(f.context, type);
     usize index = program.table.head(type.symbol);
@@ -167,7 +167,7 @@ pub fn initializeClass(FunctionLowering f, NodeId declaration) {
             NodeId source := f.unit.child(id, n.childCount - 1);
             value = f.lowerAs(source, field);
         }
-        if (!f.active()) return;
+        return |!f.active()|;
         def slot := objectField(f, id, entry.target, f.objectSelf, true);
         if (field.payload().dynamicArray()) assignArray(f, id, slot, field, value);
         else initializeField(f, id, field, slot, value);

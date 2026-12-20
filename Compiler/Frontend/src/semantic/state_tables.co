@@ -18,9 +18,10 @@ pub typedef<struct> StateSelection {
 
 pub fn<usize> stateDefinition(SymbolTable table, usize selection) {
     def chosenState := table.get(selection);
-    if (chosenState.kind == SymbolKind.State) return selection;
-    for (def target <- lookup(table, table.get(chosenState.owner).owner, chosenState.name))
-        if (table.get(target).kind == SymbolKind.State) return target;
+    return selection |chosenState.kind == SymbolKind.State|;
+    def scope := table.get(chosenState.owner).owner;
+    for (def target <- lookup(table, scope, chosenState.name)) |table.get(target).kind == SymbolKind.State|
+        return target;
     return 0;
 }
 
@@ -29,7 +30,7 @@ pub fn<TokenSpan> initialKeyword(SymbolTable table, usize selection) {
     def unit := table.unit(selection);
     for (def i <- 0..unit.node(symbol.declaration).childCount) {
         def part := unit.childNode(symbol.declaration, i);
-        if (part.kind == NodeKind.Modifier && part.value == Keyword.KDefault) return part.span;
+        return part.span |part.kind == NodeKind.Modifier, part.value == Keyword.KDefault|;
     }
     return symbol.span;
 }
@@ -40,8 +41,8 @@ pub fn<NodeId?> initialArgument(SymbolTable table, usize selection) {
     for (def i <- 0..unit.node(chosenState.declaration).childCount) {
         def child := unit.child(chosenState.declaration, i);
         def kind := unit.node(child).kind;
-        if (kind == NodeKind.Modifier) continue;
-        if (kind == NodeKind.TypeReference) return null;
+        continue |kind == NodeKind.Modifier|;
+        return null |kind == NodeKind.TypeReference|;
         return child;
     }
     return null;
@@ -49,9 +50,9 @@ pub fn<NodeId?> initialArgument(SymbolTable table, usize selection) {
 
 pub fn<usize> matchingContract(CheckedProgram program, final usize[] contracts, usize method) {
     def name := program.table.get(method).name;
-    for (def contract <- contracts)
-        if (sameName(program.table.get(contract).name, name)
-            && sameSignature(program.signature(method), program.signature(contract))) return contract;
+    for (def contract <- contracts) |sameName(program.table.get(contract).name, name),
+                                      sameSignature(program.signature(method), program.signature(contract))|
+        return contract;
     return 0;
 }
 
@@ -82,8 +83,8 @@ fn checkImplementation(CheckedProgram program, usize method, usize contract) {
     bool matches = matchingResults(info, expected);
     if (prior.kind != SymbolKind.StateMethodContract) {
         if (symbol.visible != prior.visible) matches = false;
-        for (def i <- 0..info.parameters::size)
-            if (!sameName(info.parameters[i].name, expected.parameters[i].name)) matches = false;
+        for (def i <- 0..info.parameters::size) |!sameName(info.parameters[i].name, expected.parameters[i].name)|
+            matches = false;
     }
     if (!matches) table.fail(DiagnosticCode.InvalidStateContract,
         "State method does not match its shared contract", symbol.span, "", prior.span);
@@ -199,8 +200,7 @@ pub fn<StateSelection[]> classStates(CheckedProgram program, ResolvedType type) 
 pub fn<usize> stateImplementation(CheckedProgram program, usize definition, usize contract) {
     def table := program.table;
     def requirement := table.get(contract);
-    for (def candidate <- table.find(definition, requirement.name)) {
-        if (table.get(candidate).kind != SymbolKind.Method) continue;
+    for (def candidate <- table.find(definition, requirement.name)) |table.get(candidate).kind == SymbolKind.Method| {
         if (candidate == contract) return candidate;
         def info := program.signature(candidate);
         def expected := program.signature(contract);

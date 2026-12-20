@@ -109,7 +109,7 @@ pub fn yieldResults(FunctionLowering f, NodeId site, ResultExit exit, ValueRef[]
     def packed := packResults(f, site, exit.types, values);
     // Release only this edge. Other paths can still use the same owners.
     f.cleanup(exit.mark, false, false);
-    if (!f.active()) return;
+    return |!f.active()|;
     def from := f.module.jump(exit.end);
     if (exit.phi.handle != 0) f.module.incoming(exit.phi, packed, from);
 }

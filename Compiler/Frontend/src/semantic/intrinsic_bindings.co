@@ -179,8 +179,7 @@ pub fn<IntrinsicBinding[]> registerIntrinsics(SymbolTable table) {
                 invalid(table, key, span, problem);
                 break;
             }
-            for (def prior <- bindings) {
-                if (prior.key != key) continue;
+            for (def prior <- bindings) |prior.key == key| {
                 table.fail(DiagnosticCode.InvalidIntrinsicBinding, #"Compiler binding '{key}' is already declared",
                            span, "duplicate binding", prior.span, "first declared here");
                 return bindings;
@@ -188,7 +187,7 @@ pub fn<IntrinsicBinding[]> registerIntrinsics(SymbolTable table) {
             if (key == "collections.ownership.set_cleanup") table.owningList = symbol.owner;
             bindings.append({id, key, span, spec});
         }
-        if (table.failed) break;
+        break |table.failed|;
     }
     return bindings;
 }
@@ -219,7 +218,7 @@ fn<usize> fileError(SymbolTable table, usize owner, string key) {
     bool writes := key == |("io.file.write", "io.file.close_checked");
     if (key == "io.file.seek" || writes) cases.append("SeekFailed");
     if (writes) cases.append("WriteFailed");
-    for (def name <- cases) if (table.member(errors, name, SymbolKind.EnumCase) == 0) return 0;
+    for (def name <- cases) |table.member(errors, name, SymbolKind.EnumCase) == 0| return 0;
     return errors;
 }
 

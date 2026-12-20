@@ -19,9 +19,9 @@ fn enter(FunctionLowering f, NodeId site, ValueRef handle, StateSelection select
     TypeRef stored = {0, 0};
     if (argument != null) {
         stored = f.owner.valueType(f.context, site, type);
-        if (!f.active()) return;
+        return |!f.active()|;
         value = snapshot(f, argument, type, f.lowerAs(argument, type));
-        if (!f.active()) return;
+        return |!f.active()|;
     } else if (type.name != Keyword.KVoid) {
         f.fail(site, "Expected a state payload");
         return;
@@ -52,8 +52,7 @@ fn enter(FunctionLowering f, NodeId site, ValueRef handle, StateSelection select
 // constructor for the actual allocated class runs the selected entry hook.
 pub fn initializeState(FunctionLowering f, ResolvedType host) {
     def m := f.module;
-    for (def selection <- f.owner.program.states(host)) {
-        if (!selection.initial) continue;
+    for (def selection <- f.owner.program.states(host)) |selection.initial| {
         def begin := m.runtime("object_begin_initial", m.integer(8), [f.objectSelf, typeTag(f.owner, host)]);
         def activate := m.block("state.initial");
         def done := m.block("state.ready");
@@ -84,7 +83,7 @@ pub fn statePrologue(FunctionLowering f, NodeId site, usize symbol, bool initial
     def type := selection.payload;
     if (type.name == Keyword.KVoid) return;
     def stored := f.owner.valueType(f.context, site, type);
-    if (!f.active()) return;
+    return |!f.active()|;
     def m := f.module;
     def address := m.runtime("object_payload", m.pointer(), [f.objectSelf, stateTag(f.owner, selection.symbol)]);
     f.statePayload = snapshot(f, site, type, m.loadBuffer(stored, address));

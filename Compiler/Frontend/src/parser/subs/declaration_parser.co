@@ -63,7 +63,7 @@ pub fn parseItems(Parser p, bool braced ?: false, string scope ?: "", string own
             p.finish(groups.removeAt(groups::size - 1), NodeKind.PublicBlock);
             continue;
         }
-        if (braced && p.at(Operator.OBraceClose)) break;
+        break |braced, p.at(Operator.OBraceClose)|;
         visibility(p);
         if (allowNested && (p.at(Keyword.KTypeDef) || (p.at(Keyword.KFinal) && p.at(Keyword.KTypeDef, 1)))
             && scope != Keyword.KIntrinsic) {
@@ -111,7 +111,7 @@ fn structFields(Parser p, Mark first) {
         parseType(p);
         string name := p.identifier("a struct field name");
         p.finish(start, NodeKind.FieldDeclaration, name);
-        if (!p.take(Operator.OComma)) break;
+        break |!p.take(Operator.OComma)|;
         start = p.mark();
         visibility(p);
     }
@@ -125,12 +125,12 @@ fn enumCases(Parser p, Mark first) {
         if (p.take(Operator.OParenOpen) && !p.take(Operator.OParenClose)) {
             while (!p.failed) {
                 parseExpression(p);
-                if (p.take(Operator.OParenClose)) break;
+                break |p.take(Operator.OParenClose)|;
                 p.expect(Operator.OComma);
             }
         }
         p.finish(start, NodeKind.EnumCase, name);
-        if (!p.take(Operator.OComma)) break;
+        break |!p.take(Operator.OComma)|;
         start = p.mark();
         visibility(p);
     }
@@ -138,7 +138,7 @@ fn enumCases(Parser p, Mark first) {
 }
 
 fn headerFields(Parser p, bool payload, Operator close) {
-    if (p.take(close)) return;
+    return |p.take(close)|;
     while (!p.failed) {
         Mark start := p.mark();
         if (p.at(Keyword.KPublic) && p.at(Operator.OBraceOpen, 1)) {
@@ -159,13 +159,13 @@ fn headerFields(Parser p, bool payload, Operator close) {
                 p.finish(start, NodeKind.HeaderField, name);
             } else parseParameter(p, start, true);
         }
-        if (p.take(close)) return;
+        return |p.take(close)|;
         p.expect(Operator.OComma);
     }
 }
 
 fn parents(Parser p, bool contract) {
-    if (!p.take(Operator.OColon)) return;
+    return |!p.take(Operator.OColon)|;
     do {
         Mark start := p.mark();
         if (!p.isToken(TokenType.Identifier))

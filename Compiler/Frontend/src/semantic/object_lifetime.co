@@ -26,13 +26,12 @@ pub typedef<struct> ObjectPath { pub Handle[] handles, pub ListFacts lists; }
 typedef<struct> Joined { pub usize left, pub usize right, pub usize identity; }
 
 fn<Handle?> lookup(final Handle[] handles, NodeId key) {
-    for (def h <- handles) if (h.binding.index == key.index) return h;
+    for (def h <- handles) |h.binding.index == key.index| return h;
     return null;
 }
 
 fn<Handle[]> store(Handle[] handles, Handle h) {
-    for (def i <- 0..handles::size) {
-        if (handles[i].binding.index != h.binding.index) continue;
+    for (def i <- 0..handles::size) |handles[i].binding.index == h.binding.index| {
         handles[i] = h;
         return handles;
     }
@@ -105,7 +104,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
                 sites = a.deletions;
                 for (def site <- b.deletions) {
                     bool seen = false;
-                    for (def prior <- sites) if (prior == site) { seen = true; break; }
+                    for (def prior <- sites) |prior == site| { seen = true; break; }
                     if (!seen) sites.append(site);
                 }
             }
@@ -296,8 +295,8 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
             bool deleting := k == NodeKind.DeleteExpression;
             check(h, where, !deleting && unit.node(receiver).value == Keyword.KSelf);
             if (deleting && presence(handles, receiver) == true) {
-                for (def i <- 0..handles::size)
-                    if (handles[i].identity == h.identity) handles[i].deletions.append(n.pastToken - 1);
+                for (def i <- 0..handles::size) |handles[i].identity == h.identity|
+                    handles[i].deletions.append(n.pastToken - 1);
             }
         } else if (k == |(.CallExpression, .MemberCallExpression,
                           .SafeMemberCallExpression, .ScopedCallExpression)) {
@@ -391,11 +390,10 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
             usize parent := pending[last];
             pending.removeAt(last);
             bool children = false;
-            for (def owned <- path.lists.owners) {
-                if (owned.list != parent) continue;
+            for (def owned <- path.lists.owners) |owned.list == parent| {
                 children = true;
-                for (def i <- 0..path.handles::size)
-                    if (path.handles[i].identity == owned.item) path.handles[i].deletions.append(token);
+                for (def i <- 0..path.handles::size) |path.handles[i].identity == owned.item|
+                    path.handles[i].deletions.append(token);
             }
             usize[]? items := path.lists.order(parent);
             if (items == null) {
