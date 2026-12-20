@@ -5,6 +5,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -58,6 +59,7 @@ class SeedTests(unittest.TestCase):
         args.manifest.write_text(json.dumps(release))
         return args, release
 
+    @patch.dict(os.environ, GITHUB_TOKEN="test-token")
     def test_download_latest_attested_host_once(self):
         args, release = self.release()
         calls = []
@@ -66,6 +68,9 @@ class SeedTests(unittest.TestCase):
                      base + "seeds.json.sigstore.json": b"bundle", base + args.archive.name: args.archive.read_bytes()}
 
         def download(url, timeout):
+            if not calls:
+                self.assertEqual(url.get_header("Authorization"), "Bearer test-token")
+                url = url.full_url
             calls.append(url)
             return BytesIO(responses[url])
 
@@ -92,8 +97,9 @@ class SeedTests(unittest.TestCase):
     def test_only_no_full_release_uses_original_prerelease(self):
         original = json.loads(seed.LEGACY.read_bytes())
         missing = HTTPError(seed.LATEST, 404, "not found", {}, BytesIO())
-        with patch.object(seed, "urlopen", side_effect=missing):
+        with patch.dict(os.environ, clear=True), patch.object(seed, "urlopen", side_effect=missing) as download:
             self.assertEqual(seed.latest_release(self.root), original)
+            self.assertIsNone(download.call_args.args[0].get_header("Authorization"))
         for responses in ([HTTPError(seed.LATEST, 403, "forbidden", {}, BytesIO())],
                           [BytesIO(b'{"tag_name":"test-release"}'), missing]):
             with patch.object(seed, "urlopen", side_effect=responses), self.assertRaises(HTTPError):
