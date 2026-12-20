@@ -3,193 +3,235 @@
 
 # A statement has exactly the same coverage obligation as a value.
 EXPECT: C3154
-fn f(bool flag) { flag... { true {} } }
+fn f(bool flag) { flag... { when true = {}; } }
 
 EXPECT: OK
-fn f(bool flag) { flag... { true {} else {} } }
+fn f(bool flag) { flag... { when true = {}; when _ = {}; } }
 
 EXPECT: C3154
-fn<int?> f(bool flag) = flag... { false = null; };
+fn<int?> f(bool flag) = flag... { when false = null; };
 
 EXPECT: C3154
 typedef<enum> Mode { pub A, pub B, Hidden; }
-fn<int> f(Mode m) = m... { .A = 0; .B = 1; };
+fn<int> f(Mode m) = m... { when .A = 0; when .B = 1; };
 
 EXPECT: C3089
 typedef<enum> Mode { pub A, Hidden; }
-fn<int> f(Mode m) = m... { .A = 0; .Hidden = 1; };
+fn<int> f(Mode m) = m... { when .A = 0; when .Hidden = 1; };
 
 EXPECT: C3095
 typedef<enum> Mode { pub A, pub B; }
-fn<int> f(Mode m) = m... { .C = 0; else = 1; };
+fn<int> f(Mode m) = m... { when .C = 0; when _ = 1; };
 
 EXPECT: C3154
 typedef<enum> Mode { pub A, pub B; }
-fn<int> f(Mode? m) = m... { |(.A, .B) = 0; };
+fn<int> f(Mode? m) = m... { when |(.A, .B) = 0; };
 
 EXPECT: OK
 typedef<enum> Mode { pub A, pub B; }
-fn<int> f(Mode? m) = m... { |(.A, .B) = 0; null = 1; };
+fn<int> f(Mode? m) = m... { when |(.A, .B) = 0; when null = 1; };
 
 EXPECT: C3154
-fn<int> f(bool x, bool p) = x... { true if (p) = 0; true if (!p) = 1; false = 2; };
+fn<int> f(bool x, bool p) = x... { when true |p| = 0; when true |!p| = 1; when false = 2; };
 
 EXPECT: OK
-fn<int> f(bool? x, bool p) = x... { true if (p) = 0; true = 1; false = 2; null = 3; };
+fn<int> f(bool? x, bool p) = x... { when true |p| = 0; when true = 1; when false = 2; when null = 3; };
 
 EXPECT: C3155
-fn<int> f(bool x) = x... { true = 0; false = 1; else = 2; };
+fn<int> f(bool x) = x... { when true = 0; when false = 1; when _ = 2; };
 
 EXPECT: C3155
-fn<int> f(bool x, bool p) = x... { true = 0; true if (p) = 1; false = 2; };
+fn<int> f(bool x, bool p) = x... { when true = 0; when true |p| = 1; when false = 2; };
 
 EXPECT: C3155
 typedef<enum> Mode { pub A, pub B, pub C; }
-fn<int> f(Mode m) = m... { |(.A, Mode.B) = 0; .B = 1; .C = 2; };
+fn<int> f(Mode m) = m... { when |(.A, Mode.B) = 0; when .B = 1; when .C = 2; };
 
 EXPECT: C3155
-fn<int> f(int n) = n... { |(1, 0x1) = 0; else = 1; };
+fn<int> f(int n) = n... { when |(1, 0x1) = 0; when _ = 1; };
 
 EXPECT: C3155
-fn<int> f(string s) = s... { "yes" = 0; "yes" = 1; else = 2; };
+fn<int> f(string s) = s... { when "yes" = 0; when "yes" = 1; when _ = 2; };
 
 # Disjoint, partly overlapping, completely shadowed, and empty intervals.
 EXPECT: OK
-fn<int> f(unsigned int<2> n) = n... { 0 = 0; 1 = 1; 2 = 2; 3 = 3; };
+fn<int> f(unsigned int<2> n) = n... { when 0 = 0; when 1 = 1; when 2 = 2; when 3 = 3; };
 
 EXPECT: OK
-fn<int> f(unsigned int<8> n) = n... { &(>= 0, <= 255) = 1; };
+fn<int> f(unsigned int<8> n) = n... { when &(>= 0, <= 255) = 1; };
 
 EXPECT: OK
-fn<int> f(int n) = n... { |(0, &(>= 1, < 3)) = 1; else = 2; };
+fn<int> f(int n) = n... { when |(0, &(>= 1, < 3)) = 1; when _ = 2; };
 
 EXPECT: OK
-fn<int> f(int<129> n) = n... { < 0 = -1; 0 = 0; > 0 = 1; };
+fn<int> f(int<129> n) = n... { when < 0 = -1; when 0 = 0; when > 0 = 1; };
 
 EXPECT: OK
-fn<int> f(int<8> n) = n... { -128..0 = 0; 0..=127 = 1; };
+fn<int> f(int<8> n) = n... { when -128..0 = 0; when 0..=127 = 1; };
 
 EXPECT: OK
-fn<int> f(int n) = n... { &(>= 0, < 5) = 0; |(< 0, >= 5) = 1; };
+fn<int> f(int n) = n... { when &(>= 0, < 5) = 0; when |(< 0, >= 5) = 1; };
 
 EXPECT: OK
-fn<int> f(int n) = n... { 0 = 0; 0..10 = 1; else = 2; };
+fn<int> f(int n) = n... { when 0 = 0; when 0..10 = 1; when _ = 2; };
 
 EXPECT: C3154
-fn<int> f(unsigned int<8> n) = n... { 0..100 = 0; 101..=255 = 1; };
+fn<int> f(unsigned int<8> n) = n... { when 0..100 = 0; when 101..=255 = 1; };
 
 EXPECT: C3155
-fn<int> f(int n) = n... { 0..10 = 0; 10..=20 = 1; 1..=19 = 2; else = 3; };
+fn<int> f(int n) = n... { when 0..10 = 0; when 10..=20 = 1; when 1..=19 = 2; when _ = 3; };
 
 EXPECT: C3155
-fn<int> f(int n) = n... { 5..5 = 2; else = 3; };
+fn<int> f(int n) = n... { when 5..5 = 2; when _ = 3; };
 
 EXPECT: C3155
-fn<int> f(unsigned int<8> n) = n... { < 0 = 1; else = 3; };
+fn<int> f(unsigned int<8> n) = n... { when < 0 = 1; when _ = 3; };
 
 EXPECT: C3004
-fn<int> f(unsigned int<8> n) = n... { 256 = 1; else = 3; };
+fn<int> f(unsigned int<8> n) = n... { when 256 = 1; when _ = 3; };
 
 EXPECT: C3154
-fn<int> f(float n) = n... { < 0.0 = 0; >= 0.0 = 1; };
+fn<int> f(float n) = n... { when < 0.0 = 0; when >= 0.0 = 1; };
 
 EXPECT: C3154
-fn<int> f(int n, int limit) = n... { < limit = 0; >= limit = 1; };
+fn<int> f(int n, int limit) = n... { when < limit = 0; when >= limit = 1; };
 
 EXPECT: C3153
-fn<int> f(int n, int limit) = n... { limit = 0; else = 1; };
+fn<int> f(int n, int limit) = n... { when limit = 0; when _ = 1; };
 
 EXPECT: C3153
-fn<int> f(int n) = n... { "wrong" = 0; else = 1; };
+fn<int> f(int n) = n... { when "wrong" = 0; when _ = 1; };
 
 EXPECT: C3064
-fn<int> f(int n) = n... { null = 0; else = 1; };
+fn<int> f(int n) = n... { when null = 0; when _ = 1; };
 
 EXPECT: C3154
 typedef<enum> Mode { pub A, pub B; pub operator ==(Mode other) = false; }
-fn<int> f(Mode m) = m... { == .A = 0; == .B = 1; };
+fn<int> f(Mode m) = m... { when == .A = 0; when == .B = 1; };
 
 EXPECT: C3154
 typedef<class> Player { pub state<void> A {} pub state<void> B {} }
-fn<int> f(Player p) = p... { is A = 0; is B = 1; };
+fn<int> f(Player p) = p... { when is A = 0; when is B = 1; };
 
 # Arm result joins, control flow, and invalidation of a captured subject.
 EXPECT: C3016
-fn f(bool flag) { def x := flag... { true = "yes"; false = 1; }; }
+fn f(bool flag) { def x := flag... { when true = "yes"; when false = 1; }; }
 
 EXPECT: C3056
-fn<int, int> f(bool flag) = flag... { true = 1, 2; false = 1; };
+fn<int, int> f(bool flag) = flag... { when true = 1, 2; when false = 1; };
 
 EXPECT: C3015
-fn<int> f(bool flag) = flag... { true = 1; false {} };
+fn<int> f(bool flag) = flag... { when true = 1; when false = {}; };
 
 EXPECT: C3069
-fn f(bool flag) { flag... { true { break; } false {} } }
+fn f(bool flag) { flag... { when true = { break; }; when false = {}; } }
 
 EXPECT: C3032
 fn<bool> clear(int?& n) { n = null; return true; }
-fn<int> f(int? n) = n... { is int if (clear(n)) = n; else = 1; };
+fn<int> f(int? n) = n... { when is int |clear(n)| = n; when _ = 1; };
 
 EXPECT: C3147
-fn<int*> f(bool flag, int* p) = flag... { true { int local = 1; &local; } false = p; };
+fn<int*> f(bool flag, int* p) = flag... { when true = { int local = 1; &local; }; when false = p; };
 
 EXPECT: OK
-fn<int> f(int? n) = n... { |(0, 1) if (n < 2) = n; else = -1; };
+fn<int> f(int? n) = n... { when |(0, 1) |n < 2| = n; when _ = -1; };
 
 EXPECT: OK
-fn<int> f(int? n) = n... { != (null) = n; null = 0; };
+fn<int> f(int? n) = n... { when != (null) = n; when null = 0; };
 
 EXPECT: C3032
-fn<int> f(int? n) = n... { |(null, 1) = n; else = -1; };
+fn<int> f(int? n) = n... { when |(null, 1) = n; when _ = -1; };
 
 EXPECT: OK
-fn<int> f(int? n) { n... { null { return 0; } else {} } return n; }
+fn<int> f(int? n) { n... { when null = { return 0; }; when _ = {}; } return n; }
 
 EXPECT: OK
-fn<int> f(int? n) = n... { is 0..10 = n; else = -1; };
+fn<int> f(int? n) = n... { when is 0..10 = n; when _ = -1; };
 
 # The separator, delimiters and fallback are part of the grammar.
 EXPECT: C2000
 fn f(bool b) { b... {} }
 
-EXPECT: C2000
-fn f(bool b) { b... { true := 1; else {} } }
+EXPECT: OK
+fn<int> f(bool when) = when... { when _ = if (when) 1 else 2; };
+
+EXPECT: OK
+fn<int> f(int x, bool guard) = x... { when 1|2 |guard| = 1; when 1 | 2 = 2; when _ = 3; };
+
+EXPECT: OK
+fn<int> f(int n, bool b) = n... { when 0 |b... { when true = true; when _ = false; }| = 1; when _ = 0; };
 
 EXPECT: C2000
-fn f(bool b) { b... { true {} else {} false {} } }
+fn f(bool b) { b... { true = {}; when _ = {}; } }
 
 EXPECT: C2000
-fn f(bool b) { b... { else {} else {} } }
+fn f(bool b) { b... { when true = {}; else = {}; } }
 
 EXPECT: C2000
-fn f(bool b) { b... { else if (b) {} } }
+fn f(bool b) { b... { _ = {}; } }
 
 EXPECT: C2000
-fn f(bool b) { b... { |(true) {} else {} } }
+fn f(bool b) { b... { when true if (b) = {}; when _ = {}; } }
 
 EXPECT: C2000
-fn f(bool b) { b... { &() {} else {} } }
+fn f(bool b) { b... { when true {} when _ = {}; } }
 
 EXPECT: C2013
-fn<int> f(bool b) = b... { true = 1 false = 2; };
+fn f(bool b) { b... { when true = {} when _ = {}; } }
+
+EXPECT: C2000
+fn f(bool b) { b... { when true | b| = {}; when _ = {}; } }
+
+EXPECT: C2000
+fn f(bool b) { b... { when true |b | = {}; when _ = {}; } }
+
+EXPECT: C2000
+fn f(bool b) { b... { when true|b| = {}; when _ = {}; } }
+
+EXPECT: C2000
+fn f(bool b) { b... { when true |b|= {}; when _ = {}; } }
+
+EXPECT: C2000
+fn f(bool b) { b... { when true |b = {}; when _ = {}; } }
+
+EXPECT: C2000
+fn f(bool b) { b... { when true := 1; when _ = {}; } }
+
+EXPECT: C2000
+fn f(bool b) { b... { when true = {}; when _ = {}; when false = {}; } }
+
+EXPECT: C2000
+fn f(bool b) { b... { when _ = {}; when _ = {}; } }
+
+EXPECT: C2000
+fn f(bool b) { b... { when _ |b| = {}; } }
+
+EXPECT: C2000
+fn f(bool b) { b... { when |(true) = {}; when _ = {}; } }
+
+EXPECT: C2000
+fn f(bool b) { b... { when &() = {}; when _ = {}; } }
 
 EXPECT: C2013
-fn<int> f(bool b) = b... { true = 1; false = 2; }
+fn<int> f(bool b) = b... { when true = 1 when false = 2; };
+
+EXPECT: C2013
+fn<int> f(bool b) = b... { when true = 1; when false = 2; }
 
 EXPECT: C3154
-fn<int> f(int n) = n... { != 0..10 = 0; 0..9 = 1; };
+fn<int> f(int n) = n... { when != 0..10 = 0; when 0..9 = 1; };
 
 EXPECT: C3155
-fn<int> f(int n) = n... { != 0..10 = 0; < 0 = 1; else = 2; };
+fn<int> f(int n) = n... { when != 0..10 = 0; when < 0 = 1; when _ = 2; };
 
 EXPECT: C3155
-fn<int> f(int n) = n... { &(>= 0, >= 0) = 0; else = 2; };
+fn<int> f(int n) = n... { when &(>= 0, >= 0) = 0; when _ = 2; };
 
 EXPECT: C3155
-fn<int> f(float n) = n... { 0 = 0; -0.0 = 1; else = 2; };
+fn<int> f(float n) = n... { when 0 = 0; when -0.0 = 1; when _ = 2; };
 
 EXPECT: C3155
-fn<int> f(int n) = n... { is string = 0; else = 2; };
+fn<int> f(int n) = n... { when is string = 0; when _ = 2; };
 
 EXPECT: C3031
-fn f(bool flag) = flag... { true = 1; false = 2; };
+fn f(bool flag) = flag... { when true = 1; when false = 2; };

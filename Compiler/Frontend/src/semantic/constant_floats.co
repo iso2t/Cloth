@@ -61,12 +61,12 @@ pub fn<float<64>> rounded(float<64> x, usize width) = interop<C> {
 pub fn<bool> finite(float<64> x) = interop<C> { return isfinite(x); };
 
 fn<T> calculate<T: float<_>>(string op, T x, T y) = op... {
-    Operator.OPlus.spelling = x + y;
-    Operator.OMinus.spelling = x - y;
-    Operator.OMul.spelling = x * y;
-    Operator.ODiv.spelling = x / y;
-    Operator.OMulMul.spelling = x ** y;
-    else = x % y;
+    when Operator.OPlus.spelling = x + y;
+    when Operator.OMinus.spelling = x - y;
+    when Operator.OMul.spelling = x * y;
+    when Operator.ODiv.spelling = x / y;
+    when Operator.OMulMul.spelling = x ** y;
+    when _ = x % y;
 };
 
 pub fn<float<64>> floatOperation(string op, float<64> x, float<64> y, usize width) {

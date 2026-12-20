@@ -16,11 +16,11 @@ pub final typedef<class> BooleanMethods : PrimitiveMethods(plain(Keyword.KBoolea
 
 pub final typedef<class> CharacterMethods : PrimitiveMethods(plain(Keyword.KCharacter)) {
     pub override mt<PrimitiveSignature?> signature(ResolvedType receiver, string name) = name... {
-        "toInt" = method(Keyword.KInteger.spelling);
-        |("toUpperCase", "toLowerCase") = method(receiver.name);
-        |("isWhitespace", "isLetter", "isDigit", "isLetterOrDigit", "isUpperCase", "isLowerCase") =
+        when "toInt" = method(Keyword.KInteger.spelling);
+        when |("toUpperCase", "toLowerCase") = method(receiver.name);
+        when |("isWhitespace", "isLetter", "isDigit", "isLetterOrDigit", "isUpperCase", "isLowerCase") =
             method(Keyword.KBoolean.spelling);
-        else = null;
+        when _ = null;
     };
 }
 
@@ -29,17 +29,17 @@ pub final typedef<class> StringMethods : PrimitiveMethods(plain(Keyword.KString)
         string text := receiver.name;
         string size := Keyword.KUsize.spelling;
         return name... {
-            "substring" = method(text, size, size);
-            |("replace", "replaceFirst") = method(text, text, text);
-            |("isEmpty", "isBlank") = method(Keyword.KBoolean.spelling);
-            |("trim", "trimStart", "trimEnd", "toUpperCase", "toLowerCase") = method(text);
-            "toChars" = method(CHAR_ARRAY);
-            "charAt" = method(Keyword.KCharacter.spelling, size);
-            "split" = method(STRING_ARRAY, Keyword.KCharacter.spelling, alternateFirst = text);
-            |("contains", "startsWith", "endsWith") = method(Keyword.KBoolean.spelling, text);
-            |("indexOf", "lastIndexOf") = method(size + Operator.OQuestion.spelling, text);
-            |("removePrefix", "removeSuffix") = method(text, text);
-            else = null;
+            when "substring" = method(text, size, size);
+            when |("replace", "replaceFirst") = method(text, text, text);
+            when |("isEmpty", "isBlank") = method(Keyword.KBoolean.spelling);
+            when |("trim", "trimStart", "trimEnd", "toUpperCase", "toLowerCase") = method(text);
+            when "toChars" = method(CHAR_ARRAY);
+            when "charAt" = method(Keyword.KCharacter.spelling, size);
+            when "split" = method(STRING_ARRAY, Keyword.KCharacter.spelling, alternateFirst = text);
+            when |("contains", "startsWith", "endsWith") = method(Keyword.KBoolean.spelling, text);
+            when |("indexOf", "lastIndexOf") = method(size + Operator.OQuestion.spelling, text);
+            when |("removePrefix", "removeSuffix") = method(text, text);
+            when _ = null;
         };
     }
 }

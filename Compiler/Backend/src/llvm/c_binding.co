@@ -89,9 +89,9 @@ pub fn<bool> completeBinding(usize wrapper, string name, CBinding binding) {
     unsigned int<8>[] kinds = [];
     for (def type <- binding.parameters)
         kinds.append(type... {
-            .Bool = 1;
-            .Bytes = 2;
-            else = 0;
+            when .Bool = 1;
+            when .Bytes = 2;
+            when _ = 0;
         });
     return buildCAdapter(wrapper, name, kinds, binding.result == CType.Bool);
 }

@@ -35,22 +35,22 @@ pub fn<bool> compare(string op, ConstantScalar a, ConstantScalar b, ResolvedType
         float<64> x := asFloat(a, width);
         float<64> y := asFloat(b, width);
         return op... {
-            Operator.OEqual.spelling = x == y;
-            Operator.ONotEqual.spelling = x != y;
-            Operator.OLess.spelling = x < y;
-            Operator.OGreater.spelling = x > y;
-            Operator.OLessEqual.spelling = x <= y;
-            else = x >= y;
+            when Operator.OEqual.spelling = x == y;
+            when Operator.ONotEqual.spelling = x != y;
+            when Operator.OLess.spelling = x < y;
+            when Operator.OGreater.spelling = x > y;
+            when Operator.OLessEqual.spelling = x <= y;
+            when _ = x >= y;
         };
     }
     if (op == Operator.OEqual) return a.text == b.text;
     if (op == Operator.ONotEqual) return a.text != b.text;
     int order := compareIntegers(a.text, b.text);
     return op... {
-        Operator.OLess.spelling = order < 0;
-        Operator.OGreater.spelling = order > 0;
-        Operator.OLessEqual.spelling = order <= 0;
-        else = order >= 0;
+        when Operator.OLess.spelling = order < 0;
+        when Operator.OGreater.spelling = order > 0;
+        when Operator.OLessEqual.spelling = order <= 0;
+        when _ = order >= 0;
     };
 }
 

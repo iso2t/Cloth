@@ -156,9 +156,9 @@ fn<SourceModule?> parseModule(Option option, string value, final COptions option
 fn<bool> validRequest(final COptions options, Mode inspection, string emitFlag) {
     bool emit := options.format != null;
     string scan := inspection... {
-        .PrintScan = "-L";
-        .SilentScan = "-l";
-        else = "";
+        when .PrintScan = "-L";
+        when .SilentScan = "-l";
+        when _ = "";
     };
     if (options.mode == Mode.PrintTarget) {
         string conflict := if (options.path != "") "--src" else if (emit) emitFlag else scan;
@@ -256,68 +256,68 @@ pub fn<COptions?> parseOptions(final string[] args) {
         }
 
         option... {
-            .Help { options.mode = Mode.Help; }
-            .Version { options.mode = Mode.Version; }
-            .PrintTarget { options.mode = Mode.PrintTarget; }
-            .TokenTable { inspection = Mode.PrintScan; }
-            .Scan { inspection = Mode.SilentScan; }
-            .Tree { inspection = Mode.Tree; }
-            |(.ShortSymbols, .Symbols) { inspection = Mode.Symbols; }
-            |(.ShortCheck, .Check) { inspection = Mode.Check; }
-            .RecordInterfaces { options.record = true; }
-            .Source {
+            when .Help = { options.mode = Mode.Help; };
+            when .Version = { options.mode = Mode.Version; };
+            when .PrintTarget = { options.mode = Mode.PrintTarget; };
+            when .TokenTable = { inspection = Mode.PrintScan; };
+            when .Scan = { inspection = Mode.SilentScan; };
+            when .Tree = { inspection = Mode.Tree; };
+            when |(.ShortSymbols, .Symbols) = { inspection = Mode.Symbols; };
+            when |(.ShortCheck, .Check) = { inspection = Mode.Check; };
+            when .RecordInterfaces = { options.record = true; };
+            when .Source = {
                 options.path = value;
                 explicitSource = true;
-            }
-            .Library { options.library = directory(value); }
-            .Include { options.includes.append(value); }
-            .CSource { options.sources.append(value); }
-            .Kind {
+            };
+            when .Library = { options.library = directory(value); };
+            when .Include = { options.includes.append(value); };
+            when .CSource = { options.sources.append(value); };
+            when .Kind = {
                 if (value != &("executable", "library")) {
                     error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires {hint}");
                     return null;
                 }
                 kind = value;
-            }
-            .Target { options.triple = value; }
-            .TargetBits {
+            };
+            when .Target = { options.triple = value; };
+            when .TargetBits = {
                 options.bits = value... {
-                    "32" = 32;
-                    "64" = 64;
-                    else {
+                    when "32" = 32;
+                    when "64" = 64;
+                    when _ = {
                         error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires {hint}");
                         return null;
-                    }
+                    };
                 };
-            }
-            .Emit {
+            };
+            when .Emit = {
                 options.format = value... {
-                    "llvm-ir" = EmitKind.LlvmIr;
-                    "assembly" = EmitKind.Assembly;
-                    "object" = EmitKind.Object;
-                    else {
+                    when "llvm-ir" = EmitKind.LlvmIr;
+                    when "assembly" = EmitKind.Assembly;
+                    when "object" = EmitKind.Object;
+                    when _ = {
                         error(DiagnosticCode.InvalidOptionValue.code, #"{arg} requires {hint}");
                         return null;
-                    }
+                    };
                 };
                 emitFlag = arg;
-            }
-            |(.ShortOutput, .Output, .Object) {
+            };
+            when |(.ShortOutput, .Output, .Object) = {
                 options.output = value;
                 if (emitFlag == "") {
                     options.format = EmitKind.Object;
                     emitFlag = arg;
                 }
-            }
-            |(.Name, .SourceModule, .External) {
+            };
+            when |(.Name, .SourceModule, .External) = {
                 SourceModule? mapping := parseModule(option, value, options);
                 if (mapping == null) return null;
                 option... {
-                    .Name { options.moduleName = mapping.name; }
-                    .SourceModule { options.sourceModules.append(mapping); }
-                    else { options.modules.append(mapping.name + "=" + mapping.path); }
+                    when .Name = { options.moduleName = mapping.name; };
+                    when .SourceModule = { options.sourceModules.append(mapping); };
+                    when _ = { options.modules.append(mapping.name + "=" + mapping.path); };
                 }
-            }
+            };
         }
     }
 

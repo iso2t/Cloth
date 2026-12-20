@@ -19,7 +19,7 @@ fn<ValueRef> flag(FunctionLowering f, bool bit) =
     f.module.constant(f.module.integer(8), if (bit) 1 else 0);
 
 fn<ValueRef> property(FunctionLowering f, ResolvedType subject, usize index) = index... {
-    2 {
+    when 2 = {
         usize rank = 0;
         ResolvedType row = subject;
         while (row.array()) {
@@ -27,13 +27,13 @@ fn<ValueRef> property(FunctionLowering f, ResolvedType subject, usize index) = i
             row = row.element().payload();
         }
         word(f, rank);
-    }
-    3 = word(f, subject.length() ?: 0);
-    4 = word(f, subject.width(f.owner.program.sizeBits));
-    5 = flag(f, subject.array());
-    6 = flag(f, subject.length() != null);
-    7 = flag(f, subject.integer() && subject.unsignedInteger());
-    else = flag(f, subject.numeric());
+    };
+    when 3 = word(f, subject.length() ?: 0);
+    when 4 = word(f, subject.width(f.owner.program.sizeBits));
+    when 5 = flag(f, subject.array());
+    when 6 = flag(f, subject.length() != null);
+    when 7 = flag(f, subject.integer() && subject.unsignedInteger());
+    when _ = flag(f, subject.numeric());
 };
 
 // Metadata identity is observable through equality. Keep one address for
@@ -77,18 +77,18 @@ pub fn<ValueRef> query(FunctionLowering f, NodeId id, NodeId base, string name) 
     // Pair each field with the flag that makes it available. Zero means
     // the query is valid for every type.
     usize index, usize guard, string requirement = name... {
-        "element" = 1, 5, "an array";
-        "rank" = 2, 0, "";
-        "extent" = 3, 6, "a fixed extent";
-        "width" = 4, 8, "a numeric type";
-        "isarray" = 5, 0, "";
-        "hasextent" = 6, 0, "";
-        "isunsigned" = 7, 0, "";
-        "isnumeric" = 8, 0, "";
-        else {
+        when "element" = 1, 5, "an array";
+        when "rank" = 2, 0, "";
+        when "extent" = 3, 6, "a fixed extent";
+        when "width" = 4, 8, "a numeric type";
+        when "isarray" = 5, 0, "";
+        when "hasextent" = 6, 0, "";
+        when "isunsigned" = 7, 0, "";
+        when "isnumeric" = 8, 0, "";
+        when _ = {
             f.fail(id, #"Unknown type metadata query '{name}'");
             return {0, 0};
-        }
+        };
     };
     def record := recordType(f);
     if (guard != 0) {

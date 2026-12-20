@@ -149,19 +149,19 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         def place := unit.ungroup(source);
         def n := unit.node(place);
         return n.kind... {
-            .UnaryExpression if (n.value == |(Operator.OAmpersand, Operator.OMul)) = owner(handles, unit.child(place, 0));
-            |(.MemberExpression, .IndexExpression) {
+            when .UnaryExpression |n.value == |(Operator.OAmpersand, Operator.OMul)| = owner(handles, unit.child(place, 0));
+            when |(.MemberExpression, .IndexExpression) = {
                 def base := unit.child(place, 0);
                 if (program.isObject(program.expression(body, base).first())) return handle(handles, base);
                 owner(handles, base);
-            }
-            .NameExpression {
+            };
+            when .NameExpression = {
                 LocalReference? local := program.local(body, place);
                 if (local != null && (local.type.payload().pointer() || reference(local.declaration)))
                     return lookup(handles, place);
                 null;
-            }
-            else = null;
+            };
+            when _ = null;
         };
     }
 
@@ -413,26 +413,26 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     mt<ObjectPath> listCall(ObjectPath path, NodeId id, NodeId receiver, ListOperation operation, usize first) {
         usize list := identity(path.handles, receiver);
         return operation... {
-            |(.Ordinary, .Size, .Foreach) = path;
-            .Clear {
+            when |(.Ordinary, .Size, .Foreach) = path;
+            when .Clear = {
                 usize token := if (unit.node(id).kind == NodeKind.CallExpression) unit.node(id).firstToken
                                else unit.node(receiver).pastToken + 1;
                 cleanup(path, list, token, false);
-            }
-            .Append {
+            };
+            when .Append = {
                 def arg := unit.child(id, first);
                 Handle? h := handle(path.handles, argumentValue(arg));
                 if (h != null) check(h, unit.node(unit.ungroup(arg)).span);
                 path.lists.acquire(program.table, unit, id, list, if (h == null) 0 else h.identity, allocations);
                 path;
-            }
-            .Get = readOwned(path, list, indexOf(argumentValue(unit.child(id, first))), id);
-            .Remove {
+            };
+            when .Get = readOwned(path, list, indexOf(argumentValue(unit.child(id, first))), id);
+            when .Remove = {
                 def arg := argumentValue(unit.child(id, first));
                 usize removed := path.lists.release(list, indexOf(arg), allocations);
                 if (removed != 0) path.handles = store(path.handles, {id, removed, [], false, true});
                 path;
-            }
+            };
         };
     }
 

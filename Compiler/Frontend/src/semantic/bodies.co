@@ -103,15 +103,15 @@ fn checkPrimary(Body b, Symbol s) {
 fn<bool> valueArm(Body b, NodeId id) {
     def n := b.node(id);
     return n.kind... {
-        .Block if (n.childCount != 0) = valueArm(b, b.child(id, n.childCount - 1));
-        .ExpressionStatement = valueArm(b, b.child(id, 0));
-        .IfStatement if (n.childCount % 2 == 0) = false;
-        |(.IfStatement, .MatchExpression) {
+        when .Block |n.childCount != 0| = valueArm(b, b.child(id, n.childCount - 1));
+        when .ExpressionStatement = valueArm(b, b.child(id, 0));
+        when .IfStatement |n.childCount % 2 == 0| = false;
+        when |(.IfStatement, .MatchExpression) = {
             for (def i <- 0..n.childCount)
                 if (n.isArm(i) && !valueArm(b, b.child(id, i))) return false;
             true;
-        }
-        else = b.program.expression(b.body, id).results::size != 0;
+        };
+        when _ = b.program.expression(b.body, id).results::size != 0;
     };
 }
 
@@ -416,9 +416,9 @@ pub fn checkInstance(CheckedProgram program, usize id) {
 fn checkDeclaredBody(CheckedProgram program, usize id, Symbol s) {
     def b = bodyFor(program, id);
     s.kind... {
-        .Field { if (program.table.syntax(s.owner).kind != NodeKind.ClassDeclaration) checkField(b, id); }
-        .EnumCase = checkCase(b);
-        else = checkCallable(b);
+        when .Field = { if (program.table.syntax(s.owner).kind != NodeKind.ClassDeclaration) checkField(b, id); };
+        when .EnumCase = checkCase(b);
+        when _ = checkCallable(b);
     }
     b::delete;
 }
@@ -444,19 +444,19 @@ pub fn checkBodies(CheckedProgram program) {
     while (id <= table.size() && !table.failed) {
         Symbol s := table.get(id);
         s.kind... {
-            |(.File, .Namespace, .Type, .Operator) {}
-            .Constant = checkConstant(program, id);
-            .Function if (program.signature(id).borrowedResult()) = checkBorrowContract(program, id, s.span);
-            |(.State, .StateAttachment) {
+            when |(.File, .Namespace, .Type, .Operator) = {};
+            when .Constant = checkConstant(program, id);
+            when .Function |program.signature(id).borrowedResult()| = checkBorrowContract(program, id, s.span);
+            when |(.State, .StateAttachment) = {
                 if (table.unit(id).modifier(s.declaration, Keyword.KDefault)) checkDeclaredBody(program, id, s);
-            }
-            |(.Method, .StateInitializer) {
+            };
+            when |(.Method, .StateInitializer) = {
                 // A standalone state's bodies are checked in each attaching class.
                 def owner := table.get(s.owner);
                 if (owner.kind != SymbolKind.State || table.get(owner.owner).kind == SymbolKind.Type)
                     checkDeclaredBody(program, id, s);
-            }
-            |(.Function, .Constructor, .Destructor, .StateMethodContract, .Field, .EnumCase) =
+            };
+            when |(.Function, .Constructor, .Destructor, .StateMethodContract, .Field, .EnumCase) =
                 checkDeclaredBody(program, id, s);
         }
         id++;

@@ -250,6 +250,40 @@ string example = "x == |(0, 1)";'''
         self.assertEqual(seed.seed_source(source, {"Kind": {".Name", ".Member"}}), expected)
         self.assertEqual(seed.seed_source("size == &(a, b)", {}), "(size == a && size == b)")
 
+    def test_seed_matches_keep_operators_literals_and_nested_arms(self):
+        source = """x... {
+            when A | B |flag && p(n | m)| = { f(); 10; };
+            when |(.C, .D) = {1, 2};
+            when _ = y... { when true = 1; when _ = 0; };
+        };"""
+        expected = """x... {
+            A | B if (flag && p(n | m)) { f(); 10; }
+            |(.C, .D) = {1, 2};
+            else = y... { true = 1; else = 0; };
+        };"""
+        self.assertEqual(seed.seed_source(source, {}).split(), expected.split())
+
+    def test_seed_matches_preserve_quantifiers_and_statement_blocks(self):
+        source = """x... {
+            when == |(1, 2) |y == |(3, 4)| = { if (ok) { f(); } };
+            when 3 = { y... { when _ = {}; } };
+            when 4 = { while (ready()) { f(); } };
+            when _ = {};
+        }"""
+        expected = """x... {
+            == |(1, 2) if ((y == 3 || y == 4)) { if (ok) { f(); } }
+            3 { y... { else {} } }
+            4 { while (ready()) { f(); } }
+            else {}
+        }"""
+        self.assertEqual(seed.seed_source(source, {}).split(), expected.split())
+
+    def test_seed_matches_ignore_comments_and_literal_text(self):
+        source = '''// x... { when _ = 1; }
+fn<string> example(int when) = "x... { when _ = 1; }";
+/* x... { when _ = {}; } */'''
+        self.assertEqual(seed.seed_source(source, {}), source)
+
     def test_seed_does_not_duplicate_unknown_calls_or_partial_operands(self):
         for expression in ("ptr == &(x)", "next() == |(1, 2)", "a + b == |(1, 2)", "peek(i++) == |(1, 2)"):
             with self.subTest(expression=expression):

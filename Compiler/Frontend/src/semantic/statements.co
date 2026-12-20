@@ -971,15 +971,15 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
     if (b.failed()) return empty();
     Node n := b.node(id);
     n.kind... {
-        .BindingDeclaration = bind(b, id);
-        |(.Assignment, .Update) = assign(b, id);
-        |(.WhileStatement, .DoWhileStatement, .ForStatement) { return loop(b, id); }
-        .IfStatement {
+        when .BindingDeclaration = bind(b, id);
+        when |(.Assignment, .Update) = assign(b, id);
+        when |(.WhileStatement, .DoWhileStatement, .ForStatement) = { return loop(b, id); };
+        when .IfStatement = {
             def flow := conditional(b, id, false, null);
             if (!b.failed()) b.program.record(b.body, id, flow);
             return flow;
-        }
-        |(.BreakStatement, .ContinueStatement) {
+        };
+        when |(.BreakStatement, .ContinueStatement) = {
             if (n.kind == NodeKind.BreakStatement) b.jumps.breaks = true;
             else b.jumps.continues = true;
             if (b.loops == 0) {
@@ -987,8 +987,8 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
                 b.table.fail(DiagnosticCode.InvalidLoopJump, #"'{keyword}' requires an enclosing loop body", n.span, "here");
             }
             return empty(false);
-        }
-        .ReturnStatement {
+        };
+        when .ReturnStatement = {
             if (b.inDefault() && b.deferredBinding == null)
                 b.defaultError(n.span, "'return' cannot leave a parameter default");
             if (b.deferredBinding == null && (b.initializing != 0 || b.beforeInitialization))
@@ -997,9 +997,9 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
             else if (b.results::size > 0)
                 b.table.fail(DiagnosticCode.ReturnValueRequired, "A return value is required", n.span, "", b.deferredBinding);
             return empty(false);
-        }
-        |(.Block, .DeferredBlock) { return block(b, id, false, null); }
-        .ExpressionStatement {
+        };
+        when |(.Block, .DeferredBlock) = { return block(b, id, false, null); };
+        when .ExpressionStatement = {
             def item := b.child(id, 0);
             if (b.node(item).kind == NodeKind.MatchExpression) {
                 def flow := conditional(b, item, false, null);
@@ -1009,8 +1009,8 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
             }
             def result := expression(b, item);
             if (!b.stopped) return result;
-        }
-        else { return expression(b, id); }
+        };
+        when _ = { return expression(b, id); };
     }
     if (b.stopped) {
         b.stopped = false;

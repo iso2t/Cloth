@@ -18,20 +18,20 @@ pub fn fileIntrinsic(FunctionLowering f, NodeId site, string key) {
     ValueRef data = {0, 0};
     // Each operation exposes a prefix of the FileError cases below.
     ValueRef status, usize count = op... {
-        "read" {
+        when "read" = {
             data = m.spill(m.descriptor(), m.initial(m.descriptor()));
             m.runtime("file_read", word, [handle, m.parameter(1), data]), 7;
-        }
-        |("open", "open_write") =
+        };
+        when |("open", "open_write") =
             m.runtime("file_" + op + "_v2", word, [handle, m.spill(m.textType(), m.parameter(1))]), 7;
-        "write" = m.runtime("file_write", word, [handle, m.spill(m.descriptor(), m.parameter(1))]), 9;
-        "seek" = m.runtime("file_seek", word, [handle, m.parameter(1)]), 8;
-        "close" = m.runtime("file_close", word, [handle]), 7;
-        "close_checked" = m.runtime("file_close_checked", word, [handle]), 9;
-        else {
+        when "write" = m.runtime("file_write", word, [handle, m.spill(m.descriptor(), m.parameter(1))]), 9;
+        when "seek" = m.runtime("file_seek", word, [handle, m.parameter(1)]), 8;
+        when "close" = m.runtime("file_close", word, [handle]), 7;
+        when "close_checked" = m.runtime("file_close_checked", word, [handle]), 9;
+        when _ = {
             f.fail(site, #"Unsupported file intrinsic {f.unit.node(site).value}");
             return;
-        }
+        };
     };
     // The runtime status is stable even if the library reorders FileError.
     string[] names := ["InvalidPath", "NotFound", "PermissionDenied", "OpenFailed", "AlreadyOpen",

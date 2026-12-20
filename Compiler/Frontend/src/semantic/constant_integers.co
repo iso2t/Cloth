@@ -148,12 +148,12 @@ pub fn<string> arithmetic(string op, string x, string y, usize width, bool sign)
     }
     def b := pattern(y, width);
     op... {
-        Operator.OMulMul.spelling { return number(power(a, b), width, sign); }
-        Operator.OMul.spelling { return number(product(a, b), width, sign); }
-        Operator.OAmpersand.spelling { for (def i <- 0..a::size) a[i] &= b[i]; }
-        Operator.OPipe.spelling { for (def i <- 0..a::size) a[i] |= b[i]; }
-        Operator.OCaret.spelling { for (def i <- 0..a::size) a[i] ^= b[i]; }
-        else {
+        when Operator.OMulMul.spelling = { return number(power(a, b), width, sign); };
+        when Operator.OMul.spelling = { return number(product(a, b), width, sign); };
+        when Operator.OAmpersand.spelling = { for (def i <- 0..a::size) a[i] &= b[i]; };
+        when Operator.OPipe.spelling = { for (def i <- 0..a::size) a[i] |= b[i]; };
+        when Operator.OCaret.spelling = { for (def i <- 0..a::size) a[i] ^= b[i]; };
+        when _ = {
             bool subtract := op == Operator.OMinus;
             unsigned int<64> carry = if (subtract) 1 else 0;
             for (def i <- 0..a::size) {
@@ -161,7 +161,7 @@ pub fn<string> arithmetic(string op, string x, string y, usize width, bool sign)
                 a[i] = carry & MASK;
                 carry >>= 32;
             }
-        }
+        };
     }
     return number(a, width, sign);
 }

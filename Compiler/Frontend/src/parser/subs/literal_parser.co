@@ -8,11 +8,11 @@ using parser.subs.expression_parser: parseExpression;
 using token.token: Token, TokenType;
 
 fn<char> escape(char ch) = ch... {
-    'n' = '\n';
-    'r' = '\r';
-    't' = '\t';
-    '0' = '\0';
-    else = ch;
+    when 'n' = '\n';
+    when 'r' = '\r';
+    when 't' = '\t';
+    when '0' = '\0';
+    when _ = ch;
 };
 
 pub fn parseCharacter(Parser p) {

@@ -28,28 +28,28 @@ pub typedef<struct> CBinding {
 fn<CType?> classify(ResolvedType type) {
     if (type.symbol != 0) return null;
     return type.name... {
-        Keyword.KBoolean.spelling = CType.Bool;
-        Keyword.KUsize.spelling = CType.Size;
-        BYTE_ARRAY = CType.Bytes;
-        Keyword.KIsize.spelling = null;
-        else = if (type.numeric()) numericType(type) else null;
+        when Keyword.KBoolean.spelling = CType.Bool;
+        when Keyword.KUsize.spelling = CType.Size;
+        when BYTE_ARRAY = CType.Bytes;
+        when Keyword.KIsize.spelling = null;
+        when _ = if (type.numeric()) numericType(type) else null;
     };
 }
 
 fn<CType?> numericType(ResolvedType type) {
     usize width := type.width(0);
     if (type.floating()) return width... {
-        32 = CType.Float32;
-        64 = CType.Float64;
-        else = null;
+        when 32 = CType.Float32;
+        when 64 = CType.Float64;
+        when _ = null;
     };
     bool positive := type.unsignedInteger();
     return width... {
-        8 = if (positive) CType.Uint8 else CType.Int8;
-        16 = if (positive) CType.Uint16 else CType.Int16;
-        32 = if (positive) CType.Uint32 else CType.Int32;
-        64 = if (positive) CType.Uint64 else CType.Int64;
-        else = null;
+        when 8 = if (positive) CType.Uint8 else CType.Int8;
+        when 16 = if (positive) CType.Uint16 else CType.Int16;
+        when 32 = if (positive) CType.Uint32 else CType.Int32;
+        when 64 = if (positive) CType.Uint64 else CType.Int64;
+        when _ = null;
     };
 }
 

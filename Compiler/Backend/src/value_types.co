@@ -25,10 +25,10 @@ pub typedef<enum> StoragePlace { pub Value, pub Slot, pub Embedded; }
 // Integer and floating widths are supplied
 // separately because they come from the resolved Cloth type.
 pub fn<usize> scalarType(usize context, usize sizeBits, Scalar kind) = kind... {
-    .Void = voidType(context);
-    .TypeInfo = pointerType(context);
-    .Size = integerType(context, sizeBits);
-    .Boolean = integerType(context, 8);
-    |(.Character, .EnumTag) = integerType(context, 32);
-    .ObjectReference = integerType(context, 64);
+    when .Void = voidType(context);
+    when .TypeInfo = pointerType(context);
+    when .Size = integerType(context, sizeBits);
+    when .Boolean = integerType(context, 8);
+    when |(.Character, .EnumTag) = integerType(context, 32);
+    when .ObjectReference = integerType(context, 64);
 };

@@ -22,17 +22,19 @@ Names and statement boundaries
 
 Source text is UTF-8. Names are case-sensitive and can contain Unicode
 letters, combining marks and digits according to the `identifier rules
-<Visibility.rst>`_. A lone ``_`` discards a result or stands for a type argument
-to infer. Words such as ``fn``, ``pub`` and ``return`` are reserved.
-``auto``, ``intrinsic`` and ``namespace`` have special meanings in particular declarations or
-expressions and can also be ordinary identifiers.
+<Visibility.rst>`_. A lone ``_`` discards a result, stands for a type
+argument to infer or catches remaining inputs in a ``when _`` arm.
+Words such as ``fn``, ``pub`` and ``return`` are reserved. The words
+``auto``, ``intrinsic``, ``namespace`` and ``when`` have special meanings
+in particular contexts and can also be ordinary identifiers.
 
 End each binding, assignment, update, expression statement, or jump with
 a semicolon, including the last one before ``}``. Imports and declarations
 with an ``=`` body also take a semicolon. Braced functions, types,
 ``if``, ``while`` and ``for`` statements and standalone
 `matches <../statements/ControlFlow.rst#match-expressions-and-statements>`_
-end at their closing brace.
+end at their closing brace. Each ``when`` arm inside a match ends with
+a semicolon, including an arm with a block body.
 For example, ``fn stop() { return; }`` and ``fn stop() = return;`` both
 define a function that returns immediately.
 

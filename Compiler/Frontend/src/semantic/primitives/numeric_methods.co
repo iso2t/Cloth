@@ -27,10 +27,10 @@ pub fn<ResolvedType?> clampReceiver(Body b, NodeId id) {
 
 pub typedef<class> NumericMethods(Keyword kind) : PrimitiveMethods(plain(kind)) {
     pub override mt<PrimitiveSignature?> signature(ResolvedType receiver, string name) = name... {
-        "abs" = method(receiver.name);
-        "signum" = method(Keyword.KInteger.spelling);
-        "clamp" = method(receiver.name, receiver.name, receiver.name);
-        else = self.extraSignature(name);
+        when "abs" = method(receiver.name);
+        when "signum" = method(Keyword.KInteger.spelling);
+        when "clamp" = method(receiver.name, receiver.name, receiver.name);
+        when _ = self.extraSignature(name);
     };
 
     pub virtual mt<PrimitiveSignature?> extraSignature(string name) = null;
@@ -48,9 +48,9 @@ pub typedef<class> NumericMethods(Keyword kind) : PrimitiveMethods(plain(kind)) 
 
 pub final typedef<class> IntegerMethods : NumericMethods(Keyword.KInteger) {
     pub override mt<PrimitiveSignature?> extraSignature(string name) = name... {
-        |("leadingZeros", "trailingZeros") = method(Keyword.KUsize.spelling);
-        "toStringRadix" = method(Keyword.KString.spelling, Keyword.KInteger.spelling);
-        else = null;
+        when |("leadingZeros", "trailingZeros") = method(Keyword.KUsize.spelling);
+        when "toStringRadix" = method(Keyword.KString.spelling, Keyword.KInteger.spelling);
+        when _ = null;
     };
 
     pub override mt check(Body b, NodeId id, ResolvedType receiver) {

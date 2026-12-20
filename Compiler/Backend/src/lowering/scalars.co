@@ -8,13 +8,13 @@ pub fn numericIntrinsic(FunctionLowering f, NodeId site, string key) {
     def m := f.module;
     def input := m.parameter(0);
     key... {
-        "numeric.ordered" = m.ret(m.runtime("number_ordered", m.integer(8), [input, m.parameter(1), m.parameter(2)]));
-        "numeric.error" {
+        when "numeric.ordered" = m.ret(m.runtime("number_ordered", m.integer(8), [input, m.parameter(1), m.parameter(2)]));
+        when "numeric.error" = {
             m.runtime("error_bytes", m.scalar(Scalar.Void), [m.extract(input, 0), m.extract(input, 1)]);
             m.unreachable();
-        }
-        "float.abs" = m.ret(m.unary("fabs", input));
-        |("integer.leading_zeros", "integer.trailing_zeros") {
+        };
+        when "float.abs" = m.ret(m.unary("fabs", input));
+        when |("integer.leading_zeros", "integer.trailing_zeros") = {
             ResolvedType? type := f.primitive;
             if (type == null) {
                 f.fail(site, "Expected an integer receiver");
@@ -29,14 +29,14 @@ pub fn numericIntrinsic(FunctionLowering f, NodeId site, string key) {
                 def direction := m.constant(m.integer(8), if (leading) 1 else 0);
                 m.ret(m.runtime("integer_zeros", size, [source, bits, direction]));
             } else m.ret(m.integerCast(m.unary(if (leading) "ctlz" else "cttz", input), size, false));
-        }
-        |("math.sin", "math.cos", "math.tan", "math.atan2") {
+        };
+        when |("math.sin", "math.cos", "math.tan", "math.atan2") = {
             ValueRef[] args = [input];
             if (key == "math.atan2") args.append(m.parameter(1));
             string name := key.removePrefix("math.");
             m.ret(m.roundFloat(m.nativeCall(name, m.floating(64), args)));
-        }
-        else = f.fail(site, #"Unsupported numeric intrinsic {f.unit.node(site).value}");
+        };
+        when _ = f.fail(site, #"Unsupported numeric intrinsic {f.unit.node(site).value}");
     }
 }
 
@@ -48,9 +48,9 @@ pub fn<ValueRef> numericLimit(FunctionLowering f, NodeId site, bool maximum) {
     if (type.floating()) {
         usize width := type.width(f.owner.program.sizeBits);
         string limit := width... {
-            16 = "65504.0";
-            32 = "3.4028234663852886e38";
-            else = "1.7976931348623157e308";
+            when 16 = "65504.0";
+            when 32 = "3.4028234663852886e38";
+            when _ = "1.7976931348623157e308";
         };
         return m.real(storage, if (maximum) limit else "-" + limit);
     }

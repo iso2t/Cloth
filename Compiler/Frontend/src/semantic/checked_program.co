@@ -568,18 +568,18 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         def unit := table.unit(symbolFor(context));
         def n := unit.node(id);
         return n.kind... {
-            .StringLiteral = n.value;
-            |(.GroupExpression, .ExpressionStatement) = constantText(context, unit.child(id, 0));
-            .CastExpression if (callTarget(context, id) == null) = constantText(context, unit.child(id, 0));
-            .Block if (n.childCount != 0) = constantText(context, unit.child(id, n.childCount - 1));
-            .BinaryExpression if (n.value == Operator.OPlus && callTarget(context, id) == null) {
+            when .StringLiteral = n.value;
+            when |(.GroupExpression, .ExpressionStatement) = constantText(context, unit.child(id, 0));
+            when .CastExpression |callTarget(context, id) == null| = constantText(context, unit.child(id, 0));
+            when .Block |n.childCount != 0| = constantText(context, unit.child(id, n.childCount - 1));
+            when .BinaryExpression |n.value == Operator.OPlus && callTarget(context, id) == null| = {
                 string? left := constantText(context, unit.child(id, 0));
                 if (left == null) return null;
                 string? right := constantText(context, unit.child(id, 1));
                 if (right == null) return null;
                 left + right;
-            }
-            |(.IfExpression, .MatchExpression) {
+            };
+            when |(.IfExpression, .MatchExpression) = {
                 for (def item <- strings)
                     if (item.context == context && item.declaration.index == id.index) return item.text;
                 usize i = n.firstTest();
@@ -591,15 +591,15 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
                 }
                 if (i < n.childCount) return constantText(context, unit.child(id, i));
                 null;
-            }
-            |(.NameExpression, .ProviderExpression, .MemberExpression) {
+            };
+            when |(.NameExpression, .ProviderExpression, .MemberExpression) = {
                 if (n.kind == NodeKind.ProviderExpression && n.value == "name") {
                     ConstantValue? result := evaluateConstant(self, context, id, false);
                     if (result != null) return result.lower.text;
                 }
                 namedText(context, id);
-            }
-            else = null;
+            };
+            when _ = null;
         };
     }
 
