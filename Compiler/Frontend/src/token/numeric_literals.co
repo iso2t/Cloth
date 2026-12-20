@@ -25,12 +25,13 @@ fn<int> digitValue(char ch) {
 }
 
 pub fn<int> integerLiteralRadix(char first, char second) {
-    if (first == '0') {
-        if (second == 'x') return 16;
-        if (second == 'b') return 2;
-        if (second == 'o') return 8;
-    }
-    return 10;
+    if (first != '0') return 10;
+    return second... {
+        'x' = 16;
+        'b' = 2;
+        'o' = 8;
+        else = 10;
+    };
 }
 
 // Only decimal literals accept Unicode decimal digits.

@@ -172,19 +172,19 @@ pub fn<bool> isStep(string op) = op == |(Operator.OPlusPlus, Operator.OMinusMinu
 
 // An update can have its own overload. Its fallback operation does not
 // depend on the length of the update or on a shared assignment suffix.
-pub fn<string> updateOperation(string op) {
-    if (op == |(Operator.OPlusEqual, Operator.OPlusPlus)) return Operator.OPlus.spelling;
-    if (op == |(Operator.OMinusEqual, Operator.OMinusMinus)) return Operator.OMinus.spelling;
-    if (op == Operator.OMulEqual) return Operator.OMul.spelling;
-    if (op == Operator.ODivEqual) return Operator.ODiv.spelling;
-    if (op == Operator.OModEqual) return Operator.OMod.spelling;
-    if (op == Operator.OAmpersandEqual) return Operator.OAmpersand.spelling;
-    if (op == Operator.OPipeEqual) return Operator.OPipe.spelling;
-    if (op == Operator.OCaretEqual) return Operator.OCaret.spelling;
-    if (op == Operator.OShiftLeftEqual) return Operator.OShiftLeft.spelling;
-    if (op == Operator.OShiftRightEqual) return Operator.OShiftRight.spelling;
-    return "";
-}
+pub fn<string> updateOperation(string op) = op... {
+    |(Operator.OPlusEqual.spelling, Operator.OPlusPlus.spelling) = Operator.OPlus.spelling;
+    |(Operator.OMinusEqual.spelling, Operator.OMinusMinus.spelling) = Operator.OMinus.spelling;
+    Operator.OMulEqual.spelling = Operator.OMul.spelling;
+    Operator.ODivEqual.spelling = Operator.ODiv.spelling;
+    Operator.OModEqual.spelling = Operator.OMod.spelling;
+    Operator.OAmpersandEqual.spelling = Operator.OAmpersand.spelling;
+    Operator.OPipeEqual.spelling = Operator.OPipe.spelling;
+    Operator.OCaretEqual.spelling = Operator.OCaret.spelling;
+    Operator.OShiftLeftEqual.spelling = Operator.OShiftLeft.spelling;
+    Operator.OShiftRightEqual.spelling = Operator.OShiftRight.spelling;
+    else = "";
+};
 
 // Offsets are zero-based. Lines and UTF-8 byte columns start at one.
 pub typedef<struct> Position {

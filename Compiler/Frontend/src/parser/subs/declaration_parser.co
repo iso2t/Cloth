@@ -88,15 +88,18 @@ pub fn parseItems(Parser p, bool braced ?: false, string scope ?: "", string own
         } else if (p.at(Keyword.KOperator) && scope != &(Keyword.KInterface, Keyword.KState)) {
             parseOperator(p, start, scope == Keyword.KIntrinsic);
             methods = true;
-        } else if (scope == Keyword.KStruct && !methods) structFields(p, start);
-        else if (scope == Keyword.KClass) classMember(p, start, owner);
-        else if (scope == Keyword.KInterface) p.expected("an interface 'mt' declaration");
-        else if (scope == Keyword.KEnum) p.expected("a 'fn', 'mt', or 'operator' declaration");
-        else if (scope == Keyword.KState) {
-            if (!p.take(Keyword.KInit)) p.expected("an 'init' block or a 'mt' declaration");
-            parseBlock(p);
-            p.finish(start, NodeKind.Initializer);
-        } else p.expected("a 'mt' or 'operator' declaration");
+        } else scope... {
+            Keyword.KStruct.spelling if (!methods) = structFields(p, start);
+            Keyword.KClass.spelling = classMember(p, start, owner);
+            Keyword.KInterface.spelling = p.expected("an interface 'mt' declaration");
+            Keyword.KEnum.spelling = p.expected("a 'fn', 'mt', or 'operator' declaration");
+            Keyword.KState.spelling {
+                if (!p.take(Keyword.KInit)) p.expected("an 'init' block or a 'mt' declaration");
+                parseBlock(p);
+                p.finish(start, NodeKind.Initializer);
+            }
+            else = p.expected("a 'mt' or 'operator' declaration");
+        }
     }
     if (groups::size != 0) p.expect(Operator.OBraceClose);
     if (scope == Keyword.KEnum && !cases) p.expected("at least one enum case");
@@ -219,21 +222,25 @@ fn typeDeclaration(Parser p, Mark start, bool nested) {
     p.expect(Operator.OGreater);
     string article := if (scope == |(Keyword.KEnum, Keyword.KInterface, Keyword.KIntrinsic)) "an " else "a ";
     string name := p.identifier(article + (if (scope == Keyword.KIntrinsic) "intrinsic type" else scope) + " name");
-    if (scope == Keyword.KState) {
-        if (!p.take(Keyword.KFor)) p.expected("'for' before the state host contract");
-        parseType(p, NodeKind.StateOwner);
-    } else if (scope == Keyword.KIntrinsic) {
-        if (p.at(Operator.OColon) || family == |("\"primitive.integer\"", "\"primitive.float\"")) {
-            p.expect(Operator.OColon);
-            parseType(p, NodeKind.ParentType, false, false, false);
+    kind... {
+        .StateDeclaration {
+            if (!p.take(Keyword.KFor)) p.expected("'for' before the state host contract");
+            parseType(p, NodeKind.StateOwner);
         }
-    } else {
-        if (scope == Keyword.KEnum && p.at(Operator.OLess)) p.fail(DiagnosticCode.UnsupportedGenericSyntax,
-            "Enum type parameters are outside the supported generic syntax", p.peek().span);
-        parseTypeParameters(p);
-        if (scope == |(Keyword.KClass, Keyword.KEnum) && p.take(Operator.OParenOpen))
-            headerFields(p, scope == Keyword.KEnum, Operator.OParenClose);
-        if (scope == |(Keyword.KClass, Keyword.KInterface)) parents(p, scope == Keyword.KInterface);
+        .IntrinsicDeclaration {
+            if (p.at(Operator.OColon) || family == |("\"primitive.integer\"", "\"primitive.float\"")) {
+                p.expect(Operator.OColon);
+                parseType(p, NodeKind.ParentType, false, false, false);
+            }
+        }
+        else {
+            if (kind == NodeKind.EnumDeclaration && p.at(Operator.OLess)) p.fail(DiagnosticCode.UnsupportedGenericSyntax,
+                "Enum type parameters are outside the supported generic syntax", p.peek().span);
+            parseTypeParameters(p);
+            if (kind == |(.ClassDeclaration, .EnumDeclaration) && p.take(Operator.OParenOpen))
+                headerFields(p, kind == NodeKind.EnumDeclaration, Operator.OParenClose);
+            if (kind == |(.ClassDeclaration, .InterfaceDeclaration)) parents(p, kind == NodeKind.InterfaceDeclaration);
+        }
     }
     typeBody(p, scope, name);
     p.finish(start, kind, name);

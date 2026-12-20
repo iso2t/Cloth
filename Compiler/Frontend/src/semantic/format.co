@@ -109,12 +109,13 @@ pub fn<ResolvedType> formatList(Body b, NodeId argument) {
 
 fn<bool> fits(Body b, ResolvedType type, string spec) {
     if (genericName(b.table, b.context, baseName(type.name))) return true;
-    def conversion := spec.charAt(spec::size - 1);
-    if (conversion == 's') return b.program.printable(type);
-    if (conversion == 'c') return type.name == Keyword.KCharacter;
-    if (conversion == 'u') return type.integer() && type.unsignedInteger();
-    if (conversion == |('i', 'd', 'o', 'x', 'X', 'b')) return type.integer();
-    return type.floating();
+    return spec.charAt(spec::size - 1)... {
+        's' = b.program.printable(type);
+        'c' = type.name == Keyword.KCharacter;
+        'u' = type.integer() && type.unsignedInteger();
+        |('i', 'd', 'o', 'x', 'X', 'b') = type.integer();
+        else = type.floating();
+    };
 }
 
 // Return true when each field requires a separate formatValue<T>.

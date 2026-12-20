@@ -147,17 +147,20 @@ pub fn<string> arithmetic(string op, string x, string y, usize width, bool sign)
         return number(shift(a, count -> usize, op == Operator.OShiftRight, x.startsWith("-")), width, sign);
     }
     def b := pattern(y, width);
-    if (op == Operator.OMulMul) return number(power(a, b), width, sign);
-    if (op == Operator.OMul) return number(product(a, b), width, sign);
-    unsigned int<64> carry = if (op == Operator.OMinus) 1 else 0;
-    for (def i <- 0..a::size) {
-        if (op == Operator.OAmpersand) a[i] &= b[i];
-        else if (op == Operator.OPipe) a[i] |= b[i];
-        else if (op == Operator.OCaret) a[i] ^= b[i];
+    op... {
+        Operator.OMulMul.spelling { return number(power(a, b), width, sign); }
+        Operator.OMul.spelling { return number(product(a, b), width, sign); }
+        Operator.OAmpersand.spelling { for (def i <- 0..a::size) a[i] &= b[i]; }
+        Operator.OPipe.spelling { for (def i <- 0..a::size) a[i] |= b[i]; }
+        Operator.OCaret.spelling { for (def i <- 0..a::size) a[i] ^= b[i]; }
         else {
-            carry += a[i] + (if (op == Operator.OMinus) MASK ^ b[i] else b[i]);
-            a[i] = carry & MASK;
-            carry >>= 32;
+            bool subtract := op == Operator.OMinus;
+            unsigned int<64> carry = if (subtract) 1 else 0;
+            for (def i <- 0..a::size) {
+                carry += a[i] + (if (subtract) MASK ^ b[i] else b[i]);
+                a[i] = carry & MASK;
+                carry >>= 32;
+            }
         }
     }
     return number(a, width, sign);

@@ -88,6 +88,10 @@ done:
 pub fn<bool> completeBinding(usize wrapper, string name, CBinding binding) {
     unsigned int<8>[] kinds = [];
     for (def type <- binding.parameters)
-        kinds.append(if (type == CType.Bool) 1 else if (type == CType.Bytes) 2 else 0);
+        kinds.append(type... {
+            .Bool = 1;
+            .Bytes = 2;
+            else = 0;
+        });
     return buildCAdapter(wrapper, name, kinds, binding.result == CType.Bool);
 }

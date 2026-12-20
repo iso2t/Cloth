@@ -27,19 +27,18 @@ pub fn<ListOperation> listOperation(CheckedProgram program, usize target) {
     string item := generics[0];
     usize count := info.parameters::size;
     usize results := info.results::size;
-    string name := method.name;
-    if (count == 1 && results == 1 && info.parameters[0].type.name == Keyword.KUsize && info.results[0].name == item) {
-        if (name == |("get", Operator.OIndexRead)) return ListOperation.Get;
-        if (name == "removeAt") return ListOperation.Remove;
-    }
-    if (name == "append" && count == 1 && results == 0 && info.parameters[0].type.name == item) return ListOperation.Append;
-    if (name == "size" && count == 0 && results == 1 && info.results[0].name == Keyword.KUsize)
-        return ListOperation.Size;
-    if (name == "clear" && count == 0 && results == 0) return ListOperation.Clear;
-    if (name == Operator.OForeach && count == 0 && results == 1
-        && info.results[0].name == SNAPSHOT_PREFIX + item + Operator.OGreater.spelling)
-        return ListOperation.Foreach;
-    return ListOperation.Ordinary;
+    bool indexed := count == 1 && results == 1 && info.parameters[0].type.name == Keyword.KUsize
+                    && info.results[0].name == item;
+    return method.name... {
+        |("get", Operator.OIndexRead.spelling) if (indexed) = ListOperation.Get;
+        "removeAt" if (indexed) = ListOperation.Remove;
+        "append" if (count == 1 && results == 0 && info.parameters[0].type.name == item) = ListOperation.Append;
+        "size" if (count == 0 && results == 1 && info.results[0].name == Keyword.KUsize) = ListOperation.Size;
+        "clear" if (count == 0 && results == 0) = ListOperation.Clear;
+        Operator.OForeach.spelling if (count == 0 && results == 1
+            && info.results[0].name == SNAPSHOT_PREFIX + item + Operator.OGreater.spelling) = ListOperation.Foreach;
+        else = ListOperation.Ordinary;
+    };
 }
 
 pub typedef<struct> Ownership { pub usize item, pub usize list, pub NodeId? acquired; }

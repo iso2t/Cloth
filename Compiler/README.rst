@@ -1072,15 +1072,13 @@ and C runtime to Shuttle. Its intermediate executable goes under
 ``Compiler/build/<target>/``. The `linker driver <Bootstrap/llvm-link>`_
 links against the selected LLVM installation and embeds the target triple.
 
-When an older seed cannot parse the quantified comparisons in
-`main.co <Frontend/src/main.co>`_, the seed tool builds ``seed-driver`` from
-a temporary copy of the compiler and standard library. In that copy it
-expands the compiler's flat comparison groups into ordinary comparisons.
-This step can repeat a read, so use a local for any expression with side
-effects. Qualify enum cases when the same group fits more than one enum.
-
-The temporary driver then compiles the original sources. Both comparison
-stages below use the full entry point. The installed seed stays in place.
+The compiler uses `match expressions
+<../Documentation/language/statements/ControlFlow.rst#match-expressions-and-statements>`_
+in `main.co <Frontend/src/main.co>`_ and the compiler libraries. Use a
+seed from ``Cloth_0.0.4`` or later. If an older seed reports
+``Unsupported operator '...'``, run ``make seed`` before rebuilding.
+The compatibility driver for quantified comparisons cannot translate
+match expressions.
 
 Rebuild the compiler with itself
 --------------------------------

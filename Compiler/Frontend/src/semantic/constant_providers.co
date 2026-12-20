@@ -56,37 +56,49 @@ fn<ConstantValue?> metadata(CheckedProgram program, usize body, NodeId id, bool 
     if (subject == null) return null;
     def type := subject.payload();
     string name := unit.node(id).value;
-    if (name == "isarray") return booleanValue(type.array());
-    if (name == "hasextent") return booleanValue(type.array() && !type.growable());
-    if (name == "isunsigned") return booleanValue(type.integer() && type.unsignedInteger());
-    if (name == "isnumeric") return booleanValue(type.numeric());
-    if (name == "rank") {
-        usize rank = 0;
-        ResolvedType row = type;
-        while (row.array()) {
-            rank++;
-            row = row.element().payload();
+    return name... {
+        "isarray" = booleanValue(type.array());
+        "hasextent" = booleanValue(type.array() && !type.growable());
+        "isunsigned" = booleanValue(type.integer() && type.unsignedInteger());
+        "isnumeric" = booleanValue(type.numeric());
+        "rank" {
+            usize rank = 0;
+            ResolvedType row = type;
+            while (row.array()) {
+                rank++;
+                row = row.element().payload();
+            }
+            textValue(rank::str);
         }
-        return textValue(rank::str);
-    }
-    if (name == "width" && type.numeric()) return textValue(type.width(program.sizeBits)::str);
-    if (name == "extent" && type.array() && !type.growable()) return textValue(type.extent());
-    if (required && name == |("extent", "width")) {
-        string need := if (name == "width") "an integer or floating-point type" else "an array type with a statically known outer extent";
-        program.table.fail(DiagnosticCode.InvalidMetadataAccess,
-                           #"Type metadata ::{name} requires {need}, got '{type.name}'", unit.nameSpan(id));
-    }
-    return null;
+        "width" if (type.numeric()) = textValue(type.width(program.sizeBits)::str);
+        "extent" if (type.array() && !type.growable()) = textValue(type.extent());
+        |("width", "extent") if (required) {
+            string need := if (name == "width") "an integer or floating-point type"
+                           else "an array type with a statically known outer extent";
+            program.table.fail(DiagnosticCode.InvalidMetadataAccess,
+                               #"Type metadata ::{name} requires {need}, got '{type.name}'", unit.nameSpan(id));
+            null;
+        }
+        else = null;
+    };
 }
 
 // A nullable primitive has
 // a presence byte padded to the alignment of the payload.
 fn<usize> scalarSize(ResolvedType type, usize bits) {
     def payload := type.payload();
-    usize width := if (payload.name == Keyword.KBoolean) 8
-        else if (payload.name == Keyword.KCharacter) 32 else payload.width(bits);
-    usize align := if (width <= 8) 1 else if (width <= 16) 2 else if (width <= 32) 4
-                   else if (width <= 64) bits / 8 else 16;
+    usize width := payload.name... {
+        Keyword.KBoolean.spelling = 8;
+        Keyword.KCharacter.spelling = 32;
+        else = payload.width(bits);
+    };
+    usize align := width... {
+        <= 8 = 1;
+        <= 16 = 2;
+        <= 32 = 4;
+        <= 64 = bits / 8;
+        else = 16;
+    };
     usize bytes := (width + 7) / 8;
     return ((bytes + align - 1) / align) * align + (if (type.nullable()) align else 0);
 }
@@ -121,7 +133,11 @@ pub fn<ConstantValue?> providerValue(CheckedProgram program, usize body, NodeId 
         usize width := type.width(program.sizeBits);
         if (width == 0) return null;
         if (type.integer()) return textValue(limit(width, !type.unsignedInteger(), name == "max"));
-        string digits := if (width == 16) "65504" else if (width == 32) "3.4028234663852886e38" else "1.7976931348623157e308";
+        string digits := width... {
+            16 = "65504";
+            32 = "3.4028234663852886e38";
+            else = "1.7976931348623157e308";
+        };
         def bound := floatingValue(digits, width);
         return realValue(if (name == "max") bound else -bound);
     }

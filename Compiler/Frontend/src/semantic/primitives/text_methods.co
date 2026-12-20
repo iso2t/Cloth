@@ -15,29 +15,31 @@ pub final typedef<class> BooleanMethods : PrimitiveMethods(plain(Keyword.KBoolea
 }
 
 pub final typedef<class> CharacterMethods : PrimitiveMethods(plain(Keyword.KCharacter)) {
-    pub override mt<PrimitiveSignature?> signature(ResolvedType receiver, string name) {
-        if (name == "toInt") return method(Keyword.KInteger.spelling);
-        if (name == |("toUpperCase", "toLowerCase")) return method(receiver.name);
-        if (name == |("isWhitespace", "isLetter", "isDigit", "isLetterOrDigit", "isUpperCase", "isLowerCase"))
-            return method(Keyword.KBoolean.spelling);
-        return null;
-    }
+    pub override mt<PrimitiveSignature?> signature(ResolvedType receiver, string name) = name... {
+        "toInt" = method(Keyword.KInteger.spelling);
+        |("toUpperCase", "toLowerCase") = method(receiver.name);
+        |("isWhitespace", "isLetter", "isDigit", "isLetterOrDigit", "isUpperCase", "isLowerCase") =
+            method(Keyword.KBoolean.spelling);
+        else = null;
+    };
 }
 
 pub final typedef<class> StringMethods : PrimitiveMethods(plain(Keyword.KString)) {
     pub override mt<PrimitiveSignature?> signature(ResolvedType receiver, string name) {
         string text := receiver.name;
         string size := Keyword.KUsize.spelling;
-        if (name == "substring") return method(text, size, size);
-        if (name == |("replace", "replaceFirst")) return method(text, text, text);
-        if (name == |("isEmpty", "isBlank")) return method(Keyword.KBoolean.spelling);
-        if (name == |("trim", "trimStart", "trimEnd", "toUpperCase", "toLowerCase")) return method(text);
-        if (name == "toChars") return method(CHAR_ARRAY);
-        if (name == "charAt") return method(Keyword.KCharacter.spelling, size);
-        if (name == "split") return method(STRING_ARRAY, Keyword.KCharacter.spelling, alternateFirst = text);
-        if (name == |("contains", "startsWith", "endsWith")) return method(Keyword.KBoolean.spelling, text);
-        if (name == |("indexOf", "lastIndexOf")) return method(size + Operator.OQuestion.spelling, text);
-        if (name == |("removePrefix", "removeSuffix")) return method(text, text);
-        return null;
+        return name... {
+            "substring" = method(text, size, size);
+            |("replace", "replaceFirst") = method(text, text, text);
+            |("isEmpty", "isBlank") = method(Keyword.KBoolean.spelling);
+            |("trim", "trimStart", "trimEnd", "toUpperCase", "toLowerCase") = method(text);
+            "toChars" = method(CHAR_ARRAY);
+            "charAt" = method(Keyword.KCharacter.spelling, size);
+            "split" = method(STRING_ARRAY, Keyword.KCharacter.spelling, alternateFirst = text);
+            |("contains", "startsWith", "endsWith") = method(Keyword.KBoolean.spelling, text);
+            |("indexOf", "lastIndexOf") = method(size + Operator.OQuestion.spelling, text);
+            |("removePrefix", "removeSuffix") = method(text, text);
+            else = null;
+        };
     }
 }

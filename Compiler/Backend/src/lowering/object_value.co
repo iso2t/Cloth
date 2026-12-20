@@ -19,12 +19,17 @@ pub fn ownershipIntrinsic(FunctionLowering f, NodeId id, string key) {
     def m := f.module;
     def owner := m.parameter(0);
     def result := m.scalar(Scalar.Void);
-    if (key == "\"collections.ownership.acquire\"") m.runtime("object_acquire", result, [owner, m.parameter(1)]);
-    else if (key == "\"collections.ownership.release\"") m.runtime("object_release", result, [owner, m.parameter(1)]);
-    else if (key == "\"collections.ownership.delete\"") m.runtime("object_delete", result, [m.parameter(1), owner]);
-    else if (key == "\"collections.ownership.check_mutation\"") m.runtime("object_check_mutation", result, [owner]);
-    else if (key == "\"collections.ownership.set_cleanup\"") m.runtime("object_set_cleanup", result, [owner, m.parameter(1)]);
-    else { f.fail(id, #"Unknown collection ownership intrinsic {key}"); return; }
+    key... {
+        "collections.ownership.acquire" = m.runtime("object_acquire", result, [owner, m.parameter(1)]);
+        "collections.ownership.release" = m.runtime("object_release", result, [owner, m.parameter(1)]);
+        "collections.ownership.delete" = m.runtime("object_delete", result, [m.parameter(1), owner]);
+        "collections.ownership.check_mutation" = m.runtime("object_check_mutation", result, [owner]);
+        "collections.ownership.set_cleanup" = m.runtime("object_set_cleanup", result, [owner, m.parameter(1)]);
+        else {
+            f.fail(id, #"Unknown collection ownership intrinsic {f.unit.node(id).value}");
+            return;
+        }
+    }
     f.finishVoid();
 }
 

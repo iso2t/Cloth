@@ -201,12 +201,14 @@ pub fn<ResolvedType> plain(Keyword word) = {word.spelling, 0};
 pub fn<ResolvedType> concretePrimitive(SymbolTable table, ResolvedType type, bool includeNumeric) {
     string family := table.familyName(type.symbol);
     string suffix := type.name.removePrefix(table.get(type.symbol).name);
-    if (family == "String") return plain(Keyword.KString.spelling + suffix);
-    if (family == "Char") return plain(Keyword.KCharacter.spelling + suffix);
-    if (family == "Bool") return plain(Keyword.KBoolean.spelling + suffix);
-    if (includeNumeric && family == "Integer") return plain(Keyword.KInteger.spelling + suffix);
-    if (includeNumeric && family == "Float") return plain(Keyword.KFloat.spelling + suffix);
-    return type;
+    return family... {
+        "String" = plain(Keyword.KString.spelling + suffix);
+        "Char" = plain(Keyword.KCharacter.spelling + suffix);
+        "Bool" = plain(Keyword.KBoolean.spelling + suffix);
+        "Integer" if (includeNumeric) = plain(Keyword.KInteger.spelling + suffix);
+        "Float" if (includeNumeric) = plain(Keyword.KFloat.spelling + suffix);
+        else = type;
+    };
 }
 
 pub fn<string> baseName(string name) {

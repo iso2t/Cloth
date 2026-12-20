@@ -407,14 +407,19 @@ pub final typedef<class> SymbolTable {
                 if (kind == SymbolKind.File) continue;
                 string name = n.value;
                 TokenSpan where = u.nameSpan(id);
-                if (kind == SymbolKind.Destructor) {
-                    name = Operator.OTilde.spelling + name;
-                    where.start = u.token(n.firstToken + (if (u.modifier(id, Keyword.KPublic)) 1 else 0)).span.start;
-                } else if (kind == SymbolKind.Operator
-                    && name.startsWith(Operator.OColonColon.spelling)) name = name.substring(2, name::size);
-                else if (kind == SymbolKind.StateInitializer) {
-                    name = Keyword.KInit.spelling;
-                    where = u.token(n.firstToken + (if (u.modifier(id, Keyword.KPublic)) 1 else 0)).span;
+                kind... {
+                    .Destructor {
+                        name = Operator.OTilde.spelling + name;
+                        where.start = u.token(n.firstToken + (if (u.modifier(id, Keyword.KPublic)) 1 else 0)).span.start;
+                    }
+                    .Operator if (name.startsWith(Operator.OColonColon.spelling)) {
+                        name = name.substring(2, name::size);
+                    }
+                    .StateInitializer {
+                        name = Keyword.KInit.spelling;
+                        where = u.token(n.firstToken + (if (u.modifier(id, Keyword.KPublic)) 1 else 0)).span;
+                    }
+                    else {}
                 }
                 usize item := declare(owner, id, kind, name, where, group);
                 if (failed) return;
@@ -426,20 +431,20 @@ pub final typedef<class> SymbolTable {
     }
 }
 
-fn<SymbolKind> declarationKind(NodeKind k) {
-    if (k == NodeKind.FunctionDeclaration) return SymbolKind.Function;
-    if (k == NodeKind.ConstantDeclaration) return SymbolKind.Constant;
-    if (k == |(.ClassDeclaration, .StructDeclaration, .InterfaceDeclaration,
-               .EnumDeclaration, .IntrinsicDeclaration)) return SymbolKind.Type;
-    if (k == |(.FieldDeclaration, .HeaderField)) return SymbolKind.Field;
-    if (k == NodeKind.MethodDeclaration) return SymbolKind.Method;
-    if (k == NodeKind.OperatorDeclaration) return SymbolKind.Operator;
-    if (k == NodeKind.ConstructorDeclaration) return SymbolKind.Constructor;
-    if (k == NodeKind.DestructorDeclaration) return SymbolKind.Destructor;
-    if (k == NodeKind.EnumCase) return SymbolKind.EnumCase;
-    if (k == NodeKind.StateDeclaration) return SymbolKind.State;
-    if (k == NodeKind.StateAttachment) return SymbolKind.StateAttachment;
-    if (k == NodeKind.StatePrototype) return SymbolKind.StateMethodContract;
-    if (k == NodeKind.Initializer) return SymbolKind.StateInitializer;
-    return SymbolKind.File;
-}
+fn<SymbolKind> declarationKind(NodeKind kind) = kind... {
+    .FunctionDeclaration = SymbolKind.Function;
+    .ConstantDeclaration = SymbolKind.Constant;
+    |(.ClassDeclaration, .StructDeclaration, .InterfaceDeclaration,
+      .EnumDeclaration, .IntrinsicDeclaration) = SymbolKind.Type;
+    |(.FieldDeclaration, .HeaderField) = SymbolKind.Field;
+    .MethodDeclaration = SymbolKind.Method;
+    .OperatorDeclaration = SymbolKind.Operator;
+    .ConstructorDeclaration = SymbolKind.Constructor;
+    .DestructorDeclaration = SymbolKind.Destructor;
+    .EnumCase = SymbolKind.EnumCase;
+    .StateDeclaration = SymbolKind.State;
+    .StateAttachment = SymbolKind.StateAttachment;
+    .StatePrototype = SymbolKind.StateMethodContract;
+    .Initializer = SymbolKind.StateInitializer;
+    else = SymbolKind.File;
+};

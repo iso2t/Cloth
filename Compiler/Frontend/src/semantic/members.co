@@ -19,12 +19,12 @@ using std::strings;
 using token.token: Keyword, Operator;
 using token.type_spellings: ARRAY_SUFFIX;
 
-fn<usize?> arrayArity(string name) {
-    if (name == "clear") return 0;
-    if (name == "insert") return 2;
-    if (name == |("append", "removeAt", "reserve")) return 1;
-    return null;
-}
+fn<usize?> arrayArity(string name) = name... {
+    "clear" = 0;
+    |("append", "removeAt", "reserve") = 1;
+    "insert" = 2;
+    else = null;
+};
 
 fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
     Node n := b.node(id);
@@ -86,64 +86,77 @@ fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
     return empty();
 }
 
+fn checkMetadataAccess(Body b, NodeId id, string name) {
+    ResolvedType? known := b.representedType(b.child(id, 0));
+    if (known == null) return;
+    def type := known.payload();
+    string need := name... {
+        "element" if (!type.array()) = "an array type";
+        "extent" if (!type.array() || type.growable()) = "an array type with a statically known outer extent";
+        "width" if (!type.numeric() && !numericWidthBound(b.program.parameterBound(b.context, type.name))) =
+            "an integer or floating-point type";
+        else = "";
+    };
+    if (need != "") b.table.fail(DiagnosticCode.InvalidMetadataAccess,
+        #"Type metadata ::{name} requires {need}, got '{type.spelling()}'", b.unit.nameSpan(id));
+}
+
 fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t, bool receiver) {
     string name := b.node(id).value;
     bool enumeration := t.symbol != 0 && !t.array() && b.table.syntax(t.symbol).kind == NodeKind.EnumDeclaration;
-    if (name == "str" && b.program.printable(t)) {
-        b.program.useFormatter(b.body, id, t);
-        return value(plain(Keyword.KString));
-    }
-    if (name == "name" && enumeration) return value(plain(Keyword.KString));
-    if (name == "size" && (!genericName(b.table, b.context, t.payload().name)
-        || numericWidthBound(b.program.parameterBound(b.context, t.payload().name)))) {
-        if (receiver && t.payload().growable())
-            b.table.fail(DiagnosticCode.InvalidProviderReceiver, "Provider 'size' is unavailable on this receiver form", b.unit.nameSpan(id));
-        else if (t.nullable() && t.payload().array())
-            b.table.fail(DiagnosticCode.NullablePayloadAccess, "Provider 'size' requires a present value", b.unit.nameSpan(id));
-        return value(plain(Keyword.KUsize));
-    }
-    if (name == "type") return value(plain(Keyword.KTypeinfo));
-    if (t.name == Keyword.KTypeinfo) {
-        ResolvedType? known := b.representedType(b.child(id, 0));
-        if (known != null) {
-            def type := known.payload();
-            string need = "";
-            if (name == "element" && !type.array()) need = "an array type";
-            if (name == "extent" && (!type.array() || type.growable())) need = "an array type with a statically known outer extent";
-            if (name == "width" && !type.numeric() && !numericWidthBound(b.program.parameterBound(b.context, type.name)))
-                need = "an integer or floating-point type";
-            if (need != "") b.table.fail(DiagnosticCode.InvalidMetadataAccess,
-                #"Type metadata ::{name} requires {need}, got '{type.spelling()}'", b.unit.nameSpan(id));
+    if (t.name == Keyword.KTypeinfo && (name.startsWith("is") || name == "hasextent"))
+        return value(plain(Keyword.KBoolean));
+    return name... {
+        "str" if (b.program.printable(t)) {
+            b.program.useFormatter(b.body, id, t);
+            value(plain(Keyword.KString));
         }
-        if (name == "element") return value(plain(Keyword.KTypeinfo));
-        if (name == |("extent", "rank", "width")) return value(plain(Keyword.KUsize));
-        if (name.startsWith("is") || name == "hasextent") return value(plain(Keyword.KBoolean));
-    }
-    if (name == |("min", "max")) {
-        if (t.nullable()) b.table.fail(DiagnosticCode.NullablePayloadAccess, #"Provider '{name}' requires a present value", b.unit.nameSpan(id));
-        return value(t);
-    }
-    if (name == "values" && enumeration) {
-        if (!receiver) {
-            b.table.fail(DiagnosticCode.InvalidProviderReceiver, "Provider 'values' is unavailable on this receiver form", b.unit.nameSpan(id));
-            return empty();
+        "name" if (enumeration) = value(plain(Keyword.KString));
+        "size" if (!genericName(b.table, b.context, t.payload().name)
+            || numericWidthBound(b.program.parameterBound(b.context, t.payload().name))) {
+            if (receiver && t.payload().growable())
+                b.table.fail(DiagnosticCode.InvalidProviderReceiver,
+                    "Provider 'size' is unavailable on this receiver form", b.unit.nameSpan(id));
+            else if (t.nullable() && t.payload().array())
+                b.table.fail(DiagnosticCode.NullablePayloadAccess,
+                    "Provider 'size' requires a present value", b.unit.nameSpan(id));
+            value(plain(Keyword.KUsize));
         }
-        usize count = 0;
-        usize item = b.table.head(t.symbol);
-        while (item != 0) {
-            def entry := b.table.entry(item);
-            if (b.table.get(entry.target).kind == SymbolKind.EnumCase) count++;
-            item = entry.next;
+        "type" = value(plain(Keyword.KTypeinfo));
+        |("element", "extent", "rank", "width") if (t.name == Keyword.KTypeinfo) {
+            checkMetadataAccess(b, id, name);
+            value(plain(if (name == "element") Keyword.KTypeinfo else Keyword.KUsize));
         }
-        return value(t.withOuterArray(count));
-    }
-    // Numeric bodies are checked at a representative width before specialization.
-    def base := b.node(b.unit.ungroup(b.child(id, 0)));
-    bool genericSelf := t.numeric() && b.body == b.context
-        && base.kind == NodeKind.NameExpression && base.value == Keyword.KSelf;
-    string type := if (genericSelf) Keyword.KSelf.spelling else t.name;
-    b.table.fail(DiagnosticCode.UnknownProvider, #"Unknown provider '{name}' on {type}", b.unit.nameSpan(id));
-    return empty();
+        |("min", "max") {
+            if (t.nullable()) b.table.fail(DiagnosticCode.NullablePayloadAccess,
+                #"Provider '{name}' requires a present value", b.unit.nameSpan(id));
+            value(t);
+        }
+        "values" if (enumeration) {
+            if (!receiver) {
+                b.table.fail(DiagnosticCode.InvalidProviderReceiver,
+                    "Provider 'values' is unavailable on this receiver form", b.unit.nameSpan(id));
+                return empty();
+            }
+            usize count = 0;
+            usize item = b.table.head(t.symbol);
+            while (item != 0) {
+                def entry := b.table.entry(item);
+                if (b.table.get(entry.target).kind == SymbolKind.EnumCase) count++;
+                item = entry.next;
+            }
+            value(t.withOuterArray(count));
+        }
+        else {
+            // Numeric bodies are checked at a representative width before specialization.
+            def base := b.node(b.unit.ungroup(b.child(id, 0)));
+            bool genericSelf := t.numeric() && b.body == b.context
+                && base.kind == NodeKind.NameExpression && base.value == Keyword.KSelf;
+            string type := if (genericSelf) Keyword.KSelf.spelling else t.name;
+            b.table.fail(DiagnosticCode.UnknownProvider, #"Unknown provider '{name}' on {type}", b.unit.nameSpan(id));
+            empty();
+        }
+    };
 }
 
 fn unknownMethod(Body b, NodeId id, string receiver) {

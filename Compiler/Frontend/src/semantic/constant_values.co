@@ -34,20 +34,24 @@ pub fn<bool> compare(string op, ConstantScalar a, ConstantScalar b, ResolvedType
         usize width := type.width(0);
         float<64> x := asFloat(a, width);
         float<64> y := asFloat(b, width);
-        if (op == Operator.OEqual) return x == y;
-        if (op == Operator.ONotEqual) return x != y;
-        if (op == Operator.OLess) return x < y;
-        if (op == Operator.OGreater) return x > y;
-        if (op == Operator.OLessEqual) return x <= y;
-        return x >= y;
+        return op... {
+            Operator.OEqual.spelling = x == y;
+            Operator.ONotEqual.spelling = x != y;
+            Operator.OLess.spelling = x < y;
+            Operator.OGreater.spelling = x > y;
+            Operator.OLessEqual.spelling = x <= y;
+            else = x >= y;
+        };
     }
     if (op == Operator.OEqual) return a.text == b.text;
     if (op == Operator.ONotEqual) return a.text != b.text;
     int order := compareIntegers(a.text, b.text);
-    if (op == Operator.OLess) return order < 0;
-    if (op == Operator.OGreater) return order > 0;
-    if (op == Operator.OLessEqual) return order <= 0;
-    return order >= 0;
+    return op... {
+        Operator.OLess.spelling = order < 0;
+        Operator.OGreater.spelling = order > 0;
+        Operator.OLessEqual.spelling = order <= 0;
+        else = order >= 0;
+    };
 }
 
 pub fn<bool> rangeMatch(ConstantValue a, ConstantValue b, ResolvedType left, ResolvedType right) {
