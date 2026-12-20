@@ -29,7 +29,8 @@ Objects
 -------
 
 * `Object ownership and deletion <objects/Ownership.rst>`_
-* `Named states and transitions <objects/States.rst>`_
+* `Named states and transitions <objects/States.rst>`_ and
+  `state guards <objects/States.rst#state-guards>`_
 
 Expressions and statements
 --------------------------

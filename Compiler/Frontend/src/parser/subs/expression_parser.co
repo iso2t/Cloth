@@ -60,7 +60,8 @@ fn infix(Parser p, Mark start, int minimum, bool stopAssignment, bool stopRange)
         if (op == |(Operator.OParenClose, Operator.OBracketClose, Operator.OBraceClose,
                     Operator.OComma, Operator.OSemicolon)
             || (p.guardHead != usize::max && guardDelimiter(p, op))
-            || (stopAssignment && assignment(op)) || (stopRange && isRangeOperator(op))) return;
+            || (stopAssignment && (assignment(op) || stateGuardAhead(p, op)))
+            || (stopRange && isRangeOperator(op))) return;
         int rank := precedence(op);
         if (rank < 0) {
             p.fail(DiagnosticCode.UnsupportedOperator, #"Unsupported operator '{op}'", p.peek().span);
@@ -412,17 +413,28 @@ fn<bool> closesGroup(Token t) =
     t.op == |(Operator.OParenClose, Operator.OBracketClose, Operator.OBraceClose)
     || t.type == TokenType.InterpolationEnd;
 
+// Symmetric spacing means bitwise OR, except at a separator or terminator.
+fn<bool> guardPipe(Parser p) {
+    Token pipe := p.peek();
+    return p.previous().touches(pipe) != pipe.touches(p.peek(1))
+        || p.at(Operator.OAssign, 1) || p.at(Operator.OFinalAssign, 1)
+        || p.at(Operator.OSemicolon, 1) || p.at(Operator.OBraceClose, 1);
+}
+
+// Only the outer statement can have a state guard. The checker resolves
+// bare '-> Name' and '::name()' to distinguish casts and namespace calls.
+fn<bool> stateGuardAhead(Parser p, string op) {
+    if (!(op == Operator.OPipe && guardPipe(p)) && !(op == Operator.OOr && p.at(Operator.OSemicolon, 1)))
+        return false;
+    def action := p.unit.ungroup(p.unit.lastId());
+    return p.unit.node(action).kind == |(.StateTransition, .CastExpression, .ScopedCallExpression);
+}
+
 // Test only after a complete operand. Prefix |(...) and comparisons
 // such as x == |(1, 2) are consumed before this infix decision.
 fn<bool> guardDelimiter(Parser p, string op) {
     if (op == |(Operator.OAssign, Operator.OFinalAssign, Operator.OBraceOpen, Operator.OPipeEqual)) return true;
-    if (op != Operator.OPipe) return false;
-    Token pipe := p.peek();
-    // Symmetric spacing means bitwise OR, except at a separator or
-    // terminator. In particular, a jump guard ends with '|;'.
-    if (p.previous().touches(pipe) == pipe.touches(p.peek(1))
-        && !p.at(Operator.OAssign, 1) && !p.at(Operator.OFinalAssign, 1)
-        && !p.at(Operator.OSemicolon, 1) && !p.at(Operator.OBraceClose, 1)) return false;
+    if (op != Operator.OPipe || !guardPipe(p)) return false;
 
     // Only a top-level pipe can delimit the guard. A nested call, group,
     // subscript or interpolation keeps its normal expression grammar.
@@ -453,9 +465,9 @@ fn matchTest(Parser p, Node subject) {
     p.finish(test, NodeKind.BinaryExpression, Operator.OAnd.spelling);
 }
 
-// The pipes touch the guard. Only a trailing jump guard can have a
+// The pipes touch the guard. Only a trailing statement guard can have a
 // statement terminator immediately after its closing pipe.
-pub fn parseGuard(Parser p, string form, bool jump ?: false) {
+pub fn parseGuard(Parser p, string form, bool trailing ?: false) {
     if (p.previous().touches(p.peek()) || !p.peek().touches(p.peek(1))) {
         p.expected(#"a guard written as '{form}' after a space");
         return;
@@ -465,8 +477,8 @@ pub fn parseGuard(Parser p, string form, bool jump ?: false) {
     p.guardHead = p.mark().token;
     parseExpression(p);
     p.guardHead = saved;
-    if (!p.at(Operator.OPipe) || !p.previous().touches(p.peek()) || (!jump && p.peek().touches(p.peek(1)))) {
-        p.expected(if (jump) "a closing '|' touching the guard before ';'"
+    if (!p.at(Operator.OPipe) || !p.previous().touches(p.peek()) || (!trailing && p.peek().touches(p.peek(1)))) {
+        p.expected(if (trailing) "a closing '|' touching the guard before ';'"
                    else "a closing '|' touching the guard, followed by a space");
         return;
     }

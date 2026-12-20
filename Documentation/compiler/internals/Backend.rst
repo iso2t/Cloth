@@ -422,6 +422,12 @@ false branch continues in the current scope. The `jump guard tests
 <../../../Compiler/Tests/Frontend/Driver/jump-guards.co>`_ check evaluation
 order for multiple results and ownership when a guarded move is skipped.
 
+Lower ``StateGuard`` as a conditional statement. Keep the receiver,
+payload or arguments, and transition or dispatch in the true branch.
+The false branch reaches the next statement without entering the state
+runtime. The `state guard tests <../../../Compiler/Tests/Frontend/Driver/state-guards.co>`_
+trace receiver and argument evaluation, entry hooks and dispatch.
+
 Guarded access evaluates the receiver once. When the checked
 type is nullable, its presence byte branches around the continuation.
 On the present edge, the continuation refers to the captured

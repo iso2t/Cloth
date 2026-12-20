@@ -52,7 +52,8 @@ including in a statement. See the `match checking examples
 
 The parser uses the same pipe delimiters for match guards,
 `loop guards <../../language/statements/ControlFlow.rst#loop-guards>`_,
-`jump guards <../../language/statements/ControlFlow.rst#jump-guards>`_ and
+`jump guards <../../language/statements/ControlFlow.rst#jump-guards>`_,
+`state guards <../../language/objects/States.rst#state-guards>`_ and
 `declaration guards <../../language/statements/Bindings.rst#numeric-binding-constraints>`_.
 In ``int n |0..4| = 2;`` the ``BindingDeclaration`` holds a ``BindingTarget``,
 a ``BindingGuard`` and the initializer, in that order. The guard spans
@@ -79,6 +80,15 @@ the return expression on the true path and the following statements on
 the false path. See the `jump parser fixture
 <../../../Compiler/Tests/Frontend/Parser/jump-guards.co>`_ and
 `jump guard cases <../../../Compiler/Tests/Frontend/Semantic/jump-guard-cases.test>`_.
+
+``StateGuard`` also stores the condition first, followed by the guarded
+``ExpressionStatement``. A bare ``-> Name`` initially parses as a cast,
+and ``::name()`` can select a namespace function. After checking the
+operation under the guard, the checker verifies that the resolved target
+is a state or a state method. The join keeps only state memberships known
+on every continuing path, including changes through aliases. See the
+`state guard parser fixture <../../../Compiler/Tests/Frontend/Parser/state-guards.co>`_
+and `state guard cases <../../../Compiler/Tests/Frontend/Semantic/state-guard-cases.test>`_.
 
 Declaration collection builds a ``SymbolTable`` for each file, including
 the scopes of types and states. Overloads share a name and retain their

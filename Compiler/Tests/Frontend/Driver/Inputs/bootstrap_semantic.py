@@ -174,6 +174,11 @@ fn<int> read(Item item, Item other, bool flag) {
             "fn<bool> f(Flag p) { p::delete; return true && p; }", "C3092")
     compare("typedef<class> C { pub state<int> ::read(); pub state<int> On { mt<int> read() = state; } } "
             "fn<int> f(C c) { c::delete; return c::read(); }", "C3092")
+    meter = "typedef<class> Meter { pub state<int> Loaded { pub mt<int> read() = state; } } "
+    compare(meter + "fn f(Meter? m) { m -> Loaded(1) |m != null|; m::Loaded::read() |m != null && m is Loaded|; }")
+    compare(meter + "fn f(Meter m) { m <- Loaded |1|; }", "C3014")
+    compare(meter + "fn f(Meter m) { m -> Loaded(false) |false|; }", "C3129")
+    compare("fn f(int n) { n -> int |true|; }", "C3128")
     compare("using std::console; typedef<class> C {} fn f(C c) { c::delete; std::print(c); }",
             "C3092", library=stdlib)
 

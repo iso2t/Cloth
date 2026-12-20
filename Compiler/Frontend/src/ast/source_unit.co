@@ -14,7 +14,7 @@ pub typedef<enum> NodeKind {
         ReturnType, Parameter, DefaultArgument, Block, ExpressionBody, IntrinsicBody, InteropBody,
         BindingDeclaration, BindingTarget, BindingGuard, DeferredBlock, Assignment, Update,
         ExpressionStatement, ReturnStatement, IfStatement, WhileStatement, DoWhileStatement,
-        ForStatement, LoopGuard, JumpGuard, BreakStatement, ContinueStatement, Discard,
+        ForStatement, LoopGuard, JumpGuard, StateGuard, BreakStatement, ContinueStatement, Discard,
         NameExpression, TypeExpression, StateExpression, IntegerLiteral, FloatLiteral,
         CharacterLiteral, BooleanLiteral, NullLiteral, StringLiteral, InterpolatedString,
         StringSegment, Interpolation, ArrayLiteral, StructLiteral, GroupExpression, IfExpression,
@@ -35,7 +35,7 @@ pub typedef<struct> Node {
     pub usize firstToken, pub usize pastToken, pub usize firstChild, pub usize childCount;
 
     // Conditionals store test/body pairs followed by an optional fallback.
-    // A match starts with its subject. Loop and jump guards have one pair.
+    // A match starts with its subject. Statement guards have one pair.
     pub mt<usize> firstTest() = if (kind == NodeKind.MatchExpression) 1 else 0;
     pub mt<bool> isArm(usize i) = i >= firstTest() && (i + 1 == childCount || (i - firstTest()) % 2 == 1);
 }
@@ -152,9 +152,9 @@ pub final typedef<class> SourceUnit {
         if (kind == NodeKind.SourceUnit) span.end = end().span.end;
         else if (past > start) span.end = token(past - 1).span.end;
         usize first := edges::size;
-        // A trailing jump guard is written last but evaluated first.
+        // A trailing statement guard is written last but evaluated first.
         // Give conditional visitors the usual test/body order.
-        if (kind == NodeKind.JumpGuard) {
+        if (kind == |(NodeKind.JumpGuard, NodeKind.StateGuard)) {
             edges.append(pending[base + 1]);
             edges.append(pending[base]);
         } else for (def i <- base..pending::size) edges.append(pending[i]);

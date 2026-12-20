@@ -37,7 +37,8 @@ binds before binary operators. Write ``(x + y)... { ... }`` to match the
 sum. In ``x + y... { ... }`` the subject is ``y``.
 In a `match arm <../statements/ControlFlow.rst#patterns-and-guards>`_,
 `loop guard <../statements/ControlFlow.rst#loop-guards>`_,
-`jump guard <../statements/ControlFlow.rst#jump-guards>`_, or return value,
+`jump guard <../statements/ControlFlow.rst#jump-guards>`_,
+`state guard <../objects/States.rst#state-guards>`_, or return value,
 write bitwise OR as ``a | b`` or ``a|b``. Symmetric spacing distinguishes
 the operator from the pipes around a guard. In ``return a | b |ready|;``,
 ``ready`` guards the return of ``a | b``.

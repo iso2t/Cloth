@@ -16,6 +16,15 @@
 # JUMP-GUARD: .co:1:35
 # JUMP-GUARD: ^^|^^
 
+# The state guard's own condition carries the error.
+# RUN: echo 'typedef<class> C { pub state<void> On; }' > "%t.co"
+# RUN: echo 'fn f(C c, int count) { c -> On |count|; }' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=STATE-GUARD --input-file "%t.err"
+# STATE-GUARD: [C3014] Error: A state guard must have type bool
+# STATE-GUARD: .co:2:33
+# STATE-GUARD: ^^|^^
+
 # A parameter error highlights just the declared type, excluding final and the default.
 # RUN: echo 'fn f(int x, final int& v ?: x) {}' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"

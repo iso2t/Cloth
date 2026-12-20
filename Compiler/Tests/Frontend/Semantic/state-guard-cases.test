@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# The condition narrows both the receiver and the payload for the operation.
+EXPECT: OK
+typedef<class> Meter { pub state<int> Loaded { pub mt<int> read() = state; } }
+fn f(Meter? m, int? n) {
+    m -> Loaded(n) |m != null && n != null|;
+    m::Loaded::read() |m != null && m is Loaded|;
+    m <- Loaded |m != null|;
+}
+
+EXPECT: OK
+typedef<class> C { pub state<void> On { pub mt tick() {} } }
+fn f(C c, bool ready) { c -> On |ready|; c::tick() |c is On|; c <- On |ready|; }
+
+EXPECT: OK
+typedef<class> C { pub state<void> On { pub mt tick() {} } }
+fn f(C c) = c::On::tick() |c is On|;
+
+EXPECT: OK
+fn f(int n) { int limited |0..4| = 1; limited::accepts(n) |n > 0|; }
+
+EXPECT: C3062
+typedef<class> C { pub state<void> On; }
+fn f(C? c) { c -> On |c != null|; c <- On; }
+
+EXPECT: C3062
+typedef<class> C { pub state<void> On { pub mt tick() {} } }
+fn f(C? c, bool ready) { c::tick() |ready|; }
+
+# Merge membership across both paths and across aliases.
+EXPECT: OK
+typedef<class> C { pub state<void> On { pub mt tick() {} } }
+fn f(bool ready) { def c = C::new(); def alias = c; alias -> On |ready|; c::On::tick(); }
+
+EXPECT: OK
+typedef<class> C { pub state<void> On { pub mt tick() {} } }
+fn f(C c, bool done) { c <- On |done|; c::On::tick(); }
+
+EXPECT: C3130
+typedef<class> C { pub state<void> On { pub mt tick() {} } }
+fn f() { def c = C::new(); c -> On() |false|; c::tick(); }
+
+EXPECT: C3130
+typedef<class> C { pub state<void> On { pub mt tick() {} } }
+fn f(C c) { def alias = c; alias <- On |true|; c::On::tick(); }
+
+EXPECT: C3130
+typedef<class> C { pub state<void> On { pub mt tick() {} } }
+fn f(C c) { c::On::tick() |!(c is On)|; }
+
+# Only a taken transition can move ownership while computing the payload.
+EXPECT: OK
+using std::memory;
+typedef<class> C { pub state<int> On; }
+fn<int> take(int n) { std::free(n); return 1; }
+fn f(C c) { int n = new(1); c -> On(take(std::move(n))) |false|; std::free(n); }
+
+EXPECT: C3148
+using std::memory;
+typedef<class> C { pub state<int> On; }
+fn<int> take(int n) { std::free(n); return 1; }
+fn f(C c, bool ready) { int n = new(1); c -> On(take(std::move(n))) |ready|; std::free(n); }
+
+# Even a skipped operation must be well formed.
+EXPECT: C3128
+typedef<class> C {}
+fn f(C c) { c -> Missing(1) |false|; }
+
+EXPECT: C3129
+typedef<class> C { pub state<int> On; }
+fn f(C c) { c -> On(false) |false|; }
+
+EXPECT: C3129
+typedef<class> C { pub state<int> On; }
+fn f(C c) { c -> On |false|; }
+
+EXPECT: C3024
+typedef<class> C { pub state<void> On { pub mt tick(int n) {} } }
+fn f(C c) { c::tick("bad") |false|; }
+
+EXPECT: C3014
+typedef<class> C { pub state<void> On; }
+fn f(C c) { c <- On |1|; }
+
+EXPECT: C3014
+typedef<class> C { pub state<void> On { pub mt tick() {} } }
+fn f(C c, bool? ready) { c::tick() |ready|; }
+
+# Guards belong to state operations, even when another construct shares the operator.
+EXPECT: C3128
+fn f(int n) { n -> int |true|; }
+
+EXPECT: C3128
+namespace lib { pub fn tick() {} }
+fn f() { lib::tick() |true|; }
+
+EXPECT: C3128
+using std::console;
+fn f() { std::println(42) |false|; }
+
+EXPECT: C2006
+typedef<class> C { pub state<void> On { pub mt<int> read() = 1; } }
+fn f(C c, bool ok) { int n = c::read() |ok|; }
+
+EXPECT: C2006
+typedef<class> C { pub mt tick() {} }
+fn f(C c) { c.tick() |true|; }
+
+# Empty, duplicated, loose or incomplete guards.
+EXPECT: C2000
+fn f() { c::tick() ||; }
+
+EXPECT: C2000
+fn f() { c -> On |true| |false|; }
+
+EXPECT: C2000
+fn f() { c::tick() |ok |; }
+
+EXPECT: C2000
+fn f() { c <- On |ok; }
+
+EXPECT: C2013
+fn f() { c -> On(42) |true| }

@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is unavailable in the active state" 1 "%t.exe" missing
+// RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: method is ambiguous across active states" 1 "%t.exe" ambiguous
+
+typedef<class> Meter {
+    pub def<int> trace = 0;
+    pub def<int> entries = 0;
+    pub def<int> last = 0;
+    pub state<int> ::record(int delta ?: argument(self, 2));
+    pub state<int> Loaded {
+        init {
+            self.trace = self.trace * 10 + 4;
+            self.entries++;
+        }
+        mt<int> record(int delta) {
+            self.trace = self.trace * 10 + 5;
+            self.last = state + delta;
+            return self.last;
+        }
+        pub mt clear(bool enabled) { self <- Loaded |enabled|; }
+    }
+    pub state<void> Idle {
+        mt<int> record(int delta) { self.last = -1; return -1; }
+    }
+}
+
+fn<bool> gate(Meter m, bool enabled) {
+    m.trace = m.trace * 10 + 1;
+    return enabled;
+}
+
+fn<Meter> receiver(Meter m) {
+    m.trace = m.trace * 10 + 2;
+    return m;
+}
+
+fn<int> argument(Meter m, int n) {
+    m.trace = m.trace * 10 + 3;
+    return n;
+}
+
+fn enter(Meter m, int n, bool enabled) = receiver(m) -> Loaded(argument(m, n)) |gate(m, enabled)|;
+fn leave(Meter m, bool enabled) = receiver(m) <- Loaded |gate(m, enabled)|;
+fn record(Meter m, bool enabled) = receiver(m)::record(argument(m, 1)) |gate(m, enabled)|;
+fn qualified(Meter m, bool enabled) = receiver(m)::Loaded::record() |gate(m, enabled)|;
+
+fn update(Meter? m, int? n) {
+    m -> Loaded(n) |m != null && n != null|;
+    m::Loaded::record(2) |m != null && m is Loaded|;
+}
+
+pub fn<int> main(string[] args) {
+    def m = Meter::new();
+    def alias = m;
+    // Skipping an inactive qualified call bypasses dispatch and its default.
+    qualified(m, args::size > 0 && args[0] == "missing");
+    if (m.trace != 1 || m.last != 0) return 1;
+    m.trace = 0;
+    enter(m, 7, false);
+    if (m.trace != 1 || m.entries != 0 || m is Loaded) return 2;
+    m.trace = 0;
+    enter(alias, 40, true);
+    if (m.trace != 1234 || m.entries != 1 || !(m is Loaded)) return 3;
+    m.trace = 0;
+    enter(m, 9, false);
+    leave(alias, false);
+    if (m.trace != 11 || m.entries != 1 || !(m is Loaded)) return 4;
+    m.trace = 0;
+    record(m, false);
+    if (m.trace != 1 || m.last != 0) return 5;
+    m.trace = 0;
+    record(m, true);
+    if (m.trace != 1235 || m.last != 41) return 6;
+
+    m -> Idle |m is Loaded|;
+    if (!(m is Idle)) return 7;
+    m.trace = 0;
+    record(m, args::size > 0 && args[0] == "ambiguous");
+    if (m.trace != 1 || m.last != 41) return 8;
+    m.trace = 0;
+    qualified(m, true);
+    if (m.trace != 1235 || m.last != 42) return 9;
+    m <- Idle |false|;
+    if (!(m is Idle)) return 10;
+    m <- Idle |true|;
+    m::clear(false) |m is Loaded|;
+    if (m is Idle || !(m is Loaded)) return 11;
+    m.trace = 0;
+    leave(alias, true);
+    if (m.trace != 12 || m is Loaded) return 12;
+
+    update(null, 1);
+    update(m, null);
+    if (m is Loaded) return 13;
+    update(m, 21);
+    if (m.last != 23 || m.entries != 2) return 14;
+    m::Loaded::clear(true) |m is Loaded|;
+    if (m is Loaded) return 15;
+    m::delete;
+    return 42;
+}

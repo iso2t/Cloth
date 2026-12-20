@@ -6,7 +6,7 @@ using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind;
 using semantic.body_checker: Body, Local;
 using semantic.state_tables: StateSelection, stateDefinition, stateImplementation;
-using semantic.checked_program: ExpressionInfo, empty;
+using semantic.checked_program: CallTarget, ExpressionInfo, empty;
 using semantic.expressions: scalar;
 using semantic.operators: numeric;
 using semantic.symbol_table: Symbol, SymbolKind;
@@ -95,6 +95,23 @@ pub fn checkStateAccess(Body b, NodeId use, NodeId receiver, usize target) {
     if (b.node(receiver).value == Keyword.KSelf
         && b.table.enclosing(b.context, SymbolKind.State) == stateDefinition(b.table, target)) return;
     b.access(target, use);
+}
+
+// An arrow without parentheses can be a cast. A scoped call can also
+// select an ordinary function. Only the resolved target distinguishes them.
+pub fn checkGuardedStateOperation(Body b, NodeId action) {
+    def id := b.unit.ungroup(action);
+    def n := b.node(id);
+    if (n.kind == NodeKind.StateTransition) return;
+    if (n.kind == NodeKind.CastExpression) {
+        usize target := b.program.expression(b.body, id).target;
+        if (target != 0 && b.table.get(target).kind == |(.State, .StateAttachment)) return;
+    } else if (n.kind == NodeKind.ScopedCallExpression) {
+        CallTarget? call := b.program.callTarget(b.body, id);
+        if (call != null && call.target != 0 && b.program.stateMethod(call.target)) return;
+    }
+    b.table.fail(DiagnosticCode.InvalidStateTarget,
+        "A state guard requires a state transition or state method call", n.span);
 }
 
 // Filter by qualifier before overload resolution, even for an unknown receiver.

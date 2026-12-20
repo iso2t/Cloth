@@ -154,3 +154,56 @@ reports ``Cloth runtime error: method is unavailable in the active state``.
 Multiple matching states report
 ``Cloth runtime error: method is ambiguous across active states``.
 Both runtime errors exit with status 1.
+
+State guards
+------------
+
+Put ``|condition|`` immediately before the semicolon of a state transition
+or a state method call. Cloth checks the ``bool`` condition once, before
+evaluating the receiver. If it is false, execution continues with the
+next statement. Any effects of the condition itself remain.
+
+.. code-block:: text
+
+   typedef<class> Accumulator {
+       pub def<int> total = 0;
+       pub state<int> Pending {
+           pub mt add() { self.total += state; }
+       }
+   }
+
+   fn update(Accumulator counter, int? amount, bool clear) {
+       counter -> Pending(amount) |amount != null|;
+       counter::Pending::add() |counter is Pending|;
+       counter <- Pending |clear|;
+   }
+
+On a new accumulator, ``update(counter, 21, false)`` adds 21 and leaves
+``Pending`` active. Next, ``update(counter, null, true)`` skips entry,
+adds the saved 21 again, then leaves ``Pending``. The total is 42.
+Repeating that second call skips the addition because ``Pending`` is absent.
+
+* A skipped entry leaves the current payload intact. Cloth skips the
+  payload expression and the ``init`` hook. A skipped exit keeps the
+  state active if it was already active.
+* A skipped call evaluates no arguments or defaults and performs no
+  runtime dispatch. Both ``counter::add()`` and ``counter::Pending::add()``
+  accept guards. When the guard succeeds, the usual rules for active
+  states and ambiguous calls apply.
+* A guard can establish that a nullable receiver or payload is present.
+  In the example, ``amount != null`` lets the transition use an ``int``.
+  The compiler still checks the operation, including payload types,
+  method signatures and statically known dispatch errors.
+
+Use one guard per statement, with a space before the opening pipe and
+both pipes touching the condition. Combine tests with ``&&`` or ``||``.
+Only state operations accept this form. A type conversion like
+``n -> int`` and a namespace call like ``std::println(n)`` cannot take a
+state guard.
+
+A guarded call discards any result. To use a result, supply both values
+in an `if expression <../statements/ControlFlow.rst#conditionals>`_ or use
+a `jump guard <../statements/ControlFlow.rst#jump-guards>`_ such as
+``return meter::reading() |meter is Loaded|;`` followed by a fallback.
+See the `executable state guards <../../../Compiler/Tests/Frontend/Driver/state-guards.co>`_
+and `checking examples <../../../Compiler/Tests/Frontend/Semantic/state-guard-cases.test>`_.

@@ -106,11 +106,15 @@ fn f() {
     while (next()) |ready| {}
     do |ready| break; while (again);
     while (ready) { continue |skip|; break |done|; }
+    obj -> Active(n) |ready|;
+    obj::Active::tick() |obj is Active|;
+    obj <- Active |done|;
     return x, y |ok|;
 }""")
     assert guards.count("BindingGuard") == 3
     assert guards.count("LoopGuard") == 3
     assert guards.count("JumpGuard") == 3
+    assert guards.count("StateGuard") == 3
     assert guards.count("BinaryExpression: |") == 2
     for name in ("MemberExpression: high", "TypeReference: pkg.Amount", "Assignment: =",
                  "StructLiteral", "DeferredBlock", "ForStatement", "Update: ++", "ContinueStatement"):
@@ -153,6 +157,7 @@ pub { namespace test {
         "fn f() { a.b::c = 0; }", "fn f() { for (i <- xs) {} }", "fn f() { while (ready); }",
         "fn f() { do || {} while (ready); }", "fn f() { while (ready) |ok| |more| {} }",
         "fn f() { return |ready |; }", "fn f() { break |ready| |done|; }",
+        "fn f() { obj::tick() ||; }", "fn f() { obj -> Ready |ok| |more|; }",
         "fn f() { int n { .constraint = 0..4 } = 0; }", "fn f() { int n |0..4 = 0; }",
         "fn f() { int n |0..4|= 0; }", "fn f() { x > > y; }", "fn f() { foo(1,); }",
         'fn f() { string é = "x"\r\n}', "fn f() { int n = 0; ", "fn f() { int n = 0; 🐈 }",

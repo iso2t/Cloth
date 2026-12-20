@@ -569,6 +569,8 @@ the expression read the integer payload and the function returns 42.
 With multiple results, one guard covers the entire list. For example,
 ``return low(), high() |ready|;`` calls neither function when ``ready``
 is false. In a function with no results, write ``return |done|;``.
+For the same syntax on a transition or a standalone state method call,
+see `State guards <../objects/States.rst#state-guards>`_.
 
 .. code-block:: text
 

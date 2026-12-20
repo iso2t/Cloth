@@ -18,7 +18,7 @@ using semantic.constant_values: ConstantScalar, ConstantValue, compare, rangeMat
 using semantic.operator_selection: binaryTarget, hasReceiver, peerHint, project, selectedBinary;
 using semantic.operators: binary, checkIntegerOperation, integerOperand, rangeSource;
 using semantic.storage_borrows: finishArm, origin, requireReference, bindAddress, checkAddressWrite, checkAddressReturn;
-using semantic.states: StateFacts, commonStates;
+using semantic.states: StateFacts, checkGuardedStateOperation, commonStates;
 using semantic.symbol_table: SymbolKind;
 using semantic.types: ResolvedType, genericBound, genericName, plain, sameType, typeNamed, valueType;
 using token.token: Keyword, Operator, TokenSpan, isRangeOperator, isShift, updateOperation;
@@ -592,6 +592,7 @@ fn condition(Body b, NodeId id, NodeKind owner) {
         string message := owner... {
             when .LoopGuard = "A loop guard must have type bool";
             when .JumpGuard = "A jump guard must have type bool";
+            when .StateGuard = "A state guard must have type bool";
             when _ = "A condition must have type bool";
         };
         b.table.fail(DiagnosticCode.NonBooleanCondition, message, b.node(id).span);
@@ -989,8 +990,9 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
         when .BindingDeclaration = bind(b, id);
         when |(.Assignment, .Update) = assign(b, id);
         when |(.WhileStatement, .DoWhileStatement, .ForStatement) = { return loop(b, id); };
-        when |(.IfStatement, .LoopGuard, .JumpGuard) = {
+        when |(.IfStatement, .LoopGuard, .JumpGuard, .StateGuard) = {
             def flow := conditional(b, id, false, null);
+            if (!b.failed() && n.kind == NodeKind.StateGuard) checkGuardedStateOperation(b, b.child(b.child(id, 1), 0));
             if (!b.failed()) b.program.record(b.body, id, flow);
             return flow;
         };

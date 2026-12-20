@@ -67,6 +67,17 @@ fn<bool> writable(Parser p) {
         || (n.kind == NodeKind.UnaryExpression && n.value == Operator.OMul);
 }
 
+fn trailingGuard(Parser p, Mark start, NodeKind kind) {
+    string form := if (kind == NodeKind.JumpGuard) "jump" else "state";
+    if (p.at(Operator.OOr)) {
+        p.expected(#"a {form} guard containing a condition, as in '|ready|'");
+        return;
+    }
+    parseGuard(p, "|condition|", true);
+    if (p.at(Operator.OPipe)) p.expected(#"';' after a single {form} guard");
+    p.finish(start, kind);
+}
+
 fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
     bool list := assignmentList(p);
     if (list) {
@@ -76,6 +87,11 @@ fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
     } else parseExpression(p, 0, true);
     if (p.failed) return false;
     string op := p.peekOperator();
+    if (!valueArm && op == |(Operator.OPipe, Operator.OOr)) {
+        p.finish(start, NodeKind.ExpressionStatement);
+        trailingGuard(p, start, NodeKind.StateGuard);
+        return false;
+    }
     if (!assignment(op)) {
         // A comma after a value arm belongs to its surrounding result or argument list.
         if (!valueArm) finishResults(p, start);
@@ -119,14 +135,7 @@ fn jump(Parser p, Mark start, NodeKind kind) {
         }
     }
     p.finish(start, kind);
-    if (p.at(Operator.OOr)) {
-        p.expected("a jump guard containing a condition, as in '|ready|'");
-        return;
-    }
-    if (!p.at(Operator.OPipe)) return;
-    parseGuard(p, "|condition|", true);
-    if (p.at(Operator.OPipe)) p.expected("';' after a single jump guard");
-    p.finish(start, NodeKind.JumpGuard);
+    if (p.at(Operator.OPipe) || p.at(Operator.OOr)) trailingGuard(p, start, NodeKind.JumpGuard);
 }
 
 // Return true for a plain expression so a void function's equals body can
