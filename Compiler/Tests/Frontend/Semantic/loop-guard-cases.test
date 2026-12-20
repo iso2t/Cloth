@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# RUN: %python "%S/../../Support/semantic_cases.py" %cloth %stdlib "%s"
+
+# The binding and the successful while test are in scope at the guard.
+EXPECT: OK
+fn f(int?[] values) { for (int? n <- values) |n != null && n > 0| { int value = n; } }
+
+EXPECT: OK
+fn f(int? n) { while (n != null) |n > 0| { int value = n; break; } }
+
+EXPECT: C3020
+fn f() { for (int i <- 0..4) |i == 2| {} i++; }
+
+EXPECT: C3020
+fn f() { do |ready| { bool ready = true; } while (false); }
+
+# A guard must produce a bool, even when the body is unreachable.
+EXPECT: C3014
+fn f() { for (int i <- 0..0) |i| {} }
+
+EXPECT: C3014
+fn f(bool? flag) { while (false) |flag| {} }
+
+EXPECT: C3014
+fn f() { do |0..2| {} while (false); }
+
+# A failed guard can reach the trailing test without entering the body.
+EXPECT: C3014
+fn f(bool? flag) { do |flag != null| { bool present = flag; } while (flag); }
+
+EXPECT: C3014
+fn f(bool? flag, bool run) { do |run| { flag = true; } while (flag); }
+
+EXPECT: C3014
+fn f(bool? flag) { do |flag == null| continue; while (flag); }
+
+EXPECT: C3032
+fn<int> f(bool run, int? n) { while (run) |n != null| break; return n; }
+
+EXPECT: C3032
+fn<int> f(int? n) { do |n != null| { n = null; return n; } while (false); return 0; }
+
+EXPECT: C3033
+fn<int> f(bool run) { do |run| return 1; while (false); }
+
+EXPECT: OK
+fn<int> f() { do |true| return 1; while (false); }
+
+EXPECT: OK
+fn<int> f() { while (true) |false| break; }
+
+# Ownership changes only on paths that enter the body.
+EXPECT: OK
+using std::memory; using namespace std;
+fn f() { int x = new(1); do |false| free(x); while (false); free(x); }
+
+EXPECT: C3148
+using std::memory; using namespace std;
+fn f(bool run) { int x = new(1); do |run| free(x); while (false); free(x); }
+
+# Match and loop guards use the same tight pipes.
+EXPECT: C2000
+fn f() { for (def i <- 0..2) | i > 0| {} }
+
+EXPECT: C2000
+fn f() { while (true) |true | {} }
+
+EXPECT: C2000
+fn f() { do |true|{} while (false); }
+
+EXPECT: C2000
+fn f() { while (true)|true| {} }
+
+EXPECT: C2000
+fn f() { do || {} while (false); }
+
+EXPECT: C2000
+fn f() { for (def i <- 0..2) |i > 0 {} }
+
+EXPECT: C2000
+fn f() { while (true) |true| |false| {} }
+
+EXPECT: C2013
+fn f() { do {} while (false) |true|; }
+
+EXPECT: C2000
+fn f() { while (true) |true| ; }

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// RUN: %cloth -P --src "%s" | %filecheck "%s"
+
+fn f() {
+    for (int i <- 0..10; i += 2) |i == |(0, 2) || check(i | mask)| {
+        visit(i);
+    }
+    while (more) |flags|mask == bits| n++;
+    do |ready| if (stop) break; else n--; while (again);
+}
+
+// CHECK-LABEL: FunctionDeclaration: f
+// CHECK: ForStatement
+// CHECK-NEXT: BindingTarget: i
+// CHECK: Assignment: +=
+// CHECK: LoopGuard [5:34-7:6]
+// CHECK-NEXT: BinaryExpression: ||
+// CHECK-NEXT: QuantifiedComparison: ==
+// CHECK: CallExpression: check
+// CHECK-NEXT: BinaryExpression: |
+// CHECK: Block
+// CHECK-NEXT: ExpressionStatement
+// CHECK-NEXT: CallExpression: visit
+// CHECK: WhileStatement
+// CHECK-NEXT: NameExpression: more
+// CHECK-NEXT: LoopGuard
+// CHECK-NEXT: BinaryExpression: |
+// CHECK: Update: ++
+// CHECK: DoWhileStatement
+// CHECK-NEXT: LoopGuard [9:8-9:42]
+// CHECK-NEXT: NameExpression: ready
+// CHECK-NEXT: IfStatement
+// CHECK-NEXT: NameExpression: stop
+// CHECK-NEXT: BreakStatement
+// CHECK-NEXT: Update: --
+// CHECK-NEXT: NameExpression: n
+// CHECK-NEXT: NameExpression: again

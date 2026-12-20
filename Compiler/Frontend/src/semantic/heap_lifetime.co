@@ -217,7 +217,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
                 if (program.expression(body, source).first().nullable() && !program.expression(body, read).first().nullable())
                     path = merge(prior, path);
             };
-            when |(.IfStatement, .IfExpression, .MatchExpression) = branches(id);
+            when |(.IfStatement, .LoopGuard, .IfExpression, .MatchExpression) = branches(id);
             when |(.WhileStatement, .DoWhileStatement, .ForStatement) = loop(id);
             when .ElvisExpression |program.expression(body, id).target == 0| = fallback(id);
             when .BinaryExpression |isLogical(n.value) && program.expression(body, id).target == 0| = {

@@ -189,8 +189,8 @@ While and do/while loops
 ------------------------
 
 A ``while`` loop tests its condition before each iteration. A ``do``
-loop runs its body before the first test, then repeats while the
-condition is true. Both forms take a ``bool`` condition in parentheses
+loop starts its first iteration before testing the condition, then
+repeats while it is true. Both forms take a ``bool`` condition in parentheses
 and accept a single statement or a braced block. End the trailing condition
 of a ``do`` loop with a semicolon. Use ``{}`` for an empty loop body.
 
@@ -205,6 +205,72 @@ A ``return`` from the body leaves the function immediately and skips the
 next condition check. See the `while examples
 <../../../Compiler/Tests/Frontend/Driver/Inputs/while-loops.co>`_ and the
 `do/while examples <../../../Compiler/Tests/Frontend/Driver/Inputs/do-while-loops.co>`_.
+
+Loop guards
+-----------
+
+Write one optional ``|condition|`` immediately before the loop body.
+It follows the closing ``)`` of a ``for`` or ``while`` header, or the
+``do`` keyword. The body can be a block or a single statement. Keep the
+pipes tight against the condition and leave space outside them, as in
+`match guards <#patterns-and-guards>`_. Combine tests with ``&&`` or ``||``.
+
+Cloth evaluates the guard once each time the loop would enter the body.
+The guard must produce a ``bool``. A true result runs the body. A false
+result acts exactly like ``continue``.
+
+* A range loop runs its step, including any explicit counter update.
+* An array or collection loop advances to the next captured element.
+* A ``while`` loop checks its condition again. If the condition is false,
+  the loop exits without evaluating the guard.
+* A ``do`` loop checks its trailing ``while`` condition. The guard can skip
+  the very first body execution.
+
+The ``for`` binding is in scope in the guard. A successful null check
+lets the body read the payload of a stable nullable binding.
+
+.. code-block:: text
+
+   fn<int> sumPositive(int?[] values) {
+       int total = 0;
+       for (int? n <- values) |n != null && n > 0| total += n;
+       return total;
+   }
+
+Given ``[null, -1, 40, 2]``, this function returns 42. An empty array
+skips both the guard and the body.
+
+For ``while`` and ``do``, consider what advances the loop when the guard
+fails. If only the body can change the condition or guard, the loop
+can run forever. In this example the condition advances ``n`` on every
+check, even when the guard skips the body.
+
+.. code-block:: text
+
+   fn<bool> advance(int& n) {
+       n++;
+       return n <= 5;
+   }
+
+   fn<int> sumEven() {
+       int n = 0;
+       int total = 0;
+       while (advance(n)) |n % 2 == 0| total += n;
+       return total;
+   }
+
+   fn<int> sumOdd() {
+       int n = 0;
+       int total = 0;
+       do |n % 2 != 0| {
+           total += n;
+       } while (advance(n));
+       return total;
+   }
+
+``sumEven()`` adds 2 and 4. In ``sumOdd()`` the guard first sees 0 and
+skips straight to ``advance(n)``. The body then adds 1, 3, and 5.
+See the `executable loop guards <../../../Compiler/Tests/Frontend/Driver/loop-guards.co>`_.
 
 Integer ranges
 --------------
@@ -244,8 +310,8 @@ used to compute an endpoint has since changed. In the `stored range example
 ``13..=16`` includes 16 and gives 58.
 
 For a nullable range, check ``bounds != null`` before using it as a loop
-source, or supply a fallback range with ``?:``. A guarded loop can use
-``for (int n <- bounds)`` inside the present branch. See
+source, or supply a fallback range with ``?:``. The loop evaluates its
+source before it can test a loop guard. See
 `Nullable values <../types/Types.rst#nullable-values>`_.
 
 Explicit steps
@@ -259,8 +325,8 @@ can supply the same loop bounds. The loop evaluates its source once before
 iteration. See the `stored range step examples
 <../../../Compiler/Tests/Frontend/Driver/stored-range-steps.co>`_.
 
-The body can be a single statement or a braced block. The step runs after
-the body or on ``continue``, using the counter value the body left behind.
+The step runs after the body, on ``continue``, or when a loop guard fails.
+It uses the current counter value.
 An empty range skips the step, as does a ``break`` or ``return`` from the body.
 
 Each example adds the values it visits and returns 42.
@@ -467,8 +533,9 @@ In both ``while`` and ``do`` loops it goes straight to the condition.
 A range loop runs its step. An array or collection loop advances to the
 next captured element.
 
-Both jumps require an enclosing loop body. A jump in a nested loop's
-condition or iteration source targets the surrounding loop. For example,
+Both jumps require an enclosing loop body. A jump inside a loop guard
+targets the guarded loop. A jump in a nested loop's condition or
+iteration source targets the surrounding loop. For example,
 a ``break`` in the trailing condition of an inner ``do`` loop exits the
 outer loop. See the examples of `jumps in loop conditions
 <../../../Compiler/Tests/Frontend/Driver/Inputs/loop-jumps.co>`_ and `jumps in array
