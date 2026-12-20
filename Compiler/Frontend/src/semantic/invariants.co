@@ -64,13 +64,18 @@ fn validate(Body b, NodeId id, bool resolved) {
     for (def i <- 0..n.childCount) validate(b, b.child(id, i), resolved);
 }
 
-pub fn checkInvariant(Body b, NodeId id) {
-    validate(b, id, false);
-    if (b.failed()) return;
-    def type := scalar(b, id);
-    validate(b, id, true);
-    if (!b.failed() && type.name != Keyword.KBoolean)
-        b.table.fail(DiagnosticCode.NonBooleanCondition, "A type guard must have type bool", b.node(id).span);
+pub fn checkInvariant(Body b, NodeId guard) {
+    for (def i <- 0..b.node(guard).childCount) {
+        def id := b.child(guard, i);
+        validate(b, id, false);
+        if (b.failed()) return;
+        def type := scalar(b, id);
+        validate(b, id, true);
+        if (type.name != Keyword.KBoolean)
+            b.table.fail(DiagnosticCode.NonBooleanCondition, "A type guard must have type bool", b.node(id).span);
+        if (b.failed()) return;
+        b.narrow(id, true);
+    }
 }
 
 // Only reject a provably false predicate. No user code runs in this pass.
@@ -78,12 +83,21 @@ fn prove(CheckedProgram program, usize guard, final ConstantArgument[] inputs, T
     def table := program.table;
     def symbol := program.symbolFor(guard);
     def unit := table.unit(symbol);
-    def test := unit.child(table.get(symbol).declaration, 0);
-    ConstantValue? result := evaluateConstant(program, guard, test, false, inputs = inputs);
-    if (result == null || result.truth()) return;
-    def name := table.get(table.get(symbol).owner).name;
-    table.fail(DiagnosticCode.InvariantViolation, #"Operation violates the invariant of '{name}'",
-               where, "type guard is false", unit.node(test).span, "invariant declared here");
+    def declaration := table.get(symbol).declaration;
+    def list := unit.node(declaration);
+    for (def i <- 0..list.childCount) {
+        def test := unit.child(declaration, i);
+        ConstantValue? result := evaluateConstant(program, guard, test, false, inputs = inputs);
+        // Invariants are pure. A field write may prove a later test false
+        // even if an earlier one depends on another, unknown field.
+        if (result == null || result.truth()) continue;
+        def name := table.get(table.get(symbol).owner).name;
+        def message := if (list.childCount == 1) #"Operation violates the invariant of '{name}'"
+                       else #"Operation violates invariant {i + 1} of {list.childCount} for '{name}'";
+        table.fail(DiagnosticCode.InvariantViolation, message, where, "type guard is false",
+                   unit.node(test).span, "invariant declared here");
+        return;
+    }
 }
 
 fn<Parameter> fieldInput(CheckedProgram program, usize field, ResolvedType type) {

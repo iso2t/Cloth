@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+// RUN: %expect_exit --stdout-line 1 1 "%t.exe" first 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=FIRST --input-file "%t.err"
+// RUN: %expect_exit --stdout-line 12 1 "%t.exe" second 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=SECOND --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" inherited 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=INHERITED --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" state 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=STATE --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" empty 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=EMPTY --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" invalid 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=INVALID --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" derived 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=DERIVED --input-file "%t.err"
+
+using std::console;
+
+fn<bool> mark(int& trace, int digit, bool pass) {
+    trace = trace * 10 + digit;
+    return pass;
+}
+
+fn<bool> check(int& trace, int digit, bool pass) |digit > 0| {
+    mark(trace, digit, pass);
+    if (!pass) std::println(trace);
+    return pass;
+}
+
+fn enter(int& trace, string mode)
+    |check(trace, 1, mode != "first"),
+     check(trace, 2, mode != "second"),
+     check(trace, 3, true)| {
+    mark(trace, 4, true);
+}
+
+typedef<interface> Reader {
+    pub mt<int> read(int? n) |n != null, n > 0|;
+}
+typedef<class> Meter : Reader {
+    pub def<int> total = 0;
+    pub mt<int> read(int? value) = value;
+    pub state<void> ::add(int? delta) |delta != null, delta > 0|;
+    pub state<int> Active {
+        mt add(int? amount) { self.total += state + amount; }
+    }
+}
+
+fn<int> viaInterface(Reader reader, int n) = reader.read(n);
+
+typedef<struct> Items |values::size > 0, values[0] > 0| { pub int[] values; }
+typedef<class> Base(pub def<int> n) |n >= 0, n < 100|;
+typedef<class> Child(int value) : Base(value) |n >= 10, n <= 42| {}
+
+fn<int, int> pair(int& trace, int x, int y) {
+    return 0, 0 |mark(trace, 1, false), mark(trace, 9, true)|;
+    return x|y, y|mark(trace, 2, true), mark(trace, 3, true)|;
+    return 0, 0;
+}
+
+fn<int> choose(int& trace, int n) = n... {
+    when 0 |mark(trace, 9, true), true| = 0;
+    when 1|2|mark(trace, 1, true), mark(trace, 2, false), mark(trace, 9, true)|=1;
+    when |(3, 7) |n == |(3, 4) || n == 7, mark(trace, 3, true)| = 42;
+    when _ = 0;
+};
+
+fn<bool> advance(int& i) { i++; return i <= 4; }
+
+fn<bool> loops() {
+    int trace = 0;
+    int sum = 0;
+    for (int i <- 0..7) |i != 0, mark(trace, i, i > 1)| {
+        continue |i >= 2, i == 3|;
+        break |i >= 4, i == 5|;
+        sum += i;
+    }
+    if (trace != 12345 || sum != 6) return false;
+    int i = 0;
+    while (advance(i))|i > 1, i != 3| sum += i;
+    if (i != 5 || sum != 12) return false;
+    i = 0;
+    do |i != 0, i < 3| sum += i; while (advance(i));
+    return i == 5 && sum == 15;
+}
+
+pub fn<int> main(string[] args) {
+    string mode := if (args::size > 0) args[0] else "";
+    int trace = 0;
+    enter(trace, mode);
+    if (trace != 1234) return 1;
+    trace = 0;
+    if (choose(trace, 3) != 42 || trace != 123) return 2;
+    trace = 0;
+    def a, b = pair(trace, 1, 2);
+    if (a != 3 || b != 2 || trace != 123) return 3;
+    if (!loops()) return 4;
+
+    int n|0..=42|=0;
+    n = 1 |mark(trace, 4, true), mark(trace, 5, false), mark(trace, 9, true)|;
+    n++ |true, false|;
+    if (n != 0 || trace != 12345) return 5;
+    n|=1|2|true, false || true|;
+    if (n != 3) return 6;
+
+    def meter = Meter::new();
+    if (viaInterface(meter, if (mode == "inherited") 0 else 42) != 42) return 7;
+    meter -> Active(1) |true, false|;
+    meter::Active::add(1) |false, true|;
+    if (meter is Active) return 8;
+    meter -> Active(40) |true, true|;
+    meter <- Active |true, false|;
+    meter::add(1) |true, false|;
+    meter::Active::add(if (mode == "state") 0 else 2) |meter is Active, true|;
+    if (meter.total != 42) return 9;
+    meter <- Active |true, true|;
+    if (meter is Active) return 10;
+    meter::delete;
+
+    int[] values = [if (mode == "invalid") -1 else 42];
+    if (mode == "empty") values.clear();
+    Items items = {values};
+    def child = Child::new(items.values[0]);
+    child.n = if (mode == "derived") 43 else 42;
+    int result = child.n;
+    child::delete;
+    return result;
+}
+
+// FIRST: [C5001] Error: Precondition 1 of 3 violated in 'enter'
+// FIRST: guard-lists.co:96:5
+// FIRST: called here
+// FIRST: guard-lists.co:37:6
+// FIRST: check(trace, 1, mode != "first")
+// FIRST: precondition declared here
+// FIRST-NOT: check(trace, 2
+// SECOND: [C5001] Error: Precondition 2 of 3 violated in 'enter'
+// SECOND: guard-lists.co:96:5
+// SECOND: called here
+// SECOND-NOT: check(trace, 1
+// SECOND: guard-lists.co:38:6
+// SECOND: check(trace, 2, mode != "second")
+// SECOND: precondition declared here
+// SECOND-NOT: check(trace, 3
+// INHERITED: [C5001] Error: Precondition 2 of 2 violated in 'read'
+// INHERITED: guard-lists.co:55:53
+// INHERITED: guard-lists.co:44:42
+// INHERITED: |n != null, n > 0|
+// STATE: [C5001] Error: Precondition 2 of 2 violated in 'add'
+// STATE: guard-lists.co:120:20
+// STATE: guard-lists.co:49:55
+// EMPTY: [C5002] Error: Invariant 1 of 2 violated in 'Items'
+// EMPTY: guard-lists.co:128:19
+// EMPTY: invariant violated here
+// EMPTY: guard-lists.co:57:24
+// EMPTY: invariant declared here
+// INVALID: [C5002] Error: Invariant 2 of 2 violated in 'Items'
+// INVALID: guard-lists.co:128:19
+// INVALID: guard-lists.co:57:42
+// INVALID: invariant declared here
+// DERIVED: [C5002] Error: Invariant 2 of 2 violated in 'Child'
+// DERIVED: guard-lists.co:130:5
+// DERIVED: guard-lists.co:59:57

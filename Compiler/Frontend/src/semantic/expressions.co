@@ -501,11 +501,14 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
         when .NullLiteral = value(if (hint != null && hint.nullable()) hint else plain(Keyword.KNull));
         when |(.StringLiteral, .StringSegment) = value(plain(Keyword.KString));
         when .InterpolatedString = interpolatedString(b, id);
-        when .GroupExpression |n.value == Operator.OPipe| = {
+        when .GroupExpression |n.value == |(Operator.OPipe, Operator.OComma)| = {
             def guard := b.child(id, 0);
             def type := scalar(b, guard);
-            if (type.name != &(Keyword.KBoolean, "never"))
-                b.table.fail(DiagnosticCode.NonBooleanCondition, "A match guard must have type bool", b.node(guard).span);
+            if (type.name != &(Keyword.KBoolean, "never")) {
+                def message := if (n.value == Operator.OPipe) "A match guard must have type bool"
+                               else "Each guard condition must have type bool";
+                b.table.fail(DiagnosticCode.NonBooleanCondition, message, b.node(guard).span);
+            }
             b.program.expression(b.body, guard);
         };
         when |(.ExpressionStatement, .GroupExpression, .Interpolation, .NamedArgument) =

@@ -167,10 +167,10 @@ Both runtime errors exit with status 1.
 State guards
 ------------
 
-Put ``|condition|`` immediately before the semicolon of a state transition
-or a state method call. Cloth checks the ``bool`` condition once, before
-evaluating the receiver. If it is false, execution continues with the
-next statement. Any effects of the condition itself remain.
+Put the guard immediately before the semicolon of a state transition
+or a state method call. Cloth checks each ``bool`` condition in order
+before evaluating the receiver. The first false result skips the
+remaining conditions and the entire operation. Earlier effects remain.
 
 .. code-block:: text
 
@@ -182,7 +182,7 @@ next statement. Any effects of the condition itself remain.
    }
 
    fn update(Accumulator counter, int? amount, bool clear) {
-       counter -> Pending(amount) |amount != null|;
+       counter -> Pending(amount) |amount != null, amount > 0|;
        counter::Pending::add() |counter is Pending|;
        counter <- Pending |clear|;
    }
@@ -205,13 +205,14 @@ removed. A skipped transition never starts that work.
   accept guards. When the guard succeeds, the usual rules for active
   states and ambiguous calls apply.
 * A guard can establish that a nullable receiver or payload is present.
-  In the example, ``amount != null`` lets the transition use an ``int``.
+  Here ``amount != null`` lets both the second check and the transition
+  read an ``int``.
   The compiler still checks the operation, including payload types,
   method signatures and statically known dispatch errors.
 
-Use one guard per statement. Spaces around and inside the pipes are
-optional, as in ``counter <- Pending| clear |;``. Combine tests with ``&&``
-or ``||``.
+Use commas inside one pair of pipes. Spaces are optional, as in
+``counter <- Pending|clear,counter is Pending|;``. A condition can use
+``&&`` or ``||``.
 Standalone conversions like ``n -> int`` and namespace calls like
 ``std::println(n)`` cannot take a state guard.
 

@@ -69,6 +69,16 @@ spans for the pipe and equals sign. In operator context the cursor
 rejoins adjacent tokens for a compound assignment. See `guard spacing
 <../../language/expressions/Operators.rst#guard-pipes-and-bitwise-or>`_.
 
+Each top-level comma inside a boolean guard starts another expression.
+The expression parser consumes nested commas in calls, type arguments
+and comparison groups. For a statement or match filter, ``parseGuard``
+wraps each item of a list in a ``GroupExpression`` marked ``,`` for an
+independent boolean check. It joins the groups with short-circuit ``&&``.
+This keeps one test per branch and lets each successful check narrow the
+next. See the `guard list parser fixture
+<../../../Compiler/Tests/Frontend/Parser/guard-lists.co>`_ and
+`semantic cases <../../../Compiler/Tests/Frontend/Semantic/guard-list-cases.test>`_.
+
 In ``int n |0..4| = 2;`` the ``BindingDeclaration`` holds a ``BindingTarget``,
 a ``BindingGuard`` and the initializer, in that order. The guard spans
 both pipes and contains the range expression. The checker resolves the
@@ -113,25 +123,27 @@ heap owner. See the `assignment parser fixture
 `assignment guard cases <../../../Compiler/Tests/Frontend/Semantic/assignment-guard-cases.test>`_.
 
 The `callable parser <../../../Compiler/Frontend/src/parser/subs/function_parser.co>`_
-places a ``CallableGuard`` after the parameters. The checked signature
-identifies the declaration that owns the predicate. An override or
-implementation inherits that declaration even when it renames a
-parameter. The checker resolves the condition in its original scope and
-maps facts from the true path to the implementation by parameter position.
-Writes through references and calls in the condition can invalidate
-earlier facts.
+places a ``CallableGuard`` after the parameters, with one child per
+precondition in source order. The checked signature identifies the
+declaration that owns the list. An override or implementation inherits
+that declaration even when it renames a parameter. The checker resolves
+each condition in its original scope and maps facts from the true path
+to the implementation by parameter position. It replays invalidations
+between conditions so a later call can clear an earlier proof.
 
 Once all bodies have been checked, the `precondition checker
 <../../../Compiler/Frontend/src/semantic/preconditions.co>`_ uses each
 direct call's argument mapping to evaluate the guard with known values,
 presence and lengths. It includes omitted defaults and the number of
-variadic arguments. A known false result gives ``C3157``. Unknown results
-and calls through function values keep the runtime check. See the
+variadic arguments. A known false result gives ``C3157``. A dynamic
+comparison can leave enough information to prove a later check false.
+When a condition could change an input, the checker leaves subsequent
+tests to the runtime. Calls through function values also check at entry. See the
 `callable parser fixture <../../../Compiler/Tests/Frontend/Parser/callable-guards.co>`_
 and `callable guard cases <../../../Compiler/Tests/Frontend/Semantic/callable-guard-cases.test>`_.
 
 The parser places a ``TypeGuard`` after the header and before members.
-Its single child is the condition. The symbol table gives the guard a
+Each invariant is a separate child. The symbol table gives the guard a
 private receiver scope outside member lookup. This lets it see fields
 declared later and specialize with a generic receiver. The `invariant
 checker <../../../Compiler/Frontend/src/semantic/invariants.co>`_ rejects

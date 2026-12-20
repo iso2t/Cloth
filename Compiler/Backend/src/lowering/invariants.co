@@ -2,11 +2,9 @@
 
 // See Documentation/language/types/Declarations.rst
 
-using Diagnostics: DiagnosticCode;
 using Frontend: Keyword, NodeId, NodeKind, ResolvedType;
 using lowering.aggregate_storage: allocateLocal;
 using lowering.array_storage: word;
-using lowering.expressions: expression;
 using lowering.function: FunctionLowering, ObjectAccess;
 using lowering.system_exit: diagnosticSite;
 using lowering.storage_borrows: Capture, borrowedOwners, storeRecord;
@@ -44,22 +42,8 @@ pub fn invariantBody(FunctionLowering f, NodeId declaration, bool structure) {
         usize parent := classGuard(f, program.classBase(type));
         if (parent != 0) m.invoke(f.owner.declare(parent), [f.objectSelf, m.parameter(1)]);
     }
-    def test := f.unit.child(declaration, 0);
-    def valid := expression(f, test);
-    f.cleanup(0);
-    if (!f.active()) return;
-    def pass := m.block("invariant.pass");
-    def violation := m.block("invariant.fail");
-    m.branch(valid, pass, violation);
-    m.position(violation);
-    def span := f.unit.node(test).span;
-    def message := #"Invariant violated in '{type.name}'";
-    m.runtime("invariant_failed_at", m.scalar(Scalar.Void),
-              [m.exitLabel(DiagnosticCode.RuntimeInvariantViolation.code, false),
-               m.exitLabel(message, false), m.parameter(1), diagnosticSite(f, span)]);
-    m.unreachable();
-    m.position(pass);
-    m.ret();
+    f.checkContract(declaration, type.name, m.parameter(1));
+    if (f.active()) m.ret();
 }
 
 pub fn constructed(FunctionLowering f, NodeId site, ValueRef handle) {

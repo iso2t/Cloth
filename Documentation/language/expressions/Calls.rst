@@ -50,9 +50,9 @@ and functions <../types/Generics.rst>`_.
 Function and method guards
 --------------------------
 
-Write ``|condition|`` after the parameters of a ``fn`` or ``mt`` to
-declare a **precondition**. Cloth checks it once on every entry, including
-recursive calls. The body runs only if the condition is true.
+Write one or more **preconditions** after the parameters of a ``fn`` or
+``mt``. Cloth checks them from left to right on every entry, including
+recursive calls. The body runs only when all of them pass.
 
 .. code-block:: text
 
@@ -67,7 +67,7 @@ recursive calls. The body runs only if the condition is true.
 
    typedef<class> Account {
        pub def<int> balance = 100;
-       pub mt withdraw(int amount) |amount > 0 && amount <= balance| {
+       pub mt withdraw(int amount) |amount > 0, amount <= balance| {
            balance -= amount;
        }
    }
@@ -79,10 +79,12 @@ precondition as ``C5001`` on standard error and exits with status 1 before
 the division. The `diagnostic <../../compiler/driver/Diagnostics.rst#failed-preconditions>`_
 marks the call site when available and the original condition. This applies in
 all builds, including for methods with no result such as ``withdraw``.
+With a balance of 100, ``withdraw(150)`` fails precondition 2 of 2.
+The diagnostic highlights ``amount <= balance``.
 
 Use an `assignment guard <../statements/Bindings.rst#assignment-guards>`_
 if skipping a write is an expected outcome. For example,
-``balance -= amount |amount > 0 && amount <= balance|;`` leaves the
+``balance -= amount |amount > 0, amount <= balance|;`` leaves the
 balance alone when the test fails and continues with the next statement.
 To enforce a rule such as ``balance >= 0`` across every method and direct
 write, put a `type guard <../types/Declarations.rst#struct-and-class-guards>`_
@@ -91,18 +93,20 @@ on ``Account``.
 Writing the condition
 ~~~~~~~~~~~~~~~~~~~~~
 
-* Use one non-nullable ``bool`` expression. Combine tests with ``&&`` or
-  ``||``. Spaces around and inside the pipes are optional. For example,
-  ``fn<int> twice(int n) | n > 0 | = n * 2;`` and
+* Each condition must produce a non-nullable ``bool``. Use a
+  `comma-separated list <Operators.rst#guard-pipes-and-bitwise-or>`_
+  for independent checks. Spaces around and inside the pipes are optional.
+  Both ``fn<int> twice(int n) | n > 0 | = n * 2;`` and
   ``fn<int> twice(int n)|n > 0|=n * 2;`` have the same meaning.
   An interface or state prototype can end in ``|;``.
 * All parameters are in scope. Methods can use ``self`` and accessible
   fields. A state implementation can read its ``state`` payload. Body
   locals are unavailable. The guard can call helpers with side effects.
   It cannot contain ``return``, ``break`` or ``continue``.
-* A successful guard establishes facts on entry. In ``unwrap``, the
-  body reads ``value`` as an ``int``. A write through a reference or a
-  call that changes a field can invalidate a previous null check.
+* A successful check establishes facts for later checks and the body.
+  In ``|value != null, value > 0|``, the comparison can read the integer
+  payload. A write through a reference or a call that changes a field
+  can invalidate a previous null check.
 * An entry check applies once. A parameter can change later. For
   example, ``fn drain(int n) |n > 0| { while (n > 0) n--; }`` can finish
   with ``n`` equal to zero. To check every write to a numeric local, use
@@ -116,9 +120,9 @@ Cloth selects an overload using the ordinary argument rules. Guards
 do not distinguish signatures or select a fallback overload. The
 receiver and explicit arguments evaluate in written order, followed by
 omitted defaults in parameter order. A variadic parameter holds the
-assembled array. After dispatch, the selected callable checks its
-guard before entering the body. A failure preserves earlier effects,
-including effects of the guard itself.
+assembled array. After dispatch, the selected callable checks each
+precondition once. The first failure skips the remaining checks and
+the body. Earlier effects remain, including effects of the failing check.
 
 The compiler checks direct calls using known arguments and defaults.
 Calls to user functions in the guard run at entry. So do tests of a
@@ -136,8 +140,8 @@ callables check their guard with the selected type arguments.
        pub mt<int> read(int? value) = value;
    }
 
-The original interface or virtual method owns the precondition.
-Implementations inherit it by parameter position, even if they rename
+The original interface or virtual method owns the preconditions.
+Implementations inherit the list by parameter position, even if they rename
 a parameter. Here ``value`` is present inside ``Meter.read``. An
 implementation cannot add a guard to an unguarded requirement or
 replace a guard. Two inheritance paths can share the same declaration.

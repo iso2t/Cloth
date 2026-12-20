@@ -53,6 +53,35 @@
 # INVARIANT: invariant declared here
 # INVARIANT: type guard is false
 
+# A guard list labels only the failing condition and its argument.
+# RUN: echo 'fn<int> read(int a, int b) |a > 0, b > 0| = a / b;' > "%t.co"
+# RUN: echo 'fn<int> f() = read(b = 0, a = 42);' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=CALL-LIST --input-file "%t.err"
+# CALL-LIST: [C3157] Error: Call violates precondition 2 of 2 for 'read'
+# CALL-LIST: .co:2:24
+# CALL-LIST: a > 0, b > 0
+# CALL-LIST-NEXT: {{[|] +}}^^|^^
+# CALL-LIST: guard declared here
+# CALL-LIST: guard is false
+
+# RUN: echo 'typedef<struct> Bounds |low >= 0, low <= high| { pub int low, pub int high; }' > "%t.co"
+# RUN: echo 'fn f() { Bounds b = {8, 3}; }' >> "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=TYPE-LIST --input-file "%t.err"
+# TYPE-LIST: [C3159] Error: Operation violates invariant 2 of 2 for 'Bounds'
+# TYPE-LIST: .co:2:21
+# TYPE-LIST: low >= 0, low <= high
+# TYPE-LIST-NEXT: {{[|] +}}^^^^^|^^^^^
+# TYPE-LIST: invariant declared here
+# TYPE-LIST: type guard is false
+
+# RUN: echo 'fn f(bool x, int n) { return |x, n, true|; }' > "%t.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=GUARD-TYPE --input-file "%t.err"
+# GUARD-TYPE: [C3014] Error: Each guard condition must have type bool
+# GUARD-TYPE: .co:1:34
+
 # A parameter error highlights just the declared type, excluding final and the default.
 # RUN: echo 'fn f(int x, final int& v ?: x) {}' > "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --src "%t.co" 2> "%t.err"

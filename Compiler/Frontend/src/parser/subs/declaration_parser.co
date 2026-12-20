@@ -248,8 +248,7 @@ fn typeDeclaration(Parser p, Mark start, bool nested) {
         else if (p.at(Operator.OOr)) p.expected("a type guard containing a condition");
         else {
             Mark guard := p.mark();
-            parseGuard(p);
-            if (p.at(Operator.OPipe)) p.expected("a single type guard");
+            parseGuard(p, NodeKind.TypeGuard);
             p.finish(guard, NodeKind.TypeGuard);
         }
     }

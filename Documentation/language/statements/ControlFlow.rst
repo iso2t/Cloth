@@ -84,9 +84,10 @@ Patterns and guards
   payload skips its comparison and any operand effects on absence.
   A successful test can narrow a stable binding in the guard and body.
   Writing to that binding can invalidate the proof.
-* Write a guard as ``|condition|`` after the whole pattern. Cloth evaluates
-  the ``bool`` condition only when the pattern succeeds. A false guard
-  continues to the next arm.
+* Write one or more conditions after the whole pattern, as in
+  ``when .Help |verbose, level > 0| = "Detailed help";``. Cloth tests
+  them from left to right only after the pattern matches. The first
+  false result skips the remaining conditions and tries the next arm.
 * Use ``when _`` to catch every remaining input. It can appear only once,
   must be last and cannot have a guard. Use ``else`` with ``if``.
 
@@ -210,15 +211,16 @@ next condition check. See the `while examples
 Loop guards
 -----------
 
-Write one optional ``|condition|`` immediately before the loop body.
+Put an optional guard immediately before the loop body.
 It follows the closing ``)`` of a ``for`` or ``while`` header, or the
 ``do`` keyword. The body can be a block or a single statement. Both
 ``while (more) | ready | work();`` and ``while(more)|ready|work();``
-apply the same filter. Combine tests with ``&&`` or ``||``.
+apply the same filter.
 
-Cloth evaluates the guard once each time the loop would enter the body.
-The guard must produce a ``bool``. A true result runs the body. A false
-result acts exactly like ``continue``.
+Each time the loop would enter the body, Cloth checks the comma-separated
+``bool`` conditions from left to right. The body runs if they all pass.
+The first false result skips the remaining conditions and acts exactly
+like ``continue``.
 
 * A range loop runs its step, including any explicit counter update.
 * An array or collection loop advances to the next captured element.
@@ -228,13 +230,14 @@ result acts exactly like ``continue``.
   the very first body execution.
 
 The ``for`` binding is in scope in the guard. A successful null check
-lets the body read the payload of a stable nullable binding.
+lets later conditions and the body read the payload of a stable nullable
+binding.
 
 .. code-block:: text
 
    fn<int> sumPositive(int?[] values) {
        int total = 0;
-       for (int? n <- values) |n != null && n > 0| total += n;
+       for (int? n <- values) |n != null, n > 0| total += n;
        return total;
    }
 
@@ -551,24 +554,24 @@ and the enclosing operation. See the `operand examples
 Jump guards
 -----------
 
-Add ``|condition|`` before the semicolon of a ``return``, ``break``, or
-``continue`` statement. Cloth evaluates the ``bool`` condition once. If
-it is true, the jump takes effect. If it is false, execution falls
-through to the next statement. Any effects of evaluating the guard remain.
+Put the guard before the semicolon of a ``return``, ``break`` or
+``continue`` statement. The jump takes effect only if every condition
+passes. The first false result skips any remaining tests and falls
+through to the next statement. Earlier effects remain.
 
 .. code-block:: text
 
    fn<int> divide(int? divisor) {
-       return 84 / divisor |divisor != null && divisor != 0|;
+       return 84 / divisor |divisor != null, divisor != 0|;
        return 0;
    }
 
 The guard runs **before** the return expression. For ``null`` or zero,
 ``divide`` skips the division and returns 0. For 2, the null check lets
 the expression read the integer payload and the function returns 42.
-With multiple results, one guard covers the entire list. For example,
-``return low(), high() |ready|;`` calls neither function when ``ready``
-is false. In a function with no results, write ``return |done|;``.
+With multiple results, the guard covers the entire result list.
+``return low(), high() |ready, valid|;`` calls neither function if either
+check fails. In a function with no results, write ``return |done|;``.
 For the same syntax on writes, transitions and standalone state method
 calls, see `Assignment guards <Bindings.rst#assignment-guards>`_ and
 `State guards <../objects/States.rst#state-guards>`_.
@@ -593,7 +596,7 @@ execution reaches the addition in the same iteration.
 Spaces around and inside the pipes are optional. In both
 ``return a | b |enabled|;`` and ``return a|b| enabled |;``, the first
 pipe combines the values and the last pair guards the return.
-Combine tests inside one guard with ``&&`` or ``||``.
+A jump such as ``break |ready, done || cancelled|;`` has two conditions.
 
 The usual jump rules still apply. A guarded ``break`` or ``continue``
 requires an enclosing loop even when the guard is always false. If a

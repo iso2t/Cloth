@@ -831,6 +831,35 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         if (active()) module.ret(packResults(self, id, types, values));
     }
 
+    // Every failure reports the same operation and the particular
+    // condition that failed. Only the pass edge enters the next test.
+    pub mt checkContract(NodeId guard, string name, ValueRef caller) {
+        def list := unit.node(guard);
+        bool entry := list.kind == NodeKind.CallableGuard;
+        def kind := if (entry) "Precondition" else "Invariant";
+        def code := if (entry) DiagnosticCode.RuntimePreconditionViolation else DiagnosticCode.RuntimeInvariantViolation;
+        def report := if (entry) "precondition_failed_at" else "invariant_failed_at";
+        for (def i <- 0..list.childCount) {
+            def test := unit.child(guard, i);
+            usize before := mark();
+            def valid := expression(self, test);
+            cleanup(before, entry);
+            if (!active()) return;
+            if (module.constantValueOf(valid) && !module.isZero(valid)) continue;
+            def pass := module.block("guard.pass");
+            def violation := module.block("guard.fail");
+            module.branch(valid, pass, violation);
+            module.position(violation);
+            def label := if (list.childCount == 1) kind else #"{kind} {i + 1} of {list.childCount}";
+            def message := #"{label} violated in '{name}'";
+            module.runtime(report, module.scalar(Scalar.Void),
+                           [module.exitLabel(code.code, false), module.exitLabel(message, false),
+                            caller, diagnosticSite(self, unit.node(test).span)]);
+            module.unreachable();
+            module.position(pass);
+        }
+    }
+
     mt checkPrecondition(usize source) {
         def program := owner.program;
         usize origin := program.symbolFor(source);
@@ -838,38 +867,22 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def syntax := program.table.unit(origin);
         NodeId? guard := syntax.first(symbol.declaration, NodeKind.CallableGuard);
         if (guard == null) { fail(program.table.get(program.symbolFor(context)).declaration, "Missing callable guard"); return; }
-        def test := syntax.child(guard, 0);
         def caller := module.runtime("precondition_site", module.pointer(), [module.initial(module.pointer())]);
-        ValueRef valid = {0, 0};
         if (source == context) {
-            usize before := mark();
-            valid = expression(self, test);
-            cleanup(before, true);
-        } else {
-            // Resolve inherited names in the original file, sharing the
-            // selected receiver and the implementation's parameter slots.
-            def view := FunctionLowering::new(owner, source, syntax, module);
-            view.objectSelf = objectSelf;
-            def parameters := program.signature(source).parameters;
-            view.bindings = bindings;
-            for (def i <- 0..parameters::size) view.bindings[i].declaration = parameters[i].node;
-            valid = expression(view, test);
-            view.cleanup(0);
-            effects += view.effects;
-            view::delete;
+            checkContract(guard, symbol.name, caller);
+            return;
         }
-        if (!active() || (module.constantValueOf(valid) && !module.isZero(valid))) return;
-        def pass := module.block("guard.pass");
-        def violation := module.block("guard.fail");
-        module.branch(valid, pass, violation);
-        module.position(violation);
-        def span := syntax.node(test).span;
-        def message := #"Precondition violated in '{symbol.name}'";
-        module.runtime("precondition_failed_at", module.scalar(Scalar.Void),
-                       [module.exitLabel(DiagnosticCode.RuntimePreconditionViolation.code, false),
-                        module.exitLabel(message, false), caller, diagnosticSite(self, span)]);
-        module.unreachable();
-        module.position(pass);
+        // Resolve inherited names in the original file, sharing the
+        // selected receiver and the implementation's parameter slots.
+        def view := FunctionLowering::new(owner, source, syntax, module);
+        view.objectSelf = objectSelf;
+        def parameters := program.signature(source).parameters;
+        view.bindings = bindings;
+        for (def i <- 0..parameters::size) view.bindings[i].declaration = parameters[i].node;
+        view.checkContract(guard, symbol.name, caller);
+        view.cleanup(0);
+        effects += view.effects;
+        view::delete;
     }
 
     pub mt run(usize? fallback, bool heap) {

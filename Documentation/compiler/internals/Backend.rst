@@ -437,15 +437,23 @@ false branch skips all of that work. The `assignment guard tests
 <../../../Compiler/Tests/Frontend/Driver/assignment-guards.co>`_ trace
 an overloaded indexed update and both values of a swap.
 
-For a ``CallableGuard``, the selected function or method evaluates the
-predicate once after binding its parameters. An inherited guard uses the
-original declaration's names with the implementation's receiver and
-parameter storage. The true branch enters the body. The false branch
-reports ``C5001`` and exits with status 1.
+For ``CallableGuard`` and ``TypeGuard``, `checkContract
+<../../../Compiler/Backend/src/lowering/function.co>`_ lowers each child
+in order. A successful check leads to the next test. The failure branch
+reports that child's source span and, for a list, its position and the
+total count. See the `guard list tests
+<../../../Compiler/Tests/Frontend/Driver/guard-lists.co>`_.
+
+The selected function or method checks its preconditions after binding
+the parameters. An inherited list uses the original declaration's names
+with the implementation's receiver and parameter storage. The final
+success branch enters the body. A failure reports ``C5001`` and exits
+with status 1.
 
 After evaluating arguments and defaults, the caller records its location
 in a thread-local slot. A guarded callee takes that location before
-evaluating its predicate, so nested calls get their own locations. An
+evaluating its first condition and keeps it for the whole list. Nested
+calls get their own locations. An
 indirect caller clears the slot on return in case the selected function
 had no guard. This keeps the calling convention unchanged. See the
 `entry checks <../../../Compiler/Tests/Frontend/Driver/callable-guards.co>`_

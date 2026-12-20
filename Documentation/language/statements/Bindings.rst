@@ -32,10 +32,10 @@ a type or ``def`` before its binding name. See `Control flow
 Assignment guards
 -----------------
 
-Add ``|condition|`` before the semicolon to make a write conditional.
-Cloth evaluates the ``bool`` condition once, **before either side** of the
-assignment. If it is false, execution continues at the next statement.
-Any effects of evaluating the guard remain.
+Put one or more ``bool`` conditions before the semicolon to make a write
+conditional. Cloth checks them from left to right **before either side**
+of the assignment. The first false result skips the remaining checks and
+the assignment. Effects of checks that ran remain.
 
 A write to a field also has to preserve any `struct or class guard
 <../types/Declarations.rst#struct-and-class-guards>`_. The assignment guard
@@ -46,7 +46,7 @@ assignment succeeds.
 
    fn<int> setHealth(int? next) {
        int health |0..=100| = 40;
-       health = next |next != null && health::accepts(next)|;
+       health = next |next != null, health::accepts(next)|;
        return health;
    }
 
@@ -56,13 +56,14 @@ assignment succeeds.
    }
 
 ``setHealth(42)`` returns 42. Both ``setHealth(null)`` and ``setHealth(101)``
-return 40. The null check lets the assignment read ``next`` as an integer.
+return 40. The null check lets both ``health::accepts`` and the assignment
+read ``next`` as an integer.
 The `declaration guard <#numeric-binding-constraints>`_ on ``health``
 defines the range that ``::accepts`` checks. The trailing guard applies to
 one assignment statement. Declarations still require an initializer, and
 ``:=`` still declares an immutable binding.
 
-In ``spread``, one guard covers the entire swap. The same rule applies
+In ``spread``, the guard covers the entire swap. The same rule applies
 to calls returning several results, including ``_, high = limits() |ready|;``.
 If ``ready`` is false, Cloth skips the call.
 
@@ -73,9 +74,9 @@ the ordinary evaluation order and runtime checks apply. The same rule
 applies to ``count++ |ready|;`` and ``count-- |ready|;``. The counter step
 inside a ``for`` header has its own `step syntax <ControlFlow.rst#explicit-steps>`_.
 
-Spaces around and inside the pipes are optional. Combine tests with
-``&&`` or ``||`` inside a single guard. In ``flags|=a|b| enabled |;``,
-the guard controls the entire update. See `Guard pipes and bitwise OR
+Spaces around and inside the pipes are optional. In
+``flags|=a|b|enabled, ready|;``, both checks apply to the entire update.
+See `Guard pipes and bitwise OR
 <../expressions/Operators.rst#guard-pipes-and-bitwise-or>`_.
 
 The compiler still checks the assignment even for ``|false|``. Writing to
@@ -315,7 +316,8 @@ The endpoints must have the binding's exact numeric type. For example,
 given ``const Range<int> VALUES = 13..16;``, the declaration
 ``int n |VALUES| = 14;`` allows 13, 14, and 15.
 The compiler reports ``C3143`` for a local range variable, a runtime
-endpoint or an empty range. A declaration guard accepts only ranges.
+endpoint or an empty range. A declaration guard takes exactly one range.
+A comma-separated list such as ``|0..4, 8..12|`` is invalid.
 Use an `assignment guard <#assignment-guards>`_ to skip a write or a
 `match guard <ControlFlow.rst#patterns-and-guards>`_ to filter an arm
 with a boolean condition. See the

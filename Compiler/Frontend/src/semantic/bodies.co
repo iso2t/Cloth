@@ -178,20 +178,28 @@ fn checkGuard(Body b) {
     def unit := b.table.unit(origin);
     NodeId? guard := unit.first(b.table.get(origin).declaration, NodeKind.CallableGuard);
     if (guard == null) return;
-    def test := unit.child(guard, 0);
+    usize count := unit.node(guard).childCount;
     if (source == b.body) {
-        checkGuardJumps(b, test);
+        checkGuardJumps(b, guard);
         if (b.failed()) return;
         b.inGuard = true;
-        def type := scalar(b, test);
-        if (type.name != Keyword.KBoolean)
-            b.table.fail(DiagnosticCode.NonBooleanCondition, "A callable guard must have type bool", b.node(test).span);
-        if (!b.failed()) b.narrow(test, true);
+        usize before := b.narrowed::size;
+        for (def i <- 0..count) {
+            def test := unit.child(guard, i);
+            usize prior := b.narrowed::size;
+            usize writes := b.sharedWrites;
+            def type := scalar(b, test);
+            if (type.name != Keyword.KBoolean)
+                b.table.fail(DiagnosticCode.NonBooleanCondition, "A callable guard must have type bool", b.node(test).span);
+            if (b.failed()) break;
+            if (i != 0) b.guardEffects(guard, before, prior, writes, i);
+            b.narrow(test, true);
+        }
         b.inGuard = false;
         return;
     }
     // The declaration owns name resolution, including private members.
-    // Replay just the successful test against the implementation's slots.
+    // Replay successful tests and any intervening writes against the implementation's slots.
     if (source > b.table.size()) checkInstance(program, source);
     else checkDeclaredBody(program, source, b.table.get(source));
     if (b.failed()) return;
@@ -201,7 +209,10 @@ fn checkGuard(Body b) {
     view.locals = b.locals;
     for (def i <- 0..parameters::size) view.locals[first + i].name = parameters[i].name;
     view.inGuard = true;
-    view.narrow(test, true);
+    for (def i <- 0..count) {
+        if (i != 0) view.applyGuardEffects(guard, 0, i);
+        view.narrow(unit.child(guard, i), true);
+    }
     b.narrowed = view.narrowed;
     if (view.tracksStates) {
         b.tracksStates = true;
@@ -213,7 +224,7 @@ fn checkGuard(Body b) {
 fn checkCallable(Body b) {
     Symbol s := b.declaration();
     if (b.node(s.declaration).kind == NodeKind.TypeGuard) {
-        checkInvariant(b, b.child(s.declaration, 0));
+        checkInvariant(b, s.declaration);
         return;
     }
     if (s.kind == SymbolKind.Destructor) b.program.noteObjectEffect(b.body);

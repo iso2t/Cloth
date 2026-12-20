@@ -68,7 +68,7 @@ as the new lower and upper limits are in order.
 
 .. code-block:: text
 
-   typedef<struct> Bounds |low <= high| {
+   typedef<struct> Bounds |low >= 0, low <= high| {
        pub int low, pub int high;
 
        pub mt reset(int a, int b) |a <= b| {
@@ -90,8 +90,9 @@ after both writes. Splitting the assignment into ``low = a;`` followed by
 Writing a type guard
 ~~~~~~~~~~~~~~~~~~~~
 
-Place one ``|condition|`` after the complete header, including any type
-parameters, class fields and parents. Spaces around and inside the pipes
+Place the invariant after the complete header, including any type
+parameters, class fields and parents. Separate independent conditions
+with commas inside one pair of pipes. Spaces around and inside the pipes
 are optional. A bodyless declaration can end in ``|;``, as in
 ``typedef<class> Count(int n)| n >= 0 |;``. Enums and interfaces cannot
 declare type guards.
@@ -112,19 +113,20 @@ declare type guards.
        }
    }
 
-The condition must produce a non-nullable ``bool``. Fields are in scope
+Every condition must produce a non-nullable ``bool``. Fields are in scope
 even when declared below the guard. Use bare names or ``self.field``,
 accessible inherited fields, constants, built-in operations, nested
 value fields and state tests on ``self``. For example, ``items::size``
-reads the current length. Use short-circuit tests before indexing a
-possibly empty array.
+reads the current length. In ``|items::size > 0, items[0] > 0|`` the
+first check protects the second from indexing an empty array.
 
-Cloth can run the condition after a write anywhere in the program.
-Keep it free of side effects. Calls, overloaded operators, formatting
-(including ``::str``), construction, deletion, writes, jumps and borrowing
-or dereferencing storage are invalid here. A guard can test a stored
-class handle for null or identity. It cannot depend on another object's
-fields or active states, which can change without a write to this value.
+Cloth checks each list from left to right and stops at the first
+failure. Keep every condition free of side effects. Calls, overloaded
+operators, formatting (including ``::str``), construction, deletion, writes,
+jumps and borrowing or dereferencing storage are invalid here.
+A guard can test a stored class handle for null or identity. It cannot
+depend on another object's fields or active states, which can change
+without a write to this value.
 
 When Cloth checks the invariant
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -141,10 +143,10 @@ When Cloth checks the invariant
 * A write through a reference or pointer still checks the original
   owner. For a nested value, Cloth checks the innermost affected struct
   first and works outwards. An invalid inner value fails first.
-* A class inherits its base guards. Cloth checks them from base to
-  derived, even through a base handle. For example, writing 5 to the
-  balance of a ``Savings`` object violates the ``Savings`` guard even if the
-  variable holding the handle has type ``Account``.
+* A class inherits its base guards. Cloth completes each base list
+  before checking the derived list, even through a base handle. Writing
+  5 to the balance of a ``Savings`` object violates the ``Savings`` guard
+  even if the variable holding the handle has type ``Account``.
 * A transition checks the host after entry and its ``init`` hook or after
   exit. In ``Meter``, the hook has time to set ``count`` before the guard
   reads it. A false `state guard <../objects/States.rst#state-guards>`_
@@ -153,8 +155,9 @@ When Cloth checks the invariant
 
 Cloth reports ``C3159`` when it can prove a violation at compile time.
 Otherwise a failed check reports ``C5002`` on standard error, highlights
-the operation and the declared condition, and exits with status 1 in every
-build. There is no rollback. See `invariant diagnostics
+the operation and the failing condition, and exits with status 1 in every
+build. For ``Bounds``, the pair ``{40, 3}`` fails invariant 2 of 2.
+There is no rollback. See `invariant diagnostics
 <../../compiler/driver/Diagnostics.rst#failed-type-invariants>`_ and the
 `executable examples <../../../Compiler/Tests/Frontend/Driver/type-guards.co>`_.
 

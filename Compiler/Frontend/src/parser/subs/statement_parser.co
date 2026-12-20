@@ -78,8 +78,7 @@ fn trailingGuard(Parser p, Mark start, NodeKind kind) {
         p.expected(#"a condition inside the {form} guard, as in '|ready|'");
         return;
     }
-    parseGuard(p);
-    if (p.at(Operator.OPipe)) p.expected(#"';' after a single {form} guard");
+    parseGuard(p, kind);
     p.finish(start, kind);
 }
 

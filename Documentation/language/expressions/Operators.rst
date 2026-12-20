@@ -49,6 +49,32 @@ every `match arm <../statements/ControlFlow.rst#patterns-and-guards>`_,
 `state guard <../objects/States.rst#state-guards>`_, and
 `assignment guard <../statements/Bindings.rst#assignment-guards>`_.
 
+For a boolean guard, put one or more conditions between the same two
+pipes. Separate them with commas, as in ``|ready, enabled || force|``.
+Each condition must produce a non-nullable ``bool``. Cloth checks them
+once each in written order and stops at the first false result. Earlier
+effects remain. A successful test can establish facts for the remaining
+conditions and the guarded code.
+
+.. code-block:: text
+
+   fn<int> first(int[] values, bool enabled, bool force)
+       |enabled || force, values::size > 0, values[0] > 0| = values[0];
+
+Here ``enabled || force`` is one condition. The second protects the
+index in the third. A call with an empty array and ``enabled`` set to
+``true`` fails precondition 2 of 3. Writing ``|a && b|`` gives one
+condition, while ``|a, b|`` gives two with separate diagnostic locations.
+
+Only commas at the outer level separate conditions. In
+``|valid(x, y), n == |(1, 2)|`` both the call and the comparison keep
+their own commas. Empty items, trailing commas and repeated pairs of
+pipes are invalid. ``|a||b|`` means ``|a || b|``. A numeric declaration
+guard still takes exactly one range, as in ``int n |0..=42| = 0;``.
+See the `executable guard lists
+<../../../Compiler/Tests/Frontend/Driver/guard-lists.co>`_ and
+`validity cases <../../../Compiler/Tests/Frontend/Semantic/guard-list-cases.test>`_.
+
 For a trailing guard, the closing pipe comes immediately before the
 statement's ``;`` or a match arm's ``=``. The last eligible top-level pipe
 before that closing pipe starts the guard. Earlier infix pipes belong
@@ -56,7 +82,7 @@ to the value or pattern. Pipes inside a nested expression and the
 prefix of a comparison group like ``n == |(1, 2)`` stay in that expression.
 
 * ``return a|b;`` returns the bitwise OR of ``a`` and ``b``.
-* ``return a|b| ready |;`` returns the same value only when ``ready`` is true.
+* ``return a|b|ready, ok|;`` returns that value when both tests pass.
 * ``when READ|WRITE|verbose|=1;`` matches the combined mask and tests
   ``verbose`` before taking the arm.
 * ``flags|=mask|ready|;`` applies the compound assignment ``|=`` conditionally.

@@ -112,7 +112,7 @@ pub typedef<struct> FormatCall {
 typedef<struct> StateContracts { pub usize host, pub usize[] methods; }
 typedef<struct> GuardLink { pub usize method, pub usize contract, pub bool inherit; }
 pub typedef<struct> GuardEffect {
-    pub usize body, pub NodeId expression, pub usize[] invalidated, pub bool states;
+    pub usize body, pub NodeId expression, pub usize item, pub usize[] invalidated, pub bool states;
 }
 
 typedef<struct> DispatchUse { pub usize caller, pub NodeId site, pub usize contract; }

@@ -73,12 +73,8 @@ pub fn parseLoop(Parser p) {
     }
     if (p.at(Operator.OPipe)) {
         Mark guard := p.mark();
-        parseGuard(p, true);
+        parseGuard(p, NodeKind.LoopGuard);
         if (p.failed) return;
-        if (p.at(Operator.OPipe)) {
-            p.expected("a loop body after a single guard");
-            return;
-        }
         loopBody(p, word);
         // The guard is the entire loop body. Its false edge reaches
         // the same continuation as an explicit continue in that body.

@@ -513,12 +513,12 @@ fn matchTest(Parser p, Node subject) {
     if (!p.at(Operator.OPipe)) return;
 
     Mark guard := p.mark();
-    parseGuard(p);
+    parseGuard(p, NodeKind.MatchExpression);
     p.finish(guard, NodeKind.GroupExpression, Operator.OPipe.spelling);
     p.finish(test, NodeKind.BinaryExpression, Operator.OAnd.spelling);
 }
 
-// One trailing guard applies to the complete assignment or return.
+// A trailing guard list applies to the complete assignment or return.
 pub fn parseToPipe(Parser p, bool results ?: false, GuardPart part ?: GuardPart.Value) {
     usize saved := p.guardHead;
     def outer := p.guardPart;
@@ -530,14 +530,31 @@ pub fn parseToPipe(Parser p, bool results ?: false, GuardPart part ?: GuardPart.
     p.guardPart = outer;
 }
 
-pub fn parseGuard(Parser p, bool loop ?: false) {
+pub fn parseGuard(Parser p, NodeKind kind) {
     p.expect(Operator.OPipe);
-    if (p.at(Operator.OPipe) || p.at(Operator.OSemicolon) || p.at(Operator.OAssign)) {
-        p.expected("an expression inside the guard");
-        return;
-    }
-    parseToPipe(p, false, if (loop) GuardPart.Loop else GuardPart.Condition);
+    Mark start := p.mark();
+    bool contract := kind == |(.CallableGuard, .TypeGuard);
+    def part := if (kind == NodeKind.LoopGuard) GuardPart.Loop else GuardPart.Condition;
+    do {
+        if (p.at(Operator.OPipe) || p.at(Operator.OComma) || p.at(Operator.OSemicolon) || p.at(Operator.OAssign)) {
+            p.expected("an expression inside the guard");
+            return;
+        }
+        Mark item := p.mark();
+        parseToPipe(p, false, part);
+        if (p.failed) return;
+        if (kind == NodeKind.BindingGuard) break;
+        // Contracts retain separate children for per-condition diagnostics.
+        // A filter has one false edge. Group each item for its own bool
+        // check before joining them with the ordinary short-circuit operator.
+        if (!contract && (item.token != start.token || p.at(Operator.OComma))) {
+            p.finish(item, NodeKind.GroupExpression, Operator.OComma.spelling);
+            if (item.token != start.token) p.finish(start, NodeKind.BinaryExpression, Operator.OAnd.spelling);
+        }
+    } while (p.take(Operator.OComma));
     if (!p.take(Operator.OPipe)) p.expected("a closing '|' after the guard expression");
+    if (kind != NodeKind.BindingGuard && p.at(Operator.OPipe))
+        p.expected("a comma between conditions inside one pair of guard pipes");
 }
 
 // A semicolon inside the outer braces makes this a block. Loops,

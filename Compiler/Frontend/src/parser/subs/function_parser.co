@@ -102,8 +102,7 @@ pub fn parseCallableGuard(Parser p) {
     if (p.at(Operator.OOr)) p.expected("a callable guard containing a condition, as in '|ready|'");
     if (!p.at(Operator.OPipe)) return;
     Mark start := p.mark();
-    parseGuard(p);
-    if (p.at(Operator.OPipe)) p.expected("a single callable guard");
+    parseGuard(p, NodeKind.CallableGuard);
     if (p.at(Operator.OAssign) && (p.at(Keyword.KInterop, 1) || p.at(Keyword.KIntrinsic, 1)))
         p.expected("a Cloth body after a callable guard");
     p.finish(start, NodeKind.CallableGuard);

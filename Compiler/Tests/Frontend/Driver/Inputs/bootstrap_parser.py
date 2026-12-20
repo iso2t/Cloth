@@ -126,6 +126,13 @@ typedef<interface> I { pub mt f(int n) |n > 0|; }
 typedef<class> C { pub state<int> ::get(int n) |n > 0|; }
 """)
     assert entry.count("CallableGuard") == 3
+    lists = shape("""\
+fn<int> get(int? n)|n != null,n > 0|=n;
+typedef<struct> S |a >= 0, a < b| { pub int a, pub int b; }
+fn f(bool a, bool b) { return |a || b, test(a, b)|; }
+""")
+    for kind in ("CallableGuard", "TypeGuard", "JumpGuard", "BinaryExpression: &&", "BinaryExpression: ||"):
+        assert lists.count(kind) == 1, (kind, lists)
     compact = shape("""\
 fn<int> get(int n)| n > 0 |=n;
 typedef<struct> Bounds|low <= high|{ pub int low, pub int high; }

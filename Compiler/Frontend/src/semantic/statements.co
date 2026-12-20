@@ -694,7 +694,10 @@ fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint
         bool test := i + 1 < n.childCount;
         NodeId conditionId := b.child(id, i);
         bool possible = reachable;
+        bool enclosingGuard := b.inGuard;
         if (test) {
+            // A later filter may write through an earlier test's operand.
+            if (n.kind != &(.IfStatement, .IfExpression)) b.inGuard = true;
             condition(b, conditionId, n.kind);
             // The test runs on both edges. Its calls can invalidate
             // receiver and state facts even if the true arm returns.
@@ -714,6 +717,7 @@ fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint
         Scope saved := b.enter();
         ReadProof[] before := b.narrowed;
         if (test) b.narrow(conditionId, true);
+        b.inGuard = enclosingGuard;
         def savedJumps := b.jumps;
         ExpressionInfo current := branch(b, arm, required, hint, expected);
         // A terminating block has no tail address. Save its flow just

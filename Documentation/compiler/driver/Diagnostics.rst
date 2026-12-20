@@ -77,7 +77,8 @@ before parsing the file.
 Failed preconditions
 --------------------
 
-A `function or method guard <../../language/expressions/Calls.rst#function-and-method-guards>`_
+Each condition in a `function or method guard
+<../../language/expressions/Calls.rst#function-and-method-guards>`_
 requires a non-nullable ``bool``. A different type gives ``C3014``.
 Cloth reports ``C3156`` for a jump inside the guard or a conflict with
 an inherited precondition.
@@ -90,6 +91,11 @@ an inherited precondition.
 Here ``C3157`` marks the zero supplied for ``b`` and labels ``b != 0``
 at its declaration. When the condition depends on several arguments,
 the diagnostic marks the whole call.
+
+For a list, both ``C3157`` and ``C5001`` identify the failing condition
+by its position and highlight that expression. For example, with
+``|a > 0, b > 0|`` the call ``divide(84, 0)`` fails precondition 2 of 2.
+Writing ``|a > 0 && b > 0|`` gives one precondition with a single label.
 
 When the program discovers the failure at runtime, ``C5001`` names the
 function or method. The first label marks the call when its location is
@@ -109,11 +115,12 @@ call user code.
 
 .. code-block:: text
 
-   typedef<struct> Bounds |low <= high| { pub int low, pub int high; }
+   typedef<struct> Bounds |low >= 0, low <= high| { pub int low, pub int high; }
    fn example() { Bounds b = {8, 3}; }
 
-Here ``C3159`` marks ``{8, 3}`` and labels ``low <= high`` at its declaration.
-For a runtime violation, ``C5002`` names the type whose guard failed.
+Here ``C3159`` marks ``{8, 3}`` and labels ``low <= high`` as invariant
+2 of 2. For a runtime violation, ``C5002`` names the type whose guard
+failed. Each type's list is numbered separately, starting at 1.
 The first label marks the construction, write or transition. The
 related label points to the invariant, including when an inherited guard
 fails. The program exits with status 1.

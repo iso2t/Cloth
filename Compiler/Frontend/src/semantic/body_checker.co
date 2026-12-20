@@ -659,12 +659,21 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
     // A guard can call a helper that writes through a reference or changes
     // the receiver. Record which left-hand proofs survived the right side.
     // Use offsets so an override can replay them with different parameter IDs.
-    pub mt guardEffects(NodeId id, usize before, usize afterLeft, usize writesBefore) {
+    pub mt guardEffects(NodeId id, usize before, usize afterLeft, usize writesBefore, usize item ?: 0) {
         usize[] lost = [];
         for (def i <- before..afterLeft)
             if (i >= narrowed::size || narrowed[i].key == "") lost.append(i - before);
         bool changed := tracksStates && sharedWrites != writesBefore;
-        if (lost::size != 0 || changed) program.guardEffects.append({body, id, lost, changed});
+        if (lost::size != 0 || changed) program.guardEffects.append({body, id, item, lost, changed});
+    }
+
+    pub mt applyGuardEffects(NodeId id, usize before, usize item ?: 0) {
+        for (def effect <- program.guardEffects) {
+            if (effect.body != body || effect.expression != id || effect.item != item) continue;
+            for (def offset <- effect.invalidated)
+                if (before + offset < narrowed::size) narrowed[before + offset].key = "";
+            if (effect.states) for (def i <- 0..locals::size) locals[i].states = unknownStates();
+        }
     }
 
     pub mt narrow(NodeId id, bool truth) {
@@ -715,12 +724,7 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
             if (truth == both) {
                 usize before := narrowed::size;
                 narrow(left, truth);
-                if (inGuard) for (def effect <- program.guardEffects) {
-                    if (effect.body != body || effect.expression != id) continue;
-                    for (def offset <- effect.invalidated)
-                        if (before + offset < narrowed::size) narrowed[before + offset].key = "";
-                    if (effect.states) for (def i <- 0..locals::size) locals[i].states = unknownStates();
-                }
+                if (inGuard) applyGuardEffects(id, before);
                 narrow(right, truth);
             } else {
                 // Only one edge can reach this outcome when the other
