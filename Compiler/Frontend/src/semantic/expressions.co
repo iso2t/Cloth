@@ -197,7 +197,7 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
             // still uses the enclosing type's generic arguments.
             if (callee.kind == SymbolKind.Method || (callee.kind == SymbolKind.Function &&
                 callee.owner == b.declaration().owner && b.program.generic(callee.owner)))
-                receiver = b.program.receiver(b.body);
+                receiver = b.concrete(b.program.receiver(b.body));
         }
         return call(b, id, group, 0, receiver, hint, destinations);
     }

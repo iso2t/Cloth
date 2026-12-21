@@ -14,12 +14,12 @@ namespace std {
         pub mt<bool> isWhitespace() = intrinsic "char.is_whitespace";
         pub mt<bool> isLetter() = intrinsic "char.is_letter";
         pub mt<bool> isDigit() = intrinsic "char.is_digit";
-        pub mt<bool> isLetterOrDigit() = self.isLetter() || self.isDigit();
+        pub mt<bool> isLetterOrDigit() = isLetter() || isDigit();
         pub mt<bool> isUpperCase() = intrinsic "char.is_upper";
         pub mt<bool> isLowerCase() = intrinsic "char.is_lower";
         mt<self> mapCase(bool upper) = intrinsic "char.map_case";
-        pub mt<self> toUpperCase() = self.mapCase(true);
-        pub mt<self> toLowerCase() = self.mapCase(false);
+        pub mt<self> toUpperCase() = mapCase(true);
+        pub mt<self> toLowerCase() = mapCase(false);
         pub operator ::str() -> string = intrinsic "char.format";
     }
 
@@ -28,25 +28,25 @@ namespace std {
         pub mt<bool> isEmpty() = self == "";
 
         mt<usize?> find(string text, bool last) = intrinsic "string.find";
-        pub mt<usize?> indexOf(string text) = self.find(text, false);
-        pub mt<usize?> lastIndexOf(string text) = self.find(text, true);
-        pub mt<bool> contains(string text) = self.indexOf(text) != null;
+        pub mt<usize?> indexOf(string text) = find(text, false);
+        pub mt<usize?> lastIndexOf(string text) = find(text, true);
+        pub mt<bool> contains(string text) = indexOf(text) != null;
 
         mt<bool> matchesAffix(string text, bool suffix) = intrinsic "string.matches_affix";
-        pub mt<bool> startsWith(string prefix) = self.matchesAffix(prefix, false);
-        pub mt<bool> endsWith(string suffix) = self.matchesAffix(suffix, true);
-        pub mt<self> removePrefix(string prefix) = if (self.startsWith(prefix)) self.substring(prefix::size, self::size) else self;
-        pub mt<self> removeSuffix(string suffix) = if (self.endsWith(suffix)) self.substring(0, self::size - suffix::size) else self;
+        pub mt<bool> startsWith(string prefix) = matchesAffix(prefix, false);
+        pub mt<bool> endsWith(string suffix) = matchesAffix(suffix, true);
+        pub mt<self> removePrefix(string prefix) = if (startsWith(prefix)) substring(prefix::size, self::size) else self;
+        pub mt<self> removeSuffix(string suffix) = if (endsWith(suffix)) substring(0, self::size - suffix::size) else self;
 
         pub mt<char> charAt(usize index) = intrinsic "string.char_at";
         pub mt<self> substring(usize start, usize end) = intrinsic "string.substring";
         pub mt<char[]> toChars() = intrinsic "string.to_chars";
         pub mt<string[]> split(string separator) = intrinsic "string.split";
-        pub mt<string[]> split(char separator) = self.split(encodeChars([separator]));
+        pub mt<string[]> split(char separator) = split(encodeChars([separator]));
 
         pub mt<self> replace(string search, string replacement) {
             if (self == search) return replacement;
-            if (search == replacement || self.indexOf(search) == null) return self;
+            if (search == replacement || indexOf(search) == null) return self;
             usize count = self::size;
             usize width = search::size;
             char first = if (width == 0) '\0' else search.charAt(0);
@@ -58,25 +58,31 @@ namespace std {
 
             usize i = 0;
             while (i < count) {
-                char scalar = self.charAt(i);
-                bool matched = width != 0 && scalar == first && width <= count - i &&
-                    (width == 1 || self.substring(i + 1, i + width) == suffix);
-                if (!matched) output.append(scalar);
-                if (matched || width == 0) {
-                    for (def j <- 0..inserted::size) output.append(inserted[j]);
+                charAt(i)... scalar {
+                    when == first |width != 0, width <= count - i,
+                        width == 1 || substring(i + 1, i + width) == suffix| = { i += width; };
+                    when _ = {
+                        output.append(scalar);
+                        i++;
+                        // An empty search inserts the replacement after every scalar.
+                        continue |width != 0|;
+                    };
                 }
-                i += if (matched) width else 1;
+                for (def j <- 0..inserted::size) output.append(inserted[j]);
             }
             return encodeChars(output);
         }
         pub mt<self> replaceFirst(string search, string replacement) {
-            usize? at = self.indexOf(search);
-            if (at == null) return self;
-            return concatParts([self.substring(0, at), replacement, self.substring(at + search::size, self::size)]);
+            return indexOf(search)... at {
+                when null = self;
+                when _ = concatParts([
+                    substring(0, at), replacement, substring(at + search::size, self::size)
+                ]);
+            };
         }
 
         mt<self> mapCase(bool upper) {
-            char[] scalars = self.toChars();
+            char[] scalars = toChars();
             for (def i <- 0..scalars::size) {
                 char& scalar = scalars[i];
                 scalar = if (upper) scalar.toUpperCase() else scalar.toLowerCase();
@@ -84,28 +90,28 @@ namespace std {
             return encodeChars(scalars);
         }
 
-        pub mt<self> toUpperCase() = self.mapCase(true);
-        pub mt<self> toLowerCase() = self.mapCase(false);
+        pub mt<self> toUpperCase() = mapCase(true);
+        pub mt<self> toLowerCase() = mapCase(false);
 
         mt<self> trimEdges(bool start, bool end) {
             usize count = self::size;
             usize first = 0;
-            while (start && first < count && self.charAt(first).isWhitespace()) first++;
+            while (start && first < count && charAt(first).isWhitespace()) first++;
             usize last = count;
             if (end) {
                 last = first;
                 for (def i <- first..count) {
-                    if (!self.charAt(i).isWhitespace()) last = i + 1;
+                    if (!charAt(i).isWhitespace()) last = i + 1;
                 }
             }
-            return if (first == 0 && last == count) self else self.substring(first, last);
+            return if (first == 0 && last == count) self else substring(first, last);
         }
-        pub mt<self> trim() = self.trimEdges(true, true);
-        pub mt<self> trimStart() = self.trimEdges(true, false);
-        pub mt<self> trimEnd() = self.trimEdges(false, true);
+        pub mt<self> trim() = trimEdges(true, true);
+        pub mt<self> trimStart() = trimEdges(true, false);
+        pub mt<self> trimEnd() = trimEdges(false, true);
 
         pub mt<bool> isBlank() {
-            for (char scalar <- self.toChars()) {
+            for (char scalar <- toChars()) {
                 if (!scalar.isWhitespace()) return false;
             }
             return true;

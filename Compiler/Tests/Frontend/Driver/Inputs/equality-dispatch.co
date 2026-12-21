@@ -26,7 +26,7 @@ fn<bool> different(Base a, Base b) = a != b;
 fn<bool> lifted(Item? a, Item? b) = a == b;
 typedef<enum> Mode(pub int code = 7) {
     pub Off, pub On;
-    pub operator ==(Mode other) -> bool = self.code == other.code;
+    pub operator ==(Mode other) -> bool = code == other.code;
 }
 typedef<struct> Point {
     pub int coordinate;
@@ -40,7 +40,7 @@ typedef<class> Key {
 }
 typedef<class> Owner(pub Key? peer) {
     pub Owner(Key? key, int tag) : (key) {}
-    pub ~Owner { if (self.peer == self) println(1); }
+    pub ~Owner { if (peer == self) println(1); }
 }
 
 pub fn<int> main(string[] args) {

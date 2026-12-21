@@ -30,14 +30,24 @@ namespace std {
 
         pub mt<self> clamp(self low, self high) {
             if (low > high) numericError("invalid clamp bounds");
-            return if (self < low) low else if (high < self) high else self;
+            return self... {
+                when < low = low;
+                when > high = high;
+                when _ = self;
+            };
         }
 
-        pub mt<int> signum() = if (self < 0) -1 else if (self > 0) 1 else 0;
+        pub mt<int> signum() = self... {
+            when 0 = 0;
+            // A < 0 pattern would be unreachable for unsigned integers.
+            when _ |self < 0| = -1;
+            when _ = 1;
+        };
+
         pub mt<usize> leadingZeros() = intrinsic "integer.leading_zeros";
         pub mt<usize> trailingZeros() = intrinsic "integer.trailing_zeros";
         pub mt<string> toStringRadix(int radix) = intrinsic "integer.to_string_radix";
-        pub operator ::str() -> string = self.toStringRadix(10);
+        pub operator ::str() -> string = toStringRadix(10);
     }
 
     pub typedef<intrinsic "primitive.float"> Float : Number {
@@ -45,12 +55,20 @@ namespace std {
 
         pub mt<self> clamp(self low, self high) {
             if (!(low <= high)) numericError("invalid clamp bounds");
-            return if (self < low) low else if (high < self) high else self;
+            return self... {
+                when < low = low;
+                when > high = high;
+                when _ = self;
+            };
         }
 
         pub mt<int> signum() {
             if (self != self) numericError("signum of NaN");
-            return if (self < 0.0) -1 else if (self > 0.0) 1 else 0;
+            return self... {
+                when < 0.0 = -1;
+                when > 0.0 = 1;
+                when _ = 0;
+            };
         }
 
         pub operator ::str() -> string = intrinsic "float.format";

@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --kind executable --stdlib "%S/Inputs/implicit-primitive-receivers" --src "%s" --target-bits 32 --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --kind executable --stdlib "%S/Inputs/implicit-primitive-receivers" --src "%s" --target-bits 64 --emit-object "%t.64.o" %}
+// RUN: %cloth --kind executable --stdlib "%S/Inputs/implicit-primitive-receivers" --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+
+pub fn<int> main() {
+    string prefix, int calls = "aé😀b".before("😀");
+    if (prefix != "aé" || calls != 1) return 1;
+    prefix, calls = "abc".before("x");
+    if (prefix != "abc" || calls != 1) return 2;
+    if (!'é'.letter() || '1'.letter()) return 3;
+    if (true.choose() != 7 || false.choose() != 3) return 4;
+
+    int<12> small = -42;
+    unsigned int<65> wide = 18446744073709551616;
+    if (small::str != "-2a" || wide::str != "10000000000000000") return 5;
+    float<16> half = -1.5;
+    float<64> precise = -1.0000000000000002;
+    if (half.magnitude() != 1.5 || precise.magnitude() != 1.0000000000000002) return 6;
+    if (small.magnitude() != 42 || wide.magnitude() != wide) return 7;
+    if (!half.negative() || precise.magnitude().negative()) return 8;
+    return 0;
+}

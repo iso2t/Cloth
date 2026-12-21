@@ -22,12 +22,12 @@ typedef<class> Log {
     pub def<int> trace = 0;
     pub mt mark(int digit) { trace = trace * 10 + digit; }
     pub mt<bool> check(int n) |n >= -1| {
-        self.mark(4);
+        mark(4);
         if (n < 0) std::println(trace);
         return n >= 0;
     }
     pub mt add(int n, int amount ?: step(self, 3, 1)) |self.check(n)| {
-        self.mark(5);
+        mark(5);
         trace += amount;
     }
 }
@@ -52,7 +52,7 @@ fn<int> countdown(int n) |n > 0| { while (n > 0) n--; return n; }
 
 typedef<struct> Value {
     pub int n;
-    pub mt<int> sum(int k) |self.n > 0 && k > 0| = n + k;
+    pub mt<int> sum(int k) |n > 0 && k > 0| = n + k;
     pub fn<int> add(int a, int b) |a > 0| = a + b;
 }
 

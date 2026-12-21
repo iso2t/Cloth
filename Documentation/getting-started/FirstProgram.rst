@@ -115,13 +115,14 @@ Stop before greeting an empty name
    that finishes ``main`` must now return an integer. Shuttle passes that
    result to the shell as the program's exit status.
 
-``if (name.isEmpty()) return -1;``
+``return -1 |name.isEmpty()|;``
    Insert this check immediately after reading ``name``. The dot selects
    the string's ``isEmpty`` method, and ``()`` calls it with no arguments.
    It returns ``true`` when the string contains zero characters.
-   ``if`` tests the condition in parentheses. Its body can be a single
-   statement. Here an empty reply runs ``return -1;`` and exits ``main``
-   immediately. Otherwise, execution continues at ``println``.
+
+   The pipes enclose a `guard <../language/statements/ControlFlow.rst#jump-guards>`_.
+   Cloth checks the guard first. An empty reply makes ``main`` return
+   ``-1`` immediately. With a name, execution continues at ``println``.
 
 ``return 0;``
    Add this statement after ``println`` and before the closing brace. A
@@ -136,7 +137,7 @@ Compare your edits with the finished file.
 
    pub fn<isize> main() {
        string name = std::input("What is your name? ") ?: "";
-       if (name.isEmpty()) return -1;
+       return -1 |name.isEmpty()|;
 
        std::println(#"Hello {name}!");
 

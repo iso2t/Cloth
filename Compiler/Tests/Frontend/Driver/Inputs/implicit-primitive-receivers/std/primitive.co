@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+namespace std {
+    fn<string> counted(string text, int& calls) { calls++; return text; }
+
+    pub typedef<intrinsic "primitive.string"> String {
+        mt<usize?> find(string text, bool last) = intrinsic "string.find";
+        pub mt<usize?> indexOf(string text) = self.find(text, false);
+        mt<self> substring(usize start, usize end) = intrinsic "string.substring";
+        mt<self> prefix(usize past ?: self::size) = substring(0, past);
+
+        pub mt<self, int> before(string search) {
+            int calls = 0;
+            return indexOf(counted(search, calls))... at {
+                when null = prefix(), calls;
+                when _ = prefix(at), calls;
+            };
+        }
+    }
+
+    pub typedef<intrinsic "primitive.char"> Char {
+        mt<bool> isLetter() = intrinsic "char.is_letter";
+        pub mt<bool> letter() = isLetter();
+    }
+
+    pub typedef<intrinsic "primitive.bool"> Bool {
+        mt<int> pick(int yes, int no) = if (self) yes else no;
+        pub mt<int> choose() = pick(no = 3, yes = 7);
+    }
+}

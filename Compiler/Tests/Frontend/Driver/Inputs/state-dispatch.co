@@ -6,6 +6,7 @@ using namespace std;
 pub typedef<interface> Identified { pub mt<int> id(); }
 pub typedef<state<int>> Loaded for Identified {
     init { println(state); }
+    // Dispatch id() through the host interface for both implementing classes.
     pub mt<int> reading() = state + self.id();
     pub mt<int> adjusted(int delta) = state + delta;
     pub mt<int> leave() { self <- Loaded; self -> Idle; return state; }
@@ -14,7 +15,7 @@ typedef<class> Meter(pub int offset, bool checked) : Identified {
     pub Meter(int offset) : (offset, true) {}
     pub mt<int> id() = offset;
     pub state<int> ::reading();
-    pub state<int> ::adjusted(int amount ?: self.offset);
+    pub state<int> ::adjusted(int amount ?: offset);
     pub default state<void> Idle {
         mt<int> reading() = 7;
         mt<int> adjusted(int n) = 6 + n;

@@ -5,32 +5,29 @@ using std::console;
 using std::strings;
 using namespace std;
 
+const string USAGE = "Usage: calculator <integer> <+|-|*|/> <integer>";
+const string INVALID_OPERANDS = "Operands must be signed 32-bit decimal integers.";
+
 pub fn<int> main(string[] args) {
-    if (args::size != 3) return usage();
+    return fail(2, USAGE) |args::size != 3|;
 
     int? left := parse(args[0]);
     int? right := parse(args[2]);
-    if (left == null || right == null) {
-        println("Operands must be signed 32-bit decimal integers.");
-        return 2;
-    }
+    return fail(2, INVALID_OPERANDS) |left == null || right == null|;
 
-    string operation := args[1];
-    if (operation == "+") println(add(left, right));
-    else if (operation == "-") println(subtract(left, right));
-    else if (operation == "*") println(multiply(left, right));
-    else if (operation == "/") {
-        int<64>? quotient := divide(left, right);
-        if (quotient == null) {
-            println("Cannot divide by zero.");
-            return 1;
-        }
-        println(quotient);
-    } else return usage();
+    int<64>? result := args[1]... {
+        when "+" = add(left, right);
+        when "-" = subtract(left, right);
+        when "*" = multiply(left, right);
+        when "/" = divide(left, right);
+        when _ = return fail(2, USAGE);
+    };
+    return fail(1, "Cannot divide by zero.") |result == null|;
+    println(result);
     return 0;
 }
 
-fn<int> usage() {
-    println("Usage: calculator <integer> <+|-|*|/> <integer>");
-    return 2;
+fn<int> fail(int code, string message) {
+    println(message);
+    return code;
 }

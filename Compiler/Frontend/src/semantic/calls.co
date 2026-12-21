@@ -818,7 +818,8 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         b.table.fail(DiagnosticCode.CallArity, #"No overload of '{n.value}' takes {n.childCount - offset} arguments", b.unit.nameSpan(id));
         return empty();
     }
-    PrimitiveMethods? methods := if (n.kind == |(.MemberCallExpression, .SafeMemberCallExpression))
+    bool implicit := n.kind == NodeKind.CallExpression && method.kind == SymbolKind.Method;
+    PrimitiveMethods? methods := if (implicit || n.kind == |(.MemberCallExpression, .SafeMemberCallExpression))
         b.program.primitives.lookup(receiver) else null;
     PrimitiveSignature? contract := methods?.signature(receiver, method.name);
     // Mixed overload sets bind normally before checking the selected declaration.
@@ -1145,8 +1146,8 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     Symbol selected := b.table.get(best);
     if (methods != null && contract != null && (canonical || contract.matches(b, best, receiver))) {
         if (!canonical) checkPositionalArguments(b, id, start, offset, b.program.signature(best).parameters::size, true);
-        if (!b.failed() && b.program.expression(b.body, b.child(id, 0)).fallsThrough)
-            methods.check(b, id, receiver);
+        if (!b.failed() && (implicit || b.program.expression(b.body, b.child(id, 0)).fallsThrough))
+            methods.check(b, id, receiver, offset);
         return empty() |b.failed()|;
     }
     if (selected.kind == |(.Method, .Operator))

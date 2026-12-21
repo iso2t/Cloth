@@ -92,23 +92,50 @@ GROUP = re.compile(
 SEED_TOKEN = re.compile(rf"//[^\n]*|/\*[\s\S]*?\*/|{QUOTED}|\.\.\.|\.\.=|===|[=!<>:]=|\|\||\w+|\S")
 
 
-def seed_control_flow(source, legacy_matches):
-    if "|" not in source and "..." not in source:
-        return source
+def seed_tokens(source):
     tokens = [m for m in SEED_TOKEN.finditer(source) if not m[0].startswith(("//", "/*"))]
     words = [m[0] for m in tokens]
     stack, close = [], {}
-    nullable_results = {}
     for i, word in enumerate(words):
-        # The driver captures nullable results of direct calls declared
-        # in the same file. Older seeds need their explicit local types.
-        if (word in ("fn", "mt") and i + 6 < len(words) and words[i + 1] == "<"
-                and words[i + 3:i + 5] == ["?", ">"] and words[i + 6] == "("):
-            nullable_results[words[i + 5]] = words[i + 2] + "?"
         if word in ("(", "[", "{"):
             stack.append(i)
         elif word in (")", "]", "}") and stack:
             close[stack.pop()] = i
+    return tokens, words, close
+
+
+def seed_primitive_receivers(source):
+    # Older drivers treat the first written argument as the receiver.
+    # Qualify only calls to methods declared in the same primitive family.
+    tokens, words, close = seed_tokens(source)
+    insertions = []
+    for i, word in enumerate(words):
+        if not word.startswith('"primitive.') or words[i - 3:i] != ["typedef", "<", "intrinsic"]:
+            continue
+        start = words.index("{", i)
+        end = close[start]
+        declarations = {words.index("(", j, end) - 1 for j in range(start, end) if words[j] == "mt"}
+        methods = {words[j] for j in declarations}
+        for j in range(start + 1, end):
+            if (words[j] in methods and words[j + 1] == "(" and j not in declarations
+                    and words[j - 1] != "." and words[j - 2:j] != [":", ":"]):
+                insertions.append(tokens[j].start())
+    for pos in reversed(insertions):
+        source = source[:pos] + "self." + source[pos:]
+    return source
+
+
+def seed_control_flow(source, legacy_matches):
+    if "|" not in source and "..." not in source:
+        return source
+    tokens, words, close = seed_tokens(source)
+    nullable_results = {}
+    for i, word in enumerate(words):
+        # Older seeds need explicit local types for nullable results of
+        # functions and methods declared in the same file.
+        if (word in ("fn", "mt") and i + 6 < len(words) and words[i + 1] == "<"
+                and words[i + 3:i + 5] == ["?", ">"] and words[i + 6] == "("):
+            nullable_results[words[i + 5]] = words[i + 2] + "?"
     opened = {end: start for start, end in close.items()}
 
     # Skip nested delimiters so arguments, literals and nested matches keep
@@ -181,8 +208,9 @@ def seed_control_flow(source, legacy_matches):
         if binding < dots:
             value = binding + 1
         kind = "def"
-        if close.get(value + 1) == dots - 1:
-            kind = nullable_results.get(words[value], kind)
+        callee = value + 2 if words[value:value + 2] == ["self", "."] else value
+        if close.get(callee + 1) == dots - 1:
+            kind = nullable_results.get(words[callee], kind)
         prefix = source[tokens[start].start():tokens[value].start()]
         expr = source[tokens[value].start():tokens[dots].start()].rstrip()
         edits.append((tokens[start].start(), tokens[dots + 1].end(), f"{kind} {subject} := {expr}; {prefix}{subject}..."))
@@ -314,8 +342,12 @@ def seed_project(project, stdlib, legacy_matches):
         for name, body in re.findall(r"typedef<enum>\s+(\w+)\s*\{\s*pub\s*\{([\w,\s]+);", source):
             enums[name] = {"." + case.strip() for case in body.split(",")}
     for path, source in sources.items():
+        if '"primitive.' in source:
+            source = seed_primitive_receivers(source)
         if "|" in source or "&(" in source or "..." in source:
-            path.write_text(seed_source(source, enums, legacy_matches), encoding="utf-8")
+            source = seed_source(source, enums, legacy_matches)
+        if source != sources[path]:
+            path.write_text(source, encoding="utf-8")
     return library
 
 
@@ -369,8 +401,10 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
 
             # Some development seeds parse guard lists but still embed
             # absolute paths, which would make the two stages differ.
-            probe_source = "pub fn test(bool ok) |ok, ok| { ok... value { when _ |value| = return; when _ = {}; } }"
-            if not accepts(probe_source, "--kind", "library", "--module-name", "Probe",
+            # Char.toUpperCase calls mapCase with an implicit receiver.
+            probe_source = ("pub fn test(bool ok) |ok, ok| { ok... value { when _ |value| = return; when _ = {}; } } "
+                            "pub fn<char> upper(char ch) = ch.toUpperCase();")
+            if not accepts(probe_source, "--kind", "library", "--module-name", "Probe", "--stdlib", stdlib,
                            "--emit", "llvm-ir", "-o", ir) or b'c"probe.co\\00"' not in ir.read_bytes():
                 print("Building a compatibility driver with the older seed", flush=True)
                 legacy_matches = not accepts("fn test(bool ok) { ok... { when _ = {}; } }", "-P")

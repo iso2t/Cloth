@@ -12,13 +12,16 @@ Assigning a fixed-size array copies its elements. In this example,
        int<12>[2] values = [7, 9];
        def saved := values;
        values[1] = 42;
-       if (saved[1] != 9 || values[0] != 7) return 1;
+       return 1 |saved[1] != 9 || values[0] != 7|;
        return values[1] -> int;
    }
 
-The program returns 42. The ``:=`` makes ``saved`` immutable. The ``=``
-in the declaration of ``values`` allows its elements to be updated. See
-the `complete example <../../../Compiler/Tests/Frontend/Driver/Inputs/fixed-array-write.co>`_.
+The `guarded return <../statements/ControlFlow.rst#jump-guards>`_ exits
+with 1 if ``saved[1]`` or ``values[0]`` changed. Both keep their original
+values, so the program returns 42. The ``:=`` makes ``saved`` immutable.
+The ``=`` in the declaration of ``values`` allows updates to its elements.
+See the `array copy test
+<../../../Compiler/Tests/Frontend/Driver/Inputs/fixed-array-write.co>`_.
 
 When an element is a class reference, copying the array copies the
 reference. The corresponding cells refer to the same instance, so
@@ -43,7 +46,7 @@ existing borrow sees the replacement value.
        int[2] copy = items;
        items = [40, 0];
        first += 2;
-       if (copy[0] != 1) return 1;
+       return 1 |copy[0] != 1|;
        return items[0];
    }
 
@@ -73,7 +76,7 @@ replace the row or assign a new array to the local.
        Row[2] copy := rows;
        rows[0] = {40};
        value += 2;
-       if (copy[0].value != 1) return 1;
+       return 1 |copy[0].value != 1|;
        return rows[0].value;
    }
 
@@ -104,10 +107,10 @@ index variable changes.
        row = 0;
        col = 0;
        grid[1] = [4, 5, 20];
-       if (cell != 20) return 1;
+       return 1 |cell != 20|;
        grid = [[7, 8, 9], [4, 5, 40]];
        cell += 2;
-       if (saved[1][2] != 1 || grid[row][col] != 7) return 2;
+       return 2 |saved[1][2] != 1 || grid[row][col] != 7|;
        return grid[1][2];
    }
 
@@ -144,10 +147,10 @@ with that cell when the field or the entire struct is replaced.
        int i = 0;
        int& cell = row.cells[i];
        row.cells = [20, 9];
-       if (cell != 20) return 2;
+       return 2 |cell != 20|;
        row = {[40, 9]};
        cell += 2;
-       if (saved.cells[0] != 1) return 1;
+       return 1 |saved.cells[0] != 1|;
        return row.cells[0];
    }
 
@@ -193,12 +196,12 @@ each index runs once.
        int j = 0;
        int& cell = rows[i].cells[j];
        rows[i].cells = [10, 9];
-       if (cell != 10) return 2;
+       return 2 |cell != 10|;
        rows[i] = {[20, 9]};
-       if (cell != 20) return 3;
+       return 3 |cell != 20|;
        rows = [{[7, 8]}, {[40, 9]}];
        cell += 2;
-       if (saved[1].cells[0] != 1 || rows[0].cells[0] != 7) return 4;
+       return 4 |saved[1].cells[0] != 1 || rows[0].cells[0] != 7|;
        return rows[1].cells[0];
    }
 

@@ -343,7 +343,7 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
         } else if (primitive != null) {
             for (def task <- pending) {
                 ResolvedType? source := task.primitive;
-                return task.function |task.body == id, source != null, source.name == primitive.name|;
+                return task.function |task.body == id, task.defaultParameter == null, source != null, source.name == primitive.name|;
             }
         } else if (heap && heapFunctions[id].handle != 0) return heapFunctions[id];
         else if (!heap && functions[id].handle != 0) return functions[id];

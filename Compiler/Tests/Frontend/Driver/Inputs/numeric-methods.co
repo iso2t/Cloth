@@ -28,6 +28,8 @@ pub fn<int> main(string[] args) {
     unsigned int<129> wide = 0;
     if (bit.abs() != bit || bit.signum() != 1 || bit.clamp(0, 0) != 0) return 6;
     if (wide.leadingZeros() != 129 || wide.trailingZeros() != 129 || wide.toStringRadix(2) != "0") return 7;
+    int<1> negative = -1;
+    if (negative.signum() != -1 || wide.signum() != 0 || 42.signum() != 1) return 8;
     println(#"{h::str} {s} {d}");
     println([half(h), half(zero)]);
     return 0;

@@ -15,11 +15,11 @@ namespace std {
     pub final typedef<class> File(std::Path path) {
         pub File(string path) : (std::pathOf(path)) {}
 
-        pub mt<FileError?> open() = self.openNative(self.path.spelling);
-        pub mt<FileError?> open(FileMode mode) {
-            if (mode == FileMode.Write) return self.openWriteNative(self.path.spelling);
-            return self.open();
-        }
+        pub mt<FileError?> open() = openNative(path.spelling);
+        pub mt<FileError?> open(FileMode mode) = mode... {
+            when .Read = open();
+            when .Write = openWriteNative(path.spelling);
+        };
 
         pub mt<unsigned int<8>[]?, FileError?> read(usize maxBytes) = intrinsic "io.file.read";
         pub mt<unsigned int<8>[]?, FileError?> read() {

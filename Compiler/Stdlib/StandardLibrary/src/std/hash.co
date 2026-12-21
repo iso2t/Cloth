@@ -87,14 +87,11 @@ namespace std {
             def c = hash[2];
             def d = hash[3];
             for (usize step <- 0..64) {
-                unsigned int<32> f, usize wordIndex := if (step < 16) {
-                    (b & c) | (~b & d), step;
-                } else if (step < 32) {
-                    (b & d) | (c & ~d), (5 * step + 1) % 16;
-                } else if (step < 48) {
-                    b ^ c ^ d, (3 * step + 5) % 16;
-                } else {
-                    c ^ (b | ~d), (7 * step) % 16;
+                unsigned int<32> f, usize wordIndex := step... {
+                    when < 16 = (b & c) | (~b & d), step;
+                    when < 32 = (b & d) | (c & ~d), (5 * step + 1) % 16;
+                    when < 48 = b ^ c ^ d, (3 * step + 5) % 16;
+                    when _ = c ^ (b | ~d), (7 * step) % 16;
                 };
                 def sum := a + f + constants[step] + words[wordIndex];
                 def shift := shifts[step / 16][step % 4];

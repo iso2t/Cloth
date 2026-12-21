@@ -103,9 +103,10 @@ removes ``Muted`` and releases its payload. Leaving an absent state has no
 effect. To switch between two mutually exclusive modes, explicitly leave
 the old one and enter the new one.
 
-A state body can use ``self`` to access the host and ``init { ... }`` to
-run code each time that state is entered. A running state method keeps
-the payload it received when called. In the
+Inside a state, ``self`` refers to the host. You can use its accessible
+fields by name. The ``init { ... }`` block runs each time the state is entered.
+
+A running state method keeps its original payload. In the
 `native state example <../../../Compiler/Tests/Frontend/Driver/Inputs/state-dispatch.co>`_,
 ``finish()`` leaves ``Recording``, enters ``Ready``, then reads both
 elements of its original array.
@@ -177,7 +178,7 @@ remaining conditions and the entire operation. Earlier effects remain.
    typedef<class> Accumulator {
        pub def<int> total = 0;
        pub state<int> Pending {
-           pub mt add() { self.total += state; }
+           pub mt add() { total += state; }
        }
    }
 

@@ -125,8 +125,8 @@ modifiers in the same file. See the examples of
        typedef<class> Counter {
            def<int> value = 0;
            pub {
-               Counter(int initial) : () { self.value = initial; }
-               mt<int> read() = self.value;
+               Counter(int initial) : () { value = initial; }
+               mt<int> read() = value;
            }
        }
    }

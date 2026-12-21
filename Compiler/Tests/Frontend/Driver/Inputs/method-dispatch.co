@@ -2,7 +2,7 @@
 
 typedef<interface> Readable {
     pub mt<int> read(int offset ?: 2);
-    pub mt<int> twice() = default (self.read() + self.read());
+    pub mt<int> twice() = default (read() + self.read());
     pub mt<T> echo<T>(T value);
 }
 typedef<class> Base(pub int seed, bool checked) : Readable {
@@ -12,7 +12,7 @@ typedef<class> Base(pub int seed, bool checked) : Readable {
 }
 typedef<class> Derived : Base(40) {
     pub Derived(int tag) : () {}
-    pub override mt<int> read(int own) = self.seed - own;
+    pub override mt<int> read(int own) = seed - own;
 }
 typedef<interface> Parent { pub mt<int> pick(int n ?: 2) = default (n); }
 typedef<interface> Child : Parent { pub mt<int> pick(int m ?: 7) = default (m + 35); }

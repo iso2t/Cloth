@@ -12,7 +12,7 @@ typedef<struct> Bounds| low <= high |{
 typedef<class> Counter|count >= 0|{
     pub def<int> count = 0;
     pub state<void> Active {
-        pub mt bump(int n)| n > 0 |{ self.count += n; }
+        pub mt bump(int n)| n > 0 |{ count += n; }
     }
 }
 

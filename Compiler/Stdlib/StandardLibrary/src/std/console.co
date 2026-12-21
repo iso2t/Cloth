@@ -17,10 +17,10 @@ namespace std {
 	fn <string?> readLine(string prompt)    = intrinsic "console.read_line";
 
 	fn writeTo (string text, ConsoleStream stream) {
-		if (stream == ConsoleStream.Stderr)
-			writeErrorText(text);
-		else
-			writeText(text);
+		stream... {
+			when .Stdout = writeText(text);
+			when .Stderr = writeErrorText(text);
+		}
 	}
 
 	fn writeParts (string[] parts, ConsoleStream stream, bool newline) {
@@ -37,25 +37,25 @@ namespace std {
 			fflush(stdout);
 		};
 
-		fn print<T = string>(T? value) = print<T>(value, ConsoleStream.Stdout);
+		fn print<T = string>(T? value)                       = print<T>(value, ConsoleStream.Stdout);
 		fn print<T = string>(T? value, ConsoleStream stream) = writeTo(textOf<T>(value), stream);
-		fn print(string... parts)                       = writeParts(parts, ConsoleStream.Stdout, false);
-		fn print(string... parts, ConsoleStream stream) = writeParts(parts, stream, false);
+		fn print(string... parts)                            = writeParts(parts, ConsoleStream.Stdout, false);
+		fn print(string... parts, ConsoleStream stream)      = writeParts(parts, stream, false);
 
-		fn println()                     = println(ConsoleStream.Stdout);
-		fn println(ConsoleStream stream) = writeTo("\n", stream);
-		fn println<T = string>(T? value) = println<T>(value, ConsoleStream.Stdout);
+		fn println()                                           = println(ConsoleStream.Stdout);
+		fn println(ConsoleStream stream)                       = writeTo("\n", stream);
+		fn println<T = string>(T? value)                       = println<T>(value, ConsoleStream.Stdout);
 		fn println<T = string>(T? value, ConsoleStream stream) = writeTo(if (value == null) "\n" else #"{value}\n", stream);
-		fn println(string... parts)                       = writeParts(parts, ConsoleStream.Stdout, true);
-		fn println(string... parts, ConsoleStream stream) = writeParts(parts, stream, true);
+		fn println(string... parts)                            = writeParts(parts, ConsoleStream.Stdout, true);
+		fn println(string... parts, ConsoleStream stream)      = writeParts(parts, stream, true);
 
-		fn eprint<T = string>(T? value) = print<T>(value, ConsoleStream.Stderr);
-		fn eprint(string... parts) = writeParts(parts, ConsoleStream.Stderr, false);
-		fn eprintln()              = println(ConsoleStream.Stderr);
+		fn eprint<T = string>(T? value)   = print<T>(value, ConsoleStream.Stderr);
+		fn eprint(string... parts)        = writeParts(parts, ConsoleStream.Stderr, false);
+		fn eprintln()                     = println(ConsoleStream.Stderr);
 		fn eprintln<T = string>(T? value) = println<T>(value, ConsoleStream.Stderr);
-		fn eprintln(string... parts) = writeParts(parts, ConsoleStream.Stderr, true);
+		fn eprintln(string... parts)      = writeParts(parts, ConsoleStream.Stderr, true);
 
 		fn <string?> input<T = string>(T ? prompt) = readLine(textOf<T>(prompt));
-		fn <string?> input() = readLine("");
+		fn <string?> input()                       = readLine("");
 	}
 }

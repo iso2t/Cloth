@@ -17,12 +17,12 @@ namespace std {
 
         fn<float<64>> toDegrees(float<64> radians) = radians * (180.0 / PI);
 
-        fn<float<64>> sqrt(float<64> value) {
-           if (value > 0.0) return value ** 0.5;
-           if (value < 0.0) return 0.0 / 0.0;
-           // Both signed zeros and NaN keep their original value.
-           return value;
-        }
+        fn<float<64>> sqrt(float<64> value) = value... {
+            when > 0.0 = value ** 0.5;
+            when < 0.0 = 0.0 / 0.0;
+            // Both signed zeros and NaN keep their original value.
+            when _ = value;
+        };
 
         fn<float<64>> sin(float<64> radians) = intrinsic "math.sin";
 

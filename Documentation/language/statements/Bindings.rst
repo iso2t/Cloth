@@ -103,7 +103,7 @@ type. Reading ``x`` copies its value. Assigning to ``x`` updates the cell.
        x = 7;
        int y = std::move(x);
        view += 2;
-       if (y != 9) return 1;
+       return 1 |y != 9|;
        std::free(y);
        return saved;
    }
@@ -193,7 +193,7 @@ local. Writing ``null`` through either name clears it.
        *p = 42;
        int saved = alias;
        *p = null;
-       if (value != null) return value;
+       return value |value != null|;
        return saved;
    }
 

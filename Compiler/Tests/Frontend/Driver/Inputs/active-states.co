@@ -7,7 +7,7 @@ typedef<class> Player(int id) {
     pub state<int> ::status(int offset ?: 0);
     pub state<int> ::afterUnmute(Player controls, int offset ?: unmute(controls));
     pub state<int> Playing {
-        init { self.entries += 1; }
+        init { entries += 1; }
         mt<int> track() = state;
         mt<int> status(int offset) = state + offset;
         mt<int> afterUnmute(Player controls, int offset) = state + offset;
@@ -25,8 +25,8 @@ typedef<class> Holder(Player selected, pub def<int> reads) {
     pub Holder(Player value) : (value, 0) {}
     pub def<int> touches = 0;
     pub operator ::current() -> Player {
-        self.reads += 1;
-        return self.selected;
+        reads += 1;
+        return selected;
     }
 }
 

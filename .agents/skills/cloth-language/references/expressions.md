@@ -22,7 +22,7 @@ fn<string> describe(int? count) {
 
 ~~~cloth
 typedef<class> Box(pub int value) {
-    pub mt<int> read() = self.value;
+    pub mt<int> read() = value;
 }
 
 fn<T> first<T>(T value) = value;

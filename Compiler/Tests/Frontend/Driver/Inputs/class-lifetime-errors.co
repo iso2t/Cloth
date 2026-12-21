@@ -8,7 +8,7 @@ typedef<class> Item(pub def<int> value, bool checked) {
     pub def<int[8]> cells = [0, 0, 0, 0, 0, 0, 0, 0];
     pub def<int[]> values = [1];
     pub mt<int> read(int argument) { println(99); return value + argument; }
-    pub ~Item { println(self.value); }
+    pub ~Item { println(value); }
 }
 fn<int> mark() { println(77); return 7; }
 fn<int> destroy(Item item) { println(1); item::delete; return 7; }

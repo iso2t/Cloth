@@ -433,8 +433,13 @@ to runtime calls. For example, ``"é😀".charAt(1)`` returns ``'😀'``.
 
 The `control-flow pass <Backend/src/lowering/control_flow.co>`_ handles
 short-circuit ``&&`` and ``||``, conditional values, ``else if`` chains,
-``while``, ``do`` … ``while``, ``break`` and ``continue``. A
-`range loop <Backend/src/lowering/ranges.co>`_ takes an inline or stored
+matches, guarded jumps, ``while``, ``do`` … ``while``, ``break`` and
+``continue``. For example, the `compiler entry point <Frontend/src/main.co>`_
+uses ``return 1 |options == null|;`` to stop when option parsing fails.
+The following match can read ``options.mode`` directly. Its arms cover
+every mode, so adding a mode requires updating the match.
+
+A `range loop <Backend/src/lowering/ranges.co>`_ takes an inline or stored
 numeric range. With an explicit step, the endpoints can appear
 in either order. For example, ``for (def i <- 8..0; i -= 2)`` visits
 8, 6, 4 and 2. A ``continue`` still runs the step. Endpoints run in
@@ -1084,12 +1089,14 @@ points to `Compiler/Frontend/src/ast/source_unit.co <Frontend/src/ast/source_uni
 This keeps the seed reproducible when another checkout builds it again.
 
 The `bootstrap script <Bootstrap/seed.py>`_ checks whether the seed supports
-the compiler's match syntax, precondition lists and relative diagnostic
-paths. If any check fails, the script builds a temporary driver from a
-copy of the compiler sources.
+the compiler's match syntax, precondition lists, implicit receivers in
+primitive methods and relative diagnostic paths. If any check fails, the
+script builds a temporary driver from a copy of the compiler and standard
+library sources.
 
-In that copy, the script evaluates each named match subject once in a
-local binding. It turns trailing guarded wildcards into an ``if`` chain
+In that copy, the script adds ``self.`` to calls that rely on an implicit
+primitive receiver. It evaluates each named match subject once in a local
+binding. It turns trailing guarded wildcards into an ``if`` chain
 inside the fallback arm and wraps direct jumps in blocks. It joins the
 conditions in each guard with ``&&`` to preserve short-circuit evaluation
 and rewrites guarded loops, jumps and assignments using ``if`` statements.

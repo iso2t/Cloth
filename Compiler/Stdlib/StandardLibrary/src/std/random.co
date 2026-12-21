@@ -49,8 +49,11 @@ namespace std {
 
         pub mt<bool> nextBool<T: float<_>>(T probability) {
             if (!(0.0 <= probability && probability <= 1.0)) std::exit(1, "Probability must be between 0 and 1.");
-            if (probability == |(0.0, 1.0)) return probability == 1.0;
-            return nextFloat<float<64>>() < (probability -> float<64>);
+            return probability... {
+                when 0.0 = false;
+                when 1.0 = true;
+                when _ = nextFloat<float<64>>() < (probability -> float<64>);
+            };
         }
 
         pub mt<unsigned int<8>[]> nextBytes(usize count) {
@@ -109,20 +112,25 @@ namespace std {
                 return null;
             }
             // Use as many random bits as the destination significand can hold.
-            usize precision := if (T::type::width == 16) 11 else if (T::type::width == 32) 24 else 53;
+            usize precision := T::type::width... {
+                when 16 = 11;
+                when 32 = 24;
+                when _ = 53;
+            };
             unsigned int<64> scale := 1 << precision;
             float<64> divisor := if (inclusive) (scale - 1) -> float<64> else scale -> float<64>;
             float<64> low := min -> float<64>;
             float<64> high := max -> float<64>;
             T value = min;
             do {
-                float<64> unit := ((word() >> (64 - precision)) -> float<64>) / divisor;
-                if (unit == 0.0) return min;
-                if (unit == 1.0) return max;
-                // Across zero, high - low could overflow even with finite endpoints.
-                float<64> scaled := if (low < 0.0 && high > 0.0)
-                    low * (1.0 - unit) + high * unit
-                else low + (high - low) * unit;
+                float<64> draw := (word() >> (64 - precision)) -> float<64>;
+                float<64> scaled := (draw / divisor)... unit {
+                    when 0.0 = return min;
+                    when 1.0 = return max;
+                    // Across zero, high - low could overflow even with finite endpoints.
+                    when _ |low < 0.0, high > 0.0| = low * (1.0 - unit) + high * unit;
+                    when _ = low + (high - low) * unit;
+                };
                 value = scaled -> T;
                 if (inclusive && value >= max) return max;
                 // Retry if the final rounding landed on the excluded upper endpoint.

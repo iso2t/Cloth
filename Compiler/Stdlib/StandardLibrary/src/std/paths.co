@@ -4,21 +4,22 @@ namespace std {
     pub typedef<struct> Path {
         pub string spelling;
 
-        pub mt<Path> join(string child) {
-            if (child == "") return self;
-            if (self.spelling == "" || child.startsWith("/")) return pathOf(child);
-            string separator = if (self.spelling.endsWith("/")) "" else "/";
-            return pathOf(#"{self.spelling}{separator}{child}");
-        }
+        pub mt<Path> join(string child) = child... {
+            when "" = self;
+            when _ |spelling == "" || child.startsWith("/")| = pathOf(child);
+            when _ |spelling.endsWith("/")| = pathOf(#"{spelling}{child}");
+            when _ = pathOf(#"{spelling}/{child}");
+        };
 
         pub mt<bool?> isDirectory() {
-            int status := directoryStatus(self.spelling);
-            if (status < 0) return null;
-            return status != 0;
+            return directoryStatus(spelling)... status {
+                when < 0 = null;
+                when _ = status != 0;
+            };
         }
 
         pub mt<string[]?> entries() {
-            string[]? names = readDirectory(self.spelling);
+            string[]? names = readDirectory(spelling);
             if (names == null) return null;
             usize i = names::size;
             while (i > 0) {

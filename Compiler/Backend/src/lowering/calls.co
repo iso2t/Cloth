@@ -118,7 +118,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     def signature := f.owner.program.signature(target.body);
     usize count := signature.parameters::size;
     usize offset := if (method || primitive || object) 1 else 0;
-    bool implicit := (method || object) && f.unit.node(id).kind == NodeKind.CallExpression;
+    bool implicit := offset != 0 && f.unit.node(id).kind == NodeKind.CallExpression;
     usize first := target.firstArgument;
     usize supplied := target.parameterForArgument::size;
     if (f.unit.node(id).childCount != supplied + first) {
@@ -127,10 +127,16 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     }
     ValueRef[] args = [];
     NodeId receiver = id;
+    ResolvedType? primitiveType = null;
     if (offset == 1) {
-        receiver = f.unit.child(id, 0) |!implicit|;
-        receiver = f.unit.child(receiver, 0) |target.qualifier != 0|;
-        if (implicit && f.receiver.handle == 0 && f.objectSelf.handle == 0) {
+        // An unqualified call has no receiver child. Its first child, if
+        // present, belongs to the written arguments.
+        if (!implicit) {
+            receiver = f.unit.child(id, 0);
+            receiver = f.unit.child(receiver, 0) |target.qualifier != 0|;
+        }
+        if (primitive) primitiveType = if (implicit) f.primitive else f.typeOf(receiver).payload();
+        if (implicit && f.receiver.handle == 0 && f.objectSelf.handle == 0 && primitiveType == null) {
             f.fail(id, "Expected an enclosing receiver");
             return {0, 0};
         }
@@ -139,10 +145,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         else if (method) args.append(memberReceiver(f, f.unit.child(id, 0)));
         else if (numberState) args.append(f.lowerAs(receiver, f.owner.program.receiver(target.body)));
         else args.append(expression(f, receiver));
-        if (primitive) {
-            def source := f.unit.child(id, 0);
-            args[0] = snapshot(f, source, f.typeOf(source).payload(), args[0]);
-        }
+        if (primitiveType != null) args[0] = snapshot(f, receiver, primitiveType, args[0]);
         return {0, 0} |!f.active()|;
     }
     bool direct := object && (implicit || directSelf(f, receiver));
@@ -203,7 +206,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
             args[i + offset] = if (heap) copiedCell(f, id, type, value) else snapshot(f, id, type, value);
         } else if (f.owner.program.signature(target.defaults).parameters[i].optional) {
             bool heapPrefix := heap && i != 0;
-            def helper := f.owner.declare(target.defaults, null, i, heapPrefix);
+            def helper := f.owner.declare(target.defaults, primitiveType, i, heapPrefix);
             return {0, 0} |!f.active()|;
             ValueRef[] prefix = [];
             for (def j <- 0..i + offset) prefix.append(args[j]);
@@ -269,7 +272,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         }
         function = f.owner.declare(target.body);
     }
-    else if (primitive) function = f.owner.declare(target.body, f.typeOf(f.unit.child(id, 0)).payload());
+    else if (primitive) function = f.owner.declare(target.body, primitiveType);
     else if (method) {
         checkReceiver(f, args[0]);
         function = f.owner.declare(target.body);

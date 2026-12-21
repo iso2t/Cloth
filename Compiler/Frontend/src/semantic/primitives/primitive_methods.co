@@ -56,7 +56,7 @@ pub typedef<class> PrimitiveMethods(pub ResolvedType representative) {
     pub def<string> family = representative.primitiveFamily();
 
     pub virtual mt<PrimitiveSignature?> signature(ResolvedType receiver, string name) = null;
-    pub virtual mt check(Body b, NodeId id, ResolvedType receiver) {}
+    pub virtual mt check(Body b, NodeId id, ResolvedType receiver, usize firstArgument) {}
 }
 
 pub final typedef<class> PrimitiveFamilies {

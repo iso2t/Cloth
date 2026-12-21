@@ -19,10 +19,16 @@
 using std::console;
 using std::time;
 
-pub fn main() {
+pub fn<int> main() {
+	for (int day <- 0..7) {
+		if (std::getDay(day).index != day) return 1;
+	}
+	if (std::getDay(-1) != std::Day.SUNDAY || std::getDay(7) != std::Day.SATURDAY) return 2;
+
 	std::println(std::localTime()::str);
 	std::println(std::localTime(3600)::str);
 	std::println(std::localNow());
 	std::println(std::now());
 	std::println(std::fromUnix()::str);
+	return 0;
 }

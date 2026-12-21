@@ -300,7 +300,7 @@ fn f(){int a, bool b=1,true;b=false;}
 # Enforces Member Visibility And Specializes Receiver Types
 EXPECT: OK
 pub typedef<class> Box<T>(def<T> item) {
-    pub mt<T> get() = self.item;
+    pub mt<T> get() = item;
     mt<T> other(Box<T> box) = box.item;
 }
 fn<int> use(Box<int> box) = box.get();
@@ -493,9 +493,9 @@ typedef<class> C : I { pub mt<bool> get() = true; }
 EXPECT: OK
 typedef<class> Counter(def<int> n) {
     pub Counter() : (0) {}
-    pub operator +(int delta) = self.n + delta;
+    pub operator +(int delta) = n + delta;
     operator []?(int i) = true;
-    pub operator []=(int i, int value) { self.n = value; }
+    pub operator []=(int i, int value) { n = value; }
     pub default(0) state On;
     pub state<void> ::clear();
 }

@@ -7,14 +7,15 @@ fn<int> mark(int n) { println(n); return n; }
 typedef<interface> Tagged {}
 typedef<class> Base(pub def<int> initial, bool checked) : Tagged {
     pub Base(int n) : (n, true) {}
+    // Read the initialized field even while the constructor parameter is in scope.
     pub def<int> first = mark(self.initial + 1);
-    pub ~Base { println(self.initial); }
+    pub ~Base { println(initial); }
 }
 typedef<class> Sample(pub def<int> value) : Base(mark(value + 1)) {
-    pub def<int> next = mark(self.first + 1);
+    pub def<int> next = mark(first + 1);
     pub Sample() : (mark(7)) { value = 42; }
-    pub mt<int> read(int amount ?: self.next) = self.value + amount;
-    pub ~Sample { println(self.value); }
+    pub mt<int> read(int amount ?: next) = value + amount;
+    pub ~Sample { println(value); }
 }
 
 typedef<struct> Row { pub int[2] cells; }
