@@ -78,9 +78,9 @@ pub fn<float<64>> floatOperation(string op, float<64> x, float<64> y, usize widt
 // Truncate before testing representability, including for integers wider
 // than the host. Each remainder is exactly representable in binary64.
 pub fn<string?> truncated(float<64> x) {
-    if (!finite(x)) return null;
+    return null |!finite(x)|;
     float<64> magnitude = if (x < 0.0) -x else x;
-    if (magnitude < 1.0) return "0";
+    return "0" |magnitude < 1.0|;
     unsigned int<64>[] words = [];
     while (magnitude >= 1.0) {
         words.append((magnitude % 4294967296.0) -> unsigned int<64>);

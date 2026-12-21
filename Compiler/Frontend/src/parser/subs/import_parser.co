@@ -19,12 +19,10 @@ fn selections(Parser p) {
         Token t := p.peek();
         string name := p.identifier(if (seen::size == 0) "an imported declaration name or '*' as the entire selection"
                                     else "an imported declaration name after ','");
-        for (Token earlier <- seen) {
-            if (sameName(name, earlier.lexeme)) {
-                p.fail(DiagnosticCode.DuplicateImportSelection, #"Import selection '{name}' is repeated", t.span,
-                       "", earlier.span, "First selection here");
-                return;
-            }
+        for (Token earlier <- seen) |sameName(name, earlier.lexeme)| {
+            p.fail(DiagnosticCode.DuplicateImportSelection, #"Import selection '{name}' is repeated", t.span,
+                   "", earlier.span, "First selection here");
+            return;
         }
         seen.append(t);
         p.finish(start, NodeKind.ImportSelection, name);
@@ -42,7 +40,7 @@ pub fn parseImport(Parser p) {
     Mark path := p.mark();
     if (!p.at(Operator.OColonColon)) {
         string first := p.identifier("an import path identifier");
-        if (!opening && first == "std" && p.at(Operator.OColonColon)) kind = NodeKind.StandardImport;
+        kind = NodeKind.StandardImport |!opening, first == "std", p.at(Operator.OColonColon)|;
         Operator separator := if (kind == NodeKind.StandardImport) Operator.OColonColon else Operator.ODot;
         while (!opening && p.take(separator)) p.identifier("an import path identifier");
     }

@@ -42,13 +42,13 @@ pub fn parseResults(Parser p) {
 }
 
 pub fn finishResults(Parser p, Mark start) {
-    if (!p.at(Operator.OComma)) return;
+    return |!p.at(Operator.OComma)|;
     while (p.take(Operator.OComma)) parseExpression(p);
     p.finish(start, NodeKind.ResultList);
 }
 
 pub fn parseExpression(Parser p, int minimum ?: 0, bool stopAssignment ?: false, bool stopRange ?: false) {
-    if (p.failed) return;
+    return |p.failed|;
     Mark start := p.mark();
     unary(p, stopRange);
     infix(p, start, minimum, stopAssignment, stopRange);
@@ -67,7 +67,7 @@ fn infix(Parser p, Mark start, int minimum, bool stopAssignment, bool stopRange)
             p.fail(DiagnosticCode.UnsupportedOperator, #"Unsupported operator '{op}'", p.peek().span);
             return;
         }
-        if (rank < minimum) return;
+        return |rank < minimum|;
         p.consumeOperator(op);
         if ((isComparison(op) || op == |(Keyword.KIs, Operator.OColon)) && groupAhead(p)
             && comparisonGroup(p, op, p.last())) {
@@ -87,7 +87,7 @@ fn infix(Parser p, Mark start, int minimum, bool stopAssignment, bool stopRange)
 }
 
 fn<bool> inferredCase(Parser p, string op) {
-    if (!p.at(Operator.ODot) || !isEquality(op)) return false;
+    return false |!p.at(Operator.ODot) || !isEquality(op)|;
     Mark start := p.mark();
     p.advance();
     string name := p.identifier("an enum case after '.'");
@@ -120,7 +120,7 @@ fn<bool> comparisonGroup(Parser p, string op, Node subject) {
                 p.finish(item, NodeKind.BinaryExpression, op);
             }
         }
-        if (p.failed) return true;
+        return true |p.failed|;
         bool last := p.at(Operator.OParenClose);
         if (first && last) {
             // A single parenthesized operand after '&' is still address-of.
@@ -133,7 +133,7 @@ fn<bool> comparisonGroup(Parser p, string op, Node subject) {
         }
         if (last) p.advance();
         if (!first) p.finish(start, NodeKind.BinaryExpression, if (all) Operator.OAnd.spelling else Operator.OOr.spelling);
-        if (last) return true;
+        return true |last|;
         p.expect(Operator.OComma);
         first = false;
     }
@@ -175,7 +175,7 @@ fn<bool> checkOperand(Parser p, Mark target, bool asType, bool stopRange) {
         if (candidate && !p.failed && !annotation.contains(ARRAY_SUFFIX)
             && !annotation.contains(Operator.OQuestion.spelling))
             indexedName(p, target, annotation);
-        if (!p.at(Operator.OColonColon)) return true;
+        return true |!p.at(Operator.OColonColon)|;
         postfix(p, target);
     } else unary(p, stopRange);
     return false;
@@ -200,7 +200,7 @@ fn typeCheck(Parser p, Mark start, bool stopRange) {
             || p.at(Operator.OColonColon, 1) || p.at(Operator.OBracketOpen, 1) || callArgumentsAhead(p)));
     bool asType := !value || namedCheck(p) || (p.at(Keyword.KSelf) && p.at(Operator.OQuestion, 1));
     bool typed := checkOperand(p, target, asType, stopRange);
-    if (p.failed) return;
+    return |p.failed|;
 
     // A name can denote a type or the lower bound of an inline range.
     // Parse the continuation at range precedence, then keep it only if its
@@ -211,7 +211,7 @@ fn typeCheck(Parser p, Mark start, bool stopRange) {
             unary(p, stopRange);
         }
         infix(p, target, 8, true, false);
-        if (p.failed) return;
+        return |p.failed|;
         if (p.last().kind == NodeKind.BinaryExpression && (isRangeOperator(p.last().value))) {
             p.finish(start, NodeKind.BinaryExpression, Keyword.KIs.spelling);
             return;
@@ -353,7 +353,7 @@ pub fn parseCallArguments(Parser p) {
 }
 
 fn items(Parser p, Operator close, bool labels) {
-    if (p.take(close)) return;
+    return |p.take(close)|;
     while (!p.failed) {
         if (labels && p.isToken(TokenType.Identifier) && p.at(Operator.OAssign, 1)) {
             Mark start := p.mark();
@@ -362,7 +362,7 @@ fn items(Parser p, Operator close, bool labels) {
             parseExpression(p);
             p.finish(start, NodeKind.NamedArgument, label);
         } else parseExpression(p);
-        if (p.take(close)) return;
+        return |p.take(close)|;
         p.expect(Operator.OComma);
     }
 }
@@ -373,7 +373,7 @@ fn items(Parser p, Operator close, bool labels) {
 fn pattern(Parser p, Node subject, string inherited ?: "") {
     Mark start := p.mark();
     string op = inherited;
-    if (op == "" && (p.at(Keyword.KIs) || isComparison(p.peekOperator()))) op = p.advance().lexeme;
+    op = p.advance().lexeme |op == "", (p.at(Keyword.KIs) || isComparison(p.peekOperator()))|;
     if (p.at(Operator.OParenClose) || p.at(Operator.OComma) || p.at(Operator.OAssign) || p.at(Operator.OBraceOpen)) {
         p.expected("a match pattern");
         return;
@@ -388,12 +388,12 @@ fn pattern(Parser p, Node subject, string inherited ?: "") {
             pattern(p, subject, op);
             bool last := p.take(Operator.OParenClose);
             p.finish(start, NodeKind.BinaryExpression, if (all) Operator.OAnd.spelling else Operator.OOr.spelling);
-            if (last) return;
+            return |last|;
         }
         p.expected("',' or ')' in a pattern group");
         return;
     }
-    if (p.failed) return;
+    return |p.failed|;
     p.unit.reduce(NodeKind.ComparisonSubject, Operator.OEllipsis.spelling,
                   subject.firstToken, subject.pastToken, start.base);
     if (op == Keyword.KIs) typeCheck(p, start, false);
@@ -425,25 +425,25 @@ fn<bool> guardEnd(Parser p, usize next) =
 
 fn<bool> suffixGuard(Parser p, string op) {
     if (op == Operator.OOr) return p.at(Operator.OSemicolon, 1);
-    if (op != Operator.OPipe) return false;
-    if (guardEnd(p, 1)) return true;
+    return false |op != Operator.OPipe|;
+    return true |guardEnd(p, 1)|;
     usize depth = 0;
     usize i = 1;
     while (!p.isToken(TokenType.EndOfFile, i)) {
         Token t := p.peek(i);
         if (opensGroup(t)) depth++;
         else if (closesGroup(t)) {
-            if (depth == 0) return false;
+            return false |depth == 0|;
             depth--;
         } else if (depth == 0) {
             // A comma can separate generic arguments in the condition.
             // The expression parser still owns result-list boundaries.
-            if (t.op == |(Operator.OSemicolon, Operator.OAssign, Operator.OFinalAssign)) return false;
+            return false |t.op == |(Operator.OSemicolon, Operator.OAssign, Operator.OFinalAssign)|;
             if (t.op == Operator.OPipe) {
                 def previous := p.peek(i - 1).lexeme;
                 bool group := p.at(Operator.OParenOpen, i + 1)
                     && (isComparison(previous) || previous == |(Keyword.KIs, Operator.OColon));
-                if (!group) return guardEnd(p, i + 1);
+                return guardEnd(p, i + 1) |!group|;
             }
         }
         i++;
@@ -454,7 +454,7 @@ fn<bool> suffixGuard(Parser p, string op) {
 // Only the outer statement can have a state guard. The checker resolves
 // bare '-> Name' and '::name()' to distinguish casts and namespace calls.
 fn<bool> stateGuardAhead(Parser p, string op) {
-    if (op != &(Operator.OPipe, Operator.OOr)) return false;
+    return false |op != &(Operator.OPipe, Operator.OOr)|;
     def action := p.unit.ungroup(p.unit.lastId());
     return p.unit.node(action).kind == |(.StateTransition, .CastExpression, .ScopedCallExpression)
         && suffixGuard(p, op);
@@ -464,7 +464,7 @@ fn<bool> stateGuardAhead(Parser p, string op) {
 // after a bar, let the statement grammar distinguish '...| n++;' from
 // a bitwise operand in '... | mask == bits| n++;'.
 fn<bool> loopBodyAhead(Parser p) {
-    if (p.isToken(TokenType.Keyword, 1)) return true;
+    return true |p.isToken(TokenType.Keyword, 1)|;
     Mark saved := p.mark();
     bool trial := p.tentative;
     bool returned := p.bindingReturn;
@@ -482,9 +482,9 @@ fn<bool> loopBodyAhead(Parser p) {
 }
 
 fn<bool> guardDelimiter(Parser p, string op) {
-    if (op == |(Operator.OAssign, Operator.OFinalAssign, Operator.OBraceOpen)) return true;
-    if (op == Operator.OOr && !p.at(Operator.OSemicolon, 1)) return false;
-    if (op != &(Operator.OPipe, Operator.OOr, Operator.OPipeEqual)) return false;
+    return true |op == |(Operator.OAssign, Operator.OFinalAssign, Operator.OBraceOpen)|;
+    return false |op == Operator.OOr, !p.at(Operator.OSemicolon, 1)|;
+    return false |op != &(Operator.OPipe, Operator.OOr, Operator.OPipeEqual)|;
     // Nested expressions keep their own operator grammar.
     usize depth = 0;
     for (def i <- p.guardHead..p.mark().token) {
@@ -492,9 +492,14 @@ fn<bool> guardDelimiter(Parser p, string op) {
         if (opensGroup(t)) depth++;
         else if (closesGroup(t)) depth--;
     }
-    if (depth != 0) return false;
-    if (p.guardPart == GuardPart.Value) return suffixGuard(p, op);
+    return false |depth != 0|;
+    return suffixGuard(p, op) |p.guardPart == GuardPart.Value|;
     return p.at(Operator.OPipe) && (guardEnd(p, 1) || (p.guardPart == GuardPart.Loop && loopBodyAhead(p)));
+}
+
+fn matchGuard(Parser p, Mark start) {
+    parseGuard(p, NodeKind.MatchExpression);
+    p.finish(start, NodeKind.GroupExpression, Operator.OPipe.spelling);
 }
 
 fn matchTest(Parser p, Node subject) {
@@ -510,11 +515,9 @@ fn matchTest(Parser p, Node subject) {
     pattern(p, subject);
     p.guardHead = saved;
     p.guardPart = part;
-    if (!p.at(Operator.OPipe)) return;
+    return |!p.at(Operator.OPipe)|;
 
-    Mark guard := p.mark();
-    parseGuard(p, NodeKind.MatchExpression);
-    p.finish(guard, NodeKind.GroupExpression, Operator.OPipe.spelling);
+    matchGuard(p, p.mark());
     p.finish(test, NodeKind.BinaryExpression, Operator.OAnd.spelling);
 }
 
@@ -542,8 +545,8 @@ pub fn parseGuard(Parser p, NodeKind kind) {
         }
         Mark item := p.mark();
         parseToPipe(p, false, part);
-        if (p.failed) return;
-        if (kind == NodeKind.BindingGuard) break;
+        return |p.failed|;
+        break |kind == NodeKind.BindingGuard|;
         // Contracts retain separate children for per-condition diagnostics.
         // A filter has one false edge. Group each item for its own bool
         // check before joining them with the ordinary short-circuit operator.
@@ -562,7 +565,7 @@ pub fn parseGuard(Parser p, NodeKind kind) {
 // Look ahead without parsing nested matches twice. A field list such as
 // {x, y} is still a struct literal, even if a field contains a match.
 fn<bool> armBlock(Parser p) {
-    if (p.at(Operator.OBraceClose, 1) || p.at(Keyword.KFor, 1) || p.at(Keyword.KWhile, 1)) return true;
+    return true |p.at(Operator.OBraceClose, 1) || p.at(Keyword.KFor, 1) || p.at(Keyword.KWhile, 1)|;
     bool conditional = p.at(Keyword.KIf, 1);
     bool fields = false;
     usize depth = 0;
@@ -574,9 +577,9 @@ fn<bool> armBlock(Parser p) {
             if (depth == 0) return !fields && conditional && p.at(Operator.OBraceClose, i - 1);
             depth--;
         } else if (depth == 0) {
-            if (t.op == Operator.OSemicolon) return true;
-            if (t.op == Operator.OComma) fields = true;
-            if (t.op == Operator.OEllipsis) conditional = true;
+            return true |t.op == Operator.OSemicolon|;
+            fields = true |t.op == Operator.OComma|;
+            conditional = true |t.op == Operator.OEllipsis|;
         }
         i++;
     }
@@ -584,6 +587,10 @@ fn<bool> armBlock(Parser p) {
 }
 
 fn parseMatch(Parser p, Mark start) {
+    if (p.isToken(TokenType.Identifier)) {
+        string name := p.advance().lexeme;
+        p.finish(start, NodeKind.MatchSubject, name);
+    }
     def subject := p.last();
     p.expect(Operator.OBraceOpen);
     if (p.at(Operator.OBraceClose)) p.expected("at least one match arm");
@@ -596,10 +603,19 @@ fn parseMatch(Parser p, Mark start) {
             return;
         }
         p.expect(Keyword.KWhen);
+        Mark test := p.mark();
         fallback = p.take(Operator.OUnderscore);
         if (!fallback) matchTest(p, subject);
-        if (fallback && p.at(Operator.OPipe)) p.expected("an unguarded 'when _' arm");
+        else if (p.at(Operator.OPipe)) {
+            // A wildcard always matches. Its guard is the entire test.
+            matchGuard(p, test);
+            fallback = false;
+        }
         p.expect(Operator.OAssign);
+        if (p.at(Keyword.KReturn) || p.at(Keyword.KBreak) || p.at(Keyword.KContinue)) {
+            parseStatement(p);
+            continue;
+        }
         if (p.at(Operator.OBraceOpen) && armBlock(p)) parseBlock(p);
         else parseResults(p);
         p.semicolon("match arm");

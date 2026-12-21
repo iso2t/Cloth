@@ -34,7 +34,7 @@ pub fn ownershipIntrinsic(FunctionLowering f, NodeId id, string key) {
 }
 
 pub fn<bool> directSelf(FunctionLowering f, NodeId id) {
-    if (f.unit.node(id).kind == NodeKind.ComparisonSubject) id = f.owner.program.comparisonSource(f.context, id);
+    id = f.owner.program.comparisonSource(f.context, id) |f.unit.node(id).kind == NodeKind.ComparisonSubject|;
     if (f.unit.node(id).kind == NodeKind.GroupExpression) return directSelf(f, f.unit.child(id, 0));
     return f.unit.node(id).kind == NodeKind.NameExpression && f.unit.node(id).value == Keyword.KSelf;
 }
@@ -47,7 +47,7 @@ pub fn<ValueRef> fieldSlot(FunctionLowering f, NodeId id, ValueRef? supplied ?: 
     }
     NodeId source := f.unit.child(id, 0);
     def handle := if (supplied != null) supplied else expression(f, source);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     bool direct := directSelf(f, source);
     f.captureObject(id, handle, direct, if (direct) f.destroying else f.owner.program.liveObject(f.context, source));
     return objectField(f, id, field, handle, direct);
@@ -55,14 +55,14 @@ pub fn<ValueRef> fieldSlot(FunctionLowering f, NodeId id, ValueRef? supplied ?: 
 
 pub fn<ValueRef> readObjectField(FunctionLowering f, NodeId id, ValueRef? supplied ?: null) {
     def slot := fieldSlot(f, id, supplied);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     return readSlot(f, id, f.declaredType(id), slot);
 }
 
 // Null references compare as handle zero. Identity (===) never accesses
 // the instance. Equality validates both objects only when both exist.
 pub fn<ValueRef> handleOf(FunctionLowering f, ValueRef value, bool nullable) {
-    if (!nullable) return value;
+    return value |!nullable|;
     def m := f.module;
     def payload := m.extract(value, 1);
     def present := m.compare(Operator.ONotEqual, m.extract(value, 0), m.constant(m.integer(8), 0), false);
@@ -97,10 +97,10 @@ pub fn<ValueRef> equalObjects(FunctionLowering f, ValueRef x, ValueRef y, bool l
 
 pub fn<ValueRef> objectComparison(FunctionLowering f, NodeId a, NodeId b, string op) {
     ValueRef left = expression(f, a);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     usize before := f.effects;
     ValueRef right = expression(f, b);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def x := f.typeOf(a);
     def y := f.typeOf(b);
     def program := f.owner.program;
@@ -110,7 +110,7 @@ pub fn<ValueRef> objectComparison(FunctionLowering f, NodeId a, NodeId b, string
         ResolvedType optional := {type.name + Operator.OQuestion.spelling, type.symbol};
         if (x.payload().numeric()) left = f.convert(a, left, if (x.nullable()) optional else type);
         if (y.payload().numeric()) right = f.convert(b, right, if (y.nullable()) optional else type);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
     }
     if (!x.payload().numeric() && !y.payload().numeric() && classEqualityMayCall(program, type, op)) {
         def same := compareOptional(f, a, type, left, right, op == Operator.ONotEqual,
@@ -135,7 +135,7 @@ pub fn<ValueRef> deleteObject(FunctionLowering f, NodeId site) {
         return {0, 0};
     }
     def value := expression(f, source);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     f.effects++;
     return m.runtime("object_delete", m.scalar(Scalar.Void), [handleOf(f, value, type.nullable()), m.constant(m.integer(64), 0)]);
 }
@@ -149,7 +149,7 @@ pub fn initializeClass(FunctionLowering f, NodeId declaration) {
         def child := f.unit.child(declaration, i);
         if (f.unit.node(child).kind == NodeKind.ParentType && program.callTarget(f.context, child) != null)
             call(f, child);
-        if (!f.active()) return;
+        return |!f.active()|;
     }
     def fields := program.structFields(f.context, type);
     usize index = program.table.head(type.symbol);
@@ -157,7 +157,7 @@ pub fn initializeClass(FunctionLowering f, NodeId declaration) {
         def entry := program.table.entry(index);
         index = entry.next;
         def member := program.table.get(entry.target);
-        if (member.kind != SymbolKind.Field) continue;
+        continue |member.kind != SymbolKind.Field|;
         def field := fields[member.ordinal];
         def id := member.declaration;
         def n := f.unit.node(id);
@@ -167,7 +167,7 @@ pub fn initializeClass(FunctionLowering f, NodeId declaration) {
             NodeId source := f.unit.child(id, n.childCount - 1);
             value = f.lowerAs(source, field);
         }
-        if (!f.active()) return;
+        return |!f.active()|;
         def slot := objectField(f, id, entry.target, f.objectSelf, true);
         if (field.payload().dynamicArray()) assignArray(f, id, slot, field, value);
         else initializeField(f, id, field, slot, value);

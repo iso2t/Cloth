@@ -26,13 +26,12 @@ pub typedef<struct> ObjectPath { pub Handle[] handles, pub ListFacts lists; }
 typedef<struct> Joined { pub usize left, pub usize right, pub usize identity; }
 
 fn<Handle?> lookup(final Handle[] handles, NodeId key) {
-    for (def h <- handles) if (h.binding.index == key.index) return h;
+    for (def h <- handles) |h.binding.index == key.index| return h;
     return null;
 }
 
 fn<Handle[]> store(Handle[] handles, Handle h) {
-    for (def i <- 0..handles::size) {
-        if (handles[i].binding.index != h.binding.index) continue;
+    for (def i <- 0..handles::size) |handles[i].binding.index == h.binding.index| {
         handles[i] = h;
         return handles;
     }
@@ -54,17 +53,17 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
             return [];
         receiverKey = declaration;
         def instance := fresh(declaration);
-        if (kind == SymbolKind.Destructor) destroying = instance.identity;
+        destroying = instance.identity |kind == SymbolKind.Destructor|;
         return [instance];
     }
 
     pub mt<Handle[]> implicit(Handle[] handles, NodeId id) {
         NodeId? key := receiverKey;
-        if (key == null) return handles;
+        return handles |key == null|;
         def n := unit.node(id);
-        if (n.value == Keyword.KSelf) return read(handles, id, key);
+        return read(handles, id, key) |n.value == Keyword.KSelf|;
         def target := program.expression(body, id).target;
-        if (target == 0) return handles;
+        return handles |target == 0|;
         def kind := program.table.get(target).kind;
         if (kind == |(.Field, .Method)) {
             Handle? selfHandle := lookup(handles, key);
@@ -87,13 +86,12 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         ListFacts lists = left.lists.common(right.lists);
         for (def a <- left.handles) {
             Handle? b := lookup(right.handles, a.binding);
-            if (b == null) continue;
+            continue |b == null|;
             usize identity = a.identity;
             if (a.identity != b.identity) {
                 identity = 0;
-                for (def pair <- joined) {
-                    if (pair.left == a.identity && pair.right == b.identity) identity = pair.identity;
-                }
+                for (def pair <- joined) |pair.left == a.identity, pair.right == b.identity|
+                    identity = pair.identity;
                 if (identity == 0) {
                     identity = fresh(a.binding).identity;
                     joined.append({a.identity, b.identity, identity});
@@ -105,7 +103,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
                 sites = a.deletions;
                 for (def site <- b.deletions) {
                     bool seen = false;
-                    for (def prior <- sites) if (prior == site) { seen = true; break; }
+                    for (def prior <- sites) |prior == site| { seen = true; break; }
                     if (!seen) sites.append(site);
                 }
             }
@@ -119,13 +117,13 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     // assignment RHS can replace the local while deleting the old object.
     pub mt<Handle[]> read(Handle[] handles, NodeId use, NodeId declaration) {
         Handle? h := lookup(handles, declaration);
-        if (h == null) return handles;
+        return handles |h == null|;
         if (reference(declaration)) check(h, unit.node(use).span);
         return store(handles, {use, h.identity, h.deletions, h.fieldBorrow, h.present});
     }
 
     mt<Handle?> handle(final Handle[] handles, NodeId id) {
-        if (unit.node(id).kind == NodeKind.ComparisonSubject) id = program.comparisonSource(body, id);
+        id = program.comparisonSource(body, id) |unit.node(id).kind == NodeKind.ComparisonSubject|;
         def source := unit.ungroup(id);
         def n := unit.node(source);
         if (n.kind == NodeKind.Block && n.childCount > 0)
@@ -134,7 +132,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
             || (n.kind == NodeKind.CastExpression && program.expression(body, source).target == 0))
             return handle(handles, unit.child(source, 0));
         Handle? h := lookup(handles, source);
-        if (h != null && h.fieldBorrow) return null;
+        return null |h != null, h.fieldBorrow|;
         return h;
     }
 
@@ -168,10 +166,10 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     pub mt<bool?> presence(final Handle[] handles, NodeId source) {
         def id := unit.ungroup(source);
         def n := unit.node(id);
-        if (n.kind == NodeKind.NullLiteral) return false;
+        return false |n.kind == NodeKind.NullLiteral|;
         if (n.kind == NodeKind.Block && n.childCount > 0) return presence(handles, unit.child(id, n.childCount - 1));
         if (n.kind == NodeKind.ExpressionStatement) return presence(handles, unit.child(id, 0));
-        if (!program.expression(body, id).first().nullable()) return true;
+        return true |!program.expression(body, id).first().nullable()|;
         Handle? h := handle(handles, id);
         return if (h == null) null else h.present;
     }
@@ -184,7 +182,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
 
     pub mt<Handle[]> result(Handle[] handles, NodeId id, NodeId source, usize index ?: 0) {
         def n := unit.node(source);
-        if (n.kind == NodeKind.ResultList && index < n.childCount) source = unit.child(source, index);
+        source = unit.child(source, index) |n.kind == NodeKind.ResultList, index < n.childCount|;
         if (program.isObject(program.expression(body, id).first().payload()))
             return store(handles, value(handles, source, id));
         return handles;
@@ -198,26 +196,29 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
                 handles.append(fresh(id, present = if (p.type.nullable()) null else true));
             return handles;
         }
-        usize count := n.childCount - 1;
-        def source := unit.child(id, count);
+        // A named match subject is its own target and has just the
+        // operand as a child. It copies handles and field borrows alike.
+        bool subject := n.kind == NodeKind.MatchSubject;
+        usize count := if (subject) 1 else n.childCount - 1;
+        def source := unit.child(id, n.childCount - 1);
         // All sources see the old bindings, including a parallel swap.
         Handle[] pending = [];
         for (def i <- 0..count) {
-            def target := unit.ungroup(unit.child(id, i));
+            def target := if (subject) id else unit.ungroup(unit.child(id, i));
             LocalReference? local := program.local(body, target);
-            if (local == null) continue;
+            continue |local == null|;
             bool borrowed := reference(local.declaration);
             bool component := unit.node(source).kind == NodeKind.ResultList && i < unit.node(source).childCount;
             def part := if (component) unit.child(source, i) else source;
             if (borrowed || local.type.payload().pointer()) {
-                if (n.kind == NodeKind.Assignment && borrowed) continue;
+                continue |n.kind == NodeKind.Assignment, borrowed|;
                 Handle? h := owner(handles, part);
                 if (h != null) pending.append({local.declaration, h.identity, h.deletions, true, h.present});
                 else if (lookup(handles, local.declaration) != null) pending.append(fresh(local.declaration));
                 continue;
             }
             // Addressable slots can be replaced through a borrow.
-            if (!program.isObject(local.type.payload()) || program.needsSlot(body, local.declaration)) continue;
+            continue |!program.isObject(local.type.payload()) || program.needsSlot(body, local.declaration)|;
             if (component || pending::size == 0 || program.expression(body, source).results::size > 1)
                 pending.append(value(handles, part, local.declaration));
             else pending.append({local.declaration, pending[0].identity, pending[0].deletions, false, pending[0].present});
@@ -232,7 +233,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
                 where, "", program.table.get(program.symbolFor(body)).span, "destructor declared here");
             return;
         }
-        if (h.deletions::size == 0) return;
+        return |h.deletions::size == 0|;
         TokenSpan[] sites = [];
         for (def token <- h.deletions) sites.append(unit.token(token).span);
         program.table.failRelated(DiagnosticCode.DeletedClassAccess, "Access to a deleted class instance", where,
@@ -252,11 +253,11 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         def signature := program.signature(call.body);
         bool console := consoleOverload(program, call.target);
         for (def i <- 0..call.parameterForArgument::size) {
-            if (call.firstArgument + i >= unit.node(id).childCount) break;
+            break |call.firstArgument + i >= unit.node(id).childCount|;
             def arg := unit.ungroup(argumentValue(unit.child(id, call.firstArgument + i)));
             usize index := call.parameterForArgument[i];
             if (console && index == 0) access(handles, arg);
-            if (index >= signature.parameters::size || !signature.parameters[index].type.reference()) continue;
+            continue |index >= signature.parameters::size || !signature.parameters[index].type.reference()|;
             Handle? h := owner(handles, arg);
             if (h != null) check(h, unit.node(arg).span);
         }
@@ -266,7 +267,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         def place := unit.ungroup(target);
         if (unit.node(place).kind == NodeKind.NameExpression) {
             LocalReference? binding := program.local(body, place);
-            if (binding != null && binding.type.payload().pointer() && !reference(binding.declaration)) return;
+            return |binding != null, binding.type.payload().pointer(), !reference(binding.declaration)|;
         }
         Handle? h := owner(handles, place);
         if (h != null) check(h, unit.node(place).span);
@@ -276,35 +277,35 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     mt<Handle[]> visitHandles(Handle[] handles, NodeId id) {
         def n := unit.node(id);
         def k := n.kind;
-        if (k == NodeKind.Parameter) return assign(handles, id);
+        return assign(handles, id) |k == |(.Parameter, .MatchSubject)|;
         if (handles::size != 0 && program.projection(body, id) != 0) access(handles, id);
-        if (n.childCount == 0) return handles;
+        return handles |n.childCount == 0|;
         if (k == |(.Assignment, .Update)) {
             // A later operand can delete the object that owns a place.
             usize count := if (k == NodeKind.Update) 1 else n.childCount - 1;
             for (def i <- 0..count) checkWrite(handles, unit.child(id, i), n.value != Operator.OAssign);
-            if (n.value == Operator.OAssign) return assign(handles, id);
+            return assign(handles, id) |n.value == Operator.OAssign|;
             return handles;
         }
-        if (handles::size == 0) return handles;
+        return handles |handles::size == 0|;
         NodeId receiver = unit.ungroup(unit.child(id, 0));
         if (k == |(.MemberExpression, .SafeMemberExpression, .DeleteExpression)) {
             Handle? h := handle(handles, receiver);
-            if (h == null) return handles;
+            return handles |h == null|;
             TokenSpan where = unit.node(receiver).span;
             where.end = n.span.end;
             bool deleting := k == NodeKind.DeleteExpression;
             check(h, where, !deleting && unit.node(receiver).value == Keyword.KSelf);
             if (deleting && presence(handles, receiver) == true) {
-                for (def i <- 0..handles::size)
-                    if (handles[i].identity == h.identity) handles[i].deletions.append(n.pastToken - 1);
+                for (def i <- 0..handles::size) |handles[i].identity == h.identity|
+                    handles[i].deletions.append(n.pastToken - 1);
             }
         } else if (k == |(.CallExpression, .MemberCallExpression,
                           .SafeMemberCallExpression, .ScopedCallExpression)) {
             CallTarget? call := program.callTarget(body, id);
             if (call != null) {
                 checkArguments(handles, id, call);
-                if (call.qualifier != 0) receiver = unit.ungroup(unit.child(receiver, 0));
+                receiver = unit.ungroup(unit.child(receiver, 0)) |call.qualifier != 0|;
                 if (k == |(.MemberCallExpression, .SafeMemberCallExpression) || program.stateMethod(call.target))
                     access(handles, receiver);
             }
@@ -334,7 +335,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
 
     mt<usize?> indexOf(NodeId id) {
         int<64>? index := constantIndex(program, body, id);
-        if (index == null) return null;
+        return null |index == null|;
         return index -> usize;
     }
 
@@ -348,7 +349,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     mt<ObjectPath> readOwned(ObjectPath path, usize list, usize? index, NodeId result) {
         usize[]? items := path.lists.order(list);
         if (items != null) {
-            if (items::size == 0 || (index != null && index >= items::size)) return path;
+            return path |items::size == 0 || (index != null && index >= items::size)|;
             if (index != null) {
                 path.handles = store(path.handles, {result, items[index], [], false, true});
                 return path;
@@ -361,18 +362,18 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     }
 
     mt<bool> mayRunDestructor(usize symbol) {
-        if (symbol == 0) return true;
+        return true |symbol == 0|;
         while (symbol != 0) {
             usize index = program.table.head(symbol);
             while (index != 0) {
                 def entry := program.table.entry(index);
-                if (program.table.get(entry.target).kind == SymbolKind.Destructor) return true;
+                return true |program.table.get(entry.target).kind == SymbolKind.Destructor|;
                 index = entry.next;
             }
             usize parent = 0;
-            for (def t <- program.signature(symbol).parents) {
-                if (t.symbol != 0 && program.table.syntax(t.symbol).kind == NodeKind.ClassDeclaration) parent = t.symbol;
-            }
+            for (def t <- program.signature(symbol).parents)
+                |t.symbol != 0, program.table.syntax(t.symbol).kind == NodeKind.ClassDeclaration|
+                parent = t.symbol;
             symbol = parent;
         }
         return false;
@@ -382,8 +383,8 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     // Nested cleanup is definite only up to the first unknown destructor.
     mt<ObjectPath> cleanup(ObjectPath path, usize list, usize token, bool deleting) {
         usize[]? order := path.lists.order(list);
-        if (order != null && order::size == 0) return path;
-        if (deleting && !mayRunDestructor(allocations[list])) return path;
+        return path |order != null, order::size == 0|;
+        return path |deleting, !mayRunDestructor(allocations[list])|;
         usize[] pending = [];
         if (list != 0) pending.append(list);
         while (pending::size != 0) {
@@ -391,15 +392,14 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
             usize parent := pending[last];
             pending.removeAt(last);
             bool children = false;
-            for (def owned <- path.lists.owners) {
-                if (owned.list != parent) continue;
+            for (def owned <- path.lists.owners) |owned.list == parent| {
                 children = true;
-                for (def i <- 0..path.handles::size)
-                    if (path.handles[i].identity == owned.item) path.handles[i].deletions.append(token);
+                for (def i <- 0..path.handles::size) |path.handles[i].identity == owned.item|
+                    path.handles[i].deletions.append(token);
             }
             usize[]? items := path.lists.order(parent);
             if (items == null) {
-                if (children || mayRunDestructor(allocations[parent])) break;
+                break |children || mayRunDestructor(allocations[parent])|;
                 continue;
             }
             usize i = items::size;
@@ -440,7 +440,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     // iteration may remove any subsequent element before it is visited.
     pub mt<ObjectPath, usize?> iteration(ObjectPath path, NodeId loop) {
         CallTarget? call := program.callTarget(body, loop);
-        if (call == null) return path, null;
+        return path, null |call == null|;
         def source := unit.child(loop, 1);
         access(path.handles, source);
         if (listOperation(program, call.target) != ListOperation.Foreach) {
@@ -450,18 +450,18 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         usize list := identity(path.handles, source);
         usize[]? items := path.lists.order(list);
         usize? size = null;
-        if (items != null) size = items::size;
+        size = items::size |items != null|;
         return readOwned(path, list, 0, unit.child(loop, 0)), size;
     }
 
     pub mt<ObjectPath> visit(ObjectPath path, NodeId id) {
         path.handles = visitHandles(path.handles, id);
-        if (program.table.failed) return path;
+        return path |program.table.failed|;
         def n := unit.node(id);
         def k := n.kind;
         if (k == NodeKind.DeleteExpression) {
             def operand := unit.ungroup(unit.child(id, 0));
-            if (presence(path.handles, operand) == false) return path;
+            return path |presence(path.handles, operand) == false|;
             usize item := identity(path.handles, operand);
             Ownership? owned := path.lists.owner(item);
             if (owned != null) {
@@ -474,14 +474,14 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         }
         if (k == NodeKind.IndexExpression) {
             IndexedAccess? indexed := program.indexed(body, id);
-            if (indexed == null) return path;
+            return path |indexed == null|;
             if (indexed.getter != 0 && listOperation(program, program.symbolFor(indexed.getter)) == ListOperation.Get)
                 return listCall(path, id, unit.child(id, 0), ListOperation.Get, 1);
             path.lists = {[], []};
         } else if (k == |(.NewExpression, .CallExpression, .MemberCallExpression,
                           .SafeMemberCallExpression, .ScopedCallExpression)) {
             CallTarget? call := program.callTarget(body, id);
-            if (call == null) return path;
+            return path |call == null|;
             ListOperation operation := listOperation(program, call.target);
             if (operation != ListOperation.Ordinary) {
                 NodeId receiver := if (k == NodeKind.CallExpression) receiverKey ?: id else unit.child(id, 0);

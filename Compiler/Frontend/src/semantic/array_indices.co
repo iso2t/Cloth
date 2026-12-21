@@ -18,20 +18,18 @@ using std::strings;
 
 fn<TokenSpan> extentSpan(SourceUnit unit, NodeId site, string name, bool lastOnly ?: false) {
     def node := unit.node(site);
-    for (def i <- node.firstToken..node.pastToken) {
-        if (unit.token(i).lexeme != Operator.OBracketOpen) continue;
+    for (def i <- node.firstToken..node.pastToken) |unit.token(i).lexeme == Operator.OBracketOpen| {
         usize end = i + 1;
         string spelling = "";
         while (end < node.pastToken && unit.token(end).lexeme != Operator.OBracketClose) {
             spelling += unit.token(end).lexeme;
             end++;
         }
-        if (spelling == name) {
-            if (lastOnly) return unit.token(end - 1).span;
-            TokenSpan span = unit.token(i + 1).span;
-            span.end = unit.token(end - 1).span.end;
-            return span;
-        }
+        continue |spelling != name|;
+        return unit.token(end - 1).span |lastOnly|;
+        TokenSpan span = unit.token(i + 1).span;
+        span.end = unit.token(end - 1).span.end;
+        return span;
     }
     return node.span;
 }
@@ -77,12 +75,11 @@ fn<usize> extentSymbol(CheckedProgram program, usize context, string name, NodeI
             usize owner := lookupScope(table, context, path);
             if (owner == 0) {
                 def node := unit.node(site);
-                for (def i <- node.firstToken..node.pastToken) {
-                    if (unit.token(i).span.start.offset == where.start.offset)
-                        table.fail(DiagnosticCode.UnknownName, #"Unknown namespace or module in '{name}'", unit.token(i).span);
-                }
+                for (def i <- node.firstToken..node.pastToken) |unit.token(i).span.start.offset == where.start.offset|
+                    table.fail(DiagnosticCode.UnknownName, #"Unknown namespace or module in '{name}'",
+                               unit.token(i).span);
             } else table.scopeMembers(owner, key, extentSpan(unit, site, name, true), table.get(owner).file == table.get(context).file);
-            if (table.failed) return 0;
+            return 0 |table.failed|;
         }
         table.fail(DiagnosticCode.InvalidArray, #"Array extent '{name}' must name an integer constant", where);
         return 0;
@@ -103,7 +100,7 @@ fn<usize> extentSymbol(CheckedProgram program, usize context, string name, NodeI
 // Extents in a type start as source spellings. Resolve them in the
 // declaration's scope, before signature matching or contextual typing.
 pub fn<ResolvedType> resolveExtents(CheckedProgram program, usize context, ResolvedType type, NodeId? site ?: null, Body? body ?: null) {
-    if (!type.hasArrayShape()) return type;
+    return type |!type.hasArrayShape()|;
     def table := program.table;
     ResolvedType result = type;
     ResolvedType row = type;
@@ -111,7 +108,7 @@ pub fn<ResolvedType> resolveExtents(CheckedProgram program, usize context, Resol
         def array := row.payload();
         string count := array.extent();
         row = array.element();
-        if (count == "") continue;
+        continue |count == ""|;
         if (count.charAt(0).isDigit()) {
             string digits := integerLiteralValue(count) ?: count;
             if (digits != count) result.name = result.name.replace(arraySuffix(count), arraySuffix(digits));
@@ -123,7 +120,7 @@ pub fn<ResolvedType> resolveExtents(CheckedProgram program, usize context, Resol
         def source := site ?: table.get(context).declaration;
         def where := extentSpan(table.unit(context), source, count);
         usize target := extentSymbol(program, context, count, source, where, body);
-        if (target == 0) break;
+        break |target == 0|;
         def related := table.get(target).span;
         if (!program.signature(target).value.integer()) {
             table.fail(DiagnosticCode.InvalidArray, "An array extent requires an integer constant", where, "", related);
@@ -131,7 +128,7 @@ pub fn<ResolvedType> resolveExtents(CheckedProgram program, usize context, Resol
         }
         checkConstant(program, target, where);
         ConstantValue? value := program.constant(target);
-        if (value == null) break;
+        break |value == null|;
         string digits := value.lower.text;
         if (digits.startsWith("-")) table.fail(DiagnosticCode.InvalidArray, "An array extent must be nonnegative", where, "", related);
         else if (compareIntegers(digits, limit(program.sizeBits, false, true)) > 0)
@@ -145,6 +142,6 @@ pub fn<ResolvedType> resolveExtents(CheckedProgram program, usize context, Resol
 // the coordinate. An unknown or effectful index cannot establish a proof.
 pub fn<int<64>?> constantIndex(CheckedProgram program, usize body, NodeId id) {
     ConstantValue? value := evaluateConstant(program, body, id, false);
-    if (value == null || value.lower.text.startsWith("-")) return null;
+    return null |value == null || value.lower.text.startsWith("-")|;
     return std::parse<int<64>>(value.lower.text);
 }

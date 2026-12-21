@@ -63,9 +63,9 @@ pub fn printLexer(Token[] tokens) {
     rows.reserve(tokens::size);
     for (Token token <- tokens) {
         Row row := {quoteLexeme(token.lexeme), token.typeName(), token.span::str};
-        if (row.lexeme::size > lexemeWidth) lexemeWidth = row.lexeme::size;
-        if (row.type::size > typeWidth) typeWidth = row.type::size;
-        if (row.span::size > spanWidth) spanWidth = row.span::size;
+        lexemeWidth = row.lexeme::size |row.lexeme::size > lexemeWidth|;
+        typeWidth = row.type::size |row.type::size > typeWidth|;
+        spanWidth = row.span::size |row.span::size > spanWidth|;
         rows.append(row);
     }
     string spaces := repeat(' ', if (lexemeWidth > typeWidth) lexemeWidth else typeWidth);

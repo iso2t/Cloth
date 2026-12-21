@@ -52,7 +52,7 @@ fn loopBody(Parser p, string word) {
     else if (p.eof() || p.at(Operator.OBraceClose)) p.expected("a '" + word + "' loop body ('{' or a statement)");
     else {
         bool saved := p.whileTrailer;
-        if (word == Keyword.KDo) p.whileTrailer = true;
+        p.whileTrailer = true |word == Keyword.KDo|;
         parseStatement(p);
         p.whileTrailer = saved;
     }
@@ -74,7 +74,7 @@ pub fn parseLoop(Parser p) {
     if (p.at(Operator.OPipe)) {
         Mark guard := p.mark();
         parseGuard(p, NodeKind.LoopGuard);
-        if (p.failed) return;
+        return |p.failed|;
         loopBody(p, word);
         // The guard is the entire loop body. Its false edge reaches
         // the same continuation as an explicit continue in that body.

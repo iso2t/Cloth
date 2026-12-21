@@ -284,6 +284,89 @@ fn<string> example(int when) = "x... { when _ = 1; }";
 /* x... { when _ = {}; } */'''
         self.assertEqual(seed.seed_source(source, {}), source)
 
+    def test_seed_omits_contracts_but_translates_guards_in_the_body(self):
+        source = """typedef<struct> Span |first <= past| {
+            pub usize first, pub usize past;
+            pub mt<usize> at(usize i)|i < past - first|= first + i;
+        }
+        final typedef<class> Buffer(usize handle) |handle != 0|;
+        fn<int> read(int[] xs, usize i ?: 0)
+            |xs::size != 0, i < xs::size || i == |(1, 2)| {
+            return xs[i] |i < xs::size|;
+            return 0;
+        }
+        fn<int> mask(int x) = x | 1; // fn f() |false| {}
+        """
+        expected = """typedef<struct> Span {
+            pub usize first, pub usize past;
+            pub mt<usize> at(usize i)= first + i;
+        }
+        final typedef<class> Buffer(usize handle) ;
+        fn<int> read(int[] xs, usize i ?: 0) {
+            if (i < xs::size) return xs[i];
+            return 0;
+        }
+        fn<int> mask(int x) = x | 1; // fn f() |false| {}
+        """
+        for legacy in (False, True):
+            self.assertEqual(seed.seed_source(source, {}, legacy).split(), expected.split())
+
+    def test_seed_guards_keep_evaluation_order_and_nested_commas(self):
+        source = """for (def item <- items) |ready(item, i), active || forced| {
+            continue |skip(item)|;
+            result += read(item, i) |valid(item), visible(item)|;
+            break |done|;
+        }
+        while (more()) |next() == '*', peek() == '/'| finish();
+        return null |missing || failed()|;"""
+        expected = """for (def item <- items) if ((ready(item, i)) && (active || forced)) {
+            if (skip(item)) continue;
+            if ((valid(item)) && (visible(item))) result += read(item, i);
+            if (done) break;
+        }
+        while (more()) if ((next() == '*') && (peek() == '/')) finish();
+        if (missing || failed()) return null;"""
+        for legacy in (False, True):
+            self.assertEqual(seed.seed_source(source, {}, legacy), expected)
+
+    def test_seed_guards_keep_comparison_groups_and_unrelated_pipes(self):
+        source = """// return |done|;
+        string text = "break |flag|;";
+        bits |= left | right;
+        for (def x <- xs) |x == |(1, 2)| return x;
+        i++ |at(i, ',')|;"""
+        expected = source.replace("|x == |(1, 2)|", "if (x == |(1, 2))").replace(
+            "i++ |at(i, ',')|", "if (at(i, ',')) i++")
+        self.assertEqual(seed.seed_source(source, {}, False), expected)
+        self.assertEqual(seed.seed_source(source, {}), expected.replace("x == |(1, 2)", "(x == 1 || x == 2)"))
+
+    def test_seed_suffix_guards_follow_bitwise_or_without_relying_on_spaces(self):
+        source = """bits |= a | b |enabled|;
+        return a|b| enabled, n == |(1, 2) |;"""
+        expected = """if (enabled) bits |= a | b;
+        if ((enabled) && (n == |(1, 2))) return a|b;"""
+        self.assertEqual(seed.seed_source(source, {}, False), expected)
+        match = "x... { when A | B| enabled | = 1; when _ = 0; };"
+        self.assertEqual(seed.seed_source(match, {}).split(), "x... { A | B if (enabled) = 1; else = 0; };".split())
+
+    def test_seed_guards_distinguish_returned_literals_from_prior_blocks(self):
+        source = """if (ready) { start(); }
+        return {{0, 0}, {0, 0}} |!active()|;
+        return {a, b} |valid(a, b), complete|;"""
+        expected = """if (ready) { start(); }
+        if (!active()) return {{0, 0}, {0, 0}};
+        if ((valid(a, b)) && (complete)) return {a, b};"""
+        for legacy in (False, True):
+            self.assertEqual(seed.seed_source(source, {}, legacy), expected)
+
+    def test_seed_match_guard_lists_use_one_short_circuit_predicate(self):
+        source = "x... { when |(.A, .B) |n > 0, check(xs[0], n) || force| = 1; when _ = 0; };"
+        test = "(n > 0) && (check(xs[0], n) || force)"
+        modern = "x... { when |(.A, .B) |" + test + "| = 1; when _ = 0; };"
+        legacy = "x... { |(.A, .B) if (" + test + ") = 1; else = 0; };"
+        self.assertEqual(seed.seed_source(source, {}, False), modern)
+        self.assertEqual(seed.seed_source(source, {}).split(), legacy.split())
+
     def test_seed_does_not_duplicate_unknown_calls_or_partial_operands(self):
         for expression in ("ptr == &(x)", "next() == |(1, 2)", "a + b == |(1, 2)", "peek(i++) == |(1, 2)"):
             with self.subTest(expression=expression):
@@ -302,9 +385,24 @@ fn<string> example(int when) = "x... { when _ = 1; }";
         driver = self.root / "cloth"
         previous = self.root / "previous"
         fixture = library / "std/example.clib"
-        fixture.write_text("value != &(1, 2)")
-        for compiler, status in ((None, 1), (previous, 1), (previous, 0)):
+        source = "return value... { when _ = value != &(1, 2); };"
+        fixture.write_text(source)
+        for compiler, statuses in ((None, [1, 1]), (previous, [1, 1]), (previous, [1, 0]),
+                                   (previous, [0, 0]), (previous, [0])):
+            needs_bridge = len(statuses) == 2
             builds = []
+
+            codes = iter(statuses)
+
+            def run(args, **kwargs):
+                code = next(codes)
+                if code == 0 and "--emit" in args:
+                    probe = args[args.index("--src") + 1]
+                    prefix = kwargs["env"]["CLOTH_BOOTSTRAP_SOURCE_PREFIX"]
+                    self.assertEqual(prefix, str(probe.parent) + os.sep)
+                    path = str(probe) if needs_bridge else probe.name
+                    args[args.index("-o") + 1].write_text(f'c"{path}\\00"')
+                return subprocess.CompletedProcess(args, code)
 
             def output(*args, **kwargs):
                 if args[0] == seed.LLVM_CONFIG:
@@ -314,27 +412,31 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 builds.append(args)
                 project = args[args.index("--manifest-path") + 1]
                 sources = args[args.index("--stdlib") + 1]
+                self.assertEqual(kwargs["env"]["CLOTH_BOOTSTRAP_SOURCE_PREFIX"], str(project.parent) + os.sep)
+                self.assertEqual(kwargs["env"]["CLOTH_BOOTSTRAP_STDLIB_PREFIX"], str(sources) + os.sep)
                 if args[2] == "seed-driver":
                     self.assertNotEqual(project, seed.PROJECT)
                     self.assertTrue((project / "Frontend/src/seed_driver.co").is_file())
-                    self.assertEqual((sources / "std/example.clib").read_text(), "(value != 1 && value != 2)")
+                    legacy = "return value... { else = (value != 1 && value != 2); };"
+                    self.assertEqual((sources / "std/example.clib").read_text(), legacy if statuses[1] else source)
                     return str(bridge)
                 self.assertEqual(project, seed.PROJECT)
                 self.assertEqual(sources, library)
-                self.assertEqual(fixture.read_text(), "value != &(1, 2)")
+                self.assertEqual(fixture.read_text(), source)
                 return str(driver)
 
-            with self.subTest(compiler=compiler, status=status), patch.object(seed, "output", side_effect=output), \
-                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], status)) as probe:
+            with self.subTest(compiler=compiler, statuses=statuses), patch.object(seed, "output", side_effect=output), \
+                    patch.object(subprocess, "run", side_effect=run) as probe:
                 self.assertEqual(seed.build("shuttle", compiler, target, library, runtime), driver)
+                self.assertEqual(probe.call_count, len(statuses))
                 self.assertEqual(probe.call_args.args[0][0], compiler or seed.SEED / seed.COMPILER)
-                self.assertEqual(len(builds), 1 + status)
-                if status:
+                self.assertEqual(len(builds), 1 + needs_bridge)
+                if needs_bridge:
                     self.assertEqual(builds[0][2], "seed-driver")
                     self.assertIn(compiler or seed.SEED / seed.COMPILER, builds[0])
                     self.assertFalse(builds[0][builds[0].index("--manifest-path") + 1].exists())
                 self.assertNotIn("seed-driver", builds[-1])
-                self.assertIn(bridge if status else compiler, builds[-1])
+                self.assertIn(bridge if needs_bridge else compiler, builds[-1])
                 for args in builds:
                     self.assertIn(runtime, args)
 

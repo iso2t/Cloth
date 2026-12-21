@@ -21,7 +21,7 @@ pub typedef<struct> Destination {
 }
 
 fn<SlotAddress> field(FunctionLowering f, NodeId index, NodeId target, ValueRef cell) {
-    if (index.index == target.index) return {cell, {0, 0}};
+    return {cell, {0, 0}} |index.index == target.index|;
     return projectSlot(f, index, target, f.view(index, cell, true), true);
 }
 
@@ -49,7 +49,7 @@ fn<SlotAddress> guardedField(FunctionLowering f, NodeId member, ValueRef parent)
     def storage := f.owner.slotType(f.context, source, type);
     def index := fieldIndex(f, member);
     ValueRef witness = {0, 0};
-    if (tracksShape(f.declaredType(member))) witness = m.field(storage, slot, f.owner.witness(type, index));
+    witness = m.field(storage, slot, f.owner.witness(type, index)) |tracksShape(f.declaredType(member))|;
     return {m.field(storage, slot, index), witness};
 }
 
@@ -88,14 +88,14 @@ fn<SlotAddress> project(FunctionLowering f, SlotAddress base, Projection step) {
 }
 
 pub fn<SlotAddress> refresh(FunctionLowering f, Destination dest) {
-    if (dest.path::size == 0) return dest.place;
+    return dest.place |dest.path::size == 0|;
     // Reading an inner buffer first validates its owner, then reloads
     // the parent slot. Only form the addresses after checking the path.
     usize i = dest.path::size;
     while (i != 0) {
         i--;
         def step := dest.path[i];
-        if (step.row != null || f.unit.node(step.index).kind == NodeKind.SafeMemberExpression) continue;
+        continue |step.row != null || f.unit.node(step.index).kind == NodeKind.SafeMemberExpression|;
         def array := f.unit.child(step.index, 0);
         if (f.typeOf(array).dynamicArray()) checkBuffer(f, array);
     }
@@ -117,13 +117,13 @@ pub fn<Destination> destination(FunctionLowering f, NodeId target, bool read, bo
     while (f.unit.node(root).kind == NodeKind.IndexExpression) root = f.unit.child(root, 0);
     bool rows := f.typeOf(root).dynamicArray() && f.typeOf(root).element().hasArrayShape();
     Destination dest = destination(f, if (rows) root else array, true);
-    if (!f.active()) return dest;
+    return dest |!f.active()|;
     def m := f.module;
     Projection step = {id, target, {0, 0}, null, member || guardedFieldPath};
     ValueRef cell = {0, 0};
     if (rows) {
         RowWrite? row := selectRow(f, id, dest);
-        if (row == null || !f.active()) return dest;
+        return dest |row == null || !f.active()|;
         cell = row.cell;
         if (!member) {
             dest.row = row;
@@ -133,20 +133,20 @@ pub fn<Destination> destination(FunctionLowering f, NodeId target, bool read, bo
         step.row = row;
     } else if (f.typeOf(array).dynamicArray()) {
         def raw := expression(f, index);
-        if (!f.active()) return dest;
+        return dest |!f.active()|;
         checkBuffer(f, array);
         def base := refresh(f, dest);
         def type := f.owner.slotType(f.context, id, f.declaredType(id));
         def data := writableBuffer(f, array, base, type);
         def offset := checkedIndex(f, index, raw, data.length, f.owner.program.sizeBits);
-        if (read || member) cell = m.cell(type, data.data, offset, true);
+        cell = m.cell(type, data.data, offset, true) |read || member|;
         step.offset = if (step.raw) raw else offset;
     } else {
         ValueRef base = f.view(array, dest.place.operand, true);
         step.offset = fixedOffset(f, index, f.typeOf(array).length() ?: 0);
-        if (!f.active()) return dest;
+        return dest |!f.active()|;
         if (!f.checkObjectAccess(array, true)) f.checkBorrowAccess(array);
-        if (dest.path::size != 0) base = f.view(array, refresh(f, dest).operand, true);
+        base = f.view(array, refresh(f, dest).operand, true) |dest.path::size != 0|;
         cell = m.cell(f.storageType(array), base, step.offset);
     }
     dest.place = field(f, id, target, cell);
@@ -157,7 +157,7 @@ pub fn<Destination> destination(FunctionLowering f, NodeId target, bool read, bo
 
 pub fn<ValueRef> payloadAddress(FunctionLowering f, NodeId receiver, SlotAddress place) {
     def stored := f.declaredType(receiver);
-    if (!stored.nullable()) return place.operand;
+    return place.operand |!stored.nullable()|;
     return f.module.field(f.owner.slotType(f.context, receiver, stored), place.operand, 1);
 }
 
@@ -166,8 +166,8 @@ pub fn<ValueRef> afterArguments(FunctionLowering f, NodeId call, Destination des
     // A guard already validated the class handle while reading the tag.
     // A call in an argument can invalidate that check.
     ObjectAccess? checked = null;
-    if (f.unit.node(call).kind == NodeKind.SafeMemberCallExpression) checked = f.fieldAccess(receiver);
+    checked = f.fieldAccess(receiver) |f.unit.node(call).kind == NodeKind.SafeMemberCallExpression|;
     if (checked == null || checked.effects != f.effects) f.checkReceiverAccess(receiver);
-    if (dest.path::size == 0) return slot;
+    return slot |dest.path::size == 0|;
     return payloadAddress(f, receiver, refresh(f, dest));
 }

@@ -17,20 +17,20 @@ fn<usize> findIndex(Body b, NodeId id, ResolvedType receiver, string name, Resol
     bool ambiguous = false;
     for (def candidate <- b.members(receiver.symbol, name)) {
         def symbol := b.table.get(candidate);
-        if (symbol.kind != SymbolKind.Operator) continue;
+        continue |symbol.kind != SymbolKind.Operator|;
         def info := b.program.signature(candidate);
         if (info.parameters::size != (if (name == Operator.OIndexWrite) 2 else 1)) continue;
-        if (first == 0) first = candidate;
+        first = candidate |first == 0|;
         def key := memberType(b, info.parameters[0].type, receiver, symbol.owner);
-        if (!b.accepts(key, index)) continue;
+        continue |!b.accepts(key, index)|;
         usize score = if (sameType(key, index)) 0 else if (key.name == Keyword.KBoolean && index.integer()) 3 else 1;
         if (element != null) {
             def replacement := memberType(b, info.parameters[1].type, receiver, symbol.owner);
-            if (!b.accepts(replacement, element)) continue;
+            continue |!b.accepts(replacement, element)|;
             if (!sameType(replacement, element)) score += if (replacement.name == Keyword.KBoolean
                 && element.integer()) 3 else 1;
         }
-        if (score > rank) continue;
+        continue |score > rank|;
         ambiguous = score == rank;
         rank = score;
         result = candidate;
@@ -42,15 +42,15 @@ fn<usize> findIndex(Body b, NodeId id, ResolvedType receiver, string name, Resol
         else b.table.fail(DiagnosticCode.NoMatchingCall, #"No overload of '{name}' accepts these arguments",
                           b.node(id).span, "", b.table.get(first).span);
     }
-    if (result == 0 || !b.access(result, id)) return 0;
+    return 0 |result == 0 || !b.access(result, id)|;
     return b.program.specialize(b.body, id, result, receiver, []);
 }
 
 fn<usize> validator(Body b, NodeId id, ResolvedType receiver, usize operation) {
     def owner := b.table.get(b.program.symbolFor(operation)).owner;
     def key := b.program.signature(operation).parameters[0].type;
-    for (def candidate <- b.table.find(owner, Operator.OIndexValidate.spelling)) {
-        if (b.table.get(candidate).kind != SymbolKind.Operator) continue;
+    for (def candidate <- b.table.find(owner, Operator.OIndexValidate.spelling))
+        |b.table.get(candidate).kind == SymbolKind.Operator| {
         def info := b.program.signature(candidate);
         if (info.parameters::size == 1 && sameType(key, memberType(b, info.parameters[0].type, receiver, owner)))
             return b.program.specialize(b.body, id, candidate, receiver, []);
@@ -68,13 +68,13 @@ pub fn<ExpressionInfo> indexed(Body b, NodeId id, ResolvedType receiver, string 
     for (def candidate <- b.members(receiver.symbol, name)) {
         def symbol := b.table.get(candidate);
         def info := b.program.signature(candidate);
-        if (symbol.kind != SymbolKind.Operator || info.parameters::size == 0) continue;
+        continue |symbol.kind != SymbolKind.Operator || info.parameters::size == 0|;
         def key := memberType(b, info.parameters[0].type, receiver, symbol.owner);
         if (hint != null && !sameType(hint, key)) { hint = null; break; }
         hint = key;
     }
     def key := scalar(b, b.child(id, 1), hint);
-    if (b.stopped || b.failed()) return empty(false);
+    return empty(false) |b.stopped || b.failed()|;
     usize getter = 0;
     usize setter = 0;
     ResolvedType? element = null;
@@ -100,14 +100,14 @@ pub fn<ExpressionInfo> indexed(Body b, NodeId id, ResolvedType receiver, string 
                 expected = type;
             }
             element = scalar(b, rhs, expected);
-            if (b.stopped || b.failed()) return empty(false);
+            return empty(false) |b.stopped || b.failed()|;
         }
         setter = findIndex(b, id, receiver, Operator.OIndexWrite.spelling, key, element);
         if (setter == 0) {
             b.table.fail(DiagnosticCode.InvalidIndex, "Indexed assignment requires an index setter", b.node(id).span);
             return empty();
         }
-        if (!read) element = b.program.signature(setter).parameters[1].type;
+        element = b.program.signature(setter).parameters[1].type |!read|;
     }
     usize selected := if (write) setter else getter;
     usize check := validator(b, id, receiver, selected);
@@ -115,6 +115,6 @@ pub fn<ExpressionInfo> indexed(Body b, NodeId id, ResolvedType receiver, string 
         b.table.fail(DiagnosticCode.InvalidIndex, "Indexed update requires a getter and setter with the same index type and validator", b.node(id).span);
     b.program.indices.append({b.body, id, getter, setter, check});
     b.unknownEffect();
-    if (element == null) return empty();
+    return empty() |element == null|;
     return value(element, b.program.symbolFor(selected));
 }

@@ -19,7 +19,7 @@ typedef<enum> Mode {
 fn<char, usize> next(SourceFile source, usize at) {
     while (source.at(at) == '\\' && source.at(at + 1) == |('\n', '\r')) {
         at += 2;
-        if (source.at(at - 1) == '\r' && source.at(at) == '\n') at++;
+        at++ |source.at(at - 1) == '\r', source.at(at) == '\n'|;
     }
     return source.at(at), if (at < source.size()) at + 1 else at;
 }
@@ -34,7 +34,7 @@ pub fn<usize?> cBlockEnd(SourceFile source, usize opening) {
         at = following;
         mode... {
             when .LineComment = {
-                if (ch == |('\n', '\r')) mode = Mode.Code;
+                mode = Mode.Code |ch == |('\n', '\r')|;
             };
             when .BlockComment = {
                 if (ch == '*' && look == '/') {
@@ -53,12 +53,12 @@ pub fn<usize?> cBlockEnd(SourceFile source, usize opening) {
                 } else if (ch == |('"', '\'')) {
                     mode = if (ch == '"') Mode.String else Mode.Character;
                 } else if (ch == '{' || (ch == '<' && look == '%')) {
-                    if (ch == '<') at = after;
+                    at = after |ch == '<'|;
                     depth++;
                 } else if (ch == '}' || (depth > 1 && ch == '%' && look == '>')) {
-                    if (ch == '%') at = after;
+                    at = after |ch == '%'|;
                     depth--;
-                    if (depth == 0) return at;
+                    return at |depth == 0|;
                 }
             };
         }

@@ -109,7 +109,7 @@ fn<bool> optionalParameter(SymbolTable table, Symbol symbol) {
     def unit := table.file(symbol.file).unit;
     for (def i <- 0..unit.node(symbol.declaration).childCount) {
         def part := unit.child(symbol.declaration, i);
-        if (unit.node(part).kind == NodeKind.Parameter && unit.first(part, NodeKind.DefaultArgument) != null) return true;
+        return true |unit.node(part).kind == NodeKind.Parameter, unit.first(part, NodeKind.DefaultArgument) != null|;
     }
     return false;
 }
@@ -154,7 +154,7 @@ pub fn<IntrinsicBinding[]> registerIntrinsics(SymbolTable table) {
     IntrinsicBinding[] bindings = [];
     for (def id <- 1..=table.size()) {
         def symbol := table.get(id);
-        if (symbol.primary) continue;
+        continue |symbol.primary|;
         def unit := table.unit(id);
         NodeId? body = null;
         if (symbol.kind == SymbolKind.Type && table.syntax(id).kind == NodeKind.IntrinsicDeclaration) {
@@ -164,7 +164,7 @@ pub fn<IntrinsicBinding[]> registerIntrinsics(SymbolTable table) {
                     body = unit.child(symbol.declaration, i);
             }
         } else if (callable(symbol.kind)) body = unit.first(symbol.declaration, NodeKind.IntrinsicBody);
-        if (body == null) continue;
+        continue |body == null|;
         def binding := unit.node(body);
         string quote := Operator.ODoubleQuotation.spelling;
         string key := binding.value.removePrefix(quote).removeSuffix(quote);
@@ -179,16 +179,15 @@ pub fn<IntrinsicBinding[]> registerIntrinsics(SymbolTable table) {
                 invalid(table, key, span, problem);
                 break;
             }
-            for (def prior <- bindings) {
-                if (prior.key != key) continue;
+            for (def prior <- bindings) |prior.key == key| {
                 table.fail(DiagnosticCode.InvalidIntrinsicBinding, #"Compiler binding '{key}' is already declared",
                            span, "duplicate binding", prior.span, "first declared here");
                 return bindings;
             }
-            if (key == "collections.ownership.set_cleanup") table.owningList = symbol.owner;
+            table.owningList = symbol.owner |key == "collections.ownership.set_cleanup"|;
             bindings.append({id, key, span, spec});
         }
-        if (table.failed) break;
+        break |table.failed|;
     }
     return bindings;
 }
@@ -203,7 +202,7 @@ pub fn<ResolvedType> primitiveParent(SymbolTable table, usize id, NodeId parent)
     }
     if (table.numberInterface != 0) {
         def actual := resolveType(table, id, parent);
-        if (actual.symbol == table.numberInterface && actual.name == "Number") return actual;
+        return actual |actual.symbol == table.numberInterface, actual.name == "Number"|;
     }
     table.fail(DiagnosticCode.InvalidIntrinsicBinding,
                "The " + name.toLowerCase() + " family must implement the standard library Number interface", span);
@@ -219,23 +218,23 @@ fn<usize> fileError(SymbolTable table, usize owner, string key) {
     bool writes := key == |("io.file.write", "io.file.close_checked");
     if (key == "io.file.seek" || writes) cases.append("SeekFailed");
     if (writes) cases.append("WriteFailed");
-    for (def name <- cases) if (table.member(errors, name, SymbolKind.EnumCase) == 0) return 0;
+    for (def name <- cases) |table.member(errors, name, SymbolKind.EnumCase) == 0| return 0;
     return errors;
 }
 
 fn<bool> memorySignature(SymbolTable table, Symbol symbol, DeclarationInfo info, bool move) {
-    if (!symbol.visible || info.generics::size != 1 || info.parameters::size != 1) return false;
+    return false |!symbol.visible || info.generics::size != 1 || info.parameters::size != 1|;
     def unit := table.file(symbol.file).unit;
     NodeId? parameter := unit.first(symbol.declaration, NodeKind.TypeParameter);
-    if (parameter == null || unit.node(parameter).childCount != 0) return false;
-    if (info.parameters[0].boundType().name != info.generics[0]) return false;
+    return false |parameter == null || unit.node(parameter).childCount != 0|;
+    return false |info.parameters[0].boundType().name != info.generics[0]|;
     if (!move) return info.results::size == 0;
     return info.results::size == 1 && info.results[0].name == info.generics[0];
 }
 
 fn<bool> matches(ResolvedType actual, string expected, SymbolTable table, usize owner, usize errors) {
     if (expected == Keyword.KSelf) return actual.symbol == owner && actual.name == table.get(owner).name;
-    if (actual.name != expected) return false;
+    return false |actual.name != expected|;
     if (expected == OPTIONAL_FILE_ERROR) return actual.symbol == errors;
     if (expected == "Number") return actual.symbol == table.numberInterface;
     return actual.symbol == 0;
@@ -244,7 +243,7 @@ fn<bool> matches(ResolvedType actual, string expected, SymbolTable table, usize 
 fn<string> typeList(final string[] names) {
     string result = "";
     for (def name <- names) {
-        if (result != "") result += ", ";
+        result += ", " |result != ""|;
         result += name;
     }
     return result;
@@ -282,12 +281,14 @@ pub fn checkIntrinsicSignature(SymbolTable table, IntrinsicBinding binding, Decl
     }
     bool valid = info.parameters::size == inputs::size && info.results::size == outputs::size;
     if (valid) {
-        for (def i <- 0..inputs::size) {
-            if (inputs[i] == "T") continue; // Already matched the declared type parameter above.
-            if (!matches(info.parameters[i].boundType(), inputs[i], table, symbol.owner, errors)) valid = false;
+        // The declared type parameter was matched above.
+        for (def i <- 0..inputs::size) |inputs[i] != "T"| {
+            def type := info.parameters[i].boundType();
+            valid = false |!matches(type, inputs[i], table, symbol.owner, errors)|;
         }
-        for (def i <- 0..outputs::size)
-            if (!matches(info.results[i], outputs[i], table, symbol.owner, errors)) valid = false;
+        for (def i <- 0..outputs::size) {
+            valid = false |!matches(info.results[i], outputs[i], table, symbol.owner, errors)|;
+        }
     }
     if (!valid) {
         string parameters := if (key == "format.scalar") "string, usize, " + info.generics[0] else typeList(inputs);

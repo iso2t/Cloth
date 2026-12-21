@@ -290,7 +290,7 @@ fn<unsigned int<8>[], usize[]> displaySource(final unsigned int<8>[] source, fin
     usize[] adjusted = offsets;
     for (def i <- 0..source::size) {
         if (source[i] == 13 && i + 1 < source::size && source[i + 1] == 10) {
-            for (def j <- 0..offsets::size) if (i < offsets[j]) adjusted[j]--;
+            for (def j <- 0..offsets::size) |i < offsets[j]| adjusted[j]--;
         } else if (source[i] == 13) text.append(10);
         else text.append(source[i]);
     }

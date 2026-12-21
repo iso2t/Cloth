@@ -96,7 +96,7 @@ pub fn<string> targetTriple(usize bits) = nativeTriple(bits);
 
 pub fn<Handles> openModule(string triple, usize sizeBits) {
     usize machine := createMachine(triple);
-    if (machine == 0) return {0, 0, 0, 0};
+    return {0, 0, 0, 0} |machine == 0|;
     usize context := createContext();
     usize module := createModule(context);
     if (!configureModule(context, module, machine, sizeBits)) {
@@ -115,9 +115,9 @@ pub fn closeModule(usize context, usize machine, usize module, usize builder) {
 pub fn<bool> verifyIr(usize module) = module != 0 && verify(module);
 
 pub fn<bool> emitModule(usize machine, usize module, string path, bool ir, bool assembly) {
-    if (!verifyIr(module)) return false;
+    return false |!verifyIr(module)|;
     OutputBuffer? buffer := emitBuffer(machine, module, ir, assembly);
-    if (buffer == null) return false;
+    return false |buffer == null|;
     bool ok := writeModule(path, buffer.data(), buffer.size());
     buffer::delete;
     return ok;
@@ -189,7 +189,7 @@ pub fn finishTable(usize module, usize table, usize refs, usize count, usize row
 
 pub fn<bool> invokeClang(usize module, string args, string source) {
     usize failure := runClang(std::encodeUtf8(args), std::encodeUtf8(source), module);
-    if (failure == 0) return true;
+    return true |failure == 0|;
     error(DiagnosticCode.CInteropToolchain.code, takeMessage(failure));
     return false;
 }
@@ -264,7 +264,7 @@ fn<usize> addFunction(usize module, final unsigned int<8>[] name, usize result, 
 };
 
 pub fn<usize> declareFunction(usize module, string name, usize result, usize params, usize count, bool exported) {
-    if (name == "" || name.contains("\0")) return 0;
+    return 0 |name == "" || name.contains("\0")|;
     return addFunction(module, std::encodeUtf8(name + "\0"), result, params, count, exported);
 }
 
@@ -346,7 +346,7 @@ pub fn<usize> buildBoolean(usize builder, usize value) = interop<C> {
 
 // The native binding dispatches on stable labels, independent of source spelling.
 fn<Operator> scalarOperator(string spelling) {
-    for (def op <- Operator::values) if (spelling == op) return op;
+    for (def op <- Operator::values) |spelling == op| return op;
     return Operator.OError;
 }
 
@@ -756,7 +756,16 @@ pub fn<usize> errorMessage(usize builder, final unsigned int<8>[] bytes) = inter
 pub fn<usize> exitString(usize builder, final unsigned int<8>[] bytes, bool path) = interop<C> {
     LLVMBuilderRef b = (LLVMBuilderRef)builder;
     if (!currentFunction(b) || !bytes.size || bytes.data[bytes.size - 1]) return 0;
-    return (uintptr_t)LLVMBuildGlobalStringPtr(b, (const char *)bytes.data, path ? "cloth.exit.file" : "cloth.exit.code");
+    const char *text = (const char *)bytes.data;
+    if (path) {
+        // Seed archives must rebuild in a different checkout. The bundled
+        // library can itself be staged inside the checkout, so match it first.
+        const char *library = getenv("CLOTH_BOOTSTRAP_STDLIB_PREFIX");
+        const char *root = getenv("CLOTH_BOOTSTRAP_SOURCE_PREFIX");
+        if (library && !strncmp(text, library, strlen(library))) text += strlen(library);
+        else if (root && !strncmp(text, root, strlen(root))) text += strlen(root);
+    }
+    return (uintptr_t)LLVMBuildGlobalStringPtr(b, text, path ? "cloth.exit.file" : "cloth.exit.code");
 };
 
 pub fn<usize> buildRuntimeCall(usize builder, final unsigned int<8>[] name, usize result, usize refs, usize count) = interop<C> {
@@ -794,7 +803,7 @@ pub fn<bool> buildArrayCall(usize builder, string operation, usize refs, usize c
         when |("insert", "remove_at", "assign") = count == 3 && element != 0;
         when _ = false;
     };
-    if (!valid) return false;
+    return false |!valid|;
     return callArrayRuntime(builder, std::encodeUtf8("cloth_rt_array_" + operation + "\0"), refs, count, element);
 }
 
@@ -879,6 +888,6 @@ pub fn<bool> buildRowsCall(usize builder, string operation, usize refs, usize co
         when "set" = 5, "_layout";
         when _ = { return false; };
     };
-    if (count != arity) return false;
+    return false |count != arity|;
     return callArrayRuntime(builder, std::encodeUtf8("cloth_rt_rows_" + operation + suffix + "\0"), refs, count, 0);
 }

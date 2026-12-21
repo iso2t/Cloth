@@ -70,11 +70,11 @@ fn<unsigned int<8>> pathByte(usize path, usize index) = interop<C> {
 fn releasePath(usize path) = interop<C> { free((void *)path); };
 
 fn<string?> takePath(usize path) {
-    if (path == 0) return null;
+    return null |path == 0|;
     unsigned int<8>[] bytes = [];
     while (true) {
         def next := pathByte(path, bytes::size);
-        if (next == 0) break;
+        break |next == 0|;
         bytes.append(next);
     }
     releasePath(path);
@@ -85,6 +85,6 @@ pub fn<string> compilerExecutable() = takePath(pathBuffer()) ?: "";
 
 // Imported sources use their resolved filenames in diagnostics.
 pub fn<string> resolvedPath(string path) {
-    if (path == "") return "";
+    return "" |path == ""|;
     return takePath(resolvedBuffer(std::encodeUtf8(path + "\0"))) ?: path;
 }

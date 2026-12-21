@@ -18,7 +18,8 @@ typedef<struct> Bounds {
 
 // The runtime operates on whole 32-bit words. Keep twice the counter
 // width for products so a round trip through the counter detects overflow.
-fn<ValueRef, ValueRef> wideStep(FunctionLowering f, string op, usize width, ValueRef left, ValueRef right, bool sign) {
+fn<ValueRef, ValueRef> wideStep(FunctionLowering f, string op, usize width, ValueRef left, ValueRef right, bool sign)
+    |width > f.owner.program.sizeBits, op == |(Operator.OMul, Operator.ODiv, Operator.OMod)| {
     def m := f.module;
     bool product := op == Operator.OMul;
     if (!product) m.guardDivisor(left, right, sign);
@@ -69,15 +70,15 @@ fn advance(FunctionLowering f, NodeId id, ResolvedType type, Bounds bounds, Valu
                 op = Operator.OAssign.spelling;
             } else {
                 amount = f.lowerAs(rhs, type);
-                if (op != Operator.OAssign) op = update;
+                op = update |op != Operator.OAssign|;
             }
             f.cleanup(mark, true);
-            if (!f.active()) return;
+            return |!f.active()|;
         }
     }
     bool unit := isStep(op);
-    if (unit) amount = unitValue(f, id, type);
-    if (!f.active()) return;
+    amount = unitValue(f, id, type) |unit|;
+    return |!f.active()|;
     ValueRef fits = m.constant(m.integer(1), 1);
     if (type.floating()) {
         amount = m.roundFloat(amount);
@@ -95,7 +96,7 @@ fn advance(FunctionLowering f, NodeId id, ResolvedType type, Bounds bounds, Valu
     } else if (type.integer() && op == |(Operator.OPlus, Operator.OMinus, Operator.OMul)) {
         next, fits = m.checkedStep(op, current, amount, sign);
     } else if (op != Operator.OAssign) next = operation(f, id, op, type, current, amount, type);
-    if (!f.active()) return;
+    return |!f.active()|;
     def above := m.compare(Operator.OLessEqual, bounds.lower, next, sign);
     def below := if (bounds.explicitStep) m.compare(Operator.OLessEqual, next, bounds.upper, sign)
                  else withinEnd(f, next, bounds.upper, bounds.inclusive, sign);
@@ -140,7 +141,7 @@ pub fn rangeLoop(FunctionLowering f, NodeId id) {
     def type := local.type;
     def storage := f.owner.valueType(f.context, target, type);
     def range := boundsOf(f, source, type);
-    if (!f.active()) return;
+    return |!f.active()|;
     def start := range.start;
     def finish := range.finish;
     bool sign := !type.unsignedInteger();
@@ -152,7 +153,7 @@ pub fn rangeLoop(FunctionLowering f, NodeId id) {
         bounds.upper = m.select(ascending, finish, start);
     }
     def nonempty := withinEnd(f, bounds.lower, bounds.upper, bounds.inclusive, sign);
-    if (m.isZero(nonempty)) return;
+    return |m.isZero(nonempty)|;
     LoopFlow? flow := f.owner.program.loopFlow(f.context, id);
     if (flow == null) {
         f.fail(id, "Missing range control flow");
@@ -161,7 +162,7 @@ pub fn rangeLoop(FunctionLowering f, NodeId id) {
     def entry := m.current();
     def body := m.block("range.body");
     BlockRef next = {0, 0};
-    if (flow.reachesContinuation) next = m.block("range.next");
+    next = m.block("range.next") |flow.reachesContinuation|;
     def exit := m.block("loop.end");
     m.branch(nonempty, body, exit);
     m.position(body);
@@ -169,7 +170,7 @@ pub fn rangeLoop(FunctionLowering f, NodeId id) {
     m.incoming(counter, start, entry);
     f.bind(target, type, counter);
     loopBody(f, f.unit.child(id, count - 1), next, exit);
-    if (!f.valid()) return;
+    return |!f.valid()|;
     if (flow.reachesContinuation) {
         m.position(next);
         advance(f, id, type, bounds, counter, body, exit);

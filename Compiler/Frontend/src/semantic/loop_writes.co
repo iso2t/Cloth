@@ -17,8 +17,8 @@ fn<usize> outerLocal(Body b, NodeId id, final LoopLocal[] hidden) {
     while (b.node(root).kind == |(.MemberExpression, .IndexExpression))
         root = b.unit.ungroup(b.child(root, 0));
     def n := b.node(root);
-    if (n.kind != NodeKind.NameExpression) return 0;
-    for (def item <- hidden) if (sameName(item.name, n.value)) return 0;
+    return 0 |n.kind != NodeKind.NameExpression|;
+    for (def item <- hidden) |sameName(item.name, n.value)| return 0;
     return b.local(n.value);
 }
 
@@ -26,8 +26,9 @@ fn<usize> outerLocal(Body b, NodeId id, final LoopLocal[] hidden) {
 // identify an outer slot that a later iteration may overwrite.
 fn<LoopLocal> loopBinding(Body b, NodeId id, NodeId target, final LoopLocal[] hidden) {
     def name := b.node(target).value;
-    if (b.node(id).childCount == 2) {
-        def source := b.unit.ungroup(b.child(id, 1));
+    def n := b.node(id);
+    if (n.kind == NodeKind.MatchSubject || n.childCount == 2) {
+        def source := b.unit.ungroup(b.child(id, n.childCount - 1));
         NodeId? annotation := b.unit.first(target, NodeKind.TypeReference);
         if (annotation != null && b.node(annotation).value.endsWith(Operator.OAmpersand.spelling)
             && outerLocal(b, source, hidden) != 0)
@@ -41,12 +42,12 @@ fn<LoopLocal> loopBinding(Body b, NodeId id, NodeId target, final LoopLocal[] hi
 
 fn collect(Body b, NodeId id, LoopLocal[] hidden) {
     def n := b.node(id);
-    if (n.kind == NodeKind.DeferredBlock) return;
+    return |n.kind == NodeKind.DeferredBlock|;
     if (n.kind == NodeKind.TypeCheck && b.part(id, 1).kind == NodeKind.TypeReference) {
         // The parser also uses a type reference for a named range operand.
         string name := b.part(id, 1).value;
         usize slot = b.local(name);
-        for (def item <- hidden) if (sameName(item.name, name)) slot = 0;
+        for (def item <- hidden) |sameName(item.name, name)| slot = 0;
         if (slot != 0) {
             DeferredWrite[]? writes := b.locals[slot - 1].deferred;
             if (writes != null) b.applyWrites(writes);
@@ -61,20 +62,19 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
         return;
     }
     if (n.kind == NodeKind.CallExpression && n.childCount != 0) {
-        for (def candidate <- lookup(b.table, b.context, n.value)) {
-            if (!callable(b.table.get(candidate).kind)) continue;
+        for (def candidate <- lookup(b.table, b.context, n.value)) |callable(b.table.get(candidate).kind)| {
             def parameters := b.program.signature(candidate).parameters;
             usize position = 0;
             for (def i <- 0..n.childCount) {
                 def arg = b.child(id, i);
-                if (b.node(arg).kind == NodeKind.TypeArgument) continue;
+                continue |b.node(arg).kind == NodeKind.TypeArgument|;
                 usize slot = position;
                 position++;
                 if (b.node(arg).kind == NodeKind.NamedArgument) {
-                    for (def j <- 0..parameters::size) if (sameName(parameters[j].name, b.node(arg).value)) slot = j;
+                    for (def j <- 0..parameters::size) |sameName(parameters[j].name, b.node(arg).value)| slot = j;
                     arg = b.child(arg, 0);
                 }
-                if (slot >= parameters::size) continue;
+                continue |slot >= parameters::size|;
                 def parameter := parameters[slot];
                 if (parameter.type.borrowed())
                     b.argumentWrites(parameter.type, parameter.immutable, b.path(arg), b.pointerValue(arg));
@@ -99,7 +99,7 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
                 while (j != 0) {
                     j--;
                     def item := hidden[j];
-                    if (!sameName(item.name, b.node(root).value)) continue;
+                    continue |!sameName(item.name, b.node(root).value)|;
                     if (item.storage != "" && item.pointer == (depth != 0)) b.applyWrites([{item.storage, "", false, null}]);
                     break;
                 }
@@ -110,7 +110,7 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
                 if (depth != 1 || !pointer.immutable || b.pointerValue(root) == "") {
                     def type = pointer.type;
                     for (def j <- 0..depth) {
-                        if (!type.payload().pointer()) break;
+                        break |!type.payload().pointer()|;
                         type = type.payload().pointed();
                     }
                     b.borrowedWrite(type);
@@ -126,9 +126,10 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
         collect(b, child, hidden);
         if (n.kind == NodeKind.ForStatement && i == 1) hidden.append({b.part(id, 0).value, "", false});
         def item := b.node(child);
+        if (item.kind == NodeKind.MatchSubject) hidden.append(loopBinding(b, child, child, hidden));
         if (item.kind == NodeKind.BindingDeclaration) {
-            for (def j <- 0..item.childCount - 1)
-                if (b.part(child, j).kind == NodeKind.BindingTarget) hidden.append(loopBinding(b, child, b.child(child, j), hidden));
+            for (def j <- 0..item.childCount - 1) |b.part(child, j).kind == NodeKind.BindingTarget|
+                hidden.append(loopBinding(b, child, b.child(child, j), hidden));
         }
     }
 }
@@ -165,8 +166,8 @@ fn<bool> reachesTest(Body b, NodeId id, bool next) {
             usize i = n.firstTest();
             while (i + 1 < n.childCount) {
                 def test := b.child(id, i);
-                if (!b.literalBool(test, false) && reachesTest(b, b.child(id, i + 1), next)) return true;
-                if (b.literalBool(test, true)) return false;
+                return true |!b.literalBool(test, false), reachesTest(b, b.child(id, i + 1), next)|;
+                return false |b.literalBool(test, true)|;
                 i += 2;
             }
             if (i < n.childCount) return reachesTest(b, b.child(id, i), next);
@@ -177,9 +178,9 @@ fn<bool> reachesTest(Body b, NodeId id, bool next) {
 }
 
 pub fn loopPresence(Body b, NodeId id) {
-    if (b.narrowed::size == 0) return;
+    return |b.narrowed::size == 0|;
     def n := b.node(id);
-    if (n.kind == NodeKind.DoWhileStatement && !reachesTest(b, b.child(id, 0), true)) return;
+    return |n.kind == NodeKind.DoWhileStatement, !reachesTest(b, b.child(id, 0), true)|;
     // The iteration source is evaluated once. The binding is already
     // in scope when the repeated body and step are checked.
     usize start := if (n.kind == NodeKind.ForStatement) 2 else 0;

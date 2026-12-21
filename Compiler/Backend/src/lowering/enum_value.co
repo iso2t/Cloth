@@ -28,21 +28,22 @@ pub fn<ValueRef> enumName(FunctionLowering f, usize owner, ValueRef tag) {
 // nested in an otherwise constant aggregate.
 fn<bool> needsInitializer(FunctionLowering f, usize body, NodeId site, ResolvedType type) {
     def n := f.unit.node(site);
-    if (n.kind == NodeKind.NullLiteral) return false;
+    return false |n.kind == NodeKind.NullLiteral|;
     def payload := type.payload();
-    if (f.owner.program.isNumber(payload) || payload.dynamicArray()) return true;
-    if (f.owner.program.table.invariant(payload.symbol) != 0) return true;
+    return true |f.owner.program.isNumber(payload) || payload.dynamicArray()|;
+    return true |f.owner.program.table.invariant(payload.symbol) != 0|;
     return n.kind... {
         when |(.CastExpression, .GroupExpression) = needsInitializer(f, body, f.unit.child(site, 0), type);
         when .ArrayLiteral |payload.array()| = {
-            for (def i <- 0..n.childCount)
-                if (needsInitializer(f, body, f.unit.child(site, i), payload.element())) return true;
+            for (def i <- 0..n.childCount) |needsInitializer(f, body, f.unit.child(site, i), payload.element())|
+                return true;
             false;
         };
         when .StructLiteral = {
             def fields := f.owner.program.structFields(body, payload);
-            for (def i <- 0..n.childCount)
-                if (i < fields::size && needsInitializer(f, body, f.unit.child(site, i), fields[i])) return true;
+            for (def i <- 0..n.childCount) |i < fields::size,
+                                            needsInitializer(f, body, f.unit.child(site, i), fields[i])|
+                return true;
             false;
         };
         when _ = false;
@@ -58,40 +59,40 @@ fn<usize?> backingBytes(FunctionLowering f, NodeId use, ResolvedType type, usize
     usize backing = 0;
     if (payload.array() && !payload.dynamicArray()) {
         usize? count := payload.length();
-        if (count == null) return null;
+        return null |count == null|;
         def element := payload.element();
         usize? nested := backingBytes(f, use, element, limit);
-        if (nested == null) return null;
+        return null |nested == null|;
         def stored := f.owner.slotType(f.context, use, element, tracksShape(element));
         def value := f.owner.valueType(f.context, use, element);
-        if (!f.valid()) return null;
+        return null |!f.valid()|;
         usize stride := m.knownIndex(m.objectLayout(stored, false), usize::max);
         usize size := m.knownIndex(m.objectLayout(value, false), usize::max);
         usize largest := if (stride > nested) stride else nested;
-        if ((largest != 0 && count > limit / largest) || (size != 0 && count > limit / size)) return null;
+        return null |(largest != 0 && count > limit / largest) || (size != 0 && count > limit / size)|;
         // LLVM can wrap the size in bits even when the byte count fits.
         // Check both layouts before an enclosing field uses the result.
-        if (m.knownIndex(m.objectLayout(m.array(stored, count), false), usize::max) != stride * count) return null;
+        return null |m.knownIndex(m.objectLayout(m.array(stored, count), false), usize::max) != stride * count|;
         if (stored.handle != value.handle &&
             m.knownIndex(m.objectLayout(m.array(value, count), false), usize::max) != size * count) return null;
         backing = largest * count;
     } else if (f.owner.program.isStruct(payload) && !f.owner.program.isRange(payload)) {
         for (def field <- f.owner.program.structFields(f.context, payload)) {
             usize? nested := backingBytes(f, use, field, limit);
-            if (nested == null) return null;
-            if (nested > backing) backing = nested;
+            return null |nested == null|;
+            backing = nested |nested > backing|;
         }
-        if (!m.fitsStruct(f.owner.valueType(f.context, use, payload), limit)) return null;
+        return null |!m.fitsStruct(f.owner.valueType(f.context, use, payload), limit)|;
     }
     if (type.nullable()) {
         // The presence byte takes a full alignment unit in each layout.
         def value := f.owner.valueType(f.context, use, payload);
         def slot := f.owner.slotType(f.context, use, payload);
-        if (!f.valid()) return null;
+        return null |!f.valid()|;
         for (def layout <- [value, slot]) {
             usize size := m.knownIndex(m.objectLayout(layout, false), usize::max);
             usize alignment := m.knownIndex(m.objectLayout(layout, true), usize::max);
-            if (size > limit - alignment) return null;
+            return null |size > limit - alignment|;
         }
     }
     return backing;
@@ -100,7 +101,7 @@ fn<usize?> backingBytes(FunctionLowering f, NodeId use, ResolvedType type, usize
 // Each field has one constant column, indexed by the unsigned case tag.
 // Case arguments and header defaults were checked in different bodies.
 fn<EnumField> column(FunctionLowering f, NodeId use, usize field) {
-    for (def cached <- f.owner.enumFields) if (cached.symbol == field) return cached;
+    for (def cached <- f.owner.enumFields) |cached.symbol == field| return cached;
     def program := f.owner.program;
     def table := program.table;
     def member := table.get(field);
@@ -121,7 +122,7 @@ fn<EnumField> column(FunctionLowering f, NodeId use, usize field) {
         usize target := table.entry(entry).target;
         entry = table.entry(entry).next;
         def item := table.get(target);
-        if (item.kind != SymbolKind.EnumCase) continue;
+        continue |item.kind != SymbolKind.EnumCase|;
         def context, value := program.enumArgument(field, target);
         sites.append(value);
         bodies.append(context);
@@ -145,7 +146,7 @@ fn<EnumField> column(FunctionLowering f, NodeId use, usize field) {
             body::delete;
             values.append(initial);
         }
-        if (!f.active()) return {field, {0, 0}, false};
+        return {field, {0, 0}, false} |!f.active()|;
     }
     def element := if (initialized) f.module.pointer() else f.owner.valueType(field, header, type);
     def data := f.module.constantGlobal(name, f.module.initialArray(element, values));
@@ -157,9 +158,9 @@ fn<EnumField> column(FunctionLowering f, NodeId use, usize field) {
 pub fn<ValueRef> readEnumField(FunctionLowering f, NodeId id, usize field) {
     def m := f.module;
     def tag := if (f.unit.node(id).kind == NodeKind.NameExpression) m.parameter(0) else expression(f, f.unit.child(id, 0));
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def table := column(f, id, field);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def offset := m.integerCast(tag, m.scalar(Scalar.Size), false);
     // Narrowing projects the payload after reading the full column cell.
     def type := f.owner.program.signature(field).value;

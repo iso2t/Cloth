@@ -35,7 +35,7 @@ pub fn parseIf(Parser p, bool statement) {
         parseExpression(p);
         p.expect(Operator.OParenClose);
         branch(p, statement);
-        if (!p.take(Keyword.KElse)) break;
+        break |!p.take(Keyword.KElse)|;
         if (!p.at(Keyword.KIf)) {
             branch(p, statement);
             break;
@@ -45,10 +45,10 @@ pub fn parseIf(Parser p, bool statement) {
 }
 
 fn<bool> assignmentList(Parser p) {
-    if (!receiving(p, 0, true)) return false;
+    return false |!receiving(p, 0, true)|;
     usize i = 1;
     while (p.at(Operator.OComma, i)) {
-        if (!receiving(p, i + 1, true)) return false;
+        return false |!receiving(p, i + 1, true)|;
         i += 2;
     }
     return (i > 1 || p.at(Operator.OUnderscore)) && (p.at(Operator.OAssign, i) || p.at(Operator.OFinalAssign, i));
@@ -57,7 +57,7 @@ fn<bool> assignmentList(Parser p) {
 fn<bool> writable(Parser p) {
     NodeId id = p.unit.lastId();
     Node n = p.unit.node(id);
-    if (n.kind == NodeKind.NameExpression) return true;
+    return true |n.kind == NodeKind.NameExpression|;
     while (n.kind == NodeKind.GroupExpression) {
         id = p.unit.child(id, 0);
         n = p.unit.node(id);
@@ -68,7 +68,7 @@ fn<bool> writable(Parser p) {
 }
 
 fn trailingGuard(Parser p, Mark start, NodeKind kind) {
-    if (!p.at(Operator.OPipe) && !p.at(Operator.OOr)) return;
+    return |!p.at(Operator.OPipe), !p.at(Operator.OOr)|;
     string form := kind... {
         when .JumpGuard = "jump";
         when .StateGuard = "state";
@@ -89,7 +89,7 @@ fn<bool> expressionStatement(Parser p, Mark start, bool valueArm) {
             p.leaf(if (p.at(Operator.OUnderscore)) NodeKind.Discard else NodeKind.NameExpression);
         } while (p.take(Operator.OComma));
     } else parseExpression(p, 0, true);
-    if (p.failed) return false;
+    return false |p.failed|;
     string op := p.peekOperator();
     if (!valueArm && op == |(Operator.OPipe, Operator.OOr)) {
         p.finish(start, NodeKind.ExpressionStatement);
@@ -141,7 +141,7 @@ fn jump(Parser p, Mark start, NodeKind kind) {
 // Return true for a plain expression so a void function's equals body can
 // keep that expression directly, with the same shape as a value function.
 pub fn<bool> parseStatement(Parser p, bool valueArm ?: false, bool direct ?: false) {
-    if (p.failed) return false;
+    return false |p.failed|;
     Mark start := p.mark();
     if (p.at(Operator.OSemicolon)) p.expected("a statement");
     if (p.at(Keyword.KPublic) && p.at(Keyword.KMt, 1)) p.advance();
@@ -165,7 +165,7 @@ pub fn<bool> parseStatement(Parser p, bool valueArm ?: false, bool direct ?: fal
     } else if (p.take(Keyword.KContinue)) jump(p, start, NodeKind.ContinueStatement);
     else if (p.take(Keyword.KBreak)) jump(p, start, NodeKind.BreakStatement);
     else if (expressionStatement(p, start, valueArm)) {
-        if (valueArm) return true;
+        return true |valueArm|;
         // A standalone braced match ends at its closing brace. A value
         // used by a declaration or a return keeps its outer terminator.
         if (p.last().kind == NodeKind.MatchExpression) {

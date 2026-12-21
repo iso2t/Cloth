@@ -15,11 +15,11 @@ pub fn<TokenSpan> applicationSpan(SymbolTable table, usize caller, NodeId site) 
     def unit := table.unit(caller);
     TokenSpan where = unit.node(site).span;
     def kind := unit.node(site).kind;
-    if (kind == |(.TypeArgument, .TypeBound)) return where;
-    if (kind == |(.FieldDeclaration, .HeaderField)) return unit.nameSpan(site);
+    return where |kind == |(.TypeArgument, .TypeBound)|;
+    return unit.nameSpan(site) |kind == |(.FieldDeclaration, .HeaderField)|;
     for (def i <- 0..unit.node(site).childCount) {
         def arg := unit.childNode(site, i);
-        if (arg.kind != NodeKind.TypeArgument) continue;
+        continue |arg.kind != NodeKind.TypeArgument|;
         where.start = unit.token(arg.firstToken - 1).span.start;
         usize end = i;
         while (end + 1 < unit.node(site).childCount && unit.childNode(site, end + 1).kind == NodeKind.TypeArgument) end++;
@@ -36,11 +36,12 @@ pub typedef<struct> GenericInstance {
     pub usize parent, pub bool symbolic;
 
     pub mt<bool> matches(CheckedProgram program, usize target, ResolvedType owner, ResolvedType[] types) {
-        if (symbol != target || receiver.name != owner.name || receiver.symbol != owner.symbol
-            || arguments::size != types::size) return false;
+        return false |symbol != target || receiver.name != owner.name || receiver.symbol != owner.symbol|;
+        return false |arguments::size != types::size|;
         for (def i <- 0..types::size) {
-            if (arguments[i].name != types[i].name) return false;
-            if (arguments[i].symbol != types[i].symbol && !program.sameFunctionType(arguments[i].symbol, types[i].symbol)) return false;
+            return false |arguments[i].name != types[i].name|;
+            return false |arguments[i].symbol != types[i].symbol,
+                          !program.sameFunctionType(arguments[i].symbol, types[i].symbol)|;
         }
         return true;
     }
@@ -65,7 +66,7 @@ pub typedef<struct> GenericInstance {
         usize nesting = receiver.argumentDepth();
         for (def t <- arguments) {
             usize level := 1 + t.argumentDepth();
-            if (level > nesting) nesting = level;
+            nesting = level |level > nesting|;
         }
         checkGenericLimit(table, symbol, site, depth, count, nesting, symbolic);
     }
@@ -89,10 +90,10 @@ fn dependencyTrace(SymbolTable table, DiagnosticCode code, string message, Token
     string labels = "generic template declared here";
     for (def i <- 0..path::size) {
         def step := queue[path[path::size - i - 1]];
-        if (!(step.site.source === site.source) || sameSite(step.site, site)) continue;
+        continue |!(step.site.source === site.source) || sameSite(step.site, site)|;
         bool repeated = false;
-        for (def prior <- sites) if (sameSite(prior, step.site)) repeated = true;
-        if (repeated) continue;
+        for (def prior <- sites) |sameSite(prior, step.site)| repeated = true;
+        continue |repeated|;
         sites.append(step.site);
         labels += #"\ndependency {i + 1}: '{table.get(step.symbol).name}' required here";
     }
@@ -102,7 +103,7 @@ fn dependencyTrace(SymbolTable table, DiagnosticCode code, string message, Token
 // Callable instances and specialized struct fields share the same expansion limits.
 pub fn checkGenericLimit(SymbolTable table, usize symbol, TokenSpan site, usize depth, usize count,
                          usize nesting, bool symbolic, usize root ?: 0, final GenericInstance[] queue ?: [], usize parent ?: 0) {
-    if (depth <= 64 && count < 4096 && nesting <= 256) return;
+    return |depth <= 64, count < 4096, nesting <= 256|;
     DiagnosticCode code = DiagnosticCode.GenericSubstitutionNesting;
     string message = "Generic type argument nesting limit exceeded (256)";
     if (nesting <= 256 && depth > 64) {
@@ -139,15 +140,14 @@ pub typedef<struct> TemplateUse {
 // first method on a concrete receiver accounts for that specialization.
 // Further non-generic methods on the same receiver share its charge.
 pub fn<bool> newReceiver(final GenericInstance[] queue, ResolvedType owner) {
-    if (owner.symbol == 0) return false;
-    for (def item <- queue) {
-        if (item.receiver.symbol == owner.symbol && item.receiver.name == owner.name) return false;
-    }
+    return false |owner.symbol == 0|;
+    for (def item <- queue) |item.receiver.symbol == owner.symbol, item.receiver.name == owner.name|
+        return false;
     return true;
 }
 
 fn<bool> seen(CheckedProgram program, final GenericInstance[] queue, usize target, ResolvedType receiver, ResolvedType[] types) {
-    for (def item <- queue) if (item.matches(program, target, receiver, types)) return true;
+    for (def item <- queue) |item.matches(program, target, receiver, types)| return true;
     return false;
 }
 
@@ -162,32 +162,31 @@ final typedef<class> TemplateTypes {
 
     pub mt<ResolvedType, usize> compact(ResolvedType type, bool receiver ?: false) {
         usize? open := type.name.indexOf(Operator.OLess.spelling);
-        if (open == null) return type, 0;
+        return type, 0 |open == null|;
         usize? end := type.name.lastIndexOf(Operator.OGreater.spelling);
-        if (end == null) return type, 0;
+        return type, 0 |end == null|;
         string values = type.name.substring(open + 1, end);
         if (values.startsWith("@")) {
-            for (def list <- lists) {
-                if (list.key != values) continue;
-                if (!receiver) return type, list.depth;
+            for (def list <- lists) |list.key == values| {
+                return type, list.depth |!receiver|;
                 return {type.name.replace(list.key, list.values), type.symbol}, list.depth;
             }
         }
-        if (!values.contains(Operator.OLess.spelling)) return type, 1;
+        return type, 1 |!values.contains(Operator.OLess.spelling)|;
         values = "";
         usize depth = 1;
         for (def part <- argumentsOf(type.name)) {
             def child, level = compact(plain(part));
-            if (values != "") values += Operator.OComma.spelling;
+            values += Operator.OComma.spelling |values != ""|;
             values += child.name;
-            if (level + 1 > depth) depth = level + 1;
+            depth = level + 1 |level + 1 > depth|;
         }
-        if (!receiver) values = intern(values, depth);
+        values = intern(values, depth) |!receiver|;
         return {type.name.substring(0, open + 1) + values + type.name.substring(end, type.name::size), type.symbol}, depth;
     }
 
     mt<string> intern(string values, usize depth) {
-        for (def list <- lists) if (list.values == values) return list.key;
+        for (def list <- lists) |list.values == values| return list.key;
         string key := #"@{lists::size}";
         lists.append({key, values, depth});
         return key;
@@ -195,10 +194,8 @@ final typedef<class> TemplateTypes {
 }
 
 fn<bool> usesParameter(SymbolTable table, usize caller, string type) {
-    if (genericName(table, caller, baseName(type))) return true;
-    for (def argument <- argumentsOf(type)) {
-        if (usesParameter(table, caller, argument)) return true;
-    }
+    return true |genericName(table, caller, baseName(type))|;
+    for (def argument <- argumentsOf(type)) |usesParameter(table, caller, argument)| return true;
     return false;
 }
 
@@ -208,7 +205,7 @@ pub fn checkDependencies(CheckedProgram program, TemplateUse[] uses) {
     for (def edge <- uses) {
         ResolvedType[] arguments = [];
         for (def name <- program.signature(edge.caller).generics) arguments.append(plain(name));
-        if (seen(program, queue, edge.caller, plain(""), arguments)) continue;
+        continue |seen(program, queue, edge.caller, plain(""), arguments)|;
         def root := program.table.get(edge.caller);
         // A primary constructor carries the type arguments of its class.
         usize depth := if (arguments::size == 0 && !root.primary) 0 else 1;
@@ -220,19 +217,18 @@ pub fn checkDependencies(CheckedProgram program, TemplateUse[] uses) {
     while (next < queue::size && !program.table.failed) {
         def current := queue[next];
         next++;
-        for (def edge <- uses) {
-            if (edge.caller != current.symbol) continue;
+        for (def edge <- uses) |edge.caller == current.symbol| {
             def receiver, nesting = pool.compact(current.apply(program, edge.receiver), true);
             ResolvedType[] types = [];
             for (def t <- edge.arguments) {
                 def argument, level = pool.compact(current.apply(program, t));
                 types.append(argument);
-                if (level + 1 > nesting) nesting = level + 1;
+                nesting = level + 1 |level + 1 > nesting|;
             }
-            if (seen(program, queue, edge.target, receiver, types)) continue;
+            continue |seen(program, queue, edge.target, receiver, types)|;
             bool charge := types::size != 0 || newReceiver(queue, receiver);
             usize depth = current.depth;
-            if (charge) depth++;
+            depth++ |charge|;
             // A parent clause can instantiate a concrete class even inside
             // an open template. Its descendants then have concrete arguments.
             bool symbolic := current.symbolic && (program.table.unit(edge.caller).node(edge.site).kind != NodeKind.ParentType
@@ -241,8 +237,8 @@ pub fn checkDependencies(CheckedProgram program, TemplateUse[] uses) {
                                      applicationSpan(program.table, edge.caller, edge.site), next, symbolic};
             checkGenericLimit(program.table, item.symbol, item.site, depth, if (charge) charged else 0, nesting, symbolic,
                               queue = queue, parent = next);
-            if (program.table.failed) break;
-            if (charge) charged++;
+            break |program.table.failed|;
+            charged++ |charge|;
             queue.append(item);
         }
     }

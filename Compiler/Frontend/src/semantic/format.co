@@ -41,14 +41,14 @@ fn<string[]> fields(Body b, NodeId pattern, string text) {
             unsigned int<8>[] message = [];
             while (true) {
                 def ch := errorByte(error, message::size);
-                if (ch == 0) break;
+                break |ch == 0|;
                 message.append(ch);
             }
             def reason := std::decodeUtf8(message) ?: "";
             b.table.fail(DiagnosticCode.InvalidFormat, #"format at byte {start}: {reason}", b.node(pattern).span);
             return [];
         }
-        if (bytes[i - 1] == 37) continue;
+        continue |bytes[i - 1] == 37|;
         unsigned int<8>[] spec = [];
         for (def j <- start..i) spec.append(bytes[j]);
         result.append(std::decodeUtf8(spec) ?: "");
@@ -64,14 +64,14 @@ pub fn<usize> formatRenderer(CheckedProgram program, usize target) {
     def file := table.file(symbol.file);
     if (!symbol.visible || symbol.kind != SymbolKind.Function || !table.libraryFile(symbol.file, "std/format.co")) return 0;
     def owner := table.get(symbol.owner);
-    if (owner.kind != SymbolKind.Namespace || owner.name != "std" || owner.owner != file.globals) return 0;
+    return 0 |owner.kind != SymbolKind.Namespace || owner.name != "std" || owner.owner != file.globals|;
     def info := program.signature(target);
     if (info.generics::size != 1 || info.parameters::size != 2 || info.parameters[0].type.name != Keyword.KString
         || !info.parameters[1].variadic || info.parameters[1].type.name != info.generics[0]
         || info.results::size != 1 || info.results[0].name != Keyword.KString) return 0;
     for (def id <- table.find(symbol.owner, "formatValue")) {
         def helper := table.get(id);
-        if (helper.file != symbol.file || helper.kind != SymbolKind.Function) continue;
+        continue |helper.file != symbol.file || helper.kind != SymbolKind.Function|;
         def render := program.signature(id);
         if (render.generics::size == 1 && render.parameters::size == 3
             && render.parameters[0].boundType().name == Keyword.KString
@@ -91,7 +91,7 @@ pub fn<ResolvedType> formatList(Body b, NodeId argument) {
     bool uniform = true;
     for (def i <- 0..n.childCount) {
         def type := scalar(b, b.child(list, i));
-        if (b.failed()) return plain("");
+        return plain("") |b.failed()|;
         if (i == 0) element = type;
         else if (!sameType(element, type)) uniform = false;
     }
@@ -108,7 +108,7 @@ pub fn<ResolvedType> formatList(Body b, NodeId argument) {
 }
 
 fn<bool> fits(Body b, ResolvedType type, string spec) {
-    if (genericName(b.table, b.context, baseName(type.name))) return true;
+    return true |genericName(b.table, b.context, baseName(type.name))|;
     return spec.charAt(spec::size - 1)... {
         when 's' = b.program.printable(type);
         when 'c' = type.name == Keyword.KCharacter;
@@ -124,11 +124,11 @@ pub fn<bool> checkFormat(Body b, NodeId site, usize offset, usize renderer, Reso
                          bool collectOne ?: false, bool inferElement ?: true) {
     def n := b.node(site);
     usize count := n.childCount - offset;
-    if (count == 0) return false;
+    return false |count == 0|;
     usize patternSlot = 0;
     for (def i <- 0..count) {
         def part := b.part(site, offset + i);
-        if (part.kind == NodeKind.NamedArgument && part.value == "pattern") patternSlot = i;
+        patternSlot = i |part.kind == NodeKind.NamedArgument, part.value == "pattern"|;
     }
     NodeId[] operands = [];
     ResolvedType[] types = [];
@@ -138,13 +138,13 @@ pub fn<bool> checkFormat(Body b, NodeId site, usize offset, usize renderer, Reso
         NodeId arg = b.child(site, offset + i);
         def item := b.node(arg);
         if (item.kind == NodeKind.NamedArgument) {
-            if (i == patternSlot && item.value != "pattern") return false;
-            if (i != patternSlot && (item.value != "values" || count != 2)) return false;
+            return false |i == patternSlot, item.value != "pattern"|;
+            return false |i != patternSlot, (item.value != "values" || count != 2)|;
             arg = b.child(arg, 0);
         }
         if (i == patternSlot) {
             patternIndex = operands::size;
-            if (b.program.expression(b.body, arg).first().name != Keyword.KString) return false;
+            return false |b.program.expression(b.body, arg).first().name != Keyword.KString|;
         } else {
             def list := b.unit.ungroup(arg);
             if (count == 2 && !collectOne && b.node(list).kind == NodeKind.ArrayLiteral) {
@@ -157,8 +157,8 @@ pub fn<bool> checkFormat(Body b, NodeId site, usize offset, usize renderer, Reso
             }
             def type := b.program.expression(b.body, arg).first();
             spread = count == 2 && !collectOne && type.array();
-            if (!spread && item.kind == NodeKind.NamedArgument) return false;
-            if (count == 2 && inferElement && genericName(b.table, b.context, type.name)) return false;
+            return false |!spread, item.kind == NodeKind.NamedArgument|;
+            return false |count == 2, inferElement, genericName(b.table, b.context, type.name)|;
             types.append(type);
         }
         operands.append(arg);
@@ -167,7 +167,7 @@ pub fn<bool> checkFormat(Body b, NodeId site, usize offset, usize renderer, Reso
     string? text := b.program.constantText(b.body, pattern);
     if (text != null) {
         def specs := fields(b, pattern, text);
-        if (b.failed()) return false;
+        return false |b.failed()|;
         usize? size := if (spread) types[0].length() else types::size;
         if (size != null && size != specs::size) {
             string suffix := if (specs::size == 1) "" else "s";
@@ -178,7 +178,7 @@ pub fn<bool> checkFormat(Body b, NodeId site, usize offset, usize renderer, Reso
         for (def i <- 0..specs::size) {
             usize index := if (spread) 0 else i;
             def arg := operands[if (index < patternIndex) index else index + 1];
-            if (!b.program.expression(b.body, arg).fallsThrough) continue;
+            continue |!b.program.expression(b.body, arg).fallsThrough|;
             def type := explicit ?: (if (spread) types[index].element() else types[index]);
             if (!fits(b, type, specs[i])) {
                 b.table.fail(DiagnosticCode.InvalidFormat, #"format argument {i + 1} for {specs[i]} has type {type.name}", b.node(arg).span);
@@ -186,20 +186,30 @@ pub fn<bool> checkFormat(Body b, NodeId site, usize offset, usize renderer, Reso
             }
         }
     }
-    if (spread || explicit != null || types::size == 0) return false;
+    return false |spread || explicit != null || types::size == 0|;
     bool mixed = types[0].name == Keyword.KNull || b.stopped;
-    for (def type <- types) if (!sameType(types[0], type)) mixed = true;
-    if (!mixed) return false;
+    for (def type <- types) |!sameType(types[0], type)| mixed = true;
+    return false |!mixed|;
     usize[] instances = [];
     for (def i <- 0..operands::size) {
         def operand := operands[i];
         def info := b.program.expression(b.body, operand);
-        if (!info.fallsThrough) break;
-        if (i == patternIndex) continue;
+        break |!info.fallsThrough|;
+        continue |i == patternIndex|;
         def type := if (info.first().name == Keyword.KNull) plain(Keyword.KString.spelling + Operator.OQuestion.spelling)
                     else info.first();
         instances.append(b.program.specialize(b.body, operand, renderer, plain(""), [type]));
     }
+    /*for (def i <- 0..operands::size) {
+        continue |i == patternIndex|;
+
+        def type := b.program.expression(b.body, operands[i])... {
+            when _ |!_.fallsThrough| = break; // if break/control flow works in arms
+            when _ |_.first().name == Keyword.KNull| = plain(Keyword.KString.spelling + Operator.OQuestion.spelling);
+            when _ = _.first();
+        };
+        instances.append(b.program.specialize(b.body, operands[i], renderer, plain(""), [type]));
+    }*/
     b.program.formats.append({b.body, site, operands, patternIndex, instances});
     if (!b.stopped) b.unknownEffect();
     return true;

@@ -14,17 +14,17 @@ pub fn<bool> compileInterop(CheckedProgram program, string target, final string[
     def table := program.table;
     for (def i <- 0..table.fileCount()) {
         def file := table.file(i);
-        if (!file.local) continue;
+        continue |!file.local|;
         CBinding[] bindings = [];
-        for (def b <- program.cBindings) if (table.get(b.symbol).file == i) bindings.append(b);
+        for (def b <- program.cBindings) |table.get(b.symbol).file == i| bindings.append(b);
         string source := adapterSource(program, i, bindings, functions);
-        if (source == "") continue;
-        if (!compileC(module, target, program.sizeBits, includes, file.unit.end().span.source.path, source)) return false;
-        if (module == 0) continue;
+        continue |source == ""|;
+        return false |!compileC(module, target, program.sizeBits, includes, file.unit.end().span.source.path, source)|;
+        continue |module == 0|;
         for (def b <- bindings) {
             def wrapper := functions[b.symbol];
-            if (wrapper.handle == 0) continue;
-            if (completeBinding(wrapper.handle, adapterName(program, b.symbol), b)) continue;
+            continue |wrapper.handle == 0|;
+            continue |completeBinding(wrapper.handle, adapterName(program, b.symbol), b)|;
             def symbol := table.get(b.symbol);
             table.fail(DiagnosticCode.CInteropToolchain, #"Unsupported C ABI for '{symbol.name}' on {target}",
                        symbol.span, "C interop signature");

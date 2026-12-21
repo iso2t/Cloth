@@ -29,7 +29,7 @@ fn<NodeId> guardedMember(FunctionLowering f, NodeId id) {
         def kind := f.unit.node(node).kind;
         if (kind == |(.SafeMemberExpression, .SafeMemberCallExpression)) {
             depth--;
-            if (depth == 0) return node;
+            return node |depth == 0|;
         }
         node = f.unit.child(node, 0);
     }
@@ -43,7 +43,7 @@ fn<ValueRef> memberValue(FunctionLowering f, NodeId member, NodeId source, Value
     if (f.unit.node(member).kind == NodeKind.SafeMemberExpression) {
         if (f.owner.program.isObject(f.typeOf(source).payload())) return readObjectField(f, member, payload);
         usize index := fieldIndex(f, member);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         return m.extract(payload, index);
     }
     def type := f.typeOf(source);
@@ -51,15 +51,15 @@ fn<ValueRef> memberValue(FunctionLowering f, NodeId member, NodeId source, Value
     ValueRef address = slot.operand;
     if (receiver.dynamicArray()) return mutate(f, member, array, payload);
     if (!f.owner.program.isStruct(receiver)) return call(f, member, payload);
-    if (address.handle != 0 && type.nullable()) address = m.field(f.storageType(source), address, 1);
-    if (address.handle == 0) address = allocateLocal(f, source, receiver, payload);
+    address = m.field(f.storageType(source), address, 1) |address.handle != 0, type.nullable()|;
+    address = allocateLocal(f, source, receiver, payload) |address.handle == 0|;
     return call(f, member, pack(f, address, place, source));
 }
 
 pub fn<ValueRef> guardedAccess(FunctionLowering f, NodeId id) {
     def m := f.module;
     def member := guardedMember(f, id);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     NodeId source := f.unit.child(member, 0);
     def type := f.typeOf(source);
     SlotAddress slot = {{0, 0}, {0, 0}};
@@ -79,9 +79,9 @@ pub fn<ValueRef> guardedAccess(FunctionLowering f, NodeId id) {
     StructPlace? place = null;
     Destination? array = null;
     if (method && type.payload().dynamicArray())
-        for (def item <- f.guards) if (item.member.index == source.index) array = item.destination;
-    if ((method || borrow) && f.owner.program.isStruct(type.payload())) place = structPlace(f, source);
-    if (!f.active()) return {0, 0};
+        for (def item <- f.guards) |item.member.index == source.index| array = item.destination;
+    place = structPlace(f, source) |(method || borrow), f.owner.program.isStruct(type.payload())|;
+    return {0, 0} |!f.active()|;
     if (place != null) {
         slot.operand = place.address;
         if (place.owner.handle != 0) m.checkBorrow(place.owner, place.permission);
@@ -90,17 +90,17 @@ pub fn<ValueRef> guardedAccess(FunctionLowering f, NodeId id) {
                                   && f.mutableLocal(source))) {
         def dest := array ?: destination(f, source, true, field);
         array = dest;
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         if (!f.classField(source)) f.checkReceiverAccess(source);
         slot = refresh(f, dest);
         RowWrite? row = dest.row;
         if (row != null) {
-            if (dest.path::size != 0) row.place = slot;
+            row.place = slot |dest.path::size != 0|;
             slot.operand = rowAddress(f, row);
         }
         payload = f.view(source, readSlot(f, source, f.declaredType(source), slot.operand));
     } else payload = expression(f, source);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def entry := m.current();
     BlockRef end = {0, 0};
     if (type.nullable()) {
@@ -132,13 +132,13 @@ pub fn<ValueRef> guardedAccess(FunctionLowering f, NodeId id) {
     def result := f.typeOf(id);
     ValueRef value = expression(f, rest);
     f.guards.removeAt(f.guards::size - 1);
-    if (result.name != Keyword.KVoid && f.active()) value = f.convert(rest, value, result);
-    if (!f.valid() || end.handle == 0) return value;
+    value = f.convert(rest, value, result) |result.name != Keyword.KVoid, f.active()|;
+    return value |!f.valid() || end.handle == 0|;
     def exit := m.current();
     if (f.active()) m.jump(end);
     m.position(end);
-    if (result.name == Keyword.KVoid) return {0, 0};
+    return {0, 0} |result.name == Keyword.KVoid|;
     def absent := m.initial(f.llvmType(id));
-    if (exit.handle == 0) return absent;
+    return absent |exit.handle == 0|;
     return m.phi(absent, entry, value, exit);
 }

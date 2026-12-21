@@ -29,17 +29,17 @@ pub fn parseParameter(Parser p, Mark start, bool field ?: false) {
 
 pub fn parseParameters(Parser p, bool rightReceiver ?: false) {
     p.expect(Operator.OParenOpen);
-    if (p.take(Operator.OParenClose)) return;
+    return |p.take(Operator.OParenClose)|;
     while (!p.failed) {
         if (rightReceiver && p.at(Keyword.KSelf) && p.at(Operator.OParenClose, 1)) p.leaf(NodeKind.Parameter);
         else parseParameter(p, p.mark());
-        if (p.take(Operator.OParenClose)) return;
+        return |p.take(Operator.OParenClose)|;
         p.expect(Operator.OComma);
     }
 }
 
 fn<bool> returnsVoid(Parser p, bool storage) {
-    if (!p.take(Operator.OLess)) return true;
+    return true |!p.take(Operator.OLess)|;
     string first := parseType(p, NodeKind.ReturnType, storage);
     bool empty := first == Keyword.KVoid && !p.at(Operator.OComma);
     while (p.take(Operator.OComma)) parseType(p, NodeKind.ReturnType, storage);
@@ -90,7 +90,7 @@ fn parseBody(Parser p, string what, bool statement, bool intrinsic) {
     } else if (statement) {
         bool expression := parseStatement(p, false, true);
         p.finishBody(body, if (expression) NodeKind.ExpressionBody else NodeKind.Block, "");
-        if (p.previous().lexeme == Operator.OSemicolon) return;
+        return |p.previous().lexeme == Operator.OSemicolon|;
     } else {
         parseResults(p);
         p.finish(body, NodeKind.ExpressionBody);
@@ -100,7 +100,7 @@ fn parseBody(Parser p, string what, bool statement, bool intrinsic) {
 
 pub fn parseCallableGuard(Parser p) {
     if (p.at(Operator.OOr)) p.expected("a callable guard containing a condition, as in '|ready|'");
-    if (!p.at(Operator.OPipe)) return;
+    return |!p.at(Operator.OPipe)|;
     Mark start := p.mark();
     parseGuard(p, NodeKind.CallableGuard);
     if (p.at(Operator.OAssign) && (p.at(Keyword.KInterop, 1) || p.at(Keyword.KIntrinsic, 1)))
@@ -127,10 +127,10 @@ fn<string> operatorName(Parser p) {
     if (!p.isToken(TokenType.Operator) && !p.at(Keyword.KIs) && !p.at(Operator.OForeach)) p.expected("an operator");
     string op := p.peekOperator();
     p.consumeOperator(op);
-    if (op != Operator.OBracketOpen) return op;
+    return op |op != Operator.OBracketOpen|;
     p.expect(Operator.OBracketClose);
-    if (p.take(Operator.OQuestion)) return Operator.OIndexValidate.spelling;
-    if (p.take(Operator.OAssign)) return Operator.OIndexWrite.spelling;
+    return Operator.OIndexValidate.spelling |p.take(Operator.OQuestion)|;
+    return Operator.OIndexWrite.spelling |p.take(Operator.OAssign)|;
     return Operator.OIndexRead.spelling;
 }
 

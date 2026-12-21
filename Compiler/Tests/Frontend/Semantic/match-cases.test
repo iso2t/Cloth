@@ -208,8 +208,108 @@ fn f(bool b) { b... { when true = {}; when _ = {}; when false = {}; } }
 EXPECT: C2000
 fn f(bool b) { b... { when _ = {}; when _ = {}; } }
 
-EXPECT: C2000
+EXPECT: C3154
 fn f(bool b) { b... { when _ |b| = {}; } }
+
+# A guarded wildcard filters the remaining inputs without establishing coverage.
+EXPECT: C3154
+fn<int> f(bool b) = b... flag { when _ |true| = 0; when false = 1; };
+
+EXPECT: C3155
+fn f(bool b) { b... { when true = {}; when false = {}; when _ |b| = {}; } }
+
+EXPECT: C3014
+fn<int> f(int n) = n... x { when _ |x| = 1; when _ = 0; };
+
+EXPECT: OK
+fn<int> f(bool b) = b... { when _ |b| = 1; when true = 2; when _ |!b| = 3; when false = 4; };
+
+EXPECT: C2000
+fn f(bool b) { b... { when _ = {}; when _ |b| = {}; } }
+
+EXPECT: C2000
+fn f(bool b) { b... { when _ | | = {}; when _ = {}; } }
+
+# The optional name is an immutable local. Only the enclosing scope is
+# visible to the subject expression, and the name ends at the closing brace.
+EXPECT: C2000
+fn f(int n) { n... _ { when _ = {}; } }
+
+EXPECT: C3020
+fn<int> f() = x... x { when _ = x; };
+
+EXPECT: C3020
+fn<int> f(int n) { n... x { when _ = {}; } return x; }
+
+EXPECT: C3002
+fn f(int n) { n... x { when _ = { x = 1; }; } }
+
+EXPECT: C3146
+fn change(int& n) { n++; }
+fn f(int n) { n... x { when _ = change(x); } }
+
+EXPECT: C3147
+fn<const int*> f(int n) = n... x { when _ = &x; };
+
+EXPECT: C3147
+fn<int> f(int n) { def ptr := n... x { when _ = &x; }; return *ptr; }
+
+EXPECT: C3147
+fn<int> f(int n) { def ptr := n... x { when _ = { &x; }; }; return *ptr; }
+
+EXPECT: OK
+fn<int*> f(int* p) = p... ptr { when _ = ptr; };
+
+EXPECT: C3092
+typedef<class> Box(pub int n) {}
+fn<int> f(Box b) = b... x { when _ = { b::delete; x.n; }; };
+
+EXPECT: C3092
+typedef<class> Box(pub def<int> n) {}
+fn<int> f(Box b) = (&b.n)... p { when _ = { b::delete; *p; }; };
+
+EXPECT: C3153
+fn<int> f(int n) = n... x { when x = 1; when _ = 0; };
+
+EXPECT: OK
+fn<int> f(int? n) = n... value { when null = return 0; when _ = value; };
+
+EXPECT: OK
+fn<int> f(int? n) { n... value { when null = return 0; when _ = {}; } return n; }
+
+EXPECT: OK
+fn<bool> clear(int?& n) { n = null; return true; }
+fn<int> f(int? n) = n... x { when is int |clear(n)| = x; when _ = 1; };
+
+EXPECT: C3032
+fn<bool> clear(int?& n) { n = null; return true; }
+fn<int> f(int? n) = n... x { when is int |clear(n)| = n; when _ = 1; };
+
+EXPECT: C3032
+fn<bool> clear(int?& n) { n = null; return false; }
+fn<int> f(int? n) = n... x { when _ |clear(n)| = 0; when null = return -1; when _ = n; };
+
+EXPECT: C3032
+fn<int> f(int? n, bool skip) = n... value { when null |skip| = return 0; when _ = value; };
+
+# Direct jumps use the enclosing callable or loop and require one semicolon.
+EXPECT: C3069
+fn<int> f(int n) = n... { when 0 = break; when _ = n; };
+
+EXPECT: C3069
+fn f(bool b) { b... { when _ = continue; } }
+
+EXPECT: C3032
+fn<int> f(bool b) = b... { when true = return false; when _ = 0; };
+
+EXPECT: C3031
+fn f(bool b) { b... { when _ = return 1; } }
+
+EXPECT: C3015
+fn<int> f(bool b) = b... { when true = return 1 |b|; when _ = 0; };
+
+EXPECT: C2013
+fn f(bool b) { b... { when _ = return } }
 
 EXPECT: C2000
 fn f(bool b) { b... { when |(true) = {}; when _ = {}; } }

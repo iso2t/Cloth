@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+// REQUIRES: clang
+
+// Compile against the internal modules without changing the public Frontend API.
+// DEFINE: %{root} = %S/../../..
+// RUN: %python -c "import shutil; shutil.copytree(r'%{root}/Frontend/src', r'%t.src', dirs_exist_ok=True); shutil.copyfile(r'%s', r'%t.src/contracts.co')"
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%t.src/contracts.co" \
+// RUN:   --source-module "Diagnostics=%{root}/Diagnostics/src/api.co" --c-include "%{root}/Diagnostics/include" \
+// RUN:   --c-include "%{root}/ThirdParty/musubi" --c-include "%{root}/ThirdParty" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 0 "%t.exe"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" width 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=WIDTH --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" position 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=POSITION --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" empty 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=EMPTY --input-file "%t.err"
+// RUN: %expect_exit --empty-stdout 1 "%t.exe" child 2> "%t.err"
+// RUN: %filecheck "%s" --check-prefix=CHILD --input-file "%t.err"
+// WIDTH: [C5001] Error: Precondition violated in 'limit'
+// POSITION: [C5002] Error: Invariant 2 of 2 violated in 'Position'
+// EMPTY: [C5002] Error: Invariant violated in 'SourceUnit'
+// CHILD: [C5001] Error: Precondition violated in 'childOffset'
+
+using ast.source_unit: NodeKind, SourceUnit;
+using file.source_file: Extension, SourceFile;
+using semantic.constant_integers: limit;
+using token.token: Operator, Position, Token, TokenType;
+
+pub fn<int> main(string[] args) {
+    string mode := if (args::size == 0) "" else args[0];
+    usize width := if (mode == "width") 0 else 1;
+    if (limit(width, false, true) != "1") return 2;
+
+    def source := SourceFile::new("empty.co", "empty", Extension.ClothObject, [], []);
+    Position origin = {0, 1, 1};
+    origin.column = if (mode == "position") 0 else 1;
+    Token[] tokens = [];
+    if (mode != "empty") tokens.append({"", TokenType.EndOfFile, Operator.OError, {source, origin, origin}});
+    def unit := SourceUnit::new(tokens);
+    unit.reduce(NodeKind.Block, "", 0, 0, 0);
+    def leaf := unit.lastId();
+    unit.reduce(NodeKind.SourceUnit, "", 0, 0, 0);
+    // Edge zero is in bounds for the arena, but belongs to the root alone.
+    def parent := if (mode == "child") leaf else unit.root();
+    if (unit.child(parent, 0).index != leaf.index) return 3;
+    unit::delete;
+    source::delete;
+    return 0;
+}

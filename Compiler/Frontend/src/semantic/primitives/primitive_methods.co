@@ -20,9 +20,9 @@ pub typedef<struct> PrimitiveSignature {
         if (method.kind != SymbolKind.Method || !method.visible || !b.table.file(method.file).standard
             || b.table.syntax(method.owner).kind != NodeKind.IntrinsicDeclaration) return false;
         def info := b.program.signature(target);
-        if (info.generics::size != 0 || info.results::size != 1 || info.parameters::size > 2) return false;
-        for (def p <- info.parameters) if (p.optional || p.variadic) return false;
-        if (memberType(b, info.results[0], receiver, method.owner).name != result) return false;
+        return false |info.generics::size != 0 || info.results::size != 1 || info.parameters::size > 2|;
+        for (def p <- info.parameters) |p.optional || p.variadic| return false;
+        return false |memberType(b, info.results[0], receiver, method.owner).name != result|;
         string actualFirst := if (info.parameters::size > 0)
             memberType(b, info.parameters[0].type, receiver, method.owner).name else "";
         string actualSecond := if (info.parameters::size > 1)
@@ -31,8 +31,8 @@ pub typedef<struct> PrimitiveSignature {
     }
 
     pub mt<bool> matchesAll(Body b, final usize[] choices, ResolvedType receiver) {
-        if (choices::size > 1 && alternateFirst == null) return false;
-        for (def target <- choices) if (!matches(b, target, receiver)) return false;
+        return false |choices::size > 1, alternateFirst == null|;
+        for (def target <- choices) |!matches(b, target, receiver)| return false;
         return true;
     }
 
@@ -40,7 +40,7 @@ pub typedef<struct> PrimitiveSignature {
     pub mt<string?> mismatch(Body b, ResolvedType expected, ResolvedType actual, bool overloaded) {
         string? other := alternateFirst;
         if (overloaded && other != null) {
-            if (actual.name == |(first, other)) return null;
+            return null |actual.name == |(first, other)|;
             return first + " or " + other;
         }
         return if (b.accepts(expected, actual)) null else expected.name;
@@ -73,8 +73,8 @@ pub final typedef<class> PrimitiveFamilies {
 
     pub mt<PrimitiveMethods?> lookup(ResolvedType receiver) {
         string family := receiver.primitiveFamily();
-        if (family == "") return null;
-        for (def methods <- families) if (methods.family == family) return methods;
+        return null |family == ""|;
+        for (def methods <- families) |methods.family == family| return methods;
         return null;
     }
 
@@ -84,7 +84,7 @@ pub final typedef<class> PrimitiveFamilies {
     pub mt<ResolvedType?> nonReturningReceiver(Body b, NodeId id) {
         string name := b.node(id).value;
         ResolvedType? hint := clampReceiver(b, id);
-        if (hint != null && b.table.member(b.program.primitiveOwner(hint), name, SymbolKind.Method) != 0) return hint;
+        return hint |hint != null, b.table.member(b.program.primitiveOwner(hint), name, SymbolKind.Method) != 0|;
         for (def methods <- families) {
             def type := methods.representative;
             if (methods.signature(type, name) != null && b.table.member(b.program.primitiveOwner(type), name, SymbolKind.Method) != 0)

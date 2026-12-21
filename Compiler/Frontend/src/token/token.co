@@ -188,11 +188,11 @@ pub fn<string> updateOperation(string op) = op... {
 };
 
 // Offsets are zero-based. Lines and UTF-8 byte columns start at one.
-pub typedef<struct> Position {
+pub typedef<struct> Position |line != 0, column != 0| {
     pub usize offset, pub usize line, pub usize column;
 }
 
-pub typedef<struct> TokenSpan {
+pub typedef<struct> TokenSpan |start.offset <= end.offset| {
     // The driver owns the source until all its tokens have been consumed.
     pub SourceFile source, pub Position start, pub Position end;
 

@@ -62,6 +62,39 @@ false, the second arm handles that case. The last arm handles any of
 three cases. Adding a case to ``Mode`` makes this match incomplete until
 the new case is covered.
 
+Naming the subject
+~~~~~~~~~~~~~~~~~~
+
+Put a name between ``...`` and the opening brace to use the captured
+value in pattern operands, guards and arm bodies. This is useful when
+the subject is a call. Here ``receive()`` runs once, even if several
+guards read the packet.
+
+.. code-block:: text
+
+   typedef<struct> Packet { pub bool ready, pub int value; }
+   fn<Packet?> receive() = {true, 42};
+
+   fn<int> read() = receive()... packet {
+       when null = return -1;
+       when _ |!packet.ready| = 0;
+       when _ = packet.value;
+   };
+
+The name is an immutable local. It comes into scope after Cloth evaluates
+the subject and goes out of scope at the closing brace. A nested match
+can use the same name. In ``(x + 1)... x { ... }``, the addition reads
+the outer ``x``. The name inside the match holds the sum. Reassigning
+the original variable leaves the captured value unchanged. A class
+handle still refers to the same instance. The address of the local
+cannot escape the match.
+
+Here the unguarded ``null`` arm handles absence, so later arms can read
+the fields of ``packet`` directly. Adding a guard to that arm would let
+an absent packet reach the next arm. If the subject comes from a
+stable variable, the pattern also narrows that variable until a write
+invalidates the proof.
+
 Patterns and guards
 ~~~~~~~~~~~~~~~~~~~
 
@@ -88,8 +121,12 @@ Patterns and guards
   ``when .Help |verbose, level > 0| = "Detailed help";``. Cloth tests
   them from left to right only after the pattern matches. The first
   false result skips the remaining conditions and tries the next arm.
-* Use ``when _`` to catch every remaining input. It can appear only once,
-  must be last and cannot have a guard. Use ``else`` with ``if``.
+* A wildcard ``_`` matches any input, including ``null``. Write
+  ``when _ |condition| = ...;`` to test just the guard. You can mix
+  several guarded wildcards with other patterns. A false guard tries
+  the next arm. The wildcard introduces no name.
+* An unguarded ``when _ = ...;`` catches every remaining input and
+  must be last. Use ``else`` with ``if``.
 
 .. code-block:: text
 
@@ -123,10 +160,14 @@ Arm bodies
 ~~~~~~~~~~
 
 Use ``= expression;`` for a short arm or ``= { statements };`` for a
-block. In a value match, each arm that reaches the end must supply the
-same number of compatible results. The last expression in a block
-supplies its results. An arm that returns from the function or jumps
-to an enclosing loop supplies no results to the match.
+block. You can also write ``return``, ``break`` or ``continue`` directly
+after ``=``. A ``return`` leaves the enclosing callable and can supply
+multiple results, as in ``when null = return 0, false;``. A ``break`` or
+``continue`` targets the nearest enclosing loop and requires a loop body.
+
+In a value match, each arm that reaches the end must supply the same
+number of compatible results. The last expression in a block supplies
+its results. An arm that transfers control supplies no match results.
 
 .. code-block:: text
 
@@ -145,27 +186,34 @@ Inside a block, end the result expression with its own semicolon, as in
 A binding, ``return`` or expression-bodied function keeps its own final
 semicolon. A standalone match ends at the closing brace. Write
 ``when _ = {};`` to explicitly do nothing for the remaining inputs. The
-``continue`` and ``break`` below target the loop. The sum is 6.
+``continue`` and ``break`` below skip the binding and addition. The sum is 6.
 
 .. code-block:: text
 
    fn<int> sum() {
        int total = 0;
        for (def i <- 0..10) {
-           i... {
-               when 0 = { continue; };
-               when 4 = { break; };
-               when _ = {};
-           }
-           total += i;
+           def add := i... n {
+               when 0 = continue;
+               when _ |n >= 4| = break;
+               when _ = n;
+           };
+           total += add;
        }
        return total;
    }
 
+Guard placement matters. In ``when _ |done| = break;``, a false guard
+tries the next arm. In ``when _ = break |done|;``, the arm has already
+been selected. A false `jump guard <#jump-guards>`_ continues after the
+match. Use this second form in a statement match. A value match needs
+a result on the path where the jump is skipped.
+
 Exhaustiveness and reachability
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Only unguarded arms establish coverage. For ``bool`` cover both values.
+Only unguarded arms establish coverage. Even ``when _ |true| = ...;``
+leaves the match incomplete on its own. For ``bool`` cover both values.
 For an enum cover every case, including private ones. Use ``when _`` when
 a case is inaccessible. For a nullable type also cover ``null``. An
 ``is T`` test that accepts every present value covers the whole payload.
@@ -184,7 +232,8 @@ provably unreachable patterns or a redundant ``when _`` (``C3155``).
 See the `executable matches
 <../../../Compiler/Tests/Frontend/Driver/match-expressions.co>`_,
 `result and control-flow examples
-<../../../Compiler/Tests/Frontend/Driver/match-results.co>`_ and
+<../../../Compiler/Tests/Frontend/Driver/match-results.co>`_,
+`named subject examples <../../../Compiler/Tests/Frontend/Driver/named-matches.co>`_ and
 `diagnostic examples <../../../Compiler/Tests/Frontend/Semantic/match-diagnostics.test>`_.
 
 While and do/while loops

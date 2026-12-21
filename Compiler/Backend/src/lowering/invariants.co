@@ -21,7 +21,7 @@ fn<usize> classGuard(FunctionLowering f, ResolvedType? type) {
     def program := f.owner.program;
     while (type != null) {
         usize body := program.invariantBody(type);
-        if (body != 0) return body;
+        return body |body != 0|;
         type = program.classBase(type);
     }
     return 0;
@@ -47,17 +47,17 @@ pub fn invariantBody(FunctionLowering f, NodeId declaration, bool structure) {
 }
 
 pub fn constructed(FunctionLowering f, NodeId site, ValueRef handle) {
-    if (!f.owner.program.table.hasInvariants || !f.active()) return;
+    return |!f.owner.program.table.hasInvariants || !f.active()|;
     usize guard := classGuard(f, f.typeOf(site));
-    if (guard == 0) return;
+    return |guard == 0|;
     def check := f.module.functionPointer(f.owner.declare(guard));
     f.module.runtime("object_guard_at", f.module.scalar(Scalar.Void), [handle, check, location(f, site)]);
 }
 
 pub fn checkLiteral(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value) {
-    if (!f.owner.program.table.hasInvariants || !f.active()) return;
+    return |!f.owner.program.table.hasInvariants || !f.active()|;
     usize guard := f.owner.program.invariantBody(type);
-    if (guard == 0 || f.constantPayload) return;
+    return |guard == 0 || f.constantPayload|;
     // Validate the completed snapshot without evaluating a field twice.
     def slot := allocateLocal(f, site, type, value);
     f.module.invoke(f.owner.declare(guard), [slot, location(f, site)]);
@@ -66,7 +66,7 @@ pub fn checkLiteral(FunctionLowering f, NodeId site, ResolvedType type, ValueRef
 // The address is captured at projection time. A growable array refreshes
 // this entry when a right-hand side moves its backing storage.
 pub fn rememberParent(FunctionLowering f, NodeId member, ResolvedType type, ValueRef address) {
-    if (!f.owner.program.table.hasInvariants) return;
+    return |!f.owner.program.table.hasInvariants|;
     usize guard := f.owner.program.invariantBody(type);
     if (guard != 0) f.guardedStorage.append({member, guard, address});
 }
@@ -82,20 +82,20 @@ fn<ValueRef> link(FunctionLowering f, NodeId site, ValueRef outer, usize guard, 
         data = m.insert(data, 1, m.functionPointer(f.owner.declare(guard)));
         data = m.insert(data, 2, address);
     }
-    if (capture == null) return m.spill(type, data);
+    return m.spill(type, data) |capture == null|;
     return storeRecord(f, site, capture, type, data, #".guard.{site.index}");
 }
 
 pub fn<ValueRef> owners(FunctionLowering f, NodeId id, Capture? capture ?: null) {
     def m := f.module;
     def none := m.initial(m.pointer());
-    if (!f.active()) return none;
+    return none |!f.active()|;
     def n := f.unit.node(id);
     if (n.kind == |(.GroupExpression, .IndexExpression)) return owners(f, f.unit.child(id, 0), capture);
     if (f.classField(id) || n.kind == NodeKind.SafeMemberExpression) {
         ObjectAccess? access := f.fieldAccess(id);
         if (access != null) {
-            if (!f.owner.program.table.hasInvariants) return none;
+            return none |!f.owner.program.table.hasInvariants|;
             return link(f, id, none, 0, access.handle, capture);
         }
     }
@@ -112,7 +112,7 @@ pub fn<ValueRef> owners(FunctionLowering f, NodeId id, Capture? capture ?: null)
     }
     if (f.receiverRoot(id)) {
         def outer := if (f.outerGuards.handle == 0) none else f.outerGuards;
-        if (n.value == Keyword.KSelf) return outer;
+        return outer |n.value == Keyword.KSelf|;
         usize guard := f.owner.program.invariantBody(f.owner.program.receiver(f.context));
         if (guard != 0) return link(f, id, outer, guard, f.receiver, capture);
         return outer;
@@ -123,7 +123,7 @@ pub fn<ValueRef> owners(FunctionLowering f, NodeId id, Capture? capture ?: null)
 }
 
 pub fn checkOwners(FunctionLowering f, NodeId site, final ValueRef[] chains) {
-    if (chains::size == 0 || !f.active()) return;
+    return |chains::size == 0 || !f.active()|;
     def m := f.module;
     TypeRef[] fields = [];
     for (def i <- 0..chains::size) fields.append(m.pointer());
@@ -134,7 +134,7 @@ pub fn checkOwners(FunctionLowering f, NodeId site, final ValueRef[] chains) {
 }
 
 pub fn mutated(FunctionLowering f, NodeId target) {
-    if (!f.owner.program.invariantBorrows || !f.active()) return;
+    return |!f.owner.program.invariantBorrows || !f.active()|;
     def chain := owners(f, target);
     if (!f.module.isZero(chain)) checkOwners(f, target, [chain]);
 }

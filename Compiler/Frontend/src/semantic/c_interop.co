@@ -19,14 +19,14 @@ pub typedef<enum> CType(pub string spelling) {
 pub typedef<struct> CBinding {
     pub usize symbol, pub NodeId body, pub string name, pub CType[] parameters, pub CType result;
     pub mt<bool> uses(CType type) {
-        if (result == type) return true;
-        for (def p <- parameters) if (p == type) return true;
+        return true |result == type|;
+        for (def p <- parameters) |p == type| return true;
         return false;
     }
 }
 
 fn<CType?> classify(ResolvedType type) {
-    if (type.symbol != 0) return null;
+    return null |type.symbol != 0|;
     return type.name... {
         when Keyword.KBoolean.spelling = CType.Bool;
         when Keyword.KUsize.spelling = CType.Size;
@@ -54,11 +54,11 @@ fn<CType?> numericType(ResolvedType type) {
 }
 
 fn<bool> identifier(string name) {
-    if (name == "") return false;
+    return false |name == ""|;
     for (def i <- 0..name::size) {
         int ch := name.charAt(i).toInt();
-        if (ch == 95 || (ch >= 97 && ch <= 122) || (ch >= 65 && ch <= 90)) continue;
-        if (i == 0 || ch < 48 || ch > 57) return false;
+        continue |ch == 95 || (ch >= 97 && ch <= 122) || (ch >= 65 && ch <= 90)|;
+        return false |i == 0 || ch < 48 || ch > 57|;
     }
     return true;
 }
@@ -83,7 +83,7 @@ pub fn checkCBinding(CheckedProgram program, usize id, NodeId body) {
     }
     def info := program.signature(id);
     bool concrete = info.generics::size == 0;
-    for (def p <- info.parameters) if (p.optional) concrete = false;
+    for (def p <- info.parameters) |p.optional| concrete = false;
     if (!concrete) {
         table.fail(DiagnosticCode.InvalidCBinding, "A C binding requires a concrete function with required parameters", symbol.span);
         return;

@@ -30,7 +30,7 @@ pub final typedef<class> Lexer(SourceFile source) {
     pub mt<bool> scan() {
         while (!atEnd()) {
             start = current;
-            if (!scanToken()) return false;
+            return false |!scanToken()|;
         }
         if (tokens::size == 0 || tokenBefore(tokens::size).type != TokenType.EndOfFile)
             tokens.append({"", TokenType.EndOfFile, Operator.OError, spanFrom(current)});
@@ -53,7 +53,7 @@ pub final typedef<class> Lexer(SourceFile source) {
     }
 
     mt<bool> consumeLineBreak() {
-        if (!lineBreak(peek())) return false;
+        return false |!lineBreak(peek())|;
         if (advance() == '\r' && peek() == '\n') advance();
         return true;
     }
@@ -72,7 +72,7 @@ pub final typedef<class> Lexer(SourceFile source) {
     }
 
     // A computed subscript would snapshot every token scanned so far.
-    mt<Token> tokenBefore(usize before) {
+    mt<Token> tokenBefore(usize before) |before != 0, before <= tokens::size| {
         usize offset := before - 1;
         return tokens[offset];
     }
@@ -89,7 +89,7 @@ pub final typedef<class> Lexer(SourceFile source) {
         string[] header := [Operator.OGreater.spelling, "C", Operator.OLess.spelling, Keyword.KInterop.spelling];
         for (string part <- header) {
             before = previous(before);
-            if (before == 0 || tokenBefore(before).lexeme != part) return false;
+            return false |before == 0 || tokenBefore(before).lexeme != part|;
             before--;
         }
         return true;
@@ -143,11 +143,9 @@ pub final typedef<class> Lexer(SourceFile source) {
             consumeIdentifierParts();
             string text := lexeme();
             TokenType type = TokenType.Identifier;
-            for (def i <- 0..keywords::size) {
-                if (keywords[i].reserved && text == keywords[i]) {
-                    type = TokenType.Keyword;
-                    break;
-                }
+            for (def i <- 0..keywords::size) |keywords[i].reserved, text == keywords[i]| {
+                type = TokenType.Keyword;
+                break;
             }
             tokens.append({text, type, Operator.OError, span()});
             return true;
@@ -173,15 +171,15 @@ pub final typedef<class> Lexer(SourceFile source) {
         usize length = 0;
         for (def i <- 0..operators::size) {
             Operator op := operators[i];
-            if (!op.tokenized || op.spelling.charAt(0) != first) continue;
+            continue |!op.tokenized || op.spelling.charAt(0) != first|;
             usize size := op.spelling::size;
-            if (size <= length) continue;
+            continue |size <= length|;
             usize n = 1;
             while (n < size && peek(n) == op.spelling.charAt(n)) n++;
-            if (n != size) continue;
+            continue |n != size|;
             // In T?::name and T?... the question mark belongs to the type.
-            if (op == Operator.OElvis && peek(2) == Operator.OColon) continue;
-            if (op == Operator.OSafeDot && peek(2) == Operator.ODot && peek(3) == Operator.ODot) continue;
+            continue |op == Operator.OElvis, peek(2) == Operator.OColon|;
+            continue |op == Operator.OSafeDot, peek(2) == Operator.ODot, peek(3) == Operator.ODot|;
             best = op;
             length = size;
         }
@@ -196,11 +194,9 @@ pub final typedef<class> Lexer(SourceFile source) {
             return true;
         }
         TokenSpan opening := span();
-        while (!atEnd()) {
-            if (advance() == '*' && peek() == '/') {
-                advance();
-                return true;
-            }
+        while (!atEnd()) |advance() == '*', peek() == '/'| {
+            advance();
+            return true;
         }
         return fail(DiagnosticCode.UnterminatedComment, "Unterminated block comment", opening);
     }
@@ -211,10 +207,10 @@ pub final typedef<class> Lexer(SourceFile source) {
         if (radix != 10) {
             advance();
             advance();
-            if (peek() == '/') return invalidSeparator();
+            return invalidSeparator() |peek() == '/'|;
             if (!radixDigit(peek(), radix)) return invalidNumber(#"Expected a base-{radix} digit after the prefix");
         }
-        if (!consumeDigits(radix)) return false;
+        return false |!consumeDigits(radix)|;
 
         if (peek() == '.') {
             char following := peek(1);
@@ -225,9 +221,9 @@ pub final typedef<class> Lexer(SourceFile source) {
                 advance();
                 if (radix != 10) return invalidNumber("Base-prefixed literals cannot have a decimal point or suffix");
                 if (intSuffix) return invalidNumber("An integer suffix cannot follow a decimal point");
-                if (peek() == Operator.OUnderscore) return invalidSeparator();
+                return invalidSeparator() |peek() == Operator.OUnderscore|;
                 floating = true;
-                if (!consumeDigits(radix)) return false;
+                return false |!consumeDigits(radix)|;
             }
         }
 
@@ -235,9 +231,9 @@ pub final typedef<class> Lexer(SourceFile source) {
         if (exponent) {
             advance();
             if (peek() == |('+', '-')) advance();
-            if (peek() == Operator.OUnderscore) return invalidSeparator();
+            return invalidSeparator() |peek() == Operator.OUnderscore|;
             if (!peek().isDigit()) return invalidNumber("Expected a decimal digit in the exponent");
-            if (!consumeDigits(10)) return false;
+            return false |!consumeDigits(10)|;
             floating = true;
         }
         char suffix := peek();
@@ -259,7 +255,7 @@ pub final typedef<class> Lexer(SourceFile source) {
         while (radixDigit(peek(), radix)) {
             advance();
             if (peek() == Operator.OUnderscore) {
-                if (!radixDigit(peek(1), radix)) return invalidSeparator();
+                return invalidSeparator() |!radixDigit(peek(1), radix)|;
                 advance();
             }
         }
@@ -291,12 +287,12 @@ pub final typedef<class> Lexer(SourceFile source) {
         bool escaped := peek() == '\\';
         if (escaped) {
             advance();
-            if (atEnd()) return true;
+            return true |atEnd()|;
         }
         Position newline := current;
         if (consumeLineBreak())
             return fail(DiagnosticCode.MultilineString, #"Newline in {kind}", spanFrom(newline));
-        if (escaped) return escape(first, kind);
+        return escape(first, kind) |escaped|;
         advance();
         return true;
     }
@@ -309,7 +305,7 @@ pub final typedef<class> Lexer(SourceFile source) {
                 add(TokenType.StringLiteral);
                 return true;
             }
-            if (!stringCharacter("string literal")) return false;
+            return false |!stringCharacter("string literal")|;
         }
         return fail(DiagnosticCode.UnterminatedString, "Unterminated string literal", opening);
     }
@@ -339,7 +335,7 @@ pub final typedef<class> Lexer(SourceFile source) {
         Position first := current;
         if (advance() == '\\') {
             if (atEnd()) return fail(DiagnosticCode.UnterminatedCharacter, "Unterminated character literal", opening);
-            if (!escape(first, "character literal")) return false;
+            return false |!escape(first, "character literal")|;
         }
         if (peek() != Operator.OQuotation)
             return fail(DiagnosticCode.InvalidCharacterLength, "Character literal must contain exactly one character", span());
@@ -376,7 +372,7 @@ pub final typedef<class> Lexer(SourceFile source) {
                 start = current;
                 advance();
                 add(TokenType.InterpolationOpen);
-                if (!interpolationHole()) return false;
+                return false |!interpolationHole()|;
                 start = current;
             } else if (!stringCharacter("interpolated string")) return false;
         }
@@ -396,7 +392,7 @@ pub final typedef<class> Lexer(SourceFile source) {
                 }
                 depth--;
             } else if (peek() == Operator.OBraceOpen) depth++;
-            if (!scanToken()) return false;
+            return false |!scanToken()|;
         }
         return fail(DiagnosticCode.UnterminatedInterpolation, "Unterminated interpolation", opening);
     }

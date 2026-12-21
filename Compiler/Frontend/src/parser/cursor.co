@@ -25,7 +25,7 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
 
     // After the first diagnostic, give all callers the EOF sentinel as they unwind.
     pub mt<Token> peek(usize offset ?: 0) {
-        if (failed) return unit.end();
+        return unit.end() |failed|;
         return unit.token(index + offset);
     }
     pub mt<Token> previous() = if (index == 0) peek() else unit.token(index - 1);
@@ -44,18 +44,18 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
 
     pub mt<Token> advance() {
         Token t := peek();
-        if (t.type != TokenType.EndOfFile) index++;
+        index++ |t.type != TokenType.EndOfFile|;
         return t;
     }
 
     pub mt<bool> take(Operator op) {
-        if (!at(op)) return false;
+        return false |!at(op)|;
         advance();
         return true;
     }
 
     pub mt<bool> take(Keyword word) {
-        if (!at(word)) return false;
+        return false |!at(word)|;
         advance();
         return true;
     }
@@ -66,8 +66,8 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
         if (at(Operator.OPipe) && at(Operator.OAssign, 1) && peek().touches(peek(1)))
             return Operator.OPipeEqual.spelling;
         if (at(Operator.OGreater) && peek().touches(peek(1))) {
-            if (at(Operator.OGreater, 1)) return Operator.OShiftRight.spelling;
-            if (at(Operator.OGreaterEqual, 1)) return Operator.OShiftRightEqual.spelling;
+            return Operator.OShiftRight.spelling |at(Operator.OGreater, 1)|;
+            return Operator.OShiftRightEqual.spelling |at(Operator.OGreaterEqual, 1)|;
         }
         return peek().lexeme;
     }
@@ -79,9 +79,9 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
 
     pub mt fail(DiagnosticCode code, string message, TokenSpan where, string help ?: "",
                 TokenSpan? related ?: null, string label ?: "") {
-        if (failed) return;
+        return |failed|;
         failed = true;
-        if (tentative) return;
+        return |tentative|;
         usize first := if (related == null) 0 else related.start.offset;
         usize last := if (related == null) 0 else related.end.offset;
         report(code.code, message, where.source.path, where.source.contents, where.start.offset, where.end.offset,
@@ -108,7 +108,7 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
     pub mt<string> identifier(string description) = require(TokenType.Identifier, description);
 
     pub mt semicolon(string after, bool allowBody ?: false) {
-        if (take(Operator.OSemicolon)) return;
+        return |take(Operator.OSemicolon)|;
         TokenSpan where = previous().span;
         where.start = where.end;
         string what := if (allowBody) "'{' or ';'" else "';'";
@@ -140,7 +140,7 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
     }
 
     pub mt finishBody(Mark start, NodeKind kind, string value) {
-        if (failed) return;
+        return |failed|;
         usize past := if (previous().lexeme == Operator.OSemicolon) index - 1 else index;
         unit.reduce(kind, value, start.token, past, start.base);
     }

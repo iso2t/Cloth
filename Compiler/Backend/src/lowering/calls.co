@@ -22,17 +22,16 @@ fn<bool> reachesCall(FunctionLowering f, NodeId id, CallTarget target) {
     if (!program.expression(f.context, id).fallsThrough) {
         for (def i <- 0..target.parameterForArgument::size) {
             NodeId arg = f.unit.child(id, target.firstArgument + i);
-            if (f.unit.node(arg).kind == NodeKind.NamedArgument) arg = f.unit.child(arg, 0);
-            if (!program.expression(f.context, arg).fallsThrough) return false;
+            arg = f.unit.child(arg, 0) |f.unit.node(arg).kind == NodeKind.NamedArgument|;
+            return false |!program.expression(f.context, arg).fallsThrough|;
         }
     }
     def info := program.signature(target.defaults);
     if (target.parameterForArgument::size < info.parameters::size) {
-        for (def i <- 0..info.parameters::size) {
-            if (!info.parameters[i].optional) continue;
+        for (def i <- 0..info.parameters::size) |info.parameters[i].optional| {
             bool supplied = false;
-            for (def slot <- target.parameterForArgument) if (slot == i) supplied = true;
-            if (!supplied && program.terminatingDefault(target.defaults, i)) return false;
+            for (def slot <- target.parameterForArgument) |slot == i| supplied = true;
+            return false |!supplied, program.terminatingDefault(target.defaults, i)|;
         }
     }
     return true;
@@ -54,10 +53,10 @@ fn<ValueRef> formatCall(FunctionLowering f, FormatCall pack) {
     ValueRef[] values = [];
     for (def i <- 0..pack.operands::size) {
         def operand := pack.operands[i];
-        if (!program.expression(f.context, operand).fallsThrough) return expression(f, operand);
+        return expression(f, operand) |!program.expression(f.context, operand).fallsThrough|;
         def type := if (i == pack.pattern) text else program.signature(pack.renderers[values::size]).parameters[2].type;
         def value := snapshot(f, operand, type, f.lowerAs(operand, type));
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         if (i == pack.pattern) pattern = value;
         else values.append(value);
     }
@@ -96,7 +95,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     if (ownership.active()) {
         for (def i <- 0..target.parameterForArgument::size) {
             NodeId item = f.unit.child(id, target.firstArgument + i);
-            if (f.unit.node(item).kind == NodeKind.NamedArgument) item = f.unit.child(item, 0);
+            item = f.unit.child(item, 0) |f.unit.node(item).kind == NodeKind.NamedArgument|;
             if (ownership.supplies(f.context, f.unit.ungroup(item))) { heap = true; break; }
         }
     }
@@ -115,7 +114,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         if (local != null && local.type.name == "function") callback = f.parameterValue(id, local.type);
         else if (reachesCall(f, id, target)) function = f.owner.declare(target.body, null, null, heap);
     }
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def signature := f.owner.program.signature(target.body);
     usize count := signature.parameters::size;
     usize offset := if (method || primitive || object) 1 else 0;
@@ -129,8 +128,8 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     ValueRef[] args = [];
     NodeId receiver = id;
     if (offset == 1) {
-        if (!implicit) receiver = f.unit.child(id, 0);
-        if (target.qualifier != 0) receiver = f.unit.child(receiver, 0);
+        receiver = f.unit.child(id, 0) |!implicit|;
+        receiver = f.unit.child(receiver, 0) |target.qualifier != 0|;
         if (implicit && f.receiver.handle == 0 && f.objectSelf.handle == 0) {
             f.fail(id, "Expected an enclosing receiver");
             return {0, 0};
@@ -144,7 +143,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
             def source := f.unit.child(id, 0);
             args[0] = snapshot(f, source, f.typeOf(source).payload(), args[0]);
         }
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
     }
     bool direct := object && (implicit || directSelf(f, receiver));
     bool known := object && !implicit && f.owner.program.liveObject(f.context, receiver);
@@ -169,34 +168,33 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     for (def i <- 0..supplied) {
         usize slot := target.parameterForArgument[i];
         NodeId arg = f.unit.child(id, i + first);
-        if (f.unit.node(arg).kind == NodeKind.NamedArgument) arg = f.unit.child(arg, 0);
+        arg = f.unit.child(arg, 0) |f.unit.node(arg).kind == NodeKind.NamedArgument|;
         def parameter := signature.parameters[slot];
         def type := parameter.boundType();
         if (heap && ownership.supplies(f.context, f.unit.ungroup(arg))) {
             def cell := lowerCell(f, f.unit.ungroup(arg), type);
-            if (!f.active()) return {0, 0};
+            return {0, 0} |!f.active()|;
             pending.append(f.ownCell(cell.handle, true));
             args[slot + offset] = cell.pack(f.module);
             continue;
         }
         if (type.reference()) {
             args[slot + offset] = f.referenceArgument(arg);
-            if (!f.active()) return {0, 0};
+            return {0, 0} |!f.active()|;
             continue;
         }
         ValueRef value = {0, 0};
         if (target.collection == slot) {
             items.append(arg);
-            if (i + 1 < supplied && target.parameterForArgument[i + 1] == slot) continue;
+            continue |i + 1 < supplied, target.parameterForArgument[i + 1] == slot|;
             def fixed := parameter.type.withOuterArray(items::size);
             value = f.convertValue(id, arrayValue(f, id, fixed, items, target.formatParts), fixed, type);
         } else value = f.lowerAs(arg, type);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         args[slot + offset] = if (heap && !type.borrowed()) copiedCell(f, arg, type, value) else snapshot(f, arg, type, value);
     }
     // Defaults see earlier parameters, including earlier defaults.
-    for (def i <- 0..count) {
-        if (args[i + offset].handle != 0) continue;
+    for (def i <- 0..count) |args[i + offset].handle == 0| {
         def p := signature.parameters[i];
         if (target.collection == i) {
             def type := p.boundType();
@@ -206,7 +204,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         } else if (f.owner.program.signature(target.defaults).parameters[i].optional) {
             bool heapPrefix := heap && i != 0;
             def helper := f.owner.declare(target.defaults, null, i, heapPrefix);
-            if (!f.active()) return {0, 0};
+            return {0, 0} |!f.active()|;
             ValueRef[] prefix = [];
             for (def j <- 0..i + offset) prefix.append(args[j]);
             if (heapPrefix) for (def callback <- callbacks) prefix.append(callback);
@@ -219,7 +217,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
                 f.module.position(continuation);
                 if (takeCell) return f.module.initial(f.module.heapType(), false);
                 if (construct) return f.module.initial(f.module.integer(64), false);
-                if (signature.results::size == 0) return {0, 0};
+                return {0, 0} |signature.results::size == 0|;
                 return f.module.initial(f.owner.resultsType(f.context, id, signature.results), false);
             }
             def type := p.boundType();
@@ -230,7 +228,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
             return {0, 0};
         }
     }
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     if (heap) {
         for (def callback <- callbacks) args.append(callback);
         for (def slot <- pending) f.module.store(f.module.initial(f.module.integer(64)), slot);
@@ -238,11 +236,11 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     if (construct) {
         // A terminating argument must leave no partially constructed object.
         def handle := if (f.unit.node(id).kind == NodeKind.NewExpression) createObject(f, id) else f.objectSelf;
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         args.insert(0, handle);
         f.module.invoke(f.owner.declare(target.body), args);
         if (f.unit.node(id).kind == NodeKind.NewExpression) constructed(f, id, handle);
-        if (!target.preservesObjects) f.effects++;
+        f.effects++ |!target.preservesObjects|;
         return handle;
     }
     if (object && (scoped || f.owner.program.virtualMethod(target.target))) {
@@ -276,11 +274,11 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         checkReceiver(f, args[0]);
         function = f.owner.declare(target.body);
     }
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     bool exits := !f.owner.program.expression(f.context, id).fallsThrough;
     if (exits && f.owner.program.table.file(f.owner.program.table.get(target.target).file).standard && args::size != 0)
         reportExit(f, id, args[0]);
-    if (!target.preservesObjects) f.effects++;
+    f.effects++ |!target.preservesObjects|;
     // A function value can be rebound to a target with a different guard.
     bool indirectSite := callback.handle != 0 && f.owner.program.hasPreconditions;
     if (signature.precondition != 0 || indirectSite) guardSite(f, id);
@@ -292,7 +290,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         return {0, 0};
     }
     if (ownership.returnsCell(target.body)) {
-        if (takeCell) return result;
+        return result |takeCell|;
         return readResult(f, id, signature.results[0], result);
     }
     return f.adopt(id, result);

@@ -44,7 +44,7 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
     ValueRef[] affected = [];
     if (!deferred) {
         def producer := expression(f, source);
-        if (!f.active()) return;
+        return |!f.active()|;
         for (def i <- 0..types::size) {
             def part := selectResult(f, producer, types::size, i);
             values.append(snapshot(f, source, types[i], part));
@@ -52,7 +52,7 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
     }
     for (def i <- 0..count) {
         NodeId target := f.unit.child(id, i);
-        if (f.unit.node(target).kind == NodeKind.Discard) continue;
+        continue |f.unit.node(target).kind == NodeKind.Discard|;
         usize index := if (types::size == 1) 0 else i;
         if (deferred) {
             f.bindDeferred(target, source, index);
@@ -61,7 +61,7 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
         LocalReference? local := f.owner.program.local(f.context, target);
         def type := if (local != null) local.type else f.declaredType(target);
         def value := f.convertValue(resultSource(f, source, index), values[index], types[index], type);
-        if (!f.active()) return;
+        return |!f.active()|;
         if (bind) f.bind(target, type, value, n.value == Operator.OFinalAssign);
         else {
             def place := f.place(target);
@@ -80,7 +80,7 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
 // of a projected field. Reloading can itself read its owner's buffer.
 fn<ValueRef> readAddress(FunctionLowering f, NodeId target, Destination dest, bool projected) {
     // A direct growable element was checked by the buffer load itself.
-    if (!projected && f.unit.node(target).kind == NodeKind.IndexExpression) return dest.place.operand;
+    return dest.place.operand |!projected, f.unit.node(target).kind == NodeKind.IndexExpression|;
     f.checkBorrowAccess(target);
     return if (projected) refresh(f, dest).operand else dest.place.operand;
 }
@@ -163,7 +163,7 @@ fn assign(FunctionLowering f, NodeId id) {
     LocalReference? local := f.owner.program.local(f.context, target);
     def dest := destination(f, target, n.value != Operator.OAssign);
     ValueRef slot = dest.place.operand;
-    if (!f.active()) return;
+    return |!f.active()|;
     def stored := if (local == null) f.declaredType(target) else local.type;
     bool payload := stored.nullable() && (update || n.value != Operator.OAssign);
     def type := if (payload) stored.payload() else stored;
@@ -180,17 +180,17 @@ fn assign(FunctionLowering f, NodeId id) {
             // A binary fallback on a field or element operates on the old
             // value. The right operand can replace the containing storage.
             slot = readAddress(f, target, dest, projected);
-            if (!f.active()) return;
+            return |!f.active()|;
             def old := f.view(target, readSlot(f, target, stored, slot));
             receiver = if (borrow) pack(f, allocateLocal(f, target, type, old)) else old;
         }
-        if (!f.active()) return;
+        return |!f.active()|;
         value = updateOperator(f, id, custom, type, receiver);
         value = f.convertValue(target, value, f.owner.program.signature(custom.body).results[0], type);
     } else if (update) {
         def op := updateOperation(n.value);
         slot = readAddress(f, target, dest, projected);
-        if (!f.active()) return;
+        return |!f.active()|;
         def old := f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
         value = operation(f, id, op, type, if (payload) f.module.extract(old, 1) else old, unitValue(f, id, type), type);
     } else {
@@ -201,11 +201,11 @@ fn assign(FunctionLowering f, NodeId id) {
                 // Resolving a class field just validated its handle. The
                 // store checks it again after the right operand runs.
                 slot = readAddress(f, target, dest, projected);
-                if (!f.active()) return;
+                return |!f.active()|;
                 value = f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
             }
-            if (payload) value = f.module.extract(value, 1);
-            if (type.name == Keyword.KString) value = snapshot(f, target, type, value);
+            value = f.module.extract(value, 1) |payload|;
+            value = snapshot(f, target, type, value) |type.name == Keyword.KString|;
         }
         NodeId source := f.unit.child(id, 1);
         def op := updateOperation(n.value);
@@ -215,11 +215,11 @@ fn assign(FunctionLowering f, NodeId id) {
             value = joinText(f, id, [value, right]);
         else value = operation(f, id, op, type, value, right, f.typeOf(source));
     }
-    if (!f.active()) return;
-    if (payload) value = f.convertValue(target, value, type, stored);
+    return |!f.active()|;
+    value = f.convertValue(target, value, type, stored) |payload|;
     RowWrite? path = dest.row;
     if (!update && path != null) {
-        if (dest.path::size != 0) path.place = refresh(f, dest);
+        path.place = refresh(f, dest) |dest.path::size != 0|;
         writeRow(f, target, path, value);
         mutated(f, target);
         return;
@@ -275,7 +275,7 @@ pub fn<bool> statement(FunctionLowering f, NodeId id) {
 pub fn<bool> block(FunctionLowering f, NodeId id) {
     usize mark := f.mark();
     for (def i <- 0..f.unit.node(id).childCount) {
-        if (!f.active() || !statement(f, f.unit.child(id, i))) break;
+        break |!f.active() || !statement(f, f.unit.child(id, i))|;
     }
     f.cleanup(mark);
     return f.active();

@@ -17,7 +17,7 @@ pub fn<usize> enumCase(CheckedProgram program, usize owner, string ordinal) {
     while (entry != 0) {
         usize id := table.entry(entry).target;
         def item := table.get(id);
-        if (item.kind == SymbolKind.EnumCase && item.ordinal::str == ordinal) return id;
+        return id |item.kind == SymbolKind.EnumCase, item.ordinal::str == ordinal|;
         entry = table.entry(entry).next;
     }
     return 0;
@@ -27,7 +27,7 @@ pub fn<usize> enumCase(CheckedProgram program, usize owner, string ordinal) {
 // cannot become a constant just because its result type is known.
 pub fn<ResolvedType?> representedType(CheckedProgram program, usize body, NodeId id, bool required) {
     def unit := program.table.unit(program.symbolFor(body));
-    if (unit.node(id).kind == NodeKind.ComparisonSubject) id = program.comparisonSource(body, id);
+    id = program.comparisonSource(body, id) |unit.node(id).kind == NodeKind.ComparisonSubject|;
     def n := unit.node(id);
     if (program.callTarget(body, id) != null) {
         // A runtime call is the non-constant operand of a metadata query.
@@ -36,11 +36,11 @@ pub fn<ResolvedType?> representedType(CheckedProgram program, usize body, NodeId
     }
     if (n.kind == |(.GroupExpression, .CastExpression))
         return representedType(program, body, unit.child(id, 0), required);
-    if (n.kind != NodeKind.ProviderExpression) return null;
+    return null |n.kind != NodeKind.ProviderExpression|;
     def base := unit.child(id, 0);
     if (n.value == "type") {
         def info := program.expression(body, base);
-        if (!info.receiver && evaluateConstant(program, body, base, required) == null) return null;
+        return null |!info.receiver, evaluateConstant(program, body, base, required) == null|;
         return info.first();
     }
     if (n.value == "element") {
@@ -53,7 +53,7 @@ pub fn<ResolvedType?> representedType(CheckedProgram program, usize body, NodeId
 fn<ConstantValue?> metadata(CheckedProgram program, usize body, NodeId id, bool required) {
     def unit := program.table.unit(program.symbolFor(body));
     ResolvedType? subject := representedType(program, body, unit.child(id, 0), required);
-    if (subject == null) return null;
+    return null |subject == null|;
     def type := subject.payload();
     string name := unit.node(id).value;
     return name... {
@@ -71,7 +71,7 @@ fn<ConstantValue?> metadata(CheckedProgram program, usize body, NodeId id, bool 
             textValue(rank::str);
         };
         when "width" |type.numeric()| = textValue(type.width(program.sizeBits)::str);
-        when "extent" |type.array() && !type.growable()| = textValue(type.extent());
+        when "extent" |type.array(), !type.growable()| = textValue(type.extent());
         when |("width", "extent") |required| = {
             string need := if (name == "width") "an integer or floating-point type"
                            else "an array type with a statically known outer extent";
@@ -118,10 +118,10 @@ pub fn<ConstantValue?> providerValue(CheckedProgram program, usize body, NodeId 
     bool scalar := type.payload().numeric() || type.payload().name == |(Keyword.KBoolean, Keyword.KCharacter);
     if (!info.receiver && !(testing && scalar)) {
         ConstantValue? operand := evaluateConstant(program, body, base, required);
-        if (operand == null) return null;
+        return null |operand == null|;
         if (name == "size" && type.name == Keyword.KString) return textValue(operand.lower.text::size::str);
         if (type.symbol != 0 && program.table.syntax(type.symbol).kind == NodeKind.EnumDeclaration) {
-            if (name == "ordinal") return operand;
+            return operand |name == "ordinal"|;
             if (name == "name") {
                 usize item := enumCase(program, type.symbol, operand.lower.text);
                 if (item != 0) return textValue(program.table.get(item).name);
@@ -129,17 +129,15 @@ pub fn<ConstantValue?> providerValue(CheckedProgram program, usize body, NodeId 
         }
     }
     if (name == "size" && scalar) return textValue(scalarSize(type, program.sizeBits)::str);
-    if (name == |("min", "max") && type.numeric()) {
-        usize width := type.width(program.sizeBits);
-        if (width == 0) return null;
-        if (type.integer()) return textValue(limit(width, !type.unsignedInteger(), name == "max"));
-        string digits := width... {
-            when 16 = "65504";
-            when 32 = "3.4028234663852886e38";
-            when _ = "1.7976931348623157e308";
-        };
-        def bound := floatingValue(digits, width);
-        return realValue(if (name == "max") bound else -bound);
-    }
-    return null;
+    return null |name != &("min", "max") || !type.numeric()|;
+    usize width := type.width(program.sizeBits);
+    return null |width == 0|;
+    if (type.integer()) return textValue(limit(width, !type.unsignedInteger(), name == "max"));
+    string digits := width... {
+        when 16 = "65504";
+        when 32 = "3.4028234663852886e38";
+        when _ = "1.7976931348623157e308";
+    };
+    def bound := floatingValue(digits, width);
+    return realValue(if (name == "max") bound else -bound);
 }

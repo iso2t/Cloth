@@ -69,8 +69,8 @@ pub fn<ValueRef> output(FunctionLowering f, string name, TypeRef type, final Val
 pub fn<ValueRef> joinText(FunctionLowering f, NodeId site, final ValueRef[] parts) {
     def m := f.module;
     def text := m.textType();
-    if (parts::size == 0) return m.initial(text);
-    if (parts::size == 1) return parts[0];
+    return m.initial(text) |parts::size == 0|;
+    return parts[0] |parts::size == 1|;
     def array := m.array(text, parts::size);
     ValueRef values = m.initial(array);
     for (def i <- 0..parts::size) values = m.insert(values, i, parts[i]);
@@ -81,7 +81,7 @@ pub fn<ValueRef> joinText(FunctionLowering f, NodeId site, final ValueRef[] part
 fn<ValueRef> textAddress(FunctionLowering f, ValueRef value, bool optional) {
     def m := f.module;
     def text := m.textType();
-    if (!optional) return m.spill(text, value);
+    return m.spill(text, value) |!optional|;
     def payload := m.extract(value, 1);
     def present := m.compare(Operator.ONotEqual, m.extract(value, 0), m.constant(m.integer(8), 0), false);
     return m.spill(text, m.select(present, payload, m.initial(text)));

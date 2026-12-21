@@ -9,8 +9,10 @@ interop<C> {
 }
 
 // The native library ABI can return a struct of scalars. openModule
-// transfers these handles to LoweredModule after setup succeeds.
-pub typedef<struct> Handles {
+// transfers all four handles to LoweredModule or returns an empty set.
+pub typedef<struct> Handles
+    |(context == 0 && machine == 0 && module == 0 && builder == 0) ||
+     (context != 0 && machine != 0 && module != 0 && builder != 0)| {
     pub usize context, pub usize machine, pub usize module, pub usize builder;
 }
 
@@ -45,7 +47,7 @@ pub fn<string> takeMessage(usize message) {
     unsigned int<8>[] text = [];
     while (true) {
         def byte := messageByte(message, text::size);
-        if (byte == 0) break;
+        break |byte == 0|;
         text.append(byte);
     }
     disposeMessage(message);

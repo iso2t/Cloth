@@ -11,7 +11,7 @@ using value_types: ValueRef;
 
 pub fn<ValueRef> logical(FunctionLowering f, NodeId id, bool both) {
     def left := expression(f, f.unit.child(id, 0));
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     if (!f.owner.program.expression(f.context, id).fallsThrough) return expression(f, f.unit.child(id, 1));
     return shortCircuit(f, left, f.unit.child(id, 1), both);
 }
@@ -25,7 +25,7 @@ fn<ValueRef> shortCircuit(FunctionLowering f, ValueRef left, NodeId rhsSite, boo
     else m.branch(left, end, rhs);
     m.position(rhs);
     def right := expression(f, rhsSite);
-    if (!f.valid()) return {0, 0};
+    return {0, 0} |!f.valid()|;
     if (!f.active()) {
         m.position(end);
         return left;
@@ -41,7 +41,7 @@ pub fn<ValueRef> patternTest(FunctionLowering f, NodeId id) {
     def test := f.unit.child(id, 0);
     def read := f.unit.child(test, 0);
     def source := f.owner.program.comparisonSource(f.context, read);
-    if (!f.typeOf(source).nullable() || f.typeOf(read).nullable()) return expression(f, test);
+    return expression(f, test) |!f.typeOf(source).nullable() || f.typeOf(read).nullable()|;
     def saved := f.comparisonSubject;
     def tag := f.module.extract(saved, 0);
     f.comparisonSubject = f.module.extract(saved, 1);
@@ -59,14 +59,14 @@ fn transfer(FunctionLowering f, BlockRef target) {
 fn<ValueRef[]> armValues(FunctionLowering f, ResultExit exit, NodeId branch, bool returning) {
     NodeId tail = branch;
     def n := f.unit.node(branch);
-    if (n.kind == |(.ReturnStatement, .JumpGuard, .AssignmentGuard)) {
+    if (n.isJump() || n.kind == NodeKind.AssignmentGuard) {
         statement(f, branch);
         return [];
     }
     if (n.kind == NodeKind.Block) {
         for (def i <- 0..n.childCount) {
             tail = f.unit.child(branch, i);
-            if (i + 1 < n.childCount && !statement(f, tail)) return [];
+            return [] |i + 1 < n.childCount, !statement(f, tail)|;
         }
         if (f.unit.node(tail).kind == NodeKind.ExpressionStatement) tail = f.unit.child(tail, 0);
         else if (f.unit.node(tail).kind != NodeKind.IfStatement) {
@@ -85,7 +85,8 @@ fn arm(FunctionLowering f, NodeId id, NodeId branch, bool required, ResultExit e
     if (required || returning) {
         def values := armValues(f, exit, branch, returning);
         if (f.active() && exit.phi.handle != 0) yieldResults(f, id, exit, values);
-    } else if (f.unit.node(id).kind == NodeKind.MatchExpression && f.unit.node(branch).kind != NodeKind.Block)
+    } else if (f.unit.node(id).kind == NodeKind.MatchExpression && f.unit.node(branch).kind != NodeKind.Block
+               && !f.unit.node(branch).isJump())
         expression(f, branch);
     else statement(f, branch);
     f.cleanup(exit.mark);
@@ -101,11 +102,17 @@ fn<ValueRef> testValue(FunctionLowering f, NodeId id) {
 
 pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, ResolvedType? destination ?: null, bool returning ?: false) {
     if (f.unit.node(id).kind != NodeKind.MatchExpression) return branches(f, id, required, destination, returning);
-    def source := f.unit.child(id, 0);
+    def subject := f.unit.child(id, 0);
+    def source := f.unit.matchOperand(id);
     def operand := expression(f, source);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def outer := f.comparisonSubject;
-    f.comparisonSubject = snapshot(f, source, f.typeOf(source), operand);
+    def type := f.typeOf(source);
+    if (subject != source) {
+        // Both explicit reads and implicit pattern tests use this copy.
+        f.bind(subject, type, operand, immutable = true, temporary = true);
+        f.comparisonSubject = f.parameterValue(subject, type);
+    } else f.comparisonSubject = snapshot(f, source, type, operand);
     def result := branches(f, id, required, destination, returning);
     f.comparisonSubject = outer;
     return result;
@@ -115,23 +122,23 @@ fn<ValueRef> branches(FunctionLowering f, NodeId id, bool required, ResolvedType
     def m := f.module;
     def info := f.owner.program.expression(f.context, id);
     BlockRef end = {0, 0};
-    if (info.fallsThrough && !returning) end = m.block("if.end");
+    end = m.block("if.end") |info.fallsThrough, !returning|;
     ResolvedType[] types = [];
     if (required && info.fallsThrough) types = if (destination == null) info.results else [destination];
     def exit := resultExit(f, id, types, end);
-    if (!f.valid()) return {0, 0};
+    return {0, 0} |!f.valid()|;
     def n := f.unit.node(id);
     usize count := n.childCount;
     usize i = n.firstTest();
     while (i + 1 < count) {
         def condition := testValue(f, f.unit.child(id, i));
-        if (!f.active()) break;
+        break |!f.active()|;
         def yes := m.block("if.then");
         def no := m.block("if.else");
         m.branch(condition, yes, no);
         m.position(yes);
         arm(f, id, f.unit.child(id, i + 1), required, exit, returning);
-        if (!f.valid()) return {0, 0};
+        return {0, 0} |!f.valid()|;
         m.position(no);
         i += 2;
     }
@@ -182,9 +189,9 @@ pub fn loop(FunctionLowering f, NodeId id) {
         m.jump(test);
         m.position(test);
         def condition := testValue(f, f.unit.child(id, 0));
-        if (!f.active()) return;
+        return |!f.active()|;
         def body := m.block("while.body");
-        if (flow.fallsThrough) exit = m.block("loop.end");
+        exit = m.block("loop.end") |flow.fallsThrough|;
         testLoop(f, condition, body, exit);
         m.position(body);
         loopBody(f, f.unit.child(id, 1), test, exit);
@@ -193,10 +200,10 @@ pub fn loop(FunctionLowering f, NodeId id) {
         m.jump(body);
         m.position(body);
         BlockRef test = {0, 0};
-        if (flow.reachesContinuation) test = m.block("do.cond");
-        if (flow.fallsThrough) exit = m.block("loop.end");
+        test = m.block("do.cond") |flow.reachesContinuation|;
+        exit = m.block("loop.end") |flow.fallsThrough|;
         loopBody(f, f.unit.child(id, 0), test, exit);
-        if (!f.valid()) return;
+        return |!f.valid()|;
         if (flow.reachesContinuation) {
             m.position(test);
             def condition := testValue(f, f.unit.child(id, 1));

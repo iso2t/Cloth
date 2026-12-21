@@ -6,11 +6,11 @@ using std::console;
 using std::format;
 
 const string NAME = "Cloth Compiler";
-const string VERSION = "0.1.2";
+const string VERSION = "0.1.3";
 
 pub fn<isize> main(string[] args) {
     COptions? options := parseOptions(args);
-    if (options == null) return 1;
+    return 1 |options == null|;
     return options.mode... {
         when .Help = {
             printHelp();

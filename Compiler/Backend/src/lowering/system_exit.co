@@ -31,7 +31,7 @@ pub fn<ValueRef> diagnosticSite(FunctionLowering f, TokenSpan span) =
 pub fn reportExit(FunctionLowering f, NodeId site, ValueRef code) {
     def m := f.module;
     def status := m.integerCast(code, m.integer(), true);
-    if (m.isZero(status)) return;
+    return |m.isZero(status)|;
     def data := excerpt(f, f.unit.nameSpan(site));
     def number := m.exitLabel(DiagnosticCode.NonzeroExit.code, false);
     m.runtime("report_exit_at", m.scalar(Scalar.Void),

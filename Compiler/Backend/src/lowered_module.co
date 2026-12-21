@@ -22,7 +22,7 @@ using api: enumElement, constantTable, namedStorage, storageLayout, structOffset
 using std::strings;
 using value_types: Scalar, TypeRef, ValueRef, scalarType;
 
-pub final typedef<class> OutputBuffer(usize handle, bool ir) {
+pub final typedef<class> OutputBuffer(usize handle, bool ir) |handle != 0| {
     pub mt<usize> data() = bufferData(handle, ir);
     pub mt<usize> size() = bufferSize(handle, ir);
     pub ~OutputBuffer { releaseBuffer(handle, ir); }
@@ -61,7 +61,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     pub mt<bool> valid() = h.module != 0 && !failed;
     pub mt<bool> verify() = valid() && verifyIr(h.module);
     pub mt<OutputBuffer?> output(EmitKind kind) {
-        if (!verify()) return null;
+        return null |!verify()|;
         return emitBuffer(h.machine, h.module, kind == EmitKind.LlvmIr, kind == EmitKind.Assembly);
     }
     pub mt<bool> emit(EmitKind kind, string path) = valid() &&
@@ -162,7 +162,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     }
 
     pub mt finishTextIndexing() {
-        if (!valid() || entries::size == 0) return;
+        return |!valid() || entries::size == 0|;
         usize refs := valueRefs(h.context, entries);
         if (refs == 0) fail("Invalid native entry point");
         else finishIndexing(h.module, h.builder, refs, entries::size, imports);
@@ -338,7 +338,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
             fail("Invalid array check");
     }
     pub mt arrayCall(string operation, ValueRef[] args, TypeRef? element ?: null) {
-        if (!valid()) return;
+        return |!valid()|;
         usize refs := valueRefs(h.context, args);
         if (refs == 0 || (element != null && !element.belongsTo(h.context)) ||
             !buildArrayCall(h.builder, operation, refs, args::size, if (element == null) 0 else element.handle))
@@ -355,7 +355,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
                      buildCellBacking(h.builder, owner.handle, buffer.handle) else 0, "Invalid array cell backing");
 
     pub mt cellsCall(string operation, final ValueRef[] args) {
-        if (!valid()) return;
+        return |!valid()|;
         usize refs := valueRefs(h.context, args);
         if (refs == 0 || !buildCellsCall(h.builder, operation, refs, args::size)) fail("Invalid cell runtime call");
         freeRefs(refs);
@@ -368,7 +368,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
                      "Invalid row layout");
 
     pub mt rowsCall(string operation, ValueRef[] args, ValueRef layout) {
-        if (!valid()) return;
+        return |!valid()|;
         args.append(layout);
         usize refs := valueRefs(h.context, args);
         if (refs == 0 || !buildRowsCall(h.builder, operation, refs, args::size)) fail("Invalid row runtime call");

@@ -39,13 +39,12 @@ fn<ValueRef> property(FunctionLowering f, ResolvedType subject, usize index) = i
 // Metadata identity is observable through equality. Keep one address for
 // each nominal type, and retain the nullable spelling in its name.
 pub fn<ValueRef> metadata(FunctionLowering f, ResolvedType type) {
-    for (def item <- f.owner.metadata) {
-        if (item.type.symbol == type.symbol && item.type.name == type.name) return item.address;
-    }
+    for (def item <- f.owner.metadata) |item.type.symbol == type.symbol, item.type.name == type.name|
+        return item.address;
     def m := f.module;
     def subject := type.payload();
     ValueRef record = m.insert(m.initial(recordType(f)), 0, m.textLiteral(type.spelling()));
-    if (subject.array()) record = m.insert(record, 1, metadata(f, subject.element()));
+    record = m.insert(record, 1, metadata(f, subject.element())) |subject.array()|;
     for (usize i <- 2..9) record = m.insert(record, i, property(f, subject, i));
     def address := m.constantGlobal("cloth.type", record, false);
     f.owner.metadata.append({type, address});
@@ -56,7 +55,7 @@ fn<ResolvedType?> represented(FunctionLowering f, NodeId id) {
     def n := f.unit.node(id);
     if (n.kind == |(.GroupExpression, .CastExpression))
         return represented(f, f.unit.child(id, 0));
-    if (n.kind != NodeKind.ProviderExpression) return null;
+    return null |n.kind != NodeKind.ProviderExpression|;
     def base := f.unit.child(id, 0);
     if (n.value == "type") {
         return f.typeOf(base);
@@ -73,7 +72,7 @@ pub fn<ValueRef> query(FunctionLowering f, NodeId id, NodeId base, string name) 
     // Ordinary queries still evaluate the receiver when its type is known.
     ResolvedType? known := represented(f, base);
     def address := expression(f, base);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     // Pair each field with the flag that makes it available. Zero means
     // the query is valid for every type.
     usize index, usize guard, string requirement = name... {

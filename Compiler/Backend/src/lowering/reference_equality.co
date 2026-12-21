@@ -29,7 +29,7 @@ pub fn<FunctionRef> comparisonBody(ProgramLowering owner, ResolvedType type, str
     def left := m.parameter(0);
     def peer := m.parameter(1);
     for (def name <- [Operator.ONotEqual.spelling, Operator.OEqual.spelling]) {
-        if (name == Operator.ONotEqual && op == Operator.OEqual) continue;
+        continue |name == Operator.ONotEqual, op == Operator.OEqual|;
         def methods := referenceEquality(program, type, name);
         for (def i <- 0..methods::size) {
             def method := methods[i];
@@ -39,8 +39,7 @@ pub fn<FunctionRef> comparisonBody(ProgramLowering owner, ResolvedType type, str
             m.position(matched);
             bool competing = false;
             ValueRef tie = m.constant(m.integer(1), 0);
-            for (def j <- (i + 1)..methods::size) {
-                if (moreSpecific(program, method, methods[j])) continue;
+            for (def j <- (i + 1)..methods::size) |!moreSpecific(program, method, methods[j])| {
                 competing = true;
                 tie = m.binary(Operator.OPipe, tie, matchesPeer(owner, peer, methods[j].parameter), false);
             }
@@ -59,7 +58,7 @@ pub fn<FunctionRef> comparisonBody(ProgramLowering owner, ResolvedType type, str
                 def pair := m.structure([byte, handle]);
                 argument = m.insert(m.insert(m.initial(pair, false), 0, m.constant(byte, 1)), 1, peer);
             }
-            if (!owner.valid()) return function;
+            return function |!owner.valid()|;
             ValueRef result = m.invoke(body, [left, argument]);
             if (name != op)
                 result = m.integerCast(m.compare(Operator.OEqual, result, m.constant(byte, 0), false), byte, false);

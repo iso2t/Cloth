@@ -23,7 +23,7 @@ pub fn parseCharacter(Parser p) {
 }
 
 fn<string> decode(string text) {
-    if (text.indexOf("\\") == null) return text;
+    return text |text.indexOf("\\") == null|;
     string result = "";
     usize i = 0;
     while (i < text::size) {
@@ -57,7 +57,7 @@ pub fn parseString(Parser p) {
             while (!p.failed) {
                 string part := p.require(TokenType.StringSegment, "string text");
                 text += decode(part.replace("{{", "{").replace("}}", "}"));
-                if (p.isToken(TokenType.InterpolationEnd)) break;
+                break |p.isToken(TokenType.InterpolationEnd)|;
                 p.finish(segment, NodeKind.StringSegment, text);
                 text = "";
                 Mark hole := p.mark();

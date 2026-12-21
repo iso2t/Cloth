@@ -87,15 +87,15 @@ GROUP = re.compile(
 )
 
 
-# The 0.0.4 seed understands matches, but predates "when", guard pipes
-# and the uniform "= body;" syntax. Only translate the temporary driver.
-MATCH_TOKEN = re.compile(rf"//[^\n]*|/\*[\s\S]*?\*/|{QUOTED}|\.\.\.|\.\.=|===|[=!<>:]=|\|\||\w+|\S")
+# Some seeds understand "when" but predate guards. Only translate
+# the forms used by the temporary driver. Both compared stages use Cloth.
+SEED_TOKEN = re.compile(rf"//[^\n]*|/\*[\s\S]*?\*/|{QUOTED}|\.\.\.|\.\.=|===|[=!<>:]=|\|\||\w+|\S")
 
 
-def seed_matches(source):
-    if "..." not in source or "when" not in source:
+def seed_control_flow(source, legacy_matches):
+    if "|" not in source and (not legacy_matches or "..." not in source):
         return source
-    tokens = [m for m in MATCH_TOKEN.finditer(source) if not m[0].startswith(("//", "/*"))]
+    tokens = [m for m in SEED_TOKEN.finditer(source) if not m[0].startswith(("//", "/*"))]
     words = [m[0] for m in tokens]
     stack, close = [], {}
     for i, word in enumerate(words):
@@ -103,6 +103,7 @@ def seed_matches(source):
             stack.append(i)
         elif word in (")", "]", "}") and stack:
             close[stack.pop()] = i
+    opened = {end: start for start, end in close.items()}
 
     # Skip nested delimiters so arguments, literals and nested matches keep
     # their own separators. The outer loop visits each nested match in turn.
@@ -110,6 +111,48 @@ def seed_matches(source):
         while start < stop and words[start] != delimiter:
             start = close.get(start, start) + 1
         return start
+
+    def pipes(start, stop):
+        # A comparison such as == |(a, b) owns its prefix pipe.
+        while start < stop:
+            pipe = find(start, stop, "|")
+            if pipe >= stop:
+                return
+            if not (words[pipe - 1] in ("when", "is", "==", "!=", "===", "<", ">", "<=", ">=", ":")
+                    and pipe + 1 < stop and words[pipe + 1] == "("):
+                yield pipe
+            start = pipe + 1
+
+    def suffix(first, end):
+        # As in suffixGuard, the last pair of pipes delimits the guard.
+        # Earlier pipes may be bitwise OR in the value or match pattern.
+        opening = max(pipes(first, end), default=None)
+        if opening is None:
+            raise ValueError("expected '|condition|' in a compiler statement or match arm")
+        return opening
+
+    def statement_start(end):
+        # Skip calls, subscripts and returned literals as a unit. A '}' on
+        # its own can also end the preceding statement's block.
+        while end and words[end - 1] not in (";", "{"):
+            pos = opened.get(end - 1, end - 1)
+            if words[end - 1] == "}" and (not pos or words[pos - 1] not in ("return", "=")):
+                break
+            end = pos
+            if words[end] in ("return", "break", "continue"):
+                break
+        return end
+
+    def condition(opening, end, keep_pipes=False):
+        # Only top-level commas separate tests. Keep || inside its test.
+        tests = []
+        start = opening + 1
+        while start < end:
+            comma = find(start, end, ",")
+            tests.append(source[tokens[start].start():tokens[comma - 1].end()])
+            start = comma + 1
+        test = tests[0] if len(tests) == 1 else "(" + ") && (".join(tests) + ")"
+        return f"|{test}|" if keep_pipes else f"if ({test})"
 
     def is_block(start, stop):
         # Mirror armBlock in the parser. Keep '=' and ';' on struct literals.
@@ -123,7 +166,34 @@ def seed_matches(source):
                 and (words[first] == "if" or find(first, last, "...") < last))
 
     edits = []
+    header_end = -1
     for i, word in enumerate(words):
+        if i <= header_end:
+            continue
+        if word in ("fn", "mt", "typedef"):
+            # The compiler's contracts are side-effect-free assertions. Omit
+            # them only in the temporary driver built by a pre-guard seed.
+            opening = i + 1
+            while opening < len(words) and words[opening] not in ("|", "{", "=", ";", "}"):
+                opening = close.get(opening, opening) + 1
+            if opening < len(words) and words[opening] == "|":
+                end = next(pipes(opening + 1, len(words)), None)
+                if end is None or end + 1 >= len(words) or words[end + 1] not in ("{", "=", ";"):
+                    raise ValueError("expected a closing '|' in a compiler declaration guard")
+                edits.append((tokens[opening].start(), tokens[end].end(), ""))
+                header_end = end
+        if word in ("for", "while") and i + 1 in close:
+            opening = close[i + 1] + 1
+            if opening < len(words) and words[opening] == "|":
+                end = next(pipes(opening + 1, len(words)), None)
+                if end is None:
+                    raise ValueError("expected a closing '|' in a compiler loop guard")
+                edits.append((tokens[opening].start(), tokens[end].end(), condition(opening, end)))
+        if word == "|" and i + 1 < len(words) and words[i + 1] == ";":
+            first = statement_start(i)
+            opening = suffix(first, i)
+            action = source[tokens[first].start():tokens[opening].start()].rstrip()
+            edits.append((tokens[first].start(), tokens[i].end(), condition(opening, i) + " " + action))
         if word != "..." or i + 1 == len(words) or words[i + 1] != "{":
             continue
         arm, end = i + 2, close[i + 1]
@@ -133,28 +203,21 @@ def seed_matches(source):
             semi = find(assign + 1, end, ";")
             if semi >= end:
                 raise ValueError("expected '= body;' in a compiler match arm")
-            if words[first] == "_":
-                edits.append((tokens[arm].start(), tokens[first].end(), "else"))
-            else:
-                edits.append((tokens[arm].start(), tokens[arm].end(), ""))
             if words[assign - 1] == "|":
-                opening = first
-                if words[first] in ("is", "==", "!=", "===", "<", ">", "<=", ">="):
-                    opening += 1
-                # A leading |(a, b) is a group, regardless of any guard.
-                opening = close.get(opening, opening) + 1
-                while opening < assign - 1:
-                    if (words[opening] == "|" and tokens[opening - 1].end() < tokens[opening].start()
-                            and tokens[opening].end() == tokens[opening + 1].start()):
-                        break
-                    opening = close.get(opening, opening) + 1
-                if opening == assign - 1:
-                    raise ValueError("expected '|condition|' in a compiler match arm")
-                edits.append((tokens[opening].start(), tokens[opening].end(), "if ("))
-                edits.append((tokens[assign - 1].start(), tokens[assign - 1].end(), ")"))
-            if is_block(assign + 1, semi):
-                edits.append((tokens[assign].start(), tokens[assign].end(), ""))
-                edits.append((tokens[semi].start(), tokens[semi].end(), ""))
+                opening = suffix(first, assign - 1)
+                # Seeds with 'when' still need a single predicate per arm.
+                guard = condition(opening, assign - 1, keep_pipes=not legacy_matches)
+                if legacy_matches and tokens[opening - 1].end() == tokens[opening].start():
+                    guard = " " + guard
+                edits.append((tokens[opening].start(), tokens[assign - 1].end(), guard))
+            if legacy_matches:
+                if words[first] == "_":
+                    edits.append((tokens[arm].start(), tokens[first].end(), "else"))
+                else:
+                    edits.append((tokens[arm].start(), tokens[arm].end(), ""))
+                if is_block(assign + 1, semi):
+                    edits.append((tokens[assign].start(), tokens[assign].end(), ""))
+                    edits.append((tokens[semi].start(), tokens[semi].end(), ""))
             arm = semi + 1
     parts, pos = [], 0
     for start, end, replacement in sorted(edits):
@@ -163,7 +226,7 @@ def seed_matches(source):
     return "".join(parts) + source[pos:]
 
 
-def seed_source(source, enums):
+def seed_source(source, enums, legacy_matches=True):
     def expand(match):
         if not match["left"]:
             return match[0]
@@ -177,10 +240,11 @@ def seed_source(source, enums):
         expanded = join.join(f"{match['left']} {match['op']} {item}" for item in items)
         return f"{match['prefix']}({expanded})"
 
-    return GROUP.sub(expand, seed_matches(source))
+    source = seed_control_flow(source, legacy_matches)
+    return GROUP.sub(expand, source) if legacy_matches else source
 
 
-def seed_project(project, stdlib):
+def seed_project(project, stdlib, legacy_matches):
     shutil.copyfile(PROJECT / "build.k", project / "build.k")
     for name in ("Frontend", "Backend", "Diagnostics", "Runtime/include", "ThirdParty"):
         shutil.copytree(PROJECT / name, project / name)
@@ -195,8 +259,8 @@ def seed_project(project, stdlib):
         for name, body in re.findall(r"typedef<enum>\s+(\w+)\s*\{\s*pub\s*\{([\w,\s]+);", source):
             enums[name] = {"." + case.strip() for case in body.split(",")}
     for path, source in sources.items():
-        if "|(" in source or "&(" in source or "..." in source:
-            path.write_text(seed_source(source, enums), encoding="utf-8")
+        if "|" in source or "&(" in source or "..." in source:
+            path.write_text(seed_source(source, enums, legacy_matches), encoding="utf-8")
     return library
 
 
@@ -219,7 +283,12 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
             args.extend(["--stdlib", library])
         if runtime_dir:
             args.extend(["--runtime-dir", runtime_dir])
-        built = Path(output(*args, env=env))
+        # Keep runtime diagnostic sites independent of the checkout and
+        # staging directories, including when the driver finds its own stdlib.
+        bundled = library or (tool or SEED / COMPILER).parent / STDLIB
+        built = Path(output(*args, env=dict(env,
+            CLOTH_BOOTSTRAP_SOURCE_PREFIX=str(project.parent.resolve()) + os.sep,
+            CLOTH_BOOTSTRAP_STDLIB_PREFIX=str(bundled.resolve()) + os.sep)))
         if output(built, "--print-target") != target:
             raise ValueError(f"rebuilt compiler does not target {target}")
         return built
@@ -227,16 +296,31 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
     # Both compared stages compile the unmodified sources.
     if stdlib:
         seed = compiler or SEED / COMPILER
-        probe = subprocess.run([seed, "-P", "--src", PROJECT / "Frontend/src/main.co"],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if probe.returncode == 1:
-            print("Building a driver for the new syntax with the older seed", flush=True)
-            with tempfile.TemporaryDirectory(dir=stdlib.parent) as tmp:
-                project = Path(tmp)
-                library = seed_project(project, stdlib)
+        with tempfile.TemporaryDirectory(dir=stdlib.parent) as tmp:
+            project = Path(tmp)
+
+            probe = project / "probe.co"
+            ir = project / "probe.ll"
+
+            def accepts(source, *options):
+                probe.write_text(source, encoding="utf-8")
+                result = subprocess.run([seed, *options, "--src", probe],
+                                        env=dict(env, CLOTH_BOOTSTRAP_SOURCE_PREFIX=str(project.resolve()) + os.sep),
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if result.returncode == 1:
+                    return False
+                result.check_returncode()
+                return True
+
+            # Some development seeds parse guard lists but still embed
+            # absolute paths, which would make the two stages differ.
+            if not accepts("pub fn test(bool ok) |ok, ok| {}", "--kind", "library", "--module-name", "Probe",
+                           "--emit", "llvm-ir", "-o", ir) or b'c"probe.co\\00"' not in ir.read_bytes():
+                print("Building a compatibility driver with the older seed", flush=True)
+                legacy_matches = not accepts("fn test(bool ok) { ok... { when _ = {}; } }", "-P")
+                library = seed_project(project, stdlib, legacy_matches)
                 bridge = compile_driver(seed, "seed-driver", project=project, library=library)
                 return compile_driver(bridge)
-        probe.check_returncode()
     return compile_driver(compiler)
 
 

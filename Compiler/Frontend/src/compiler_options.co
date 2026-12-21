@@ -23,7 +23,7 @@ pub typedef<enum> Mode(pub isize status) {
     }
 }
 
-pub typedef<struct> COptions {
+pub typedef<struct> COptions |bits == |(32, 64)| {
     pub {
         Mode mode, 
         string path;
@@ -82,7 +82,7 @@ typedef<enum> Option(pub string flag, pub string hint, pub string help = "") {
 }
 
 fn<Option?> optionFor(string flag) {
-    for (def option <- Option::values) if (option.flag == flag) return option;
+    for (def option <- Option::values) |option.flag == flag| return option;
     return null;
 }
 
@@ -93,19 +93,18 @@ pub fn printHelp() {
                  "  cloth --help\n"
                  "  cloth --version\n\n"
                  "Options");
-    for (def option <- Option::values) {
-        if (option.help == "") continue;
+    for (def option <- Option::values) |option.help != ""| {
         string name = option.flag;
-        if (option.hint != "") name += " <" + option.hint + ">";
+        name += " <" + option.hint + ">" |option.hint != ""|;
         while (name::size < 32) name += " ";
         std::println("  " + name + "  " + option.help);
     }
 }
 
 fn<bool> validModule(string name) {
-    if (name == |("", Operator.OUnderscore) || !identifierStart(name.charAt(0))) return false;
-    for (def i <- 1..name::size) if (!identifierContinue(name.charAt(i))) return false;
-    for (def keyword <- Keyword::values) if (keyword.reserved && name == keyword) return false;
+    return false |name == |("", Operator.OUnderscore) || !identifierStart(name.charAt(0))|;
+    for (def i <- 1..name::size) |!identifierContinue(name.charAt(i))| return false;
+    for (def keyword <- Keyword::values) |keyword.reserved, name == keyword| return false;
     return true;
 }
 
@@ -127,15 +126,13 @@ fn<SourceModule?> parseModule(Option option, string value, final COptions option
         error(DiagnosticCode.InvalidOptionValue.code, #"{option.flag} requires a Cloth identifier as the module name");
         return null;
     }
-    if (option == Option.Name) return {"", name, ""};
+    return {"", name, ""} |option == Option.Name|;
     string input := value.substring(split + 1, value::size);
     if (option == Option.SourceModule) {
-        for (def existing <- options.sourceModules) {
-            if (existing.name == name && existing.owner == owner) {
-                error(DiagnosticCode.InvalidCompilationRequest.code,
-                      #"Duplicate source module '{label}' at '{existing.path}' and '{input}'");
-                return null;
-            }
+        for (def existing <- options.sourceModules) |existing.name == name, existing.owner == owner| {
+            error(DiagnosticCode.InvalidCompilationRequest.code,
+                  #"Duplicate source module '{label}' at '{existing.path}' and '{input}'");
+            return null;
         }
     } else {
         for (def mapping <- options.modules) {
@@ -173,7 +170,7 @@ fn<bool> validRequest(final COptions options, Mode inspection, string emitFlag) 
     }
     for (def mapping <- options.sourceModules) {
         bool known = mapping.owner == "";
-        for (def dependency <- options.modules) if (dependency.startsWith(mapping.owner + "=")) known = true;
+        for (def dependency <- options.modules) |dependency.startsWith(mapping.owner + "=")| known = true;
         if (!known || options.path == "" || scan != "") {
             error(DiagnosticCode.InvalidCompilationRequest.code,
                   "--source-module requires a checked source and a declared --extern for a qualified owner");
@@ -311,7 +308,7 @@ pub fn<COptions?> parseOptions(final string[] args) {
             };
             when |(.Name, .SourceModule, .External) = {
                 SourceModule? mapping := parseModule(option, value, options);
-                if (mapping == null) return null;
+                return null |mapping == null|;
                 option... {
                     when .Name = { options.moduleName = mapping.name; };
                     when .SourceModule = { options.sourceModules.append(mapping); };
@@ -321,17 +318,17 @@ pub fn<COptions?> parseOptions(final string[] args) {
         }
     }
 
-    if (options.mode == |(Mode.Help, Mode.Version)) return options;
+    return options |options.mode == |(Mode.Help, Mode.Version)|;
 
     // A bare path dumps tokens or emits an executable. --src defaults to a checked library.
-    if (kind == "" && (explicitSource || options.path == "" || options.moduleName != "")) kind = "library";
+    kind = "library" |kind == "", (explicitSource || options.path == "" || options.moduleName != "")|;
     options.executable = kind == "executable" || (kind == "" && options.format != null);
     if (options.mode != Mode.PrintTarget) {
         bool check := options.format != null || kind != "" || options.hasCInputs() || options.record
                       || options.sourceModules::size != 0;
         options.mode = if (inspection == Mode.Tokens && check) Mode.Check else inspection;
     }
-    if (!validRequest(options, inspection, emitFlag)) return null;
-    if (options.mode == Mode.Check && options.library == "") options.library = defaultLibrary();
+    return null |!validRequest(options, inspection, emitFlag)|;
+    options.library = defaultLibrary() |options.mode == Mode.Check, options.library == ""|;
     return options;
 }

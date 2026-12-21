@@ -22,7 +22,7 @@ pub typedef<enum> NodeKind {
         ResultList, MemberCallExpression, ScopedCallExpression, SafeMemberCallExpression,
         CallExpression, NamedArgument, MemberExpression, SafeMemberExpression, ProviderExpression,
         IndexExpression, NewExpression, DeleteExpression, GuardedAccessExpression,
-        QuantifiedComparison, ComparisonSubject, InferredCase, MatchExpression, MatchPattern;
+        QuantifiedComparison, ComparisonSubject, InferredCase, MatchExpression, MatchSubject, MatchPattern;
     }
 }
 
@@ -30,17 +30,20 @@ pub typedef<enum> NodeKind {
 // range in the edge array. Token ranges are half open.
 pub typedef<struct> NodeId { pub usize index; }
 
-pub typedef<struct> Node {
+pub typedef<struct> Node |firstToken <= pastToken| {
     pub NodeKind kind, pub string value, pub TokenSpan span,
     pub usize firstToken, pub usize pastToken, pub usize firstChild, pub usize childCount;
+
+    pub mt<usize> childOffset(usize index) |index < childCount| = firstChild + index;
 
     // Conditionals store test/body pairs followed by an optional fallback.
     // A match starts with its subject. Statement guards have one pair.
     pub mt<usize> firstTest() = if (kind == NodeKind.MatchExpression) 1 else 0;
     pub mt<bool> isArm(usize i) = i >= firstTest() && (i + 1 == childCount || (i - firstTest()) % 2 == 1);
+    pub mt<bool> isJump() = kind == |(.ReturnStatement, .BreakStatement, .ContinueStatement, .JumpGuard);
 }
 
-pub final typedef<class> SourceUnit {
+pub final typedef<class> SourceUnit |tokens::size != 0| {
     def<Token[]> tokens = [];
     def<Node[]> nodes = [];
     def<NodeId[]> edges = [];
@@ -69,17 +72,23 @@ pub final typedef<class> SourceUnit {
         usize index := tokens::size - 1;
         return tokens[index];
     }
-    pub mt<NodeId> root() = pending[0];
+    pub mt<NodeId> root() |pending::size == 1| = pending[0];
     pub mt<Node> node(NodeId id) {
         usize index := id.index;
         return nodes[index];
     }
     pub mt<NodeId> child(NodeId id, usize index) {
-        usize offset := node(id).firstChild + index;
+        usize offset := node(id).childOffset(index);
         return edges[offset];
     }
 
     pub mt<Node> childNode(NodeId id, usize index) = node(child(id, index));
+
+    // Only named matches wrap the operand in a declaration.
+    pub mt<NodeId> matchOperand(NodeId id) {
+        def subject := child(id, 0);
+        return if (node(subject).kind == NodeKind.MatchSubject) child(subject, 0) else subject;
+    }
 
     // Parentheses group a read without changing which binding it reads.
     pub mt<NodeId> ungroup(NodeId id) {
@@ -90,7 +99,7 @@ pub final typedef<class> SourceUnit {
     pub mt<NodeId?> first(NodeId id, NodeKind kind) {
         for (def i <- 0..node(id).childCount) {
             NodeId item := child(id, i);
-            if (node(item).kind == kind) return item;
+            return item |node(item).kind == kind|;
         }
         return null;
     }
@@ -101,7 +110,7 @@ pub final typedef<class> SourceUnit {
     pub mt<bool> modifier(NodeId id, string word) {
         for (def i <- 0..node(id).childCount) {
             Node item := childNode(id, i);
-            if (item.kind == NodeKind.Modifier && item.value == word) return true;
+            return true |item.kind == NodeKind.Modifier, item.value == word|;
         }
         return false;
     }
@@ -116,8 +125,8 @@ pub final typedef<class> SourceUnit {
             while (index < item.pastToken && token(index).lexeme != Keyword.KOperator) index++;
             index++;
             NodeId? selector := first(id, NodeKind.TypeReference);
-            if (selector != null) index = node(selector).pastToken + 1;
-            if (token(index).lexeme == Operator.OColonColon) index++;
+            index = node(selector).pastToken + 1 |selector != null|;
+            index++ |token(index).lexeme == Operator.OColonColon|;
             TokenSpan span = token(index).span;
             while (index + 1 < item.pastToken && token(index + 1).lexeme != Operator.OParenOpen) {
                 index++;
@@ -129,7 +138,7 @@ pub final typedef<class> SourceUnit {
         while (index < item.pastToken) {
             if (next < item.childCount && childNode(id, next).firstToken <= index) {
                 Node part := childNode(id, next);
-                if (part.pastToken > index) index = part.pastToken;
+                index = part.pastToken |part.pastToken > index|;
                 next++;
             } else {
                 if (token(index).lexeme == item.value) return token(index).span;
@@ -142,12 +151,12 @@ pub final typedef<class> SourceUnit {
     // A production records the stack height before parsing its children.
     // Reducing it replaces just those children with the completed node.
     pub mt<usize> height() = pending::size;
-    pub mt<NodeId> lastId() = pending[pending::size - 1];
+    pub mt<NodeId> lastId() |pending::size != 0| = pending[pending::size - 1];
     pub mt<Node> last() = node(lastId());
 
     // Each pending root ends a complete postorder subtree. A speculative
     // production only appends nodes and edges above its saved stack height.
-    pub mt rewind(usize base) {
+    pub mt rewind(usize base) |base <= pending::size| {
         usize keep := if (base == 0) 0 else pending[base - 1].index + 1;
         while (pending::size > base) pending.removeAt(pending::size - 1);
         while (nodes::size > keep) nodes.removeAt(nodes::size - 1);
@@ -155,7 +164,8 @@ pub final typedef<class> SourceUnit {
         while (edges::size > keep - base) edges.removeAt(edges::size - 1);
     }
 
-    pub mt reduce(NodeKind kind, string value, usize start, usize past, usize base, usize firstByte ?: 0) {
+    pub mt reduce(NodeKind kind, string value, usize start, usize past, usize base, usize firstByte ?: 0)
+        |base <= pending::size, start <= past, past <= tokens::size| {
         TokenSpan span = token(start).span;
         span.start.offset += firstByte;
         span.start.column += firstByte;

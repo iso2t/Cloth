@@ -29,7 +29,7 @@ pub fn assignArray(FunctionLowering f, NodeId site, ValueRef slot, ResolvedType 
     def m := f.module;
     def array := type.payload();
     def storage := descriptor(m, array);
-    if (!f.active()) return;
+    return |!f.active()|;
     ValueRef dest = slot;
     ValueRef buffer = value;
     if (type.nullable()) {
@@ -52,19 +52,19 @@ pub fn assignArray(FunctionLowering f, NodeId site, ValueRef slot, ResolvedType 
 }
 
 pub fn<ValueRef> snapshot(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, bool transfer ?: false) {
-    if (!f.active()) return value;
+    return value |!f.active()|;
     def m := f.module;
-    if (!transfer && type.name == Keyword.KString && m.constantValueOf(value)) return value;
+    return value |!transfer, type.name == Keyword.KString, m.constantValueOf(value)|;
     if (f.owner.ownsBuffers(type)) {
         def slot := f.ownStruct(site, type, true, transfer);
         assignStruct(f, site, type, slot, value);
         return m.load(slot);
     }
-    if (!type.payload().dynamicArray()) return value;
+    return value |!type.payload().dynamicArray()|;
     // A returned descriptor transfers ownership to the caller.
     def slot := f.ownArray(site, type, true, transfer);
     assignArray(f, site, slot, type, value);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     return m.load(slot);
 }
 
@@ -90,7 +90,7 @@ fn<ValueRef> convertRows(FunctionLowering f, NodeId id, ValueRef value, Resolved
     }
     def rows := f.owner.valueType(f.context, id, open);
     def layout := f.owner.rowLayout(f, id, open);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     ValueRef result = value;
     if (!source.dynamicArray()) {
         def flat := f.owner.valueType(f.context, id, source);
@@ -145,11 +145,11 @@ pub fn<ValueRef> convertArray(FunctionLowering f, NodeId id, ValueRef value, Res
     usize? count := target.length();
     if (source.dynamicArray() && count != null) {
         def type := f.owner.valueType(f.context, id, target);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         def data := m.extract(value, 0);
         def length := m.extract(value, 1);
         m.checkArray(m.compare(Operator.ONotEqual, length, word(f, count), false), true);
-        if (count == 0) return m.initial(type);
+        return m.initial(type) |count == 0|;
         return readSlot(f, id, target, data);
     }
     f.fail(id, "Cannot convert array extents");
@@ -168,21 +168,20 @@ pub fn<ValueRef> literal(FunctionLowering f, NodeId id) {
 pub fn<ValueRef> arrayValue(FunctionLowering f, NodeId id, ResolvedType type, NodeId[] items, bool formatParts ?: false) {
     def m := f.module;
     // A group that exits cannot materialize an array or retain its cells.
-    for (def item <- items) {
-        if (f.owner.program.expression(f.context, item).fallsThrough) continue;
+    for (def item <- items) |!f.owner.program.expression(f.context, item).fallsThrough| {
         for (def operand <- items) {
             if (formatParts) consoleText(f, operand);
             else expression(f, operand);
-            if (!f.active()) break;
+            break |!f.active()|;
         }
         return {0, 0};
     }
     def element := if (type.dynamicArray()) type.element().openArray() else type.element();
     f.owner.valueType(f.context, id, type);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     usize count := items::size;
     def storage := f.owner.valueType(f.context, id, element);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     if (type.dynamicArray() && element.hasArrayShape()) {
         def layout := f.owner.rowLayout(f, id, type);
         def dest := f.ownArray(id, type, true);
@@ -191,7 +190,7 @@ pub fn<ValueRef> arrayValue(FunctionLowering f, NodeId id, ResolvedType type, No
         for (def i <- 0..count) {
             NodeId item := items[i];
             def row := f.lowerAs(item, element);
-            if (!f.active()) return {0, 0};
+            return {0, 0} |!f.active()|;
             m.rowsCall("insert", [dest, word(f, i), m.spill(storage, row)], layout);
         }
         return m.load(dest);
@@ -200,13 +199,11 @@ pub fn<ValueRef> arrayValue(FunctionLowering f, NodeId id, ResolvedType type, No
     for (def i <- 0..count) {
         NodeId item := items[i];
         def value := if (formatParts) consoleText(f, item) else f.lowerAs(item, element);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         cells.append(snapshot(f, item, element, value));
     }
     ValueRef result = m.initialArray(storage, cells);
-    for (def i <- 0..count) {
-        if (!m.constantValueOf(cells[i])) result = m.insert(result, i, cells[i]);
-    }
+    for (def i <- 0..count) |!m.constantValueOf(cells[i])| result = m.insert(result, i, cells[i]);
     if (type.dynamicArray()) return borrow(f, m.spill(m.array(storage, count), result), count);
     return result;
 }
@@ -215,14 +212,14 @@ pub fn<ValueRef> arraySize(FunctionLowering f, NodeId id) {
     def type := f.typeOf(id);
     if (f.owner.program.expression(f.context, id).receiver) {
         usize? count := type.length();
-        if (count != null) return word(f, count);
+        return word(f, count) |count != null|;
         f.fail(id, "Expected a fixed array type for ::size");
         return {0, 0};
     }
     def value := expression(f, id);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     usize? length := type.length();
-    if (length != null) return word(f, length);
+    return word(f, length) |length != null|;
     f.module.extract(value, 0);
     return f.module.extract(value, 1);
 }

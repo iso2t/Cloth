@@ -102,13 +102,13 @@ fn<unsigned int<8>> errorByte(int code, usize index) = interop<C> {
 };
 
 fn<bool> result(string path, int code) {
-    if (code == 0) return true;
+    return true |code == 0|;
     if (code == -1) error(DiagnosticCode.OutputIo.code, #"Expected a regular file for output '{path}'");
     else {
         unsigned int<8>[] bytes = [];
         while (true) {
             def byte := errorByte(code, bytes::size);
-            if (byte == 0) break;
+            break |byte == 0|;
             bytes.append(byte);
         }
         string reason := std::decodeUtf8(bytes) ?: "I/O error";
