@@ -25,7 +25,7 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
 
     // After the first diagnostic, give all callers the EOF sentinel as they unwind.
     pub mt<Token> peek(usize offset ?: 0) {
-        if (failed) return unit.end();
+        return unit.end() |failed|;
         return unit.token(index + offset);
     }
     pub mt<Token> previous() = if (index == 0) peek() else unit.token(index - 1);
@@ -66,8 +66,8 @@ pub final typedef<class> Parser(pub SourceUnit unit) {
         if (at(Operator.OPipe) && at(Operator.OAssign, 1) && peek().touches(peek(1)))
             return Operator.OPipeEqual.spelling;
         if (at(Operator.OGreater) && peek().touches(peek(1))) {
-            if (at(Operator.OGreater, 1)) return Operator.OShiftRight.spelling;
-            if (at(Operator.OGreaterEqual, 1)) return Operator.OShiftRightEqual.spelling;
+            return Operator.OShiftRight.spelling |at(Operator.OGreater, 1)|;
+            return Operator.OShiftRightEqual.spelling |at(Operator.OGreaterEqual, 1)|;
         }
         return peek().lexeme;
     }

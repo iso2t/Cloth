@@ -39,8 +39,8 @@ fn<TypeRef> descriptor(FunctionLowering f) {
 
 fn<usize> ownerIndex(FunctionLowering f) {
     usize index = 1;
-    if (f.owner.program.arrayBorrows) index++;
-    if (f.owner.program.constraintBorrows) index++;
+    index++ |f.owner.program.arrayBorrows|;
+    index++ |f.owner.program.constraintBorrows|;
     return index;
 }
 
@@ -53,7 +53,7 @@ pub fn<BorrowedSlot> unpackBorrow(FunctionLowering f, ValueRef address, bool wri
     def m := f.module;
     def program := f.owner.program;
     BorrowedSlot slot = {address, {0, 0}, {0, 0}, {0, 0}};
-    if (!f.active() || (!program.arrayBorrows && !program.objectBorrows && !program.constraintBorrows)) return slot;
+    return slot |!f.active() || (!program.arrayBorrows && !program.objectBorrows && !program.constraintBorrows)|;
     def data := m.loadBuffer(descriptor(f), address);
     def base := m.extract(data, 0);
     slot.cell = base;
@@ -62,14 +62,14 @@ pub fn<BorrowedSlot> unpackBorrow(FunctionLowering f, ValueRef address, bool wri
         slot.owner = m.extract(base, 1);
         slot.permission = m.extract(base, 2);
     }
-    if (program.arrayBorrows) slot.stamp = m.extract(data, 1);
+    slot.stamp = m.extract(data, 1) |program.arrayBorrows|;
     if (program.constraintBorrows && writableNumber)
         f.borrowBounds(slot.cell, m.extract(data, if (program.arrayBorrows) 2 else 1));
     return slot;
 }
 
 pub fn checkElement(FunctionLowering f, BorrowedSlot? slot, bool? direct ?: null) {
-    if (slot == null || !f.active()) return;
+    return |slot == null || !f.active()|;
     def m := f.module;
     // A class field still has its original handle during capture. The
     // callee receives a packed descriptor with a dynamic permission.
@@ -103,7 +103,7 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
             result.slot.permission = f.permission;
         } else {
             BorrowedSlot? cell := f.heapBorrow(id);
-            if (cell != null) result.slot = cell;
+            result.slot = cell |cell != null|;
         }
         return result;
     }
@@ -113,11 +113,11 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
     }
     def base := f.unit.child(id, 0);
     result = capture(f, base);
-    if (!f.active()) return result;
+    return result |!f.active()|;
     def address := f.view(base, result.slot.cell, true);
     if (n.kind == NodeKind.MemberExpression) {
         f.checkCell(base);
-        if (f.loopDepth != 0) result.path += "." + n.value;
+        result.path += "." + n.value |f.loopDepth != 0|;
         result.slot.cell = project(f, base, id, address, true);
         return result;
     }
@@ -126,7 +126,7 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
     if (!array.dynamicArray()) {
         usize count := array.length() ?: 0;
         def offset := fixedOffset(f, index, count);
-        if (!f.active()) return result;
+        return result |!f.active()|;
         checkElement(f, result.slot, result.direct);
         result.slot.cell = m.cell(f.storageType(base), address, offset);
         if (f.loopDepth != 0) {
@@ -152,7 +152,7 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
     def generation := m.runtime("array_borrow", m.integer(64), [pointer]);
     result.slot.stamp = m.insert(m.insert(m.initial(stamp, false), 0, pointer), 1, generation);
     def raw := expression(f, index);
-    if (!f.active()) return result;
+    return result |!f.active()|;
     checkElement(f, result.slot, result.direct);
     def offset := checkedIndex(f, index, raw, buffer.length, f.owner.program.sizeBits);
     result.slot.cell = m.cell(element, buffer.data, offset, true);
@@ -161,11 +161,11 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
 
 pub fn<ValueRef> captureAddress(FunctionLowering f, NodeId id) {
     def origin := capture(f, id);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def slot := origin.slot;
     def m := f.module;
     def program := f.owner.program;
-    if (!program.arrayBorrows && !program.objectBorrows && !program.constraintBorrows) return slot.cell;
+    return slot.cell |!program.arrayBorrows, !program.objectBorrows, !program.constraintBorrows|;
     def type := descriptor(f);
     StructPlace place := {slot.cell, slot.owner, slot.permission};
     def base := if (program.objectBorrows) pack(f, slot.cell, place, method = false) else slot.cell;
@@ -176,7 +176,7 @@ pub fn<ValueRef> captureAddress(FunctionLowering f, NodeId id) {
     }
     if (program.constraintBorrows)
         data = m.insert(data, if (program.arrayBorrows) 2 else 1, f.rangeAddress(slot.cell));
-    if (program.invariantBorrows) data = m.insert(data, ownerIndex(f), owners(f, id, origin));
+    data = m.insert(data, ownerIndex(f), owners(f, id, origin)) |program.invariantBorrows|;
     return storeRecord(f, id, origin, type, data, "");
 }
 
@@ -185,7 +185,7 @@ pub fn<ValueRef> storeRecord(FunctionLowering f, NodeId id, Capture origin, Type
     def program := f.owner.program;
     // Repeated fixed subscripts must leave prior iterations' addresses
     // valid. Keep one descriptor per coordinate for a dynamic selection.
-    if (origin.dimensions::size == 0) return m.spill(type, data);
+    return m.spill(type, data) |origin.dimensions::size == 0|;
     // A zero extent takes the bounds-error path before this record is read.
     for (def dim <- origin.dimensions) |dim.count == 0| return m.spill(type, data);
     usize limit := if (program.sizeBits == 32) 4294967295 else usize::max;

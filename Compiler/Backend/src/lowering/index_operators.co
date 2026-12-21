@@ -20,17 +20,17 @@ fn check(FunctionLowering f, ResolvedType type, ValueRef receiver, bool direct) 
 
 fn<ValueRef> invoke(FunctionLowering f, NodeId site, usize body, ResolvedType type, ValueRef[] args) {
     def method := operatorFunction(f, body, type);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     f.effects++;
     def value := f.module.invoke(method, args);
     def results := f.owner.program.signature(body).results;
-    if (results::size == 0) return value;
+    return value |results::size == 0|;
     return f.adoptValue(site, results[0], value);
 }
 
 fn validate(FunctionLowering f, IndexedAccess access, ResolvedType type, ValueRef receiver, ValueRef index, bool direct) {
     check(f, type, receiver, direct);
-    if (access.validator == 0 || !f.active()) return;
+    return |access.validator == 0 || !f.active()|;
     def valid := invoke(f, access.site, access.validator, type, [receiver, index]);
     return |!f.active()|;
     def m := f.module;
@@ -51,7 +51,7 @@ pub fn<ValueRef> updateOperator(FunctionLowering f, NodeId id, CallTarget target
         def rhs := f.unit.child(id, 1);
         def parameter := f.owner.program.signature(target.body).parameters[0].type;
         def value := f.convert(rhs, expression(f, rhs), parameter);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         args.append(snapshot(f, rhs, parameter, value));
     }
     check(f, type, receiver, direct);
@@ -66,10 +66,10 @@ fn<ValueRef> updatedElement(FunctionLowering f, NodeId id, NodeId site, ValueRef
         def slot := if (structure) allocateLocal(f, site, type, old) else old;
         def receiver := if (structure) pack(f, slot) else old;
         def value := updateOperator(f, id, custom, type, receiver);
-        if (!f.active()) return {0, 0};
-        if (f.owner.program.table.get(custom.target).name != node.value) return value;
+        return {0, 0} |!f.active()|;
+        return value |f.owner.program.table.get(custom.target).name != node.value|;
         // A dedicated class update mutates the captured object itself.
-        if (f.owner.program.isObject(type)) return {0, 0};
+        return {0, 0} |f.owner.program.isObject(type)|;
         return if (structure) readSlot(f, site, type, slot) else old;
     }
     def op := updateOperation(node.value);
@@ -78,8 +78,8 @@ fn<ValueRef> updatedElement(FunctionLowering f, NodeId id, NodeId site, ValueRef
     def rhs := f.unit.child(id, 1);
     def left := snapshot(f, site, type, old);
     ValueRef right = expression(f, rhs);
-    if (!f.active()) return {0, 0};
-    if (!isShift(op)) right = f.convert(rhs, right, type);
+    return {0, 0} |!f.active()|;
+    right = f.convert(rhs, right, type) |!isShift(op)|;
     if (type.name == Keyword.KString && node.value == Operator.OPlusEqual) return joinText(f, id, [left, right]);
     return operation(f, id, op, type, left, right, f.typeOf(rhs));
 }
@@ -94,19 +94,19 @@ pub fn<ValueRef> indexed(FunctionLowering f, IndexedAccess access, NodeId? write
     def type := f.typeOf(base);
     bool direct := directSelf(f, base);
     def receiver := if (program.isStruct(type)) memberReceiver(f, base) else expression(f, base);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     check(f, type, receiver, direct);
     def signature := program.signature(if (write == null) access.getter else access.setter);
     def parameter := signature.parameters[0].type;
     def index := snapshot(f, key, parameter, f.convert(key, expression(f, key), parameter));
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     validate(f, access, type, receiver, index, direct);
     ValueRef value = {0, 0};
     if (access.getter != 0) {
         value = invoke(f, site, access.getter, type, [receiver, index]);
-        if (write == null || !f.active()) return value;
+        return value |write == null || !f.active()|;
     }
-    if (write == null) return {0, 0};
+    return {0, 0} |write == null|;
     def destination := signature.parameters[1].type;
     if (access.getter == 0) {
         def rhs := f.unit.child(write, 1);
@@ -114,10 +114,10 @@ pub fn<ValueRef> indexed(FunctionLowering f, IndexedAccess access, NodeId? write
     } else {
         def element := program.signature(access.getter).results[0];
         value = updatedElement(f, write, site, value, element);
-        if (!f.active() || value.handle == 0) return {0, 0};
+        return {0, 0} |!f.active() || value.handle == 0|;
         value = f.convertValue(site, value, element, destination);
     }
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     value = snapshot(f, site, destination, value);
     validate(f, access, type, receiver, index, direct);
     return invoke(f, site, access.setter, type, [receiver, index, value]);

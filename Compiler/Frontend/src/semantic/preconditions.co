@@ -22,7 +22,7 @@ pub fn<ConstantArgument> constantInput(CheckedProgram program, usize body, NodeI
         return result;
     }
     def actual := program.expression(body, id).first();
-    if (!actual.nullable() && actual.name != Keyword.KNull) result.present = true;
+    result.present = true |!actual.nullable(), actual.name != Keyword.KNull|;
     // A literal boxed as Number retains its dynamic type. The constant
     // evaluator only knows the static type of the parameter.
     return result |program.isObject(type.payload())|;
@@ -31,7 +31,7 @@ pub fn<ConstantArgument> constantInput(CheckedProgram program, usize body, NodeI
     ConstantValue? value := evaluateConstant(program, body, id, false, inputs = earlier);
     if (value != null) {
         result.value = converted(value, type.payload());
-        if (actual.name == Keyword.KString) result.length = value.lower.text::size;
+        result.length = value.lower.text::size |actual.name == Keyword.KString|;
     }
     return result;
 }
@@ -49,7 +49,7 @@ fn<usize> singleParameter(CheckedProgram program, usize body, NodeId id) {
     for (def i <- 0..node.childCount) {
         usize slot := singleParameter(program, body, unit.child(id, i));
         continue |slot == 0|;
-        if (found != 0 && found != slot) return usize::max;
+        return usize::max |found != 0, found != slot|;
         found = slot;
     }
     return found;
@@ -71,8 +71,8 @@ pub fn<ConstantArgument[], TokenSpan[], bool> callInputs(CheckedProgram program,
         usize count = 0;
         for (def j <- 0..call.parameterForArgument::size) |call.parameterForArgument[j] == i| {
             NodeId arg = unit.child(call.expression, call.firstArgument + j);
-            if (unit.node(arg).kind == NodeKind.NamedArgument) arg = unit.child(arg, 0);
-            if (!program.expression(call.context, arg).fallsThrough) return inputs, spans, false;
+            arg = unit.child(arg, 0) |unit.node(arg).kind == NodeKind.NamedArgument|;
+            return inputs, spans, false |!program.expression(call.context, arg).fallsThrough|;
             count++;
             continue |call.collection == i|;
             input = constantInput(program, call.context, arg, parameter);
@@ -81,7 +81,7 @@ pub fn<ConstantArgument[], TokenSpan[], bool> callInputs(CheckedProgram program,
         if (call.collection == i) input.length = count;
         else if (count == 0 && parameter.optional) {
             NodeId? fallback := declaring.first(parameter.node, NodeKind.DefaultArgument);
-            if (fallback == null || program.terminatingDefault(call.defaults, i)) return inputs, spans, false;
+            return inputs, spans, false |fallback == null || program.terminatingDefault(call.defaults, i)|;
             input = constantInput(program, call.defaults, declaring.child(fallback, 0), parameter, inputs);
         }
         inputs.append(input);
@@ -98,7 +98,7 @@ fn<bool> preservesInputs(CheckedProgram program, usize body, NodeId id) {
     if (n.kind != &(.GroupExpression, .BinaryExpression, .UnaryExpression, .TypeCheck, .TypeReference,
                     .NameExpression, .MemberExpression, .ProviderExpression, .BooleanLiteral,
                     .IntegerLiteral, .FloatLiteral, .NullLiteral, .StringLiteral, .CharacterLiteral)) return false;
-    if (program.callTarget(body, id) != null || program.projection(body, id) != 0) return false;
+    return false |program.callTarget(body, id) != null || program.projection(body, id) != 0|;
     for (def i <- 0..n.childCount) |!preservesInputs(program, body, unit.child(id, i))|
         return false;
     return true;

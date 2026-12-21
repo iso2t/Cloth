@@ -10,7 +10,7 @@ fn<string> fileKey(string parent, string name) {
     string key := canonicalName(name);
     // Keep the filesystem's extension rules without folding the identifier.
     usize? dot := name.lastIndexOf(".");
-    if (dot == null) return key;
+    return key |dot == null|;
     string suffix := name.substring(dot, name::size);
     string lower := suffix.toLowerCase();
     if (lower != suffix && lower == |(".co", ".clib")
@@ -44,7 +44,7 @@ pub final typedef<class> ModuleDirectories {
         if (items == null) return (if (sourceExists(parent + key, folder)) parent + key else ""), false;
         string match = "";
         for (def item <- items) |item.key == key, sourceExists(parent + item.spelling, folder)| {
-            if (match != "") return "", true;
+            return "", true |match != ""|;
             match = parent + item.spelling;
         }
         return match, false;

@@ -14,7 +14,7 @@ pub fn<ValueRef> typeTest(FunctionLowering f, NodeId id) {
     def source := f.typeOf(operand);
     def target := f.typeOf(f.unit.child(id, 1));
     def value := expression(f, operand);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def byte := m.integer(8);
     bool number := f.owner.program.isNumber(source.payload());
     if (number || (f.owner.program.isObject(source.payload()) && f.owner.program.isObject(target.payload()))) {
@@ -22,7 +22,7 @@ pub fn<ValueRef> typeTest(FunctionLowering f, NodeId id) {
         def direct := m.constant(byte, if (directSelf(f, operand)) 1 else 0);
         def test := if (number) numberIs(f, handle, target.payload(), directSelf(f, operand))
                     else m.runtime("object_is", byte, [handle, typeTag(f.owner, target.payload()), direct]);
-        if (!source.nullable()) return test;
+        return test |!source.nullable()|;
         def present := m.compare(Operator.ONotEqual, m.extract(value, 0), m.constant(byte, 0), false);
         return m.select(present, test, m.constant(byte, if (target.nullable()) 1 else 0));
     }
@@ -30,8 +30,8 @@ pub fn<ValueRef> typeTest(FunctionLowering f, NodeId id) {
         || (f.owner.program.isNumber(target.payload()) && source.payload().numeric());
     def match := m.constant(byte, if (same) 1 else 0);
     def absent := m.constant(byte, if (target.nullable()) 1 else 0);
-    if (source.name == Keyword.KNull) return absent;
-    if (!source.nullable()) return match;
+    return absent |source.name == Keyword.KNull|;
+    return match |!source.nullable()|;
     def present := m.compare(Operator.ONotEqual, m.extract(value, 0), m.constant(byte, 0), false);
     return m.select(present, match, absent);
 }
@@ -39,18 +39,18 @@ pub fn<ValueRef> typeTest(FunctionLowering f, NodeId id) {
 // The first byte distinguishes a present zero from null. Keep the tag
 // independent of the payload, including for empty aggregates.
 pub fn<ValueRef> packNullable(FunctionLowering f, TypeRef type, ValueRef value, ValueRef? tag ?: null) {
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def m := f.module;
     ValueRef result = m.insert(m.initial(type), 0, m.constant(m.integer(8), 1));
-    if (tag != null) result = m.insert(result, 0, tag);
+    result = m.insert(result, 0, tag) |tag != null|;
     return m.insert(result, 1, value);
 }
 
 pub fn<ValueRef> convertNullable(FunctionLowering f, NodeId id, ValueRef value, ResolvedType source, ResolvedType target) {
     def m := f.module;
     def type := f.owner.valueType(f.context, id, target);
-    if (!f.active()) return {0, 0};
-    if (source.name == Keyword.KNull) return m.initial(type);
+    return {0, 0} |!f.active()|;
+    return m.initial(type) |source.name == Keyword.KNull|;
     def dest := target.payload();
     if (!source.nullable()) return packNullable(f, type, f.convertValue(id, value, source, dest));
     def from := source.payload();
@@ -63,7 +63,7 @@ pub fn<ValueRef> convertNullable(FunctionLowering f, NodeId id, ValueRef value, 
         m.branch(tag, present, end);
         m.position(present);
         def array := f.convertValue(id, m.extract(value, 1), from, dest);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         def wrapped := packNullable(f, type, array);
         def exit := m.jump(end);
         m.position(end);
@@ -85,9 +85,9 @@ pub fn<ValueRef> fallback(FunctionLowering f, NodeId id) {
     NodeId b := f.unit.child(id, 1);
     def left := f.typeOf(a);
     def result := f.typeOf(id);
-    if (left.name == Keyword.KNull) return f.lowerAs(b, result);
+    return f.lowerAs(b, result) |left.name == Keyword.KNull|;
     def value := expression(f, a);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     if (!left.nullable()) return f.convert(a, value, result);
     def m := f.module;
     def present := if (result.nullable()) value else m.extract(value, 1);
@@ -97,7 +97,7 @@ pub fn<ValueRef> fallback(FunctionLowering f, NodeId id) {
     m.branch(m.extract(value, 0), end, missing);
     m.position(missing);
     def other := f.lowerAs(b, result);
-    if (!f.valid()) return {0, 0};
+    return {0, 0} |!f.valid()|;
     if (!f.active()) {
         m.position(end);
         return present;

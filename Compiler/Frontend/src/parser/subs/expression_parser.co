@@ -373,7 +373,7 @@ fn items(Parser p, Operator close, bool labels) {
 fn pattern(Parser p, Node subject, string inherited ?: "") {
     Mark start := p.mark();
     string op = inherited;
-    if (op == "" && (p.at(Keyword.KIs) || isComparison(p.peekOperator()))) op = p.advance().lexeme;
+    op = p.advance().lexeme |op == "", (p.at(Keyword.KIs) || isComparison(p.peekOperator()))|;
     if (p.at(Operator.OParenClose) || p.at(Operator.OComma) || p.at(Operator.OAssign) || p.at(Operator.OBraceOpen)) {
         p.expected("a match pattern");
         return;
@@ -438,12 +438,12 @@ fn<bool> suffixGuard(Parser p, string op) {
         } else if (depth == 0) {
             // A comma can separate generic arguments in the condition.
             // The expression parser still owns result-list boundaries.
-            if (t.op == |(Operator.OSemicolon, Operator.OAssign, Operator.OFinalAssign)) return false;
+            return false |t.op == |(Operator.OSemicolon, Operator.OAssign, Operator.OFinalAssign)|;
             if (t.op == Operator.OPipe) {
                 def previous := p.peek(i - 1).lexeme;
                 bool group := p.at(Operator.OParenOpen, i + 1)
                     && (isComparison(previous) || previous == |(Keyword.KIs, Operator.OColon));
-                if (!group) return guardEnd(p, i + 1);
+                return guardEnd(p, i + 1) |!group|;
             }
         }
         i++;
@@ -482,9 +482,9 @@ fn<bool> loopBodyAhead(Parser p) {
 }
 
 fn<bool> guardDelimiter(Parser p, string op) {
-    if (op == |(Operator.OAssign, Operator.OFinalAssign, Operator.OBraceOpen)) return true;
-    if (op == Operator.OOr && !p.at(Operator.OSemicolon, 1)) return false;
-    if (op != &(Operator.OPipe, Operator.OOr, Operator.OPipeEqual)) return false;
+    return true |op == |(Operator.OAssign, Operator.OFinalAssign, Operator.OBraceOpen)|;
+    return false |op == Operator.OOr, !p.at(Operator.OSemicolon, 1)|;
+    return false |op != &(Operator.OPipe, Operator.OOr, Operator.OPipeEqual)|;
     // Nested expressions keep their own operator grammar.
     usize depth = 0;
     for (def i <- p.guardHead..p.mark().token) {
@@ -493,7 +493,7 @@ fn<bool> guardDelimiter(Parser p, string op) {
         else if (closesGroup(t)) depth--;
     }
     return false |depth != 0|;
-    if (p.guardPart == GuardPart.Value) return suffixGuard(p, op);
+    return suffixGuard(p, op) |p.guardPart == GuardPart.Value|;
     return p.at(Operator.OPipe) && (guardEnd(p, 1) || (p.guardPart == GuardPart.Loop && loopBodyAhead(p)));
 }
 
@@ -562,7 +562,7 @@ pub fn parseGuard(Parser p, NodeKind kind) {
 // Look ahead without parsing nested matches twice. A field list such as
 // {x, y} is still a struct literal, even if a field contains a match.
 fn<bool> armBlock(Parser p) {
-    if (p.at(Operator.OBraceClose, 1) || p.at(Keyword.KFor, 1) || p.at(Keyword.KWhile, 1)) return true;
+    return true |p.at(Operator.OBraceClose, 1) || p.at(Keyword.KFor, 1) || p.at(Keyword.KWhile, 1)|;
     bool conditional = p.at(Keyword.KIf, 1);
     bool fields = false;
     usize depth = 0;
@@ -575,8 +575,8 @@ fn<bool> armBlock(Parser p) {
             depth--;
         } else if (depth == 0) {
             return true |t.op == Operator.OSemicolon|;
-            if (t.op == Operator.OComma) fields = true;
-            if (t.op == Operator.OEllipsis) conditional = true;
+            fields = true |t.op == Operator.OComma|;
+            conditional = true |t.op == Operator.OEllipsis|;
         }
         i++;
     }

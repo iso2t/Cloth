@@ -22,7 +22,7 @@ using api: enumElement, constantTable, namedStorage, storageLayout, structOffset
 using std::strings;
 using value_types: Scalar, TypeRef, ValueRef, scalarType;
 
-pub final typedef<class> OutputBuffer(usize handle, bool ir) {
+pub final typedef<class> OutputBuffer(usize handle, bool ir) |handle != 0| {
     pub mt<usize> data() = bufferData(handle, ir);
     pub mt<usize> size() = bufferSize(handle, ir);
     pub ~OutputBuffer { releaseBuffer(handle, ir); }
@@ -61,7 +61,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     pub mt<bool> valid() = h.module != 0 && !failed;
     pub mt<bool> verify() = valid() && verifyIr(h.module);
     pub mt<OutputBuffer?> output(EmitKind kind) {
-        if (!verify()) return null;
+        return null |!verify()|;
         return emitBuffer(h.machine, h.module, kind == EmitKind.LlvmIr, kind == EmitKind.Assembly);
     }
     pub mt<bool> emit(EmitKind kind, string path) = valid() &&
@@ -162,7 +162,7 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     }
 
     pub mt finishTextIndexing() {
-        if (!valid() || entries::size == 0) return;
+        return |!valid() || entries::size == 0|;
         usize refs := valueRefs(h.context, entries);
         if (refs == 0) fail("Invalid native entry point");
         else finishIndexing(h.module, h.builder, refs, entries::size, imports);

@@ -7,7 +7,7 @@ using value_types: ValueRef;
 fn<ValueRef> scalar(FunctionLowering f, NodeId id, ResolvedType type, ConstantScalar item) {
     if (type.name == Keyword.KString) return f.module.textLiteral(item.text);
     def storage := f.owner.valueType(f.context, id, type);
-    if (!f.valid()) return {0, 0};
+    return {0, 0} |!f.valid()|;
     if (type.floating()) return f.module.realValue(storage, item.real);
     return f.module.decimal(storage, item.text);
 }

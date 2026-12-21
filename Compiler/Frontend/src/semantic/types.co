@@ -13,15 +13,15 @@ using token.type_spellings: ARRAY_SUFFIX, AUTO_WIDTH, EQUALITY_BOUND, FLOAT64, F
                             UNSIGNED_INT, UNSIGNED_INT_BOUND, UNSIGNED_PREFIX, arraySuffix;
 using util.unicode_identifier: sameName;
 
-const int MAX_INTEGER_BITS = 65536;
-const string CONST_PREFIX = Keyword.KConst.spelling + " ";
-const string CONST_POINTER = Keyword.KConst.spelling + Operator.OMul.spelling;
-const string INT_PREFIX = Keyword.KInteger.spelling + Operator.OLess.spelling;
-const string FLOAT_PREFIX = Keyword.KFloat.spelling + Operator.OLess.spelling;
-const string UINT_PREFIX = UNSIGNED_INT + Operator.OLess.spelling;
-const string WIDTH32 = Operator.OLess.spelling + "32" + Operator.OGreater.spelling;
-const string INT32 = Keyword.KInteger.spelling + WIDTH32;
-const string FLOAT32 = Keyword.KFloat.spelling + WIDTH32;
+const int    MAX_INTEGER_BITS = 65536;
+const string CONST_PREFIX     = Keyword.KConst.spelling + " ";
+const string CONST_POINTER    = Keyword.KConst.spelling + Operator.OMul.spelling;
+const string INT_PREFIX       = Keyword.KInteger.spelling + Operator.OLess.spelling;
+const string FLOAT_PREFIX     = Keyword.KFloat.spelling + Operator.OLess.spelling;
+const string UINT_PREFIX      = UNSIGNED_INT + Operator.OLess.spelling;
+const string WIDTH32          = Operator.OLess.spelling + "32" + Operator.OGreater.spelling;
+const string INT32            = Keyword.KInteger.spelling + WIDTH32;
+const string FLOAT32          = Keyword.KFloat.spelling + WIDTH32;
 
 // Nominal types retain the declaring symbol even when a caller uses a
 // different import path. Builtins have no declaration.
@@ -46,7 +46,7 @@ pub typedef<struct> ResolvedType {
             char ch := name.charAt(i);
             if (ch == Operator.OLess) {
                 depth++;
-                if (depth > maximum) maximum = depth;
+                maximum = depth |depth > maximum|;
             } else if (ch == Operator.OGreater && depth > 0) depth--;
         }
         return maximum;
@@ -57,8 +57,8 @@ pub typedef<struct> ResolvedType {
     // A const qualifier applies to a single address layer. In const int**
     // the outer pointer still permits changing which const int* is stored.
     pub mt<bool> readOnlyPointer() {
-        if (!pointer()) return false;
-        if (name.endsWith(CONST_POINTER)) return true;
+        return false |!pointer()|;
+        return true |name.endsWith(CONST_POINTER)|;
         string inner := name.removeSuffix(Operator.OMul.spelling).removeSuffix(Operator.OQuestion.spelling);
         return name.startsWith(CONST_PREFIX) && !inner.endsWith(Operator.OMul.spelling);
     }
@@ -68,8 +68,8 @@ pub typedef<struct> ResolvedType {
         return {if (readOnlyPointer()) inner.removePrefix(CONST_PREFIX) else inner, symbol};
     }
     pub mt<ResolvedType> address(bool writable) {
-        if (writable) return {name + Operator.OMul.spelling, symbol};
-        if (payload().pointer()) return {name + CONST_POINTER, symbol};
+        return {name + Operator.OMul.spelling, symbol} |writable|;
+        return {name + CONST_POINTER, symbol} |payload().pointer()|;
         return {CONST_PREFIX + name + Operator.OMul.spelling, symbol};
     }
     pub mt<bool> nullable() = name.endsWith(Operator.OQuestion.spelling);
@@ -81,30 +81,30 @@ pub typedef<struct> ResolvedType {
     pub mt<bool> dynamicArray() {
         ResolvedType row = self;
         while (row.array()) {
-            if (row.growable()) return true;
+            return true |row.growable()|;
             row = row.element().payload();
         }
         return false;
     }
     pub mt<ResolvedType> openArray() {
-        if (!hasArrayShape()) return self;
+        return self |!hasArrayShape()|;
         usize split := dimension();
         string result = name.substring(0, split);
         string[] parts := name.substring(split, name::size).split(Operator.OBracketClose.spelling);
         for (def i <- 1..parts::size) {
             result += ARRAY_SUFFIX;
-            if (parts[i].startsWith(Operator.OQuestion.spelling)) result += Operator.OQuestion.spelling;
+            result += Operator.OQuestion.spelling |parts[i].startsWith(Operator.OQuestion.spelling)|;
         }
         return {result, symbol};
     }
     pub mt<usize?> length() {
-        if (!array() || growable()) return null;
+        return null |!array() || growable()|;
         // Extents are target usize values. Keep both 32-bit words on
         // a 64-bit host, including the high bit of an unsigned extent.
         unsigned int<64>[]? words := integerWords(extent());
-        if (words == null || words::size > 2) return null;
+        return null |words == null || words::size > 2|;
         def count := if (words::size == 1) words[0] else words[0] | (words[1] << 32);
-        if (count > (usize::max -> unsigned int<64>)) return null;
+        return null |count > (usize::max -> unsigned int<64>)|;
         return count -> usize;
     }
     pub mt<bool> range() = name.startsWith(RANGE_PREFIX) && name.endsWith(Operator.OGreater.spelling);
@@ -117,13 +117,13 @@ pub typedef<struct> ResolvedType {
     pub mt<ResolvedType> withOuterArray(usize count) = withOuterArray(arraySuffix(count::str));
     pub mt<ResolvedType> withOuterArray(string extent) {
         usize split := dimension();
-        if (split == name::size) return {name + extent, symbol};
+        return {name + extent, symbol} |split == name::size|;
         // Extents shift one place to the right, but a '?' stays after
         // the same number of brackets. This is the inverse of element().
         string[] parts := name.substring(split, name::size).split(Operator.OBracketClose.spelling);
         string result = name.substring(0, split) + extent;
         for (def i <- 1..parts::size) {
-            if (parts[i].startsWith(Operator.OQuestion.spelling)) result += Operator.OQuestion.spelling;
+            result += Operator.OQuestion.spelling |parts[i].startsWith(Operator.OQuestion.spelling)|;
             result += parts[i - 1].removePrefix(Operator.OQuestion.spelling) + Operator.OBracketClose.spelling;
         }
         return {result, symbol};
@@ -136,21 +136,21 @@ pub typedef<struct> ResolvedType {
     }
     pub mt<string> extent() {
         usize open := dimension();
-        if (open == name::size) return "";
+        return "" |open == name::size|;
         string suffix := name.substring(open + Operator.OBracketOpen.spelling::size, name::size);
         usize? end := suffix.indexOf(Operator.OBracketClose.spelling);
         return if (end == null) "" else suffix.substring(0, end);
     }
     pub mt<ResolvedType> element() {
         usize open := dimension();
-        if (open == name::size) return self;
+        return self |open == name::size|;
         // Remove the outer extent, keeping each '?' at its original
         // nesting depth. For example X[3]?[2]?[1] indexes to X[2]?[1]?.
         string rest := name.substring(open, name::size);
         string[] parts := rest.split(Operator.OBracketClose.spelling);
         string result = name.substring(0, open);
         for (def i <- 1..parts::size) {
-            if (i > 1 && parts[i - 1].startsWith(Operator.OQuestion.spelling)) result += Operator.OQuestion.spelling;
+            result += Operator.OQuestion.spelling |i > 1, parts[i - 1].startsWith(Operator.OQuestion.spelling)|;
             if (parts[i] != "")
                 result += parts[i].removePrefix(Operator.OQuestion.spelling) + Operator.OBracketClose.spelling;
         }
@@ -164,30 +164,30 @@ pub typedef<struct> ResolvedType {
     pub mt<bool> unsignedInteger() = name == Keyword.KUsize || name.startsWith(UNSIGNED_INT);
 
     pub mt<string> primitiveFamily() {
-        if (integer()) return "Integer";
-        if (floating()) return "Float";
-        if (name == Keyword.KCharacter) return "Char";
-        if (name == Keyword.KBoolean) return "Bool";
-        if (name == Keyword.KString) return "String";
+        return "Integer" |integer()|;
+        return "Float" |floating()|;
+        return "Char" |name == Keyword.KCharacter|;
+        return "Bool" |name == Keyword.KBoolean|;
+        return "String" |name == Keyword.KString|;
         return "";
     }
 
     // An integer contributes float precision to mixed arithmetic.
     pub mt<ResolvedType> numericOperationType(ResolvedType right) {
-        if (name == right.name || (!floating() && !right.floating())) return self;
-        if (name == FLOAT64) return self;
-        if (right.name == FLOAT64) return right;
+        return self |name == right.name || (!floating() && !right.floating())|;
+        return self |name == FLOAT64|;
+        return right |right.name == FLOAT64|;
         return plain(Keyword.KFloat);
     }
 
     pub mt<usize> width(usize sizeBits) {
-        if (name == |(Keyword.KUsize, Keyword.KIsize)) return sizeBits;
-        if (!numeric()) return 0;
+        return sizeBits |name == |(Keyword.KUsize, Keyword.KIsize)|;
+        return 0 |!numeric()|;
         usize? start := name.indexOf(Operator.OLess.spelling);
-        if (start == null) return 32;
+        return 32 |start == null|;
         string spelling := name.substring(start + Operator.OLess.spelling::size,
                                           name::size - Operator.OGreater.spelling::size);
-        if (spelling == Keyword.KAuto) return 0;
+        return 0 |spelling == Keyword.KAuto|;
         int bits := std::parse<int>(integerLiteralValue(spelling) ?: "") ?: 0;
         return bits -> usize;
     }
@@ -217,7 +217,7 @@ pub fn<string> baseName(string name) {
     usize i = 0;
     while (i < end) {
         char ch := text.charAt(i);
-        if (ch == |(Operator.OLess, Operator.OQuestion, Operator.OMul, Operator.OAmpersand)) break;
+        break |ch == |(Operator.OLess, Operator.OQuestion, Operator.OMul, Operator.OAmpersand)|;
         i++;
     }
     return text.substring(0, i);
@@ -244,12 +244,12 @@ pub fn<bool> genericName(SymbolTable table, usize scope, string name) {
 
 pub fn<string> genericBound(SymbolTable table, usize scope, string name) {
     usize owner, NodeId? parameter = genericParameter(table, scope, name);
-    if (parameter == null) return "";
+    return "" |parameter == null|;
     SourceUnit u := table.unit(owner);
     // Equality may precede the type bound, and supplies no numeric family.
     for (def i <- 0..u.node(parameter).childCount) {
         def bound := u.childNode(parameter, i);
-        if (bound.kind == NodeKind.TypeBound && bound.value != EQUALITY_BOUND) return bound.value;
+        return bound.value |bound.kind == NodeKind.TypeBound, bound.value != EQUALITY_BOUND|;
     }
     // A constructor contract always supplies a non-null class handle.
     return if (table.constructorsFor(owner, parameter)::size != 0) "Object" else "";
@@ -263,13 +263,13 @@ pub fn<usize[]> lookup(SymbolTable table, usize scope, string name, bool skipIns
     while (owner != 0) {
         usize[] group := table.find(owner, name);
         if (group::size != 0) {
-            if (!skipInstance || table.get(owner).kind != SymbolKind.Type) return group;
+            return group |!skipInstance || table.get(owner).kind != SymbolKind.Type|;
             usize[] visible = [];
             for (def id <- group) {
                 def kind := table.get(id).kind;
                 if (kind != &(.Method, .Field)) visible.append(id);
             }
-            if (visible::size != 0) return visible;
+            return visible |visible::size != 0|;
         }
         owner = table.get(owner).owner;
     }
@@ -285,7 +285,7 @@ pub fn<usize> lookupScope(SymbolTable table, usize context, final string[] path)
     for (def i <- 0..path::size) {
         usize[] group := if (i == 0) lookup(table, context, path[i])
                          else table.find(scope, path[i], table.get(scope).file != table.get(context).file);
-        if (group::size == 0 || !table.isScope(group[0])) return 0;
+        return 0 |group::size == 0 || !table.isScope(group[0])|;
         scope = group[0];
     }
     return scope;
@@ -294,9 +294,9 @@ pub fn<usize> lookupScope(SymbolTable table, usize context, final string[] path)
 pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKind kind, TokenSpan? use ?: null) {
     if (kind == SymbolKind.Type && name == Keyword.KSelf) {
         usize type := table.enclosing(scope, SymbolKind.Type);
-        if (type != 0) return type;
+        return type |type != 0|;
         usize host := table.enclosing(scope, SymbolKind.State);
-        if (host == 0) return 0;
+        return 0 |host == 0|;
         NodeId? owner := table.unit(host).first(table.get(host).declaration, NodeKind.StateOwner);
         if (owner != null && table.unit(host).node(owner).value != Keyword.KSelf)
             return typeSymbol(table, host, baseName(table.unit(host).node(owner).value));
@@ -310,7 +310,7 @@ pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKin
     if (qualified) {
         parts.removeAt(parts::size - 1);
         owner = lookupScope(table, scope, parts);
-        if (owner == 0) return 0;
+        return 0 |owner == 0|;
     }
     for (def i <- 0..path::size) {
         usize target = 0;
@@ -325,10 +325,10 @@ pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKin
                                    #"'{s.name}' is private", use, "", s.span);
                         return 0;
                     }
-                    if (s.file == table.get(scope).file || s.visible) target = id;
+                    target = id |s.file == table.get(scope).file || s.visible|;
                 }
             }
-            if (qualified || i != 0) break;
+            break |qualified || i != 0|;
             owner = table.get(owner).owner;
         }
         if (target == 0) {
@@ -343,9 +343,9 @@ pub fn<usize> namedSymbol(SymbolTable table, usize scope, string name, SymbolKin
 
 pub fn<ResolvedType> typeNamed(SymbolTable table, usize scope, string name, TokenSpan? use ?: null) {
     string base := baseName(name);
-    if (primitive(base) || name == |("", Keyword.KNull)) return plain(name);
+    return plain(name) |primitive(base) || name == |("", Keyword.KNull)|;
     usize id := namedSymbol(table, scope, base, SymbolKind.Type, use);
-    if (id == 0) return plain(name);
+    return plain(name) |id == 0|;
     string suffix := name.removePrefix(CONST_PREFIX).removePrefix(base);
     return {table.get(id).name + suffix, id};
 }
@@ -353,7 +353,7 @@ pub fn<ResolvedType> typeNamed(SymbolTable table, usize scope, string name, Toke
 pub fn<ResolvedType> resolveType(SymbolTable table, usize scope, NodeId id) {
     ResolvedType result := resolveBaseType(table, scope, id);
     ResolvedType base = valueType(result).payload();
-    if (table.failed || (!result.reference() && !base.pointer())) return result;
+    return result |table.failed || (!result.reference() && !base.pointer())|;
     while (base.pointer()) base = base.pointed().payload();
     if (!base.numeric() && base.name != &(Keyword.KCharacter, Keyword.KBoolean) &&
         (base.array() || base.symbol == 0 || table.syntax(base.symbol).kind != NodeKind.ClassDeclaration))
@@ -388,15 +388,15 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
         }
         return plain(name.replace(INT32, Keyword.KInteger.spelling).replace(FLOAT32, Keyword.KFloat.spelling));
     }
-    if (base != Keyword.KSelf && genericName(table, scope, base)) return plain(name);
+    return plain(name) |base != Keyword.KSelf, genericName(table, scope, base)|;
     ResolvedType result := typeNamed(table, scope, name, n.span);
-    if (table.failed) return result;
+    return result |table.failed|;
     if (base == Keyword.KSelf) {
         if (result.symbol == 0) table.fail(DiagnosticCode.ReceiverOutsideMethod,
             "The type 'self' requires an enclosing type or state host", n.span);
         else if (n.value.contains(Operator.OLess.spelling)) table.fail(DiagnosticCode.InvalidGenericArgument,
             "The receiver type already includes its type arguments", n.span);
-        if (table.failed) return result;
+        return result |table.failed|;
     }
     string shortName = base;
     if (base.contains(Operator.OColonColon.spelling)) {
@@ -412,7 +412,7 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
                 span.end = u.token(last - 2).span.end;
                 table.fail(DiagnosticCode.UnknownName, #"Unknown namespace or module in '{name}'", span);
             } else table.scopeMembers(owner, u.token(last).lexeme, u.token(last).span, table.get(owner).file == table.get(scope).file);
-            if (table.failed) return result;
+            return result |table.failed|;
         }
     }
     if (result.symbol == 0 && base != "Object") {
@@ -428,15 +428,14 @@ fn<ResolvedType> resolveBaseType(SymbolTable table, usize scope, NodeId id) {
             return result;
         }
         def concrete := concretePrimitive(table, result, false);
-        if (concrete.symbol == 0) return concrete;
+        return concrete |concrete.symbol == 0|;
     }
     usize count = 0;
     for (def i <- 0..n.childCount) {
         NodeId part := u.child(id, i);
-        if (u.node(part).kind == NodeKind.TypeArgument) {
-            resolveType(table, scope, part);
-            count++;
-        }
+        continue |u.node(part).kind != NodeKind.TypeArgument|;
+        resolveType(table, scope, part);
+        count++;
     }
     if (result.symbol != 0 && base != Keyword.KSelf) checkTypeArguments(table, result.symbol, count, shortName, n);
     return result;
@@ -449,9 +448,9 @@ pub fn checkTypeArguments(SymbolTable table, usize target, usize count, string n
     usize total = 0;
     for (def i <- 0..source.node(s.declaration).childCount) {
         NodeId item := source.child(s.declaration, i);
-        if (source.node(item).kind != NodeKind.TypeParameter) continue;
+        continue |source.node(item).kind != NodeKind.TypeParameter|;
         total++;
-        if (source.first(item, NodeKind.DefaultType) == null) required++;
+        required++ |source.first(item, NodeKind.DefaultType) == null|;
     }
     if (count > total || count < required) {
         if (count == 0) table.fail(DiagnosticCode.RawGenericType, #"Expected type arguments for '{name}'", use.span, "", s.span);
@@ -463,22 +462,22 @@ pub fn<bool> sameType(ResolvedType a, ResolvedType b) =
     a.name == b.name && (a.symbol == b.symbol || a.symbol == 0 || b.symbol == 0);
 
 pub fn<bool> compatible(ResolvedType expected, ResolvedType actual) {
-    if (sameType(expected, actual)) return true;
-    if (actual.name == "never") return true;
+    return true |sameType(expected, actual)|;
+    return true |actual.name == "never"|;
     if (expected.nullable()) return actual.name == Keyword.KNull || compatible(expected.payload(), actual.payload());
-    if (actual.nullable()) return false;
+    return false |actual.nullable()|;
     if (expected.readOnlyPointer() && actual.pointer()) return sameType(expected.pointed(), actual.pointed());
-    if (expected.name == Keyword.KBoolean && actual.integer()) return true;
+    return true |expected.name == Keyword.KBoolean, actual.integer()|;
     if (expected.array() && actual.array()) {
         ResolvedType a := expected.element();
         ResolvedType b := actual.element();
         string extent := expected.extent();
         string size := actual.extent();
-        if (extent != "" && size != "" && extent != size) return false;
-        if (a.nullable() != b.nullable()) return false;
+        return false |extent != "", size != "", extent != size|;
+        return false |a.nullable() != b.nullable()|;
         return sameType(a, b) || (a.payload().array() && b.payload().array() && compatible(a, b));
     }
-    if (expected.reference() && valueType(expected).name == actual.name) return true;
+    return true |expected.reference(), valueType(expected).name == actual.name|;
     return false;
 }
 

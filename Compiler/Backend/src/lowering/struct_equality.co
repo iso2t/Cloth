@@ -25,12 +25,12 @@ pub fn<ValueRef> compareStruct(FunctionLowering f, NodeId site, ResolvedType typ
     usize custom := program.elementEquality(type);
     bool reverse := custom != 0 && rightReceiver(f, program.symbolFor(custom));
     def slot := allocateLocal(f, site, type, if (reverse) right else left);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def receiver := pack(f, slot);
     checkReceiver(f, receiver);
     def argument := snapshot(f, site, type, if (reverse) left else right);
     def fnRef := if (custom == 0) f.owner.equality(f.context, site, type) else f.owner.declare(custom);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def result := m.invoke(fnRef, [receiver, argument]);
     return m.compare(if (negate) Operator.OEqual else Operator.ONotEqual, result, m.constant(m.integer(8), 0), false);
 }

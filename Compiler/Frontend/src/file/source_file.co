@@ -57,7 +57,7 @@ pub final typedef<class> SourceFile(pub string path, pub string name, pub Extens
     pub mt<usize> size() = scalars::size;
     pub mt<char> at(usize index) = if (index < scalars::size) scalars[index] else '\0';
 
-    pub mt<string> slice(usize start, usize end) {
+    pub mt<string> slice(usize start, usize end) |start <= end, end <= contents::size| {
         unsigned int<8>[] bytes = [];
         bytes.reserve(end - start);
         for (def i <- start..end) bytes.append(contents[i]);
@@ -157,15 +157,15 @@ fn closeDirectory(usize handle) = interop<C> {
 pub fn<string[]?> directoryNames(string parent) {
     string path := if (parent == "") "./" else parent;
     usize handle := openDirectory(std::encodeUtf8(path + (if (windowsPaths()) "*" else "") + "\0"));
-    if (handle == 0) return null;
+    return null |handle == 0|;
     string[] names = [];
     while (true) {
         usize entry := nextName(handle);
-        if (entry == 0) break;
+        break |entry == 0|;
         unsigned int<8>[] bytes = [];
         while (true) {
             def byte := nameByte(entry, bytes::size);
-            if (byte == 0) break;
+            break |byte == 0|;
             bytes.append(byte);
         }
         string? name := std::decodeUtf8(bytes);
@@ -195,7 +195,7 @@ fn<string, string> splitName(string path) {
     usize? slash := normalized.lastIndexOf("/");
     string file := if (slash == null) normalized else normalized.substring(slash + 1, normalized::size);
     usize? dot := file.lastIndexOf(".");
-    if (dot == null || dot == 0 || file == "..") return file, "";
+    return file, "" |dot == null || dot == 0 || file == ".."|;
     return file.substring(0, dot), file.substring(dot + 1, file::size).toLowerCase();
 }
 

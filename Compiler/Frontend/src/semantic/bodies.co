@@ -30,7 +30,7 @@ fn<Body> bodyFor(CheckedProgram program, usize body) {
 }
 
 pub fn checkConstant(CheckedProgram program, usize id, TokenSpan? use ?: null) {
-    if (program.checkState[id - 1] == 2 || program.table.failed) return;
+    return |program.checkState[id - 1] == 2 || program.table.failed|;
     Symbol s := program.table.get(id);
     if (program.checkState[id - 1] == 1) {
         program.table.fail(DiagnosticCode.ConstantCycle, #"Cyclic initializer for constant '{s.name}'", use ?: s.span, "", s.span);
@@ -55,9 +55,9 @@ fn checkPrimary(Body b, Symbol s) {
     def receiver := b.program.receiver(b.body);
     for (def i <- 0..b.node(s.declaration).childCount) {
         NodeId child := b.child(s.declaration, i);
-        if (b.node(child).kind != NodeKind.ParentType) continue;
+        continue |b.node(child).kind != NodeKind.ParentType|;
         ResolvedType parent := b.resolve(b.child(child, 0));
-        if (parent.symbol == 0 || b.table.syntax(parent.symbol).kind != NodeKind.ClassDeclaration) continue;
+        continue |parent.symbol == 0 || b.table.syntax(parent.symbol).kind != NodeKind.ClassDeclaration|;
         b.beforeInitialization = true;
         call(b, child, b.table.find(parent.symbol, b.table.get(parent.symbol).name), 1, parent);
         b.beforeInitialization = false;
@@ -70,14 +70,14 @@ fn checkPrimary(Body b, Symbol s) {
         Symbol member := b.table.get(target);
         if (member.kind == SymbolKind.Destructor && b.body != b.context)
             b.program.specialize(b.body, member.declaration, target, receiver, []);
-        if (member.kind != SymbolKind.Field || b.node(member.declaration).kind == NodeKind.HeaderField) continue;
+        continue |member.kind != SymbolKind.Field || b.node(member.declaration).kind == NodeKind.HeaderField|;
         b.initializing = target;
         checkField(b, target);
     }
     b.initializing = 0;
     // Each attachment has its own host. Its methods can refer to other
     // states of that host, even when the definition names an interface.
-    if (b.failed() || (b.body == b.context && b.program.generic(s.owner))) return;
+    return |b.failed() || (b.body == b.context && b.program.generic(s.owner))|;
     if (b.program.generic(s.owner)) {
         b.program.useInvariant(b.body, s.declaration, receiver);
         for (def op <- [Operator.OEqual.spelling, Operator.ONotEqual.spelling]) {
@@ -87,7 +87,7 @@ fn checkPrimary(Body b, Symbol s) {
     }
     for (def chosenState <- b.program.states(receiver)) |chosenState.owner.symbol == s.owner| {
         if (chosenState.initial) b.program.specialize(b.body, s.declaration, chosenState.symbol, receiver, []);
-        if (chosenState.symbol == chosenState.definition && b.body == b.context) continue;
+        continue |chosenState.symbol == chosenState.definition, b.body == b.context|;
         usize entry = b.table.head(chosenState.definition);
         while (entry != 0 && !b.failed()) {
             usize method := b.table.entry(entry).target;
@@ -128,9 +128,8 @@ fn checkOperatorNames(Body b, NodeId id) {
     }
     if (n.kind == NodeKind.BindingDeclaration) {
         for (def i <- 0..n.childCount) checkOperatorNames(b, b.child(id, i));
-        for (def i <- 0..n.childCount) {
-            if (b.part(id, i).kind == NodeKind.BindingTarget) b.bind(b.child(id, i), plain(""), false);
-        }
+        for (def i <- 0..n.childCount) |b.part(id, i).kind == NodeKind.BindingTarget|
+            b.bind(b.child(id, i), plain(""), false);
         return;
     }
     if (n.kind == NodeKind.ForStatement) {
@@ -161,7 +160,7 @@ fn checkGuardJumps(Body b, NodeId id) {
 
 fn checkGuard(Body b) {
     def program := b.program;
-    if (!program.hasPreconditions) return;
+    return |!program.hasPreconditions|;
     def symbol := b.declaration();
     usize origin = program.guardBody(b.body);
     if (symbol.kind == SymbolKind.Method && b.table.get(symbol.owner).kind == SymbolKind.State) {
@@ -171,12 +170,12 @@ fn checkGuard(Body b) {
         if (contract != 0 && b.table.get(contract).kind == SymbolKind.StateMethodContract)
             origin = program.guardBody(contract);
     }
-    if (origin == 0) return;
+    return |origin == 0|;
     usize source := program.specializeGuard(b.body, origin);
     return |b.failed()|;
     def unit := b.table.unit(origin);
     NodeId? guard := unit.first(b.table.get(origin).declaration, NodeKind.CallableGuard);
-    if (guard == null) return;
+    return |guard == null|;
     usize count := unit.node(guard).childCount;
     if (source == b.body) {
         checkGuardJumps(b, guard);
@@ -278,7 +277,7 @@ fn checkCallable(Body b) {
         if (s.kind == SymbolKind.Operator && b.body == b.context && signature.value.name.contains(AUTO_WIDTH)
             && n.kind == |(.ExpressionBody, .Block)) {
             checkOperatorNames(b, child);
-            if (b.failed() || !b.program.generic(s.owner)) return;
+            return |b.failed() || !b.program.generic(s.owner)|;
         }
         if (n.kind == NodeKind.ExpressionBody) {
             if (b.results::size == 1 && b.results[0].name == Keyword.KAuto) {
@@ -344,14 +343,14 @@ fn payloadOperand(Body b, usize field, NodeId site, bool checked) {
     } else if (k == |(.ArrayLiteral, .StructLiteral)) {
         for (def i <- 0..n.childCount) payloadOperand(b, field, b.child(site, i), checked);
     } else if (payloadName(k)) {
-        if (!checked) return;
+        return |!checked|;
         usize target := b.program.expression(b.body, site).target;
         if (target == 0 || b.table.get(target).kind != &(.Constant, .EnumCase))
             payloadError(b, field, site, "requires a named constant or enum case");
     } else if (k != &(.IntegerLiteral, .FloatLiteral, .BooleanLiteral,
                       .CharacterLiteral, .StringLiteral, .NullLiteral))
         payloadError(b, field, site, "requires a constant literal or explicit cast");
-    if (!checked || b.failed()) return;
+    return |!checked || b.failed()|;
     if (b.program.callTarget(b.body, site) != null)
         payloadError(b, field, site, "requires a built-in operator in a constant payload");
     if (k == NodeKind.CastExpression && b.program.expression(b.body, site).first().integer()
@@ -361,7 +360,7 @@ fn payloadOperand(Body b, usize field, NodeId site, bool checked) {
 }
 
 fn checkPayloadValue(Body b, usize field, NodeId site) {
-    if (b.program.expression(b.body, site).results::size != 0) return;
+    return |b.program.expression(b.body, site).results::size != 0|;
     payloadOperand(b, field, site, false);
     return |b.failed()|;
     def expected := b.program.signature(field).value;
@@ -386,7 +385,7 @@ fn checkField(Body b, usize target) {
     Symbol s := b.table.get(target);
     Node declaration := b.node(s.declaration);
     NodeId last := b.child(s.declaration, declaration.childCount - 1);
-    if (b.node(last).kind == NodeKind.TypeReference) return;
+    return |b.node(last).kind == NodeKind.TypeReference|;
     if (b.table.syntax(s.owner).kind == NodeKind.EnumDeclaration) {
         checkPayloadValue(b, target, last);
         return;
@@ -417,7 +416,7 @@ fn checkCase(Body b) {
         if (i == count) {
             Symbol field := b.table.get(id);
             Node header := b.node(field.declaration);
-            if (b.part(field.declaration, header.childCount - 1).kind != NodeKind.TypeReference) continue;
+            continue |b.part(field.declaration, header.childCount - 1).kind != NodeKind.TypeReference|;
             b.table.fail(DiagnosticCode.InvalidEnumMember, "Missing enum payload value", item.span, "", field.span);
             return;
         }
@@ -437,7 +436,7 @@ pub fn checkBorrowContract(CheckedProgram program, usize id, TokenSpan use) {
                            use, "", program.table.get(id).span);
         return;
     }
-    if (program.checkState[id - 1] == 2 || program.table.failed) return;
+    return |program.checkState[id - 1] == 2 || program.table.failed|;
     if (program.checkState[id - 1] == 1) {
         program.table.fail(DiagnosticCode.PointerLifetime, "Cannot infer a borrowed result through a recursive call",
                            use, "", program.table.get(id).span);
@@ -476,7 +475,7 @@ fn bindConstantMembers(CheckedProgram program, usize context, NodeId id) {
 // A selected operand context can need its inferred result immediately.
 // Keep the checked facts on that instance and skip it when the queue catches up.
 pub fn checkInstance(CheckedProgram program, usize id) {
-    if (program.table.failed || program.checkState[id - 1] == 2) return;
+    return |program.table.failed || program.checkState[id - 1] == 2|;
     if (program.checkState[id - 1] == 1) {
         program.table.fail(DiagnosticCode.InvalidOperatorDeclaration,
                            "A recursive operand context needs an explicit result type", program.table.get(program.symbolFor(id)).span);
@@ -491,7 +490,7 @@ pub fn checkInstance(CheckedProgram program, usize id) {
 }
 
 fn checkDeclaredBody(CheckedProgram program, usize id, Symbol s) {
-    if (program.checkState[id - 1] != 0) return;
+    return |program.checkState[id - 1] != 0|;
     program.checkState[id - 1] = 1;
     def b = bodyFor(program, id);
     s.kind... {
@@ -508,7 +507,7 @@ pub fn checkBodies(CheckedProgram program) {
     for (usize index <- 0..table.size()) {
         usize symbol := index + 1;
         def item := table.get(symbol);
-        if (item.kind != SymbolKind.Constant) continue;
+        continue |item.kind != SymbolKind.Constant|;
         def unit := table.unit(symbol);
         bindConstantMembers(program, symbol, unit.child(item.declaration, unit.node(item.declaration).childCount - 1));
         return |table.failed|;

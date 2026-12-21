@@ -13,7 +13,7 @@ pub fn<usize> typeRefs(usize context, final TypeRef[] types) {
     for (def type <- types) |!type.belongsTo(context)| return 0;
     usize count := types::size;
     usize refs := newRefs(count, true);
-    if (refs == 0) return 0;
+    return 0 |refs == 0|;
     for (def i <- 0..count) setTypeRef(refs, i, types[i].handle);
     return refs;
 }
@@ -21,10 +21,10 @@ pub fn<usize> typeRefs(usize context, final TypeRef[] types) {
 // Declare signatures before visiting bodies so calls can refer to a
 // later definition, including the current function.
 pub fn<usize> declare(Handles h, string name, TypeRef result, TypeRef[] parameters, bool exported) {
-    if (!result.belongsTo(h.context)) return 0;
+    return 0 |!result.belongsTo(h.context)|;
     usize count := parameters::size;
     usize refs := typeRefs(h.context, parameters);
-    if (count != 0 && refs == 0) return 0;
+    return 0 |count != 0, refs == 0|;
     usize function := declareFunction(h.module, name, result.handle, refs, count, exported);
     freeRefs(refs);
     return function;
@@ -35,16 +35,16 @@ pub fn<usize> valueRefs(usize context, final ValueRef[] arguments) {
     for (def value <- arguments) |!value.belongsTo(context)| return 0;
     usize count := arguments::size;
     usize refs := newRefs(count, false);
-    if (refs == 0) return 0;
+    return 0 |refs == 0|;
     for (def i <- 0..count) setValueRef(refs, i, arguments[i].handle);
     return refs;
 }
 
 pub fn<usize> call(Handles h, FunctionRef function, ValueRef[] arguments) {
-    if (!function.belongsTo(h.context)) return 0;
+    return 0 |!function.belongsTo(h.context)|;
     usize count := arguments::size;
     usize refs := valueRefs(h.context, arguments);
-    if (count != 0 && refs == 0) return 0;
+    return 0 |count != 0, refs == 0|;
     usize result := buildCall(h.builder, function.handle, refs, count);
     freeRefs(refs);
     return result;

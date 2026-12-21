@@ -70,7 +70,7 @@ fn checkImplementation(CheckedProgram program, usize method, usize contract) {
         if (unit.node(node).kind == NodeKind.TypeParameter && unit.first(node, NodeKind.DefaultType) != null)
             table.fail(DiagnosticCode.InvalidStateContract, "Declare state method type defaults on the host contract", unit.nameSpan(node));
     }
-    if (contract == 0) return;
+    return |contract == 0|;
     def expected := program.signature(contract);
     def prior := table.get(contract);
     if (prior.kind == SymbolKind.StateMethodContract) {
@@ -82,7 +82,7 @@ fn checkImplementation(CheckedProgram program, usize method, usize contract) {
                    symbol.span, "shared implementation", prior.span, "first implementation");
     bool matches = matchingResults(info, expected);
     if (prior.kind != SymbolKind.StateMethodContract) {
-        if (symbol.visible != prior.visible) matches = false;
+        matches = false |symbol.visible != prior.visible|;
         for (def i <- 0..info.parameters::size) |!sameName(info.parameters[i].name, expected.parameters[i].name)|
             matches = false;
     }
@@ -96,7 +96,7 @@ pub fn<usize[]> collectContracts(CheckedProgram program, usize owner) {
     def table := program.table;
     ResolvedType? parent := program.classBase(program.signature(owner).value);
     usize[] contracts = [];
-    if (parent != null) contracts = program.stateContracts(parent.symbol);
+    contracts = program.stateContracts(parent.symbol) |parent != null|;
     if (program.numberState != 0 && program.isNumber(program.signature(owner).value)) {
         usize method = table.head(program.numberState);
         while (method != 0) {
@@ -111,7 +111,7 @@ pub fn<usize[]> collectContracts(CheckedProgram program, usize owner) {
         usize target := table.entry(index).target;
         index = table.entry(index).next;
         def member := table.get(target);
-        if (member.kind != SymbolKind.StateMethodContract) continue;
+        continue |member.kind != SymbolKind.StateMethodContract|;
         usize prior := matchingContract(program, contracts, target);
         if (prior != 0) table.fail(DiagnosticCode.InvalidStateContract, "State method contract is already declared",
                                    member.span, "", table.get(prior).span);
@@ -123,7 +123,7 @@ pub fn<usize[]> collectContracts(CheckedProgram program, usize owner) {
         usize target := table.entry(index).target;
         index = table.entry(index).next;
         def member := table.get(target);
-        if (member.kind != &(.State, .StateAttachment)) continue;
+        continue |member.kind != &(.State, .StateAttachment)|;
         usize definition := stateDefinition(table, target);
         if (definition == 0) {
             table.fail(DiagnosticCode.InvalidStateAttachment, #"Unknown attached state '{member.name}'", member.span);
@@ -151,7 +151,7 @@ pub fn<usize[]> collectContracts(CheckedProgram program, usize owner) {
         while (entry != 0 && !table.failed) {
             usize method := table.entry(entry).target;
             entry = table.entry(entry).next;
-            if (table.get(method).kind != SymbolKind.Method) continue;
+            continue |table.get(method).kind != SymbolKind.Method|;
             usize contract := matchingContract(program, contracts, method);
             checkImplementation(program, method, contract);
             if (contract == 0) contracts.append(method);
@@ -180,11 +180,11 @@ pub fn<StateSelection[]> classStates(CheckedProgram program, ResolvedType type) 
             def entry := table.entry(index);
             index = entry.next;
             def member := table.get(entry.target);
-            if (member.kind != &(.State, .StateAttachment)) continue;
+            continue |member.kind != &(.State, .StateAttachment)|;
             usize definition := stateDefinition(table, entry.target);
-            if (definition == 0) continue;
+            continue |definition == 0|;
             bool initial := !selected && table.unit(entry.target).modifier(member.declaration, Keyword.KDefault);
-            if (initial) selected = true;
+            selected = true |initial|;
             def payload := specializeMember(program, host.symbol, program.signature(definition).value, host, host.symbol);
             usize initializer := table.member(definition, Keyword.KInit.spelling, SymbolKind.StateInitializer);
             usize position = 0;
@@ -201,10 +201,10 @@ pub fn<usize> stateImplementation(CheckedProgram program, usize definition, usiz
     def table := program.table;
     def requirement := table.get(contract);
     for (def candidate <- table.find(definition, requirement.name)) |table.get(candidate).kind == SymbolKind.Method| {
-        if (candidate == contract) return candidate;
+        return candidate |candidate == contract|;
         def info := program.signature(candidate);
         def expected := program.signature(contract);
-        if (sameSignature(info, expected) && matchingResults(info, expected)) return candidate;
+        return candidate |sameSignature(info, expected), matchingResults(info, expected)|;
     }
     return 0;
 }

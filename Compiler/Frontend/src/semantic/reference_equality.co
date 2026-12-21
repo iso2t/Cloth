@@ -12,9 +12,9 @@ pub typedef<struct> ReferenceEquality {
 }
 
 fn<bool> accepts(CheckedProgram program, ResolvedType expected, ResolvedType actual) {
-    if (actual.nullable() && !expected.nullable()) return false;
+    return false |actual.nullable(), !expected.nullable()|;
     def type := expected.payload();
-    if (type.name == "Object") return true;
+    return true |type.name == "Object"|;
     return type.symbol != 0 && !type.array() && sameType(program.nominalView(actual.payload(), type.symbol), type);
 }
 
@@ -33,11 +33,11 @@ pub fn<ReferenceEquality[]> referenceEquality(CheckedProgram program, ResolvedTy
         ResolvedType owner := view;
         for (def target <- table.find(owner.symbol, op)) {
             def symbol := table.get(target);
-            if (symbol.kind != SymbolKind.Operator || !symbol.visible || table.rightReceiver(target)) continue;
+            continue |symbol.kind != SymbolKind.Operator || !symbol.visible || table.rightReceiver(target)|;
             def info := program.signature(target);
-            if (info.value.name != "" || info.parameters::size != 1) continue;
+            continue |info.value.name != "" || info.parameters::size != 1|;
             def peer := specializeMember(program, type.symbol, info.parameters[0].type, owner, owner.symbol);
-            if (!accepts(program, peer, type)) continue;
+            continue |!accepts(program, peer, type)|;
             ReferenceEquality candidate := {target, owner, peer};
             usize index = 0;
             while (index < result::size && !moreSpecific(program, candidate, result[index])) index++;
@@ -50,16 +50,16 @@ pub fn<ReferenceEquality[]> referenceEquality(CheckedProgram program, ResolvedTy
 }
 
 pub fn<bool> classEqualityMayCall(CheckedProgram program, ResolvedType view, string op) {
-    if (op == Operator.OIdentity || !program.isObject(view)) return false;
+    return false |op == Operator.OIdentity || !program.isObject(view)|;
     def table := program.table;
     for (def id <- 1..=table.size()) {
         def member := table.get(id);
         if (member.kind != SymbolKind.Operator || !member.visible
             || member.name != &(op, Operator.OEqual)) continue;
-        if (table.syntax(member.owner).kind != NodeKind.ClassDeclaration) continue;
+        continue |table.syntax(member.owner).kind != NodeKind.ClassDeclaration|;
         if (view.name != "Object" && !program.inherits(member.owner, view.symbol) && !program.inherits(view.symbol, member.owner)) continue;
         def owner := if (view.symbol == member.owner) view else program.signature(member.owner).value;
-        if (referenceEquality(program, owner, member.name)::size != 0) return true;
+        return true |referenceEquality(program, owner, member.name)::size != 0|;
     }
     return false;
 }

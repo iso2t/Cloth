@@ -11,17 +11,18 @@ using value_types: ValueRef;
 
 // A struct returned as one result is still one value. Only the checked
 // result count determines whether to construct or extract an aggregate.
-pub fn<ValueRef> packResults(FunctionLowering f, NodeId site, final ResolvedType[] types, final ValueRef[] values) {
-    if (!f.active() || values::size == 0) return {0, 0};
-    if (values::size == 1) return values[0];
+pub fn<ValueRef> packResults(FunctionLowering f, NodeId site, final ResolvedType[] types, final ValueRef[] values)
+    |types::size == values::size| {
+    return {0, 0} |!f.active() || values::size == 0|;
+    return values[0] |values::size == 1|;
     def type := f.owner.resultsType(f.context, site, types);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     ValueRef packed = f.module.initial(type, false);
     for (def i <- 0..values::size) packed = f.module.insert(packed, i, values[i]);
     return packed;
 }
 
-pub fn<ValueRef> selectResult(FunctionLowering f, ValueRef value, usize count, usize index) =
+pub fn<ValueRef> selectResult(FunctionLowering f, ValueRef value, usize count, usize index) |index < count| =
     if (count == 1) value else f.module.extract(value, index);
 
 pub fn<NodeId> resultSource(FunctionLowering f, NodeId id, usize index) =
@@ -33,7 +34,7 @@ pub fn<ValueRef> resultList(FunctionLowering f, NodeId id) {
     for (def i <- 0..f.unit.node(id).childCount) {
         NodeId item := f.unit.child(id, i);
         def value := expression(f, item);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         // A later operand can change storage used by an earlier one.
         def type := f.typeOf(item);
         types.append(type);
@@ -58,7 +59,7 @@ pub fn<ValueRef[]> lowerValues(FunctionLowering f, NodeId id, final ResolvedType
     }
     if (destinations::size == 1) return [f.lowerAs(id, destinations[0])];
     def value := expression(f, id);
-    if (!f.active() || destinations::size == 0) return [];
+    return [] |!f.active() || destinations::size == 0|;
     def sources := f.owner.program.expression(f.context, id).results;
     ValueRef[] values = [];
     for (def i <- 0..destinations::size) {
@@ -71,7 +72,7 @@ pub fn<ValueRef[]> lowerValues(FunctionLowering f, NodeId id, final ResolvedType
 
 // Conditional arms and returns from a deferred block share a merge
 // point. Every managed result needs its own owner outside the arms.
-pub typedef<struct> ResultExit {
+pub typedef<struct> ResultExit |phi.handle == 0 || buffers::size == types::size| {
     pub ResolvedType[] types, pub BlockRef end, pub ValueRef phi,
     pub ValueRef[] buffers, pub usize mark;
 }
@@ -97,10 +98,11 @@ pub fn<ResultExit> resultExit(FunctionLowering f, NodeId site, ResolvedType[] ty
     return {types, end, phi, buffers, f.mark()};
 }
 
-pub fn yieldResults(FunctionLowering f, NodeId site, ResultExit exit, ValueRef[] values) {
+pub fn yieldResults(FunctionLowering f, NodeId site, ResultExit exit, ValueRef[] values)
+    |values::size == exit.buffers::size| {
     for (def i <- 0..values::size) {
         def slot := exit.buffers[i];
-        if (slot.handle == 0) continue;
+        continue |slot.handle == 0|;
         def type := exit.types[i];
         if (type.payload().dynamicArray()) assignArray(f, site, slot, type, values[i]);
         else assignStruct(f, site, type, slot, values[i]);

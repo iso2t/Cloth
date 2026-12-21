@@ -65,20 +65,20 @@ fn<string> inlineBody(CheckedProgram program, CBinding b, string adapter, bool e
         def p := params[i];
         def start := unit.nameSpan(p.node).start;
         checks += mapped(unit, start.line, start.column, #"__cloth_c_parameter({p.name}, __is_identifier({p.name}));");
-        if (i != 0) args += ", ";
+        args += ", " |i != 0|;
         if (b.parameters[i] == CType.Bytes) {
             string arg = #"__cloth_bytes_{i}";
             bool taken = true;
             while (taken) {
                 taken = false;
                 for (def other <- params) |other.name == |(arg, arg + "_size")| taken = true;
-                if (taken) arg += "_";
+                arg += "_" |taken|;
             }
             args += CType.Bytes.spelling + #"{arg}, __SIZE_TYPE__ {arg}_size\n";
             views += mapped(unit, start.line, start.column, "const struct __cloth_c_bytes " + p.name
                             + " = { " + arg + ", " + arg + "_size };");
         } else {
-            if (p.immutable) args += "const ";
+            args += "const " |p.immutable|;
             args += b.parameters[i].spelling + "\n" + mapped(unit, start.line, start.column, p.name);
         }
     }
@@ -86,7 +86,7 @@ fn<string> inlineBody(CheckedProgram program, CBinding b, string adapter, bool e
     def start := block.span.start;
     string text = checks + "#pragma clang diagnostic push\n#pragma clang diagnostic error \"-Wreturn-type\"\n"
         + directive(unit, program.table.get(b.symbol).span.start.line);
-    if (!emit) text += "static ";
+    text += "static " |!emit|;
     text += b.result.spelling + " " + adapter + "(\n" + args + ")";
     if (views == "") text += "\n" + mapped(unit, start.line, start.column, block.lexeme);
     else text += " {\n" + views + mapped(unit, start.line, start.column + 1, block.lexeme.removePrefix("{"));
@@ -103,7 +103,7 @@ fn<string> namedBody(CheckedProgram program, CBinding b, string adapter, bool em
     string empty = "";
     for (def i <- 0..b.parameters::size) {
         string arg = #"__cloth_arg_{i}";
-        if (arg == b.name || arg + "_size" == b.name) arg += "_";
+        arg += "_" |arg == b.name || arg + "_size" == b.name|;
         string sep := if (i == 0) "" else ", ";
         string type := b.parameters[i].spelling;
         if (b.parameters[i] == CType.Bytes) {
@@ -116,7 +116,7 @@ fn<string> namedBody(CheckedProgram program, CBinding b, string adapter, bool em
             params += sep + type + " " + arg;
             args += sep + arg;
             empty += sep + arg;
-            if (scalars != "") scalars += ", ";
+            scalars += ", " |scalars != ""|;
             scalars += type + " " + arg;
         }
     }
@@ -127,14 +127,14 @@ fn<string> namedBody(CheckedProgram program, CBinding b, string adapter, bool em
     string text = line + "_Static_assert(" + matches + types + ")) && !" + matches + other
         + ")), \"C signature mismatch for " + b.name + ": a matching prototype is required\");\n";
     if (b.uses(CType.Bytes)) {
-        if (scalars == "") scalars = "void";
+        scalars = "void" |scalars == ""|;
         text += "#pragma clang diagnostic push\n#pragma clang diagnostic error \"-Wnonnull\"\n" + line
             + "static inline __attribute__((unused)) void " + adapter + "_check_empty(" + scalars + ") { (void)("
             + b.name + ")(" + empty + "); }\n#pragma clang diagnostic pop\n";
     }
     if (emit) {
         text += line + b.result.spelling + " " + adapter + "(" + params + ") { ";
-        if (b.result != CType.Void) text += "return ";
+        text += "return " |b.result != CType.Void|;
         text += "(" + b.name + ")(" + args + "); }\n";
     }
     return text;
@@ -145,7 +145,7 @@ fn<string> namedBody(CheckedProgram program, CBinding b, string adapter, bool em
 pub fn<string> adapterSource(CheckedProgram program, usize file, final CBinding[] bindings, final FunctionRef[] functions) {
     def unit := program.table.file(file).unit;
     NodeId? preamble := unit.first(unit.root(), NodeKind.CPreamble);
-    if (preamble == null && bindings::size == 0) return "";
+    return "" |preamble == null, bindings::size == 0|;
     string text = "";
     for (def binding <- bindings) |binding.uses(CType.Bytes)| {
         text = "struct __cloth_c_bytes { const __UINT8_TYPE__ *data; __SIZE_TYPE__ size; };\n";

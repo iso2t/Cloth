@@ -79,11 +79,11 @@ pub fn<bool> namedReceiver(Parser p) {
 pub fn<bool> namedCheck(Parser p) {
     return false |!named(p)|;
     usize i := if (p.at(Keyword.KSelf)) 1 else nameEnd(p, 0);
-    if ((i == 1 && !p.at(Operator.OBracketOpen, i)) || namedReceiver(p) || callArgumentsAhead(p, i - 1)) return false;
+    return false |(i == 1 && !p.at(Operator.OBracketOpen, i)) || namedReceiver(p) || callArgumentsAhead(p, i - 1)|;
     usize past := suffixEnd(p, i);
     if (p.at(Operator.OBracketOpen, i))
         return past != 0 && !p.at(Operator.ODot, past) && !p.at(Operator.OSafeDot, past);
-    if (p.at(Operator.OLess, i)) return typeEnd(p, past);
+    return typeEnd(p, past) |p.at(Operator.OLess, i)|;
     return p.at(Operator.OQuestion, i);
 }
 

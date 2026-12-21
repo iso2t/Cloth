@@ -49,7 +49,7 @@ fn<ValueRef> formatArray(FunctionLowering f, NodeId site, ResolvedType type, Val
     def address := m.cell(storage, data, index, true);
     def item := if (dynamic) readSlot(f, site, element, address) else m.loadBuffer(storage, address);
     def text := formatValue(f, site, element, item);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     appendPart(f, site, parts, text);
     f.cleanup(scope);
     def step := m.binary(Operator.OPlus, index, word(f, 1), false);
@@ -72,7 +72,7 @@ fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, Val
         m.branch(m.extract(value, 0), present, done);
         m.position(present);
         def formatted := formatValue(f, site, type.payload(), m.extract(value, 1));
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         def exit := m.jump(done);
         m.position(done);
         return m.phi(m.textLiteral(absentText), absent, formatted, exit);
@@ -98,11 +98,11 @@ fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, Val
     }
     ValueRef operand = value;
     if (structure) {
-        if (!receiver) operand = pack(f, allocateLocal(f, site, type, value));
+        operand = pack(f, allocateLocal(f, site, type, value)) |!receiver|;
         checkReceiver(f, operand);
     } else if (program.isObject(type)) objectData(f, operand, false);
     def method := operatorFunction(f, program.findBody(target, type, []), type);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     f.effects++;
     return f.adoptValue(site, {Keyword.KString.spelling, 0}, m.invoke(method, [operand]));
 }
@@ -111,7 +111,7 @@ fn<ValueRef> formatValue(FunctionLowering f, NodeId site, ResolvedType type, Val
 // borrow a struct receiver directly, and renders a missing value as "null".
 pub fn<ValueRef> consoleText(FunctionLowering f, NodeId site) {
     def value := expression(f, site);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     return formatValue(f, site, f.typeOf(site), value, false, "");
 }
 
@@ -119,8 +119,8 @@ pub fn<ValueRef> formatExpression(FunctionLowering f, NodeId site) {
     def type := f.typeOf(site);
     bool structure := !type.nullable() && !type.array() && f.owner.program.isStruct(type);
     ValueRef value = if (structure) memberReceiver(f, site) else expression(f, site);
-    if (!f.active()) return {0, 0};
-    if (type.name == Keyword.KString) value = snapshot(f, site, type, value);
+    return {0, 0} |!f.active()|;
+    value = snapshot(f, site, type, value) |type.name == Keyword.KString|;
     return formatValue(f, site, type, value, structure);
 }
 
@@ -130,7 +130,7 @@ pub fn<ValueRef> interpolate(FunctionLowering f, NodeId site) {
         def part := f.unit.child(site, i);
         def value := if (f.unit.node(part).kind == NodeKind.Interpolation)
             formatExpression(f, f.unit.child(part, 0)) else expression(f, part);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         parts.append(snapshot(f, part, {Keyword.KString.spelling, 0}, value));
     }
     return joinText(f, site, parts);

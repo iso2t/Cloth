@@ -52,7 +52,7 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
     }
     for (def i <- 0..count) {
         NodeId target := f.unit.child(id, i);
-        if (f.unit.node(target).kind == NodeKind.Discard) continue;
+        continue |f.unit.node(target).kind == NodeKind.Discard|;
         usize index := if (types::size == 1) 0 else i;
         if (deferred) {
             f.bindDeferred(target, source, index);
@@ -80,7 +80,7 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
 // of a projected field. Reloading can itself read its owner's buffer.
 fn<ValueRef> readAddress(FunctionLowering f, NodeId target, Destination dest, bool projected) {
     // A direct growable element was checked by the buffer load itself.
-    if (!projected && f.unit.node(target).kind == NodeKind.IndexExpression) return dest.place.operand;
+    return dest.place.operand |!projected, f.unit.node(target).kind == NodeKind.IndexExpression|;
     f.checkBorrowAccess(target);
     return if (projected) refresh(f, dest).operand else dest.place.operand;
 }
@@ -204,8 +204,8 @@ fn assign(FunctionLowering f, NodeId id) {
                 return |!f.active()|;
                 value = f.module.loadBuffer(f.owner.slotType(f.context, target, stored), slot);
             }
-            if (payload) value = f.module.extract(value, 1);
-            if (type.name == Keyword.KString) value = snapshot(f, target, type, value);
+            value = f.module.extract(value, 1) |payload|;
+            value = snapshot(f, target, type, value) |type.name == Keyword.KString|;
         }
         NodeId source := f.unit.child(id, 1);
         def op := updateOperation(n.value);
@@ -216,10 +216,10 @@ fn assign(FunctionLowering f, NodeId id) {
         else value = operation(f, id, op, type, value, right, f.typeOf(source));
     }
     return |!f.active()|;
-    if (payload) value = f.convertValue(target, value, type, stored);
+    value = f.convertValue(target, value, type, stored) |payload|;
     RowWrite? path = dest.row;
     if (!update && path != null) {
-        if (dest.path::size != 0) path.place = refresh(f, dest);
+        path.place = refresh(f, dest) |dest.path::size != 0|;
         writeRow(f, target, path, value);
         mutated(f, target);
         return;
@@ -275,7 +275,7 @@ pub fn<bool> statement(FunctionLowering f, NodeId id) {
 pub fn<bool> block(FunctionLowering f, NodeId id) {
     usize mark := f.mark();
     for (def i <- 0..f.unit.node(id).childCount) {
-        if (!f.active() || !statement(f, f.unit.child(id, i))) break;
+        break |!f.active() || !statement(f, f.unit.child(id, i))|;
     }
     f.cleanup(mark);
     return f.active();

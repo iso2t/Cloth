@@ -35,15 +35,15 @@ pub fn<bool> asciiName(string name) {
 }
 
 pub fn<bool> sameName(string a, string b) {
-    if (a == b) return true;
-    if (asciiName(a) && asciiName(b)) return false;
+    return true |a == b|;
+    return false |asciiName(a), asciiName(b)|;
     return equalNormalized(std::encodeUtf8(a), std::encodeUtf8(b));
 }
 
 // The native dispatch tables order name keys lexicographically.
 pub fn<bool> nameBefore(string a, string b) {
     for (def i <- 0..a::size) {
-        if (i == b::size) return false;
+        return false |i == b::size|;
         if (a.charAt(i) != b.charAt(i)) return a.charAt(i).toInt() < b.charAt(i).toInt();
     }
     return a::size < b::size;
@@ -61,13 +61,13 @@ fn release(usize data) = interop<C> { free((void *)data); };
 
 // Link names use the canonical identifier, even across separately built files.
 pub fn<string> canonicalName(string name) {
-    if (asciiName(name)) return name;
+    return name |asciiName(name)|;
     usize data := compose(std::encodeUtf8(name + "\0"));
-    if (data == 0) return name;
+    return name |data == 0|;
     unsigned int<8>[] bytes = [];
     while (true) {
         def byte := nextByte(data, bytes::size);
-        if (byte == 0) break;
+        break |byte == 0|;
         bytes.append(byte);
     }
     release(data);

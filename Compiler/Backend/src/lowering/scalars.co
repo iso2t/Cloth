@@ -43,7 +43,7 @@ pub fn numericIntrinsic(FunctionLowering f, NodeId site, string key) {
 pub fn<ValueRef> numericLimit(FunctionLowering f, NodeId site, bool maximum) {
     def type := f.typeOf(site);
     def storage := f.llvmType(site);
-    if (!f.valid()) return {0, 0};
+    return {0, 0} |!f.valid()|;
     def m := f.module;
     if (type.floating()) {
         usize width := type.width(f.owner.program.sizeBits);
@@ -62,7 +62,7 @@ pub fn<ValueRef> numericLimit(FunctionLowering f, NodeId site, bool maximum) {
 
 pub fn<ValueRef> unitValue(FunctionLowering f, NodeId site, ResolvedType type) {
     def storage := f.owner.valueType(f.context, site, type);
-    if (!f.valid()) return {0, 0};
+    return {0, 0} |!f.valid()|;
     if (type.floating()) return f.module.real(storage, "1.0");
     return f.module.constant(storage, 1);
 }
@@ -72,7 +72,7 @@ pub fn<ValueRef> unitValue(FunctionLowering f, NodeId site, ResolvedType type) {
 fn<ValueRef> power(FunctionLowering f, NodeId id, ResolvedType type, ValueRef base, ValueRef exponent) {
     def m := f.module;
     def storage := f.owner.valueType(f.context, id, type);
-    if (!f.valid()) return {0, 0};
+    return {0, 0} |!f.valid()|;
     def zero := m.constant(storage, 0);
     def one := m.constant(storage, 1);
     if (!type.unsignedInteger()) m.guard(m.compare(Operator.OLess, exponent, zero, true), false);
@@ -104,15 +104,15 @@ fn<ValueRef> power(FunctionLowering f, NodeId id, ResolvedType type, ValueRef ba
 }
 
 pub fn<ResolvedType> operandType(ResolvedType left, ResolvedType right, bool literalLeft) {
-    if (right.name == Keyword.KBoolean && left.integer()) return right;
-    if (literalLeft && right.integer()) return right;
+    return right |right.name == Keyword.KBoolean, left.integer()|;
+    return right |literalLeft, right.integer()|;
     return left.numericOperationType(right);
 }
 
 // The shift count retains its own width and signedness until checked.
 pub fn<ValueRef> operation(FunctionLowering f, NodeId site, string op, ResolvedType type,
                           ValueRef left, ValueRef right, ResolvedType rightType) {
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def m := f.module;
     bool sign := !type.unsignedInteger();
     if (isShift(op)) return m.shift(left, right, op == Operator.OShiftRight, sign, !rightType.unsignedInteger());

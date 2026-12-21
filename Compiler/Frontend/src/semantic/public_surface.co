@@ -16,7 +16,7 @@ fn<usize> privateOwner(SymbolTable table, usize id) {
     usize current = id;
     while (current != 0 && !table.isScope(current)) {
         def symbol := table.get(current);
-        if (!symbol.visible) return current;
+        return current |!symbol.visible|;
         current = symbol.owner;
     }
     return 0;
@@ -24,12 +24,12 @@ fn<usize> privateOwner(SymbolTable table, usize id) {
 
 fn expose(SymbolTable table, usize id, ResolvedType type, TokenSpan where) {
     usize hidden := privateOwner(table, type.symbol);
-    if (hidden == 0) return;
+    return |hidden == 0|;
     def declaration := table.get(hidden);
     NodeId? block := table.get(id).publicBlock;
     def unit := table.unit(id);
     TokenSpan? origin = null;
-    if (block != null) origin = unit.token(unit.node(block).firstToken).span;
+    origin = unit.token(unit.node(block).firstToken).span |block != null|;
     table.fail(DiagnosticCode.PrivateGenericSignature, #"Public signature exposes private type '{declaration.name}'",
                where, "", declaration.span, third = origin, thirdLabel = "made public by this block");
 }
@@ -39,7 +39,7 @@ fn expose(SymbolTable table, usize id, ResolvedType type, TokenSpan where) {
 fn written(SymbolTable table, usize id, NodeId reference) {
     def unit := table.unit(id);
     def node := unit.node(reference);
-    if (genericName(table, id, baseName(node.value))) return;
+    return |genericName(table, id, baseName(node.value))|;
     expose(table, id, typeNamed(table, id, node.value), node.span);
     for (def i <- 0..node.childCount) {
         def part := unit.child(reference, i);
@@ -50,11 +50,10 @@ fn written(SymbolTable table, usize id, NodeId reference) {
 // Inferred operator results and attached state payloads have no written
 // type at the exporting site. The diagnostic points to the declaration.
 fn inferred(SymbolTable table, usize id, usize context, ResolvedType type) {
-    if (type.symbol == 0) return;
+    return |type.symbol == 0|;
     expose(table, id, type, table.get(id).span);
-    for (def name <- argumentsOf(type.name)) {
-        if (!genericName(table, context, baseName(name))) inferred(table, id, context, typeNamed(table, context, name));
-    }
+    for (def name <- argumentsOf(type.name)) |!genericName(table, context, baseName(name))|
+        inferred(table, id, context, typeNamed(table, context, name));
 }
 
 pub fn checkOperatorResult(SymbolTable table, usize id, ResolvedType result) {
@@ -95,7 +94,7 @@ fn checkDeclaration(CheckedProgram program, usize id, usize host ?: 0) {
     // that serve as parameters of a public primary constructor.
     if (callable(s.kind)) {
         for (def p <- program.signature(id).parameters) parameterType(table, id, p.node);
-        if (s.primary) return;
+        return |s.primary|;
     }
     def syntax := unit.node(s.declaration);
     for (def i <- 0..syntax.childCount) {

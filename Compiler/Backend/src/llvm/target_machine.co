@@ -104,7 +104,7 @@ pub fn<bool> writeModule(string path, usize data, usize length) {
         return false;
     }
     usize failure := writeBytes(std::encodeUtf8(path + "\0"), data, length);
-    if (failure == 0) return true;
+    return true |failure == 0|;
     error(DiagnosticCode.LlvmEmission.code, "LLVM code emission failed\n" + takeMessage(failure));
     return false;
 }

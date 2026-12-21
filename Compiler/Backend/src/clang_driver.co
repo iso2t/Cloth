@@ -166,9 +166,9 @@ done:
 pub fn<bool> compileC(usize module, string triple, usize bits, final string[] includes, string input, string source ?: "") {
     // A width used only for Cloth type checking needs no native toolchain.
     string target := if (triple == "") targetTriple(bits) else triple;
-    if (target == "") return false;
+    return false |target == ""|;
     string args = "--target=" + target + "\0-x\0c\0-std=gnu11\0";
-    if (!target.contains("windows")) args += "-fPIC\0";
+    args += "-fPIC\0" |!target.contains("windows")|;
     for (string path <- includes) args += "-I\0" + path + "\0";
     args += if (module == 0) "-fsyntax-only\0" else "-emit-llvm\0-c\0-o\0-\0";
     if (source != "") {

@@ -25,7 +25,7 @@ fn<int> digitValue(char ch) {
 }
 
 pub fn<int> integerLiteralRadix(char first, char second) {
-    if (first != '0') return 10;
+    return 10 |first != '0'|;
     return second... {
         when 'x' = 16;
         when 'b' = 2;
@@ -35,7 +35,7 @@ pub fn<int> integerLiteralRadix(char first, char second) {
 }
 
 // Only decimal literals accept Unicode decimal digits.
-pub fn<bool> radixDigit(char ch, int radix) {
+pub fn<bool> radixDigit(char ch, int radix) |radix == |(2, 8, 10, 16)| {
     if (radix == 10) return ch.isDigit();
     int value := ch.toInt();
     if (value >= '0'.toInt() && value <= '9'.toInt()) return value - '0'.toInt() < radix;
@@ -54,7 +54,7 @@ pub fn<unsigned int<64>[]?> integerWords(string spelling) {
     int radix := if (text::size < 2) 10 else integerLiteralRadix(text[0], text[1]);
     usize i = if (radix == 10) 0 else 2;
     usize end = text::size;
-    if (radix == 10 && text[end - 1] == |('i', 'I')) end--;
+    end-- |radix == 10, text[end - 1] == |('i', 'I')|;
     unsigned int<64>[] words = [0];
     while (i < end) {
         unsigned int<64> scale = 1;
@@ -62,7 +62,7 @@ pub fn<unsigned int<64>[]?> integerWords(string spelling) {
         while (i < end && scale <= WORD_BASE / 16) {
             char ch := text[i];
             i++;
-            if (ch == Operator.OUnderscore) continue;
+            continue |ch == Operator.OUnderscore|;
             scale *= radix -> unsigned int<64>;
             carry = carry * (radix -> unsigned int<64>) + (digitValue(ch) -> unsigned int<64>);
         }
@@ -72,7 +72,7 @@ pub fn<unsigned int<64>[]?> integerWords(string spelling) {
             carry /= WORD_BASE;
         }
         if (carry > 0) {
-            if (words::size == MAX_WORDS) return null;
+            return null |words::size == MAX_WORDS|;
             words.append(carry);
         }
     }
@@ -81,7 +81,7 @@ pub fn<unsigned int<64>[]?> integerWords(string spelling) {
 
 pub fn<string?> integerLiteralValue(string spelling) {
     unsigned int<64>[]? words := integerWords(spelling);
-    if (words == null) return null;
+    return null |words == null|;
     return decimalDigits(words);
 }
 
@@ -111,7 +111,7 @@ pub fn<string> floatingLiteralText(string spelling) {
     bool point = false;
     bool exponent = false;
     for (char ch <- spelling.toChars()) |ch != &(Operator.OUnderscore, 'f', 'F')| {
-        if (ch == '.') point = true;
+        point = true |ch == '.'|;
         if (ch == |('e', 'E')) {
             if (!point) result += ".0";
             else if (result.endsWith(".")) result += "0";

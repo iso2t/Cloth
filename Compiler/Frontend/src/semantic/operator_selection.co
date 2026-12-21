@@ -27,20 +27,18 @@ fn<usize> best(Body b, NodeId site, string op, final Match[] matches, usize fiel
     usize inaccessible = 0;
     bool ordinary = false;
     for (def candidate <- matches) |candidate.rank < 3| ordinary = true;
-    for (def candidate <- matches) {
-        if (ordinary && candidate.rank == 3) continue;
+    for (def candidate <- matches) |!ordinary || candidate.rank != 3| {
         if (!b.accessible(candidate.target)) {
             inaccessible = candidate.target;
             continue;
         }
         bool hidden = false;
-        for (def other <- matches) |b.accessible(other.target)| {
-            if (other.target != candidate.target && moreSpecific(b, other, candidate)) {
-                hidden = true;
-                break;
-            }
+        for (def other <- matches) |b.accessible(other.target), other.target != candidate.target,
+                                    moreSpecific(b, other, candidate)| {
+            hidden = true;
+            break;
         }
-        if (hidden) continue;
+        continue |hidden|;
         if (selected != 0) {
             b.table.fail(DiagnosticCode.OperatorMatch, #"Ambiguous operator '{op}'", b.unit.nameSpan(site),
                          "", b.table.get(candidate.target).span);
@@ -56,15 +54,15 @@ pub fn<bool> hasReceiver(ResolvedType type) =
     type.symbol != 0 && !type.array() && !type.nullable() && !type.pointer();
 
 pub fn<ResolvedType?> peerHint(Body b, ResolvedType receiver, string op, bool reverse ?: false) {
-    if (!hasReceiver(receiver)) return null;
+    return null |!hasReceiver(receiver)|;
     ResolvedType? result = null;
     for (def candidate <- b.members(receiver.symbol, op)) {
         def symbol := b.table.get(candidate);
-        if (symbol.kind != SymbolKind.Operator || b.table.rightReceiver(candidate) != reverse) continue;
+        continue |symbol.kind != SymbolKind.Operator || b.table.rightReceiver(candidate) != reverse|;
         def info := b.program.signature(candidate);
-        if (info.parameters::size != 1 || info.value.name != "") continue;
+        continue |info.parameters::size != 1 || info.value.name != ""|;
         def type := memberType(b, info.parameters[0].type, receiver, symbol.owner);
-        if (result != null && !sameType(result, type)) return null;
+        return null |result != null, !sameType(result, type)|;
         result = type;
     }
     return result;
@@ -72,20 +70,20 @@ pub fn<ResolvedType?> peerHint(Body b, ResolvedType receiver, string op, bool re
 
 // Match both receiver positions against the original operand order.
 pub fn<usize> binaryTarget(Body b, NodeId site, string op, ResolvedType left, ResolvedType right, usize field ?: 0) {
-    if (!hasReceiver(left) && !hasReceiver(right)) return 0;
+    return 0 |!hasReceiver(left), !hasReceiver(right)|;
     Match[] matches = [];
     for (def i <- 0..2) {
         bool reverse := i == 1;
         def receiver := if (reverse) right else left;
         def peer := if (reverse) left else right;
-        if (!hasReceiver(receiver)) continue;
+        continue |!hasReceiver(receiver)|;
         for (def candidate <- b.members(receiver.symbol, op)) {
             def symbol := b.table.get(candidate);
-            if (symbol.kind != SymbolKind.Operator || b.table.rightReceiver(candidate) != reverse) continue;
+            continue |symbol.kind != SymbolKind.Operator || b.table.rightReceiver(candidate) != reverse|;
             def info := b.program.signature(candidate);
-            if (info.parameters::size != 1 || info.value.name != "") continue;
+            continue |info.parameters::size != 1 || info.value.name != ""|;
             def parameter := memberType(b, info.parameters[0].type, receiver, symbol.owner);
-            if (!b.accepts(parameter, peer)) continue;
+            continue |!b.accepts(parameter, peer)|;
             def owner := b.program.nominalView(receiver, symbol.owner);
             usize rank := if (sameType(parameter, peer) && receiver.symbol == symbol.owner) 0
                           else if (parameter.name == Keyword.KBoolean && peer.integer()) 3 else 1;
@@ -101,9 +99,9 @@ pub fn<usize> binaryTarget(Body b, NodeId site, string op, ResolvedType left, Re
 pub fn<bool> nestedEquality(Body b, NodeId site, ResolvedType type, usize depth ?: 0, usize field ?: 0) {
     ResolvedType leaf = type.payload();
     while (leaf.array()) leaf = leaf.element().payload();
-    if (b.failed() || b.program.isRange(leaf) || (leaf.symbol == 0 && leaf.name != "Object")) return false;
+    return false |b.failed() || b.program.isRange(leaf) || (leaf.symbol == 0 && leaf.name != "Object")|;
     bool? cached := b.program.equalityEffects(leaf);
-    if (cached != null) return cached;
+    return cached |cached != null|;
     usize target := binaryTarget(b, site, Operator.OEqual.spelling, leaf, leaf, field);
     usize body = 0;
     bool effects = false;
@@ -111,16 +109,16 @@ pub fn<bool> nestedEquality(Body b, NodeId site, ResolvedType type, usize depth 
         body = b.program.specialize(b.body, site, target, leaf, []);
         effects = true;
     } else if (b.program.isStruct(leaf)) {
-        if (depth > b.table.size()) return false;
+        return false |depth > b.table.size()|;
         // Keep the expression as the specialization site, but report a
         // private equality operator at the field that requires it.
         usize entry = b.table.head(leaf.symbol);
         while (entry != 0 && !b.failed()) {
             def item := b.table.entry(entry);
             entry = item.next;
-            if (b.table.get(item.target).kind != SymbolKind.Field) continue;
+            continue |b.table.get(item.target).kind != SymbolKind.Field|;
             def component := memberType(b, b.program.signature(item.target).value, leaf, leaf.symbol);
-            if (nestedEquality(b, site, component, depth + 1, item.target)) effects = true;
+            effects = true |nestedEquality(b, site, component, depth + 1, item.target)|;
         }
     } else effects = classEqualityMayCall(b.program, leaf, Operator.OEqual.spelling);
     b.program.recordEquality(leaf, body, effects);
@@ -129,7 +127,7 @@ pub fn<bool> nestedEquality(Body b, NodeId site, ResolvedType type, usize depth 
 
 pub fn<ExpressionInfo?> selectedBinary(Body b, NodeId site, string op, ResolvedType left, ResolvedType right) {
     bool comparison := isEquality(op) || op == Operator.OIdentity;
-    if (comparison && (left.name == Keyword.KNull || right.name == Keyword.KNull)) return null;
+    return null |comparison, (left.name == Keyword.KNull || right.name == Keyword.KNull)|;
     usize target = binaryTarget(b, site, op, left, right);
     bool lift := comparison && (left.nullable() || right.nullable());
     if (target == 0 && lift) target = binaryTarget(b, site, op, left.payload(), right.payload());
@@ -138,7 +136,7 @@ pub fn<ExpressionInfo?> selectedBinary(Body b, NodeId site, string op, ResolvedT
         if (target == 0 && lift)
             target = binaryTarget(b, site, Operator.OEqual.spelling, left.payload(), right.payload());
     }
-    if (target == 0 || b.failed()) return null;
+    return null |target == 0 || b.failed()|;
     bool reverse := b.table.rightReceiver(target);
     def receiver := if (reverse) right.payload() else left.payload();
     if (b.defaultRoot(b.child(site, if (reverse) 1 else 0)))
@@ -148,32 +146,32 @@ pub fn<ExpressionInfo?> selectedBinary(Body b, NodeId site, string op, ResolvedT
     b.program.recordCall(b.body, site, target, [0], body);
     b.unknownEffect();
     def info := b.program.signature(body);
-    if (info.results::size == 0) return empty();
+    return empty() |info.results::size == 0|;
     return value(memberType(b, info.results[0], receiver, b.table.get(target).owner), target);
 }
 
 // A selector is matched against the unconverted peer. A concrete width
 // outranks a captured width, which in turn outranks a conversion.
 pub fn<usize> contextBody(Body b, NodeId site, string op, ResolvedType receiver, ResolvedType peer, bool typeTarget ?: false) {
-    if (!hasReceiver(receiver)) return 0;
+    return 0 |!hasReceiver(receiver)|;
     Match[] matches = [];
     for (def candidate <- b.members(receiver.symbol, op)) {
         def symbol := b.table.get(candidate);
-        if (symbol.kind != SymbolKind.Operator) continue;
+        continue |symbol.kind != SymbolKind.Operator|;
         def info := b.program.signature(candidate);
-        if (info.value.name == "" || info.parameters::size != 0 || info.results::size != 1) continue;
+        continue |info.value.name == "" || info.parameters::size != 0 || info.results::size != 1|;
         ResolvedType selector = memberType(b, info.value, receiver, symbol.owner);
         bool capture := selector.name.contains(AUTO_WIDTH);
         if (capture && ((selector.integer() && peer.integer() && selector.unsignedInteger() == peer.unsignedInteger())
             || (selector.floating() && peer.floating()))) selector = peer;
         bool exact := sameType(selector, peer);
-        if (!exact && (typeTarget || !b.accepts(selector, peer))) continue;
+        continue |!exact, (typeTarget || !b.accepts(selector, peer))|;
         usize rank := if (exact) (if (capture) 1 else 0)
             else if (selector.name == Keyword.KBoolean && peer.integer()) 3 else 2;
         matches.append({candidate, rank, receiver, selector});
     }
     usize target := best(b, site, op, matches);
-    if (target == 0) return 0;
+    return 0 |target == 0|;
     ResolvedType[] args = [];
     if (b.program.signature(target).value.name.contains(AUTO_WIDTH)) args.append(peer);
     usize body := b.program.specialize(b.body, site, target, receiver, args);
@@ -187,7 +185,7 @@ pub fn<ResolvedType> project(Body b, NodeId operand, string op, ResolvedType rec
     usize body = contextBody(b, operand, op, receiver, peer);
     if (body == 0 && op == Operator.ONotEqual && !b.failed())
         body = contextBody(b, operand, Operator.OEqual.spelling, receiver, peer);
-    if (body == 0) return receiver;
+    return receiver |body == 0|;
     b.program.recordProjection(b.body, operand, body);
     b.unknownEffect();
     return memberType(b, b.program.signature(body).results[0], receiver, b.table.get(b.program.symbolFor(body)).owner);

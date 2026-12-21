@@ -24,26 +24,26 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
     def<usize> resultIndex = 0;
 
     pub mt run(NodeId declaration) {
-        if (objects != null) path.instances.handles = objects.initial(declaration);
+        path.instances.handles = objects.initial(declaration) |objects != null|;
         visit(declaration);
     }
 
     mt<Path> merge(Path a, Path b) {
-        if (!a.reachable) return b;
-        if (!b.reachable) return a;
+        return b |!a.reachable|;
+        return a |!b.reachable|;
         for (def op <- b.consumed) {
             bool seen = false;
             for (def prior <- a.consumed) |op.site.index == prior.site.index| { seen = true; break; }
             if (!seen) a.consumed.append(op);
         }
-        if (objects != null) a.instances = objects.common(a.instances, b.instances);
+        a.instances = objects.common(a.instances, b.instances) |objects != null|;
         return a;
     }
 
     mt use(NodeId id) {
         LocalReference? binding := program.local(body, id);
         if (binding == null) {
-            if (objects != null) path.instances.handles = objects.implicit(path.instances.handles, id);
+            path.instances.handles = objects.implicit(path.instances.handles, id) |objects != null|;
             return;
         }
         def name := binding.declaration;
@@ -76,7 +76,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
             resultIndex = savedIndex;
             return;
         }
-        if (objects != null) path.instances.handles = objects.read(path.instances.handles, id, name);
+        path.instances.handles = objects.read(path.instances.handles, id, name) |objects != null|;
     }
 
     mt bind(NodeId id) {
@@ -85,11 +85,11 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         bool lazy := unit.node(source).kind == NodeKind.DeferredBlock;
         if (!lazy) {
             visit(source);
-            if (path.reachable && objects != null) path.instances.handles = objects.assign(path.instances.handles, id);
+            path.instances.handles = objects.assign(path.instances.handles, id) |path.reachable, objects != null|;
         }
         for (def i <- 0..last) {
             def name := unit.child(id, i);
-            if (unit.node(name).kind != NodeKind.BindingTarget) continue;
+            continue |unit.node(name).kind != NodeKind.BindingTarget|;
             if (lazy) deferred.append({name, source, i});
             // A declaration inside a loop creates a fresh owner on every visit.
             usize j = path.consumed::size;
@@ -126,7 +126,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
                 exits = merge(exits, path);
             }
             path = prior;
-            if (known(test, true)) path.reachable = false;
+            path.reachable = false |known(test, true)|;
             i += 2;
         }
         if (i < count) arm(id, unit.child(id, i));
@@ -140,13 +140,13 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         return |!path.reachable || program.table.failed|;
         def type := program.expression(body, left).first();
         bool absent := unit.node(unit.ungroup(left)).kind == NodeKind.NullLiteral;
-        if (!absent && objects != null) path.instances.handles = objects.result(path.instances.handles, id, left);
-        if (!absent && !type.nullable() && program.projection(body, left) == 0) return;
+        path.instances.handles = objects.result(path.instances.handles, id, left) |!absent, objects != null|;
+        return |!absent, !type.nullable(), program.projection(body, left) == 0|;
         def present := path;
         def right := unit.child(id, 1);
         visit(right);
-        if (path.reachable && objects != null) path.instances.handles = objects.result(path.instances.handles, id, right);
-        if (!absent) path = merge(present, path);
+        path.instances.handles = objects.result(path.instances.handles, id, right) |path.reachable, objects != null|;
+        path = merge(present, path) |!absent|;
     }
 
     mt loop(NodeId id) {
@@ -162,7 +162,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         usize? size = null;
         if (counted && objects != null && path.reachable) {
             ObjectPath initial, usize? count = objects.iteration(path.instances, id);
-            if (count != null && count == 0) return;
+            return |count != null, count == 0|;
             path.instances = initial;
             size = count;
         }
@@ -171,29 +171,29 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         // The first trip discovers all consumes reaching the back edge.
         // The second checks uses before a consume in the next iteration.
         for (def pass <- 0..2) {
-            if (!path.reachable) break;
+            break |!path.reachable|;
             continues = newPath();
             if (!post) {
                 if (!counted) visit(test);
                 if (counted) {
-                    if (pass != 0 || size == null) exits = merge(exits, path);
+                    exits = merge(exits, path) |pass != 0 || size == null|;
                 } else if (!known(test, true)) exits = merge(exits, path);
-                if (!counted && known(test, false)) break;
+                break |!counted, known(test, false)|;
             }
             visit(block);
             path = merge(path, continues);
             if (counted && n.childCount == 4) visit(unit.child(id, 2));
             if (post) {
                 visit(test);
-                if (!known(test, true)) exits = merge(exits, path);
-                if (known(test, false)) break;
+                exits = merge(exits, path) |!known(test, true)|;
+                break |known(test, false)|;
             }
             if (counted && size != null && size == 1) {
                 exits = merge(exits, path);
                 break;
             }
             // A deletion on the back edge alone is not definite at entry.
-            if (pass == 0 && path.reachable) path = merge(entry, path);
+            path = merge(entry, path) |pass == 0, path.reachable|;
         }
         path = merge(exits, breaks);
         breaks = outerBreaks;
@@ -219,24 +219,24 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
                    .IfExpression, .MatchExpression) = branches(id);
             when |(.WhileStatement, .DoWhileStatement, .ForStatement) = loop(id);
             when .ElvisExpression |program.expression(body, id).target == 0| = fallback(id);
-            when .BinaryExpression |isLogical(n.value) && program.expression(body, id).target == 0| = {
+            when .BinaryExpression |isLogical(n.value), program.expression(body, id).target == 0| = {
                 def lhs := unit.child(id, 0);
                 visit(lhs);
-                if (known(lhs, n.value == Operator.OOr)) return;
+                return |known(lhs, n.value == Operator.OOr)|;
                 def before := path;
                 visit(unit.child(id, 1));
-                if (!known(lhs, n.value == Operator.OAnd)) path = merge(before, path);
+                path = merge(before, path) |!known(lhs, n.value == Operator.OAnd)|;
             };
             when .SafeMemberCallExpression |lifetime != null| = {
                 def receiver := unit.child(id, 0);
                 visit(receiver);
                 return |!path.reachable || program.table.failed|;
                 bool? present := lifetime.presence(path.instances.handles, receiver);
-                if (present == false) return;
+                return |present == false|;
                 def before := path;
                 for (def i <- 1..n.childCount) visit(unit.child(id, i));
-                if (path.reachable && !program.table.failed) path.instances = lifetime.visit(path.instances, id);
-                if (present == null) path = merge(before, path);
+                path.instances = lifetime.visit(path.instances, id) |path.reachable, !program.table.failed|;
+                path = merge(before, path) |present == null|;
             };
             when _ = visitChildren(id, n);
         }
@@ -256,7 +256,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
                 returns = merge(returns, path);
             };
             when _ = {
-                if (objects != null) path.instances = objects.visit(path.instances, id);
+                path.instances = objects.visit(path.instances, id) |objects != null|;
                 Consumption? op := program.heap.consumed(body, id);
                 if (op != null) path.consumed.append(op);
                 if (n.kind == |(.CallExpression, .ScopedCallExpression) && !program.expression(body, id).fallsThrough)
@@ -273,7 +273,7 @@ pub fn checkLifetime(CheckedProgram program, usize[] checked) {
     for (def op <- program.heap.operations) {
         bool seen = false;
         for (def prior <- checked) |prior == op.body| { seen = true; break; }
-        if (seen) continue;
+        continue |seen|;
         checked.append(op.body);
     }
     for (def i <- 0..checked::size) {

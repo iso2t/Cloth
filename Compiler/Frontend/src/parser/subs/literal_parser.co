@@ -23,7 +23,7 @@ pub fn parseCharacter(Parser p) {
 }
 
 fn<string> decode(string text) {
-    if (text.indexOf("\\") == null) return text;
+    return text |text.indexOf("\\") == null|;
     string result = "";
     usize i = 0;
     while (i < text::size) {

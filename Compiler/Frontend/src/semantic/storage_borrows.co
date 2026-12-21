@@ -24,11 +24,13 @@ pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
         usize index := b.local(n.value);
         if (index != 0) {
             def binding := b.locals[index - 1];
-            if (binding.deferred != null) return false, false;
+            return false, false |binding.deferred != null|;
             if (record) {
                 b.program.noteAddress(b.body, id, b.inDefault());
-                if (write && !binding.immutable) for (def local <- b.constrained)
-                    if (binding.declaration.index == local) b.program.constraintBorrows = true;
+                if (write && !binding.immutable) {
+                    for (def local <- b.constrained) |binding.declaration.index == local|
+                        b.program.constraintBorrows = true;
+                }
             }
             return true, !binding.immutable;
         }
@@ -36,7 +38,7 @@ pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
     def symbol := b.program.expression(b.body, id).target;
     if (symbol != 0 && b.table.get(symbol).kind == SymbolKind.Field
         && b.table.syntax(b.table.get(symbol).owner).kind == NodeKind.ClassDeclaration) {
-        if (record) b.program.objectBorrows = true;
+        b.program.objectBorrows = true |record|;
         return true, b.table.writableField(symbol);
     }
     // An unqualified field inside a struct method borrows the receiver.
@@ -56,15 +58,15 @@ pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
     if (n.kind == |(.IndexExpression, .MemberExpression)) {
         def base := b.child(id, 0);
         def type := b.program.expression(b.body, base).first();
-        if (n.kind == NodeKind.IndexExpression && !type.array()) return false, false;
-        if (record && type.dynamicArray()) b.program.arrayBorrows = true;
-        if (b.program.isObject(type)) return true, true;
+        return false, false |n.kind == NodeKind.IndexExpression, !type.array()|;
+        b.program.arrayBorrows = true |record, type.dynamicArray()|;
+        return true, true |b.program.isObject(type)|;
         return storage(b, base, record, write);
     }
     CallTarget? call := b.program.callTarget(b.body, id);
     if (call != null) {
         def info := b.program.signature(call.body);
-        if (info.results::size == 1 && info.results[0].reference()) return true, true;
+        return true, true |info.results::size == 1, info.results[0].reference()|;
     }
     return false, false;
 }
@@ -72,12 +74,12 @@ pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
 // A field projected from a temporary struct has no enduring owner to
 // carry its invariant. Name the value first to give it stable storage.
 pub fn missingOwner(Body b, NodeId id) {
-    if (!b.table.hasInvariants) return;
+    return |!b.table.hasInvariants|;
     id = b.unit.ungroup(id);
     while (b.node(id).kind == |(.MemberExpression, .IndexExpression)) {
         id = b.unit.ungroup(b.child(id, 0));
         def type := b.program.expression(b.body, id).first().payload();
-        if (b.program.isObject(type)) return;
+        return |b.program.isObject(type)|;
         if (b.program.isStruct(type) && b.table.invariant(type.symbol) != 0) {
             b.table.fail(DiagnosticCode.InvariantBorrow, "A field borrow needs stable storage for its guarded owner",
                          b.node(id).span, "bind this value to a local first", b.table.get(b.table.invariant(type.symbol)).span,
@@ -102,7 +104,7 @@ pub fn requireReference(Body b, NodeId id, ResolvedType expected, bool immutable
     def valid, writable := storage(b, id, true, !immutable);
     if (!valid) missingOwner(b, id);
     def actual := b.program.expression(b.body, b.unit.ungroup(id), true).first();
-    if (valid && (immutable || writable) && sameType(expected, actual)) return;
+    return |valid, (immutable || writable), sameType(expected, actual)|;
     string what := if (immutable) "A read-only reference requires addressable storage" else "A writable reference requires writable storage";
     b.table.fail(DiagnosticCode.InvalidStorageReference, #"{what} of exactly {expected.spelling()}", b.node(id).span);
 }
@@ -111,19 +113,17 @@ pub fn requireReference(Body b, NodeId id, ResolvedType expected, bool immutable
 // pointer variable. Forwarding a borrow through another local, *p or a
 // reference result does not give it a longer lifetime.
 fn<Origin> pointee(Body b, Origin slot) {
-    if (slot.depth == 0) return slot;
-    for (def item <- b.borrows) {
-        if (item.declaration == slot.root && !item.alias) return item.target;
-    }
+    return slot |slot.depth == 0|;
+    for (def item <- b.borrows) |item.declaration == slot.root, !item.alias| return item.target;
     return slot;
 }
 
 fn<Origin> common(Origin left, Origin right) {
-    if (left.root == 0 && left.caller == 0 && left.depth == 0) return right;
-    if (right.root == 0 && right.caller == 0 && right.depth == 0) return left;
-    if (left.depth > right.depth) return left;
-    if (right.depth > left.depth) return right;
-    if (left.caller != right.caller) return {1, 0, 0};
+    return right |left.root == 0, left.caller == 0, left.depth == 0|;
+    return left |right.root == 0, right.caller == 0, right.depth == 0|;
+    return left |left.depth > right.depth|;
+    return right |right.depth > left.depth|;
+    return {1, 0, 0} |left.caller != right.caller|;
     return {left.depth, if (left.root == right.root) left.root else 0, left.caller};
 }
 
@@ -157,17 +157,17 @@ pub fn<Origin> origin(Body b, NodeId id, bool address) {
         when .UnaryExpression |n.value == Operator.OAmpersand| = origin(b, b.child(id, 0), true);
         when .UnaryExpression |n.value == Operator.OMul| = {
             def slot := origin(b, b.child(id, 0), false);
-            if (address) return slot;
+            return slot |address|;
             pointee(b, slot);
         };
         when |(.IndexExpression, .MemberExpression) = origin(b, b.child(id, 0), true);
         when .NameExpression = {
             LocalReference? local := b.program.local(b.body, id);
-            if (local == null) return {1, 0, 0};
+            return {1, 0, 0} |local == null|;
             usize root := local.declaration.index;
             for (def item <- b.borrows) |item.declaration == root| {
                 if (item.alias) return if (address) item.target else pointee(b, item.target);
-                if (!address) return item.target;
+                return item.target |!address|;
             }
             for (def binding <- b.locals) |binding.declaration.index == root| return {binding.depth, root, 0};
             {1, root, 0};
@@ -217,7 +217,7 @@ pub fn checkAddressReturn(Body b, NodeId id, ResolvedType type, usize? parameter
                      n.span, "", b.returnSite());
         return;
     }
-    if (result.caller == 0) return;
+    return |result.caller == 0|;
     usize source := result.caller - 1;
     usize? prior := b.program.signature(b.body).borrowResultSource;
     if (parameter == null && prior != null && prior != source) {

@@ -81,7 +81,7 @@ pub fn statePrologue(FunctionLowering f, NodeId site, usize symbol, bool initial
         return;
     }
     def type := selection.payload;
-    if (type.name == Keyword.KVoid) return;
+    return |type.name == Keyword.KVoid|;
     def stored := f.owner.valueType(f.context, site, type);
     return |!f.active()|;
     def m := f.module;
@@ -95,7 +95,7 @@ pub fn<ValueRef> stateExpression(FunctionLowering f, NodeId id, usize target) {
     def source := f.unit.child(id, 0);
     def type := f.typeOf(source);
     def handle := expression(f, source);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     bool direct := directSelf(f, source);
     if (n.kind == NodeKind.TypeCheck) {
         if (target == f.owner.program.numberState && type.numeric()) return f.numberConstrained(source);

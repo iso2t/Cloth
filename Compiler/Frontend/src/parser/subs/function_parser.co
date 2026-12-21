@@ -127,10 +127,10 @@ fn<string> operatorName(Parser p) {
     if (!p.isToken(TokenType.Operator) && !p.at(Keyword.KIs) && !p.at(Operator.OForeach)) p.expected("an operator");
     string op := p.peekOperator();
     p.consumeOperator(op);
-    if (op != Operator.OBracketOpen) return op;
+    return op |op != Operator.OBracketOpen|;
     p.expect(Operator.OBracketClose);
-    if (p.take(Operator.OQuestion)) return Operator.OIndexValidate.spelling;
-    if (p.take(Operator.OAssign)) return Operator.OIndexWrite.spelling;
+    return Operator.OIndexValidate.spelling |p.take(Operator.OQuestion)|;
+    return Operator.OIndexWrite.spelling |p.take(Operator.OAssign)|;
     return Operator.OIndexRead.spelling;
 }
 

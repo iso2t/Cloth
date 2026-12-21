@@ -16,10 +16,10 @@ using token.token: Keyword, Operator, TokenSpan;
 using util.unicode_identifier: sameName;
 
 pub fn<usize> stateFor(Body b, usize owner, string name) {
-    if (owner == 0) return 0;
+    return 0 |owner == 0|;
     for (def candidate <- b.members(owner, name)) {
         Symbol s := b.table.get(candidate);
-        if (s.kind == |(.State, .StateAttachment)) return candidate;
+        return candidate |s.kind == |(.State, .StateAttachment)|;
     }
     return 0;
 }
@@ -29,7 +29,7 @@ pub fn<usize> stateTarget(Body b, ResolvedType host, string name, usize definiti
     if (target != 0 && name == b.table.get(target).name && (b.program.isNumber(host) || numeric(b, host))
         && (if (definition != 0) definition else namedSymbol(b.table, b.context, name, SymbolKind.State)) == target) return target;
     usize selection := stateFor(b, host.symbol, name);
-    if (selection != 0 && definition != 0 && stateDefinition(b.table, selection) != definition) return 0;
+    return 0 |selection != 0, definition != 0, stateDefinition(b.table, selection) != definition|;
     return selection;
 }
 
@@ -62,7 +62,7 @@ fn<bool> stateNameInScope(Body b, string name) {
                 usize item := b.table.entry(index).target;
                 index = b.table.entry(index).next;
                 def symbol := b.table.get(item);
-                if (symbol.kind == SymbolKind.State && sameName(symbol.name, name)) return true;
+                return true |symbol.kind == SymbolKind.State, sameName(symbol.name, name)|;
                 if (symbol.kind == SymbolKind.Type && b.table.syntax(item).kind == NodeKind.ClassDeclaration
                     && stateFor(b, item, name) != 0) return true;
             }
@@ -102,13 +102,13 @@ pub fn checkStateAccess(Body b, NodeId use, NodeId receiver, usize target) {
 pub fn checkGuardedStateOperation(Body b, NodeId action) {
     def id := b.unit.ungroup(action);
     def n := b.node(id);
-    if (n.kind == NodeKind.StateTransition) return;
+    return |n.kind == NodeKind.StateTransition|;
     if (n.kind == NodeKind.CastExpression) {
         usize target := b.program.expression(b.body, id).target;
-        if (target != 0 && b.table.get(target).kind == |(.State, .StateAttachment)) return;
+        return |target != 0, b.table.get(target).kind == |(.State, .StateAttachment)|;
     } else if (n.kind == NodeKind.ScopedCallExpression) {
         CallTarget? call := b.program.callTarget(b.body, id);
-        if (call != null && call.target != 0 && b.program.stateMethod(call.target)) return;
+        return |call != null, call.target != 0, b.program.stateMethod(call.target)|;
     }
     b.table.fail(DiagnosticCode.InvalidStateTarget,
         "A state guard requires a state transition or state method call", n.span);
@@ -119,7 +119,7 @@ pub fn<usize[]> stateMethods(Body b, NodeId id, ResolvedType host, usize qualifi
     string name := b.node(id).value;
     usize[] result = [];
     usize definition = 0;
-    if (qualifier != 0) definition = stateDefinition(b.table, qualifier);
+    definition = stateDefinition(b.table, qualifier) |qualifier != 0|;
     bool found = false;
     for (def contract <- b.program.stateContracts(host.symbol)) |sameName(b.table.get(contract).name, name)| {
         found = true;
@@ -166,7 +166,7 @@ pub fn changeState(Body b, usize slot, usize target, bool entering) {
 
 pub fn newInstance(Body b, usize slot, ResolvedType owner) {
     def states := b.program.states(owner);
-    if (states::size == 0 && (owner.symbol == 0 || b.program.stateContracts(owner.symbol)::size == 0)) return;
+    return |states::size == 0, (owner.symbol == 0 || b.program.stateContracts(owner.symbol)::size == 0)|;
     b.tracksStates = true;
     b.locals[slot - 1].states.closed = true;
     for (def chosenState <- states) |chosenState.initial| {
@@ -237,7 +237,7 @@ pub fn<ExpressionInfo> transition(Body b, NodeId id, ResolvedType host, usize ta
     bool entering := !n.value.startsWith(Operator.OPointerLeft.spelling);
     if (entering && !b.failed()) {
         NodeId? argument = null;
-        if (n.kind == NodeKind.StateTransition && n.childCount > 1) argument = b.child(id, 1);
+        argument = b.child(id, 1) |n.kind == NodeKind.StateTransition, n.childCount > 1|;
         checkPayload(b, selection, argument, n.span);
     }
     if (!b.stopped) {
@@ -255,31 +255,31 @@ pub fn checkDispatch(Body b, NodeId id, usize contract, usize qualifier) {
     StateFacts instance = unknownStates();
     if (receiver.kind == NodeKind.NameExpression) {
         usize slot := b.local(receiver.value);
-        if (slot == 0) return;
+        return |slot == 0|;
         instance = b.locals[slot - 1].states;
     } else if (receiver.kind == NodeKind.NewExpression) {
         def type := b.program.expression(b.body, source).first();
         def states := b.program.states(type);
-        if (states::size != 0 && !b.program.liveObject(b.body, source)) return;
+        return |states::size != 0, !b.program.liveObject(b.body, source)|;
         instance.closed = true;
         for (def chosen <- states) |chosen.initial| {
-            if (chosen.initializer != 0) return;
+            return |chosen.initializer != 0|;
             instance.active.append(chosen.symbol);
         }
     } else return;
     string name := b.node(id).value;
     usize matches = 0;
     for (def active <- instance.active) |qualifier == 0 || active == qualifier| {
-        if (stateImplementation(b.program, stateDefinition(b.table, active), contract) != 0) matches++;
+        matches++ |stateImplementation(b.program, stateDefinition(b.table, active), contract) != 0|;
     }
     if (matches > 1) b.table.fail(DiagnosticCode.InvalidStateDispatch,
         #"Multiple active states implement '{name}'. Qualify the call with a state name",
         b.unit.nameSpan(id), "", b.table.get(contract).span);
-    if (matches != 0) return;
+    return |matches != 0|;
     if (!instance.closed) {
         bool inactive = false;
         for (def target <- instance.inactive) |target == qualifier| inactive = true;
-        if (!inactive) return;
+        return |!inactive|;
     }
     if (instance.closed && instance.active::size == 0) b.table.fail(DiagnosticCode.InvalidStateDispatch,
         #"Cannot call '{name}' on an object with no active state", b.unit.nameSpan(id), "", b.table.get(contract).span);

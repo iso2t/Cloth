@@ -26,7 +26,7 @@ using util.unicode_identifier: sameName;
 
 pub fn<ExpressionInfo> expression(Body b, NodeId id, ResolvedType? hint ?: null, final ResolvedType[] expected ?: [],
                                   bool qualifier ?: false) {
-    if (b.failed()) return empty();
+    return empty() |b.failed()|;
     ExpressionInfo result = evaluate(b, id, hint, expected);
     if (!qualifier && result.receiver && b.node(id).kind == NodeKind.NameExpression
         && b.node(id).value == Keyword.KSelf) {
@@ -79,14 +79,14 @@ pub fn<ExpressionInfo> subscript(Body b, NodeId id, string op, NodeId? rhs ?: nu
     ResolvedType array = scalar(b, b.child(id, 0));
     if (!array.array() && array.symbol == 0) {
         string bound := genericBound(b.table, b.context, array.name);
-        if (bound.endsWith(Operator.OBracketClose.spelling)) array = typeNamed(b.table, b.context, bound);
+        array = typeNamed(b.table, b.context, bound) |bound.endsWith(Operator.OBracketClose.spelling)|;
     }
     if (!array.array() && array.symbol != 0 && !array.nullable()) return indexed(b, id, array, op, rhs);
     NodeId[] proofs = [];
-    if (b.selectsDestination(id)) proofs = b.receiverProofs(id, true);
+    proofs = b.receiverProofs(id, true) |b.selectsDestination(id)|;
     ResolvedType index := scalar(b, b.child(id, 1));
     b.requireReceiverProofs(proofs, true);
-    if (index.name == "never" || array.name == "never") return empty(false);
+    return empty(false) |index.name == "never" || array.name == "never"|;
     if (!array.array() || !index.integer()) b.table.fail(DiagnosticCode.InvalidIndex,
         "Indexing requires an array and an integer index", n.span);
     return value(array.element());
@@ -98,10 +98,10 @@ pub fn<ExpressionInfo> functionValue(Body b, NodeId id, final usize[] group, Res
     usize target = 0;
     usize count = 0;
     for (def item <- group) |b.table.get(item).kind == SymbolKind.Function| {
-        if (count == 0) target = item;
+        target = item |count == 0|;
         count++;
     }
-    if (target == 0) return empty();
+    return empty() |target == 0|;
     string name := b.node(id).value;
     def signature := b.program.signature(target);
     string message = "";
@@ -150,7 +150,7 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
             b.unknownEffect();
             b.applyWrites(writes);
             b.forgetMutableMetadata();
-            if (binding.type.name == Keyword.KVoid) return empty();
+            return empty() |binding.type.name == Keyword.KVoid|;
         }
         if (binding.live) b.program.recordLive(b.body, id);
         if (hint != null && hint.array() && !hint.growable() && binding.type.array()) {
@@ -179,7 +179,7 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
         if (receiver.symbol != 0 && b.table.syntax(receiver.symbol).kind == NodeKind.ClassDeclaration)
             group = classMethods(b.program, receiver, n.value);
     }
-    if (group::size == 0) group = lookup(b.table, b.context, n.value, skipInstance);
+    group = lookup(b.table, b.context, n.value, skipInstance) |group::size == 0|;
     if (group::size == 0 && !skipInstance) {
         usize host := b.ownerType();
         if (host != 0 && b.table.syntax(host).kind == NodeKind.ClassDeclaration) {
@@ -230,13 +230,13 @@ fn<ExpressionInfo> name(Body b, NodeId id, bool invoke, ResolvedType? hint, fina
 // Refine open dimensions independently. A present literal can establish
 // the width of a nullable row without removing its presence tag.
 fn<ResolvedType> refineShape(ResolvedType expected, ResolvedType actual) {
-    if (!expected.hasArrayShape() || !actual.hasArrayShape() || !expected.payload().dynamicArray()) return expected;
+    return expected |!expected.hasArrayShape() || !actual.hasArrayShape() || !expected.payload().dynamicArray()|;
     def target := expected.payload();
     def source := actual.payload();
     def row := refineShape(target.element(), source.element());
     string count := if (target.growable()) source.extent() else target.extent();
     ResolvedType result = row.withOuterArray(arraySuffix(count));
-    if (expected.nullable()) result.name += Operator.OQuestion.spelling;
+    result.name += Operator.OQuestion.spelling |expected.nullable()|;
     return result;
 }
 
@@ -268,8 +268,8 @@ fn<ResolvedType?> arrayElementHint(Body b, NodeId id) {
     for (def i <- 0..b.node(id).childCount) {
         def child := b.child(id, i);
         ResolvedType? next := elementHint(b, child);
-        if (b.failed()) return null;
-        if (next == null) continue;
+        return null |b.failed()|;
+        continue |next == null|;
         if (common == null) common = next;
         else if (!sameType(common, next)) {
             def merged := refineShape(common, next);
@@ -299,7 +299,7 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
         } else {
             element = arrayElementHint(b, id);
             if (element != null && element.name == Keyword.KNull) b.checkInferred(element, n.span);
-            if (b.failed()) return empty();
+            return empty() |b.failed()|;
         }
         if (element == null && n.childCount == 0) {
             b.table.fail(DiagnosticCode.InvalidArray, "Array literal needs an element type", n.span);
@@ -311,7 +311,7 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
                 b.table.fail(DiagnosticCode.PointerLifetime, "This expression does not accept a borrowed pointer", b.part(id, i).span);
                 return empty();
             }
-            if (hint == null && t.name == Keyword.KBoolean && element != null && element.integer()) element = t;
+            element = t |hint == null, t.name == Keyword.KBoolean, element != null, element.integer()|;
             if (element == null) element = t;
             else if (!b.accepts(element, t))
                 b.table.fail(DiagnosticCode.InvalidArray, #"Array element requires '{element.name}', got '{t.name}'", b.part(id, i).span, "here");
@@ -321,7 +321,7 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
         }
         if (hint != null && hint.payload().array() && !hint.payload().dynamicArray())
             return value(hint.payload());
-        if (element == null) return empty();
+        return empty() |element == null|;
         // An unannotated literal has a fixed outer dimension. Keep the
         // remaining dimensions in their original order for nested rows.
         return value(element.withOuterArray(n.childCount));
@@ -336,12 +336,12 @@ fn<ExpressionInfo> aggregate(Body b, NodeId id, ResolvedType? hint) {
     while (index != 0) {
         usize target := b.table.entry(index).target;
         index = b.table.entry(index).next;
-        if (b.table.get(target).kind != SymbolKind.Field) continue;
+        continue |b.table.get(target).kind != SymbolKind.Field|;
         if (field < n.childCount) {
-            if (!b.access(target, b.child(id, field))) return empty();
+            return empty() |!b.access(target, b.child(id, field))|;
             ResolvedType expected := memberType(b, b.program.signature(target).value, hint, hint.symbol);
             ResolvedType actual := scalar(b, b.child(id, field), expected);
-            if (b.stopped) falls = false;
+            falls = false |b.stopped|;
             b.require(expected, actual, b.part(id, field).span);
             if (expected.floating() && b.program.isRange(hint.payload()))
                 checkFiniteRangeBound(b, b.child(id, field), DiagnosticCode.InvalidRangeValue);
@@ -360,7 +360,7 @@ fn<ExpressionInfo> quantified(Body b, NodeId id) {
     def source := b.child(id, 0);
     def tests := b.child(id, 1);
     def type := scalar(b, source, subjectHint(b, source, tests));
-    if (b.failed() || b.stopped) return empty(false);
+    return empty(false) |b.failed() || b.stopped|;
     usize before := b.narrowed::size;
     if (type.nullable() || b.node(id).value == Keyword.KIs) b.watchSubject(source);
     def outer := b.comparisonSubject;
@@ -383,7 +383,7 @@ fn<ExpressionInfo> inferredCase(Body b, NodeId id, ResolvedType? hint) {
         b.table.fail(DiagnosticCode.InvalidEnumMember, #"Unknown case '{n.value}' on {hint.name}", b.unit.nameSpan(id));
         return empty();
     }
-    if (!b.access(target, id)) return empty();
+    return empty() |!b.access(target, id)|;
     return value(hint, target);
 }
 
@@ -429,7 +429,7 @@ fn<ExpressionInfo> interpolatedString(Body b, NodeId id) {
     for (def i <- 0..n.childCount) {
         def part := b.child(id, i);
         def type := scalar(b, part);
-        if (b.failed() || b.node(part).kind != NodeKind.Interpolation || type.name == "never") continue;
+        continue |b.failed() || b.node(part).kind != NodeKind.Interpolation || type.name == "never"|;
         if (!b.program.printable(type))
             b.table.fail(DiagnosticCode.UnsupportedInterpolationType,
                          #"No text conversion for {type.name}", b.part(part, 0).span);
@@ -445,9 +445,8 @@ fn<ExpressionInfo> guardedAccess(Body b, NodeId id, ResolvedType? hint) {
                      "Guarded access requires at most one result", b.part(id, 0).span);
         return empty();
     }
-    for (def i <- 0..result.results::size) {
-        if (!result.results[i].nullable()) result.results[i].name += Operator.OQuestion.spelling;
-    }
+    for (def i <- 0..result.results::size) |!result.results[i].nullable()|
+        result.results[i].name += Operator.OQuestion.spelling;
     return result;
 }
 
@@ -459,7 +458,7 @@ fn<ExpressionInfo> allocateCell(Body b, NodeId id, ResolvedType? hint) {
         return empty();
     }
     def payload := expression(b, b.child(id, 0), hint);
-    if (!payload.fallsThrough || b.failed()) return empty(false);
+    return empty(false) |!payload.fallsThrough || b.failed()|;
     if (payload.first().borrowed()) b.table.fail(DiagnosticCode.PointerLifetime,
         "This expression does not accept a borrowed pointer", b.part(id, 0).span);
     b.program.heap.allocate(b.body, id);
@@ -475,7 +474,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
             // A match sets the view for each pattern before checking the
             // operator. Quantified comparisons use the entire captured value.
             LocalReference? read := b.program.local(b.body, id);
-            if (read != null) return value(read.type);
+            return value(read.type) |read != null|;
             def type := b.program.expression(b.body, b.comparisonSubject).first();
             b.program.recordLocal(b.body, id, b.comparisonSubject, type);
             value(type);
@@ -485,7 +484,7 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
         when |(.TypeExpression, .TypeReference) = typeReceiver(b, id);
         when .StateExpression = {
             usize owner := b.table.enclosing(b.context, SymbolKind.State);
-            if (owner == 0) return empty();
+            return empty() |owner == 0|;
             def payload := b.program.specializeType(b.body, b.program.signature(owner).value);
             if (payload.name == Keyword.KVoid)
                 b.table.fail(DiagnosticCode.UnknownName, "This state has no payload to read",
@@ -530,9 +529,9 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
             ResolvedType[] types = [];
             for (def i <- 0..n.childCount) {
                 ResolvedType? item = null;
-                if (i < expected::size && expected[i].name != "") item = expected[i];
+                item = expected[i] |i < expected::size, expected[i].name != ""|;
                 types.append(scalar(b, b.child(id, i), item));
-                if (b.failed()) return empty(false);
+                return empty(false) |b.failed()|;
             }
             {types, 0, false, !b.stopped};
         };

@@ -59,15 +59,15 @@ pub final typedef<class> HeapFacts {
 
 pub fn<bool> acceptsHeap(CheckedProgram program, usize target) {
     def symbol := program.table.get(target);
-    if (symbol.kind != SymbolKind.Function) return false;
+    return false |symbol.kind != SymbolKind.Function|;
     def unit := program.table.unit(target);
     return unit.first(symbol.declaration, NodeKind.Block) != null || unit.first(symbol.declaration, NodeKind.ExpressionBody) != null;
 }
 
 pub fn<string> memoryOperation(Body b, usize target) {
     def key := b.program.signature(target).intrinsic;
-    if (key == "memory.move") return "move";
-    if (key == "memory.free") return "free";
+    return "move" |key == "memory.move"|;
+    return "free" |key == "memory.free"|;
     return "";
 }
 
@@ -107,7 +107,7 @@ pub fn<ExpressionInfo> consumeOwner(Body b, NodeId id, usize offset, usize targe
             b.program.recordLocal(b.body, arg, name, binding.type);
             b.program.record(b.body, arg, value(binding.type));
             heap.operations.append({b.body, id, name, op == "free"});
-            if (op == "free") return empty();
+            return empty() |op == "free"|;
             if (!b.receivesCell(id)) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
                 "Initialize a receiving local, return move(owner), or pass it directly to a value parameter",
                 b.node(id).span, "", binding.span);
@@ -134,35 +134,34 @@ fn checkMove(Body b, NodeId id, ResolvedType type) {
 pub fn heapBinding(Body b, NodeId binding, NodeId name, NodeId id, ResolvedType type) {
     def heap := b.program.heap;
     bool transfer := heap.supplies(b.body, id);
-    if (!transfer && !callSite(b.node(id).kind)) return;
+    return |!transfer, !callSite(b.node(id).kind)|;
     bool exact := sameType(type, b.program.expression(b.body, id).first());
-    if (!transfer && (!exact || type.borrowed())) return;
+    return |!transfer, (!exact || type.borrowed())|;
     NodeId? guard := b.unit.first(binding, NodeKind.BindingGuard);
     heap.destinations.append({b.body, id, false, name, guard, exact, 0});
     b.forwardCell(id, name);
-    if (!transfer) return;
+    return |!transfer|;
     if (type.borrowed()) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
         "A heap cell requires a value payload with an independent storage lifetime", b.node(id).span);
     checkMove(b, id, type);
     Consumption? move := heap.consumed(b.body, id);
-    if (move == null) return;
+    return |move == null|;
     b.heapRoots.append({name, b.storageKey(move.owner)});
     ConstantValue? prior := b.program.constraint(b.body, move.owner);
     ConstantValue? written := b.program.constraint(b.body, name);
     if (guard != null && prior == null) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
         "Declare the constraint when allocating the heap cell", b.node(guard).span, "", b.unit.nameSpan(move.owner));
-    if (prior != null) {
-        if (written != null && written != prior && guard != null) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
-            "A moved heap cell keeps its original constraint", b.node(guard).span, "", b.unit.nameSpan(move.owner));
-        NodeId? original := b.program.constraintSite(b.body, move.owner);
-        if (written == null && original != null) b.program.recordConstraint(b.body, name, prior, original);
-        b.constrained.append(name.index);
-    }
+    return |prior == null|;
+    if (written != null && written != prior && guard != null) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
+        "A moved heap cell keeps its original constraint", b.node(guard).span, "", b.unit.nameSpan(move.owner));
+    NodeId? original := b.program.constraintSite(b.body, move.owner);
+    if (written == null && original != null) b.program.recordConstraint(b.body, name, prior, original);
+    b.constrained.append(name.index);
 }
 
 pub fn heapArgument(Body b, NodeId call, usize target, NodeId arg, ResolvedType actual, ResolvedType expected) {
     bool transfer := b.program.heap.supplies(b.body, arg);
-    if (!transfer && !callSite(b.node(arg).kind)) return;
+    return |!transfer, !callSite(b.node(arg).kind)|;
     if (expected.borrowed() || !acceptsHeap(b.program, target) || (transfer && b.program.local(b.body, call) != null)) {
         if (transfer) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
             "A heap cell requires a direct Cloth value parameter with the same payload type", b.node(arg).span);
@@ -180,14 +179,14 @@ pub fn returnSites(Body b, NodeId id) {
     if (n.kind == |(.IfExpression, .IfStatement, .MatchExpression)) {
         usize i = n.firstTest();
         while (i < n.childCount) {
-            if (i + 1 < n.childCount) i++;
+            i++ |i + 1 < n.childCount|;
             returnSites(b, b.child(id, i));
             i++;
         }
         return;
     }
     if (n.kind == NodeKind.Block) {
-        if (n.childCount == 0) return;
+        return |n.childCount == 0|;
         def tail := b.child(id, n.childCount - 1);
         if (b.node(tail).kind == NodeKind.ExpressionStatement) returnSites(b, b.child(tail, 0));
         else if (b.node(tail).kind == NodeKind.IfStatement) returnSites(b, tail);
@@ -198,7 +197,7 @@ pub fn returnSites(Body b, NodeId id) {
 
 pub fn heapReturn(Body b, NodeId id) {
     def info := b.program.expression(b.body, id);
-    if (!info.fallsThrough) return;
+    return |!info.fallsThrough|;
     checkMove(b, id, b.results[0]);
     b.program.heap.destinations.append({b.body, id, true, null, null, sameType(b.results[0], info.first()), 0});
 }
@@ -213,15 +212,15 @@ fn resolveReturns(CheckedProgram program) {
             if (dest.returning && !heap.returnsCell(dest.body)) heap.results.append({dest.body, dest.site});
         } else if (dest.exact && callSite(source(program, dest.body).node(dest.site).kind)) {
             CallTarget? call := program.callTarget(dest.body, dest.site);
-            if (call != null) heap.destinations[i].producer = call.body;
+            heap.destinations[i].producer = call.body |call != null|;
         }
     }
     // A recursive group can acquire its first owning result from a later declaration.
     bool changed = true;
     while (changed) {
         changed = false;
-        for (def dest <- heap.destinations) {
-            if (!dest.returning || dest.producer == 0 || heap.returnsCell(dest.body) || !heap.returnsCell(dest.producer)) continue;
+        for (def dest <- heap.destinations) |dest.returning, dest.producer != 0,
+                                             !heap.returnsCell(dest.body), heap.returnsCell(dest.producer)| {
             heap.results.append({dest.body, dest.site});
             changed = true;
         }
@@ -231,15 +230,15 @@ fn resolveReturns(CheckedProgram program) {
         if (result) heap.allocate(dest.body, dest.site);
         if (heap.supplies(dest.body, dest.site)) {
             NodeId? name := dest.local;
-            if (name == null) continue;
-            if (program.needsSlot(dest.body, name)) program.objectBorrows = true;
-            if (!result) continue;
+            continue |name == null|;
+            program.objectBorrows = true |program.needsSlot(dest.body, name)|;
+            continue |!result|;
             NodeId? guard := dest.guard;
             def unit := source(program, dest.body);
             if (guard != null) program.table.fail(DiagnosticCode.InvalidHeapOwnership,
                 "Declare the constraint when allocating the heap cell", unit.node(guard).span, "", unit.nameSpan(name));
             LocalReference? local := program.local(dest.body, name);
-            if (local != null && local.type.numeric()) program.constraintBorrows = true;
+            program.constraintBorrows = true |local != null, local.type.numeric()|;
         } else if (dest.returning && heap.returnsCell(dest.body)) {
             def unit := source(program, dest.body);
             for (def first <- heap.results) |first.body == dest.body|
@@ -257,7 +256,7 @@ pub fn resolveHeap(CheckedProgram program, final Fact[] facts) {
     for (def op <- heap.operations) {
         def unit := source(program, op.body);
         if (unit.node(op.owner).kind == NodeKind.Parameter) {
-            if (program.needsSlot(op.body, op.owner)) program.objectBorrows = true;
+            program.objectBorrows = true |program.needsSlot(op.body, op.owner)|;
         } else if (!heap.owner(op.body, op.owner, false)) {
             string name := if (op.release) "free" else "move";
             program.table.fail(DiagnosticCode.InvalidHeapOwnership, #"{name} requires a local that owns a heap allocation",
@@ -274,11 +273,11 @@ pub fn resolveHeap(CheckedProgram program, final Fact[] facts) {
             bool valid = false;
             for (def i <- 0..call.parameterForArgument::size) |call.parameterForArgument[i] == req.index| {
                 site = unit.child(site, call.firstArgument + i);
-                if (unit.node(site).kind == NodeKind.NamedArgument) site = unit.child(site, 0);
+                site = unit.child(site, 0) |unit.node(site).kind == NodeKind.NamedArgument|;
                 valid = heap.supplies(call.context, unit.ungroup(site)) || !program.expression(call.context, site).fallsThrough;
                 break;
             }
-            if (valid) continue;
+            continue |valid|;
             def parameter := program.signature(req.body).parameters[req.index];
             program.table.fail(DiagnosticCode.InvalidHeapOwnership,
                 #"Parameter '{parameter.name}' of '{unit.node(call.expression).value}' requires a heap owner",

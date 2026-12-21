@@ -48,7 +48,7 @@ pub fn<ExpressionInfo> checkPattern(Body b, NodeId id) {
     ResolvedType peer := if (bounds && type.numeric())
         rangeSource(b, operand, b.program.rangeOf(type), DiagnosticCode.InvalidPattern)
         else scalar(b, operand, type);
-    if (b.failed()) return empty();
+    return empty() |b.failed()|;
     bool range := type.numeric() && b.program.isRange(peer) && sameType(peer.endpoint(), type);
     if (!range && !sameType(type, peer) && !(type.floating() && peer.integer())) {
         b.table.fail(DiagnosticCode.InvalidPattern, #"Expected a pattern for '{type.name}', found '{peer.name}'", rhs.span);
@@ -79,7 +79,7 @@ typedef<struct> Space {
 
 fn<Space> none() = {false, false, [], []};
 fn<Space> interval(string low, string high) {
-    if (compareIntegers(low, high) > 0) return none();
+    return none() |compareIntegers(low, high) > 0|;
     return {false, false, [{low, high}], []};
 }
 
@@ -143,7 +143,7 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
                 if (compareIntegers(span.high, cut.high) > 0) rest.append({step(cut.high, true), span.high});
             }
             result.spans = rest;
-            if (rest::size == 0) break;
+            break |rest::size == 0|;
         }
         return result;
     }
@@ -154,13 +154,13 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
             string high = item.upper.text;
             Space members = none();
             if (item.inclusive || compareIntegers(low, high) < 0) {
-                if (!item.inclusive) high = step(high, false);
+                high = step(high, false) |!item.inclusive|;
                 members = interval(low, high);
             }
             return if (op == Operator.ONotEqual) remaining(present, members) else members;
         }
         def point := interval(low, low);
-        if (op == Operator.OEqual) return point;
+        return point |op == Operator.OEqual|;
         if (op == Operator.ONotEqual) return remaining(present, point);
         string first := present.spans[0].low;
         string last := present.spans[present.spans::size - 1].high;
@@ -181,7 +181,7 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
         if (b.program.callTarget(b.body, test) != null || b.program.projection(b.body, rhs) != 0
             || b.program.projection(b.body, b.child(test, 0)) != 0) return unknown;
         if (b.node(b.unit.ungroup(rhs)).kind == NodeKind.NullLiteral) {
-            if (op == Operator.ONotEqual) return exact(present);
+            return exact(present) |op == Operator.ONotEqual|;
             return exact({true, false, [], []});
         }
         if (op == Keyword.KIs && peer.receiver) {
@@ -205,7 +205,7 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
         bool bare := b.node(id).value == "";
         def actual := peer.first();
         bool range := b.program.isRange(actual) && type.payload().numeric();
-        if (!bare && !range && !sameType(type.payload(), actual)) return unknown;
+        return unknown |!bare, !range, !sameType(type.payload(), actual)|;
         ConstantValue? item := evaluateConstant(b.program, b.body, rhs, false);
         if (item == null) {
             if (bare) b.table.fail(DiagnosticCode.InvalidPattern, "A bare match pattern requires a constant",
@@ -224,7 +224,7 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
             }
             return unknown;
         }
-        if (op == Operator.OIdentity || (op == Keyword.KIs && !range)) return unknown;
+        return unknown |op == Operator.OIdentity || (op == Keyword.KIs && !range)|;
         return exact(discrete(op, item, range));
     }
 
@@ -232,7 +232,7 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
         def n := b.node(id);
         if (n.kind == NodeKind.MatchPattern) return leaf(id);
         def left := pattern(b.child(id, 0));
-        if (b.failed()) return left;
+        return left |b.failed()|;
         def right := pattern(b.child(id, 1));
         if (n.value == Operator.OOr) {
             if (remaining(right.possible, left.certain).vacant())
@@ -289,7 +289,7 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
                              if (values.possible.vacant()) "empty pattern" else "already covered by earlier arms");
                 return;
             }
-            if (!guarded) covered = either(covered, values.certain);
+            covered = either(covered, values.certain) |!guarded|;
         }
         def rest := remaining(all, covered);
         if (!rest.vacant()) b.table.fail(DiagnosticCode.NonExhaustiveMatch,
@@ -315,7 +315,7 @@ pub fn checkCoverage(Body b, NodeId id, ResolvedType type) {
         usize count = 0;
         usize entry = b.table.head(base.symbol);
         while (entry != 0) {
-            if (b.table.get(b.table.entry(entry).target).kind == SymbolKind.EnumCase) count++;
+            count++ |b.table.get(b.table.entry(entry).target).kind == SymbolKind.EnumCase|;
             entry = b.table.entry(entry).next;
         }
         present = interval("0", (count - 1)::str);

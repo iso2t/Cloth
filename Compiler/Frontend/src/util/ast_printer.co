@@ -15,7 +15,7 @@ pub fn printAst(SourceUnit unit) {
         Visit next := work.removeAt(work::size - 1);
         Node n := unit.node(next.id);
         usize width := next.depth * 2;
-        if (spaces::size < width) spaces += "  ";
+        spaces += "  " |spaces::size < width|;
         string indent := spaces.substring(0, width);
         bool text := n.kind == |(NodeKind.StringLiteral, NodeKind.StringSegment);
         string value := if (text) quoteLexeme(n.value) else n.value;

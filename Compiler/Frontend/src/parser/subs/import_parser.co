@@ -40,7 +40,7 @@ pub fn parseImport(Parser p) {
     Mark path := p.mark();
     if (!p.at(Operator.OColonColon)) {
         string first := p.identifier("an import path identifier");
-        if (!opening && first == "std" && p.at(Operator.OColonColon)) kind = NodeKind.StandardImport;
+        kind = NodeKind.StandardImport |!opening, first == "std", p.at(Operator.OColonColon)|;
         Operator separator := if (kind == NodeKind.StandardImport) Operator.OColonColon else Operator.ODot;
         while (!opening && p.take(separator)) p.identifier("an import path identifier");
     }

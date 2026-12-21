@@ -34,10 +34,10 @@ fn checkDefault(SymbolTable table, usize owner, NodeId parameter, NodeId id, usi
 fn<bool> mentions(SymbolTable table, usize owner, NodeId id, string name) {
     def unit := table.unit(owner);
     def n := unit.node(id);
-    if (baseName(n.value) == name) return true;
+    return true |baseName(n.value) == name|;
     for (def i <- 0..n.childCount) {
         def child := unit.child(id, i);
-        if (unit.node(child).kind == NodeKind.TypeArgument && mentions(table, owner, child, name)) return true;
+        return true |unit.node(child).kind == NodeKind.TypeArgument, mentions(table, owner, child, name)|;
     }
     return false;
 }
@@ -84,27 +84,27 @@ pub fn<bool> equalityBound(CheckedProgram program, usize scope, ResolvedType typ
         ResolvedType leaf = pending[next].payload();
         next++;
         while (leaf.array()) leaf = leaf.element().payload();
-        if (leaf.name == "function") return false;
-        if (leaf.symbol == 0 || program.isRange(leaf)) continue;
+        return false |leaf.name == "function"|;
+        continue |leaf.symbol == 0 || program.isRange(leaf)|;
         // Multiple fields can lead to the same concrete comparison.
         bool known = false;
         for (def prior <- seen) |sameType(prior, leaf)| { known = true; break; }
-        if (known) continue;
+        continue |known|;
         seen.append(leaf);
         usize matches = 0;
         for (def op <- table.find(leaf.symbol, Operator.OEqual.spelling)) |table.get(op).kind == SymbolKind.Operator| {
             def info := program.signature(op);
-            if (info.parameters::size != 1 || info.value.name != "") continue;
+            continue |info.parameters::size != 1 || info.value.name != ""|;
             def peer := specializeMember(program, scope, info.parameters[0].type, leaf, leaf.symbol);
-            if (!sameType(peer, leaf)) continue;
-            if (!table.get(op).visible) return false;
+            continue |!sameType(peer, leaf)|;
+            return false |!table.get(op).visible|;
             matches++;
         }
-        if (matches > 1) return false;
+        return false |matches > 1|;
         if (matches == 0 && program.isStruct(leaf)) {
             // Stay within the instantiation budget while checking open
             // declarations whose storage has yet to be validated.
-            if (seen::size > 4096 || leaf.argumentDepth() > 256) return false;
+            return false |seen::size > 4096 || leaf.argumentDepth() > 256|;
             for (def field <- program.structFields(scope, leaf)) pending.append(field);
         }
     }
@@ -115,23 +115,23 @@ pub fn<bool> equalityBound(CheckedProgram program, usize scope, ResolvedType typ
 // bound fixes its full shape. A nominal bound fixes the arguments
 // on the inherited view, even when the class itself is not generic.
 pub fn<bool> matchesTypeBound(CheckedProgram program, ResolvedType actual, ResolvedType required) {
-    if (required.nullable() != actual.nullable()) return false;
+    return false |required.nullable() != actual.nullable()|;
     def type := actual.payload();
     def bound := required.payload();
-    if (bound.name == FLOAT_BOUND) return type.floating();
+    return type.floating() |bound.name == FLOAT_BOUND|;
     if (bound.name == INT_BOUND) return type.integer() && !type.unsignedInteger();
     if (bound.name == UNSIGNED_INT_BOUND) return type.integer() && type.unsignedInteger();
     if (bound.array()) {
-        if (sameType(type, bound)) return true;
-        if (program.table.numberInterface == 0 || bound.symbol != program.table.numberInterface) return false;
+        return true |sameType(type, bound)|;
+        return false |program.table.numberInterface == 0 || bound.symbol != program.table.numberInterface|;
         ResolvedType leaf = type;
         while (leaf.array()) leaf = leaf.element().payload();
-        if (type.name.removePrefix(leaf.name) != bound.name.removePrefix("Number")) return false;
+        return false |type.name.removePrefix(leaf.name) != bound.name.removePrefix("Number")|;
         return matchesTypeBound(program, leaf, {"Number", bound.symbol});
     }
-    if (program.isNumber(bound) && type.numeric()) return true;
-    if (!program.isObject(type)) return false;
-    if (bound.name == "Object") return true;
+    return true |program.isNumber(bound), type.numeric()|;
+    return false |!program.isObject(type)|;
+    return true |bound.name == "Object"|;
     return bound.symbol != 0 && sameType(program.nominalView(type, bound.symbol), bound);
 }
 
@@ -147,7 +147,7 @@ fn checkParameter(CheckedProgram program, usize owner, NodeId parameter, usize p
     }
     def constructors := table.constructorsFor(owner, parameter);
     for (def i <- 0..constructors::size) {
-        for (def j <- 0..i) if (sameSignature(program.signature(constructors[i]), program.signature(constructors[j])))
+        for (def j <- 0..i) |sameSignature(program.signature(constructors[i]), program.signature(constructors[j]))|
             table.fail(DiagnosticCode.InvalidGenericBound, "Duplicate constructor bound",
                        table.syntax(constructors[i]).span, "", table.get(constructors[j]).span);
     }
@@ -164,7 +164,7 @@ fn checkParameter(CheckedProgram program, usize owner, NodeId parameter, usize p
             fallback = part;
             continue;
         }
-        if (node.kind != NodeKind.TypeBound || numericWidthBound(node.value)) continue;
+        continue |node.kind != NodeKind.TypeBound || numericWidthBound(node.value)|;
         if (node.value == EQUALITY_BOUND) {
             if (equality != null)
                 table.fail(DiagnosticCode.InvalidGenericBound, "Duplicate equality bound", node.span, "", unit.token(unit.node(equality).pastToken - 1).span);
@@ -179,9 +179,9 @@ fn checkParameter(CheckedProgram program, usize owner, NodeId parameter, usize p
         } else if (!program.isObject(type)) {
             table.fail(DiagnosticCode.InvalidGenericBound, "Expected a class, interface, or array bound", node.span, "", unit.nameSpan(parameter));
         } else if (type.symbol != 0) {
-            for (def j <- 0..nominal::size)
-                if (sameType(nominal[j], type)) table.fail(DiagnosticCode.InvalidGenericBound, #"Duplicate bound '{type.name}'",
-                                                         node.span, "", sites[j]);
+            for (def j <- 0..nominal::size) |sameType(nominal[j], type)|
+                table.fail(DiagnosticCode.InvalidGenericBound, #"Duplicate bound '{type.name}'",
+                           node.span, "", sites[j]);
             nominal.append(type);
             sites.append(node.span);
         }
@@ -189,20 +189,20 @@ fn checkParameter(CheckedProgram program, usize owner, NodeId parameter, usize p
     }
     return |table.failed|;
     if (nominal::size > 1) checkViews(program, owner, parameter, nominal, sites);
-    if (fallback == null || table.failed) return;
+    return |fallback == null || table.failed|;
     def actual := resolveType(table, owner, fallback);
     def source, _ = genericParameter(table, owner, baseName(actual.name));
-    if (source != 0) return;
+    return |source != 0|;
     for (def i <- 0..item.childCount) {
         def bound := unit.childNode(parameter, i);
-        if (bound.kind != NodeKind.TypeBound) continue;
+        continue |bound.kind != NodeKind.TypeBound|;
         def name := bound.value;
         if (name == EQUALITY_BOUND) {
-            if (equalityBound(program, owner, actual)) continue;
+            continue |equalityBound(program, owner, actual)|;
         } else {
             def required := if (numericWidthBound(name)) typeNamed(table, owner, name) else resolveType(table, owner, unit.child(parameter, i));
             def scope, _ = genericParameter(table, owner, baseName(required.name));
-            if (scope != 0 || matchesTypeBound(program, actual, required)) continue;
+            continue |scope != 0 || matchesTypeBound(program, actual, required)|;
         }
         table.fail(DiagnosticCode.UnsatisfiedGenericBound, #"{actual.name} does not satisfy the bounds of '{item.value}'",
                    unit.node(fallback).span, "type argument here", bound.span,
@@ -219,11 +219,11 @@ pub fn checkParameters(CheckedProgram program, usize owner) {
     for (def i <- 0..unit.node(symbol.declaration).childCount) {
         return |table.failed|;
         def child := unit.child(symbol.declaration, i);
-        if (unit.node(child).kind != NodeKind.TypeParameter) continue;
+        continue |unit.node(child).kind != NodeKind.TypeParameter|;
         checkParameter(program, owner, child, position);
         position++;
     }
-    if (symbol.kind != SymbolKind.Type) return;
+    return |symbol.kind != SymbolKind.Type|;
     usize index = table.head(owner);
     while (index != 0 && !table.failed) {
         usize field := table.entry(index).target;
@@ -244,16 +244,16 @@ fn<DeclarationInfo> appliedSignature(CheckedProgram program, usize scope, Resolv
 
 pub fn checkMemberOverloads(CheckedProgram program, usize scope, ResolvedType type, TokenSpan where) {
     def table := program.table;
-    if (type.symbol == 0 || !type.name.contains(Operator.OLess.spelling) || !program.generic(type.symbol)) return;
+    return |type.symbol == 0 || !type.name.contains(Operator.OLess.spelling) || !program.generic(type.symbol)|;
     usize entry = table.head(type.symbol);
     while (entry != 0 && !table.failed) {
         usize current := table.entry(entry).target;
         entry = table.entry(entry).next;
         def symbol := table.get(current);
-        if (symbol.kind != &(.Method, .Constructor)) continue;
+        continue |symbol.kind != &(.Method, .Constructor)|;
         for (def prior <- table.find(type.symbol, symbol.name)) {
-            if (prior == current) break;
-            if (table.get(prior).kind != symbol.kind) continue;
+            break |prior == current|;
+            continue |table.get(prior).kind != symbol.kind|;
             if (!sameSignature(appliedSignature(program, scope, type, current), appliedSignature(program, scope, type, prior))) continue;
             DiagnosticCode code := if (symbol.kind == SymbolKind.Constructor) DiagnosticCode.InvalidClassMember else DiagnosticCode.DuplicateMethod;
             string message := #"Duplicate signature for '{symbol.name}'";

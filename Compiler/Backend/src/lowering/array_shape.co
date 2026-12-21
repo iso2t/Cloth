@@ -35,7 +35,7 @@ pub fn<usize> capacityIndex(ResolvedType array) = extentEnd(array) + (if (shared
 pub fn<ValueRef> rowDimensions(LoweredModule m, final bool[] tagged) {
     usize shared = tagged::size;
     while (shared != 0 && !tagged[shared - 1]) shared--;
-    if (shared == 0) return {0, 0};
+    return {0, 0} |shared == 0|;
     def byte := m.integer(8);
     ValueRef[] levels = [];
     for (def i <- 0..tagged::size) {
@@ -71,7 +71,7 @@ pub fn<ValueRef> fixedBounds(FunctionLowering f, ResolvedType type) {
 }
 
 pub fn<ValueRef?> childBounds(FunctionLowering f, ValueRef? parent, ResolvedType row) {
-    if (parent == null || !row.hasArrayShape() || !sharedShape(row.payload())) return null;
+    return null |parent == null || !row.hasArrayShape() || !sharedShape(row.payload())|;
     def m := f.module;
     def extent := m.structure([m.scalar(Scalar.Size), m.integer(1)]);
     return m.cell(extent, parent, word(f, 1), true);
@@ -81,7 +81,7 @@ pub fn<ValueRef?> childBounds(FunctionLowering f, ValueRef? parent, ResolvedType
 // separate known bit, so a known empty row differs from an unknown row.
 pub fn<TypeRef> descriptor(LoweredModule m, ResolvedType array) {
     usize end := extentEnd(array);
-    if (end == 2) return m.descriptor();
+    return m.descriptor() |end == 2|;
     def size := m.scalar(Scalar.Size);
     def extent := m.structure([size, m.integer(1)]);
     TypeRef[] fields = [m.pointer(), size];
@@ -125,7 +125,7 @@ pub fn<ValueRef> growableWitness(FunctionLowering f, ResolvedType type, ValueRef
 }
 
 pub fn updateGrowableWitness(FunctionLowering f, ResolvedType type, SlotAddress field) {
-    if (field.witness.handle == 0 || !f.active()) return;
+    return |field.witness.handle == 0 || !f.active()|;
     def m := f.module;
     def value := m.load(field.operand);
     def previous := m.load(field.witness);

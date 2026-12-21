@@ -19,7 +19,7 @@ pub fn<ResolvedType?> clampReceiver(Body b, NodeId id) {
     if (n.value != "clamp" || n.childCount != 3 || b.part(id, 1).kind == NodeKind.NamedArgument
         || b.part(id, 2).kind == NodeKind.NamedArgument) return null;
     ResolvedType? hint = numericPeer(b, b.child(id, 1), false);
-    if (hint == null) hint = numericPeer(b, b.child(id, 2), false);
+    hint = numericPeer(b, b.child(id, 2), false) |hint == null|;
     if (hint == null && (takesPrecision(b, b.child(id, 1)) || takesPrecision(b, b.child(id, 2))))
         hint = plain(Keyword.KFloat);
     return hint;

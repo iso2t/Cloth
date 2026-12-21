@@ -74,7 +74,7 @@ fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
     }
     b.requireReceiverProofs(proofs);
     if (n.kind == NodeKind.SafeMemberCallExpression) b.restore(before);
-    if (b.failed() || b.stopped) return empty(false);
+    return empty(false) |b.failed() || b.stopped|;
     if (name == "clear") b.forgetCells(b.child(id, 0));
     if (name == |("insert", "removeAt"))
         b.forgetCells(b.child(id, 0), constantIndex(b.program, b.body, b.child(id, 1)));
@@ -88,12 +88,12 @@ fn<ExpressionInfo> arrayMethod(Body b, NodeId id, ResolvedType array) {
 
 fn checkMetadataAccess(Body b, NodeId id, string name) {
     ResolvedType? known := b.representedType(b.child(id, 0));
-    if (known == null) return;
+    return |known == null|;
     def type := known.payload();
     string need := name... {
         when "element" |!type.array()| = "an array type";
         when "extent" |!type.array() || type.growable()| = "an array type with a statically known outer extent";
-        when "width" |!type.numeric() && !numericWidthBound(b.program.parameterBound(b.context, type.name))| =
+        when "width" |!type.numeric(), !numericWidthBound(b.program.parameterBound(b.context, type.name))| =
             "an integer or floating-point type";
         when _ = "";
     };
@@ -142,7 +142,7 @@ fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t, bool receiver) {
             usize item = b.table.head(t.symbol);
             while (item != 0) {
                 def entry := b.table.entry(item);
-                if (b.table.get(entry.target).kind == SymbolKind.EnumCase) count++;
+                count++ |b.table.get(entry.target).kind == SymbolKind.EnumCase|;
                 item = entry.next;
             }
             value(t.withOuterArray(count));
@@ -185,7 +185,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         b.program.record(b.body, base, root);
     } else root = expression(b, base, qualifier = scoped);
     b.fieldReceiver = false;
-    if (b.failed()) return empty();
+    return empty() |b.failed()|;
     if (!root.fallsThrough) {
         if (n.kind == NodeKind.MemberCallExpression) {
             ResolvedType? type := b.program.primitives.nonReturningReceiver(b, id);
@@ -243,11 +243,11 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         if (b.defaultRoot(b.child(id, 0)))
             b.defaultError(b.unit.nameSpan(id), "A default cannot call a method on a read-only receiver");
     }
-    if (invoke) t = b.program.methodView(b.body, b.child(id, 0), t);
+    t = b.program.methodView(b.body, b.child(id, 0), t) |invoke|;
     // A nominal array keeps its leaf's symbol for type identity. Its
     // providers still belong to the array, including recursive ::str.
     usize owner = if (t.hasArrayShape()) 0 else t.symbol;
-    if (owner == 0 && !t.array()) owner = b.program.primitiveOwner(t);
+    owner = b.program.primitiveOwner(t) |owner == 0, !t.array()|;
     if (owner == 0 && !t.array() && t.name != "") {
         string bound := genericBound(b.table, b.context, t.name);
         if (bound.endsWith("<_>")) owner = b.program.primitiveOwner(plain(bound.removeSuffix("<_>")));
@@ -276,16 +276,16 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         owner = t.symbol;
     } else if (n.kind == NodeKind.ScopedCallExpression && !root.receiver) {
         t = stateHost(b, b.child(id, 0), t);
-        if (t.symbol != 0) owner = t.symbol;
+        owner = t.symbol |t.symbol != 0|;
     }
     usize[] candidates = [];
     if (root.receiver && b.table.isScope(owner)) {
         candidates = b.table.scopeMembers(owner, n.value, b.unit.nameSpan(id), b.table.get(owner).file == b.declaration().file);
-        if (b.failed()) return empty();
+        return empty() |b.failed()|;
     } else {
         if (invoke && !root.receiver && !scoped && t.symbol != 0 && b.table.syntax(t.symbol).kind == NodeKind.ClassDeclaration)
             candidates = classMethods(b.program, t, n.value);
-        if (candidates::size == 0) candidates = b.members(owner, n.value);
+        candidates = b.members(owner, n.value) |candidates::size == 0|;
     }
     if (n.kind == NodeKind.ProviderExpression && !root.receiver) {
         usize active := stateTarget(b, stateHost(b, b.child(id, 0), t), n.value);
@@ -299,12 +299,12 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         if (n.kind == NodeKind.ScopedCallExpression && (!root.receiver || qualifier != 0)) {
             bool binding := b.program.numberState != 0 && numeric(b, t);
             if (binding) {
-                if (t.numeric()) literalType = t;
+                literalType = t |t.numeric()|;
                 t = b.program.signature(b.program.numberState).parents[0];
             }
             if (t.symbol != 0 && b.program.isObject(t)) {
                 candidates = stateMethods(b, id, t, qualifier);
-                if (b.failed()) return empty();
+                return empty() |b.failed()|;
                 if (literalType != null) {
                     NodeId source := if (qualifier == 0) b.child(id, 0) else b.child(b.child(id, 0), 0);
                     LocalReference? local := b.program.local(b.body, b.unit.ungroup(source));
@@ -326,7 +326,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         }
         usize before := b.narrowed::size;
         NodeId[] proofs = [];
-        if (b.program.isStruct(t)) proofs = b.receiverProofs(id);
+        proofs = b.receiverProofs(id) |b.program.isStruct(t)|;
         ExpressionInfo result := call(b, id, candidates, 1, t, hint, destinations, qualifier, literalType);
         if (result.fallsThrough) b.requireReceiverProofs(proofs);
         if (guard) b.restore(before);
@@ -335,7 +335,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
     for (def target <- candidates) {
         Symbol s := b.table.get(target);
         if (s.kind == |(.Field, .EnumCase, .Constant)) {
-            if (!b.access(target, id)) return empty();
+            return empty() |!b.access(target, id)|;
             if (b.part(id, 0).value == Keyword.KSelf) b.initialized(target, id);
             if (s.kind == SymbolKind.Constant) checkConstant(b.program, target, b.unit.nameSpan(id));
             ResolvedType result := memberType(b, b.program.signature(target).value, t, s.owner);
@@ -350,7 +350,7 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
             while (b.unit.token(next).lexeme == Operator.ODot) {
                 def part := b.unit.token(next + 1);
                 nested = b.table.member(nested, part.lexeme, SymbolKind.Type);
-                if (nested == 0) break;
+                break |nested == 0|;
                 where.end = part.span.end;
                 next += 2;
             }

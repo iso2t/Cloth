@@ -23,9 +23,9 @@ fn<ValueRef> backing(FunctionLowering f, TypeRef buffer, final Dimension[] dimen
         block = m.array(block, dimensions[i].count);
     }
     BlockRef entry = {0, 0};
-    if (dimensions::size != 0) entry = dimensions[0].entry;
+    entry = dimensions[0].entry |dimensions::size != 0|;
     def address := if (storage.owner.handle != 0) m.objectBacking(storage.owner, block, entry) else m.allocate(block);
-    if (dimensions::size == 0) return address;
+    return address |dimensions::size == 0|;
     ValueRef[] indices = [word(f, 0)];
     for (def dimension <- dimensions) indices.append(dimension.index);
     return m.backingAddress(block, address, indices);
@@ -43,14 +43,14 @@ fn<ValueRef> initializeArray(FunctionLowering f, NodeId site, ResolvedType type,
     // A growable cell can outlive its creating function and move when
     // its parent grows. Keep the allocation owner in the descriptor.
     ValueRef owner = {0, 0};
-    if (storage.cell) owner = m.allocate(m.pointer());
+    owner = m.allocate(m.pointer()) |storage.cell|;
     def data := if (storage.cell) m.cellBacking(owner, buffer) else backing(f, buffer, dimensions, storage);
     def count := word(f, type.length() ?: 0);
     def end := capacityIndex(type);
     ValueRef shape = m.insert(fixedShape(f, type), end, count);
-    if (bounds != null) shape = m.insert(shape, end - 1, bounds);
+    shape = m.insert(shape, end - 1, bounds) |bounds != null|;
     ValueRef descriptor = m.insert(shape, 0, data);
-    if (storage.cell) descriptor = m.insert(descriptor, end + 1, m.load(owner));
+    descriptor = m.insert(descriptor, end + 1, m.load(owner)) |storage.cell|;
     m.store(descriptor, address);
     return data;
 }
@@ -64,7 +64,7 @@ fn copyBuffer(FunctionLowering f, NodeId site, ResolvedType type, ValueRef cells
     // An empty inner dimension leaves no cells to convert, even when
     // the outer array still has rows to iterate over.
     def buffer := f.owner.slotType(f.context, site, type);
-    if (m.isZero(m.objectLayout(buffer, false))) return;
+    return |m.isZero(m.objectLayout(buffer, false))|;
     usize count := type.length() ?: 0;
     def body := m.block("array.copy.cell");
     def end := m.block("array.copy.done");
@@ -91,7 +91,7 @@ pub fn<ValueRef> readSlot(FunctionLowering f, NodeId site, ResolvedType type, Va
     def m := f.module;
     def value := f.owner.valueType(f.context, site, type);
     def stored := f.owner.slotType(f.context, site, type, embedded);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     if (value.handle == stored.handle) return m.loadBuffer(value, address);
     if (type.nullable()) {
         def payload := readSlot(f, site, type.payload(), m.field(stored, address, 1), embedded);
@@ -143,7 +143,7 @@ fn storeValue(FunctionLowering f, NodeId site, ResolvedType type, ValueRef addre
         ValueRef data = address;
         ValueRef? shared = bounds;
         if (embedded && initialize) {
-            if (shared == null && sharedShape(type)) shared = fixedBounds(f, type);
+            shared = fixedBounds(f, type) |shared == null, sharedShape(type)|;
             data = initializeArray(f, site, type, address, dimensions, storage, shared);
         } else if (embedded) data = fieldData(f, type, address);
         if (direct.handle == f.owner.slotType(f.context, site, type).handle) {
@@ -194,7 +194,7 @@ pub fn writeSlot(FunctionLowering f, NodeId site, ResolvedType type, ValueRef ad
 
 pub fn<ValueRef> allocateLocal(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, bool temporary ?: true) {
     def stored := f.owner.slotType(f.context, site, type);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     if (f.owner.ownsBuffers(type)) {
         def slot := f.ownStruct(site, type, temporary, false, StoragePlace.Slot);
         def result := replaceBuffers(f, site, type, slot, value, StoragePlace.Slot);

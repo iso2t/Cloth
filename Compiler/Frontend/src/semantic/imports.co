@@ -16,7 +16,7 @@ using util.unicode_identifier: sameName;
 pub fn<string> directoryOf(string path) {
     string normalized := normalizeSeparators(path);
     usize? pos := normalized.lastIndexOf("/");
-    if (pos == null) return "";
+    return "" |pos == null|;
     return normalized.substring(0, pos + 1);
 }
 
@@ -64,7 +64,7 @@ fn<usize> load(SymbolTable table, string requested, string root, string libraryP
     string path := resolvedPath(requested);
     for (def i <- 0..table.fileCount()) {
         SourceScope file := table.file(i);
-        if (file.sourceOwner != owner) continue;
+        continue |file.sourceOwner != owner|;
         string prior := file.unit.end().span.source.path;
         if (prior == path || (i == 0 && resolvedPath(prior) == path)) {
             if (libraryPath != "") table.markLibrary(i, libraryPath);
@@ -130,18 +130,17 @@ fn<TokenSpan> pathSpan(SourceUnit u, NodeId id) {
 fn<usize> locate(SymbolTable table, SourceScope file, NodeId id, TokenSpan span, string library, string[] modules,
                  final SourceModule[] mappings, ModuleDirectories directories) {
     def n := file.unit.node(id);
-    if (n.kind == NodeKind.NamespaceOpening || n.value.startsWith(Operator.OColonColon.spelling)) return file.globals;
+    return file.globals |n.kind == NodeKind.NamespaceOpening || n.value.startsWith(Operator.OColonColon.spelling)|;
     bool standard := n.kind == NodeKind.StandardImport;
     string module := if (standard) n.value.replace(Operator.OColonColon.spelling, "/")
         else n.value.split(Operator.OColonColon.spelling)[0];
     string registered = "";
     if (!standard && !file.standard) {
-        for (def mapping <- mappings) {
-            if (file.sourceOwner == mapping.owner && sameName(mapping.name, module)) registered = mapping.path;
-        }
+        for (def mapping <- mappings) |file.sourceOwner == mapping.owner, sameName(mapping.name, module)|
+            registered = mapping.path;
         for (string mapping <- modules) {
             usize split := mapping.indexOf("=") ?: 0;
-            if (!sameName(mapping.substring(0, split), module)) continue;
+            continue |!sameName(mapping.substring(0, split), module)|;
             string path := mapping.substring(split + 1, mapping::size);
             if (registered != "" && !sameFile(registered, path)) {
                 table.fail(DiagnosticCode.AmbiguousImportSource, #"Module '{module}' matches both '{path}' and '{registered}'", span);
@@ -161,8 +160,8 @@ fn<usize> locate(SymbolTable table, SourceScope file, NodeId id, TokenSpan span,
     bool libraryOnly := standard || (library != "" && (root == library || directory(resolvedPath(root)) == library));
     string[] roots := [file.directory, library];
     for (def index <- 0..roots::size) {
-        if (index == 0 && libraryOnly) continue;
-        if (index == 1 && (library == "" || module == "std")) continue;
+        continue |index == 0, libraryOnly|;
+        continue |index == 1, (library == "" || module == "std")|;
         string parent = roots[index];
         bool missing = false;
         string ambiguous := "Multiple filesystem entries have the same normalized module name";
@@ -175,7 +174,7 @@ fn<usize> locate(SymbolTable table, SourceScope file, NodeId id, TokenSpan span,
             if (folder == "") { missing = true; break; }
             parent = directory(folder);
         }
-        if (missing) continue;
+        continue |missing|;
         string stem := parts[parts::size - 1];
         string object, bool duplicateObject = directories.find(parent, stem + ".co", false);
         string archive, bool duplicateArchive = directories.find(parent, stem + ".clib", false);
@@ -187,7 +186,7 @@ fn<usize> locate(SymbolTable table, SourceScope file, NodeId id, TokenSpan span,
             table.fail(DiagnosticCode.AmbiguousImportSource, "Both .co and .clib match this import", span);
             return 0;
         }
-        if (object == "" && archive == "") continue;
+        continue |object == "", archive == ""|;
         string path := if (object != "") object else archive;
         if (registered != "" && !sameFile(registered, path)) {
             table.fail(DiagnosticCode.AmbiguousImportSource, #"Module '{module}' matches both '{path}' and '{registered}'", span);
@@ -206,7 +205,7 @@ fn<usize> locate(SymbolTable table, SourceScope file, NodeId id, TokenSpan span,
 fn<bool> install(SymbolTable table, usize scope, string name, usize symbol, bool publish, TokenSpan use) {
     if (publish) {
         for (def prior <- table.find(scope, name)) {
-            if (prior == symbol) return false;
+            return false |prior == symbol|;
             def first := table.get(prior);
             table.fail(DiagnosticCode.ImportNameConflict, #"Conflicting import of '{first.name}'",
                        first.span, "", table.get(symbol).span);
@@ -214,7 +213,7 @@ fn<bool> install(SymbolTable table, usize scope, string name, usize symbol, bool
         }
     }
     for (def prior <- table.find(scope, name, publish)) {
-        if (prior == symbol) return false;
+        return false |prior == symbol|;
         Symbol first := table.get(prior);
         if (first.owner != table.get(symbol).owner || first.file != table.get(symbol).file) {
             table.fail(DiagnosticCode.ImportNameConflict, #"Conflicting import of '{name}'", use, "", first.span);
@@ -242,7 +241,7 @@ fn<bool> selectName(SymbolTable table, usize source, usize destination, string n
 
 fn<bool> selectAll(SymbolTable table, usize source, usize destination, TokenSpan use,
                    bool publish, bool privateAccess, bool forwardsOnly ?: false) {
-    if (source == 0) return false;
+    return false |source == 0|;
     bool changed = false;
     usize k = table.head(source);
     while (k != 0 && !table.failed) {
@@ -275,18 +274,18 @@ fn<bool> connect(SymbolTable table, Import edge, bool publish, bool pending) {
     while (i < parts::size) {
         def where := u.token(part).span;
         usize next = table.member(source, parts[i], SymbolKind.Namespace, !privateAccess);
-        if (opening && i == 0 && next == 0) next = table.member(source, parts[i], SymbolKind.File);
+        next = table.member(source, parts[i], SymbolKind.File) |opening, i == 0, next == 0|;
         if (next == 0 && !component) {
-            if (pending) return false;
+            return false |pending|;
             if (opening && i == 0 && parts[i] == "std" && table.find(source, "std")::size == 0)
                 table.fail(DiagnosticCode.UnknownName, "Opening 'std' requires a component import such as 'using std::math;'", where);
             else table.fail(DiagnosticCode.UnknownName, #"Unknown namespace '{parts[i]}'", where);
             return false;
         }
         source = next;
-        if (privateAccess && table.get(source).file != edge.file) privateAccess = false;
+        privateAccess = false |privateAccess, table.get(source).file != edge.file|;
         if (!opening && !publish) destination = table.namespaceAt(destination, edge.id, parts[i], where);
-        if (table.failed) return false;
+        return false |table.failed|;
         part += 2;
         i++;
     }
@@ -336,7 +335,7 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
             if (source == "std/range.co") {
                 usize space := table.member(loaded, "std", SymbolKind.Namespace);
                 usize range := table.member(space, "Range", SymbolKind.Type, true);
-                if (range != 0 && table.syntax(range).kind == NodeKind.StructDeclaration) table.rangeStruct = range;
+                table.rangeStruct = range |range != 0, table.syntax(range).kind == NodeKind.StructDeclaration|;
             }
             if (source == "std/prelude.co") {
                 prelude = loaded;
@@ -369,7 +368,7 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
         for (def j <- 0..u.node(u.root()).childCount) {
             NodeId id := u.child(u.root(), j);
             Node n := u.node(id);
-            if (n.kind != &(.ImportDeclaration, .StandardImport, .NamespaceOpening)) continue;
+            continue |n.kind != &(.ImportDeclaration, .StandardImport, .NamespaceOpening)|;
             TokenSpan span := pathSpan(u, id);
             usize target := locate(table, file, id, span, library, modules, mappings, directories);
             if (table.failed) {
@@ -421,7 +420,7 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
         if (table.file(edge.file).unit.node(edge.id).kind == NodeKind.NamespaceOpening) connect(table, edge, false, false);
     }
 
-    if (prelude == 0 || table.failed) return;
+    return |prelude == 0 || table.failed|;
     for (def index <- 0..table.fileCount()) {
         usize scope := table.file(index).globals;
         usize k = table.head(prelude);

@@ -20,7 +20,7 @@ fn<usize> verifyModule(usize module) = interop<C> {
 
 pub fn<bool> verify(usize module) {
     usize failure := verifyModule(module);
-    if (failure == 0) return true;
+    return true |failure == 0|;
     error(DiagnosticCode.InvalidIr.code, "LLVM module verification failed\n" + takeMessage(failure));
     return false;
 }

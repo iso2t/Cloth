@@ -22,17 +22,17 @@ pub fn<ValueRef> reverseOperator(FunctionLowering f, NodeId id, CallTarget selec
     def signature := f.owner.program.signature(selected.body);
     def parameter := signature.parameters[0].type;
     def value := snapshot(f, site, parameter, f.convertValue(site, left, type, parameter));
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def source := f.unit.child(id, 1);
     def receiver := if (f.owner.structMethod(selected.body)) memberReceiver(f, source) else expression(f, source);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     if (f.owner.objectMethod(selected.body) && !f.owner.program.liveObject(f.context, source)) {
         objectData(f, receiver, directSelf(f, source));
         def op := f.unit.node(id).value;
         if (isEquality(op) && f.owner.program.isObject(parameter)) objectData(f, value, false);
     }
     def method := operatorFunction(f, selected.body, f.typeOf(source));
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     f.effects++;
     return f.adoptValue(id, signature.results[0], f.module.invoke(method, [receiver, value]));
 }
@@ -41,16 +41,16 @@ pub fn<ValueRef> unaryOperator(FunctionLowering f, NodeId source, usize body) {
     def type := f.typeOf(source);
     bool structure := f.owner.structMethod(body);
     def receiver := if (structure) memberReceiver(f, source) else expression(f, source);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     if (structure) checkReceiver(f, receiver);
     else if (f.owner.objectMethod(body) && !f.owner.program.liveObject(f.context, source))
         objectData(f, receiver, directSelf(f, source));
     def method := operatorFunction(f, body, type);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     f.effects++;
     def result := f.module.invoke(method, [receiver]);
     def signature := f.owner.program.signature(body);
-    if (signature.results::size == 0) return result;
+    return result |signature.results::size == 0|;
     return f.adoptValue(source, signature.results[0], result);
 }
 

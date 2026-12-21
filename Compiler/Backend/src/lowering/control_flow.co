@@ -11,7 +11,7 @@ using value_types: ValueRef;
 
 pub fn<ValueRef> logical(FunctionLowering f, NodeId id, bool both) {
     def left := expression(f, f.unit.child(id, 0));
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     if (!f.owner.program.expression(f.context, id).fallsThrough) return expression(f, f.unit.child(id, 1));
     return shortCircuit(f, left, f.unit.child(id, 1), both);
 }
@@ -25,7 +25,7 @@ fn<ValueRef> shortCircuit(FunctionLowering f, ValueRef left, NodeId rhsSite, boo
     else m.branch(left, end, rhs);
     m.position(rhs);
     def right := expression(f, rhsSite);
-    if (!f.valid()) return {0, 0};
+    return {0, 0} |!f.valid()|;
     if (!f.active()) {
         m.position(end);
         return left;
@@ -41,7 +41,7 @@ pub fn<ValueRef> patternTest(FunctionLowering f, NodeId id) {
     def test := f.unit.child(id, 0);
     def read := f.unit.child(test, 0);
     def source := f.owner.program.comparisonSource(f.context, read);
-    if (!f.typeOf(source).nullable() || f.typeOf(read).nullable()) return expression(f, test);
+    return expression(f, test) |!f.typeOf(source).nullable() || f.typeOf(read).nullable()|;
     def saved := f.comparisonSubject;
     def tag := f.module.extract(saved, 0);
     f.comparisonSubject = f.module.extract(saved, 1);
@@ -66,7 +66,7 @@ fn<ValueRef[]> armValues(FunctionLowering f, ResultExit exit, NodeId branch, boo
     if (n.kind == NodeKind.Block) {
         for (def i <- 0..n.childCount) {
             tail = f.unit.child(branch, i);
-            if (i + 1 < n.childCount && !statement(f, tail)) return [];
+            return [] |i + 1 < n.childCount, !statement(f, tail)|;
         }
         if (f.unit.node(tail).kind == NodeKind.ExpressionStatement) tail = f.unit.child(tail, 0);
         else if (f.unit.node(tail).kind != NodeKind.IfStatement) {
@@ -103,7 +103,7 @@ pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, Resol
     if (f.unit.node(id).kind != NodeKind.MatchExpression) return branches(f, id, required, destination, returning);
     def source := f.unit.child(id, 0);
     def operand := expression(f, source);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def outer := f.comparisonSubject;
     f.comparisonSubject = snapshot(f, source, f.typeOf(source), operand);
     def result := branches(f, id, required, destination, returning);
@@ -119,7 +119,7 @@ fn<ValueRef> branches(FunctionLowering f, NodeId id, bool required, ResolvedType
     ResolvedType[] types = [];
     if (required && info.fallsThrough) types = if (destination == null) info.results else [destination];
     def exit := resultExit(f, id, types, end);
-    if (!f.valid()) return {0, 0};
+    return {0, 0} |!f.valid()|;
     def n := f.unit.node(id);
     usize count := n.childCount;
     usize i = n.firstTest();
@@ -131,7 +131,7 @@ fn<ValueRef> branches(FunctionLowering f, NodeId id, bool required, ResolvedType
         m.branch(condition, yes, no);
         m.position(yes);
         arm(f, id, f.unit.child(id, i + 1), required, exit, returning);
-        if (!f.valid()) return {0, 0};
+        return {0, 0} |!f.valid()|;
         m.position(no);
         i += 2;
     }

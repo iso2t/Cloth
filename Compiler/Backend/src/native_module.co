@@ -267,16 +267,15 @@ pub fn<string> interfaces(ProgramLowering owner, string target) {
             entry = "unsupported" |entry == ""|;
             for (def p <- program.signature(id).parameters) {
                 entry += component(p.name);
-                if (p.optional) {
-                    entry += "?";
-                    entry += borrowSource(p.pointerDefaultSource) |p.type.payload().pointer()|;
-                }
+                continue |!p.optional|;
+                entry += "?";
+                entry += borrowSource(p.pointerDefaultSource) |p.type.payload().pointer()|;
             }
             entries.insert(position(entries, entry), entry);
         }
         for (def id <- 1..=program.table.size()) {
             def symbol := program.table.get(id);
-            if (symbol.file != file || !symbol.visible || symbol.kind != SymbolKind.Constant) continue;
+            continue |symbol.file != file || !symbol.visible || symbol.kind != SymbolKind.Constant|;
             ConstantValue? value := program.constant(id);
             continue |value == null|;
             string entry := constantSignature(program, id, value);

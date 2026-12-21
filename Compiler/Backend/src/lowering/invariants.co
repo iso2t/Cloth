@@ -82,7 +82,7 @@ fn<ValueRef> link(FunctionLowering f, NodeId site, ValueRef outer, usize guard, 
         data = m.insert(data, 1, m.functionPointer(f.owner.declare(guard)));
         data = m.insert(data, 2, address);
     }
-    if (capture == null) return m.spill(type, data);
+    return m.spill(type, data) |capture == null|;
     return storeRecord(f, site, capture, type, data, #".guard.{site.index}");
 }
 

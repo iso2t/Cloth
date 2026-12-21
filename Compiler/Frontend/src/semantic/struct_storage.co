@@ -23,14 +23,15 @@ typedef<struct> Layout {
     pub Field[] fields;
 }
 
-final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table) {
+final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table)
+    |current <= types::size, order::size <= types::size| {
     def<Layout[]> types = [];
     def<usize[]> order = [];
     def<usize> current = 0;
     def<usize> openCount = 0;
     def<usize> closedCount = 0;
 
-    mt<Layout> get(usize id) {
+    mt<Layout> get(usize id) |id != 0, id <= types::size| {
         usize index := id - 1;
         return types[index];
     }
@@ -42,14 +43,14 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table) {
         if (a.parameter != b.parameter) return if (a.parameter < b.parameter) -1 else 1;
         if (aSuffix != bSuffix) return if (nameBefore(aSuffix, bSuffix)) -1 else 1;
         for (def i <- 0..a.arguments::size) {
-            if (i == b.arguments::size) return 1;
+            return 1 |i == b.arguments::size|;
             def left := a.arguments[i];
             def right := b.arguments[i];
             if (left.type != right.type) {
-                if (left.type == 0) return -1;
-                if (right.type == 0) return 1;
+                return -1 |left.type == 0|;
+                return 1 |right.type == 0|;
                 int result := compare(get(left.type), get(right.type), left.suffix, right.suffix);
-                if (result != 0) return result;
+                return result |result != 0|;
             }
             if (left.suffix != right.suffix) return if (nameBefore(left.suffix, right.suffix)) -1 else 1;
         }
@@ -65,7 +66,7 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table) {
         while (low < high) {
             usize mid := (low + high) / 2;
             int result := compare(layout, get(order[mid]));
-            if (result == 0) return order[mid];
+            return order[mid] |result == 0|;
             if (result < 0) high = mid;
             else low = mid + 1;
         }
@@ -74,21 +75,21 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table) {
             if (field != 0) {
                 def parent := types[current];
                 layout.depth += parent.depth;
-                if (parent.depth != 0) layout.root = parent.root;
+                layout.root = parent.root |parent.depth != 0|;
             }
             for (def arg <- arguments) {
                 usize depth = 1;
                 if (arg.type != 0) {
                     def child := get(arg.type);
                     depth += child.nesting;
-                    if (child.symbolic) layout.symbolic = true;
+                    layout.symbolic = true |child.symbolic|;
                 }
-                if (depth > layout.nesting) layout.nesting = depth;
+                layout.nesting = depth |depth > layout.nesting|;
             }
             usize count := if (layout.symbolic) openCount else closedCount;
             def site := table.get(if (field == 0) symbol else field).span;
             checkGenericLimit(table, symbol, site, layout.depth, count, layout.nesting, layout.symbolic, layout.root);
-            if (table.failed) return 0;
+            return 0 |table.failed|;
             if (layout.symbolic) openCount++;
             else closedCount++;
         }
@@ -100,7 +101,7 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table) {
     // Resolve written arguments in the caller and omitted ones in the
     // declaring module, with earlier parameters already bound.
     mt<Argument> resolve(usize scope, NodeId id, final Argument[] bindings, usize field, usize level ?: 0) {
-        if (table.failed) return {0, ""};
+        return {0, ""} |table.failed|;
         if (level > 256) {
             checkGenericLimit(table, scope, table.get(field).span, 0, 0, level, true);
             return {0, ""};
@@ -108,7 +109,7 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table) {
         def unit := table.unit(scope);
         def node := unit.node(id);
         string base := baseName(node.value);
-        if (primitive(base)) return {0, node.value};
+        return {0, node.value} |primitive(base)|;
         usize? end := node.value.lastIndexOf(Operator.OGreater.spelling);
         string suffix = if (end == null) node.value.removePrefix(base) else node.value.substring(end + 1, node.value::size);
         def names := program.signature(scope).generics;
@@ -119,13 +120,11 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table) {
             return {bound.type, bound.suffix + suffix};
         }
         usize symbol := typeSymbol(table, scope, base);
-        if (symbol == 0) return {0, node.value};
+        return {0, node.value} |symbol == 0|;
         if (base == Keyword.KSelf) return {intern(symbol, 0, bindings, field), suffix};
         Argument[] args = [];
-        for (def i <- 0..node.childCount) {
-            if (unit.childNode(id, i).kind == NodeKind.TypeArgument)
-                args.append(resolve(scope, unit.child(id, i), bindings, field, level + 1));
-        }
+        for (def i <- 0..node.childCount) |unit.childNode(id, i).kind == NodeKind.TypeArgument|
+            args.append(resolve(scope, unit.child(id, i), bindings, field, level + 1));
         if (args::size < program.signature(symbol).generics::size) {
             def source := table.unit(symbol);
             def declaration := table.get(symbol).declaration;
@@ -159,9 +158,9 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table) {
                     def entry := table.entry(index);
                     index = entry.next;
                     def member := table.get(entry.target);
-                    if (member.kind != SymbolKind.Field) continue;
+                    continue |member.kind != SymbolKind.Field|;
                     NodeId? site := table.unit(entry.target).first(member.declaration, NodeKind.TypeReference);
-                    if (site == null) continue;
+                    continue |site == null|;
                     def value := resolve(layout.symbol, site, layout.arguments, entry.target);
                     // Arrays and nullable fields still require their element
                     // layout. Only the outer suffix is removed at this edge.
@@ -195,7 +194,7 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table) {
                 }
                 def field := layout.fields[step.next];
                 path[top].next++;
-                if (marks[field.target - 1] == 2) continue;
+                continue |marks[field.target - 1] == 2|;
                 if (marks[field.target - 1] == 1) {
                     def s := table.get(get(field.target).symbol);
                     table.fail(DiagnosticCode.RecursiveStruct, #"Recursive storage in struct '{s.name}'",

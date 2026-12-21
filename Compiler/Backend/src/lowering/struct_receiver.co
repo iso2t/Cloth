@@ -19,7 +19,7 @@ pub typedef<struct> StructPlace {
 }
 
 pub fn<ValueRef> pack(FunctionLowering f, ValueRef slot, StructPlace? place ?: null, NodeId? source ?: null, bool method ?: true) {
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def m := f.module;
     def handle := if (place != null && place.owner.handle != 0) place.owner else m.constant(m.integer(64), 0);
     def permission := if (place != null && place.owner.handle != 0) place.permission else m.constant(m.integer(8), 0);
@@ -40,7 +40,7 @@ pub fn checkReceiver(FunctionLowering f, ValueRef receiver) {
 }
 
 fn<ValueRef> temporaryReceiver(FunctionLowering f, NodeId site, ValueRef value) {
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def slot := allocateLocal(f, site, f.typeOf(site), value);
     return pack(f, slot);
 }
@@ -56,7 +56,7 @@ fn<StructPlace?> arrayReceiver(FunctionLowering f, NodeId id, NodeId root) {
         base = f.unit.child(base, 0);
     }
     StructPlace? source := structPlace(f, base);
-    if (source == null || !f.active()) return null;
+    return null |source == null || !f.active()|;
     def m := f.module;
     ValueRef slot = source.address;
     ValueRef owner = source.owner;
@@ -74,7 +74,7 @@ fn<StructPlace?> arrayReceiver(FunctionLowering f, NodeId id, NodeId root) {
         if (type.nullable()) {
             slot = m.field(f.owner.slotType(f.context, root, type, true), slot, 1);
             type = type.payload();
-            if (!dynamic) slot = fieldData(f, type, slot);
+            slot = fieldData(f, type, slot) |!dynamic|;
         }
         if (dynamic) {
             def element := f.owner.slotType(f.context, root, type.element());
@@ -84,20 +84,20 @@ fn<StructPlace?> arrayReceiver(FunctionLowering f, NodeId id, NodeId root) {
             owner = m.borrowArray(parent, access, cells.data);
             permission = m.constant(m.integer(8), 3); // ClothBorrowArrayReceiver
             def coordinate := expression(f, index);
-            if (!f.active()) return null;
+            return null |!f.active()|;
             m.checkBorrow(owner, permission);
             def offset := checkedIndex(f, index, coordinate, cells.length, f.owner.program.sizeBits);
             slot = m.cell(element, cells.data, offset, true);
         } else {
             def offset := fixedOffset(f, index, type.length() ?: 0);
-            if (!f.active()) return null;
+            return null |!f.active()|;
             if (owner.handle != 0) m.checkBorrow(owner, permission);
             slot = m.cell(f.owner.slotType(f.context, root, type), slot, offset);
         }
         type = type.element();
     }
     def cell := f.view(root, slot, true);
-    if (id.index == root.index) return {cell, owner, permission};
+    return {cell, owner, permission} |id.index == root.index|;
     def field := project(f, root, id, cell, true);
     return {f.view(id, field, true), owner, permission};
 }
@@ -108,15 +108,15 @@ pub fn<StructPlace?> structPlace(FunctionLowering f, NodeId id) {
         for (def guard <- f.guards) |guard.member.index == root.index| return guard.receiver;
     }
     if (f.unit.node(root).kind == NodeKind.IndexExpression) {
-        if (f.owner.program.indexed(f.context, root) != null) return null;
+        return null |f.owner.program.indexed(f.context, root) != null|;
         return arrayReceiver(f, id, root);
     }
-    if (!f.mutableLocal(root)) return null;
+    return null |!f.mutableLocal(root)|;
     def slot := f.view(id, f.address(id), true);
-    if (f.receiverRoot(root)) return {slot, f.handle, f.permission};
+    return {slot, f.handle, f.permission} |f.receiverRoot(root)|;
     if (f.unit.node(root).kind == NodeKind.NameExpression && !f.classField(root)) {
         BorrowedSlot? cell := f.heapBorrow(root);
-        if (cell != null) return {slot, cell.owner, cell.permission};
+        return {slot, cell.owner, cell.permission} |cell != null|;
     }
     ObjectAccess? access := f.fieldAccess(root);
     if (access != null) return {slot, access.handle, f.module.constant(f.module.integer(8), if (access.direct) 1 else 0)};
@@ -126,7 +126,7 @@ pub fn<StructPlace?> structPlace(FunctionLowering f, NodeId id) {
 pub fn<ValueRef> memberReceiver(FunctionLowering f, NodeId id) {
     if (f.projection(id) != 0) return temporaryReceiver(f, id, expression(f, id));
     StructPlace? place := structPlace(f, id);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     if (place != null) return pack(f, place.address, place, id);
     return temporaryReceiver(f, id, expression(f, id));
 }

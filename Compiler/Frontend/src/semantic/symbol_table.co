@@ -44,7 +44,7 @@ pub typedef<struct> Symbol {
     pub usize ordinal;
 }
 
-pub typedef<struct> SourceScope {
+pub typedef<struct> SourceScope |globals != 0| {
     pub SourceUnit unit, 
     pub usize globals, 
     pub string directory, 
@@ -61,7 +61,7 @@ typedef<struct> PrimitiveFamily {
 }
 
 // Imports add a name to a scope without copying its declaration or members.
-pub typedef<struct> Entry {
+pub typedef<struct> Entry |target != 0| {
     pub string name, 
     pub usize target, 
     pub bool exported, 
@@ -109,7 +109,7 @@ pub final typedef<class> SymbolTable {
 
     // A canonical source can be reached by more than one import path.
     pub mt markLibrary(usize index, string path) {
-        if (libraryFile(index, path)) return;
+        return |libraryFile(index, path)|;
         files[index].standard = true;
         files[index].libraryPaths.append(path);
     }
@@ -135,7 +135,7 @@ pub final typedef<class> SymbolTable {
 
     // Compute offsets before indexing. A computed subscript snapshots
     // the growable array because evaluating it could rebind the field.
-    pub mt<Symbol> get(usize id) {
+    pub mt<Symbol> get(usize id) |id != 0, id <= symbols::size| {
         usize index := id - 1;
         return symbols[index];
     }
@@ -151,7 +151,7 @@ pub final typedef<class> SymbolTable {
         def field := get(id);
         def source := unit(id);
         NodeKind owner := syntax(field.owner).kind;
-        if (owner == NodeKind.EnumDeclaration || source.modifier(field.declaration, Keyword.KFinal)) return false;
+        return false |owner == NodeKind.EnumDeclaration || source.modifier(field.declaration, Keyword.KFinal)|;
         return owner != NodeKind.ClassDeclaration || syntax(id).kind != NodeKind.HeaderField
             || source.modifier(field.declaration, Keyword.KDef);
     }
@@ -161,17 +161,17 @@ pub final typedef<class> SymbolTable {
         def declaration := get(id).declaration;
         for (def i <- 0..source.node(declaration).childCount) {
             def part := source.childNode(declaration, i);
-            if (part.kind == NodeKind.Parameter && part.value == Keyword.KSelf) return true;
+            return true |part.kind == NodeKind.Parameter, part.value == Keyword.KSelf|;
         }
         return false;
     }
 
-    pub mt<usize> head(usize scope) {
+    pub mt<usize> head(usize scope) |scope != 0, scope <= heads::size| {
         usize index := scope - 1;
         return heads[index];
     }
 
-    pub mt<Entry> entry(usize index) {
+    pub mt<Entry> entry(usize index) |index != 0, index <= entries::size| {
         usize offset := index - 1;
         return entries[offset];
     }
@@ -218,7 +218,7 @@ pub final typedef<class> SymbolTable {
 
     pub mt<usize[]> find(usize scope, string name, bool visibleOnly ?: false) {
         usize[] result = [];
-        if (scope == 0) return result;
+        return result |scope == 0|;
         bool ascii := asciiName(name);
         usize i = head(scope);
         while (i != 0) {
@@ -243,11 +243,11 @@ pub final typedef<class> SymbolTable {
     // declarations are private to the enclosing type or state.
     pub mt<bool> accessible(usize context, usize id) {
         def symbol := get(id);
-        if (symbol.visible) return true;
+        return true |symbol.visible|;
         if (isScope(symbol.owner)) return symbol.file == get(context).file;
         usize scope = context;
         while (scope != 0) {
-            if (scope == symbol.owner) return true;
+            return true |scope == symbol.owner|;
             scope = get(scope).owner;
         }
         return false;
@@ -258,7 +258,7 @@ pub final typedef<class> SymbolTable {
     // supplies a second source label for the access error.
     pub mt<usize[]> scopeMembers(usize owner, string name, TokenSpan where, bool local) {
         usize[] group := find(owner, name, !local);
-        if (group::size != 0) return group;
+        return group |group::size != 0|;
         if (local && syntax(owner).kind == NodeKind.NamespaceDeclaration) {
             def space := get(owner);
             fail(DiagnosticCode.UnknownName, #"Namespace '{space.name}' has no declaration named '{name}'", where);
@@ -281,7 +281,8 @@ pub final typedef<class> SymbolTable {
         return id;
     }
 
-    pub mt bind(usize scope, string name, usize target, bool exported, bool local ?: true) {
+    pub mt bind(usize scope, string name, usize target, bool exported, bool local ?: true)
+        |scope != 0, scope <= symbols::size, target != 0, target <= symbols::size| {
         entries.append({name, target, exported, local, asciiName(name), 0});
         usize tail := tails[scope - 1];
         if (tail == 0) heads[scope - 1] = entries::size;
@@ -313,9 +314,9 @@ pub final typedef<class> SymbolTable {
         usize[] result = [];
         def source := unit(scope);
         for (def id <- constructorBounds) |get(id).owner == scope| {
-            for (def i <- 0..source.node(parameter).childCount) {
-                if (source.child(parameter, i).index == get(id).declaration.index) result.append(id);
-            }
+            for (def i <- 0..source.node(parameter).childCount)
+                |source.child(parameter, i).index == get(id).declaration.index|
+                result.append(id);
         }
         return result;
     }
@@ -342,7 +343,7 @@ pub final typedef<class> SymbolTable {
                     fail(DiagnosticCode.ImportNameConflict, #"Conflicting import of '{name}'", span, "", prior.span);
                     return 0;
                 }
-                if (prior.file == fileIndex) return e.target;
+                return e.target |prior.file == fileIndex|;
                 usize view := appendSymbol({SymbolKind.Namespace, name, span, fileIndex, owner, id, false, null, false, 0}, false);
                 entries[index - 1].target = view;
                 usize memberIndex = head(e.target);
@@ -362,7 +363,7 @@ pub final typedef<class> SymbolTable {
                       NodeId? group, bool primary ?: false) {
         for (def previous <- find(owner, name)) {
             Symbol other := get(previous);
-            if (other.kind == SymbolKind.Namespace && kind == SymbolKind.Namespace) return previous;
+            return previous |other.kind == SymbolKind.Namespace, kind == SymbolKind.Namespace|;
             if (kind == SymbolKind.Namespace || other.kind == SymbolKind.Namespace || kind == SymbolKind.Constant
                 || other.kind == SymbolKind.Constant || (other.kind == kind && !callable(kind))) {
                 fail(DiagnosticCode.DuplicateDeclaration, #"'{name}' is declared more than once in this scope",
@@ -388,12 +389,12 @@ pub final typedef<class> SymbolTable {
         Node n := u.node(id);
         usize scope = owner;
         usize i = n.firstToken;
-        if (u.token(i).lexeme == Keyword.KPublic) i++;
+        i++ |u.token(i).lexeme == Keyword.KPublic|;
         i++;
         while (!failed && u.token(i).type == TokenType.Identifier) {
             Token part := u.token(i);
             scope = declare(scope, id, SymbolKind.Namespace, part.lexeme, part.span, null);
-            if (u.token(i + 1).lexeme != Operator.OColonColon) break;
+            break |u.token(i + 1).lexeme != Operator.OColonColon|;
             i += 2;
         }
         if (!failed) collectItems(scope, id, null);
@@ -414,7 +415,7 @@ pub final typedef<class> SymbolTable {
             else if (n.kind == NodeKind.NamespaceDeclaration) collectNamespace(owner, id);
             else {
                 SymbolKind kind := declarationKind(n.kind);
-                if (kind == SymbolKind.File) continue;
+                continue |kind == SymbolKind.File|;
                 string name = n.value;
                 TokenSpan where = u.nameSpan(id);
                 kind... {

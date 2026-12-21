@@ -14,7 +14,7 @@ typedef<enum> CellCleanup { pub None, pub Dispose, pub Transfer; }
 fn visitFixedCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, ValueRef source,
                    StoragePlace place, CellCleanup cleanup) {
     usize count := type.length() ?: 0;
-    if (count == 0 || f.owner.flatCell(f.context, site, type.element())) return;
+    return |count == 0 || f.owner.flatCell(f.context, site, type.element())|;
     def m := f.module;
     def cellPlace := if (place == StoragePlace.Value) place else StoragePlace.Slot;
     def cells := f.owner.storageType(f.context, site, type, cellPlace);
@@ -31,7 +31,7 @@ fn visitFixedCells(FunctionLowering f, NodeId site, ResolvedType type, ValueRef 
     def index := m.merge(m.integer(f.owner.program.sizeBits));
     m.incoming(index, word(f, 0), start);
     ValueRef from = {0, 0};
-    if (source.handle != 0) from = m.cell(cells, source, index);
+    from = m.cell(cells, source, index) |source.handle != 0|;
     def elementPlace := if (cellPlace != StoragePlace.Value && tracksShape(type.element())) StoragePlace.Embedded else cellPlace;
     visit(f, site, type.element(), m.cell(cells, data, index), from, elementPlace, cleanup);
     def step := m.binary(Operator.OPlus, index, word(f, 1), false);
@@ -48,12 +48,12 @@ fn visit(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, Valu
         if (cleanup != CellCleanup.Transfer) referenceText(f, dest, source.handle != 0, type.nullable());
         return;
     }
-    if (cleanup == CellCleanup.Transfer && type.payload().dynamicArray()) return;
+    return |cleanup == CellCleanup.Transfer, type.payload().dynamicArray()|;
     def m := f.module;
     def storage := f.owner.storageType(f.context, site, type, place);
     if (type.nullable()) {
         ValueRef from = {0, 0};
-        if (source.handle != 0) from = m.field(storage, source, 1);
+        from = m.field(storage, source, 1) |source.handle != 0|;
         visit(f, site, type.payload(), m.field(storage, dest, 1), from, place, cleanup);
         return;
     }
@@ -89,10 +89,10 @@ fn visit(FunctionLowering f, NodeId site, ResolvedType type, ValueRef dest, Valu
     for (def i <- 0..fields::size) {
         def field := fields[i];
         if (cleanup != CellCleanup.None) {
-            if (f.owner.flatCell(f.context, site, field)) continue;
+            continue |f.owner.flatCell(f.context, site, field)|;
         } else if (!field.payload().dynamicArray() && !f.owner.ownsBuffers(field)) continue;
         ValueRef from = {0, 0};
-        if (source.handle != 0) from = m.field(storage, source, i);
+        from = m.field(storage, source, i) |source.handle != 0|;
         visit(f, site, field, m.field(storage, dest, i), from, memberPlace, cleanup);
     }
 }

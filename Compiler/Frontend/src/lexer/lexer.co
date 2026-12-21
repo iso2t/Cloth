@@ -72,7 +72,7 @@ pub final typedef<class> Lexer(SourceFile source) {
     }
 
     // A computed subscript would snapshot every token scanned so far.
-    mt<Token> tokenBefore(usize before) {
+    mt<Token> tokenBefore(usize before) |before != 0, before <= tokens::size| {
         usize offset := before - 1;
         return tokens[offset];
     }
@@ -207,7 +207,7 @@ pub final typedef<class> Lexer(SourceFile source) {
         if (radix != 10) {
             advance();
             advance();
-            if (peek() == '/') return invalidSeparator();
+            return invalidSeparator() |peek() == '/'|;
             if (!radixDigit(peek(), radix)) return invalidNumber(#"Expected a base-{radix} digit after the prefix");
         }
         return false |!consumeDigits(radix)|;
@@ -221,7 +221,7 @@ pub final typedef<class> Lexer(SourceFile source) {
                 advance();
                 if (radix != 10) return invalidNumber("Base-prefixed literals cannot have a decimal point or suffix");
                 if (intSuffix) return invalidNumber("An integer suffix cannot follow a decimal point");
-                if (peek() == Operator.OUnderscore) return invalidSeparator();
+                return invalidSeparator() |peek() == Operator.OUnderscore|;
                 floating = true;
                 return false |!consumeDigits(radix)|;
             }
@@ -231,7 +231,7 @@ pub final typedef<class> Lexer(SourceFile source) {
         if (exponent) {
             advance();
             if (peek() == |('+', '-')) advance();
-            if (peek() == Operator.OUnderscore) return invalidSeparator();
+            return invalidSeparator() |peek() == Operator.OUnderscore|;
             if (!peek().isDigit()) return invalidNumber("Expected a decimal digit in the exponent");
             return false |!consumeDigits(10)|;
             floating = true;
@@ -255,7 +255,7 @@ pub final typedef<class> Lexer(SourceFile source) {
         while (radixDigit(peek(), radix)) {
             advance();
             if (peek() == Operator.OUnderscore) {
-                if (!radixDigit(peek(1), radix)) return invalidSeparator();
+                return invalidSeparator() |!radixDigit(peek(1), radix)|;
                 advance();
             }
         }
@@ -292,7 +292,7 @@ pub final typedef<class> Lexer(SourceFile source) {
         Position newline := current;
         if (consumeLineBreak())
             return fail(DiagnosticCode.MultilineString, #"Newline in {kind}", spanFrom(newline));
-        if (escaped) return escape(first, kind);
+        return escape(first, kind) |escaped|;
         advance();
         return true;
     }

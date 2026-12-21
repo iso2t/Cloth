@@ -1078,12 +1078,23 @@ in `main.co <Frontend/src/main.co>`_ and the compiler libraries. Use a
 seed from ``Cloth_0.0.4`` or later. If an older seed reports
 ``Unsupported operator '...'``, run ``make seed`` before rebuilding.
 
-If the seed cannot parse comma-separated guard conditions, the
-`bootstrap script <Bootstrap/seed.py>`_ builds a temporary driver from a
-copy of the compiler sources. In that copy it rewrites guarded loops,
-jumps, and assignments using ``if`` statements. For seeds that predate
-``when`` arms, it also translates match arms and quantified comparisons.
-The temporary driver compiles the original sources for stage 1.
+Compiler builds record runtime diagnostic paths relative to the checkout
+or the bundled standard library. For example, a failed AST child lookup
+points to `Compiler/Frontend/src/ast/source_unit.co <Frontend/src/ast/source_unit.co>`_.
+This keeps the seed reproducible when another checkout builds it again.
+
+If the seed cannot compile a list of preconditions with relative diagnostic
+paths, the `bootstrap script <Bootstrap/seed.py>`_ builds a temporary driver
+from a copy of the compiler sources. In that copy it rewrites guarded loops,
+jumps, and assignments using ``if`` statements. It joins the conditions
+in each match guard with ``&&`` to preserve short-circuit evaluation.
+It omits function and method preconditions and struct and class invariants
+from the temporary driver. Keep these compiler checks free of side effects
+and handle invalid source input through the usual diagnostics.
+For seeds that predate ``when``, it also translates the arms themselves
+and expands quantified comparisons.
+The temporary driver compiles the original sources, including all
+contracts, for stage 1.
 
 Rebuild the compiler with itself
 --------------------------------

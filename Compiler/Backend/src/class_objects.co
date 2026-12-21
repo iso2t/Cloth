@@ -35,7 +35,7 @@ fn<usize> layout(FunctionLowering f, NodeId site, ResolvedType type) {
             return 0;
         }
         base = layout(f, site, parent);
-        if (!f.valid()) return 0;
+        return 0 |!f.valid()|;
         slots.append(owner.classes[base - 1].storage);
     }
     def types := program.structFields(f.context, type);
@@ -45,10 +45,10 @@ fn<usize> layout(FunctionLowering f, NodeId site, ResolvedType type) {
         def entry := program.table.entry(index);
         index = entry.next;
         def item := program.table.get(entry.target);
-        if (item.kind == SymbolKind.Destructor) destructor = program.findBody(entry.target, type, []);
-        if (item.kind != SymbolKind.Field) continue;
+        destructor = program.findBody(entry.target, type, []) |item.kind == SymbolKind.Destructor|;
+        continue |item.kind != SymbolKind.Field|;
         slots.append(owner.slotType(f.context, site, types[item.ordinal]));
-        if (!f.valid()) return 0;
+        return 0 |!f.valid()|;
     }
     def storage := f.module.objectStorage(type.spelling(), slots);
     owner.classes.append({type, storage, base, types, destructor, {0, 0}, {0, 0}, {0, 0}, {0, 0}, [], []});
@@ -56,22 +56,21 @@ fn<usize> layout(FunctionLowering f, NodeId site, ResolvedType type) {
 }
 
 pub fn<ValueRef> typeTag(ProgramLowering owner, ResolvedType type) {
-    for (def item <- owner.tags) {
-        if (item.type.symbol == type.symbol && item.type.name == type.name) return item.tag;
-    }
+    for (def item <- owner.tags) |item.type.symbol == type.symbol, item.type.name == type.name|
+        return item.tag;
     def tag := owner.module.objectTag(type.spelling());
     owner.tags.append({type, tag});
     return tag;
 }
 
 fn<ValueRef[]> interfaces(ProgramLowering owner, ResolvedType type, ValueRef[] tags) {
-    for (def parent <- owner.program.parentsOf(type)) {
-        if (owner.program.table.syntax(parent.symbol).kind != NodeKind.InterfaceDeclaration) continue;
+    for (def parent <- owner.program.parentsOf(type))
+        |owner.program.table.syntax(parent.symbol).kind == NodeKind.InterfaceDeclaration| {
         tags = interfaces(owner, parent, tags);
         def tag := typeTag(owner, parent);
         bool seen = false;
         for (def prior <- tags) |prior.handle == tag.handle| seen = true;
-        if (seen) continue;
+        continue |seen|;
         tags.append(tag);
     }
     return tags;
@@ -125,7 +124,7 @@ fn describe(FunctionLowering f, NodeId site, usize index) {
         current = storage.base;
         for (def i <- 0..storage.types::size) {
             def type := storage.types[i];
-            if (!type.payload().dynamicArray() && !owner.ownsBuffers(type)) continue;
+            continue |!type.payload().dynamicArray(), !owner.ownsBuffers(type)|;
             if (dispose.handle == 0) {
                 dispose = m.declareFunction("cloth.dispose", nothing, [m.pointer()]);
                 m.begin(dispose);
@@ -158,7 +157,7 @@ pub fn finishObject(ProgramLowering owner, ClassLayout storage) {
     for (def row <- storage.rows) {
         def tag := stateTag(owner, row.selection.symbol);
         rows.append(owner.module.stateRow(tag, row.methods));
-        if (row.selection.initial) selected = rows::size;
+        selected = rows::size |row.selection.initial|;
     }
     owner.module.completeDispatch(storage.dispatch, storage.methods, rows, selected);
 }
@@ -166,9 +165,9 @@ pub fn finishObject(ProgramLowering owner, ClassLayout storage) {
 pub fn<ValueRef> createObject(FunctionLowering f, NodeId site) {
     def m := f.module;
     usize index := layout(f, site, f.typeOf(site));
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     if (f.owner.classes[index - 1].dispatch.handle == 0) describe(f, site, index);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def storage := f.owner.classes[index - 1];
     def handle := m.runtime("object_create", m.integer(64),
         [m.objectLayout(storage.storage, false), m.objectLayout(storage.storage, true), storage.views,
@@ -185,7 +184,7 @@ pub fn<ValueRef> objectField(FunctionLowering f, NodeId site, usize field, Value
     def symbol := program.table.get(field);
     def receiver := if (direct) program.receiver(f.context) else f.typeOf(f.unit.child(site, 0)).payload();
     usize index = layout(f, site, receiver);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     while (index != 0) {
         def storage := f.owner.classes[index - 1];
         if (storage.type.symbol == symbol.owner)

@@ -42,7 +42,7 @@ fn<ValueRef> comparePresent(FunctionLowering f, NodeId site, ResolvedType type, 
     if (program.isObject(parameter)) objectData(f, peer, false);
     def arg := snapshot(f, site, parameter, peer);
     def fnRef := operatorFunction(f, method, type);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def value := m.invoke(fnRef, [receiver, arg]);
     f.effects++;
     bool invert := negate && program.table.get(target).name == Operator.OEqual;
@@ -69,7 +69,7 @@ pub fn<ValueRef> compareOptional(FunctionLowering f, NodeId site, ResolvedType t
     m.branch(m.binary(Operator.OAmpersand, a, b, false), both, end);
     m.position(both);
     def result := comparePresent(f, site, type, x, y, negate, method, storage, directLeft, directRight, leftView);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def exit := m.jump(end);
     m.position(end);
     return m.phi(absent, entry, result, exit);
@@ -79,7 +79,7 @@ pub fn<ValueRef> compareOptional(FunctionLowering f, NodeId site, ResolvedType t
 // temporary for a struct operator and preserve the original class handle.
 pub fn<ValueRef?> nestedComparison(FunctionLowering f, NodeId site, ResolvedType type, ValueRef x, ValueRef y) {
     def leaf := type.payload();
-    if (leaf.symbol == 0 && leaf.name != "Object") return null;
+    return null |leaf.symbol == 0, leaf.name != "Object"|;
     def program := f.owner.program;
     usize method := program.elementEquality(leaf);
     if (method == 0 && (!program.isObject(leaf) || !(program.equalityEffects(leaf) ?: false))) {
@@ -107,10 +107,10 @@ pub fn<ValueRef> liftedEquality(FunctionLowering f, NodeId id, CallTarget select
     def right := f.unit.child(id, 1);
     bool reverse := f.owner.program.table.rightReceiver(selected.target);
     ValueRef x, ValueRef? first = liftedOperand(f, left, !reverse);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def captured := snapshot(f, left, f.typeOf(left), x);
     ValueRef y, ValueRef? second = liftedOperand(f, right, reverse);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def receiver := if (reverse) right else left;
     def test := compareOptional(f, id, f.typeOf(receiver).payload(), captured, y, negate, f.typeOf(left).nullable(),
         f.typeOf(right).nullable(), selected.body, if (reverse) second else first, directSelf(f, left), directSelf(f, right));
@@ -169,17 +169,17 @@ pub fn<ValueRef> nullableEquality(FunctionLowering f, NodeId id, NodeId a, NodeI
     def right := f.typeOf(b);
     def byte := m.integer(8);
     ValueRef x = expression(f, a);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     if (f.owner.program.isRange(left.payload()) && f.owner.program.isRange(right.payload())) {
         def range := if (left.nullable()) left else right;
         def first := f.convert(a, x, range);
         def second := f.convert(b, expression(f, b), range);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         return m.integerCast(compareNullable(f, id, range, first, second, negate), byte, false);
     }
-    if (right.name != Keyword.KNull && f.owner.ownsBuffers(left)) x = snapshot(f, a, left, x);
+    x = snapshot(f, a, left, x) |right.name != Keyword.KNull, f.owner.ownsBuffers(left)|;
     def y := expression(f, b);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     if (left.name == Keyword.KNull || right.name == Keyword.KNull) {
         def peer := if (left.name == Keyword.KNull) right else left;
         if (!peer.nullable()) return m.constant(byte, if (negate) 1 else 0);
@@ -195,6 +195,6 @@ pub fn<ValueRef> nullableEquality(FunctionLowering f, NodeId id, NodeId a, NodeI
     }
     def first := f.convert(a, x, type);
     def second := f.convert(b, y, type);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     return m.integerCast(compareNullable(f, id, type, first, second, negate), byte, false);
 }

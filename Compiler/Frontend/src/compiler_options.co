@@ -23,7 +23,7 @@ pub typedef<enum> Mode(pub isize status) {
     }
 }
 
-pub typedef<struct> COptions {
+pub typedef<struct> COptions |bits == |(32, 64)| {
     pub {
         Mode mode, 
         string path;
@@ -102,7 +102,7 @@ pub fn printHelp() {
 }
 
 fn<bool> validModule(string name) {
-    if (name == |("", Operator.OUnderscore) || !identifierStart(name.charAt(0))) return false;
+    return false |name == |("", Operator.OUnderscore) || !identifierStart(name.charAt(0))|;
     for (def i <- 1..name::size) |!identifierContinue(name.charAt(i))| return false;
     for (def keyword <- Keyword::values) |keyword.reserved, name == keyword| return false;
     return true;
@@ -126,7 +126,7 @@ fn<SourceModule?> parseModule(Option option, string value, final COptions option
         error(DiagnosticCode.InvalidOptionValue.code, #"{option.flag} requires a Cloth identifier as the module name");
         return null;
     }
-    if (option == Option.Name) return {"", name, ""};
+    return {"", name, ""} |option == Option.Name|;
     string input := value.substring(split + 1, value::size);
     if (option == Option.SourceModule) {
         for (def existing <- options.sourceModules) |existing.name == name, existing.owner == owner| {
@@ -318,10 +318,10 @@ pub fn<COptions?> parseOptions(final string[] args) {
         }
     }
 
-    if (options.mode == |(Mode.Help, Mode.Version)) return options;
+    return options |options.mode == |(Mode.Help, Mode.Version)|;
 
     // A bare path dumps tokens or emits an executable. --src defaults to a checked library.
-    if (kind == "" && (explicitSource || options.path == "" || options.moduleName != "")) kind = "library";
+    kind = "library" |kind == "", (explicitSource || options.path == "" || options.moduleName != "")|;
     options.executable = kind == "executable" || (kind == "" && options.format != null);
     if (options.mode != Mode.PrintTarget) {
         bool check := options.format != null || kind != "" || options.hasCInputs() || options.record

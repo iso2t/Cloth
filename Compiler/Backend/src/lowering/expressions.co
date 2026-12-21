@@ -80,9 +80,9 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
         return nullableEquality(f, id, a, b, op == Operator.ONotEqual);
     if (f.typeOf(a).name == Keyword.KString && (op == Operator.OPlus || isEquality(op))) {
         def left := snapshot(f, a, f.typeOf(a), expression(f, a));
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         def right := expression(f, b);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         if (op == Operator.OPlus) return joinText(f, id, [left, right]);
         def same := equalText(f, left, right);
         def test := if (op == Operator.ONotEqual) f.module.unary(Operator.OTilde, same) else same;
@@ -92,11 +92,11 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
         return rangeComparison(f, id, if (op == Keyword.KIs) Operator.OColon.spelling else op);
     if (isEquality(op) && f.owner.program.isStruct(f.typeOf(a))) {
         def left := snapshot(f, a, f.typeOf(a), expression(f, a));
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         def right := expression(f, b);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         def result := compareStruct(f, id, f.typeOf(a), left, right, op == Operator.ONotEqual);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         return f.module.integerCast(result, f.module.integer(8), false);
     }
     if (op != &(Operator.OPlus, Operator.OMinus, Operator.OMul, Operator.ODiv, Operator.OMod, Operator.OMulMul,
@@ -109,13 +109,13 @@ fn<ValueRef> binary(FunctionLowering f, NodeId id, string op) {
     ResolvedType type := if (shift) f.typeOf(a) else operandType(f.typeOf(a), f.typeOf(b),
                                                                f.unit.node(a).kind == NodeKind.IntegerLiteral);
     ValueRef left = expression(f, a);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     // Comparisons evaluate both operands before choosing their common
     // representation. Arithmetic converts the left operand immediately.
     bool compare := isEquality(op) || isOrdering(op);
     left = f.convert(a, left, type) |!compare|;
     ValueRef right = expression(f, b);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     left = f.convert(a, left, type) |compare|;
     right = f.convert(b, right, type) |!shift|;
     return operation(f, id, op, type, left, right, f.typeOf(b));
@@ -129,7 +129,7 @@ fn<ValueRef> unsupported(FunctionLowering f, NodeId id) {
 fn<ValueRef> quantified(FunctionLowering f, NodeId id) {
     def source := f.unit.child(id, 0);
     def operand := expression(f, source);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     // A later alternative can change the storage behind a borrowed
     // descriptor. Keep the original value alive across all branches.
     def outer := f.comparisonSubject;
@@ -148,11 +148,11 @@ fn<ValueRef> unary(FunctionLowering f, NodeId id, string op) {
         when |(Operator.OMinus.spelling, Operator.ONot.spelling, Operator.OTilde.spelling) = {
             // The checker validates a negated literal as one signed value.
             TypeRef type := f.llvmType(id);
-            if (!f.valid()) return {0, 0};
+            return {0, 0} |!f.valid()|;
             def operand := f.unit.node(child);
             ValueRef value := if (op == Operator.OMinus && operand.kind == NodeKind.IntegerLiteral)
                 f.module.decimal(type, operand.value) else expression(f, child);
-            if (!f.active()) return {0, 0};
+            return {0, 0} |!f.active()|;
             f.module.unary(op, value);
         };
         when _ = unsupported(f, id);
@@ -169,10 +169,10 @@ fn<ValueRef> namedValue(FunctionLowering f, NodeId id) {
     return n.kind... {
         when .NameExpression = f.view(id, f.read(id));
         when .MemberExpression = f.view(id, if (f.classField(id)) readObjectField(f, id) else readField(f, id));
-        when .ProviderExpression |n.value == |("min", "max") && f.typeOf(id).numeric()| = {
+        when .ProviderExpression |n.value == |("min", "max"), f.typeOf(id).numeric()| = {
             def base := f.unit.child(id, 0);
             if (!f.owner.program.expression(f.context, base).receiver) expression(f, base);
-            if (!f.active()) return {0, 0};
+            return {0, 0} |!f.active()|;
             numericLimit(f, id, n.value == "max");
         };
         when _ = unsupported(f, id);
@@ -185,7 +185,7 @@ fn<ValueRef> provider(FunctionLowering f, NodeId id, string name) {
     if (name == "str") return formatExpression(f, base);
     if (name == "type") {
         if (!f.owner.program.expression(f.context, base).receiver) expression(f, base);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         return metadata(f, f.typeOf(base));
     }
     def type := f.typeOf(base);
@@ -198,22 +198,22 @@ fn<ValueRef> provider(FunctionLowering f, NodeId id, string name) {
             for (def i <- 0..count) values.append(f.module.constant(tag, i -> int<64>));
             f.module.initialArray(tag, values);
         };
-        when "name" |type.symbol != 0 && f.owner.program.table.syntax(type.symbol).kind == NodeKind.EnumDeclaration| = {
+        when "name" |type.symbol != 0, f.owner.program.table.syntax(type.symbol).kind == NodeKind.EnumDeclaration| = {
             def tag := expression(f, base);
-            if (!f.active()) return {0, 0};
+            return {0, 0} |!f.active()|;
             enumName(f, type.symbol, tag);
         };
         when "size" |type.payload().numeric() || type.payload().name == |(Keyword.KBoolean, Keyword.KCharacter)| = {
             if (!f.owner.program.expression(f.context, base).receiver) expression(f, base);
-            if (!f.active()) return {0, 0};
+            return {0, 0} |!f.active()|;
             f.module.objectLayout(f.llvmType(base), false);
         };
         when "size" |type.array()| = arraySize(f, base);
         when "size" |type.name == Keyword.KString| = {
             def value := expression(f, base);
-            if (!f.active()) return {0, 0};
+            return {0, 0} |!f.active()|;
             string? text := f.owner.program.constantText(f.context, base);
-            if (text != null) return word(f, text::size);
+            return word(f, text::size) |text != null|;
             scalarCount(f, value);
         };
         // A qualified name can still resolve to an enum case, a field or a numeric limit.
@@ -222,7 +222,7 @@ fn<ValueRef> provider(FunctionLowering f, NodeId id, string name) {
 }
 
 pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     usize projection := f.projection(id);
     if (projection != 0) return projectOperand(f, id, projection);
     def n := f.unit.node(id);
@@ -231,7 +231,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
     if (n.kind == |(.UnaryExpression, .CastExpression, .TypeCheck, .MemberExpression,
                     .MemberCallExpression, .ProviderExpression, .ScopedCallExpression)) {
         def operand := f.unit.child(id, 0);
-        if (!f.owner.program.expression(f.context, operand).fallsThrough) return expression(f, operand);
+        return expression(f, operand) |!f.owner.program.expression(f.context, operand).fallsThrough|;
     }
     if (n.kind == |(.NameExpression, .ProviderExpression, .MemberExpression, .TypeReference)) {
         usize target := f.owner.program.expression(f.context, id).target;
@@ -300,7 +300,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
         };
         when |(.IfExpression, .IfStatement, .MatchExpression) = conditional(f, id, true);
         when .TypeCheck |f.owner.program.expression(f.context, f.unit.child(id, 1)).receiver| = typeTest(f, id);
-        when .TypeCheck |n.value == Keyword.KIs && f.owner.program.isRange(f.typeOf(f.unit.child(id, 1)))| =
+        when .TypeCheck |n.value == Keyword.KIs, f.owner.program.isRange(f.typeOf(f.unit.child(id, 1)))| =
             rangeComparison(f, id, Operator.OColon.spelling);
         when .CastExpression = {
             NodeId operand := f.unit.child(id, 0);
@@ -312,7 +312,7 @@ pub fn<ValueRef> expression(FunctionLowering f, NodeId id) {
         };
         when |(.FloatLiteral, .IntegerLiteral, .CharacterLiteral, .BooleanLiteral) = {
             TypeRef type := f.llvmType(id);
-            if (!f.valid()) return {0, 0};
+            return {0, 0} |!f.valid()|;
             if (n.kind == NodeKind.FloatLiteral) return f.module.real(type, n.value);
             if (n.kind == NodeKind.BooleanLiteral) return f.module.constant(type, if (n.value == Keyword.KTrue) 1 else 0);
             f.module.decimal(type, n.value);

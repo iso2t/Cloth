@@ -73,7 +73,7 @@ pub fn parseBinding(Parser p) {
     // rules one out, as in Box<int>[].
     if (namedType && !p.failed) {
         string type := p.last().value.removeSuffix(Operator.OQuestion.spelling);
-        if (type.endsWith(Operator.OBracketClose.spelling)) namedType = false;
+        namedType = false |type.endsWith(Operator.OBracketClose.spelling)|;
     }
     usize count = 0;
     bool discard = false;

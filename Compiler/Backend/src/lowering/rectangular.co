@@ -16,14 +16,14 @@ pub fn<ValueRef> mutateRows(FunctionLowering f, NodeId id, ResolvedType array, V
     def layout := f.owner.rowLayout(f, id, array);
     def row := array.element().openArray();
     def storage := f.owner.valueType(f.context, id, row);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     if (name == "clear") {
         m.rowsCall("clear", [slot], layout);
         return {0, 0};
     }
     ValueRef index = {0, 0};
-    if (name != "append") index = expression(f, f.unit.child(id, 1));
-    if (!f.active()) return {0, 0};
+    index = expression(f, f.unit.child(id, 1)) |name != "append"|;
+    return {0, 0} |!f.active()|;
     if (name == |("removeAt", "reserve")) {
         def current := afterArguments(f, id, dest, slot);
         if (name == "reserve") {
@@ -36,9 +36,9 @@ pub fn<ValueRef> mutateRows(FunctionLowering f, NodeId id, ResolvedType array, V
     }
     NodeId item := f.unit.child(id, f.unit.node(id).childCount - 1);
     def value := f.convert(item, expression(f, item), row);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def current := afterArguments(f, id, dest, slot);
-    if (name == "append") index = elements(f, m.load(current), storage).length;
+    index = elements(f, m.load(current), storage).length |name == "append"|;
     m.rowsCall("insert", [current, index, m.spill(storage, value)], layout);
     return {0, 0};
 }
@@ -56,7 +56,7 @@ pub fn<ValueRef> rowAddress(FunctionLowering f, RowWrite path, bool rootOnly ?: 
     ResolvedType type = stored.payload().openArray();
     ValueRef slot = path.place.operand;
     if (stored.nullable()) slot = m.field(f.owner.slotType(f.context, path.root, stored), slot, 1);
-    if (rootOnly) return slot;
+    return slot |rootOnly|;
     for (def offset <- path.offsets) {
         if (type.nullable()) slot = m.field(f.owner.slotType(f.context, path.root, type), slot, 1);
         type = type.payload().element();
@@ -76,7 +76,7 @@ pub fn<RowWrite?> selectRow(FunctionLowering f, NodeId target, Destination base)
         root = f.unit.child(root, 0);
     }
     ResolvedType type = f.typeOf(root);
-    if (!type.dynamicArray() || !type.element().hasArrayShape()) return null;
+    return null |!type.dynamicArray() || !type.element().hasArrayShape()|;
     type = type.openArray();
     RowWrite path = {root, base.place, [], {0, 0}};
     usize i = indices::size;
@@ -84,7 +84,7 @@ pub fn<RowWrite?> selectRow(FunctionLowering f, NodeId target, Destination base)
         i--;
         def index := indices[i];
         def raw := expression(f, index);
-        if (!f.active()) return null;
+        return null |!f.active()|;
         if (path.cell.handle == 0 || captureIndex(f, index)) {
             path.place = refresh(f, base);
             path.cell = rowAddress(f, path);

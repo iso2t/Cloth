@@ -135,10 +135,10 @@ pub fn checkConstruction(CheckedProgram program, final Fact[] facts) {
         return |table.failed|;
         continue |call.body == 0 || call.target == 0|;
         def unit := table.unit(program.symbolFor(call.context));
-        if (unit.node(call.expression).kind != NodeKind.NewExpression || !table.get(call.target).primary) continue;
+        continue |unit.node(call.expression).kind != NodeKind.NewExpression || !table.get(call.target).primary|;
         def type := program.receiver(call.body);
         usize guard := program.invariantBody(type);
-        if (guard == 0 || program.classBase(type) != null || program.states(type)::size != 0) continue;
+        continue |guard == 0 || program.classBase(type) != null || program.states(type)::size != 0|;
         def inputs, _, complete = callInputs(program, call);
         continue |!complete|;
         def fields := program.structFields(call.body, type);
@@ -179,7 +179,7 @@ pub fn checkFieldWrite(CheckedProgram program, usize body, NodeId site) {
     def type := if (unit.node(target).kind == NodeKind.MemberExpression)
         program.expression(body, unit.child(target, 0)).first().payload() else program.receiver(body);
     return |type.symbol != field.owner|;
-    if (program.isObject(type) && table.get(symbol).kind == |(.Constructor, .Destructor, .StateInitializer)) return;
+    return |program.isObject(type), table.get(symbol).kind == |(.Constructor, .Destructor, .StateInitializer)|;
     def rhs := unit.child(site, 1);
     def input := constantInput(program, body, rhs, fieldInput(program, info.target, info.first()));
     prove(program, program.invariantBody(type), [input], unit.node(rhs).span);

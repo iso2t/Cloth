@@ -18,7 +18,8 @@ typedef<struct> Bounds {
 
 // The runtime operates on whole 32-bit words. Keep twice the counter
 // width for products so a round trip through the counter detects overflow.
-fn<ValueRef, ValueRef> wideStep(FunctionLowering f, string op, usize width, ValueRef left, ValueRef right, bool sign) {
+fn<ValueRef, ValueRef> wideStep(FunctionLowering f, string op, usize width, ValueRef left, ValueRef right, bool sign)
+    |width > f.owner.program.sizeBits, op == |(Operator.OMul, Operator.ODiv, Operator.OMod)| {
     def m := f.module;
     bool product := op == Operator.OMul;
     if (!product) m.guardDivisor(left, right, sign);
@@ -152,7 +153,7 @@ pub fn rangeLoop(FunctionLowering f, NodeId id) {
         bounds.upper = m.select(ascending, finish, start);
     }
     def nonempty := withinEnd(f, bounds.lower, bounds.upper, bounds.inclusive, sign);
-    if (m.isZero(nonempty)) return;
+    return |m.isZero(nonempty)|;
     LoopFlow? flow := f.owner.program.loopFlow(f.context, id);
     if (flow == null) {
         f.fail(id, "Missing range control flow");

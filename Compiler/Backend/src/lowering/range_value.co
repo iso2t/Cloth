@@ -14,7 +14,7 @@ pub typedef<struct> RangeValue {
 }
 
 pub fn<RangeValue> unpackBounds(FunctionLowering f, ValueRef value) {
-    if (!f.active()) return {{0, 0}, {0, 0}, {0, 0}};
+    return {{0, 0}, {0, 0}, {0, 0}} |!f.active()|;
     def m := f.module;
     def start := m.extract(value, 0);
     def finish := m.extract(value, 1);
@@ -43,9 +43,9 @@ pub fn<RangeValue> boundsOf(FunctionLowering f, NodeId id, ResolvedType type) {
     NodeId a := f.unit.child(id, 0);
     NodeId b := f.unit.child(id, 1);
     ValueRef start = f.convert(a, expression(f, a), type);
-    if (!f.active()) return {{0, 0}, {0, 0}, {0, 0}};
+    return {{0, 0}, {0, 0}, {0, 0}} |!f.active()|;
     ValueRef finish = f.convert(b, expression(f, b), type);
-    if (!f.active()) return {{0, 0}, {0, 0}, {0, 0}};
+    return {{0, 0}, {0, 0}, {0, 0}} |!f.active()|;
     if (type.floating()) {
         start = m.roundFloat(start);
         finish = m.roundFloat(finish);
@@ -57,7 +57,7 @@ pub fn<RangeValue> boundsOf(FunctionLowering f, NodeId id, ResolvedType type) {
 pub fn<ValueRef> rangeValue(FunctionLowering f, NodeId id) {
     def type := f.typeOf(id).endpoint();
     def storage := f.llvmType(id);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def m := f.module;
     bool literal := f.unit.node(id).kind == NodeKind.StructLiteral;
     ValueRef result = m.initial(storage, literal);
@@ -71,14 +71,14 @@ pub fn<ValueRef> rangeValue(FunctionLowering f, NodeId id) {
             ResolvedType flag := {Keyword.KBoolean.spelling, 0};
             ResolvedType target := if (i == 2) flag else type;
             def value := f.convert(field, expression(f, field), target);
-            if (!f.active()) return {0, 0};
+            return {0, 0} |!f.active()|;
             result = m.insert(result, i, value);
         }
         if (type.floating()) unpack(f, result, type);
         return result;
     }
     def bounds := boundsOf(f, id, type);
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     result = m.insert(result, 0, bounds.start);
     result = m.insert(result, 1, bounds.finish);
     return m.insert(result, 2, m.integerCast(bounds.inclusive, m.integer(8), false));
@@ -94,7 +94,7 @@ pub fn<ValueRef> withinEnd(FunctionLowering f, ValueRef value, ValueRef end, Val
 }
 
 pub fn<ValueRef> equal(FunctionLowering f, RangeValue a, RangeValue b, ResolvedType type) {
-    if (!f.active()) return {0, 0};
+    return {0, 0} |!f.active()|;
     def m := f.module;
     def start := m.compare(Operator.OEqual, a.start, b.start, !type.unsignedInteger());
     def finish := m.compare(Operator.OEqual, a.finish, b.finish, !type.unsignedInteger());
@@ -120,21 +120,21 @@ pub fn<ValueRef> rangeComparison(FunctionLowering f, NodeId id, string op) {
     ValueRef test = {0, 0};
     if (first && second) {
         def left := boundsOf(f, a, type);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
         test = equal(f, left, boundsOf(f, b, type), type);
     } else {
         ValueRef member = {0, 0};
-        if (!first) member = f.convert(a, expression(f, a), type);
-        if (!f.active()) return {0, 0};
+        member = f.convert(a, expression(f, a), type) |!first|;
+        return {0, 0} |!f.active()|;
         def range := boundsOf(f, if (first) a else b, type);
-        if (!f.active()) return {0, 0};
-        if (first) member = f.convert(b, expression(f, b), type);
-        if (!f.active()) return {0, 0};
+        return {0, 0} |!f.active()|;
+        member = f.convert(b, expression(f, b), type) |first|;
+        return {0, 0} |!f.active()|;
         bool sign := !type.unsignedInteger();
         def lower := m.compare(Operator.OLessEqual, range.start, member, sign);
         test = m.binary(Operator.OAmpersand, lower, withinEnd(f, member, range.finish, range.inclusive, sign), false);
     }
-    if (!f.active()) return {0, 0};
-    if (op == Operator.ONotEqual) test = m.unary(Operator.OTilde, test);
+    return {0, 0} |!f.active()|;
+    test = m.unary(Operator.OTilde, test) |op == Operator.ONotEqual|;
     return m.integerCast(test, m.integer(8), false);
 }

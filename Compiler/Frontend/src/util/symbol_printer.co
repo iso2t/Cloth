@@ -16,13 +16,13 @@ fn<string> parameters(SourceUnit u, NodeId id, bool primary) {
             NodeId? type := u.first(child, NodeKind.TypeReference);
             if (type != null) {
                 part = u.node(type).value;
-                if (u.modifier(child, Operator.OEllipsis)) part += Operator.OEllipsis.spelling;
+                part += Operator.OEllipsis.spelling |u.modifier(child, Operator.OEllipsis)|;
                 part += " ";
             }
             part += n.value;
         }
-        if (part == "") continue;
-        if (text != "") text += ", ";
+        continue |part == ""|;
+        text += ", " |text != ""|;
         text += part;
     }
     return text;
@@ -42,14 +42,14 @@ fn printScope(SymbolTable table, usize scope, string indent) {
             bool first = true;
             for (def j <- 0..table.syntax(id).childCount) {
                 Node item := u.childNode(s.declaration, j);
-                if (item.kind != NodeKind.ReturnType) continue;
+                continue |item.kind != NodeKind.ReturnType|;
                 suffix += (if (first) " -> " else ", ") + item.value;
                 first = false;
             }
-            if (s.primary) suffix += " (primary)";
+            suffix += " (primary)" |s.primary|;
         } else if (s.kind == |(.Field, .Constant)) {
             NodeId? type := u.first(s.declaration, NodeKind.TypeReference);
-            if (type != null) suffix = ": " + u.node(type).value;
+            suffix = ": " + u.node(type).value |type != null|;
             if (s.kind == SymbolKind.Field && table.syntax(scope).kind == NodeKind.ClassDeclaration)
                 suffix += #" (field {s.ordinal})";
         } else if (s.kind == SymbolKind.EnumCase) suffix = #" (case {s.ordinal})";
