@@ -41,6 +41,32 @@ typedef<class> Base(int seed) { pub Base() : (0) {} }
 typedef<class> Child : Base { pub mt<int> read() = 1; }
 fn<int> test(Base? value) { if (value is Child) return value.read(); return 0; }
 
+# A call preserves a checked enum payload under either spelling.
+EXPECT: OK
+fn observe(int value) {}
+typedef<enum> Reading(int? code = null) {
+    Missing, Answer(42);
+    mt<int> read() {
+        if (code == null) return 0;
+        observe(self.code);
+        return code;
+    }
+}
+
+# A parameter with the same name is a different slot.
+EXPECT: C3032
+typedef<enum> Reading(int? code = null) {
+    Missing;
+    mt<int> read(int? code) { return 0 |code == null|; return self.code; }
+}
+
+# A call can replace a mutable field even when its receiver is implicit.
+EXPECT: C3032
+typedef<class> Meter(pub def<int?> code) {
+    mt clear() { code = null; }
+    mt<int> read() { return 0 |code == null|; clear(); return self.code; }
+}
+
 # Built In Type Tests Prove Presence Only For Non Nullable Targets
 EXPECT: OK
 fn<int> f(int? x) { if (x is int) return x; return 7; }

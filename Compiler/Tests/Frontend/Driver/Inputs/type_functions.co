@@ -9,7 +9,7 @@ pub typedef<class> Action(int code ?: initialCode()) {
         fn<Action> initial() = Action::new();
         fn<Action> fromCode(bool enabled) = build(if (enabled) 42 else 0);
         fn<int> read(Action action) = action.code;
-        mt<int> read() = self.code;
+        mt<int> read() = code;
         mt<bool> matches(int code) = self.code == code;
     }
 

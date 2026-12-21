@@ -23,7 +23,7 @@ pub typedef<state<void>> Ready for Counted {
 typedef<class> Counter(int value) : Counted {
     pub default state Ready;
     pub fn<self> make(int value) = self::new(value);
-    pub mt<int> count() = self.value;
+    pub mt<int> count() = value;
     pub mt<self?> optional(bool present) = if (present) self else null;
 }
 

@@ -108,7 +108,7 @@ def main():
         typedef<interface> Base { pub mt<int> pick() = default (1); }
         typedef<interface> Better : Base {
             mt<int> answer() = default (42);
-            pub mt<int> pick() = default { return self.answer(); }
+            pub mt<int> pick() = default { return answer(); }
         }
         typedef<interface> Needs { pub mt<int> pick(); }
         typedef<class> Example : Base, Better, Needs {
@@ -925,7 +925,7 @@ def main():
     compare("""
         typedef<struct> Counter {
             pub int n;
-            pub mt<int> add(int x) { self.n += x; return n; }
+            pub mt<int> add(int x) { n += x; return n; }
         }
         fn<int> main() {
             Counter a = {38};

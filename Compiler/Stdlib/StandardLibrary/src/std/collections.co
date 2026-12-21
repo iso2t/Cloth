@@ -51,13 +51,10 @@ namespace std {
         pub operator foreach() -> Snapshot<T> = snapshot();
 
         mt<T> peekSide(usize end) {
-            usize count = sides[end].items::size;
-            if (count != 0) {
-                usize index = count - 1;
-                return sides[end].items[index].value;
-            }
-            usize opposite = 1 - end;
-            return sides[opposite].items[0].value;
+            return sides[end].items::size... count {
+                when 0 = sides[1 - end].items[0].value;
+                when _ = sides[end].items[count - 1].value;
+            };
         }
 
         mt<T> popSide(usize end) {
@@ -208,24 +205,24 @@ namespace std {
         pub mt<bool> containsKey(K key) = indexOf(key) != null;
 
         pub mt<V?> get(K key) {
-            usize? index = indexOf(key);
-            if (index == null) return null;
-            return entries[index].value;
+            return indexOf(key)... index {
+                when null = null;
+                when _ = entries[index].value;
+            };
         }
 
         pub mt set(K key, V value) {
-            usize? index = indexOf(key);
-            if (index == null) {
-                entries.append({ key, value });
-                return;
+            indexOf(key)... index {
+                when null = entries.append({ key, value });
+                when _ = { entries[index].value = value; };
             }
-            entries[index].value = value;
         }
 
         pub mt<bool> remove(K key) {
-            usize? index = indexOf(key);
-            if (index == null) return false;
-            entries.removeAt(index);
+            indexOf(key)... index {
+                when null = return false;
+                when _ = entries.removeAt(index);
+            }
             return true;
         }
 
@@ -283,9 +280,10 @@ namespace std {
         }
 
         pub mt<bool> remove(T value) {
-            usize? index = indexOf(value);
-            if (index == null) return false;
-            items.removeAt(index);
+            indexOf(value)... index {
+                when null = return false;
+                when _ = items.removeAt(index);
+            }
             return true;
         }
 

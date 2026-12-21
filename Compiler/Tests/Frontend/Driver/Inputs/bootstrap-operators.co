@@ -20,7 +20,7 @@ typedef<struct> Slot {
 typedef<enum> Offset(pub int first, pub int second = 1, pub string label = "small") {
     pub Small(1), pub Large(3, 2, "large");
     pub operator ::str() = label;
-    pub operator -(int start, self) = start - self.first - self.second;
+    pub operator -(int start, self) = start - first - second;
 }
 
 typedef<struct> Scale {

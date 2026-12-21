@@ -16,7 +16,7 @@ typedef<class> Child(int x) : Base(x) |n <= limit| { def<int> limit = 10; }
 EXPECT: OK
 typedef<class> Machine |!(self is Ready) || count > 0| {
     def<int> count = 0;
-    pub state<void> Ready { init { self.count = 1; } }
+    pub state<void> Ready { init { count = 1; } }
 }
 
 EXPECT: OK
@@ -127,7 +127,7 @@ typedef<class> C(pub def<int> amount) |amount >= 0| {
 fn f() { def c = C::new(); c::delete; }
 
 EXPECT: OK
-typedef<struct> S |n > 0| { pub int n; pub mt update(int k) { int* p = &self.n; *p = k; } }
+typedef<struct> S |n > 0| { pub int n; pub mt update(int k) { int* p = &n; *p = k; } }
 fn f(int k) { S s = {k}; int& r = s.n; r = k; }
 
 EXPECT: C3160
@@ -144,7 +144,7 @@ fn f() { update(make().n); }
 EXPECT: OK
 typedef<class> Ready |self is Active && count == 42| {
     def<int> count = 0;
-    pub default state<void> Active { init { self.count = -1; self.count = 42; } }
+    pub default state<void> Active { init { count = -1; count = 42; } }
 }
 fn f() { def c = Ready::new(); c::delete; }
 

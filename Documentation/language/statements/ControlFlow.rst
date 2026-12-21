@@ -168,6 +168,9 @@ multiple results, as in ``when null = return 0, false;``. A ``break`` or
 In a value match, each arm that reaches the end must supply the same
 number of compatible results. The last expression in a block supplies
 its results. An arm that transfers control supplies no match results.
+In the `calculator <../../../examples/calculator/README.rst>`_, the arms
+for ``+``, ``-``, ``*`` and ``/`` supply the result of the calculation.
+The ``when _`` arm returns from ``main`` with a usage error.
 
 .. code-block:: text
 
@@ -554,14 +557,16 @@ snapshot. See the `Map iteration example <../../../Compiler/Tests/Frontend/Drive
 
    fn<int> sumPresent(std::List<int?> values) {
        int total = 0;
-       for (int? value <- values) total += value ?: 0;
+       for (int? value <- values) |value != null| total += value;
        return total;
    }
 
 For a ``List<int>``, ``for (def value <- values)`` infers ``int``.
 For a ``List<int?>``, the binding needs the explicit ``int?`` shown above.
-The fallback contributes zero to the sum for each absent value. See the `sum example
-<../../../Compiler/Tests/Frontend/Semantic/Inputs/collection/sum-present.co>`_.
+The `loop guard <#loop-guards>`_ skips absent entries, so the body can
+read ``value`` as an ``int``. The `sum example
+<../../../Compiler/Tests/Frontend/Semantic/Inputs/collection/sum-present.co>`_
+computes the same total by adding ``value ?: 0`` on every iteration.
 
 Each iteration binds a writable copy of the element. Reassigning that
 binding leaves the collection entry alone. When the elements are class

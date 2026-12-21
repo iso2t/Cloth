@@ -169,7 +169,7 @@ pub { namespace test {
     final typedef<class> Machine(pub def<int> n) : Contract {
         default state<void> Idle;
         state<int> ::value();
-        pub mt<int> read() = self.n;
+        pub mt<int> read() = n;
         pub fn<int> zero() = 0;
     }
     typedef<state<int>> Active for Machine { mt<int> value() = state; }

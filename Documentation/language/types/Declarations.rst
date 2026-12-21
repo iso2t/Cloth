@@ -33,11 +33,14 @@ in it public.
        Sample sample = {true, {true, 42}};
        def original := sample;
        sample.inner.value = 7;
-       return if (sample.tagged && sample.inner.ready && original.inner.value == 42) sample.inner.value -> int else 1;
+       return sample.inner.value -> int
+           |sample.tagged, sample.inner.ready, original.inner.value == 42|;
+       return 1;
    }
 
-This program returns 7. The write changes ``sample.inner.value``, and
-the earlier copy still holds 42. Numeric fields of a mutable local also
+The write changes ``sample.inner.value``, and the earlier copy still holds
+42. All three `return guards <../statements/ControlFlow.rst#jump-guards>`_
+pass, so the program returns 7. Numeric fields of a mutable local also
 support compound assignment and standalone increment or decrement. See the
 `nested struct example <../../../Compiler/Tests/Frontend/Driver/Inputs/nested-struct.co>`_.
 
@@ -109,7 +112,7 @@ declare type guards.
    typedef<class> Meter |!(self is Ready) || count > 0| {
        pub def<int> count = 0;
        pub state<int> Ready {
-           init { self.count = state; }
+           init { count = state; }
        }
    }
 
@@ -239,9 +242,9 @@ makes both cases and ``getName()`` public. Inside the method, ``name`` and
 Calling ``tokenName(TokenType.EndOfFile)`` returns ``"EOF"``. See the
 `runnable enum method example <../../../Compiler/Tests/Frontend/Driver/enum-methods.co>`_.
 
-When ``code`` names an ``int?`` payload field inside an enum operator,
-``if (code == null) return false;`` narrows subsequent reads of both
-``code`` and ``self.code`` to ``int``. See the
+An equality operator can reject an absent ``int?`` payload with
+``return false |code == null|;``. On the next line, you can pass either
+``code`` or ``self.code`` to an ``int`` parameter. See the
 `nullable payload example <../../../Compiler/Tests/Frontend/Driver/Inputs/enum-payload-narrowing.co>`_.
 
 Classes and interfaces
@@ -263,10 +266,10 @@ instances can enter and leave additional states independently.
    pub fn<int> main() {
        Player player := Player::new();
        Player controls := player;
-       if (player is Playing) return 1;
+       return 1 |player is Playing|;
        controls -> Playing(42);
        controls -> Muted;
-       if (!(player is Playing && player is Muted)) return 2;
+       return 2 |!(player is Playing && player is Muted)|;
        player <- Muted;
        int result := player::track();
        player::delete;

@@ -30,7 +30,7 @@ pub typedef<class> NumericMethods(Keyword kind) : PrimitiveMethods(plain(kind)) 
         when "abs" = method(receiver.name);
         when "signum" = method(Keyword.KInteger.spelling);
         when "clamp" = method(receiver.name, receiver.name, receiver.name);
-        when _ = self.extraSignature(name);
+        when _ = extraSignature(name);
     };
 
     pub virtual mt<PrimitiveSignature?> extraSignature(string name) = null;
@@ -38,10 +38,10 @@ pub typedef<class> NumericMethods(Keyword kind) : PrimitiveMethods(plain(kind)) 
 
     // Fold checked expressions at their own widths. Unknown bounds keep
     // the runtime checks provided by the selected method.
-    pub mt<bool> invalidClamp(Body b, NodeId id, ResolvedType receiver) {
-        ConstantValue? low := evaluateConstant(b.program, b.body, b.child(id, 1), false);
-        ConstantValue? high := evaluateConstant(b.program, b.body, b.child(id, 2), false);
-        return self.isNaN(low) || self.isNaN(high)
+    pub mt<bool> invalidClamp(Body b, NodeId id, ResolvedType receiver, usize firstArgument) {
+        ConstantValue? low := evaluateConstant(b.program, b.body, b.child(id, firstArgument), false);
+        ConstantValue? high := evaluateConstant(b.program, b.body, b.child(id, firstArgument + 1), false);
+        return isNaN(low) || isNaN(high)
             || (low != null && high != null && compare(Operator.OGreater, low.lower, high.lower, receiver));
     }
 }
@@ -53,21 +53,21 @@ pub final typedef<class> IntegerMethods : NumericMethods(Keyword.KInteger) {
         when _ = null;
     };
 
-    pub override mt check(Body b, NodeId id, ResolvedType receiver) {
+    pub override mt check(Body b, NodeId id, ResolvedType receiver, usize firstArgument) {
         string name := b.node(id).value;
-        if (name == "abs" && !receiver.unsignedInteger()) {
+        if (name == "abs" && firstArgument != 0 && !receiver.unsignedInteger()) {
             ConstantValue? value := evaluateConstant(b.program, b.body, b.child(id, 0), false);
             usize width := receiver.width(b.program.sizeBits);
             if (value != null && width != 0 && value.lower.text == limit(width, true, false))
                 b.table.fail(DiagnosticCode.IntegerAbsOverflow,
                     #"The absolute value of the minimum integer exceeds {receiver.name}", b.unit.nameSpan(id));
         } else if (name == "toStringRadix") {
-            def argument := b.child(id, 1);
+            def argument := b.child(id, firstArgument);
             ConstantValue? radix := evaluateConstant(b.program, b.body, argument, false);
             if (radix != null && (compareIntegers(radix.lower.text, "2") < 0 || compareIntegers(radix.lower.text, "36") > 0))
                 b.table.fail(DiagnosticCode.InvalidIntegerRadix,
                     "An integer formatting radix must be between 2 and 36", b.node(argument).span);
-        } else if (name == "clamp" && self.invalidClamp(b, id, receiver))
+        } else if (name == "clamp" && invalidClamp(b, id, receiver, firstArgument))
             b.table.fail(DiagnosticCode.InvalidClampBounds, "The minimum clamp bound exceeds the maximum", b.unit.nameSpan(id));
     }
 }
@@ -75,12 +75,12 @@ pub final typedef<class> IntegerMethods : NumericMethods(Keyword.KInteger) {
 pub final typedef<class> FloatMethods : NumericMethods(Keyword.KFloat) {
     pub override mt<bool> isNaN(ConstantValue? value) = value != null && value.lower.real != value.lower.real;
 
-    pub override mt check(Body b, NodeId id, ResolvedType receiver) {
+    pub override mt check(Body b, NodeId id, ResolvedType receiver, usize firstArgument) {
         string name := b.node(id).value;
-        if (name == "signum") {
+        if (name == "signum" && firstArgument != 0) {
             ConstantValue? value := evaluateConstant(b.program, b.body, b.child(id, 0), false);
-            if (self.isNaN(value)) b.table.fail(DiagnosticCode.FloatSignumNan, "NaN has no signum", b.unit.nameSpan(id));
-        } else if (name == "clamp" && self.invalidClamp(b, id, receiver))
+            if (isNaN(value)) b.table.fail(DiagnosticCode.FloatSignumNan, "NaN has no signum", b.unit.nameSpan(id));
+        } else if (name == "clamp" && invalidClamp(b, id, receiver, firstArgument))
             b.table.fail(DiagnosticCode.InvalidFloatClampBounds,
                 "Floating clamp bounds must be ordered and cannot be NaN", b.unit.nameSpan(id));
     }

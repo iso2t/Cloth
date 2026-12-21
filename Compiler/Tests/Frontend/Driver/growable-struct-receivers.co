@@ -17,7 +17,7 @@
 
 typedef<struct> Counter {
     pub int value;
-    pub mt<int> add(int n ?: 2) { self.value += n; return value; }
+    pub mt<int> add(int n ?: 2) { value += n; return value; }
     pub mt<int> total(int extra, int start ?: value) { value = start + extra; return value; }
     pub operator +=(int n) { add(n); }
     pub mt<int> afterGrowth(Store store) { grow(store); return add(); }

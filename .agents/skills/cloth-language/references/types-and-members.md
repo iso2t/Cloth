@@ -20,20 +20,20 @@ arguments require the name to touch `<` and the closing `>` to touch `(`, as in
 ~~~cloth
 typedef<struct> Pair<T> {
     T left, T right;
-    mt<T> first() = self.left;
+    mt<T> first() = left;
 }
 
 typedef<enum> Mode(pub int code) { Off(0), On(1); }
 
-typedef<interface> Sized {
+pub typedef<interface> Sized {
     mt<int> length();
-    mt<bool> empty() = default (self.length() == 0);
+    mt<bool> empty() = default (length() == 0);
 }
 
 pub final typedef<class> Counter(pub int value) : Sized {
     Counter() : (0) {}
-    pub mt<int> length() = self.value;
-    operator +(int delta) -> int = self.value + delta;
+    pub mt<int> length() = value;
+    operator +(int delta) -> int = value + delta;
     ~Counter {}
 }
 ~~~

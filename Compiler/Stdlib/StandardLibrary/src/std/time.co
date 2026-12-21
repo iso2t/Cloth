@@ -11,7 +11,7 @@ namespace std {
 
     pub typedef<enum> Day (pub { int index, string name }) {
         pub {
-            SUNDAY      (0,"Sunday"),
+            SUNDAY      (0, "Sunday"),
             MONDAY      (1, "Monday"),
             TUESDAY     (2, "Tuesday"),
             WEDNESDAY   (3, "Wednesday"),
@@ -67,15 +67,15 @@ namespace std {
     // fromUnix decodes these seconds as local calendar fields. now() returns the Unix timestamp.
     pub fn<int<64>> localNow () = readLocalSeconds(0);
 
-    pub fn<Day> getDay (int day) {
-        if (day <= 0) return Day.SUNDAY;
-        if (day == 1) return Day.MONDAY;
-        if (day == 2) return Day.TUESDAY;
-        if (day == 3) return Day.WEDNESDAY;
-        if (day == 4) return Day.THURSDAY;
-        if (day == 5) return Day.FRIDAY;
-        return Day.SATURDAY;
-    }
+    pub fn<Day> getDay (int day) = day... {
+        when <= 0 = Day.SUNDAY;
+        when 1 = Day.MONDAY;
+        when 2 = Day.TUESDAY;
+        when 3 = Day.WEDNESDAY;
+        when 4 = Day.THURSDAY;
+        when 5 = Day.FRIDAY;
+        when >= 6 = Day.SATURDAY;
+    };
 
     // A clock or timezone conversion failure yields the Unix epoch for any offset.
     pub fn<DateTime> localTime(int<64> offset) {
@@ -111,13 +111,15 @@ namespace std {
         int month = ((mp + (if (mp < 10) 3 else -9))) -> int;
         int year  = ((y + (if (month <= 2) 1 else 0))) -> int;
 
-        return { year    -> unsigned int,
+        return {
+                 year    -> unsigned int,
                  month   -> unsigned int<4>,
                  day     -> unsigned int<5>,
                  hour    -> unsigned int<5>,
                  minute  -> unsigned int<6>,
                  second  -> unsigned int<6>,
-                 weekday -> unsigned int<3> };
+                 weekday -> unsigned int<3>
+        };
     }
 
     pub fn<DateTime> fromUnix () {

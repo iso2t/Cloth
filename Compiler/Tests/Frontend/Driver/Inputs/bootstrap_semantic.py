@@ -95,7 +95,7 @@ Symbols: main
         "fn<int> f(){int? n = 3; int a, int b = {n = null; return 1, 2;}; return n + 39;}",
         "fn<T> id<T>(T n) = n; fn<int<64>> f() = id<int<64>>(3000000000);",
         "typedef<enum> E(pub int n = 2) {pub A, pub B(3);} fn<int> f() = E.B.n;",
-        "typedef<class> Box(pub int n) { pub mt<int> get() = self.n; } "
+        "typedef<class> Box(pub int n) { pub mt<int> get() = n; } "
         "fn<int> f(){ def box = Box::new(3); int n = box.get(); box::delete; return n; }",
     ):
         compare(text)
@@ -124,7 +124,7 @@ Symbols: main
     compare("fn f(int n) |n| {}", "C3014")
     compare("typedef<class> C(int n) |n > 0|; fn f(int x) { def c = C::new(x); }")
     compare("typedef<struct> S |n| { int n; }", "C3014")
-    compare("typedef<class> C |self.ok()| { mt<bool> ok() = true; }", "C3158")
+    compare("typedef<class> C |ok()| { mt<bool> ok() = true; }", "C3158")
     compare("typedef<struct> S |n > 0| { pub int n; } fn f() { S s = {0}; }", "C3159")
     compare("fn f(int n) |n > 0| {} fn g() { f(0); }", "C3157")
     compare("typedef<interface> I { pub mt f(int n); } "
@@ -542,7 +542,7 @@ fn test(OwningList<Object> list, OwningList<Object> other, Object item, bool fla
         ("C3093", "typedef<class> C { operator +(int x) = null; }"),
         ("C3093", "typedef<class> C { operator []=(int i, int value) {} }"),
         ("C3093", "typedef<struct> S {int n; operator []?(int i){n++; return true;}}"),
-        ("C3093", "typedef<struct> S {mt<bool> ok() = true; operator []?(int i) = self.ok();}"),
+        ("C3093", "typedef<struct> S {mt<bool> ok() = true; operator []?(int i) = ok();}"),
         ("C3094", "typedef<struct> A {pub operator +(B x) = 1;} "
                   "typedef<struct> B {pub operator +(A x, self) = 2;} fn<int> f(A a, B b) = a + b;"),
         ("C3094", "typedef<struct> S {pub operator +(string s) = 1;} fn<int> f(S s) = s + 1;"),

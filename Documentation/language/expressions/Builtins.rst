@@ -91,6 +91,23 @@ Ctrl-Z (``U+001A``) is part of the text. A final line without a newline is
 returned before the next call reports end of input.
 A blank line yields ``""``. End of input and malformed UTF-8 yield ``null``.
 
+Use a `named match subject <../statements/ControlFlow.rst#naming-the-subject>`_
+to read one line and use it in both a guard and a greeting.
+
+.. code-block:: text
+
+   using std::console;
+
+   fn<string> greeting() = std::input()... name {
+       when null = "No input";
+       when _ |name.isBlank()| = "Hello, guest!";
+       when _ = #"Hello, {name}!";
+   };
+
+The first arm handles ``null``, so the guard can call ``name.isBlank()``
+directly. An empty line or a line containing only whitespace gets the
+guest greeting. Typing ``Ada`` gives ``Hello, Ada!``.
+
 Formatting a string
 -------------------
 
@@ -210,16 +227,16 @@ The compiler loads ``Integer`` and ``Float`` from ``std/numeric.co``
 under the selected standard library root. The methods and formatters
 declared by these bindings are available on numeric receivers without
 an import. In a type annotation, ``self`` includes the receiver's exact
-width and integer signedness. In the comparison below, ``self`` is the
-value being compared with ``other``.
-For example, these members of ``Integer`` use both forms of method body.
+width and integer signedness. In ``smaller``, ``self < other`` compares the
+receiver with the argument. In ``::str``, ``toStringRadix(10)`` formats
+the receiver in base 10.
 
 .. code-block:: text
 
    pub typedef<intrinsic "primitive.integer"> Integer : Number {
        pub mt<self> smaller(self other) = if (self < other) self else other;
        pub mt<string> toStringRadix(int radix) = intrinsic "integer.to_string_radix";
-       pub operator ::str() -> string = self.toStringRadix(10);
+       pub operator ::str() -> string = toStringRadix(10);
    }
 
 ``Float`` binds ``"primitive.float"`` for 16-, 32-, and 64-bit receivers.

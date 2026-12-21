@@ -470,8 +470,14 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
                 return true;
             root = receiver;
         }
-        return node(root).kind == NodeKind.NameExpression
-            && node(root).value != Keyword.KSelf && local(node(root).value) == 0;
+        def name := node(root);
+        return false |name.kind != NodeKind.NameExpression || name.value == Keyword.KSelf || local(name.value) != 0|;
+        // A bare enum payload is the same read-only slot as self.field.
+        // Any object access along the path was handled above.
+        usize target := program.expression(body, root).target;
+        return true |target == 0|;
+        def field := table.get(target);
+        return field.kind != SymbolKind.Field || table.syntax(field.owner).kind != NodeKind.EnumDeclaration;
     }
 
     // A dereference with no known target may alias any exposed slot of

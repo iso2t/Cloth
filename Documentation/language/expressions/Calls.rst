@@ -180,6 +180,10 @@ spelling in its signature and in ``self::new(...)``. See the
        return action.matches(7);
    }
 
+Inside a method, you can read fields and call other methods by name.
+In ``matches``, the parameter ``code`` shadows the field, so ``self.code``
+reads the field and ``code`` reads the argument.
+
 The factory calls the primary constructor. A caller that imports ``Action``
 can write ``Action.fromCode(7)`` or ``Action::new(7)``. A function on a generic type uses
 the owner's type arguments, as in ``Box<int>.of(41)``. See the
@@ -202,8 +206,8 @@ caller's existing heap cell. The argument selects the behavior.
 
    pub fn<int> main() {
        int x = new(41);
-       if (finish(x) != 42 || x != 41) return 1;
-       if (finish(new(41)) != 42) return 2;
+       return 1 |finish(x) != 42 || x != 41|;
+       return 2 |finish(new(41)) != 42|;
        return finish(std::move(x));
    }
 
@@ -335,7 +339,7 @@ proof when the call has no other way to write it.
    pub fn<int> main() {
        int? value = 42;
        clear(value);
-       if (value != null) return value;
+       return value |value != null|;
        return 0;
    }
 
@@ -427,14 +431,15 @@ With ``int count = 42;``, this function returns 42 for
 .. code-block:: text
 
    fn<int> readOrZero(int*? p) {
-       if (p != null) return *p;
+       return *p |p != null|;
        return 0;
    }
 
-Assigning ``p = null;`` clears the callee's copy. A write through
-``*p`` on the present branch updates the caller's target. An optional
-parameter can default to ``null`` or to an earlier pointer of a compatible
-type. See the `runnable nullable pointer example
+The `return guard <../statements/ControlFlow.rst#jump-guards>`_ checks
+``p != null`` before evaluating ``*p``. Assigning ``p = null;`` clears the
+callee's copy. When ``p`` is present, a write through ``*p`` updates
+the caller's target. An optional parameter can default to ``null`` or to an
+earlier pointer of a compatible type. See the `runnable nullable pointer example
 <../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/nullable_pointers.co>`_.
 
 An ``int?*`` parameter takes the address of a nullable integer. A callee

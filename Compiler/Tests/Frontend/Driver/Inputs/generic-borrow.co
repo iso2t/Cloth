@@ -12,7 +12,7 @@ typedef<struct> Cell<T> {
 }
 typedef<class> Holder(pub def<Cell<int>> cell, bool checked) {
     pub Holder(int n) : ({n}, true) {}
-    pub ~Holder { println(self.cell.peek()); }
+    pub ~Holder { println(cell.peek()); }
 }
 fn<int> drop(Holder holder) { println(1); holder::delete; return 7; }
 fn<T> dropValue<T>(Holder holder, T value) { drop(holder); return value; }

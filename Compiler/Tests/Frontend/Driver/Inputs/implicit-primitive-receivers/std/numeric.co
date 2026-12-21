@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+namespace std {
+    pub typedef<interface> Number {}
+
+    pub typedef<intrinsic "primitive.integer"> Integer : Number {
+        pub mt<self> abs() = if (self < 0) 0 - self else self;
+        pub mt<self> magnitude() = abs();
+        pub mt<string> toStringRadix(int radix) = intrinsic "integer.to_string_radix";
+        pub operator ::str() -> string = toStringRadix(16);
+    }
+
+    pub typedef<intrinsic "primitive.float"> Float : Number {
+        pub mt<self> abs() = intrinsic "float.abs";
+        pub mt<self> magnitude() = abs();
+        pub mt<int> signum() = if (self < 0.0) -1 else if (self > 0.0) 1 else 0;
+        pub mt<bool> negative() = signum() < 0;
+    }
+}

@@ -390,6 +390,19 @@ Other lookup errors return ``null``, including denied access, an empty
 spelling, or a spelling containing a NUL. See the
 `directory query example <../Tests/Frontend/Driver/Inputs/stdlib-path-directory.co>`_.
 
+An `exhaustive match <../../Documentation/language/statements/ControlFlow.rst#exhaustiveness-and-reachability>`_
+can give each of the three results its own message.
+
+.. code-block:: text
+
+   using std::paths;
+
+   fn<string> describe(std::Path path) = path.isDirectory()... {
+       when true = "directory";
+       when false = "file or missing path";
+       when null = "lookup failed";
+   };
+
 ``path.entries()`` returns a ``string[]?`` containing the names of the
 directory's immediate children in unspecified order. It skips ``.`` and
 ``..`` and includes other names beginning with a dot. Use ``path.join(name)``

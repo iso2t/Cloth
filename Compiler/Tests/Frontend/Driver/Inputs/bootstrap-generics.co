@@ -14,7 +14,7 @@ typedef<struct> Pair<T> {
 
     pub mt<T> replace(T next ?: right) {
         T old := left;
-        self.left = next;
+        left = next;
         return old;
     }
 }

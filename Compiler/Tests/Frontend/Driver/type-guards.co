@@ -59,7 +59,7 @@ typedef<struct> Bounds |low <= high| {
     pub mt reset(int a, int b) |a <= b| { low, high = a, b; }
     pub mt raise(int n) { low += n; }
     pub mt put(int n) { int* p = &self.low; *p = n; }
-    pub mt advance() { self.low++; }
+    pub mt advance() { low++; }
 }
 
 typedef<struct> Window |pos : bounds.low..=bounds.high| {
@@ -80,14 +80,14 @@ typedef<class> Savings(int initial) : Account(initial) |balance >= 10| {}
 typedef<class> Host |!(self is Ready) || count > 0| {
     pub def<int> count = 0;
     pub state<int> Ready {
-        init { self.count = -1; self.count = state; }
+        init { count = -1; count = state; }
     }
 }
 typedef<class> Lock |self is Active| { pub default state<void> Active; }
 typedef<class> Initial(int value) |self is Active && count > 0| {
     pub def<int> count = 0;
     pub default state<void> Active {
-        init { self.count = -1; self.count = self.value; }
+        init { count = -1; count = value; }
     }
 }
 typedef<class> Box<T>(pub def<T?> item) |item != null|;

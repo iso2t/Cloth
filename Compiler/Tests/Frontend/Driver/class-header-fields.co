@@ -10,7 +10,7 @@ typedef<class> Point(pub { int x, int y });
 
 typedef<class> Offset(int delta, pub int origin, pub int step ?: delta) : Point(origin + delta, origin + step) {
     pub Offset(int seed) : (2, seed) {}
-    pub mt<int> shift(int value) = value + self.delta;
+    pub mt<int> shift(int value) = value + delta;
 }
 
 typedef<struct> Count {

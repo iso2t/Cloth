@@ -48,7 +48,7 @@ typedef<class> Meter : Reader {
     pub mt<int> read(int? value) = value;
     pub state<void> ::add(int? delta) |delta != null, delta > 0|;
     pub state<int> Active {
-        mt add(int? amount) { self.total += state + amount; }
+        mt add(int? amount) { total += state + amount; }
     }
 }
 

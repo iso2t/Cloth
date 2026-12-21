@@ -30,6 +30,21 @@
 # RUN: %filecheck "%s" --check-prefix=EXACT-SELF --input-file "%t.integer/error"
 # EXACT-SELF: [C3136] Error: Invalid compiler binding 'float.abs': expected parameters () and results (self)
 
+# An implicit receiver leaves the first written argument at child zero.
+# RUN: echo 'namespace std { pub typedef<interface> Number {} pub typedef<intrinsic "primitive.integer"> Integer : Number {' > "%t.integer/std/numeric.co"
+# RUN: echo 'pub mt<string> toStringRadix(int radix) = intrinsic "integer.to_string_radix";' >> "%t.integer/std/numeric.co"
+# RUN: echo 'pub mt<string> invalid() = toStringRadix(36 + 1); } }' >> "%t.integer/std/numeric.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.integer" --src "%t.integer/client.co" 2> "%t.integer/error"
+# RUN: %filecheck "%s" --check-prefix=IMPLICIT-RADIX --input-file "%t.integer/error"
+# IMPLICIT-RADIX: [C3074] Error: An integer formatting radix must be between 2 and 36
+
+# RUN: echo 'namespace std { pub typedef<interface> Number {} pub typedef<intrinsic "primitive.float"> Float : Number {' > "%t.integer/std/numeric.co"
+# RUN: echo 'pub mt<self> clamp(self low, self high) = self;' >> "%t.integer/std/numeric.co"
+# RUN: echo 'pub mt<self> invalid() = clamp(2.0, 1.0); } }' >> "%t.integer/std/numeric.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t.integer" --src "%t.integer/client.co" 2> "%t.integer/error"
+# RUN: %filecheck "%s" --check-prefix=IMPLICIT-CLAMP --input-file "%t.integer/error"
+# IMPLICIT-CLAMP: [C3076] Error: Floating clamp bounds must be ordered and cannot be NaN
+
 # RUN: mkdir -p "%t.text/std"
 # RUN: echo 'fn main() {}' > "%t.text/client.co"
 # RUN: echo 'namespace std { pub typedef<intrinsic "primitive.string"> String {} }' > "%t.text/std/numeric.co"

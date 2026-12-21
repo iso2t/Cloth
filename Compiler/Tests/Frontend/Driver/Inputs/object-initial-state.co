@@ -8,7 +8,7 @@ typedef<class> Player(pub int id) {
     pub def<int> playEntries = 0;
     pub state<int> ::track();
     pub state<int> Playing {
-        init { self.playEntries = self.playEntries + 1; }
+        init { playEntries = playEntries + 1; }
         mt<int> track() = state;
     }
 }
@@ -20,7 +20,7 @@ typedef<class> Radio(pub int station, bool checked) : Player {
     pub Radio(int station) : (station, true) { self -> Receiving; }
     pub def<bool> startedTuned = self is Tuned;
     pub state<void> Receiving;
-    pub default(initialStation(self.station)) state<int> Tuned {
+    pub default(initialStation(station)) state<int> Tuned {
         init { println(state); }
         mt<int> track() = state;
     }

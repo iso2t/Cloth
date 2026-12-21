@@ -15,18 +15,18 @@ typedef<class> Meter {
     pub state<int> ::record(int delta ?: argument(self, 2));
     pub state<int> Loaded {
         init {
-            self.trace = self.trace * 10 + 4;
-            self.entries++;
+            trace = trace * 10 + 4;
+            entries++;
         }
         mt<int> record(int delta) {
-            self.trace = self.trace * 10 + 5;
-            self.last = state + delta;
-            return self.last;
+            trace = trace * 10 + 5;
+            last = state + delta;
+            return last;
         }
         pub mt clear(bool enabled) { self <- Loaded |enabled|; }
     }
     pub state<void> Idle {
-        mt<int> record(int delta) { self.last = -1; return -1; }
+        mt<int> record(int delta) { last = -1; return -1; }
     }
 }
 

@@ -312,6 +312,14 @@ fn<string> example(int when) = "x... { when _ = 1; }";
         self.assertEqual(seed.seed_source(source, {}, False).split(), modern.split())
         self.assertEqual(seed.seed_source(source, {}).split(), legacy.split())
 
+    def test_seed_nullable_method_subject_keeps_self(self):
+        source = """mt<usize?> indexOf(string text) = null;
+        return self.indexOf(search)... at { when null = self; when _ = self.substring(0, at); };"""
+        for legacy in (True, False):
+            translated = seed.seed_source(source, {}, legacy)
+            self.assertIn("usize? at := self.indexOf(search); return at...", translated)
+            self.assertEqual(translated.count("self.indexOf(search)"), 1)
+
     def test_seed_direct_jumps_without_guards(self):
         source = "kind... { when .Next = continue; when .Done = break; when _ = return; }"
         modern = "kind... { when .Next = { continue; }; when .Done = { break; }; when _ = { return; }; }"
@@ -447,6 +455,17 @@ fn<string> example(int when) = "x... { when _ = 1; }";
         fixture = library / "std/example.clib"
         source = "return value... { when _ = value != &(1, 2); };"
         fixture.write_text(source)
+        primitive = library / "std/primitive.co"
+        methods = """typedef<intrinsic "primitive.char"> Char {
+            mt<self> mapCase(bool upper) = intrinsic "char.map_case";
+            mt<self> toUpperCase() = mapCase(true);
+            mt<self> toLowerCase() = self.mapCase(false);
+            mt<bool> sameUpper(char other) = self.toUpperCase() == other.toUpperCase();
+        }
+        typedef<intrinsic "primitive.string"> String {
+            mt<bool> example() = contains("mapCase(true)");
+        }"""
+        primitive.write_text(methods)
         for compiler, statuses in ((None, [1, 1]), (previous, [1, 1]), (previous, [1, 0]),
                                    (previous, [0, 0]), (previous, [0])):
             needs_bridge = len(statuses) == 2
@@ -458,6 +477,8 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 code = next(codes)
                 if code == 0 and "--emit" in args:
                     probe = args[args.index("--src") + 1]
+                    self.assertEqual(args[args.index("--stdlib") + 1], library)
+                    self.assertIn("ch.toUpperCase()", probe.read_text())
                     prefix = kwargs["env"]["CLOTH_BOOTSTRAP_SOURCE_PREFIX"]
                     self.assertEqual(prefix, str(probe.parent) + os.sep)
                     path = str(probe) if needs_bridge else probe.name
@@ -479,10 +500,13 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                     self.assertTrue((project / "Frontend/src/seed_driver.co").is_file())
                     legacy = "return value... { else = (value != 1 && value != 2); };"
                     self.assertEqual((sources / "std/example.clib").read_text(), legacy if statuses[1] else source)
+                    qualified = methods.replace("= mapCase(true)", "= self.mapCase(true)")
+                    self.assertEqual((sources / "std/primitive.co").read_text(), qualified)
                     return str(bridge)
                 self.assertEqual(project, seed.PROJECT)
                 self.assertEqual(sources, library)
                 self.assertEqual(fixture.read_text(), source)
+                self.assertEqual(primitive.read_text(), methods)
                 return str(driver)
 
             with self.subTest(compiler=compiler, statuses=statuses), patch.object(seed, "output", side_effect=output), \

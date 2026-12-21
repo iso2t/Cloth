@@ -4,18 +4,22 @@ Primitive and nullable types
 ============================
 
 Use ``int?`` when an integer can be absent. Zero is a present value.
-The `nullable integer example
-<../../../Compiler/Tests/Frontend/Driver/Inputs/nullable-integer.co>`_ returns 42
-after assigning ``null`` to ``value``.
+The first `guarded return <../statements/ControlFlow.rst#jump-guards>`_
+exits with 1 if ``value`` is absent or nonzero. The second exits with
+2 if ``value`` is still present after the assignment.
 
 .. code-block:: text
 
    pub fn<int> main() {
        int? value = 0;
-       if (value == null || value != 0) return 1;
+       return 1 |value == null || value != 0|;
        value = null;
-       return if (value == null) 42 else 2;
+       return 2 |value != null|;
+       return 42;
    }
+
+Both guards are false, so the program returns 42. See the
+`nullable integer test <../../../Compiler/Tests/Frontend/Driver/Inputs/nullable-integer.co>`_.
 
 Numeric types
 -------------
@@ -77,7 +81,12 @@ integers. Assigning ``null`` makes the range absent. See the
 `nullable range example <../../../Compiler/Tests/Frontend/Driver/Inputs/nullable-integer-range.co>`_.
 
 Use ``value ?: fallback`` to supply a value when the left operand is
-absent. For evaluation order, see `Evaluation and updates
+absent. To handle several cases separately, use a
+`match <../statements/ControlFlow.rst#match-expressions-and-statements>`_.
+For example, the `directory query <../../../Compiler/Stdlib/README.rst#paths-files-and-text>`_
+distinguishes ``true``, ``false`` and ``null``.
+
+For evaluation order, see `Evaluation and updates
 <../expressions/Operators.rst#evaluation-and-updates>`_. For the position
 of ``?`` in an array type, see `Rank and extents <Arrays.rst#rank-and-extents>`_.
 To call a method only when its receiver is present, see `Member access
