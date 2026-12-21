@@ -403,12 +403,16 @@ See `expression dispatch <../../../Compiler/Backend/src/lowering/expressions.co>
 and `control-flow lowering <../../../Compiler/Backend/src/lowering/control_flow.co>`_.
 
 For a match, save the subject once before entering the conditional
-branches. A payload test branches on the presence flag before evaluating
+branches. For a named subject, use the same immutable binding for
+explicit reads and implicit comparisons. A direct jump uses the
+enclosing return or loop target. Only arms that reach the join supply
+results. A payload test branches on the presence flag before evaluating
 its right operand. The absent edge can still reach later arms even
 if the operand returns from the function. Restore the outer subject
 after lowering a nested match. Exhaustiveness lets the final failed
 test end in ``unreachable`` when there is no fallback. See the
-`match result tests <../../../Compiler/Tests/Frontend/Driver/match-results.co>`_.
+`match result tests <../../../Compiler/Tests/Frontend/Driver/match-results.co>`_
+and `named match tests <../../../Compiler/Tests/Frontend/Driver/named-matches.co>`_.
 
 Lower ``LoopGuard`` as a conditional statement inside ``loopBody``, after
 installing the loop's jump targets. A failed test skips the body and

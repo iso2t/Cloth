@@ -22,7 +22,7 @@ pub typedef<enum> NodeKind {
         ResultList, MemberCallExpression, ScopedCallExpression, SafeMemberCallExpression,
         CallExpression, NamedArgument, MemberExpression, SafeMemberExpression, ProviderExpression,
         IndexExpression, NewExpression, DeleteExpression, GuardedAccessExpression,
-        QuantifiedComparison, ComparisonSubject, InferredCase, MatchExpression, MatchPattern;
+        QuantifiedComparison, ComparisonSubject, InferredCase, MatchExpression, MatchSubject, MatchPattern;
     }
 }
 
@@ -40,6 +40,7 @@ pub typedef<struct> Node |firstToken <= pastToken| {
     // A match starts with its subject. Statement guards have one pair.
     pub mt<usize> firstTest() = if (kind == NodeKind.MatchExpression) 1 else 0;
     pub mt<bool> isArm(usize i) = i >= firstTest() && (i + 1 == childCount || (i - firstTest()) % 2 == 1);
+    pub mt<bool> isJump() = kind == |(.ReturnStatement, .BreakStatement, .ContinueStatement, .JumpGuard);
 }
 
 pub final typedef<class> SourceUnit |tokens::size != 0| {
@@ -82,6 +83,12 @@ pub final typedef<class> SourceUnit |tokens::size != 0| {
     }
 
     pub mt<Node> childNode(NodeId id, usize index) = node(child(id, index));
+
+    // Only named matches wrap the operand in a declaration.
+    pub mt<NodeId> matchOperand(NodeId id) {
+        def subject := child(id, 0);
+        return if (node(subject).kind == NodeKind.MatchSubject) child(subject, 0) else subject;
+    }
 
     // Parentheses group a read without changing which binding it reads.
     pub mt<NodeId> ungroup(NodeId id) {

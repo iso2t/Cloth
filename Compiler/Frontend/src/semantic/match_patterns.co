@@ -271,13 +271,16 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
         for (usize i <- 1..n.childCount; i += 2) {
             def site := b.child(id, i);
             bool fallback := i + 1 == n.childCount;
-            if (fallback) {
+            if (fallback || (b.node(site).kind == NodeKind.GroupExpression && b.node(site).value == Operator.OPipe)) {
                 if (remaining(all, covered).vacant()) {
-                    usize wildcard := b.node(site).firstToken - 2;
+                    usize wildcard = b.node(site).firstToken;
+                    wildcard -= 2 |fallback|;
                     b.table.fail(DiagnosticCode.UnreachablePattern, "Unreachable 'when _' arm",
                                  b.unit.token(wildcard).span, "all values are already covered");
+                    return;
                 }
-                return;
+                return |fallback|;
+                continue;
             }
             bool guarded := b.node(site).kind == NodeKind.BinaryExpression
                 && b.part(site, 1).kind == NodeKind.GroupExpression && b.part(site, 1).value == Operator.OPipe;
@@ -292,8 +295,11 @@ final typedef<class> Domain(Body b, ResolvedType type, usize width, bool signedV
             covered = either(covered, values.certain) |!guarded|;
         }
         def rest := remaining(all, covered);
-        if (!rest.vacant()) b.table.fail(DiagnosticCode.NonExhaustiveMatch,
-            #"Non-exhaustive match on '{type.name}'", b.unit.token(b.part(id, 0).pastToken).span, missing(rest));
+        if (!rest.vacant()) {
+            def source := b.unit.matchOperand(id);
+            b.table.fail(DiagnosticCode.NonExhaustiveMatch,
+                #"Non-exhaustive match on '{type.name}'", b.unit.token(b.node(source).pastToken).span, missing(rest));
+        }
     }
 }
 

@@ -551,7 +551,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         if (active()) referenceParameter(id, address, immutable);
     }
 
-    pub mt bind(NodeId id, ResolvedType type, ValueRef value, bool immutable ?: false) {
+    pub mt bind(NodeId id, ResolvedType type, ValueRef value, bool immutable ?: false, bool temporary ?: false) {
         return |!valid()|;
         owner.valueType(context, id, type);
         return |!valid()|;
@@ -560,7 +560,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             return;
         }
         bool array := type.payload().dynamicArray();
-        ValueRef slot := if (array) ownArray(id, type, false) else allocateLocal(self, id, type, value, false);
+        ValueRef slot := if (array) ownArray(id, type, temporary) else allocateLocal(self, id, type, value, temporary);
         if (array) assignArray(self, id, slot, type, value);
         bindings.append({id, slot, immutable, false, null, null, {0, 0}});
     }

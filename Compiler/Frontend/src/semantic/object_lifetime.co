@@ -196,12 +196,15 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
                 handles.append(fresh(id, present = if (p.type.nullable()) null else true));
             return handles;
         }
-        usize count := n.childCount - 1;
-        def source := unit.child(id, count);
+        // A named match subject is its own target and has just the
+        // operand as a child. It copies handles and field borrows alike.
+        bool subject := n.kind == NodeKind.MatchSubject;
+        usize count := if (subject) 1 else n.childCount - 1;
+        def source := unit.child(id, n.childCount - 1);
         // All sources see the old bindings, including a parallel swap.
         Handle[] pending = [];
         for (def i <- 0..count) {
-            def target := unit.ungroup(unit.child(id, i));
+            def target := if (subject) id else unit.ungroup(unit.child(id, i));
             LocalReference? local := program.local(body, target);
             continue |local == null|;
             bool borrowed := reference(local.declaration);
@@ -274,7 +277,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     mt<Handle[]> visitHandles(Handle[] handles, NodeId id) {
         def n := unit.node(id);
         def k := n.kind;
-        return assign(handles, id) |k == NodeKind.Parameter|;
+        return assign(handles, id) |k == |(.Parameter, .MatchSubject)|;
         if (handles::size != 0 && program.projection(body, id) != 0) access(handles, id);
         return handles |n.childCount == 0|;
         if (k == |(.Assignment, .Update)) {

@@ -9,6 +9,18 @@
 # BOOL: .co:1:17
 # BOOL: Missing 'false'
 
+# RUN: echo 'fn f(bool x) { x... flag { when _ |flag| = {}; } }' > "%t.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=BOOL < "%t.err"
+
+# RUN: echo 'fn f(int n) { n... item { when _ = { item = 0; }; } }' > "%t.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=SUBJECT < "%t.err"
+# SUBJECT: [C3002] Error: Cannot reassign immutable binding 'item'
+# SUBJECT: .co:1:20
+# SUBJECT-DAG: immutable binding declared here
+# SUBJECT-DAG: reassigned here
+
 # RUN: echo 'typedef<enum> Mode { pub A, pub B; }' > "%t.co"
 # RUN: echo 'fn<int> f(Mode m, bool p) = m... { when .A = 1; when .B |p| = 2; };' >> "%t.co"
 # RUN: %{reject}
@@ -52,6 +64,10 @@
 # WILDCARD: [C3155] Error: Unreachable 'when _' arm
 # WILDCARD: .co:1:61
 # WILDCARD: all values are already covered
+
+# RUN: echo 'fn f(bool b) { b... { when true = {}; when false = {}; when _ |b| = {}; } }' > "%t.co"
+# RUN: %{reject}
+# RUN: %filecheck "%s" --check-prefix=WILDCARD < "%t.err"
 
 # RUN: echo 'fn<int> f(string s) = s... { when "x" = 1; };' > "%t.co"
 # RUN: %{reject}

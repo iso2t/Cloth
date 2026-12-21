@@ -132,6 +132,15 @@ fn checkOperatorNames(Body b, NodeId id) {
             b.bind(b.child(id, i), plain(""), false);
         return;
     }
+    if (n.kind == NodeKind.MatchExpression && b.part(id, 0).kind == NodeKind.MatchSubject) {
+        def subject := b.child(id, 0);
+        checkOperatorNames(b, b.child(subject, 0));
+        def scope := b.enter();
+        b.bind(subject, plain(""), true);
+        for (def i <- 1..n.childCount) checkOperatorNames(b, b.child(id, i));
+        b.leave(scope);
+        return;
+    }
     if (n.kind == NodeKind.ForStatement) {
         checkOperatorNames(b, b.child(id, 1));
         def scope := b.enter();

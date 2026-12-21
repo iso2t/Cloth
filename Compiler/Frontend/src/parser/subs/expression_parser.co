@@ -497,6 +497,11 @@ fn<bool> guardDelimiter(Parser p, string op) {
     return p.at(Operator.OPipe) && (guardEnd(p, 1) || (p.guardPart == GuardPart.Loop && loopBodyAhead(p)));
 }
 
+fn matchGuard(Parser p, Mark start) {
+    parseGuard(p, NodeKind.MatchExpression);
+    p.finish(start, NodeKind.GroupExpression, Operator.OPipe.spelling);
+}
+
 fn matchTest(Parser p, Node subject) {
     Mark test := p.mark();
     if (p.at(Operator.OAssign) || p.at(Operator.OBraceClose)) {
@@ -512,9 +517,7 @@ fn matchTest(Parser p, Node subject) {
     p.guardPart = part;
     return |!p.at(Operator.OPipe)|;
 
-    Mark guard := p.mark();
-    parseGuard(p, NodeKind.MatchExpression);
-    p.finish(guard, NodeKind.GroupExpression, Operator.OPipe.spelling);
+    matchGuard(p, p.mark());
     p.finish(test, NodeKind.BinaryExpression, Operator.OAnd.spelling);
 }
 
@@ -584,6 +587,10 @@ fn<bool> armBlock(Parser p) {
 }
 
 fn parseMatch(Parser p, Mark start) {
+    if (p.isToken(TokenType.Identifier)) {
+        string name := p.advance().lexeme;
+        p.finish(start, NodeKind.MatchSubject, name);
+    }
     def subject := p.last();
     p.expect(Operator.OBraceOpen);
     if (p.at(Operator.OBraceClose)) p.expected("at least one match arm");
@@ -596,10 +603,19 @@ fn parseMatch(Parser p, Mark start) {
             return;
         }
         p.expect(Keyword.KWhen);
+        Mark test := p.mark();
         fallback = p.take(Operator.OUnderscore);
         if (!fallback) matchTest(p, subject);
-        if (fallback && p.at(Operator.OPipe)) p.expected("an unguarded 'when _' arm");
+        else if (p.at(Operator.OPipe)) {
+            // A wildcard always matches. Its guard is the entire test.
+            matchGuard(p, test);
+            fallback = false;
+        }
         p.expect(Operator.OAssign);
+        if (p.at(Keyword.KReturn) || p.at(Keyword.KBreak) || p.at(Keyword.KContinue)) {
+            parseStatement(p);
+            continue;
+        }
         if (p.at(Operator.OBraceOpen) && armBlock(p)) parseBlock(p);
         else parseResults(p);
         p.semicolon("match arm");

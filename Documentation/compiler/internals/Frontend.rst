@@ -34,12 +34,18 @@ slot while leaving the captured value unchanged. See the
 and `checking examples <../../../Compiler/Tests/Frontend/Semantic/quantified-comparisons.test>`_.
 
 A ``MatchExpression`` keeps its subject first, followed by test and body
-pairs and an optional ``when _`` body. ``firstTest()`` and ``isArm()`` let
+pairs and an optional unguarded ``when _`` body. ``firstTest()`` and ``isArm()`` let
 conditional visitors skip the subject and distinguish tests from results.
+For a named match, ``MatchSubject`` wraps the operand and carries the
+binding name. Check the operand in the outer scope, then bind the value
+once in a scope shared by the tests and arm bodies.
+
 Each ``MatchPattern`` wraps a comparison against a ``ComparisonSubject``.
 The parser combines a pattern and its guard with a short-circuit ``&&``.
 Its right operand is a ``GroupExpression`` marked with ``|`` so the
-checker can identify the guard. See the `match parser fixture
+checker can identify the guard. For a guarded wildcard that group is
+the entire test. A direct jump uses the ordinary statement node as
+the arm body. See the `match parser fixture
 <../../../Compiler/Tests/Frontend/Parser/match-expressions.co>`_.
 
 The `coverage checker <../../../Compiler/Frontend/src/semantic/match_patterns.co>`_

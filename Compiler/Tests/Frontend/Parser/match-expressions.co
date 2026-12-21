@@ -85,3 +85,30 @@ fn<int> flags(int bits, bool when) = bits... {
 // CHECK-NEXT: BinaryExpression: |
 // CHECK: IntegerLiteral: 2
 // CHECK-NEXT: IntegerLiteral: 3
+
+fn<int> read() {
+    while (true) {
+        receive()... packet {
+            when _|!packet.valid|=continue;
+            when _ |packet.done| = break;
+            when _ = return packet.value;
+        }
+    }
+    return 0;
+}
+// CHECK-LABEL: FunctionDeclaration: read
+// CHECK: MatchExpression
+// CHECK-NEXT: MatchSubject: packet
+// CHECK-NEXT: CallExpression: receive
+// CHECK-NEXT: GroupExpression: |
+// CHECK-NEXT: UnaryExpression: !
+// CHECK-NEXT: MemberExpression: valid
+// CHECK-NEXT: NameExpression: packet
+// CHECK-NEXT: ContinueStatement
+// CHECK-NEXT: GroupExpression: |
+// CHECK-NEXT: MemberExpression: done
+// CHECK-NEXT: NameExpression: packet
+// CHECK-NEXT: BreakStatement
+// CHECK-NEXT: ReturnStatement
+// CHECK-NEXT: MemberExpression: value
+// CHECK-NEXT: NameExpression: packet

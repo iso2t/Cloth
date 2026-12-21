@@ -301,7 +301,7 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
     if (k == NodeKind.BooleanLiteral) return booleanValue(n.value == Keyword.KTrue);
     if (k == NodeKind.QuantifiedComparison)
         return evaluateConstant(program, body, unit.child(id, 1), required, membership, flow, testing, inputs);
-    if (k == |(.GroupExpression, .ExpressionStatement, .MatchPattern) || (k == NodeKind.Block && n.childCount == 1))
+    if (k == |(.GroupExpression, .ExpressionStatement, .MatchPattern, .MatchSubject) || (k == NodeKind.Block && n.childCount == 1))
         return evaluateConstant(program, body, unit.child(id, 0), required, membership, flow, testing, inputs);
     def info := program.expression(body, id);
     return null |info.results::size != 1 || !info.fallsThrough || info.receiver|;
@@ -321,6 +321,11 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
             evaluateConstant(program, body, source.declaration, required, membership, flow, testing, inputs);
         };
         when |(.NameExpression, .ProviderExpression, .MemberExpression, .InferredCase, .TypeReference) = {
+            if (k == NodeKind.NameExpression) {
+                LocalReference? local := program.local(body, id);
+                if (local != null && unit.node(local.declaration).kind == NodeKind.MatchSubject)
+                    return evaluateConstant(program, body, local.declaration, required, membership, null, testing, inputs);
+            }
             if (inputs::size != 0 && k == |(.NameExpression, .MemberExpression)) {
                 ConstantArgument? input := parameterFact(program, body, id, inputs);
                 return input.value |input != null|;

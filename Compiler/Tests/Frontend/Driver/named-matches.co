@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// RUN: %if target-32 %{ %cloth --stdlib %stdlib --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
+// RUN: %if target-64 %{ %cloth --stdlib %stdlib --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
+// RUN: %cloth --stdlib %stdlib --kind executable --src "%s" --emit-object "%t.o"
+// RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+// RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.exe"
+
+const int ANSWER = (6 * 7)... n {
+    when _ |n < 0| = 1 / 0;
+    when _ = n;
+};
+
+typedef<struct> Packet { pub bool ready, pub int value; }
+fn<Packet> receive(int& count) { count++; return {true, 42}; }
+fn<int> read(int& count) = receive(count)... packet {
+    when _ |!packet.ready| = return -1;
+    when _ |packet.value > 0| = packet.value;
+    when _ = 0;
+};
+
+fn<bool> mark(int& order, int digit, bool pass) {
+    order = order * 10 + digit;
+    return pass;
+}
+
+fn<int> select(int n, int& order) = n... item {
+    when _|mark(order, 1, false), mark(order, 9, true)|=0;
+    when 0 = -1;
+    when _ |item > 0 || item < -1, mark(order, 2, true)| = item;
+    when _ |mark(order, 3, true)| = 1;
+    when _ = 2;
+};
+
+fn<int> nested(int x) {
+    // Each initializer sees the enclosing x. A nested guard must restore
+    // the outer comparison subject before the next pattern runs.
+    int result := (x + 1)... x {
+        when _ |(x + 1)... x { when _ = x < 0; }| = -1;
+        when == x = x... inner { when _ = inner + x; };
+        when _ = -2;
+    };
+    return result + x;
+}
+
+fn<int> optional(int? n) = n... item {
+    when null = return -1;
+    when _ |item > 0| = item;
+    when _ = 0;
+};
+
+fn<bool> clear(int?& n) { n = null; return false; }
+fn<int> captured(int? n) = n... saved {
+    when _ |clear(n)| = -1;
+    when null = return 0;
+    when 42 = saved;
+    when _ = -2;
+};
+
+typedef<interface> Device {}
+typedef<class> Player(pub int volume) : Device {}
+fn<int> level(Device device) = device... item {
+    when is Player |item.volume > 0| = item.volume;
+    when _ = 0;
+};
+
+typedef<class> Buffer(pub def<int[]> values) {
+    pub mt<bool> change() { values[0] = 0; return false; }
+}
+fn<int[]> original(Buffer buffer) = buffer.values... copy {
+    when _ |buffer.change()| = [];
+    when _ = copy;
+};
+
+fn<int> sum() {
+    int total = 0;
+    for (def i <- 0..10) {
+        def add := i... n {
+            when _ |n < 2| = continue;
+            when 5 = break;
+            when _ = n;
+        };
+        total += add;
+    }
+    return total;
+}
+
+fn<int, int> pair(int x) = x... n {
+    when 0 = return 10, 20;
+    when _ = n, n + 1;
+};
+
+fn<int> steps() {
+    int step = 0;
+    int total = 0;
+    do {
+        step++;
+        step... {
+            when 1 = continue;
+            when 2 = break |false|;
+            when _ = break;
+        }
+        total += step;
+    } while (step < 5);
+    return total;
+}
+
+fn stop(int& value, bool early) {
+    value... {
+        when 0 = return |early|;
+        when _ = return;
+    }
+    value++;
+}
+
+pub fn<int> main() {
+    int calls = 0;
+    if (read(calls) != ANSWER || calls != 1) return 1;
+    int order = 0;
+    if (select(42, order) != 42 || order != 12) return 2;
+    if (select(0, order) != -1 || order != 121) return 3;
+    if (select(-1, order) != 1 || order != 12113) return 4;
+    if (nested(10) != 32 || nested(-5) != -6) return 5;
+    if (optional(null) != -1 || optional(42) != 42 || optional(-1) != 0) return 6;
+    def player := Player::new(42);
+    if (level(player) != 42) return 7;
+    player::delete;
+    def buffer := Buffer::new([42]);
+    if (original(buffer)[0] != 42 || buffer.values[0] != 0) return 8;
+    buffer::delete;
+    if (sum() != 9) return 9;
+    int a, int b = pair(0);
+    if (a != 10 || b != 20) return 10;
+    a, b = pair(41);
+    if (a != 41 || b != 42) return 11;
+    int value = 0;
+    stop(value, true);
+    if (value != 0) return 12;
+    stop(value, false);
+    stop(value, false);
+    if (value != 1) return 13;
+    if (captured(42) != 42 || captured(null) != 0) return 14;
+    if (steps() != 2) return 15;
+    return 42;
+}

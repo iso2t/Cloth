@@ -604,7 +604,7 @@ fn<ExpressionInfo> branch(Body b, NodeId id, bool required, ResolvedType? hint, 
     // The conditional owns the arm's scope and merges presence facts
     // from each reachable exit, with or without braces.
     if (kind == NodeKind.Block) return block(b, id, required, hint, true, expected);
-    if (!required || kind == |(.ReturnStatement, .JumpGuard, .Assignment, .AssignmentGuard, .BindingDeclaration))
+    if (!required || b.node(id).isJump() || kind == |(.Assignment, .AssignmentGuard, .BindingDeclaration))
         return statement(b, id);
     return expression(b, id, hint, expected);
 }
@@ -641,31 +641,58 @@ fn<ResolvedType?[]> commonMetadata(ResolvedType?[]? prior, final Local[] path) {
     return result;
 }
 
+// Bind the already checked operand in a scope shared by all tests and
+// arms. The operand itself can still refer to an outer name it shadows.
+fn bindSubject(Body b, NodeId subject, NodeId operand, ResolvedType type) {
+    usize? length = null;
+    length = b.arrayLength(operand, type) |type.array()|;
+    string pointee = "";
+    if (type.payload().pointer()) {
+        bindAddress(b, subject, operand, false);
+        pointee = b.pointerValue(operand);
+    }
+    b.bind(subject, type, true);
+    b.program.record(b.body, subject, value(type));
+    if (type.name == Keyword.KString) b.program.recordText(b.body, subject, operand);
+    if (type.name == Keyword.KBoolean) b.program.recordCondition(b.body, subject, operand);
+    if (pointee != "") b.recordPointer(b.path(subject), pointee);
+    if (type.symbol != 0 || type.array() || type.name == Keyword.KTypeinfo)
+        b.assignLocal(b.locals::size, operand, length);
+}
+
 pub fn<ExpressionInfo> conditional(Body b, NodeId id, bool required, ResolvedType? hint,
                                    final ResolvedType[] expected ?: []) {
     if (b.node(id).kind != NodeKind.MatchExpression) return branches(b, id, required, hint, expected);
-    def source := b.child(id, 0);
-    def type := scalar(b, source);
+    def subject := b.child(id, 0);
+    def operand := b.unit.matchOperand(id);
+    def type := scalar(b, operand);
     return empty(false) |b.failed() || b.stopped|;
     if (type.name == Keyword.KNull) {
-        b.table.fail(DiagnosticCode.ExplicitNullableType, "A match needs a typed subject", b.node(source).span);
+        b.table.fail(DiagnosticCode.ExplicitNullableType, "A match needs a typed subject", b.node(operand).span);
         return empty();
     }
-    def outer := b.comparisonSubject;
-    b.comparisonSubject = source;
     usize before := b.narrowed::size;
-    b.watchSubject(source);
+    b.watchSubject(operand);
+    Scope scope = {0, 0};
+    if (subject != operand) {
+        scope = b.enter();
+        bindSubject(b, subject, operand, type);
+    }
+    def outer := b.comparisonSubject;
+    b.comparisonSubject = subject;
     def result := branches(b, id, required, hint, expected);
     if (!b.failed()) checkCoverage(b, id, type);
     b.comparisonSubject = outer;
     // Drop only the watch. A proof shared by all continuing arms (e.g.
     // after a returning null arm) must survive the conditional.
-    if (before < b.narrowed::size && b.narrowed[before].capture == source) b.narrowed.removeAt(before);
+    if (before < b.narrowed::size && b.narrowed[before].capture == operand) b.narrowed.removeAt(before);
+    if (subject != operand) b.leave(scope);
     return result;
 }
 
 fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint, final ResolvedType[] expected) {
     Node n := b.node(id);
+    bool named := n.kind == NodeKind.MatchExpression && b.part(id, 0).kind == NodeKind.MatchSubject;
     bool otherwise := n.kind == NodeKind.MatchExpression || n.childCount % 2 != 0;
     if (required && !otherwise) {
         b.table.fail(DiagnosticCode.MissingElse, "A conditional value requires else", n.span);
@@ -719,16 +746,17 @@ fn<ExpressionInfo> branches(Body b, NodeId id, bool required, ResolvedType? hint
         ExpressionInfo current := branch(b, arm, required, hint, expected);
         // A terminating block has no tail address. Save its flow just
         // as expression() does for a direct call that never returns.
-        if (required && !current.fallsThrough && b.node(arm).kind == |(.Block, .ReturnStatement))
+        if (required && !current.fallsThrough && (b.node(arm).kind == NodeKind.Block || b.node(arm).isJump()))
             b.program.record(b.body, arm, current);
-        // Check the borrow before leaving the arm, while local storage
-        // still has its original lifetime and the tail has its own span.
+        // A result must outlive both the arm and any match-local subject.
+        // Check while the borrowed storage still has its original depth.
         if (required && current.fallsThrough && current.results::size == 1 && current.results[0].payload().pointer()
-            && b.node(arm).kind == NodeKind.Block && !b.failed()) {
+            && (named || b.node(arm).kind == NodeKind.Block) && !b.failed()) {
             def tail := branchTail(b, arm);
-            if (origin(b, tail, false).depth > saved.size)
+            usize limit := if (named) saved.start else saved.size;
+            if (origin(b, tail, false).depth > limit)
                 b.table.fail(DiagnosticCode.PointerLifetime, "The borrowed storage must outlive this branch",
-                             b.part(arm, b.node(arm).childCount - 1).span);
+                             b.node(tail).span);
         }
         // Check the writable slot while arm-local bindings still exist.
         if (required && current.fallsThrough && expected::size == 1 && expected[0].reference() && !b.failed()) {

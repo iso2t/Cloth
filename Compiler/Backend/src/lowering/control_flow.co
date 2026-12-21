@@ -59,7 +59,7 @@ fn transfer(FunctionLowering f, BlockRef target) {
 fn<ValueRef[]> armValues(FunctionLowering f, ResultExit exit, NodeId branch, bool returning) {
     NodeId tail = branch;
     def n := f.unit.node(branch);
-    if (n.kind == |(.ReturnStatement, .JumpGuard, .AssignmentGuard)) {
+    if (n.isJump() || n.kind == NodeKind.AssignmentGuard) {
         statement(f, branch);
         return [];
     }
@@ -85,7 +85,8 @@ fn arm(FunctionLowering f, NodeId id, NodeId branch, bool required, ResultExit e
     if (required || returning) {
         def values := armValues(f, exit, branch, returning);
         if (f.active() && exit.phi.handle != 0) yieldResults(f, id, exit, values);
-    } else if (f.unit.node(id).kind == NodeKind.MatchExpression && f.unit.node(branch).kind != NodeKind.Block)
+    } else if (f.unit.node(id).kind == NodeKind.MatchExpression && f.unit.node(branch).kind != NodeKind.Block
+               && !f.unit.node(branch).isJump())
         expression(f, branch);
     else statement(f, branch);
     f.cleanup(exit.mark);
@@ -101,11 +102,17 @@ fn<ValueRef> testValue(FunctionLowering f, NodeId id) {
 
 pub fn<ValueRef> conditional(FunctionLowering f, NodeId id, bool required, ResolvedType? destination ?: null, bool returning ?: false) {
     if (f.unit.node(id).kind != NodeKind.MatchExpression) return branches(f, id, required, destination, returning);
-    def source := f.unit.child(id, 0);
+    def subject := f.unit.child(id, 0);
+    def source := f.unit.matchOperand(id);
     def operand := expression(f, source);
     return {0, 0} |!f.active()|;
     def outer := f.comparisonSubject;
-    f.comparisonSubject = snapshot(f, source, f.typeOf(source), operand);
+    def type := f.typeOf(source);
+    if (subject != source) {
+        // Both explicit reads and implicit pattern tests use this copy.
+        f.bind(subject, type, operand, immutable = true, temporary = true);
+        f.comparisonSubject = f.parameterValue(subject, type);
+    } else f.comparisonSubject = snapshot(f, source, type, operand);
     def result := branches(f, id, required, destination, returning);
     f.comparisonSubject = outer;
     return result;
