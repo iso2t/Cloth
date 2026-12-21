@@ -72,7 +72,7 @@ jobs:
           python -c "from pathlib import Path; Path('build/Tests/reports').mkdir(parents=True, exist_ok=True)"
           ${{ matrix.make }} -j2 -k test-bootstrap 2>&1 | tee build/Tests/reports/bootstrap.log
       - name: Check the C runtime with UBSan
-        if: runner.os == 'Linux' && github.event_name != 'pull_request'
+        if: runner.os == 'Linux'
         env:
           # Cloth itself returns 1 for an expected diagnostic.
           UBSAN_OPTIONS: exitcode=86
