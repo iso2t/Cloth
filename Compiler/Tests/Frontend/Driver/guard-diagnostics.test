@@ -57,3 +57,19 @@
 # MULTI: n > 0 &&
 # MULTI-NEXT: {{.*}}n == |(1, 2) |=n;
 # MULTI: precondition declared here
+
+# A multiline invariant can leave the margin as the only label on a line.
+# RUN: echo 'typedef<struct> S |x > 0 &&' > "%t.co"
+# RUN: echo '                    x < 10| { pub int x; }' >> "%t.co"
+# RUN: echo 'pub fn<int> main(string[] args) { S sample = {args::size -> int}; return sample.x; }' >> "%t.co"
+# RUN: %cloth --kind executable --src "%t.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -lm -o "%t.exe"
+# RUN: %expect_exit --empty-stdout 1 "%t.exe" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=INVARIANT --input-file "%t.err"
+# INVARIANT: [C5002] Error: Invariant violated in 'S'
+# INVARIANT: .co:3:46
+# INVARIANT: invariant violated here
+# INVARIANT: .co:1:20
+# INVARIANT: x > 0 &&
+# INVARIANT-NEXT: {{.*}}x < 10| { pub int x; }
+# INVARIANT: invariant declared here
