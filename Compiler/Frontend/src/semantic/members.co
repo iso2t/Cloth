@@ -16,7 +16,7 @@ using semantic.states: checkStateAccess, stateHost, stateMethods, stateTarget;
 using semantic.operators: numeric;
 using semantic.types: ResolvedType, genericBound, genericName, genericParameter, numericWidthBound, plain, typeNamed, valueType;
 using std::strings;
-using token.token: Keyword, Operator;
+using token.token: Keyword, Operator, TokenSpan;
 using token.type_spellings: ARRAY_SUFFIX;
 
 fn<usize?> arrayArity(string name) = name... {
@@ -95,18 +95,15 @@ fn checkMetadataAccess(Body b, NodeId id, string name) {
         when "extent" |!type.array() || type.growable()| = "an array type with a statically known outer extent";
         when "width" |!type.numeric(), !numericWidthBound(b.program.parameterBound(b.context, type.name))| =
             "an integer or floating-point type";
-        when _ = "";
+        when _ = return;
     };
-    if (need != "") b.table.fail(DiagnosticCode.InvalidMetadataAccess,
-        #"Type metadata ::{name} requires {need}, got '{type.spelling()}'", b.unit.nameSpan(id));
+    b.table.fail(DiagnosticCode.InvalidMetadataAccess,
+                 #"Type metadata ::{name} requires {need}, got '{type.spelling()}'", b.unit.nameSpan(id));
 }
 
 fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t, bool receiver) {
-    string name := b.node(id).value;
     bool enumeration := t.symbol != 0 && !t.array() && b.table.syntax(t.symbol).kind == NodeKind.EnumDeclaration;
-    if (t.name == Keyword.KTypeinfo && (name.startsWith("is") || name == "hasextent"))
-        return value(plain(Keyword.KBoolean));
-    return name... {
+    return b.node(id).value... name {
         when "str" |b.program.printable(t)| = {
             b.program.useFormatter(b.body, id, t);
             value(plain(Keyword.KString));
@@ -147,6 +144,7 @@ fn<ExpressionInfo> provider(Body b, NodeId id, ResolvedType t, bool receiver) {
             }
             value(t.withOuterArray(count));
         };
+        when _ |t.name == Keyword.KTypeinfo, name.startsWith("is") || name == "hasextent"| = value(plain(Keyword.KBoolean));
         when _ = {
             // Numeric bodies are checked at a representative width before specialization.
             def base := b.node(b.unit.ungroup(b.child(id, 0)));
@@ -230,10 +228,12 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
         return empty();
     }
     if (t.nullable() && (invoke || n.kind == NodeKind.MemberExpression)) {
-        if (n.kind == NodeKind.ScopedCallExpression)
-            b.table.fail(DiagnosticCode.NullablePayloadAccess, "A state call requires a non-null receiver", b.unit.nameSpan(id));
-        else if (invoke) b.table.fail(DiagnosticCode.NullablePayloadAccess, "Use ?. to call a member of a nullable receiver", n.span);
-        else b.table.fail(DiagnosticCode.NullablePayloadAccess, "Use ?. to access a nullable receiver", b.part(id, 0).span);
+        string message, TokenSpan where = n.kind... {
+            when .ScopedCallExpression = "A state call requires a non-null receiver", b.unit.nameSpan(id);
+            when _ |invoke| = "Use ?. to call a member of a nullable receiver", n.span;
+            when _ = "Use ?. to access a nullable receiver", b.part(id, 0).span;
+        };
+        b.table.fail(DiagnosticCode.NullablePayloadAccess, message, where);
         return empty();
     }
     if (invoke && t.array()) return arrayMethod(b, id, t);
@@ -334,38 +334,40 @@ pub fn<ExpressionInfo> member(Body b, NodeId id, ResolvedType? hint, final Resol
     }
     for (def target <- candidates) {
         Symbol s := b.table.get(target);
-        if (s.kind == |(.Field, .EnumCase, .Constant)) {
-            return empty() |!b.access(target, id)|;
-            if (b.part(id, 0).value == Keyword.KSelf) b.initialized(target, id);
-            if (s.kind == SymbolKind.Constant) checkConstant(b.program, target, b.unit.nameSpan(id));
-            ResolvedType result := memberType(b, b.program.signature(target).value, t, s.owner);
-            return value(valueType(result), target);
+        s.kind... {
+            when |(.Field, .EnumCase, .Constant) = {
+                return empty() |!b.access(target, id)|;
+                if (b.part(id, 0).value == Keyword.KSelf) b.initialized(target, id);
+                if (s.kind == SymbolKind.Constant) checkConstant(b.program, target, b.unit.nameSpan(id));
+                ResolvedType result := memberType(b, b.program.signature(target).value, t, s.owner);
+                return value(valueType(result), target);
+            };
+            when .Type |!b.accessible(target)| = {
+                // The parser represents a dotted expression as several member
+                // nodes. Label the complete nested type before ::new or ::type.
+                def where = n.span;
+                usize next = n.pastToken;
+                usize nested = target;
+                while (b.unit.token(next).lexeme == Operator.ODot) {
+                    def part := b.unit.token(next + 1);
+                    nested = b.table.member(nested, part.lexeme, SymbolKind.Type);
+                    break |nested == 0|;
+                    where.end = part.span.end;
+                    next += 2;
+                }
+                b.table.fail(DiagnosticCode.PrivateNestedType, #"'{s.name}' is private", where, "", s.span);
+                return empty();
+            };
+            when |(.Type, .Namespace, .State, .StateAttachment) = return value({s.name, target}, target, true);
+            when .Operator |n.kind == NodeKind.ProviderExpression| = {
+                if (b.defaultRoot(b.child(id, 0)) && n.value == "str")
+                    b.defaultError(b.part(id, 0).span, "A default cannot call a formatter through a read-only receiver");
+                return call(b, id, [target], 1, t);
+            };
+            when .Function = return functionValue(b, id, candidates, t);
+            when .Method = return value({"function", target}, target);
+            when _ = continue;
         }
-        if (s.kind == SymbolKind.Type && !b.accessible(target)) {
-            // The parser represents a dotted expression as several member
-            // nodes. Label the complete nested type before ::new or ::type.
-            def where = n.span;
-            usize next = n.pastToken;
-            usize nested = target;
-            while (b.unit.token(next).lexeme == Operator.ODot) {
-                def part := b.unit.token(next + 1);
-                nested = b.table.member(nested, part.lexeme, SymbolKind.Type);
-                break |nested == 0|;
-                where.end = part.span.end;
-                next += 2;
-            }
-            b.table.fail(DiagnosticCode.PrivateNestedType, #"'{s.name}' is private", where, "", s.span);
-            return empty();
-        }
-        if (s.kind == |(.Type, .Namespace, .State, .StateAttachment))
-            return value({s.name, target}, target, true);
-        if (s.kind == SymbolKind.Operator && n.kind == NodeKind.ProviderExpression) {
-            if (b.defaultRoot(b.child(id, 0)) && n.value == "str")
-                b.defaultError(b.part(id, 0).span, "A default cannot call a formatter through a read-only receiver");
-            return call(b, id, [target], 1, t);
-        }
-        if (s.kind == SymbolKind.Function) return functionValue(b, id, candidates, t);
-        if (s.kind == SymbolKind.Method) return value({"function", target}, target);
     }
     if (n.kind == NodeKind.ProviderExpression) return provider(b, id, t, root.receiver);
     DiagnosticCode code = DiagnosticCode.InvalidStructField;

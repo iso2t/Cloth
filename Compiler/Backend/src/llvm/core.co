@@ -46,9 +46,10 @@ fn disposeMessage(usize message) = interop<C> { LLVMDisposeMessage((char *)messa
 pub fn<string> takeMessage(usize message) {
     unsigned int<8>[] text = [];
     while (true) {
-        def byte := messageByte(message, text::size);
-        break |byte == 0|;
-        text.append(byte);
+        messageByte(message, text::size)... byte {
+            when 0 = break;
+            when _ = text.append(byte);
+        }
     }
     disposeMessage(message);
     return std::decodeUtf8(text) ?: "Unknown LLVM error";

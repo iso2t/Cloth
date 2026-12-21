@@ -166,18 +166,20 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     pub mt<bool?> presence(final Handle[] handles, NodeId source) {
         def id := unit.ungroup(source);
         def n := unit.node(id);
-        return false |n.kind == NodeKind.NullLiteral|;
-        if (n.kind == NodeKind.Block && n.childCount > 0) return presence(handles, unit.child(id, n.childCount - 1));
-        if (n.kind == NodeKind.ExpressionStatement) return presence(handles, unit.child(id, 0));
-        return true |!program.expression(body, id).first().nullable()|;
-        Handle? h := handle(handles, id);
-        return if (h == null) null else h.present;
+        return n.kind... {
+            when .NullLiteral = false;
+            when .Block |n.childCount > 0| = presence(handles, unit.child(id, n.childCount - 1));
+            when .ExpressionStatement = presence(handles, unit.child(id, 0));
+            when _ |!program.expression(body, id).first().nullable()| = true;
+            when _ = handle(handles, id)?.present;
+        };
     }
 
     mt<Handle> value(final Handle[] handles, NodeId source, NodeId target) {
-        Handle? h := handle(handles, source);
-        if (h == null) return fresh(target, present = presence(handles, source));
-        return {target, h.identity, h.deletions, false, h.present};
+        return handle(handles, source)... h {
+            when null = fresh(target, present = presence(handles, source));
+            when _ = {target, h.identity, h.deletions, false, h.present};
+        };
     }
 
     pub mt<Handle[]> result(Handle[] handles, NodeId id, NodeId source, usize index ?: 0) {

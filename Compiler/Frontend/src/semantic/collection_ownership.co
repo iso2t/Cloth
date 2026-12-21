@@ -134,9 +134,10 @@ pub typedef<struct> ListFacts {
                     ownershipError(table, unit, "This insertion would create an ownership cycle", callSpan(unit, call), owner(list));
                     return;
                 }
-                Ownership? parent := owner(ancestor);
-                break |parent == null|;
-                ancestor = parent.list;
+                ancestor = owner(ancestor)... parent {
+                    when null = break;
+                    when _ = parent.list;
+                };
             }
             owners.append({item, list, call});
         }

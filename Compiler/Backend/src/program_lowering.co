@@ -76,12 +76,16 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
 
     // Field layouts are complete before any of their values can be used.
     pub mt<bool> ownsBuffers(ResolvedType type) {
-        def array := type.payload();
-        return true |array.name == Keyword.KString|;
-        if (array.array()) return !array.dynamicArray() && ownsBuffers(array.element());
-        return false |!program.isStruct(type.payload()) || program.isRange(type.payload())|;
-        usize? i := layout(type.payload());
-        return i != null && structs[i].ownsBuffers;
+        def payload := type.payload();
+        return payload.name... {
+            when Keyword.KString.spelling = true;
+            when _ |payload.array()| = !payload.dynamicArray() && ownsBuffers(payload.element());
+            when _ |program.isStruct(payload), !program.isRange(payload)| = {
+                usize? i := layout(payload);
+                i != null && structs[i].ownsBuffers;
+            };
+            when _ = false;
+        };
     }
 
     // A struct with fixed fields needs heap backing even when it has
@@ -137,12 +141,13 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
 
     // Publish a placeholder while visiting nested fields to catch cycles.
     mt<TypeRef> structType(usize context, NodeId node, ResolvedType type, bool stored) {
-        usize? found := layout(type);
-        if (found != null) {
-            if (structs[found].value.handle == 0) unsupported(context, node, #"Recursive struct layout for '{type.name}'");
-            return if (stored) structs[found].storage else structs[found].value;
-        }
-        usize index := structs::size;
+        usize index := layout(type)... found {
+            when null = structs::size;
+            when _ = {
+                if (structs[found].value.handle == 0) unsupported(context, node, #"Recursive struct layout for '{type.name}'");
+                return if (stored) structs[found].storage else structs[found].value;
+            };
+        };
         structs.append({type, {0, 0}, {0, 0}, false, {0, 0}, []});
         TypeRef[] fields = [];
         TypeRef[] slots = [];
@@ -198,20 +203,6 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             return {0, 0} |!valid()|;
             return module.structure([module.integer(8), value]);
         }
-        if (type.name == Keyword.KNull) return module.nullType();
-        if (type.pointer() || type.reference() || type.name == Keyword.KTypeinfo) return module.pointer();
-        if (type.name == "function" && type.symbol != 0 && program.table.get(type.symbol).kind == SymbolKind.Function)
-            return module.pointer();
-        if (program.isObject(type)) return module.integer(64);
-        if (type.name == Keyword.KString) return module.textType();
-        if (type.name == Keyword.KBoolean) return module.scalar(Scalar.Boolean);
-        if (type.name == Keyword.KCharacter) return module.scalar(Scalar.Character);
-        if (type.name == |(Keyword.KIsize, Keyword.KUsize)) return module.scalar(Scalar.Size);
-        if (program.isRange(type) && type.endpoint().numeric()) {
-            def endpoint := valueType(context, node, type.endpoint());
-            return {0, 0} |!valid()|;
-            return module.range(endpoint);
-        }
         if (type.array()) {
             def cell := if (type.dynamicArray()) type.element().openArray() else type.element();
             def element := valueType(context, node, cell);
@@ -220,14 +211,37 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
             usize? length := type.length();
             if (length != null) return module.array(element, length);
         }
-        if (type.symbol != 0 && !type.array() && program.table.syntax(type.symbol).kind == NodeKind.EnumDeclaration)
-            return module.scalar(Scalar.EnumTag);
-        if (program.isStruct(type)) return structType(context, node, type, false);
-        usize width := type.width(program.sizeBits);
-        if (type.integer() && width > 0 && width <= 65536) return module.integer(width);
-        if (type.floating() && width == |(16, 32, 64)) return module.floating(width);
-        unsupported(context, node, #"Cannot lower type '{type.name}'");
-        return {0, 0};
+        return type.name... {
+            when Keyword.KNull.spelling = module.nullType();
+            when Keyword.KTypeinfo.spelling = module.pointer();
+            when "function" |type.symbol != 0, program.table.get(type.symbol).kind == SymbolKind.Function| = module.pointer();
+            when Keyword.KString.spelling = module.textType();
+            when Keyword.KBoolean.spelling = module.scalar(Scalar.Boolean);
+            when Keyword.KCharacter.spelling = module.scalar(Scalar.Character);
+            when |(Keyword.KIsize.spelling, Keyword.KUsize.spelling) = module.scalar(Scalar.Size);
+            when _ |type.pointer() || type.reference()| = module.pointer();
+            when _ |program.isObject(type)| = module.integer(64);
+            when _ |program.isRange(type), type.endpoint().numeric()| = {
+                def endpoint := valueType(context, node, type.endpoint());
+                return {0, 0} |!valid()|;
+                module.range(endpoint);
+            };
+            when _ |type.symbol != 0, !type.array(), program.table.syntax(type.symbol).kind == NodeKind.EnumDeclaration| =
+                module.scalar(Scalar.EnumTag);
+            when _ |program.isStruct(type)| = structType(context, node, type, false);
+            when _ = numericType(context, node, type);
+        };
+    }
+
+    mt<TypeRef> numericType(usize context, NodeId node, ResolvedType type) {
+        return type.width(program.sizeBits)... width {
+            when 1..=65536 |type.integer()| = module.integer(width);
+            when |(16, 32, 64) |type.floating()| = module.floating(width);
+            when _ = {
+                unsupported(context, node, #"Cannot lower type '{type.name}'");
+                {0, 0};
+            };
+        };
     }
 
     mt<bool> nativeEntry(usize id) {
@@ -255,16 +269,19 @@ pub final typedef<class> ProgramLowering(pub CheckedProgram program, pub Lowered
     pub mt<FunctionRef> equality(usize context, NodeId site, ResolvedType type) {
         def value := valueType(context, site, type);
         return {0, 0} |!valid()|;
-        usize? i := layout(type);
-        if (i == null) {
-            unsupported(context, site, #"Cannot compare '{type.name}'");
-            return {0, 0};
-        }
-        if (structs[i].equality.handle != 0) return structs[i].equality;
-        def function := module.declareFunction("cloth.==", module.integer(8), [module.receiverType(), value]);
-        structs[i].equality = function;
-        pending.append({type.symbol, function, type, null, null, false, null});
-        return function;
+        return layout(type)... index {
+            when null = {
+                unsupported(context, site, #"Cannot compare '{type.name}'");
+                {0, 0};
+            };
+            when _ |structs[index].equality.handle != 0| = structs[index].equality;
+            when _ = {
+                def function := module.declareFunction("cloth.==", module.integer(8), [module.receiverType(), value]);
+                structs[index].equality = function;
+                pending.append({type.symbol, function, type, null, null, false, null});
+                function;
+            };
+        };
     }
 
     pub mt<TypeRef> storageType(usize context, NodeId site, ResolvedType type, StoragePlace place) {

@@ -120,13 +120,16 @@ pub fn<string[]> argumentsOf(string type) {
     usize start = open + 1;
     usize depth = 0;
     for (def i <- start..type::size) {
-        char ch := type.charAt(i);
-        if (depth == 0 && ch == |(Operator.OComma, Operator.OGreater)) {
-            args.append(type.substring(start, i));
-            break |ch == Operator.OGreater|;
-            start = i + 1;
-        } else if (ch == Operator.OLess) depth++;
-        else if (ch == Operator.OGreater) depth--;
+        type.charAt(i)... ch {
+            when |(',', '>') |depth == 0| = {
+                args.append(type.substring(start, i));
+                break |ch == '>'|;
+                start = i + 1;
+            };
+            when '<' = { depth++; };
+            when '>' = { depth--; };
+            when _ = continue;
+        }
     }
     return args;
 }

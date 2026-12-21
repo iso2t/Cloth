@@ -73,9 +73,10 @@ fn<string?> takePath(usize path) {
     return null |path == 0|;
     unsigned int<8>[] bytes = [];
     while (true) {
-        def next := pathByte(path, bytes::size);
-        break |next == 0|;
-        bytes.append(next);
+        pathByte(path, bytes::size)... byte {
+            when 0 = break;
+            when _ = bytes.append(byte);
+        }
     }
     releasePath(path);
     return std::decodeUtf8(bytes);

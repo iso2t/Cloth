@@ -1083,11 +1083,16 @@ or the bundled standard library. For example, a failed AST child lookup
 points to `Compiler/Frontend/src/ast/source_unit.co <Frontend/src/ast/source_unit.co>`_.
 This keeps the seed reproducible when another checkout builds it again.
 
-If the seed cannot compile a list of preconditions with relative diagnostic
-paths, the `bootstrap script <Bootstrap/seed.py>`_ builds a temporary driver
-from a copy of the compiler sources. In that copy it rewrites guarded loops,
-jumps, and assignments using ``if`` statements. It joins the conditions
-in each match guard with ``&&`` to preserve short-circuit evaluation.
+The `bootstrap script <Bootstrap/seed.py>`_ checks whether the seed supports
+the compiler's match syntax, precondition lists and relative diagnostic
+paths. If any check fails, the script builds a temporary driver from a
+copy of the compiler sources.
+
+In that copy, the script evaluates each named match subject once in a
+local binding. It turns trailing guarded wildcards into an ``if`` chain
+inside the fallback arm and wraps direct jumps in blocks. It joins the
+conditions in each guard with ``&&`` to preserve short-circuit evaluation
+and rewrites guarded loops, jumps and assignments using ``if`` statements.
 It omits function and method preconditions and struct and class invariants
 from the temporary driver. Keep these compiler checks free of side effects
 and handle invalid source input through the usual diagnostics.

@@ -100,56 +100,65 @@ pub final typedef<class> Lexer(SourceFile source) {
             tokens.append({"\n", TokenType.NewLine, Operator.OError, span()});
             return true;
         }
-        char ch := peek();
-        if (ch == |(' ', '\t')) {
-            advance();
-            return true;
-        }
-        if (ch == Operator.OBraceOpen && startsCBlock()) {
-            usize? end := cBlockEnd(source, index);
-            if (end == null) {
+        return peek()... ch {
+            when |(' ', '\t') = { advance(); true; };
+            when '{' |startsCBlock()| = scanCBlock();
+            when '#' |peek(1) == Operator.ODoubleQuotation| = {
                 advance();
-                return fail(DiagnosticCode.UnterminatedCBlock, "Unterminated C interop block", span());
-            }
-            while (index < end) advance();
-            add(TokenType.CBlock);
-            return true;
+                advance();
+                interpolatedString();
+            };
+            when '"' = quotedString();
+            when '\'' = { advance(); character(); };
+            when '/' |peek(1) == |('/', '*')| = skipComment();
+            when _ |ch.isDigit()| = number();
+            when _ |identifierStart(ch), ch != Operator.OUnderscore || identifierContinue(peek(1))| = identifier();
+            when _ = operatorToken(ch);
+        };
+    }
+
+    mt<bool> scanCBlock() {
+        usize? end := cBlockEnd(source, index);
+        if (end == null) {
+            advance();
+            return fail(DiagnosticCode.UnterminatedCBlock, "Unterminated C interop block", span());
         }
-        if (ch == Operator.OPound && peek(1) == Operator.ODoubleQuotation) {
+        while (index < end) advance();
+        add(TokenType.CBlock);
+        return true;
+    }
+
+    mt<bool> quotedString() {
+        advance();
+        if (peek() == Operator.ODoubleQuotation && peek(1) == Operator.ODoubleQuotation) {
             advance();
             advance();
+            return rawString();
+        }
+        usize before := previous(tokens::size);
+        if (before > 0 && tokenBefore(before).type == TokenType.InterpolationEnd)
             return interpolatedString();
+        return stringLiteral();
+    }
+
+    mt<bool> identifier() {
+        advance();
+        consumeIdentifierParts();
+        string text := lexeme();
+        TokenType type = TokenType.Identifier;
+        for (def i <- 0..keywords::size) |keywords[i].reserved, text == keywords[i]| {
+            type = TokenType.Keyword;
+            break;
         }
-        if (ch == Operator.ODoubleQuotation) {
-            advance();
-            if (peek() == Operator.ODoubleQuotation && peek(1) == Operator.ODoubleQuotation) {
-                advance();
-                advance();
-                return rawString();
-            }
-            usize before := previous(tokens::size);
-            if (before > 0 && tokenBefore(before).type == TokenType.InterpolationEnd)
-                return interpolatedString();
-            return stringLiteral();
-        }
-        if (ch == Operator.OQuotation) {
-            advance();
-            return character();
-        }
-        if (ch == '/' && peek(1) == |('/', '*')) return skipComment();
-        if (ch.isDigit()) return number();
-        if (identifierStart(ch) && (ch != Operator.OUnderscore || identifierContinue(peek(1)))) {
-            advance();
-            consumeIdentifierParts();
-            string text := lexeme();
-            TokenType type = TokenType.Identifier;
-            for (def i <- 0..keywords::size) |keywords[i].reserved, text == keywords[i]| {
-                type = TokenType.Keyword;
-                break;
-            }
-            tokens.append({text, type, Operator.OError, span()});
-            return true;
-        }
+        tokens.append({text, type, Operator.OError, span()});
+        return true;
+    }
+
+    mt consumeIdentifierParts() {
+        while (identifierContinue(peek())) advance();
+    }
+
+    mt<bool> operatorToken(char ch) {
         Operator op := matchOperator();
         if (op != Operator.OError) {
             tokens.append({op.spelling, TokenType.Operator, op, span()});
@@ -159,10 +168,6 @@ pub final typedef<class> Lexer(SourceFile source) {
         string message := if (ch.toInt() < 128) std::format("Unexpected byte 0x%02X", ch.toInt())
                           else std::format("Unexpected character U+%04X", ch.toInt());
         return fail(DiagnosticCode.UnexpectedCharacter, message, span());
-    }
-
-    mt consumeIdentifierParts() {
-        while (identifierContinue(peek())) advance();
     }
 
     mt<Operator> matchOperator() {
@@ -349,32 +354,33 @@ pub final typedef<class> Lexer(SourceFile source) {
         add(TokenType.InterpolationStart);
         start = current;
         while (!atEnd()) {
-            char ch := peek();
-            if (ch == Operator.ODoubleQuotation) {
-                add(TokenType.StringSegment);
-                start = current;
-                advance();
-                add(TokenType.InterpolationEnd);
-                return true;
-            }
-            if (ch == |(Operator.OBraceOpen, Operator.OBraceClose)) {
-                if (peek(1) == ch) {
+            peek()... ch {
+                when '"' = {
+                    add(TokenType.StringSegment);
+                    start = current;
+                    advance();
+                    add(TokenType.InterpolationEnd);
+                    return true;
+                };
+                when |('{', '}') |peek(1) == ch| = {
                     advance();
                     advance();
-                    continue;
-                }
-                if (ch == Operator.OBraceClose) {
+                };
+                when '}' = {
                     start = current;
                     advance();
                     return fail(DiagnosticCode.UnmatchedInterpolationBrace, "Expected '}}' for a literal closing brace", span());
-                }
-                add(TokenType.StringSegment);
-                start = current;
-                advance();
-                add(TokenType.InterpolationOpen);
-                return false |!interpolationHole()|;
-                start = current;
-            } else if (!stringCharacter("interpolated string")) return false;
+                };
+                when '{' = {
+                    add(TokenType.StringSegment);
+                    start = current;
+                    advance();
+                    add(TokenType.InterpolationOpen);
+                    return false |!interpolationHole()|;
+                    start = current;
+                };
+                when _ = return false |!stringCharacter("interpolated string")|;
+            }
         }
         return fail(DiagnosticCode.UnterminatedString, "Unterminated interpolated string", opening);
     }
@@ -384,14 +390,16 @@ pub final typedef<class> Lexer(SourceFile source) {
         usize depth = 0;
         while (!atEnd()) {
             start = current;
-            if (peek() == Operator.OBraceClose) {
-                if (depth == 0) {
+            peek()... {
+                when '}' |depth == 0| = {
                     advance();
                     add(TokenType.InterpolationClose);
                     return true;
-                }
-                depth--;
-            } else if (peek() == Operator.OBraceOpen) depth++;
+                };
+                when '}' = { depth--; };
+                when '{' = { depth++; };
+                when _ = {};
+            }
             return false |!scanToken()|;
         }
         return fail(DiagnosticCode.UnterminatedInterpolation, "Unterminated interpolation", opening);

@@ -163,14 +163,14 @@ pub typedef<struct> ResolvedType {
     pub mt<bool> numeric() = integer() || floating();
     pub mt<bool> unsignedInteger() = name == Keyword.KUsize || name.startsWith(UNSIGNED_INT);
 
-    pub mt<string> primitiveFamily() {
-        return "Integer" |integer()|;
-        return "Float" |floating()|;
-        return "Char" |name == Keyword.KCharacter|;
-        return "Bool" |name == Keyword.KBoolean|;
-        return "String" |name == Keyword.KString|;
-        return "";
-    }
+    pub mt<string> primitiveFamily() = name... {
+        when Keyword.KCharacter.spelling = "Char";
+        when Keyword.KBoolean.spelling = "Bool";
+        when Keyword.KString.spelling = "String";
+        when _ |integer()| = "Integer";
+        when _ |floating()| = "Float";
+        when _ = "";
+    };
 
     // An integer contributes float precision to mixed arithmetic.
     pub mt<ResolvedType> numericOperationType(ResolvedType right) {

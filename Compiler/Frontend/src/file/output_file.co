@@ -107,9 +107,10 @@ fn<bool> result(string path, int code) {
     else {
         unsigned int<8>[] bytes = [];
         while (true) {
-            def byte := errorByte(code, bytes::size);
-            break |byte == 0|;
-            bytes.append(byte);
+            errorByte(code, bytes::size)... byte {
+                when 0 = break;
+                when _ = bytes.append(byte);
+            }
         }
         string reason := std::decodeUtf8(bytes) ?: "I/O error";
         error(DiagnosticCode.OutputIo.code, #"Could not write output file '{path}' ({reason})");

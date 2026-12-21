@@ -62,12 +62,14 @@ fn infix(Parser p, Mark start, int minimum, bool stopAssignment, bool stopRange)
             || (p.guardHead != usize::max && guardDelimiter(p, op))
             || (stopAssignment && (assignment(op) || stateGuardAhead(p, op)))
             || (stopRange && isRangeOperator(op))) return;
-        int rank := precedence(op);
-        if (rank < 0) {
-            p.fail(DiagnosticCode.UnsupportedOperator, #"Unsupported operator '{op}'", p.peek().span);
-            return;
-        }
-        return |rank < minimum|;
+        int rank := precedence(op)... level {
+            when < 0 = {
+                p.fail(DiagnosticCode.UnsupportedOperator, #"Unsupported operator '{op}'", p.peek().span);
+                return;
+            };
+            when < minimum = return;
+            when _ = level;
+        };
         p.consumeOperator(op);
         if ((isComparison(op) || op == |(Keyword.KIs, Operator.OColon)) && groupAhead(p)
             && comparisonGroup(p, op, p.last())) {
@@ -247,7 +249,6 @@ fn unary(Parser p, bool stopRange) {
 }
 
 fn primary(Parser p, Mark start) {
-    Token t := p.peek();
     if (namedReceiver(p)) {
         // Keep both readings of Row[2]::size until name lookup. Empty
         // brackets and nullable suffixes can only belong to a type.
@@ -259,39 +260,50 @@ fn primary(Parser p, Mark start) {
             && !annotation.contains(Operator.OQuestion.spelling)) {
             indexedName(p, start, annotation);
         }
+        return;
     }
-    else if (primitive(t.lexeme) || p.at(Keyword.KUnsigned)) parseType(p, NodeKind.TypeExpression);
-    else if (p.isToken(TokenType.Identifier)) member(p, start, "");
-    else if (p.at(Keyword.KSelf)) p.leaf(NodeKind.NameExpression);
-    else if (p.inState && p.at(Keyword.KState)) p.leaf(NodeKind.StateExpression);
-    else if (p.at(Keyword.KIf)) parseIf(p, false);
-    else if (p.take(Keyword.KNew)) {
-        p.expect(Operator.OParenOpen);
-        parseExpression(p);
-        p.expect(Operator.OParenClose);
-        p.finish(start, NodeKind.NewExpression);
-    } else if (p.take(Operator.OParenOpen)) {
-        parseExpression(p);
-        p.expect(Operator.OParenClose);
-        p.finish(start, NodeKind.GroupExpression);
-    } else if (p.take(Operator.OBracketOpen)) {
-        items(p, Operator.OBracketClose, false);
-        p.finish(start, NodeKind.ArrayLiteral);
-    } else if (p.at(Operator.OBraceOpen)) parseStructLiteral(p);
-    else if (p.at(Keyword.KTrue) || p.at(Keyword.KFalse)) p.leaf(NodeKind.BooleanLiteral);
-    else if (p.at(Keyword.KNull)) p.leaf(NodeKind.NullLiteral);
-    else if (t.type == TokenType.IntegerLiteral) {
-        p.advance();
-        string? number := integerLiteralValue(t.lexeme);
-        if (number == null) p.fail(DiagnosticCode.InvalidInteger, #"Invalid or out-of-range int '{t.lexeme}'", t.span);
-        else p.finish(start, NodeKind.IntegerLiteral, number);
-    } else if (t.type == TokenType.FloatingPointLiteral) {
-        p.advance();
-        p.finish(start, NodeKind.FloatLiteral, floatingLiteralText(t.lexeme));
+    Token t := p.peek();
+    t.type... {
+        when .Identifier = member(p, start, "");
+        when .Keyword |primitive(t.lexeme) || t.lexeme == Keyword.KUnsigned| = parseType(p, NodeKind.TypeExpression);
+        when .Keyword |t.lexeme == Keyword.KSelf| = p.leaf(NodeKind.NameExpression);
+        when .Keyword |p.inState, t.lexeme == Keyword.KState| = p.leaf(NodeKind.StateExpression);
+        when .Keyword |t.lexeme == Keyword.KIf| = parseIf(p, false);
+        when .Keyword |t.lexeme == |(Keyword.KTrue, Keyword.KFalse)| = p.leaf(NodeKind.BooleanLiteral);
+        when .Keyword |t.lexeme == Keyword.KNull| = p.leaf(NodeKind.NullLiteral);
+        when .Keyword |t.lexeme == Keyword.KNew| = {
+            p.advance();
+            p.expect(Operator.OParenOpen);
+            parseExpression(p);
+            p.expect(Operator.OParenClose);
+            p.finish(start, NodeKind.NewExpression);
+        };
+        when .Operator |t.op == Operator.OParenOpen| = {
+            p.advance();
+            parseExpression(p);
+            p.expect(Operator.OParenClose);
+            p.finish(start, NodeKind.GroupExpression);
+        };
+        when .Operator |t.op == Operator.OBracketOpen| = {
+            p.advance();
+            items(p, Operator.OBracketClose, false);
+            p.finish(start, NodeKind.ArrayLiteral);
+        };
+        when .Operator |t.op == Operator.OBraceOpen| = parseStructLiteral(p);
+        when .IntegerLiteral = {
+            p.advance();
+            string? number := integerLiteralValue(t.lexeme);
+            if (number == null) p.fail(DiagnosticCode.InvalidInteger, #"Invalid or out-of-range int '{t.lexeme}'", t.span);
+            else p.finish(start, NodeKind.IntegerLiteral, number);
+        };
+        when .FloatingPointLiteral = {
+            p.advance();
+            p.finish(start, NodeKind.FloatLiteral, floatingLiteralText(t.lexeme));
+        };
+        when .CharacterLiteral = parseCharacter(p);
+        when _ |stringAhead(p)| = parseString(p);
+        when _ = p.fail(DiagnosticCode.ExpectedExpression, #"Unexpected token {found(t)}", t.span);
     }
-    else if (t.type == TokenType.CharacterLiteral) parseCharacter(p);
-    else if (stringAhead(p)) parseString(p);
-    else p.fail(DiagnosticCode.ExpectedExpression, #"Unexpected token {found(t)}", t.span);
 }
 
 pub fn parseStructLiteral(Parser p) {
@@ -307,26 +319,35 @@ pub fn continueExpression(Parser p, Mark start) {
 }
 
 fn postfix(Parser p, Mark start) {
-    while (!p.failed) {
-        if (p.take(Operator.OEllipsis)) parseMatch(p, start);
-        else if (p.take(Operator.OBracketOpen)) {
-            parseExpression(p);
-            p.expect(Operator.OBracketClose);
-            p.finish(start, NodeKind.IndexExpression);
-        } else if (p.at(Operator.ODot) || p.at(Operator.OSafeDot) || p.at(Operator.OColonColon)) {
-            string op := p.advance().lexeme;
-            if (op == Operator.OColonColon && p.take(Keyword.KNew)) {
-                if (p.at(Operator.OParenOpen)) parseCallArguments(p);
-                p.finish(start, NodeKind.NewExpression, op + Keyword.KNew.spelling);
-            } else if (op == Operator.OColonColon
-                && p.take(Keyword.KDelete)) p.finish(start, NodeKind.DeleteExpression);
-            else if (op == Operator.OSafeDot) {
-                member(p, start, op);
+    while (p.isToken(TokenType.Operator)) {
+        p.peek().op... {
+            when .OEllipsis = {
+                p.advance();
+                parseMatch(p, start);
+            };
+            when .OBracketOpen = {
+                p.advance();
+                parseExpression(p);
+                p.expect(Operator.OBracketClose);
+                p.finish(start, NodeKind.IndexExpression);
+            };
+            when .OColonColon = {
+                string op := p.advance().lexeme;
+                if (p.take(Keyword.KNew)) {
+                    if (p.at(Operator.OParenOpen)) parseCallArguments(p);
+                    p.finish(start, NodeKind.NewExpression, op + Keyword.KNew.spelling);
+                } else if (p.take(Keyword.KDelete)) p.finish(start, NodeKind.DeleteExpression);
+                else member(p, start, op);
+            };
+            when .OSafeDot = {
+                member(p, start, p.advance().lexeme);
                 postfix(p, start);
                 p.finish(start, NodeKind.GuardedAccessExpression);
                 return;
-            } else member(p, start, op);
-        } else return;
+            };
+            when .ODot = member(p, start, p.advance().lexeme);
+            when _ = return;
+        }
     }
 }
 

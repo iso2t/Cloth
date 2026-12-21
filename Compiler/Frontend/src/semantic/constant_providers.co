@@ -55,8 +55,7 @@ fn<ConstantValue?> metadata(CheckedProgram program, usize body, NodeId id, bool 
     ResolvedType? subject := representedType(program, body, unit.child(id, 0), required);
     return null |subject == null|;
     def type := subject.payload();
-    string name := unit.node(id).value;
-    return name... {
+    return unit.node(id).value... name {
         when "isarray" = booleanValue(type.array());
         when "hasextent" = booleanValue(type.array() && !type.growable());
         when "isunsigned" = booleanValue(type.integer() && type.unsignedInteger());
@@ -130,14 +129,17 @@ pub fn<ConstantValue?> providerValue(CheckedProgram program, usize body, NodeId 
     }
     if (name == "size" && scalar) return textValue(scalarSize(type, program.sizeBits)::str);
     return null |name != &("min", "max") || !type.numeric()|;
-    usize width := type.width(program.sizeBits);
-    return null |width == 0|;
-    if (type.integer()) return textValue(limit(width, !type.unsignedInteger(), name == "max"));
-    string digits := width... {
-        when 16 = "65504";
-        when 32 = "3.4028234663852886e38";
-        when _ = "1.7976931348623157e308";
+    return type.width(program.sizeBits)... width {
+        when 0 = null;
+        when _ |type.integer()| = textValue(limit(width, !type.unsignedInteger(), name == "max"));
+        when _ = {
+            string digits := width... {
+                when 16 = "65504";
+                when 32 = "3.4028234663852886e38";
+                when _ = "1.7976931348623157e308";
+            };
+            def bound := floatingValue(digits, width);
+            realValue(if (name == "max") bound else -bound);
+        };
     };
-    def bound := floatingValue(digits, width);
-    return realValue(if (name == "max") bound else -bound);
 }

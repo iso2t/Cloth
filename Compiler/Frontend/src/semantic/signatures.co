@@ -80,13 +80,15 @@ fn<DeclarationInfo> operatorSignature(SymbolTable table, usize id, DeclarationIn
             problem = "has no expression form with these operands";
     }
     if (problem == "") {
-        bool comparison := isComparison(op);
-        ResolvedType? fixed = null;
-        if (op == Operator.OPointerRight) fixed = info.value;
-        else if (op == Keyword.KIs || (selector == ""
-                 && (comparison || op == |(Operator.ONot, Operator.OColon, Operator.OIndexValidate))))
-            fixed = plain(Keyword.KBoolean);
-        else if (provider && op == "str") fixed = plain(Keyword.KString);
+        ResolvedType? fixed := op... {
+            when Operator.OPointerRight.spelling = info.value;
+            when Keyword.KIs.spelling = plain(Keyword.KBoolean);
+            when "str" |provider| = plain(Keyword.KString);
+            when |(Operator.ONot.spelling, Operator.OColon.spelling, Operator.OIndexValidate.spelling)
+                |selector == ""| = plain(Keyword.KBoolean);
+            when _ |selector == "", isComparison(op)| = plain(Keyword.KBoolean);
+            when _ = null;
+        };
         if (fixed != null) {
             if (info.results::size == 0) info.results.append(fixed);
             else if (!sameType(info.results[0], fixed)) problem = "must return " + fixed.name;

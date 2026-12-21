@@ -99,14 +99,13 @@ fn checkDeclaration(CheckedProgram program, usize id, usize host ?: 0) {
     def syntax := unit.node(s.declaration);
     for (def i <- 0..syntax.childCount) {
         def child := unit.child(s.declaration, i);
-        def kind := unit.node(child).kind;
-        if (kind == |(.ReturnType, .StateOwner)) written(table, id, child);
-        else if (kind == NodeKind.TypeReference && s.kind == |(.Field, .State, .StateMethodContract, .Operator))
-            written(table, id, child);
-        else if (kind == NodeKind.ParentType) {
-            NodeId? reference := unit.first(child, NodeKind.TypeReference);
-            if (reference != null) written(table, id, reference);
-        }
+        NodeId? site := unit.node(child).kind... {
+            when |(.ReturnType, .StateOwner) = child;
+            when .TypeReference |s.kind == |(.Field, .State, .StateMethodContract, .Operator)| = child;
+            when .ParentType = unit.first(child, NodeKind.TypeReference);
+            when _ = continue;
+        };
+        if (site != null) written(table, id, site);
     }
     for (def i <- 0..syntax.childCount) {
         def part := unit.child(s.declaration, i);

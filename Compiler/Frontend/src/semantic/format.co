@@ -40,9 +40,10 @@ fn<string[]> fields(Body b, NodeId pattern, string text) {
             def error := readSpec(bytes, start, true);
             unsigned int<8>[] message = [];
             while (true) {
-                def ch := errorByte(error, message::size);
-                break |ch == 0|;
-                message.append(ch);
+                errorByte(error, message::size)... byte {
+                    when 0 = break;
+                    when _ = message.append(byte);
+                }
             }
             def reason := std::decodeUtf8(message) ?: "";
             b.table.fail(DiagnosticCode.InvalidFormat, #"format at byte {start}: {reason}", b.node(pattern).span);
@@ -193,23 +194,14 @@ pub fn<bool> checkFormat(Body b, NodeId site, usize offset, usize renderer, Reso
     usize[] instances = [];
     for (def i <- 0..operands::size) {
         def operand := operands[i];
-        def info := b.program.expression(b.body, operand);
-        break |!info.fallsThrough|;
-        continue |i == patternIndex|;
-        def type := if (info.first().name == Keyword.KNull) plain(Keyword.KString.spelling + Operator.OQuestion.spelling)
-                    else info.first();
+        def type := b.program.expression(b.body, operand)... info {
+            when _ |!info.fallsThrough| = break;
+            when _ |i == patternIndex| = continue;
+            when _ |info.first().name == Keyword.KNull| = plain(Keyword.KString.spelling + Operator.OQuestion.spelling);
+            when _ = info.first();
+        };
         instances.append(b.program.specialize(b.body, operand, renderer, plain(""), [type]));
     }
-    /*for (def i <- 0..operands::size) {
-        continue |i == patternIndex|;
-
-        def type := b.program.expression(b.body, operands[i])... {
-            when _ |!_.fallsThrough| = break; // if break/control flow works in arms
-            when _ |_.first().name == Keyword.KNull| = plain(Keyword.KString.spelling + Operator.OQuestion.spelling);
-            when _ = _.first();
-        };
-        instances.append(b.program.specialize(b.body, operands[i], renderer, plain(""), [type]));
-    }*/
     b.program.formats.append({b.body, site, operands, patternIndex, instances});
     if (!b.stopped) b.unknownEffect();
     return true;

@@ -17,11 +17,12 @@ fn<int> unicodeDigit(int scalar) = interop<C> {
 };
 
 fn<int> digitValue(char ch) {
-    int scalar := ch.toInt();
-    if (scalar >= 128) return unicodeDigit(scalar);
-    if (scalar >= 'a'.toInt() && scalar <= 'f'.toInt()) return scalar - 'a'.toInt() + 10;
-    if (scalar >= 'A'.toInt() && scalar <= 'F'.toInt()) return scalar - 'A'.toInt() + 10;
-    return scalar - '0'.toInt();
+    return ch.toInt()... scalar {
+        when >= 128 = unicodeDigit(scalar);
+        when &(>= 'a'.toInt(), <= 'f'.toInt()) = scalar - 'a'.toInt() + 10;
+        when &(>= 'A'.toInt(), <= 'F'.toInt()) = scalar - 'A'.toInt() + 10;
+        when _ = scalar - '0'.toInt();
+    };
 }
 
 pub fn<int> integerLiteralRadix(char first, char second) {
@@ -37,10 +38,12 @@ pub fn<int> integerLiteralRadix(char first, char second) {
 // Only decimal literals accept Unicode decimal digits.
 pub fn<bool> radixDigit(char ch, int radix) |radix == |(2, 8, 10, 16)| {
     if (radix == 10) return ch.isDigit();
-    int value := ch.toInt();
-    if (value >= '0'.toInt() && value <= '9'.toInt()) return value - '0'.toInt() < radix;
-    return radix == 16 && ((value >= 'a'.toInt() && value <= 'f'.toInt()) ||
-                           (value >= 'A'.toInt() && value <= 'F'.toInt()));
+    return ch.toInt()... value {
+        when &(>= '0'.toInt(), <= '9'.toInt()) = value - '0'.toInt() < radix;
+        when &(>= 'a'.toInt(), <= 'f'.toInt()) = radix == 16;
+        when &(>= 'A'.toInt(), <= 'F'.toInt()) = radix == 16;
+        when _ = false;
+    };
 }
 
 // Enforce the 65,536-bit limit without narrowing the value

@@ -404,7 +404,7 @@ pub fn<usize> buildOverflow(usize builder, string op, usize left, usize right, b
         when Operator.OPlus.spelling = "add";
         when Operator.OMinus.spelling = "sub";
         when Operator.OMul.spelling = "mul";
-        when _ = { return 0; };
+        when _ = return 0;
     };
     string name := (if (sign) "llvm.s" else "llvm.u") + operation + ".with.overflow\0";
     return overflowOp(builder, left, right, std::encodeUtf8(name));
@@ -797,14 +797,13 @@ fn<bool> callArrayRuntime(usize builder, final unsigned int<8>[] name, usize ref
 };
 
 pub fn<bool> buildArrayCall(usize builder, string operation, usize refs, usize count, usize element) {
-    bool valid := operation... {
-        when |("clear", "release") = count == 1 && element == 0;
-        when |("append", "reserve") = count == 2 && element != 0;
-        when |("insert", "remove_at", "assign") = count == 3 && element != 0;
-        when _ = false;
+    usize arity := operation... {
+        when |("clear", "release") |element == 0| = 1;
+        when |("append", "reserve") |element != 0| = 2;
+        when |("insert", "remove_at", "assign") |element != 0| = 3;
+        when _ = return false;
     };
-    return false |!valid|;
-    return callArrayRuntime(builder, std::encodeUtf8("cloth_rt_array_" + operation + "\0"), refs, count, element);
+    return count == arity && callArrayRuntime(builder, std::encodeUtf8("cloth_rt_array_" + operation + "\0"), refs, count, element);
 }
 
 // ClothCellOperations and ClothCellValueLayout share the same table
@@ -851,7 +850,7 @@ pub fn<bool> buildCellsCall(usize builder, string operation, usize refs, usize c
         when "free" = 1, "cloth_rt_cell_free";
         when "assign" = 4, "cloth_rt_cells_assign";
         when |("release", "clear") = 2, "cloth_rt_cells_" + operation;
-        when _ = { return false; };
+        when _ = return false;
     };
     return count == arity && callArrayRuntime(builder, std::encodeUtf8(routine + "\0"), refs, count, 0);
 }
@@ -886,7 +885,7 @@ pub fn<bool> buildRowsCall(usize builder, string operation, usize refs, usize co
         when |("assign", "reserve") = 3, "_layout";
         when |("insert", "remove", "from_flat", "to_flat") = 4, "_layout";
         when "set" = 5, "_layout";
-        when _ = { return false; };
+        when _ = return false;
     };
     return false |count != arity|;
     return callArrayRuntime(builder, std::encodeUtf8("cloth_rt_rows_" + operation + suffix + "\0"), refs, count, 0);

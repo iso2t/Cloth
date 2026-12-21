@@ -307,25 +307,27 @@ pub fn checkCoverage(Body b, NodeId id, ResolvedType type) {
     def base := type.payload();
     usize width = 64;
     bool sign = false;
-    Space present = {false, true, [], []};
-    if (base.integer() && base.width(b.program.sizeBits) != 0) {
-        width = base.width(b.program.sizeBits);
-        sign = !base.unsignedInteger();
-        present = interval(limit(width, sign, false), limit(width, sign, true));
-    } else if (base.name == Keyword.KBoolean) present = interval("0", "1");
-    else if (base.name == Keyword.KCharacter) {
+    Space present := base.name... {
+        when Keyword.KBoolean.spelling = interval("0", "1");
         // Unicode scalar values exclude surrogate code points.
-        present = either(interval("0", "55295"), interval("57344", "1114111"));
-    } else if (base.symbol != 0 && !base.array() && !base.borrowed()
-               && b.table.syntax(base.symbol).kind == NodeKind.EnumDeclaration) {
-        usize count = 0;
-        usize entry = b.table.head(base.symbol);
-        while (entry != 0) {
-            count++ |b.table.get(b.table.entry(entry).target).kind == SymbolKind.EnumCase|;
-            entry = b.table.entry(entry).next;
-        }
-        present = interval("0", (count - 1)::str);
-    }
+        when Keyword.KCharacter.spelling = either(interval("0", "55295"), interval("57344", "1114111"));
+        when _ |base.integer(), base.width(b.program.sizeBits) != 0| = {
+            width = base.width(b.program.sizeBits);
+            sign = !base.unsignedInteger();
+            interval(limit(width, sign, false), limit(width, sign, true));
+        };
+        when _ |base.symbol != 0, !base.array(), !base.borrowed(),
+                b.table.syntax(base.symbol).kind == NodeKind.EnumDeclaration| = {
+            usize count = 0;
+            usize entry = b.table.head(base.symbol);
+            while (entry != 0) {
+                count++ |b.table.get(b.table.entry(entry).target).kind == SymbolKind.EnumCase|;
+                entry = b.table.entry(entry).next;
+            }
+            interval("0", (count - 1)::str);
+        };
+        when _ = {false, true, [], []};
+    };
     def domain := Domain::new(b, type, width, sign, present);
     domain.check(id);
     domain::delete;
