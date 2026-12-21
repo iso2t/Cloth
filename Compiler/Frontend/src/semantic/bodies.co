@@ -341,24 +341,27 @@ fn payloadOperand(Body b, usize field, NodeId site, bool checked) {
     site = b.unit.ungroup(site);
     def n := b.node(site);
     def k := n.kind;
-    if (k == NodeKind.CastExpression)
-        payloadOperand(b, field, b.child(site, 0), checked);
-    else if (k == NodeKind.UnaryExpression) {
-        def operand := b.unit.ungroup(b.child(site, 0));
-        def kind := b.node(operand).kind;
-        if (payloadName(kind)) payloadOperand(b, field, operand, checked);
-        else if (kind != &(.IntegerLiteral, .FloatLiteral, .BooleanLiteral))
-            payloadError(b, field, site, "requires a constant literal or explicit cast");
-    } else if (k == |(.ArrayLiteral, .StructLiteral)) {
-        for (def i <- 0..n.childCount) payloadOperand(b, field, b.child(site, i), checked);
-    } else if (payloadName(k)) {
-        return |!checked|;
-        usize target := b.program.expression(b.body, site).target;
-        if (target == 0 || b.table.get(target).kind != &(.Constant, .EnumCase))
-            payloadError(b, field, site, "requires a named constant or enum case");
-    } else if (k != &(.IntegerLiteral, .FloatLiteral, .BooleanLiteral,
-                      .CharacterLiteral, .StringLiteral, .NullLiteral))
-        payloadError(b, field, site, "requires a constant literal or explicit cast");
+    k... {
+        when .CastExpression = payloadOperand(b, field, b.child(site, 0), checked);
+        when .UnaryExpression = {
+            def operand := b.unit.ungroup(b.child(site, 0));
+            def kind := b.node(operand).kind;
+            if (payloadName(kind)) payloadOperand(b, field, operand, checked);
+            else if (kind != &(.IntegerLiteral, .FloatLiteral, .BooleanLiteral))
+                payloadError(b, field, site, "requires a constant literal or explicit cast");
+        };
+        when |(.ArrayLiteral, .StructLiteral) = {
+            for (def i <- 0..n.childCount) payloadOperand(b, field, b.child(site, i), checked);
+        };
+        when |(.IntegerLiteral, .FloatLiteral, .BooleanLiteral, .CharacterLiteral, .StringLiteral, .NullLiteral) = {};
+        when _ |payloadName(k)| = {
+            return |!checked|;
+            usize target := b.program.expression(b.body, site).target;
+            if (target == 0 || b.table.get(target).kind != &(.Constant, .EnumCase))
+                payloadError(b, field, site, "requires a named constant or enum case");
+        };
+        when _ = payloadError(b, field, site, "requires a constant literal or explicit cast");
+    }
     return |!checked || b.failed()|;
     if (b.program.callTarget(b.body, site) != null)
         payloadError(b, field, site, "requires a built-in operator in a constant payload");

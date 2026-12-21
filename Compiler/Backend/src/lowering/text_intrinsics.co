@@ -80,18 +80,22 @@ pub fn textIntrinsic(FunctionLowering f, NodeId site, string key) {
             def index := m.parameter(1);
             def value := m.parameter(2);
             def name := m.spill(text, m.textLiteral(type.spelling()));
-            if (type.name == Keyword.KCharacter) m.ret(output(f, "format_char_field", text, [spec, index, name, value]));
-            else if (type.integer()) {
-                def source := m.spill(f.owner.valueType(f.context, site, type), value);
-                def width := m.constant(number, type.width(f.owner.program.sizeBits) -> int<64>);
-                def sign := m.constant(byte, if (type.unsignedInteger()) 0 else 1);
-                m.ret(output(f, "format_integer_field", text, [spec, index, name, source, width, sign]));
-            } else if (type.floating()) {
-                def wide := m.numericCast(value, m.floating(64), true);
-                m.ret(output(f, "format_float_field", text, [spec, index, name, wide]));
-            } else {
-                m.runtime("format_type_error", m.scalar(Scalar.Void), [spec, index, name]);
-                m.ret(m.initial(text));
+            type.name... {
+                when Keyword.KCharacter.spelling = m.ret(output(f, "format_char_field", text, [spec, index, name, value]));
+                when _ |type.integer()| = {
+                    def source := m.spill(f.owner.valueType(f.context, site, type), value);
+                    def width := m.constant(number, type.width(f.owner.program.sizeBits) -> int<64>);
+                    def sign := m.constant(byte, if (type.unsignedInteger()) 0 else 1);
+                    m.ret(output(f, "format_integer_field", text, [spec, index, name, source, width, sign]));
+                };
+                when _ |type.floating()| = {
+                    def wide := m.numericCast(value, m.floating(64), true);
+                    m.ret(output(f, "format_float_field", text, [spec, index, name, wide]));
+                };
+                when _ = {
+                    m.runtime("format_type_error", m.scalar(Scalar.Void), [spec, index, name]);
+                    m.ret(m.initial(text));
+                };
             }
         };
         when |("string.encode_chars", "string.concat_parts", "format.join") = {

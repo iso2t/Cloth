@@ -351,10 +351,13 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         while (narrowed::size != 0) {
             break |forWrite, program.isObject(program.expression(body, receiver).first())|;
             if (present(receiver, true)) proofs.append(receiver);
-            def kind := node(receiver).kind;
-            break |kind != &(.MemberExpression, .SafeMemberExpression, .IndexExpression)|;
+            bool guarded := node(receiver).kind... {
+                when .SafeMemberExpression = true;
+                when |(.MemberExpression, .IndexExpression) = false;
+                when _ = break;
+            };
             receiver = unit.ungroup(child(receiver, 0));
-            if (kind == NodeKind.SafeMemberExpression && !present(receiver, true)) {
+            if (guarded && !present(receiver, true)) {
                 string guard := path(receiver, true);
                 if (guard != "") narrowed.append({guard, plain(""), sharedAddress(receiver, true), "", null, null});
             }

@@ -278,10 +278,11 @@ fn<ConstantValue?> selectedArm(CheckedProgram program, usize body, NodeId id, Re
         return null;
     usize i = n.firstTest();
     while (i + 1 < n.childCount) {
-        ConstantValue? condition := evaluateConstant(program, body, unit.child(id, i), required, inputs = inputs);
-        return null |condition == null|;
-        if (condition.truth()) { i++; break; }
-        i += 2;
+        evaluateConstant(program, body, unit.child(id, i), required, inputs = inputs)... condition {
+            when null = return null;
+            when _ |condition.truth()| = { i++; break; };
+            when _ = { i += 2; };
+        }
     }
     return null |i >= n.childCount|;
     def selected := unit.childNode(id, i);
@@ -297,13 +298,16 @@ fn<ConstantValue?> evaluate(CheckedProgram program, usize body, NodeId id, bool 
     def unit := table.unit(program.symbolFor(body));
     def n := unit.node(id);
     def k := n.kind;
-    return textValue(n.value) |k == |(NodeKind.IntegerLiteral, NodeKind.CharacterLiteral, NodeKind.StringLiteral)|;
-    if (k == NodeKind.BooleanLiteral) return booleanValue(n.value == Keyword.KTrue);
-    if (k == NodeKind.QuantifiedComparison)
-        return evaluateConstant(program, body, unit.child(id, 1), required, membership, flow, testing, inputs);
-    if (k == |(.GroupExpression, .ExpressionStatement, .MatchPattern, .MatchSubject) || (k == NodeKind.Block && n.childCount == 1))
-        return evaluateConstant(program, body, unit.child(id, 0), required, membership, flow, testing, inputs);
-    def info := program.expression(body, id);
+    def info := k... {
+        when |(.IntegerLiteral, .CharacterLiteral, .StringLiteral) = return textValue(n.value);
+        when .BooleanLiteral = return booleanValue(n.value == Keyword.KTrue);
+        when .QuantifiedComparison =
+            return evaluateConstant(program, body, unit.child(id, 1), required, membership, flow, testing, inputs);
+        when |(.GroupExpression, .ExpressionStatement, .MatchPattern, .MatchSubject, .Block)
+            |k != NodeKind.Block || n.childCount == 1| =
+            return evaluateConstant(program, body, unit.child(id, 0), required, membership, flow, testing, inputs);
+        when _ = program.expression(body, id);
+    };
     return null |info.results::size != 1 || !info.fallsThrough || info.receiver|;
     def type := info.first();
     if (testing) {

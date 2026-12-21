@@ -44,7 +44,11 @@ pub fn<bool> sameName(string a, string b) {
 pub fn<bool> nameBefore(string a, string b) {
     for (def i <- 0..a::size) {
         return false |i == b::size|;
-        if (a.charAt(i) != b.charAt(i)) return a.charAt(i).toInt() < b.charAt(i).toInt();
+        char right := b.charAt(i);
+        a.charAt(i)... left {
+            when == right = continue;
+            when _ = return left.toInt() < right.toInt();
+        }
     }
     return a::size < b::size;
 }
@@ -66,9 +70,10 @@ pub fn<string> canonicalName(string name) {
     return name |data == 0|;
     unsigned int<8>[] bytes = [];
     while (true) {
-        def byte := nextByte(data, bytes::size);
-        break |byte == 0|;
-        bytes.append(byte);
+        nextByte(data, bytes::size)... byte {
+            when 0 = break;
+            when _ = bytes.append(byte);
+        }
     }
     release(data);
     return std::decodeUtf8(bytes) ?: name;

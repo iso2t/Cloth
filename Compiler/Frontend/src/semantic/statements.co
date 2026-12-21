@@ -416,25 +416,30 @@ fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null) {
                 break;
             }
         }
-        def kind := b.node(root).kind;
-        break |kind != &(.GroupExpression, .IndexExpression, .MemberExpression)|;
-        root = b.child(root, 0);
+        root = b.node(root).kind... {
+            when |(.GroupExpression, .IndexExpression, .MemberExpression) = b.child(root, 0);
+            when _ = break;
+        };
     }
-    if (target.target != 0 && b.table.get(target.target).kind == SymbolKind.Constant)
-        b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot assign to a constant", b.unit.nameSpan(id), "", b.table.get(target.target).span);
-    if (target.target != 0 && b.table.get(target.target).kind == SymbolKind.Field) {
-        if (n.kind == NodeKind.MemberExpression) {
-            usize base := b.program.expression(b.body, b.child(id, 0)).target;
-            if (base != 0 && b.table.get(base).kind == SymbolKind.Constant)
-                b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot modify a field of a constant", n.span, "", b.table.get(base).span);
+    if (target.target != 0) {
+        def symbol := b.table.get(target.target);
+        symbol.kind... {
+            when .Constant = b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot assign to a constant",
+                                          b.unit.nameSpan(id), "", symbol.span);
+            when .Field = {
+                if (n.kind == NodeKind.MemberExpression) {
+                    usize base := b.program.expression(b.body, b.child(id, 0)).target;
+                    if (base != 0 && b.table.get(base).kind == SymbolKind.Constant)
+                        b.table.fail(DiagnosticCode.ImmutableBinding, "Cannot modify a field of a constant", n.span, "", b.table.get(base).span);
+                }
+                if (b.initializing != 0) b.table.fail(DiagnosticCode.PartialClassInstance,
+                    "Instance fields are read-only during field initialization", n.span);
+                if (!b.table.writableField(target.target))
+                    b.table.fail(DiagnosticCode.ImmutableBinding, #"Cannot modify final field '{symbol.name}'", n.span, "", symbol.span);
+            };
+            when _ = {};
         }
-        if (b.initializing != 0) b.table.fail(DiagnosticCode.PartialClassInstance,
-            "Instance fields are read-only during field initialization", n.span);
-        def field := b.table.get(target.target);
-        if (!b.table.writableField(target.target))
-            b.table.fail(DiagnosticCode.ImmutableBinding, #"Cannot modify final field '{field.name}'", n.span, "", field.span);
-    }
-    if (n.kind == NodeKind.ProviderExpression && target.target == 0)
+    } else if (n.kind == NodeKind.ProviderExpression)
         b.table.fail(DiagnosticCode.ReadOnlyProvider, #"Compiler data accessor '{n.value}' is read-only",
                      b.unit.nameSpan(id), "here", null, "",
                      "Copy the result into a mutable binding before changing that independent value.");
@@ -888,6 +893,30 @@ fn rangeStep(Body b, NodeId id, ResolvedType counter) {
         b.table.fail(DiagnosticCode.InvalidForLoop, "A floating range requires finite values", operandSpan(b.unit, rhs));
 }
 
+fn<ResolvedType> collectionElement(Body b, NodeId id, ResolvedType source) {
+    return b.table.member(source.symbol, Operator.OForeach.spelling, SymbolKind.Operator)... op {
+        when 0 = {
+            b.table.fail(DiagnosticCode.InvalidForLoop,
+                         "Expected a range, array, or collection with an iteration operator", b.part(id, 1).span);
+            plain("");
+        };
+        when _ = {
+            usize body := b.program.specialize(b.body, id, op, source, []);
+            def results := b.program.signature(op).results;
+            return plain("") |results::size == 0|;
+            string result := results[0].name;
+            return plain("") |!result.startsWith(SNAPSHOT_PREFIX) || !result.endsWith(Operator.OGreater.spelling)|;
+            // Resolve the declared element in the operator's scope, then
+            // substitute the receiver's arguments in their application scope.
+            // A private caller type may be invisible from the library.
+            string name := result.removePrefix(SNAPSHOT_PREFIX).removeSuffix(Operator.OGreater.spelling);
+            def element := memberType(b, typeNamed(b.table, op, name), source, source.symbol);
+            b.program.recordCall(b.body, id, op, [], body, 2);
+            element;
+        };
+    };
+}
+
 fn<ExpressionInfo> loop(Body b, NodeId id) {
     Node n := b.node(id);
     // A for source runs just once, before the first back edge. Keep its
@@ -947,23 +976,7 @@ fn<ExpressionInfo> loop(Body b, NodeId id) {
         } else if (n.childCount == 4)
             b.table.fail(DiagnosticCode.InvalidForLoop, "An explicit loop step requires a numeric range source", b.part(id, 2).span);
         else if (source.array()) element = source.element();
-        else if (b.table.member(source.symbol, Operator.OForeach.spelling, SymbolKind.Operator) != 0) {
-            usize op := b.table.member(source.symbol, Operator.OForeach.spelling, SymbolKind.Operator);
-            usize body := b.program.specialize(b.body, id, op, source, []);
-            // Resolve the declared element in the operator's scope, then
-            // substitute the receiver's arguments in their application scope.
-            // A private caller type may be invisible from the library.
-            if (b.program.signature(op).results::size > 0) {
-                string result := b.program.signature(op).results[0].name;
-                if (result.startsWith(SNAPSHOT_PREFIX) && result.endsWith(Operator.OGreater.spelling)) {
-                    string name := result.removePrefix(SNAPSHOT_PREFIX).removeSuffix(Operator.OGreater.spelling);
-                    ResolvedType item := typeNamed(b.table, op, name);
-                    element = memberType(b, item, source, source.symbol);
-                    b.program.recordCall(b.body, id, op, [], body, 2);
-                }
-            }
-        }
-        else b.table.fail(DiagnosticCode.InvalidForLoop, "Expected a range, array, or collection with an iteration operator", b.part(id, 1).span);
+        else element = collectionElement(b, id, source);
         if (expected != null) {
             if (!b.accepts(expected, element))
                 b.table.fail(DiagnosticCode.InvalidForLoop, #"Expected {expected.name}, found {element.name}", b.node(target).span);
@@ -1020,7 +1033,7 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
     n.kind... {
         when .BindingDeclaration = bind(b, id);
         when |(.Assignment, .Update) = assign(b, id);
-        when |(.WhileStatement, .DoWhileStatement, .ForStatement) = { return loop(b, id); };
+        when |(.WhileStatement, .DoWhileStatement, .ForStatement) = return loop(b, id);
         when |(.IfStatement, .LoopGuard, .JumpGuard, .StateGuard, .AssignmentGuard) = {
             def flow := conditional(b, id, false, null);
             if (!b.failed() && n.kind == NodeKind.StateGuard) checkGuardedStateOperation(b, b.child(b.child(id, 1), 0));
@@ -1046,7 +1059,7 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
                 b.table.fail(DiagnosticCode.ReturnValueRequired, "A return value is required", n.span, "", b.deferredBinding);
             return empty(false);
         };
-        when |(.Block, .DeferredBlock) = { return block(b, id, false, null); };
+        when |(.Block, .DeferredBlock) = return block(b, id, false, null);
         when .ExpressionStatement = {
             def item := b.child(id, 0);
             if (b.node(item).kind == NodeKind.MatchExpression) {
@@ -1058,7 +1071,7 @@ pub fn<ExpressionInfo> statement(Body b, NodeId id) {
             def result := expression(b, item);
             return result |!b.stopped|;
         };
-        when _ = { return expression(b, id); };
+        when _ = return expression(b, id);
     }
     return empty() |!b.stopped|;
     b.stopped = false;

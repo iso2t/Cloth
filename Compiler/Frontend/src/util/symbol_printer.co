@@ -10,17 +10,21 @@ fn<string> parameters(SourceUnit u, NodeId id, bool primary) {
     for (def i <- 0..u.node(id).childCount) {
         NodeId child := u.child(id, i);
         Node n := u.node(child);
-        string part = "";
-        if (n.kind == NodeKind.PublicBlock && primary) part = parameters(u, child, true);
-        else if (n.kind == NodeKind.Parameter || (primary && n.kind == NodeKind.HeaderField)) {
-            NodeId? type := u.first(child, NodeKind.TypeReference);
-            if (type != null) {
-                part = u.node(type).value;
-                part += Operator.OEllipsis.spelling |u.modifier(child, Operator.OEllipsis)|;
-                part += " ";
-            }
-            part += n.value;
-        }
+        string part := n.kind... {
+            when .PublicBlock |primary| = parameters(u, child, true);
+            when .HeaderField |!primary| = continue;
+            when |(.Parameter, .HeaderField) = {
+                NodeId? type := u.first(child, NodeKind.TypeReference);
+                string prefix = "";
+                if (type != null) {
+                    prefix = u.node(type).value;
+                    prefix += Operator.OEllipsis.spelling |u.modifier(child, Operator.OEllipsis)|;
+                    prefix += " ";
+                }
+                prefix + n.value;
+            };
+            when _ = continue;
+        };
         continue |part == ""|;
         text += ", " |text != ""|;
         text += part;
@@ -35,24 +39,30 @@ fn printScope(SymbolTable table, usize scope, string indent) {
         Symbol s := table.get(id);
         SourceUnit u := table.unit(id);
         string visibility := if (s.visible) "public" else "private";
-        string suffix = "";
-        if (callable(s.kind)) {
-            string params := parameters(u, s.declaration, s.primary);
-            suffix = Operator.OParenOpen.spelling + params + Operator.OParenClose.spelling;
-            bool first = true;
-            for (def j <- 0..table.syntax(id).childCount) {
-                Node item := u.childNode(s.declaration, j);
-                continue |item.kind != NodeKind.ReturnType|;
-                suffix += (if (first) " -> " else ", ") + item.value;
-                first = false;
-            }
-            suffix += " (primary)" |s.primary|;
-        } else if (s.kind == |(.Field, .Constant)) {
-            NodeId? type := u.first(s.declaration, NodeKind.TypeReference);
-            suffix = ": " + u.node(type).value |type != null|;
-            if (s.kind == SymbolKind.Field && table.syntax(scope).kind == NodeKind.ClassDeclaration)
-                suffix += #" (field {s.ordinal})";
-        } else if (s.kind == SymbolKind.EnumCase) suffix = #" (case {s.ordinal})";
+        string suffix := s.kind... {
+            when .EnumCase = #" (case {s.ordinal})";
+            when |(.Field, .Constant) = {
+                NodeId? type := u.first(s.declaration, NodeKind.TypeReference);
+                string text = if (type == null) "" else ": " + u.node(type).value;
+                if (s.kind == SymbolKind.Field && table.syntax(scope).kind == NodeKind.ClassDeclaration)
+                    text += #" (field {s.ordinal})";
+                text;
+            };
+            when _ |callable(s.kind)| = {
+                string params := parameters(u, s.declaration, s.primary);
+                string text = Operator.OParenOpen.spelling + params + Operator.OParenClose.spelling;
+                bool first = true;
+                for (def j <- 0..table.syntax(id).childCount) {
+                    Node item := u.childNode(s.declaration, j);
+                    continue |item.kind != NodeKind.ReturnType|;
+                    text += (if (first) " -> " else ", ") + item.value;
+                    first = false;
+                }
+                text += " (primary)" |s.primary|;
+                text;
+            };
+            when _ = "";
+        };
         std::println(#"{indent}{visibility} {s.kind::name} {s.name}{suffix} [{s.span::str}]");
         if (table.head(id) != 0) printScope(table, id, indent + "  ");
         i = table.entry(i).next;

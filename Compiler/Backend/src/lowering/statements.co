@@ -251,12 +251,13 @@ pub fn<bool> statement(FunctionLowering f, NodeId id) {
             // Borrow sites in conditions, step expressions and deferred reads
             // can repeat even when no break/continue target has been installed.
             f.loopDepth++;
-            if (n.kind != NodeKind.ForStatement) loop(f, id);
-            else if (!f.owner.program.expression(f.context, f.unit.child(id, 1)).fallsThrough)
-                expression(f, f.unit.child(id, 1));
-            else if (f.typeOf(f.unit.child(id, 1)).array() || f.owner.program.callTarget(f.context, id) != null)
-                arrayLoop(f, id);
-            else rangeLoop(f, id);
+            if (n.kind == NodeKind.ForStatement) {
+                f.unit.child(id, 1)... source {
+                    when _ |!f.owner.program.expression(f.context, source).fallsThrough| = expression(f, source);
+                    when _ |f.typeOf(source).array() || f.owner.program.callTarget(f.context, id) != null| = arrayLoop(f, id);
+                    when _ = rangeLoop(f, id);
+                }
+            } else loop(f, id);
             f.loopDepth--;
         };
         when |(.BreakStatement, .ContinueStatement) = loopJump(f, id);

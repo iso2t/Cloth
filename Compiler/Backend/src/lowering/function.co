@@ -349,9 +349,11 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     }
 
     pub mt<ValueRef> parameterValue(NodeId id, ResolvedType type) {
-        Binding? item := lookup(id);
-        return {0, 0} |item == null|;
-        return if (item.direct) item.value else readSlot(self, id, type, item.value);
+        return lookup(id)... item {
+            when null = {0, 0};
+            when _ |item.direct| = item.value;
+            when _ = readSlot(self, id, type, item.value);
+        };
     }
 
     pub mt<ValueRef> read(NodeId id) {
@@ -385,25 +387,28 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             return null |slot.witness.handle != 0, typeOf(id).nullable()|;
             return view(id, slot.operand, true);
         }
-        if (unit.node(id).kind == NodeKind.GroupExpression) return localSlot(unit.child(id, 0), immutableOnly, immediate);
-        if (unit.node(id).kind == NodeKind.IndexExpression) {
-            return null |tracksShape(typeOf(id)) || owner.program.indexed(context, id) != null|;
-            ValueRef? slot := indexSlot(self, id, immutableOnly, false, immediate);
-            return null |slot == null|;
-            return view(id, slot, true);
-        }
-        if (unit.node(id).kind == NodeKind.MemberExpression) {
-            return null |tracksShape(typeOf(id))|;
-            NodeId root := fieldRoot(self, id);
-            ValueRef? slot := localSlot(root, immutableOnly);
-            return null |slot == null|;
-            checkCell(root);
-            return view(id, project(self, root, id, slot, true), true);
-        }
-        return null |unit.node(id).kind != NodeKind.NameExpression|;
-        Binding? item := lookup(id);
-        return null |item == null || item.direct || (immutableOnly && !independent(item))|;
-        return view(id, item.value, true);
+        return unit.node(id).kind... {
+            when .GroupExpression = localSlot(unit.child(id, 0), immutableOnly, immediate);
+            when |(.IndexExpression, .MemberExpression) |tracksShape(typeOf(id))| = null;
+            when .IndexExpression |owner.program.indexed(context, id) == null| = {
+                ValueRef? slot := indexSlot(self, id, immutableOnly, false, immediate);
+                return null |slot == null|;
+                view(id, slot, true);
+            };
+            when .MemberExpression = {
+                NodeId root := fieldRoot(self, id);
+                ValueRef? slot := localSlot(root, immutableOnly);
+                return null |slot == null|;
+                checkCell(root);
+                view(id, project(self, root, id, slot, true), true);
+            };
+            when .NameExpression = {
+                Binding? item := lookup(id);
+                return null |item == null || item.direct || (immutableOnly && !independent(item))|;
+                view(id, item.value, true);
+            };
+            when _ = null;
+        };
     }
 
     // Retrieve the original descriptor without evaluating the pointer
@@ -908,14 +913,15 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         NodeId? intrinsic := unit.first(declaration, NodeKind.IntrinsicBody);
         if (fallback == null && intrinsic != null && owner.program.table.file(symbol.file).standard) {
             string quote := Operator.ODoubleQuotation.spelling;
-            def key := unit.node(intrinsic).value.removePrefix(quote).removeSuffix(quote);
-            if (key == |("system.exit", "system.exit_message"))
-                exitIntrinsic(self, key == "system.exit_message");
-            else if (key.startsWith("io.file.")) fileIntrinsic(self, intrinsic, key);
-            else if (key.startsWith("collections.ownership.")) ownershipIntrinsic(self, intrinsic, key);
-            else if (key == |("float.abs", "integer.leading_zeros", "integer.trailing_zeros")
-                || key.startsWith("numeric.") || key.startsWith("math.")) numericIntrinsic(self, intrinsic, key);
-            else textIntrinsic(self, intrinsic, key);
+            unit.node(intrinsic).value.removePrefix(quote).removeSuffix(quote)... key {
+                when "system.exit" = exitIntrinsic(self, false);
+                when "system.exit_message" = exitIntrinsic(self, true);
+                when |("float.abs", "integer.leading_zeros", "integer.trailing_zeros") = numericIntrinsic(self, intrinsic, key);
+                when _ |key.startsWith("io.file.")| = fileIntrinsic(self, intrinsic, key);
+                when _ |key.startsWith("collections.ownership.")| = ownershipIntrinsic(self, intrinsic, key);
+                when _ |key.startsWith("numeric.") || key.startsWith("math.")| = numericIntrinsic(self, intrinsic, key);
+                when _ = textIntrinsic(self, intrinsic, key);
+            }
             return;
         }
         bool object := owner.objectMethod(context) || symbol.kind == SymbolKind.Destructor

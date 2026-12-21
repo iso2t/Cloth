@@ -164,9 +164,10 @@ pub fn<string[]?> directoryNames(string parent) {
         break |entry == 0|;
         unsigned int<8>[] bytes = [];
         while (true) {
-            def byte := nameByte(entry, bytes::size);
-            break |byte == 0|;
-            bytes.append(byte);
+            nameByte(entry, bytes::size)... byte {
+                when 0 = break;
+                when _ = bytes.append(byte);
+            }
         }
         string? name := std::decodeUtf8(bytes);
         if (name != null && name != &(".", "..")) names.append(name);

@@ -32,7 +32,8 @@ fn<CType?> classify(ResolvedType type) {
         when Keyword.KUsize.spelling = CType.Size;
         when BYTE_ARRAY = CType.Bytes;
         when Keyword.KIsize.spelling = null;
-        when _ = if (type.numeric()) numericType(type) else null;
+        when _ |type.numeric()| = numericType(type);
+        when _ = null;
     };
 }
 
@@ -56,9 +57,11 @@ fn<CType?> numericType(ResolvedType type) {
 fn<bool> identifier(string name) {
     return false |name == ""|;
     for (def i <- 0..name::size) {
-        int ch := name.charAt(i).toInt();
-        continue |ch == 95 || (ch >= 97 && ch <= 122) || (ch >= 65 && ch <= 90)|;
-        return false |i == 0 || ch < 48 || ch > 57|;
+        name.charAt(i).toInt()... {
+            when |(65..=90, 95, 97..=122) = continue;
+            when 48..=57 |i != 0| = continue;
+            when _ = return false;
+        }
     }
     return true;
 }

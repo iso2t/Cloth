@@ -64,12 +64,11 @@ pub fn<bool> acceptsHeap(CheckedProgram program, usize target) {
     return unit.first(symbol.declaration, NodeKind.Block) != null || unit.first(symbol.declaration, NodeKind.ExpressionBody) != null;
 }
 
-pub fn<string> memoryOperation(Body b, usize target) {
-    def key := b.program.signature(target).intrinsic;
-    return "move" |key == "memory.move"|;
-    return "free" |key == "memory.free"|;
-    return "";
-}
+pub fn<string> memoryOperation(Body b, usize target) = b.program.signature(target).intrinsic... {
+    when "memory.move" = "move";
+    when "memory.free" = "free";
+    when _ = "";
+};
 
 // Consuming the slot does not read its payload. In particular, freeing
 // the cell after deleting a class instance stored in it is valid.

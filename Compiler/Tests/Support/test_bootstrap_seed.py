@@ -284,6 +284,66 @@ fn<string> example(int when) = "x... { when _ = 1; }";
 /* x... { when _ = {}; } */'''
         self.assertEqual(seed.seed_source(source, {}), source)
 
+    def test_seed_captures_subject_once_and_preserves_loop_jumps(self):
+        source = """def type := program.expression(body, operands[i])... info {
+            when _ |!info.fallsThrough| = break;
+            when _ |skip, check(i, info)| = continue;
+            when _ = info.first();
+        };"""
+        prefix = "def info := program.expression(body, operands[i]); def type := info... {"
+        body = "{ if (!info.fallsThrough) { break; } else if ((skip) && (check(i, info))) { continue; } else { info.first(); } }"
+        modern = prefix + " when _ = " + body + "; };"
+        legacy = prefix + " else " + body + " };"
+        self.assertEqual(seed.seed_source(source, {}, False).split(), modern.split())
+        self.assertEqual(seed.seed_source(source, {}).split(), legacy.split())
+
+    def test_seed_nullable_subject_and_guarded_fallback(self):
+        source = """return lookup(id)... item {
+            when null = return {0, 0};
+            when _ |item.direct| = item.value;
+            when _ = { read(item); };
+        };
+        mt<Binding?> lookup(NodeId id) = null;"""
+        prefix = "Binding? item := lookup(id); return item... {"
+        tail = "}; mt<Binding?> lookup(NodeId id) = null;"
+        body = "{ if (item.direct) { item.value; } else { read(item); } }"
+        modern = prefix + " when null = { return {0, 0}; }; when _ = " + body + "; " + tail
+        legacy = prefix + " null { return {0, 0}; } else " + body + " " + tail
+        self.assertEqual(seed.seed_source(source, {}, False).split(), modern.split())
+        self.assertEqual(seed.seed_source(source, {}).split(), legacy.split())
+
+    def test_seed_direct_jumps_without_guards(self):
+        source = "kind... { when .Next = continue; when .Done = break; when _ = return; }"
+        modern = "kind... { when .Next = { continue; }; when .Done = { break; }; when _ = { return; }; }"
+        legacy = "kind... { .Next { continue; } .Done { break; } else { return; } }"
+        self.assertEqual(seed.seed_source(source, {}, False).split(), modern.split())
+        self.assertEqual(seed.seed_source(source, {}).split(), legacy.split())
+
+    def test_seed_assignment_and_guarded_jump_in_loop(self):
+        source = """mt<Ownership?> owner(usize item) = null;
+        while (ancestor != 0) {
+            ancestor = owner(ancestor)... parent {
+                when null = break;
+                when _ = parent.list;
+            };
+            peek()... ch { when 0 = break; when _ = return false |!scan(ch)|; }
+        }"""
+        prefix = """mt<Ownership?> owner(usize item) = null;
+        while (ancestor != 0) {
+            Ownership? parent := owner(ancestor); ancestor = parent... {"""
+        modern = prefix + """
+                when null = { break; }; when _ = parent.list;
+            };
+            def ch := peek(); ch... { when 0 = { break; }; when _ = { if (!scan(ch)) return false; }; }
+        }"""
+        legacy = prefix + """
+                null { break; } else = parent.list;
+            };
+            def ch := peek(); ch... { 0 { break; } else { if (!scan(ch)) return false; } }
+        }"""
+        self.assertEqual(seed.seed_source(source, {}, False).split(), modern.split())
+        self.assertEqual(seed.seed_source(source, {}).split(), legacy.split())
+
     def test_seed_omits_contracts_but_translates_guards_in_the_body(self):
         source = """typedef<struct> Span |first <= past| {
             pub usize first, pub usize past;

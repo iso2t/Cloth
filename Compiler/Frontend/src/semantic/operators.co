@@ -54,15 +54,16 @@ fn<bool> fits(string digits, string type, bool negative, usize sizeBits) {
 // Literal operands can be diagnosed at their source. A computed divisor
 // or shift count is checked by the backend on the path that evaluates it.
 fn<string> signedLiteral(Body b, NodeId id) {
-    Node n := b.node(id);
+    def site := b.unit.ungroup(id);
+    def n := b.node(site);
     return n.value |n.kind == NodeKind.IntegerLiteral|;
-    if (n.kind == NodeKind.GroupExpression) return signedLiteral(b, b.child(id, 0));
-    if (n.kind == NodeKind.UnaryExpression && n.value == |(Operator.OPlus, Operator.OMinus)) {
-        string digits := signedLiteral(b, b.child(id, 0));
-        return digits |digits == |("", "0") || n.value == Operator.OPlus|;
-        return if (digits.startsWith("-")) digits.removePrefix("-") else "-" + digits;
-    }
-    return "";
+    return "" |n.kind != NodeKind.UnaryExpression || n.value != &(Operator.OPlus, Operator.OMinus)|;
+    return signedLiteral(b, b.child(site, 0))... digits {
+        when |("", "0") = digits;
+        when _ |n.value == Operator.OPlus| = digits;
+        when _ |digits.startsWith("-")| = digits.removePrefix("-");
+        when _ = "-" + digits;
+    };
 }
 
 pub fn<bool> integerOperand(Body b, ResolvedType t) {

@@ -93,12 +93,18 @@ SEED_TOKEN = re.compile(rf"//[^\n]*|/\*[\s\S]*?\*/|{QUOTED}|\.\.\.|\.\.=|===|[=!
 
 
 def seed_control_flow(source, legacy_matches):
-    if "|" not in source and (not legacy_matches or "..." not in source):
+    if "|" not in source and "..." not in source:
         return source
     tokens = [m for m in SEED_TOKEN.finditer(source) if not m[0].startswith(("//", "/*"))]
     words = [m[0] for m in tokens]
     stack, close = [], {}
+    nullable_results = {}
     for i, word in enumerate(words):
+        # The driver captures nullable results of direct calls declared
+        # in the same file. Older seeds need their explicit local types.
+        if (word in ("fn", "mt") and i + 6 < len(words) and words[i + 1] == "<"
+                and words[i + 3:i + 5] == ["?", ">"] and words[i + 6] == "("):
+            nullable_results[words[i + 5]] = words[i + 2] + "?"
         if word in ("(", "[", "{"):
             stack.append(i)
         elif word in (")", "]", "}") and stack:
@@ -165,6 +171,22 @@ def seed_control_flow(source, legacy_matches):
         return (words[last - 1] == "}" and find(first, last, ",") == last
                 and (words[first] == "if" or find(first, last, "...") < last))
 
+    def capture(dots):
+        # Driver matches name the result of a call at the start of a
+        # statement, in a return or in a binding. Evaluate that call once.
+        subject = words[dots + 1]
+        start = statement_start(dots)
+        value = start + 1 if words[start] == "return" else start
+        binding = min(find(value, dots, ":="), find(value, dots, "="))
+        if binding < dots:
+            value = binding + 1
+        kind = "def"
+        if close.get(value + 1) == dots - 1:
+            kind = nullable_results.get(words[value], kind)
+        prefix = source[tokens[start].start():tokens[value].start()]
+        expr = source[tokens[value].start():tokens[dots].start()].rstrip()
+        edits.append((tokens[start].start(), tokens[dots + 1].end(), f"{kind} {subject} := {expr}; {prefix}{subject}..."))
+
     edits = []
     header_end = -1
     for i, word in enumerate(words):
@@ -194,16 +216,44 @@ def seed_control_flow(source, legacy_matches):
             opening = suffix(first, i)
             action = source[tokens[first].start():tokens[opening].start()].rstrip()
             edits.append((tokens[first].start(), tokens[i].end(), condition(opening, i) + " " + action))
-        if word != "..." or i + 1 == len(words) or words[i + 1] != "{":
+        if word != "..." or i + 1 == len(words):
             continue
-        arm, end = i + 2, close[i + 1]
+        brace = i + 1
+        if words[brace].isidentifier() and words[brace + 1:brace + 2] == ["{"]:
+            capture(i)
+            brace += 1
+        if words[brace] != "{":
+            continue
+        arm, end = brace + 1, close[brace]
+        fallback = False
         while arm < end and words[arm] == "when":
             first = arm + 1
             assign = find(first, end, "=")
             semi = find(assign + 1, end, ";")
             if semi >= end:
                 raise ValueError("expected '= body;' in a compiler match arm")
-            if words[assign - 1] == "|":
+            guarded = words[assign - 1] == "|"
+            # The compiler uses guarded wildcards as a trailing sequence.
+            # A single fallback block can return a value or jump out of
+            # the enclosing loop, just like the original arms.
+            if fallback or (words[first] == "_" and guarded):
+                if words[first] != "_":
+                    raise ValueError("expected only wildcards after a guarded wildcard in the seed driver")
+                prefix = "else" if fallback else ("else {" if legacy_matches else "when _ = {")
+                tail = ""
+                if guarded:
+                    prefix += " " + condition(first + 1, assign - 1)
+                else:
+                    tail = " }" if legacy_matches else " };"
+                if not is_block(assign + 1, semi):
+                    prefix += " {"
+                    tail = "; }" + tail
+                edits.append((tokens[arm].start(), tokens[assign].end(), prefix))
+                edits.append((tokens[semi].start(), tokens[semi].end(), tail))
+                fallback = guarded
+                arm = semi + 1
+                continue
+            if guarded:
                 opening = suffix(first, assign - 1)
                 # Seeds with 'when' still need a single predicate per arm.
                 guard = condition(opening, assign - 1, keep_pipes=not legacy_matches)
@@ -215,10 +265,15 @@ def seed_control_flow(source, legacy_matches):
                     edits.append((tokens[arm].start(), tokens[first].end(), "else"))
                 else:
                     edits.append((tokens[arm].start(), tokens[arm].end(), ""))
-                if is_block(assign + 1, semi):
-                    edits.append((tokens[assign].start(), tokens[assign].end(), ""))
-                    edits.append((tokens[semi].start(), tokens[semi].end(), ""))
+            if words[assign + 1] in ("return", "break", "continue"):
+                edits.append((tokens[assign].start(), tokens[assign].end(), "{" if legacy_matches else "= {"))
+                edits.append((tokens[semi].start(), tokens[semi].end(), "; }" if legacy_matches else "; };"))
+            elif legacy_matches and is_block(assign + 1, semi):
+                edits.append((tokens[assign].start(), tokens[assign].end(), ""))
+                edits.append((tokens[semi].start(), tokens[semi].end(), ""))
             arm = semi + 1
+        if fallback:
+            raise ValueError("expected an unguarded wildcard at the end of a seed driver match")
     parts, pos = [], 0
     for start, end, replacement in sorted(edits):
         parts.extend((source[pos:start], replacement))
@@ -314,7 +369,8 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
 
             # Some development seeds parse guard lists but still embed
             # absolute paths, which would make the two stages differ.
-            if not accepts("pub fn test(bool ok) |ok, ok| {}", "--kind", "library", "--module-name", "Probe",
+            probe_source = "pub fn test(bool ok) |ok, ok| { ok... value { when _ |value| = return; when _ = {}; } }"
+            if not accepts(probe_source, "--kind", "library", "--module-name", "Probe",
                            "--emit", "llvm-ir", "-o", ir) or b'c"probe.co\\00"' not in ir.read_bytes():
                 print("Building a compatibility driver with the older seed", flush=True)
                 legacy_matches = not accepts("fn test(bool ok) { ok... { when _ = {}; } }", "-P")

@@ -22,17 +22,19 @@ fn validate(Body b, NodeId id, bool resolved) {
     def k := n.kind;
     string reason = "";
     if (!resolved) {
-        if (k == |(.CallExpression, .MemberCallExpression, .SafeMemberCallExpression, .ScopedCallExpression,
-                  .NewExpression, .DeleteExpression, .StateTransition, .Assignment, .Update, .BindingDeclaration,
-                  .ReturnStatement, .BreakStatement, .ContinueStatement, .ForStatement, .WhileStatement,
-                  .DoWhileStatement, .InterpolatedString, .StructLiteral))
-            reason = "A type guard requires a side-effect-free condition";
-        // Formatting an array can dispatch to each element's ::str
-        // operator without binding a call on the array expression.
-        else if (k == NodeKind.ProviderExpression && n.value == "str")
-            reason = "A type guard cannot format a value";
-        else if (k == NodeKind.UnaryExpression && n.value == |(Operator.OMul, Operator.OAmpersand))
-            reason = "A type guard cannot use a borrowed address";
+        reason = k... {
+            when |(.CallExpression, .MemberCallExpression, .SafeMemberCallExpression, .ScopedCallExpression,
+                   .NewExpression, .DeleteExpression, .StateTransition, .Assignment, .Update, .BindingDeclaration,
+                   .ReturnStatement, .BreakStatement, .ContinueStatement, .ForStatement, .WhileStatement,
+                   .DoWhileStatement, .InterpolatedString, .StructLiteral) =
+                "A type guard requires a side-effect-free condition";
+            // Formatting an array can dispatch to each element's ::str
+            // operator without binding a call on the array expression.
+            when .ProviderExpression |n.value == "str"| = "A type guard cannot format a value";
+            when .UnaryExpression |n.value == |(Operator.OMul, Operator.OAmpersand)| =
+                "A type guard cannot use a borrowed address";
+            when _ = "";
+        };
     } else {
         def program := b.program;
         if (program.callTarget(b.body, id) != null || program.indexed(b.body, id) != null

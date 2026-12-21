@@ -88,17 +88,18 @@ fn<bool> standardNamespace(SymbolTable table, usize scope) {
 
 fn registerFamily(SymbolTable table, usize id, string key, TokenSpan span) {
     def symbol := table.get(id);
-    string name := key... {
-        when "primitive.integer" = "Integer";
-        when "primitive.float" = "Float";
-        when "primitive.char" = "Char";
-        when "primitive.string" = "String";
-        when "primitive.bool" = "Bool";
-        when _ = "";
+    string name, string path = key... {
+        when "primitive.integer" = "Integer", "std/numeric.co";
+        when "primitive.float" = "Float", "std/numeric.co";
+        when "primitive.char" = "Char", "std/primitive.co";
+        when "primitive.string" = "String", "std/primitive.co";
+        when "primitive.bool" = "Bool", "std/primitive.co";
+        when _ = {
+            invalid(table, key, span, "unknown primitive family");
+            return;
+        };
     };
-    string path := if (name == |("Integer", "Float")) "std/numeric.co" else "std/primitive.co";
-    if (name == "") invalid(table, key, span, "unknown primitive family");
-    else if (!symbol.visible || !standardNamespace(table, symbol.owner) || !table.libraryFile(symbol.file, path))
+    if (!symbol.visible || !standardNamespace(table, symbol.owner) || !table.libraryFile(symbol.file, path))
         invalid(table, key, span, "requires a public declaration in namespace std in " + path);
     else if (table.familySymbol(name) != 0)
         invalid(table, key, span, "the " + name.toLowerCase() + " family already has a declaration");
