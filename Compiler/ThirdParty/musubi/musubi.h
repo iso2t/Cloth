@@ -924,8 +924,9 @@ static int muC_cmp_cluster (const void *lhf, const void *rhf) {
 }
 
 static void muC_sort_labels (mu_Report *R) {
-	mu_LineLabel *lls = R->cur_cluster->line_labels;
-	qsort(lls, muA_size(lls), sizeof(mu_LineLabel), muC_cmp_cluster);
+	mu_LineLabel *lls   = R->cur_cluster->line_labels;
+	unsigned      count = muA_size(lls);
+	if (count > 1) qsort(lls, count, sizeof(mu_LineLabel), muC_cmp_cluster);
 }
 
 static void muC_update_margin (mu_Report *R, mu_Cluster *c) {
