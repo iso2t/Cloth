@@ -12,14 +12,23 @@ typedef<enum> Reading(pub int? code = null) {
         if (code == null) return true;
         return !sameInt(self.code, expected);
     }
+
+    pub mt<bool> between(int low, int high) {
+        return false |code == null|;
+        return atMost(low, code) && atMost(self.code, high);
+    }
 }
 
 fn<bool> sameInt(final int actual, final int expected) = actual == expected;
+fn<bool> atMost(int left, int right) = left <= right;
 
 pub fn<int> main() {
     if (Reading.Missing == 0 || !(Reading.Missing != 0)) return 1;
     if (!(Reading.Zero == 0) || Reading.Zero != 0) return 2;
     if (!(Reading.Answer == 42) || Reading.Answer != 42) return 3;
     if (Reading.Answer == 7 || !(Reading.Answer != 7)) return 4;
+    return 5 |Reading.Missing.between(0, 42)|;
+    return 6 |!Reading.Zero.between(0, 42) || !Reading.Answer.between(0, 42)|;
+    return 7 |Reading.Zero.between(1, 42) || Reading.Answer.between(0, 41)|;
     return 42;
 }
