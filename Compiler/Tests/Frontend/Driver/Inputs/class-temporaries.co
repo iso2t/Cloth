@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using class_owner_api: Item, borrow, fresh, pair;
+using std::collections;
+using std::console;
+using std::memory;
+using namespace std;
+
+typedef<class> Box(Item child) {
+    pub ~Box { println(100 + child.id); }
+}
+
+typedef<class> Host {
+    pub state<Item> Ready {
+        pub mt<int> read() = state.id;
+    }
+}
+
+typedef<class> Erase(Item target) {
+    pub ~Erase { target::delete; }
+}
+
+fn show(Item first, Item second) { println(100 + first.id + second.id); }
+fn replace(Item& target, int id) { target = fresh(id); }
+fn changeCopy(Item copy) {
+    copy = fresh(14);
+    println(100 + copy.id);
+}
+
+fn arguments(bool early) {
+    show(Item::new(3), if (early) { return; } else fresh(4));
+}
+
+fn statements() {
+    Item::new(1);
+    println(101);
+    fresh(2);
+    arguments(false);
+    arguments(true);
+    println(100 + borrow(fresh(5)).id);
+    _ = fresh(6);
+    borrow(Item::new(7))::delete;
+    Box::new(fresh(8));
+    for (int i <- 0..2) {
+        if (fresh(9 + i).id > 0) println(109 + i);
+    }
+}
+
+fn transfers() {
+    def kept = borrow(Item::new(11));
+    borrow(kept);
+    pair(kept) -> void;
+    println(100 + kept.id);
+    replace(kept, 12);
+    println(100 + kept.id);
+    Item* address := &kept;
+    *address = Item::new(13);
+    changeCopy(kept);
+    println(100 + kept.id);
+    def host := Host::new;
+    host -> Ready(fresh(15));
+    println(100 + host::Ready::read());
+    host <- Ready;
+    def list := OwningList<Item>::new;
+    list.append(fresh(16));
+    println(100 + list[0].id);
+    list.removeAt(0);
+    println(200);
+}
+
+fn iterations() {
+    Item[] items := [fresh(21), fresh(22)];
+    for (def item <- items) {
+        item = fresh(10 + item.id);
+        println(100 + item.id);
+        if (item.id == 31) continue;
+        break;
+    }
+    println(201);
+}
+
+fn manual() {
+    def original := fresh(17);
+    Item cell = new(original);
+    cell = fresh(18);
+    def alias := cell;
+    replace(cell, 19);
+    println(100 + cell.id);
+    cell::delete;
+    free(cell);
+    alias::delete;
+    println(100 + original.id);
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0) {
+        def target := Item::new(20);
+        Erase::new(target);
+        return target.constant();
+    }
+    statements();
+    transfers();
+    iterations();
+    manual();
+    return 42;
+}

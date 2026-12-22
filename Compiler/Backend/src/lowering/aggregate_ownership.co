@@ -125,7 +125,7 @@ pub fn<ValueRef> aggregateDisposer(FunctionLowering f, NodeId site, ResolvedType
     FunctionRef buffers = {0, 0};
     if (type.payload().dynamicArray() || f.owner.ownsBuffers(type))
         buffers = f.owner.bufferHelper(f, site, type, false, place);
-    return m.functionPointer(buffers) |!f.containsObjects(type) || f.owner.program.isObject(type.payload())|;
+    return m.functionPointer(buffers) |!f.containsObjects(type)|;
     def visit := visitor(f, site, type, place);
     def saved := m.current();
     def function := m.declareFunction("cloth.dispose.aggregate", m.scalar(Scalar.Void), [m.pointer()]);

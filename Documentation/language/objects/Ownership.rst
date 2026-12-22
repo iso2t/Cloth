@@ -8,12 +8,44 @@ that receives the new instance owns it. Copies are aliases and do not
 keep the instance alive. For constructor arguments and visibility, see
 `Constructors <../expressions/Calls.rst#constructors>`_.
 
+Temporary instances
+-------------------
+
+If no owner takes a new instance, Cloth destroys it at the end of the
+statement. A temporary used as an argument or method receiver stays alive
+through the call. Cleanup runs in reverse order of construction.
+
+.. code-block:: text
+
+   using std::console;
+
+   typedef<class> Item(pub int id) {
+       pub ~Item { std::println(id); }
+   }
+
+   fn show(Item a, Item b) { std::println(100 + a.id + b.id); }
+
+   pub fn<int> main() {
+       Item::new(1);
+       show(Item::new(2), Item::new(3));
+       std::println(4);
+       return 0;
+   }
+
+This prints ``1``, ``105``, ``3``, ``2``, then ``4``. Discarding an owned
+function result works the same way. Discarding an alias leaves its owner
+in place. An ``if`` or ``while`` condition releases its temporaries after
+the test, before entering the body. See the `temporary lifetime tests
+<../../../Compiler/Tests/Frontend/Driver/class-temporaries.test>`_.
+
 Local owners
 ------------
 
 Cloth destroys local owners' instances in reverse declaration order
 when execution leaves a block. This also happens on ``return``, ``break``
 and ``continue``. A loop body gets a new set of locals on each iteration.
+An array loop variable starts as an alias to the current item. If you
+assign a new instance to that variable, the iteration owns it.
 
 .. code-block:: text
 
@@ -50,9 +82,14 @@ instance that has gone out of scope fails the same checks as an alias to
 an explicitly deleted instance. See the `scope and return tests
 <../../../Compiler/Tests/Frontend/Driver/class-owners.test>`_.
 
+A write through a reference or pointer can give a fresh instance to the
+caller's mutable local. Copying an existing alias through that reference
+changes the stored handle and leaves the original owners in place.
+
 When a local declared with ``new(value)`` holds a class handle,
 ``std::free(local)`` from ``std::memory`` releases the cell holding the handle.
-Copies of the handle can still access the instance. See
+Copies of the handle can still access the instance. If you constructed
+the instance directly in the cell, use ``::delete`` to destroy it. See
 `Heap-backed locals <../statements/Bindings.rst#heap-backed-locals>`_.
 
 Class fields
@@ -148,13 +185,11 @@ copy reports a deleted-instance error.
   the owner in place.
 
 The same rules apply inside a class, a heap-backed array or struct, and
-an array or struct stored in a state. Releasing the containing value also
-destroys its owned children.
+an array or struct stored in a state. A state can also own a fresh class
+instance directly. Leaving the state destroys the instances it owns.
 
 See the `copy and transfer tests
 <../../../Compiler/Tests/Frontend/Driver/Inputs/aggregate-owners.co>`_.
-A standalone class construction with no receiving owner still needs
-explicit cleanup.
 
 Aliases and deletion
 --------------------
@@ -219,19 +254,21 @@ marks that call too. See the
 
 An object can occupy one slot in one owning list at a time.
 ``removeAt(i)`` releases the object and returns a live reference to it.
-A local or class field that receives the result becomes its new owner.
+A local or field that receives the result becomes its new owner.
+Discarding the result destroys the instance at the end of the statement.
 To transfer it, pass that reference to the other list's ``append``.
 Owning lists can contain other lists. Cloth rejects ownership cycles,
 including a parent appended to a list that the parent itself owns.
 
 An existing alias can also delete a released object. Here ``first``
-already refers to entry zero. Removing that entry makes ``first::delete``
-valid. Deleting ``list`` destroys the remaining entry. See the
+already refers to entry zero. Binding the result to ``removed`` keeps
+that instance alive until ``first::delete``. Deleting ``list`` destroys the
+remaining entry. See the
 `owning list example <../../../Compiler/Tests/Frontend/Semantic/owning-list.co>`_.
 
 .. code-block:: text
 
-   list.removeAt(0);
+   def removed := list.removeAt(0);
    first::delete;
    list::delete;
 

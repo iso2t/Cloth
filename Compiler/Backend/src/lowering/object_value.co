@@ -12,7 +12,7 @@ using lowering.function: FunctionLowering, ObjectAccess;
 using lowering.nullable_equality: compareOptional;
 using lowering.number_box: equalNumbers;
 using lowering.state_value: initializeState;
-using lowering.storage_borrows: unpackBorrow;
+using lowering.storage_borrows: BorrowedSlot, unpackBorrow;
 using value_types: Scalar, ValueRef;
 
 // The list is the authority for deleting a child it owns. The delete
@@ -148,10 +148,17 @@ fn storeFieldOwner(FunctionLowering f, NodeId id, ResolvedType type, ValueRef pa
     m.runtime("object_field", m.scalar(Scalar.Void), [parent, slot, handleOf(f, value, type.nullable())]);
 }
 
+pub fn storeHeapObject(FunctionLowering f, ResolvedType type, ValueRef value) {
+    def m := f.module;
+    m.runtime("object_store_borrow", m.scalar(Scalar.Void),
+              [m.initial(m.integer(64)), m.constant(m.integer(8), 2), handleOf(f, value, type.nullable())]);
+}
+
 // The store has committed the new value. A replaced child's destructor
 // may inspect it, or even invalidate the captured parent.
 pub fn updateFieldOwner(FunctionLowering f, NodeId id, ResolvedType type, ValueRef address, ValueRef value) {
     id = f.unit.ungroup(id);
+    def m := f.module;
     if (f.classField(id)) {
         ObjectAccess? access := f.fieldAccess(id);
         if (access == null) { f.fail(id, "Expected the captured class field receiver"); return; }
@@ -159,13 +166,20 @@ pub fn updateFieldOwner(FunctionLowering f, NodeId id, ResolvedType type, ValueR
         storeFieldOwner(f, id, type, access.handle, address, value);
         return;
     }
+    if (f.unit.node(id).kind == NodeKind.NameExpression && f.owner.program.local(f.context, id) != null) {
+        BorrowedSlot? cell := f.heapBorrow(id);
+        if (cell != null) {
+            storeHeapObject(f, type, value);
+            return;
+        }
+    }
     return |!f.owner.program.objectBorrows|;
     def descriptor := f.borrowDescriptor(id);
     return |descriptor.handle == 0|;
     def borrow := unpackBorrow(f, descriptor, false);
-    def m := f.module;
     def field := m.block("borrow.object.field");
     def end := m.block("borrow.stored");
+    m.runtime("object_store_borrow", m.scalar(Scalar.Void), [borrow.owner, borrow.permission, handleOf(f, value, type.nullable())]);
     // ClothBorrowObjectField and ClothBorrowSelfField carry the field bit.
     def flag := m.constant(m.integer(8), 4);
     def marked := m.binary(Operator.OAmpersand, borrow.permission, flag, false);

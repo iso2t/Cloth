@@ -1219,7 +1219,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     ListOperation operation := listOperation(b.program, best);
     if (operation == |(.Append, .Clear)) b.program.noteObjectEffect(b.body);
     bool preserves := if (constructing) fresh && args::size == info.parameters::size && simpleDelegation(b, best)
-                      else operation != &(.Ordinary, .Clear);
+                      else operation != &(.Ordinary, .Clear, .Remove);
     b.program.recordCall(b.body, id, best, chosen.mapping, body, offset, parts, qualifier, defaults, preserves, chosen.collection);
     // A reference result still identifies the storage targeted by an
     // assignment, even if evaluating its arguments never reaches the write.
@@ -1235,7 +1235,11 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         checkDispatch(b, id, best, qualifier);
     }
     if (constructing) {
-        if (!preserves) b.unknownEffect();
+        // The constructor can preserve other objects (e.g. a new empty
+        // owning list) but a temporary's destructor may invalidate them
+        // before the next statement. Recheck earlier receivers on use.
+        if (!preserves || b.table.member(selected.owner, Operator.OTilde.spelling + selected.name, SymbolKind.Destructor) != 0)
+            b.unknownEffect();
         if (fresh && n.kind == NodeKind.NewExpression) b.program.recordLive(b.body, id);
         return value(receiver, best);
     }

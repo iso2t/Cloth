@@ -469,7 +469,8 @@ fn<string> example(int when) = "x... { when _ = 1; }";
         for compiler, statuses, missing in (
                 (None, [1, 1], "syntax"), (previous, [1, 1], "syntax"), (previous, [1, 0], "syntax"),
                 (previous, [0, 0], "relative paths"), (previous, [0, 0], "locals"),
-                (previous, [0, 0], "fields"), (previous, [0, 0], "aggregates"), (previous, [0], None)):
+                (previous, [0, 0], "fields"), (previous, [0, 0], "aggregates"),
+                (previous, [0, 0], "temporaries"), (previous, [0], None)):
             needs_bridge = len(statuses) == 2
             builds = []
 
@@ -484,12 +485,14 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                     self.assertIn("Local::new", probe.read_text())
                     self.assertIn("child = Child::new", probe.read_text())
                     self.assertIn("children = [Child::new]", probe.read_text())
+                    self.assertIn("; Child::new;", probe.read_text())
                     prefix = kwargs["env"]["CLOTH_BOOTSTRAP_SOURCE_PREFIX"]
                     self.assertEqual(prefix, str(probe.parent) + os.sep)
                     path = str(probe) if missing == "relative paths" else probe.name
                     ir = [f'c"{path}\\00"']
                     if missing != "locals":
                         ir.append("call void @cloth_rt_object_cleanup(ptr %1, i8 0)")
+                        ir.append(f"call void @cloth_rt_object_cleanup(ptr %2, i8 {int(missing == 'temporaries')})")
                     if missing != "fields":
                         ir.append("call void @cloth_rt_object_field(i64 %1, ptr %2, i64 %3)")
                     if missing != "aggregates":

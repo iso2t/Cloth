@@ -555,6 +555,11 @@ nullable values compare equal without invoking an operator.
 and releases managed fields. Copies of the handle still refer to the
 deleted instance. Reassigning one copy leaves the others unchanged.
 
+An unclaimed class instance lives until the end of its statement.
+For example, ``show(Box::new)`` destroys the box after ``show`` returns
+if no owner took it. See `temporary instances
+<../Documentation/language/objects/Ownership.rst#temporary-instances>`_.
+
 In the `deleted alias example <Tests/Frontend/Semantic/deleted-alias.co>`_,
 the `class lifetime checker <Frontend/src/semantic/object_lifetime.co>`_
 reports ``C3092`` at ``alias.value`` and marks the ``delete`` in
@@ -1097,9 +1102,9 @@ This keeps the seed reproducible when another checkout builds it again.
 The `bootstrap script <Bootstrap/seed.py>`_ checks whether the seed supports
 the compiler's match syntax, precondition lists, implicit receivers in
 primitive methods, relative diagnostic paths and automatic cleanup of
-class instances in locals, class fields and aggregates. If any check fails, the
-script builds a temporary driver from a copy of the compiler and standard
-library sources.
+class instances in locals, fields, aggregates and temporary expressions.
+If any check fails, the script builds a temporary driver from a copy
+of the compiler and standard library sources.
 
 In that copy, the script adds ``self.`` to calls that rely on an implicit
 primitive receiver. It evaluates each named match subject once in a local

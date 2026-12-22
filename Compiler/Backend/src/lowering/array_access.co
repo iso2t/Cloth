@@ -290,7 +290,7 @@ fn<ValueRef> mutateArray(FunctionLowering f, NodeId id, Destination? guarded, Va
         if (managed) old = m.pointerWord(m.loadBuffer(m.pointer(), args[0]));
         m.arrayCall("remove_at", args, element);
         if (managed) shiftMembers(f, receiver, type, args[0], old, args[1], removed);
-        def result := f.adoptValue(id, type, takeCell(f, id, type, removed), true);
+        def result := f.adoptValue(id, type, takeCell(f, id, type, removed));
         updateWitness(f, stored, dest);
         return result;
     }

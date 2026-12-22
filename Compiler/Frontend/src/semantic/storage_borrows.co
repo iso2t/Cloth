@@ -27,6 +27,7 @@ pub fn<bool, bool> storage(Body b, NodeId id, bool record, bool write ?: true) {
             return false, false |binding.deferred != null|;
             if (record) {
                 b.program.noteAddress(b.body, id, b.inDefault());
+                b.program.objectBorrows = true |!binding.immutable, b.program.isObject(binding.type.payload())|;
                 if (write && !binding.immutable) {
                     for (def local <- b.constrained) |binding.declaration.index == local|
                         b.program.constraintBorrows = true;

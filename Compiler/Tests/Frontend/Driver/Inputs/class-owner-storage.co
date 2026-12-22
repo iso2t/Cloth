@@ -53,5 +53,11 @@ pub fn<int> main() {
         rows.removeAt(0);
         checkpoint("after removal");
     }
+    Item::new(8);
+    checkpoint("after construction");
+    for (int i <- 0..3) {
+        _ = Item::new(i).value;
+        checkpoint("after read");
+    }
     return result;
 }

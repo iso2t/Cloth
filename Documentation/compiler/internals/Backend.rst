@@ -298,6 +298,14 @@ and never reads through that address. Explicit deletion retires the handle.
 List acquisition replaces any local or field owner. Either operation makes the old
 cleanup harmless, even after a registry slot is reused.
 
+At the end of a statement, lowering walks the temporary entries in
+reverse order. The runtime destroys an instance only if its binding
+still matches the cleanup slot. A reference to a mutable class local
+carries its cleanup slot so a fresh value can transfer to the caller.
+A direct class handle stored in a manual heap cell leaves temporary
+ownership without tying its lifetime to the cell. See the
+`temporary lifetime tests <../../../Compiler/Tests/Frontend/Driver/class-temporaries.test>`_.
+
 Each direct class or interface field, including a nullable field, stores
 its usual value at offset zero followed by a 64-bit cleanup slot. Both
 live in the parent's allocation. The registry tracks which instances are

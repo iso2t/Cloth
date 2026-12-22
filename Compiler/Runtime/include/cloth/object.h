@@ -42,8 +42,9 @@ enum ClothBorrowAccess {
 	ClothBorrowArrayReceiver = 3,
 	ClothBorrowObjectField   = 4,
 	ClothBorrowSelfField     = 5,
-	ClothBorrowMember        = 8, // flag on a struct field or array element
-	ClothRequireMember       = 16 // skip indirect stores to other locations
+	ClothBorrowMember        = 8,  // flag on a struct field or array element
+	ClothRequireMember       = 16, // skip indirect stores to other locations
+	ClothBorrowLocal         = 32  // owner points at the local's cleanup slot
 };
 
 // Keep in sync with lowering.aggregate_ownership.
@@ -107,7 +108,8 @@ CLOTH_RT_API(void, clothRtObjectFinish, object_finish, uint64_t *pending, uint8_
 CLOTH_RT_API(void, clothRtObjectShift, object_shift, void *array, ClothMembers visit, uintptr_t old, size_t index, size_t stride, void *removed,
              uint64_t parent, uint8_t access);
 CLOTH_RT_API(void, clothRtObjectTransfer, object_transfer, uint64_t *owner, uint64_t handle, uint64_t *destination);
-CLOTH_RT_API(void, clothRtObjectCleanup, object_cleanup, uint64_t *owner, uint8_t temporary);
+CLOTH_RT_API(void, clothRtObjectCleanup, object_cleanup, uint64_t *owner, uint8_t detachOnly);
+CLOTH_RT_API(void, clothRtObjectStoreBorrow, object_store_borrow, uint64_t owner, uint8_t access, uint64_t handle);
 CLOTH_RT_API(void, clothRtObjectDelete, object_delete, uint64_t handle, uint64_t authority);
 CLOTH_RT_API(void, clothRtObjectAcquire, object_acquire, uint64_t owner, uint64_t child);
 CLOTH_RT_API(void, clothRtObjectRelease, object_release, uint64_t owner, uint64_t child);

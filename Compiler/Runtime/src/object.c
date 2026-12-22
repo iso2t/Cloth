@@ -307,6 +307,7 @@ void *clothRtObjectData (const uint64_t handle, const uint8_t directSelf) {
 
 void clothRtObjectCheckBorrow (const uint64_t owner, uint8_t access) {
 	access &= ~ClothBorrowMember;
+	if (access == ClothBorrowLocal) return;
 	if (access == ClothBorrowArrayReceiver) {
 		const ClothArrayReceiverBorrow *borrow = (const ClothArrayReceiverBorrow *)(uintptr_t)owner;
 		clothRtObjectCheckBorrow(borrow->owner, borrow->access);
@@ -542,22 +543,25 @@ void clothRtObjectDrop (const uint64_t handle) {
 // expression takes it, without changing the ABI of ordinary handles.
 static const uint64_t inTransit;
 
-void clothRtObjectCleanup (uint64_t *owner, const uint8_t temporary) {
+static void detachBinding (struct ObjectSlot *slot) {
+	unlinkPending(slot);
+	slot->binding   = NULL;
+	slot->temporary = 0;
+}
+
+void clothRtObjectCleanup (uint64_t *owner, const uint8_t detachOnly) {
 	const uint64_t handle = *owner;
 	if (!handle) return;
 	*owner = 0;
 	lockRegistry();
 	struct ObjectSlot *slot = matchingSlot(handle);
 	if (slot && slot->state == Live && slot->binding == owner) {
-		unlinkPending(slot);
-		slot->binding   = NULL;
-		slot->temporary = 0;
-		// Unbound expressions can initialize manually managed storage
-		// such as a heap cell or an ordinary array element.
-		if (!temporary) {
+		// Older compilers requested a detach for every temporary.
+		if (!detachOnly) {
 			destroyLocked(handle, slot);
 			return;
 		}
+		detachBinding(slot);
 	}
 	unlockRegistry();
 }
@@ -734,18 +738,21 @@ void clothRtObjectShift (void *storage, ClothMembers visit, uintptr_t old, size_
 
 // The value has already been stored. Install its owner before running
 // any old destructor, which may write this field or delete the parent.
-void clothRtObjectField (const uint64_t parent, uint64_t *owner, const uint64_t handle) {
+static void storeOwned (const uint64_t parent, uint64_t *owner, const uint64_t handle) {
 	lockRegistry();
-	lookup(parent, ClothBorrowDirectSelf);
+	if (parent) lookup(parent, ClothBorrowDirectSelf);
 	const uint64_t     old      = *owner;
 	struct ObjectSlot *previous = matchingSlot(old);
 	struct ObjectSlot *next     = matchingSlot(handle);
-	if (previous && previous->binding == owner && old == handle) {
+	// Copying an alias through a borrowed local changes only its value.
+	// The caller keeps its cleanup slot until a fresh value replaces it.
+	const int fresh = next && next->state == Live && next->temporary;
+	if ((!parent && !fresh) || (previous && previous->binding == owner && old == handle)) {
 		unlockRegistry();
 		return;
 	}
 	*owner = 0;
-	if (next && next->state == Live && next->temporary) {
+	if (fresh) {
 		checkOwnershipCycle(parent, handle, "class fields cannot form an ownership cycle");
 		unlinkPending(next);
 		next->owner     = parent;
@@ -757,6 +764,24 @@ void clothRtObjectField (const uint64_t parent, uint64_t *owner, const uint64_t 
 		destroyLocked(old, previous);
 		return;
 	}
+	unlockRegistry();
+}
+
+void clothRtObjectField (const uint64_t parent, uint64_t *owner, const uint64_t handle) {
+	storeOwned(parent, owner, handle);
+}
+
+void clothRtObjectStoreBorrow (const uint64_t owner, const uint8_t access, const uint64_t handle) {
+	if (access == ClothBorrowLocal) {
+		storeOwned(0, (uint64_t *)(uintptr_t)owner, handle);
+		return;
+	}
+	// A direct class handle stored by new(value) is managed separately
+	// from its heap cell. Never detach a named owner through an alias.
+	if (access != ClothBorrowHeapCell || handle <= LAST_INLINE_INT) return;
+	lockRegistry();
+	struct ObjectSlot *slot = matchingSlot(handle);
+	if (slot && slot->state == Live && slot->temporary) detachBinding(slot);
 	unlockRegistry();
 }
 
@@ -782,10 +807,8 @@ void clothRtObjectAcquire (const uint64_t owner, const uint64_t child) {
 	struct ObjectSlot *item = lookup(child, 0);
 	if (item->owner && !item->binding) failLocked("class instance already belongs to an owning list");
 	checkOwnershipCycle(owner, child, "owning lists cannot form an ownership cycle");
-	unlinkPending(item);
-	item->binding   = NULL;
-	item->temporary = 0;
-	item->owner     = owner;
+	detachBinding(item);
+	item->owner = owner;
 	unlockRegistry();
 }
 

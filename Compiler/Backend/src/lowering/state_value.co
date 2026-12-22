@@ -39,7 +39,7 @@ fn enter(FunctionLowering f, NodeId site, ValueRef handle, StateSelection select
         if (dynamic) assignArray(f, site, address, type, value);
         else if (managed) assignStruct(f, site, type, address, value);
         else m.storeBuffer(stored, address, value);
-        if (f.containsObjects(type) && !f.owner.program.isObject(type.payload()))
+        if (f.containsObjects(type))
             members(f, address, visitor(f, site, type, StoragePlace.Value), MemberAction.Install, parent = handle);
     }
     if (selection.initializer != 0 && f.active()) {

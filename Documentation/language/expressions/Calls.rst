@@ -374,14 +374,17 @@ captures the field on the object selected at that point.
 
    pub fn<int> main() {
        Box box = Box::new(1);
+       Box other := Box::new(40);
        def field := &box.value;
-       replace(box, Box::new(40));
+       replace(box, other);
        *field = 2;
        return box.value + *field;
    }
 
-This returns 42. After ``replace``, ``box.value`` reads 40 from the
-replacement and ``*field`` still accesses the original object.
+This returns 42. The call copies an alias to ``other`` into ``box``.
+After ``replace``, ``box.value`` reads 40 and ``*field`` still accesses
+the original object. Passing a fresh instance instead gives ``box``
+ownership of the replacement and destroys the instance it previously owned.
 Passing ``box.value`` to an ``int&`` parameter captures its field in
 written argument order. A later argument can rebind ``box``, and the
 reference still designates the captured field. See `Aliases and deletion

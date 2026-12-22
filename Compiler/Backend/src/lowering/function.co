@@ -352,6 +352,16 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         return pending;
     }
 
+    pub mt<ValueRef> localObjectOwner(NodeId target) {
+        LocalReference? local := owner.program.local(context, target);
+        return {0, 0} |local == null|;
+        for (def item <- owners) {
+            NodeId? name := item.instance;
+            if (name != null && !item.temporary && name.index == local.declaration.index) return item.slot;
+        }
+        return {0, 0};
+    }
+
     pub mt assignObject(NodeId target, ResolvedType type, ValueRef value, NodeId? initializer ?: null, bool immutable ?: false) {
         return |!active() || !owner.program.isObject(type.payload())|;
         ValueRef slot = {0, 0};
@@ -378,15 +388,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             slot = objectSlot(target, false);
             return |count == 0|;
         } else {
-            LocalReference? local := owner.program.local(context, target);
-            return |local == null|;
-            for (def item <- owners) {
-                NodeId? name := item.instance;
-                if (name != null && !item.temporary && name.index == local.declaration.index) {
-                    slot = item.slot;
-                    break;
-                }
-            }
+            slot = localObjectOwner(target);
             return |slot.handle == 0|;
             effects++;
         }
@@ -411,11 +413,9 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         }
         return value;
     }
-    pub mt<ValueRef> adoptValue(NodeId site, ResolvedType type, ValueRef value, bool removed ?: false) {
+    pub mt<ValueRef> adoptValue(NodeId site, ResolvedType type, ValueRef value) {
         return value |!active()|;
-        // A removed cell keeps its cleanup until something takes its
-        // contents. Discarding removeAt therefore destroys an owned item.
-        if (!removed && owner.program.isObject(type.payload()))
+        if (owner.program.isObject(type.payload()))
             bindObject(objectSlot(site, true), handleOf(self, value, type.nullable()));
         else if (type.payload().dynamicArray() || owner.ownsBuffers(type) || containsObjects(type)) {
             def slot := if (type.payload().dynamicArray()) ownArray(site, type, true) else ownStruct(site, type, true);
@@ -436,9 +436,11 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             if (active()) {
                 if (owners[i].visit.handle != 0) disposeMembers(self, owners[i].slot, owners[i].visit);
                 if (owners[i].instance != null) {
-                    effects++ |!owners[i].temporary|;
+                    // Temporary determines when this runs. Only the slot
+                    // that still owns the instance can destroy it.
+                    effects++;
                     module.runtime("object_cleanup", module.scalar(Scalar.Void),
-                                   [owners[i].slot, module.constant(module.integer(8), if (owners[i].temporary) 1 else 0)]);
+                                   [owners[i].slot, module.constant(module.integer(8), 0)]);
                 } else if (owners[i].dispose.handle != 0) module.invoke(owners[i].dispose, [owners[i].slot]);
                 else if (owners[i].visit.handle == 0) {
                     ValueRef slot = owners[i].slot;
@@ -696,6 +698,9 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         ValueRef slot := if (array) ownArray(id, type, temporary) else allocateLocal(self, id, type, value, temporary);
         if (array) assignArray(self, id, slot, type, value);
         if (aggregate && !parameter) members(self, slot, visitor(self, id, type), MemberAction.Install);
+        // A parameter starts as an alias. Only a later assignment can
+        // give the parameter an instance of its own.
+        if (parameter && !immutable && owner.program.isObject(type.payload())) objectSlot(id, false);
         bindings.append({id, slot, immutable, false, null, null, {0, 0}});
     }
 

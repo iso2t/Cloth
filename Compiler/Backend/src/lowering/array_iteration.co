@@ -79,7 +79,11 @@ pub fn arrayLoop(FunctionLowering f, NodeId id) {
     value = f.convertValue(target, value, element, binding.type);
     return |!f.active()|;
     f.bind(target, binding.type, value);
-    loopBody(f, f.unit.child(id, 2), next, end);
+    // The element starts as an alias. A replacement belongs to this
+    // iteration, including on a break or continue edge.
+    def start := f.mark();
+    if (f.owner.program.isObject(binding.type.payload())) f.objectSlot(target, false);
+    loopBody(f, f.unit.child(id, 2), next, end, start);
     return |!f.valid()|;
     if (flow.reachesContinuation) {
         m.position(next);

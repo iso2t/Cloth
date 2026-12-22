@@ -107,7 +107,15 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
             result.slot.permission = f.permission;
         } else {
             BorrowedSlot? cell := f.heapBorrow(id);
-            result.slot = cell |cell != null|;
+            if (cell != null) result.slot = cell;
+            else if (f.owner.program.objectBorrows && f.owner.program.isObject(f.declaredType(id).payload())) {
+                // A write through the borrow can replace the caller's owner.
+                def slot := f.localObjectOwner(id);
+                if (slot.handle != 0) {
+                    result.slot.owner = m.integerCast(m.pointerWord(slot), m.integer(64), false);
+                    result.slot.permission = m.constant(m.integer(8), 32);
+                }
+            }
         }
         return result;
     }

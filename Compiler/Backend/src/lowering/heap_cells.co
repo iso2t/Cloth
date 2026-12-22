@@ -9,6 +9,7 @@ using lowering.array_storage: assignArray;
 using lowering.calls: call;
 using lowering.constants: constantRange;
 using lowering.function: FunctionLowering;
+using lowering.object_value: storeHeapObject;
 using value_types: StoragePlace, ValueRef;
 
 // The native ABI transports the original slot, the registry handle and
@@ -56,13 +57,15 @@ pub fn<HeapCell> lowerCell(FunctionLowering f, NodeId site, ResolvedType type, N
         }
     }
     def stored := f.owner.slotType(f.context, site, type);
-    def dispose := aggregateDisposer(f, site, type, StoragePlace.Slot);
+    bool manual := program.isObject(type.payload());
+    def dispose := if (manual) m.initial(m.pointer()) else aggregateDisposer(f, site, type, StoragePlace.Slot);
     return missing |!f.active()|;
     def handle := m.runtime("heap_create", m.integer(64), [m.objectLayout(stored, false), m.objectLayout(stored, true), dispose]);
     def address := objectData(f, handle, false);
     if (type.payload().dynamicArray()) assignArray(f, site, address, type, value);
     else initializeField(f, site, type, address, value, handle);
-    if (f.containsObjects(type) && !program.isObject(type.payload()))
+    if (manual) storeHeapObject(f, type, value);
+    else if (f.containsObjects(type))
         members(f, address, visitor(f, site, type), MemberAction.Install, parent = handle);
     bounds = m.constantGlobal("cloth.binding.range", range) |range.handle != 0|;
     return {address, handle, bounds};
