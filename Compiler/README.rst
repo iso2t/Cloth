@@ -279,7 +279,7 @@ follows returned cells through direct calls, including recursive calls.
 Every returning path must agree on whether it transfers a cell.
 The `lifetime checker <Frontend/src/semantic/heap_lifetime.co>`_
 reports ``C3148`` when a path reaching a use has already moved or freed
-the owner. The `backend <Backend/src/lowering/heap_cells.co>`_
+the heap cell. The `backend <Backend/src/lowering/heap_cells.co>`_
 keeps each argument's cell alive until the call starts. If a later
 argument exits early, the caller releases the pending cells. Releasing a
 cell also destroys any class instances it still owns. See `Heap cells
@@ -556,6 +556,11 @@ nullable values compare equal without invoking an operator.
 ``box::delete`` runs destructors from the derived class back to the base
 and releases managed fields. Copies of the handle still refer to the
 deleted instance. Reassigning one copy leaves the others unchanged.
+
+For an ordinary class local, ``Parent::new(std::move(child))`` transfers
+the child to the parent. A later use of ``child`` produces ``C3161``.
+See `Moving a class instance
+<../Documentation/language/objects/Ownership.rst#moving-a-class-instance>`_.
 
 An unclaimed class instance lives until the end of its statement.
 For example, ``show(Box::new)`` destroys the box after ``show`` returns

@@ -601,10 +601,53 @@ void clothRtObjectTransfer (uint64_t *owner, const uint64_t handle, uint64_t *de
 	unlockRegistry();
 }
 
+static void moveToTemporary (struct ObjectSlot *slot, const uint64_t handle, uint64_t *destination) {
+	unlinkPending(slot);
+	*destination    = handle;
+	slot->owner     = 0;
+	slot->binding   = destination;
+	slot->temporary = 1;
+}
+
+// Unlike an implicit transfer, an explicit move requires this exact
+// binding to own the live handle, even after a call or a borrowed write.
+void clothRtObjectMove (uint64_t *owner, const uint64_t handle, uint64_t *destination) {
+	lockRegistry();
+	struct ObjectSlot *slot = handle > LAST_INLINE_INT ? lookup(handle, 0) : NULL;
+	if (!slot || !owner || *owner != handle || slot->binding != owner || slot->owner)
+		failLocked("move requires a local that owns the class instance");
+	*owner = 0;
+	moveToTemporary(slot, handle, destination);
+	unlockRegistry();
+}
+
 static void checkOwnershipCycle (const uint64_t owner, const uint64_t child, const char *reason) {
 	for (uint64_t ancestor = owner; ancestor; ancestor = lookup(ancestor, ClothBorrowDirectSelf)->owner) {
 		if (ancestor == child) failLocked(reason);
 	}
+}
+
+// A member's binding address identifies the exact owner, even when two
+// fields or a copied array contain identical handles. Validate both sides
+// before detaching either. No destructor runs during the exchange.
+void clothRtObjectMoveMember (uint64_t *owner, const uint64_t handle, const uint64_t replacement, uint64_t *destination) {
+	lockRegistry();
+	if (!handle) failLocked("cannot move from an empty field or array element");
+	struct ObjectSlot *slot = handle > LAST_INLINE_INT ? lookup(handle, 0) : NULL;
+	if (!slot || slot->state != Live || slot->binding != owner || *owner != handle)
+		failLocked("field or array element does not own the class instance");
+	if (replacement) {
+		struct ObjectSlot *next = replacement > LAST_INLINE_INT ? lookup(replacement, 0) : NULL;
+		if (!next || next == slot || !next->temporary) failLocked("move replacement must supply an owned class instance");
+		checkOwnershipCycle(slot->owner, replacement, "replacement would create an ownership cycle");
+		unlinkPending(next);
+		next->owner     = slot->owner;
+		next->binding   = owner;
+		next->temporary = 0;
+	}
+	*owner = replacement;
+	moveToTemporary(slot, handle, destination);
+	unlockRegistry();
 }
 
 struct MemberContext {

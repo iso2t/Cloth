@@ -12,7 +12,7 @@ typedef<struct> Deferred { pub NodeId declaration, pub NodeId block, pub usize i
 
 fn<Path> newPath(bool reachable ?: false) = {reachable, [], {[], {[], []}}};
 
-// A cell is consumed if any reaching path moved or freed it. An object
+// An owner is consumed if any reaching path moved or freed it. An object
 // is definitely dead only if every reaching path deleted it.
 final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit unit, ObjectLifetime? objects) {
     def<Path> path = newPath(true);
@@ -50,6 +50,12 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
         TokenSpan? moved = null;
         TokenSpan? freed = null;
         for (def op <- path.consumed) |op.owner.index == name.index| {
+            if (op.instance != null) {
+                program.table.fail(DiagnosticCode.InvalidClassMove,
+                    #"Class owner '{unit.node(name).value}' may already have been moved", unit.nameSpan(id),
+                    "use of consumed owner", unit.nameSpan(op.site), "ownership moved here");
+                return;
+            }
             if (op.release) freed = unit.nameSpan(op.site);
             else moved = unit.nameSpan(op.site);
         }
@@ -91,12 +97,17 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
             def name := unit.child(id, i);
             continue |unit.node(name).kind != NodeKind.BindingTarget|;
             if (lazy) deferred.append({name, source, i});
-            // A declaration inside a loop creates a fresh owner on every visit.
-            usize j = path.consumed::size;
-            while (j != 0) {
-                j--;
-                if (path.consumed[j].owner.index == name.index) path.consumed.removeAt(j);
-            }
+            renew(name);
+        }
+    }
+
+    // Both a loop variable and a local in its body start a new lifetime
+    // on each iteration. Consumes of outer owners still cross the back edge.
+    mt renew(NodeId name) {
+        usize j = path.consumed::size;
+        while (j != 0) {
+            j--;
+            if (path.consumed[j].owner.index == name.index) path.consumed.removeAt(j);
         }
     }
 
@@ -177,6 +188,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
                 if (!counted) visit(test);
                 if (counted) {
                     exits = merge(exits, path) |pass != 0 || size == null|;
+                    renew(unit.child(id, 0));
                 } else if (!known(test, true)) exits = merge(exits, path);
                 break |!counted, known(test, false)|;
             }
@@ -258,7 +270,12 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
             when _ = {
                 path.instances = objects.visit(path.instances, id) |objects != null|;
                 Consumption? op := program.heap.consumed(body, id);
-                if (op != null) path.consumed.append(op);
+                if (op != null) {
+                    NodeId? instance := op.instance;
+                    if (instance != null && objects != null)
+                        path.instances = objects.moveInstance(path.instances, id, instance, op.owner);
+                    path.consumed.append(op);
+                }
                 if (n.kind == |(.CallExpression, .ScopedCallExpression) && !program.expression(body, id).fallsThrough)
                     path.reachable = false;
                 return;

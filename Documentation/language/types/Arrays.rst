@@ -32,6 +32,12 @@ and the copied handle becomes stale. See `Arrays and struct fields
 <../objects/Ownership.rst#arrays-and-struct-fields>`_ and the `class array copy example
 <../../../Compiler/Tests/Frontend/Driver/Inputs/class-array-copy.co>`_.
 
+To keep the original instance alive under a new owner, use
+``std::move(items[i])`` for a nullable element or
+``std::move(items[i], replacement)`` for a required element. Both keep
+the array length and indices unchanged. See `Moving from fields and
+array elements <../objects/Ownership.rst#moving-from-fields-and-array-elements>`_.
+
 Borrowing fixed-size array elements
 -----------------------------------
 

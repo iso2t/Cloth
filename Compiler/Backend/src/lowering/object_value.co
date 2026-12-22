@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: Keyword, Operator, classEqualityMayCall, NodeId, NodeKind, ResolvedType, SymbolKind;
+using Frontend: Keyword, MemberMove, Operator, classEqualityMayCall, NodeId, NodeKind, ResolvedType, SymbolKind;
 using class_objects: fieldOwner, objectData, objectField;
 using lowered_module: BlockRef;
-using lowering.aggregate_storage: initializeField, readSlot;
+using lowering.aggregate_storage: initializeField, readSlot, writeSlot;
 using lowering.aggregate_ownership: MemberAction, members, visitor;
+using lowering.array_place: destination, refresh;
 using lowering.array_storage: assignArray;
 using lowering.calls: call;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering, ObjectAccess;
+using lowering.invariants: mutated;
 using lowering.nullable_equality: compareOptional;
 using lowering.number_box: equalNumbers;
+using lowering.rectangular: RowWrite, rowAddress;
 using lowering.state_value: initializeState;
 using lowering.storage_borrows: unpackBorrow;
 using value_types: Scalar, ValueRef;
@@ -146,6 +149,41 @@ fn storeFieldOwner(FunctionLowering f, NodeId id, ResolvedType type, ValueRef pa
     def m := f.module;
     def slot := fieldOwner(f, id, type, address);
     m.runtime("object_field", m.scalar(Scalar.Void), [parent, slot, handleOf(f, value, type.nullable())]);
+}
+
+pub fn<ValueRef> moveMember(FunctionLowering f, MemberMove move) {
+    def id := move.source;
+    def m := f.module;
+    // Capture the receiver and indices once. A replacement expression can
+    // delete the receiver or move the element buffer before the exchange.
+    def dest := destination(f, id, true);
+    return {0, 0} |!f.active()|;
+    def type := f.declaredType(id);
+    NodeId? replacement := move.replacement;
+    def next := if (replacement == null) m.initial(f.owner.valueType(f.context, id, type))
+                else f.lowerAs(replacement, type);
+    return {0, 0} |!f.active()|;
+    f.checkReceiverAccess(id);
+    ValueRef address = dest.place.operand;
+    if (replacement != null) {
+        RowWrite? row = dest.row;
+        if (row != null) {
+            row.place = refresh(f, dest) |dest.path::size != 0|;
+            address = rowAddress(f, row);
+        } else address = refresh(f, dest).operand;
+    }
+    def handle := handleOf(f, readSlot(f, id, type, address), type.nullable());
+    // Class fields have a separate cleanup slot. Aggregate ownership is
+    // keyed by the address of the handle, past any nullable tag.
+    ValueRef owner = address;
+    if (f.classField(id)) owner = fieldOwner(f, id, type, address);
+    else if (type.nullable()) owner = m.field(f.owner.slotType(f.context, id, type), address, 1);
+    m.runtime("object_move_member", m.scalar(Scalar.Void),
+              [owner, handle, handleOf(f, next, type.nullable()), f.objectSlot(move.site, true)]);
+    writeSlot(f, id, type, address, next);
+    f.effects++;
+    mutated(f, id);
+    return handle;
 }
 
 // The store has committed the new value. A replaced child's destructor

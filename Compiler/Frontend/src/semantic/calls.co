@@ -871,8 +871,8 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     DeclarationInfo first := candidateSignature(b, choices[0], inferredClass);
     usize scope := if (inferredClass != 0) inferredClass else choices[0];
     usize renderer := if (!indirect && choices::size == 1 && method.name == "format") formatRenderer(b.program, choices[0]) else 0;
-    if (choices::size == 1 && n.childCount == offset + 1 && explicit::size <= 1) {
-        string operation := memoryOperation(b, choices[0]);
+    if (choices::size == 1 && n.childCount == offset + first.parameters::size && explicit::size <= 1) {
+        string operation := memoryOperation(first.intrinsic);
         if (operation != "") return consumeOwner(b, id, offset, choices[0], operation, explicit);
     }
     ResolvedType[] initial = initialTypes(b, scope, first, explicit, null);

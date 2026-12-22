@@ -20,6 +20,8 @@ pub typedef<struct> Handle {
     pub bool fieldBorrow;
     // A guarded call on an absent receiver skips even its arguments.
     pub bool? present;
+    // Only definite copies. A call result can be an owner or an alias.
+    pub bool alias;
 }
 
 pub typedef<struct> ObjectPath { pub Handle[] handles, pub ListFacts lists; }
@@ -75,7 +77,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     mt<Handle> fresh(NodeId key, usize allocation ?: 0, bool? present ?: true) {
         usize identity := allocations::size;
         allocations.append(allocation);
-        return {key, identity, [], false, present};
+        return {key, identity, [], false, present, false};
     }
 
     // At a join two bindings still alias if they selected the same pair
@@ -108,7 +110,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
                 }
             }
             result.append({a.binding, identity, sites, a.fieldBorrow || b.fieldBorrow,
-                           if (a.present == b.present) a.present else null});
+                           if (a.present == b.present) a.present else null, a.alias && b.alias});
         }
         return {result, lists};
     }
@@ -119,7 +121,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         Handle? h := lookup(handles, declaration);
         return handles |h == null|;
         if (reference(declaration)) check(h, unit.node(use).span);
-        return store(handles, {use, h.identity, h.deletions, h.fieldBorrow, h.present});
+        return store(handles, {use, h.identity, h.deletions, h.fieldBorrow, h.present, true});
     }
 
     mt<Handle?> handle(final Handle[] handles, NodeId id) {
@@ -178,16 +180,18 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
     mt<Handle> value(final Handle[] handles, NodeId source, NodeId target) {
         return handle(handles, source)... h {
             when null = fresh(target, present = presence(handles, source));
-            when _ = {target, h.identity, h.deletions, false, h.present};
+            when _ = {target, h.identity, h.deletions, false, h.present, h.alias};
         };
     }
 
     pub mt<Handle[]> result(Handle[] handles, NodeId id, NodeId source, usize index ?: 0) {
         def n := unit.node(source);
         source = unit.child(source, index) |n.kind == NodeKind.ResultList, index < n.childCount|;
-        if (program.isObject(program.expression(body, id).first().payload()))
-            return store(handles, value(handles, source, id));
-        return handles;
+        return handles |!program.isObject(program.expression(body, id).first().payload())|;
+        Handle h = value(handles, source, id);
+        // A block can transfer one of its locals through the result.
+        h.alias = false |n.kind == NodeKind.Block || unit.node(id).kind == NodeKind.NameExpression|;
+        return store(handles, h);
     }
 
     pub mt<Handle[]> assign(Handle[] handles, NodeId id) {
@@ -215,7 +219,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
             if (borrowed || local.type.payload().pointer()) {
                 continue |n.kind == NodeKind.Assignment, borrowed|;
                 Handle? h := owner(handles, part);
-                if (h != null) pending.append({local.declaration, h.identity, h.deletions, true, h.present});
+                if (h != null) pending.append({local.declaration, h.identity, h.deletions, true, h.present, true});
                 else if (lookup(handles, local.declaration) != null) pending.append(fresh(local.declaration));
                 continue;
             }
@@ -223,10 +227,34 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
             continue |!program.isObject(local.type.payload()) || program.needsSlot(body, local.declaration)|;
             if (component || pending::size == 0 || program.expression(body, source).results::size > 1)
                 pending.append(value(handles, part, local.declaration));
-            else pending.append({local.declaration, pending[0].identity, pending[0].deletions, false, pending[0].present});
+            else pending.append({local.declaration, pending[0].identity, pending[0].deletions, false, pending[0].present, true});
         }
-        for (def h <- pending) handles = store(handles, h);
+        for (def h <- pending) {
+            // Assigning the same handle back through an alias retains the
+            // owner. Distinct calls can return the same instance.
+            if (n.kind == NodeKind.Assignment && h.alias) {
+                Handle? prior := lookup(handles, h.binding);
+                if (prior != null && !prior.alias && (h.identity == prior.identity ||
+                    allocations[h.identity] == 0 || allocations[prior.identity] == 0)) h.alias = false;
+            }
+            handles = store(handles, h);
+        }
         return handles;
+    }
+
+    pub mt<ObjectPath> moveInstance(ObjectPath path, NodeId site, NodeId operand, NodeId declaration) {
+        Handle? h := lookup(path.handles, declaration);
+        return path |h == null|;
+        def where := unit.node(operand).span;
+        check(h, where);
+        return path |program.table.failed|;
+        Ownership? owned := path.lists.owner(h.identity);
+        if (owned != null) ownershipError(program.table, unit, "Only the owning list can release this object", where, owned);
+        else if (h.alias || h.present == false)
+            program.table.fail(DiagnosticCode.InvalidClassMove, "move requires a local that owns the class instance",
+                               where, "", unit.nameSpan(declaration), "binding declared here");
+        else path.handles = store(path.handles, {site, h.identity, h.deletions, false, true, false});
+        return path;
     }
 
     mt check(Handle h, TokenSpan where, bool direct ?: false) {
@@ -353,7 +381,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         if (items != null) {
             return path |items::size == 0 || (index != null && index >= items::size)|;
             if (index != null) {
-                path.handles = store(path.handles, {result, items[index], [], false, true});
+                path.handles = store(path.handles, {result, items[index], [], false, true, true});
                 return path;
             }
         }
@@ -432,7 +460,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
             when .Remove = {
                 def arg := argumentValue(unit.child(id, first));
                 usize removed := path.lists.release(list, indexOf(arg), allocations);
-                if (removed != 0) path.handles = store(path.handles, {id, removed, [], false, true});
+                if (removed != 0) path.handles = store(path.handles, {id, removed, [], false, true, false});
                 path;
             };
         };

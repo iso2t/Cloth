@@ -218,9 +218,12 @@ value, and releases the cell on return. An earlier reference can observe
 the write while the cell is live. A moved cell keeps its declared payload
 type and numeric bounds.
 
-If the function calls the standard ``free(value)`` or ``move(value)``,
-every call must supply that parameter with ``new(...)``, ``move(...)``,
-or a direct call that returns a heap cell of the parameter's type.
+If the function calls the standard ``free(value)`` or ``move(value)`` on
+a value parameter, every caller must supply a heap cell with
+``new(...)``, ``move(cell)``, or a direct call that returns a heap cell
+of the parameter's type. `Moving a class instance
+<../objects/Ownership.rst#moving-a-class-instance>`_ from an ordinary
+local supplies a temporary instance, so it cannot satisfy this requirement.
 A plain argument produces ``C3148`` at the call and points to the
 consuming operation inside the function. Call such a function directly
 by name. Arguments evaluate in written order. If a later argument

@@ -363,7 +363,7 @@ fn bind(Body b, NodeId id) {
     }
 }
 
-fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null) {
+pub fn<ResolvedType> writable(Body b, NodeId id, string op, NodeId? rhs ?: null) {
     Node n := b.node(id);
     return plain("") |n.kind == NodeKind.Discard|;
     if (b.defaultRoot(id)) b.defaultError(n.span, "Parameter defaults can only read the receiver and earlier parameters");

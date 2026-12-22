@@ -5,6 +5,7 @@ using std::memory;
 using namespace std;
 
 typedef<class> Item(pub int value);
+typedef<class> Holder(pub def<Item?> child);
 typedef<class> Pair(pub Item first) {
     def<Item> second = Item::new(2);
 }
@@ -58,5 +59,23 @@ pub fn<int> main() {
         _ = Item::new(i).value;
         checkpoint("after read");
     }
+    def source := Item::new(9);
+    checkpoint("before instance move");
+    if (true) {
+        def target := move(source);
+        if (target.value != 9) return 2;
+        checkpoint("after instance move");
+    }
+    checkpoint("after new owner");
+    if (true) {
+        def holder := Holder::new(Item::new(10));
+        Item?[1] items = [null];
+        checkpoint("before member moves");
+        items[0] = move(holder.child);
+        def item := move(items[0]);
+        if (item.value != 10 || holder.child != null || items[0] != null) return 3;
+        checkpoint("after member moves");
+    }
+    checkpoint("after member cleanup");
     return result;
 }

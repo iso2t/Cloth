@@ -374,6 +374,18 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         return {0, 0};
     }
 
+    // Make the existing handle a temporary again. All receiving sites
+    // then use the same adoption and cleanup paths as a constructor.
+    pub mt<ValueRef> moveInstance(NodeId site, NodeId operand) {
+        def value := read(operand);
+        return {0, 0} |!active()|;
+        ValueRef slot = localObjectOwner(operand);
+        slot = module.initial(module.pointer()) |slot.handle == 0|;
+        def handle := handleOf(self, value, declaredType(operand).nullable());
+        module.runtime("object_move", module.scalar(Scalar.Void), [slot, handle, objectSlot(site, true)]);
+        return value;
+    }
+
     pub mt assignObject(NodeId target, ResolvedType type, ValueRef value, NodeId? initializer ?: null, bool immutable ?: false) {
         return |!active() || !owner.program.isObject(type.payload())|;
         ValueRef slot = {0, 0};

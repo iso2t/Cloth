@@ -32,6 +32,7 @@ fn<IntrinsicSpec> operation(string key) {
         when "format.text" = {"format", "", [text, text], [text]};
         when "format.scalar" = {"format", "", [text, size, "T"], [text]};
         when "memory.move" = {"memory", "", ["T"], ["T"]};
+        when "memory.replace" = {"memory", "", ["T", "T"], ["T"]};
         when "memory.free" = {"memory", "", ["T"], []};
         when |("console.write", "console.write_error") = {"console", "", [text], []};
         when "console.read_line" = {"console", "", [text], [optionalText]};
@@ -223,13 +224,13 @@ fn<usize> fileError(SymbolTable table, usize owner, string key) {
     return errors;
 }
 
-fn<bool> memorySignature(SymbolTable table, Symbol symbol, DeclarationInfo info, bool move) {
-    return false |!symbol.visible || info.generics::size != 1 || info.parameters::size != 1|;
+fn<bool> memorySignature(SymbolTable table, Symbol symbol, DeclarationInfo info, IntrinsicSpec spec) {
+    return false |!symbol.visible || info.generics::size != 1 || info.parameters::size != spec.parameters::size|;
     def unit := table.file(symbol.file).unit;
     NodeId? parameter := unit.first(symbol.declaration, NodeKind.TypeParameter);
     return false |parameter == null || unit.node(parameter).childCount != 0|;
-    return false |info.parameters[0].boundType().name != info.generics[0]|;
-    if (!move) return info.results::size == 0;
+    for (def input <- info.parameters) |input.boundType().name != info.generics[0]| return false;
+    if (spec.results::size == 0) return info.results::size == 0;
     return info.results::size == 1 && info.results[0].name == info.generics[0];
 }
 
@@ -257,10 +258,9 @@ pub fn checkIntrinsicSignature(SymbolTable table, IntrinsicBinding binding, Decl
     def outputs := binding.spec.results;
     usize errors = 0;
     if (binding.spec.module == "memory") {
-        bool move := key == "memory.move";
-        if (!memorySignature(table, symbol, info, move))
-            invalid(table, key, binding.span, "requires a public function with one unconstrained type parameter T and signature (T) -> "
-                    + (if (move) "T" else Keyword.KVoid.spelling));
+        if (!memorySignature(table, symbol, info, binding.spec))
+            invalid(table, key, binding.span, "requires a public function with one unconstrained type parameter T and signature ("
+                    + typeList(inputs) + ") -> " + (if (outputs::size == 0) Keyword.KVoid.spelling else "T"));
         return;
     }
     if (key == "format.scalar") {

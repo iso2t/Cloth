@@ -298,6 +298,24 @@ and never reads through that address. Explicit deletion retires the handle.
 List acquisition replaces any local or field owner. Either operation makes the old
 cleanup harmless, even after a registry slot is reused.
 
+For ``std::move(local)`` on a class instance, ``clothRtObjectMove`` checks
+the live handle against the local's cleanup slot and the registry's
+binding. It clears that slot and transfers the handle to a temporary slot
+in one registry operation. Constructors, stores, returns and statement
+cleanup then follow their usual paths. The `class move tests
+<../../../Compiler/Tests/Frontend/Driver/class-moves.test>`_ cover both
+instance moves and moves of cells returned by a later declaration.
+
+For a field or element, the `object lowerer
+<../../../Compiler/Backend/src/lowering/object_value.co>`_ captures the
+destination as it would for assignment. After evaluating a replacement
+it resolves the saved indices against the current buffers.
+``clothRtObjectMoveMember`` checks the owning address and transfers the
+old instance to a temporary. Any replacement inherits the original parent
+after a cycle check. Lowering writes the new value or clears the nullable
+tag, then checks the container's invariants. See the `member move tests
+<../../../Compiler/Tests/Frontend/Driver/member-moves.test>`_.
+
 At the end of a statement, lowering walks the temporary entries in
 reverse order. The runtime destroys an instance only if its binding
 still matches the cleanup slot. A reference to a mutable class local

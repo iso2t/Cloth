@@ -7,7 +7,7 @@ pub using semantic.constant_floats: FloatValue, floatLimit, floatingValue, relat
 pub using semantic.constant_values: ConstantScalar, ConstantValue;
 pub using semantic.c_interop: CBinding, CType;
 pub using semantic.checked_program: CheckedProgram, CallTarget, FormatCall, IndexedAccess, LocalReference, LoopFlow;
-pub using semantic.heap_ownership: Consumption;
+pub using semantic.heap_ownership: Consumption, MemberMove;
 pub using semantic.reference_equality: ReferenceEquality, classEqualityMayCall, moreSpecific, referenceEquality;
 pub using semantic.state_tables: StateSelection, initialArgument;
 pub using semantic.symbol_table: SymbolKind;

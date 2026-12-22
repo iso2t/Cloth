@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-using Frontend: CallTarget, FormatCall, Keyword, LocalReference, NodeId, NodeKind, ResolvedType, STRING_ARRAY,
+using Frontend: CallTarget, Consumption, FormatCall, Keyword, LocalReference, MemberMove, NodeId, NodeKind, ResolvedType, STRING_ARRAY,
                 SymbolKind, isEquality;
 using class_objects: createObject, objectData, stateTag;
-using lowering.object_value: directSelf;
+using lowering.object_value: directSelf, moveMember;
 using function_abi: FunctionRef;
 using lowering.array_storage: arrayValue, snapshot, word;
 using lowering.expressions: expression;
@@ -80,12 +80,17 @@ fn guardSite(FunctionLowering f, NodeId id) {
 
 pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver ?: null, bool takeCell ?: false) {
     def ownership := f.owner.program.heap;
-    if (ownership.consumed(f.context, id) != null) {
+    Consumption? op := ownership.consumed(f.context, id);
+    if (op != null) {
+        NodeId? instance := op.instance;
+        if (instance != null) return f.moveInstance(id, instance);
         f.freeCell(id);
         return {0, 0};
     }
     CallTarget? target := f.owner.program.callTarget(f.context, id);
     if (target == null || target.target == 0) {
+        MemberMove? move := ownership.memberMove(f.context, id);
+        if (move != null) return moveMember(f, move);
         FormatCall? pack := f.owner.program.formatCall(f.context, id);
         if (pack != null) return formatCall(f, pack);
         f.fail(id, "Expected a resolved function call");

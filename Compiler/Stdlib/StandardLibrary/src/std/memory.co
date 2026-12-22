@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 namespace std {
-    // Transfer the owner's heap cell to a local binding or a direct function parameter.
+    // Consume a local owner, or take the instance from a nullable field or element.
     pub fn<T> move<T>(T type) = intrinsic "memory.move";
+
+    // Leave a fresh instance in the field or element in place of the one taken.
+    pub fn<T> move<T>(T type, T replacement) = intrinsic "memory.replace";
 
     // Release the owner's heap cell at this call site.
     pub fn free<T>(T owner) = intrinsic "memory.free";

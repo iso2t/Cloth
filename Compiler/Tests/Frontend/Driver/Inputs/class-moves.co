@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using class_owner_api: Item, borrow, fresh;
+using std::collections;
+using std::console;
+using std::memory;
+using namespace std;
+
+typedef<class> Box(pub def<Item> child) {
+    pub ~Box { println(100 + child.id); }
+}
+typedef<struct> Row { pub Item child; }
+
+fn locals() {
+    def original := Item::new(1);
+    def alias := original;
+    if (true) {
+        def next := std::move<Item>(type = (original));
+        def box := Box::new(move(next));
+        println(200 + alias.id);
+        def replacement := fresh(2);
+        box.child = move(replacement);
+        println(200 + box.child.id);
+    }
+    println(300);
+    def source := fresh(3);
+    Item target = fresh(4);
+    target = move(source);
+    println(200 + target.id);
+    move(target);
+    println(301);
+}
+
+fn storage() {
+    def first := fresh(5);
+    Item[] items = [move(first)];
+    def second := Item::new(6);
+    items.append(move(second));
+    items.clear();
+    def third := Item::new(7);
+    Row row := {move(third)};
+    def fourth := Item::new(8);
+    Item cell = new(move(fourth));
+    free(cell);
+    def last := fresh(9);
+    def list := OwningList<Item>::new;
+    list.append(move(last));
+    list.clear();
+    println(200 + row.child.id);
+}
+
+fn<Item> produce(int id) {
+    def item := fresh(id);
+    return move(item);
+}
+
+// Both factories return Item. Only the second returns a heap cell.
+fn<Item> relay() {
+    def cell := allocate();
+    def next := move(cell);
+    return move(next);
+}
+fn<Item> allocate() = new(fresh(11));
+
+fn results() {
+    def item := produce(10);
+    Item? saved := move(item);
+    def cell := relay();
+    def next := move(cell);
+    free(next);
+    if (saved != null) println(200 + saved.id);
+}
+
+fn show(Item first, Item second) { println(first.id + second.id); }
+
+fn interrupted(bool stop) {
+    def item := fresh(12);
+    show(move(item), if (stop) { return; } else fresh(99));
+}
+
+fn<int> invalid(string mode) {
+    if (mode == "borrow") {
+        Item original = Item::new(17);
+        Item& view = original;
+        def other := fresh(18);
+        view = other;
+        def stolen := move(original);
+        return stolen.id;
+    }
+    if (mode == "discard") {
+        def original := Item::new(16);
+        def alias := original;
+        move(original);
+        return alias.constant();
+    }
+    def item := fresh(15);
+    if (mode == "alias") {
+        def alias := borrow(item);
+        def stolen := move(alias);
+        return stolen.id;
+    }
+    def alias := item;
+    if (true) {
+        def owner := move(item);
+        println(200 + owner.id);
+    }
+    return alias.constant();
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0) return invalid(args[0]);
+    locals();
+    storage();
+    results();
+    interrupted(true);
+    for (int i <- 13..15) {
+        def item := fresh(i);
+        def owner := move(item);
+        println(200 + owner.id);
+    }
+    return 42;
+}

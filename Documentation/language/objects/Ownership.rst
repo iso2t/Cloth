@@ -86,6 +86,104 @@ A write through a reference or pointer can give a fresh instance to the
 caller's mutable local. Copying an existing alias through that reference
 changes the stored handle and leaves the original owners in place.
 
+Moving a class instance
+-----------------------
+
+Use ``std::move(child)`` to give another owner the instance held by a
+local. The move transfers the same handle without copying the object or
+allocating a heap cell. An ordinary copy such as ``def view := child;``
+still creates an alias.
+
+.. code-block:: text
+
+   using std::console;
+   using std::memory;
+
+   typedef<class> Child(pub int id) {
+       pub ~Child { std::println(id); }
+   }
+
+   typedef<class> Parent(pub Child child) {
+       pub ~Parent { std::println(100 + child.id); }
+   }
+
+   pub fn<int> main() {
+       def child := Child::new(7);
+       def view := child;
+       if (true) {
+           def parent := Parent::new(std::move(child));
+           std::println(view.id + 10);
+       }
+       std::println(42);
+       return 0;
+   }
+
+This prints ``17``, ``107``, ``7``, then ``42``. The parent owns the child
+and destroys it when the inner block ends. The alias ``view`` works until
+then. Passing ``child`` directly to the constructor would leave ownership
+with the outer local.
+
+Moving from a local consumes the binding, even if it is mutable. Cloth
+reports ``C3161`` if any path reaching a later use has moved it. A local
+must own a live instance. An alias or a reference cannot supply that
+ownership. If a call or a write through a reference leaves ownership
+uncertain, the runtime checks the local before transferring the instance.
+
+The result follows the same rules as a new instance. A local, field,
+array element or heap cell can take ownership. A function can return it.
+If nothing takes it, Cloth destroys it at the end of the statement.
+For example, ``std::move(child);`` alone destroys the child at that point.
+See the `class move tests
+<../../../Compiler/Tests/Frontend/Driver/class-moves.test>`_.
+
+Moving from fields and array elements
+-------------------------------------
+
+Moving from a writable field or array element keeps its container
+usable. The move returns the live instance that the slot owned.
+
+* ``std::move(box.child)`` leaves ``null`` in a nullable field. You can
+  assign a new child there later. The same rule applies to a nullable
+  array element.
+* ``std::move(items[i], replacement)`` installs the replacement and
+  returns the previous instance. A non-nullable slot requires this form.
+  Supply a constructor, an owned function result or another explicit
+  move as the replacement.
+
+.. code-block:: text
+
+   using std::console;
+   using std::memory;
+
+   typedef<class> Item(pub int id) {
+       pub ~Item { std::println(id); }
+   }
+   typedef<class> Box(pub def<Item?> child);
+
+   pub fn<int> main() {
+       def box := Box::new(Item::new(1));
+       Item[] items = [Item::new(2)];
+       def old := std::move(items[0], std::move(box.child));
+       if (box.child != null || items::size != 1) return 1;
+       std::println(items[0].id + 10);
+       items.clear();
+       std::println(old.id + 10);
+       return 0;
+   }
+
+This prints ``11``, ``1``, ``12``, then ``2``. The array takes the box's
+child and ``old`` takes the array's original item. Moving preserves
+array length and indices. Use ``items.removeAt(i)`` to shrink a growable
+array and shift later elements left.
+
+Cloth evaluates the receiver and indices once, then evaluates the
+replacement. It checks the selected slot again before transferring
+ownership. If the replacement exits early, the exchange never runs.
+Moving from an empty slot or one that holds an alias fails at runtime.
+In particular, copying an array does not let the copy move the original
+array's instances. See the `field and element move tests
+<../../../Compiler/Tests/Frontend/Driver/member-moves.test>`_.
+
 Heap cells
 ----------
 
@@ -133,9 +231,9 @@ std::move(cell);`` to transfer the cell itself. See `Heap-backed locals
 Class fields
 ------------
 
-A class field owns a child when it receives a new instance or an owned
-result from a function. This works in constructor arguments, field
-initializers and later assignments. Copying a handle from an existing
+A class field owns a child when it receives a new instance, a moved
+instance or an owned function result. This works in constructor arguments,
+field initializers and later assignments. Copying a handle from an existing
 owner gives the field an alias. Only one field can own the child.
 
 .. code-block:: text

@@ -124,12 +124,14 @@ released. A cell initialized with ``new(existing)`` leaves the named
 owner responsible for the instance. See `Heap cells
 <../objects/Ownership.rst#heap-cells>`_.
 
-Use ``new(value)`` or ``move(owner)`` in a single eager local initializer,
+Use ``new(value)`` or ``move(cell)`` in a single eager local initializer,
 as a value argument to a direct Cloth call, or as the return value of an
-ordinary function. A move preserves the
-cell's declared type, address, and numeric constraint. Both ``move`` and
-``free`` require a binding that owns a live heap
-cell. Using that binding again produces ``C3148``, including when the move
+ordinary function. Moving a cell preserves its declared type, address,
+and numeric constraint, even when it contains a class handle. Only a
+heap cell can be freed with ``free``. For ordinary class locals, see
+`Moving a class instance <../objects/Ownership.rst#moving-a-class-instance>`_.
+
+Using a consumed cell binding produces ``C3148``, including when the move
 or release happened on just one path leading to the use. The diagnostic
 points to the operation that consumed the owner. For a copy, write
 ``int y = x;``. Passing ``x`` to a value parameter or returning ``x``

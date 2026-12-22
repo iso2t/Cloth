@@ -3,7 +3,7 @@
 using ast.source_unit: NodeId, NodeKind;
 using semantic.body_checker: Body, DeferredWrite;
 using semantic.symbol_table: callable;
-using semantic.types: lookup;
+using semantic.types: lookup, lookupScope;
 using token.token: Operator;
 using util.unicode_identifier: sameName;
 
@@ -61,11 +61,20 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
         }
         return;
     }
-    if (n.kind == NodeKind.CallExpression && n.childCount != 0) {
-        for (def candidate <- lookup(b.table, b.context, n.value)) |callable(b.table.get(candidate).kind)| {
-            def parameters := b.program.signature(candidate).parameters;
+    if (n.kind == |(.CallExpression, .ScopedCallExpression) && n.childCount != 0) {
+        usize[] candidates = [];
+        usize first = 0;
+        if (n.kind == NodeKind.CallExpression) candidates = lookup(b.table, b.context, n.value);
+        else if (b.part(id, 0).kind == NodeKind.NameExpression) {
+            def scope := lookupScope(b.table, b.context, [b.part(id, 0).value]);
+            candidates = b.table.find(scope, n.value) |scope != 0|;
+            first = 1;
+        }
+        for (def candidate <- candidates) |callable(b.table.get(candidate).kind)| {
+            def info := b.program.signature(candidate);
+            def parameters := info.parameters;
             usize position = 0;
-            for (def i <- 0..n.childCount) {
+            for (def i <- first..n.childCount) {
                 def arg = b.child(id, i);
                 continue |b.node(arg).kind == NodeKind.TypeArgument|;
                 usize slot = position;
@@ -76,6 +85,16 @@ fn collect(Body b, NodeId id, LoopLocal[] hidden) {
                 }
                 continue |slot >= parameters::size|;
                 def parameter := parameters[slot];
+                // A take clears its source on the back edge, even though
+                // the intrinsic's public parameter is a value.
+                if (info.intrinsic == "memory.move" && slot == 0) {
+                    def source := b.unit.ungroup(arg);
+                    if (b.node(source).kind == |(.MemberExpression, .IndexExpression) && outerLocal(b, source, hidden) != 0) {
+                        def key := b.path(source);
+                        if (key != "") b.applyWrites([{key, "", false, null}]);
+                        else if (b.node(source).kind == NodeKind.IndexExpression) b.forgetCells(b.child(source, 0));
+                    }
+                }
                 if (parameter.type.borrowed())
                     b.argumentWrites(parameter.type, parameter.immutable, b.path(arg), b.pointerValue(arg));
             }

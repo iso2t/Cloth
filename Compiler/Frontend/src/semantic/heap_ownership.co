@@ -6,12 +6,23 @@ using semantic.body_checker: Body;
 using semantic.checked_program: CallTarget, CheckedProgram, ExpressionInfo, Fact, LocalReference, empty, value;
 using semantic.constant_values: ConstantValue;
 using semantic.expressions: scalar;
+using semantic.statements: writable;
+using semantic.storage_borrows: storage;
 using semantic.symbol_table: SymbolKind;
-using semantic.types: ResolvedType, sameType;
-using token.token: TokenSpan;
+using semantic.types: ResolvedType, plain, sameType;
+using std::strings;
+using token.token: Keyword, Operator, TokenSpan;
 
 pub typedef<struct> Consumption {
     pub usize body, pub NodeId site, pub NodeId owner, pub bool release;
+    // A class move reads the handle. A cell move transfers storage without
+    // reading the payload, even when the payload is a class handle.
+    pub NodeId? instance;
+}
+// Moving a member writes an addressable slot. The enclosing binding
+// stays usable and must never be marked consumed by the lifetime pass.
+pub typedef<struct> MemberMove {
+    pub usize body, pub NodeId site, pub NodeId source, pub NodeId? replacement;
 }
 pub typedef<struct> Site { pub usize body, pub NodeId node; }
 pub typedef<struct> Requirement { pub usize body, pub usize index, pub TokenSpan use; }
@@ -24,6 +35,7 @@ pub typedef<struct> Destination {
 // the possible destinations separate from the transfers that actually occur.
 pub final typedef<class> HeapFacts {
     pub def<Consumption[]> operations = [];
+    pub def<MemberMove[]> memberMoves = [];
     pub def<Requirement[]> requirements = [];
     pub def<Site[]> transfers = [];
     pub def<Site[]> results = [];
@@ -39,6 +51,10 @@ pub final typedef<class> HeapFacts {
         for (def item <- operations) |item.body == body, item.site.index == site.index| return item;
         return null;
     }
+    pub mt<MemberMove?> memberMove(usize body, NodeId site) {
+        for (def item <- memberMoves) |item.body == body, item.site.index == site.index| return item;
+        return null;
+    }
     pub mt<bool> returnsCell(usize body) {
         for (def item <- results) |item.body == body| return true;
         return false;
@@ -47,13 +63,16 @@ pub final typedef<class> HeapFacts {
         for (def item <- requirements) |item.body == body, index == null || item.index == index| return true;
         return false;
     }
-    pub mt<bool> owner(usize body, NodeId name, bool pending) {
+    pub mt<Destination?> destination(usize body, NodeId name) {
         for (def dest <- destinations) {
             NodeId? local := dest.local;
-            if (dest.body == body && local != null && local.index == name.index)
-                return pending || supplies(body, dest.site);
+            if (dest.body == body && local != null && local.index == name.index) return dest;
         }
-        return false;
+        return null;
+    }
+    pub mt<bool> owner(usize body, NodeId name, bool pending) {
+        Destination? dest := destination(body, name);
+        return dest != null && (pending || supplies(body, dest.site));
     }
 }
 
@@ -64,62 +83,152 @@ pub fn<bool> acceptsHeap(CheckedProgram program, usize target) {
     return unit.first(symbol.declaration, NodeKind.Block) != null || unit.first(symbol.declaration, NodeKind.ExpressionBody) != null;
 }
 
-pub fn<string> memoryOperation(Body b, usize target) = b.program.signature(target).intrinsic... {
-    when "memory.move" = "move";
+pub fn<string> memoryOperation(string key) = key... {
+    when |("memory.move", "memory.replace") = "move";
     when "memory.free" = "free";
     when _ = "";
 };
 
-// Consuming the slot does not read its payload. In particular, freeing
-// the cell after deleting a class instance stored in it is valid.
-pub fn<ExpressionInfo> consumeOwner(Body b, NodeId id, usize offset, usize target, string op, ResolvedType[] explicit) {
-    def heap := b.program.heap;
-    NodeId arg = b.child(id, offset);
-    if (b.node(arg).kind == NodeKind.NamedArgument) {
-        if (b.node(arg).value != b.program.signature(target).parameters[0].name) {
-            b.table.fail(DiagnosticCode.InvalidArgumentBinding, #"Unknown argument label '{b.node(arg).value}'",
-                         b.unit.nameSpan(arg), "", b.table.get(target).span);
+fn<ExpressionInfo> moveMember(Body b, NodeId id, usize target, NodeId source, NodeId? replacement, ResolvedType[] explicit) {
+    // Resolve the read and apply the same mutability and visibility checks
+    // as a store. An overloaded subscript does not expose an owning slot.
+    writable(b, source, "");
+    return empty() |b.failed()|;
+    b.program.heap.memberMoves.append({b.body, id, source, replacement});
+    return empty(false) |b.stopped|;
+    // A type test can narrow the current read of even a required field.
+    // Only the declared storage type tells us whether we may leave null.
+    def stored := b.program.expression(b.body, source, true);
+    def type := stored.first();
+    def field := stored.target;
+    bool element := b.node(source).kind == NodeKind.IndexExpression && b.program.indexed(b.body, source) == null;
+    def addressable, mutable := storage(b, source, false);
+    if (!addressable || !mutable || !b.program.isObject(type.payload())
+        || (!element && (field == 0 || b.table.get(field).kind != SymbolKind.Field))) {
+        b.table.fail(DiagnosticCode.InvalidClassMove, "move requires a writable field or array element that owns a class instance",
+                     b.node(source).span);
+        return empty();
+    }
+    def payload := type.payload();
+    if (explicit::size != 0 && !sameType(explicit[0], payload)) {
+        b.table.fail(DiagnosticCode.InvalidClassMove, "move requires the class type stored in the field or element", b.node(id).span);
+        return empty();
+    }
+    if (replacement == null) {
+        if (!type.nullable()) {
+            b.table.fail(DiagnosticCode.InvalidClassMove, "Moving from non-nullable storage requires a replacement",
+                         b.node(source).span, "use move(source, replacement) or declare a nullable slot");
             return empty();
         }
-        arg = b.child(arg, 0);
+    } else {
+        def proofs := b.receiverProofs(source, true);
+        def incoming := scalar(b, replacement, payload);
+        b.requireReceiverProofs(proofs);
+        return empty() |b.failed()|;
+        return empty(false) |b.stopped|;
+        b.require(payload, incoming, b.node(replacement).span);
+        return empty() |b.failed()|;
+        if (!b.program.isObject(incoming) || b.node(b.unit.ungroup(replacement)).kind == NodeKind.NameExpression) {
+            b.table.fail(DiagnosticCode.InvalidClassMove, "The replacement must supply an owned instance",
+                         b.node(replacement).span, "construct an instance or move an owner here");
+            return empty();
+        }
     }
-    arg = b.unit.ungroup(arg);
+    b.program.noteObjectEffect(b.body);
+    b.unknownEffect();
+    b.assigned(source, type, if (replacement == null) plain(Keyword.KNull) else payload, true);
+    return value(payload, target);
+}
+
+fn<NodeId> memoryArgument(Body b, NodeId arg, usize target, usize index) {
+    return arg |b.node(arg).kind != NodeKind.NamedArgument|;
+    if (b.node(arg).value != b.program.signature(target).parameters[index].name)
+        b.table.fail(DiagnosticCode.InvalidArgumentBinding, #"Unknown argument label '{b.node(arg).value}'",
+                     b.unit.nameSpan(arg), "", b.table.get(target).span);
+    return b.child(arg, 0);
+}
+
+// A named class local can own its instance or a whole heap cell. For
+// call-initialized locals, resolveReturns settles which one it is.
+pub fn<ExpressionInfo> consumeOwner(Body b, NodeId id, usize offset, usize target, string op, ResolvedType[] explicit) {
+    def heap := b.program.heap;
+    def arg := b.unit.ungroup(memoryArgument(b, b.child(id, offset), target, 0));
+    return empty() |b.failed()|;
     def operand := b.node(arg);
     usize slot := if (operand.kind == NodeKind.NameExpression) b.local(operand.value) else 0;
+    NodeId? replacement = null;
+    if (b.node(id).childCount == offset + 2) {
+        replacement = memoryArgument(b, b.child(id, offset + 1), target, 1);
+        return empty() |b.failed()|;
+    }
+    if (op == "move" && slot == 0 && operand.kind == |(.NameExpression, .MemberExpression, .IndexExpression))
+        return moveMember(b, id, target, arg, replacement, explicit);
+    if (replacement != null) {
+        b.table.fail(DiagnosticCode.InvalidClassMove, "A replacement requires a field or array element", operand.span);
+        return empty();
+    }
     if (slot != 0) {
         def binding := b.locals[slot - 1];
         def name := binding.declaration;
-        bool owner = heap.owner(b.body, name, true);
+        Destination? origin := heap.destination(b.body, name);
+        bool cell = origin != null;
+        NodeId? instance = null;
+        if (op == "move" && !binding.parameter && b.program.isObject(binding.type.payload())
+            && (origin == null || !heap.supplies(b.body, origin.site))) {
+            NodeId? annotation := b.unit.first(name, NodeKind.TypeReference);
+            if (binding.deferred != null || b.node(name).kind != NodeKind.BindingTarget ||
+                (annotation != null && b.node(annotation).value.endsWith(Operator.OAmpersand.spelling))) {
+                b.table.fail(DiagnosticCode.InvalidClassMove, "move requires a local that owns the class instance",
+                             operand.span, "", binding.span);
+                return empty();
+            }
+            instance = arg;
+        }
         if (binding.parameter && acceptsHeap(b.program, b.context)) {
             def params := b.program.signature(b.body).parameters;
             for (def i <- 0..params::size) |params[i].node.index == name.index, !params[i].boundType().borrowed()| {
                 if (b.inDefault()) b.table.fail(DiagnosticCode.InvalidParameterDefault, "A default can only read an earlier parameter",
                                               b.node(id).span, "", binding.span);
                 if (!heap.required(b.body, i)) heap.requirements.append({b.body, i, b.unit.nameSpan(id)});
-                owner = true;
+                cell = true;
             }
         }
-        if (owner) {
-            if (explicit::size != 0 && !sameType(explicit[0], binding.type))
-                b.table.fail(DiagnosticCode.InvalidHeapOwnership, #"{op} requires the declared payload type of its owner",
-                             b.node(id).span, "", binding.span);
+        if (cell || instance != null) {
+            if (explicit::size != 0 && !sameType(explicit[0], binding.type)) {
+                if (instance != null) b.table.fail(DiagnosticCode.InvalidClassMove,
+                    "move requires the declared type of its owner", b.node(id).span, "", binding.span);
+                else b.table.fail(DiagnosticCode.InvalidHeapOwnership, #"{op} requires the declared payload type of its owner",
+                                  b.node(id).span, "", binding.span);
+                return empty();
+            }
             b.program.recordLocal(b.body, arg, name, binding.type);
             b.program.record(b.body, arg, value(binding.type));
-            heap.operations.append({b.body, id, name, op == "free"});
-            // Releasing a cell may run a destructor and invalidate aliases.
-            if (op == "free" && b.program.containsObjects(b.body, binding.type)) b.unknownEffect();
-            return empty() |op == "free"|;
-            if (!b.receivesCell(id)) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
-                "Initialize a receiving local, return move(owner), or pass it directly to a value parameter",
-                b.node(id).span, "", binding.span);
-            heap.allocate(b.body, id);
-            b.heapSources.append({id, name.index::str});
-            b.forwardCell(name, id);
+            heap.operations.append({b.body, id, name, op == "free", instance});
+            if (op == "free") {
+                if (b.program.containsObjects(b.body, binding.type)) b.unknownEffect();
+                return empty();
+            }
+            if (instance != null) {
+                // An unclaimed move runs a destructor at the statement
+                // boundary. Saved aliases then need liveness checks.
+                b.program.noteObjectEffect(b.body);
+                b.unknownEffect();
+            } else {
+                if (!b.receivesCell(id)) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
+                    "Initialize a receiving local, return move(owner), or pass it directly to a value parameter",
+                    b.node(id).span, "", binding.span);
+                heap.allocate(b.body, id);
+            }
+            if (cell) {
+                b.heapSources.append({id, name.index::str});
+                b.forwardCell(name, id);
+            }
             return value(binding.type, target);
         }
     }
     if (slot == 0 && operand.kind == NodeKind.NameExpression) scalar(b, arg);
-    b.table.fail(DiagnosticCode.InvalidHeapOwnership, #"{op} requires a local that owns a heap allocation", operand.span);
+    string extra := if (op == "move") " or a class instance" else "";
+    b.table.fail(DiagnosticCode.InvalidHeapOwnership, #"{op} requires a local that owns a heap allocation{extra}", operand.span);
     return empty();
 }
 
@@ -127,7 +236,7 @@ fn<bool> callSite(NodeKind kind) = kind == |(.CallExpression, .ScopedCallExpress
 
 fn checkMove(Body b, NodeId id, ResolvedType type) {
     Consumption? move := b.program.heap.consumed(b.body, id);
-    if (move != null && !sameType(b.program.expression(b.body, id).first(), type))
+    if (move != null && move.instance == null && !sameType(b.program.expression(b.body, id).first(), type))
         b.table.fail(DiagnosticCode.InvalidHeapOwnership, "Moving storage requires the same source and destination type",
                      b.node(id).span, "", b.unit.nameSpan(move.owner));
 }
@@ -163,7 +272,7 @@ pub fn heapBinding(Body b, NodeId binding, NodeId name, NodeId id, ResolvedType 
 pub fn heapArgument(Body b, NodeId call, usize target, NodeId arg, ResolvedType actual, ResolvedType expected) {
     bool transfer := b.program.heap.supplies(b.body, arg);
     return |!transfer, !callSite(b.node(arg).kind)|;
-    if (expected.borrowed() || !acceptsHeap(b.program, target) || (transfer && b.program.local(b.body, call) != null)) {
+    if (expected.borrowed() || !acceptsHeap(b.program, target) || b.program.local(b.body, call) != null) {
         if (transfer) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
             "A heap cell requires a direct Cloth value parameter with the same payload type", b.node(arg).span);
         return;
@@ -212,6 +321,14 @@ fn resolveReturns(CheckedProgram program) {
         if (heap.supplies(dest.body, dest.site)) {
             if (dest.returning && !heap.returnsCell(dest.body)) heap.results.append({dest.body, dest.site});
         } else if (dest.exact && callSite(source(program, dest.body).node(dest.site).kind)) {
+            // Bindings precede their uses. Forward the original producer
+            // through move chains before solving recursive return types.
+            Consumption? move := heap.consumed(dest.body, dest.site);
+            if (move != null && move.instance != null) {
+                Destination? origin := heap.destination(dest.body, move.owner);
+                heap.destinations[i].producer = origin.producer |origin != null|;
+                continue;
+            }
             CallTarget? call := program.callTarget(dest.body, dest.site);
             heap.destinations[i].producer = call.body |call != null|;
         }
@@ -254,9 +371,19 @@ pub fn resolveHeap(CheckedProgram program, final Fact[] facts) {
     def heap := program.heap;
     resolveReturns(program);
     return |program.table.failed|;
-    for (def op <- heap.operations) {
+    for (def i <- 0..heap.operations::size) {
+        def op := heap.operations[i];
         def unit := source(program, op.body);
-        if (unit.node(op.owner).kind == NodeKind.Parameter) {
+        if (op.instance != null) {
+            continue |!heap.owner(op.body, op.owner, false)|;
+            if (!heap.supplies(op.body, op.site)) {
+                program.table.fail(DiagnosticCode.InvalidHeapOwnership,
+                    "Move this heap cell to a local, return value or direct value parameter of the same type",
+                    unit.node(op.site).span, "", unit.nameSpan(op.owner));
+                return;
+            }
+            heap.operations[i].instance = null;
+        } else if (unit.node(op.owner).kind == NodeKind.Parameter) {
             program.objectBorrows = true |program.needsSlot(op.body, op.owner)|;
         } else if (!heap.owner(op.body, op.owner, false)) {
             string name := if (op.release) "free" else "move";

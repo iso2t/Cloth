@@ -199,6 +199,7 @@ pub typedef<enum> DiagnosticCode(pub string code) {
         InvalidInvariant("C3158"),
         InvariantViolation("C3159"),
         InvariantBorrow("C3160"),
+        InvalidClassMove("C3161"),
         UnsupportedTarget("C4000"),
         LlvmTarget("C4020"),
         LlvmEmission("C4021"),

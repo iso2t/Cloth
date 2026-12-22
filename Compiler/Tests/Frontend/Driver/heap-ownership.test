@@ -20,7 +20,9 @@
 # RUN:   --stdout-line "after block 2/1" --stdout-line "after return 2/2" --stdout-line "cell and child 4/2" --stdout-line "after free 4/4" \
 # RUN:   --stdout-line "parent and children 7/4" --stdout-line "after parent 7/7" \
 # RUN:   --stdout-line "after copy 10/7" --stdout-line "after removal 10/10" --stdout-line "after construction 11/11" \
-# RUN:   --stdout-line "after read 12/12" --stdout-line "after read 13/13" --stdout-line "after read 14/14" 42 "%t.instances.exe"
+# RUN:   --stdout-line "after read 12/12" --stdout-line "after read 13/13" --stdout-line "after read 14/14" \
+# RUN:   --stdout-line "before instance move 15/14" --stdout-line "after instance move 15/14" --stdout-line "after new owner 15/15" \
+# RUN:   --stdout-line "before member moves 17/15" --stdout-line "after member moves 17/15" --stdout-line "after member cleanup 17/17" 42 "%t.instances.exe"
 
 # Compile the provider and consumer independently. Count each cell on both sides of the calls.
 # RUN: %cloth --kind library --module-name HeapApi --stdlib "%t.stdlib" --src "%S/Inputs/heap-ownership-api.co" --emit-object "%t.api.o"
