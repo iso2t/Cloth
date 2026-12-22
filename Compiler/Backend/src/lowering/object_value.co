@@ -12,7 +12,7 @@ using lowering.function: FunctionLowering, ObjectAccess;
 using lowering.nullable_equality: compareOptional;
 using lowering.number_box: equalNumbers;
 using lowering.state_value: initializeState;
-using lowering.storage_borrows: BorrowedSlot, unpackBorrow;
+using lowering.storage_borrows: unpackBorrow;
 using value_types: Scalar, ValueRef;
 
 // The list is the authority for deleting a child it owns. The delete
@@ -148,12 +148,6 @@ fn storeFieldOwner(FunctionLowering f, NodeId id, ResolvedType type, ValueRef pa
     m.runtime("object_field", m.scalar(Scalar.Void), [parent, slot, handleOf(f, value, type.nullable())]);
 }
 
-pub fn storeHeapObject(FunctionLowering f, ResolvedType type, ValueRef value) {
-    def m := f.module;
-    m.runtime("object_store_borrow", m.scalar(Scalar.Void),
-              [m.initial(m.integer(64)), m.constant(m.integer(8), 2), handleOf(f, value, type.nullable())]);
-}
-
 // The store has committed the new value. A replaced child's destructor
 // may inspect it, or even invalidate the captured parent.
 pub fn updateFieldOwner(FunctionLowering f, NodeId id, ResolvedType type, ValueRef address, ValueRef value) {
@@ -165,13 +159,6 @@ pub fn updateFieldOwner(FunctionLowering f, NodeId id, ResolvedType type, ValueR
         f.effects++;
         storeFieldOwner(f, id, type, access.handle, address, value);
         return;
-    }
-    if (f.unit.node(id).kind == NodeKind.NameExpression && f.owner.program.local(f.context, id) != null) {
-        BorrowedSlot? cell := f.heapBorrow(id);
-        if (cell != null) {
-            storeHeapObject(f, type, value);
-            return;
-        }
     }
     return |!f.owner.program.objectBorrows|;
     def descriptor := f.borrowDescriptor(id);

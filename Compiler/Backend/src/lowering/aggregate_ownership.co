@@ -7,7 +7,7 @@ using function_abi: FunctionRef;
 using lowering.array_shape: tracksShape;
 using lowering.array_storage: word;
 using lowering.function: FunctionLowering, ObjectAccess;
-using lowering.storage_borrows: unpackBorrow;
+using lowering.storage_borrows: BorrowedSlot, unpackBorrow;
 using lowering.struct_value: fieldRoot;
 using value_types: Scalar, StoragePlace, ValueRef;
 
@@ -165,14 +165,18 @@ pub fn<Replacement?> beforeStore(FunctionLowering f, NodeId target, ResolvedType
     if (f.owner.program.isObject(type.payload())) {
         return null |f.classField(id)|;
         if (kind != &(.MemberExpression, .IndexExpression) && !f.receiverRoot(id)) {
-            return null |!f.owner.program.objectBorrows|;
-            def descriptor := f.borrowDescriptor(id);
-            return null |descriptor.handle == 0|;
-            def borrow := unpackBorrow(f, descriptor, false);
-            parent = borrow.owner;
-            permission = borrow.permission;
-            // Require ClothBorrowMember for a dynamically selected address.
-            permission = f.module.binary(Operator.OPipe, permission, f.module.constant(f.module.integer(8), 16), false);
+            BorrowedSlot? cell = null;
+            if (kind == NodeKind.NameExpression) cell = f.heapBorrow(id);
+            if (cell != null) parent = cell.owner;
+            else {
+                return null |!f.owner.program.objectBorrows|;
+                def descriptor := f.borrowDescriptor(id);
+                return null |descriptor.handle == 0|;
+                def borrow := unpackBorrow(f, descriptor, false);
+                parent = borrow.owner;
+                // Require ClothBorrowMember for a dynamically selected address.
+                permission = f.module.binary(Operator.OPipe, borrow.permission, f.module.constant(f.module.integer(8), 16), false);
+            }
         }
     }
     def visit := visitor(f, id, type, if (embedded) StoragePlace.Embedded else StoragePlace.Slot);

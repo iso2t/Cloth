@@ -281,7 +281,9 @@ The `lifetime checker <Frontend/src/semantic/heap_lifetime.co>`_
 reports ``C3148`` when a path reaching a use has already moved or freed
 the owner. The `backend <Backend/src/lowering/heap_cells.co>`_
 keeps each argument's cell alive until the call starts. If a later
-argument exits early, the caller releases the pending cells.
+argument exits early, the caller releases the pending cells. Releasing a
+cell also destroys any class instances it still owns. See `Heap cells
+<../Documentation/language/objects/Ownership.rst#heap-cells>`_.
 
 The `borrow checker <Frontend/src/semantic/storage_borrows.co>`_ tracks
 which storage a pointer or reference denotes. For example, ``int& r = n;``

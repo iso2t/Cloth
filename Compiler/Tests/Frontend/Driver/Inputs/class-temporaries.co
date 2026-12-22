@@ -79,16 +79,13 @@ fn iterations() {
     println(201);
 }
 
-fn manual() {
+fn cells() {
     def original := fresh(17);
     Item cell = new(original);
     cell = fresh(18);
-    def alias := cell;
     replace(cell, 19);
     println(100 + cell.id);
-    cell::delete;
     free(cell);
-    alias::delete;
     println(100 + original.id);
 }
 
@@ -101,6 +98,6 @@ pub fn<int> main(string[] args) {
     statements();
     transfers();
     iterations();
-    manual();
+    cells();
     return 42;
 }

@@ -254,12 +254,15 @@ The compiler infers ownership from the return expressions.
 
 This program returns 7 with one allocation and one release. The reference
 ``view`` still designates the same cell when ``y`` writes to it. Numeric
-bounds and any buffers owned by the payload also travel with the cell.
+bounds, backing buffers and owned class instances also travel with the cell.
 
 ``return fresh();`` forwards ownership. A single eager binding or a
 direct value argument of the same payload type receives the cell.
 ``return x;`` reads the value of the local and lets scope cleanup release
-its cell. All returning paths, including the arms of a returned ``if``
+its cell. If the cell owns the returned class instance, ownership of
+that instance passes to the caller. See `Heap cells
+<../objects/Ownership.rst#heap-cells>`_.
+All returning paths, including the arms of a returned ``if``
 expression, must agree on ownership. Mixing the two produces ``C3148``.
 
 In a value expression such as ``fresh() + 1``, Cloth reads the payload and

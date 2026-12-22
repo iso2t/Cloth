@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using class_owner_api: Item, borrow, fresh;
+using std::collections;
+using std::console;
+using std::memory;
+using namespace std;
+
+typedef<class> Parent(pub Item child) {
+    pub ~Parent { println(100 + child.id); }
+}
+
+typedef<class> Erase(Item target) {
+    pub ~Erase { target::delete; }
+}
+
+fn<Item> create(int id) = new(fresh(id));
+fn<Item> forward(Item cell) = move(cell);
+fn<Item> read(Item cell) = cell;
+fn replace(Item& target, int id) { target = fresh(id); }
+
+fn cells() {
+    Parent parent = new(Parent::new(fresh(1)));
+    free(parent);
+    println(200);
+    Item source = new(fresh(2));
+    Item& view = source;
+    Item* pointer := &source;
+    def alias := source;
+    Item moved = forward(move(source));
+    moved = borrow(alias);
+    println(100 + moved.id);
+    replace(view, 3);
+    *pointer = fresh(4);
+    println(100 + moved.id);
+    free(moved);
+    Item? maybe = new(null);
+    maybe = fresh(5);
+    maybe = null;
+    maybe = fresh(6);
+    println(201);
+}
+
+fn transfers() {
+    def named := fresh(7);
+    Item cell = new(named);
+    cell = fresh(8);
+    cell = named;
+    free(cell);
+    println(100 + named.id);
+    def list := OwningList<Item>::new;
+    Item held = create(9);
+    list.append(held);
+    free(held);
+    println(100 + list[0].id);
+    list.clear();
+    Item gone = create(10);
+    gone::delete;
+    Item reused = create(11);
+    free(gone);
+    println(100 + reused.id);
+}
+
+fn<Item> extract() {
+    Item local = create(12);
+    def alias := local;
+    Item moved := move(local);
+    return alias;
+}
+
+fn<Item> afterFree(Item cell) {
+    free(cell);
+    return fresh(23);
+}
+
+fn mixed(Item owned, Item copy) {
+    copy = fresh(16);
+    println(100 + copy.id);
+    free(owned);
+}
+
+fn results() {
+    def first := extract();
+    def second := read(new(fresh(13)));
+    Item? third = null;
+    third = create(14);
+    if (third != null) println(100 + first.id + second.id + third.id);
+    mixed(create(15), first);
+    println(100 + first.id);
+    create(17);
+    println(202);
+    afterFree(create(22));
+}
+
+fn interrupted(bool stop) {
+    mixed(create(18), if (stop) { return; } else fresh(99));
+}
+
+fn<int> stale(string mode) {
+    if (mode == "effect") {
+        def target := Item::new(20);
+        Erase owner = new(Erase::new(target));
+        free(owner);
+        return target.constant();
+    }
+    Item cell = new(fresh(20));
+    if (mode == "replace") cell = Item::new(19);
+    def alias := cell;
+    if (mode == "replace") {
+        cell = fresh(21);
+        return alias.constant();
+    }
+    free(cell);
+    return alias.constant();
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0) return stale(args[0]);
+    cells();
+    transfers();
+    results();
+    interrupted(true);
+    println(203);
+    return 42;
+}

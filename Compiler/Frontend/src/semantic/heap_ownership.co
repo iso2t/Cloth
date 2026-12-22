@@ -106,6 +106,8 @@ pub fn<ExpressionInfo> consumeOwner(Body b, NodeId id, usize offset, usize targe
             b.program.recordLocal(b.body, arg, name, binding.type);
             b.program.record(b.body, arg, value(binding.type));
             heap.operations.append({b.body, id, name, op == "free"});
+            // Releasing a cell may run a destructor and invalidate aliases.
+            if (op == "free" && b.program.containsObjects(b.body, binding.type)) b.unknownEffect();
             return empty() |op == "free"|;
             if (!b.receivesCell(id)) b.table.fail(DiagnosticCode.InvalidHeapOwnership,
                 "Initialize a receiving local, return move(owner), or pass it directly to a value parameter",

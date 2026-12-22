@@ -118,10 +118,11 @@ immediately. The earlier copy ``saved`` keeps its value. Access through
 
 A live owner releases its cell automatically when its block ends, including
 on ``return``, ``break``, and ``continue``. Each path releases the cell once.
-An owned array or struct also releases its backing buffers. If the cell
-holds a class handle, another copy of that handle can still access the
-instance and destroy it with ``::delete``. See `Object ownership
-<../objects/Ownership.rst>`_.
+An owned array or struct also releases its backing buffers. A cell
+initialized with ``new(Item::new())`` destroys the item when the cell is
+released. A cell initialized with ``new(existing)`` leaves the named
+owner responsible for the instance. See `Heap cells
+<../objects/Ownership.rst#heap-cells>`_.
 
 Use ``new(value)`` or ``move(owner)`` in a single eager local initializer,
 as a value argument to a direct Cloth call, or as the return value of an

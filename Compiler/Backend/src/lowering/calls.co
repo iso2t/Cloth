@@ -177,7 +177,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         if (heap && ownership.supplies(f.context, f.unit.ungroup(arg))) {
             def cell := lowerCell(f, f.unit.ungroup(arg), type);
             return {0, 0} |!f.active()|;
-            pending.append(f.ownCell(cell.handle, true));
+            pending.append(f.ownCell(cell.handle));
             args[slot + offset] = cell.pack(f.module);
             continue;
         }

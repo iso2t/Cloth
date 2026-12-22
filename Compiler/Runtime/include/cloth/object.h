@@ -42,7 +42,7 @@ enum ClothBorrowAccess {
 	ClothBorrowArrayReceiver = 3,
 	ClothBorrowObjectField   = 4,
 	ClothBorrowSelfField     = 5,
-	ClothBorrowMember        = 8,  // flag on a struct field or array element
+	ClothBorrowMember        = 8,  // flag on a struct field, array element or heap payload
 	ClothRequireMember       = 16, // skip indirect stores to other locations
 	ClothBorrowLocal         = 32  // owner points at the local's cleanup slot
 };

@@ -302,9 +302,17 @@ At the end of a statement, lowering walks the temporary entries in
 reverse order. The runtime destroys an instance only if its binding
 still matches the cleanup slot. A reference to a mutable class local
 carries its cleanup slot so a fresh value can transfer to the caller.
-A direct class handle stored in a manual heap cell leaves temporary
-ownership without tying its lifetime to the cell. See the
+See the
 `temporary lifetime tests <../../../Compiler/Tests/Frontend/Driver/class-temporaries.test>`_.
+
+The `heap cell lowerer <../../../Compiler/Backend/src/lowering/heap_cells.co>`_
+uses the same member visitor for a single class handle as for a struct
+field or array element. The payload address identifies the owner across
+moves. The cell's disposal callback releases its owned instances before
+the runtime frees the backing storage. A return can transfer an owned
+instance out of the cell. Lowering checks the cleanup token before
+visiting the payload so it skips cells already moved or freed. See the
+`heap cell tests <../../../Compiler/Tests/Frontend/Driver/class-heap-cells.test>`_.
 
 Each direct class or interface field, including a nullable field, stores
 its usual value at offset zero followed by a 64-bit cleanup slot. Both

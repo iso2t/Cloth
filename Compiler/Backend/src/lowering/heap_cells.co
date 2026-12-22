@@ -4,12 +4,11 @@ using Frontend: ConstantValue, NodeId, NodeKind, ResolvedType;
 using class_objects: objectData;
 using lowered_module: LoweredModule;
 using lowering.aggregate_storage: allocateLocal, initializeField, readSlot;
-using lowering.aggregate_ownership: MemberAction, aggregateDisposer, members, visitor;
+using lowering.aggregate_ownership: MemberAction, aggregateDisposer, finishMembers, members, pendingMembers, visitor;
 using lowering.array_storage: assignArray;
 using lowering.calls: call;
 using lowering.constants: constantRange;
 using lowering.function: FunctionLowering;
-using lowering.object_value: storeHeapObject;
 using value_types: StoragePlace, ValueRef;
 
 // The native ABI transports the original slot, the registry handle and
@@ -57,15 +56,13 @@ pub fn<HeapCell> lowerCell(FunctionLowering f, NodeId site, ResolvedType type, N
         }
     }
     def stored := f.owner.slotType(f.context, site, type);
-    bool manual := program.isObject(type.payload());
-    def dispose := if (manual) m.initial(m.pointer()) else aggregateDisposer(f, site, type, StoragePlace.Slot);
+    def dispose := aggregateDisposer(f, site, type, StoragePlace.Slot);
     return missing |!f.active()|;
     def handle := m.runtime("heap_create", m.integer(64), [m.objectLayout(stored, false), m.objectLayout(stored, true), dispose]);
     def address := objectData(f, handle, false);
     if (type.payload().dynamicArray()) assignArray(f, site, address, type, value);
     else initializeField(f, site, type, address, value, handle);
-    if (manual) storeHeapObject(f, type, value);
-    else if (f.containsObjects(type))
+    if (f.containsObjects(type))
         members(f, address, visitor(f, site, type), MemberAction.Install, parent = handle);
     bounds = m.constantGlobal("cloth.binding.range", range) |range.handle != 0|;
     return {address, handle, bounds};
@@ -73,6 +70,13 @@ pub fn<HeapCell> lowerCell(FunctionLowering f, NodeId site, ResolvedType type, N
 
 pub fn<ValueRef> readResult(FunctionLowering f, NodeId site, ResolvedType type, ValueRef result) {
     def cell := unpackCell(f.module, result);
-    f.ownCell(cell.handle, true);
-    return readSlot(f, site, type, cell.address);
+    f.ownCell(cell.handle);
+    def value := readSlot(f, site, type, cell.address);
+    return value |!f.owner.program.isObject(type.payload())|;
+    // The result cell expires at statement end. Make its owned handle
+    // available to the receiving expression just like a class result.
+    def pending := pendingMembers(f);
+    members(f, cell.address, visitor(f, site, type), MemberAction.Collect, pending);
+    finishMembers(f, pending, true);
+    return f.adoptValue(site, type, value);
 }

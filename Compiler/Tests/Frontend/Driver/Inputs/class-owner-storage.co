@@ -34,11 +34,10 @@ pub fn<int> main() {
     checkpoint("after return");
     Item cell = new(Item::new(7));
     Item copy := cell;
-    free(cell);
-    checkpoint("cell only");
     if (copy.value != 7) return 1;
-    copy::delete;
-    checkpoint("after delete");
+    checkpoint("cell and child");
+    free(cell);
+    checkpoint("after free");
     if (true) {
         def pair := Pair::new(Item::new(1));
         checkpoint("parent and children");

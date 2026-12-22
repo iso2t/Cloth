@@ -51,7 +51,8 @@ pub fn<int> main() {
     def last := move<int>(type = y);
     if (last != 9) return 3;
     if (!moveNullable() || heapCopy("cloth") != "cloth") return 4;
-    Item item = heapCopy(Item::new());
+    Item original := Item::new();
+    Item item = heapCopy(original);
     int result = item.value;
     item::delete;
     if (result != 42) return 5;

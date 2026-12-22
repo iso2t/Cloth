@@ -53,7 +53,7 @@ typedef<struct> BorrowRecords { pub ValueRef root, pub string path, pub ValueRef
 typedef<struct> CellBinding { pub NodeId name, pub HeapCell cell, pub ValueRef cleanup; }
 typedef<struct> ScopeOwner {
     pub ValueRef slot, pub bool temporary, pub FunctionRef dispose, pub TypeRef taggedArray;
-    pub NodeId? instance, pub ValueRef visit;
+    pub NodeId? instance, pub ValueRef visit, pub usize? cell;
 }
 pub typedef<struct> GuardValue {
     pub NodeId member, pub ValueRef value, pub Destination? destination, pub StructPlace? receiver;
@@ -70,7 +70,6 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     // An indirect assignment captures its target before the right hand side.
     def<Binding[]> indirect = [];
     def<ScopeOwner[]> owners = [];
-    def<ValueRef[]> heapOwners = [];
     def<CellBinding[]> cells = [];
     def<BorrowRecords[]> fixedBorrows = [];
     def<ValueRef> releaseHeap = {0, 0};
@@ -277,12 +276,12 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def element := type.payload().element();
         if (element.hasArrayShape() || owner.cellLayout(self, site, element).handle != 0 || containsObjects(type)) {
             if (!transfer) owners.append({slot, temporary, owner.bufferHelper(self, site, type, false), {0, 0}, null,
-                                          visitor(self, site, type)});
+                                          visitor(self, site, type), null});
             return slot;
         }
         TypeRef tagged = {0, 0};
         tagged = storage |type.nullable()|;
-        if (!transfer) owners.append({slot, temporary, {0, 0}, tagged, null, visitor(self, site, type)});
+        if (!transfer) owners.append({slot, temporary, {0, 0}, tagged, null, visitor(self, site, type), null});
         return slot;
     }
     pub mt<ValueRef> ownStruct(NodeId site, ResolvedType type, bool temporary, bool transfer ?: false,
@@ -291,7 +290,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         if (!transfer) {
             FunctionRef dispose = {0, 0};
             if (owner.ownsBuffers(type)) dispose = owner.bufferHelper(self, site, type, false, place);
-            owners.append({slot, temporary, dispose, {0, 0}, null, visitor(self, site, type, place)});
+            owners.append({slot, temporary, dispose, {0, 0}, null, visitor(self, site, type, place), null});
         }
         return slot;
     }
@@ -300,7 +299,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     // its deletion responsibility separate from the value's storage.
     pub mt<ValueRef> objectSlot(NodeId site, bool temporary) {
         def slot := module.allocate(module.integer(64), true);
-        owners.append({slot, temporary, {0, 0}, {0, 0}, site, {0, 0}});
+        owners.append({slot, temporary, {0, 0}, {0, 0}, site, {0, 0}, null});
         return slot;
     }
 
@@ -341,7 +340,20 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def pending := pendingMembers(self);
         for (def i <- start..owners::size) {
             def item := owners[i];
-            if (item.visit.handle != 0) members(self, item.slot, item.visit, MemberAction.Offer, pending);
+            usize? binding := item.cell;
+            if (binding != null && item.visit.handle != 0) {
+                def cell := cells[binding].cell;
+                // A move or free clears the cleanup slot. Never walk the
+                // old address on that path. A copied argument has two zeros.
+                def offer := module.block("cell.offer");
+                def end := module.block("cell.offered");
+                def live := module.compare(Operator.OEqual, module.loadBuffer(module.integer(64), item.slot), cell.handle, false);
+                module.branch(live, offer, end);
+                module.position(offer);
+                members(self, cell.address, item.visit, MemberAction.Offer, pending);
+                module.jump(end);
+                module.position(end);
+            } else if (item.visit.handle != 0) members(self, item.slot, item.visit, MemberAction.Offer, pending);
             else if (item.instance != null) members(self, item.slot, module.initial(module.pointer()), MemberAction.Offer, pending);
         }
         for (def i <- 0..types::size) |containsObjects(types[i])| {
@@ -434,15 +446,19 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             i--;
             continue |temporariesOnly, !owners[i].temporary|;
             if (active()) {
-                if (owners[i].visit.handle != 0) disposeMembers(self, owners[i].slot, owners[i].visit);
-                if (owners[i].instance != null) {
+                usize? binding := owners[i].cell;
+                if (binding == null && owners[i].visit.handle != 0) disposeMembers(self, owners[i].slot, owners[i].visit);
+                if (binding != null) releaseCell(owners[i], cells[binding].cell);
+                else if (owners[i].instance != null) {
                     // Temporary determines when this runs. Only the slot
                     // that still owns the instance can destroy it.
                     effects++;
                     module.runtime("object_cleanup", module.scalar(Scalar.Void),
                                    [owners[i].slot, module.constant(module.integer(8), 0)]);
-                } else if (owners[i].dispose.handle != 0) module.invoke(owners[i].dispose, [owners[i].slot]);
-                else if (owners[i].visit.handle == 0) {
+                } else if (owners[i].dispose.handle != 0) {
+                    effects++;
+                    module.invoke(owners[i].dispose, [owners[i].slot]);
+                } else if (owners[i].visit.handle == 0) {
                     ValueRef slot = owners[i].slot;
                     slot = module.field(owners[i].taggedArray, slot, 1) |owners[i].taggedArray.handle != 0|;
                     module.arrayCall("release", [slot]);
@@ -742,21 +758,46 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         return {0, 0};
     }
 
-    // Ordinary local and pending argument cells use the same cleanup
-    // stack as arrays. A callee instead receives its release callback.
-    pub mt<ValueRef> ownCell(ValueRef token, bool temporary, bool parameter ?: false) {
+    // Only bound cells can offer their payload to a return. Pending
+    // arguments and discarded results just need a temporary cleanup.
+    pub mt<ValueRef> ownCell(ValueRef token, usize? binding ?: null, bool parameter ?: false, ValueRef visit ?: {0, 0}) {
         def slot := module.allocate(module.integer(64), true);
         module.store(token, slot);
-        if (parameter) heapOwners.append(slot);
-        else owners.append({slot, temporary, module.heapCallback(), {0, 0}, null, {0, 0}});
+        FunctionRef dispose = {0, 0};
+        if (!parameter) dispose = module.heapCallback();
+        owners.append({slot, binding == null, dispose, {0, 0}, null, visit, binding});
         return slot;
+    }
+
+    mt releaseCell(ScopeOwner item, HeapCell cell) {
+        effects++;
+        if (item.dispose.handle != 0) {
+            module.invoke(item.dispose, [item.slot]);
+            return;
+        }
+        // A zero-handle parameter is a plain argument alongside a moved
+        // one. Its slot can own a replacement even though it has no cell.
+        if (item.visit.handle != 0) {
+            def copy := module.block("cell.copy");
+            def end := module.block("cell.release");
+            module.branch(cell.handle, end, copy);
+            module.position(copy);
+            disposeMembers(self, cell.address, item.visit);
+            module.jump(end);
+            module.position(end);
+        }
+        module.invokeIndirect(module.scalar(Scalar.Void), releaseHeap, [item.slot]);
     }
 
     pub mt bindCell(NodeId id, ResolvedType type, HeapCell cell, bool immutable, bool parameter ?: false, bool consume ?: true) {
         ValueRef slot = {0, 0};
-        slot = ownCell(cell.handle, false, parameter) |!inDefault || !parameter|;
+        if (!inDefault || !parameter) slot = ownCell(cell.handle, cells::size, parameter, visitor(self, id, type));
         BorrowedSlot? guard = null;
-        if (consume) guard = {cell.address, cell.handle, module.constant(module.integer(8), 2), {0, 0}};
+        // A class cell owns by its payload address, just like an array
+        // element. Carry ClothBorrowMember through pointers and references.
+        bool object := owner.program.isObject(type.payload());
+        if (consume || object)
+            guard = {cell.address, cell.handle, module.constant(module.integer(8), if (object) 10 else 2), {0, 0}};
         bindings.append({id, cell.address, immutable, false, guard, null, {0, 0}});
         if (!type.numeric()) cell.bounds = {0, 0};
         cells.append({id, cell, slot});
@@ -788,7 +829,10 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
 
     pub mt freeCell(NodeId site) {
         def source := ownedCell(site);
-        if (active()) module.invoke(module.heapCallback(), [source.cleanup]);
+        if (active()) {
+            effects++;
+            module.invoke(module.heapCallback(), [source.cleanup]);
+        }
     }
 
     pub mt checkCell(NodeId id) {
@@ -913,11 +957,6 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
 
     mt cleanupReturn() {
         cleanup(0, false, false);
-        usize i = heapOwners::size;
-        while (active() && i != 0) {
-            i--;
-            module.invokeIndirect(module.scalar(Scalar.Void), releaseHeap, [heapOwners[i]]);
-        }
     }
 
     pub mt finishVoid() {

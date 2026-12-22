@@ -676,7 +676,7 @@ void clothRtObjectMember (const uint64_t *address, void *context) {
 }
 
 void clothRtObjectMembers (void *storage, ClothMembers visit, uint8_t action, uint64_t *pending, uint64_t parent, uint8_t access) {
-	// Indirect stores may also target a local, heap cell or class field.
+	// Indirect stores may also target a local or class field with a separate owner slot.
 	if (access & ClothRequireMember && !(access & ClothBorrowMember)) return;
 	access &= ~ClothRequireMember;
 	struct MemberContext walk = { .pending = pending, .parent = memberParent(parent, access), .action = action };
@@ -772,17 +772,7 @@ void clothRtObjectField (const uint64_t parent, uint64_t *owner, const uint64_t 
 }
 
 void clothRtObjectStoreBorrow (const uint64_t owner, const uint8_t access, const uint64_t handle) {
-	if (access == ClothBorrowLocal) {
-		storeOwned(0, (uint64_t *)(uintptr_t)owner, handle);
-		return;
-	}
-	// A direct class handle stored by new(value) is managed separately
-	// from its heap cell. Never detach a named owner through an alias.
-	if (access != ClothBorrowHeapCell || handle <= LAST_INLINE_INT) return;
-	lockRegistry();
-	struct ObjectSlot *slot = matchingSlot(handle);
-	if (slot && slot->state == Live && slot->temporary) detachBinding(slot);
-	unlockRegistry();
+	if (access == ClothBorrowLocal) storeOwned(0, (uint64_t *)(uintptr_t)owner, handle);
 }
 
 void clothRtObjectDelete (const uint64_t handle, const uint64_t authority) {

@@ -86,11 +86,49 @@ A write through a reference or pointer can give a fresh instance to the
 caller's mutable local. Copying an existing alias through that reference
 changes the stored handle and leaves the original owners in place.
 
-When a local declared with ``new(value)`` holds a class handle,
-``std::free(local)`` from ``std::memory`` releases the cell holding the handle.
-Copies of the handle can still access the instance. If you constructed
-the instance directly in the cell, use ``::delete`` to destroy it. See
-`Heap-backed locals <../statements/Bindings.rst#heap-backed-locals>`_.
+Heap cells
+----------
+
+A heap cell created with ``new(value)`` owns a fresh class instance or
+an owned function result. Calling ``std::free`` on the cell destroys the
+instance it still owns. Leaving scope does the same thing. Copying a
+handle into the cell from a named owner gives the cell an alias.
+
+.. code-block:: text
+
+   using std::console;
+   using std::memory;
+
+   typedef<class> Item(pub int id) {
+       pub ~Item { std::println(id); }
+   }
+
+   pub fn<int> main() {
+       Item cell = new(Item::new(1));
+       Item next = std::move(cell);
+       std::free(next);
+       def original := Item::new(2);
+       Item alias = new(original);
+       std::free(alias);
+       std::println(original.id + 10);
+       return 0;
+   }
+
+This prints ``1``, ``12``, then ``2``. Moving the cell preserves its address
+and ownership. Freeing ``next`` destroys the first item. The second item
+stays alive until ``original`` leaves scope.
+
+Replacing the value in a cell destroys its previous owned instance
+after installing the replacement. Assigning the same instance keeps it
+alive. Assigning ``null`` to a nullable cell releases its child. The same
+rules apply through references and pointers. A saved copy of a destroyed
+handle fails the usual deleted-instance checks.
+
+Returning the owned instance from a local cell transfers the instance
+to the caller while scope cleanup releases the cell. Use ``return
+std::move(cell);`` to transfer the cell itself. See `Heap-backed locals
+<../statements/Bindings.rst#heap-backed-locals>`_ and the `heap cell tests
+<../../../Compiler/Tests/Frontend/Driver/class-heap-cells.test>`_.
 
 Class fields
 ------------
