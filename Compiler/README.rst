@@ -1090,7 +1090,8 @@ This keeps the seed reproducible when another checkout builds it again.
 
 The `bootstrap script <Bootstrap/seed.py>`_ checks whether the seed supports
 the compiler's match syntax, precondition lists, implicit receivers in
-primitive methods and relative diagnostic paths. If any check fails, the
+primitive methods, relative diagnostic paths and automatic cleanup of
+local class instances. If any check fails, the
 script builds a temporary driver from a copy of the compiler and standard
 library sources.
 

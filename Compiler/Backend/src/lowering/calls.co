@@ -242,7 +242,10 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         return {0, 0} |!f.active()|;
         args.insert(0, handle);
         f.module.invoke(f.owner.declare(target.body), args);
-        if (f.unit.node(id).kind == NodeKind.NewExpression) constructed(f, id, handle);
+        if (f.unit.node(id).kind == NodeKind.NewExpression) {
+            constructed(f, id, handle);
+            if (f.active()) f.bindObject(f.objectSlot(id, true), handle, true);
+        }
         f.effects++ |!target.preservesObjects|;
         return handle;
     }

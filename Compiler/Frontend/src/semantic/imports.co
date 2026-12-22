@@ -92,21 +92,12 @@ fn<usize> load(SymbolTable table, string requested, string root, string libraryP
         table.failed = true;
         return 0;
     }
+    table.imports.append(unit);
+    table.imports.append(source);
     usize result := table.collect(unit, root);
     if (libraryPath != "") table.markLibrary(table.get(result).file, libraryPath);
     if (owner != null) table.setSourceOwner(table.get(result).file, owner);
     return result;
-}
-
-// The driver owns the entry file. All other syntax and source buffers must
-// remain live until the last diagnostic or expression fact has been read.
-pub fn releaseImports(SymbolTable table) {
-    for (def i <- 1..table.fileCount()) {
-        SourceUnit unit = table.file(i).unit;
-        SourceFile source = unit.end().span.source;
-        unit::delete;
-        source::delete;
-    }
 }
 
 fn<usize> pathStart(SourceUnit u, NodeId id) {

@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using class_owner_api: Item, borrow, fresh, make, pair;
+using std::collections;
+using std::console;
+using namespace std;
+
+typedef<interface> View {}
+typedef<class> Base : View { pub ~Base { println(41); } }
+typedef<class> Derived : Base { pub ~Derived { println(40); } }
+
+fn<int> nested(bool early) {
+    Item outer := Item::new(1);
+    if (early) {
+        def alias := borrow(outer);
+        def first = Item::new(2);
+        def second := Item::new(3);
+        return alias.id + 100;
+    }
+    return 0;
+}
+
+fn loops() {
+    for (int i <- 0..3) {
+        def item := Item::new(10 + i);
+        if (i == 0) continue;
+        if (i == 1) break;
+    }
+    println(12);
+}
+
+fn results(bool choose) {
+    Item a := make(20);
+    Item b := fresh(22);
+    Item? c := if (choose) { Item inner := Item::new(23); inner; } else null;
+    Item alias, Item d = pair(b);
+    if (c != null) println(a.id + alias.id + c.id + d.id);
+}
+
+fn replacement() {
+    Item? newer = null;
+    if (true) {
+        Item item = Item::new(30);
+        def alias := item;
+        item = alias;
+        println(item.id + 100);
+        item = Item::new(31);
+        borrow(item)::delete;
+        // Reuse the registry slot before the old local leaves scope.
+        newer = Item::new(32);
+    }
+    if (newer != null) println(newer.id + 100);
+}
+
+fn lists() {
+    def list := OwningList<Item>::new;
+    if (true) {
+        def first := Item::new(50);
+        list.append(first);
+    }
+    def second := Item::new(51);
+    list.append(second);
+    def removed := list.removeAt(0);
+    println(removed.id + list[0].id);
+}
+
+fn<int> stale(string mode) {
+    Item outside = Item::new(60);
+    def old := outside;
+    int* field := &outside.id;
+    if (true) {
+        Item inside := Item::new(61);
+        outside = inside;
+    }
+    if (mode == "field") return *field;
+    // Even a method that never reads storage must check its receiver.
+    if (mode == "old") return old.constant();
+    return outside.constant();
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0) return stale(args[0]);
+    println(nested(true));
+    loops();
+    results(true);
+    replacement();
+    View view := Derived::new;
+    lists();
+    return 42;
+}

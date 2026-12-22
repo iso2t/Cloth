@@ -57,7 +57,9 @@ struct ObjectSlot {
 	uint32_t             generation;
 	uint32_t             nextFree;
 	enum Lifetime        state;
+	size_t               references;
 	uint64_t             owner;
+	const uint64_t      *local;
 	uint8_t              cleaning;
 	void                *storage;
 	struct Backing      *blocks;
@@ -141,8 +143,11 @@ static void freeStorage (struct ObjectSlot *slot) {
 }
 
 static void shutdownRegistry (void) {
-	// Process shutdown releases native storage. Cloth destructor effects run at explicit deletion.
-	for (size_t i = 0; i < count; ++i) freeStorage(&slots[i]);
+	// Detach any remaining cycles. Disposing their fields must not run
+	// user destructors or reclaim another slot in this sweep.
+	const size_t length = count;
+	count = 0;
+	for (size_t i = 0; i < length; ++i) freeStorage(&slots[i]);
 	free(slots);
 	memset(numberBuckets, 0, sizeof(numberBuckets));
 	memset(constraintBuckets, 0, sizeof(constraintBuckets));
@@ -151,10 +156,15 @@ static void shutdownRegistry (void) {
 	freeHead         = 0;
 }
 
-static struct ObjectSlot *lookup (const uint64_t handle, const int access) {
+static struct ObjectSlot *matchingSlot (const uint64_t handle) {
 	const uint32_t     index = (uint32_t)handle;
 	struct ObjectSlot *slot  = index && index <= count ? &slots[index - 1] : NULL;
-	if (!slot || slot->generation != (uint32_t)(handle >> 32) || slot->state == Vacant)
+	return slot && slot->generation == (uint32_t)(handle >> 32) && slot->state != Vacant ? slot : NULL;
+}
+
+static struct ObjectSlot *lookup (const uint64_t handle, const int access) {
+	struct ObjectSlot *slot = matchingSlot(handle);
+	if (!slot)
 		failLocked(access == ClothBorrowHeapCell ? "access to a released heap allocation" : "access to a deleted class instance");
 	if (slot->state == Destroying && access != ClothBorrowDirectSelf) failLocked("access to a class instance during destruction");
 	return slot;
@@ -206,6 +216,7 @@ uint64_t clothRtObjectCreate (const size_t bytes, const size_t alignment, const 
 	const uint32_t     index = reserveSlot();
 	struct ObjectSlot *slot  = &slots[index - 1];
 	slot->state              = Live;
+	slot->references         = 1;
 	slot->types              = types;
 	slot->destroy            = destroy;
 	slot->dispose            = dispose;
@@ -438,21 +449,16 @@ uint8_t clothRtNumberOrdered (uint64_t left, uint64_t right, const uint8_t inclu
 	return inclusive ? a <= b : a < b;
 }
 
-void clothRtObjectDelete (const uint64_t handle, const uint64_t authority) {
-	if (!handle) return;
-	lockRegistry();
-	struct ObjectSlot *slot = lookup(handle, 0);
-	if (slot->state == BoxedNumber || slot->state == ConstrainedNumber) failLocked("cannot delete a boxed number");
-	if (authority) lookup(authority, 1);
-	if (slot->owner != authority) failLocked("only the owning list can delete its object");
+// Both the destructor and field disposal can destroy other objects and
+// relocate the registry. Never hold the lock across either callback.
+static void destroyLocked (const uint64_t handle, struct ObjectSlot *slot) {
 	slot->state                   = Destroying;
 	const ClothDestructor destroy = slot->destroy;
 	unlockRegistry();
 	if (destroy) destroy(handle);
-	// A destructor may allocate another instance and relocate the slot table.
 	lockRegistry();
 	slot = lookup(handle, 1);
-	freeStorage(slot);
+	struct ObjectSlot retired = *slot;
 	const uint32_t generation = slot->generation;
 	*slot                     = (struct ObjectSlot){ .generation = generation };
 	if (generation != UINT32_MAX) {
@@ -461,6 +467,88 @@ void clothRtObjectDelete (const uint64_t handle, const uint64_t authority) {
 		freeHead       = (uint32_t)handle;
 	}
 	unlockRegistry();
+	freeStorage(&retired);
+}
+
+// Explicit deletion invalidates every alias. Copying or cleaning up a
+// stale handle must leave a later occupant of the slot alone.
+void clothRtObjectRetain (const uint64_t handle) {
+	if (handle <= LAST_INLINE_INT) return;
+	lockRegistry();
+	struct ObjectSlot *slot = matchingSlot(handle);
+	if (slot && slot->state == Live) {
+		if (slot->references == SIZE_MAX) failLocked("too many class references");
+		++slot->references;
+	}
+	unlockRegistry();
+}
+
+void clothRtObjectDrop (const uint64_t handle) {
+	if (handle <= LAST_INLINE_INT) return;
+	lockRegistry();
+	struct ObjectSlot *slot = matchingSlot(handle);
+	if (slot && slot->state == Live && !--slot->references && !slot->owner) {
+		destroyLocked(handle, slot);
+		return;
+	}
+	unlockRegistry();
+}
+
+// A cleanup slot's address identifies its owner. The registry never
+// dereferences it. A returned owner stays in transit until the receiving
+// expression takes it, without changing the ABI of ordinary handles.
+static const uint64_t inTransit;
+
+void clothRtObjectCleanup (uint64_t *owner, const uint8_t temporary) {
+	const uint64_t handle = *owner;
+	if (!handle) return;
+	*owner = 0;
+	lockRegistry();
+	struct ObjectSlot *slot = matchingSlot(handle);
+	if (slot && slot->state == Live && slot->local == owner) {
+		slot->local = NULL;
+		// Unbound expressions can initialize manually managed storage
+		// (for example a class field or a heap cell).
+		if (!temporary) {
+			destroyLocked(handle, slot);
+			return;
+		}
+	}
+	unlockRegistry();
+}
+
+void clothRtObjectBind (uint64_t *owner, const uint64_t handle, const uint8_t fresh) {
+	if (*owner != handle) clothRtObjectCleanup(owner, 0);
+	if (handle <= LAST_INLINE_INT) return;
+	lockRegistry();
+	struct ObjectSlot *slot = matchingSlot(handle);
+	if (slot && slot->state == Live && !slot->owner && (slot->local == &inTransit || (fresh && !slot->local))) {
+		slot->local = owner;
+		*owner      = handle;
+	}
+	unlockRegistry();
+}
+
+void clothRtObjectTransfer (uint64_t *owner, const uint64_t handle, uint64_t *destination) {
+	if (!handle || *owner != handle) return;
+	*owner = 0;
+	lockRegistry();
+	struct ObjectSlot *slot = matchingSlot(handle);
+	if (slot && slot->state == Live && slot->local == owner) {
+		if (destination) *destination = handle;
+		slot->local = destination ? destination : &inTransit;
+	}
+	unlockRegistry();
+}
+
+void clothRtObjectDelete (const uint64_t handle, const uint64_t authority) {
+	if (!handle) return;
+	lockRegistry();
+	struct ObjectSlot *slot = lookup(handle, 0);
+	if (slot->state == BoxedNumber || slot->state == ConstrainedNumber) failLocked("cannot delete a boxed number");
+	if (authority) lookup(authority, 1);
+	if (slot->owner != authority) failLocked("only the owning list can delete its object");
+	destroyLocked(handle, slot);
 }
 
 static struct ObjectSlot *writableList (const uint64_t owner) {
@@ -477,6 +565,7 @@ void clothRtObjectAcquire (const uint64_t owner, const uint64_t child) {
 	for (uint64_t ancestor = owner; ancestor; ancestor = lookup(ancestor, 1)->owner) {
 		if (ancestor == child) failLocked("owning lists cannot form an ownership cycle");
 	}
+	item->local = NULL;
 	item->owner = owner;
 	unlockRegistry();
 }
@@ -487,6 +576,7 @@ void clothRtObjectRelease (const uint64_t owner, const uint64_t child) {
 	struct ObjectSlot *item = lookup(child, 0);
 	if (item->owner != owner) failLocked("only the owning list can release its object");
 	item->owner = 0;
+	item->local = &inTransit;
 	unlockRegistry();
 }
 
@@ -579,8 +669,10 @@ void clothRtObjectLeave (const uint64_t self, const void *tag) {
 	struct ObjectSlot *slot = lookup(self, 0);
 	if (slot->state != Live) failLocked("cannot change the states of this object");
 	struct Activation **link = activationLink(slot, tag);
-	if (*link) removeActivation(link);
+	struct Activation *entry = *link;
+	if (entry) *link = entry->next;
 	unlockRegistry();
+	if (entry) removeActivation(&entry);
 }
 
 void *clothRtObjectEnter (const uint64_t self, const void *tag, const size_t bytes, const size_t alignment, const ClothDispose dispose) {
@@ -591,12 +683,14 @@ void *clothRtObjectEnter (const uint64_t self, const void *tag, const size_t byt
 	while (state->tag && state->tag != tag) ++state;
 	if (!state->tag) failLocked("state is unavailable on this class");
 	struct Activation *entry = activate(slot, state);
-	freePayload(entry);
+	struct Activation old = *entry;
+	entry->block = NULL;
 	entry->entered = 1;
 	entry->dispose = dispose;
 	void *payload  = bytes ? allocateBlock(&entry->block, bytes, alignment) : NULL;
 	entry->payload = payload;
 	unlockRegistry();
+	freePayload(&old);
 	return payload;
 }
 

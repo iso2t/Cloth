@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::console;
+using std::memory;
+using namespace std;
+
+typedef<class> Item(pub int value);
+
+fn<Item> factory() {
+    def instance := Item::new(42);
+    def alias := instance;
+    checkpoint("returning");
+    return alias;
+}
+
+fn<int> receive() {
+    Item item := factory();
+    checkpoint("received");
+    if (true) {
+        def other = Item::new(2);
+        def view := item;
+        checkpoint("nested");
+    }
+    checkpoint("after block");
+    return item.value;
+}
+
+pub fn<int> main() {
+    int result := receive();
+    checkpoint("after return");
+    Item cell = new(Item::new(7));
+    Item copy := cell;
+    free(cell);
+    checkpoint("cell only");
+    if (copy.value != 7) return 1;
+    copy::delete;
+    checkpoint("after delete");
+    return result;
+}

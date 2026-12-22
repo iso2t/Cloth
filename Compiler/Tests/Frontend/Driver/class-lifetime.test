@@ -10,12 +10,12 @@
 # RUN: %cc "%t.o" %runtime -o "%t.exe"
 # RUN: %expect_exit --stdout-line 1 --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe"
 # RUN: %expect_exit --stdout-line 1 --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" a
-# RUN: %expect_exit --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" a b
-# RUN: %expect_exit --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" a b c
-# RUN: %expect_exit --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" a b c d
+# RUN: %expect_exit --stdout-line 42 --stdout-line 7 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" a b
+# RUN: %expect_exit --stdout-line 42 --stdout-line 7 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" a b c
+# RUN: %expect_exit --stdout-line 42 --stdout-line 7 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" a b c d
 # RUN: %expect_exit --stdout-line 9 --stderr-line "Cloth runtime error: access to a class instance during destruction" 1 "%t.exe" a b c d e
 # RUN: %expect_exit --stdout-line 1 --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" a b c d e f
 # RUN: %expect_exit --stdout-line 1 --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" a b c d e f g
 # RUN: %expect_exit --stdout-line 1 --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" a b c d e f g h
-# RUN: %expect_exit --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" a b c d e f g h i
-# RUN: %expect_exit --stdout-line 42 --empty-stderr 42 "%t.exe" a b c d e f g h i j
+# RUN: %expect_exit --stdout-line 42 --stdout-line 7 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" a b c d e f g h i
+# RUN: %expect_exit --stdout-line 42 --stdout-line 7 --empty-stderr 42 "%t.exe" a b c d e f g h i j

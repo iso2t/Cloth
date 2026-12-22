@@ -548,6 +548,9 @@ fn assign(Body b, NodeId id) {
             if (name.kind == NodeKind.NameExpression) {
                 usize slot := b.local(name.value);
                 if (slot != 0) {
+                    // Replacing an owned instance can run its destructor.
+                    if (b.program.isObject(t.payload()) && !b.locals[slot - 1].parameter && b.locals[slot - 1].alias == "")
+                        b.unknownEffect();
                     if (candidate != null)
                         constraintWrite(b, b.locals[slot - 1].declaration, b.child(id, i), b.unit.ungroup(rhs), t, candidate);
                     b.assignLocal(slot, rhs, b.arrayLength(rhs, actual));

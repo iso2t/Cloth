@@ -466,8 +466,9 @@ fn<string> example(int when) = "x... { when _ = 1; }";
             mt<bool> example() = contains("mapCase(true)");
         }"""
         primitive.write_text(methods)
-        for compiler, statuses in ((None, [1, 1]), (previous, [1, 1]), (previous, [1, 0]),
-                                   (previous, [0, 0]), (previous, [0])):
+        for compiler, statuses, cleanup in ((None, [1, 1], False), (previous, [1, 1], False),
+                                           (previous, [1, 0], False), (previous, [0, 0], True),
+                                           (previous, [0, 0], False), (previous, [0], True)):
             needs_bridge = len(statuses) == 2
             builds = []
 
@@ -479,10 +480,12 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                     probe = args[args.index("--src") + 1]
                     self.assertEqual(args[args.index("--stdlib") + 1], library)
                     self.assertIn("ch.toUpperCase()", probe.read_text())
+                    self.assertIn("Local::new", probe.read_text())
                     prefix = kwargs["env"]["CLOTH_BOOTSTRAP_SOURCE_PREFIX"]
                     self.assertEqual(prefix, str(probe.parent) + os.sep)
-                    path = str(probe) if needs_bridge else probe.name
-                    args[args.index("-o") + 1].write_text(f'c"{path}\\00"')
+                    path = str(probe) if needs_bridge and cleanup else probe.name
+                    call = "call void @cloth_rt_object_cleanup(ptr %1, i8 0)" if cleanup else ""
+                    args[args.index("-o") + 1].write_text(f'c"{path}\\00"\n{call}')
                 return subprocess.CompletedProcess(args, code)
 
             def output(*args, **kwargs):
@@ -509,7 +512,7 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 self.assertEqual(primitive.read_text(), methods)
                 return str(driver)
 
-            with self.subTest(compiler=compiler, statuses=statuses), patch.object(seed, "output", side_effect=output), \
+            with self.subTest(compiler=compiler, statuses=statuses, cleanup=cleanup), patch.object(seed, "output", side_effect=output), \
                     patch.object(subprocess, "run", side_effect=run) as probe:
                 self.assertEqual(seed.build("shuttle", compiler, target, library, runtime), driver)
                 self.assertEqual(probe.call_count, len(statuses))

@@ -5,6 +5,7 @@
 
 using Diagnostics: DiagnosticCode, report;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
+using std::collections;
 using token.token: Keyword, Operator, Token, TokenSpan, TokenType;
 using util.unicode_identifier: asciiName, sameName;
 
@@ -76,6 +77,10 @@ pub final typedef<class> SymbolTable {
 
     def<Symbol[]> symbols = [];
     def<SourceScope[]> files = [];
+    // The driver owns the entry file. Imported syntax and source buffers
+    // must stay alive through the last diagnostic and lowering pass.
+    pub def<std::OwningList<Object>> imports = std::OwningList<Object>::new;
+    pub ~SymbolTable { imports::delete; }
     def<Entry[]> entries = [];
     def<usize[]> heads = [];
     def<usize[]> tails = [];

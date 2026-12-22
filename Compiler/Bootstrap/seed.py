@@ -399,13 +399,16 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
                 result.check_returncode()
                 return True
 
-            # Some development seeds parse guard lists but still embed
-            # absolute paths, which would make the two stages differ.
+            # Syntax alone cannot distinguish seeds that embed absolute
+            # paths or omit local class cleanup. Either changes stage 1.
             # Char.toUpperCase calls mapCase with an implicit receiver.
-            probe_source = ("pub fn test(bool ok) |ok, ok| { ok... value { when _ |value| = return; when _ = {}; } } "
+            probe_source = ("typedef<class> Local {} pub fn test(bool ok) |ok, ok| { def item := Local::new; "
+                            "ok... value { when _ |value| = return; when _ = {}; } } "
                             "pub fn<char> upper(char ch) = ch.toUpperCase();")
-            if not accepts(probe_source, "--kind", "library", "--module-name", "Probe", "--stdlib", stdlib,
-                           "--emit", "llvm-ir", "-o", ir) or b'c"probe.co\\00"' not in ir.read_bytes():
+            supported = accepts(probe_source, "--kind", "library", "--module-name", "Probe", "--stdlib", stdlib,
+                                "--emit", "llvm-ir", "-o", ir)
+            module = ir.read_bytes() if supported else b""
+            if b'c"probe.co\\00"' not in module or b"@cloth_rt_object_cleanup(" not in module:
                 print("Building a compatibility driver with the older seed", flush=True)
                 legacy_matches = not accepts("fn test(bool ok) { ok... { when _ = {}; } }", "-P")
                 library = seed_project(project, stdlib, legacy_matches)

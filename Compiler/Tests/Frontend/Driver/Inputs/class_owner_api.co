@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::console;
+
+pub typedef<class> Item(pub def<int> id, bool ready) {
+    pub Item(int id) : (id, true) {}
+    pub mt<int> constant() = 42;
+    pub ~Item { std::println(id); }
+}
+
+pub fn<Item> borrow(Item item) = item;
+pub fn<Item> fresh(int id) = Item::new(id);
+
+// The returned instance must remain protected throughout cleanup, even
+// if a destructor calls another function that returns the same handle.
+typedef<class> Watch(pub Item item) {
+    pub ~Watch {
+        def alias := borrow(item);
+        std::println(alias.id + 100);
+    }
+}
+
+pub fn<Item> make(int id) {
+    def owned := Item::new(id);
+    def alias := owned;
+    def watch := Watch::new(owned);
+    def other := Item::new(id + 1);
+    return alias;
+}
+
+pub fn<Item, Item> pair(Item item) {
+    def other := Item::new(24);
+    return item, other;
+}

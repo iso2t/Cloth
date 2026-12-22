@@ -14,7 +14,7 @@ using semantic.c_interop: CBinding;
 using semantic.calls: argumentsOf, specializeMember;
 using semantic.inheritance: dispatchImplementation;
 using semantic.instances: GenericInstance, TemplateUse, applicationSpan, checkDependencies, newReceiver;
-using semantic.imports: SourceModule, loadImports, releaseImports;
+using semantic.imports: SourceModule, loadImports;
 using semantic.primitives.primitive_methods: PrimitiveFamilies;
 using semantic.preconditions: checkPreconditions;
 using semantic.invariants: checkConstruction, checkFieldWrite;
@@ -236,7 +236,6 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
     pub ~CheckedProgram {
         primitives::delete;
         heap::delete;
-        releaseImports(table);
     }
 
     // Appending can create a cycle or a second owner without any delete.

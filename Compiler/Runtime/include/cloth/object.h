@@ -83,6 +83,11 @@ CLOTH_RT_API(uint64_t, clothRtNumberConstrain, number_constrain, uint64_t value,
 CLOTH_RT_API(uint8_t, clothRtNumberOrdered, number_ordered, uint64_t left, uint64_t right, uint8_t inclusive);
 CLOTH_RT_API(uint8_t, clothRtNumberIs, number_is, uint64_t value, const void *type, uint8_t matchesInt, uint8_t directSelf);
 CLOTH_RT_API(uint8_t, clothRtNumberEqual, number_equal, uint64_t left, uint64_t right, uint8_t leftSelf, uint8_t rightSelf);
+CLOTH_RT_API(void, clothRtObjectRetain, object_retain, uint64_t handle);
+CLOTH_RT_API(void, clothRtObjectDrop, object_drop, uint64_t handle);
+CLOTH_RT_API(void, clothRtObjectBind, object_bind, uint64_t *owner, uint64_t handle, uint8_t fresh);
+CLOTH_RT_API(void, clothRtObjectTransfer, object_transfer, uint64_t *owner, uint64_t handle, uint64_t *destination);
+CLOTH_RT_API(void, clothRtObjectCleanup, object_cleanup, uint64_t *owner, uint8_t temporary);
 CLOTH_RT_API(void, clothRtObjectDelete, object_delete, uint64_t handle, uint64_t authority);
 CLOTH_RT_API(void, clothRtObjectAcquire, object_acquire, uint64_t owner, uint64_t child);
 CLOTH_RT_API(void, clothRtObjectRelease, object_release, uint64_t owner, uint64_t child);

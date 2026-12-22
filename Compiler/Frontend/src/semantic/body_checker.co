@@ -191,8 +191,15 @@ pub final typedef<class> Body(pub CheckedProgram program, pub usize context, pub
         return saved;
     }
     pub mt leave(Scope scope) |scope.size == base| {
-        while (locals::size > scope.size) locals.removeAt(locals::size - 1);
+        bool cleanup = false;
+        while (locals::size > scope.size) {
+            def item := locals.removeAt(locals::size - 1);
+            cleanup = true |!cleanup, !item.parameter, item.alias == "", item.deferred == null,
+                            program.isObject(item.type.payload())|;
+        }
         base = scope.start;
+        // Destruction can invalidate an outer alias or run user code.
+        if (cleanup) unknownEffect();
     }
     pub mt<usize> local(string name) = localBefore(name, locals::size);
     mt<usize> localBefore(string name, usize i) {

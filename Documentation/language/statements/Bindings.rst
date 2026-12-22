@@ -20,6 +20,9 @@ it had when it was bound. See the `local assignment examples
        return saved;
    }
 
+For class instances, see `Local owners <../objects/Ownership.rst#local-owners>`_
+for the difference between receiving a new instance and copying an alias.
+
 A mutable numeric local also accepts ``+=``, ``-=``, ``*=``, ``/=``,
 ``%=``, and standalone ``++`` or ``--``. Integers also accept ``&=``,
 ``|=``, ``^=``, ``<<=``, and ``>>=`` for

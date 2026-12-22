@@ -17,7 +17,7 @@ using lowering.heap_cells: HeapCell, lowerCell, unpackCell;
 using lowering.control_flow: conditional;
 using lowering.constants: constantRange;
 using lowering.file_intrinsics: fileIntrinsic;
-using lowering.object_value: fieldSlot, initializeClass, ownershipIntrinsic, readObjectField;
+using lowering.object_value: fieldSlot, handleOf, initializeClass, ownershipIntrinsic, readObjectField;
 using lowering.array_storage: assignArray, convertArray, snapshot;
 using lowering.results: ResultExit, lowerValues, packResults, resultExit, selectResult, yieldResults;
 using lowering.nullable_value: convertNullable;
@@ -50,8 +50,9 @@ pub typedef<struct> ObjectAccess {
 }
 typedef<struct> BorrowRecords { pub ValueRef root, pub string path, pub ValueRef records; }
 typedef<struct> CellBinding { pub NodeId name, pub HeapCell cell, pub ValueRef cleanup; }
-typedef<struct> BufferOwner {
+typedef<struct> ScopeOwner {
     pub ValueRef slot, pub bool temporary, pub FunctionRef dispose, pub TypeRef taggedArray;
+    pub NodeId? instance;
 }
 pub typedef<struct> GuardValue {
     pub NodeId member, pub ValueRef value, pub Destination? destination, pub StructPlace? receiver;
@@ -67,7 +68,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
     pub def<bool> constantPayload = false;
     // An indirect assignment captures its target before the right hand side.
     def<Binding[]> indirect = [];
-    def<BufferOwner[]> owners = [];
+    def<ScopeOwner[]> owners = [];
     def<ValueRef[]> heapOwners = [];
     def<CellBinding[]> cells = [];
     def<BorrowRecords[]> fixedBorrows = [];
@@ -273,27 +274,95 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def slot := module.allocate(storage, true);
         def element := type.payload().element();
         if (element.hasArrayShape() || owner.cellLayout(self, site, element).handle != 0) {
-            if (!transfer) owners.append({slot, temporary, owner.bufferHelper(self, site, type, false), {0, 0}});
+            if (!transfer) owners.append({slot, temporary, owner.bufferHelper(self, site, type, false), {0, 0}, null});
             return slot;
         }
         TypeRef tagged = {0, 0};
         tagged = storage |type.nullable()|;
-        if (!transfer) owners.append({slot, temporary, {0, 0}, tagged});
+        if (!transfer) owners.append({slot, temporary, {0, 0}, tagged, null});
         return slot;
     }
     pub mt<ValueRef> ownStruct(NodeId site, ResolvedType type, bool temporary, bool transfer ?: false,
                                StoragePlace place ?: StoragePlace.Value) {
         def slot := module.allocate(owner.storageType(context, site, type, place), true);
-        if (!transfer) owners.append({slot, temporary, owner.bufferHelper(self, site, type, false, place), {0, 0}});
+        if (!transfer) owners.append({slot, temporary, owner.bufferHelper(self, site, type, false, place), {0, 0}, null});
         return slot;
     }
+
+    // A local value can be overwritten or copied through aliases. Keep
+    // its deletion responsibility separate from the value's storage.
+    pub mt<ValueRef> objectSlot(NodeId site, bool temporary) {
+        def slot := module.allocate(module.integer(64), true);
+        owners.append({slot, temporary, {0, 0}, {0, 0}, site});
+        return slot;
+    }
+
+    pub mt bindObject(ValueRef slot, ValueRef handle, bool fresh ?: false) {
+        module.runtime("object_bind", module.scalar(Scalar.Void),
+                       [slot, handle, module.constant(module.integer(8), if (fresh) 1 else 0)]);
+    }
+
+    // A binding can take only a newly produced value. A return can
+    // additionally transfer any owner in the scopes the edge leaves.
+    pub mt transferObject(ValueRef handle, ValueRef destination, usize start, bool temporariesOnly ?: false) {
+        for (def i <- start..owners::size) {
+            continue |owners[i].instance == null || (temporariesOnly && !owners[i].temporary)|;
+            module.runtime("object_transfer", module.scalar(Scalar.Void), [owners[i].slot, handle, destination]);
+        }
+    }
+
+    pub mt assignObject(NodeId target, ResolvedType type, ValueRef value, NodeId? initializer ?: null, bool immutable ?: false) {
+        return |!active() || !owner.program.isObject(type.payload())|;
+        ValueRef slot = {0, 0};
+        if (initializer != null) {
+            // Promote a single producer's existing slot in place. In
+            // particular, constructing a local needs just one bind.
+            usize count = 0;
+            usize index = 0;
+            for (def i <- 0..owners::size) |owners[i].temporary, owners[i].instance != null| {
+                index = i;
+                count++;
+            }
+            if (count == 1) {
+                NodeId? source := owners[index].instance;
+                if (source != null && source.index == unit.ungroup(initializer).index
+                    && owner.program.expression(context, initializer).results::size == 1) {
+                    owners[index].instance = target;
+                    owners[index].temporary = false;
+                    return;
+                }
+            }
+            return |immutable, count == 0|;
+            slot = objectSlot(target, false);
+            return |count == 0|;
+        } else {
+            LocalReference? local := owner.program.local(context, target);
+            return |local == null|;
+            for (def item <- owners) {
+                NodeId? name := item.instance;
+                if (name != null && !item.temporary && name.index == local.declaration.index) {
+                    slot = item.slot;
+                    break;
+                }
+            }
+            return |slot.handle == 0|;
+            effects++;
+        }
+        def handle := handleOf(self, value, type.nullable());
+        // Release the old value before transferring a replacement. The
+        // incoming owner remains protected while the destructor runs.
+        if (initializer == null) bindObject(slot, handle);
+        transferObject(handle, slot, 0, true);
+    }
+
     pub mt<ValueRef> adopt(NodeId site, ValueRef value) {
-        return value |!active()|;
+        // A reference result carries a borrowed address descriptor.
+        return value |!active() || returnsReference(site)|;
         def types := owner.program.expression(context, site).results;
         // The callee transfers ownership even for discarded results.
         for (def i <- 0..types::size) {
             def type := types[i];
-            if (type.payload().dynamicArray() || owner.ownsBuffers(type))
+            if (type.payload().dynamicArray() || owner.ownsBuffers(type) || owner.program.isObject(type.payload()))
                 adoptValue(site, type, selectResult(self, value, types::size, i));
         }
         return value;
@@ -302,6 +371,8 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         return value |!active()|;
         if (type.payload().dynamicArray()) module.store(value, ownArray(site, type, true));
         else if (owner.ownsBuffers(type)) module.store(value, ownStruct(site, type, true));
+        else if (owner.program.isObject(type.payload()))
+            bindObject(objectSlot(site, true), handleOf(self, value, type.nullable()));
         return value;
     }
     // Transfers emit cleanup on one edge. The other edges still need the
@@ -313,7 +384,11 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             i--;
             continue |temporariesOnly, !owners[i].temporary|;
             if (active()) {
-                if (owners[i].dispose.handle != 0) module.invoke(owners[i].dispose, [owners[i].slot]);
+                if (owners[i].instance != null) {
+                    effects++ |!owners[i].temporary|;
+                    module.runtime("object_cleanup", module.scalar(Scalar.Void),
+                                   [owners[i].slot, module.constant(module.integer(8), if (owners[i].temporary) 1 else 0)]);
+                } else if (owners[i].dispose.handle != 0) module.invoke(owners[i].dispose, [owners[i].slot]);
                 else {
                     ValueRef slot = owners[i].slot;
                     slot = module.field(owners[i].taggedArray, slot, 1) |owners[i].taggedArray.handle != 0|;
@@ -615,7 +690,7 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         def slot := module.allocate(module.integer(64), true);
         module.store(token, slot);
         if (parameter) heapOwners.append(slot);
-        else owners.append({slot, temporary, module.heapCallback(), {0, 0}});
+        else owners.append({slot, temporary, module.heapCallback(), {0, 0}, null});
         return slot;
     }
 
@@ -830,9 +905,19 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             finishVoid();
             return;
         }
-        // Detach every returned buffer before releasing the callee's locals.
-        for (def i <- 0..types::size) values[i] = snapshot(self, id, types[i], values[i], true);
+        // Protect returned instances until all the other destructors
+        // finish. A nested call returning an alias must not take one.
+        ValueRef[] outgoing = [];
+        for (def i <- 0..types::size) {
+            if (owner.program.isObject(types[i].payload())) {
+                def slot := module.allocate(module.integer(64), true);
+                transferObject(handleOf(self, values[i], types[i].nullable()), slot, 0);
+                outgoing.append(slot);
+            } else values[i] = snapshot(self, id, types[i], values[i], true);
+        }
         cleanupReturn();
+        for (def slot <- outgoing) |active()|
+            module.runtime("object_transfer", module.scalar(Scalar.Void), [slot, module.load(slot), module.initial(module.pointer())]);
         if (active()) module.ret(packResults(self, id, types, values));
     }
 

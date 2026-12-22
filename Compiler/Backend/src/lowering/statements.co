@@ -26,6 +26,7 @@ using value_types: ValueRef;
 
 fn store(FunctionLowering f, NodeId target, ResolvedType type, SlotAddress place, ValueRef value) {
     f.checkStore(target, type, place.operand, value);
+    f.assignObject(target, type, value);
     if (type.payload().dynamicArray()) {
         assignArray(f, target, place.operand, type, value);
         updateGrowableWitness(f, type, place);
@@ -62,7 +63,10 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
         def type := if (local != null) local.type else f.declaredType(target);
         def value := f.convertValue(resultSource(f, source, index), values[index], types[index], type);
         return |!f.active()|;
-        if (bind) f.bind(target, type, value, n.value == Operator.OFinalAssign);
+        if (bind) {
+            f.assignObject(target, type, value, source, n.value == Operator.OFinalAssign);
+            f.bind(target, type, value, n.value == Operator.OFinalAssign);
+        }
         else {
             def place := f.place(target);
             f.checkReceiverAccess(target);
@@ -135,6 +139,7 @@ fn assign(FunctionLowering f, NodeId id) {
             return;
         }
         def value := f.lowerAs(source, local.type);
+        f.assignObject(target, local.type, value, source, n.value == Operator.OFinalAssign);
         if (f.active()) f.bind(target, local.type, value, n.value == Operator.OFinalAssign);
         return;
     }

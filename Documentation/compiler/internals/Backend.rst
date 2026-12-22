@@ -288,6 +288,23 @@ the allocation. Fixed array backing storage inside a stored
 aggregate belongs to the instance. Growable fields own their buffers.
 See `class layout and callbacks <../../../Compiler/Backend/src/class_objects.co>`_.
 
+The `function lowerer <../../../Compiler/Backend/src/lowering/function.co>`_
+records class owners on the same cleanup stack as buffers and heap cells.
+An entry-block slot holds the generation-checked handle separately from
+the binding's value. Zero means that this slot has nothing to destroy.
+The registry records the address of the current owner slot as an identity
+and never reads through that address. Explicit deletion retires the handle.
+List acquisition clears the local owner. Either operation makes the old
+cleanup harmless, even after a registry slot is reused.
+
+On a return edge, lowering moves matching owners into result slots before
+cleaning up the remaining locals. It offers those instances to the caller
+only after destructor calls finish. A destructor can therefore call a
+helper that returns an alias without taking ownership of the result.
+Conditional arms transfer only owners created inside the arm. A borrowed
+result carries the same handle and leaves its owner unchanged. See the
+`class scope tests <../../../Compiler/Tests/Frontend/Driver/class-owners.test>`_.
+
 The runtime validates the slot and generation before exposing its data.
 For a direct method call, the backend captures the receiver and applies
 the required checks before evaluating arguments and when accessing

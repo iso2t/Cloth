@@ -391,7 +391,7 @@
 # RUN: %expect_exit --stdout-line 1 --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class-lifetime-errors.exe"
 # RUN: %expect_exit --stdout-line 9 --stderr-line "Cloth runtime error: access to a class instance during destruction" 1 "%t.class-lifetime-errors.exe" a b c d e
 # RUN: %expect_exit --stdout-line 1 --stdout-line 42 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.class-lifetime-errors.exe" a b c d e f g h
-# RUN: %expect_exit --stdout-line 42 --empty-stderr 42 "%t.class-lifetime-errors.exe" a b c d e f g h i j
+# RUN: %expect_exit --stdout-line 42 --stdout-line 7 --empty-stderr 42 "%t.class-lifetime-errors.exe" a b c d e f g h i j
 # RUN: "%t.exe" --stdlib %stdlib --kind executable --src "%S/Inputs/println.co" --emit-object "%t.hello.o"
 # RUN: %cc "%t.hello.o" %runtime -lm -o "%t.hello.exe"
 # RUN: %expect_exit --stdout-line "Hello, world!" --empty-stderr 0 "%t.hello.exe"

@@ -7,6 +7,7 @@ using lowering.buffer_ownership: assignStruct;
 using lowering.control_flow: conditional;
 using lowering.expressions: expression;
 using lowering.function: FunctionLowering;
+using lowering.object_value: handleOf;
 using value_types: ValueRef;
 
 // A struct returned as one result is still one value. Only the checked
@@ -87,6 +88,7 @@ pub fn<ResultExit> resultExit(FunctionLowering f, NodeId site, ResolvedType[] ty
             for (def type <- types) {
                 if (type.payload().dynamicArray()) buffers.append(f.ownArray(site, type, true));
                 else if (f.owner.ownsBuffers(type)) buffers.append(f.ownStruct(site, type, true));
+                else if (f.owner.program.isObject(type.payload())) buffers.append(f.objectSlot(site, true));
                 else buffers.append({0, 0});
             }
             def saved := m.current();
@@ -104,6 +106,11 @@ pub fn yieldResults(FunctionLowering f, NodeId site, ResultExit exit, ValueRef[]
         def slot := exit.buffers[i];
         continue |slot.handle == 0|;
         def type := exit.types[i];
+        if (f.owner.program.isObject(type.payload())) {
+            def handle := handleOf(f, values[i], type.nullable());
+            f.transferObject(handle, slot, exit.mark);
+            continue;
+        }
         if (type.payload().dynamicArray()) assignArray(f, site, slot, type, values[i]);
         else assignStruct(f, site, type, slot, values[i]);
         values[i] = f.module.load(slot);
