@@ -11,6 +11,7 @@ using semantic.constants: evaluateConstant, converted, operandSpan;
 using semantic.constant_values: ConstantValue;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, Parameter;
 using semantic.expressions: scalar;
+using semantic.heap_ownership: specializeCellParameters;
 using semantic.invariants: checkInvariant;
 using semantic.public_surface: checkOperatorResult;
 using semantic.reference_equality: referenceEquality;
@@ -554,8 +555,11 @@ pub fn checkBodies(CheckedProgram program) {
     }
     if (!table.failed) program.checkTemplates();
     // Checking a specialization may enqueue further concrete callees.
-    while (id <= program.bodyCount() && !table.failed) {
-        checkInstance(program, id);
-        id++;
+    while (!table.failed) {
+        while (id <= program.bodyCount() && !table.failed) {
+            checkInstance(program, id);
+            id++;
+        }
+        break |table.failed || !specializeCellParameters(program)|;
     }
 }

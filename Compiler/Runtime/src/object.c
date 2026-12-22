@@ -59,7 +59,7 @@ struct ObjectSlot {
 	uint32_t generation;
 
 	union {
-		uint32_t nextFree, nextPending;
+		uint32_t nextFree, nextPending, argument;
 	};
 	enum Lifetime        state;
 	uint32_t             previousPending;
@@ -542,6 +542,7 @@ void clothRtObjectDrop (const uint64_t handle) {
 // dereferences it. A returned owner stays in transit until the receiving
 // expression takes it, without changing the ABI of ordinary handles.
 static const uint64_t inTransit;
+static const uint64_t inArgument;
 
 static void detachBinding (struct ObjectSlot *slot) {
 	unlinkPending(slot);
@@ -618,6 +619,33 @@ void clothRtObjectMove (uint64_t *owner, const uint64_t handle, uint64_t *destin
 		failLocked("move requires a local that owns the class instance");
 	*owner = 0;
 	moveToTemporary(slot, handle, destination);
+	unlockRegistry();
+}
+
+// Stage explicit moves only when dispatch is committed. The parameter
+// index distinguishes the owner from aliases in the same argument list.
+void clothRtObjectPass (uint64_t *owner, const uint64_t handle, const uint32_t index) {
+	lockRegistry();
+	struct ObjectSlot *slot = lookup(handle, 0);
+	if (!owner || *owner != handle || slot->binding != owner || !slot->temporary || slot->owner)
+		failLocked("moved argument no longer owns the class instance");
+	unlinkPending(slot);
+	*owner          = 0;
+	slot->binding   = &inArgument;
+	slot->argument  = index;
+	slot->temporary = 0;
+	unlockRegistry();
+}
+
+void clothRtObjectParameter (uint64_t *owner, const uint64_t handle, const uint32_t index) {
+	if (handle <= LAST_INLINE_INT) return;
+	lockRegistry();
+	struct ObjectSlot *slot = matchingSlot(handle);
+	if (slot && slot->state == Live && slot->binding == &inArgument && slot->argument == index) {
+		slot->argument = 0;
+		slot->binding  = owner;
+		*owner         = handle;
+	}
 	unlockRegistry();
 }
 

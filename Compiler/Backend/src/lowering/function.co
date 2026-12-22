@@ -374,6 +374,16 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         return {0, 0};
     }
 
+    pub mt<ValueRef> temporaryObjectOwner(NodeId source) {
+        def site := unit.ungroup(source);
+        for (def item <- owners) {
+            NodeId? name := item.instance;
+            if (name != null && item.temporary && name.index == site.index) return item.slot;
+        }
+        fail(site, "Expected an owning temporary for a moved class argument");
+        return {0, 0};
+    }
+
     // Make the existing handle a temporary again. All receiving sites
     // then use the same adoption and cleanup paths as a constructor.
     pub mt<ValueRef> moveInstance(NodeId site, NodeId operand) {
@@ -726,9 +736,6 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
         ValueRef slot := if (array) ownArray(id, type, temporary) else allocateLocal(self, id, type, value, temporary);
         if (array) assignArray(self, id, slot, type, value);
         if (aggregate && !parameter) members(self, slot, visitor(self, id, type), MemberAction.Install);
-        // A parameter starts as an alias. Only a later assignment can
-        // give the parameter an instance of its own.
-        if (parameter && !immutable && owner.program.isObject(type.payload())) objectSlot(id, false);
         bindings.append({id, slot, immutable, false, null, null, {0, 0}});
     }
 
@@ -1141,20 +1148,40 @@ pub final typedef<class> FunctionLowering(pub ProgramLowering owner, pub usize c
             releaseHeap = module.parameter(count);
             heapError = module.parameter(count + 1);
         }
+        // Default argument helpers only borrow their prefix. Constructors
+        // pass fresh instances straight through to the receiving fields.
+        bool acceptsMoves := fallback == null && symbol.kind == |(.Function, .Method);
         for (def i <- 0..count) {
             def parameter := info.parameters[i];
             def type := parameter.boundType();
+            def id := parameter.node;
+            ValueRef value = module.parameter(i + offset);
+            bool claim := acceptsMoves && owner.program.heap.receivesInstance(owner.program.symbolFor(context), i)
+                && owner.program.isObject(type.payload());
+            ValueRef slot = {0, 0};
             if (heap && !type.borrowed()) {
-                def cell := unpackCell(module, module.parameter(i));
-                bindCell(parameter.node, type, cell, fallback != null || parameter.immutable, true,
-                         fallback == null && owner.program.heap.required(context, i));
+                def cell := unpackCell(module, value);
+                if (!claim || !owner.program.heap.takesInstance(context, i)) {
+                    bindCell(id, type, cell, fallback != null || parameter.immutable, true,
+                             fallback == null && owner.program.heap.required(context, i));
+                    continue |!claim|;
+                    // A plain class alongside a heap argument uses the
+                    // copied payload's address for member cleanup.
+                    slot = cell.address;
+                    slot = module.field(owner.slotType(context, id, type), slot, 1) |type.nullable()|;
+                }
+                value = readSlot(self, id, type, cell.address);
             }
-            else if (type.reference()) referenceParameter(parameter.node, module.parameter(i + offset), fallback != null || parameter.immutable);
-            else {
+            if (type.reference()) referenceParameter(id, value, fallback != null || parameter.immutable);
+            else if (slot.handle == 0) {
                 // An inherited predicate can take a parameter's address.
                 bool inherited := info.precondition != 0 && info.precondition != context;
-                bind(parameter.node, type, module.parameter(i + offset), fallback != null || (parameter.immutable && !inherited), parameter = true);
+                bool immutable := fallback != null || (parameter.immutable && !inherited);
+                bind(id, type, value, immutable, parameter = true);
+                if (claim || (!immutable && owner.program.isObject(type.payload()))) slot = objectSlot(id, false);
             }
+            if (claim) module.runtime("object_parameter", module.scalar(Scalar.Void),
+                                      [slot, handleOf(self, value, type.nullable()), module.constant(module.integer(32), i -> int<64>)]);
         }
         if (fallback != null) {
             def parameter := info.parameters[fallback];

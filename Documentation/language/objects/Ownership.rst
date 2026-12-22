@@ -70,9 +70,9 @@ assign a new instance to that variable, the iteration owns it.
 
 This prints ``2``, ``11``, then ``1``. Returning the instance through
 ``alias`` transfers ownership from ``item`` to ``result``. The callee still
-destroys ``other`` before the caller resumes. Passing a class handle to
-a function gives the parameter an alias. Returning that parameter leaves
-the caller's original owner in place.
+destroys ``other`` before the caller resumes. Passing a local by name
+gives the parameter an alias. Returning that alias leaves the caller's
+original owner in place.
 
 Assigning a different value directly to an owning local destroys its
 previous instance. Assigning the same instance through an alias keeps it
@@ -135,6 +135,47 @@ If nothing takes it, Cloth destroys it at the end of the statement.
 For example, ``std::move(child);`` alone destroys the child at that point.
 See the `class move tests
 <../../../Compiler/Tests/Frontend/Driver/class-moves.test>`_.
+
+Passing ownership to a function
+-------------------------------
+
+``read(child)`` lets the function use the caller's instance.
+``read(std::move(child))`` gives the value parameter ownership. The
+function destroys the instance before the caller resumes unless it
+returns the instance or transfers it to another owner.
+
+.. code-block:: text
+
+   using std::console;
+   using std::memory;
+
+   typedef<class> Item(pub int id) {
+       pub ~Item { std::println(id); }
+   }
+
+   fn<int> read(Item value) = value.id;
+
+   pub fn<int> main() {
+       def child := Item::new(7);
+       std::println(read(child) + 10);
+       std::println(read(std::move(child)) + 20);
+       return 0;
+   }
+
+This prints ``17``, ``7``, then ``27``. The first call leaves ``child``
+usable. The second consumes it. The destructor prints ``7`` before the
+caller adds ``20``. A saved alias becomes invalid when the instance dies.
+
+A function can return the owned parameter directly, or use
+``std::move(value)`` to pass it on to another function, field or element.
+If the function moves its parameter, passing a plain alias to it directly
+produces ``C3161``. Moving a heap cell into the same function transfers
+the whole cell. Only a cell can be released with ``std::free``.
+
+Arguments evaluate in written order. If a later argument exits the call
+early, the caller cleans up any pending moves. A fresh construction such
+as ``read(Item::new(7))`` keeps its usual statement lifetime. See the
+`parameter move tests <../../../Compiler/Tests/Frontend/Driver/parameter-moves.test>`_.
 
 Moving from fields and array elements
 -------------------------------------

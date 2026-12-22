@@ -306,6 +306,18 @@ cleanup then follow their usual paths. The `class move tests
 <../../../Compiler/Tests/Frontend/Driver/class-moves.test>`_ cover both
 instance moves and moves of cells returned by a later declaration.
 
+For a moved class argument, the caller keeps its temporary through
+argument and default evaluation. Just before dispatch, ``clothRtObjectPass``
+clears the temporary and records the parameter index on the live object.
+``clothRtObjectParameter`` claims it for that parameter's cleanup slot.
+The index keeps an earlier alias of the same handle from taking ownership.
+This handoff uses the existing handle ABI and requires no allocation.
+The `ownership checker <../../../Compiler/Frontend/src/semantic/heap_ownership.co>`_
+checks a separate body when a function moves a class parameter supplied
+as a heap cell, since forwarding the cell can change the result ABI.
+See the `parameter move tests
+<../../../Compiler/Tests/Frontend/Driver/parameter-moves.test>`_.
+
 For a field or element, the `object lowerer
 <../../../Compiler/Backend/src/lowering/object_value.co>`_ captures the
 destination as it would for assignment. After evaluating a replacement

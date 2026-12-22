@@ -558,8 +558,9 @@ and releases managed fields. Copies of the handle still refer to the
 deleted instance. Reassigning one copy leaves the others unchanged.
 
 For an ordinary class local, ``Parent::new(std::move(child))`` transfers
-the child to the parent. A later use of ``child`` produces ``C3161``.
-See `Moving a class instance
+the child to the parent. In ``take(std::move(child))``, the
+`function parameter <../Documentation/language/objects/Ownership.rst#passing-ownership-to-a-function>`_
+owns the child. A later use of ``child`` produces ``C3161``. See `Moving a class instance
 <../Documentation/language/objects/Ownership.rst#moving-a-class-instance>`_.
 
 An unclaimed class instance lives until the end of its statement.

@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using class_owner_api: Item, borrow, fresh;
+using std::console;
+using std::memory;
+using namespace std;
+
+typedef<class> Parent(pub def<Item?> child) {
+    pub mt keep(Item value) { child = move(value); }
+}
+
+fn<int> read(final Item value) = value.id;
+fn<int> mark() { println(100); return 200; }
+fn<int> withDefault(Item value, int prior ?: value.id) = prior;
+fn replace(Item value) {
+    value = fresh(4);
+    println(200 + value.id);
+}
+
+fn arguments() {
+    def one := fresh(1);
+    println(read(one) + mark());
+    println(read(std::move(one)) + mark());
+    def two := fresh(2);
+    println(withDefault(move(two)) + mark());
+    def three := fresh(3);
+    replace(move(three));
+    def five := fresh(5);
+    def callback := read;
+    println(callback(move(five)) + mark());
+}
+
+// The same handle can appear in multiple positions. Only the explicitly
+// moved argument owns it, even if that parameter is bound last.
+fn<Item> select(Item view, final Item owner) {
+    println(200 + view.id);
+    view = fresh(7);
+    return move(owner);
+}
+
+fn<Item> relay(Item value) = move(value);
+fn<Parent> adopt(Item value) = Parent::new(move(value));
+
+fn forwarding() {
+    def original := fresh(6);
+    def view := original;
+    def kept := select(owner = (move(original)), view = view);
+    def parent := adopt(move(kept));
+    println(read(move(parent.child)) + mark());
+    Item?[] items = [fresh(8)];
+    parent.keep(move(items[0]));
+    def next := relay(move(parent.child));
+    def result := borrow(move(next));
+    println(200 + result.id);
+}
+
+fn<int> mixed(Item value, int cell) { free(cell); return value.id; }
+fn<Item> transfer(Item value, int cell) { free(cell); return move(value); }
+fn dispose(Item value) { def cell := move(value); free(cell); }
+
+fn cells() {
+    def item := fresh(9);
+    println(mixed(move(item), new(1)) + mark());
+    def other := fresh(10);
+    def result := transfer(move(other), new(2));
+    println(200 + result.id);
+    def cell := allocate();
+    def forwarded := relay(relay(move(cell)));
+    free(forwarded);
+    dispose(new(fresh(12)));
+}
+
+fn<Item> allocate() = new(fresh(11));
+
+fn interrupted(bool stop) {
+    def value := fresh(13);
+    withDefault(move(value), if (stop) { return; } else 0);
+}
+
+fn<int> stale() {
+    def item := fresh(14);
+    def alias := item;
+    return read(move(item)) + alias.constant();
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0) return stale();
+    arguments();
+    forwarding();
+    cells();
+    interrupted(true);
+    println(300);
+    return 42;
+}

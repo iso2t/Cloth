@@ -487,6 +487,16 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         return target;
     }
 
+    // A class value and a heap cell have the same surface type. A body
+    // that forwards one needs separate checked facts for the two ABIs.
+    pub mt<usize> copyBody(usize body) {
+        GenericInstance instance = {body, plain(""), [], 0, body, table.get(symbolFor(body)).span, 0, false};
+        instance = instances[body - table.size() - 1] |body > table.size()|;
+        instances.append(instance);
+        add(signature(body));
+        return bodyCount();
+    }
+
     // Resolve the formatter on the present leaf, including for arrays.
     // Primitive families only have the operators supplied by the library.
     pub mt<bool> printable(ResolvedType type) {

@@ -3,7 +3,7 @@
 using Frontend: CallTarget, Consumption, FormatCall, Keyword, LocalReference, MemberMove, NodeId, NodeKind, ResolvedType, STRING_ARRAY,
                 SymbolKind, isEquality;
 using class_objects: createObject, objectData, stateTag;
-using lowering.object_value: directSelf, moveMember;
+using lowering.object_value: directSelf, handleOf, moveMember;
 using function_abi: FunctionRef;
 using lowering.array_storage: arrayValue, snapshot, word;
 using lowering.expressions: expression;
@@ -13,7 +13,18 @@ using lowering.function: FunctionLowering;
 using lowering.struct_receiver: checkReceiver, memberReceiver;
 using lowering.string_value: joinText, output;
 using lowering.system_exit: diagnosticSite, reportExit;
-using value_types: ValueRef;
+using value_types: Scalar, ValueRef;
+
+typedef<struct> MovedArgument {
+    pub ValueRef owner, pub ValueRef handle, pub usize index;
+}
+
+fn passArguments(FunctionLowering f, final MovedArgument[] moves) {
+    for (def item <- moves)
+        f.module.runtime("object_pass", f.module.scalar(Scalar.Void),
+                         [item.owner, item.handle, f.module.constant(f.module.integer(32), item.index -> int<64>)]);
+    f.effects++ |moves::size != 0|;
+}
 
 // A terminating argument still runs, but does not require the callee's
 // symbol. Check the written arguments and then the omitted defaults.
@@ -168,6 +179,8 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     // and default has completed, including paths that jump out early.
     ValueRef[] callbacks = [];
     ValueRef[] pending = [];
+    MovedArgument[] moves = [];
+    bool acceptsMoves := kind == |(.Function, .Method, .StateMethodContract) && signature.intrinsic == "";
     if (heap) {
         callbacks.append(f.module.functionPointer(f.module.heapCallback()));
         callbacks.append(f.module.functionPointer(f.module.heapCallback(true)));
@@ -199,6 +212,9 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
             value = f.convertValue(id, arrayValue(f, id, fixed, items, target.formatParts), fixed, type);
         } else value = f.lowerAs(arg, type);
         return {0, 0} |!f.active()|;
+        if (acceptsMoves && ownership.receivesInstance(target.target, slot) && f.owner.program.isObject(type.payload())
+            && ownership.movesInstance(f.context, f.unit.ungroup(arg)))
+            moves.append({f.temporaryObjectOwner(arg), handleOf(f, value, type.nullable()), slot});
         args[slot + offset] = if (heap && !type.borrowed()) copiedCell(f, arg, type, value) else snapshot(f, arg, type, value);
     }
     // Defaults see earlier parameters, including earlier defaults.
@@ -269,6 +285,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
         def result := f.owner.resultsType(f.context, id, signature.results);
         f.effects++;
         if (signature.precondition != 0) guardSite(f, id);
+        passArguments(f, moves);
         return f.adopt(id, m.invokeIndirect(result, callee, args));
     }
     if (object) {
@@ -293,6 +310,7 @@ pub fn<ValueRef> call(FunctionLowering f, NodeId id, ValueRef? suppliedReceiver 
     // A function value can be rebound to a target with a different guard.
     bool indirectSite := callback.handle != 0 && f.owner.program.hasPreconditions;
     if (signature.precondition != 0 || indirectSite) guardSite(f, id);
+    passArguments(f, moves);
     def result := if (callback.handle == 0) f.module.invoke(function, args)
                   else f.module.invokeIndirect(f.owner.resultsType(f.context, id, signature.results), callback, args);
     if (indirectSite) f.module.runtime("precondition_site", f.module.pointer(), [f.module.initial(f.module.pointer())]);

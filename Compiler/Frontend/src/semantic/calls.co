@@ -1187,8 +1187,8 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     }
     for (def i <- 0..args::size) {
         def parameter := info.parameters[chosen.mapping[i]];
-        heapArgument(b, id, best, b.unit.ungroup(args[i].node), args[i].type, parameter.boundType());
         def type := parameter.boundType();
+        heapArgument(b, id, best, chosen.mapping[i], b.unit.ungroup(args[i].node), args[i].type, type);
         if (args[i].emptyArray && types::size != 0) {
             // A later argument or a default can settle the element type.
             def array := if (chosen.collection == chosen.mapping[i]) parameter.type.payload() else type.payload();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 namespace std {
-    // Consume a local owner, or take the instance from a nullable field or element.
+    // Consume an owning local or parameter, or take an instance from a nullable field or element.
     pub fn<T> move<T>(T type) = intrinsic "memory.move";
 
     // Leave a fresh instance in the field or element in place of the one taken.
