@@ -32,8 +32,5 @@ pub fn<int> main() {
     sample.count.increment();
     if (sample.calls != 1 || read(sample.count.value) != 5 || sample.item.y != 7) return 3;
     int result := offset.shift(40);
-    sample::delete;
-    offset::delete;
-    point::delete;
     return result;
 }

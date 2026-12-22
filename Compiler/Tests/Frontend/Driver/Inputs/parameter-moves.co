@@ -54,23 +54,25 @@ fn forwarding() {
     println(200 + result.id);
 }
 
-fn<int> mixed(Item value, int cell) { free(cell); return value.id; }
-fn<Item> transfer(Item value, int cell) { free(cell); return move(value); }
-fn dispose(Item value) { def cell := move(value); free(cell); }
+fn<int> mixed(Item value, int scale) = value.id * scale;
+fn<Item> transfer(Item value, int expected) {
+    if (value.id != expected) return fresh(99);
+    return move(value);
+}
+fn dispose(Item value) { def local := move(value); }
 
-fn cells() {
+fn mixedArguments() {
     def item := fresh(9);
-    println(mixed(move(item), new(1)) + mark());
+    println(mixed(move(item), 1) + mark());
     def other := fresh(10);
-    def result := transfer(move(other), new(2));
+    def result := transfer(move(other), 10);
     println(200 + result.id);
-    def cell := allocate();
-    def forwarded := relay(relay(move(cell)));
-    free(forwarded);
-    dispose(new(fresh(12)));
+    def original := make();
+    relay(relay(move(original)));
+    dispose(fresh(12));
 }
 
-fn<Item> allocate() = new(fresh(11));
+fn<Item> make() = fresh(11);
 
 fn interrupted(bool stop) {
     def value := fresh(13);
@@ -87,7 +89,7 @@ pub fn<int> main(string[] args) {
     if (args::size != 0) return stale();
     arguments();
     forwarding();
-    cells();
+    mixedArguments();
     interrupted(true);
     println(300);
     return 42;

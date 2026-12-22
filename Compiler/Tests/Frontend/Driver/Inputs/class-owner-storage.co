@@ -11,6 +11,11 @@ typedef<class> Pair(pub Item first) {
 }
 typedef<struct> Row { pub Item item, pub Item[2] others; }
 
+fn<int> consume(Row[] rows) {
+    checkpoint("inside array move");
+    return rows[0].item.value;
+}
+
 fn<Item> factory() {
     def instance := Item::new(42);
     def alias := instance;
@@ -33,12 +38,13 @@ fn<int> receive() {
 pub fn<int> main() {
     int result := receive();
     checkpoint("after return");
-    Item cell = new(Item::new(7));
-    Item copy := cell;
-    if (copy.value != 7) return 1;
-    checkpoint("cell and child");
-    free(cell);
-    checkpoint("after free");
+    if (true) {
+        def parent := Holder::new(Item::new(7));
+        Item? copy := parent.child;
+        if (copy == null || copy.value != 7) return 1;
+        checkpoint("holder and child");
+    }
+    checkpoint("after holder");
     if (true) {
         def pair := Pair::new(Item::new(1));
         checkpoint("parent and children");
@@ -77,5 +83,11 @@ pub fn<int> main() {
         checkpoint("after member moves");
     }
     checkpoint("after member cleanup");
+    Row[] rows = [{Item::new(42), [Item::new(11), Item::new(12)]}];
+    Row[] aliases := rows;
+    if (consume(move(aliases)) != 42) return 4;
+    checkpoint("after moving copy");
+    if (consume(move(rows)) != 42) return 5;
+    checkpoint("after moving owner");
     return result;
 }

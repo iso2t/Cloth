@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::console;
+using std::memory;
+
+typedef<class> Enemy(pub def<int> health) {
+    pub ~Enemy { std::println(health + 100); }
+}
+
+typedef<class> Counter(pub int count) {
+    pub Counter() : (0) {}
+    pub fn<self> make(int n) = self::new(n);
+}
+
+fn<T> build<T: new(int value)>(int n) = T::new(n);
+fn<int> free(int n) = n;
+fn<int> delete(int n) = n;
+
+pub fn<int> main(string[] args) {
+    def a := Counter::new;
+    def b := Counter::new();
+    def c := Counter.make(40);
+    if (a.count + b.count != 0) return 1;
+    def enemy := build<Enemy>(free(delete(c.count)));
+    def first := enemy;
+    def second := enemy;
+    if (true) {
+        def owner := std::move(enemy);
+        first.health += 1;
+        second.health += 1;
+        std::println(owner.health);
+    }
+    std::println(0);
+    if (args::size != 0) return first.health;
+    return 42;
+}

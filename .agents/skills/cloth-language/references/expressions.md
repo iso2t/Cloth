@@ -34,11 +34,10 @@ fn inspect(Box? box) {
     def sameType := widened is float;
     def width := int::size;
     def other := Box::new(value);
-    other::delete;
 }
 ~~~
 
-A dot selects a field or method. `?.` starts a guarded member chain. With `::`, an identifier alone produces a provider access and an identifier with arguments produces a state call. The keywords `new` and `delete` in that position have dedicated AST nodes. The parser records provider and method names for later resolution. [Postfix forms](../../../../Compiler/Frontend/src/parser/subs/expression_parser.co) · [Provider nodes](../../../../Compiler/Frontend/src/ast/source_unit.co)
+A dot selects a field or method. `?.` starts a guarded member chain. With `::`, an identifier alone produces a provider access and an identifier with arguments produces a state call. Scoped `::new` produces a `NewExpression`. The owner releases the instance automatically when its lifetime ends. The parser records provider and method names for later resolution. [Postfix forms](../../../../Compiler/Frontend/src/parser/subs/expression_parser.co) · [Provider nodes](../../../../Compiler/Frontend/src/ast/source_unit.co)
 
 `value -> Type` parses as a cast. An identifier with parentheses after the arrow, as in `self -> On()`, parses as a state transition with an optional payload expression. `is` has dedicated type-check and expression-target parsing. [Arrow and type-check parsing](../../../../Compiler/Frontend/src/parser/subs/expression_parser.co)
 

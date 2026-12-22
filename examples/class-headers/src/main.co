@@ -19,6 +19,5 @@ pub fn<int> main() {
     Counter timer := Counter::new(unit = interval.unit, step = interval.step);
     println(#"{timer.advance()} {timer.unit}");
     println(#"{timer.advance()} {timer.unit}");
-    timer::delete;
     return 0;
 }

@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using std::memory;
+using ValueApi: fresh, forward, set;
+
+typedef<struct> Sample { pub int[2] fixed, pub int[] values; }
+typedef<class> Item(pub def<int> n);
+
+fn<Sample> relay(Sample value) = std::move(value);
+
+fn<int> moved() {
+    Sample x = {[2, 3], [40]};
+    int* fixed = &x.fixed[0];
+    int& item = x.values[0];
+    if (true) {
+        Sample y = relay(std::move(x));
+        *fixed += 1;
+        item -= 1;
+        if (y.fixed[0] != 2 || y.values[0] != 40) return 1;
+        y.values[0] = 0;
+    }
+    return *fixed + item;
+}
+
+fn<int> stale(bool write) {
+    def owner := Item::new(fresh());
+    int& view = forward(owner.n);
+    if (true) {
+        def moved := std::move(owner);
+        set(view, 41);
+        if (moved.n != 41) return 1;
+    }
+    def replacement := Item::new(7);
+    if (write) set(view, 43);
+    return view;
+}
+
+pub fn<int> main(string[] args) {
+    int x |0..=42| = fresh(7);
+    int& view = forward(x);
+    if (args::size == 0) {
+        set(view, 42);
+        if (x != 42) return 1;
+        return moved();
+    }
+    if (args[0] == "result-bounds") forward(x) = 43;
+    if (args[0] == "result-borrow-bounds") set(view, 43);
+    return stale(args[0] == "expired-write");
+}

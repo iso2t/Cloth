@@ -49,7 +49,7 @@
 # RUN: %filecheck "%s" --check-prefix=WRITE < "%t.err"
 # WRITE: [C3032] Error: Expected int, found int?
 
-# RUN: echo 'typedef<class> Item {} fn<bool> bad(Item item) { item::delete; return item is |(Item, int); }' > "%t.co"
+# RUN: echo 'using std::collections; typedef<class> Item {} fn<bool> bad(Item item) { def list := std::OwningList<Item>::new; list.append(item); list.clear(); return item is |(Item, int); }' > "%t.co"
 # RUN: %{reject}
 # RUN: %filecheck "%s" --check-prefix=DELETED < "%t.err"
 # DELETED: [C3092] Error: Access to a deleted class instance

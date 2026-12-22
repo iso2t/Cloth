@@ -8,7 +8,6 @@ using ast.source_unit: Node, NodeId, NodeKind;
 using semantic.body_checker: Body, BorrowBinding, Local, ReadProof, Scope;
 using semantic.calls: memberType;
 using semantic.checked_program: ExpressionInfo, LocalReference, empty, value;
-using semantic.heap_ownership: heapBinding, heapReturn, returnSites;
 using semantic.loop_writes: literalTest, loopPresence;
 using semantic.match_patterns: checkCoverage;
 using semantic.expressions: expression, scalar, subscript;
@@ -28,13 +27,7 @@ pub fn checkReturn(Body b, NodeId id) {
     Node n := b.node(id);
     ResolvedType? hint = null;
     hint = b.results[0] |b.results::size == 1|;
-    usize saved := b.returnTails::size;
-    if (b.results::size == 1 && !b.results[0].borrowed() && b.deferredBinding == null && b.declaration().kind == SymbolKind.Function)
-        returnSites(b, id);
     ExpressionInfo info := expression(b, id, hint, b.results);
-    for (def i <- saved..b.returnTails::size)
-        if (!b.failed() && info.fallsThrough && !b.stopped) heapReturn(b, b.returnTails[i]);
-    while (b.returnTails::size > saved) b.returnTails.removeAt(b.returnTails::size - 1);
     if (b.failed() || !info.fallsThrough || b.stopped) {
         b.stopped = false;
         return;
@@ -193,9 +186,8 @@ fn constraintWrite(Body b, NodeId declaration, NodeId target, NodeId site, Resol
 }
 
 fn<ConstantValue?> constraintOperand(Body b, NodeId source) {
-    return null |b.program.heap.consumed(b.body, source) != null|;
-    bool allocation := b.node(source).kind == NodeKind.NewExpression && b.node(source).value == "";
-    return evaluateConstant(b.program, b.body, if (allocation) b.child(source, 0) else source, false, false, b);
+    return null |b.program.ownership.consumed(b.body, source) != null|;
+    return evaluateConstant(b.program, b.body, source, false, false, b);
 }
 
 // Arithmetic on an unknown value still kills the prior proof. In
@@ -277,15 +269,8 @@ fn bind(Body b, NodeId id) {
     }
     ResolvedType? hint = null;
     hint = declared[0] |declared::size == 1|;
-    NodeId? outer := b.heapDestination;
-    if (count == 1 && b.part(id, 0).kind != NodeKind.Discard) {
-        NodeId? type := b.unit.first(b.child(id, 0), NodeKind.TypeReference);
-        if (type == null || !b.node(type).value.endsWith(Operator.OAmpersand.spelling))
-            b.heapDestination = b.unit.ungroup(initializer);
-    }
     ExpressionInfo info := expression(b, initializer, hint, declared);
-    b.heapDestination = outer;
-    return |b.failed()|;
+        return |b.failed()|;
     if (!info.fallsThrough) {
         // Unreachable statements still resolve the names introduced here.
         for (def i <- 0..count) {
@@ -339,7 +324,6 @@ fn bind(Body b, NodeId id) {
             requireReference(b, initializer, t, n.value == Operator.OFinalAssign);
             return |b.failed()|;
         }
-        if (!reference && count == 1) heapBinding(b, id, target, b.unit.ungroup(initializer), t);
         if (reference || t.payload().pointer()) bindAddress(b, target, initializer, reference);
         string alias := if (reference) b.path(initializer) else "";
         string pointee := if (!reference && t.payload().pointer() && received == 1) b.pointerValue(initializer) else "";
@@ -348,9 +332,6 @@ fn bind(Body b, NodeId id) {
         if (reference) {
             b.program.noteAddress(b.body, target, b.inDefault());
             b.locals[b.locals::size - 1].alias = alias;
-            LocalReference? sourceLocal := b.program.local(b.body, initializer);
-            if (sourceLocal != null && b.program.heap.owner(b.body, sourceLocal.declaration, true))
-                b.heapRoots.append({target, alias});
         }
         if (received == 1 && n.value == Operator.OFinalAssign && t.name == Keyword.KString)
             b.program.recordText(b.body, target, initializer);

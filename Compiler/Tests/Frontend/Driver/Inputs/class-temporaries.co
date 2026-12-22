@@ -16,9 +16,7 @@ typedef<class> Host {
     }
 }
 
-typedef<class> Erase(Item target) {
-    pub ~Erase { target::delete; }
-}
+typedef<class> Holder(Item target);
 
 fn show(Item first, Item second) { println(100 + first.id + second.id); }
 fn replace(Item& target, int id) { target = fresh(id); }
@@ -39,7 +37,7 @@ fn statements() {
     arguments(true);
     println(100 + borrow(fresh(5)).id);
     _ = fresh(6);
-    borrow(Item::new(7))::delete;
+    borrow(Item::new(7));
     Box::new(fresh(8));
     for (int i <- 0..2) {
         if (fresh(9 + i).id > 0) println(109 + i);
@@ -79,25 +77,27 @@ fn iterations() {
     println(201);
 }
 
-fn cells() {
+fn replacement() {
     def original := fresh(17);
-    Item cell = new(original);
-    cell = fresh(18);
-    replace(cell, 19);
-    println(100 + cell.id);
-    free(cell);
+    if (true) {
+        Item copy = original;
+        copy = fresh(18);
+        replace(copy, 19);
+        println(100 + copy.id);
+    }
     println(100 + original.id);
 }
 
 pub fn<int> main(string[] args) {
     if (args::size != 0) {
         def target := Item::new(20);
-        Erase::new(target);
-        return target.constant();
+        def alias := target;
+        Holder::new(move(target));
+        return alias.constant();
     }
     statements();
     transfers();
     iterations();
-    cells();
+    replacement();
     return 42;
 }

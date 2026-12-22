@@ -24,7 +24,7 @@ fn validate(Body b, NodeId id, bool resolved) {
     if (!resolved) {
         reason = k... {
             when |(.CallExpression, .MemberCallExpression, .SafeMemberCallExpression, .ScopedCallExpression,
-                   .NewExpression, .DeleteExpression, .StateTransition, .Assignment, .Update, .BindingDeclaration,
+                   .NewExpression, .StateTransition, .Assignment, .Update, .BindingDeclaration,
                    .ReturnStatement, .BreakStatement, .ContinueStatement, .ForStatement, .WhileStatement,
                    .DoWhileStatement, .InterpolatedString, .StructLiteral) =
                 "A type guard requires a side-effect-free condition";

@@ -26,7 +26,6 @@ pub fn<int> main() {
     seen.clear();
     for (int item <- stack) seen.append(item);
     if (seen != [5, 4] || stack.size() != 2 || stack.pop() != 5 || stack.pop() != 4) return 4;
-    stack::delete;
 
     def rows = Stack<int[]>::new;
     rows.push([1]);
@@ -37,6 +36,5 @@ pub fn<int> main() {
         row[0] = 0;
     }
     if (seen != [2, 1] || rows.pop() != [2, 3] || rows.pop() != [1]) return 5;
-    rows::delete;
     return 42;
 }

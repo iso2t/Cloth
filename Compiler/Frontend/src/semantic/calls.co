@@ -11,7 +11,7 @@ using semantic.bodies: checkBorrowContract;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, ExpressionInfo, Parameter, empty, value;
 using semantic.collection_ownership: ListOperation, listOperation;
 using semantic.generic_bounds: equalityBound, matchesTypeBound;
-using semantic.heap_ownership: consumeOwner, memoryOperation, acceptsHeap, heapArgument;
+using semantic.ownership: consumeOwner, memoryOperation;
 using semantic.expressions: scalar;
 using semantic.format: checkFormat, formatList, formatRenderer;
 using semantic.operators: localHint;
@@ -426,10 +426,6 @@ fn<Match> matchPlacement(Body b, NodeId site, usize id, usize scope, Declaration
         }
         if (args[i].emptyArray && expected.payload().array())
             actual = expected.payload().element().withOuterArray(0);
-        if (b.program.heap.supplies(b.body, b.unit.ungroup(args[i].node)) &&
-            (!acceptsHeap(b.program, id) || expected.borrowed() || (param.variadic && !args[i].type.array()) ||
-             (b.program.heap.consumed(b.body, b.unit.ungroup(args[i].node)) != null && !sameType(expected, actual))))
-            return {-4, [], [i], null};
         if (expected.reference()) {
             def valid, writable := storage(b, args[i].node, false);
             // A later argument may have redirected the pointer or cleared
@@ -577,13 +573,13 @@ pub fn checkPositionalArguments(Body b, NodeId id, usize start, usize offset, us
 fn<bool> mayCall(SourceUnit unit, NodeId id) {
     def n := unit.node(id);
     if (n.kind == |(.CallExpression, .MemberCallExpression, .ScopedCallExpression,
-                    .SafeMemberCallExpression, .NewExpression, .DeleteExpression)) return true;
+                    .SafeMemberCallExpression, .NewExpression)) return true;
     for (def i <- 0..n.childCount) |mayCall(unit, unit.child(id, i))| return true;
     return false;
 }
 
 // A base constructor, field initializer or user constructor can publish
-// the handle or delete it through an alias. Check this even when the
+// the handle or destroy its owner. Check this even when the
 // constructor's declaration follows its first call.
 fn<bool> preservesReceiver(Body b, usize target) {
     def s := b.table.get(target);
@@ -1039,8 +1035,6 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
             }
             b.numericArgument = site;
         }
-        NodeId? outer := b.heapDestination;
-        b.heapDestination = b.unit.ungroup(child);
         bool list := renderer != 0 && explicit::size == 0 && slot == 1 && n.childCount == offset + 2
             && b.node(b.unit.ungroup(child)).kind == NodeKind.ArrayLiteral && b.node(b.unit.ungroup(child)).childCount != 0;
         // An exit prevents dispatch, but overload resolution still needs
@@ -1048,7 +1042,6 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         b.stopped = false;
         ResolvedType actual := if (list) formatList(b, child) else scalar(b, child, expected, site);
         stopped = true |b.stopped|;
-        b.heapDestination = outer;
         if (contextual && expected != null && !b.accepts(expected, actual)) b.rejectNumericArgument();
         b.numericArgument = previous;
         return empty() |b.failed()|;
@@ -1072,7 +1065,6 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     int rank = 0;
     bool tied = false;
     bool different = false;
-    NodeId? transfer = null;
     usize? pointer = null;
     bool arity = false;
     for (def target <- choices) {
@@ -1081,7 +1073,6 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
         // If every placement rejects a pointer, the last surviving
         // candidate identifies the argument that exhausted the group.
         pointer = candidate.mapping[0] |candidate.score == -5, (pointer == null || candidate.mapping[0] > pointer)|;
-        transfer = args[candidate.mapping[0]].node |candidate.score == -4|;
         arity = true |candidate.score == -2|;
         continue |candidate.score < 0|;
         int priority := placementRank(b, target, candidate);
@@ -1102,11 +1093,6 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
                 tied = false;
             }
         }
-    }
-    if (best == 0 && transfer != null) {
-        b.table.fail(DiagnosticCode.InvalidHeapOwnership, "A heap cell requires a direct Cloth value parameter with the same payload type",
-                     b.node(transfer).span);
-        return empty();
     }
     if (best == 0 && !arity && pointer != null) {
         def arg := args[pointer];
@@ -1188,7 +1174,7 @@ pub fn<ExpressionInfo> call(Body b, NodeId id, usize[] candidates, usize start, 
     for (def i <- 0..args::size) {
         def parameter := info.parameters[chosen.mapping[i]];
         def type := parameter.boundType();
-        heapArgument(b, id, best, chosen.mapping[i], b.unit.ungroup(args[i].node), args[i].type, type);
+        b.program.ownership.passOwner(b, best, chosen.mapping[i], b.unit.ungroup(args[i].node), type, id);
         if (args[i].emptyArray && types::size != 0) {
             // A later argument or a default can settle the element type.
             def array := if (chosen.collection == chosen.mapping[i]) parameter.type.payload() else type.payload();

@@ -290,13 +290,13 @@ aggregate belongs to the instance. Growable fields own their buffers.
 See `class layout and callbacks <../../../Compiler/Backend/src/class_objects.co>`_.
 
 The `function lowerer <../../../Compiler/Backend/src/lowering/function.co>`_
-records class owners on the same cleanup stack as buffers and heap cells.
+records class owners on the same cleanup stack as buffers.
 An entry-block slot holds the generation-checked handle separately from
 the binding's value. Zero means that this slot has nothing to destroy.
 The registry records the address of the current owner slot as an identity
-and never reads through that address. Explicit deletion retires the handle.
-List acquisition replaces any local or field owner. Either operation makes the old
-cleanup harmless, even after a registry slot is reused.
+and never reads through that address. Destruction retires the handle.
+List acquisition replaces any local or field owner. The previous cleanup
+slot becomes harmless, even after a registry slot is reused.
 
 For ``std::move(local)`` on a class instance, ``clothRtObjectMove`` checks
 the live handle against the local's cleanup slot and the registry's
@@ -304,7 +304,7 @@ binding. It clears that slot and transfers the handle to a temporary slot
 in one registry operation. Constructors, stores, returns and statement
 cleanup then follow their usual paths. The `class move tests
 <../../../Compiler/Tests/Frontend/Driver/class-moves.test>`_ cover both
-instance moves and moves of cells returned by a later declaration.
+local moves and moves of results returned by a later declaration.
 
 For a constructed or moved instance, the caller keeps its temporary
 through argument and default evaluation. Just before dispatch,
@@ -314,9 +314,9 @@ for that parameter's cleanup slot. The index keeps an earlier alias of
 the same handle from taking ownership. A call or conditional that produced
 an alias or null leaves its cleanup slot empty, so the handoff skips it.
 This handoff uses the existing handle ABI and requires no allocation.
-The `ownership checker <../../../Compiler/Frontend/src/semantic/heap_ownership.co>`_
-checks a separate body when a function moves a class parameter supplied
-as a heap cell, since forwarding the cell can change the result ABI.
+The `ownership checker <../../../Compiler/Frontend/src/semantic/ownership.co>`_
+records which class parameters are consumed. It checks direct calls
+once all the bodies have been checked, including specializations.
 See the `parameter move tests
 <../../../Compiler/Tests/Frontend/Driver/parameter-moves.test>`_ and the
 `temporary argument tests
@@ -338,15 +338,6 @@ still matches the cleanup slot. A reference to a mutable class local
 carries its cleanup slot so a fresh value can transfer to the caller.
 See the
 `temporary lifetime tests <../../../Compiler/Tests/Frontend/Driver/class-temporaries.test>`_.
-
-The `heap cell lowerer <../../../Compiler/Backend/src/lowering/heap_cells.co>`_
-uses the same member visitor for a single class handle as for a struct
-field or array element. The payload address identifies the owner across
-moves. The cell's disposal callback releases its owned instances before
-the runtime frees the backing storage. A return can transfer an owned
-instance out of the cell. Lowering checks the cleanup token before
-visiting the payload so it skips cells already moved or freed. See the
-`heap cell tests <../../../Compiler/Tests/Frontend/Driver/class-heap-cells.test>`_.
 
 Each direct class or interface field, including a nullable field, stores
 its usual value at offset zero followed by a 64-bit cleanup slot. Both
@@ -374,12 +365,45 @@ the destination a second owner. When the array runtime moves a range of
 cells, the registry updates matching addresses in the opposite direction
 to the shift. A duplicate alias cannot move the same owner twice.
 
+For a whole array or struct move, ``ClothPass`` records the position of
+each owned handle in the source walk. ``ClothClaim`` binds it to the
+corresponding address in the destination. These walks agree even when
+one side stores a fixed array inline and the other uses a descriptor.
+``ClothLocate`` counts handles across nested literal inputs, skipping
+absent nullable payloads. An alias before its owner therefore stays an
+alias when the literal becomes part of a larger value.
+
+An exact aggregate move into an internal function can select a
+``.slots`` entry point. Its aggregate parameters receive pointers to
+stack slots. Other parameters keep their usual representation.
+The caller can clean up each slot until dispatch. The callee releases
+or forwards the buffers and clears their slots before returning. If an element
+address can still reach the source, lowering keeps independent storage
+for that address. Methods and function values use the ordinary value ABI
+and match each transferred handle by parameter index and position.
+Constructors expose the matching
+parameter's owners as each field is installed. See the `move tests
+<../../../Compiler/Tests/Frontend/Driver/aggregate-moves.test>`_ and the
+`buffer lifetime checks
+<../../../Compiler/Tests/Frontend/Driver/Inputs/aggregate-move-storage.co>`_.
+
+The `standard collections
+<../../../Compiler/Stdlib/StandardLibrary/src/std/collections.co>`_ use
+the private ``collections.forward`` intrinsic to consume a value parameter
+without requiring an owner from every caller. For a class, lowering
+transfers only the parameter's matching cleanup slot to the temporary.
+An empty slot leaves the result borrowed. Arrays and structs use the
+aggregate move path. The list's index setter stages the replacement
+until the second index check succeeds, then passes it to the setter
+using the same parameter index as a method call. See the
+`collection ownership tests
+<../../../Compiler/Tests/Frontend/Driver/collection-owners.test>`_.
+
 Before a replacement, the runtime links the displaced owners by registry
 index using a stack slot for the head. After the write it binds fresh
 instances and reclaims any previous owners present in the new value.
 Only then does it destroy the remaining children, outside the registry
-lock. An explicit deletion or transfer by a destructor unlinks the
-affected child. See the `aggregate ownership tests
+lock. A transfer by a destructor unlinks the affected child. See the `aggregate ownership tests
 <../../../Compiler/Tests/Frontend/Driver/aggregate-owners.test>`_.
 
 On a return edge, lowering moves matching owners into result slots before
@@ -389,6 +413,10 @@ helper that returns an alias without taking ownership of the result.
 When aggregates participate, the compiler first visits eligible owner
 slots in the scopes being exited. It protects matching handles in the
 result until cleanup finishes, including handles reached through aliases.
+For multiple results, ``ClothReserve`` records which result produced an
+owner. ``ClothSelect`` makes it available when that destination is ready.
+This keeps ``return items, std::move(items);`` from handing ownership to
+the first copy. A discarded owner stays on the temporary cleanup stack.
 Conditional arms transfer only owners created inside the arm. A borrowed
 result carries the same handle and leaves its owner unchanged. See the
 `class scope tests <../../../Compiler/Tests/Frontend/Driver/class-owners.test>`_.
@@ -397,14 +425,14 @@ The runtime validates the slot and generation before exposing its data.
 For a direct method call, the backend captures the receiver and applies
 the required checks before evaluating arguments and when accessing
 the receiver. A field write retains its receiver through evaluation of
-the source expression. Deletion marks the instance as being destroyed,
+the source expression. Cleanup marks the instance as being destroyed,
 invokes the concrete destructor chain, then cleans up owned fields in
 reverse declaration order from the derived class through its bases.
 The runtime retires the handle and releases native field storage.
 Direct destructor access to ``self`` is permitted during the chain.
 An immediate read of a fixed matrix with local indices
 checks the owner when it selects the field. During an indexed write,
-a subscript can delete the owner, so lowering rechecks it before selecting
+a subscript can destroy the owner, so lowering rechecks it before selecting
 the next cell. See the `runtime ABI <../../../Compiler/Runtime/include/cloth/object.h>`_,
 the `linked lifetime tests <../../../Compiler/Tests/Frontend/Driver/class-lifetime.test>`_,
 and the `matrix owner check test <../../../Compiler/Tests/Frontend/Driver/fixed-array-owner-checks.co>`_.
@@ -430,7 +458,7 @@ state. The runtime scans active rows for a unique implementation. A
 qualified slot has entries only for its named state. A separate state
 definition attached to two hosts can require two bodies, each using its
 host's checked attachment facts. Re-entry replaces one state's payload,
-leaving releases it, and deleting the object releases every remaining
+leaving releases it, and destroying the object releases every remaining
 payload. A running method holds a snapshot of the payload it received.
 See the
 `object runtime <../../../Compiler/Runtime/src/object.c>`_.

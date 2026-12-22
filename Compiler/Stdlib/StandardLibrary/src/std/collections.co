@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// See Documentation/language/objects/Ownership.rst
+
 namespace std {
+    // Forward the parameter's own storage and children. A borrowed handle
+    // stays borrowed, including when another argument owns the same object.
+    fn<T> forward<T>(T value) = intrinsic "collections.forward";
+
     typedef<struct> DequeSlot<T> { pub T value; }
     typedef<struct> DequeSide<T> { pub DequeSlot<T>[] items; }
 
@@ -8,9 +14,9 @@ namespace std {
         // The front side is reversed. Both ends grow and shrink at an array tail.
         def<DequeSide<T>[2]> sides = [{ [] }, { [] }];
 
-        pub mt pushFront(T value) { sides[0].items.append({ value }); }
+        pub mt pushFront(T value) { sides[0].items.append({ forward(value) }); }
 
-        pub mt pushBack(T value) { sides[1].items.append({ value }); }
+        pub mt pushBack(T value) { sides[1].items.append({ forward(value) }); }
 
         pub mt<T> popFront() = popSide(0);
 
@@ -95,19 +101,19 @@ namespace std {
     pub typedef<class> List<T> {
         def<ListSlot<T>[]> items = [];
 
-        pub mt append(T value) { items.append({ value }); }
+        pub mt append(T value) { items.append({ forward(value) }); }
 
         pub mt<T> get(usize index) = items[index].value;
 
         pub operator [](usize index) -> T = get(index);
 
-        pub mt set(usize index, T value) { items[index] = { value }; }
+        pub mt set(usize index, T value) { items[index] = { forward(value) }; }
 
-        pub operator []=(usize index, T value) { set(index, value); }
+        pub operator []=(usize index, T value) { set(index, forward(value)); }
 
         operator []?(usize index) -> bool = index < items::size;
 
-        pub mt insert(usize index, T value) { items.insert(index, { value }); }
+        pub mt insert(usize index, T value) { items.insert(index, { forward(value) }); }
 
         pub mt<T> removeAt(usize index) {
             ListSlot<T> removed = items.removeAt(index);
@@ -213,8 +219,8 @@ namespace std {
 
         pub mt set(K key, V value) {
             indexOf(key)... index {
-                when null = entries.append({ key, value });
-                when _ = { entries[index].value = value; };
+                when null = entries.append({ forward(key), forward(value) });
+                when _ = { entries[index].value = forward(value); };
             }
         }
 
@@ -242,7 +248,7 @@ namespace std {
     pub typedef<class> Queue<T> {
         def<Deque<T>> items = Deque<T>::new;
 
-        pub mt enqueue(T value) = items.pushBack(value);
+        pub mt enqueue(T value) = items.pushBack(forward(value));
 
         pub mt<T> dequeue() = items.popFront();
 
@@ -273,7 +279,7 @@ namespace std {
 
         pub mt<bool> add(T value) {
             if (contains(value)) return false;
-            items.append({ value });
+            items.append({ forward(value) });
             return true;
         }
 
@@ -306,7 +312,7 @@ namespace std {
         }
         SnapshotSlot<T>[] slots;
 
-        pub mt append(T value) { slots.append({ value }); }
+        pub mt append(T value) { slots.append({ forward(value) }); }
     }
 
     pub fn<Snapshot<T>> emptySnapshot<T>() {
@@ -319,7 +325,7 @@ namespace std {
     pub typedef<class> Stack<T> {
         def<StackSlot<T>[]> items = [];
 
-        pub mt push(T value) = items.append({ value });
+        pub mt push(T value) = items.append({ forward(value) });
 
         pub mt<T> pop() {
             StackSlot<T> removed = items.removeAt(topIndex());

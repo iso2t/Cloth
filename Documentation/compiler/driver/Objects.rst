@@ -301,15 +301,10 @@ strings internally. Runtime functions that exchange string descriptors
 use versioned link names so linking against an older archive reports a
 missing symbol.
 
-For an ordinary Cloth function, the interface also records which value
-parameters consume a heap owner and whether the function returns one.
-A transferring argument uses a separate
-native entry point that carries the cell's address, handle, and numeric
-bounds. Rebuild the provider with heap-argument support before passing it
-a cell. An ownership-returning function returns the same cell record to
-its caller. Changing an exported result between a value and an owned
-cell changes its link name and requires rebuilding its callers. See
-`Returning heap ownership <../../language/expressions/Calls.rst#returning-heap-ownership>`_.
+Exported functions use the ordinary value or reference calling convention.
+Rebuild clients that called the former ``cloth_heap_v1`` entry points.
+Pass a reference to update a caller's scalar in place. See
+`Reference parameters <../../language/expressions/Calls.rst#reference-parameters>`_.
 
 Rebuild prebuilt libraries that export or import a Cloth reference or
 pointer from a compiler predating writable constrained borrows. The

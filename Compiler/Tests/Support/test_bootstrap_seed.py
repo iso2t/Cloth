@@ -455,6 +455,9 @@ fn<string> example(int when) = "x... { when _ = 1; }";
         fixture = library / "std/example.clib"
         source = "return value... { when _ = value != &(1, 2); };"
         fixture.write_text(source)
+        collections = library / "std/collections.co"
+        forwarding = 'fn<T> forward<T>(T value) = intrinsic "collections.forward";'
+        collections.write_text(forwarding)
         primitive = library / "std/primitive.co"
         methods = """typedef<intrinsic "primitive.char"> Char {
             mt<self> mapCase(bool upper) = intrinsic "char.map_case";
@@ -470,7 +473,8 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 (None, [1, 1], "syntax"), (previous, [1, 1], "syntax"), (previous, [1, 0], "syntax"),
                 (previous, [0, 0], "relative paths"), (previous, [0, 0], "locals"),
                 (previous, [0, 0], "fields"), (previous, [0, 0], "aggregates"),
-                (previous, [0, 0], "temporaries"), (previous, [0], None)):
+                (previous, [0, 0], "temporaries"), (previous, [0, 0], "value-only ABI"),
+                (previous, [0], None)):
             needs_bridge = len(statuses) == 2
             builds = []
 
@@ -481,6 +485,7 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                 if code == 0 and "--emit" in args:
                     probe = args[args.index("--src") + 1]
                     self.assertEqual(args[args.index("--stdlib") + 1], library)
+                    self.assertIn("using std::collections;", probe.read_text())
                     self.assertIn("ch.toUpperCase()", probe.read_text())
                     self.assertIn("Local::new", probe.read_text())
                     self.assertIn("child = Child::new", probe.read_text())
@@ -497,6 +502,8 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                         ir.append("call void @cloth_rt_object_field(i64 %1, ptr %2, i64 %3)")
                     if missing != "aggregates":
                         ir.append("call void @cloth_rt_object_members(ptr %1, ptr %2, i8 1, ptr null, i64 %3, i8 0)")
+                    if missing == "value-only ABI":
+                        ir.append("define void @cloth_heap_v1_50726f6265_74657374_626f6f6c_w0_r(")
                     args[args.index("-o") + 1].write_text("\n".join(ir))
                 return subprocess.CompletedProcess(args, code)
 
@@ -517,11 +524,13 @@ fn<string> example(int when) = "x... { when _ = 1; }";
                     self.assertEqual((sources / "std/example.clib").read_text(), legacy if statuses[1] else source)
                     qualified = methods.replace("= mapCase(true)", "= self.mapCase(true)")
                     self.assertEqual((sources / "std/primitive.co").read_text(), qualified)
+                    self.assertEqual((sources / "std/collections.co").read_text(), "fn<T> forward<T>(T value) = value;")
                     return str(bridge)
                 self.assertEqual(project, seed.PROJECT)
                 self.assertEqual(sources, library)
                 self.assertEqual(fixture.read_text(), source)
                 self.assertEqual(primitive.read_text(), methods)
+                self.assertEqual(collections.read_text(), forwarding)
                 return str(driver)
 
             with self.subTest(compiler=compiler, missing=missing), patch.object(seed, "output", side_effect=output), \

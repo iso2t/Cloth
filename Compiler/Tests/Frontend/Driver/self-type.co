@@ -35,6 +35,5 @@ pub fn<int> main() {
     if (Box<string>.pairSize() != 2 || text.choose(true, text).item != "cloth") return 2;
     Counter counter = Counter.make(7);
     if (counter::host().count() != 7 || !(counter.optional(true) === counter) || counter.optional(false) != null) return 3;
-    counter::delete;
     return 0;
 }

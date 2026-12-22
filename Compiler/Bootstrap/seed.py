@@ -342,6 +342,10 @@ def seed_project(project, stdlib, legacy_matches):
         for name, body in re.findall(r"typedef<enum>\s+(\w+)\s*\{\s*pub\s*\{([\w,\s]+);", source):
             enums[name] = {"." + case.strip() for case in body.split(",")}
     for path, source in sources.items():
+        # The compiler uses OwningList only. Let an older seed check the
+        # other collections without knowing their private forwarding intrinsic.
+        if path == library / "std/collections.co":
+            source = source.replace('= intrinsic "collections.forward";', '= value;')
         if '"primitive.' in source:
             source = seed_primitive_receivers(source)
         if "|" in source or "&(" in source or "..." in source:
@@ -402,7 +406,8 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
             # Syntax alone cannot distinguish seeds that embed absolute
             # paths or omit automatic ownership cleanup. Either changes stage 1.
             # Char.toUpperCase calls mapCase with an implicit receiver.
-            probe_source = ("typedef<class> Child {} typedef<class> Local { def<Child> child = Child::new; "
+            probe_source = ("using std::collections; "
+                            "typedef<class> Child {} typedef<class> Local { def<Child> child = Child::new; "
                             "def<Child[]> children = [Child::new]; } "
                             "pub fn test(bool ok) |ok, ok| { def item := Local::new; Child::new; "
                             "ok... value { when _ |value| = return; when _ = {}; } } "
@@ -413,7 +418,10 @@ def build(shuttle, compiler, target, stdlib=None, runtime_dir=None):
             required = (b'c"probe.co\\00"', b"@cloth_rt_object_cleanup(", b"@cloth_rt_object_field(", b"@cloth_rt_object_members(")
             # Previous seeds detached discarded instances instead of destroying them.
             detaches = re.search(rb"@cloth_rt_object_cleanup\([^,\n]+, i8 1\)", module)
-            if detaches or not all(marker in module for marker in required):
+            # Older compilers emit a second, heap-cell entry point for
+            # exported functions even when their source never allocates.
+            cell_exports = b"@cloth_heap_v1_" in module
+            if detaches or cell_exports or not all(marker in module for marker in required):
                 print("Building a compatibility driver with the older seed", flush=True)
                 legacy_matches = not accepts("fn test(bool ok) { ok... { when _ = {}; } }", "-P")
                 library = seed_project(project, stdlib, legacy_matches)

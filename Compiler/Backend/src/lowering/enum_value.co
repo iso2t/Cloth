@@ -129,7 +129,6 @@ fn<EnumField> column(FunctionLowering f, NodeId use, usize field) {
         if (!initialized) {
             def body = FunctionLowering::new(f.owner, context, unit, f.module);
             initialized = needsInitializer(body, context, value, type);
-            body::delete;
         }
     }
     def name := "cloth.enum." + table.get(member.owner).name + "." + member.name;
@@ -143,7 +142,6 @@ fn<EnumField> column(FunctionLowering f, NodeId use, usize field) {
             def initial := body.convert(site, expression(body, site), type);
             if (body.valid() && !f.module.constantValueOf(initial))
                 body.fail(site, "LLVM lowering requires a constant value for this enum payload");
-            body::delete;
             values.append(initial);
         }
         return {field, {0, 0}, false} |!f.active()|;

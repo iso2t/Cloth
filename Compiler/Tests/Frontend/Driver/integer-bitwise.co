@@ -70,7 +70,6 @@ pub fn<int> main(string[] args) {
     int[1] items = [40];
     items[trace.mark(1, 0)] ^= trace.mark(2, 2);
     int order = trace.order;
-    trace::delete;
     if (order != 12 || items[0] != 42) return 6;
 
     int sum = 0;

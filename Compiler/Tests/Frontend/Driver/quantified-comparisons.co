@@ -58,8 +58,6 @@ pub fn<int> main() {
     if (!usable(file) || !(file === |(other, file))) return 8;
     file -> Open();
     if (!(file is |(Locked, Open)) || file is &(Locked, Open)) return 21;
-    file::delete;
-    other::delete;
     Key key := {42};
     if (!(key == |(0, 42)) || !member<int>(42, 42, 0)) return 9;
     def trace = Trace::new;
@@ -72,7 +70,6 @@ pub fn<int> main() {
     if (!(42 == &(42, |(41, 42)))) return 15;
     if (!(trace.values == |(trace.change(), [1, 2])) || trace.values::size != 0) return 16;
     if (!(trace.text == |(trace.swap(), "initial")) || trace.text != "changed") return 17;
-    trace::delete;
     if (number(42) != 42 || number(0) != -1 || number(null) != -1) return 18;
     if (typed(42) != 42 || typed(null) != -1) return 19;
     if (!early(42) || !early(43) || early(41)) return 20;

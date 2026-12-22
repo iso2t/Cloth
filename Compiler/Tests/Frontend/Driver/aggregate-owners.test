@@ -17,7 +17,7 @@
 # RUN:   --stdout-line 63 --stdout-line 164 --stdout-line 64 42 "%t.exe" matrix
 # RUN: %expect_exit --empty-stderr --stdout-line 180 --stdout-line 80 --stdout-line 81 --stdout-line 83 --stdout-line 82 \
 # RUN:   --stdout-line 184 --stdout-line 84 --stdout-line 85 --stdout-line 200 42 "%t.exe" storage
-# RUN: %expect_exit --empty-stderr --stdout-line 92 --stdout-line 90 --stdout-line 91 --stdout-line 93 --stdout-line 94 42 "%t.exe" reentrant
+# RUN: %expect_exit --empty-stderr --stdout-line 92 --stdout-line 91 --stdout-line 90 --stdout-line 93 --stdout-line 94 42 "%t.exe" reentrant
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: owning lists cannot form an ownership cycle" 1 "%t.exe" cycle
 # RUN: %expect_exit --empty-stdout --stderr-line "Cloth runtime error: state changed during payload cleanup" 1 "%t.exe" leave
 # DEFINE: %{stale} = %expect_exit --stdout-line 70 --stdout-line 72 --stdout-line 71 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe"

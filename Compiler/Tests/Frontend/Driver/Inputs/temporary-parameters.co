@@ -12,7 +12,7 @@ typedef<class> Box(pub def<Item?> child) {
 
 fn<int> read(final Item value) = value.id;
 fn<int> mark() { println(100); return 200; }
-fn<int> mixed(Item value, int cell) { free(cell); return value.id; }
+fn<int> mixed(Item value, int scale) = value.id * scale;
 fn<Item> forward(Item value ?: Item::new(10)) = move(value);
 fn<Item> choose(Item first ?: Item::new(7), Item second ?: fresh(first.id + 1)) = second;
 fn replace(Item value) {
@@ -25,7 +25,7 @@ fn arguments() {
     println(read(value = (fresh(2))) + mark());
     def callback := read;
     println(callback(Item::new(3)) + mark());
-    println(mixed(Item::new(4), new(1)) + mark());
+    println(mixed(Item::new(4), 1) + mark());
     replace(Item::new(5));
     println(read(choose()) + mark());
 }
@@ -39,8 +39,7 @@ fn transfers() {
     def box := Box::new(null);
     box.keep(Item::new(13));
     println(200 + (box.child?.id ?: 0));
-    def cell := forward(new(Item::new(14)));
-    free(cell);
+    forward(Item::new(14));
 }
 
 fn aliases(bool freshBranch) {

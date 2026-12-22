@@ -28,10 +28,8 @@ fn<int> main(string[] args) {
     def queue = Queue::new();
     if (args::size == 0) queue -> Loaded([box::read()]);
     if (box.read() != "forty") return 2;
-    box::delete;
     string first = queue::replace("t" + "wo");
     string second = queue::pop();
     bool valid = queue.entries == 2 && !(queue is Loaded);
-    queue::delete;
     return if (valid && first == "forty" && second == "two") 42 else 1;
 }

@@ -46,7 +46,6 @@ pub fn<int> main(string[] args) {
     alias -> Playing(41);
     def holder = Holder::new(p);
     if (touch(holder)::current::status() != 41 || holder.touches != 1 || holder.reads != 1) return 12;
-    holder::delete;
     p -> Muted(null);
     if (!(p is Playing && alias is Muted) || other is Playing || p::track() != 41) return 2;
     if (args::size != 0 && args[0] == "ambiguous") return status(p);
@@ -68,7 +67,5 @@ pub fn<int> main(string[] args) {
     if (args::size != 0 && args[0] == "empty") return status(p);
     other -> Queue([42]);
     other -> Muted(null);
-    other::delete;
-    p::delete;
     return 42;
 }

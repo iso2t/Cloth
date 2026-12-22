@@ -33,13 +33,16 @@ pub fn<NodeId> resultSource(FunctionLowering f, NodeId id, usize index) =
 pub fn<ValueRef> resultList(FunctionLowering f, NodeId id) {
     ValueRef[] values = [];
     ResolvedType[] types = [];
+    bool separate := f.separateResults(f.owner.program.expression(f.context, id).results);
     for (def i <- 0..f.unit.node(id).childCount) {
         NodeId item := f.unit.child(id, i);
+        usize start := f.mark();
         def value := expression(f, item);
         return {0, 0} |!f.active()|;
         // A later operand can change storage used by an earlier one.
         def type := f.typeOf(item);
         types.append(type);
+        if (separate && f.containsObjects(type)) f.resultOwners(start, f.mark(), i, MemberAction.Reserve);
         values.append(snapshot(f, item, type, value));
     }
     return packResults(f, id, types, values);
@@ -127,12 +130,19 @@ pub fn yieldResults(FunctionLowering f, NodeId site, ResultExit exit, ValueRef[]
     return |!f.active()|;
     if (pending.handle != 0) {
         finishMembers(f, pending, true);
+        bool separate := f.separateResults(exit.types);
         for (def i <- 0..values::size) {
             def type := exit.types[i];
             def slot := exit.buffers[i];
+            if (separate && f.containsObjects(type)) f.selectReturned(site, type, values[i], i);
             if (f.owner.program.isObject(type.payload())) f.bindObject(slot, handleOf(f, values[i], type.nullable()));
             else if (f.containsObjects(type))
                 members(f, slot, visitor(f, site, type, StoragePlace.Value), MemberAction.Receive);
+            if (separate && f.containsObjects(type)) {
+                def visit := if (f.owner.program.isObject(type.payload())) f.module.initial(f.module.pointer())
+                             else visitor(f, site, type, StoragePlace.Value);
+                members(f, slot, visit, MemberAction.Reserve, parent = f.module.constant(f.module.integer(64), i -> int<64> + 1));
+            }
         }
     }
     def from := f.module.jump(exit.end);

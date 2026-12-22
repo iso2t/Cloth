@@ -444,7 +444,7 @@ typedef<class> A { fn f() {} fn f() {} }
 EXPECT: C3145
 typedef<struct> A { fn f() = interop<C>("f"); }
 
-EXPECT: C3148
+EXPECT: C2014
 typedef<struct> A { pub fn<int> fresh() = new(7); } fn f() { def callback = A.fresh; }
 
 # Reports The Base Clause Of The Repeated Class Application

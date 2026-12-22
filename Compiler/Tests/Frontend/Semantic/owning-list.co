@@ -18,8 +18,6 @@ fn main() {
     Snapshot<int> values = emptySnapshot<int>();
     for (def held <- list) values.append(held.read());
     def removed := list.removeAt(0);
-    first::delete;
-    list::delete;
 }
 
 // RUN: %expect_exit --empty-stdout --empty-stderr 0 %cloth --kind executable --stdlib "%/S/../../../Stdlib/StandardLibrary/src" --src "%/s"

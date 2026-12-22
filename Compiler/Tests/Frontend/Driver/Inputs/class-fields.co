@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::memory;
 using class_owner_api: Item, fresh, borrow;
 using std::collections;
 using std::console;
@@ -48,7 +49,7 @@ fn writes(bool choose) {
     throughPointer(&box.item);
     forward(box.item) = Item::new(24);
     box.item = shared;
-    box::delete;
+    std::move(box);
     println(shared.id + 100);
 }
 
@@ -58,10 +59,10 @@ fn release() {
     if (true) {
         def a := Box::new(Item::new(30));
         def b := Box::new(a.item);
-        b::delete;
+        std::move(b);
         list.append(a.item);
         def c := Box::new(Item::new(31));
-        c.item::delete;
+        std::move(c);
         reused = Item::new(32);
     }
     println(list[0].id + 100);
@@ -103,7 +104,7 @@ fn<int> stale(string mode) {
     def child := box.item;
     int* field := &child.id;
     if (mode == "replace") box.item = Item::new(41);
-    else box::delete;
+    else std::move(box);
     if (mode == "pointer") return *field;
     return child.constant();
 }

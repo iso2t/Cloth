@@ -218,13 +218,11 @@ pub fn<SourceFile?> readSource(string path) {
     }
     def file = std::File::new(path);
     if (file.open() != null) {
-        file::delete;
         error(DiagnosticCode.SourceRead.code, #"Could not open source file '{path}'");
         return null;
     }
     unsigned int<8>[]? bytes, std::FileError? failure = file.read();
     std::FileError? closed := file.close();
-    file::delete;
     if (failure != null || bytes == null || closed != null) {
         error(DiagnosticCode.SourceRead.code, #"Could not read source file '{path}'");
         return null;

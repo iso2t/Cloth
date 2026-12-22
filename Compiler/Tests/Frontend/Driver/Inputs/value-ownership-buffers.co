@@ -7,12 +7,12 @@ using namespace std;
 typedef<struct> Buffer { pub int[] values; }
 
 fn<int> first() {
-    Buffer source = new({[42, 7]});
+    Buffer source = {[42, 7]};
     Buffer copy := source;
     checkpoint("2");
     Buffer owner := move(source);
     checkpoint("2");
-    free(owner);
+    move(owner);
     checkpoint("1");
     if (copy.values::size != 2) return 1;
     return copy.values[0];
@@ -25,26 +25,29 @@ fn<Buffer> updated(Buffer value, Buffer copy) {
 }
 
 fn<int> transfer() {
-    Buffer source = new({[41]});
+    Buffer source = {[41]};
     Buffer result := updated(copy = source, value = move(source));
     return result.values[0];
 }
 
-fn<Buffer> makeBuffer() = new({[41]});
+fn<Buffer> makeBuffer() = {[41]};
 fn<Buffer> passBuffer(Buffer value) = move(value);
 
 fn<int> returnedBuffer() {
     Buffer owner = makeBuffer();
     int& item = owner.values[0];
     Buffer result = passBuffer(move(owner));
-    checkpoint("1");
+    checkpoint("2");
     result.values[0]++;
     Buffer saved := result;
-    if (item != 42) return 2;
-    free(result);
-    checkpoint("1");
+    // The reference follows the source slot. The destination owns its
+    // own buffer and can be released without invalidating the reference.
+    if (item != 41) return 2;
+    move(result);
+    checkpoint("2");
     makeBuffer();
-    checkpoint("1");
+    checkpoint("2");
+    if (item != 41) return 3;
     return saved.values[0];
 }
 

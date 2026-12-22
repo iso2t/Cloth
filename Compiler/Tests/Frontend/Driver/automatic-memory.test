@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# The old forms explain the migration, including imports and unqualified calls.
+# DEFINE: %{reject} = %expect_exit 1 %cloth --stdlib %stdlib --src "%t.co" 2>&1 | %filecheck "%s"
+# RUN: echo 'fn f() { def i = new(42); }' > "%t.co"
+# RUN: %{reject} --check-prefix=NEW
+# RUN: echo 'typedef<class> C {} fn<C> f() = new(C::new);' > "%t.co"
+# RUN: %{reject} --check-prefix=NEW
+# NEW: [C2014] Error: Standalone 'new(value)' has been removed. Initialize the binding with the value directly
+# RUN: echo 'typedef<class> C {} fn f() { C::new()::delete; }' > "%t.co"
+# RUN: %{reject} --check-prefix=DELETE
+# RUN: echo 'typedef<class> C {} fn f(C? c) { c::delete; }' > "%t.co"
+# RUN: %{reject} --check-prefix=DELETE
+# DELETE: [C2014] Error: Explicit '::delete' has been removed. Use a narrower scope for earlier cleanup
+# RUN: echo 'using std::memory; fn f(int x) { std::free(x); }' > "%t.co"
+# RUN: %{reject} --check-prefix=FREE
+# RUN: echo 'using std::memory; using namespace std; fn f(int x) { free(x); }' > "%t.co"
+# RUN: %{reject} --check-prefix=FREE
+# RUN: echo 'using std::memory: free;' > "%t.co"
+# RUN: %{reject} --check-prefix=FREE
+# FREE: [C2014] Error: 'std::free' has been removed. The owner releases its value automatically at scope exit
+
+# Scoped constructors and bounds remain valid. Ordinary functions may
+# still be called free or delete. Visitors survive a move, then expire.
+# RUN: %cloth --kind executable --stdlib %stdlib --src "%S/Inputs/automatic-memory.co" --emit-object "%t.o"
+# RUN: %cc "%t.o" %runtime -o "%t.exe"
+# RUN: %expect_exit --empty-stderr --stdout-line 42 --stdout-line 142 --stdout-line 0 42 "%t.exe"
+# RUN: %expect_exit --stdout-line 42 --stdout-line 142 --stdout-line 0 --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.exe" stale

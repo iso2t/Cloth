@@ -33,13 +33,13 @@ fn fields() {
     if (box.child != null) println(900);
     box.child = fresh(2);
     def second := box.take();
-    box::delete;
+    move(box);
     if (view != null) println(200 + view.id);
     println(200 + first.id + second.id);
     def parent := Parent::new(fresh(3));
     def next := fresh(4);
     def prior := move(parent.child, move(next));
-    parent::delete;
+    move(parent);
     println(200 + prior.id);
 }
 
@@ -59,11 +59,11 @@ fn coordinates() {
     def bin := Bin::new([fresh(9)]);
     def item := move(bin.items[bin.index()], bin.grow());
     println(200 + bin.reads);
-    bin::delete;
+    move(bin);
     println(200 + item.id);
     def grid := Grid::new([[fresh(11)]]);
     def taken := move(grid.rows[0][0], grid.reset());
-    grid::delete;
+    move(grid);
     println(200 + taken.id);
     Row[] rows = [{fresh(14)}];
     def child := move(rows[0].item);
@@ -78,7 +78,6 @@ fn interrupted(bool stop) {
 }
 
 fn<Item> erase(Parent parent) {
-    parent::delete;
     return fresh(22);
 }
 
@@ -104,7 +103,7 @@ fn invalid(string mode) {
         move(grid.rows[0][0], grid.drop());
     } else if (mode == "deleted") {
         def parent := Parent::new(fresh(21));
-        move(parent.child, erase(parent));
+        move(parent.child, erase(move(parent)));
     } else if (mode == "cycle") {
         def root := Node::new;
         root.child = Node::new;

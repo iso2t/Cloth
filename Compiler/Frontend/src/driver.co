@@ -42,17 +42,9 @@ fn<bool> emitProgram(CheckedProgram program, final COptions options, EmitKind fo
     return false |target == ""|;
     def module = LoweredModule::new(target, program.sizeBits);
     def lowering = ProgramLowering::new(program, module);
-    bool ok = false;
-    if (lowering.run(options.includes, options.sources, options.record)) {
-        OutputBuffer? buffer := module.output(format);
-        if (buffer != null) {
-            ok = publishFile(output, buffer.data(), buffer.size());
-            buffer::delete;
-        }
-    }
-    lowering::delete;
-    module::delete;
-    return ok;
+    return false |!lowering.run(options.includes, options.sources, options.record)|;
+    OutputBuffer? buffer := module.output(format);
+    return buffer != null && publishFile(output, buffer.data(), buffer.size());
 }
 
 pub fn<isize> runDriver(final COptions options, bool needsParser) {
@@ -84,14 +76,9 @@ pub fn<isize> runDriver(final COptions options, bool needsParser) {
                     if (format != null) ok = emitProgram(program, options, format, source);
                     else ok = checkInterop(program, options.triple, options.includes, options.sources);
                 }
-                program::delete;
             }
             ok = ok && !table.failed;
-            table::delete;
         }
-        unit::delete;
     } else if (ok && mode != Mode.SilentScan) printLexer(lexer.getTokens());
-    lexer::delete;
-    source::delete;
     return if (ok) mode.status else 1;
 }

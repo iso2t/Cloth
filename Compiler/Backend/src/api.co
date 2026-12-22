@@ -37,18 +37,16 @@ interop<C> {
         return LLVMGetBasicBlockParent(block);
     }
 
-    static LLVMValueRef heapCallback(LLVMModuleRef m, bool error) {
+    static LLVMValueRef errorCallback(LLVMModuleRef m) {
         LLVMContextRef ctx = LLVMGetModuleContext(m);
         LLVMTypeRef arg = LLVMPointerTypeInContext(ctx, 0);
         LLVMTypeRef type = LLVMFunctionType(LLVMVoidTypeInContext(ctx), &arg, 1, false);
-        const char *name = error ? "cloth_rt_error" : "cloth_rt_heap_release";
+        const char *name = "cloth_rt_error";
         LLVMValueRef routine = LLVMGetNamedFunction(m, name);
         if (!routine) routine = LLVMAddFunction(m, name, type);
         if (LLVMGlobalGetValueType(routine) != type) return NULL;
-        if (error) {
-            unsigned kind = LLVMGetEnumAttributeKindForName("noreturn", 8);
-            LLVMAddAttributeAtIndex(routine, LLVMAttributeFunctionIndex, LLVMCreateEnumAttribute(ctx, kind, 0));
-        }
+        unsigned kind = LLVMGetEnumAttributeKindForName("noreturn", 8);
+        LLVMAddAttributeAtIndex(routine, LLVMAttributeFunctionIndex, LLVMCreateEnumAttribute(ctx, kind, 0));
         return routine;
     }
 
@@ -118,9 +116,7 @@ pub fn<bool> emitModule(usize machine, usize module, string path, bool ir, bool 
     return false |!verifyIr(module)|;
     OutputBuffer? buffer := emitBuffer(machine, module, ir, assembly);
     return false |buffer == null|;
-    bool ok := writeModule(path, buffer.data(), buffer.size());
-    buffer::delete;
-    return ok;
+    return writeModule(path, buffer.data(), buffer.size());
 }
 
 // The driver publishes a complete buffer. Keep LLVM's storage alive
@@ -758,16 +754,12 @@ pub fn<bool> writePointer(usize builder, usize type, usize address, usize value)
 pub fn<bool> buildArrayGuard(usize builder, usize test, bool length) =
     guard(builder, test, std::encodeUtf8(if (length) "cloth_rt_array_length_mismatch\0" else "cloth_rt_array_index_out_of_bounds\0"));
 
-pub fn<usize> declareHeapCallback(usize module, bool error) = interop<C> {
-    return module ? (uintptr_t)heapCallback((LLVMModuleRef)module, error) : 0;
-};
-
 pub fn<usize> errorMessage(usize builder, final unsigned int<8>[] bytes) = interop<C> {
     LLVMBuilderRef b = (LLVMBuilderRef)builder;
     LLVMValueRef fn = currentFunction(b);
     if (!fn || !bytes.size || bytes.data[bytes.size - 1]) return 0;
     LLVMModuleRef m = LLVMGetGlobalParent(fn);
-    if (!heapCallback(m, true)) return 0;
+    if (!errorCallback(m)) return 0;
     return (uintptr_t)LLVMBuildGlobalStringPtr(b, (const char *)bytes.data, "");
 };
 

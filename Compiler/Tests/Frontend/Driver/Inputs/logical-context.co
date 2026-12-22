@@ -81,6 +81,5 @@ pub fn<int> main() {
     if (exitAnd(no, true) != 9 || exitAnd(yes, false) != 8) return 23;
     if (exitOr(yes, false) != 9 || exitOr(no, true) != 7) return 24;
     if (trace.events != 2222) return 25;
-    trace::delete;
     return 42;
 }

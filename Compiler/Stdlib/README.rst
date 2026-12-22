@@ -36,9 +36,19 @@ The frontend checks each imported component and its dependencies. Opening
 ``std`` changes name lookup in the current file. Runtime heap use depends
 on executed code, such as allocating a collection or growing its storage.
 
+Import ``std::memory`` to transfer a class instance, array or struct with
+``std::move(value)``. For a required field or array element, provide its
+replacement with ``std::move(source, replacement)``. Cloth automatically
+releases owned values at scope exit. See `Object ownership
+<../../Documentation/language/objects/Ownership.rst>`_.
+
 ``List<T>`` stores independent values and supports iteration through
-``Snapshot<T>``. The same module supplies ``OwningList<T>``, which takes
-deletion authority over class objects and provides checked reads,
+``Snapshot<T>``. Appending a named class instance stores an alias.
+Appending a new instance or passing ``std::move(item)`` gives that entry
+ownership. See `standard collection ownership
+<../../Documentation/language/objects/Ownership.rst#standard-collections>`_.
+The same module supplies ``OwningList<T>``, which takes
+ownership of class instances and provides checked reads,
 snapshot iteration, and ordered cleanup. It also exports ``Deque``,
 ``Queue``, and ``Stack``. See the `collection iteration guide
 <../../Documentation/language/statements/ControlFlow.rst#collection-iteration>`_
@@ -60,7 +70,6 @@ field values finds the existing element under the
        def names = std::Set<string>::new;
        bool first = names.add("Ada");
        bool again = names.add("Ada");
-       names::delete;
        return first && !again;
    }
 
@@ -92,7 +101,6 @@ distinguish a stored ``null`` from a missing entry.
        def scores = std::Map<string, int?>::new;
        scores.set("Ada", null);
        bool pending = scores.containsKey("Ada") && scores.get("Ada") == null;
-       scores::delete;
        return pending;
    }
 
@@ -463,7 +471,7 @@ empty. A negative offset or a stream that rejects the seek produces
 On a closed ``File``, ``close()``, ``seek(byteOffset)``, and ``write(bytes)``
 return ``FileError.NotOpen``. A read returns
 ``(null, FileError.NotOpen)``. Reopening the same ``File`` starts at the
-first byte. Deleting a ``File`` also closes any open stream. See the
+first byte. Destroying a ``File`` also closes any open stream. See the
 `file declarations <StandardLibrary/src/std/files.co>`_,
 `path type <StandardLibrary/src/std/paths.co>`_, and
 `file I/O test <../Tests/Frontend/Driver/Inputs/stdlib-io.co>`_.

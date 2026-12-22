@@ -106,9 +106,7 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
             result.slot.owner = f.handle;
             result.slot.permission = f.permission;
         } else {
-            BorrowedSlot? cell := f.heapBorrow(id);
-            if (cell != null) result.slot = cell;
-            else if (f.owner.program.objectBorrows && f.owner.program.isObject(f.declaredType(id).payload())) {
+            if (f.owner.program.objectBorrows && f.owner.program.isObject(f.declaredType(id).payload())) {
                 // A write through the borrow can replace the caller's owner.
                 def slot := f.localObjectOwner(id);
                 if (slot.handle != 0) {
@@ -128,7 +126,6 @@ fn<Capture> capture(FunctionLowering f, NodeId id) {
     return result |!f.active()|;
     def address := f.view(base, result.slot.cell, true);
     if (n.kind == NodeKind.MemberExpression) {
-        f.checkCell(base);
         result.path += "." + n.value |f.loopDepth != 0|;
         result.slot.cell = project(f, base, id, address, true);
         return result;

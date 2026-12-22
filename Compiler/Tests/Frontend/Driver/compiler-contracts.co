@@ -44,7 +44,5 @@ pub fn<int> main(string[] args) {
     // Edge zero is in bounds for the arena, but belongs to the root alone.
     def parent := if (mode == "child") leaf else unit.root();
     if (unit.child(parent, 0).index != leaf.index) return 3;
-    unit::delete;
-    source::delete;
     return 0;
 }

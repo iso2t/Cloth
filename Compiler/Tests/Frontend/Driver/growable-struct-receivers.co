@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::memory;
 // RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 --src "%s" --emit-object "%t.32.o" %}
 // RUN: %if target-64 %{ %cloth --kind executable --target-bits 64 --src "%s" --emit-object "%t.64.o" %}
 // RUN: %cloth --kind executable --src "%s" --emit-object "%t.o"
@@ -36,7 +37,7 @@ pub fn<int> main(string[] args) {
         if (args[0] == "argument") return store.cells[0].add(grow(store));
         if (args[0] == "index") return store.cells[grow(store)].add();
         if (args[0] == "remove") return store.cells[0].add(if (true) { store.cells.removeAt(0); 2; } else 0);
-        if (args[0] == "owner") return store.cells[0].add(if (true) { store::delete; 2; } else 0);
+        if (args[0] == "owner") return store.cells[0].add(if (true) { std::move(store); 2; } else 0);
         if (args[0] == "body") return store.cells[0].afterGrowth(store);
         if (args[0] == "reference") return store.cells[0].throughReference(store);
         if (args[0] == "outer") return store.grid[0][0].add(if (true) { store.grid.reserve(32); 2; } else 0);
@@ -79,6 +80,5 @@ pub fn<int> main(string[] args) {
     if (cells[0].total(if (true) { cells[0].value = 30; 12; } else 0) != 42 || cells[0].value != 42) return 14;
     store.cells[0].add();
     int result := store.cells[0].value;
-    store::delete;
     return result;
 }

@@ -7,14 +7,17 @@ using function_abi: FunctionRef;
 using lowering.array_shape: tracksShape;
 using lowering.array_storage: word;
 using lowering.function: FunctionLowering, ObjectAccess;
-using lowering.storage_borrows: BorrowedSlot, unpackBorrow;
+using lowering.storage_borrows: unpackBorrow;
 using lowering.struct_value: fieldRoot;
 using value_types: Scalar, StoragePlace, ValueRef;
 
 // An aggregate copy carries handles only. Walk the actual destination
 // when installing owners, and its original cells before overwriting them.
 // These operations correspond to ClothMemberAction in cloth/object.h.
-pub typedef<enum> MemberAction { pub Collect, pub Install, pub Offer, pub Protect, pub Receive, pub Extract; }
+pub typedef<enum> MemberAction {
+    pub Collect, pub Install, pub Offer, pub Protect, pub Receive, pub Extract;
+    pub Pass, pub Claim, pub Locate, pub Expose, pub Reserve, pub Select;
+}
 
 fn<int<64>> actionCode(MemberAction action) = action... {
     when .Collect = 0;
@@ -23,6 +26,12 @@ fn<int<64>> actionCode(MemberAction action) = action... {
     when .Protect = 3;
     when .Receive = 4;
     when .Extract = 5;
+    when .Pass = 6;
+    when .Claim = 7;
+    when .Locate = 8;
+    when .Expose = 9;
+    when .Reserve = 10;
+    when .Select = 11;
 };
 
 fn walk(FunctionLowering f, NodeId site, ResolvedType type, ValueRef address, StoragePlace place) {
@@ -165,18 +174,13 @@ pub fn<Replacement?> beforeStore(FunctionLowering f, NodeId target, ResolvedType
     if (f.owner.program.isObject(type.payload())) {
         return null |f.classField(id)|;
         if (kind != &(.MemberExpression, .IndexExpression) && !f.receiverRoot(id)) {
-            BorrowedSlot? cell = null;
-            if (kind == NodeKind.NameExpression) cell = f.heapBorrow(id);
-            if (cell != null) parent = cell.owner;
-            else {
-                return null |!f.owner.program.objectBorrows|;
-                def descriptor := f.borrowDescriptor(id);
-                return null |descriptor.handle == 0|;
-                def borrow := unpackBorrow(f, descriptor, false);
-                parent = borrow.owner;
-                // Require ClothBorrowMember for a dynamically selected address.
-                permission = f.module.binary(Operator.OPipe, borrow.permission, f.module.constant(f.module.integer(8), 16), false);
-            }
+            return null |!f.owner.program.objectBorrows|;
+            def descriptor := f.borrowDescriptor(id);
+            return null |descriptor.handle == 0|;
+            def borrow := unpackBorrow(f, descriptor, false);
+            parent = borrow.owner;
+            // Require ClothBorrowMember for a dynamically selected address.
+            permission = f.module.binary(Operator.OPipe, borrow.permission, f.module.constant(f.module.integer(8), 16), false);
         }
     }
     def visit := visitor(f, id, type, if (embedded) StoragePlace.Embedded else StoragePlace.Slot);

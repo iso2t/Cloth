@@ -81,9 +81,9 @@ original owner in place.
 Assigning a different value directly to an owning local destroys its
 previous instance. Assigning the same instance through an alias keeps it
 alive. Assigning a new instance to a mutable local makes that local its
-owner, including when the local was previously null. A saved alias to an
-instance that has gone out of scope fails the same checks as an alias to
-an explicitly deleted instance. See the `scope and return tests
+owner, including when the local was previously null. A saved alias to a
+destroyed instance fails a liveness check, even if another instance
+has reused its storage. See the `scope and return tests
 <../../../Compiler/Tests/Frontend/Driver/class-owners.test>`_.
 
 A write through a reference or pointer can give a fresh instance to the
@@ -94,8 +94,8 @@ Moving a class instance
 -----------------------
 
 Use ``std::move(child)`` to give another owner the instance held by a
-local. The move transfers the same handle without copying the object or
-allocating a heap cell. An ordinary copy such as ``def view := child;``
+local. The move transfers the same handle without copying the object
+or allocating another instance. An ordinary copy such as ``def view := child;``
 still creates an alias.
 
 .. code-block:: text
@@ -134,7 +134,7 @@ ownership. If a call or a write through a reference leaves ownership
 uncertain, the runtime checks the local before transferring the instance.
 
 The result follows the same rules as a new instance. A local, field,
-array element or heap cell can take ownership. A function can return it.
+array element or parameter can take ownership. A function can return it.
 If nothing takes it, Cloth destroys it at the end of the statement.
 For example, ``std::move(child);`` alone destroys the child at that point.
 See the `class move tests
@@ -176,8 +176,7 @@ when the instance dies.
 A function can return the owned parameter directly, or use
 ``std::move(value)`` to pass it on to another function, field or element.
 If the function moves its parameter, passing a plain alias to it directly
-produces ``C3161``. Moving a heap cell into the same function transfers
-the whole cell. Only a cell can be released with ``std::free``.
+produces ``C3161``.
 
 The same rule applies to factory results, ``if`` expressions, match expressions
 and default arguments. An owned result passes to the parameter. An alias
@@ -234,54 +233,57 @@ array and shift later elements left.
 Cloth evaluates the receiver and indices once, then evaluates the
 replacement. It checks the selected slot again before transferring
 ownership. If the replacement exits early, the exchange never runs.
-Moving from an empty slot or one that holds an alias fails at runtime.
-In particular, copying an array does not let the copy move the original
-array's instances. See the `field and element move tests
+Moving an individual instance from an empty slot or one that holds an
+alias fails at runtime. Copying an array leaves its original instances
+with their owners. See the `field and element move tests
 <../../../Compiler/Tests/Frontend/Driver/member-moves.test>`_.
 
-Heap cells
-----------
+Automatic cleanup
+-----------------
 
-A heap cell created with ``new(value)`` owns a fresh class instance or
-an owned function result. Calling ``std::free`` on the cell destroys the
-instance it still owns. Leaving scope does the same thing. Copying a
-handle into the cell from a named owner gives the cell an alias.
+Use a narrower scope when an instance should expire before a function
+returns. Any number of aliases can refer to it while its owner lives.
 
 .. code-block:: text
 
    using std::console;
    using std::memory;
 
-   typedef<class> Item(pub int id) {
-       pub ~Item { std::println(id); }
+   typedef<class> Enemy(pub def<int> health) {
+       pub ~Enemy { std::println(health + 100); }
    }
 
    pub fn<int> main() {
-       Item cell = new(Item::new(1));
-       Item next = std::move(cell);
-       std::free(next);
-       def original := Item::new(2);
-       Item alias = new(original);
-       std::free(alias);
-       std::println(original.id + 10);
+       def enemy := Enemy::new(40);
+       def first := enemy;
+       def second := enemy;
+       if (true) {
+           def owner := std::move(enemy);
+           first.health += 1;
+           second.health += 1;
+           std::println(owner.health);
+       }
+       std::println(0);
        return 0;
    }
 
-This prints ``1``, ``12``, then ``2``. Moving the cell preserves its address
-and ownership. Freeing ``next`` destroys the first item. The second item
-stays alive until ``original`` leaves scope.
+Both aliases still reach the same instance after the move. The program
+prints ``42``, then the destructor prints ``142`` when the inner block ends.
+The final line is ``0``. Reading either alias afterward would fail.
+See the `automatic cleanup test
+<../../../Compiler/Tests/Frontend/Driver/automatic-memory.test>`_.
 
-Replacing the value in a cell destroys its previous owned instance
-after installing the replacement. Assigning the same instance keeps it
-alive. Assigning ``null`` to a nullable cell releases its child. The same
-rules apply through references and pointers. A saved copy of a destroyed
-handle fails the usual deleted-instance checks.
+When updating older code, replace standalone ``new(value)`` with the value
+itself. Remove ``std::free(owner)`` and ``owner::delete``. Cloth diagnoses
+these retired operations with ``C2014``. Class construction keeps its scoped
+spelling, including ``Type::new``, ``Type::new(...)``, ``self::new(...)`` and
+``T::new(...)``. Generic constructor bounds such as ``T: new(int value)``
+still describe what a type must provide.
 
-Returning the owned instance from a local cell transfers the instance
-to the caller while scope cleanup releases the cell. Use ``return
-std::move(cell);`` to transfer the cell itself. See `Heap-backed locals
-<../statements/Bindings.rst#heap-backed-locals>`_ and the `heap cell tests
-<../../../Compiler/Tests/Frontend/Driver/class-heap-cells.test>`_.
+If code depended on a stable address, check which storage a reference
+designates. A reference to a binding follows its slot. An alias to a
+class instance follows the instance. See `Local storage and ownership
+<../statements/Bindings.rst#local-storage-and-ownership>`_.
 
 Class fields
 ------------
@@ -332,8 +334,8 @@ Arrays and struct fields
 An array element or struct field can own a class instance under the same
 rules as a class field. Copying the array or struct gives the destination
 independent storage. Both copies refer to the same instances, and the
-original keeps ownership. Passing the value to a function works the same
-way.
+original keeps ownership. Passing a named value to a function works the
+same way. Use ``std::move`` to transfer its ownership instead.
 
 .. code-block:: text
 
@@ -375,57 +377,167 @@ copy reports a deleted-instance error.
   temporary row owned it. Reading ``row.item`` from a named row leaves
   the owner in place.
 
-The same rules apply inside a class, a heap-backed array or struct, and
-an array or struct stored in a state. A state can also own a fresh class
+The same rules apply to arrays and structs stored in class fields
+and state payloads. A state can also own a fresh class
 instance directly. Leaving the state destroys the instances it owns.
 
 See the `copy and transfer tests
 <../../../Compiler/Tests/Frontend/Driver/Inputs/aggregate-owners.co>`_.
 
-Aliases and deletion
---------------------
+Moving arrays and structs
+-------------------------
 
-In the following function, the compiler rejects the read through ``alias``.
+``consume(std::move(rows))`` gives the parameter the array and every
+class instance it owns, including those inside nested arrays and structs.
+The same rule applies to a struct passed by value. A borrowed handle
+stays borrowed, even when it refers to an instance owned elsewhere in
+the same array.
 
 .. code-block:: text
 
-   pub typedef<class> Item(pub int value);
+   using std::console;
+   using std::memory;
+
+   typedef<class> Item(pub int id) {
+       pub ~Item { std::println(id); }
+   }
+   typedef<struct> Row { pub Item item; }
+
+   fn consume(Row[] rows) {
+       std::println(rows[0].item.id + 100);
+   }
+
+   pub fn<int> main() {
+       Row[] rows = [{Item::new(1)}, {Item::new(2)}];
+       Row[] copy = rows;
+       consume(std::move(copy));
+       std::println(10);
+       consume(std::move(rows));
+       std::println(20);
+       return 0;
+   }
+
+This prints ``101``, ``10``, ``101``, ``2``, ``1``, then ``20``. The first
+call takes the copy's storage. The original still owns both items.
+The second call takes the original and destroys both items in reverse
+order before the caller prints ``20``.
+
+* Moving a local or value parameter consumes its binding. A later use
+  produces ``C3161``, including when only one path moved the value.
+  Moving a nullable local transfers its current value, including ``null``.
+* A parameter can pass the value on with ``std::move(rows)`` or return
+  it with ``return std::move(rows);``. Passing a named array without a
+  move gives the parameter its own copy to forward. A fresh literal
+  gives the parameter any new instances it contains.
+* In ``return rows, std::move(rows);``, the first result holds aliases
+  and the second owns the original items. Discarding the second result
+  destroys those items at the end of the statement.
+* A writable field or element keeps its place in the container.
+  ``std::move(box.rows, [])`` leaves an empty growable array in the box.
+  ``std::move(groups[i], replacement)`` leaves the replacement at index
+  ``i``. Omitting the replacement requires a nullable slot and leaves
+  ``null``. Taking from an empty slot fails at runtime.
+* An unused move result is cleaned up at the end of the statement.
+
+See the `array and struct move tests
+<../../../Compiler/Tests/Frontend/Driver/aggregate-moves.test>`_.
+
+Standard collections
+--------------------
+
+An ordinary collection can hold both owners and aliases. Passing a
+named class instance to ``append`` stores an alias. Passing a new instance
+or ``std::move(item)`` gives the entry ownership. The same rule applies to
+``insert``, ``set`` and indexed assignment.
+
+.. code-block:: text
+
+   using std::collections;
+   using std::console;
+   using std::memory;
+
+   typedef<class> Item(pub int id) {
+       pub ~Item { std::println(id); }
+   }
+
+   pub fn<int> main() {
+       def shared := Item::new(1);
+       def child := Item::new(2);
+       def list := std::List<Item>::new;
+       list.append(shared);
+       list.append(std::move(child));
+       list.append(Item::new(3));
+       def taken := list.removeAt(1);
+       list.clear();
+       std::println(shared.id + taken.id + 100);
+       return 0;
+   }
+
+This prints ``3``, ``103``, ``2``, then ``1``. Removing the second entry
+transfers its instance to ``taken``. Clearing the list destroys only item
+3. The two locals release their instances when ``main`` returns.
+
+* ``Stack.push``, ``Queue.enqueue``, both ends of a ``Deque`` and
+  ``Snapshot.append`` accept values the same way. Moving an array or
+  struct into an entry also transfers the children it owns.
+* ``removeAt``, ``pop``, ``dequeue``, ``popFront`` and ``popBack`` transfer
+  an owned entry to the result. Removing an alias returns an alias.
+  Discarding an owning result destroys it at statement end.
+* ``Set.add`` keeps the original entry on a duplicate. ``Map.set`` accepts
+  ownership of keys and values independently. An equal key keeps its
+  place and only the value changes. The call cleans up any owned
+  argument it did not store. Removing a set or map entry returns a
+  boolean and destroys the entry's owned instances.
+* Reading an entry, copying a list, converting it to an array or
+  iterating over a collection gives you aliases to its class instances.
+  Replacing an entry, clearing the collection or leaving scope releases
+  the instances it still owns. Access through a surviving alias then
+  fails the deleted-instance check.
+
+See the `collection ownership tests
+<../../../Compiler/Tests/Frontend/Driver/collection-owners.test>`_.
+``OwningList`` has `separate rules <#owning-lists>`_.
+
+Aliases and lifetime
+--------------------
+
+A copy of a handle can outlive the instance. In this example the compiler
+reports ``C3092`` at ``alias.value`` and marks the call to ``list.clear()``.
+
+.. code-block:: text
+
+   using std::collections;
+
+   typedef<class> Item(pub int value);
    fn<int> read(Item item) {
-       def alias = item;
-       item::delete;
+       def alias := item;
+       def list := std::OwningList<Item>::new;
+       list.append(item);
+       list.clear();
        return alias.value;
    }
 
-The diagnostic ``C3092`` points to ``alias.value`` and the earlier
-``item::delete``. To keep the integer, read ``alias.value`` into a
-local before deleting the instance, then return that local. See the
-`deleted alias example <../../../Compiler/Tests/Frontend/Semantic/deleted-alias.co>`_.
+To keep the integer, read it into a local before clearing the list.
+See the `stale alias example
+<../../../Compiler/Tests/Frontend/Semantic/deleted-alias.co>`_.
 
-Deleting through an alias ends the instance's lifetime for every alias.
-Automatic cleanup skips an instance already deleted explicitly. Deleting
-a null class reference has no effect. Two explicit deletions of the same
-instance, even through different names, are an error.
+Destruction starts with the concrete class and proceeds through each base
+class, even when the owner has a base or interface type. Each destructor
+runs once. It can read its own fields through ``self``. An outside alias
+cannot access the instance during destruction.
 
-Deleting through a base class or interface reference runs the concrete
-class's destructor first, followed by each base class destructor. Each
-destructor runs once. It can read its own fields through ``self``.
-An outside alias cannot access the instance while destruction is underway.
-
-When an argument can delete a method's receiver, the call checks the
-captured receiver again after evaluating the arguments. For example,
-``item.read(destroy(item))`` runs ``destroy`` and reports a runtime
-error before entering ``read`` if the argument deleted ``item``.
-Field assignments also check the receiver when the right-hand side can
-invalidate it. A later allocation leaves every alias to the deleted
-instance stale. See the `linked lifetime examples
+An argument can end the lifetime of a method's receiver. For example,
+in ``alias.read(consume(std::move(owner)))``, the callee can finish using
+the instance before ``read`` starts. Cloth rechecks the captured receiver
+after evaluating the arguments. Field assignments also check the receiver
+when the right-hand side can invalidate it. See the `linked lifetime examples
 <../../../Compiler/Tests/Frontend/Driver/class-lifetime.test>`_.
 
 A reference or pointer to a field follows the lifetime of the captured
-object. Deleting that object, directly or through its owning list, ends
-access to the field. A proven use after deletion produces ``C3092``.
-When deletion depends on another call, Cloth checks the original object's
-handle before accessing the field. A later object can reuse the storage
-and still has a different generation. See the `field borrow examples
+object. When the compiler cannot prove whether it is still alive, Cloth
+checks the handle before accessing the field. Reusing the storage for a
+new object changes the generation, so the old handle stays invalid.
+See the `field borrow examples
 <../../../Compiler/Tests/Frontend/Driver/Inputs/storage_refs/class_borrows.co>`_.
 
 Owning lists
@@ -438,8 +550,8 @@ scope or the parent that owned it is destroyed. ``list.get(i)`` and ``list[i]``
 return aliases. A write such as ``list[i].value = 10`` changes the object's
 field.
 
-If you try to delete an object the compiler knows belongs to a list, it
-reports ``C3138``. If it can trace ownership to a specific ``append``, it
+If you append a known list entry a second time, the compiler reports
+``C3138``. If it can trace ownership to a specific ``append``, it
 marks that call too. See the
 `ownership diagnostic example <../../../Compiler/Tests/Frontend/Semantic/ownership-flow.test>`_.
 
@@ -451,19 +563,18 @@ To transfer it, pass that reference to the other list's ``append``.
 Owning lists can contain other lists. Cloth rejects ownership cycles,
 including a parent appended to a list that the parent itself owns.
 
-An existing alias can also delete a released object. Here ``first``
-already refers to entry zero. Binding the result to ``removed`` keeps
-that instance alive until ``first::delete``. Deleting ``list`` destroys the
-remaining entry. See the
-`owning list example <../../../Compiler/Tests/Frontend/Semantic/owning-list.co>`_.
+Here ``first`` and ``removed`` refer to the same instance. Clearing the
+remaining entries leaves it alive until ``removed`` goes out of scope.
+See the `owning list example
+<../../../Compiler/Tests/Frontend/Semantic/owning-list.co>`_.
 
 .. code-block:: text
 
+   def first := list[0];
    def removed := list.removeAt(0);
-   first::delete;
-   list::delete;
+   list.clear();
 
-Use ``list.clear()`` to delete the entries in list order and keep the
+Use ``list.clear()`` to destroy the entries in list order and keep the
 empty list available for reuse. See the `OwningList declaration
 <../../../Compiler/Stdlib/StandardLibrary/src/std/collections.co>`_ for its element
 types and operations.

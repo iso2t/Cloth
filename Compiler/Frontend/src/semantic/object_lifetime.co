@@ -12,7 +12,7 @@ using std::strings;
 using token.token: Keyword, Operator, TokenSpan, isEquality;
 
 // Copying a handle preserves its identity, even after deletion. Only
-// dereferencing the object or deleting it again requires a live instance.
+// dereferencing the object requires a live instance.
 pub typedef<struct> Handle {
     pub NodeId binding, pub usize identity, pub usize[] deletions;
     // A field borrow refers to its owner, even when the field itself
@@ -130,7 +130,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         def n := unit.node(source);
         if (n.kind == NodeKind.Block && n.childCount > 0)
             return handle(handles, unit.child(source, n.childCount - 1));
-        if (n.kind == NodeKind.ExpressionStatement || (n.kind == NodeKind.NewExpression && n.value == "")
+        if (n.kind == NodeKind.ExpressionStatement
             || (n.kind == NodeKind.CastExpression && program.expression(body, source).target == 0))
             return handle(handles, unit.child(source, 0));
         Handle? h := lookup(handles, source);
@@ -251,7 +251,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         Ownership? owned := path.lists.owner(h.identity);
         if (owned != null) ownershipError(program.table, unit, "Only the owning list can release this object", where, owned);
         else if (h.alias || h.present == false)
-            program.table.fail(DiagnosticCode.InvalidClassMove, "move requires a local that owns the class instance",
+            program.table.fail(DiagnosticCode.InvalidValueMove, "move requires a local that owns the class instance",
                                where, "", unit.nameSpan(declaration), "binding declared here");
         else path.handles = store(path.handles, {site, h.identity, h.deletions, false, true, false});
         return path;
@@ -319,17 +319,12 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         }
         return handles |handles::size == 0|;
         NodeId receiver = unit.ungroup(unit.child(id, 0));
-        if (k == |(.MemberExpression, .SafeMemberExpression, .DeleteExpression)) {
+        if (k == |(.MemberExpression, .SafeMemberExpression)) {
             Handle? h := handle(handles, receiver);
             return handles |h == null|;
             TokenSpan where = unit.node(receiver).span;
             where.end = n.span.end;
-            bool deleting := k == NodeKind.DeleteExpression;
-            check(h, where, !deleting && unit.node(receiver).value == Keyword.KSelf);
-            if (deleting && presence(handles, receiver) == true) {
-                for (def i <- 0..handles::size) |handles[i].identity == h.identity|
-                    handles[i].deletions.append(n.pastToken - 1);
-            }
+            check(h, where, unit.node(receiver).value == Keyword.KSelf);
         } else if (k == |(.CallExpression, .MemberCallExpression,
                           .SafeMemberCallExpression, .ScopedCallExpression)) {
             CallTarget? call := program.callTarget(body, id);
@@ -411,10 +406,9 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
 
     // Cleanup detaches all direct children before a user destructor runs.
     // Nested cleanup is definite only up to the first unknown destructor.
-    mt<ObjectPath> cleanup(ObjectPath path, usize list, usize token, bool deleting) {
+    mt<ObjectPath> cleanup(ObjectPath path, usize list, usize token) {
         usize[]? order := path.lists.order(list);
         return path |order != null, order::size == 0|;
-        return path |deleting, !mayRunDestructor(allocations[list])|;
         usize[] pending = [];
         if (list != 0) pending.append(list);
         while (pending::size != 0) {
@@ -436,7 +430,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
             while (i != 0) { i--; pending.append(items[i]); }
         }
         path.lists = {[], []};
-        if (!deleting) path.lists.reset(list);
+        path.lists.reset(list);
         return path;
     }
 
@@ -447,7 +441,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
             when .Clear = {
                 usize token := if (unit.node(id).kind == NodeKind.CallExpression) unit.node(id).firstToken
                                else unit.node(receiver).pastToken + 1;
-                cleanup(path, list, token, false);
+                cleanup(path, list, token);
             };
             when .Append = {
                 def arg := unit.child(id, first);
@@ -489,19 +483,6 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
         return path |program.table.failed|;
         def n := unit.node(id);
         def k := n.kind;
-        if (k == NodeKind.DeleteExpression) {
-            def operand := unit.ungroup(unit.child(id, 0));
-            return path |presence(path.handles, operand) == false|;
-            usize item := identity(path.handles, operand);
-            Ownership? owned := path.lists.owner(item);
-            if (owned != null) {
-                TokenSpan where = unit.node(operand).span;
-                where.end = n.span.end;
-                ownershipError(program.table, unit, "Only the owning list can delete this object", where, owned);
-                return path;
-            }
-            return cleanup(path, item, n.pastToken - 1, true);
-        }
         if (k == NodeKind.IndexExpression) {
             IndexedAccess? indexed := program.indexed(body, id);
             return path |indexed == null|;
@@ -518,7 +499,7 @@ pub final typedef<class> ObjectLifetime(CheckedProgram program, usize body, Sour
                 return listCall(path, id, receiver, operation, call.firstArgument);
             }
             if (!call.preservesObjects) path.lists = {[], []};
-            if (k == NodeKind.NewExpression && n.value != "") {
+            if (k == NodeKind.NewExpression) {
                 usize symbol := program.expression(body, id).first().symbol;
                 def allocated := fresh(id, symbol);
                 path.handles = store(path.handles, allocated);

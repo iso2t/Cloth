@@ -10,7 +10,7 @@ using lowering.invariants: checkLiteral, rememberParent;
 using lowering.function: FunctionLowering;
 using value_types: ValueRef;
 
-pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id) {
+pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id, ValueRef outer ?: {0, 0}) {
     // If a field always exits, only its predecessors' effects are needed.
     // No partially constructed value or owned field can escape.
     if (!f.owner.program.expression(f.context, id).fallsThrough) {
@@ -29,9 +29,10 @@ pub fn<ValueRef> structLiteral(FunctionLowering f, NodeId id) {
         return {0, 0};
     }
     ValueRef result = f.module.initial(storage);
+    def position := f.literalPositions(outer, type, fields::size);
     for (def i <- 0..fields::size) {
         NodeId item := f.unit.child(id, i);
-        def value := f.lowerAs(item, fields[i]);
+        def value := f.literalItem(position, item, fields[i]);
         return {0, 0} |!f.active()|;
         def field := snapshot(f, item, fields[i], value);
         return {0, 0} |!f.active()|;
@@ -100,7 +101,6 @@ pub fn<ValueRef> readField(FunctionLowering f, NodeId id) {
     return {0, 0} |!f.active()|;
     if (slot == null) return project(f, root, id, expression(f, root), false);
     if (f.receiverRoot(root) && f.unit.node(root).value != Keyword.KSelf) f.checkReceiverAccess(root);
-    f.checkCell(root);
     def field := project(f, root, id, slot, true);
     return {0, 0} |!f.active()|;
     if (!f.classField(root)) f.checkReceiverAccess(root);

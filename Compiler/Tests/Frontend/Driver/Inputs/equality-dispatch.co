@@ -47,8 +47,6 @@ pub fn<int> main(string[] args) {
     if (args::size == 1) {
         Key key := Key::new(0);
         Owner owner := Owner::new(key, 0);
-        owner::delete;
-        key::delete;
         return 1;
     }
     Overloaded overloads := Overloaded::new(0);
@@ -56,9 +54,6 @@ pub fn<int> main(string[] args) {
     LeftOnly onlyLeft := LeftOnly::new(0);
     RightOnly onlyRight := RightOnly::new(0);
     if (!equal(overloads, onlyLeft) || equal(overloads, onlyRight) || !equal(overloads, overloads)) return 10;
-    onlyLeft::delete;
-    onlyRight::delete;
-    overloads::delete;
     Item a := Item::new(42, 0);
     Item b := Item::new(42, 0);
     Item c := Item::new(7, 0);
@@ -79,9 +74,5 @@ pub fn<int> main(string[] args) {
     if (p != p) return 8;
     Marker marker := {42};
     if (!same(null, null) || same(null, marker) || !same(marker, marker)) return 9;
-    a::delete;
-    b::delete;
-    c::delete;
-    plain::delete;
     return 42;
 }

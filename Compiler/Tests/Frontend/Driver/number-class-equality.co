@@ -66,10 +66,5 @@ pub fn<int> main() {
     Special special = Special::new(0);
     Plain plain = Plain::new(0);
     int result = compare(a, b, c, special, plain);
-    a::delete;
-    b::delete;
-    c::delete;
-    special::delete;
-    plain::delete;
     return result;
 }

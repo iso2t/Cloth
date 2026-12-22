@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::memory;
 using class_owner_api: Item, borrow, fresh, make, pair;
 using std::collections;
 using std::console;
@@ -45,7 +46,7 @@ fn replacement() {
         item = alias;
         println(item.id + 100);
         item = Item::new(31);
-        borrow(item)::delete;
+        std::move(item);
         // Reuse the registry slot before the old local leaves scope.
         newer = Item::new(32);
     }

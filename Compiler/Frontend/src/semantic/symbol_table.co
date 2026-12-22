@@ -257,12 +257,21 @@ pub final typedef<class> SymbolTable {
         return false;
     }
 
+    pub mt retiredFree(TokenSpan where) {
+        fail(DiagnosticCode.RetiredMemoryOperation,
+             "'std::free' has been removed. The owner releases its value automatically at scope exit", where);
+    }
+
     // Only declarations and public re-exports cross a file boundary.
     // Private imports are absent, unlike a private declaration, which
     // supplies a second source label for the access error.
     pub mt<usize[]> scopeMembers(usize owner, string name, TokenSpan where, bool local) {
         usize[] group := find(owner, name, !local);
         return group |group::size != 0|;
+        if (name == "free" && get(owner).name == "std") {
+            retiredFree(where);
+            return [];
+        }
         if (local && syntax(owner).kind == NodeKind.NamespaceDeclaration) {
             def space := get(owner);
             fail(DiagnosticCode.UnknownName, #"Namespace '{space.name}' has no declaration named '{name}'", where);

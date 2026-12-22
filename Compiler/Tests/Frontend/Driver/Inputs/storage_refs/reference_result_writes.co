@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::memory;
 using std::system;
 using reference_results_api: slot, counted, choose, throughDefault, whole, stop;
 
@@ -11,7 +12,6 @@ typedef<class> Box(pub def<int> value) {
 fn<Box&> objectSlot(Box& box) = box;
 
 fn<int> destroy(Box box) {
-    box::delete;
     return 1;
 }
 
@@ -35,11 +35,11 @@ pub fn<int> main(string[] args) {
         }
         if (mode == "field") {
             Box box := Box::new();
-            slot(box.value) += destroy(box);
+            slot(box.value) += destroy(std::move(box));
         }
         if (mode == "operator-owner") {
             Box box = Box::new();
-            objectSlot(box) += destroy(box);
+            objectSlot(box) += destroy(std::move(box));
         }
         if (mode == "default") stop(count) = std::exit(99);
         if (mode == "argument") choose(count, std::exit(24)) += std::exit(99);

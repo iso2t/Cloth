@@ -121,7 +121,6 @@ pub fn<int> main(string[] args) {
     if (meter.total != 42) return 9;
     meter <- Active |true, true|;
     if (meter is Active) return 10;
-    meter::delete;
 
     int[] values = [if (mode == "invalid") -1 else 42];
     if (mode == "empty") values.clear();
@@ -129,7 +128,6 @@ pub fn<int> main(string[] args) {
     def child = Child::new(items.values[0]);
     child.n = if (mode == "derived") 43 else 42;
     int result = child.n;
-    child::delete;
     return result;
 }
 
@@ -156,14 +154,14 @@ pub fn<int> main(string[] args) {
 // STATE: guard-lists.co:120:20
 // STATE: guard-lists.co:49:55
 // EMPTY: [C5002] Error: Invariant 1 of 2 violated in 'Items'
-// EMPTY: guard-lists.co:128:19
+// EMPTY: guard-lists.co:127:19
 // EMPTY: invariant violated here
 // EMPTY: guard-lists.co:57:24
 // EMPTY: invariant declared here
 // INVALID: [C5002] Error: Invariant 2 of 2 violated in 'Items'
-// INVALID: guard-lists.co:128:19
+// INVALID: guard-lists.co:127:19
 // INVALID: guard-lists.co:57:42
 // INVALID: invariant declared here
 // DERIVED: [C5002] Error: Invariant 2 of 2 violated in 'Child'
-// DERIVED: guard-lists.co:130:5
+// DERIVED: guard-lists.co:129:5
 // DERIVED: guard-lists.co:59:57

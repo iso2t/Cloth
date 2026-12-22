@@ -37,7 +37,6 @@ pub fn<int> main(string[] args) {
     Cell<int> cell := Cell<int>::new(7);
     receiver(cell)[index(if (args::size == 1) 1 else 0)] += amount(cell, args::size == 2);
     if (cell.value != 42) return 1;
-    cell::delete;
     Cursor original := {41};
     Cursor[1] cells = [original];
     cells[0]++;
@@ -45,17 +44,13 @@ pub fn<int> main(string[] args) {
     Cell<Cursor> cursor := Cell<Cursor>::new(original);
     cursor[0]++;
     if (cursor.value.value != 42 || original.value != 41) return 2;
-    cursor::delete;
     Counter counter := Counter::new(7, 0);
     Cell<Counter> objects := Cell<Counter>::new(counter);
     objects[0] += close(objects);
     if (counter.value != 42 || objects.valid) return 3;
-    objects::delete;
-    counter::delete;
     Gate g := Gate::new(0);
     if (false && gate(g)) return 4;
     if (!(true || gate(g))) return 5;
     int result := gate(g) ?: fallback();
-    g::delete;
     return result;
 }

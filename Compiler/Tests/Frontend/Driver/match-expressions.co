@@ -109,7 +109,6 @@ pub fn<int> main() {
     if (status(player) != 1) return 10;
     player -> Muted();
     if (status(player) != 2) return 11;
-    player::delete;
 
     def trace := Trace::new(0, "initial");
     int picked := trace.mark(1, 5)... {
@@ -121,7 +120,6 @@ pub fn<int> main() {
     if (picked != 42 || trace.order != 12345) return 12;
     def saved := trace.text... { when == trace.change() = 0; when "initial" = 1; when _ = 2; };
     if (saved != 1 || trace.text != "changed") return 13;
-    trace::delete;
 
     int total = 0;
     for (def i <- 0..10) {

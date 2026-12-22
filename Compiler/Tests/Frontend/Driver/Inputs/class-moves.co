@@ -40,8 +40,9 @@ fn storage() {
     def third := Item::new(7);
     Row row := {move(third)};
     def fourth := Item::new(8);
-    Item cell = new(move(fourth));
-    free(cell);
+    if (true) {
+        Item local := move(fourth);
+    }
     def last := fresh(9);
     def list := OwningList<Item>::new;
     list.append(move(last));
@@ -54,20 +55,21 @@ fn<Item> produce(int id) {
     return move(item);
 }
 
-// Both factories return Item. Only the second returns a heap cell.
+// A returned owner can move through several locals.
 fn<Item> relay() {
-    def cell := allocate();
-    def next := move(cell);
+    def result := make();
+    def next := move(result);
     return move(next);
 }
-fn<Item> allocate() = new(fresh(11));
+fn<Item> make() = fresh(11);
 
 fn results() {
     def item := produce(10);
     Item? saved := move(item);
-    def cell := relay();
-    def next := move(cell);
-    free(next);
+    if (true) {
+        def result := relay();
+        def next := move(result);
+    }
     if (saved != null) println(200 + saved.id);
 }
 

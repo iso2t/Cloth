@@ -11,7 +11,6 @@ using semantic.constants: evaluateConstant, converted, operandSpan;
 using semantic.constant_values: ConstantValue;
 using semantic.checked_program: CheckedProgram, DeclarationInfo, Parameter;
 using semantic.expressions: scalar;
-using semantic.heap_ownership: specializeCellParameters;
 using semantic.invariants: checkInvariant;
 using semantic.public_surface: checkOperatorResult;
 using semantic.reference_equality: referenceEquality;
@@ -46,7 +45,6 @@ pub fn checkConstant(CheckedProgram program, usize id, TokenSpan? use ?: null) {
         ConstantValue? result := evaluateConstant(program, id, initializer, true);
         if (result != null) program.recordConstant(id, converted(result, type));
     }
-    b::delete;
     program.checkState[id - 1] = 2;
 }
 
@@ -226,7 +224,6 @@ fn checkGuard(Body b) {
         b.tracksStates = true;
         for (def i <- 0..b.locals::size) b.locals[i].states = view.locals[i].states;
     }
-    view::delete;
 }
 
 fn checkCallable(Body b) {
@@ -265,7 +262,7 @@ fn checkCallable(Body b) {
             b.require(expected, scalar(b, expr, expected), b.node(expr).span);
             b.defaultParameter = null;
             b.beforeInitialization = false;
-            if (!b.failed() && !b.stopped) b.program.heap.passInstance(b, b.context, i, b.unit.ungroup(expr), expected);
+            if (!b.failed() && !b.stopped) b.program.ownership.passOwner(b, b.context, i, b.unit.ungroup(expr), expected);
             if (!b.failed() && !b.stopped && p.type.payload().pointer()) checkAddressReturn(b, expr, p.type, i);
             // An explicit argument bypasses even a non-returning default.
             b.stopped = false;
@@ -392,7 +389,6 @@ pub fn checkEnumSource(CheckedProgram program, usize item, usize field, usize so
     }
     def b = bodyFor(program, source);
     checkPayloadValue(b, field, site);
-    b::delete;
 }
 
 fn checkField(Body b, usize target) {
@@ -459,7 +455,6 @@ pub fn checkBorrowContract(CheckedProgram program, usize id, TokenSpan use) {
     program.checkState[id - 1] = 1;
     def b = bodyFor(program, id);
     checkCallable(b);
-    b::delete;
     program.checkState[id - 1] = 2;
 }
 
@@ -498,7 +493,6 @@ pub fn checkInstance(CheckedProgram program, usize id) {
     program.checkState[id - 1] = 1;
     def instance = bodyFor(program, id);
     checkCallable(instance);
-    instance::delete;
     if (!program.table.failed) program.checkInstanceSignature(id);
     program.checkState[id - 1] = 2;
 }
@@ -512,7 +506,6 @@ fn checkDeclaredBody(CheckedProgram program, usize id, Symbol s) {
         when .EnumCase = checkCase(b);
         when _ = checkCallable(b);
     }
-    b::delete;
     program.checkState[id - 1] = 2;
 }
 
@@ -556,11 +549,8 @@ pub fn checkBodies(CheckedProgram program) {
     }
     if (!table.failed) program.checkTemplates();
     // Checking a specialization may enqueue further concrete callees.
-    while (!table.failed) {
-        while (id <= program.bodyCount() && !table.failed) {
-            checkInstance(program, id);
-            id++;
-        }
-        break |table.failed || !specializeCellParameters(program)|;
+    while (id <= program.bodyCount() && !table.failed) {
+        checkInstance(program, id);
+        id++;
     }
 }

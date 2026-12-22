@@ -268,22 +268,18 @@ one. Ordinary immutable scalars and ranges use their LLVM values directly.
 Mutable locals and arrays normally use slots in the function's entry block.
 
 In the `memory example <Tests/Frontend/Driver/stdlib-memory.co>`_,
-``int x = new(42);`` allocates a heap cell. Reading ``x`` copies the
-integer. Calling ``move(x)`` transfers the cell, including its address
-and numeric bounds. An earlier reference can still update the new
-owner's value. After ``free`` or automatic cleanup, access through the
-reference produces a runtime error.
+two aliases keep referring to an instance as it moves through a generic
+function. The receiving local owns it until scope exit. See
+`automatic cleanup <../Documentation/language/objects/Ownership.rst#automatic-cleanup>`_.
 
-The `ownership checker <Frontend/src/semantic/heap_ownership.co>`_
-follows returned cells through direct calls, including recursive calls.
-Every returning path must agree on whether it transfers a cell.
-The `lifetime checker <Frontend/src/semantic/heap_lifetime.co>`_
-reports ``C3148`` when a path reaching a use has already moved or freed
-the heap cell. The `backend <Backend/src/lowering/heap_cells.co>`_
-keeps each argument's cell alive until the call starts. If a later
-argument exits early, the caller releases the pending cells. Releasing a
-cell also destroys any class instances it still owns. See `Heap cells
-<../Documentation/language/objects/Ownership.rst#heap-cells>`_.
+The `ownership checker <Frontend/src/semantic/ownership.co>`_
+tracks moves and checks direct calls to functions that consume a class
+parameter. The `lifetime checker <Frontend/src/semantic/move_lifetime.co>`_
+reports ``C3161`` when a path reaching a use already moved the binding.
+The `call lowerer <Backend/src/lowering/calls.co>`_ keeps pending owners
+alive until dispatch. If a later argument exits early, the caller
+releases them. Exact aggregate moves into internal functions can pass a
+stack slot and reuse the original buffers.
 
 The `borrow checker <Frontend/src/semantic/storage_borrows.co>`_ tracks
 which storage a pointer or reference denotes. For example, ``int& r = n;``
@@ -535,7 +531,7 @@ delete ``bag`` or replace its rows. Before storing, the
 `array lowering pass <Backend/src/lowering/array_place.co>`_ checks the
 captured owner and locates the cell again using the original index.
 The `fixed array test <Tests/Frontend/Driver/fixed-array-owner-checks.co>`_
-also checks that deleting the owner in the first subscript stops the
+also checks that destroying the owner in the first subscript stops the
 write before the second subscript runs.
 
 Virtual and interface calls look up a method on the actual instance.
@@ -553,7 +549,7 @@ When a base class or interface hides a concrete equality operator,
 checks the runtime types of both operands. It selects the most specific
 applicable overload and falls back to handle identity. Two absent
 nullable values compare equal without invoking an operator.
-``box::delete`` runs destructors from the derived class back to the base
+Cleanup runs destructors from the derived class back to the base
 and releases managed fields. Copies of the handle still refer to the
 deleted instance. Reassigning one copy leaves the others unchanged.
 
@@ -570,20 +566,18 @@ An unclaimed instance lives until the end of its statement. See `temporary insta
 
 In the `deleted alias example <Tests/Frontend/Semantic/deleted-alias.co>`_,
 the `class lifetime checker <Frontend/src/semantic/object_lifetime.co>`_
-reports ``C3092`` at ``alias.value`` and marks the ``delete`` in
-``item::delete``. When every path reaching an access deletes the instance,
-the diagnostic marks each deletion site. If only some paths delete it,
-the runtime checks the instance on access. See
-`object ownership and deletion <../Documentation/language/objects/Ownership.rst>`_.
+reports ``C3092`` at ``alias.value`` and marks the call to ``list.clear()``.
+When every path reaching an access destroys the instance, the diagnostic
+marks each release site. Otherwise the runtime checks the handle on
+access. See `object ownership <../Documentation/language/objects/Ownership.rst>`_.
 
 The `owning list checker <Frontend/src/semantic/collection_ownership.co>`_
 tracks the object through copies of its handle. In the
 `ownership example <Tests/Frontend/Semantic/ownership-flow.test>`_,
 ``list.append(item)`` gives the list ownership of the object that
-``alias`` refers to. The checker reports ``C3138`` at ``alias::delete``
-and marks the call to ``append``. If two branches give the object to
-different lists, deletion is still invalid, but there is no single
-call to mark. Removing an entry with ``removeAt`` releases that object.
+``alias`` refers to. The checker reports ``C3138`` at ``list.append(alias)``
+and marks the original call to ``append``. Removing an entry with
+``removeAt`` transfers ownership to the result.
 
 An instance can have several `named states <../Documentation/language/objects/States.rst>`_.
 The nearest ``default`` in the class hierarchy is visible to field
@@ -677,10 +671,11 @@ copy growable fields before releasing the old destination, even for a
 self-assignment.
 
 The `aggregate ownership pass <Backend/src/lowering/aggregate_ownership.co>`_
-tracks class instances in array elements and struct fields. A copy
-receives aliases. Removing an owned element or returning an owning
-value transfers responsibility for its children. See `Arrays and struct
-fields <../Documentation/language/objects/Ownership.rst#arrays-and-struct-fields>`_.
+tracks class instances in array elements and struct fields. Passing
+``items`` copies its storage and gives the parameter aliases. Passing
+``std::move(items)`` consumes the binding and gives the parameter the
+value and its owned children. Other aliases stay borrowed. See
+`Moving arrays and structs <../Documentation/language/objects/Ownership.rst#moving-arrays-and-structs>`_.
 
 Fixed and growable arrays can contain structs with their own array fields.
 For example, a ``Row`` in a ``Row[]`` can hold both an ``int[2]`` pair and
@@ -844,9 +839,9 @@ calls ``std::println("Hello, world!")`` and exits with status zero.
    build/hello
 
 The `class test <Tests/Frontend/Driver/Inputs/bootstrap-classes.co>`_
-keeps a string after deleting its box and returns 42. Run
+reads a string from a generic box and returns 42. Run
 ``build/classes borrowed field`` to see the runtime reject a
-method call whose argument deletes the object that owns the field.
+method call whose argument destroys the object that owns the field.
 The `method dispatch test <Tests/Frontend/Driver/Inputs/method-dispatch.co>`_
 checks overrides, interface defaults and a generic method.
 The player example returns 42. Run ``build/states ambiguous``
@@ -933,12 +928,9 @@ pointer comes from. For example, in the
 ``throughDefault(p, q, r)`` returns ``r``. Omitting ``r`` selects ``q``,
 and omitting both selects ``p``.
 
-The `heap library <Tests/Frontend/Driver/Inputs/heap-ownership-api.co>`_
-exports a separate entry point for calls that transfer cells. A
-``_take`` parameter requires an owner. A ``_cell`` result transfers one
-back to the caller. For example, ``finish(x)`` updates a copy, while
-``finish(move(x))`` updates the transferred cell and releases it on
-return. The `module tests <Tests/Frontend/Driver/Inputs/bootstrap_modules.py>`_
+The `value library <Tests/Frontend/Driver/Inputs/value-ownership-api.co>`_
+exports ``finish``, which updates a copy, and ``set``, which takes a writable
+reference. The `module tests <Tests/Frontend/Driver/Inputs/bootstrap_modules.py>`_
 compare both forms of the interface and the generated client code.
 
 The caller and library use the same borrow descriptor across the module

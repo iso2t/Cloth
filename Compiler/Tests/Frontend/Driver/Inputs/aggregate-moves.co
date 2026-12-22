@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using class_owner_api: Item, fresh;
+using std::console;
+using std::memory;
+using namespace std;
+
+typedef<struct> Row { pub Item child; }
+typedef<struct> Batch { pub Item[2] pair, pub Item?[] rest, pub string label; }
+typedef<struct> Packet { pub int value; }
+typedef<struct> Pair<T> { pub T view, pub T owner; }
+typedef<struct> Samples { pub int<97>[] integers, pub float<97>[1] decimals, pub bool?[] flags; }
+typedef<struct> Shelf { pub Item[2]? pair, pub Row[] rows; }
+typedef<interface> Reader { pub mt<int> get(Row[] rows); }
+typedef<class> First : Reader {
+    pub override mt<int> get(Row[] rows) {
+        def local := move(rows);
+        return local[0].child.id;
+    }
+}
+typedef<class> Store(pub def<Row> view, pub def<Row> owner, bool ready) {
+    pub Store(Row view, Row owner) : (view, move(owner), true) {}
+}
+typedef<class> Bin(pub def<Row[]> rows, pub def<Batch?> batch) {
+    pub mt<int> read(final Row[] items) = items[0].child.id;
+    pub mt<Row> grow() { rows.reserve(256); return {fresh(24)}; }
+}
+
+fn<int> mark() { println(100); return 200; }
+fn<int> read(final Row[] items, int id ?: items[0].child.id) = id;
+fn<int> fixed(Item[2] items) = items[0].id;
+fn<int> mixed(Row[] items, int index) = items[index].child.id;
+fn<int> collect(Row... rows) = rows[0].child.id;
+fn<Row[]> forward(Row[] items) = move(items);
+fn<T> relay<T>(T value) = std::move(value);
+fn clearRows(Row[] items) { items.clear(); }
+
+fn arguments() {
+    Row[] rows = [{fresh(1)}, {fresh(2)}];
+    clearRows(rows);
+    def copy := forward(rows);
+    clearRows(move(copy));
+    println(read(items = (std::move<Row[]>(rows))) + mark());
+    Item[2] pair := [fresh(3), fresh(4)];
+    println(fixed(move(pair)) + mark());
+    def callback := read;
+    Row[] a = [{fresh(5)}];
+    println(callback(move(a), 5) + mark());
+    def bin := Bin::new([], null);
+    Row[] b = [{fresh(6)}];
+    println(bin.read(move(b)) + mark());
+    Row[] c = [{fresh(7)}];
+    println(mixed(move(c), 0) + mark());
+    Row first = {fresh(8)};
+    Row second = {fresh(9)};
+    println(collect(move(first), move(second)) + mark());
+    println(read([{fresh(10)}]) + mark());
+}
+
+fn<int> nested(Batch[] groups) {
+    groups.reserve(128);
+    groups[0].rest.append(fresh(14));
+    println(groups[0].label);
+    return groups[0].pair[0].id;
+}
+
+fn<int> select(Row[] view, Row[] owners) {
+    view.clear();
+    owners.removeAt(0);
+    return owners[0].child.id;
+}
+
+fn transfers() {
+    Batch batch = {[fresh(11), fresh(12)], [null, fresh(13)], "two" + " parts"};
+    Batch[] batches = [move(batch)];
+    def other := relay(move(batches));
+    println(nested(move(other)) + mark());
+    // An alias comes first in both the argument list and the array.
+    Row[] a = [{fresh(15)}];
+    a.insert(0, a[0]);
+    def view := a;
+    def moved := forward(move(a));
+    def callback := select;
+    println(callback(owners = move(moved), view = view) + mark());
+    Row[] source = [{fresh(16)}];
+    def local := move(source);
+    forward(move(local));
+    forward(makeRows());
+    Row[] discard = [{fresh(18)}];
+    move(discard);
+    println(300);
+}
+
+fn<Row[]> makeRows() = [{fresh(17)}];
+
+fn members() {
+    def bin := Bin::new([{fresh(19)}], {[fresh(20), fresh(21)], [fresh(22)], "batch"});
+    def batch := move(bin.batch);
+    if (bin.batch != null) println(901);
+    // The replacement can relocate the original buffer.
+    def first := move(bin.rows[0], bin.grow());
+    def rows := move(bin.rows, [{fresh(23)}]);
+    move(bin);
+    println(300 + first.child.id + rows[0].child.id + batch.pair[1].id);
+    Item[][] grid = [[fresh(25)], [fresh(26)]];
+    Item[] replacement = [fresh(27)];
+    def line := move(grid[0], move(replacement));
+    Item[][] matrix = move(grid);
+    matrix.clear();
+    println(300 + line[0].id);
+}
+
+fn<int> values(int[] values, Packet packet, string[2] names) {
+    values.append(1);
+    println(names[1]);
+    return values[0] + packet.value + values[1];
+}
+
+fn simple() {
+    int[] numbers = [20];
+    Packet packet := {21};
+    string[2] names = ["fixed", "string" + "s"];
+    println(values(move(numbers), move(packet), move(names)));
+    Item[]? empty = null;
+    Item[]? nothing := move(empty);
+    if (nothing != null) println(902);
+    Row? value = {fresh(28)};
+    Row? row := move(value);
+    if (row != null) println(300 + row.child.id);
+}
+
+fn interrupted(bool stop) {
+    Row[] items = [{fresh(29)}];
+    read(move(items), if (stop) { return; } else 0);
+}
+
+fn<int> first(Batch value) = value.pair[0].id;
+fn<int> fromDefault(Row[] rows ?: [{fresh(33)}]) = rows[0].child.id;
+
+// The next trip through the loop must never dispose a transferred
+// descriptor again, including descriptors nested in a struct.
+fn repeated() {
+    Batch[] groups = [{[fresh(31), fresh(32)], [null], "loop"}];
+    int sum = 0;
+    for (int i <- 0..4) {
+        sum += first(groups[0]);
+        Batch prior := move(groups[0], groups[0]);
+        groups[0] = move(prior);
+    }
+    println(sum);
+    println(fromDefault() + mark());
+}
+
+fn<int> stale() {
+    Row[] items = [{fresh(30)}];
+    def alias := items;
+    clearRows(move(items));
+    return alias[0].child.constant();
+}
+
+fn<int> keep(Item item, Item[] aliases) {
+    aliases.clear();
+    return item.id;
+}
+
+fn<int> conditional(bool first) {
+    def item := fresh(44);
+    def other := fresh(45);
+    Item?[] values = [null, item, if (first) move(item) else move(other)];
+    values[1] = null;
+    def result := move(values[2]);
+    return result.id;
+}
+
+// Replacing an alias must leave the later owning occurrence intact.
+fn<int> aliases() {
+    def x := fresh(34);
+    def y := fresh(35);
+    Pair<Item> pair = {y, move(y)};
+    Pair<Item>[] parts = [{fresh(36), fresh(37)}, {x, move(x)}, relay(move(pair))];
+    parts[1].view = fresh(38);
+    parts[2].view = fresh(39);
+    println(parts[1].owner.id + parts[2].owner.id);
+
+    Row row = {fresh(40)};
+    def store := Store::new(row, move(row));
+    store.view = {fresh(41)};
+    def taken := move(store.owner, {fresh(42)});
+    move(store);
+    println(taken.child.id + 100);
+
+    def item := fresh(43);
+    def alias := item;
+    println(keep(move(item), [alias]) + 100);
+    println(conditional(true) + 100);
+    return 42;
+}
+
+fn<Row[], Row[]> split(Row[] items) {
+    return items, move(items);
+}
+
+fn<int> results() {
+    Row[] items = [{fresh(46)}];
+    def view, owner = split(move(items));
+    view.clear();
+    println(owner[0].child.id + 100);
+
+    Row[] next = [{fresh(47)}];
+    view, owner = next, move(next);
+    view.clear();
+    println(owner[0].child.id + 100);
+
+    Row[] keep = [{fresh(48)}];
+    def _, saved := split(move(keep));
+    Row[] drop = [{fresh(49)}];
+    def unused, _ := split(move(drop));
+    println(saved[0].child.id + 100);
+    return 42;
+}
+
+fn<int> shapes() {
+    Samples samples = {[42], [42.0], [null, true]};
+    def moved := relay(move(samples));
+    if (moved.integers[0] != 42 || moved.decimals[0] != 42.0 || moved.flags::size != 2) return 1;
+    Row[0] empty = [];
+    def none := relay(move(empty));
+    if (none::size != 0) return 2;
+
+    Shelf shelf = {[fresh(50), fresh(51)], [{fresh(52)}]};
+    def pair := move(shelf.pair);
+    Reader reader := First::new;
+    println(reader.get(move(shelf.rows, [])) + mark());
+    if (shelf.pair != null || shelf.rows::size != 0) return 3;
+    Row[][1] mixed = [[{fresh(53)}], [{fresh(54)}]];
+    def grid := relay(move(mixed));
+    if (grid[0][0].child.id != 53 || pair[1].id != 51) return 4;
+    return 42;
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size != 0 && args[0] == "stale") return stale();
+    if (args::size != 0 && args[0] == "aliases") return aliases();
+    if (args::size != 0 && args[0] == "results") return results();
+    if (args::size != 0 && args[0] == "shapes") return shapes();
+    if (args::size != 0) {
+        Row?[] slots = [null];
+        move(slots[0]);
+        return 1;
+    }
+    arguments();
+    transfers();
+    members();
+    simple();
+    interrupted(true);
+    repeated();
+    println(400);
+    return 42;
+}

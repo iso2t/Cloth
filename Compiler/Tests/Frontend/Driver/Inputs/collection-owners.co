@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+using class_owner_api: Item, borrow, fresh;
+using std::collections;
+using std::console;
+using std::memory;
+using namespace std;
+
+typedef<struct> Row { pub Item child; }
+typedef<struct> Key {
+    pub int code, pub Item child;
+    pub operator ==(Key other) -> bool = code == other.code;
+}
+typedef<struct> Frozen {
+    pub Snapshot<Item> entries;
+    pub operator foreach() -> Snapshot<Item> = entries;
+}
+
+fn<int> lists() {
+    def visitor := fresh(1);
+    def list := List<Item>::new;
+    list.append(visitor);
+    def child := fresh(2);
+    list.append(move(child));
+    list.insert(1, Item::new(3));
+    list.reserve(64);
+    println(300 + list.size());
+    if (list.get(1).id != 3 || list[2].id != 2) return 1;
+    def owned := list.removeAt(2);
+    list.removeAt(0);
+    list.clear();
+    println(100 + visitor.id + owned.id);
+
+    def rows := List<Row>::new;
+    Row row = {fresh(4)};
+    rows.append(move(row));
+    println(rows[0].child.id + 100);
+    rows.removeAt(0);
+    list.append(fresh(31));
+    println(200);
+    return 42;
+}
+
+fn<int> replacement() {
+    def other := fresh(5);
+    def list := List<Item>::new;
+    list.append(fresh(6));
+    list.set(0, list[0]);
+    println(100 + list[0].id);
+    def child := fresh(7);
+    list[0] = move(child);
+    println(100 + list[0].id);
+    list.set(0, fresh(8));
+    list[0] = borrow(other);
+    list.clear();
+    def optional := List<Item?>::new;
+    optional.append(null);
+    optional[0] = fresh(9);
+    optional.set(0, null);
+    if (optional[0] != null) return 1;
+
+    def batches := List<Row[]>::new;
+    Row[] batch = [{fresh(10)}, {other}];
+    batches.append(batch);
+    batches[0] = move(batch);
+    def result := batches.removeAt(0);
+    println(100 + result[0].child.id + result[1].child.id);
+    return 42;
+}
+
+fn<int> views() {
+    def list := List<Item>::new;
+    list.append(fresh(11));
+    list.append(fresh(12));
+    def copy := list.copy();
+    copy.clear();
+    def array = list.toArray();
+    array.clear();
+    for (def item <- list) println(100 + item.id);
+    println(200);
+    list.clear();
+
+    def outsider := fresh(13);
+    def snapshot = emptySnapshot<Item>();
+    snapshot.append(outsider);
+    snapshot.append(fresh(14));
+    Frozen frozen = {move(snapshot)};
+    for (def item <- frozen) println(100 + item.id);
+    println(300);
+    return 42;
+}
+
+fn<int> ends() {
+    def shared := fresh(15);
+    def queue := Queue<Item>::new;
+    queue.enqueue(fresh(16));
+    queue.enqueue(shared);
+    def last := fresh(17);
+    queue.enqueue(move(last));
+    queue.reserve(128);
+    for (def item <- queue) println(100 + item.id);
+    def stack := Stack<Item>::new;
+    stack.push(queue.dequeue());
+    queue.dequeue();
+    queue.clear();
+    stack.push(fresh(18));
+    println(100 + stack.peek().id);
+    stack.pop();
+    def first := stack.pop();
+    println(100 + first.id + shared.id);
+
+    def deque := Deque<Row>::new;
+    Row row = {fresh(19)};
+    deque.pushFront(move(row));
+    deque.pushFront({fresh(20)});
+    deque.pushFront({fresh(21)});
+    def removed := deque.popBack();
+    deque.pushBack({shared});
+    if (deque.popBack().child.id != 15) return 1;
+    println(100 + removed.child.id + deque.peekFront().child.id);
+    deque.clear();
+    println(200);
+    return 42;
+}
+
+fn<int> keys() {
+    def set := Set<Key>::new;
+    Key first = {1, fresh(22)};
+    if (!set.add(move(first)) || set.add({1, fresh(23)})) return 1;
+    for (def key <- set) println(100 + key.child.id);
+    def shared := fresh(24);
+    if (!set.remove({1, shared})) return 2;
+
+    def map := Map<Key, Item>::new;
+    Key key = {1, fresh(25)};
+    def value := fresh(26);
+    map.set(move(key), move(value));
+    map.set({1, fresh(27)}, fresh(28));
+    for (def entry <- map) println(100 + entry.key.child.id + entry.value.id);
+    def copy = map.getEntries();
+    copy.clear();
+    if (!map.remove({1, shared})) return 3;
+    println(100 + shared.id);
+
+    // The same handle occurs twice. Only the value owns it.
+    def both := Map<Item, Item>::new;
+    def item := fresh(29);
+    def alias := item;
+    both.set(alias, move(item));
+    println(100 + alias.id);
+    both.set(alias, shared);
+    println(200);
+    both.clear();
+    return 42;
+}
+
+fn<int> stale() {
+    def list := List<Item>::new;
+    list.append(fresh(30));
+    def copy := list.copy();
+    list.clear();
+    return copy[0].id;
+}
+
+pub fn<int> main(string[] args) {
+    if (args::size == 0) return lists();
+    if (args[0] == "replacement") return replacement();
+    if (args[0] == "views") return views();
+    if (args[0] == "ends") return ends();
+    if (args[0] == "keys") return keys();
+    if (args[0] == "stale") return stale();
+    def list := List<Object>::new;
+    list.append(move(list));
+    return 1;
+}

@@ -42,13 +42,13 @@ fn<int> f(bool ok) { int x = 0; return if (ok) x = 2 |ok|; else 0; }
 # A move in the value consumes the owner only on the taken path.
 EXPECT: OK
 using std::memory;
-fn<int> take(int n) { std::free(n); return 1; }
-fn f() { int n = new(1); int x = 0; x = take(std::move(n)) |false|; std::free(n); }
+fn<int> take(int[] n) { return n[0]; }
+fn f() { int[] n = [1]; int x = 0; x = take(std::move(n)) |false|; std::move(n); }
 
-EXPECT: C3148
+EXPECT: C3161
 using std::memory;
-fn<int> take(int n) { std::free(n); return 1; }
-fn f(bool ok) { int n = new(1); int x = 0; x = take(std::move(n)) |ok|; std::free(n); }
+fn<int> take(int[] n) { return n[0]; }
+fn f(bool ok) { int[] n = [1]; int x = 0; x = take(std::move(n)) |ok|; std::move(n); }
 
 # Check the guard and the ordinary assignment rules even for a skipped write.
 EXPECT: C3014

@@ -335,5 +335,4 @@ pub fn checkCoverage(Body b, NodeId id, ResolvedType type) {
     };
     def domain := Domain::new(b, type, width, sign, present);
     domain.check(id);
-    domain::delete;
 }

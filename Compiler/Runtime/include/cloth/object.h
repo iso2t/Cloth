@@ -48,7 +48,10 @@ enum ClothBorrowAccess {
 };
 
 // Keep in sync with lowering.aggregate_ownership.
-enum ClothMemberAction { ClothCollect, ClothInstall, ClothOffer, ClothProtect, ClothReceive, ClothExtract };
+enum ClothMemberAction {
+	ClothCollect, ClothInstall, ClothOffer, ClothProtect, ClothReceive, ClothExtract,
+	ClothPass, ClothClaim, ClothLocate, ClothExpose, ClothReserve, ClothSelect
+};
 
 typedef struct {
 	const void *views[3]; // Concrete numeric type, standard Number interface, terminator.

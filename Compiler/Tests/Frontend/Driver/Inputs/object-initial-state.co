@@ -51,7 +51,6 @@ pub fn<int> main(string[] args) {
     if (!(player is Playing) || player.playEntries != 1) return 3;
     int result := player::track();
     if (other is Playing || other.playEntries != 0) return 4;
-    other::delete;
 
     PortableRadio portable := PortableRadio::new();
     if (!portable.startedTuned || !(portable is Tuned && portable is Receiving) || portable is Scanning || readTrack(portable) != 19) return 5;
@@ -65,8 +64,5 @@ pub fn<int> main(string[] args) {
     MutedRadio muted := MutedRadio::new();
     if (muted.startedTuned || !muted.startedMuted || !(muted is Muted && muted is Receiving) || readTrack(muted) != 0) return 6;
 
-    muted::delete;
-    portable::delete;
-    player::delete;
     return result;
 }

@@ -31,20 +31,16 @@
 # RUN: %{reject} --check-prefix=MOVED
 # MOVED: C3161
 # MOVED-SAME: Class owner 'x' may already have been moved
-# RUN: echo '%{item} fn take(Item x) { free(x); } fn f() { def y := Item::new(1); take(move(y)); }' > "%t.co"
-# RUN: %{reject} --check-prefix=HEAP
-# RUN: echo '%{item} fn take(Item x) { def y := move(x); def z := move(y); free(z); }' > "%t.co"
+# Check consuming parameters both in a library and at a concrete call.
+# RUN: echo '%{item} fn take(Item x) { def y := move(x); def z := move(y); }' > "%t.co"
 # RUN: %cloth --stdlib %stdlib --src "%t.co"
 # RUN: echo 'fn f() { def y := Item::new(1); take(move(y)); }' >> "%t.co"
-# RUN: %{reject} --check-prefix=FREE
-# HEAP: C3148
-# HEAP-SAME: Parameter 'x' of 'take' requires a heap owner
-# FREE: C3148
-# FREE-SAME: free requires a local that owns a heap allocation
+# RUN: %cloth --stdlib %stdlib --src "%t.co"
+# RUN: echo 'fn g() { def y := Item::new(1); take(y); }' >> "%t.co"
+# RUN: %{reject} --check-prefix=BORROWED
 
-# A standalone library can require cells through a forwarding call or
-# another return arm, before any client has supplied an argument.
-# RUN: echo '%{item} fn<Item> relay(Item x) = move(x); fn release(Item x) { free(x); }' > "%t.co"
-# RUN: echo 'fn drop(Item x) { def y := relay(move(x)); free(y); } fn send(Item x) { release(move(x)); }' >> "%t.co"
-# RUN: echo 'fn<Item> choose(Item x, bool keep) { if (keep) return move(x); return new(Item::new(1)); }' >> "%t.co"
+# Every branch can return an owner, whether constructed or moved.
+# RUN: echo '%{item} fn<Item> relay(Item x) = move(x); fn receive(Item x) {}' > "%t.co"
+# RUN: echo 'fn drop(Item x) { def y := relay(move(x)); } fn send(Item x) { receive(move(x)); }' >> "%t.co"
+# RUN: echo 'fn<Item> choose(Item x, bool keep) { if (keep) return move(x); return Item::new(1); }' >> "%t.co"
 # RUN: %cloth --stdlib %stdlib --src "%t.co"

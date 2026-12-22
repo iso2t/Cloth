@@ -50,10 +50,5 @@ pub fn<int> main() {
     def owner = OwningList<Child>::new;
     owner.append(Child::new(40, true));
     owner.append(Child::new(2, true));
-    owner::delete;
-    queue::delete;
-    deque::delete;
-    stack::delete;
-    list::delete;
     return 42;
 }

@@ -45,6 +45,5 @@ pub fn<int> main() {
     println(numbers);
     def dynamic = Formatted::new(42);
     if (asText(dynamic) != "object text") return 14;
-    dynamic::delete;
     return 42;
 }

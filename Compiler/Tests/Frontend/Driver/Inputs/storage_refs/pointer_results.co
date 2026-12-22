@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::memory;
 using pointer_results_api: same, fromRef, inner, throughDefault, view, read, maybe, saved;
 
 typedef<class> Box(pub def<int> value, bool ready) {
     pub Box(int value) : (value, true) {}
 }
 
-fn destroy(Box box) { box::delete; }
+fn destroy(Box box) {}
 
 pub fn<int> main(string[] args) {
     int count = 40;
@@ -26,7 +27,7 @@ pub fn<int> main(string[] args) {
     def field := fromRef(box.value);
     if (args::size != 0) {
         if (args[0] == "array") { items.clear(); return read(cell); }
-        destroy(box);
+        destroy(std::move(box));
         return read(field);
     }
     int& output = *field;

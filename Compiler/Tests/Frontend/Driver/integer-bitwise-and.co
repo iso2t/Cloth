@@ -35,7 +35,6 @@ pub fn<int> main() {
     def trace = Trace::new;
     trace.mark(1, 0) & trace.mark(2, 42);
     int order = trace.order;
-    trace::delete;
     if (order != 12) return 6;
     return 46 & 43;
 }

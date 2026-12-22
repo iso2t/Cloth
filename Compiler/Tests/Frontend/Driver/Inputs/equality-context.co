@@ -43,8 +43,6 @@ pub fn<int> main() {
     Box box = {a};
     if (box == b || b == box || box != a || a != box) return 1;
     if (!(box != b) || !(box == a) || box === b || !(a === box)) return 2;
-    a::delete;
-    b::delete;
 
     Label label = {"a\0b"};
     OtherLabel other = {"a\0c"};
@@ -62,9 +60,6 @@ pub fn<int> main() {
     MaybeKey some = {first};
     MaybeKey none = {null};
     if (some != equal || some == different || none == first) return 7;
-    first::delete;
-    equal::delete;
-    different::delete;
 
     int[] cells = [7, 8];
     Row row = {cells};
@@ -74,6 +69,5 @@ pub fn<int> main() {
     def table = Table::new(0);
     EditRow edit = {table};
     if (table.cells == edit || table.cells != [9, 8]) return 10;
-    table::delete;
     return 42;
 }

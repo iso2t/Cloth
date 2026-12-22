@@ -38,6 +38,10 @@ To keep the original instance alive under a new owner, use
 the array length and indices unchanged. See `Moving from fields and
 array elements <../objects/Ownership.rst#moving-from-fields-and-array-elements>`_.
 
+To transfer an entire fixed-size or growable array, use ``std::move(items)``.
+The new owner takes any instances owned by its elements. See
+`Moving arrays and structs <../objects/Ownership.rst#moving-arrays-and-structs>`_.
+
 Borrowing fixed-size array elements
 -----------------------------------
 

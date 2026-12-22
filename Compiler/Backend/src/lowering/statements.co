@@ -5,7 +5,7 @@
 using Frontend: ConstantValue, CallTarget, IndexedAccess, Keyword, LocalReference, NodeId, NodeKind, Operator,
                 ResolvedType, isShift, updateOperation;
 using lowering.aggregate_storage: allocateLocal, readSlot, writeSlot;
-using lowering.aggregate_ownership: Replacement, beforeStore, afterStore;
+using lowering.aggregate_ownership: MemberAction, Replacement, beforeStore, afterStore;
 using lowering.array_place: Destination, destination, refresh;
 using lowering.array_iteration: arrayLoop;
 using lowering.array_shape: SlotAddress, updateGrowableWitness;
@@ -14,7 +14,6 @@ using lowering.string_value: joinText;
 using lowering.constants: constant;
 using lowering.control_flow: conditional, loop, loopJump;
 using lowering.expressions: expression;
-using lowering.heap_cells: lowerCell;
 using lowering.invariants: owners, checkOwners, mutated;
 using lowering.function: FunctionLowering;
 using lowering.object_value: updateFieldOwner;
@@ -26,7 +25,7 @@ using lowering.results: resultSource, selectResult;
 using lowering.scalars: operation, unitValue;
 using value_types: ValueRef;
 
-fn store(FunctionLowering f, NodeId target, ResolvedType type, SlotAddress place, ValueRef value) {
+pub fn store(FunctionLowering f, NodeId target, ResolvedType type, SlotAddress place, ValueRef value) {
     f.checkStore(target, type, place.operand, value);
     f.assignObject(target, type, value);
     Replacement? prior := beforeStore(f, target, type, place.operand,
@@ -48,6 +47,8 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
     usize count := n.childCount - 1;
     NodeId source := f.unit.child(id, count);
     def types := f.owner.program.expression(f.context, source).results;
+    bool separate := f.separateResults(types);
+    usize start := f.mark();
     bool deferred := bind && f.unit.node(source).kind == NodeKind.DeferredBlock;
     ValueRef[] values = [];
     ValueRef[] affected = [];
@@ -59,6 +60,7 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
             values.append(snapshot(f, source, types[i], part));
         }
     }
+    usize end := f.mark();
     for (def i <- 0..count) {
         NodeId target := f.unit.child(id, i);
         continue |f.unit.node(target).kind == NodeKind.Discard|;
@@ -71,6 +73,7 @@ fn receive(FunctionLowering f, NodeId id, bool bind) {
         def type := if (local != null) local.type else f.declaredType(target);
         def value := f.convertValue(resultSource(f, source, index), values[index], types[index], type);
         return |!f.active()|;
+        if (separate && f.containsObjects(type)) f.resultOwners(start, end, index, MemberAction.Select);
         if (bind) {
             f.assignObject(target, type, value, source, n.value == Operator.OFinalAssign);
             f.bind(target, type, value, n.value == Operator.OFinalAssign);
@@ -101,15 +104,6 @@ fn assign(FunctionLowering f, NodeId id) {
     def n := f.unit.node(id);
     bool bind := n.kind == NodeKind.BindingDeclaration;
     bool update := n.kind == NodeKind.Update;
-    if (bind && f.owner.program.heap.supplies(f.context, f.unit.ungroup(f.unit.child(id, n.childCount - 1)))) {
-        def name := f.unit.child(id, 0);
-        def site := f.unit.ungroup(f.unit.child(id, n.childCount - 1));
-        LocalReference? local := f.owner.program.local(f.context, name);
-        if (local == null) { f.fail(site, "Expected a heap binding"); return; }
-        def cell := lowerCell(f, site, local.type, name);
-        if (f.active()) f.bindCell(name, local.type, cell, n.value == Operator.OFinalAssign);
-        return;
-    }
     if (bind && n.childCount == 3 && f.unit.childNode(id, 1).kind == NodeKind.BindingGuard) {
         NodeId target := f.unit.child(id, 0);
         NodeId source := f.unit.child(id, 2);
@@ -146,9 +140,9 @@ fn assign(FunctionLowering f, NodeId id) {
             if (f.active()) f.fail(target, "Expected a local binding");
             return;
         }
-        def value := f.lowerAs(source, local.type);
+        def value, take := f.lowerOwned(source, local.type);
         f.assignObject(target, local.type, value, source, n.value == Operator.OFinalAssign);
-        if (f.active()) f.bind(target, local.type, value, n.value == Operator.OFinalAssign);
+        if (f.active()) f.bind(target, local.type, value, n.value == Operator.OFinalAssign, take = take);
         return;
     }
     IndexedAccess? access := f.owner.program.indexed(f.context, target);

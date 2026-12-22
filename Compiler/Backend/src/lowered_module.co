@@ -11,7 +11,7 @@ using api: openModule, closeModule, verifyIr, emitModule, integerType, wordBuffe
            buildFieldAddress, buildElementAddress, readPointer, writePointer, buildArrayGuard, buildArrayCall,
            arrayInitializer, structType, pointerType, buildBorrowCheck, buildArrayBorrow, buildPointerWord, buildRowLayout, buildRowsCall,
            buildCellLayout, buildCellBacking, buildCellsCall, buildObjectBacking, buildBackingAddress, buildRuntimeCall, exitString, freeRefs,
-           constText, buildReference, writeInterfaces, finishIndexing, errorMessage, declareHeapCallback;
+           constText, buildReference, writeInterfaces, finishIndexing, errorMessage;
 using Diagnostics: DiagnosticCode, error;
 using Frontend: CheckedProgram, FloatValue, Operator;
 using c_interop: compileInterop;
@@ -245,13 +245,6 @@ pub final typedef<class> LoweredModule(string triple, usize sizeBits) {
     pub mt<ValueRef> functionPointer(FunctionRef function) {
         if (function.handle == 0) return initial(pointer());
         return checkedValue(if (function.belongsTo(h.context)) function.handle else 0, "Invalid callback");
-    }
-
-    pub mt<TypeRef> heapType() = structure([pointer(), integer(64), pointer()]);
-    pub mt<FunctionRef> heapCallback(bool error ?: false) {
-        usize handle := if (valid()) declareHeapCallback(h.module, error) else 0;
-        if (handle == 0) fail("Invalid heap callback signature");
-        return {h.context, handle};
     }
 
     pub def<bool> guardedReceivers = false;

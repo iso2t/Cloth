@@ -51,11 +51,9 @@ pub fn<int> main(string[] args) {
         else if (mode == "foreign") {
             def other := LoweredModule::new(args[0], bits);
             m.declareFunction("foreign", other.integer(), [], true);
-            other::delete;
         } else build(m, mode);
     }
     EmitKind kind := if (mode == "object") EmitKind.Object else if (mode == "assembly") EmitKind.Assembly else EmitKind.LlvmIr;
     bool success := m.emit(kind, args[3]);
-    m::delete;
     return if (success) 0 else 1;
 }

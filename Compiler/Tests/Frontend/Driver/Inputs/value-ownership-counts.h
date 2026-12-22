@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-// Only object.c is compiled with this header. Count cell and instance storage.
+// Only object.c is compiled with this header. Count instance storage.
 static size_t allocations, releases;
 
 static void *countCalloc (size_t count, size_t bytes) {

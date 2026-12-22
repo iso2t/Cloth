@@ -192,12 +192,13 @@ pub fn writeSlot(FunctionLowering f, NodeId site, ResolvedType type, ValueRef ad
         storeFixedWitness(f, type, witness, result, f.module.loadBuffer(f.module.integer(8), witness));
 }
 
-pub fn<ValueRef> allocateLocal(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, bool temporary ?: true) {
+pub fn<ValueRef> allocateLocal(FunctionLowering f, NodeId site, ResolvedType type, ValueRef value, bool temporary ?: true,
+                               bool take ?: false) {
     def stored := f.owner.slotType(f.context, site, type);
     return {0, 0} |!f.active()|;
     if (f.owner.ownsBuffers(type)) {
         def slot := f.ownStruct(site, type, temporary, false, StoragePlace.Slot);
-        def result := replaceBuffers(f, site, type, slot, value, StoragePlace.Slot);
+        def result := if (take) value else replaceBuffers(f, site, type, slot, value, StoragePlace.Slot);
         storeValue(f, site, type, slot, result, true, []);
         return slot;
     }

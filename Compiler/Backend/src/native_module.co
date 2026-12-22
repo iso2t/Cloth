@@ -136,11 +136,11 @@ fn<string> structResult(ProgramLowering owner, usize id, ResolvedType result) {
     return name + "_end";
 }
 
-pub fn<string> exportName(ProgramLowering owner, usize id, bool heap) {
+pub fn<string> exportName(ProgramLowering owner, usize id) {
     def program := owner.program;
     def table := program.table;
     def symbol := table.get(id);
-    string name = if (heap) "cloth_heap_v1" else "cloth_v1";
+    string name = "cloth_v1";
     name += component(table.file(symbol.file).nativeModule);
     usize scope = symbol.owner;
     while (scope != 0 && table.get(scope).kind == SymbolKind.Namespace) {
@@ -159,10 +159,8 @@ pub fn<string> exportName(ProgramLowering owner, usize id, bool heap) {
             name += part;
             name += "_ro" |type.reference(), p.immutable|;
         }
-        name += "_take" |program.heap.required(id, i)|;
     }
     name += "_r";
-    name += "_cell" |program.heap.returnsCell(id)|;
     for (def result <- info.results) {
         if (result.borrowed()) {
             string part := borrow(result);
@@ -268,7 +266,7 @@ pub fn<string> interfaces(ProgramLowering owner, string target) {
         continue |name == ""|;
         string[] entries = [];
         for (def id <- exports(program, file)) {
-            string entry = exportName(owner, id, owner.program.heap.required(id));
+            string entry = exportName(owner, id);
             entry = "unsupported" |entry == ""|;
             for (def p <- program.signature(id).parameters) {
                 entry += component(p.name);

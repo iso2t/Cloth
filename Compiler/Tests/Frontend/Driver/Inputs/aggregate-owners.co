@@ -102,14 +102,14 @@ typedef<class> Leaving(Host host) {
 }
 
 fn storage() {
-    Slot row = new({fresh(80)});
+    Slot row = {fresh(80)};
     def copy := row;
     println(copy.child.id + 100);
     row.child = fresh(81);
-    free(row);
-    Item[] items = new([fresh(82)]);
+    move(row);
+    Item[] items = [fresh(82)];
     items.append(fresh(83));
-    free(items);
+    move(items);
     def host := Host::new;
     host -> Ready([{fresh(84)}]);
     println(100 + host::Ready::read());
@@ -122,8 +122,9 @@ typedef<class> Child(pub int id) {
     pub def<Child?> other = null;
     pub ~Child {
         println(id);
+        // A sibling can be inspected while it is pending cleanup.
         Child? target := other;
-        if (target != null) target::delete;
+        if (target != null && target.id != 90) println(999);
     }
 }
 
@@ -135,7 +136,7 @@ typedef<class> Node {
 fn reentrant(bool cycle) {
     def node := Node::new;
     if (cycle) node.groups[0].append(node);
-    // The last child explicitly deletes the first while both are pending.
+    // The last child visits the first while both are pending.
     node.children[2].other = node.children[0];
     node.children.clear();
     node.children.append(Child::new(93));

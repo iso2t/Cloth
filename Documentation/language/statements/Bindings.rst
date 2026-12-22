@@ -88,58 +88,37 @@ that violates a declared range or type guard remains an error. See the
 `executable examples <../../../Compiler/Tests/Frontend/Driver/assignment-guards.co>`_
 and `checking examples <../../../Compiler/Tests/Frontend/Semantic/assignment-guard-cases.test>`_.
 
-Heap-backed locals
-------------------
+Local storage and ownership
+---------------------------
 
-Write ``int x = new(42);`` to give ``x`` its own heap cell. Cloth evaluates
-the initializer once and allocates storage sized and aligned for the declared
-type. Reading ``x`` copies its value. Assigning to ``x`` updates the cell.
+Initialize a local with its value. Cloth chooses storage and releases
+resources when the owner leaves scope. Returning or moving an owned
+value can extend its lifetime. A copied class handle is an alias.
+See `Automatic cleanup <../objects/Ownership.rst#automatic-cleanup>`_.
+
+A saved address still designates the original storage when an array or
+struct moves. For example, this function returns 42.
 
 .. code-block:: text
 
    using std::memory;
 
-   pub fn<int> main() {
-       int x = new(42);
-       int saved := x;
-       int& view = x;
-       x = 7;
-       int y = std::move(x);
-       view += 2;
-       return 1 |y != 9|;
-       std::free(y);
-       return saved;
+   fn<int> moved() {
+       int[] values = [41];
+       int& first = values[0];
+       int[] result = std::move(values);
+       result[0]++;
+       if (first != 41) return 1;
+       return result[0];
    }
 
-This program returns 42. The reference ``view`` still points to the same
-integer after ``y`` takes ownership. The call ``std::free(y)`` releases the cell
-immediately. The earlier copy ``saved`` keeps its value. Access through
-``view`` after the release produces a runtime error.
-
-A live owner releases its cell automatically when its block ends, including
-on ``return``, ``break``, and ``continue``. Each path releases the cell once.
-An owned array or struct also releases its backing buffers. A cell
-initialized with ``new(Item::new())`` destroys the item when the cell is
-released. A cell initialized with ``new(existing)`` leaves the named
-owner responsible for the instance. See `Heap cells
-<../objects/Ownership.rst#heap-cells>`_.
-
-Use ``new(value)`` or ``move(cell)`` in a single eager local initializer,
-as a value argument to a direct Cloth call, or as the return value of an
-ordinary function. Moving a cell preserves its declared type, address,
-and numeric constraint, even when it contains a class handle. Only a
-heap cell can be freed with ``free``. For ordinary class locals, see
-`Moving a class instance <../objects/Ownership.rst#moving-a-class-instance>`_.
-
-Using a consumed cell binding produces ``C3148``, including when the move
-or release happened on just one path leading to the use. The diagnostic
-points to the operation that consumed the owner. For a copy, write
-``int y = x;``. Passing ``x`` to a value parameter or returning ``x``
-also copies the payload. See `Passing heap ownership
-<../expressions/Calls.rst#passing-heap-ownership>`_, `Returning heap ownership
-<../expressions/Calls.rst#returning-heap-ownership>`_, the
-`Memory example <../../../Compiler/Tests/Frontend/Driver/stdlib-memory.co>`_
-and the `scope-exit tests <../../../Compiler/Tests/Frontend/Driver/Inputs/heap-ownership-scopes.co>`_.
+The reference keeps access to the original element while its slot lives.
+Cloth can reuse the buffer when there is no such reference. To update a
+caller's scalar in place, pass a reference or pointer. To transfer a class
+instance, array or struct, use ``std::move``. A subsequent use of the
+consumed binding produces ``C3161``. See the `memory example
+<../../../Compiler/Tests/Frontend/Driver/stdlib-memory.co>`_ and the
+`storage tests <../../../Compiler/Tests/Frontend/Driver/value-ownership.test>`_.
 
 Local references and pointers
 -----------------------------

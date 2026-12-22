@@ -18,7 +18,7 @@ typedef<struct> Box<T> {
 
 typedef<struct> Slots {
     pub fn<int&> slot(int& n) = n;
-    pub fn<int> allocate(int n) = new(n);
+    pub fn<int> identity(int n) = n;
 }
 
 fn<int> readLocal(Action Action) = Action.read();
@@ -33,7 +33,7 @@ pub fn<int> main() {
     def makeBox := Box<int>.of;
     def box := makeBox(41);
     if (!Box<int>.second<bool>(box.get(), true)) return 4;
-    int count = Slots.allocate(box.get());
+    int count = Slots.identity(box.get());
     Slots.slot(count) += 1;
     return count;
 }

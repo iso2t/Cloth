@@ -18,7 +18,5 @@ pub fn<bool> parse(SourceUnit unit) {
     }
     parseItems(p);
     p.finish(start, NodeKind.SourceUnit);
-    bool ok := !p.failed;
-    p::delete;
-    return ok;
+    return !p.failed;
 }

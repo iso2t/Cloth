@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# Count real allocations and frees from the registry before process shutdown.
+# RUN: mkdir -p "%t.stdlib/std"
+# RUN: cat %stdlib/std/numeric.co > "%t.stdlib/std/numeric.co"
+# RUN: cat %stdlib/std/range.co > "%t.stdlib/std/range.co"
+# RUN: %python -c "import shutil, sys; shutil.copyfile(sys.argv[1], sys.argv[2])" %stdlib/std/memory.co "%t.stdlib/std/memory.co"
+# RUN: echo 'namespace std { pub fn checkpoint(string label) = intrinsic "console.write"; }' > "%t.stdlib/std/console.co"
+# RUN: %cloth --kind executable --stdlib "%t.stdlib" --src "%S/Inputs/value-ownership-scopes.co" --emit-object "%t.scopes.o"
+# RUN: %cc -I "%S/../../../Runtime/include" -include "%S/Inputs/value-ownership-counts.h" -c "%S/../../../Runtime/src/object.c" -o "%t.registry.o"
+# RUN: %cc "%t.scopes.o" "%t.registry.o" %runtime -o "%t.scopes.exe"
+# RUN: %expect_exit --empty-stderr --stdout-line "start 0/0" --stdout-line "abandoned initializer 0/0" --stdout-line "allocated 1/0" --stdout-line "moved 1/0" \
+# RUN:   --stdout-line "returned 1/1" --stdout-line "branch returns 3/3" --stdout-line "iteration 3/3" --stdout-line "iteration 4/4" --stdout-line "after break 5/5" \
+# RUN:   --stdout-line "still owned 6/5" --stdout-line "after automatic cleanup 6/6" --stdout-line "left block 7/7" --stdout-line "after early cleanup 7/7" 42 "%t.scopes.exe"
+
+# Leaving the parent scope also releases its child, even without a user destructor.
+# RUN: %cloth --kind executable --stdlib "%t.stdlib" --src "%S/Inputs/class-owner-storage.co" --emit-object "%t.instances.o"
+# RUN: %cc "%t.instances.o" "%t.registry.o" %runtime -o "%t.instances.exe"
+# RUN: %expect_exit --empty-stderr --stdout-line "returning 1/0" --stdout-line "received 1/0" --stdout-line "nested 2/0" \
+# RUN:   --stdout-line "after block 2/1" --stdout-line "after return 2/2" --stdout-line "holder and child 4/2" --stdout-line "after holder 4/4" \
+# RUN:   --stdout-line "parent and children 7/4" --stdout-line "after parent 7/7" \
+# RUN:   --stdout-line "after copy 10/7" --stdout-line "after removal 10/10" --stdout-line "after construction 11/11" \
+# RUN:   --stdout-line "after read 12/12" --stdout-line "after read 13/13" --stdout-line "after read 14/14" \
+# RUN:   --stdout-line "before instance move 15/14" --stdout-line "after instance move 15/14" --stdout-line "after new owner 15/15" \
+# RUN:   --stdout-line "before member moves 17/15" --stdout-line "after member moves 17/15" --stdout-line "after member cleanup 17/17" \
+# RUN:   --stdout-line "inside array move 20/17" --stdout-line "after moving copy 20/17" \
+# RUN:   --stdout-line "inside array move 20/17" --stdout-line "after moving owner 20/20" 42 "%t.instances.exe"
+
+# Exact moves reuse the only live array buffer through a local, a call and a return.
+# RUN: %cloth --kind executable --stdlib "%t.stdlib" --src "%S/Inputs/aggregate-move-storage.co" --emit-object "%t.buffers.o"
+# RUN: %cc -I "%S/../../../Runtime/include" -DCLOTH_TEST_TRACK_ARRAYS -include "%S/Inputs/growable-array-allocator.h" -c "%S/../../../Runtime/src/array.c" -o "%t.array.o"
+# RUN: %cc "%t.buffers.o" "%t.array.o" -I "%S/Inputs" -I "%S/../../../Runtime/include" "%S/Inputs/growable-array-allocator.c" %runtime -o "%t.buffers.exe"
+# RUN: %expect_exit --stdout-line "Growable array allocations balanced" --empty-stderr 42 "%t.buffers.exe"
+
+# A saved address requires independent buffers until the original slot expires.
+# RUN: %cloth --kind executable --stdlib "%t.stdlib" --src "%S/Inputs/value-ownership-buffers.co" --emit-object "%t.saved.o"
+# RUN: %cc "%t.saved.o" "%t.array.o" -I "%S/Inputs" -I "%S/../../../Runtime/include" "%S/Inputs/growable-array-allocator.c" %runtime -o "%t.saved.exe"
+# RUN: %expect_exit --stdout-line "Growable array allocations balanced" --empty-stderr 42 "%t.saved.exe"
+
+# Independent modules agree on values, references and default helpers.
+# RUN: %cloth --kind library --module-name ValueApi --stdlib "%t.stdlib" --src "%S/Inputs/value-ownership-api.co" --emit-object "%t.api.o"
+# DEFINE: %{api} = --stdlib "%t.stdlib" --extern "ValueApi=%S/Inputs/value-ownership-api.co"
+# RUN: %cloth --kind executable %{api} --src "%S/Inputs/value-ownership-calls.co" --emit-object "%t.calls.o"
+# RUN: %cc "%t.calls.o" "%t.api.o" "%t.registry.o" %runtime -o "%t.calls.exe"
+# RUN: %expect_exit --empty-stderr --stdout-line "value and reference 0/0" --stdout-line "named and default 1/1" \
+# RUN:   --stdout-line "temporary result 2/2" --stdout-line "return during call 4/4" --stdout-line "loop jumps 6/6" \
+# RUN:   --stdout-line "mixed owners 8/8" 42 "%t.calls.exe"
+# RUN: %cloth --kind library --module-name ValueApi --stdlib "%t.stdlib" --src "%S/Inputs/value-ownership-api.co" --emit llvm-ir -o "%t.api.ll"
+# RUN: %filecheck "%s" --check-prefix=CONTRACT --implicit-check-not=cloth_heap_v1 --implicit-check-not=cloth_rt_heap --input-file "%t.api.ll"
+# CONTRACT: @cloth.interfaces = {{.*}}cloth_v1_
+# RUN: %cloth --kind executable %{api} --src "%S/Inputs/value-ownership-returns.co" --emit-object "%t.returns.o"
+# RUN: %cc "%t.returns.o" "%t.api.o" "%t.registry.o" %runtime -o "%t.returns.exe"
+# RUN: %expect_exit --empty-stderr --stdout-line "recursive and generic 1/0" --stdout-line "temporary results 3/3" \
+# RUN:   --stdout-line "interrupted 4/4" --stdout-line "conditional results 7/7" 42 "%t.returns.exe"
+# RUN: %if target-32 %{ %cloth --kind library --target-bits 32 --module-name ValueApi --stdlib "%t.stdlib" --src "%S/Inputs/value-ownership-api.co" --emit-object "%t.api32.o" %}
+# RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 %{api} --src "%S/Inputs/value-ownership-calls.co" --emit-object "%t.calls32.o" %}
+# RUN: %if target-32 %{ %cloth --kind executable --target-bits 32 %{api} --src "%S/Inputs/value-ownership-returns.co" --emit-object "%t.returns32.o" %}
+
+# References to a class field follow the instance. References to aggregate
+# slots stay with the original storage when the aggregate is moved.
+# RUN: %cloth --kind executable %{api} --src "%S/Inputs/value-ownership-borrows.co" --emit-object "%t.borrows.o"
+# RUN: %cc "%t.borrows.o" "%t.api.o" %runtime -o "%t.borrows.exe"
+# RUN: %expect_exit --empty-stdout --empty-stderr 42 "%t.borrows.exe"
+# DEFINE: %{released} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: access to a deleted class instance" 1 "%t.borrows.exe"
+# RUN: %{released} released-result
+# RUN: %{released} expired-write
+# DEFINE: %{bounds} = %expect_exit --empty-stdout --stderr-line "Cloth runtime error: binding constraint violated" 1 "%t.borrows.exe"
+# RUN: %{bounds} result-bounds
+# RUN: %{bounds} result-borrow-bounds

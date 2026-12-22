@@ -33,7 +33,6 @@ fn<IntrinsicSpec> operation(string key) {
         when "format.scalar" = {"format", "", [text, size, "T"], [text]};
         when "memory.move" = {"memory", "", ["T"], ["T"]};
         when "memory.replace" = {"memory", "", ["T", "T"], ["T"]};
-        when "memory.free" = {"memory", "", ["T"], []};
         when |("console.write", "console.write_error") = {"console", "", [text], []};
         when "console.read_line" = {"console", "", [text], [optionalText]};
         when "system.exit" = {"system", "", [Keyword.KIsize.spelling], []};
@@ -70,6 +69,7 @@ fn<IntrinsicSpec> operation(string key) {
         when "io.file.write" = {"files", "File", [BYTE_ARRAY], [OPTIONAL_FILE_ERROR]};
         when |("io.file.close", "io.file.close_checked") = {"files", "File", [], [OPTIONAL_FILE_ERROR]};
         when "io.file.seek" = {"files", "File", [INT64], [OPTIONAL_FILE_ERROR]};
+        when "collections.forward" = {"collections", "", ["T"], ["T"]};
         when |("collections.ownership.acquire", "collections.ownership.release", "collections.ownership.delete") =
             {"collections", "OwningList", ["Object"], []};
         when "collections.ownership.check_mutation" = {"collections", "OwningList", [], []};
@@ -138,14 +138,14 @@ fn<string> siteError(SymbolTable table, Symbol symbol, string key, IntrinsicSpec
     }
     def unit := table.file(symbol.file).unit;
     bool generic := unit.first(symbol.declaration, NodeKind.TypeParameter) != null;
-    bool ownership := spec.module == "collections";
+    bool ownership := spec.module == "collections" && method;
     if (ownership && (symbol.visible || generic)) return "requires a private method with no method type parameters";
     bool optional := optionalParameter(table, symbol);
     if (primitive && (generic || optional)) return "requires a primitive member with required parameters and no method type parameters";
     if ((method && (!unit.modifier(owner.declaration, Keyword.KFinal) || (!ownership
         && unit.first(owner.declaration, NodeKind.TypeParameter) != null)))
         || unit.modifier(symbol.declaration, Keyword.KVirtual) || unit.modifier(symbol.declaration, Keyword.KOverride)
-        || (generic && spec.module != "memory" && key != "format.scalar") || optional)
+        || (generic && spec.module != "memory" && key != &("format.scalar", "collections.forward")) || optional)
         return "requires a concrete function or ordinary method on a final class with required parameters";
     return "";
 }
@@ -225,7 +225,7 @@ fn<usize> fileError(SymbolTable table, usize owner, string key) {
 }
 
 fn<bool> memorySignature(SymbolTable table, Symbol symbol, DeclarationInfo info, IntrinsicSpec spec) {
-    return false |!symbol.visible || info.generics::size != 1 || info.parameters::size != spec.parameters::size|;
+    return false |info.generics::size != 1 || info.parameters::size != spec.parameters::size|;
     def unit := table.file(symbol.file).unit;
     NodeId? parameter := unit.first(symbol.declaration, NodeKind.TypeParameter);
     return false |parameter == null || unit.node(parameter).childCount != 0|;
@@ -257,9 +257,11 @@ pub fn checkIntrinsicSignature(SymbolTable table, IntrinsicBinding binding, Decl
     def inputs := binding.spec.parameters;
     def outputs := binding.spec.results;
     usize errors = 0;
-    if (binding.spec.module == "memory") {
-        if (!memorySignature(table, symbol, info, binding.spec))
-            invalid(table, key, binding.span, "requires a public function with one unconstrained type parameter T and signature ("
+    if (binding.spec.module == "memory" || key == "collections.forward") {
+        bool visible := key != "collections.forward";
+        if (symbol.visible != visible || !memorySignature(table, symbol, info, binding.spec))
+            invalid(table, key, binding.span, "requires a " + (if (visible) "public" else "private")
+                    + " function with one unconstrained type parameter T and signature ("
                     + typeList(inputs) + ") -> " + (if (outputs::size == 0) Keyword.KVoid.spelling else "T"));
         return;
     }

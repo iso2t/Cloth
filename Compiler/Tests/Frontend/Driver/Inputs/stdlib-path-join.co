@@ -22,6 +22,5 @@ pub fn<int> main(string[] args) {
     unsigned int<8>[]? data, FileError? error = file.read(4);
     if (error != null || data == null || data != bytes) return 10;
     if (file.close() != null) return 11;
-    file::delete;
     return 42;
 }

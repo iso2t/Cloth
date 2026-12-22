@@ -4,11 +4,11 @@
 # RUN: echo 'fn dispose(OwningList<Object> list, Object item) {' >> "%t.co"
 # RUN: echo '    def alias = item;' >> "%t.co"
 # RUN: echo '    list.append(item);' >> "%t.co"
-# RUN: echo '    alias::delete;' >> "%t.co"
+# RUN: echo '    list.append(alias);' >> "%t.co"
 # RUN: echo '}' >> "%t.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%/S/../../../Stdlib/StandardLibrary/src" --src "%t.co" 2> "%t.err"
 # RUN: %filecheck "%s" --check-prefix=OWNER --input-file "%t.err"
-# OWNER: [C3138] Error: Only the owning list can delete this object
+# OWNER: [C3138] Error: This object already belongs to an owning list
 # OWNER: .co:5:5
 # OWNER-DAG: ownership acquired here
 # OWNER-DAG: invalid ownership operation

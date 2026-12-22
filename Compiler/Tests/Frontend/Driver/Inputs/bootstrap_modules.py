@@ -125,12 +125,12 @@ def main():
             compare(f"{module}-direct", path, bits=bits)
             compare(f"{module}-client", path, "--extern", f"{module}={api}",
                     "--record-extern-interfaces", bits=bits)
-        # Both compilers must publish and consume the same _take and
-        # _cell contracts, including ordinary and heap default helpers.
-        heap_api = fixtures / "heap-ownership-api.co"
-        compare("HeapApi", heap_api, library="HeapApi", bits=bits)
-        compare("heap-borrows", fixtures / "heap-ownership-borrows.co",
-                "--extern", f"HeapApi={heap_api}", "--record-extern-interfaces", bits=bits)
+        # Both compilers must agree on value and reference parameters
+        # and default helpers, including the caller's binding guard.
+        value_api = fixtures / "value-ownership-api.co"
+        compare("ValueApi", value_api, library="ValueApi", bits=bits)
+        compare("value-borrows", fixtures / "value-ownership-borrows.co",
+                "--extern", f"ValueApi={value_api}", "--record-extern-interfaces", bits=bits)
         compare("counter", provider, library="Counter", bits=bits)
         compare("widths", c / "integerBodies.co", library="Widths", bits=bits)
         for name, api, client in (("Arithmetic", "api", "main"), ("Geometry", "geometry", "geometry-main")):

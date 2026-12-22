@@ -454,21 +454,6 @@ fn<ExpressionInfo> guardedAccess(Body b, NodeId id, ResolvedType? hint) {
     return result;
 }
 
-fn<ExpressionInfo> allocateCell(Body b, NodeId id, ResolvedType? hint) {
-    Node n := b.node(id);
-    if (!b.receivesCell(id)) {
-        b.table.fail(DiagnosticCode.InvalidHeapOwnership,
-            "Initialize a local binding, return the allocation, or pass it directly to a value parameter", n.span);
-        return empty();
-    }
-    def payload := expression(b, b.child(id, 0), hint);
-    return empty(false) |!payload.fallsThrough || b.failed()|;
-    if (payload.first().borrowed()) b.table.fail(DiagnosticCode.PointerLifetime,
-        "This expression does not accept a borrowed pointer", b.part(id, 0).span);
-    b.program.heap.allocate(b.body, id);
-    return value(payload.first());
-}
-
 fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final ResolvedType[] expected) {
     Node n := b.node(id);
     return n.kind... {
@@ -543,15 +528,6 @@ fn<ExpressionInfo> evaluate(Body b, NodeId id, ResolvedType? hint, final Resolve
             ResolvedType host := stateHost(b, b.child(id, 0), scalar(b, b.child(id, 0)));
             string target := n.value.substring(3, n.value::size);
             transition(b, id, host, stateTarget(b, host, target), target);
-        };
-        when .NewExpression |n.value == ""| = allocateCell(b, id, hint);
-        when .DeleteExpression = {
-            ResolvedType t := scalar(b, b.child(id, 0)).payload();
-            b.unknownEffect();
-            if (!b.program.isObject(t) && !genericName(b.table, b.context, t.name))
-                b.table.fail(DiagnosticCode.InvalidClassLifecycle, "delete requires a class instance", n.span);
-            b.program.noteObjectEffect(b.body);
-            empty();
         };
         when _ = member(b, id, hint, expected);
     };

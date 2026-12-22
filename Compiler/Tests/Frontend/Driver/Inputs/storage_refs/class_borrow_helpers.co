@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::memory;
 pub typedef<struct> Cell { pub int value; }
 
 pub typedef<class> Box(pub { def<int> value, def<Cell> cell }) {
@@ -16,7 +17,7 @@ pub fn<int> read(final int& field) = field;
 pub fn<int> readPointer(const int* field) = *field;
 pub fn<int> forward(final int& field, const int* address ?: &field) = readPointer(address);
 pub fn<int> recycle(Box box) {
-    box::delete;
+    std::move(box);
     Box replacement := Box::new(99);
     return replacement.value;
 }

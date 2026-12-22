@@ -123,8 +123,9 @@ and `state guard cases <../../../Compiler/Tests/Frontend/Semantic/state-guard-ca
 ``AssignmentGuard`` pairs a condition with the complete ``Assignment`` or
 ``Update``. The checker can use a null check in the guard to narrow the
 target and the right-hand side. At the join it keeps presence facts
-shared by all continuing paths. A move on either path can consume a
-heap owner. See the `assignment parser fixture
+shared by all continuing paths. Moving a class instance, array or struct
+on either path consumes the source binding for later uses. See the
+`assignment parser fixture
 <../../../Compiler/Tests/Frontend/Parser/assignment-guards.co>`_ and
 `assignment guard cases <../../../Compiler/Tests/Frontend/Semantic/assignment-guard-cases.test>`_.
 

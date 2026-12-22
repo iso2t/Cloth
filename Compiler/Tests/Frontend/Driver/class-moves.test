@@ -50,20 +50,14 @@
 # LIST: C3138
 # LIST-SAME: Only the owning list can release this object
 
-# RUN: echo '%{item} fn f() { def x := Item::new(1); x::delete; move(x); }' > "%t.co"
+# Clearing the list invalidates the original handle and its aliases.
+# RUN: echo 'using std::collections; %{item} fn f() { def l := OwningList<Item>::new; def x := Item::new(1); l.append(x); l.clear(); move(x); }' > "%t.co"
 # RUN: %{reject} --check-prefix=DELETED
-# RUN: echo '%{item} fn<int> f() { def x := Item::new(1); def alias := x; def y := move(x); y::delete; return alias.id; }' > "%t.co"
+# RUN: echo 'using std::collections; %{item} fn<int> f() { def l := OwningList<Item>::new; def x := Item::new(1); def alias := x; def y := move(x); l.append(y); l.clear(); return alias.id; }' > "%t.co"
 # RUN: %{reject} --check-prefix=DELETED
 # DELETED: C3092
 # DELETED-SAME: Access to a deleted class instance
 
-# A moved ordinary instance cannot be freed. A returned heap cell cannot
-# silently become an instance move into a constructor.
-# RUN: echo '%{item} fn f() { def x := Item::new(1); def y := move(x); free(y); }' > "%t.co"
-# RUN: %{reject} --check-prefix=FREE
-# FREE: C3148
-# FREE-SAME: free requires a local that owns a heap allocation
-# RUN: echo '%{item} typedef<class> Box(pub Item child); fn f() { def x := cell(); Box::new(move(x)); } fn<Item> cell() = new(Item::new(1));' > "%t.co"
-# RUN: %{reject} --check-prefix=CELL
-# CELL: C3148
-# CELL-SAME: Move this heap cell
+# Returned instances can transfer directly into a constructor.
+# RUN: echo '%{item} typedef<class> Box(pub Item child); fn f() { def x := make(); Box::new(move(x)); } fn<Item> make() = Item::new(1);' > "%t.co"
+# RUN: %cloth --stdlib %stdlib --src "%t.co"

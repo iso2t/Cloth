@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+using std::memory;
 // DEFINE: %{compile} = %cloth --kind executable --src "%/s"
 // DEFINE: %{check} = %filecheck "%s"
 // RUN: %if target-32 %{ %{compile} --target-bits 32 --emit llvm-ir -o "%t.32.ll" && %{check} --input-file "%t.32.ll" %}
@@ -21,11 +22,14 @@ fn<int> read(Grid grid, int row, int col) = grid.rows[row][col];
 // CHECK-NOT: @cloth_rt_object_data(
 // CHECK: ret i32
 
-fn<int> discard(Grid grid) { grid::delete; return 1; }
+fn<int> discard(Grid grid) { return 1; }
 fn<int> laterIndex() = std::exit(17);
 
 pub fn<int> main(string[] args) {
     Grid grid := Grid::new(42);
-    if (args::size != 0) grid.rows[discard(grid)][laterIndex()] = 7;
+    if (args::size != 0) {
+        grid.rows[discard(std::move(grid))][laterIndex()] = 7;
+        return 1;
+    }
     return read(grid, 1, 2);
 }

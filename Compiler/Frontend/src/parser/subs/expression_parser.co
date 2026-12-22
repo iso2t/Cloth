@@ -271,13 +271,8 @@ fn primary(Parser p, Mark start) {
         when .Keyword |t.lexeme == Keyword.KIf| = parseIf(p, false);
         when .Keyword |t.lexeme == |(Keyword.KTrue, Keyword.KFalse)| = p.leaf(NodeKind.BooleanLiteral);
         when .Keyword |t.lexeme == Keyword.KNull| = p.leaf(NodeKind.NullLiteral);
-        when .Keyword |t.lexeme == Keyword.KNew| = {
-            p.advance();
-            p.expect(Operator.OParenOpen);
-            parseExpression(p);
-            p.expect(Operator.OParenClose);
-            p.finish(start, NodeKind.NewExpression);
-        };
+        when .Keyword |t.lexeme == Keyword.KNew| = p.fail(DiagnosticCode.RetiredMemoryOperation,
+            "Standalone 'new(value)' has been removed. Initialize the binding with the value directly", t.span);
         when .Operator |t.op == Operator.OParenOpen| = {
             p.advance();
             parseExpression(p);
@@ -336,7 +331,9 @@ fn postfix(Parser p, Mark start) {
                 if (p.take(Keyword.KNew)) {
                     if (p.at(Operator.OParenOpen)) parseCallArguments(p);
                     p.finish(start, NodeKind.NewExpression, op + Keyword.KNew.spelling);
-                } else if (p.take(Keyword.KDelete)) p.finish(start, NodeKind.DeleteExpression);
+                } else if (p.peek().lexeme == "delete" && !p.at(Operator.OParenOpen, 1))
+                    p.fail(DiagnosticCode.RetiredMemoryOperation,
+                        "Explicit '::delete' has been removed. Use a narrower scope for earlier cleanup", p.peek().span);
                 else member(p, start, op);
             };
             when .OSafeDot = {

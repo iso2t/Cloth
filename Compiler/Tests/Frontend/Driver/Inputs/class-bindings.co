@@ -10,31 +10,31 @@ typedef<class> Parent(pub Item child) {
     pub ~Parent { println(100 + child.id); }
 }
 
-typedef<class> Erase(Item target) {
-    pub ~Erase { target::delete; }
-}
+typedef<class> Holder(Item target);
 
-fn<Item> create(int id) = new(fresh(id));
-fn<Item> forward(Item cell) = move(cell);
-fn<Item> read(Item cell) = cell;
+fn<Item> create(int id) = fresh(id);
+fn<Item> forward(Item item) = move(item);
+fn<Item> read(Item item) = item;
 fn replace(Item& target, int id) { target = fresh(id); }
 
-fn cells() {
-    Parent parent = new(Parent::new(fresh(1)));
-    free(parent);
+fn bindings() {
+    if (true) {
+        def parent := Parent::new(fresh(1));
+    }
     println(200);
-    Item source = new(fresh(2));
-    Item& view = source;
-    Item* pointer := &source;
+    Item source = fresh(2);
     def alias := source;
-    Item moved = forward(move(source));
-    moved = borrow(alias);
-    println(100 + moved.id);
-    replace(view, 3);
-    *pointer = fresh(4);
-    println(100 + moved.id);
-    free(moved);
-    Item? maybe = new(null);
+    if (true) {
+        Item moved = forward(move(source));
+        moved = borrow(alias);
+        println(100 + moved.id);
+        Item& view = moved;
+        Item* pointer := &moved;
+        replace(view, 3);
+        *pointer = fresh(4);
+        println(100 + moved.id);
+    }
+    Item? maybe = null;
     maybe = fresh(5);
     maybe = null;
     maybe = fresh(6);
@@ -43,21 +43,19 @@ fn cells() {
 
 fn transfers() {
     def named := fresh(7);
-    Item cell = new(named);
-    cell = fresh(8);
-    cell = named;
-    free(cell);
+    Item item = named;
+    item = fresh(8);
+    item = named;
     println(100 + named.id);
     def list := OwningList<Item>::new;
     Item held = create(9);
     list.append(held);
-    free(held);
     println(100 + list[0].id);
     list.clear();
-    Item gone = create(10);
-    gone::delete;
+    if (true) {
+        def gone := create(10);
+    }
     Item reused = create(11);
-    free(gone);
     println(100 + reused.id);
 }
 
@@ -68,20 +66,20 @@ fn<Item> extract() {
     return alias;
 }
 
-fn<Item> afterFree(Item cell) {
-    free(cell);
+fn<Item> afterMove(Item item) {
+    move(item);
     return fresh(23);
 }
 
 fn mixed(Item owned, Item copy) {
     copy = fresh(16);
     println(100 + copy.id);
-    free(owned);
+    move(owned);
 }
 
 fn results() {
     def first := extract();
-    def second := read(new(fresh(13)));
+    def second := read(fresh(13));
     Item? third = null;
     third = create(14);
     if (third != null) println(100 + first.id + second.id + third.id);
@@ -89,7 +87,7 @@ fn results() {
     println(100 + first.id);
     create(17);
     println(202);
-    afterFree(create(22));
+    afterMove(create(22));
 }
 
 fn interrupted(bool stop) {
@@ -99,24 +97,24 @@ fn interrupted(bool stop) {
 fn<int> stale(string mode) {
     if (mode == "effect") {
         def target := Item::new(20);
-        Erase owner = new(Erase::new(target));
-        free(owner);
-        return target.constant();
-    }
-    Item cell = new(fresh(20));
-    if (mode == "replace") cell = Item::new(19);
-    def alias := cell;
-    if (mode == "replace") {
-        cell = fresh(21);
+        def alias := target;
+        Holder::new(move(target));
         return alias.constant();
     }
-    free(cell);
+    Item item = fresh(20);
+    if (mode == "replace") item = Item::new(19);
+    def alias := item;
+    if (mode == "replace") {
+        item = fresh(21);
+        return alias.constant();
+    }
+    move(item);
     return alias.constant();
 }
 
 pub fn<int> main(string[] args) {
     if (args::size != 0) return stale(args[0]);
-    cells();
+    bindings();
     transfers();
     results();
     interrupted(true);

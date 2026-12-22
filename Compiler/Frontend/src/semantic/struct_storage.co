@@ -211,5 +211,4 @@ final typedef<class> StorageGraph(CheckedProgram program, SymbolTable table)
 pub fn checkStorage(CheckedProgram program) {
     def graph := StorageGraph::new(program, program.table);
     graph.check();
-    graph::delete;
 }

@@ -324,7 +324,9 @@ fn same(const int* p) {} fn same(final const int* p) {}
 
 # Borrows Stored Growable Array Elements
 EXPECT: C3092
-typedef<class> Bucket(pub def<int[]> a); fn<int> bad(Bucket b) { def p = &b.a[0]; b::delete; return *p; }
+using std::collections;
+typedef<class> Bucket(pub def<int[]> a);
+fn<int> bad(Bucket b) { def list := std::OwningList<Bucket>::new; list.append(b); def p = &b.a[0]; list.clear(); return *p; }
 
 # Keeps Potentially Aliased Growable Borrows Conservative
 EXPECT: C3062

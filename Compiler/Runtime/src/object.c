@@ -61,14 +61,16 @@ struct ObjectSlot {
 	union {
 		uint32_t nextFree, nextPending, argument;
 	};
-	enum Lifetime        state;
 	uint32_t             previousPending;
+	uint32_t             result;
+	uint8_t              state; // enum Lifetime
+	uint8_t              temporary;
+	uint8_t              cleaning;
 	size_t               references;
+	size_t               position;
 	uint64_t             owner;
 	const uint64_t      *binding;
 	uint64_t            *pending;
-	uint8_t              temporary;
-	uint8_t              cleaning;
 	void                *storage;
 	struct Backing      *blocks;
 	const void *const   *types;
@@ -543,10 +545,12 @@ void clothRtObjectDrop (const uint64_t handle) {
 // expression takes it, without changing the ABI of ordinary handles.
 static const uint64_t inTransit;
 static const uint64_t inArgument;
+static const uint64_t inAggregate;
 
 static void detachBinding (struct ObjectSlot *slot) {
 	unlinkPending(slot);
 	slot->binding   = NULL;
+	slot->result    = 0;
 	slot->temporary = 0;
 }
 
@@ -572,8 +576,9 @@ void clothRtObjectBind (uint64_t *owner, const uint64_t handle, const uint8_t fr
 	if (handle <= LAST_INLINE_INT) return;
 	lockRegistry();
 	struct ObjectSlot *slot = matchingSlot(handle);
-	if (slot && slot->state == Live && !slot->owner && (slot->binding == &inTransit || (fresh && !slot->binding))) {
+	if (slot && slot->state == Live && !slot->owner && !slot->result && (slot->binding == &inTransit || (fresh && !slot->binding))) {
 		slot->binding   = owner;
+		slot->position  = 0;
 		slot->temporary = 1;
 		*owner          = handle;
 	}
@@ -590,9 +595,13 @@ void clothRtObjectTemporary (const uint64_t *owner, const uint8_t temporary) {
 
 void clothRtObjectTransfer (uint64_t *owner, const uint64_t handle, uint64_t *destination) {
 	if (!handle || *owner != handle) return;
-	*owner = 0;
 	lockRegistry();
 	struct ObjectSlot *slot = matchingSlot(handle);
+	if (slot && slot->binding == owner && slot->result) {
+		unlockRegistry();
+		return;
+	}
+	*owner = 0;
 	if (slot && slot->state == Live && slot->binding == owner) {
 		unlinkPending(slot);
 		if (destination) *destination = handle;
@@ -607,6 +616,7 @@ static void moveToTemporary (struct ObjectSlot *slot, const uint64_t handle, uin
 	*destination    = handle;
 	slot->owner     = 0;
 	slot->binding   = destination;
+	slot->position  = 0;
 	slot->temporary = 1;
 }
 
@@ -683,9 +693,11 @@ void clothRtObjectMoveMember (uint64_t *owner, const uint64_t handle, const uint
 struct MemberContext {
 	uint64_t *pending;
 	uint64_t  parent;
+	size_t    position;
 	uintptr_t base, old;
 	size_t    stride;
 	uint8_t   action;
+	uint8_t   deferred, retry;
 };
 
 static uint64_t memberParent (uint64_t parent, uint8_t access) {
@@ -698,11 +710,22 @@ static uint64_t memberParent (uint64_t parent, uint8_t access) {
 	return parent;
 }
 
+// A whole value can contain an alias before the owning occurrence.
+// Prefer the original position. A projection or a new aggregate can
+// omit that position, in which case a second walk claims what remains.
+static int preferLater (struct MemberContext *walk, const struct ObjectSlot *slot) {
+	if (walk->retry || slot->position <= walk->position) return 0;
+	walk->deferred = 1;
+	return 1;
+}
+
 // Walkers only enumerate live handle addresses. They never call user code,
 // so the whole walk can share one registry lock.
 void clothRtObjectMember (const uint64_t *address, void *context) {
-	const struct MemberContext *walk = context;
-	struct ObjectSlot          *slot = matchingSlot(*address);
+	struct MemberContext *walk = context;
+	struct ObjectSlot    *slot = matchingSlot(*address);
+	++walk->position;
+	if (walk->action == ClothLocate) ++*walk->pending;
 	if (!slot || slot->state != Live) return;
 	if (walk->stride) {
 		// Separate buffers of nested arrays do not move with their descriptor.
@@ -712,29 +735,79 @@ void clothRtObjectMember (const uint64_t *address, void *context) {
 	}
 	switch (walk->action) {
 		case ClothCollect:
-			if (slot->binding == address) enqueue(slot, walk->pending, (uint32_t)*address);
+			if (slot->binding == address) {
+				slot->position = walk->position;
+				enqueue(slot, walk->pending, (uint32_t)*address);
+			}
 			break;
 		case ClothInstall:
 			if (slot->temporary || (walk->pending && slot->binding == walk->pending)) {
+				if (preferLater(walk, slot)) break;
 				checkOwnershipCycle(walk->parent, *address, "aggregate members cannot form an ownership cycle");
 				unlinkPending(slot);
 				slot->owner     = walk->parent;
 				slot->binding   = address;
+				slot->position  = 0;
 				slot->temporary = 0;
 			}
 			break;
 		case ClothOffer:
 			// Only scopes exited by this return may supply a result's owner.
-			if (slot->binding == address) slot->pending = walk->pending;
+			if (slot->binding == address) {
+				slot->pending  = walk->pending;
+				if ((!slot->temporary && !slot->result) || !slot->position) slot->position = walk->position;
+			}
+			break;
+		case ClothLocate:
+			if (slot->temporary && slot->binding == address) slot->position = *walk->pending;
+			break;
+		case ClothExpose:
+			if (slot->binding == address) {
+				slot->temporary = 1;
+				slot->position  = walk->position;
+			}
+			break;
+		case ClothReserve:
+			// Keep each result private until its destination is selected.
+			// The ordinal survives the pending list used during return.
+			if (slot->binding == address && slot->temporary) {
+				slot->result    = (uint32_t)walk->parent;
+				slot->temporary = 0;
+			}
+			break;
+		case ClothSelect:
+			if (slot->result && slot->result == walk->parent && (slot->binding == address || slot->binding == &inTransit)) {
+				slot->result    = 0;
+				slot->temporary = slot->binding == address;
+			}
 			break;
 		case ClothProtect:
 			if (slot->pending == walk->pending && slot->binding != walk->pending) enqueue(slot, walk->pending, (uint32_t)*address);
 			break;
-		case ClothReceive:
-			if (slot->binding == &inTransit) {
-				slot->binding   = address;
-				slot->temporary = 1;
+		case ClothPass:
+			// The two walks enumerate the same value, even when one
+			// uses embedded storage. Preserve the exact owning occurrence
+			// of a repeated handle. No user code runs between the walks.
+			if (slot->binding == address) {
+				unlinkPending(slot);
+				slot->binding   = &inAggregate;
+				slot->owner     = 0;
+				slot->position  = walk->position;
+				slot->argument  = (uint32_t)walk->parent;
+				slot->temporary = 0;
 			}
+			break;
+		case ClothClaim:
+		case ClothReceive:
+			if (slot->result) break;
+			if (slot->binding == &inAggregate) {
+				if (slot->argument != walk->parent || slot->position != walk->position) break;
+				slot->argument = 0;
+			} else if (walk->action != ClothReceive || slot->binding != &inTransit || preferLater(walk, slot))
+				break;
+			slot->binding   = address;
+			slot->temporary = walk->action == ClothReceive;
+			slot->position  = slot->temporary ? walk->position : 0;
 			break;
 		case ClothExtract:
 			// Selecting one child of a temporary result for a named local.
@@ -748,16 +821,27 @@ void clothRtObjectMember (const uint64_t *address, void *context) {
 	}
 }
 
+static void visitMembers (void *storage, ClothMembers visit, struct MemberContext *walk) {
+	if (!visit) {
+		walk->retry = 1;
+		clothRtObjectMember(storage, walk);
+		return;
+	}
+	visit(storage, walk);
+	if (walk->deferred) {
+		walk->position = 0;
+		walk->retry    = 1;
+		visit(storage, walk);
+	}
+}
+
 void clothRtObjectMembers (void *storage, ClothMembers visit, uint8_t action, uint64_t *pending, uint64_t parent, uint8_t access) {
 	// Indirect stores may also target a local or class field with a separate owner slot.
 	if (access & ClothRequireMember && !(access & ClothBorrowMember)) return;
 	access &= ~ClothRequireMember;
 	struct MemberContext walk = { .pending = pending, .parent = memberParent(parent, access), .action = action };
 	lockRegistry();
-	if (visit)
-		visit(storage, &walk);
-	else
-		clothRtObjectMember(storage, &walk);
+	visitMembers(storage, visit, &walk);
 	unlockRegistry();
 }
 
@@ -804,7 +888,7 @@ void clothRtObjectShift (void *storage, ClothMembers visit, uintptr_t old, size_
 	if (index < length) {
 		for (size_t i = length - 1; i > index; --i) moveMembers(visit, data + i * stride, old + (i - 1) * stride, stride);
 		struct MemberContext insert = { .action = ClothInstall, .parent = memberParent(parent, access) };
-		visit(data + index * stride, &insert);
+		visitMembers(data + index * stride, visit, &insert);
 	}
 	unlockRegistry();
 }

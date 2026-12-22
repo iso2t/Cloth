@@ -3,17 +3,17 @@
 using Diagnostics: DiagnosticCode;
 using ast.source_unit: Node, NodeId, NodeKind, SourceUnit;
 using semantic.checked_program: CheckedProgram, LocalReference;
-using semantic.heap_ownership: Consumption;
+using semantic.ownership: Consumption;
 using semantic.object_lifetime: ObjectLifetime, ObjectPath;
-using token.token: Operator, TokenSpan, isLogical;
+using token.token: Operator, isLogical;
 
 typedef<struct> Path { pub bool reachable, pub Consumption[] consumed, pub ObjectPath instances; }
 typedef<struct> Deferred { pub NodeId declaration, pub NodeId block, pub usize index; }
 
 fn<Path> newPath(bool reachable ?: false) = {reachable, [], {[], {[], []}}};
 
-// An owner is consumed if any reaching path moved or freed it. An object
-// is definitely dead only if every reaching path deleted it.
+// A move on any reaching path consumes the binding. An instance is
+// definitely dead only when every reaching path destroyed it.
 final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit unit, ObjectLifetime? objects) {
     def<Path> path = newPath(true);
     def<Path> breaks = newPath();
@@ -47,25 +47,11 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
             return;
         }
         def name := binding.declaration;
-        TokenSpan? moved = null;
-        TokenSpan? freed = null;
         for (def op <- path.consumed) |op.owner.index == name.index| {
-            if (op.instance != null) {
-                program.table.fail(DiagnosticCode.InvalidClassMove,
-                    #"Class owner '{unit.node(name).value}' may already have been moved", unit.nameSpan(id),
-                    "use of consumed owner", unit.nameSpan(op.site), "ownership moved here");
-                return;
-            }
-            if (op.release) freed = unit.nameSpan(op.site);
-            else moved = unit.nameSpan(op.site);
-        }
-        if (moved != null || freed != null) {
-            string action := if (moved == null) "freed" else if (freed == null) "moved" else "moved or freed";
-            program.table.fail(DiagnosticCode.InvalidHeapOwnership,
-                #"Heap owner '{unit.node(name).value}' may already have been {action}", unit.nameSpan(id),
-                "use of consumed owner", if (moved != null) moved else freed,
-                if (moved != null) "ownership moved here" else "heap cell freed here", "",
-                if (moved != null) freed else null, "heap cell freed here");
+            string kind := if (program.isAggregate(binding.type)) "Aggregate" else "Class";
+            program.table.fail(DiagnosticCode.InvalidValueMove,
+                #"{kind} owner '{unit.node(name).value}' may already have been moved", unit.nameSpan(id),
+                "use of consumed owner", unit.nameSpan(op.site), "ownership moved here");
             return;
         }
         for (def item <- deferred) |item.declaration.index == name.index| {
@@ -269,11 +255,10 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
             };
             when _ = {
                 path.instances = objects.visit(path.instances, id) |objects != null|;
-                Consumption? op := program.heap.consumed(body, id);
+                Consumption? op := program.ownership.consumed(body, id);
                 if (op != null) {
-                    NodeId? instance := op.instance;
-                    if (instance != null && objects != null)
-                        path.instances = objects.moveInstance(path.instances, id, instance, op.owner);
+                    if (!op.forward && objects != null && program.isObject(program.expression(body, id).first().payload()))
+                        path.instances = objects.moveInstance(path.instances, id, op.operand, op.owner);
                     path.consumed.append(op);
                 }
                 if (n.kind == |(.CallExpression, .ScopedCallExpression) && !program.expression(body, id).fallsThrough)
@@ -287,7 +272,7 @@ final typedef<class> Lifetime(CheckedProgram program, usize body, SourceUnit uni
 
 pub fn checkLifetime(CheckedProgram program, usize[] checked) {
     usize objectCount := checked::size;
-    for (def op <- program.heap.operations) {
+    for (def op <- program.ownership.operations) {
         bool seen = false;
         for (def prior <- checked) |prior == op.body| { seen = true; break; }
         continue |seen|;
@@ -301,8 +286,6 @@ pub fn checkLifetime(CheckedProgram program, usize[] checked) {
         if (i < objectCount) objects = ObjectLifetime::new(program, body, unit);
         def pass := Lifetime::new(program, body, unit, objects);
         pass.run(program.table.get(target).declaration);
-        pass::delete;
-        if (objects != null) objects::delete;
         return |program.table.failed|;
     }
 }

@@ -276,7 +276,6 @@ instances can enter and leave additional states independently.
        return 2 |!(player is Playing && player is Muted)|;
        player <- Muted;
        int result := player::track();
-       player::delete;
        return result;
    }
 

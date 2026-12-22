@@ -149,6 +149,16 @@
 # RUN: %filecheck "%s" --check-prefix=CALL-ACCESS --input-file "%t.err"
 # CALL-ACCESS: [C3089] Error: 'acquire' is private
 
+# The forwarding operation belongs to collection implementations only.
+# RUN: echo "using std::collections; fn<int> use(int n) = std::forward(n);" > "%t/user.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib %stdlib --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=HIDDEN --input-file "%t.err"
+# HIDDEN: [C3102] Error: Unknown imported name 'forward'
+# RUN: echo 'namespace std { pub fn<T> forward<T>(T value) = intrinsic "collections.forward"; }' > "%t/library/std/collections.co"
+# RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"
+# RUN: %filecheck "%s" --check-prefix=FORWARD --input-file "%t.err"
+# FORWARD: [C3136] Error: Invalid compiler binding 'collections.forward': requires a private function
+
 # RUN: echo "using std::collections; using namespace std;" > "%t/user.co"
 # RUN: echo 'namespace std { pub final typedef<class> OwningList<T: Object> { pub mt acquire(Object v) = intrinsic "collections.ownership.acquire"; } }' > "%t/library/std/collections.co"
 # RUN: %expect_exit --empty-stdout 1 %cloth --stdlib "%t/library" --src "%t/user.co" 2> "%t.err"

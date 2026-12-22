@@ -21,7 +21,7 @@ pub typedef<enum> NodeKind {
         UnaryExpression, BinaryExpression, ElvisExpression, CastExpression, StateTransition, TypeCheck,
         ResultList, MemberCallExpression, ScopedCallExpression, SafeMemberCallExpression,
         CallExpression, NamedArgument, MemberExpression, SafeMemberExpression, ProviderExpression,
-        IndexExpression, NewExpression, DeleteExpression, GuardedAccessExpression,
+        IndexExpression, NewExpression, GuardedAccessExpression,
         QuantifiedComparison, ComparisonSubject, InferredCase, MatchExpression, MatchSubject, MatchPattern;
     }
 }

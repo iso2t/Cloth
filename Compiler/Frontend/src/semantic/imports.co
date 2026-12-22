@@ -60,6 +60,13 @@ fn<string?> sourceOwner(final SourceModule[] mappings, string name) {
     return null;
 }
 
+// The unit keeps its tokens. Release the scanner's buffers before parsing.
+fn<SourceUnit?> scanImport(SourceFile source) {
+    def lexer := Lexer::new(source);
+    return null |!lexer.scan()|;
+    return SourceUnit::new(lexer.getTokens());
+}
+
 fn<usize> load(SymbolTable table, string requested, string root, string libraryPath, string? owner ?: null) {
     string path := resolvedPath(requested);
     for (def i <- 0..table.fileCount()) {
@@ -76,19 +83,8 @@ fn<usize> load(SymbolTable table, string requested, string root, string libraryP
         table.failed = true;
         return 0;
     }
-    def lexer = Lexer::new(source);
-    bool ok := lexer.scan();
-    if (!ok) {
-        lexer::delete;
-        source::delete;
-        table.failed = true;
-        return 0;
-    }
-    def unit = SourceUnit::new(lexer.getTokens());
-    lexer::delete;
-    if (!parse(unit)) {
-        unit::delete;
-        source::delete;
+    SourceUnit? unit := scanImport(source);
+    if (unit == null || !parse(unit)) {
         table.failed = true;
         return 0;
     }
@@ -303,6 +299,33 @@ fn<bool> connect(SymbolTable table, Import edge, bool publish, bool pending) {
     return changed;
 }
 
+// The directory cache is only needed while locating source files.
+fn<Import[], usize> discover(SymbolTable table, string library, final string[] modules, final SourceModule[] mappings) {
+    // Discover each source before following its edges, including back edges.
+    Import[] imports = [];
+    usize maxDepth = 0;
+    def directories = ModuleDirectories::new();
+    usize i = 0;
+    while (i < table.fileCount()) {
+        SourceScope file := table.file(i);
+        SourceUnit u := file.unit;
+        for (def j <- 0..u.node(u.root()).childCount) {
+            NodeId id := u.child(u.root(), j);
+            Node n := u.node(id);
+            continue |n.kind != &(.ImportDeclaration, .StandardImport, .NamespaceOpening)|;
+            TokenSpan span := pathSpan(u, id);
+            usize target := locate(table, file, id, span, library, modules, mappings, directories);
+            if (table.failed) return imports, maxDepth;
+            usize depth := if (n.kind == NodeKind.StandardImport) 1
+                else n.value.split(Operator.OColonColon.spelling)::size - 1;
+            maxDepth = depth |depth > maxDepth|;
+            imports.append({i, id, target, span, depth});
+        }
+        i++;
+    }
+    return imports, maxDepth;
+}
+
 pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool record, final SourceModule[] mappings) {
     string library := directory(resolvedPath(libraryRoot));
     if (sourceOwner(mappings, "") != null) table.setSourceOwner(0, "");
@@ -348,33 +371,8 @@ pub fn loadImports(SymbolTable table, string libraryRoot, string[] modules, bool
         }
     }
 
-    // Discover each source before following its edges, including back edges.
-    Import[] imports = [];
-    usize maxDepth = 0;
-    def directories = ModuleDirectories::new();
-    usize i = 0;
-    while (i < table.fileCount()) {
-        SourceScope file := table.file(i);
-        SourceUnit u := file.unit;
-        for (def j <- 0..u.node(u.root()).childCount) {
-            NodeId id := u.child(u.root(), j);
-            Node n := u.node(id);
-            continue |n.kind != &(.ImportDeclaration, .StandardImport, .NamespaceOpening)|;
-            TokenSpan span := pathSpan(u, id);
-            usize target := locate(table, file, id, span, library, modules, mappings, directories);
-            if (table.failed) {
-                directories::delete;
-                return;
-            }
-            usize depth := if (n.kind == NodeKind.StandardImport) 1
-                else n.value.split(Operator.OColonColon.spelling)::size - 1;
-            maxDepth = depth |depth > maxDepth|;
-            imports.append({i, id, target, span, depth});
-        }
-        i++;
-    }
-
-    directories::delete;
+    def imports, maxDepth := discover(table, library, modules, mappings);
+    return |table.failed|;
 
     // C preambles belong to the module that compiles the source. Walk
     // local edges even if a file was first seen through an external API.

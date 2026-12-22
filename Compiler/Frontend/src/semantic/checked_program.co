@@ -4,8 +4,8 @@
 
 using ast.source_unit: NodeId, NodeKind;
 using Diagnostics: DiagnosticCode;
-using semantic.heap_ownership: HeapFacts, resolveHeap;
-using semantic.heap_lifetime: checkLifetime;
+using semantic.ownership: OwnershipFacts, resolveMoves;
+using semantic.move_lifetime: checkLifetime;
 using semantic.bodies: checkBodies;
 using semantic.constants: evaluateConstant;
 using semantic.constant_values: ConstantBinding, ConstantValue;
@@ -158,7 +158,7 @@ typedef<struct> ObjectFields { pub ResolvedType type, pub bool present, pub bool
 // Ordinary body IDs match the symbol arena. Specializations follow it
 // in discovery order, with distinct signatures and facts for the same AST.
 pub final typedef<class> CheckedProgram(pub SymbolTable table) {
-    pub def<HeapFacts> heap = HeapFacts::new();
+    pub def<OwnershipFacts> ownership = OwnershipFacts::new();
     pub def<PrimitiveFamilies> primitives = PrimitiveFamilies::new();
     def<usize[]> objectBodies = [];
     def<ObjectFields[]> objectFields = [];
@@ -231,11 +231,11 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
             }
         }
         if (!table.failed) checkStorage(self);
-        if (!table.failed && heap.active()) resolveHeap(self, facts);
+        if (!table.failed) resolveMoves(self);
         if (!table.failed) checkLifetime(self, objectBodies);
     }
 
-    // Appending can create a cycle or a second owner without any delete.
+    // Appending can create an ownership cycle or a second owner.
     pub mt noteObjectEffect(usize body) {
         for (def item <- objectBodies) |item == body| return;
         objectBodies.append(body);
@@ -487,16 +487,6 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
         return target;
     }
 
-    // A class value and a heap cell have the same surface type. A body
-    // that forwards one needs separate checked facts for the two ABIs.
-    pub mt<usize> copyBody(usize body) {
-        GenericInstance instance = {body, plain(""), [], 0, body, table.get(symbolFor(body)).span, 0, false};
-        instance = instances[body - table.size() - 1] |body > table.size()|;
-        instances.append(instance);
-        add(signature(body));
-        return bodyCount();
-    }
-
     // Resolve the formatter on the present leaf, including for arrays.
     // Primitive families only have the operators supplied by the library.
     pub mt<bool> printable(ResolvedType type) {
@@ -736,6 +726,11 @@ pub final typedef<class> CheckedProgram(pub SymbolTable table) {
 
     pub mt<bool> isStruct(ResolvedType type) = type.symbol != 0 && !type.array() && !type.nullable()
         && !type.pointer() && !type.reference() && table.syntax(type.symbol).kind == NodeKind.StructDeclaration;
+
+    pub mt<bool> isAggregate(ResolvedType type) {
+        def payload := type.payload();
+        return payload.array() || (isStruct(payload) && !isRange(payload));
+    }
 
     pub mt<bool> isObject(ResolvedType type) {
         return true |type.name == "Object"|;

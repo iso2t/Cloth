@@ -189,95 +189,64 @@ can write ``Action.fromCode(7)`` or ``Action::new(7)``. A function on a generic 
 the owner's type arguments, as in ``Box<int>.of(41)``. See the
 `runnable type function example <../../../Compiler/Tests/Frontend/Driver/type-functions.co>`_.
 
-Passing heap ownership
-----------------------
+Passing ownership
+-----------------
 
-A value parameter can receive a copy, a newly allocated cell, or the
-caller's existing heap cell. The argument selects the behavior.
+A class parameter receives an alias when you pass a named instance.
+It receives ownership when you pass a new instance or move its owner.
+For example, ``read(Item::new(42))`` gives ``read`` the instance. The parameter
+releases it on return unless the function transfers it elsewhere.
 
 .. code-block:: text
 
    using std::memory;
 
-   fn<int> finish(int value) {
-       value += 1;
-       return value;
+   typedef<class> Item(pub int value);
+   fn<int> read(Item item) = item.value;
+   fn<Item> forward(Item item) = std::move(item);
+
+   fn<int> example() {
+       def item := Item::new(21);
+       int first := read(item);
+       def next := forward(std::move(item));
+       return first + read(next);
    }
 
-   pub fn<int> main() {
-       int x = new(41);
-       return 1 |finish(x) != 42 || x != 41|;
-       return 2 |finish(new(41)) != 42|;
-       return finish(std::move(x));
-   }
-
-This program returns 42. The first call increments a copy. The second
-allocates a fresh integer. The third gives ``finish`` the original cell
-and consumes ``x``. The callee writes to that cell, copies the return
-value, and releases the cell on return. An earlier reference can observe
-the write while the cell is live. A moved cell keeps its declared payload
-type and numeric bounds.
-
-If the function calls ``std::free(value)`` on a parameter, every caller
-must supply a heap cell with ``new(...)``, ``std::move(cell)``, or a direct
-call that returns a heap cell of the parameter's type. Moving a non-class
-value parameter has the same requirement.
-A plain argument produces ``C3148`` at the call and points to the
-consuming operation inside the function. Call such a function directly
-by name. Arguments evaluate in written order. If a later argument
-returns or jumps out of the call, Cloth releases each pending cell.
-See the `separately compiled call examples
-<../../../Compiler/Tests/Frontend/Driver/Inputs/heap-ownership-calls.co>`_.
-
-For a class parameter, ``std::move(value)`` transfers the ownership
-supplied by the caller. For example, ``fn<Item> forward(Item value) =
-std::move(value);`` can forward either an ordinary instance or an entire
-heap cell. ``forward(Item::new(42))`` supplies an instance, while
-``forward(new(Item::new(42)))`` supplies a cell. See `Passing ownership to a function
+The first call borrows the instance. The second transfers it through
+``forward`` into ``next``. Passing ``item`` by name to a function that moves
+its parameter would produce ``C3161``. See `Passing ownership to a function
 <../objects/Ownership.rst#passing-ownership-to-a-function>`_.
 
-Returning heap ownership
-------------------------
+For arrays and structs, ``consume(items)`` gives the parameter independent
+storage and aliases to the class instances inside. In
+``consume(std::move(items))``, the parameter takes the value and its owned
+instances. It can forward either value with ``std::move``. The caller
+cleans up a pending move if a later argument exits before dispatch.
+See `Moving arrays and structs
+<../objects/Ownership.rst#moving-arrays-and-structs>`_.
 
-An ordinary function with one value result can return a fresh allocation
-with ``new(value)`` or transfer an existing cell with ``move(owner)``.
-The compiler infers ownership from the return expressions.
+Returning ownership
+-------------------
+
+Returning an owned instance hands it to the caller. Returning an alias
+to an instance owned by the caller leaves that owner in place. A factory
+can construct a result directly or move a parameter into the result.
 
 .. code-block:: text
 
    using std::memory;
 
-   fn<int> fresh() = new(42);
-   fn<int> forward(int value) = std::move(value);
-
-   pub fn<int> main() {
-       int x = fresh();
-       int& view = x;
-       int y = forward(std::move(x));
-       y = 7;
-       int saved := view;
-       std::free(y);
-       return saved;
+   typedef<class> Item(pub int value);
+   fn<Item> choose(bool keep, Item item) {
+       if (keep) return std::move(item);
+       return Item::new(42);
    }
 
-This program returns 7 with one allocation and one release. The reference
-``view`` still designates the same cell when ``y`` writes to it. Numeric
-bounds, backing buffers and owned class instances also travel with the cell.
-
-``return fresh();`` forwards ownership. A single eager binding or a
-direct value argument of the same payload type receives the cell.
-``return x;`` reads the value of the local and lets scope cleanup release
-its cell. If the cell owns the returned class instance, ownership of
-that instance passes to the caller. See `Heap cells
-<../objects/Ownership.rst#heap-cells>`_.
-All returning paths, including the arms of a returned ``if``
-expression, must agree on ownership. Mixing the two produces ``C3148``.
-
-In a value expression such as ``fresh() + 1``, Cloth reads the payload and
-releases the temporary cell at the end of the statement. A standalone
-``fresh();`` also releases its result. Call functions that return ownership
-directly by name. See the `separately compiled return examples
-<../../../Compiler/Tests/Frontend/Driver/Inputs/heap-ownership-returns.co>`_.
+If ``keep`` is false, ``choose`` releases its owned parameter on return.
+The caller can bind the result, pass it on, or let it expire at the end
+of the statement. The same rules apply to recursive calls and conditional
+results. See the `return examples
+<../../../Compiler/Tests/Frontend/Driver/Inputs/value-ownership-returns.co>`_.
 
 Reference parameters
 --------------------
@@ -398,9 +367,9 @@ the original object. Passing a fresh instance instead gives ``box``
 ownership of the replacement and destroys the instance it previously owned.
 Passing ``box.value`` to an ``int&`` parameter captures its field in
 written argument order. A later argument can rebind ``box``, and the
-reference still designates the captured field. See `Aliases and deletion
-<../objects/Ownership.rst#aliases-and-deletion>`_ for the effect of deleting
-the object during the call.
+reference still designates the captured field. See `Aliases and lifetime
+<../objects/Ownership.rst#aliases-and-lifetime>`_ for what happens if the
+object is destroyed during the call.
 
 Pointer parameters
 ------------------
